@@ -712,6 +712,7 @@ GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces[].
 GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces[].entries[].install_source: string
 GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces[].entries[].long_description: string optional
 GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces[].entries[].sha256sum: string optional
+GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces[].entries[].share_url: string optional
 GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces[].entries[].short_description: string optional
 GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces[].entries[].version: string optional
 GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces[].entries[]: object closed
@@ -738,6 +739,7 @@ GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces[].entries[
 GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces[].entries[].install_source: string
 GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces[].entries[].long_description: string optional
 GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces[].entries[].sha256sum: string optional
+GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces[].entries[].share_url: string optional
 GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces[].entries[].short_description: string optional
 GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces[].entries[].version: string optional
 GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces[].entries[]: object closed
