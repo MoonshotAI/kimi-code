@@ -24,6 +24,12 @@ describe('searchModelsForMenu', () => {
     expect(results[0]?.matchedProvider).toBe(false);
   });
 
+  it('ignores the letter case the user types', () => {
+    const found = (query: string): string[] => searchModelsForMenu(models, query, label).map((result) => result.model.id);
+    expect(found('CLAUDE')).toEqual(['openrouter/claude-sonnet', 'anthropic/claude-opus']);
+    expect(found('OpenRouter/Qwen')).toEqual(['openrouter/qwen']);
+  });
+
   it('matches provider names and marks matchedProvider so provider truncation is avoided', () => {
     const results = searchModelsForMenu(models, 'openrouter', label);
     expect(results.map((r) => r.model.id)).toEqual(['openrouter/claude-sonnet', 'openrouter/qwen']);

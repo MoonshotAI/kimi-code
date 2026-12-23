@@ -152,6 +152,20 @@ export { default as PluginDetails } from './plugins/PluginDetails.vue';
 export { default as PluginMarketplace } from './plugins/PluginMarketplace.vue';
 export { default as PluginSectionList } from './plugins/PluginSectionList.vue';
 export { default as WebBridgeGuideDialog } from './plugins/WebBridgeGuideDialog.vue';
+export { default as ItemIcon } from './plugins/ItemIcon.vue';
+export { default as PluginDeepLinkInstallDialog } from './plugins/PluginDeepLinkInstallDialog.vue';
+export { default as PluginPermissionDialog } from './plugins/PluginPermissionDialog.vue';
+export { default as PluginQuickActionsMenu } from './plugins/PluginQuickActionsMenu.vue';
+export { default as PluginRuntimePermissionHost } from './plugins/PluginRuntimePermissionHost.vue';
+export { default as PluginUiGovernanceSection } from './plugins/PluginUiGovernanceSection.vue';
+export { default as SessionInfoPluginCards } from './plugins/SessionInfoPluginCards.vue';
+export {
+  buildPluginHumanSummaryItems,
+  buildPluginPermissionRows,
+  formatPluginBytes,
+  type PluginHumanSummaryItem,
+  type PluginUiCapabilityRow,
+} from './plugins/pluginUiPermissions';
 export { usePluginCapabilityGuides, usePluginDetails, type PluginSourceView } from '../client/composables';
 export { pluginErrorMessage } from './plugins/pluginErrorMessage';
 export { default as HostsPanel } from './settings/HostsPanel.vue';

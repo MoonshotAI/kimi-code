@@ -689,6 +689,11 @@ export interface AppQuestionRequest {
   questions: QuestionItem[];
 }
 
+export interface AppSessionInteractions {
+  approvals: AppApprovalRequest[];
+  questions: AppQuestionRequest[];
+}
+
 export type QuestionAnswer =
   | { kind: 'single'; optionId: string }
   | { kind: 'multi'; optionIds: string[] }
@@ -781,6 +786,7 @@ export interface AppAgentState {
   planMode: boolean;
   swarmMode: boolean;
   towerMode: boolean;
+  pluginDevMode?: boolean;
   profileRevision?: number;
 }
 
@@ -798,6 +804,7 @@ export interface UpdateSessionInput {
   swarmMode?: boolean;
   towerMode?: boolean;
   towerBase?: string;
+  pluginDevMode?: boolean;
   goalObjective?: string;
   goalControl?: 'pause' | 'resume' | 'cancel' | 'edit';
   thinking?: string;
@@ -974,6 +981,97 @@ export interface TaskCommandResult {
   msg?: string;
 }
 
+export type PluginWsHookEventType =
+  | 'PreToolUse'
+  | 'PostToolUse'
+  | 'PostToolUseFailure'
+  | 'PermissionRequest'
+  | 'PermissionResult'
+  | 'UserPromptSubmit'
+  | 'UserPromptQueued'
+  | 'TurnStarted'
+  | 'Stop'
+  | 'StopFailure'
+  | 'Interrupt'
+  | 'SessionStart'
+  | 'SessionEnd'
+  | 'SessionHeartbeat'
+  | 'SubagentStart'
+  | 'SubagentStop'
+  | 'TaskStarted'
+  | 'PreCompact'
+  | 'PostCompact'
+  | 'Notification'
+  | 'PostToolBatch'
+  | 'CwdChanged';
+
+export interface PluginWsToolRegisterInput {
+  pluginId: string;
+  sessionId?: string;
+  name: string;
+  overwrite?: boolean;
+  description: string;
+  parameters: Record<string, unknown>;
+  hasPresent?: boolean;
+  hasTitle?: boolean;
+}
+
+export interface PluginWsToolUnregisterInput {
+  pluginId: string;
+  sessionId?: string;
+  name: string;
+}
+
+export interface PluginWsToolCallFrame {
+  callId: string;
+  pluginId: string;
+  toolName: string;
+  args: Record<string, unknown>;
+  sessionId: string;
+  agentId: string;
+}
+
+export interface PluginWsToolResultInput {
+  callId: string;
+  output?: string | Array<Record<string, unknown>>;
+  result?: unknown;
+  isError?: boolean;
+  error?: string;
+}
+
+export interface PluginWsHookRegisterInput {
+  hookId: string;
+  pluginId: string;
+  sessionId?: string;
+  event: PluginWsHookEventType;
+  matcher?: string;
+}
+
+export interface PluginWsHookUnregisterInput {
+  hookId: string;
+}
+
+export interface PluginWsHookInvokeFrame {
+  callId: string;
+  hookId: string;
+  pluginId: string;
+  event: PluginWsHookEventType;
+  sessionId?: string;
+  payload: Record<string, unknown>;
+}
+
+export interface PluginWsHookResultInput {
+  callId: string;
+  result?: Record<string, unknown> | null;
+  error?: string;
+}
+
+export interface PluginWsBridgeHandlers {
+  onToolCall(frame: PluginWsToolCallFrame): void;
+  onHookInvoke(frame: PluginWsHookInvokeFrame): void;
+  onReconnected?(): void;
+}
+
 export interface KimiEventConnection {
   subscribeConversation(sessionId: string, agentId: string): void;
   unsubscribeConversation(sessionId: string, agentIds?: string[]): void;
@@ -982,6 +1080,13 @@ export interface KimiEventConnection {
   unwatchTaskOutput(sessionId: string, agentId: string, taskId: string): void;
   stopTask(sessionId: string, agentId: string, taskId: string): Promise<TaskCommandResult>;
   backgroundTask(sessionId: string, agentId: string, taskId: string): Promise<TaskCommandResult>;
+  registerPluginTool?(input: PluginWsToolRegisterInput): Promise<TaskCommandResult>;
+  unregisterPluginTool?(input: PluginWsToolUnregisterInput): Promise<TaskCommandResult>;
+  sendPluginToolResult?(input: PluginWsToolResultInput): void;
+  registerPluginHook?(input: PluginWsHookRegisterInput): Promise<TaskCommandResult>;
+  unregisterPluginHook?(input: PluginWsHookUnregisterInput): Promise<TaskCommandResult>;
+  sendPluginHookResult?(input: PluginWsHookResultInput): void;
+  setPluginBridgeHandlers?(handlers: PluginWsBridgeHandlers | null): void;
   health(): { connected: boolean; open: boolean; stale: boolean };
   reconnect(): void;
   close(): void;
@@ -1352,6 +1457,197 @@ export type AppPluginSource = 'local-path' | 'zip-url' | 'github' | 'git';
 
 export type AppPluginOrigin = 'marketplace' | 'custom' | 'unknown';
 
+export type AppPluginTrustLevel = 'sandbox' | 'local-process';
+
+export type AppPluginSandboxPermission =
+  | 'clipboardRead'
+  | 'clipboardWrite'
+  | 'downloads'
+  | 'media'
+  | 'openExternal';
+
+export type AppPluginPermissionScope =
+  | 'session:read'
+  | 'session:write'
+  | 'session:interactions'
+  | 'workspace:read'
+  | 'workspace:sessions'
+  | 'workspace:all'
+  | 'tools:register'
+  | 'hooks:register'
+  | 'commands:register'
+  | 'mentions:register'
+  | 'plugins:manage';
+
+export type AppPluginUiKimiPermission = AppPluginPermissionScope;
+
+export interface AppPluginUiPermissions {
+  network?: string[];
+  sandbox?: AppPluginSandboxPermission[];
+  scopes?: AppPluginPermissionScope[];
+}
+
+export type AppPluginUiSettingType = 'string' | 'number' | 'boolean' | 'select' | 'secret';
+
+export interface AppPluginUiSettingOption {
+  label: string;
+  value: string;
+}
+
+export interface AppPluginUiSetting {
+  key: string;
+  title: string;
+  description?: string;
+  type: AppPluginUiSettingType;
+  default?: string | number | boolean;
+  options?: AppPluginUiSettingOption[];
+}
+
+export interface AppPluginContributedPage {
+  id: string;
+  title: string;
+  icon?: string;
+  url?: string;
+}
+
+export interface AppPluginContributedPanel {
+  id: string;
+  title: string;
+  icon?: string;
+  url?: string;
+  expandable?: boolean;
+  keepAlive?: boolean;
+}
+
+export interface AppPluginContributedSessionCard {
+  id: string;
+  title: string;
+  url?: string;
+  order?: number;
+  collapsed?: boolean;
+}
+
+export interface AppPluginContributedMarketplace {
+  id: string;
+  title: string;
+  url: string;
+}
+
+export interface AppPluginStaticAgentInfo {
+  name: string;
+  description: string;
+}
+
+export interface AppPluginUiManifest {
+  apiVersion?: number;
+  main?: string;
+  entryPath?: string;
+  displayName?: string;
+  icon?: string;
+  pages?: AppPluginContributedPage[];
+  panels?: AppPluginContributedPanel[];
+  sessionCards?: AppPluginContributedSessionCard[];
+  marketplaces?: AppPluginContributedMarketplace[];
+  permissions?: AppPluginUiPermissions;
+  settings?: AppPluginUiSetting[];
+  trustLevel?: AppPluginTrustLevel;
+}
+
+export interface AppPluginUiGovernance {
+  pluginId: string;
+  trustLevel: AppPluginTrustLevel;
+  localProcessTrusted: boolean;
+  declaredPermissions: AppPluginUiPermissions;
+  grantedPermissions: AppPluginUiPermissions;
+  pendingPermissions: AppPluginUiPermissions;
+  hasPendingPermissions: boolean;
+  disabledCapabilities: string[];
+  effectivePermissions: AppPluginUiPermissions;
+  scopeMode: 'all' | 'workspace';
+  enabledWorkspaceIds: string[];
+  settingsSchema: AppPluginUiSetting[];
+  settings: Record<string, unknown>;
+  secretSetKeys: string[];
+  dataDirBytes: number;
+}
+
+export interface AppPluginListState {
+  plugins: AppPluginSummary[];
+  uiPluginsEnabled: boolean;
+  hostVersion?: string;
+}
+
+export type AppPluginInstallInput =
+  | string
+  | {
+      source: string;
+      grantPermissions?: boolean;
+      trustLocalProcess?: boolean;
+    }
+  | {
+      marketplaceId: string;
+      expectedVersion?: string;
+      expectedSha256?: string;
+      grantPermissions?: boolean;
+      trustLocalProcess?: boolean;
+    };
+
+export interface AppPluginGovernancePatch {
+  approvePermissions?: boolean;
+  grantedPermissions?: AppPluginUiPermissions;
+  localProcessTrusted?: boolean;
+  disabledCapabilities?: string[];
+  scopeMode?: 'all' | 'workspace';
+  enabledWorkspaceIds?: string[];
+}
+
+export type AppPluginDiagnosticLogKind =
+  | 'runtime-error'
+  | 'permission-denied'
+  | 'permission-unapproved'
+  | 'permission-undeclared'
+  | 'network-blocked'
+  | 'crash'
+  | 'timeout';
+
+export interface AppPluginDiagnosticReportInput {
+  kind: AppPluginDiagnosticLogKind;
+  message: string;
+  timestamp?: string;
+}
+
+export interface AppPluginMcpToolCallResult {
+  content: Array<Record<string, unknown>>;
+  isError: boolean;
+  structuredContent?: unknown;
+}
+
+export type AppPluginNetFetchRedirect = 'follow' | 'manual' | 'error';
+
+export interface AppPluginNetFetchInput {
+  url: string;
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string;
+  timeoutMs?: number;
+  redirect?: AppPluginNetFetchRedirect;
+}
+
+export interface AppPluginNetFetchResult {
+  status: number;
+  statusText: string;
+  headers: Record<string, string>;
+  bodyText: string;
+}
+
+export interface AppPluginFsEntry {
+  name: string;
+  path: string;
+  isDirectory: boolean;
+  size: number;
+  updatedAt: string;
+}
+
 export interface AppPluginDiagnostic {
   severity: 'error' | 'warn' | 'info';
   message: string;
@@ -1378,7 +1674,18 @@ export interface AppPluginSummary {
   originalSource?: string;
   origin: AppPluginOrigin;
   installedAt: string;
+  updatedAt?: string;
+  locallyModified?: boolean;
   catalogId?: string;
+  staticAgents?: AppPluginStaticAgentInfo[];
+  icon?: string;
+  trustLevel?: AppPluginTrustLevel;
+  engineCompatible?: boolean;
+  engineRequired?: string;
+  hostVersion?: string;
+  assetToken?: string;
+  ui?: AppPluginUiManifest;
+  uiGovernance?: AppPluginUiGovernance;
 }
 
 export interface AppPluginSkillInfo {
@@ -1403,9 +1710,35 @@ export interface AppPluginMcpServerInfo {
   headerKeys?: string[];
 }
 
+export interface AppPluginPreviewTarget {
+  id: string;
+  displayName: string;
+  version?: string;
+  description?: string;
+  icon?: string;
+  hookCount: number;
+}
+
+export type AppPluginPreviewInput =
+  | {
+      marketplaceId: string;
+      expectedVersion?: string;
+      expectedSha256?: string;
+      locale?: string;
+    }
+  | {
+      source: string;
+      locale?: string;
+    };
+
 export interface AppPluginCapabilities {
+  target?: AppPluginPreviewTarget;
   skills: AppPluginSkillInfo[];
   mcpServers: AppPluginMcpServerInfo[];
+  staticAgents?: AppPluginStaticAgentInfo[];
+  trustLevel?: AppPluginTrustLevel;
+  ui?: AppPluginUiManifest;
+  uiGovernance?: AppPluginUiGovernance;
 }
 
 export type AppMcpAuthState =
@@ -1542,6 +1875,27 @@ export interface AppPluginMarketplaceEntry {
   billing?: unknown;
 }
 
+export interface AppCustomPluginMarketplaceEntry {
+  id: string;
+  displayName: string;
+  shortDescription?: string;
+  longDescription?: string;
+  version?: string;
+  iconUrl?: string;
+  homepage?: string;
+  sha256sum?: string;
+  installSource: string;
+}
+
+export interface AppCustomPluginMarketplace {
+  id: string;
+  pluginId: string;
+  title: string;
+  url: string;
+  entries: AppCustomPluginMarketplaceEntry[];
+  error?: string;
+}
+
 export interface AppSessionWarning {
   code: string;
   message: string;
@@ -1660,7 +2014,7 @@ export interface KimiWebApi {
   listSessions(input?: ListSessionsInput, options?: ReadRequestOptions): Promise<SessionsPage>;
   listSessionIds(input?: ListSessionIdsInput): Promise<SessionIdsPage>;
   listSessionGroups(input?: ListSessionGroupsInput, options?: ReadRequestOptions): Promise<SessionGroupsPage>;
-  createSession(input: { title?: string; cwd?: string; model?: string; workspaceId?: string; planMode?: boolean; worktree?: AppWorktreeSetupRequest }): Promise<AppSession>;
+  createSession(input: { title?: string; cwd?: string; model?: string; workspaceId?: string; planMode?: boolean; hidden?: boolean; tools?: 'none' | 'default'; worktree?: AppWorktreeSetupRequest; agentProfileId?: string }): Promise<AppSession>;
   getSession(sessionId: string, options?: ReadRequestOptions): Promise<AppSession>;
   updateSession(sessionId: string, input: UpdateSessionInput): Promise<AppSessionProfileUpdate>;
   evaluateSessionRating(sessionId: string, turnId: string): Promise<AppSessionRatingOffer | null>;
@@ -1723,6 +2077,7 @@ export interface KimiWebApi {
   respondApproval(sessionId: string, approvalId: string, response: ApprovalResponse): Promise<InteractionRespondResult>;
   respondQuestion(sessionId: string, questionId: string, response: QuestionResponse): Promise<InteractionRespondResult>;
   dismissQuestion(sessionId: string, questionId: string): Promise<InteractionRespondResult>;
+  listInteractions(sessionId: string): Promise<AppSessionInteractions>;
   listSkills(sessionId: string, options?: ReadRequestOptions): Promise<AppSkill[]>;
   listSkillsForWorkspace(workspaceId: string, options?: ReadRequestOptions): Promise<AppSkill[]>;
   listSkillEntries(query?: AppSkillEntriesQuery, options?: ReadRequestOptions): Promise<AppSkillEntry[]>;
@@ -1736,15 +2091,58 @@ export interface KimiWebApi {
   installCapability(capabilityId: string, options?: AppCapabilityInstallOptions): Promise<AppCapabilityStatus>;
   requestCapabilityPermissions(capabilityId: string): Promise<AppCapabilityStatus>;
   listPlugins(): Promise<AppPluginSummary[]>;
+  listPluginsState(options?: { installedOnly?: boolean; locale?: string }): Promise<AppPluginListState>;
   getPluginInfo(pluginId: string, locale?: string): Promise<AppPluginCapabilities>;
-  previewPlugin(input: { marketplaceId: string; expectedVersion?: string; expectedSha256?: string; locale?: string }): Promise<AppPluginCapabilities>;
+  previewPlugin(input: AppPluginPreviewInput): Promise<AppPluginCapabilities>;
   listPluginMarketplace(): Promise<AppPluginMarketplaceEntry[]>;
-  installPlugin(
-    input: string | { marketplaceId: string; expectedVersion?: string; expectedSha256?: string },
-    options?: { overwrite?: boolean },
-  ): Promise<AppPluginSummary>;
+  listCustomPluginMarketplaces?(locale?: string): Promise<AppCustomPluginMarketplace[]>;
+  installPlugin(input: AppPluginInstallInput, options?: { overwrite?: boolean }): Promise<AppPluginSummary>;
   setPluginEnabled(pluginId: string, enabled: boolean): Promise<{ ok: true }>;
-  removePlugin(pluginId: string): Promise<{ ok: true }>;
+  removePlugin(pluginId: string, options?: { deleteData?: boolean }): Promise<{ ok: true }>;
+  reloadPlugin?(pluginId: string): Promise<{ ok: true }>;
+  getPluginGovernance(pluginId: string): Promise<AppPluginUiGovernance>;
+  updatePluginGovernance(pluginId: string, patch: AppPluginGovernancePatch): Promise<AppPluginUiGovernance>;
+  updatePluginSettings(pluginId: string, values: Record<string, unknown>): Promise<AppPluginUiGovernance>;
+  resolvePluginSettings(pluginId: string): Promise<{ pluginId: string; settings: Record<string, unknown> }>;
+  listPluginKvKeys(pluginId: string, options?: { workspaceId?: string }): Promise<{ namespace: string; keys: string[] }>;
+  getPluginKvValue(pluginId: string, key: string, options?: { workspaceId?: string }): Promise<{ key: string; value: unknown }>;
+  setPluginKvValue(pluginId: string, key: string, value: unknown, options?: { workspaceId?: string }): Promise<{ ok: true }>;
+  deletePluginKvValue(pluginId: string, key: string, options?: { workspaceId?: string }): Promise<{ ok: true }>;
+  pluginFsRead(
+    pluginId: string,
+    input: { path: string; encoding?: 'utf8' | 'base64'; workspaceId?: string },
+  ): Promise<{ content: string; encoding: 'utf8' | 'base64' }>;
+  pluginFsWrite(
+    pluginId: string,
+    input: { path: string; content: string; encoding?: 'utf8' | 'base64'; workspaceId?: string },
+  ): Promise<{ ok: true; dataDirBytes: number }>;
+  pluginFsList(
+    pluginId: string,
+    input?: { path?: string; workspaceId?: string },
+  ): Promise<{ entries: AppPluginFsEntry[] }>;
+  pluginFsDelete(
+    pluginId: string,
+    input: { path: string; recursive?: boolean; workspaceId?: string },
+  ): Promise<{ ok: true; dataDirBytes: number }>;
+  pluginWorktreeCheckMerged(
+    pluginId: string,
+    input: { path: string; baseRef?: string },
+  ): Promise<{ merged: boolean; dirty: boolean }>;
+  reportPluginDiagnostic(
+    pluginId: string,
+    input: AppPluginDiagnosticReportInput,
+  ): Promise<{ ok: true }>;
+  callPluginMcpTool(
+    pluginId: string,
+    serverName: string,
+    toolName: string,
+    args?: Record<string, unknown>,
+  ): Promise<AppPluginMcpToolCallResult>;
+  pluginNetFetch(
+    pluginId: string,
+    input: AppPluginNetFetchInput,
+  ): Promise<AppPluginNetFetchResult>;
+  getPluginAssetUrl(assetToken: string, assetPath: string): string;
   reloadPlugins(): Promise<{ ok: true }>;
   getMcpAuthStatuses(options?: { cwd?: string }): Promise<AppMcpAuthStatus[]>;
   inspectMcpAuthStatuses(locators: AppMcpServerLocator[], options?: { cwd?: string }): Promise<AppMcpAuthStatus[]>;

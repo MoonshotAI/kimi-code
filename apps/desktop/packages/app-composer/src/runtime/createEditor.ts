@@ -818,9 +818,13 @@ export function createComposerEditor(host: HTMLElement, options: ComposerEditorO
       scheduleComposerChromeUpdate();
     },
 
-    insertMention(attrs: MentionAttrs, range: { start: number; end: number }): void {
+    insertMention(
+      attrs: MentionAttrs,
+      range?: { start: number; end: number },
+      opts?: { focus?: boolean },
+    ): void {
       view.dispatch(buildMentionInsertion(view.state, attrs, range));
-      view.focus();
+      if (opts?.focus !== false) view.focus();
     },
 
     insertTextAt(offset: number, text: string, opts?: { reviveMentions?: boolean }): void {
@@ -894,9 +898,9 @@ export function createComposerEditor(host: HTMLElement, options: ComposerEditorO
       view.focus();
     },
 
-    insertQuote(attrs: QuoteAttrs, comment?: string): void {
+    insertQuote(attrs: QuoteAttrs, comment?: string, opts?: { focus?: boolean }): void {
       view.dispatch(buildQuoteInsertion(view.state, attrs, comment));
-      view.focus();
+      if (opts?.focus !== false) view.focus();
     },
 
     upsertAttachmentEntry(entry: AttachmentEntry): void {

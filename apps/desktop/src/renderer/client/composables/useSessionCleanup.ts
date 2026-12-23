@@ -52,21 +52,8 @@ function forgetSession(sessionId: string): void {
   promptStore().clearQueue(sessionId);
   promptStore().setPendingCompaction(sessionId, undefined);
   promptStore().clearInFlight(sessionId);
-  delete modeStore().planModeBySession[sessionId];
-  delete modeStore().planArmedBySession[sessionId];
-  delete modeStore().pendingPlanBySession[sessionId];
-  delete modeStore().swarmModeBySession[sessionId];
-  delete modeStore().pendingSwarmBySession[sessionId];
-  delete modeStore().towerModeBySession[sessionId];
-  delete modeStore().pendingTowerBySession[sessionId];
-  delete modeStore().goalModeBySession[sessionId];
-  delete modeStore().thinkingBySession[sessionId];
-  delete modeStore().pendingThinkingBySession[sessionId];
+  modeStore().forgetSession(sessionId);
   permissionsStore().clearSession(sessionId);
-  modeStore().savePlanModeToStorage();
-  modeStore().saveSwarmModeToStorage();
-  modeStore().saveTowerModeToStorage();
-  modeStore().saveGoalModeToStorage();
   unpinSession(sessionId);
   sessionViewsStore().clearUnread(sessionId);
 }

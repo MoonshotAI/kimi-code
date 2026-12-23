@@ -13,6 +13,7 @@ import PluginActions from './PluginActions.vue';
 import PluginCapabilities from './PluginCapabilities.vue';
 import PluginMembershipBadge from './PluginMembershipBadge.vue';
 import PluginStatus from './PluginStatus.vue';
+import PluginUiGovernanceSection from './PluginUiGovernanceSection.vue';
 import StatusBadge from './StatusBadge.vue';
 import './pluginsRow.css';
 
@@ -143,6 +144,7 @@ const {
         <h4 class="plugin-details__section-title">{{ t('settings.plugins.version') }}</h4>
         <p class="plugin-details__description plugin-details__current-version">{{ currentVersionLabel }}</p>
       </section>
+      <PluginUiGovernanceSection v-if="row.installedPlugin && !row.installedPlugin.managed" :row="row" />
       <PluginCapabilities
         :capabilities="capabilities"
         :loading="capabilitiesLoading"

@@ -3,6 +3,7 @@ export default {
   plan: { desc: '切换计划模式 开/关' },
   swarm: { desc: '切换 swarm 模式；/swarm <任务> 直接在 swarm 下执行' },
   tower: { desc: '切换 tower 模式；/tower <base 分支> 以指定 base 分支开启' },
+  pluginDev: { desc: '切换插件开发模式（生成骨架、静态校验、热重载与诊断排错）' },
   goal: { desc: "创建/控制目标：/goal <目标>、/goal pause{'|'}resume{'|'}cancel" },
   btw: { desc: '侧边聊天：/btw <问题> 向 fork 的侧边会话提问', argHint: '[问题]' },
   compact: { desc: '压缩会话历史', argHint: '[说明]', requiresSession: '请先打开一个会话，再压缩会话历史' },
