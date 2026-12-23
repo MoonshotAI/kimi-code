@@ -197,6 +197,30 @@ export async function refreshProviderModels(
 
   let config = await host.getConfig();
 
+  async function persistProvider(
+    providerId: string,
+    providerName: string,
+    next: ManagedKimiConfigShape,
+    refreshedAliasKeys: ReadonlySet<string>,
+    selection?: Pick<ManagedKimiConfigShape, 'defaultProvider'>,
+  ): Promise<void> {
+    clearDefaultThinkingWhenDefaultRemoved(next, config.defaultModel);
+    if (providerModelsEqual(config, next, providerId, refreshedAliasKeys, 'sorted')) {
+      unchanged.push(providerId);
+      return;
+    }
+    const { added, removed } = countModelChanges(config, next, refreshedAliasKeys);
+    await host.removeProvider(providerId);
+    config = await host.setConfig({
+      providers: next.providers,
+      models: next.models,
+      defaultModel: next.defaultModel,
+      thinking: next.thinking,
+      ...selection,
+    });
+    changed.push({ providerId, providerName, added, removed });
+  }
+
   const managedProvider = readProvider(config, KIMI_CODE_PROVIDER_NAME);
   const managedWanted = targetId === undefined || targetId === KIMI_CODE_PROVIDER_NAME;
   if (
@@ -222,26 +246,7 @@ export async function refreshProviderModels(
       if (models.length > 0) {
         config = await rebaseSelectionAfterFetch(host, config);
         const { next, refreshedAliasKeys } = reconcileManagedModels(config, models, auth);
-        clearDefaultThinkingWhenDefaultRemoved(next, config.defaultModel);
-
-        if (providerModelsEqual(config, next, KIMI_CODE_PROVIDER_NAME, refreshedAliasKeys, 'sorted')) {
-          unchanged.push(KIMI_CODE_PROVIDER_NAME);
-        } else {
-          const { added, removed } = countModelChanges(config, next, refreshedAliasKeys);
-          await host.removeProvider(KIMI_CODE_PROVIDER_NAME);
-          config = await host.setConfig({
-            providers: next.providers,
-            models: next.models,
-            defaultModel: next.defaultModel,
-            thinking: next.thinking,
-          });
-          changed.push({
-            providerId: KIMI_CODE_PROVIDER_NAME,
-            providerName: 'Kimi Code',
-            added,
-            removed,
-          });
-        }
+        await persistProvider(KIMI_CODE_PROVIDER_NAME, 'Kimi Code', next, refreshedAliasKeys);
       }
     } catch (error) {
       failed.push({
@@ -291,26 +296,7 @@ export async function refreshProviderModels(
       const refreshedAliasKeys = reconcileProviderAliases(config, next, providerId, `${providerId}/`);
       restoreDefaultSelection(next, config.defaultModel, config.thinking?.enabled);
       clampDanglingDefault(next);
-      clearDefaultThinkingWhenDefaultRemoved(next, config.defaultModel);
-
-      if (providerModelsEqual(config, next, providerId, refreshedAliasKeys, 'sorted')) {
-        unchanged.push(providerId);
-      } else {
-        const { added, removed } = countModelChanges(config, next, refreshedAliasKeys);
-        await host.removeProvider(providerId);
-        config = await host.setConfig({
-          providers: next.providers,
-          models: next.models,
-          defaultModel: next.defaultModel,
-          thinking: next.thinking,
-        });
-        changed.push({
-          providerId,
-          providerName: platform.name,
-          added,
-          removed,
-        });
-      }
+      await persistProvider(providerId, platform.name, next, refreshedAliasKeys);
     } catch (error) {
       failed.push({
         provider: providerId,
@@ -354,27 +340,9 @@ export async function refreshProviderModels(
       const refreshedAliasKeys = reconcileProviderAliases(config, next, providerId, aliasPrefix);
       restoreDefaultSelection(next, config.defaultModel, config.thinking?.enabled);
       clampDanglingDefault(next);
-      clearDefaultThinkingWhenDefaultRemoved(next, config.defaultModel);
-
-      if (providerModelsEqual(config, next, providerId, refreshedAliasKeys, 'sorted')) {
-        unchanged.push(providerId);
-      } else {
-        const { added, removed } = countModelChanges(config, next, refreshedAliasKeys);
-        await host.removeProvider(providerId);
-        config = await host.setConfig({
-          providers: next.providers,
-          models: next.models,
-          defaultModel: next.defaultModel,
-          thinking: next.thinking,
-          defaultProvider: next['defaultProvider'],
-        });
-        changed.push({
-          providerId,
-          providerName: providerId,
-          added,
-          removed,
-        });
-      }
+      await persistProvider(providerId, providerId, next, refreshedAliasKeys, {
+        defaultProvider: next['defaultProvider'],
+      });
     } catch (error) {
       failed.push({
         provider: providerId,
