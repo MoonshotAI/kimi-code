@@ -3,7 +3,7 @@ import { EngineMemorySampler } from '../src/services/engineMemorySampler';
 
 const privateText = 'private-task-body';
 
-function fixture() {
+function fixture(timerIntervals?: ConstructorParameters<typeof EngineMemorySampler>[0]['timerIntervals']) {
   vi.useFakeTimers();
   const rows: Record<string, unknown>[] = [];
   const memory = vi.fn(() => ({ rss: 12, heapTotal: 10, heapUsed: 4, external: 3, arrayBuffers: 2, extra: privateText }));
@@ -20,7 +20,7 @@ function fixture() {
     source: { snapshot, dispose },
     append: () => stats,
     log: { info: (_message, row) => rows.push(row as Record<string, unknown>) },
-    memory, heapLimit: () => 10,
+    memory, heapLimit: () => 10, timerIntervals,
   });
   return { sampler, rows, memory, snapshot, dispose, stats };
 }
@@ -79,6 +79,24 @@ it('keeps the latest major GC observations bounded and rate limits heap pressure
     expect(rows.at(-1)).toMatchObject({ major_gc_count: 80, post_gc_observed: { heap_used_bytes: 9, duration_ms: 80, retained: 32 } });
     vi.advanceTimersByTime(60_000);
     expect(rows).toHaveLength(3);
+  } finally {
+    sampler.dispose();
+  }
+});
+
+it('reports only the delay beyond the 100 ms timer period as event loop lag', () => {
+  const timerIntervals = { enable: vi.fn(() => true), disable: vi.fn(() => true), reset: vi.fn(), percentile: vi.fn(() => 0) };
+  const { sampler, rows } = fixture(timerIntervals);
+  try {
+    timerIntervals.percentile.mockReturnValue(101_122_047);
+    sampler.start();
+    timerIntervals.percentile.mockReturnValue(493_000_000);
+    vi.advanceTimersByTime(299_000);
+    timerIntervals.percentile.mockReturnValue(99_600_000);
+    vi.advanceTimersByTime(300_000);
+    expect(rows.map(row => row['event_loop_p99_ms'])).toEqual([1, 393, 0]);
+    expect(timerIntervals.percentile).toHaveBeenCalledWith(99);
+    expect(timerIntervals.reset).toHaveBeenCalledTimes(3);
   } finally {
     sampler.dispose();
   }

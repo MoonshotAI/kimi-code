@@ -1,10 +1,12 @@
 import { constants, monitorEventLoopDelay, performance, PerformanceObserver } from 'node:perf_hooks';
+import type { IntervalHistogram } from 'node:perf_hooks';
 import { getHeapStatistics } from 'node:v8';
 import type { IAppendLogStore, ILogService } from '@moonshot-ai/agent-core-v2';
 import type { EngineMemory } from '@moonshot-ai/agent-core-v2/app/diagnostics/engineMemory';
 
 const MINUTE = 60_000;
 const GC_WINDOW = 32;
+const LAG_TIMER_PERIOD_MS = 100;
 
 interface SamplerOptions {
   readonly source: Pick<EngineMemory, 'snapshot' | 'dispose'>;
@@ -12,6 +14,7 @@ interface SamplerOptions {
   readonly log: Pick<ILogService, 'info'>;
   readonly memory?: () => NodeJS.MemoryUsage;
   readonly heapLimit?: () => number;
+  readonly timerIntervals?: Pick<IntervalHistogram, 'enable' | 'disable' | 'percentile' | 'reset'>;
 }
 
 interface GcReading {
@@ -26,7 +29,7 @@ function count(value: number): number {
 export class EngineMemorySampler {
   private timer?: NodeJS.Timeout;
   private closed = false;
-  private readonly lag = monitorEventLoopDelay({ resolution: 100 });
+  private readonly timerIntervals: NonNullable<SamplerOptions['timerIntervals']>;
   private readonly gc = new PerformanceObserver(list => {
     for (const entry of list.getEntries()) {
       if ('detail' in entry && entry.detail && typeof entry.detail === 'object' &&
@@ -46,11 +49,12 @@ export class EngineMemorySampler {
   constructor(private readonly options: SamplerOptions) {
     this.memory = options.memory ?? process.memoryUsage;
     this.heapLimit = options.heapLimit ?? (() => getHeapStatistics().heap_size_limit);
+    this.timerIntervals = options.timerIntervals ?? monitorEventLoopDelay({ resolution: LAG_TIMER_PERIOD_MS });
   }
 
   start(): void {
     if (this.timer || this.closed) return;
-    this.lag.enable();
+    this.timerIntervals.enable();
     this.gc.observe({ entryTypes: ['gc'] });
     this.tick(true);
     this.schedule();
@@ -101,8 +105,8 @@ export class EngineMemorySampler {
     }
     const engine = read(() => this.options.source.snapshot());
     const last = this.recent[(this.gcCount - 1) % GC_WINDOW];
-    const lag = read(() => Math.round(this.lag.percentile(99) / 1e6));
-    read(() => this.lag.reset());
+    const lag = read(() => Math.max(0, Math.round(this.timerIntervals.percentile(99) / 1e6 - LAG_TIMER_PERIOD_MS)));
+    read(() => this.timerIntervals.reset());
     read(() => this.options.log.info('engine.memory', {
       schema_version: 1,
       pid: process.pid,
@@ -143,7 +147,7 @@ export class EngineMemorySampler {
     this.closed = true;
     clearTimeout(this.timer);
     this.gc.disconnect();
-    this.lag.disable();
+    this.timerIntervals.disable();
     this.recent.length = 0;
     this.options.source.dispose();
   }
