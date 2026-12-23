@@ -8,6 +8,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { ensureRgPath, type RgProbe } from '#/os/backends/node-local/tools/rgLocator';
 import { type PathClass } from '#/tool/path-access';
 import {
+  prepareNativeTool,
   runNativeTool,
   type NativeToolRunResult,
 } from '../../../../tools/fixtures/execute-tool';
@@ -504,6 +505,25 @@ describe('GlobTool', () => {
     expect(result.output).toContain('src/a.ts');
     expect(result.output).not.toContain('.env');
     expect(result.output).toContain('Filtered 1 sensitive file');
+  });
+
+  it('says that only sensitive files matched instead of claiming that nothing did', async () => {
+    const exec = execReturning('/workspace/.env\n/workspace/app/.env.production\n');
+    const { tool } = makeTool(workspace, { exec });
+
+    const result = await execute(tool, { pattern: '**/.env*' });
+
+    expect(result.output).toBe('No non-sensitive matches found (2 sensitive file(s) filtered).');
+  });
+
+  it('applies a permission rule to the pattern that the model searches for', async () => {
+    const { tool } = makeTool(workspace);
+    const preparation = await prepareNativeTool(tool, { pattern: 'src/**/*.ts' });
+    if (preparation === undefined) throw new TypeError('expected runnable preparation');
+
+    expect(preparation.prepared.matchesRule?.('src/**')).toBe(true);
+    expect(preparation.prepared.matchesRule?.('docs/**')).toBe(false);
+    expect(preparation.prepared.matchesRule?.('!src/**')).toBe(false);
   });
 
   it('surfaces the raw spawn error when rg cannot be spawned', async () => {

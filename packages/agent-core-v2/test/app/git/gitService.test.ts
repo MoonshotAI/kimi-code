@@ -24,7 +24,7 @@ import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
 import { resolveProgramPath } from '#/environment/programPath';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
-import { IHostProcessService } from '#/os/interface/hostProcess';
+import { IHostProcessService, type IHostProcess } from '#/os/interface/hostProcess';
 import { IProjectInstanceManager, type ProjectInstanceChange } from '#/project/projectInstance/projectInstanceManager';
 import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment/environment';
 import { Event } from '#/_base/event';
@@ -567,6 +567,29 @@ describe('GitService', () => {
       expect(status.pull_request_error).toBe('error' in expected ? expected.error : undefined);
     });
 
+    it('stops a gh that does not answer and says that it timed out', async () => {
+      writeFileSync(join(repo, 'a.txt'), 'hello\n');
+      commitAll('init');
+      installGh('');
+      const realSpawn = HostProcessService.prototype.spawn;
+      const started = deferred<IHostProcess>();
+      vi.spyOn(HostProcessService.prototype, 'spawn').mockImplementation(async function (this: HostProcessService, program, args, options) {
+        if (args?.[0] !== 'pr') return realSpawn.call(this, program, args, options);
+        const hanging = await realSpawn.call(this, process.execPath, ['-e', 'setInterval(() => {}, 1000)'], options);
+        started.resolve(hanging);
+        return hanging;
+      });
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      onTestFinished(() => { vi.useRealTimers(); });
+
+      const lookup = service.pullRequestLookup(repo);
+      const hanging = await started.promise;
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      await expect(lookup).resolves.toEqual({ pullRequest: null, status: 'failed', error: 'gh pr view timed out' });
+      await expect(hanging.wait()).resolves.not.toBe(0);
+    });
+
     it('reports an unavailable lookup when gh is not installed and none on a detached HEAD', async () => {
       writeFileSync(join(repo, 'a.txt'), 'hello\n');
       commitAll('init');
@@ -776,6 +799,27 @@ describe('GitService', () => {
 
       const result = await service.diff(repo, 'b.txt', join(repo, 'b.txt'));
       expect(result.diff).toContain('+brand new');
+    });
+
+    it.each([
+      { command: 'status', edited: true },
+      { command: 'diff-index', edited: true },
+      { command: 'rev-parse', edited: true },
+      { command: 'diff', edited: false },
+    ])('says what git answered when "git $command" fails instead of showing an empty diff', async ({ command, edited }) => {
+      writeFileSync(join(repo, 'a.txt'), 'line1\n');
+      commitAll('init');
+      const file = edited ? 'a.txt' : 'new.txt';
+      writeFileSync(join(repo, file), 'changed\n');
+      const realSpawn = HostProcessService.prototype.spawn;
+      vi.spyOn(HostProcessService.prototype, 'spawn').mockImplementation(function (this: HostProcessService, program, args, options) {
+        return realSpawn.call(this, program, args?.[0] === command ? [command, '--no-such-option'] : args, options);
+      });
+
+      await expect(service.diff(repo, file, join(repo, file))).rejects.toMatchObject({
+        code: ErrorCodes.FS_GIT_UNAVAILABLE,
+        message: expect.stringMatching(/^git unavailable at .+: .+/s),
+      });
     });
 
     it('throws FS_PATH_NOT_FOUND for a missing path', async () => {

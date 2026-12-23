@@ -1079,6 +1079,115 @@ describe('WorkspaceFsService.search', () => {
   });
 });
 
+describe('WorkspaceFsService requests about files', () => {
+  it('searches file names only inside include_globs and outside exclude_globs', async () => {
+    const fs = makeSession({ 'src/app.ts': '', 'src/app.test.ts': '', 'docs/app.md': '' }, emptyHandler);
+    const names = async (globs: { include_globs?: string[]; exclude_globs?: string[] }) =>
+      (await fs.search({ query: 'app', limit: 10, follow_gitignore: false, ...globs })).items.map((item) => item.path).toSorted();
+
+    expect(await names({})).toEqual(['docs/app.md', 'src/app.test.ts', 'src/app.ts']);
+    expect(await names({ include_globs: ['src/**'] })).toEqual(['src/app.test.ts', 'src/app.ts']);
+    expect(await names({ exclude_globs: ['**/*.test.ts', 'docs/**'] })).toEqual(['src/app.ts']);
+  });
+
+  it('suggests nothing for a query made of slashes', async () => {
+    const fs = makeSession({ 'src/app.ts': '' }, emptyHandler);
+    expect(await fs.suggest({ query: '//', limit: 10, follow_gitignore: false, show_hidden: false })).toEqual({ items: [], truncated: false });
+  });
+
+  it('lists names in descending order and says when the limit left some out', async () => {
+    const fs = makeSession({ 'a.txt': '', 'c/d.txt': '', 'e.txt': '' }, emptyHandler);
+    const request = { path: '.', depth: 1, limit: 10, show_hidden: false, follow_gitignore: false, include_git_status: false } as const;
+    const listed = async (options: { sort: 'name_desc' | 'type_first'; limit?: number }) => {
+      const { items, truncated } = await fs.list({ ...request, ...options });
+      return [items.map((item) => item.name), truncated];
+    };
+
+    expect(await listed({ sort: 'name_desc' })).toEqual([['e.txt', 'c', 'a.txt'], false]);
+    expect(await listed({ sort: 'type_first' })).toEqual([['c', 'a.txt', 'e.txt'], false]);
+    expect(await listed({ sort: 'name_desc', limit: 2 })).toEqual([['e.txt', 'c'], true]);
+  });
+
+  it('refuses to read a missing file, a file over 10 MB and an empty path', async () => {
+    const fs = makeSession({ 'fits.bin': Buffer.alloc(10 * 1024 * 1024, 'a'), 'big.bin': Buffer.alloc(10 * 1024 * 1024 + 1, 'a') }, emptyHandler);
+    const read = (path: string) => fs.read({ path, offset: 0, length: 4, encoding: 'auto' });
+
+    expect(await read('fits.bin')).toMatchObject({ content: 'aaaa', size: 10 * 1024 * 1024, truncated: true });
+    await expect(read('big.bin')).rejects.toMatchObject({ code: 'fs.too_large', details: { path: 'big.bin', size: 10 * 1024 * 1024 + 1 } });
+    await expect(read('missing.txt')).rejects.toMatchObject({ code: 'fs.path_not_found', details: { path: 'missing.txt' } });
+    await expect(read('')).rejects.toMatchObject({ code: 'fs.path_escapes' });
+  });
+
+  it('says why a folder could not be created', async () => {
+    const backend = fakeFs({ 'notes.txt': '' });
+    const failures: Record<string, HostFsError> = {
+      '/repo/missing/new': new HostFsError('os.fs.not_found', 'mkdir failed'),
+      '/repo/notes.txt/new': new HostFsError('os.fs.not_directory', 'mkdir failed'),
+      '/repo/locked/new': new HostFsError('os.fs.permission_denied', 'permission denied'),
+    };
+    backend.mkdir = async (path) => {
+      throw failures[path]!;
+    };
+    const fs = makeRemoteWalkSession(backend);
+
+    await expect(fs.mkdir({ path: 'missing/new', recursive: false })).rejects.toMatchObject({ code: 'fs.path_not_found', message: 'parent not found: missing/new' });
+    await expect(fs.mkdir({ path: 'notes.txt/new', recursive: false })).rejects.toMatchObject({ code: 'fs.path_not_found', message: 'parent not found: notes.txt/new' });
+    await expect(fs.mkdir({ path: 'locked/new', recursive: false })).rejects.toMatchObject({ code: 'os.fs.permission_denied', message: 'permission denied' });
+  });
+
+  it('lists the folders it can and gives each other path its own reason', async () => {
+    const backend = fakeFs({ 'src/a.ts': '', 'src/b.ts': '', 'huge/a.ts': '', 'notes.txt': '' });
+    const readdir = backend.readdir.bind(backend);
+    backend.readdir = async (path) => {
+      if (path === '/repo/huge') throw new HostFsError('os.fs.directory_too_large', 'too many entries in /repo/huge');
+      return readdir(path);
+    };
+    const fs = makeRemoteWalkSession(backend);
+    const listed = await fs.listMany({ paths: ['src', 'notes.txt', 'huge', 'gone'], depth: 1, limit: 1, show_hidden: false, follow_gitignore: false, sort: 'name_asc', include_git_status: false });
+
+    expect(Object.entries(listed.results).map(([path, items]) => [path, items.map((item) => item.name)])).toEqual([['src', ['a.ts']]]);
+    expect(listed.truncated_paths).toEqual(['src']);
+    expect(listed.partial_errors).toEqual({
+      'notes.txt': { code: 40409, msg: 'path not found: notes.txt' },
+      gone: { code: 40409, msg: 'path not found: gone' },
+      huge: { code: 41303, msg: 'too many entries in /repo/huge' },
+    });
+  });
+
+  it('searches the readable files when one of them cannot be read', async () => {
+    const backend = fakeFs({ 'a.txt': 'hello a', 'locked.txt': 'hello locked', 'z.txt': 'hello z' });
+    const readText = backend.readText.bind(backend);
+    backend.readText = async (path, options) => {
+      if (path === '/repo/locked.txt') throw new HostFsError('os.fs.permission_denied', 'permission denied');
+      return readText(path, options);
+    };
+    const result = await makeRemoteWalkSession(backend).grep(WALK_GREP_REQUEST);
+    expect(result.files.map((file) => file.path)).toEqual(['a.txt', 'z.txt']);
+  });
+
+  it('keeps git status and diffs of a selected root inside that root', async () => {
+    const asked: string[] = [];
+    const git: IGitService = {
+      ...defaultGitStub(),
+      status: async (cwd) => {
+        asked.push(`status ${cwd}`);
+        return { branch: 'main', ahead: 0, behind: 0, entries: {}, additions: 0, deletions: 0, pullRequest: null };
+      },
+      diff: async (cwd, rel) => {
+        asked.push(`diff ${cwd} ${rel}`);
+        return { path: rel, diff: '', truncated: false };
+      },
+    };
+    const fs = makeSession({ 'app/a.ts': '', 'lib/b.ts': '' }, emptyHandler, [], git);
+
+    await expect(fs.gitStatus({ root: 'app', paths: ['a.ts', '../lib/b.ts'] })).rejects.toMatchObject({ code: 'fs.path_escapes', details: { path: '../lib/b.ts' } });
+    await expect(fs.diff({ root: 'app', path: '../lib/b.ts' })).rejects.toMatchObject({ code: 'fs.path_escapes', details: { path: '../lib/b.ts' } });
+    expect(asked).toEqual([]);
+    await fs.diff({ root: 'app', path: 'a.ts' });
+    expect(asked).toEqual(['diff /repo/app a.ts']);
+  });
+});
+
 describe('WorkspaceFsService.suggest', () => {
   function rgLinesHandler(lines: readonly string[], captured?: string[][]): RunHandler {
     return (args) => {
@@ -3222,6 +3331,82 @@ describe('WorkspaceFsService.suggest', () => {
 });
 
 describe('WorkspaceFsService.grep', () => {
+  const rgMissing = (args: readonly string[]) => ({ stdout: '', exitCode: args[1] === '--version' ? 1 : 0 });
+  const FOUND = {
+    'src/a.txt': 'one\nhello alpha\ntwo\nthree\nfour\nhello beta\nfive\n',
+    'src/b.txt': 'hello gamma\n',
+    'src/b.test.txt': 'hello test\n',
+    'docs/c.txt': 'hello delta\n',
+  };
+  const rgLine = (type: 'begin' | 'context' | 'match' | 'end', path: string, line?: number, text?: string) => JSON.stringify({
+    type,
+    data: { path: { text: path }, ...(text === undefined ? {} : { lines: { text: `${text}\n` }, line_number: line }), ...(type === 'match' ? { submatches: [{ start: text!.indexOf('hello'), end: 5 }] } : {}) },
+  });
+
+  it.each(['ripgrep', 'the built-in search'])('finds the lines inside the given globs and shows what surrounds them, with %s', async (backend) => {
+    const calls: string[][] = [];
+    const fs = makeSession({ ...FOUND, 'src/a.txt': 'one\nthen hello alpha\ntwo\n', 'src/b.txt': 'hello gamma' }, (args) => {
+      if (backend !== 'ripgrep') return rgMissing(args);
+      if (args[1] === '--version') return { stdout: 'ripgrep 15.0.0', exitCode: 0 };
+      calls.push([...args]);
+      return {
+        stdout: [
+          rgLine('begin', 'src/a.txt'),
+          rgLine('context', 'src/a.txt', 1, 'one'),
+          rgLine('match', 'src/a.txt', 2, 'then hello alpha'),
+          rgLine('context', 'src/a.txt', 3, 'two'),
+          rgLine('end', 'src/a.txt'),
+          rgLine('begin', 'src/b.txt'),
+          rgLine('match', 'src/b.txt', 1, 'hello gamma'),
+          rgLine('end', 'src/b.txt'),
+          '{"type":"summary","data":{"stats":{"matches":2}}}\n',
+        ].join('\n'),
+        exitCode: 0,
+      };
+    });
+
+    const result = await fs.grep({ ...WALK_GREP_REQUEST, context_lines: 1, include_globs: ['src/**'], exclude_globs: ['**/*.test.txt'] });
+
+    expect(result).toMatchObject({ files_scanned: 2, truncated: false });
+    expect(result.files).toEqual([
+      { path: 'src/a.txt', matches: [{ line: 2, col: 6, text: 'then hello alpha', before: ['one'], after: ['two'] }] },
+      { path: 'src/b.txt', matches: [{ line: 1, col: 1, text: 'hello gamma', before: [], after: [] }] },
+    ]);
+    expect(calls.map((args) => args.slice(1))).toEqual(backend !== 'ripgrep' ? [] : [
+      ['--json', '--context', '1', '--fixed-strings', '--no-ignore', '--glob', 'src/**', '--glob', '!**/*.test.txt', '--max-count', '50', 'hello', '.'],
+    ]);
+  });
+
+  it.each(['ripgrep', 'the built-in search'])('stops at each limit and says when results are missing, with %s', async (backend) => {
+    const fs = makeSession({ 'a.txt': FOUND['src/a.txt'], 'b.txt': FOUND['src/b.txt'] }, (args) => {
+      if (backend !== 'ripgrep') return rgMissing(args);
+      if (args[1] === '--version') return { stdout: 'ripgrep 15.0.0', exitCode: 0 };
+      return {
+        stdout: [
+          rgLine('begin', 'a.txt'),
+          rgLine('match', 'a.txt', 2, 'hello alpha'),
+          rgLine('match', 'a.txt', 6, 'hello beta'),
+          rgLine('end', 'a.txt'),
+          rgLine('begin', 'b.txt'),
+          rgLine('match', 'b.txt', 1, 'hello gamma'),
+          rgLine('end', 'b.txt'),
+          '',
+        ].join('\n'),
+        exitCode: 0,
+      };
+    });
+    const found = async (limits: Partial<typeof WALK_GREP_REQUEST>) => {
+      const result = await fs.grep({ ...WALK_GREP_REQUEST, ...limits });
+      return [result.files.map((file) => [file.path, ...file.matches.map((match) => match.text)]), result.truncated];
+    };
+
+    expect(await found({})).toEqual([[['a.txt', 'hello alpha', 'hello beta'], ['b.txt', 'hello gamma']], false]);
+    expect(await found({ max_total_matches: 1 })).toEqual([[['a.txt', 'hello alpha']], true]);
+    expect(await found({ max_total_matches: 2 })).toEqual([[['a.txt', 'hello alpha', 'hello beta']], true]);
+    expect(await found({ max_files: 1 })).toEqual([[['a.txt', 'hello alpha', 'hello beta']], true]);
+    expect(await found({ max_matches_per_file: 1 })).toEqual([[['a.txt', 'hello alpha'], ['b.txt', 'hello gamma']], false]);
+  });
+
   it('falls back to the node implementation when rg is unavailable', async () => {
     const events: Array<{ event: string; properties: Record<string, unknown> }> = [];
     const fs = makeSession(
