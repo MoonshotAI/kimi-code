@@ -70,6 +70,16 @@ jobs:
       - name: Download the Electron binary before parallel cases start it
         if: runner.os == 'macOS'
         run: pnpm --filter kimi-code-app exec node -e "require('electron')"
+      # Windows runner 的 TEMP 默认在 C:，那是网络托管盘，负载下单次落盘会卡到一秒以上，同一时刻本地的 D: 不会。
+      # E2E 的 Windows 作业因此早就把临时目录放在 D:（见 e2e.yml）。D: 默认不生成 8.3 短名，测短名路径的用例需要，这里打开。
+      - name: Keep temporary files on the local disk
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $tmp = Join-Path $env:RUNNER_TEMP 'tmp'
+          fsutil 8dot3name set $tmp.Substring(0, 2) 0
+          New-Item -ItemType Directory -Force $tmp | Out-Null
+          Add-Content -Path $env:GITHUB_ENV -Value "TEMP=$tmp", "TMP=$tmp"
       # 三个系统都用 pwsh 跑同一段命令。Windows 上不用 Git Bash：它会把 GNU tar 等工具排到 PATH 最前面，和用户的 Windows 环境不一样。
       # 填了 node 时加两个 Node 开关，抵消新版 Node 两处只影响测试环境的变化：
       # Node 25 起默认开启 Web Storage，Vitest 4 的 jsdom 环境就不再换上 jsdom 的 localStorage（Vitest 5 才修，见 vitest-dev/vitest#10867）；

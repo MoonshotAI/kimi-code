@@ -757,7 +757,7 @@ interface VerbSignatures {
   editGlobalInstructions(previous: string, draft: string, action: 'save' | 'discard'): Promise<void>;
   setSubagentModel(name: string): Promise<void>;
   setThinkingEffort(effort: string): Promise<void>;
-  installPlugin(name: string): Promise<void>;
+  installPlugin(name: string, options?: InstallPluginOptions): Promise<void>;
   setPluginEnabled(name: string, enabled: boolean): Promise<void>;
   uninstallPlugin(name: string): Promise<void>;
   authorizeMcp(server: string): Promise<void>;
@@ -827,6 +827,10 @@ export interface SecondClientDriver extends SecondClient {
   frame(): Promise<Frame>;
   describe(): Promise<string>;
   close(): Promise<void>;
+}
+
+export interface InstallPluginOptions {
+  readonly asksToAuthorize?: string;
 }
 
 export type Diagnostic = { readonly name: string; readonly body: string } | { readonly name: string; readonly path: string };
