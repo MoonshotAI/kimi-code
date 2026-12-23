@@ -5,8 +5,10 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   acpBlocksToContentParts,
   acpMcpServersToConfigRecord,
+  displayBlockToAcpContent,
   materializePromptImageParts,
 } from '../src/convert';
+import { inferToolKind } from '../src/events-map';
 import { solidPng, solidPngBase64 } from './_helpers/png';
 
 describe('acpMcpServersToConfigRecord', () => {
@@ -83,6 +85,51 @@ describe('acpBlocksToContentParts', () => {
       },
       { type: 'text', text: '<resource uri="memory://note/1">remember this</resource>' },
     ]);
+  });
+});
+
+describe('prompt blocks an editor can send', () => {
+  it('keeps the text around an audio clip and a binary attachment and leaves both out', () => {
+    expect(
+      acpBlocksToContentParts([
+        { type: 'text', text: 'before' },
+        { type: 'audio', mimeType: 'audio/wav', data: 'AAAA' },
+        { type: 'resource', resource: { uri: 'file:///tmp/a.bin', mimeType: 'application/octet-stream', blob: 'AAAA' } },
+        { type: 'text', text: 'after' },
+      ]),
+    ).toEqual([
+      { type: 'text', text: 'before' },
+      { type: 'text', text: 'after' },
+    ]);
+  });
+
+  it.each([
+    ['a file on a network share', 'file://server/share/notes.md#L3-L5', '//server/share/notes.md:3-5'],
+    ['a file on a Windows drive', 'file:///C:/work/a%20b.ts?lines=7', 'C:/work/a b.ts:7'],
+    ['a file with a broken escape', 'file:///tmp/%E0%A4%A', '<resource_link uri="file:///tmp/%E0%A4%A" name="link" />'],
+    ['something that is not a URL', 'notes & more', '<resource_link uri="notes &amp; more" name="link" />'],
+  ])('names %s so that the model can open it', (_what, uri, text) => {
+    expect(acpBlocksToContentParts([{ type: 'resource_link', uri, name: 'link' }])).toEqual([{ type: 'text', text }]);
+  });
+
+  it('shows a file write with both versions as a diff, and one without them as no content', () => {
+    const write = { kind: 'file_io', operation: 'write', path: 'src/a.ts' } as const;
+    expect(displayBlockToAcpContent({ ...write, before: 'old', after: 'new' })).toEqual({ type: 'diff', path: 'src/a.ts', oldText: 'old', newText: 'new' });
+    expect(displayBlockToAcpContent(write)).toBeNull();
+  });
+});
+
+describe('inferToolKind', () => {
+  it.each([
+    ['Read', 'read'],
+    ['Grep', 'read'],
+    ['Edit', 'edit'],
+    ['Bash', 'execute'],
+    ['WebFetch', 'fetch'],
+    ['WebSearch', 'fetch'],
+    ['mcp__notes__find', 'other'],
+  ])('files %s under %s so that the editor picks the right icon', (name, kind) => {
+    expect(inferToolKind(name)).toBe(kind);
   });
 });
 

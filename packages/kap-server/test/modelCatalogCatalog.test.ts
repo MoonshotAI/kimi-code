@@ -543,6 +543,13 @@ describe('server-v2 /api/v1 catalog browse + import endpoints', () => {
     expect(body.code).toBe(40003);
   });
 
+  it('asks which catalog entry to import when none is named', async () => {
+    await boot();
+    const { body } = await postJson('/api/v1/providers:import_catalog', { api_key: 'sk-unused' });
+    expect(body).toMatchObject({ code: 40001, msg: 'catalog_id is required for :import_catalog', data: null });
+    expect(await readConfigToml()).toEqual({});
+  });
+
   it('answers 40417 when importing an unknown catalog id', async () => {
     await boot();
     const { body } = await postJson('/api/v1/providers:import_catalog', {

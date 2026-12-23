@@ -470,6 +470,8 @@ describe('server-v2 /api/v1 plugins', () => {
     expect(broken).toMatchObject({ state: 'error', has_errors: true });
     expect(broken?.diagnostics?.[0]?.severity).toBe('error');
     expect(broken?.diagnostics?.[0]?.message).toContain('Failed to parse');
+    const detail = await call<{ diagnostics: unknown }>('GET', '/api/v1/plugins/demo-plugin');
+    expect(detail.body.data.diagnostics).toEqual(broken?.diagnostics);
 
     await writeFile(installedManifest, originalManifest, 'utf8');
     expect((await call('POST', '/api/v1/plugins:reload')).body.code).toBe(0);

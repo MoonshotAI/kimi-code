@@ -87,10 +87,7 @@ function options(setup: PanelSetup, record: (action: string) => void = vi.fn()):
 }
 
 async function expectSameAsLines(setup: PanelSetup, steps: readonly Step[] = []): Promise<readonly string[]> {
-  const expectedTexts =
-    setup.rows === undefined
-      ? ['Worktrees', '↑↓ navigate · Enter open', 'fix-login']
-      : ['Worktrees', '↑↓ navigate · Enter open'];
+  const expectedTexts = setup.rows === undefined ? ['Worktrees', 'fix-login'] : ['Worktrees'];
   await expectDrawnByElements(new WorktreePanelComponent(options(setup)), expectedTexts, WIDE);
   return expectSameBothWays<string>(
     (record, linesOnly) => {
@@ -193,7 +190,7 @@ describe('WorktreePanelComponent on the new host', () => {
     ]);
   });
 
-  it('ends a cut hint with one …, where the lines end it with ..., and keeps the end of a long path', async () => {
+  it('wraps the hint, where the lines cut it, and keeps the end of a long path', async () => {
     const shown = await Promise.all(
       [true, false].map((linesOnly) => {
         const all = options({});
@@ -204,7 +201,7 @@ describe('WorktreePanelComponent on the new host', () => {
       const [before, after] = shown.map((screen) =>
         screen.vt
           .getViewport()
-          .filter((row) => row.includes('navigate') || row.includes('fix-login'))
+          .filter((row) => /navigate|Esc cancel|fix-login/.test(row))
           .map((row) => row.trimEnd()),
       );
       expect(before).toEqual([
@@ -213,7 +210,8 @@ describe('WorktreePanelComponent on the new host', () => {
         '  ….kimi-code/worktrees/wd_repo/fix-login  2 / 4',
       ]);
       expect(after).toEqual([
-        '  ↑↓ navigate · Enter open · Ctrl+N new · Ctrl+X…',
+        '  ↑↓ navigate · Enter open · Ctrl+N new ·',
+        '  Ctrl+X delete · Esc cancel',
         '   ❯ fix-login  detached abc1234 ← current       ┃',
         '  ….kimi-code/worktrees/wd_repo/fix-login  2 / 4',
       ]);

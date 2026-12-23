@@ -1067,6 +1067,64 @@ describe('runUpdatePreflight', () => {
     expect(mocks.spawn).not.toHaveBeenCalled();
   });
 
+  it('installs a newer release in the background although the cached one failed twice', async () => {
+    mocks.readUpdateCache.mockResolvedValue(cacheWith('0.5.0'));
+    mocks.readUpdateInstallState.mockResolvedValue(installState({
+      lastFailure: { version: '0.5.0', failedAt: '2026-04-23T08:00:00.000Z', attempts: 2 },
+    }));
+    mocks.refreshUpdateCache.mockResolvedValue(cacheWith('0.5.1'));
+    mocks.detectInstallSource.mockResolvedValue('npm-global');
+    mockSpawnExit(0);
+    const { options } = captureOutput();
+
+    await expect(runUpdatePreflight('0.4.0', options)).resolves.toBe('continue');
+
+    expect(mocks.spawn).toHaveBeenCalledExactlyOnceWith(
+      expect.any(String),
+      npmArgs('0.5.1'),
+      expect.objectContaining({ detached: true }),
+    );
+    expect(promptForInstallChoice).not.toHaveBeenCalled();
+  });
+
+  it('prompts with the cached release when the check for a newer one fails', async () => {
+    disableAutoInstall();
+    mocks.readUpdateCache.mockResolvedValue(cacheWith('0.5.0'));
+    mocks.refreshUpdateCache.mockRejectedValue(new Error('network is unreachable'));
+    mocks.detectInstallSource.mockResolvedValue('npm-global');
+    mocks.promptForInstallChoice.mockResolvedValue('skip');
+    const { options } = captureOutput();
+
+    await expect(runUpdatePreflight('0.4.0', options)).resolves.toBe('continue');
+
+    expect(promptForInstallChoice).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ plan: upgradePlan('latest', '0.5.0') }),
+    );
+  });
+
+  it.each([
+    { state: 'is still running', minutes: 30, installs: 0 },
+    { state: 'was started more than six hours ago', minutes: 361, installs: 1 },
+  ])('starts $installs further npm installs when one $state', async ({ minutes, installs }) => {
+    mocks.readUpdateCache.mockResolvedValue(cacheWith('0.5.0'));
+    mocks.readUpdateInstallState.mockResolvedValue(installState({
+      active: {
+        version: '0.5.0',
+        source: 'npm-global',
+        startedAt: new Date(Date.now() - minutes * 60_000).toISOString(),
+      },
+    }));
+    mocks.refreshUpdateCache.mockResolvedValue(cacheWith('0.5.0'));
+    mocks.detectInstallSource.mockResolvedValue('npm-global');
+    mockSpawnExit(0);
+    const { options } = captureOutput();
+
+    await expect(runUpdatePreflight('0.4.0', options)).resolves.toBe('continue');
+
+    expect(mocks.spawn).toHaveBeenCalledTimes(installs);
+    expect(promptForInstallChoice).not.toHaveBeenCalled();
+  });
+
   it('shows a one-shot notice after a background update succeeds and the new version starts', async () => {
     mocks.readUpdateCache.mockResolvedValue(emptyUpdateCache());
     mocks.readUpdateInstallState.mockResolvedValue(installState({
@@ -1637,6 +1695,62 @@ describe('runForcedUpgradePreflight', () => {
     expect(track).toHaveBeenCalledWith('forced_upgrade_state_changed', expect.objectContaining({
       error_class: 'target_below_minimum',
     }));
+  });
+
+  it('explains a failed update check, checks again on retry and then upgrades', async () => {
+    mocks.refreshUpdateCache.mockRejectedValueOnce(new Error('network is unreachable'));
+    mocks.promptForForcedUpgradeChoice.mockResolvedValue('install');
+    mockSpawnExit(0);
+    const { stdout, options } = captureOutput();
+
+    await expect(runForcedUpgradePreflight('0.5.0', options)).resolves.toBe('exit');
+
+    expect(mocks.promptForForcedUpgradeChoice.mock.calls.map(([shown]) => shown as unknown)).toEqual([
+      expect.objectContaining({ error: 'Failed to check for updates: network is unreachable', targetVersion: undefined, canInstall: true }),
+      expect.objectContaining({ error: undefined, targetVersion: '0.6.0', canInstall: true }),
+    ]);
+    expect(mocks.spawn).toHaveBeenCalledOnce();
+    expect(stdout).toEqual(['Updated @moonshot-ai/kimi-code to 0.6.0. Restart the CLI to use the new version.\n']);
+  });
+
+  it('tells when the required version is not out yet and lets the user leave', async () => {
+    mocks.refreshUpdateCache.mockResolvedValue(cacheWith('0.5.0'));
+    mocks.promptForForcedUpgradeChoice.mockResolvedValue('exit');
+
+    await expect(runForcedUpgradePreflight('0.5.0', { isTTY: true })).resolves.toBe('interrupt');
+
+    expect(mocks.promptForForcedUpgradeChoice).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      error: 'Version 0.6.0 or newer is not available in the latest channel yet.',
+      targetVersion: undefined,
+    }));
+    expect(mocks.spawn).not.toHaveBeenCalled();
+  });
+
+  it('shows why the installation failed instead of claiming success', async () => {
+    mocks.promptForForcedUpgradeChoice.mockResolvedValueOnce('install').mockResolvedValueOnce('skip');
+    mockSpawnExit(9);
+    const { stdout, options } = captureOutput();
+
+    await expect(runForcedUpgradePreflight('0.5.0', options)).resolves.toBe('skip-passive');
+
+    expect(mocks.promptForForcedUpgradeChoice).toHaveBeenLastCalledWith(expect.objectContaining({
+      error: 'Failed to install @moonshot-ai/kimi-code@0.6.0: update install exited with code 9',
+      targetVersion: '0.6.0',
+      canInstall: true,
+    }));
+    expect(mocks.spawn).toHaveBeenCalledOnce();
+    expect(stdout).toEqual([]);
+  });
+
+  it('prints the command to run when a Homebrew installation has to be upgraded by hand', async () => {
+    mocks.detectInstallSource.mockResolvedValue('homebrew');
+    const { stdout, options } = captureOutput();
+
+    await expect(runForcedUpgradePreflight('0.5.0', options)).resolves.toBe('skip-passive');
+
+    expect(stdout.join('')).toContain('To update manually, run: brew upgrade kimi-code\n');
+    expect(mocks.promptForForcedUpgradeChoice).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ canInstall: false }));
+    expect(mocks.spawn).not.toHaveBeenCalled();
   });
 
   it('ignores the global minimum on stable when no channel minimum is configured', async () => {

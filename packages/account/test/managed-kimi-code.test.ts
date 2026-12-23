@@ -681,6 +681,47 @@ describe('provisionManagedKimiCodeConfig', () => {
     ).rejects.toThrow(/positive limit\.context/);
   });
 
+  it('skips listed models without an id and refuses an answer without a list', async () => {
+    const list = (body: unknown) => fetchManagedKimiCodeModels({
+      accessToken: 'tok',
+      baseUrl: 'https://api.example.test/coding/v1',
+      fetchImpl: async () => Response.json(body),
+    });
+
+    await expect(
+      list({ data: [null, { limit: { context: 1 } }, { id: '' }, { id: 'kimi-k3', limit: { context: 1024 } }] }),
+    ).resolves.toEqual([expect.objectContaining({ id: 'kimi-k3', contextLength: 1024 })]);
+    await expect(list({ models: [] })).rejects.toThrow(
+      'Unexpected models response for https://api.example.test/coding/v1.',
+    );
+  });
+
+  it.each([
+    { name: 'the CLI', signOut: applyManagedKimiCodeLogoutConfig },
+    { name: 'the engine', signOut: clearManagedKimiCodeConfig },
+  ])('leaves no empty web service settings behind when $name signs out', ({ signOut }) => {
+    const config: ManagedKimiConfigShape = {
+      providers: { [KIMI_CODE_PROVIDER_NAME]: { type: 'kimi', apiKey: '' } },
+      services: { moonshotSearch: { baseUrl: 'https://a.test', apiKey: '' }, moonshotFetch: { baseUrl: 'https://b.test', apiKey: '' } },
+    };
+
+    signOut(config);
+
+    expect(config.providers).toEqual({});
+    expect(config.services).toBeUndefined();
+  });
+
+  it('forgets a default provider that signing out removes', () => {
+    const config: ManagedKimiConfigShape = {
+      providers: { [KIMI_CODE_PROVIDER_NAME]: { type: 'kimi', apiKey: '' } },
+      defaultProvider: KIMI_CODE_PROVIDER_NAME,
+    };
+
+    applyManagedKimiCodeLogoutConfig(config);
+
+    expect(config['defaultProvider']).toBeUndefined();
+  });
+
   it('surfaces API error messages from model listing failures', async () => {
     const fetchImpl = vi.fn(
       async () =>

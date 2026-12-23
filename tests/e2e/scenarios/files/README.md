@@ -11,6 +11,7 @@
 | `another-project-root-sends-the-previewed-file` | 从项目配置导入目录，重启后在两个根里分别预览同名文件，重开面板后把选中项加入对话，按模型收到的路径读回正文 | #6154 功能地图缺口，CLI 2.10.1 项目目录导入 | 契约：导入后目录保留，原配置不回写。现状：切根关闭原预览，收起再打开面板保留选中内容。造景：同路径不同正文 |
 | `windows-pastes-an-image-and-reopens-it` | Windows 下用 Alt+V 粘贴图片，提问携带一张图片，重开追问时原图不丢失、不重复 | #6424 | 契约。造景：只在 GitHub 托管的临时 Windows 机器上用原生剪贴板 |
 | `search-results-lead-to-the-same-file-after-restart` | 按文件名和内容查找，重启后把筛选出的路径交给 Read 和 Edit。只改命中项，同名文件、其他目录及扩展名不同的文件保持原样 | #6417 的搜索文件能力，延伸 #6256 的重开后读改 | 契约。用 `ripgrep: true` 将开发依赖提供的真实 rg 放进场景独立的 PATH。忽略匹配顺序和系统路径分隔符，核对结果集合、重开后的调用标识、审批前后内容和相邻文件 |
+| `full-path-search-finds-files-and-keeps-deny-rules` | 模型用项目的完整路径或 `./` 开头搜索文件，能找到文件，`./` 只找这一层；配置里禁止搜索的文件夹，换成这两种写法仍被拒绝，拒绝结果里没有文件名 | #6859，修 bug #6110 | 契约。用 `ripgrep: true` 提供真实的 rg。工具结果里的拒绝原文是发给模型的文字，改了要同步 |
 | `read-and-edit` | 读一个文件、批准后编辑另一个：读到的内容进了下一次请求，编辑结果写到磁盘，界面上两张卡片都完成 | #5304，新 E2E 的第一个场景 | 契约。工具结果原文 `Replaced 1 occurrence in ...` 是发给模型的文字，改了要同步 |
 | `file-is-found-by-a-few-letters-in-any-case` | 在 `@` 后只敲文件名的几个字母、大小写和文件名不同，菜单仍给出这个文件，模型读到的就是它 | #6818 | 契约：查找不分大小写。造景：先发一条消息，理由同下一行。只在 TUI 上跑，其他面的驱动总是敲完整文件名 |
 | `mentioned-file-reaches-the-model` | 用户输入 `@` 从补全里选中工作区里的文件，模型请求里带着这个文件的引用（同名前缀的别的文件不带），模型按收到的路径读文件，读到的是这个文件的内容；重启后下一次请求里这条引用还在、只出现一次 | #5981，迁自旧 Desktop journey `composer-attachments`；#6012 加上按路径打开 | 契约：请求里有被选文件的路径、没有没选的文件，这个路径能打开它。现状：引用的写法各面不同（TUI `@src/beta.ts`，Desktop 和 Web `[beta.ts](src/beta.ts)`，ACP 编辑器发 `resource_link`、agent 转成绝对路径），场景只查路径，不查写法。造景：模型从用户消息里取出以 `src/beta.ts` 结尾的路径去读；回复随意；提及之前先发一条消息，因为 TUI 刚启动时加载完技能和插件命令会关掉已经打开的 `@` 菜单（产品现状，`mention()` 在 TUI 上要求本次启动后发过消息） |
@@ -25,6 +26,7 @@
 | `dropped-file-is-the-one-the-model-opens` | 把文件拖进输入框再发送，模型打开的正是这个文件 | #6818 | 契约。造景：经浏览器调试接口发出真实的拖拽事件 |
 | `file-links-in-a-reply-open-the-file` | 点回复里的文件链接，在对话旁打开对应文件；项目里的和 `~/` 开头的都能打开 | #6818 | 契约 |
 | `file-search-in-the-panel-opens-a-nested-file` | 在文件树里敲文件名的几个字母，还没展开的文件夹里的文件也能找到并打开；换个词再搜，打开的是新找到的那个 | #6818 | 契约 |
+| `file-tree-follows-gitignore-edits` | `.gitignore` 先忽略全部再放行一个文件夹时，文件树里能展开它并打开里面的文件；改 `.gitignore` 再放行一个，不重启，新会话的文件树里就能打开新放行的文件 | #6857，修 bug #6334 | 契约。造景：文件夹名和正文 |
 
 ## 不在这里
 
@@ -33,7 +35,7 @@
 - TUI 补全菜单的排序、同名文件显示完整路径、带空格的路径加引号、没有 `fd` 时的文件系统回退：`apps/kimi-code/test/tui/components/editor/file-mention-provider.test.ts`。
 - Desktop 和 Web 的提及标签怎么写进消息：`apps/desktop/tests/renderer/editor/model/mention-matrix.test.ts`。
 - ACP 的 `resource_link` 和内嵌资源怎么变成模型看到的文字：`packages/acp-server/test/convert.test.ts`。
-- 粘贴一大段文字后折叠成占位、发送时展开：没有场景。Desktop 和 Web 的折叠只在浏览器的粘贴事件里发生，驱动只按键和点击，造不出这个事件；两边的折叠和展开由 `apps/desktop/tests/renderer/editor/runtime/pasted-text-paste.test.ts` 和 `apps/kimi-code/test/tui/components/editor/custom-editor.test.ts` 覆盖。
+- 粘贴一大段文字后折叠成占位、发送时展开：TUI 见 `composer/folded-paste-reaches-the-model-in-full`。Desktop 和 Web 的折叠只在浏览器的粘贴事件里发生，本机驱动只按键和点击，造不出这个事件；`conversation/edited-paste-replaces-the-original-text` 在 GitHub 托管的机器上用系统剪贴板覆盖，折叠和展开的变体见 `apps/desktop/tests/renderer/editor/runtime/pasted-text-paste.test.ts`。
 - 模型没声明能看图时图片怎么处理：没有场景。现状是 TUI、Desktop、Web 的图片被引擎换成「不支持图片」的文字，ACP 的图片照样发给模型，两边不一致，等产品给出结论再定契约。
 
 ## 红了先看

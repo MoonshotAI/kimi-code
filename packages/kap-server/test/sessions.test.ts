@@ -82,6 +82,8 @@ import {
   type ScopeSeed,
 } from '@moonshot-ai/agent-core-v2';
 import { ISessionLockService } from '@moonshot-ai/agent-core-v2/persistence/interface/sessionLock';
+import { ISessionTakeoverService } from '@moonshot-ai/agent-core-v2/app/sessionTakeover/sessionTakeover';
+import { SessionLockService } from '@moonshot-ai/agent-core-v2/persistence/backends/node-fs/sessionLockService';
 import { IAtomicDocumentStore } from '@moonshot-ai/agent-core-v2/persistence/interface/atomicDocumentStore';
 import { drainSessionMetadataWrites } from '@moonshot-ai/agent-core-v2/session/sessionMetadata/sessionMetadataService';
 import { IHostProcessService, type IHostProcess } from '@moonshot-ai/agent-core-v2/os/interface/hostProcess';
@@ -1539,7 +1541,7 @@ describe('server-v2 /api/v1/sessions', () => {
       useQuotaResetCard: async () => ({ kind: 'error', message: 'unused' }),
       resolveTokenProvider: () => ({ getAccessToken: async () => 'test-token' }),
       getCachedAccessToken: async () => 'test-token',
-      getTelemetryIdentity: async () => null,
+      resolveIdentity: async () => null,
       getRegion: () => 'mainland-cn',
       getRegionAsync: async () => 'mainland-cn',
     };
@@ -2096,26 +2098,102 @@ describe('server-v2 /api/v1/sessions', () => {
     }
   });
 
-  it('takes over the session lock via :takeover', async () => {
+  it('takes over the session lock via negotiated :takeover action', async () => {
     const created = await postJson<SessionWire>('/api/v1/sessions', {
       metadata: { cwd: home as string },
     });
     const id = created.body.data.id;
-    const takeover = vi.spyOn(
-      (server as RunningServer).core.accessor.get(ISessionLockService),
-      'takeover',
-    );
+    const takeover = vi
+      .spyOn((server as RunningServer).core.accessor.get(ISessionTakeoverService), 'takeover')
+      .mockResolvedValueOnce({ status: 'accepted', sessionId: id })
+      .mockResolvedValueOnce({ status: 'declined', sessionId: id, reason: 'busy' });
     try {
-      const taken = await postJson<{ taken_over: boolean }>(`/api/v1/sessions/${id}:takeover`);
+      const taken = await postJson<{ taken_over: boolean; status: string }>(`/api/v1/sessions/${id}:takeover`);
       expect(taken.body.code).toBe(0);
-      expect(taken.body.data).toEqual({ taken_over: true });
-      expect(takeover).toHaveBeenCalledWith(id);
+      expect(taken.body.data).toEqual({ taken_over: true, status: 'accepted' });
+      expect(takeover).toHaveBeenCalledTimes(1);
+      expect(takeover.mock.calls[0]?.[0]).toBe(id);
+
+      const declined = await postJson<{
+        taken_over: boolean;
+        status: string;
+        reason?: string;
+      }>(`/api/v1/sessions/${id}:takeover`, { mode: 'graceful' });
+      expect(declined.body.code).toBe(0);
+      expect(declined.body.data).toMatchObject({ taken_over: false, status: 'declined', reason: 'busy' });
 
       const missing = await postJson<null>('/api/v1/sessions/sess_missing_takeover:takeover');
       expect(missing.body.code).toBe(40401);
-      expect(takeover).toHaveBeenCalledTimes(1);
+      expect(takeover).toHaveBeenCalledTimes(2);
     } finally {
       takeover.mockRestore();
+    }
+  });
+
+  it('passes kill_background mode and request_id through HTTP :takeover route without stripping', async () => {
+    const created = await postJson<SessionWire>('/api/v1/sessions', {
+      metadata: { cwd: home as string },
+    });
+    const id = created.body.data.id;
+    const takeover = vi
+      .spyOn((server as RunningServer).core.accessor.get(ISessionTakeoverService), 'takeover')
+      .mockResolvedValueOnce({ status: 'accepted', sessionId: id });
+    try {
+      const taken = await postJson<{ taken_over: boolean; status: string }>(`/api/v1/sessions/${id}:takeover`, {
+        mode: 'kill_background',
+        request_id: 'req-kill-bg-1',
+      });
+      expect(taken.body.code).toBe(0);
+      expect(taken.body.data).toEqual({ taken_over: true, status: 'accepted' });
+      expect(takeover).toHaveBeenCalledTimes(1);
+      expect(takeover.mock.calls[0]?.[0]).toBe(id);
+      expect(takeover.mock.calls[0]?.[1]).toMatchObject({ mode: 'kill_background', requestId: 'req-kill-bg-1' });
+    } finally {
+      takeover.mockRestore();
+    }
+  });
+
+  it('returns session_access without resuming, reports external holder without token, and strips token in HTTP 40931', async () => {
+    const created = await postJson<SessionWire>('/api/v1/sessions', {
+      metadata: { cwd: home as string },
+    });
+    const id = created.body.data.id;
+    const core = (server as RunningServer).core;
+    await core.accessor.get(ISessionManager).close(id);
+    expect(getLiveSessionById(core.accessor, id)).toBeUndefined();
+
+    type SessionWithAccess = SessionWire & { session_access?: { writable: boolean; holder?: { client_identity?: string } } };
+    const freeGet = await getJson<SessionWithAccess>(`/api/v1/sessions/${id}`);
+    expect(freeGet.status).toBe(200);
+    expect(freeGet.body.data.session_access).toBeDefined();
+    expect(freeGet.body.data.session_access?.writable).toBe(true);
+    expect(getLiveSessionById(core.accessor, id)).toBeUndefined();
+
+    const externalLocks = new SessionLockService(
+      {
+        homeDir: core.accessor.get(IBootstrapService).homeDir,
+        clientIdentity: { platform: 'kimi_code_cli', productName: 'kimi-code-cli', version: '0.0.0' },
+        getEnv: () => undefined,
+      } as unknown as ConstructorParameters<typeof SessionLockService>[0],
+      { warn: () => {}, info: () => {}, error: () => {}, debug: () => {} } as unknown as ConstructorParameters<typeof SessionLockService>[1],
+    );
+    try {
+      externalLocks.hold(id);
+      const lockedGet = await getJson<SessionWithAccess>(`/api/v1/sessions/${id}`);
+      expect(lockedGet.body.data.session_access?.writable).toBe(false);
+      expect(lockedGet.body.data.session_access?.holder?.client_identity).toBe('kimi_code_cli');
+      expect(JSON.stringify(lockedGet.body.data.session_access)).not.toContain('"token"');
+      expect(JSON.stringify(lockedGet.body.data.session_access)).not.toContain('liveness');
+
+      const cont = await postJson<unknown>(`/api/v1/sessions/${id}:continue`, {});
+      expect(cont.body.code).toBe(40931);
+      const holder = (cont.body as { details?: { holder?: Record<string, unknown> } }).details?.holder;
+      expect(holder).toMatchObject({ clientIdentity: 'kimi_code_cli' });
+      expect(holder).not.toHaveProperty('token');
+      expect(holder).not.toHaveProperty('liveness');
+    } finally {
+      externalLocks.release(id);
+      externalLocks.dispose();
     }
   });
 
@@ -5405,6 +5483,38 @@ kapTest(':wait keeps waiting for received prompts that have not started, wakes o
     hook.dispose();
     for (const release of entries) release();
   }
+});
+
+kapTest('answers the legacy prompt request when the prompt is aborted before its turn starts, without asking the model', { timeout: 30_000 }, async ({ kap, model }) => {
+  const session = await kap.createSession();
+  const agent = await ensureMainAgent((await resumeSessionById(kap.server.core.accessor, session.id))!);
+  const loop = agent.accessor.get(IAgentLoopService);
+  await loop.ready();
+  const starting = deferred();
+  const release = deferred();
+  const hook = loop.addLoopHook({
+    id: 'test-hold-turn-start',
+    point: 'turn.starting',
+    hook: async () => {
+      starting.resolve();
+      await release.promise;
+      return undefined;
+    },
+  });
+  onTestFinished(() => {
+    hook.dispose();
+    release.resolve();
+  });
+  const answer = kap.rest.post(`/api/v1/sessions/${session.id}/prompts`, {
+    prompt_id: 'legacy-aborted',
+    content: [{ type: 'text', text: 'Never mind.' }],
+  });
+  await starting.promise;
+  await kap.rest.post(`/api/v1/sessions/${session.id}/prompts/legacy-aborted:abort`, {});
+  release.resolve();
+  await expect(answer).resolves.toMatchObject({ prompt_id: 'legacy-aborted', status: 'queued' });
+  expect((await kap.wait(session.id, 10_000)).session.activity).toBe('idle');
+  expect(model.requests('main')).toHaveLength(0);
 });
 
 kapTest('continues a failed turn woken by an injection prompt', { timeout: 30_000 }, async ({ kap, model }) => {

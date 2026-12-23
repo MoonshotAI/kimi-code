@@ -274,7 +274,10 @@ export async function refreshAccessToken(
       }
       if (status === 401 || status === 403 || errorCode === 'invalid_grant') {
         return {
-          error: new OAuthUnauthorizedError(detail ?? 'Token refresh unauthorized.'),
+          error: new OAuthUnauthorizedError(detail ?? 'Token refresh unauthorized.', {
+            httpStatus: status,
+            oauthErrorCode: typeof data['error'] === 'string' ? data['error'] : errorCode || undefined,
+          }),
           retryable: false,
         };
       }

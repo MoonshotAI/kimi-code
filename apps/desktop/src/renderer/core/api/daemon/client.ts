@@ -142,6 +142,7 @@ import type {
   UrlMetadataResult,
   PullRequestResult,
   AppWorktreeSetupRequest,
+  AppTakeoverSessionResponse,
   DeleteSessionInput,
   DeleteSessionResult,
   RemoveWorktreeInput,
@@ -344,6 +345,7 @@ import type {
   WireLogoutResult,
   WireSessionRatingResult,
   WireDeleteSessionResponse,
+  WireTakeoverSessionResponse,
   WireGitStatusBatchResult,
   WireGitStatusResult,
   WireInspectWorktreesResponse,
@@ -800,11 +802,42 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return toAppSession(data);
   }
 
-  async takeoverSessionLock(sessionId: string): Promise<void> {
-    await this.http.post<{ taken_over: true }>(
+  async takeoverSessionLock(
+    sessionId: string,
+    options?: { mode?: 'graceful' | 'kill_background' | 'cancel' },
+  ): Promise<AppTakeoverSessionResponse> {
+    const data = await this.http.post<WireTakeoverSessionResponse>(
       `/sessions/${encodeURIComponent(sessionId)}:takeover`,
-      {},
+      options?.mode === undefined ? {} : { mode: options.mode },
     );
+    return {
+      takenOver: data.taken_over,
+      status: data.status,
+      ...(data.reason === undefined ? {} : { reason: data.reason }),
+      ...(data.background_tasks === undefined
+        ? {}
+        : {
+            backgroundTasks: data.background_tasks.map((task) => ({
+              taskId: task.task_id,
+              ...(task.tool_name === undefined ? {} : { toolName: task.tool_name }),
+              ...(task.description === undefined ? {} : { description: task.description }),
+              ...(task.started_at === undefined ? {} : { startedAt: task.started_at }),
+            })),
+          }),
+      ...(data.holder === undefined
+        ? {}
+        : {
+            holder: {
+              pid: data.holder.pid,
+              hostname: data.holder.hostname,
+              clientIdentity: data.holder.client_identity,
+              ...(data.holder.client_display_name === undefined
+                ? {}
+                : { clientDisplayName: data.holder.client_display_name }),
+              startedAt: data.holder.started_at,
+            },
+          }),
+    };
   }
 
   async deleteSession(sessionId: string, input?: DeleteSessionInput): Promise<DeleteSessionResult> {

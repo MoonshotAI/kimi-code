@@ -1899,3 +1899,40 @@ a.mention-folder {
   -webkit-user-select: none;
   -webkit-app-region: no-drag;
 }
+
+.app-toast-top-enter-active,
+.app-toast-top-leave-active,
+.app-toast-bottom-enter-active,
+.app-toast-bottom-leave-active,
+.app-toast-right-enter-active,
+.app-toast-right-leave-active {
+  transition:
+    opacity var(--duration-base) var(--ease-out),
+    transform var(--duration-base) var(--ease-out);
+}
+.app-toast-top-leave-active,
+.app-toast-bottom-leave-active,
+.app-toast-right-leave-active {
+  transition-duration: var(--duration-fast);
+  pointer-events: none;
+}
+.app-toast-top-enter-from,
+.app-toast-top-leave-to {
+  opacity: 0;
+  transform: translateY(-6px);
+}
+.app-toast-bottom-enter-from,
+.app-toast-bottom-leave-to {
+  opacity: 0;
+  transform: translateY(6px);
+}
+.app-toast-right-enter-from,
+.app-toast-right-leave-to {
+  opacity: 0;
+  transform: translateX(16px);
+}
+.app-toast-top-move,
+.app-toast-bottom-move,
+.app-toast-right-move {
+  transition: transform var(--duration-base) var(--ease-out);
+}

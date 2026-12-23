@@ -1,12 +1,14 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
 import {
+  cleanupStaleNativeCacheForCurrent,
   getEmbeddedNativeAssetManifest,
+  getNativeAssetCacheRoot,
   getNativeCacheBase,
   getNativePackageRoot,
   NATIVE_ASSET_MANIFEST_VERSION,
@@ -138,6 +140,68 @@ describe('native assets', () => {
     }
   });
 
+  it.each<{ damage: string; assets: Record<string, string>; message: string }>([
+    {
+      damage: 'is missing from the program',
+      assets: {},
+      message: 'Native asset is missing: native/test-target/index.js',
+    },
+    {
+      damage: 'does not match its checksum',
+      assets: { 'native/test-target/index.js': 'tampered' },
+      message: `Native asset checksum mismatch for native/test-target/index.js: ${sha256('tampered')} !== ${sha256('original')}`,
+    },
+  ])('loads nothing and writes nothing when a package file $damage', ({ assets, message }) => {
+    const cacheBase = mkdtempSync(join(tmpdir(), 'kimi-native-damaged-'));
+    try {
+      const { manifest } = fakeManifest({ 'index.js': 'original' });
+      const entries: Record<string, string> = { ...assets };
+      const source: NativeAssetSource = {
+        getAssetKeys: () => Object.keys(entries),
+        getRawAsset: (assetKey) => Buffer.from(String(entries[assetKey])),
+      };
+
+      expect(() => loadNativePackage('fake-native', { cacheBase, manifest, source, version: 'test' })).toThrow(message);
+      expect(readdirSync(cacheBase)).toEqual([]);
+    } finally {
+      rmSync(cacheBase, { recursive: true, force: true });
+    }
+  });
+
+  it('removes unpacked packages of older builds but keeps the current and the previous one', () => {
+    const cacheBase = mkdtempSync(join(tmpdir(), 'kimi-native-cleanup-'));
+    try {
+      const target = `${process.platform}-${process.arch}`;
+      const manifest: NativeAssetManifest = { version: NATIVE_ASSET_MANIFEST_VERSION, target, packages: [] };
+      const source: NativeAssetSource = {
+        getAssetKeys: () => [`native/${target}/manifest.json`],
+        getRawAsset: () => new TextEncoder().encode(JSON.stringify(manifest)).buffer as ArrayBuffer,
+      };
+      const current = getNativeAssetCacheRoot(manifest, { cacheBase });
+      const folder = (name: string, age: number): string => {
+        const path = join(current, '..', name);
+        mkdirSync(path, { recursive: true });
+        utimesSync(path, 1_700_000_000 - age, 1_700_000_000 - age);
+        return path;
+      };
+      folder(basename(current), 300);
+      const previous = folder('previous', 100);
+      const old = folder('old', 200);
+
+      expect(cleanupStaleNativeCacheForCurrent({ cacheBase, source })).toEqual({
+        kept: expect.arrayContaining([current, previous]),
+        removed: [old],
+        errors: [],
+      });
+      expect(readdirSync(join(current, '..')).toSorted()).toEqual([basename(current), 'previous'].toSorted());
+      expect(
+        cleanupStaleNativeCacheForCurrent({ cacheBase, source: { ...source, getAssetKeys: () => [] } }),
+      ).toBeNull();
+    } finally {
+      rmSync(cacheBase, { recursive: true, force: true });
+    }
+  });
+
   it('rejects unsupported or structurally incomplete native manifest versions', () => {
     const valid = fakeManifest({}).manifest;
     const cases: Array<{ manifest: unknown; error: RegExp }> = [
@@ -145,6 +209,12 @@ describe('native assets', () => {
       {
         manifest: { version: NATIVE_ASSET_MANIFEST_VERSION, target: 'test-target' },
         error: /packages must be an array/,
+      },
+      { manifest: [valid], error: /root must be an object/ },
+      { manifest: { ...valid, packages: ['fake-native'] }, error: /must be an object/ },
+      {
+        manifest: { ...valid, target: 'other-target' },
+        error: /target mismatch: other-target !== test-target/,
       },
       { manifest: { ...valid, packages: {} }, error: /packages must be an array/ },
     ];

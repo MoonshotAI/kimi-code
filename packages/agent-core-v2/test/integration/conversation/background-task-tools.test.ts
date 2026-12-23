@@ -102,6 +102,43 @@ test('keeps live output, stop receipts and completion notifications with the sel
   }
 });
 
+test('after a restart the model can still list how each background task ended', async ({ model, testHome }) => {
+  const cwd = testHome.workspace;
+  const agent = await openTestAgent({ cwd, model }, permissionModeServices('yolo'), await realHostServices());
+  try {
+    model.script(monitor('north'), monitor('south'), say('Monitoring both.'));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Monitor both routes.' }] });
+    await agent.untilTurnEnd();
+    const launched = model.requests('main').at(-1)!;
+    const [north, south] = ['north', 'south'].map(route => /^task_id: (\S+)$/m.exec(resultFor(launched, route))![1]!);
+    model.script(taskStop({ task_id: north!, reason: 'Route retired' }), say('North is stopped.'));
+    await agent.rpc.prompt({ input: [{ type: 'text', text: 'Stop north.' }] });
+    await agent.untilTurnEnd();
+
+    const resumed = await agent.resumeFromWire();
+    try {
+      model.script(
+        call('TaskList', { active_only: false }, { id: 'all' }),
+        call('TaskList', {}, { id: 'active' }),
+        held('listed', say('One stopped, one lost.')),
+      );
+      await resumed.rpc.prompt({ input: [{ type: 'text', text: 'What happened to the monitors?' }] });
+      const listed = await model.hold('listed').reached();
+      model.hold('listed').release();
+      await expect.poll(() => listed.state).toBe('finished');
+      const rows = resultFor(listed, 'all').split('\n---\n').map(row => row.split('\n'));
+      expect(rows).toHaveLength(2);
+      expect(rows.find(row => row.includes(`task_id: ${north}`))).toEqual(expect.arrayContaining(['status: killed', 'stop_reason: Route retired']));
+      expect(rows.find(row => row.includes(`task_id: ${south}`))).toContain('status: lost');
+      expect(resultFor(listed, 'active')).toContain('No background tasks found.');
+    } finally {
+      await resumed.dispose();
+    }
+  } finally {
+    await agent.dispose();
+  }
+});
+
 test('a foreground timeout inherited from background stops the command and leaves no active task', async ({ model, testHome }) => {
   const cwd = testHome.workspace;
   const agent = await openTestAgent({ cwd, model }, permissionModeServices('yolo'), await realHostServices());

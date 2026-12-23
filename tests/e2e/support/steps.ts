@@ -1,4 +1,4 @@
-import { changedLinesOf, PERMISSION_MODE_NAMES, waitOutcome, wantedChanges, wantedOutput, type Actions, type ApprovalExpectation, type FileChange, type GitFileStatus, type GoalAction, type GoalState, type SessionBadge, type SwarmMemberStatus, type WaitOutcome, type TaskStatus, type TodoStatus, type ToolExpectation, type ToolStatus, type Verb } from './verbs';
+import { changedLinesOf, PERMISSION_MODE_NAMES, waitOutcome, wantedChanges, wantedOutput, type Actions, type ApprovalExpectation, type ComposerKey, type FileChange, type GitFileStatus, type GoalAction, type GoalState, type SessionBadge, type SessionMode, type SwarmMemberStatus, type WaitOutcome, type TaskStatus, type TodoStatus, type ToolExpectation, type ToolStatus, type Verb } from './verbs';
 
 const LONGEST_QUOTE = 60;
 
@@ -13,7 +13,16 @@ const WAIT_OUTCOME_WORDS: { readonly [O in WaitOutcome]: string } = { finished: 
 
 const SESSION_BADGE_WORDS: { readonly [B in SessionBadge]: string } = { unread: '标着未读', approval: '标着待审批', question: '标着待回答', none: '没有任何标记' };
 
+const COMPOSER_KEY_WORDS: { readonly [K in ComposerKey]: string } = { left: '左键', right: '右键', up: '上键', down: '下键', backspace: '退格键' };
+
 const GOAL_ACTION_STEPS: { readonly [A in GoalAction]: string } = { pause: '用户暂停目标', resume: '用户恢复目标', cancel: '用户取消目标并确认' };
+
+const MODE_WORDS: { readonly [M in SessionMode]: string } = {
+  auto: quote(PERMISSION_MODE_NAMES.auto),
+  yolo: quote(PERMISSION_MODE_NAMES.yolo),
+  plan: '计划模式',
+  swarm: 'Swarm',
+};
 
 const GOAL_STATE_STEPS: { readonly [S in GoalState]: string } = {
   active: '检查目标在进行中',
@@ -95,7 +104,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
     agents.length === 0
       ? '检查输入框上方没有后台子 agent 的按钮'
       : `打开后台子 agent 列表，检查只有${agents.map(({ description, status }) => `${quote(description)}${TASK_STATUS_WORDS[status]}`).join('、')}`,
-  setSwarmMode: (state) => (state === 'on' ? '用户在输入框的 Add 菜单里打开 Swarm 模式' : '用户关掉输入框上的 Swarm 模式'),
+  setSwarmMode: (state) => `用户${state === 'on' ? '打开' : '关掉'} Swarm 模式`,
   expectSwarm: (description, members) =>
     `检查 Swarm 卡片${quote(description)}：成员依次${members.map((status) => SWARM_MEMBER_WORDS[status]).join('、')}，完成计数 ${members.filter((status) => status === 'finished').length} / ${members.length}`,
   expectSubagentConversation: (description, { from, replies }) =>
@@ -141,6 +150,12 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   recallNext: () => '用户在输入框里按下键，调回较新的提示',
   submit: (text) => `用户把输入框里的${quote(text)}发出去`,
   expectComposer: (text) => (text === '' ? '检查输入框是空的' : `检查输入框里是${quote(text)}`),
+  typeInComposer: (text) => `用户在输入框的光标处打字${quote(text)}`,
+  pressInComposer: (key, times = 1) => `用户在输入框里按 ${times} 次${COMPOSER_KEY_WORDS[key]}`,
+  pasteBlock: (text) => `用户在输入框里粘贴 ${text.split('\n').length} 行文字，看到它折叠成占位`,
+  selectInComposer: (text) => `用户用鼠标在输入框里拖选${quote(text)}`,
+  expectCaret: ({ before, after, outOfView }) =>
+    `检查终端光标在输入框里，左边是${quote(before)}，右边是${quote(after)}${outOfView === undefined ? '' : `，${quote(outOfView)}滚出了输入框`}`,
   reopenOnAnotherPort: () => '用户关掉 kimi web，换一个端口再打开，回到原来的会话',
   reconnect: () => '编辑器重启 kimi acp，用 session/resume 接回原来的会话，自己留着已经显示的对话',
   relaunch: (how) =>
@@ -240,6 +255,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   copyFromLinkedPage: (link, button, copied) => `用户点开回复里的本地页面链接${quote(link)}，在页面上按「${button}」，剪贴板里是${quote(copied)}`,
   deleteSiteData: () => '用户在地址栏的站点信息里删除这个站点的数据',
   setPlanMode: (state) => (state === 'on' ? '用户打开计划模式' : '用户关掉计划模式'),
+  expectModes: (modes) => (modes.length === 0 ? '检查底栏没有显示任何模式' : `检查底栏显示的模式依次是${modes.map((mode) => MODE_WORDS[mode]).join('、')}`),
   btw: (question, reply) => `用户用 /btw 问旁路问题${quote(question)}，看到旁路回答${quote(reply)}后回到主对话`,
   startGoal: (objective) => `用户开始一个目标${quote(objective)}`,
   controlGoal: (action) => GOAL_ACTION_STEPS[action],

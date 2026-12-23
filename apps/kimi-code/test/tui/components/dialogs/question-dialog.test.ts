@@ -1,4 +1,4 @@
-import { CURSOR_MARKER, ScrollView, Text, TuiAltScreen, VStack } from '@moonshot-ai/pi-tui';
+import { CURSOR_MARKER, ScrollView, Text, TuiAltScreen, TuiDomScreen, VStack } from '@moonshot-ai/pi-tui';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import chalk from 'chalk';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
@@ -9,6 +9,7 @@ import {
 } from '#/tui/components/dialogs/question-dialog';
 import type { PendingQuestion } from '#/tui/reverse-rpc/types';
 import { currentTheme } from '#/tui/theme';
+import { documentTheme } from '#/tui/theme/dom-color';
 
 function strip(text: string): string {
   return text.replaceAll(/\u001B\[[0-9;]*m/g, '');
@@ -619,6 +620,7 @@ describe('QuestionDialogComponent', () => {
     });
     const vt = new VirtualTerminal(90, 22);
     const ui = new TuiAltScreen(vt);
+    if (ui instanceof TuiDomScreen) ui.document.theme = documentTheme(currentTheme.palette);
     ui.setLayoutRoot(dialog);
     ui.start();
     ui.setFocus(dialog);
@@ -740,6 +742,7 @@ describe('QuestionDialogComponent', () => {
     });
     const vt = new VirtualTerminal(90, 20);
     const ui = new TuiAltScreen(vt);
+    if (ui instanceof TuiDomScreen) ui.document.theme = documentTheme(currentTheme.palette);
     ui.setLayoutRoot(dialog);
     ui.start();
     ui.setFocus(dialog);
@@ -814,6 +817,7 @@ describe('QuestionDialogComponent', () => {
     });
     const vt = new VirtualTerminal(38, 20);
     const ui = new TuiAltScreen(vt);
+    if (ui instanceof TuiDomScreen) ui.document.theme = documentTheme(currentTheme.palette);
     ui.setLayoutRoot(dialog);
     ui.start();
     ui.setFocus(dialog);
@@ -882,6 +886,7 @@ describe('QuestionDialogComponent', () => {
     const { dialog } = makeDialog(pending, undefined, { layout: { maxBodyRows: 16 } });
     const vt = new VirtualTerminal(90, 24);
     const ui = new TuiAltScreen(vt);
+    if (ui instanceof TuiDomScreen) ui.document.theme = documentTheme(currentTheme.palette);
     ui.setLayoutRoot(
       new VStack([
         {

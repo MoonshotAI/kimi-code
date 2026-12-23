@@ -273,7 +273,7 @@ export class BtwPanelController {
       if (lease === undefined) {
         if (prepared !== undefined) this.host.releaseSkillArgumentMedia(prepared);
         if (extraction !== undefined) {
-          this.staging.releaseMedia([...extraction.imageAttachmentIds, ...extraction.videoAttachmentIds], []);
+          this.staging.releaseRecalled([...extraction.imageAttachmentIds, ...extraction.videoAttachmentIds]);
         }
       }
     }

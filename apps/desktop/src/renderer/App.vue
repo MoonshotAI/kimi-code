@@ -36,6 +36,8 @@ import LoginDialog from './components/dialogs/LoginDialog.vue';
 import GlobalFeedbackDialog from './components/feedback/GlobalFeedbackDialog.vue';
 import { useDesktopAnnouncement } from './composables/useDesktopAnnouncement';
 import { useStartupPopup } from './composables/useStartupPopup';
+import { newSessionComposerText, type NewSessionOptions } from './internal-page/internalPage';
+import { provideInternalPage, type InternalPageHandlers } from './internal-page/useInternalPage';
 import { DesktopFeedbackKey, useDesktopFeedback, type GlobalFeedbackTarget } from './composables/useDesktopFeedback';
 import ScreenshotGuidanceDialog from './components/dialogs/ScreenshotGuidanceDialog.vue';
 import ForcedUpgradeDialog from './components/ForcedUpgradeDialog.vue';
@@ -97,7 +99,8 @@ import { isAllowedRemotePluginInstallSource, parsePluginInstallQuery, stripPlugi
 import { TOWER_STATUS_PROMPT, TOWER_TEARDOWN_PROMPT } from './core/lib';
 import { useSessionMentions } from './core/composables';
 import { sessionDisplayStatus, type SessionDisplayStatus } from './core/lib';
-import { Icon, IconButton, StatusDot } from './ui';
+import { Icon, IconButton, inAppMenuOpen, inAppTooltipOpen, StatusDot } from './ui';
+import { isBrowserHostFloatingOccluded, isBrowserHostModalOccluded } from './lib/browserHostOcclusion';
 import { hasCustomTitleBar, hasDesktopBridge, isMacosDesktop, isWindowsDesktop } from './core/lib';
 import CustomTitleBar from './components/window/CustomTitleBar.vue';
 import HistoryNavButtons from './components/window/HistoryNavButtons.vue';
@@ -127,7 +130,7 @@ import { canUseBrowserOverlayDialog } from './lib/browserOverlayDialog';
 import { matchShortcutAction, shortcutTooltip, terminalPassesChordToPty } from './composables/useShortcuts';
 import { OpenShortcutSettingsKey } from './lib/shortcutSettings';
 import type { ShortcutActionId } from '../shared/action-ids';
-import { openPluginSettings, useAppDialogs, useCliSessionImportNotice, useDebugContextOverlay, usePlugins, useWorkspaceFolderPicker } from './client/composables';
+import { openMarketplacePlugins, openPluginSettings, useAppDialogs, useCliSessionImportNotice, useDebugContextOverlay, usePlugins, useWorkspaceFolderPicker } from './client/composables';
 import { useWorkspaceTrust } from './client/composables';
 import { useDeviceFs, useFileDiffs, usePinnedOrdering, useSessionViews, useWorkspaceFiles, useWorkspaceViews } from './client/composables';
 import { isHistoryNavigationAction, shortcutActionById } from './lib/keymap';
@@ -1901,11 +1904,80 @@ function openGlobalFeedback(source: GlobalFeedbackTarget['source']): void {
   };
 }
 
+const SKILL_WAIT_TIMEOUT_MS = 5_000;
+
+async function openSettingsAt(apply: () => void): Promise<void> {
+  if (showSettings.value) {
+    showSettings.value = false;
+    await nextTick();
+  }
+  settingsInitialTab.value = undefined;
+  settingsShortcutAction.value = undefined;
+  browserSettingsRequested.value = false;
+  settingsBrowserSection.value = 'settings';
+  apply();
+  showSettings.value = true;
+}
+
+async function waitForWorkspaceSkills(): Promise<void> {
+  if (client.skillsLoaded.value) return;
+  let stop: (() => void) | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, SKILL_WAIT_TIMEOUT_MS);
+    stop = watch(client.skillsLoaded, (loaded) => {
+      if (loaded) resolve();
+    });
+  });
+  stop?.();
+  clearTimeout(timer);
+}
+
+function openNewSessionFromInternalPage(options: NewSessionOptions): void {
+  handleCreateSession();
+  void (async () => {
+    await nextTick();
+    if (options.modelId !== undefined) {
+      const modelId = activeModels.value.find((model) => model.id === options.modelId)?.id;
+      if (modelId !== undefined) await client.selectModel(modelId);
+    }
+    if (options.prompt === undefined && options.skillId === undefined) return;
+    let skill: { name: string; path: string } | undefined;
+    if (options.skillId !== undefined) {
+      await waitForWorkspaceSkills();
+      skill = client.skills.value.find((item) => item.name === options.skillId);
+    }
+    const text = newSessionComposerText({ prompt: options.prompt, skill });
+    if (text !== '') conversationPaneRef.value?.loadComposerForEdit(text);
+    conversationPaneRef.value?.focusComposer();
+  })();
+}
+
+const internalPageHandlers: InternalPageHandlers = {
+  signedIn: () => signedIn.value,
+  openLogin: () => openLogin(),
+  openSettings: (tab) => {
+    void openSettingsAt(() => { settingsInitialTab.value = tab; });
+  },
+  openPlugins: (target) => {
+    if ('pluginId' in target) {
+      openPluginSettings(target.pluginId);
+    } else if (target.view === 'installed') {
+      openPluginSettings();
+    } else {
+      openMarketplacePlugins();
+    }
+  },
+  openNewSession: openNewSessionFromInternalPage,
+};
+const internalPage = provideInternalPage(internalPageHandlers);
+
 const currentAccount = useAccount();
 const announcement = useDesktopAnnouncement({
   enabled: desktopBridge && !isPluginDebugMode,
   clientVersion: typeof __KIMI_CLIENT_VERSION__ === 'string' ? __KIMI_CLIENT_VERSION__ : '',
   openExternal: (url) => window.open(url, '_blank', 'noopener'),
+  openInternalPage: internalPage.open,
   inBusinessWorkspace: async () => {
     await currentAccount.whenSettled();
     return currentAccount.inBusinessWorkspace.value;
@@ -1966,7 +2038,19 @@ watch(
   { immediate: true, flush: 'sync' },
 );
 onUnmounted(() => setBrowserSeeThroughCovered(false));
-const browserOccluded = computed(() => !initialized.value || interruptiveOverlayOpen.value || globalFeedbackTarget.value !== null);
+const browserOccluded = computed(() =>
+  isBrowserHostModalOccluded({
+    initialized: initialized.value,
+    interruptiveOverlayOpen: interruptiveOverlayOpen.value,
+    globalFeedbackOpen: globalFeedbackTarget.value !== null,
+  }),
+);
+const browserFloatingOccluded = computed(() =>
+  isBrowserHostFloatingOccluded({
+    inAppMenuOpen: inAppMenuOpen.value,
+    inAppTooltipOpen: inAppTooltipOpen.value,
+  }),
+);
 
 
 async function confirmLogout(): Promise<void> {
@@ -3105,6 +3189,7 @@ function openPr(url: string): void {
       :can-open-term="canOpenTermTab"
       :can-open-browser="canOpenBrowserTab"
       :browser-occluded="browserOccluded"
+      :browser-floating-occluded="browserFloatingOccluded"
       @open-browser-settings="openBrowserSettings"
       :on-quote-action="handleQuoteAction"
       @mouseup="onPreviewQuoteMouseup"

@@ -134,6 +134,11 @@ const mocks = vi.hoisted(() => ({
   browserOverlayHidden: vi.fn(),
   browserOverlayActivate: vi.fn(),
   browserOverlayDismiss: vi.fn(),
+  toastSender: {},
+  browserToastSync: vi.fn(),
+  browserToastReady: vi.fn(),
+  browserToastMeasured: vi.fn(),
+  browserToastEvent: vi.fn(),
   shouldBlockQuit: vi.fn(async () => false),
   shouldBlockRelaunch: vi.fn(async () => false),
   resolveQuitConfirmResponse: vi.fn(),
@@ -283,6 +288,13 @@ vi.mock('../../../src/main/browser/browser-overlay', () => ({
   activateBrowserOverlayItem: mocks.browserOverlayActivate,
   dismissBrowserOverlay: mocks.browserOverlayDismiss,
   isBrowserOverlaySender: vi.fn((sender: unknown) => sender === mocks.overlaySender),
+}));
+vi.mock('../../../src/main/browser/browser-toast', () => ({
+  syncBrowserToast: mocks.browserToastSync,
+  markBrowserToastReady: mocks.browserToastReady,
+  showBrowserToastMeasured: mocks.browserToastMeasured,
+  forwardBrowserToastEvent: mocks.browserToastEvent,
+  isBrowserToastSender: vi.fn((sender: unknown) => sender === mocks.toastSender),
 }));
 vi.mock('../../../src/main/server/connect', () => ({ readServerToken: vi.fn() }));
 vi.mock('../../../src/main/system/open-in', () => ({
