@@ -1,8 +1,11 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { chmod, mkdir, rm, writeFile } from 'node:fs/promises';
+import { hostname } from 'node:os';
 import { join } from 'node:path';
 
-import { IProjectService, ISessionManager, IWorktreeService } from '@moonshot-ai/agent-core-v2';
+import { IProjectService, ISessionIndex, ISessionManager, IWorktreeService, SESSION_PRESENCE_DIR } from '@moonshot-ai/agent-core-v2';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { gitOutput, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 
@@ -313,11 +316,83 @@ describe('server-v2 worktree inventory', () => {
     const removal = post('/worktrees:remove', { path });
     await started.promise;
     const prompt = await post(`/sessions/${session.id}/prompts`, { content: [{ type: 'text', text: 'hello' }] });
+    const second = await post('/worktrees:remove', { path });
     held.resolve();
 
+    expect(second).toMatchObject({
+      code: ErrorCode.WORKTREE_REMOVE_FAILED,
+      details: { reason: 'session_busy', output: 'this worktree is already being removed' },
+    });
+    expect(spy).toHaveBeenCalledOnce();
     expect(prompt.code).toBe(ErrorCode.SESSION_BUSY);
     expect(prompt.msg).toContain('is being removed');
     expect((await removal).code).toBe(0);
+    expect(existsSync(path)).toBe(false);
+  });
+
+  it('counts commits two worktrees share as lost only when both would be removed', async () => {
+    const { root } = await project('inspect-together');
+    const [first, second] = ['together-a', 'together-b'].map((name) => join(fixture.scratch, name)) as [string, string];
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'together-a', first);
+    await writeFile(join(first, 'shared.txt'), 'shared\n');
+    gitOutput(first, 'add', '.');
+    gitOutput(first, 'commit', '-q', '-m', 'shared work');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'together-b', second, 'together-a');
+    const unpushed = async (paths: string[]) => {
+      const inspected = await post<{ items: { path: string; unpushed_commits: number }[] }>('/worktrees:inspect', { paths });
+      return inspected.data.items.map((item) => [item.path, item.unpushed_commits]);
+    };
+
+    expect(await unpushed([first])).toEqual([[first, 0]]);
+    expect(await unpushed([first, second])).toEqual([[first, 1], [second, 1]]);
+  });
+
+  it('names a worktree git cannot read without hiding what the others would lose', async () => {
+    const { root } = await project('inspect-broken');
+    const [healthy, broken] = ['inspect-healthy', 'inspect-unreadable'].map((name) => join(fixture.scratch, name)) as [string, string];
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'inspect-healthy', healthy);
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'inspect-unreadable', broken);
+    await writeFile(join(healthy, 'new.txt'), 'x\n');
+    await writeFile(join(broken, '.git'), 'gitdir: nowhere\n');
+
+    const inspected = await post('/worktrees:inspect', { paths: [broken, healthy] });
+
+    expect(inspected.data).toEqual({
+      items: [{ path: healthy, branch: 'inspect-healthy', uncommitted_files: 1, unpushed_commits: 0, sessions: [] }],
+      errors: { [broken]: { code: ErrorCode.FS_GIT_UNAVAILABLE, msg: expect.stringContaining(`of ${broken}.`) } },
+    });
+  });
+
+  it('keeps a worktree whose session is open in another window or in the CLI', async () => {
+    const { workspaceId } = await project('open-elsewhere');
+    const session = await settledWorktree(workspaceId);
+    const { path } = session.worktree as { path: string };
+    const summary = (await fixture.server.core.accessor.get(ISessionIndex).get(session.id))!;
+    const markers = join(fixture.home, 'sessions', summary.projectId, session.id, SESSION_PRESENCE_DIR);
+    const elsewhere = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+    const exited = once(elsewhere, 'exit');
+    onTestFinished(() => {
+      elsewhere.kill('SIGKILL');
+    });
+    await once(elsewhere, 'spawn');
+    expect(existsSync(markers)).toBe(true);
+    await writeFile(
+      join(markers, `${elsewhere.pid}-elsewhere.json`),
+      JSON.stringify({ version: 1, pid: elsewhere.pid, hostname: hostname(), startedAt: Date.now() }),
+    );
+
+    const inspected = await post<{ items: { sessions: object[] }[] }>('/worktrees:inspect', { paths: [path] });
+    expect(inspected.data.items[0]!.sessions).toEqual([{ id: session.id, title: '', archived: false, busy: true }]);
+    const refused = await post('/worktrees:remove', { path });
+    expect(refused).toMatchObject({
+      code: ErrorCode.WORKTREE_REMOVE_FAILED,
+      details: { reason: 'session_busy', output: 'a session that uses this worktree is open in another window or in the CLI' },
+    });
+    expect(existsSync(path)).toBe(true);
+
+    elsewhere.kill('SIGKILL');
+    await exited;
+    expect((await post('/worktrees:remove', { path })).code).toBe(0);
     expect(existsSync(path)).toBe(false);
   });
 
