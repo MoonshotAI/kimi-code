@@ -1440,7 +1440,7 @@ const sessionInfoAvailableTabs = computed(() => panelLauncherItems({
   files: Boolean(activeWorkspaceId.value),
   browser: canOpenBrowserTab.value,
   term: canOpenTermTab.value,
-  btw: Boolean(client.activeSessionId.value) && !Boolean(activeProjectId.value),
+  btw: Boolean(client.activeSessionId.value) && !activeProjectId.value,
   project: Boolean(activeProjectId.value),
   'project-overview': Boolean(activeProjectId.value),
 }, t));

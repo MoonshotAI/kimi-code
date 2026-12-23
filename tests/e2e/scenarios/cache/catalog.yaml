@@ -637,6 +637,12 @@ sources:
     entries: [A10, A11]
 
   - kind: rebuild
+    name: initializeHistory
+    file: packages/agent-core-v2/src/features/project/projectSessionService.ts
+    affects: request
+    gap: A new Projects session writes the coordinator's opening message into the main agent's empty history once, so the first request starts with it. Only a unit test checks that the message is written once; no cache scenario checks that the requests after it keep that prefix.
+
+  - kind: rebuild
     name: replaceHistory clear
     file: packages/node-sdk/src/sdk-rpc-client-v2.ts
     affects: request

@@ -30,8 +30,8 @@ import { pendingPromptTurn } from '@moonshot-ai/app-core/client';
 import type { ChatTurn, QueuedPromptView } from '@moonshot-ai/app-core/client/types';
 import { queuedContentAttachment } from '../client/attachmentsToContent';
 import { getClientApi } from '../client/api';
+import { movedQueue } from '../lib/queueOrder';
 import { clientPinia } from './pinia';
-import { movedQueue } from './prompt';
 
 export const useProjectsStore = defineStore('kimi.projects', () => {
   const projects = ref<AppProjectSummary[]>([]);
