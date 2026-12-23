@@ -36,9 +36,9 @@ describe('commands that resume a session in its own folder', () => {
   });
 
   it.runIf(process.platform === 'win32').each([
-    ['cmd', 'cmd /d /q'],
-    ['Windows PowerShell', 'powershell -NoProfile -Command -'],
-  ])('starts kimi in the session folder when pasted into %s', (_name, shell) => {
+    ['cmd', (lines: string[]) => ({ command: lines.join(' & '), input: '' })],
+    ['Windows PowerShell', (lines: string[]) => ({ command: 'chcp 65001 >nul & powershell -NoProfile -Command -', input: `${lines.join('\r\n')}\r\n` })],
+  ] as const)('starts kimi in the session folder when its lines run in %s', (_name, run) => {
     const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'kimi resume 测-')));
     onTestFinished(() => rmSync(root, { recursive: true, force: true }));
     const project = join(root, 'my project');
@@ -52,12 +52,12 @@ describe('commands that resume a session in its own folder', () => {
       writeFileSync(join(import.meta.dirname, 'started.json'), JSON.stringify({ cwd: process.cwd(), args: process.argv.slice(2) }));
     `);
     const { PATH: path, ...env } = Object.fromEntries(Object.entries(process.env).map(([key, value]) => [key.toUpperCase(), value]));
-    const pasted = `${resumeInDirectoryCommand(project, 'ses-1').clipboard}\r\n`;
+    const { command, input } = run(resumeInDirectoryCommand(project, 'ses-1').clipboard.split('\r\n'));
 
-    const { stdout, stderr } = spawnSync(`chcp 65001 >nul & ${shell}`, {
+    const { stdout, stderr } = spawnSync(command, {
       shell: true,
       cwd: `${process.env['SystemDrive']}\\`,
-      input: pasted,
+      input,
       encoding: 'utf8',
       env: { ...env, PATH: [bin, path].join(delimiter) },
     });
