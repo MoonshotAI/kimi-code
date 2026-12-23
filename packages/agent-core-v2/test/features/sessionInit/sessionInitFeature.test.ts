@@ -10,7 +10,7 @@ import { LifecycleScope } from '#/app/scopes';
 import { ISessionInitService } from '#/features/sessionInit/sessionInit';
 import { SessionInitFeature } from '#/features/sessionInit/sessionInitFeature';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
-import { ISessionSubagentService } from '#/session/subagent/subagent';
+import { ISessionSubagentService } from '#/features/subagent/session/subagent';
 
 const scopedTestServices: ScopedTestServices = {
   app: (add) => {

@@ -1,11 +1,11 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useSidebarTabs } from '@moonshot-ai/app-core';
-import type { SessionMenuAction } from '@moonshot-ai/app-components';
-import { useConfirmDialog, useSessionViews } from '@moonshot-ai/app-client/composables';
-import { track } from '@moonshot-ai/app-client/contracts';
-import { sessionListStore, sessionViewsStore } from '@moonshot-ai/app-client/stores';
-import type { useKimiWebClient } from '@moonshot-ai/app-client/client';
+import { useSidebarTabs } from '../core';
+import type { SessionMenuAction } from '../features';
+import { useConfirmDialog, usePinnedOrdering, useSessionViews } from '../client/composables';
+import { track } from '../client/contracts';
+import { sessionListStore, sessionViewsStore } from '../client/stores';
+import type { useKimiWebClient } from '../client/client';
 
 export type FloatingChatSessionAction = Exclude<SessionMenuAction, 'rename' | 'emoji' | 'copyId' | 'copyLink'>;
 
@@ -47,7 +47,7 @@ export function useFloatingChatSession(client: Client) {
         track('session_menu_action', { action: 'reload' });
         void client.reloadSession(id);
         return;
-      case 'pin': client.togglePinSession(id); return;
+      case 'pin': usePinnedOrdering().togglePinSession(id); return;
       case 'restore': void client.restoreSessionWithToast(id); return;
       case 'archive': void archive(current); return;
       case 'export': void client.exportSessionWithToast(id); return;

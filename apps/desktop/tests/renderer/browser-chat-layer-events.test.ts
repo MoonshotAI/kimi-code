@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, h, nextTick, ref, type App } from 'vue';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
+import { createKimiI18n } from '../../src/renderer/i18n';
+import { IconResolverKey } from '../../src/renderer/ui';
 
 import type { BrowserChatLayerEvent, BrowserChatLayerViewModel } from '../../src/shared/browser-chat-layer';
 import BrowserChatLayer from '../../src/renderer/components/browser-chat-layer/BrowserChatLayer.vue';
@@ -26,7 +26,7 @@ const bridge = vi.hoisted(() => {
   return state;
 });
 
-vi.mock('@moonshot-ai/app-client/client', () => ({
+vi.mock('../../src/renderer/client/client', () => ({
   turnFileContentFetcher: () => async () => null,
   useKimiWebClient: () => ({
     activeSessionId: ref(''),
@@ -44,7 +44,7 @@ vi.mock('@moonshot-ai/app-client/client', () => ({
   }),
 }));
 
-vi.mock('@moonshot-ai/app-core/lib', async (importOriginal) => ({
+vi.mock('../../src/renderer/core/lib', async (importOriginal) => ({
   ...(await importOriginal<object>()),
   initServerAuth: () => undefined,
 }));

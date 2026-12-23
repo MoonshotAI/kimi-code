@@ -1,15 +1,15 @@
 import { provide } from 'vue';
-import { modelDisplayName, subagentEffortSuffix } from '@moonshot-ai/app-core/lib';
-import { ResolveImageKey } from '@moonshot-ai/app-core/contracts';
-import type { SwarmMember } from '@moonshot-ai/app-core/client';
-import { turnFileContentFetcher, type useKimiWebClient } from '@moonshot-ai/app-client/client';
+import { modelDisplayName, subagentEffortSuffix } from '../core/lib';
+import { ResolveImageKey } from '../core/contracts';
+import type { SwarmMember } from '../core/client';
+import { turnFileContentFetcher, type useKimiWebClient } from '../client/client';
 import {
   FetchTurnFileContentKey,
   InsertPathMentionKey,
   ModelDisplayKey,
   ResolveSwarmMembersKey,
   SubagentEffortKey,
-} from '@moonshot-ai/app-client/contracts';
+} from '../client/contracts';
 
 type TranscriptClient = Pick<ReturnType<typeof useKimiWebClient>, 'resolveImageUrl' | 'swarmMembersByToolCallId' | 'models' | 'activeSessionId'>;
 

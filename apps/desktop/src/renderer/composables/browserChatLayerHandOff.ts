@@ -1,5 +1,5 @@
 import { nextTick, ref, watch, type Ref } from 'vue';
-import type { ScrollSnapshot } from '@moonshot-ai/app-core/lib';
+import type { ScrollSnapshot } from '../core/lib';
 
 export const HAND_BACK_TIMEOUT_MS = 300;
 

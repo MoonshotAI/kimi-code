@@ -28,7 +28,9 @@ import {
     SessionModelContribution,
     type SessionModelDefinition,
 } from '#/state/agentModel';
-import type { AgentTool, ToolExecution } from '#/tool/toolContract';
+import type { NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
+import { textToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
+import type { ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
 
 function featureTestServices(...features: ServiceClassRecipe[]): ScopedTestServices {
   return {
@@ -51,7 +53,7 @@ class GreeterService extends Service implements IGreeter {
   }
 }
 
-interface ITestTool extends AgentTool {}
+interface ITestTool extends NativeAgentTool {}
 const ITestTool = createDecorator<ITestTool>('test-feature-tool');
 
 class TestTool implements ITestTool {
@@ -60,11 +62,12 @@ class TestTool implements ITestTool {
   readonly description = 'test tool';
   readonly parameters = {};
 
-  resolveExecution(): ToolExecution {
-    return {
-      approvalRule: this.name,
-      execute: async () => ({ output: '' }),
-    };
+  prepare(): ToolPreparation<AgentToolPrepared> {
+    return { type: 'execute', prepared: { approvalRule: this.name } };
+  }
+
+  execute(): ToolReturn {
+    return textToolReturn('');
   }
 }
 

@@ -1,16 +1,16 @@
 import { browserAnnotationViewBounds } from './browser-annotations';
-import { browserCaptureBindingId } from '@moonshot-ai/app-core/browser-reference';
+import { browserCaptureBindingId } from '../../renderer/core/browserReference';
 import { app, WebContentsView } from 'electron';
 import type { Rectangle, WebContents } from 'electron';
 import type { MainWindow } from '../window/main-window';
+import { windowViewStack } from '../window/window-view-stack';
 import {
   onBrowserAnnotationOverlayRefresh,
   onBrowserOverlayOutsidePointer,
-  setBrowserOverlayView,
 } from './browser-overlay-state';
 import { join } from 'node:path';
 
-export { isBrowserOverlayView, observeBrowserOverlayOutsidePointer } from './browser-overlay-state';
+export { observeBrowserOverlayOutsidePointer } from './browser-overlay-state';
 
 import {
   BROWSER_OVERLAY_GUTTER,
@@ -23,7 +23,10 @@ import {
   type BrowserOverlayDialogAction,
   type BrowserOverlayFormAction,
   type BrowserOverlayDialogClosed,
+  type BrowserOverlayDialogConfig,
   type BrowserOverlayDialogRequest,
+  type BrowserOverlayHostConfirm,
+  type BrowserOverlayHostConfirmResult,
   type BrowserOverlayMenuConfig,
   type BrowserOverlayMenuRequest,
   type BrowserOverlayRendered,
@@ -55,13 +58,14 @@ interface BrowserOverlayEntry {
   nextRequestId: number;
   current: BrowserOverlayConfig | null;
   closingRequestId: number | null;
+  hostConfirmRequestId: number | null;
   restoreFocusOnHide: boolean;
   initialUrl: string;
   bounds: Rectangle;
 }
 
 function syncOverlayBounds(entry: BrowserOverlayEntry): void {
-  reportBrowserOverlayBounds(entry.visible && !entry.disposed ? entry.bounds : null);
+  reportBrowserOverlayBounds(entry.visible && entry.hostConfirmRequestId === null && !entry.disposed ? entry.bounds : null);
 }
 
 function setViewBounds(entry: BrowserOverlayEntry, bounds: Rectangle): void {
@@ -76,7 +80,7 @@ let overlayEntry: BrowserOverlayEntry | null = null;
 onBrowserOverlayOutsidePointer(() => {
   closeBrowserOverlayMenu(undefined, 'dismiss');
   const current = liveEntry()?.current;
-  if (current?.kind === 'dialog' && current.anchor !== undefined) closeBrowserOverlayDialog(undefined, 'dismiss');
+  if (current?.kind === 'dialog' && current.anchor !== undefined) requestBrowserOverlayDialogDismiss(current.dialogId);
 });
 
 function liveHost(): MainWindow | null {
@@ -125,6 +129,22 @@ function hostContentSize(host: MainWindow, preferred?: BrowserOverlayViewport): 
   return [Math.max(1, windowBounds.width), Math.max(1, windowBounds.height)];
 }
 
+function syncOverlayVisibility(entry: BrowserOverlayEntry): void {
+  entry.view.setVisible(entry.visible && entry.hostConfirmRequestId === null);
+  syncOverlayBounds(entry);
+}
+
+function clearHostConfirm(entry: BrowserOverlayEntry): number | null {
+  const requestId = entry.hostConfirmRequestId;
+  if (requestId === null) return null;
+  entry.hostConfirmRequestId = null;
+  const host = liveHost();
+  if (host !== null && !host.webContents.isDestroyed()) {
+    host.webContents.send(IPC.browserOverlayHostConfirm, { requestId, open: false } satisfies BrowserOverlayHostConfirm);
+  }
+  return requestId;
+}
+
 function finishHideEntry(entry: BrowserOverlayEntry, requestId: number): void {
   if (entry.closingRequestId !== requestId || entry.current !== null) return;
   const restoreFocus = entry.restoreFocusOnHide
@@ -156,11 +176,12 @@ function hideEntry(
   const current = entry.current;
   if (current === null) return;
   const { requestId } = current;
+  const hadHostConfirm = clearHostConfirm(entry) !== null;
   entry.current = null;
   entry.closingRequestId = requestId;
   entry.restoreFocusOnHide = !(current.kind === 'dialog' && current.preserveFocus && current.anchor !== undefined) && (reason === 'action' || reason === 'escape' || reason === 'dismiss' || reason === 'programmatic');
   sendClosed(current, reason);
-  if (animate && entry.ready && entry.visible && !entry.view.webContents.isDestroyed()) {
+  if (animate && !hadHostConfirm && entry.ready && entry.visible && !entry.view.webContents.isDestroyed()) {
     entry.view.webContents.send(IPC.browserOverlayHide, {
       requestId,
     } satisfies BrowserOverlayVisibilityRequest);
@@ -174,7 +195,6 @@ function destroyEntry(entry: BrowserOverlayEntry | null = overlayEntry, reason: 
   entry.disposed = true;
   if (overlayEntry === entry) {
     overlayEntry = null;
-    setBrowserOverlayView(null);
   }
   if (
     entry.current !== null &&
@@ -183,13 +203,20 @@ function destroyEntry(entry: BrowserOverlayEntry | null = overlayEntry, reason: 
   ) {
     sendClosed(entry.current, reason);
   }
+  clearHostConfirm(entry);
   entry.current = null;
   entry.closingRequestId = null;
   entry.visible = false;
   entry.view.setVisible(false);
   syncOverlayBounds(entry);
-  if (!entry.host.isDestroyed()) entry.host.contentView.removeChildView(entry.view);
+  windowViewStack(entry.host).removeOverlayView(entry.view);
   if (!entry.view.webContents.isDestroyed()) entry.view.webContents.close();
+}
+
+function isBrowserViewportAnnotation(
+  config: BrowserOverlayConfig,
+): config is BrowserOverlayDialogConfig & { annotation: NonNullable<BrowserOverlayDialogConfig['annotation']> } {
+  return config.kind === 'dialog' && config.annotation !== undefined && config.placementSource !== 'anchor';
 }
 
 function flushConfig(entry: BrowserOverlayEntry): void {
@@ -198,19 +225,16 @@ function flushConfig(entry: BrowserOverlayEntry): void {
   entry.zoom = current.kind === 'menu' ? entry.host.webContents.getZoomFactor() : 1;
   entry.view.webContents.setZoomFactor(entry.zoom);
   if (current.kind === 'dialog') {
-    if (current.annotation) current.boundary = browserAnnotationViewBounds(browserCaptureBindingId(current.annotation.capture));
+    const browserConfined = isBrowserViewportAnnotation(current);
+    if (browserConfined) current.boundary = browserAnnotationViewBounds(browserCaptureBindingId(current.annotation.capture));
     const size = hostContentSize(entry.host, current.viewport);
-    if (current.annotation && current.anchor !== undefined) setViewBounds(entry, current.boundary ?? { x: 0, y: 0, width: size[0], height: size[1] });
+    if (browserConfined && current.anchor !== undefined) setViewBounds(entry, current.boundary ?? { x: 0, y: 0, width: size[0], height: size[1] });
     else if (!entry.visible || !current.annotation) setViewBounds(entry, current.anchor === undefined && current.boundary ? current.boundary : { x: 0, y: 0, width: current.anchor === undefined ? size[0] : Math.min(PROVISIONAL_HEIGHT, size[0]), height: current.anchor === undefined ? size[1] : Math.min(PROVISIONAL_HEIGHT, size[1]) });
 
 
 
 
-    entry.view.setVisible(true);
-
-
-
-
+    entry.view.setVisible(entry.hostConfirmRequestId === null);
     syncOverlayBounds(entry);
   } else {
     const [contentWidth, contentHeight] = hostContentSize(entry.host).map(size => size / entry.zoom) as [number, number];
@@ -258,7 +282,7 @@ function ensureEntry(): BrowserOverlayEntry {
   browserOverlayView.setBackgroundColor('#00000000');
   browserOverlayView.setVisible(false);
   browserOverlayView.setBounds({ x: 0, y: 0, width: 1, height: 1 });
-  host.contentView.addChildView(browserOverlayView);
+  windowViewStack(host).setOverlayView(browserOverlayView);
 
   const entry: BrowserOverlayEntry = {
     host,
@@ -270,12 +294,12 @@ function ensureEntry(): BrowserOverlayEntry {
     nextRequestId: 0,
     current: null,
     closingRequestId: null,
+    hostConfirmRequestId: null,
     restoreFocusOnHide: false,
     initialUrl,
     bounds: { x: 0, y: 0, width: 1, height: 1 },
   };
   overlayEntry = entry;
-  setBrowserOverlayView(entry.view);
 
   browserOverlayView.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   browserOverlayView.webContents.on('will-navigate', (event, url) => {
@@ -305,7 +329,7 @@ export function attachBrowserOverlayWindow(win: MainWindow): void {
   win.on('blur', () => {
     if (liveEntry()?.current?.kind === 'menu') closeBrowserOverlayMenu(undefined, 'window-blur');
     const current = liveEntry()?.current;
-    if (current?.kind === 'dialog' && current.anchor !== undefined) closeBrowserOverlayDialog(undefined, 'window-blur');
+    if (current?.kind === 'dialog' && current.anchor !== undefined && !current.annotation) closeBrowserOverlayDialog(undefined, 'window-blur');
   });
   win.on('move', () => {
     if (liveEntry()?.current?.kind === 'menu') closeBrowserOverlayMenu(undefined, 'window-move');
@@ -373,6 +397,52 @@ export function closeBrowserOverlayDialog(
   if (dialogId !== undefined && entry.current.dialogId !== dialogId) return;
   if ((reason === 'dismiss' || reason === 'escape') && entry.current.loading === true) return;
   hideEntry(entry, reason);
+}
+
+export function requestBrowserOverlayDialogDismiss(dialogId?: string): void {
+  const entry = liveEntry();
+  const current = entry?.current;
+  if (entry === null || !current || current.kind !== 'dialog') return;
+  if (dialogId !== undefined && current.dialogId !== dialogId) return;
+  if (current.loading === true || current.dismissible === false || entry.hostConfirmRequestId !== null) return;
+  entry.view.webContents.send(IPC.browserOverlayDismissRequest, {
+    requestId: current.requestId,
+    reason: 'dismiss',
+  } satisfies BrowserOverlayDismissRequest);
+}
+
+export function requestBrowserOverlayHostConfirm(contents: WebContents, payload: BrowserOverlayVisibilityRequest): void {
+  const entry = liveEntry();
+  const current = entry?.current;
+  const host = liveHost();
+  if (entry === null || host === null || host.webContents.isDestroyed()) return;
+  if (current?.kind !== 'dialog' || current.annotation === undefined || current.loading === true) return;
+  if (entry.view.webContents !== contents || current.requestId !== payload.requestId || entry.hostConfirmRequestId !== null) return;
+  entry.hostConfirmRequestId = payload.requestId;
+  syncOverlayVisibility(entry);
+  if (host.isFocused()) host.webContents.focus();
+  host.webContents.send(IPC.browserOverlayHostConfirm, {
+    requestId: payload.requestId,
+    open: true,
+  } satisfies BrowserOverlayHostConfirm);
+}
+
+export function resolveBrowserOverlayHostConfirm(payload: BrowserOverlayHostConfirmResult): void {
+  const entry = liveEntry();
+  if (entry === null || entry.hostConfirmRequestId !== payload.requestId) return;
+  clearHostConfirm(entry);
+  if (entry.current?.requestId !== payload.requestId || entry.view.webContents.isDestroyed()) return;
+  syncOverlayVisibility(entry);
+  if (!payload.confirmed && entry.host.isFocused()) entry.view.webContents.focus();
+  entry.view.webContents.send(IPC.browserOverlayHostConfirmResult, payload);
+}
+
+export function focusBrowserOverlay(contents: WebContents): void {
+  const entry = liveEntry();
+  const current = entry?.current;
+  if (entry === null || !current || entry.view.webContents !== contents) return;
+  if (current.kind === 'dialog' && current.preserveFocus) return;
+  if (entry.host.isFocused()) entry.view.webContents.focus();
 }
 
 export function isBrowserOverlaySender(contents: WebContents): boolean {
@@ -522,25 +592,20 @@ export function showBrowserOverlayRendered(
   const current = entry.current;
   if (current === null) return;
   if (entry.view.webContents !== contents || current.requestId !== rendered.requestId) return;
-  if (current.kind === 'dialog' && current.annotation && current.anchor !== undefined) {
+  const browserConfined = isBrowserViewportAnnotation(current);
+  if (browserConfined && current.anchor !== undefined) {
     if (entry.visible) return;
-    entry.host.contentView.removeChildView(entry.view);
-    entry.host.contentView.addChildView(entry.view);
     entry.visible = true;
-    entry.view.setVisible(true);
-    syncOverlayBounds(entry);
+    syncOverlayVisibility(entry);
     if (!current.preserveFocus) entry.view.webContents.focus();
     entry.view.webContents.send(IPC.browserOverlayShown, { requestId: current.requestId } satisfies BrowserOverlayShown);
     return;
   }
   if (current.kind === 'dialog' && current.anchor === undefined) {
     const contentSize = hostContentSize(entry.host, current.viewport);
-    entry.host.contentView.removeChildView(entry.view);
-    entry.host.contentView.addChildView(entry.view);
     setViewBounds(entry, current.boundary ?? { x: 0, y: 0, width: contentSize[0], height: contentSize[1] });
     entry.visible = true;
-    entry.view.setVisible(true);
-    syncOverlayBounds(entry);
+    syncOverlayVisibility(entry);
     if (!current.preserveFocus && entry.host.isFocused()) entry.view.webContents.focus();
     entry.view.webContents.send(IPC.browserOverlayShown, {
       requestId: current.requestId,
@@ -571,14 +636,9 @@ export function showBrowserOverlayRendered(
       previousBounds.width !== nextBounds.width ||
       previousBounds.height !== nextBounds.height;
     if (wasVisible && !boundsChanged) return;
-    if (!wasVisible) {
-      entry.host.contentView.removeChildView(entry.view);
-      entry.host.contentView.addChildView(entry.view);
-    }
     setViewBounds(entry, nextBounds);
     entry.visible = true;
-    entry.view.setVisible(true);
-    syncOverlayBounds(entry);
+    syncOverlayVisibility(entry);
     if (!wasVisible && current.preserveFocus !== true) entry.view.webContents.focus();
     entry.view.webContents.send(IPC.browserOverlayShown, {
       requestId: current.requestId,
@@ -597,20 +657,15 @@ export function showBrowserOverlayRendered(
     contentWidth: boundary?.width ?? contentWidth / entry.zoom,
     contentHeight: boundary?.height ?? contentHeight / entry.zoom,
     config: current.kind === 'dialog' ? { anchor: { ...current.anchor!, x: current.anchor!.x - (boundary?.x ?? 0), y: current.anchor!.y - (boundary?.y ?? 0) }, placement: 'bottom-start' } : current,
-    allowFlip: current.kind !== 'dialog' || !current.annotation,
+    allowFlip: !browserConfined,
     cardWidth: rendered.width,
     cardHeight: rendered.height,
   });
-  if (!wasVisible || (current.kind === 'menu' ? !current.preserveFocus : !current.annotation)) {
-    entry.host.contentView.removeChildView(entry.view);
-    entry.host.contentView.addChildView(entry.view);
-  }
   const { x, y, width, height } = layout.bounds;
   const zoom = entry.zoom;
   setViewBounds(entry, { x: Math.floor(x * zoom) + (boundary?.x ?? 0), y: Math.floor(y * zoom) + (boundary?.y ?? 0), width: Math.ceil((x + width) * zoom) - Math.floor(x * zoom), height: Math.ceil((y + height) * zoom) - Math.floor(y * zoom) });
   entry.visible = true;
-  entry.view.setVisible(true);
-  syncOverlayBounds(entry);
+  syncOverlayVisibility(entry);
   if (current.kind === 'menu' ? current.preserveFocus !== true : !current.preserveFocus && !wasVisible) entry.view.webContents.focus();
   entry.view.webContents.send(IPC.browserOverlayShown, {
     requestId: current.requestId,
@@ -730,7 +785,7 @@ export function destroyBrowserOverlay(): void {
 export function refreshBrowserAnnotationOverlay(): void {
   const entry = liveEntry();
   const current = entry?.current;
-  if (!entry || current?.kind !== 'dialog' || !current.annotation) return;
+  if (!entry || !current || !isBrowserViewportAnnotation(current)) return;
   const boundary = browserAnnotationViewBounds(browserCaptureBindingId(current.annotation.capture));
   if (JSON.stringify(boundary) !== JSON.stringify(current.boundary)) flushConfig(entry);
 }

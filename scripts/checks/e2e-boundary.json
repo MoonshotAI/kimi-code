@@ -1,10 +1,46 @@
 {
   "exceptions": [
     {
+      "file": "tests/e2e/surfaces/page-observer.ts",
+      "rule": "backdoor",
+      "pattern": ".exposeBinding(",
+      "reason": "PageObserver watches what each Web page paints while a scenario acts as the user, because a flash, a jump or a blank conversation is over before a driver that asks the page now and then can see it. The script only reads the document after each frame and reports it; it never changes the page, calls the product or answers for it, and no driver action or wait uses what it reports. Its findings can only turn a scenario red."
+    },
+    {
+      "file": "tests/e2e/surfaces/page-observer.ts",
+      "rule": "backdoor",
+      "pattern": ".addInitScript(",
+      "reason": "PageObserver watches what each Web page paints while a scenario acts as the user, because a flash, a jump or a blank conversation is over before a driver that asks the page now and then can see it. The script only reads the document after each frame and reports it; it never changes the page, calls the product or answers for it, and no driver action or wait uses what it reports. Its findings can only turn a scenario red."
+    },
+    {
+      "file": "tests/e2e/surfaces/reach.ts",
+      "rule": "backdoor",
+      "pattern": ".evaluate(",
+      "reason": "reach() scrolls a control into view right before a driver clicks or hovers it, which Playwright would otherwise do by itself, and says so in the same step with an event only PageObserver listens to. Without that, a frame painted between Playwright's scroll and its click looks like a page that jumped by itself. It calls the browser's own scrollIntoViewIfNeeded() and nothing of the product, and the click or hover that follows is still a real one that Playwright checks."
+    },
+    {
+      "file": "tests/e2e/surfaces/reach.ts",
+      "rule": "backdoor",
+      "pattern": ".dispatchEvent(",
+      "reason": "reach() scrolls a control into view right before a driver clicks or hovers it, which Playwright would otherwise do by itself, and says so in the same step with an event only PageObserver listens to. Without that, a frame painted between Playwright's scroll and its click looks like a page that jumped by itself. It calls the browser's own scrollIntoViewIfNeeded() and nothing of the product, and the click or hover that follows is still a real one that Playwright checks."
+    },
+    {
+      "file": "tests/e2e/surfaces/web.ts",
+      "rule": "backdoor",
+      "pattern": "KIMI_CODE_CORS_ORIGINS",
+      "reason": "An isolated kimi web process serving a second Desktop client accepts only the same app://renderer origin as the embedded server. The token prompt, authentication checks and normal user operations stay enabled."
+    },
+    {
       "file": "tests/e2e/support/scenario.ts",
       "rule": "no-flake-masking",
       "pattern": ".skip(",
       "reason": "scenario() reports a surface that a scenario declares as not applicable (except / onlyOn, each with a mandatory reason) as skipped with that reason. Scenarios, self-tests and drivers still cannot skip."
+    },
+    {
+      "file": "tests/e2e/self-test/copy-from-linked-page.spec.ts",
+      "rule": "no-flake-masking",
+      "pattern": "setTimeout(",
+      "reason": "The timer is inside the HTML of the page under test, not in the test. The page empties the clipboard on click and writes the text later, standing for a copy that has not landed when the driver first pastes. No test or driver waits on it: copyFromLinkedPage() has to keep pasting until the text is there, and a driver that pastes only once fails."
     },
     {
       "file": "tests/e2e/surfaces/system-browser.ts",
@@ -22,28 +58,62 @@
       "file": "tests/e2e/surfaces/session-load-lag.ts",
       "rule": "backdoor",
       "pattern": ".routeWebSocket(",
-      "reason": "holdSessionSubscribe() relays the browser's WebSocket to the local server unchanged except for holding each subscribe frame by the sessionLoadLagMs a scenario gives, the way a loaded machine answers a reopened session late. It never fakes, edits or answers protocol frames: the real product and server still produce and consume every message, and only scenarios limited to Web can set the option."
+      "reason": "slowDownSocket() relays the browser's WebSocket to the local server unchanged and in order except for holding each subscribe frame by the sessionLoadLagMs a scenario gives, the way a loaded machine answers a reopened session late, and for keeping the serverMessageGapMs a scenario gives between two messages to the page, the way a slow connection delivers them one by one. It never fakes, edits or answers protocol frames: the real product and server still produce and consume every message, and only scenarios limited to Web can set the options."
     },
     {
       "file": "tests/e2e/surfaces/session-load-lag.ts",
       "rule": "backdoor",
       "pattern": "WebSocket",
-      "reason": "holdSessionSubscribe() relays the browser's WebSocket to the local server unchanged except for holding each subscribe frame by the sessionLoadLagMs a scenario gives, the way a loaded machine answers a reopened session late. It never fakes, edits or answers protocol frames: the real product and server still produce and consume every message, and only scenarios limited to Web can set the option."
+      "reason": "slowDownSocket() relays the browser's WebSocket to the local server unchanged and in order except for holding each subscribe frame by the sessionLoadLagMs a scenario gives, the way a loaded machine answers a reopened session late, and for keeping the serverMessageGapMs a scenario gives between two messages to the page, the way a slow connection delivers them one by one. It never fakes, edits or answers protocol frames: the real product and server still produce and consume every message, and only scenarios limited to Web can set the options."
     },
     {
       "file": "tests/e2e/surfaces/session-load-lag.ts",
       "rule": "no-flake-masking",
       "pattern": "setTimeout(",
-      "reason": "holdSessionSubscribe() postpones forwarding each subscribe frame by the sessionLoadLagMs a scenario gives, the way a loaded machine answers a reopened session late. No test or driver waits on this timer: the delay only makes a driver read that leans on timing instead of waiting for the loaded conversation fail, so it uncovers flakiness instead of hiding it. Only scenarios limited to Web can set the option."
+      "reason": "slowDownSocket() postpones forwarding each subscribe frame by the sessionLoadLagMs a scenario gives, the way a loaded machine answers a reopened session late, and spaces the messages to the page by its serverMessageGapMs, the way a slow connection does. No test or driver waits on these timers: the delays only make a driver read that leans on timing instead of waiting for the loaded conversation fail, or a picture that depends on two messages arriving together, so it uncovers flakiness instead of hiding it. Only scenarios limited to Web can set the option."
     }
   ],
   "testSwitches": [
+    {
+      "name": "KIMI_STARTUP_TRACE",
+      "files": ["tests/e2e/surfaces/windows-console.ts", "tests/e2e/probes/tui-launch.spec.ts"],
+      "reason": "The Windows console launcher requests the CLI's existing startup timing log. This only adds diagnostic file writes. The driver still waits for the editor and model on the terminal."
+    },
+    {
+      "name": "KIMI_STARTUP_TRACE_LOG",
+      "files": ["tests/e2e/surfaces/windows-console.ts", "tests/e2e/probes/tui-launch.spec.ts"],
+      "reason": "Each PowerShell launch writes timings to a separate file in its own test home. Only known startup phase names and times appear in failure diagnostics."
+    },
+    {
+      "name": "KIMI_CODE_CORS_ORIGINS",
+      "files": ["tests/e2e/surfaces/web.ts"],
+      "reason": "Only the test-owned external server listens for Desktop on loopback. It admits the one renderer origin the embedded server normally admits."
+    },
+    {
+      "name": "KIMI_SERVER_URL",
+      "files": ["tests/e2e/surfaces/desktop.ts"],
+      "reason": "Selects the real external server printed by kimi web instead of starting a second embedded server. The URL contains no credentials. Desktop has its own empty home and the user must type the token."
+    },
     {
       "name": "KIMI_CODE_CLOCK_FILE",
       "files": [
         "tests/e2e/surfaces/environment.ts"
       ],
       "reason": "Points the engine's host clock at a file that holds the current time, so a scenario can move the date the way time passes on the user's machine, for example across midnight in the middle of a session. Only IHostClock reads it, and IHostClock only tells the model the local date; the driver sets it only for scenarios that give a starting time with the clock option. With the variable unset the clock reads the real time. A file that does not hold a time makes the clock throw instead of falling back to the real time: the engine logs the failure and leaves the date out of the request, so a scenario that asserts the date fails."
+    },
+    {
+      "name": "KIMI_CRON_CLOCK",
+      "files": [
+        "tests/e2e/surfaces/environment.ts"
+      ],
+      "reason": "Points the scheduler's wall clock at a file, so a scheduled prompt comes due when the scenario moves the time instead of after a real hour. The driver sets it together with KIMI_CODE_CLOCK_FILE, only for scenarios with the clock option, and clock() writes both files. Polling, random delays and delivery stay the product's own. A file without a time falls back to the real clock, and then a prompt scheduled in 2030 never fires and the scenario fails."
+    },
+    {
+      "name": "KIMI_DESKTOP_UNSAFE_LOCAL_PAGES",
+      "files": [
+        "tests/e2e/surfaces/desktop.ts"
+      ],
+      "reason": "Installed builds open local HTML pages in the built-in browser, but the unpackaged build the driver runs keeps them off. The driver sets it only for scenarios with the localPages option. It also leaves file:// with Electron's extra privileges, so those scenarios cannot prove anything that depends on the privileges being off."
     },
     {
       "name": "KIMI_DESKTOP_E2E",

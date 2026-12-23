@@ -7,7 +7,7 @@ scenario(
   {
     except: {
       acp: 'An editor writes prompts in its own input and keeps its own prompt history.',
-      tui: 'The terminal UI records every line the user submits, so after a restart the up key first brings back the /exit that closed it; its prompt history is covered by the recallPrevious self-tests.',
+      tui: 'The terminal UI records every line the user submits, so after a restart the up key first brings back the /exit that closed it; its prompt history across restarts is covered by kimi-tui-startup.test.ts.',
     },
   },
   async ({ product, model }) => {

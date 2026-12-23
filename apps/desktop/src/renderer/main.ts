@@ -2,31 +2,31 @@ import './uiPreferencesBoot';
 import type { Component } from 'vue';
 import App from './App.vue';
 import BrandLogo from './components/onboarding/BrandLogo.vue';
-import { FontPreviewBrandKey } from '@moonshot-ai/app-components';
-import { setKimiClientDeps, setSessionLifecycleHandlers } from '@moonshot-ai/app-client/client';
-import { createKimiToast } from '@moonshot-ai/app-client/client';
-import { AppToasts } from '@moonshot-ai/app-components';
+import { FontPreviewBrandKey } from './features';
+import { setKimiClientDeps, setSessionLifecycleHandlers } from './client/client';
+import { createKimiToast } from './client/client';
+import DesktopAppToasts from './components/DesktopAppToasts.vue';
 import { initVibrancy } from './composables/useVibrancy';
-import { useFontPrefs } from '@moonshot-ai/app-core/composables';
-import { isDesktop, hasCustomTitleBar, isMacosDesktop, isWindowsDesktop } from '@moonshot-ai/app-core/lib';
-import { destroyPanelSessionSnapshot, panelDraftContextKey, forkPanelBrowserTabs } from '@moonshot-ai/app-client/composables';
+import { useFontPrefs } from './core/composables';
+import { isDesktop, hasCustomTitleBar, isMacosDesktop, isWindowsDesktop } from './core/lib';
+import { destroyPanelSessionSnapshot, panelDraftContextKey, forkPanelBrowserTabs } from './client/composables';
 import { getNativeBrowserBridge } from './lib/nativeBrowser';
 import { copyBrowserReceipts, deleteBrowserReceipts } from './lib/browserReceipts';
 import { createBrowserId } from '../shared/browser';
 import { clonedBrowserTabPayload } from './lib/browserTabClone';
-import { configureTrace, installClientErrorCapture } from '@moonshot-ai/app-client/trace';
+import { configureTrace, installClientErrorCapture } from './client/lib/trace';
 import { isBenignWindowError, reportRendererError } from './debug/rendererErrors';
 import {
   setPluginsShelfEventHandler,
   setProductTracker,
   setSessionIntentConsumer,
-} from '@moonshot-ai/app-client/contracts';
+} from './client/contracts';
 import { productTracker } from './lib/track';
-import { setComposerKeymapResolver } from '@moonshot-ai/app-client/contracts';
+import { setComposerKeymapResolver } from './client/contracts';
 import { desktopComposerKeymapResolver } from './lib/composerKeymap';
 import { createRendererApp, rendererClientDeps } from './lib/rendererApp';
 import { nativeTerminalDraftKey, useNativeTerminal } from './composables/useNativeTerminal';
-import { handlePluginsShelfEvent } from '@moonshot-ai/app-client/composables';
+import { handlePluginsShelfEvent } from './client/composables';
 import { consumeSessionIntent } from './lib/session-intent';
 import { reportStartupMilestone } from './lib/startupMilestones';
 import './style.css';
@@ -85,7 +85,7 @@ setSessionLifecycleHandlers({
 
 const app = createRendererApp(App as Component);
 app.provide(FontPreviewBrandKey, BrandLogo as Component);
-app.use(createKimiToast(AppToasts as Component));
+app.use(createKimiToast(DesktopAppToasts as Component));
 
 if (isMacosDesktop) {
   document.documentElement.classList.add('macos-desktop');

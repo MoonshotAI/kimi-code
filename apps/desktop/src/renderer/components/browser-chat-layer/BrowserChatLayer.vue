@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon, openMenuCount, StatusDot } from '@moonshot-ai/app-ui';
-import { initServerAuth } from '@moonshot-ai/app-core/lib';
-import type { FilePreviewRequest } from '@moonshot-ai/app-core/client';
-import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { panelApiKey, type PanelApi } from '@moonshot-ai/app-client/panel';
-import { BrowserFaviconSourceKey, ComposerMenusFollowViewportKey } from '@moonshot-ai/app-components';
+import { storeToRefs } from 'pinia';
+import { Icon, openMenuCount, StatusDot } from '../../ui';
+import { initServerAuth } from '../../core/lib';
+import type { FilePreviewRequest } from '../../core/client';
+import { useKimiWebClient } from '../../client/client';
+import { useSessionRoute } from '../../client/composables/useSessionSelection';
+import { approvalsStore } from '../../client/stores';
+import { panelApiKey, type PanelApi } from '../../client/panel';
+import { BrowserFaviconSourceKey, ComposerMenusFollowViewportKey } from '../../features';
 import type {
   BrowserChatLayerCommand,
   BrowserChatLayerEvent,
@@ -47,10 +50,9 @@ const {
   planMode,
   working,
   queued,
-  pendingQuestionActions,
-  pendingApprovalActions,
   loadMoreMessagesError,
 } = client;
+const { pendingQuestionActions, pendingApprovalActions } = storeToRefs(approvalsStore());
 const view = ref<BrowserChatLayerViewModel | null>(null);
 const placement = useBrowserChatLayerPlacement(view, () => send({ type: 'layout-stale' }));
 const setVisibleViewport = confineViewport();
@@ -75,7 +77,6 @@ function forward(name: BrowserChatLayerPaneAction, ...args: unknown[]): void {
 const forwardingPanelApi: PanelApi = {
   openFile: (req: FilePreviewRequest) => forward('panel.openFile', req),
   openAgent: (id) => forward('panel.openAgent', id),
-  openContext: () => forward('panel.openContext'),
   openTurnDiff: (payload) => forward('panel.openTurnDiff', payload),
   openCompaction: (target) => forward('panel.openCompaction', target),
   isCompactionOpen: () => false,
@@ -277,7 +278,7 @@ function syncSession(): void {
   if (!loaded.value || current === null) return;
   const target = current.sessionId;
   if (target === (activeSessionId.value ?? '')) return;
-  if (target === '') client.openDraft();
+  if (target === '') useSessionRoute().openDraft();
   else void client.selectSession(target, { urlMode: 'none', skipTrack: true });
 }
 

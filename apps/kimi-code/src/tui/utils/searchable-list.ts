@@ -10,12 +10,12 @@ const BRACKET_PASTE_START = '\u001B[200~';
 const BRACKET_PASTE_END = '\u001B[201~';
 const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
-function removeLastGrapheme(text: string): string {
+export function removeLastGrapheme(text: string): string {
   const segments = Array.from(GRAPHEME_SEGMENTER.segment(text), (entry) => entry.segment);
   return segments.slice(0, -1).join('');
 }
 
-function isPrintableText(text: string): boolean {
+export function isPrintableText(text: string): boolean {
   if (text.length === 0) return false;
   for (const ch of text) {
     const code = ch.codePointAt(0)!;
@@ -24,7 +24,7 @@ function isPrintableText(text: string): boolean {
   return true;
 }
 
-function cleanPastedText(text: string): string {
+export function cleanPastedText(text: string): string {
   const normalized = text.replace(/\r\n|\r|\n/g, '').replace(/\t/g, ' ');
   let out = '';
   for (const ch of normalized) {

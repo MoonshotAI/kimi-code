@@ -18,6 +18,7 @@ import {
   ISessionManager,
   ICapabilityService,
   IPluginService,
+  IPluginUiGovernanceService,
   IEnvironmentService,
   IProjectService,
   IAgentLifecycleService,
@@ -50,8 +51,10 @@ import { createInstanceRegistry, type InstanceRegistration } from './instanceReg
 import { transformAsyncApiDocument, transformOpenApiDocument } from './openapi/transforms';
 import { registerRequestLogging } from './requestLogging';
 import { resolveRequestId } from './request-id';
+import { createPluginAssetToken } from './routes/pluginAssets';
 import { registerApiV1Routes } from './routes/registerApiV1Routes';
 import { assertWebAssets, registerWebAssetRoutes } from './routes/webAssets';
+import { PluginMcpDirectCaller } from './services/plugins/pluginMcpCaller';
 import {
   createServerLogger,
   type ServerLogger,
@@ -111,7 +114,7 @@ import { createTokenStore } from './services/auth/tokenStore';
 
 export interface ServerHostIdentity extends KimiHostIdentity {
   readonly displayName?: string;
-  readonly replyStyleGuide?: string;
+  readonly replyRendering?: string;
 }
 
 export interface ServerStartOptions {
@@ -243,7 +246,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
         requestHeaders: createKimiDefaultHeaders({ homeDir, ...opts.hostIdentity }),
         skillDirs: opts.skillDirs,
         displayName: opts.hostIdentity.displayName,
-        replyStyleGuide: opts.hostIdentity.replyStyleGuide,
+        replyRendering: opts.hostIdentity.replyRendering,
         uiCapabilities: [NOTIFY_USER_UI_CAPABILITY],
         surface: opts.hostIdentity.platform === 'kimi_code_desktop' ? 'desktop' : 'web',
         experimentalProfile,
@@ -369,6 +372,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   const app = Fastify({
     loggerInstance: logger,
     disableRequestLogging: true,
+    routerOptions: { maxParamLength: 256 },
     genReqId: (req) => resolveRequestId(req.headers),
   }) as unknown as FastifyInstance;
   app.server.requestTimeout = 0;
@@ -409,6 +413,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   const close = async (): Promise<void> => {
     await rpcServer?.close();
     configChangedPublisher.close();
+    await pluginMcpCaller.close();
     await remoteControlManager.close();
     await worktrees.close();
     await app.close();
@@ -416,6 +421,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     sessionRating.dispose();
     configWarningSubscription.dispose();
     pluginChangeSubscription.dispose();
+    pluginGovernanceSubscription.dispose();
     capabilityInstallSubscription.dispose();
     authFailureLimiter?.dispose();
     modelCatalogRefreshScheduler.dispose();
@@ -512,10 +518,17 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   });
   const configChangedPublisher = startConfigChangedPublisher(core);
 
+  const pluginAssetToken = createPluginAssetToken();
+  const pluginMcpCaller = new PluginMcpDirectCaller(core);
   const pluginService = core.accessor.get(IPluginService);
   const pluginChangeSubscription = pluginService.onDidReload(() => {
     core.accessor.get(IEventService).publish(new PluginChanged({ payload: {} }));
   });
+  const pluginGovernanceSubscription = core.accessor
+    .get(IPluginUiGovernanceService)
+    .onDidChange(() => {
+      core.accessor.get(IEventService).publish(new PluginChanged({ payload: {} }));
+    });
   const capabilityService = core.accessor.get(ICapabilityService);
   const capabilityInstallSubscription = capabilityService.onDidChangeInstall((change) => {
     core.accessor.get(IEventService).publish(
@@ -698,6 +711,8 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
       managedHost: opts.managedBy === 'ensure-daemon',
       webTitle: opts.webTitle,
       feedbackProxy: opts.feedbackProxy,
+      pluginAssetToken,
+      pluginMcpCaller,
     });
 
     registerHostProxyRoutes(app, hostBridges, opts.clientKind);

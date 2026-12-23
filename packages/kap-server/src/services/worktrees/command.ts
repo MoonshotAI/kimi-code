@@ -1,10 +1,12 @@
 import type { Readable } from 'node:stream';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import { HostProcessService, type IHostProcess } from '@moonshot-ai/agent-core-v2';
 import { resolveProgramPath } from '@moonshot-ai/agent-core-v2/environment/programPath';
 
 export const COMMAND_OUTPUT_TAIL_CHARS = 16_384;
 const COMMAND_STDOUT_MAX_CHARS = 16 * 1024 * 1024;
+const STOPPED_OUTPUT_GRACE_MS = 1_000;
 
 const processes = new HostProcessService();
 
@@ -77,8 +79,14 @@ export async function runCommand(
     output = tailOf(output + chunk);
     options.onOutput?.(output);
   };
+  const exit = proc.wait().catch(() => -1);
+  let markStopped = (): void => {};
+  const stopped = new Promise<void>((resolve) => {
+    markStopped = resolve;
+  });
   const kill = (): void => {
     void proc.kill('SIGKILL').catch(() => {});
+    markStopped();
   };
   const onAbort = (): void => {
     aborted = true;
@@ -96,8 +104,7 @@ export async function runCommand(
   if (isAborted()) onAbort();
   else options.signal?.addEventListener('abort', onAbort, { once: true });
   try {
-    const [code] = await Promise.all([
-      proc.wait().catch(() => -1),
+    const streamsClosed = Promise.all([
       drain(proc.stdout, (chunk) => {
         append(chunk, true);
       }),
@@ -105,6 +112,10 @@ export async function runCommand(
         append(chunk, false);
       }),
     ]);
+    const gaveUpOnStreams = stopped
+      .then(() => exit)
+      .then(() => delay(STOPPED_OUTPUT_GRACE_MS, undefined, { ref: false }));
+    const [code] = await Promise.all([exit, Promise.race([streamsClosed, gaveUpOnStreams])]);
     return {
       exitCode: timedOut || aborted || code < 0 ? null : code,
       stdout,

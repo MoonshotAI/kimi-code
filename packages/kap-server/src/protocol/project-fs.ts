@@ -297,6 +297,13 @@ export const fsSuggestResponseSchema = z.object({
 });
 export type FsSuggestResponse = z.infer<typeof fsSuggestResponseSchema>;
 
+export const fsSuggestStreamDataSchema = z.object({
+  phase: z.enum(['preview', 'final']),
+  items: z.array(fsSuggestItemSchema),
+  truncated: z.boolean(),
+});
+export type FsSuggestStreamData = z.infer<typeof fsSuggestStreamDataSchema>;
+
 export const fsGrepRequestSchema = z.object({
   pattern: z.string().min(1),
   regex: z.boolean().default(false),

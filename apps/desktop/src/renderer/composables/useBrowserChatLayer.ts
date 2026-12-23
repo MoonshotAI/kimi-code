@@ -7,7 +7,7 @@ import type {
   BrowserChatLayerSessionView,
   BrowserChatLayerUpdate,
 } from '../../shared/browser-chat-layer';
-import type { ScrollSnapshot } from '@moonshot-ai/app-core/lib';
+import type { ScrollSnapshot } from '../core/lib';
 import type { BrowserChatLayerPaneState } from './browserChatLayerPane';
 import {
   clampFloatingChatRect,

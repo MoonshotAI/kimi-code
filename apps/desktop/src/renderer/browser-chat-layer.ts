@@ -1,10 +1,10 @@
 import './uiPreferencesBoot';
 import type { Component } from 'vue';
-import { useAppearance, useFontPrefs } from '@moonshot-ai/app-core';
-import { createKimiToast, setKimiClientDeps } from '@moonshot-ai/app-client/client';
-import { AppToasts } from '@moonshot-ai/app-components';
-import { notificationsStore } from '@moonshot-ai/app-client/stores';
-import { configureTrace, installClientErrorCapture } from '@moonshot-ai/app-client/trace';
+import { useAppearance, useFontPrefs } from './core';
+import { createKimiToast, setKimiClientDeps } from './client/client';
+import { AppToasts } from './features';
+import { notificationsStore } from './client/stores';
+import { configureTrace, installClientErrorCapture } from './client/lib/trace';
 import { createRendererApp, rendererClientDeps } from './lib/rendererApp';
 import BrowserChatLayer from './components/browser-chat-layer/BrowserChatLayer.vue';
 import './style.css';

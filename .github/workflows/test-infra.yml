@@ -1,0 +1,77 @@
+name: Test infrastructure
+
+on:
+  workflow_call:
+    inputs:
+      selection:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Test infrastructure (${{ matrix.os }})
+    if: github.event_name == 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(fromJSON(inputs.selection).native && '["ubuntu-latest","windows-latest","macos-15"]' || '["ubuntu-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      KIMI_SKIP_DESKTOP_PTY_REBUILD: '1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        if: fromJSON(inputs.selection).drivers || fromJSON(inputs.selection).model || fromJSON(inputs.selection).fixtures
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+      - name: Check PR selection and report integrity
+        run: node --test scripts/test-infra/select.test.mjs scripts/test-infra/integrity.test.mjs scripts/test-infra/nightly-evidence.test.mjs
+      - name: Install workspace dependencies for the selected probes
+        if: fromJSON(inputs.selection).drivers || fromJSON(inputs.selection).model || fromJSON(inputs.selection).fixtures
+        run: pnpm install --frozen-lockfile
+      - name: Check CI failure classification with an actual Vitest failure and rerun
+        if: runner.os == 'Linux' && fromJSON(inputs.selection).drivers
+        run: node --test scripts/test-infra/ci-failures.test.mjs
+      - name: Verify Playwright evidence through the nightly summary without posting
+        if: fromJSON(inputs.selection).drivers
+        run: node --test scripts/test-infra/playwright-evidence.test.mjs
+      - name: Verify journal isolation, model strictness and TUI teardown
+        if: fromJSON(inputs.selection).fixtures
+        run: pnpm exec vitest run --config scripts/test-infra/fixtures.config.ts --testTimeout=30000
+      - name: Replay compaction regressions and known failures against the fake model
+        if: runner.os == 'Linux' && fromJSON(inputs.selection).model
+        run: >-
+          pnpm exec vitest run
+          packages/agent-core-v2/test/integration/conversation/randomSequences/compactedTools.test.ts
+          packages/agent-core-v2/test/integration/conversation/randomSequences/foundSequences.test.ts
+          packages/agent-core-v2/test/integration/conversation/randomSequences/knownBugs.test.ts
+          packages/testkit/test/prompt-cache.test.ts
+      - name: Check the discovered cases against the actual workflow matrix
+        if: runner.os == 'Linux' && fromJSON(inputs.selection).drivers
+        run: |
+          node --test scripts/test-infra/push-budget.test.mjs scripts/test-infra/pr-execution.test.mjs
+          node scripts/test-infra/check-catalog.mjs
+      - name: Check driver evidence and recording without building the product
+        if: fromJSON(inputs.selection).drivers
+        run: node scripts/test-infra/run-drivers.mjs
+      - name: Check real terminal descriptors on POSIX
+        if: runner.os != 'Windows' && fromJSON(inputs.selection).drivers && fromJSON(inputs.selection).native
+        run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=tui --reporter=list tui-pty.spec.ts
+      - name: Check the Chromium arguments on Windows
+        if: runner.os == 'Windows' && fromJSON(inputs.selection).drivers
+        run: |
+          pnpm --filter @moonshot-ai/e2e exec playwright install chromium
+          pnpm --filter @moonshot-ai/e2e exec playwright test --project=web --reporter=list web-chromium.spec.ts
+      - name: Install headless Chromium for Linux-only driver checks
+        if: runner.os == 'Linux' && fromJSON(inputs.selection).probes && !fromJSON(inputs.selection).native
+        run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium --only-shell
+      - name: Check driver decisions against independent DOM, terminal and protocol inputs
+        if: fromJSON(inputs.selection).probes && (runner.os == 'Windows' || !fromJSON(inputs.selection).native)
+        run: pnpm --filter @moonshot-ai/e2e exec playwright test --config=probes/playwright.config.ts

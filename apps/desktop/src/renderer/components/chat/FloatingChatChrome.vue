@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon, IconButton, openMenuCount, StatusDot } from '@moonshot-ai/app-ui';
-import { SessionTitleMenu } from '@moonshot-ai/app-components';
+import { Icon, IconButton, openMenuCount, StatusDot } from '../../ui';
+import { SessionTitleMenu } from '../../features';
 import type { FloatingChatResizeHandle, FloatingChatState } from '../../composables/floatingChatLayout';
 import type { FloatingChatSessionAction, FloatingChatSessionView } from '../../composables/floatingChatSession';
 

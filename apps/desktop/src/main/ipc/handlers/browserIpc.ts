@@ -21,7 +21,7 @@ import { collectBrowserAnnotationAssets, completeBrowserAnnotationCapture, cance
 import { getMainWindow, sendToRenderer } from '../../window/window-registry';
 import { getTerminalManager } from '../../terminal/manager';
 import { effectiveContextMenuLocale } from '../../shell/context-menu';
-import { browserEn, browserZh } from '@moonshot-ai/app-i18n/browser';
+import { browserEn, browserZh } from '../../../renderer/i18n/browser';
 import { setBrowserAgentControl, setBrowserSubagentControl } from '../../browser/browser-agent-control';
 import { log } from '../../diagnostics/log';
 import { trackDesktopEvent } from '../../diagnostics/track';
@@ -38,7 +38,13 @@ import {
   asBrowserOverlayMenuRequest,
   asBrowserOverlayRendered,
   asBrowserOverlayVisibilityRequest,
+  asBrowserOverlayHostConfirmResult,
 } from '../../../shared/browser-overlay';
+import {
+  asBrowserToastEvent,
+  asBrowserToastMeasured,
+  asBrowserToastSync,
+} from '../../../shared/browser-toast';
 import {
   browserGoBack,
   browserGoForward,
@@ -95,6 +101,10 @@ import {
   submitBrowserOverlayForm,
   closeBrowserOverlayMenu,
   closeBrowserOverlayDialog,
+  focusBrowserOverlay,
+  requestBrowserOverlayDialogDismiss,
+  requestBrowserOverlayHostConfirm,
+  resolveBrowserOverlayHostConfirm,
   isBrowserOverlaySender,
   markBrowserOverlayReady,
   markBrowserOverlayHidden,
@@ -102,6 +112,13 @@ import {
   openBrowserOverlayDialog,
   showBrowserOverlayRendered,
 } from '../../browser/browser-overlay';
+import {
+  forwardBrowserToastEvent,
+  isBrowserToastSender,
+  markBrowserToastReady,
+  showBrowserToastMeasured,
+  syncBrowserToast,
+} from '../../browser/browser-toast';
 import { handleBrowserUiResponse } from '../../browser/browser-automation';
 import { browserValidators as receiptValidators } from '../../../shared/browser-receipt';
 import { copyBrowserReceipts, deleteBrowserReceipts, readBrowserReceipt } from '../../browser/browser-receipts';
@@ -287,7 +304,7 @@ export function registerBrowserIpc(): void {
     if (!isMainRendererSender(event.sender)) throw new Error('browser-set-occluded: unknown sender');
     const request = asBrowserOcclusionRequest(payload);
     if (request === null) throw new Error('browser-set-occluded: invalid request');
-    setBrowserOccluded(request.browserId, request.occluded);
+    setBrowserOccluded(request.browserId, request.occluded, request.preserveFocus);
   });
   ipcMain.handle(IPC.browserCaptureScreenshot, (event, browserId: unknown) => {
     if (!isMainRendererSender(event.sender)) {
@@ -567,6 +584,11 @@ export function registerBrowserIpc(): void {
     const id = asBrowserOverlayMenuId(dialogId);
     if (id !== null) closeBrowserOverlayDialog(id, 'programmatic');
   });
+  ipcMain.on(IPC.browserOverlayDialogDismiss, (event, dialogId: unknown) => {
+    if (!isMainRendererSender(event.sender)) return;
+    const id = asBrowserOverlayMenuId(dialogId);
+    if (id !== null) requestBrowserOverlayDialogDismiss(id);
+  });
   ipcMain.on(IPC.browserChatLayerSet, (event, payload: unknown) => {
     if (!isMainRendererSender(event.sender)) return;
     const update = asBrowserChatLayerUpdate(payload);
@@ -616,5 +638,36 @@ export function registerBrowserIpc(): void {
     if (!isBrowserOverlaySender(event.sender)) return;
     const request = asBrowserOverlayDismissRequest(payload);
     if (request !== null) dismissBrowserOverlay(event.sender, request);
+  });
+  ipcMain.on(IPC.browserOverlayFocus, (event) => {
+    if (isBrowserOverlaySender(event.sender)) focusBrowserOverlay(event.sender);
+  });
+  ipcMain.on(IPC.browserOverlayHostConfirmRequest, (event, payload: unknown) => {
+    if (!isBrowserOverlaySender(event.sender)) return;
+    const request = asBrowserOverlayVisibilityRequest(payload);
+    if (request !== null) requestBrowserOverlayHostConfirm(event.sender, request);
+  });
+  ipcMain.on(IPC.browserOverlayHostConfirmResult, (event, payload: unknown) => {
+    if (!isMainRendererSender(event.sender)) return;
+    const result = asBrowserOverlayHostConfirmResult(payload);
+    if (result !== null) resolveBrowserOverlayHostConfirm(result);
+  });
+  ipcMain.on(IPC.browserToastSync, (event, payload: unknown) => {
+    if (!isMainRendererSender(event.sender)) return;
+    const sync = asBrowserToastSync(payload);
+    if (sync !== null) syncBrowserToast(sync);
+  });
+  ipcMain.on(IPC.browserToastReady, (event) => {
+    if (isBrowserToastSender(event.sender)) markBrowserToastReady(event.sender);
+  });
+  ipcMain.on(IPC.browserToastMeasured, (event, payload: unknown) => {
+    if (!isBrowserToastSender(event.sender)) return;
+    const measured = asBrowserToastMeasured(payload);
+    if (measured !== null) showBrowserToastMeasured(event.sender, measured);
+  });
+  ipcMain.on(IPC.browserToastEvent, (event, payload: unknown) => {
+    if (!isBrowserToastSender(event.sender)) return;
+    const toastEvent = asBrowserToastEvent(payload);
+    if (toastEvent !== null) forwardBrowserToastEvent(event.sender, toastEvent);
   });
 }

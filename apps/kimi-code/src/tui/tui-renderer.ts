@@ -1,3 +1,4 @@
+import chalk, { type ChalkInstance } from 'chalk';
 import {
   isViewportTUI,
   TuiAltScreen,
@@ -9,6 +10,7 @@ import {
   type OverlayOptions,
   type OverlayUnfocusOptions,
   type Terminal,
+  type TerminalColorMode,
   type TerminalColorScheme,
   type TUI,
   type TuiDomScreenOptions,
@@ -19,12 +21,11 @@ import {
 } from '@moonshot-ai/pi-tui';
 
 import { clipboard } from '#/utils/clipboard/clipboard-native';
-import { copyTextToClipboard } from '#/utils/clipboard/clipboard-text';
 import { openUrl } from '#/utils/open-url';
 
 import { CLICK_GUARD_MS } from './constant/terminal';
 import { currentTheme } from './theme';
-import { formatErrorMessage } from './utils/event-payload';
+import { copySelection } from './utils/copy-selection';
 
 export type ActiveTuiRenderer = TuiMainScreen | TuiAltScreen | TuiDomScreen;
 
@@ -50,6 +51,13 @@ export interface InteractiveTuiOptions {
   readonly getUi: () => TUI;
 }
 
+const CHALK_COLOR_MODES: Readonly<Record<ChalkInstance['level'], TerminalColorMode>> = {
+  0: 'none',
+  1: '16color',
+  2: '256color',
+  3: 'truecolor',
+};
+
 export function createInteractiveTui(options: InteractiveTuiOptions): ActiveTuiRenderer {
   if (options.mode === 'fullscreen') {
     const fullscreenOptions: TuiDomScreenOptions = {
@@ -62,29 +70,24 @@ export function createInteractiveTui(options: InteractiveTuiOptions): ActiveTuiR
         if (!isViewportTUI(ui)) return;
         const target = ui.getFocusedComponent();
         if (!target?.handleInput || clipboard?.getText === undefined) return;
+        const recover = ui.recoverTerminalFocus;
         void clipboard
           .getText()
           .then((text) => {
             const currentUi = options.getUi();
             if (!isViewportTUI(currentUi)) return;
             if (!text || currentUi.getFocusedComponent() !== target) return;
+            if (currentUi.recoverTerminalFocus === recover) recover?.();
             target.handleInput?.(`\u001B[200~${text}\u001B[201~`);
             currentUi.requestRender();
           })
           .catch(() => {});
       },
       scrollToEndIndicator: () => currentTheme.fg('primary', ' ↓ Jump to bottom '),
-      copySelection: async (text) => {
-        try {
-          const method = await copyTextToClipboard(text);
-          return method === 'native' ? true : 'Copied via terminal';
-        } catch (error) {
-          return formatErrorMessage(error);
-        }
-      },
+      copySelection,
     };
     return options.tuiDom === true
-      ? new TuiDomScreen(options.terminal, fullscreenOptions)
+      ? new TuiDomScreen(options.terminal, { ...fullscreenOptions, colorMode: CHALK_COLOR_MODES[chalk.level] })
       : new TuiAltScreen(options.terminal, undefined, undefined, fullscreenOptions);
   }
   return new TuiMainScreen(options.terminal);
@@ -187,6 +190,8 @@ export class TuiRendererSession {
       next.setShowHardwareCursor(showHardwareCursor);
       next.setClearOnShrink(clearOnShrink);
       next.onDebug = onDebug;
+      next.recoverTerminalFocus = previous.recoverTerminalFocus;
+      previous.recoverTerminalFocus = undefined;
       if (capturedMain !== undefined) {
         this.mainScreenRenderState = capturedMain;
       }

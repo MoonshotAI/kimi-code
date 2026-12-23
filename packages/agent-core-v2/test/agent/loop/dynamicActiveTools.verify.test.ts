@@ -8,7 +8,8 @@ import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentUserToolService } from '#/agent/userTool/userTool';
 import { IConfigService } from '#/app/config/config';
 import type { ModelRecord } from '#/features/providerCatalog/catalog/model/model';
-import type { ExecutableTool } from '#/tool/toolContract';
+import type { AgentCoreTool } from '#/agent/toolExecutor/toolExecutor';
+import { stubNativeTool } from '../../tools/fixtures/execute-tool';
 
 import { MOCK_PROVIDER, testkitAgentFixtures, type TestkitAgentFixtures } from '../../harness';
 
@@ -62,17 +63,14 @@ async function refreshSessionModel(agent: Agent, change: (record: ModelRecord) =
   await config.replace('models', { ...models, [MOCK_PROVIDER.model]: change(record) });
 }
 
-function executableTool(name: string): ExecutableTool<Record<string, unknown>> {
-  return {
-    name,
-    description: `${name} verification tool.`,
-    parameters: { type: 'object', properties: {} },
-    resolveExecution: () => ({
-      description: `${name} verification tool.`,
-      approvalRule: name,
-      execute: async () => ({ output: 'ok' }),
-    }),
-  };
+function executableTool(name: string): AgentCoreTool<Record<string, unknown>> {
+  return stubNativeTool({
+  name,
+  description: `${name} verification tool.`,
+  parameters: { type: 'object', properties: {} },
+  prepared: { description: `${name} verification tool.`, approvalRule: name },
+  execute: async () => ({ output: 'ok' }),
+});
 }
 
 function toolNames(request: ModelRequest): string[] {
@@ -131,20 +129,18 @@ test('keeps the compaction-style operation request prefix-aligned with the turn 
   model,
 }) => {
   const loop = agent.get(IAgentLoopService);
-  const lookupTool: ExecutableTool<{ query: string }> = {
-    name: 'Lookup',
-    description: 'Look up a short test value.',
-    parameters: {
+  const lookupTool: AgentCoreTool<{ query: string }> = stubNativeTool({
+  name: 'Lookup',
+  description: 'Look up a short test value.',
+  parameters: {
       type: 'object',
       properties: { query: { type: 'string' } },
       required: ['query'],
       additionalProperties: false,
     },
-    resolveExecution: () => ({
-      approvalRule: 'Lookup',
-      execute: async () => ({ output: 'lookup-result' }),
-    }),
-  };
+  prepared: { approvalRule: 'Lookup' },
+  execute: async () => ({ output: 'lookup-result' }),
+});
   agent.get(IAgentToolRegistryService).register(lookupTool);
   model.script(
     call('Lookup', { query: 'moon' }, { text: 'I will look it up.' }),
@@ -204,7 +200,7 @@ test('keeps the tool list when a user tool is registered or removed between turn
   expect(textAddedSince(second!, third!)).toContain('UserMid');
 });
 
-test('keeps the tool list when the subagent model pool changes between turns, and sends the new Agent description in a reminder', async ({
+test('keeps the tool list when the subagent model pool changes between turns, and announces the new pool without resending the Agent description', async ({
   agent,
   model,
 }) => {
@@ -232,14 +228,14 @@ test('keeps the tool list when the subagent model pool changes between turns, an
   const [first, second, third] = model.requests('main');
   const liveAgent = liveToolDescription(agent, 'Agent');
   expect(liveAgent).toBeDefined();
-  expect(liveAgent).not.toBe(requestToolDescription(first!, 'Agent'));
+  expect(liveAgent).toBe(requestToolDescription(first!, 'Agent'));
   expect(second!.view.tools).toEqual(first!.view.tools);
   expect(third!.view.tools).toEqual(first!.view.tools);
   expect(textAddedSince(first!, second!)).toContain('provider/vision');
-  expect(textAddedSince(first!, second!)).toContain(liveAgent);
+  expect(textAddedSince(first!, second!)).not.toContain(liveAgent);
 });
 
-test('keeps the Read tool description when the Read limits change between turns, and sends the new description in a reminder', async ({
+test('keeps the Read tool description when the Read limits change between turns, without a description reminder', async ({
   agent,
   model,
 }) => {
@@ -256,7 +252,7 @@ test('keeps the Read tool description when the Read limits change between turns,
   expect(liveRead).not.toBe(requestToolDescription(first!, 'Read'));
   expect(second!.view.tools).toEqual(first!.view.tools);
   expect(third!.view.tools).toEqual(first!.view.tools);
-  expect(textAddedSince(first!, second!)).toContain(liveRead);
+  expect(textAddedSince(first!, second!)).not.toContain(liveRead);
 });
 
 test('keeps the tool list when a tool is disabled and enabled again in the configuration', async ({
@@ -281,6 +277,19 @@ test('keeps the tool list when a tool is disabled and enabled again in the confi
   expect(third!.view.tools).toEqual(first!.view.tools);
 });
 
+function expectRefreshConversation(model: TestkitAgentFixtures['model']): void {
+  const requests = model.requests('main');
+  const cache = model.promptCache().filter((entry) => entry.role === 'main');
+  expect(requests).toHaveLength(3);
+  const [first, second, third] = requests;
+  expect(cache[0]?.cacheKey).toBeTruthy();
+  expect(cache.map((entry) => entry.baseline)).toEqual([undefined, first!.index, second!.index]);
+  expect(requests.map((request) => request.userTextsSinceReply)).toEqual([['first'], ['second'], ['third']]);
+  expect(second!.texts('assistant')).toEqual(['turn one']);
+  expect(third!.texts('assistant')).toEqual(['turn one', 'turn two']);
+  expect(third!.view.messages.slice(0, second!.view.messages.length)).toEqual(second!.view.messages);
+}
+
 test('keeps the prefix when a model catalog refresh changes the thinking support or the context window of the session model', async ({
   agent,
   model,
@@ -298,17 +307,15 @@ test('keeps the prefix when a model catalog refresh changes the thinking support
   await runTurn(agent, 'third');
 
   const [first, second, third] = model.requests('main');
+  expectRefreshConversation(model);
   expect(maxOutputTokens(first!)).toBeGreaterThan(64_000);
-  expect(maxOutputTokens(third!)).toBeLessThan(64_000);
+  expect(maxOutputTokens(third!)).toBe(64_000);
   expect(second!.view.tools).toEqual(first!.view.tools);
   expect(third!.view.tools).toEqual(first!.view.tools);
 });
 
-for (const { capability, tool } of [
-  { capability: 'image_in', tool: 'ReadMediaFile' },
-  { capability: 'dynamically_loaded_tools', tool: 'select_tools' },
-]) {
-  test(`issue 125: a model catalog refresh that gives the session model ${capability} puts ${tool} into the tool list`, async ({
+for (const capability of ['image_in', 'video_in']) {
+  test(`keeps the tool list when a model catalog refresh gives the session model ${capability}`, async ({
     agent,
     model,
   }) => {
@@ -321,15 +328,42 @@ for (const { capability, tool } of [
       capabilities: [...(record.capabilities ?? []), capability],
     }));
     await runTurn(agent, 'second');
-    model.expectCacheBreak(
-      `issue 125: the catalog refresh gave the session model ${capability}, and the request tool list gained ${tool}`,
-      { at: 'header' },
-    );
     await runTurn(agent, 'third');
 
     const [first, second, third] = model.requests('main');
-    expect(toolNames(first!)).not.toContain(tool);
+    expect(toolNames(first!)).toContain('Read');
+    expect(toolNames(first!)).not.toContain('ReadMediaFile');
     expect(second!.view.tools).toEqual(first!.view.tools);
-    expect(toolNames(third!)).toContain(tool);
+    expect(third!.view.tools).toEqual(first!.view.tools);
+    expectRefreshConversation(model);
   });
 }
+
+test('breaks the prefix once when a catalog refresh adds select_tools for dynamically_loaded_tools', async ({
+  agent,
+  model,
+}) => {
+  agent.configure({ provider: MOCK_PROVIDER, modelCapabilities: TEXT_ONLY_MODEL });
+  model.script(say('turn one'), say('turn two'), say('turn three'));
+
+  await runTurn(agent, 'first');
+  await refreshSessionModel(agent, (record) => ({
+    ...record,
+    capabilities: [...(record.capabilities ?? []), 'dynamically_loaded_tools'],
+  }));
+  await runTurn(agent, 'second');
+  model.expectCacheBreak('a model catalog refresh added a tool to the request', { at: 'header' });
+  await runTurn(agent, 'third');
+
+  const [first, second, third] = model.requests('main');
+  expect(toolNames(first!)).not.toContain('select_tools');
+  expect(second!.view.tools).toEqual(first!.view.tools);
+  expect(toolNames(third!)).toContain('select_tools');
+  expectRefreshConversation(model);
+  expect(third!.view.tools).toHaveLength(second!.view.tools.length + 1);
+  expect(third!.view.tools.filter((item) => item.name !== 'select_tools')).toEqual(second!.view.tools);
+  expect(third!.view.system).toBe(second!.view.system);
+  expect(model.promptCache().find((entry) => entry.request === third!.index)?.break?.region).toBe('tools');
+  expect(model.promptCache().filter((entry) => entry.role === 'main').map((entry) => entry.break?.part))
+    .toEqual([undefined, undefined, 'header']);
+});

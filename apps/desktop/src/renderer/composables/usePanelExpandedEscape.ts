@@ -1,6 +1,6 @@
 import { onScopeDispose, type Ref } from 'vue';
-import { clearTableSelection } from '@moonshot-ai/app-markdown';
-import { anyMenuOpen, isImeKeyEvent, openDialogCount } from '@moonshot-ai/app-ui';
+import { clearTableSelection } from '../markdown';
+import { anyMenuOpen, isImeKeyEvent, openDialogCount } from '../ui';
 import { openBrowserOverlayDialogCount } from '../lib/browserOverlayDialog';
 
 export interface PanelExpandedEscapeOptions {

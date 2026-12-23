@@ -1,16 +1,16 @@
 // @vitest-environment jsdom
 import { computed, createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { useSidebarTabs } from '@moonshot-ai/app-core/composables';
-import type { AppSession, AppWorkspace } from '@moonshot-ai/app-core/api';
-import type { ConversationStatus } from '@moonshot-ai/app-core/client/types';
-import { useWorkspaceViews, type PanelTab } from '@moonshot-ai/app-client/composables';
-import { panelApiKey } from '@moonshot-ai/app-client/panel';
-import { ModelDisplayKey, noopProductTracker, setProductTracker, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
-import { filesStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
-import { initClientApi, resetClientApi } from '../../../../packages/app-client/src/client/api';
-import { createFakeKimiWebApi } from '../../../../packages/app-client/src/testing/fakeKimiWebApi';
+import { createKimiI18n } from '../../src/renderer/i18n';
+import { useSidebarTabs } from '../../src/renderer/core/composables';
+import type { AppSession, AppWorkspace } from '../../src/renderer/core/api';
+import type { ConversationStatus } from '../../src/renderer/core/client/types';
+import type { PanelTab } from '../../src/renderer/client/composables';
+import { panelApiKey } from '../../src/renderer/client/panel';
+import { ModelDisplayKey, noopProductTracker, setProductTracker, SubagentEffortKey } from '../../src/renderer/client/contracts';
+import { filesStore, sessionsStore, workspacesStore } from '../../src/renderer/client/stores';
+import { initClientApi, resetClientApi } from '../../src/renderer/client/client/api';
+import { createFakeKimiWebApi } from '../../src/renderer/client/testing/fakeKimiWebApi';
 import ChatHeader from '../../src/renderer/components/chat/ChatHeader.vue';
 import ConversationPane from '../../src/renderer/components/chat/ConversationPane.vue';
 import { panelTabProps, type PanelAdapterCtx } from '../../src/renderer/components/panel/panelAdapters';
@@ -20,7 +20,7 @@ const mocks = vi.hoisted(() => ({
   terminalToggle: null as unknown as ReturnType<typeof vi.fn>,
 }));
 
-vi.mock('@moonshot-ai/app-client/client', () => ({
+vi.mock('../../src/renderer/client/client', () => ({
   sessionObservationOptions: () => ({}),
   turnFileChangesFetcher: () => async () => [],
   useKimiWebClient: () => mocks.client,
@@ -31,8 +31,8 @@ vi.mock('../../src/renderer/lib/browserOverlayMenu', () => ({
 vi.mock('../../src/renderer/composables/useNativeTerminal', () => ({
   useNativeTerminal: () => ({ available: true, open: ref(false), toggle: mocks.terminalToggle }),
 }));
-vi.mock('@moonshot-ai/app-components', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@moonshot-ai/app-components')>()),
+vi.mock('../../src/renderer/features', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/renderer/features')>()),
   ChatPane: { render: () => null },
   Composer: { render: () => null },
   ConversationToc: { render: () => null },
@@ -46,8 +46,8 @@ vi.mock('@moonshot-ai/app-components', async (importOriginal) => ({
   WorkspaceRecentSessions: { render: () => null },
   WorkspaceTrustDialog: { render: () => null },
 }));
-vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@moonshot-ai/app-client/composables')>()),
+vi.mock('../../src/renderer/client/composables', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/renderer/client/composables')>()),
   useComposerAutoFocus: vi.fn(),
   useEscInterrupt: () => ({ armed: ref(false), reset: vi.fn() }),
   useWorkspaceTrust: () => ({
@@ -61,8 +61,8 @@ vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => ({
     gateSubmitForTrust: () => true,
   }),
 }));
-vi.mock('@moonshot-ai/app-ui', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@moonshot-ai/app-ui')>()),
+vi.mock('../../src/renderer/ui', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/renderer/ui')>()),
   Icon: { render: () => null },
   IconButton: {
     render(this: { $slots: { default?: () => ReturnType<typeof h>[] } }) {
@@ -102,12 +102,10 @@ let app: App | null = null;
 let host: HTMLDivElement;
 
 function mountHeader(): void {
-  const { visibleWorkspace } = useWorkspaceViews();
   mocks.client = {
     activeSessionId: computed(() => sessionsStore().activeSessionId ?? ''),
     activeSessionArchived: ref(false),
     activeSessionEnvironment: ref('local'),
-    visibleWorkspace,
   };
   app = createApp({ render: () => h(ChatHeader) });
   app.use(createKimiI18n({ locale: 'en' }));
@@ -116,7 +114,6 @@ function mountHeader(): void {
 }
 
 function mountEmptyConversation(): void {
-  const { activeWorkspaceId, visibleWorkspace, workspacesView } = useWorkspaceViews();
   const status = computed(() => ({
     cwd: sessionsStore().sessions.find((item) => item.id === sessionsStore().activeSessionId)?.cwd ?? '',
   }) as ConversationStatus);
@@ -137,11 +134,8 @@ function mountEmptyConversation(): void {
     loadingMoreMessages: ref(false),
     historyWindowState: ref({ startIndex: 0, totalCount: 0 }),
     sessionPlans: ref([]),
-    workspacesView,
-    activeWorkspaceId,
     draftEntry: ref('workspace'),
     draftEntryNonce: ref(0),
-    visibleWorkspace,
     status,
     activeTurnError: ref(null),
     activeTurnRetry: ref(null),
@@ -179,7 +173,6 @@ function emptyConversationSeen(): EmptyConversationSeen {
 }
 
 function panelCtx(): PanelAdapterCtx {
-  const { activeWorkspaceId } = useWorkspaceViews();
   return {
     panel: {
       panelTabs: ref([]),
@@ -188,18 +181,11 @@ function panelCtx(): PanelAdapterCtx {
     },
     client: {
       activeSessionId: computed(() => sessionsStore().activeSessionId ?? null),
-      activeWorkspaceId,
       status: computed(() => ({
         cwd: sessionsStore().sessions.find((item) => item.id === sessionsStore().activeSessionId)?.cwd ?? '',
       })),
       changes: ref([]),
       gitInfo: ref(null),
-      fileDiff: ref([]),
-      fileDiffTexts: ref(null),
-      fileDiffEmptyFile: ref(false),
-      selectedDiffPath: ref(null),
-      fileDiffLoading: ref(false),
-      fileDiffRefreshing: ref(false),
     },
     filePreview: {
       previewFile: ref(null),

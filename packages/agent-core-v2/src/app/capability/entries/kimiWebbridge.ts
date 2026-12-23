@@ -10,8 +10,8 @@ import {
 } from '@moonshot-ai/kimi-code-account';
 
 import { Error2 } from '#/errors';
+import { installResolvedMarketplacePlugin } from '#/features/plugin/app/pluginService';
 
-import { installResolvedMarketplacePlugin } from '../../plugin/pluginService';
 import { CapabilityErrors } from '../errors';
 import { downloadToFile, runCommand } from '../host';
 import type {
@@ -403,6 +403,7 @@ export function createKimiWebbridgeEntry(ctx: CapabilityEntryContext): Capabilit
     description:
       'Control your real browser (with your login sessions) — navigate, click, type, read pages, and screenshot any website.',
     supported,
+    ...(supported ? {} : { unsupportedReason: { code: 'platform' as const } }),
     detect,
     install,
   };

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { nextTick, ref } from 'vue';
-import type { ScrollSnapshot } from '@moonshot-ai/app-core/lib';
+import type { ScrollSnapshot } from '../../src/renderer/core/lib';
 
 import { keepScrollWhileHidden } from '../../src/renderer/composables/useTranscriptScroll';
 

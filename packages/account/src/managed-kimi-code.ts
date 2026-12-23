@@ -174,8 +174,16 @@ export interface ManagedKimiThinkingShape {
   [key: string]: unknown;
 }
 
+export interface ManagedKimiProviderRegistry {
+  url: string;
+  apiKey?: string | undefined;
+  apiKeyEnv?: string | undefined;
+  exclude?: string[] | undefined;
+}
+
 export interface ManagedKimiConfigShape {
   providers: Record<string, ManagedKimiProviderConfig | Record<string, unknown>>;
+  providerRegistries?: Record<string, ManagedKimiProviderRegistry> | undefined;
   models?: Record<string, ManagedKimiModelAlias | Record<string, unknown>> | undefined;
   defaultModel?: string | undefined;
   thinking?: ManagedKimiThinkingShape | undefined;
