@@ -130,8 +130,10 @@ export function normalizeCustomMarketplaceEntry(
   if (installSource === undefined) return undefined;
   const localized = localizedText(raw, locale);
   const displayName =
-    (localized === undefined ? undefined : firstString(localized, ['displayName', 'display_name'])) ??
-    firstString(raw, ['displayName', 'display_name']) ??
+    (localized === undefined
+      ? undefined
+      : firstString(localized, ['displayName', 'display_name', 'name'])) ??
+    firstString(raw, ['displayName', 'display_name', 'name']) ??
     id;
   const shortDescription =
     (localized === undefined

@@ -75,6 +75,7 @@ export interface PluginLocaleEntry extends PluginInterface {
 }
 
 export interface PluginManifest {
+  readonly id: string;
   readonly name: string;
   readonly displayName?: string;
   readonly icon?: string;

@@ -367,9 +367,9 @@ export class PluginManager {
           { details: { sourceType } },
         );
       }
-      this.assertExpectedManifestId(parsed.manifest.name, options.expectedPluginId);
+      this.assertExpectedManifestId(parsed.manifest.id, options.expectedPluginId);
 
-      const id = normalizePluginId(parsed.manifest.name);
+      const id = normalizePluginId(parsed.manifest.id);
       if (migrateFrom === id) {
         throw new Error2(
           ErrorCodes.VALIDATION_FAILED,
@@ -392,8 +392,14 @@ export class PluginManager {
           {
             details: {
               pluginId: id,
-              displayName: existing.manifest?.interface?.displayName ?? existing.id,
-              incomingDisplayName: parsed.manifest.interface?.displayName ?? id,
+              displayName:
+                existing.manifest?.displayName ??
+                existing.manifest?.interface?.displayName ??
+                existing.id,
+              incomingDisplayName:
+                parsed.manifest.displayName ??
+                parsed.manifest.interface?.displayName ??
+                id,
               incomingVersion: parsed.manifest.version,
             },
           },
@@ -989,9 +995,9 @@ export class PluginManager {
           { details: { source: rawSource } },
         );
       }
-      this.assertExpectedManifestId(parsed.manifest.name, options.expectedPluginId);
+      this.assertExpectedManifestId(parsed.manifest.id, options.expectedPluginId);
       const record = await recordFrom({
-        id: normalizePluginId(parsed.manifest.name),
+        id: normalizePluginId(parsed.manifest.id),
         root: sourceRoot,
         enabled: true,
         installedAt: new Date(0).toISOString(),
@@ -2113,6 +2119,7 @@ function pluginCapabilities(
   const localized = pluginInterfaceForLocale(record, locale);
   const displayName =
     localized?.displayName ??
+    record.manifest?.displayName ??
     record.manifest?.interface?.displayName ??
     record.manifest?.ui?.displayName ??
     record.id;

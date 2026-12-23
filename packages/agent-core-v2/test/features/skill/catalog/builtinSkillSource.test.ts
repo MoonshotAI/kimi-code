@@ -133,7 +133,7 @@ describe('import-from-cc-codex prompt rendering', () => {
 });
 
 describe('create-kimi-plugin prompt rendering', () => {
-  it('renders kc-plugin naming and topic conventions without altering literal examples', () => {
+  it('renders kimi-code-plugin manifest id, display name, and topic conventions without altering literal examples', () => {
     const catalog = new InMemorySkillCatalog();
     const render = (args: string): string =>
       catalog.renderSkillPrompt(CREATE_KIMI_PLUGIN_SKILL, args, { sessionId: 'session-1' });
@@ -142,9 +142,12 @@ describe('create-kimi-plugin prompt rendering', () => {
     expect(render('sprint-board')).toBe(
       `${CREATE_KIMI_PLUGIN_SKILL.content}\n\nARGUMENTS: sprint-board`,
     );
-    expect(CREATE_KIMI_PLUGIN_SKILL.content).toContain('kc-plugin-<slug>');
-    expect(CREATE_KIMI_PLUGIN_SKILL.content).toContain('/skill:<plugin-id>:<skill>');
-    expect(CREATE_KIMI_PLUGIN_SKILL.content).toContain('kc-plugin-ui');
+    expect(CREATE_KIMI_PLUGIN_SKILL.content).toContain('"id": "kimi-code-team-board"');
+    expect(CREATE_KIMI_PLUGIN_SKILL.content).toContain('"name": "Team Board"');
+    expect(CREATE_KIMI_PLUGIN_SKILL.content).toContain('kimi-code-<slug>');
+    expect(CREATE_KIMI_PLUGIN_SKILL.content).toContain('kimi-code-plugin');
+    expect(CREATE_KIMI_PLUGIN_SKILL.content).toContain('kimi-code-plugin-ui');
     expect(CREATE_KIMI_PLUGIN_SKILL.content).toContain('<plugin-id>@<major>.<minor>.<patch>');
+    expect(CREATE_KIMI_PLUGIN_SKILL.content).not.toContain('kc-plugin-');
   });
 });
