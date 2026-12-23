@@ -10,14 +10,21 @@ import { reportChanges, runCountCheck, trackedFiles } from './ratchet.mjs';
 const ROOT = resolve(import.meta.dirname, '../..');
 const CHECK_FILE = 'scripts/checks/app-boundaries.mjs';
 const BASELINE_FILE = 'scripts/checks/baselines/app-boundaries.json';
-const APP_PACKAGES = ['app-core', 'app-client', 'app-components', 'app-composer', 'app-markdown', 'app-ui', 'app-i18n'];
-const APP_PACKAGES_DIR = 'apps/desktop/packages';
-const SCAN_PREFIXES = ['apps/desktop/src/', ...APP_PACKAGES.map((pkg) => `${APP_PACKAGES_DIR}/${pkg}/src/`)];
+const LAYER_DIRS = {
+  'app-core': 'apps/desktop/src/renderer/core/',
+  'app-client': 'apps/desktop/src/renderer/client/',
+  'app-components': 'apps/desktop/src/renderer/features/',
+  'app-composer': 'apps/desktop/src/renderer/editor/',
+  'app-markdown': 'apps/desktop/src/renderer/markdown/',
+  'app-ui': 'apps/desktop/src/renderer/ui/',
+  'app-i18n': 'apps/desktop/src/renderer/i18n/',
+};
+const SCAN_PREFIX = 'apps/desktop/src/';
 const SOURCE_FILE = /\.(?:ts|tsx|vue)$/;
 const TEST_FILE = /(?:^|\/)(?:test|tests|e2e|__tests__|testing)\/|\.(?:test|spec)\.[cm]?[jt]sx?$/;
-const STORES_PREFIX = 'apps/desktop/packages/app-client/src/stores/';
-const STORES_INFRA = new Set(['apps/desktop/packages/app-client/src/stores/index.ts', 'apps/desktop/packages/app-client/src/stores/pinia.ts']);
-const CLIENT_FACADE = 'apps/desktop/packages/app-client/src/client/useKimiWebClient.ts';
+const STORES_PREFIX = `${LAYER_DIRS['app-client']}stores/`;
+const STORES_INFRA = new Set([`${STORES_PREFIX}index.ts`, `${STORES_PREFIX}pinia.ts`]);
+const CLIENT_FACADE = `${LAYER_DIRS['app-client']}client/useKimiWebClient.ts`;
 const CLIENT_FACADE_FUNCTION = 'useKimiWebClient';
 const BROWSER_VIEW_PREFIXES = ['/components/browser/', '/components/browser-overlay/'];
 const SCRIPT_BLOCK = /<script\b((?:[^>"']|"[^"]*"|'[^']*')*)>([\s\S]*?)<\/script>/g;
@@ -47,7 +54,7 @@ export const BOUNDARY_RULES = {
   },
   'facade-lines': {
     what: `lines in the legacy client facade ${CLIENT_FACADE}, which is being taken apart`,
-    instead: 'put new client logic in a business hook under apps/desktop/packages/app-client/src/composables and let components compose it',
+    instead: `put new client logic in a business hook under ${LAYER_DIRS['app-client']}composables and let components compose it`,
   },
   'facade-fields': {
     what: `fields returned by ${CLIENT_FACADE_FUNCTION}()`,
@@ -70,15 +77,17 @@ export function isCheckedFile(file) {
     !file.endsWith('.d.ts') &&
     !TEST_FILE.test(file) &&
     !file.includes('node_modules/') &&
-    SCAN_PREFIXES.some((prefix) => file.startsWith(prefix))
+    file.startsWith(SCAN_PREFIX)
   );
 }
 
 export function packageOfFile(file) {
+  const layer = Object.keys(LAYER_DIRS).find((key) => file.startsWith(LAYER_DIRS[key]));
+  if (layer !== undefined) return layer;
   if (file.startsWith('apps/desktop/src/main/')) return 'desktop:main';
   if (file.startsWith('apps/desktop/src/renderer/')) return 'desktop:renderer';
   if (file.startsWith('apps/desktop/src/shared/')) return 'desktop:shared';
-  return /^apps\/desktop\/packages\/(app-[a-z0-9]+)\//.exec(file)?.[1];
+  return undefined;
 }
 
 export function scriptBlocks(file, text) {
@@ -213,7 +222,7 @@ export function countBoundaries({ files, readText, resolveTarget }) {
       const target = resolveTarget(specifier, file);
       if (target === undefined) continue;
       const { targetFile, targetPkg } = target;
-      if (fromPkg === 'app-ui' && targetPkg === 'app-core' && specifier.startsWith('@moonshot-ai/app-core/api')) {
+      if (fromPkg === 'app-ui' && targetPkg === 'app-core' && targetFile?.startsWith(`${LAYER_DIRS['app-core']}api/`)) {
         add('upward-package-import', file);
       }
       if (targetPkg !== undefined && targetPkg !== fromPkg && UPWARD_FORBIDDEN[fromPkg]?.test(targetPkg)) {
@@ -272,25 +281,12 @@ function resolveOnDisk(root, base) {
   return undefined;
 }
 
-export function createDiskResolver(root, packages = APP_PACKAGES) {
-  const entries = packages.map((pkg) => {
-    const manifest = JSON.parse(readFileSync(join(root, APP_PACKAGES_DIR, pkg, 'package.json'), 'utf8'));
-    return [`@moonshot-ai/${pkg}`, pkg, manifest.exports ?? {}];
-  });
+export function createDiskResolver(root) {
   return (specifier, fromFile) => {
-    if (specifier.startsWith('.')) {
-      const targetFile = resolveOnDisk(root, resolve(dirname(join(root, fromFile)), specifier));
-      if (targetFile === undefined) return undefined;
-      return { targetFile, targetPkg: packageOfFile(targetFile) };
-    }
-    for (const [prefix, pkg, exportsMap] of entries) {
-      if (specifier !== prefix && !specifier.startsWith(`${prefix}/`)) continue;
-      const subpath = specifier === prefix ? '.' : `.${specifier.slice(prefix.length)}`;
-      const entry = exportsMap[subpath];
-      const targetFile = typeof entry === 'string' ? resolveOnDisk(root, resolve(root, APP_PACKAGES_DIR, pkg, entry)) : undefined;
-      return { targetFile, targetPkg: pkg };
-    }
-    return undefined;
+    if (!specifier.startsWith('.')) return undefined;
+    const targetFile = resolveOnDisk(root, resolve(dirname(join(root, fromFile)), specifier));
+    if (targetFile === undefined) return undefined;
+    return { targetFile, targetPkg: packageOfFile(targetFile) };
   };
 }
 

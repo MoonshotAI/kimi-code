@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { computed, createApp, h, nextTick, reactive, ref, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
-import { getIcon, type IconName } from '@moonshot-ai/app-ui/icons';
-import type { PluginsShelfState } from '@moonshot-ai/app-client/composables';
-import type { UiPluginPageEntry, UiPluginRuntimePermissionRequest } from '@moonshot-ai/app-client/plugins';
+import { createKimiI18n } from '../../src/renderer/i18n';
+import { IconResolverKey } from '../../src/renderer/ui';
+import { getIcon, type IconName } from '../../src/renderer/ui/icons/icons';
+import type { PluginsShelfState } from '../../src/renderer/client/composables';
+import type { UiPluginPageEntry, UiPluginRuntimePermissionRequest } from '../../src/renderer/client/plugins';
 
 const fakes = vi.hoisted(() => ({
   shelfState: null as unknown as PluginsShelfState,
@@ -20,8 +20,8 @@ const fakes = vi.hoisted(() => ({
   }),
 }));
 
-vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/composables')>();
+vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/client/composables')>();
   return {
     ...actual,
     usePlugins: () => ({
@@ -32,8 +32,8 @@ vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
   };
 });
 
-vi.mock('@moonshot-ai/app-client/plugins', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/plugins')>();
+vi.mock('../../src/renderer/client/plugins', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/client/plugins')>();
   return {
     ...actual,
     reloadPluginSandbox: fakes.reloadPluginSandbox,

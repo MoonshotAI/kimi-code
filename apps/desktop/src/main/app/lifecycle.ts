@@ -31,7 +31,7 @@ import { initAutoUpdater } from '../release/updater';
 import { isCanaryVersion, isPreviewVersion, windowsAppId } from '../release/release-channel';
 import { parseLaunchArgs } from '../shell/jump-list';
 import { handleDeepLink, extractDeepLink, registerDeepLinkScheme } from './deep-link';
-import type { PluginInstallRequest } from '@moonshot-ai/app-core/plugin-install-source';
+import type { PluginInstallRequest } from '../../renderer/core/lib/pluginInstallSource';
 import { trackDesktopEvent } from '../diagnostics/track';
 import { finalizeWindowLifecycle } from '../window/window-lifecycle';
 import { confirmUpdateRestart, shouldBlockQuit } from './quit-confirm';

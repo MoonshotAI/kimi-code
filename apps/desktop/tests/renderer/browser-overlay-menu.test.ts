@@ -1,5 +1,5 @@
 import type { BrowserOverlayClosed } from '../../src/shared/browser-overlay';
-import type { ModelSelectMenuAction } from '@moonshot-ai/app-core/model-select-menu';
+import type { ModelSelectMenuAction } from '../../src/renderer/core/modelSelectMenu';
 import { effectScope, isProxy, reactive } from 'vue';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -12,7 +12,7 @@ let actionListener:
   | undefined;
 let closedListener: ((payload: BrowserOverlayClosed) => void) | undefined;
 
-vi.mock('@moonshot-ai/app-ui', async () => {
+vi.mock('../../src/renderer/ui', async () => {
   const { ref } = await import('vue');
   return {
     openDialogCount: ref(0),
@@ -376,7 +376,7 @@ it('does not reopen a closing menu when an asynchronous action refreshes it', as
 });
 
 it('closes an open menu when an app dialog opens', async () => {
-  const { openDialogCount } = await import('@moonshot-ai/app-ui');
+  const { openDialogCount } = await import('../../src/renderer/ui');
   const { registerBrowserOverlayMenu } = await import('../../src/renderer/lib/browserOverlayMenu');
   const onClose = vi.fn();
   const scope = effectScope();
@@ -401,7 +401,7 @@ it('closes an open menu when an app dialog opens', async () => {
 });
 
 it('discards pending menu data when an app dialog opens', async () => {
-  const { openDialogCount } = await import('@moonshot-ai/app-ui');
+  const { openDialogCount } = await import('../../src/renderer/ui');
   const { registerBrowserOverlayMenu } = await import('../../src/renderer/lib/browserOverlayMenu');
   const scope = effectScope();
   const menu = scope.run(() => registerBrowserOverlayMenu({ id: 'dialog-dismiss-pending', items: () => [], onSelect() {} }))!;

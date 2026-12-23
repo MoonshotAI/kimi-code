@@ -1,8 +1,8 @@
 {
   "eslint/accessor-pairs": {
-    "apps/desktop/packages/app-client/test/mediaPreview.test.ts": 1,
-    "apps/desktop/packages/app-client/test/mediaPreviewOpening.test.ts": 1,
-    "apps/desktop/packages/app-markdown/src/lib/tableWide.test.ts": 1
+    "apps/desktop/tests/renderer/client/mediaPreview.test.ts": 1,
+    "apps/desktop/tests/renderer/client/mediaPreviewOpening.test.ts": 1,
+    "apps/desktop/src/renderer/markdown/lib/tableWide.test.ts": 1
   },
   "eslint/array-callback-return": {
     "packages/kap-server/test/services/conversation.test.ts": 1
@@ -17,13 +17,13 @@
     "apps/desktop/src/renderer/components/panel/PanelTabs.vue": 1,
     "apps/desktop/src/renderer/lib/browserAnnotationHost.ts": 1,
     "apps/desktop/src/renderer/lib/keymap.ts": 1,
-    "apps/desktop/packages/app-client/src/composables/usePanelTabs.ts": 1,
-    "apps/desktop/packages/app-client/test/startSessionAndActivateSkill.test.ts": 1,
-    "apps/desktop/packages/app-components/src/AppToasts.vue": 1,
-    "apps/desktop/packages/app-components/src/FilePreview.vue": 1,
-    "apps/desktop/packages/app-composer/src/transcript/mentionTooltip.ts": 2,
-    "apps/desktop/packages/app-markdown/src/Markdown.vue": 1,
-    "apps/desktop/packages/app-markdown/src/lib/codePreview.ts": 1
+    "apps/desktop/src/renderer/client/composables/usePanelTabs.ts": 1,
+    "apps/desktop/tests/renderer/client/startSessionAndActivateSkill.test.ts": 1,
+    "apps/desktop/src/renderer/features/AppToasts.vue": 1,
+    "apps/desktop/src/renderer/features/FilePreview.vue": 1,
+    "apps/desktop/src/renderer/editor/transcript/mentionTooltip.ts": 2,
+    "apps/desktop/src/renderer/markdown/Markdown.vue": 1,
+    "apps/desktop/src/renderer/markdown/lib/codePreview.ts": 1
   },
   "eslint/no-console": {
     "apps/desktop/src/main/shell/taskbar.ts": 1,
@@ -41,26 +41,26 @@
     "packages/agent-core-v2/src/_base/di/lifecycle.ts": 2,
     "packages/agent-core-v2/src/_base/errors/unexpectedError.ts": 2,
     "packages/agent-core-v2/src/human/utils/watch.ts": 1,
-    "apps/desktop/packages/app-core/src/lib/log.ts": 3,
+    "apps/desktop/src/renderer/core/lib/log.ts": 3,
     "packages/core/src/store/append-log.ts": 2,
     "packages/telemetry/src/client.ts": 1
   },
   "eslint/no-empty": {
     "packages/agent-core-v2/test/os/backends/node-local/hostFsService.test.ts": 1,
-    "apps/desktop/packages/app-markdown/src/lib/inlineMath.ts": 2
+    "apps/desktop/src/renderer/markdown/lib/inlineMath.ts": 2
   },
   "eslint/no-regex-spaces": {
     "apps/kimi-code/test/tui/components/messages/transcript-container.test.ts": 1,
     "apps/vis/web/test/renderers.test.ts": 1,
     "packages/agent-core-v2/test/_base/log/formatter.test.ts": 2,
     "packages/agent-core-v2/test/tool/tool.test.ts": 2,
-    "apps/desktop/packages/app-client/test/session-observation-integration.test.ts": 1
+    "apps/desktop/tests/renderer/client/session-observation-integration.test.ts": 1
   },
   "eslint/no-sequences": {
     "packages/remote-control/test/remote-control.test.ts": 3
   },
   "eslint/no-setter-return": {
-    "apps/desktop/packages/app-markdown/src/lib/codeScrollbars.test.ts": 2
+    "apps/desktop/src/renderer/markdown/lib/codeScrollbars.test.ts": 2
   },
   "eslint/no-unneeded-ternary": {
     "apps/desktop/src/main/release/stable-settings-import.ts": 1
@@ -76,8 +76,8 @@
     "packages/agent-core-v2/test/agent/loop/loop.test.ts": 1,
     "packages/agent-core-v2/test/features/auth/auth.test.ts": 2,
     "packages/agent-core-v2/test/remote/protocol.test.ts": 1,
-    "apps/desktop/packages/app-client/test/panel-tabs.test.ts": 6,
-    "apps/desktop/packages/app-core/test/daemon-client.test.ts": 1,
+    "apps/desktop/tests/renderer/client/panel-tabs.test.ts": 6,
+    "apps/desktop/tests/renderer/core/daemon-client.test.ts": 1,
     "packages/klient/test/invalid-input-matrix.test.ts": 2
   },
   "eslint/no-unused-vars": {
@@ -150,7 +150,7 @@
     "packages/agent-core-v2/test/wire/resume.test.ts": 1,
     "packages/agent-core-v2/test/wire/store-event.test.ts": 1,
     "packages/agent-core-v2/test/wire/wire-compat.test.ts": 1,
-    "apps/desktop/packages/app-markdown/src/MarkdownFilePathLinks.test.ts": 3,
+    "apps/desktop/src/renderer/markdown/MarkdownFilePathLinks.test.ts": 3,
     "packages/core/test/llm/kimi/fixtures/types.ts": 2,
     "packages/kap-server/test/config.test.ts": 1,
     "packages/kap-server/test/fs.test.ts": 1,
@@ -191,8 +191,8 @@
     "packages/agent-core-v2/test/features/mcp/agent/output.test.ts": 1,
     "packages/agent-core-v2/test/tool/tool.test.ts": 2,
     "packages/agent-core-v2/test/wire/wireService.test.ts": 1,
-    "apps/desktop/packages/app-client/src/lib/sessionExecutionReadiness.ts": 1,
-    "apps/desktop/packages/app-client/test/input-history.test.ts": 1,
+    "apps/desktop/src/renderer/client/lib/sessionExecutionReadiness.ts": 1,
+    "apps/desktop/tests/renderer/client/input-history.test.ts": 1,
     "packages/core/src/loop/tool/tasks.ts": 1,
     "packages/core/src/store/append-log.ts": 1,
     "packages/core/src/utils/wait.ts": 1,
@@ -202,14 +202,14 @@
     "packages/telemetry/test/telemetry.test.ts": 1
   },
   "eslint/prefer-spread": {
-    "apps/desktop/packages/app-core/src/api/hostRouting.ts": 2
+    "apps/desktop/src/renderer/core/api/hostRouting.ts": 2
   },
   "import/default": {
     "apps/desktop/tests/renderer/api-bootstrap.test.ts": 1,
-    "apps/desktop/packages/app-client/test/session-observation-integration.test.ts": 1
+    "apps/desktop/tests/renderer/client/session-observation-integration.test.ts": 1
   },
   "import/namespace": {
-    "apps/desktop/packages/app-markdown/src/lib/markdownWorkers.ts": 1
+    "apps/desktop/src/renderer/markdown/lib/markdownWorkers.ts": 1
   },
   "import/no-duplicates": {
     "apps/desktop/src/main/app/ui-state.ts": 1,
@@ -234,32 +234,32 @@
     "apps/desktop/tests/main/browser/browser-overlay.test.ts": 1,
     "apps/desktop/tests/renderer/turn-files-summary.test.ts": 1,
     "apps/desktop/tests/web/lib-logic.test.ts": 3,
-    "apps/desktop/packages/app-client/src/client/boot.ts": 1,
-    "apps/desktop/packages/app-client/src/client/useKimiWebClient.ts": 4,
-    "apps/desktop/packages/app-client/src/client/useModelProviderState.ts": 1,
-    "apps/desktop/packages/app-client/src/client/useSideChat.ts": 2,
-    "apps/desktop/packages/app-client/src/composables/useComposerDraft.ts": 1,
-    "apps/desktop/packages/app-client/src/composables/usePanelTabs.ts": 1,
-    "apps/desktop/packages/app-client/src/lib/trace.ts": 1,
-    "apps/desktop/packages/app-client/src/stores/permissions.ts": 1,
-    "apps/desktop/packages/app-client/test/workspace-state.test.ts": 1,
-    "apps/desktop/packages/app-components/src/SessionRow.vue": 1,
-    "apps/desktop/packages/app-components/src/admin/useSessionAdminBatch.ts": 1,
-    "apps/desktop/packages/app-components/src/chat/ActivityRun.vue": 1,
-    "apps/desktop/packages/app-components/src/chat/ChatPane.vue": 3,
-    "apps/desktop/packages/app-components/src/chat/TurnFilesSummary.vue": 1,
-    "apps/desktop/packages/app-components/src/chat/tool-calls/EditTool.vue": 1,
-    "apps/desktop/packages/app-components/src/chat/tool-calls/ReadTool.vue": 1,
-    "apps/desktop/packages/app-components/src/composer/Composer.vue": 6,
-    "apps/desktop/packages/app-components/test/slashMenuPointer.test.ts": 1,
-    "apps/desktop/packages/app-composer/src/model/inlineLinks.ts": 2,
-    "apps/desktop/packages/app-composer/src/model/positionMapping.ts": 2,
-    "apps/desktop/packages/app-composer/src/model/schema.ts": 2,
-    "apps/desktop/packages/app-composer/src/runtime/createEditor.ts": 1,
-    "apps/desktop/packages/app-core/test/diffFullTexts.test.ts": 1
+    "apps/desktop/src/renderer/client/client/boot.ts": 1,
+    "apps/desktop/src/renderer/client/client/useKimiWebClient.ts": 4,
+    "apps/desktop/src/renderer/client/client/useModelProviderState.ts": 1,
+    "apps/desktop/src/renderer/client/client/useSideChat.ts": 2,
+    "apps/desktop/src/renderer/client/composables/useComposerDraft.ts": 1,
+    "apps/desktop/src/renderer/client/composables/usePanelTabs.ts": 1,
+    "apps/desktop/src/renderer/client/lib/trace.ts": 1,
+    "apps/desktop/src/renderer/client/stores/permissions.ts": 1,
+    "apps/desktop/tests/renderer/client/workspace-state.test.ts": 1,
+    "apps/desktop/src/renderer/features/SessionRow.vue": 1,
+    "apps/desktop/src/renderer/features/admin/useSessionAdminBatch.ts": 1,
+    "apps/desktop/src/renderer/features/chat/ActivityRun.vue": 1,
+    "apps/desktop/src/renderer/features/chat/ChatPane.vue": 3,
+    "apps/desktop/src/renderer/features/chat/TurnFilesSummary.vue": 1,
+    "apps/desktop/src/renderer/features/chat/tool-calls/EditTool.vue": 1,
+    "apps/desktop/src/renderer/features/chat/tool-calls/ReadTool.vue": 1,
+    "apps/desktop/src/renderer/features/composer/Composer.vue": 6,
+    "apps/desktop/tests/renderer/features/slashMenuPointer.test.ts": 1,
+    "apps/desktop/src/renderer/editor/model/inlineLinks.ts": 2,
+    "apps/desktop/src/renderer/editor/model/positionMapping.ts": 2,
+    "apps/desktop/src/renderer/editor/model/schema.ts": 2,
+    "apps/desktop/src/renderer/editor/runtime/createEditor.ts": 1,
+    "apps/desktop/tests/renderer/core/diffFullTexts.test.ts": 1
   },
   "import/no-empty-named-blocks": {
-    "apps/desktop/packages/app-components/src/chat/dock/PlanPanel.vue": 1
+    "apps/desktop/src/renderer/features/chat/dock/PlanPanel.vue": 1
   },
   "import/no-named-as-default": {
     "apps/desktop/src/renderer/main.ts": 1,
@@ -294,12 +294,12 @@
   },
   "typescript/await-thenable": {
     "apps/desktop/tests/main/browser/browser-dialogs.test.ts": 1,
-    "apps/desktop/packages/app-client/test/useFilePreview.test.ts": 1
+    "apps/desktop/tests/renderer/client/useFilePreview.test.ts": 1
   },
   "typescript/no-base-to-string": {
     "apps/desktop/tests/main/browser/browser-page-dialogs.test.ts": 1,
-    "apps/desktop/packages/app-client/test/useFilePreview.test.ts": 1,
-    "apps/desktop/packages/app-core/src/lib/toolText.ts": 1,
+    "apps/desktop/tests/renderer/client/useFilePreview.test.ts": 1,
+    "apps/desktop/src/renderer/core/lib/toolText.ts": 1,
     "scripts/desktop-artifact-prefix.test.mjs": 1
   },
   "typescript/no-confusing-non-null-assertion": {
@@ -330,11 +330,11 @@
     "packages/agent-core-v2/test/remote/providerFactory.test.ts": 2,
     "packages/agent-core-v2/test/session/agentLifecycle/agentLifecycle.test.ts": 1,
     "packages/agent-core-v2/test/session/workspaceContext/agentWorkspaceContext.test.ts": 1,
-    "apps/desktop/packages/app-client/src/composables/useIsMobile.ts": 3,
-    "apps/desktop/packages/app-composer/src/transcript/clipboardBridge.ts": 2,
-    "apps/desktop/packages/app-core/src/lib/clipboard.ts": 2,
-    "apps/desktop/packages/app-core/test/daemon-client.test.ts": 2,
-    "apps/desktop/packages/app-markdown/src/lib/clipboard.ts": 2,
+    "apps/desktop/src/renderer/client/composables/useIsMobile.ts": 3,
+    "apps/desktop/src/renderer/editor/transcript/clipboardBridge.ts": 2,
+    "apps/desktop/src/renderer/core/lib/clipboard.ts": 2,
+    "apps/desktop/tests/renderer/core/daemon-client.test.ts": 2,
+    "apps/desktop/src/renderer/markdown/lib/clipboard.ts": 2,
     "packages/kap-server/src/middleware/defineRoute.ts": 24,
     "packages/kap-server/src/middleware/schema.ts": 10,
     "packages/kap-server/src/protocol/asyncapi.ts": 2,
@@ -419,33 +419,33 @@
     "apps/desktop/tests/main/browser/browser-page.test.ts": 2,
     "apps/desktop/tests/renderer/browser-address-bar.test.ts": 1,
     "apps/desktop/tests/renderer/browser-overlay-ime.test.ts": 1,
-    "apps/desktop/packages/app-client/test/actionToastDismiss.test.ts": 1,
-    "apps/desktop/packages/app-client/test/agentStateFrames.test.ts": 9,
-    "apps/desktop/packages/app-client/test/apply-event-slices.test.ts": 2,
-    "apps/desktop/packages/app-client/test/chat-gate-facade.test.ts": 1,
-    "apps/desktop/packages/app-client/test/conversation-events.test.ts": 1,
-    "apps/desktop/packages/app-client/test/exportToastFacade.test.ts": 1,
-    "apps/desktop/packages/app-client/test/modelSwitchConfirmGate.test.ts": 1,
-    "apps/desktop/packages/app-client/test/quote-selection.test.ts": 7,
-    "apps/desktop/packages/app-client/test/session-deleted-teardown.test.ts": 1,
-    "apps/desktop/packages/app-client/test/session-observation-integration.test.ts": 1,
-    "apps/desktop/packages/app-client/test/session-work-reconnect.test.ts": 9,
-    "apps/desktop/packages/app-client/test/sessionRowRefresh.test.ts": 3,
-    "apps/desktop/packages/app-components/test/actionToastReplace.test.ts": 1,
-    "apps/desktop/packages/app-components/test/useAnchoredMenu.test.ts": 1,
-    "apps/desktop/packages/app-composer/test/features/mention/selection-sync.test.ts": 1,
-    "apps/desktop/packages/app-markdown/src/lib/markdownWorkers.test.ts": 3
+    "apps/desktop/tests/renderer/client/actionToastDismiss.test.ts": 1,
+    "apps/desktop/tests/renderer/client/agentStateFrames.test.ts": 9,
+    "apps/desktop/tests/renderer/client/apply-event-slices.test.ts": 2,
+    "apps/desktop/tests/renderer/client/chat-gate-facade.test.ts": 1,
+    "apps/desktop/tests/renderer/client/conversation-events.test.ts": 1,
+    "apps/desktop/tests/renderer/client/exportToastFacade.test.ts": 1,
+    "apps/desktop/tests/renderer/client/modelSwitchConfirmGate.test.ts": 1,
+    "apps/desktop/tests/renderer/client/quote-selection.test.ts": 7,
+    "apps/desktop/tests/renderer/client/session-deleted-teardown.test.ts": 1,
+    "apps/desktop/tests/renderer/client/session-observation-integration.test.ts": 1,
+    "apps/desktop/tests/renderer/client/session-work-reconnect.test.ts": 9,
+    "apps/desktop/tests/renderer/client/sessionRowRefresh.test.ts": 3,
+    "apps/desktop/tests/renderer/features/actionToastReplace.test.ts": 1,
+    "apps/desktop/tests/renderer/features/useAnchoredMenu.test.ts": 1,
+    "apps/desktop/tests/renderer/editor/features/mention/selection-sync.test.ts": 1,
+    "apps/desktop/src/renderer/markdown/lib/markdownWorkers.test.ts": 3
   },
   "typescript/no-floating-promises": {
     "apps/desktop/src/main/ipc/handlers/systemTerminalIpc.ts": 1,
-    "apps/desktop/packages/app-client/test/useUpdateStatus.test.ts": 2,
+    "apps/desktop/tests/renderer/client/useUpdateStatus.test.ts": 2,
     "scripts/canary-linux.test.mjs": 1,
     "scripts/desktop-artifact-prefix.test.mjs": 2,
     "scripts/release.test.mjs": 8
   },
   "typescript/no-implied-eval": {
     "apps/desktop/tests/renderer/api-bootstrap.test.ts": 1,
-    "apps/desktop/packages/app-client/test/session-observation-integration.test.ts": 1
+    "apps/desktop/tests/renderer/client/session-observation-integration.test.ts": 1
   },
   "typescript/no-misused-promises": {
     "apps/desktop/tests/main/browser/browser-control-surface.test.ts": 1,
@@ -458,9 +458,9 @@
     "apps/desktop/tests/smoke/screenshot-presentation.cjs": 1
   },
   "typescript/no-misused-spread": {
-    "apps/desktop/packages/app-client/src/composables/useMentionMenu.ts": 1,
-    "apps/desktop/packages/app-client/test/composer-draft-attachments.test.ts": 1,
-    "apps/desktop/packages/app-composer/test/features/mention/pill.test.ts": 1
+    "apps/desktop/src/renderer/client/composables/useMentionMenu.ts": 1,
+    "apps/desktop/tests/renderer/client/composer-draft-attachments.test.ts": 1,
+    "apps/desktop/tests/renderer/editor/features/mention/pill.test.ts": 1
   },
   "typescript/no-namespace": {
     "packages/agent-core-v2/src/_base/di/instantiation.ts": 1,
@@ -481,7 +481,7 @@
   },
   "typescript/no-this-alias": {
     "apps/desktop/tests/renderer/loupe-pixels.test.ts": 1,
-    "apps/desktop/packages/app-components/test/sessionRatingRow.test.ts": 1
+    "apps/desktop/tests/renderer/features/sessionRatingRow.test.ts": 1
   },
   "typescript/no-unnecessary-boolean-literal-compare": {
     "apps/desktop/src/main/browser/browser-page.ts": 2,
@@ -504,11 +504,11 @@
     "packages/agent-core-v2/test/agent/userTool/userTool.test.ts": 1,
     "packages/agent-core-v2/test/features/compaction/compactionOps.test.ts": 1,
     "packages/agent-core-v2/test/features/plan/planOps.test.ts": 2,
-    "apps/desktop/packages/app-client/src/client/usePromptPipeline.ts": 1,
-    "apps/desktop/packages/app-client/src/composables/useAppDialogs.ts": 2,
-    "apps/desktop/packages/app-client/src/composables/useComposerAutoFocus.ts": 1,
-    "apps/desktop/packages/app-client/src/lib/composerAttachmentStore.ts": 1,
-    "apps/desktop/packages/app-client/src/lib/draftRestore.ts": 1,
+    "apps/desktop/src/renderer/client/client/usePromptPipeline.ts": 1,
+    "apps/desktop/src/renderer/client/composables/useAppDialogs.ts": 2,
+    "apps/desktop/src/renderer/client/composables/useComposerAutoFocus.ts": 1,
+    "apps/desktop/src/renderer/client/lib/composerAttachmentStore.ts": 1,
+    "apps/desktop/src/renderer/client/lib/draftRestore.ts": 1,
     "packages/core/src/tool/tool-executor.ts": 1,
     "packages/kap-server/src/middleware/securityHeaders.ts": 1,
     "packages/klient/examples/kimi-select-tools.ts": 1,
@@ -530,13 +530,13 @@
     "packages/agent-core-v2/test/agent/undo/undo.test.ts": 1,
     "packages/agent-core-v2/test/app/git/gitService.test.ts": 1,
     "packages/agent-core-v2/test/wire/resume.test.ts": 1,
-    "apps/desktop/packages/app-client/test/mode-store.test.ts": 1,
-    "apps/desktop/packages/app-client/test/session-work-reconnect.test.ts": 1,
-    "apps/desktop/packages/app-client/test/workspace-state.test.ts": 1,
-    "apps/desktop/packages/app-components/test/composerMenuViewportClamp.test.ts": 1,
-    "apps/desktop/packages/app-components/test/composerRunningSendMode.test.ts": 1,
-    "apps/desktop/packages/app-components/test/composerUndoDraft.test.ts": 1,
-    "apps/desktop/packages/app-components/test/openInTarget.test.ts": 1,
+    "apps/desktop/tests/renderer/client/mode-store.test.ts": 1,
+    "apps/desktop/tests/renderer/client/session-work-reconnect.test.ts": 1,
+    "apps/desktop/tests/renderer/client/workspace-state.test.ts": 1,
+    "apps/desktop/tests/renderer/features/composerMenuViewportClamp.test.ts": 1,
+    "apps/desktop/tests/renderer/features/composerRunningSendMode.test.ts": 1,
+    "apps/desktop/tests/renderer/features/composerUndoDraft.test.ts": 1,
+    "apps/desktop/tests/renderer/features/openInTarget.test.ts": 1,
     "packages/kap-server/src/middleware/defineRoute.ts": 1,
     "packages/kap-server/src/middleware/schema.ts": 2
   },
@@ -559,10 +559,10 @@
     "packages/agent-core-v2/src/persistence/interface/appendLogStore.ts": 2,
     "packages/agent-core-v2/src/persistence/interface/atomicDocumentStore.ts": 1,
     "packages/agent-core-v2/src/persistence/interface/queryStore.ts": 1,
-    "apps/desktop/packages/app-composer/src/features/attachment/clipboard.ts": 2,
-    "apps/desktop/packages/app-composer/src/features/attachment/target.ts": 1,
-    "apps/desktop/packages/app-core/src/lib/storage.ts": 1,
-    "apps/desktop/packages/app-core/src/lib/workspaceOrder.ts": 1,
+    "apps/desktop/src/renderer/editor/features/attachment/clipboard.ts": 2,
+    "apps/desktop/src/renderer/editor/features/attachment/target.ts": 1,
+    "apps/desktop/src/renderer/core/lib/storage.ts": 1,
+    "apps/desktop/src/renderer/core/lib/workspaceOrder.ts": 1,
     "packages/core/src/store/append-log.ts": 3
   },
   "typescript/no-unsafe-argument": {
@@ -587,8 +587,7 @@
     "packages/agent-core-v2/src/agent/actorService/agentActorService.ts": 4,
     "packages/agent-core-v2/src/agent/agentContext/agentSpace.ts": 2,
     "packages/agent-core-v2/src/state/agentModel.ts": 1,
-    "apps/desktop/packages/app-core/src/api/daemon/mappers.ts": 5,
-    "apps/desktop/packages/app-markdown/src/lib/markdownWorkers.ts": 2,
+    "apps/desktop/src/renderer/core/api/daemon/mappers.ts": 5,
     "packages/core/src/llm/builtin/protocol/anthropic/decode.ts": 2,
     "packages/core/src/llm/builtin/protocol/openai/decode.ts": 4,
     "packages/kap-server/src/services/hosts/hostProxy.ts": 1,
@@ -629,15 +628,14 @@
     "packages/agent-core-v2/src/program/program.ts": 1,
     "packages/agent-core-v2/src/project/projectInstance/projectInstanceManagerService.ts": 1,
     "packages/agent-core-v2/src/project/projectMcpConfig/projectMcpConfigService.ts": 1,
-    "apps/desktop/packages/app-client/src/lib/trace.ts": 1,
-    "apps/desktop/packages/app-components/src/chat/tool-calls/browserToolPresentation.ts": 1,
-    "apps/desktop/packages/app-composer/src/features/attachment/clipboard.ts": 2,
-    "apps/desktop/packages/app-composer/src/model/schema.ts": 1,
-    "apps/desktop/packages/app-core/src/api/daemon/mappers.ts": 6,
-    "apps/desktop/packages/app-core/src/api/daemon/ws.ts": 2,
-    "apps/desktop/packages/app-core/src/client/toolCalls.ts": 1,
-    "apps/desktop/packages/app-core/src/lib/desktopFlag.ts": 3,
-    "apps/desktop/packages/app-markdown/src/lib/taskListSpacing.ts": 2,
+    "apps/desktop/src/renderer/client/lib/trace.ts": 1,
+    "apps/desktop/src/renderer/features/chat/tool-calls/browserToolPresentation.ts": 1,
+    "apps/desktop/src/renderer/editor/features/attachment/clipboard.ts": 2,
+    "apps/desktop/src/renderer/editor/model/schema.ts": 1,
+    "apps/desktop/src/renderer/core/api/daemon/mappers.ts": 6,
+    "apps/desktop/src/renderer/core/api/daemon/ws.ts": 2,
+    "apps/desktop/src/renderer/core/client/toolCalls.ts": 1,
+    "apps/desktop/src/renderer/markdown/lib/taskListSpacing.ts": 2,
     "packages/core/src/llm/builtin/protocol/anthropic/decode.ts": 7,
     "packages/core/src/llm/builtin/protocol/openai/decode.ts": 7,
     "packages/core/src/llm/builtin/provider/kimi/protocol.ts": 1,
@@ -654,11 +652,8 @@
     "apps/desktop/src/renderer/api/config.ts": 1,
     "apps/desktop/src/shared/terminal-activity.ts": 1,
     "packages/agent-core-v2/src/agent/agentContext/agentSpace.ts": 1,
-    "apps/desktop/packages/app-client/src/client/useKimiWebClient.ts": 1,
-    "apps/desktop/packages/app-client/src/lib/trace.ts": 1,
-    "apps/desktop/packages/app-core/src/api/daemon/mappers.ts": 1,
-    "apps/desktop/packages/app-markdown/src/lib/markdownWorkers.ts": 4,
-    "apps/desktop/packages/app-markdown/src/lib/taskListSpacing.ts": 2
+    "apps/desktop/src/renderer/core/api/daemon/mappers.ts": 1,
+    "apps/desktop/src/renderer/markdown/lib/taskListSpacing.ts": 2
   },
   "typescript/no-unsafe-enum-comparison": {
     "packages/agent-core-v2/test/harness/agent.ts": 1
@@ -685,12 +680,8 @@
     "packages/agent-core-v2/src/agent/agentContext/agentSpace.ts": 1,
     "packages/agent-core-v2/src/features/providerCatalog/config/modelsDev.ts": 5,
     "packages/agent-core-v2/src/remote/server/processManager.ts": 1,
-    "apps/desktop/packages/app-client/src/client/useKimiWebClient.ts": 1,
-    "apps/desktop/packages/app-client/src/lib/trace.ts": 1,
-    "apps/desktop/packages/app-composer/src/runtime/createEditor.ts": 1,
-    "apps/desktop/packages/app-core/src/api/daemon/mappers.ts": 19,
-    "apps/desktop/packages/app-markdown/src/lib/markdownWorkers.ts": 4,
-    "apps/desktop/packages/app-markdown/src/lib/taskListSpacing.ts": 6,
+    "apps/desktop/src/renderer/core/api/daemon/mappers.ts": 19,
+    "apps/desktop/src/renderer/markdown/lib/taskListSpacing.ts": 6,
     "packages/core/src/llm/endpoint.ts": 4,
     "packages/session-import/src/rollout.ts": 6
   },
@@ -711,8 +702,8 @@
     "packages/agent-core-v2/src/program/program.ts": 1,
     "packages/agent-core-v2/src/remote/server/fsHandler.ts": 1,
     "packages/agent-core-v2/src/state/eventDispatcherService.ts": 4,
-    "apps/desktop/packages/app-components/src/chat/tool-calls/toolRegistry.ts": 20,
-    "apps/desktop/packages/app-core/src/client/toolCalls.ts": 1,
+    "apps/desktop/src/renderer/features/chat/tool-calls/toolRegistry.ts": 20,
+    "apps/desktop/src/renderer/core/client/toolCalls.ts": 1,
     "packages/core/src/llm/endpoint.ts": 2,
     "packages/session-import/src/rollout.ts": 2
   },
@@ -744,10 +735,10 @@
     "packages/agent-core-v2/test/features/sessionInit/sessionInit.test.ts": 1,
     "packages/agent-core-v2/test/harness/agent.ts": 1,
     "packages/agent-core-v2/test/tool/tool.test.ts": 10,
-    "apps/desktop/packages/app-client/src/client/boot.ts": 1,
-    "apps/desktop/packages/app-core/src/api/daemon/backgroundRequests.ts": 1,
-    "apps/desktop/packages/app-core/src/api/daemon/client.ts": 1,
-    "apps/desktop/packages/app-core/test/api.test.ts": 2,
+    "apps/desktop/src/renderer/client/client/boot.ts": 1,
+    "apps/desktop/src/renderer/core/api/daemon/backgroundRequests.ts": 1,
+    "apps/desktop/src/renderer/core/api/daemon/client.ts": 1,
+    "apps/desktop/tests/renderer/core/api.test.ts": 2,
     "packages/core/src/loop/loop-actor.ts": 1,
     "packages/core/src/store/append-log.ts": 1,
     "packages/core/src/tool/tool-executor.ts": 3,
@@ -760,13 +751,13 @@
     "packages/agent-core-v2/src/state/agentModel.ts": 1
   },
   "typescript/restrict-template-expressions": {
-    "apps/desktop/packages/app-client/test/useFilePreview.test.ts": 1,
+    "apps/desktop/tests/renderer/client/useFilePreview.test.ts": 1,
     "scripts/desktop-artifact-prefix.test.mjs": 1
   },
   "typescript/return-await": {
     "apps/desktop/src/main/ipc/handlers/systemTerminalIpc.ts": 1,
-    "apps/desktop/packages/app-components/test/tableSelectionContextMenu.test.ts": 1,
-    "apps/desktop/packages/app-core/test/useLocalFonts.test.ts": 1
+    "apps/desktop/tests/renderer/features/tableSelectionContextMenu.test.ts": 1,
+    "apps/desktop/tests/renderer/core/useLocalFonts.test.ts": 1
   },
   "typescript/switch-exhaustiveness-check": {
     "apps/desktop/src/main/browser/browser-dialogs.ts": 1,
@@ -798,11 +789,11 @@
     "packages/agent-core-v2/src/features/providerCatalog/catalog/errors.ts": 1,
     "packages/agent-core-v2/src/persistence/interface/storage.ts": 1,
     "packages/agent-core-v2/src/project/projectFs/fsService.ts": 1,
-    "apps/desktop/packages/app-client/src/lib/chatGate.ts": 1,
-    "apps/desktop/packages/app-core/src/api/hostRouting.ts": 1,
-    "apps/desktop/packages/app-core/src/client/conversationToTurns.ts": 1,
-    "apps/desktop/packages/app-core/src/client/sessionTasks.ts": 1,
-    "apps/desktop/packages/app-core/src/conversation/reducer.ts": 1,
+    "apps/desktop/src/renderer/client/lib/chatGate.ts": 1,
+    "apps/desktop/src/renderer/core/api/hostRouting.ts": 1,
+    "apps/desktop/src/renderer/core/client/conversationToTurns.ts": 1,
+    "apps/desktop/src/renderer/core/client/sessionTasks.ts": 1,
+    "apps/desktop/src/renderer/core/conversation/reducer.ts": 1,
     "packages/core/src/llm/builtin/protocol/google-genai/lower.ts": 2,
     "packages/core/src/llm/response.ts": 2,
     "packages/core/src/loop/loop-actor.ts": 1,
@@ -868,11 +859,11 @@
     "packages/agent-core-v2/test/features/plugin/app/manager-consumption.test.ts": 3,
     "packages/agent-core-v2/test/features/sessionInit/sessionInit.test.ts": 3,
     "packages/agent-core-v2/test/project/projectAgentProfileLoader/agentProfileLoader.test.ts": 1,
-    "apps/desktop/packages/app-client/src/client/boot.ts": 1,
-    "apps/desktop/packages/app-client/src/client/sessionActions.ts": 1,
-    "apps/desktop/packages/app-client/src/composables/usePanelTabs.ts": 2,
-    "apps/desktop/packages/app-client/src/stores/config.ts": 1,
-    "apps/desktop/packages/app-client/src/stores/sessionList.ts": 1,
+    "apps/desktop/src/renderer/client/client/boot.ts": 1,
+    "apps/desktop/src/renderer/client/client/sessionActions.ts": 1,
+    "apps/desktop/src/renderer/client/composables/usePanelTabs.ts": 2,
+    "apps/desktop/src/renderer/client/stores/config.ts": 1,
+    "apps/desktop/src/renderer/client/stores/sessionList.ts": 1,
     "packages/core/src/llm/stream.ts": 1,
     "packages/core/src/store/append-log.ts": 1,
     "packages/kap-server/src/start.ts": 1,
@@ -890,12 +881,12 @@
     "apps/desktop/tests/main/browser/browser-click-probe.test.ts": 1,
     "apps/desktop/tests/main/browser/browser-view.test.ts": 1,
     "apps/vis/server/test/lib/agent-tree.test.ts": 1,
-    "apps/desktop/packages/app-client/src/client/useSideChat.ts": 1,
-    "apps/desktop/packages/app-client/src/composables/useInputHistory.ts": 3,
-    "apps/desktop/packages/app-components/test/selectToolsTool.test.ts": 1,
-    "apps/desktop/packages/app-components/test/sessionRowUnread.test.ts": 1,
-    "apps/desktop/packages/app-composer/src/features/attachment/inventory.ts": 2,
-    "apps/desktop/packages/app-core/src/client/toolCalls.ts": 1
+    "apps/desktop/src/renderer/client/client/useSideChat.ts": 1,
+    "apps/desktop/src/renderer/client/composables/useInputHistory.ts": 3,
+    "apps/desktop/tests/renderer/features/selectToolsTool.test.ts": 1,
+    "apps/desktop/tests/renderer/features/sessionRowUnread.test.ts": 1,
+    "apps/desktop/src/renderer/editor/features/attachment/inventory.ts": 2,
+    "apps/desktop/src/renderer/core/client/toolCalls.ts": 1
   },
   "unicorn/no-array-sort": {
     "apps/desktop/src/main/browser/browser-automation.ts": 1,
@@ -937,33 +928,33 @@
     "apps/vis/server/test/lib/session-store.test.ts": 3,
     "packages/agent-core-v2/scripts/debarrel.mjs": 2,
     "packages/agent-core-v2/test/app/sessionIndex/sessionIndexMirror.test.ts": 1,
-    "apps/desktop/packages/app-client/src/composables/plugins/usePlugins.ts": 1,
-    "apps/desktop/packages/app-client/src/composables/useConversations.ts": 1,
-    "apps/desktop/packages/app-client/src/composables/useMentionMenu.ts": 1,
-    "apps/desktop/packages/app-client/src/lib/dockPills.ts": 1,
-    "apps/desktop/packages/app-client/src/panel/panelPersistence.ts": 1,
-    "apps/desktop/packages/app-client/src/stores/sessionList.ts": 3,
-    "apps/desktop/packages/app-client/test/files-store.test.ts": 1,
-    "apps/desktop/packages/app-client/test/panel-registry.test.ts": 2,
-    "apps/desktop/packages/app-client/test/startSessionAndActivateSkill.test.ts": 1,
-    "apps/desktop/packages/app-components/src/chat/DiffView.vue": 1,
-    "apps/desktop/packages/app-components/src/chat/tool-calls/browserActivity.ts": 2,
-    "apps/desktop/packages/app-components/src/chat/tool-calls/browserRetries.ts": 1,
-    "apps/desktop/packages/app-components/src/chatTurnRendering.ts": 1,
-    "apps/desktop/packages/app-components/src/composer/SlashMenu.vue": 1,
-    "apps/desktop/packages/app-components/src/panel/InspectorHttpDetail.vue": 1,
-    "apps/desktop/packages/app-components/src/panel/InspectorPane.vue": 1,
-    "apps/desktop/packages/app-components/src/settings/ProvidersPanel.vue": 1,
-    "apps/desktop/packages/app-composer/src/model/wireCodec.ts": 1,
-    "apps/desktop/packages/app-composer/test/features/attachment/clipboard.test.ts": 1,
-    "apps/desktop/packages/app-core/src/client/conversationToTurns.ts": 1,
-    "apps/desktop/packages/app-core/src/composables/useLocalFonts.ts": 1,
-    "apps/desktop/packages/app-core/src/lib/fontMetadata.ts": 1,
-    "apps/desktop/packages/app-core/src/lib/slashCommands.ts": 4,
-    "apps/desktop/packages/app-core/src/lib/sourceMappedText.ts": 1,
-    "apps/desktop/packages/app-markdown/src/lib/codeWrap.test.ts": 2,
-    "apps/desktop/packages/app-markdown/src/lib/filePathLinks.ts": 1,
-    "apps/desktop/packages/app-markdown/src/lib/tableSelection.ts": 4,
+    "apps/desktop/src/renderer/client/composables/plugins/usePlugins.ts": 1,
+    "apps/desktop/src/renderer/client/composables/useConversations.ts": 1,
+    "apps/desktop/src/renderer/client/composables/useMentionMenu.ts": 1,
+    "apps/desktop/src/renderer/client/lib/dockPills.ts": 1,
+    "apps/desktop/src/renderer/client/panel/panelPersistence.ts": 1,
+    "apps/desktop/src/renderer/client/stores/sessionList.ts": 3,
+    "apps/desktop/tests/renderer/client/files-store.test.ts": 1,
+    "apps/desktop/tests/renderer/client/panel-registry.test.ts": 2,
+    "apps/desktop/tests/renderer/client/startSessionAndActivateSkill.test.ts": 1,
+    "apps/desktop/src/renderer/features/chat/DiffView.vue": 1,
+    "apps/desktop/src/renderer/features/chat/tool-calls/browserActivity.ts": 2,
+    "apps/desktop/src/renderer/features/chat/tool-calls/browserRetries.ts": 1,
+    "apps/desktop/src/renderer/features/chatTurnRendering.ts": 1,
+    "apps/desktop/src/renderer/features/composer/SlashMenu.vue": 1,
+    "apps/desktop/src/renderer/features/panel/InspectorHttpDetail.vue": 1,
+    "apps/desktop/src/renderer/features/panel/InspectorPane.vue": 1,
+    "apps/desktop/src/renderer/features/settings/ProvidersPanel.vue": 1,
+    "apps/desktop/src/renderer/editor/model/wireCodec.ts": 1,
+    "apps/desktop/tests/renderer/editor/features/attachment/clipboard.test.ts": 1,
+    "apps/desktop/src/renderer/core/client/conversationToTurns.ts": 1,
+    "apps/desktop/src/renderer/core/composables/useLocalFonts.ts": 1,
+    "apps/desktop/src/renderer/core/lib/fontMetadata.ts": 1,
+    "apps/desktop/src/renderer/core/lib/slashCommands.ts": 4,
+    "apps/desktop/src/renderer/core/lib/sourceMappedText.ts": 1,
+    "apps/desktop/src/renderer/markdown/lib/codeWrap.test.ts": 2,
+    "apps/desktop/src/renderer/markdown/lib/filePathLinks.ts": 1,
+    "apps/desktop/src/renderer/markdown/lib/tableSelection.ts": 4,
     "packages/kap-server/test/instanceRegistry.test.ts": 2,
     "packages/migration-legacy/test/detect.test.ts": 1,
     "packages/migration-legacy/test/golden.test.ts": 1,
@@ -971,22 +962,22 @@
   },
   "unicorn/no-new-array": {
     "apps/desktop/tests/perf/layout-jitter/replay.mjs": 4,
-    "apps/desktop/packages/app-composer/src/model/quoteBlocks.ts": 1
+    "apps/desktop/src/renderer/editor/model/quoteBlocks.ts": 1
   },
   "unicorn/no-this-assignment": {
     "apps/desktop/tests/renderer/loupe-pixels.test.ts": 1,
-    "apps/desktop/packages/app-components/test/sessionRatingRow.test.ts": 1
+    "apps/desktop/tests/renderer/features/sessionRatingRow.test.ts": 1
   },
   "unicorn/no-useless-spread": {
     "apps/desktop/src/main/browser/browser-view.ts": 2,
     "apps/desktop/src/renderer/lib/browserAnnotationHost.ts": 1,
-    "apps/desktop/packages/app-client/src/client/turnFileHistory.ts": 2,
-    "apps/desktop/packages/app-client/src/stores/files.ts": 1
+    "apps/desktop/src/renderer/client/client/turnFileHistory.ts": 2,
+    "apps/desktop/src/renderer/client/stores/files.ts": 1
   },
   "unicorn/require-module-specifiers": {
     "apps/desktop/src/main/env.d.ts": 1,
     "apps/desktop/src/renderer/capture-host/capture-host.ts": 1,
-    "apps/desktop/packages/app-components/src/chat/dock/PlanPanel.vue": 1
+    "apps/desktop/src/renderer/features/chat/dock/PlanPanel.vue": 1
   },
   "vitest/no-conditional-expect": {
     "apps/desktop/tests/main/browser/browser-annotations.test.ts": 3,
@@ -1043,21 +1034,21 @@
     "packages/agent-core-v2/test/os/backends/node-local/tools/read.test.ts": 22,
     "packages/agent-core-v2/test/remote/process.test.ts": 1,
     "packages/agent-core-v2/test/remote/session.test.ts": 3,
-    "apps/desktop/packages/app-client/test/app-dialogs.test.ts": 1,
-    "apps/desktop/packages/app-client/test/conversation-events.test.ts": 1,
-    "apps/desktop/packages/app-client/test/modelThinking.test.ts": 1,
-    "apps/desktop/packages/app-client/test/panel-registry.test.ts": 1,
-    "apps/desktop/packages/app-client/test/send-failure.test.ts": 5,
-    "apps/desktop/packages/app-client/test/session-observation-integration.test.ts": 6,
-    "apps/desktop/packages/app-client/test/sessionSelectionSource.test.ts": 1,
-    "apps/desktop/packages/app-client/test/usePlugins.test.ts": 1,
-    "apps/desktop/packages/app-components/test/videoRailPreview.test.ts": 2,
-    "apps/desktop/packages/app-composer/test/model/mention-matrix.test.ts": 7,
-    "apps/desktop/packages/app-core/test/api.test.ts": 3,
-    "apps/desktop/packages/app-core/test/pinnedSectionLayout.test.ts": 1,
-    "apps/desktop/packages/app-core/test/submenuPlacement.test.ts": 4,
-    "apps/desktop/packages/app-markdown/src/MarkdownImage.test.ts": 1,
-    "apps/desktop/packages/app-ui/test/icons.test.ts": 1,
+    "apps/desktop/tests/renderer/client/app-dialogs.test.ts": 1,
+    "apps/desktop/tests/renderer/client/conversation-events.test.ts": 1,
+    "apps/desktop/tests/renderer/client/modelThinking.test.ts": 1,
+    "apps/desktop/tests/renderer/client/panel-registry.test.ts": 1,
+    "apps/desktop/tests/renderer/client/send-failure.test.ts": 5,
+    "apps/desktop/tests/renderer/client/session-observation-integration.test.ts": 6,
+    "apps/desktop/tests/renderer/client/sessionSelectionSource.test.ts": 1,
+    "apps/desktop/tests/renderer/client/usePlugins.test.ts": 1,
+    "apps/desktop/tests/renderer/features/videoRailPreview.test.ts": 2,
+    "apps/desktop/tests/renderer/editor/model/mention-matrix.test.ts": 7,
+    "apps/desktop/tests/renderer/core/api.test.ts": 3,
+    "apps/desktop/tests/renderer/core/pinnedSectionLayout.test.ts": 1,
+    "apps/desktop/tests/renderer/core/submenuPlacement.test.ts": 4,
+    "apps/desktop/src/renderer/markdown/MarkdownImage.test.ts": 1,
+    "apps/desktop/tests/renderer/ui/icons.test.ts": 1,
     "packages/core/test/llm/harness.ts": 4,
     "packages/kap-server/test/hostAggregation.test.ts": 2,
     "packages/kap-server/test/hostExposure.e2e.test.ts": 1,
@@ -1078,7 +1069,7 @@
   "vitest/valid-title": {
     "packages/agent-core-v2/test/agent/media/file-type.test.ts": 1,
     "packages/agent-core-v2/test/agent/tools/os/rgUnavailableGuidance.test.ts": 1,
-    "apps/desktop/packages/app-client/test/composerSubmit.test.ts": 1,
+    "apps/desktop/tests/renderer/client/composerSubmit.test.ts": 1,
     "packages/core/test/store/storage.test.ts": 1,
     "packages/tree-sitter-bash/test/differential.test.ts": 2
   }

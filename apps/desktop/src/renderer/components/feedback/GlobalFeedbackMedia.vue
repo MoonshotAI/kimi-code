@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { IconButton } from '@moonshot-ai/app-ui';
+import { IconButton } from '../../ui';
 import { FEEDBACK_MEDIA_LIMIT, type FeedbackMedia } from './feedbackMedia';
 
 defineProps<{ items: FeedbackMedia[]; disabled: boolean; errors: string[] }>();

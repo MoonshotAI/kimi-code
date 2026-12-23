@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 const SOURCE = 'unit-coverage';
-const PACKAGE = /^(apps\/desktop\/packages\/[^/]+|apps\/vis\/[^/]+|apps\/[^/]+|packages\/[^/]+)\//;
+const PACKAGE = /^(apps\/vis\/[^/]+|apps\/[^/]+|packages\/[^/]+)\//;
 
 function metric(name, value, unit, kind, labels = {}) {
   return { name, value, unit, kind, baseline: null, labels };

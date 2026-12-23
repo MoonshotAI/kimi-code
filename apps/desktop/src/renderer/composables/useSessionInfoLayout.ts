@@ -1,5 +1,5 @@
 import { computed, readonly, ref, watch, type Ref } from 'vue';
-import { loadSessionInfoBesidePanel, loadSessionInfoPanelEnabled, saveSessionInfoBesidePanel, saveSessionInfoPanelEnabled } from '@moonshot-ai/app-core/lib';
+import { loadSessionInfoBesidePanel, loadSessionInfoPanelEnabled, saveSessionInfoBesidePanel, saveSessionInfoPanelEnabled } from '../core/lib';
 
 export const SESSION_INFO_SIDEBAR_WIDTH = 280;
 export const SESSION_INFO_MIN_CONVERSATION_WIDTH = 680;

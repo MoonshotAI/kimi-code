@@ -2,7 +2,6 @@ packages:
   # Includes the standalone session-import conversion package.
   - packages/*
   - apps/*
-  - apps/desktop/packages/*
   - apps/vis/server
   - apps/vis/web
   - tests/scenarios

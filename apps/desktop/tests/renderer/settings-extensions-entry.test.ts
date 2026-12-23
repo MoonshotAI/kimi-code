@@ -1,14 +1,14 @@
 // @vitest-environment jsdom
 import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, h, nextTick, type App } from 'vue';
-import { resetClientApi, resetKimiClientDeps } from '@moonshot-ai/app-client/client';
-import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
+import { resetClientApi, resetKimiClientDeps } from '../../src/renderer/client/client';
+import { createFakeKimiWebApi } from '../../src/renderer/client/testing';
 import { rendererTrackEventSchema } from '../../src/shared/track-events';
 
 const mocks = vi.hoisted(() => ({ track: vi.fn() }));
 
 vi.mock('../../src/renderer/lib/track', () => ({ track: mocks.track }));
-vi.mock('@moonshot-ai/app-markdown', () => ({
+vi.mock('../../src/renderer/markdown', () => ({
   Markdown: defineComponent({ render: () => h('div') }),
   HistoryImageCacheKey: Symbol('HistoryImageCache'),
   createHistoryImageCache: () => ({}),
@@ -17,23 +17,23 @@ vi.mock('@moonshot-ai/app-markdown', () => ({
 let app: App | null = null;
 let stopClient: () => void = () => {};
 let modules: {
-  IconResolverKey: typeof import('@moonshot-ai/app-ui').IconResolverKey;
-  KimiI18nKey: typeof import('@moonshot-ai/app-i18n').KimiI18nKey;
-  initClientApi: typeof import('@moonshot-ai/app-client/client').initClientApi;
-  setKimiClientDeps: typeof import('@moonshot-ai/app-client/client').setKimiClientDeps;
-  startKimiClient: typeof import('@moonshot-ai/app-client/client').startKimiClient;
-  clientPinia: typeof import('@moonshot-ai/app-client/stores').clientPinia;
-  i18n: typeof import('../../src/renderer/i18n').default;
+  IconResolverKey: typeof import('../../src/renderer/ui').IconResolverKey;
+  KimiI18nKey: typeof import('../../src/renderer/i18n').KimiI18nKey;
+  initClientApi: typeof import('../../src/renderer/client/client').initClientApi;
+  setKimiClientDeps: typeof import('../../src/renderer/client/client').setKimiClientDeps;
+  startKimiClient: typeof import('../../src/renderer/client/client').startKimiClient;
+  clientPinia: typeof import('../../src/renderer/client/stores').clientPinia;
+  i18n: typeof import('../../src/renderer/locale').default;
   SettingsDialog: typeof import('../../src/renderer/components/settings/SettingsDialog.vue').default;
 };
 
 beforeAll(async () => {
   const [appUi, appI18n, client, stores, i18nModule, settingsDialog] = await Promise.all([
-    import('@moonshot-ai/app-ui'),
-    import('@moonshot-ai/app-i18n'),
-    import('@moonshot-ai/app-client/client'),
-    import('@moonshot-ai/app-client/stores'),
+    import('../../src/renderer/ui'),
     import('../../src/renderer/i18n'),
+    import('../../src/renderer/client/client'),
+    import('../../src/renderer/client/stores'),
+    import('../../src/renderer/locale'),
     import('../../src/renderer/components/settings/SettingsDialog.vue'),
   ]);
   modules = {

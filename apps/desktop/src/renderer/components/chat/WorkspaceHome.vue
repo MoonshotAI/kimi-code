@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Badge, Icon } from '@moonshot-ai/app-ui';
-import { WorkspaceIcon } from '@moonshot-ai/app-components/support';
-import { OpenInMenu } from '@moonshot-ai/app-components';
-import { hostsStore } from '@moonshot-ai/app-client/stores';
-import { nativePath } from '@moonshot-ai/app-core/lib';
+import { Badge, Icon } from '../../ui';
+import { WorkspaceIcon } from '../../features/support';
+import { OpenInMenu } from '../../features';
+import { hostsStore } from '../../client/stores';
+import { nativePath } from '../../core/lib';
 import { useNativeTerminal } from '../../composables/useNativeTerminal';
 
 const props = defineProps<{

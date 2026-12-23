@@ -10,12 +10,12 @@ const ROOT = resolve(import.meta.dirname, '../..');
 const CONTRACT_ENTRY = 'packages/kap-server/src/contract.ts';
 const PROTOCOL_PREFIX = 'packages/kap-server/src/protocol/';
 const TYPE_ONLY_CONSUMER_PREFIXES = [
-  'apps/desktop/packages/app-core/src/',
+  'apps/desktop/src/renderer/core/',
   'packages/klient/src/',
   'packages/node-sdk/src/',
 ];
 const TYPE_ONLY_CONSUMER_MANIFESTS = [
-  'apps/desktop/packages/app-core/package.json',
+  'apps/desktop/package.json',
   'packages/klient/package.json',
   'packages/node-sdk/package.json',
 ];

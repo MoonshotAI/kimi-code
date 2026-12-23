@@ -2,7 +2,7 @@ import { chmodSync, statSync, utimesSync, existsSync, mkdirSync, mkdtempSync, re
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { browserEn } from '@moonshot-ai/app-i18n/browser';
+import { browserEn } from '../../../src/renderer/i18n/browser';
 import { getBrowserRecords } from '../../../src/main/app/ui-state';
 
 const mocks = vi.hoisted(() => ({
