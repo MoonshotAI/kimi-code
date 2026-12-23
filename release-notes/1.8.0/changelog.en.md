@@ -5,7 +5,7 @@
 - Polish custom model provider settings.
 - Install custom plugins from Git repositories or monorepo subdirectories.
 - Turn pasted links into link cards automatically.
-- Add model-based approval in Lab to review tool calls with a separate model.
+- Add Tool approval review in Lab to review tool calls with a separate model.
 
 ### Bug Fixes
 
