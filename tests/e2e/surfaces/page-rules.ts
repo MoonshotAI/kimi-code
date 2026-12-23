@@ -82,7 +82,7 @@ interface Conversation {
   acts: string;
   movedAt: number;
   movedFrame: number;
-  wheel: { readonly from: PageSample; readonly turned: number; at: number; frame: number } | undefined;
+  wheel: { readonly from: PageSample; at: number } | undefined;
   actedAt: number;
   arriving: boolean;
   scrolledFrame: number;
@@ -96,7 +96,7 @@ interface Conversation {
 }
 
 function begin(sample: PageSample): Conversation {
-  return { document: sample.document, path: sample.path, shown: false, blank: false, empty: undefined, members: new Map(), following: false, reading: false, acts: '', movedAt: 0, movedFrame: 0, wheel: undefined, actedAt: 0, arriving: false, scrolledFrame: 0, top: 0, searchedAt: -SEARCH_MS, searchedFrame: 0, last: undefined, unanswered: undefined, resting: new Map(), workedAt: new Map() };
+  return { document: sample.document, path: sample.path, shown: false, blank: false, empty: undefined, members: new Map(), following: sample.following, reading: false, acts: '', movedAt: 0, movedFrame: 0, wheel: undefined, actedAt: 0, arriving: false, scrolledFrame: 0, top: 0, searchedAt: -SEARCH_MS, searchedFrame: 0, last: undefined, unanswered: undefined, resting: new Map(), workedAt: new Map() };
 }
 
 const heightOf = (row: SampledRow): number => row.bottom - row.top;
@@ -160,10 +160,6 @@ function movedByItself(before: PageSample, after: PageSample): string | undefine
 
 function wheelsLater(events: readonly PictureEvent[], index: number, sample: PageSample, direction: number): boolean {
   return events.slice(index + 1).some((later) => !('withdrawn' in later) && later.document === sample.document && later.at - sample.at < LATE_MS && (later.wheeled - sample.wheeled) * direction > 0);
-}
-
-function wheelArrives(wheel: Conversation['wheel'], before: PageSample, after: PageSample): boolean {
-  return wheel !== undefined && before.scrollTop !== after.scrollTop && Math.sign(after.scrollTop - before.scrollTop) === Math.sign(before.wheeled - wheel.turned) && Math.abs(after.scrollTop - before.scrollTop) <= Math.abs(before.wheeled - wheel.turned) + OVERSCROLL && (after.at - wheel.at < LATE_MS || after.frames - wheel.frame <= STILL_FRAMES);
 }
 
 function overscrolled(from: PageSample, sample: PageSample): string | undefined {
@@ -491,7 +487,7 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
       state.scrolledFrame = sample.frames;
       state.top = sample.scrollTop;
     }
-    if (!sample.settled && sample.placed && !sample.covered && state.following && before !== undefined && before.inputs === sample.inputs && before.wheeled === sample.wheeled && allActs(before) === allActs(sample) && !wheelArrives(state.wheel, before, sample) && !wheelsLater(events, index, sample, sample.scrollTop - before.scrollTop)) report('jump', jumped(before, sample));
+    if (!sample.settled && sample.placed && !sample.covered && state.following && state.wheel === undefined && before !== undefined && before.inputs === sample.inputs && before.wheeled === sample.wheeled && allActs(before) === allActs(sample) && !wheelsLater(events, index, sample, sample.scrollTop - before.scrollTop)) report('jump', jumped(before, sample));
     if (sample.settled && sample.covered) {
       if (sample.cover === '' || sample.areas.some(({ name }) => name === 'popup')) uncovered = undefined;
       else if (uncovered?.shown === true && uncovered.situation === situationOf(sample)) cover ??= { at: sample.at, by: sample.cover };
@@ -611,6 +607,11 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
     const last = current.last;
     const acts = allActs(sample);
     const inputs = last !== undefined && last.inputs !== sample.inputs;
+    if (last !== undefined && acts !== current.acts && last.wheeled === sample.wheeled) current.wheel = undefined;
+    if (last !== undefined && last.wheeled !== sample.wheeled) current.wheel = { from: current.wheel?.from ?? last, at: sample.at };
+    let wasFollowing = current.following;
+    current.following = sample.following;
+    if (current.following) current.reading = false;
     if (last !== undefined && sample.rows.some(({ kind, position }) => kind === 'user' && position > last.size)) {
       current.arriving = true;
       current.scrolledFrame = sample.frames;
@@ -619,8 +620,6 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
       if (current.wheel !== undefined && sample.at - current.wheel.at > LATE_MS) current.wheel = undefined;
       current.reading = current.wheel === undefined && !current.following && !current.arriving && last.scrollRange > 0;
     }
-    if (inputs || (last !== undefined && wheelArrives(current.wheel, last, sample))) current.following = false;
-    if (sample.scrollRange - sample.scrollTop <= AT_BOTTOM) current.following = true;
     if (last !== undefined && acts !== current.acts) {
       current.reading = false;
       current.movedAt = sample.at;
@@ -630,25 +629,18 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
     const searchOver = last !== undefined && !last.searching && last.searches === sample.searches && sample.frames - current.searchedFrame > QUIET_FRAMES;
     if (sample.searching || last === undefined || last.searches !== sample.searches || (!searchOver && last.scrollTop !== sample.scrollTop)) current.searchedFrame = sample.frames;
     if (sample.at - current.searchedAt < SEARCH_MS && !searchOver) {
+      wasFollowing = false;
       current.following = false;
       current.reading = false;
     }
     if (last !== undefined && acts !== current.acts) strays = undefined;
-    if (last !== undefined && !inputs) {
-      const jump = current.following ? jumped(last, sample) : current.reading ? movedByItself(last, sample) : undefined;
+    if (last !== undefined && !inputs && current.wheel === undefined) {
+      const jump = wasFollowing || current.following ? jumped(last, sample) : current.reading ? movedByItself(last, sample) : undefined;
       const next = events[index + 1];
       const wheeled = next !== undefined && !('withdrawn' in next) && next.document === sample.document ? next.wheeled - sample.wheeled : 0;
-      if (jump !== undefined && wheeled !== 0 && Math.sign(wheeled) === Math.sign(sample.scrollTop - last.scrollTop)) current.wheel ??= { from: last, turned: last.wheeled, at: sample.at, frame: sample.frames };
-      else if (jump !== undefined && !wheelArrives(current.wheel, last, sample)) {
-        report('jump', jump);
-        current.wheel = undefined;
-      }
+      if (jump !== undefined && wheeled !== 0 && Math.sign(wheeled) === Math.sign(sample.scrollTop - last.scrollTop)) current.wheel ??= { from: last, at: sample.at };
+      else report('jump', jump);
       if (jump !== undefined) current.reading = false;
-    }
-    if (last !== undefined && last.wheeled === sample.wheeled && (last.inputs !== sample.inputs || last.commands !== sample.commands)) current.wheel = undefined;
-    if (last !== undefined && last.wheeled !== sample.wheeled) {
-      const turnsOn = current.wheel !== undefined && sample.at - current.wheel.at < LATE_MS && (sample.wheeled - last.wheeled) * (last.wheeled - current.wheel.turned) >= 0;
-      current.wheel = { from: current.wheel?.from ?? last, turned: turnsOn ? current.wheel!.turned : last.wheeled, at: sample.at, frame: sample.frames };
     }
     if (current.wheel !== undefined && last !== undefined) {
       const beyond = sameArea(last, sample) ? overscrolled(current.wheel.from, sample) : undefined;

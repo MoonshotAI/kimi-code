@@ -49,6 +49,7 @@ export interface PageSample {
   readonly acted: number;
   readonly commands: number;
   readonly inputs: number;
+  readonly following: boolean;
   readonly scrollTop: number;
   readonly scrollRange: number;
   readonly size: number;
@@ -317,6 +318,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
       acted: total,
       commands,
       inputs,
+      following: area?.classList.contains('is-following') ?? false,
       scrollTop: Math.round(area?.scrollTop ?? 0),
       scrollRange: area === null ? 0 : area.scrollHeight - area.clientHeight,
       size,

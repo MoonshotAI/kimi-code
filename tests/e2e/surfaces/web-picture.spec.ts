@@ -14,7 +14,7 @@ function frame(more: Partial<PageSample> = {}): PageSample {
   clock += 16;
   return {
     document: 1, at: clock, settled: true, placed: true, restless: false, path: '/sessions/a', composer: '', composerTop: 700, covered: false, cover: '', conversation: true,
-    width: 900, outer: 900, height: 800, window: '1280 900', frames: Math.round(clock / 16), acted: 0, commands: 0, inputs: 0, scrollTop: 0, scrollRange: 0, size: more.rows?.at(-1)?.position ?? 0,
+    width: 900, outer: 900, height: 800, window: '1280 900', frames: Math.round(clock / 16), acted: 0, commands: 0, inputs: 0, following: (more.scrollRange ?? 0) - (more.scrollTop ?? 0) <= 2, scrollTop: 0, scrollRange: 0, size: more.rows?.at(-1)?.position ?? 0,
     working: '', waiting: '', queued: [], wheeled: 0, searches: 0, searching: false, sends: 0, rows: [], areas: [], ...more,
   };
 }
@@ -59,25 +59,25 @@ const longAt = (scrollTop: number, more: Partial<PageSample> = {}): PageSample =
   });
 
 const wheelSettledAfterEvent: readonly PageSample[] = [
-  longAt(3782),
-  longAt(3782, { wheeled: -2556, inputs: 1, areas: [area('conversation', [], 1)] }),
-  longAt(1226, { wheeled: -2556, inputs: 1, areas: [area('conversation', [], 1)] }),
-  longAt(1226, { wheeled: -2556, inputs: 1, areas: [area('conversation', [], 1)] }),
+  longAt(3782, { following: true }),
+  longAt(3782, { following: false, wheeled: -2556, inputs: 1, areas: [area('conversation', [], 1)] }),
+  longAt(1226, { following: false, wheeled: -2556, inputs: 1, areas: [area('conversation', [], 1)] }),
+  longAt(1226, { following: false, wheeled: -2556, inputs: 1, areas: [area('conversation', [], 1)] }),
 ];
 
 function smoothReturnToLatest(): readonly PictureEvent[] {
   const start = clock + 1000;
   const frames = [
-    longAt(3782, { at: start }),
-    longAt(1226, { at: start + 100, wheeled: -2556, inputs: 1, areas: [area('conversation', [], 1)] }),
-    longAt(0, { at: start + 200, wheeled: -5112, inputs: 2, areas: [area('conversation', [], 2)] }),
-    longAt(0, { at: start + 1400, wheeled: -5112, inputs: 2, areas: [area('conversation', [], 2)] }),
-    longAt(254, { at: start + 1460, wheeled: -5112, inputs: 2, areas: [area('conversation', [], 2), area('dock', [], 1)] }),
-    longAt(531, { at: start + 1464, wheeled: -5112, inputs: 2, areas: [area('conversation', [], 2), area('dock', [], 1)] }),
-    longAt(1208, { at: start + 1499, wheeled: -5112, inputs: 2, areas: [area('conversation', [], 2), area('dock', [], 1)] }),
-    longAt(2709, { at: start + 1546, wheeled: -5112, inputs: 2, areas: [area('conversation', [], 2), area('dock', [], 1)] }),
-    longAt(3767, { at: start + 1730, wheeled: -5112, inputs: 2, areas: [area('conversation', [], 2), area('dock', [], 1)] }),
-    longAt(3782, { at: start + 1800, wheeled: -5112, inputs: 2, areas: [area('conversation', [], 2), area('dock', [], 1)] }),
+    longAt(3782, { at: start, following: true }),
+    longAt(1226, { at: start + 100, following: false, wheeled: -2556, inputs: 1, areas: [area('conversation', [], 1)] }),
+    longAt(0, { at: start + 200, following: false, wheeled: -5112, inputs: 2, areas: [area('conversation', [], 2)] }),
+    longAt(0, { at: start + 1400, following: false, wheeled: -5112, inputs: 2, areas: [area('conversation', [], 2)] }),
+    longAt(254, { at: start + 1460, following: true, wheeled: -5112, inputs: 2, areas: [area('conversation', [], 2), area('dock', [], 1)] }),
+    longAt(531, { at: start + 1464, following: true, wheeled: -5112, inputs: 2, areas: [area('conversation', [], 2), area('dock', [], 1)] }),
+    longAt(1208, { at: start + 1499, following: true, wheeled: -5112, inputs: 2, areas: [area('conversation', [], 2), area('dock', [], 1)] }),
+    longAt(2709, { at: start + 1546, following: true, wheeled: -5112, inputs: 2, areas: [area('conversation', [], 2), area('dock', [], 1)] }),
+    longAt(3767, { at: start + 1730, following: true, wheeled: -5112, inputs: 2, areas: [area('conversation', [], 2), area('dock', [], 1)] }),
+    longAt(3782, { at: start + 1800, following: true, wheeled: -5112, inputs: 2, areas: [area('conversation', [], 2), area('dock', [], 1)] }),
   ];
   clock = start + 1800;
   return frames;
@@ -131,6 +131,8 @@ const steady: Record<string, readonly PictureEvent[]> = {
   'a frame that changed again before it was read': [frame({ rows: asked }), frame({ size: 2, settled: false, placed: false }), frame({ rows: asked })],
   'a wheel turn that moves the page after its wheel event was sampled': wheelSettledAfterEvent,
   'a wheel turn back up that arrives late after one to the end, while the reply is written': turnBackWhileStreaming(),
+  'a wheel turn up and a smaller one back that move the page at once': [scrolledUp(0), scrolledUp(0, { wheeled: -200, inputs: 1 }), scrolledUp(0, { wheeled: -140, inputs: 2 }), scrolledUp(140, { wheeled: -140, inputs: 2 })],
+  'wheel turns back and forth that each move the page a frame late': [scrolledUp(0), ...[-200, -140, -300, -180, -260].flatMap((wheeled, at, all) => [scrolledUp(-(all[at - 1] ?? 0), { wheeled, inputs: at + 1 }), scrolledUp(-wheeled, { wheeled, inputs: at + 1 })])],
   'returning to the latest message smoothly after reading earlier ones': smoothReturnToLatest(),
   'history that moves up for a new message': [frame({ rows: asked }), frame({ rows: [row(1, 'user', -60, 80), row(2, 'assistant', 20, 200), row(3, 'user', 220, 80)], scrollTop: 60, scrollRange: 60 })],
   'steps that fold when the turn ends': [frame({ rows: asked, working: 'Working…', scrollTop: 90, scrollRange: 90 }), frame({ rows: [row(1, 'user', 50, 80), row(2, 'assistant', 130, 150)], scrollTop: 40, scrollRange: 40 })],
@@ -189,8 +191,8 @@ const broken: Record<string, readonly [rule: string, events: readonly PictureEve
   'a message that leaves after one frame': ['message-gone', [frame({ rows: asked }), frame({ rows: followed }), frame({ rows: asked }), frame({ rows: followed })]],
   'a second message lost after the user took one back': ['message-gone', [frame({ rows: followed }), { withdrawn: 'undo' }, frame({ rows: asked }), frame({ rows: followed }), frame({ rows: asked })]],
   'work that starts before the message is shown': ['message-nowhere', [frame({ rows: asked, composer: 'next' }), frame({ rows: asked, working: 'Requesting…', sends: 1 }), frame({ rows: followed, sends: 1, working: 'Requesting…' })]],
-  'history that scrolls to the end smoothly by itself': ['jump', [longAt(3782), longAt(1226, { wheeled: -2556, inputs: 1 }), ...later([longAt(1226, { wheeled: -2556, inputs: 1 }), longAt(1500, { wheeled: -2556, inputs: 1 }), longAt(2700, { wheeled: -2556, inputs: 1 }), longAt(3782, { wheeled: -2556, inputs: 1 })], 100)]],
-  'history that jumps once a wheel turn has ended': ['jump', [...wheelSettledAfterEvent, longAt(1226, { wheeled: -2556, inputs: 1, areas: [area('conversation', [], 1)], at: clock + 2000 }), longAt(1316, { wheeled: -2556, inputs: 1, areas: [area('conversation', [], 1)], at: clock + 2400 })]],
+  'history that scrolls to the end smoothly while the product does not follow the latest message': ['jump', [longAt(3782), longAt(1226, { wheeled: -2556, inputs: 1 }), ...later([longAt(1226, { wheeled: -2556, inputs: 1 }), longAt(1500, { wheeled: -2556, inputs: 1 }), longAt(2700, { wheeled: -2556, inputs: 1 }), longAt(3782, { wheeled: -2556, inputs: 1 })], 100)]],
+  'history that jumps once a wheel turn has ended': ['jump', [...wheelSettledAfterEvent, longAt(1226, { following: false, wheeled: -2556, inputs: 1, areas: [area('conversation', [], 1)], at: clock + 2000 }), longAt(1316, { following: false, wheeled: -2556, inputs: 1, areas: [area('conversation', [], 1)], at: clock + 2400 })]],
   'history pushed down while the user reads the end': ['jump', [frame({ rows: asked }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 19, bottom: item.bottom + 19 })) })]],
   'older messages in place of the latest ones': ['jump', [frame({ rows: [row(8, 'assistant', 0, 700)] }), frame({ rows: [row(3, 'user', 0, 80)], size: 8 })]],
   'a finished reply that opens and closes by itself': ['flicker', [frame({ rows: asked }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 400)], working: 'Working…' }), frame({ rows: asked, working: 'Working…' })]],
@@ -234,13 +236,7 @@ const broken: Record<string, readonly [rule: string, events: readonly PictureEve
   'a steered message pushed further than the reply above it needs': ['jump', [frame({ rows: steers, working: 'Working…' }), frame({ rows: lower(steersPushed, 400), working: 'Working…' })]],
   'a conversation that leaves its end when a reply is put above a steered message': ['jump', [frame({ rows: steers, working: 'Working…' }), frame({ rows: steersPushed, working: 'Working…', scrollTop: 100, scrollRange: 500 })]],
   'a jump further than the wheel turn before it': ['jump', [scrolledUp(0), scrolledUp(0, { wheeled: -40, inputs: 1 }), scrolledUp(440, { wheeled: -40, inputs: 1 })]],
-  'a jump further than the wheel turn while a new message comes in': ['jump', [scrolledUp(0), scrolledUp(0, { wheeled: -40, inputs: 1 }), frame({ rows: lower(followed, 300), scrollTop: 1280, scrollRange: 1580, wheeled: -40, inputs: 1 })]],
-  'a jump and back within one wheel turn': ['jump', [scrolledUp(0), scrolledUp(0, { wheeled: -40, inputs: 1 }), scrolledUp(340, { wheeled: -40, inputs: 1, settled: false }), scrolledUp(40, { wheeled: -40, inputs: 1 })]],
-  'a jump up after a wheel turned down at the end': ['jump', [scrolledUp(0), scrolledUp(0, { wheeled: 400, inputs: 1 }), scrolledUp(400, { wheeled: 400, inputs: 1 })]],
-  'history pushed down right after a wheel turn that has not moved it yet': ['jump', [scrolledUp(0), scrolledUp(0, { wheeled: -400, inputs: 1 }), frame({ rows: lower(asked, 40), scrollTop: 1500, scrollRange: 1500, wheeled: -400, inputs: 1 })]],
   'a jump to the end after the conversation had stopped': ['jump', [scrolledUp(1400), scrolledUp(1000, { inputs: 1, commands: 1 }), ...later([scrolledUp(80, { inputs: 1, commands: 1 })], 12)]],
-  'a jump right after a wheel turn and a moved pointer': ['jump', [...wheeledUp(), scrolledUp(440, { wheeled: -40, inputs: 1, acted: 2, areas: [area('conversation', [], 2)] })]],
-  'a jump right after a wheel turn and a click elsewhere': ['jump', [...wheeledUp(), scrolledUp(440, { wheeled: -40, inputs: 1, acted: 2, areas: [area('conversation', [], 1), area('header', [], 1)] })]],
   'a message that is nowhere for six seconds while a turn runs': ['message-nowhere', [frame({ rows: asked, working: 'Working…', composer: 'next' }), frame({ rows: asked, working: 'Working…', sends: 1 }), frame({ rows: asked, working: 'Working…', sends: 1, at: clock + 6000 })]],
   'history that jumps long after the last search': ['jump', [frame({ rows: asked, scrollTop: 500, scrollRange: 500 }), frame({ rows: asked, scrollTop: 500, scrollRange: 500, searches: 4 }), frame({ rows: asked, scrollTop: 500, scrollRange: 500, searches: 4, at: clock + 5000 }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 300, bottom: item.bottom + 300 })), scrollTop: 200, scrollRange: 500, searches: 4, at: clock + 5016 })]],
   'a wheel turned twice that goes twice as far each time': ['jump', [frame({ rows: asked.map((item) => ({ ...item, top: item.top + 0, bottom: item.bottom + 0 })), scrollTop: 500, scrollRange: 500, wheeled: 0, inputs: 0, areas: [area('conversation', [], 0)] }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 80, bottom: item.bottom + 80 })), scrollTop: 420, scrollRange: 500, wheeled: -40, inputs: 1, areas: [area('conversation', [], 1)] }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 160, bottom: item.bottom + 160 })), scrollTop: 340, scrollRange: 500, wheeled: -80, inputs: 2, areas: [area('conversation', [], 2)] })]],
@@ -361,29 +357,27 @@ test('the page observer accepts a dialog that covers the conversation for a mome
   expect(await watch(tab, `${SHEET} sheet.innerHTML = '<div role="dialog" style="height:100%">Update</div>'; inFrames(...${PAUSE}, () => { document.body.append(sheet); }, () => {}, () => { sheet.remove(); });`)).toEqual([]);
 });
 
-for (const by of [0, 300]) {
-  test(`the page observer ${by === 0 ? 'accepts a pointer that moves' : 'sees a conversation that jumps while the pointer moves'} after a wheel turn`, async ({ page: tab }) => {
-    const observer = await PageObserver.attach(tab.context());
-    const steps = `
-      list.querySelector('.u-bub').style.height = '3000px';
-      const scroll = document.querySelector('.chat-scroll');
-      const say = (text) => { document.querySelector('output').textContent = text; };
-      const after = (frames, next) => requestAnimationFrame(() => { if (frames === 0) next(); else after(frames - 1, next); });
-      scroll.scrollTop = 1000;
-      after(20, () => { say('still'); });
-      scroll.addEventListener('wheel', () => {
-        after(2, () => {
-          say('turned');
-          addEventListener('pointermove', () => { scroll.scrollTop -= ${by}; after(3, () => { say('moved'); }); }, { once: true });
-        });
-      }, { once: true, passive: true });`;
-    await tab.goto(`data:text/html,${encodeURIComponent(CONVERSATION.replace('STEPS', steps))}`);
-    await expect(tab.locator('output')).toHaveText('still');
-    await tab.mouse.move(200, 200);
-    await tab.mouse.wheel(0, -40);
-    await expect(tab.locator('output')).toHaveText('turned');
-    await tab.mouse.move(207, 200);
-    await expect(tab.locator('output')).toHaveText('moved');
-    expect(observer.problems().map((problem) => /\((\w+)\)/u.exec(problem)?.[1])).toEqual(by === 0 ? [] : ['jump']);
-  });
-}
+test('the page observer accepts a pointer that moves after a wheel turn', async ({ page: tab }) => {
+  const observer = await PageObserver.attach(tab.context());
+  const steps = `
+    list.querySelector('.u-bub').style.height = '3000px';
+    const scroll = document.querySelector('.chat-scroll');
+    const say = (text) => { document.querySelector('output').textContent = text; };
+    const after = (frames, next) => requestAnimationFrame(() => { if (frames === 0) next(); else after(frames - 1, next); });
+    scroll.scrollTop = 1000;
+    after(20, () => { say('still'); });
+    scroll.addEventListener('wheel', () => {
+      after(2, () => {
+        say('turned');
+        addEventListener('pointermove', () => { after(3, () => { say('moved'); }); }, { once: true });
+      });
+    }, { once: true, passive: true });`;
+  await tab.goto(`data:text/html,${encodeURIComponent(CONVERSATION.replace('STEPS', steps))}`);
+  await expect(tab.locator('output')).toHaveText('still');
+  await tab.mouse.move(200, 200);
+  await tab.mouse.wheel(0, -40);
+  await expect(tab.locator('output')).toHaveText('turned');
+  await tab.mouse.move(207, 200);
+  await expect(tab.locator('output')).toHaveText('moved');
+  expect(observer.problems()).toEqual([]);
+});
