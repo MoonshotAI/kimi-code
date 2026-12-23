@@ -28,6 +28,7 @@ import {
   type KimiHostIdentity,
   type KimiOAuthLoginOptions,
   type KimiRegion,
+  type KimiTokenIdentity,
   type ManagedAccountProfile,
   type ManagedKimiConfigAdapter,
   type ManagedAccountProfileResult,
@@ -38,7 +39,7 @@ import {
 } from '@moonshot-ai/kimi-code-account';
 
 import { mapOAuthTokenError } from '#/oauth-error';
-import type { TelemetryClient, TelemetryIdentity } from '#/telemetry';
+import type { TelemetryClient } from '#/telemetry';
 
 export type KimiAuthLoginOptions = Omit<KimiOAuthLoginOptions, 'provisionConfig'> & {
   /**
@@ -346,10 +347,10 @@ export class KimiAuthFacade {
     );
   }
 
-  async getTelemetryIdentity(
+  async resolveIdentity(
     providerName: string = KIMI_CODE_PROVIDER_NAME,
     waitForResolution = false,
-  ): Promise<TelemetryIdentity | null> {
+  ): Promise<KimiTokenIdentity | null> {
     if (providerName !== KIMI_CODE_PROVIDER_NAME) return null;
     const auth = this.resolveRuntimeManagedAuth(providerName);
     const cached = await this.toolkit
@@ -375,7 +376,7 @@ export class KimiAuthFacade {
   ): Promise<void> {
     if (providerName !== KIMI_CODE_PROVIDER_NAME) return;
     this.options.telemetry?.setIdentity?.(
-      await this.getTelemetryIdentity(providerName, waitForResolution),
+      await this.resolveIdentity(providerName, waitForResolution),
     );
   }
 
