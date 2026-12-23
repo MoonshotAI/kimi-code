@@ -3382,6 +3382,9 @@
                   "sha256sum": {
                     "type": "string"
                   },
+                  "share_url": {
+                    "type": "string"
+                  },
                   "short_description": {
                     "type": "string"
                   },
