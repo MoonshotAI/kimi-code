@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { nextTick } from 'vue';
 import {
   DaemonApiError,
@@ -9,6 +9,7 @@ import {
 } from '../../../src/renderer/core/api';
 import type { ConversationFrame } from '../../../src/renderer/core/conversation';
 import { initClientApi, resetClientApi, resetKimiClientDeps, setKimiClientDeps, startKimiClient, useKimiWebClient } from '../../../src/renderer/client/client';
+import { setSessionLifecycleHandlers } from '../../../src/renderer/client/client/sessionLifecycle';
 import { useApprovalActions } from '../../../src/renderer/client/composables';
 import { authStore, warningsStore } from '../../../src/renderer/client/stores';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing';
@@ -345,6 +346,27 @@ describe('changes made somewhere else', () => {
     events.onEvent({ type: 'sessionRestored', sessionId: 'moves' }, { sessionId: 'moves' } as never);
     await vi.waitFor(() => expect(client.flatSessions.value.map((row) => row.id)).toContain('moves'));
     expect(client.doneSessions.value.map((row) => row.id)).not.toContain('moves');
+  });
+
+  it('closes the terminals of an archived session, but not when word of it arrives after the session was reopened', async () => {
+    const onSessionDestroyed = vi.fn();
+    setSessionLifecycleHandlers({ onSessionDestroyed });
+    onTestFinished(() => setSessionLifecycleHandlers(null));
+    const archive = () => events.onEvent({ type: 'sessionArchived', sessionId: 'moves', workspaceId: 'ws' }, { sessionId: 'moves' } as never);
+    getSession.mockResolvedValueOnce({ ...rows.find((row) => row.id === 'moves')!, archived: true });
+    archive();
+    await vi.waitFor(() => expect(onSessionDestroyed.mock.calls).toEqual([['moves']]));
+
+    events.onEvent({ type: 'sessionRestored', sessionId: 'moves' }, { sessionId: 'moves' } as never);
+    await vi.waitFor(() => expect(client.flatSessions.value.map((row) => row.id)).toContain('moves'));
+    getSession.mockClear();
+    archive();
+    await vi.waitFor(() => expect(getSession).toHaveBeenCalledTimes(1));
+    await nextTick();
+    await getSession.mock.results[0]!.value;
+    await new Promise<void>((resolve) => { queueMicrotask(resolve); });
+    expect(onSessionDestroyed).toHaveBeenCalledTimes(1);
+    expect(client.flatSessions.value.map((row) => row.id)).toContain('moves');
   });
 
   it('reads models, providers and sign-in again when the model list changes on the server', async () => {

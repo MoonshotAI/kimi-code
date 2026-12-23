@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 const preview = vi.hoisted(() => ({
   shown: [] as Array<{ images: Array<{ url: string }>; index: number; onClose: () => void }>,
@@ -590,6 +590,19 @@ describe('selecting text in a reply', () => {
     expect(onQuoteAction).not.toHaveBeenCalled();
     expect(enter({ ctrlKey: true })).toBe(true);
     expect(onQuoteAction).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ action: 'comment', comment: 'Is that\nright?' }));
+  });
+
+  it('goes away when the user selects something outside the conversation instead', async () => {
+    const rig = await openConversation({ turns: talk });
+    mouseup(selectIn('a0', 'listens on 8080'));
+    await eventually(() => expect(actions()).toHaveLength(2));
+    const elsewhere = document.createElement('p');
+    elsewhere.textContent = 'Files changed';
+    rig.host.after(elsewhere);
+    onTestFinished(() => elsewhere.remove());
+    selectIn(elsewhere, 'Files');
+    document.dispatchEvent(new Event('selectionchange'));
+    await eventually(() => expect(actions()).toEqual([]));
   });
 
   it('gives way to the menu of a file that is right-clicked', async () => {

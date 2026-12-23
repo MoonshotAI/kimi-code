@@ -196,6 +196,15 @@ describe('site settings', () => {
   });
 });
 
+it('shows pages the browser identity the user has set, at once and until it is taken back', async () => {
+  await openPage(page, 'https://identity.example/');
+  await page.browserUpdatePreferences({ customUserAgent: 'Acme/2.0' });
+  await page.browserUpdatePreferences({ customUserAgent: 'Acme/3.0' });
+  await page.browserUpdatePreferences({ customUserAgent: null });
+  const { defaultUserAgent } = await page.browserGetData();
+  expect(browser.setUserAgent.mock.calls.slice(-3)).toEqual([['Acme/2.0'], ['Acme/3.0'], [defaultUserAgent]]);
+});
+
 describe('system permission settings', () => {
   it.each([
     { platform: 'darwin', camera: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Camera' },

@@ -164,6 +164,13 @@ describe('a picture shown large', () => {
     expect(clipboard.write).not.toHaveBeenCalled();
     expect(close).not.toHaveBeenCalled();
   });
+
+  it('says so when no application on this computer can open it', async () => {
+    openDefault.mockResolvedValueOnce(false);
+    await show({ media: first });
+    tool('mediaPreview.openDefault').click();
+    await eventually(() => expect(warnings()).toEqual([msg('mediaPreview.openFailed')]));
+  });
 });
 
 describe('the menu of a picture', () => {

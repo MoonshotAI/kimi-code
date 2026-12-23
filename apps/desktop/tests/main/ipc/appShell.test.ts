@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 vi.mock('electron', async () => (await import('../helpers/electronApp')).electron);
 vi.mock('../../../src/main/diagnostics/log', () => ({
@@ -9,8 +9,14 @@ vi.mock('../../../src/main/diagnostics/log', () => ({
   redactUrlForLog: (url: string) => url,
   uptimeMs: () => 0,
 }));
+const server = vi.hoisted(() => ({ origin: null as string | null }));
+vi.mock('../../../src/main/server/connect', async (original) => ({
+  ...await original<typeof import('../../../src/main/server/connect')>(),
+  embeddedServerOrigin: () => server.origin,
+}));
 vi.mock('../../../src/main/diagnostics/track', () => ({ trackDesktopEvent: vi.fn(), trySendDesktopEvent: vi.fn(), setRuntimeLocale: vi.fn() }));
 
+import { quitConfirmStrings, shouldBlockQuit } from '../../../src/main/app/quit-confirm';
 import { getDockIconChoice, isOnboarded } from '../../../src/main/app/ui-state';
 import { registerWindowShellIpc } from '../../../src/main/ipc/handlers/windowShellIpc';
 import { IPC } from '../../../src/main/ipc/ipc-channels';
@@ -116,6 +122,21 @@ describe('choosing the app language', () => {
     desktop.sendAs(new FakeContents(), IPC.selectionContextMenu, 'hello');
     expect(FakeMenu.popups).toHaveLength(shown);
   });
+});
+
+it('asks in the chosen language before quitting while Kimi is still working', async () => {
+  server.origin = 'http://127.0.0.1:54321';
+  onTestFinished(() => {
+    server.origin = null;
+    vi.unstubAllGlobals();
+  });
+  vi.stubGlobal('fetch', async () => Response.json({ code: 0, msg: '', data: { items: [{ id: 's1' }], enabled: false, state: 'off' } }));
+  for (const locale of ['zh', 'en'] as const) {
+    page.setLocale(locale);
+    expect(await shouldBlockQuit(null)).toBe(true);
+    const { cancel, quit } = quitConfirmStrings(locale);
+    expect(electron.dialog.showMessageBox).toHaveBeenLastCalledWith(expect.objectContaining({ buttons: [cancel, quit] }));
+  }
 });
 
 describe('the tray', () => {

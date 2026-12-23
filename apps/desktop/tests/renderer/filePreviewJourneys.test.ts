@@ -251,6 +251,19 @@ describe('file tree', () => {
     expect(listed().filter(path => row(path!).classList.contains('is-selected'))).toEqual(['src/main.ts']);
   });
 
+  it('shows that a folder is still being read until its files are there', async () => {
+    await mount();
+    await treeShows('src', 'docs', 'empty', 'README.md', 'data.csv');
+    const answer = deferred<Awaited<ReturnType<typeof work.api.listDirectory>>>();
+    vi.mocked(work.api.listDirectory).mockReturnValueOnce(answer.promise);
+    const busy = () => ['src', 'docs'].map(path => row(path).querySelector('.tree-spinner') !== null);
+    await click(row('src'));
+    expect(busy()).toEqual([true, false]);
+    answer.resolve({ items: work.folders.get('src') as never, truncated: false });
+    await treeShows('src', 'src/main.ts', 'src/util.ts', 'docs', 'empty', 'README.md', 'data.csv');
+    expect(busy()).toEqual([false, false]);
+  });
+
   it('stays hidden once it was hidden', async () => {
     await mount();
     await click(button('Hide file tree'));
@@ -822,6 +835,26 @@ describe('a file changed by Kimi while it is open', () => {
     work.files.set('src/main.ts', { content: 'const main = 4;', mime: 'text/plain' });
     await click(refresh());
     await vi.waitFor(() => expect(sourceLines()).toEqual(['const main = 4;']));
+  });
+
+  it('offers a refresh when this file was edited while it was still being read', async () => {
+    turns.value = [edit('src/util.ts', 'running')];
+    await settle();
+    turns.value = [edit('src/util.ts', 'ok')];
+    await settle();
+    const before = deferred<never>();
+    vi.mocked(work.api.readFile).mockReturnValueOnce(before.promise);
+    await click(button('Show file tree'));
+    await click(row('src'));
+    row('src/util.ts').click();
+    await click(button('Hide file tree'));
+    turns.value = [{ ...edit('src/util.ts', 'running'), id: `later-${turn}` }];
+    await settle();
+    turns.value = [{ ...edit('src/util.ts', 'ok'), id: `later-${turn}` }];
+    await settle();
+    before.resolve({ path: 'src/util.ts', encoding: 'utf-8', mime: 'text/plain', isBinary: false, size: 15, truncated: false, etag: 'e1', content: 'const util = 2;' } as never);
+    await vi.waitFor(() => expect(sourceLines()).toEqual(['const util = 2;']));
+    expect(refresh().disabled).toBe(false);
   });
 
   it('never calls a plan written in the conversation outdated', async () => {

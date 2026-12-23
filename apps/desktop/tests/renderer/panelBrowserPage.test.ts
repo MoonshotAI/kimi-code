@@ -186,6 +186,7 @@ describe('going to a page', () => {
     host.browserNavigate.mockReturnValueOnce(loaded.promise);
     const going = exposed.navigateTo('https://news.example/');
     await settle();
+    expect(host.browserNavigate.mock.calls).toEqual([['page', 'http://'], ['page', 'https://news.example/']]);
     expect(screen.queryByRole('alert')).toBeNull();
     loaded.resolve({ ...EMPTY_BROWSER_STATE, url: 'https://news.example/' });
     await going;
