@@ -311,6 +311,12 @@ describe('Grep content (real ripgrep)', () => {
     expect((await grep({ pattern, output_mode: 'content' })).output).toBe(expected);
   });
 
+  it.each([String.raw`\r$`, String.raw`\r`, String.raw`\x0D$`, String.raw`\x{d}$`, '\r'])('finds the files with CRLF line endings by searching for %j', async (pattern) => {
+    await write({ 'crlf.txt': 'one\r\ntwo\r\n', 'lf.txt': 'one\ntwo\n' });
+
+    expect(await grep({ pattern })).toEqual({ output: 'crlf.txt', isError: false });
+  });
+
   it('keeps the results of other files when one becomes binary in the middle', async () => {
     const binary = Buffer.concat([Buffer.from(`needle\n${'x'.repeat(99)}\n`.repeat(1000)), Buffer.from('\0needle\n')]);
     await write({ 'm.dat': binary, ...needles(['a.txt', 'z.txt']) });

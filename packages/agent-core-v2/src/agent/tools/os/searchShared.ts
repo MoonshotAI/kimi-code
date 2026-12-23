@@ -10,7 +10,7 @@ import { withToolWorkspace } from '#/agent/tools/toolWorkspace';
 import type { Environment } from '#/environment/environment';
 import type { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import type { RgProbe } from '#/os/backends/node-local/tools/rgLocator';
-import { runRgOnce } from '#/os/backends/node-local/tools/runRg';
+import { runRgOnce, type RunRgOutcome } from '#/os/backends/node-local/tools/runRg';
 import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import type { IHostProcessService } from '#/os/interface/hostProcess';
@@ -258,26 +258,31 @@ export async function findIgnoredPaths(
   }
   const decoder = new TextDecoder();
   let pending = '';
-  const run = await runRgOnce(
-    processService,
-    [
-      rgPath,
-      '--files',
-      '--null',
-      ...rgFileFilterArgs({ ...filter, pattern: undefined }),
-      cwd === searchRoot ? '.' : searchRoot,
-    ],
-    signal,
-    {
-      cwd,
-      onStdout: (chunk) => {
-        const records = (pending + decoder.decode(chunk, { stream: true })).split('\0');
-        pending = records.pop() ?? '';
-        for (const path of records) unseen.delete(path);
-        return unseen.size > 0;
+  let run: RunRgOutcome;
+  try {
+    run = await runRgOnce(
+      processService,
+      [
+        rgPath,
+        '--files',
+        '--null',
+        ...rgFileFilterArgs({ ...filter, pattern: undefined }),
+        cwd === searchRoot ? '.' : searchRoot,
+      ],
+      signal,
+      {
+        cwd,
+        onStdout: (chunk) => {
+          const records = (pending + decoder.decode(chunk, { stream: true })).split('\0');
+          pending = records.pop() ?? '';
+          for (const path of records) unseen.delete(path);
+          return unseen.size > 0;
+        },
       },
-    },
-  );
+    );
+  } catch {
+    return undefined;
+  }
   if (run.kind === 'aborted') return undefined;
   if (unseen.size === 0) return unseen;
   const complete = !run.timedOut && (run.exitCode === 0 || run.exitCode === 1 || describeSkippedPaths(run.stderrText) !== undefined);

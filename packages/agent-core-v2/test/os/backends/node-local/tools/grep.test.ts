@@ -107,6 +107,7 @@ interface FakeKaos {
   gethome(): string;
   stat(path: string): Promise<HostFileStat>;
   exec(...args: string[]): Promise<IHostProcess>;
+  listAllowedFiles(): Promise<IHostProcess>;
 }
 
 function notImplemented(method: string): never {
@@ -119,6 +120,7 @@ function createFakeKaos(overrides: Partial<FakeKaos> = {}): FakeKaos {
     gethome: () => '/home/test',
     stat: () => notImplemented('stat'),
     exec: () => notImplemented('exec'),
+    listAllowedFiles: async () => processWithOutput('', '', 2),
     ...overrides,
   };
 }
@@ -167,7 +169,7 @@ function createTestProcessService(kaos: FakeKaos): IHostProcessService {
   return {
     _serviceBrand: undefined,
     spawn: async (command, args = []) =>
-      listsAllowedFiles(args) ? processWithOutput('', '', 2) : kaos.exec(command, ...args),
+      listsAllowedFiles(args) ? kaos.listAllowedFiles() : kaos.exec(command, ...args),
   };
 }
 
@@ -712,6 +714,18 @@ describe('GrepTool', () => {
 
     expect(result).toMatchObject({ isError: true });
     expect(result.output).toContain('Too many open files');
+  });
+
+  it('keeps the results when the listing of allowed files cannot start', async () => {
+    const tool = new GrepTool(createFakeKaos({
+      exec: async () => processWithOutput(nullRecord('/workspace/src/a.ts')),
+      listAllowedFiles: async () => { throw new Error('spawn EMFILE'); },
+    }), workspace);
+
+    const result = await executeTool(tool, context({ pattern: 'hit', glob: '*.ts' }));
+
+    expect(result.isError).toBeFalsy();
+    expect(result.output).toBe('src/a.ts');
   });
 
   it('passes public ripgrep flags through argv', async () => {

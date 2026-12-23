@@ -58,6 +58,9 @@ const RG_MAX_COLUMNS = 500;
 const DEFAULT_HEAD_LIMIT = 250;
 const MTIME_STAT_CONCURRENCY = 32;
 
+// With --crlf, ripgrep rejects a pattern that names the carriage return itself.
+const CARRIAGE_RETURN_RE = /\r|\\r|\\[xu]\{?0*d/i;
+
 const CONTENT_LINE_RE = /^(.*?)([:-])(\d+)\2/;
 const BINARY_FILE_RE = /^(.+?):( (?:binary file matches|WARNING: stopped searching binary file after match) \(found .+ byte around offset \d+\))$/;
 
@@ -458,7 +461,7 @@ function buildRgArgs(
 ): string[] {
   const cmd: string[] = [rgPath];
   if (singleThreaded) cmd.push('-j', '1');
-  cmd.push('--crlf');
+  if (!CARRIAGE_RETURN_RE.test(args.pattern)) cmd.push('--crlf');
   const mode = args.output_mode ?? 'files_with_matches';
   if (mode !== 'content') {
     cmd.push('--max-columns', String(RG_MAX_COLUMNS));
