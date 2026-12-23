@@ -1,9 +1,10 @@
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import type { createKimiDeviceId as createKimiDeviceIdFn } from '@moonshot-ai/kimi-code-account';
+import { resolveGlobalLogPath } from '@moonshot-ai/kimi-code-sdk';
 import { normalize } from 'pathe';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
@@ -1225,6 +1226,74 @@ describe('runShell', () => {
       processOnSpy.mockRestore();
       exitSpy.mockRestore();
       stdout.restore();
+    }
+  });
+
+  it('persists the full uncaughtException stack to the global log and stops the UI before exiting 1', async () => {
+    stubTuiStartup();
+    const homeDir = await mkdtemp(join(tmpdir(), 'kimi-crash-uncaught-'));
+    mocks.resolveKimiHome.mockImplementation(() => homeDir);
+    const error = new Error('oauth lock heartbeat missing');
+    error.stack = 'Error: oauth lock heartbeat missing\n    at lockHeartbeat (/app/oauth.ts:12:3)';
+
+    const processOnSpy = vi.spyOn(process, 'on');
+    const exitSpy = mockProcessExit();
+    try {
+      await runShell(minimalCliOptions, '1.2.3-test');
+      const handler = processOnSpy.mock.calls.find(
+        ([event]) => event === 'uncaughtException',
+      )?.[1] as ((err: unknown) => void) | undefined;
+      const tuiInstance = mocks.kimiTuiConstructor.mock.calls.at(-1)![0] as {
+        state: { ui: { stop?: () => void } };
+      };
+      const uiStop = vi.fn();
+      tuiInstance.state.ui.stop = uiStop;
+
+      expect(handler).toBeDefined();
+      expect(() => handler?.(error)).toThrow(ExitCalled);
+      const logPath = resolveGlobalLogPath(homeDir);
+      const content = await readFile(logPath, 'utf8');
+      expect(content).toContain('uncaughtException');
+      expect(content).toContain('oauth lock heartbeat missing');
+      expect(content).toContain('at lockHeartbeat (/app/oauth.ts:12:3)');
+      expect(uiStop).toHaveBeenCalledOnce();
+      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(uiStop.mock.invocationCallOrder[0]!).toBeLessThan(
+        exitSpy.mock.invocationCallOrder[0]!,
+      );
+    } finally {
+      processOnSpy.mockRestore();
+      exitSpy.mockRestore();
+      await rm(homeDir, { recursive: true, force: true });
+    }
+  });
+
+  it('persists the rejection stack to the global log on unhandledRejection before exiting 1', async () => {
+    stubTuiStartup();
+    const homeDir = await mkdtemp(join(tmpdir(), 'kimi-crash-rejection-'));
+    mocks.resolveKimiHome.mockImplementation(() => homeDir);
+    const reason = new Error('async task rejected with detail');
+    reason.stack = 'Error: async task rejected with detail\n    at afterRestore (/app/restore.ts:9:1)';
+
+    const processOnSpy = vi.spyOn(process, 'on');
+    const exitSpy = mockProcessExit();
+    try {
+      await runShell(minimalCliOptions, '1.2.3-test');
+      const handler = processOnSpy.mock.calls.find(
+        ([event]) => event === 'unhandledRejection',
+      )?.[1] as ((err: unknown) => void) | undefined;
+
+      expect(handler).toBeDefined();
+      expect(() => handler?.(reason)).toThrow(ExitCalled);
+      const content = await readFile(resolveGlobalLogPath(homeDir), 'utf8');
+      expect(content).toContain('unhandledRejection');
+      expect(content).toContain('async task rejected with detail');
+      expect(content).toContain('at afterRestore (/app/restore.ts:9:1)');
+      expect(exitSpy).toHaveBeenCalledWith(1);
+    } finally {
+      processOnSpy.mockRestore();
+      exitSpy.mockRestore();
+      await rm(homeDir, { recursive: true, force: true });
     }
   });
 

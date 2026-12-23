@@ -80,6 +80,31 @@ function wireOverLog(
   return registerTestAgentWire(stubIx, testWireScope(SCOPE, key), { log: stubLog, logger: noopLogger, ...dependencies });
 }
 
+describe('WireService readLoopChain', () => {
+  it('reuses the cached chain for unchanged revisions and refreshes after appends', async () => {
+    await wire.open();
+    wire.appendRecord({
+      type: 'context.append_message',
+      message: { role: 'user', content: [{ type: 'text', text: 'first' }] },
+      time: 1,
+    });
+
+    const first = wire.readLoopChain();
+    expect(first.length).toBe(1);
+    expect(wire.readLoopChain()).toBe(first);
+
+    wire.appendRecord({
+      type: 'context.append_message',
+      message: { role: 'user', content: [{ type: 'text', text: 'second' }] },
+      time: 2,
+    });
+    const updated = wire.readLoopChain();
+    expect(updated).not.toBe(first);
+    expect(updated.length).toBe(2);
+    expect(wire.readLoopChain()).toBe(updated);
+  });
+});
+
 describe('WireService seal', () => {
   it('writes the metadata envelope once and ignores repeated calls', async () => {
     await wire.seal();

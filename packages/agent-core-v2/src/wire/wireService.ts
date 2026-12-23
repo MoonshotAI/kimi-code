@@ -119,6 +119,9 @@ export class WireService extends Service implements IWireService, IAgentJournal 
   private journalChainCache:
     | { readonly revision: number; readonly records: readonly WireRecord[] }
     | undefined;
+  private loopChainCache:
+    | { readonly revision: number; readonly lines: readonly WireLine[] }
+    | undefined;
   private opened = false;
   private observing = false;
   private openPromise: Promise<void> | undefined;
@@ -377,11 +380,16 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     if (!this.opened) {
       throw new BugIndicatingError('WireService.readLoopChain() requires open() first');
     }
+    if (this.loopChainCache?.revision === this.replicaRevision) {
+      return this.loopChainCache.lines;
+    }
     const entries = this.replica.entries()
       .filter((entry) => isHumanRecordType(entry.event.type) || isLoopProfileRecordType(entry.event.type))
       .map(runtimeLineOf);
     const tree = parseTree(entries, this.lines);
-    return restorableChain(entries, tree);
+    const lines = restorableChain(entries, tree);
+    this.loopChainCache = { revision: this.replicaRevision, lines };
+    return lines;
   }
 
   readHumanJournal(): readonly WireLine[] {

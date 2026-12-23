@@ -39,6 +39,12 @@ import { resolveAgentProfileSelection } from './agent-selection';
 import { finalizeHeadlessRun } from './headless-exit';
 import { resolveAdditionalDirs, resolveLaunchPaths } from './launch-paths';
 import { createCliTelemetryBootstrap, initializeCliTelemetry } from './telemetry';
+import {
+  buildRuntimeCrashReport,
+  persistRuntimeCrashLogSync,
+  writeRuntimeCrashTerminalSync,
+  type RuntimeCrashReport,
+} from './crash-report';
 import { detectNativeInstall } from './update/source';
 import { createKimiCodeHostIdentity } from './host-identity';
 
@@ -214,25 +220,34 @@ export async function runShell(
     spawnSync(sttyPath, args, { stdio: ['inherit', 'ignore', 'ignore'] });
   };
 
-  const emergencyExit = (exitCode: number): void => {
+  const emergencyExit = (exitCode: number, report?: RuntimeCrashReport): void => {
     try {
       flushDiagnosticLogsSync();
     } catch {}
+    if (report !== undefined) {
+      persistRuntimeCrashLogSync(report.logPath, report.logText);
+    }
+    try {
+      tui.state.ui.stop();
+    } catch {}
     restoreTerminalModes();
     restoreStty();
+    if (report !== undefined) {
+      writeRuntimeCrashTerminalSync(report.terminalText);
+    }
     process.exit(exitCode);
   };
   const onUncaughtException = (error: unknown): void => {
     try {
-      log.error('uncaughtException, restoring terminal and exiting', { error: String(error) });
+      log.error('uncaughtException, restoring terminal and exiting', { error });
     } catch {}
-    emergencyExit(1);
+    emergencyExit(1, buildRuntimeCrashReport(harness.homeDir, 'uncaughtException', error));
   };
   const onUnhandledRejection = (reason: unknown): void => {
     try {
-      log.error('unhandledRejection, restoring terminal and exiting', { reason: String(reason) });
+      log.error('unhandledRejection, restoring terminal and exiting', { reason });
     } catch {}
-    emergencyExit(1);
+    emergencyExit(1, buildRuntimeCrashReport(harness.homeDir, 'unhandledRejection', reason));
   };
   process.on('uncaughtException', onUncaughtException);
   process.on('unhandledRejection', onUnhandledRejection);

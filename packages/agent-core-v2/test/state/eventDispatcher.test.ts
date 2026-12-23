@@ -655,6 +655,42 @@ describe('EventDispatcherService', () => {
     }
   });
 
+  it('does not warn during restore for legacy token_counting records ignored by cold restore', async () => {
+    const ix2 = replayServices();
+    ix2.set(IEventBus, new SyncDescriptor(EventBusService));
+    ix2.set(IAgentBlobService, noopBlob);
+    ix2.set(
+      IWireService,
+      stubWireJournal([
+        { type: 'token_counting.measured', agentId: 'main', tokens: 100, time: 1 },
+        { type: 'token_counting.turn_recorded', agentId: 'main', tokens: 120, time: 2 },
+        { type: 'token_counting.rebased', agentId: 'main', tokens: 80, time: 3 },
+        { type: 'state.test.unknown', value: 1, time: 4 },
+      ]),
+    );
+    ix2.set(IAgentStateService, new AgentStateService());
+    const restoreLog: { level: string; message: string; payload?: unknown }[] = [];
+    const capturingLogger: ILogService = {
+      _serviceBrand: undefined,
+      level: 'debug',
+      error: () => {},
+      warn: (message, payload) => restoreLog.push({ level: 'warn', message, payload }),
+      info: () => {},
+      debug: () => {},
+      child: () => capturingLogger,
+      setLevel: () => {},
+      flush: async () => {},
+    };
+    ix2.stub(ILogService, capturingLogger);
+    ix2.set(IEventDispatcher, new SyncDescriptor(EventDispatcherService));
+
+    await ix2.get(IEventDispatcher).restore();
+
+    expect(restoreLog.map((entry) => entry.message)).toEqual([
+      "Unknown wire record type 'state.test.unknown' skipped during restore",
+    ]);
+  });
+
   it('serializes durable events to the flat record shape and parses them back with record time', async () => {
     const event = new CounterAdd({ by: 7 });
     expect(event.serialize()).toEqual({
