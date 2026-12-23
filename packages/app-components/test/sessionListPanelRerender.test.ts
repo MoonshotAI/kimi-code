@@ -36,6 +36,7 @@ const fakes = vi.hoisted(() => ({
 
 vi.mock('@moonshot-ai/app-client/stores', () => ({
   sessionViewsStore: () => fakes.views,
+  configStore: () => ({ config: null }),
   sessionsStore: () => fakes.sessions,
   workspacesStore: () => fakes.workspaces,
   hostsStore: () => ({ displayState: () => 'local', unavailable: () => false, blocked: () => false }),
@@ -830,5 +831,82 @@ describe('SessionListPanel re-render scope', () => {
     await nextTick();
     expect(sessionsEl.classList.contains('sessions--collapsed')).toBe(false);
     expect(emittedStatusTabs).toEqual([]);
+  });
+});
+
+describe('SessionListPanel menu actions', () => {
+  async function mountPanel(): Promise<void> {
+    app?.unmount();
+    document.body.replaceChildren(host);
+    app = installTestPlugins(createApp(SessionListPanel, { statusTab: 'open' }));
+    app.mount(host);
+    await nextTick();
+  }
+
+  async function chooseFor(sessionId: string, label: string): Promise<void> {
+    rowOf(sessionId)!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 100 }));
+    const item = await vi.waitFor(() => {
+      const found = [...document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((el) => el.textContent?.trim() === label);
+      if (found === undefined) throw new Error(`No menu item ${label}`);
+      return found;
+    });
+    item.click();
+    await nextTick();
+  }
+
+  async function show(place: 'pinned' | 'grouped' | 'flat'): Promise<string> {
+    const target = session(0, 0);
+    if (place === 'pinned') {
+      fakes.views.pinnedSessions = [target];
+      fakes.views.workspaceGroups = [group(1)];
+      fakes.views.unpinnedWorkspaceGroups = fakes.views.workspaceGroups;
+    } else if (place === 'flat') {
+      saveSidebarViewMode('flat');
+      fakes.client.flatSessions = ref([target]);
+    }
+    await mountPanel();
+    return target.id;
+  }
+
+  it.each(['pinned', 'grouped', 'flat'] as const)('saves the new name of a session renamed in the %s list', async (place) => {
+    fakes.client.renameSession = vi.fn(async () => {});
+    const id = await show(place);
+
+    await chooseFor(id, 'Rename');
+    const input = rowOf(id)!.querySelector<HTMLInputElement>('.rename-input')!;
+    input.value = 'Release checklist';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await nextTick();
+
+    expect(fakes.client.renameSession).toHaveBeenCalledExactlyOnceWith(id, 'Release checklist');
+  });
+
+  it.each(['pinned', 'grouped', 'flat'] as const)('forks the session chosen in the %s list', async (place) => {
+    fakes.client.forkSession = vi.fn(async () => {});
+    const id = await show(place);
+
+    await chooseFor(id, 'Fork session');
+
+    expect(fakes.client.forkSession).toHaveBeenCalledExactlyOnceWith(id);
+  });
+
+  it('copies the full path of a project, not its name', async () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    await mountPanel();
+
+    headerOf('ws-3').querySelector<HTMLButtonElement>('.gh-more')!.click();
+    const item = await vi.waitFor(() => {
+      const found = [...host.querySelectorAll<HTMLButtonElement>('.workspace-menu [role="menuitem"]')].find((el) => el.textContent?.trim() === 'Copy path');
+      if (found === undefined) throw new Error('No Copy path item');
+      return found;
+    });
+    item.click();
+
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith('/repo/3'));
   });
 });
