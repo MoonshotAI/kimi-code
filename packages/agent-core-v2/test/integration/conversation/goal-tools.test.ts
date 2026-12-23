@@ -1,4 +1,4 @@
-import { batch, call, createGoal, held, say, updateGoal, type Step } from '@moonshot-ai/testkit/model';
+import { batch, call, createGoal, held, say, updateGoal, withUsage, type Step } from '@moonshot-ai/testkit/model';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -128,6 +128,49 @@ describe('SetGoalBudget', () => {
       expect(lastResults(1)).toEqual([expect.stringContaining('will stop now')]);
       expect(await goalOf(session)).toMatchObject({ status: 'blocked', budget: { overBudget: true } });
     });
+    await session.dispose();
+  });
+});
+
+describe('the last turn of a turn budget', () => {
+  const twoTurns = batch(createGoal('work'), setBudget(2));
+  const look = call('GetGoal', {});
+
+  it('can use tools and complete the goal', async () => {
+    const session = await open();
+    model().script(twoTurns, say('Half done.'), look, look, updateGoal('complete'), held('last', say('All done.')));
+    await prompt(session);
+    await model().hold('last').reached();
+    expect(lastResults(3)).toEqual([
+      expect.stringContaining('"status": "active"'),
+      expect.stringContaining('"status": "active"'),
+      expect.stringContaining('Goal completed successfully'),
+    ]);
+    expect(await goalOf(session)).toBeNull();
+    model().hold('last').release();
+    await session.untilTurnEnd();
+    await session.dispose();
+  });
+
+  it('stops the goal when it ends without completing it', async () => {
+    const session = await open();
+    model().script(twoTurns, say('Half done.'), look, look, say('Almost done.'));
+    await prompt(session);
+    await session.untilTurnEnd();
+    await session.untilTurnEnd();
+    expect(await goalOf(session)).toMatchObject({ status: 'blocked', turnsUsed: 2, terminalReason: 'Blocked after goal budget reached: turn budget 2' });
+    expect(model().requests('main')).toHaveLength(5);
+    await session.dispose();
+  });
+
+  it('still ends at once when the tokens run out', async () => {
+    const session = await open();
+    model().script(batch(createGoal('work'), setBudget(2), setBudget(50, 'tokens')), say('Half done.'), withUsage({ output: 60 }, look), look);
+    await prompt(session);
+    await session.untilTurnEnd();
+    await session.untilTurnEnd();
+    expect(await goalOf(session)).toMatchObject({ status: 'blocked', turnsUsed: 2, terminalReason: expect.stringContaining('token budget 50') });
+    expect(model().requests('main')).toHaveLength(4);
     await session.dispose();
   });
 });

@@ -1,9 +1,9 @@
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { kimiCliEnv, kimiServiceStubs, RELEASED_ANSWER, RELEASED_PROMPT, RELEASED_WORKSPACE, RICH_FINAL_ANSWER, RICH_FIRST_PROMPT, TestProcess, TIMEOUTS, until, writeKimiConfig, type TestHome } from '@moonshot-ai/testkit/fixtures';
+import { kimiCliEnv, kimiServiceStubs, RELEASED_ANSWER, RELEASED_PROMPT, RELEASED_WORKSPACE, RICH_FINAL_ANSWER, RICH_FIRST_PROMPT, solidPng, TestProcess, TIMEOUTS, until, writeKimiConfig, type TestHome } from '@moonshot-ai/testkit/fixtures';
 import { KapProcess, type KapTurn } from '@moonshot-ai/testkit/kap';
-import { agent, batch, bash, edit, fakeModelConfig, httpError, read, say, todoList, updateGoal, write, type FakeModel, type ModelRequest } from '@moonshot-ai/testkit/model';
+import { agent, batch, bash, call, edit, fakeModelConfig, httpError, read, say, todoList, updateGoal, write, type FakeModel, type ModelRequest } from '@moonshot-ai/testkit/model';
 
 import { contextOf, type ContextMessage } from './released-corpus';
 
@@ -20,6 +20,8 @@ export const RICH_STEPS: readonly RichStep[] = [
 
 const SUBAGENT_PROMPT = 'Summarise notes.txt.';
 const COMPACTION_INSTRUCTION = 'You are about to run out of context.';
+
+const WEB_ADDRESS = /(http:\/\/[^/\s]+)\/#token=([\w-]+)/;
 
 export interface CapturedSession {
   readonly workspaceKey: string;
@@ -144,6 +146,62 @@ export async function writeInteractiveSession({ spec, entry, work, model, env }:
   const state = JSON.parse(await readFile(join(work.dataDir, 'sessions', workspaceKey, id, 'state.json'), 'utf8')) as { title?: string; lastPrompt?: string };
   if (state.title !== RELEASED_PROMPT || state.lastPrompt !== RELEASED_PROMPT) throw new Error(`${spec} did not persist the session title and last prompt`);
   return { session: { workspaceKey, id }, workspace };
+}
+
+async function withWebServer(spec: string, entry: string, work: TestHome, env: Readonly<Record<string, string | undefined>> | undefined, use: (post: (path: string, body: unknown) => Promise<unknown>) => Promise<void>): Promise<void> {
+  const server = TestProcess.start({
+    label: `the web server of ${spec}`,
+    command: { entry },
+    args: ['web', '--no-open', '--port', '0'],
+    cwd: work.workspace,
+    env: kimiCliEnv(work, { ...writerEnv(work), NO_COLOR: '1', ...env }),
+    logDir: work.root,
+    fetchStubs: kimiServiceStubs(),
+  });
+  try {
+    const line = await server.waitForLine((text) => WEB_ADDRESS.test(text), { description: 'its address' });
+    const [, origin, token] = WEB_ADDRESS.exec(line)!;
+    const post = async (path: string, body: unknown): Promise<unknown> => {
+      const response = await fetch(`${origin}${path}`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      const text = await response.text();
+      const reply = JSON.parse(text) as { readonly code: number; readonly data: unknown };
+      if (!response.ok || reply.code !== 0) throw new Error(`${spec} answered ${path} with ${response.status}: ${text}`);
+      return reply.data;
+    };
+    await use(post);
+    await post('/api/v1/shutdown', {});
+    await server.closed;
+  } finally {
+    await server.forceKill();
+  }
+  const blocked = await server.networkViolations();
+  if (blocked.length > 0) throw new Error(`${spec} tried to reach non-loopback addresses: ${blocked.join(', ')}`);
+}
+
+export async function writeToolSession({ spec, entry, work, model, env }: ReleasedWriterOptions): Promise<{ session: CapturedSession; workspace: string }> {
+  const workspace = work.workspace;
+  await prepareReleasedWriter(work, model, workspace);
+  const config = fakeModelConfig(model, { type: 'openai', capabilities: ['tool_use', 'image_in'] });
+  await writeKimiConfig(work.dataDir, config);
+  await writeFile(join(workspace, 'square.png'), solidPng(1200, 900, [30, 30, 200, 255]));
+  model.script(call('TodoList', {}, { rawArguments: '' }), call('ReadMediaFile', { path: 'square.png' }), say(RELEASED_ANSWER));
+  let written: CapturedSession | undefined;
+  const stateOf = async (session: CapturedSession): Promise<{ title?: string; lastPrompt?: string; lastTurnReason?: string }> =>
+    JSON.parse(await readFile(join(work.dataDir, 'sessions', session.workspaceKey, session.id, 'state.json'), 'utf8')) as { title?: string; lastPrompt?: string; lastTurnReason?: string };
+  await withWebServer(spec, entry, work, env, async (post) => {
+    const { id } = await post('/api/v1/sessions', { metadata: { cwd: workspace } }) as { readonly id: string };
+    await post(`/api/v1/sessions/${id}/prompts`, { content: [{ type: 'text', text: RELEASED_PROMPT }], model: config.defaultModel });
+    const session = { workspaceKey: await onlyEntry(join(work.dataDir, 'sessions'), (name) => name.startsWith('wd_')), id };
+    await until(`${spec} completes the turn`, async () => (await stateOf(session)).lastTurnReason !== undefined);
+    await post(`/api/v1/sessions/${id}/profile`, { title: RELEASED_PROMPT });
+    written = session;
+  });
+  if (written === undefined) throw new Error(`${spec} wrote no session`);
+  model.verify();
+  const state = await stateOf(written);
+  if (state.lastTurnReason !== 'completed') throw new Error(`${spec} ended the turn with ${String(state.lastTurnReason)}`);
+  if (state.title !== RELEASED_PROMPT || state.lastPrompt !== RELEASED_PROMPT) throw new Error(`${spec} did not persist the session title and last prompt`);
+  return { session: written, workspace };
 }
 
 export async function writeRichSession({ spec, entry, work, model, env }: ReleasedWriterOptions): Promise<{ session: CapturedSession; workspace: string }> {
