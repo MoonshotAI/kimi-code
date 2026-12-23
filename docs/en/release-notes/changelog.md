@@ -13,12 +13,12 @@ This page documents the changes in each Kimi Code CLI release.
 - Experimental: Add tool approval review, which uses a separate model to review Bash and MCP tool calls in Ask When Needed and Never Ask modes. Enable it in `/lab`.
 - Add `--stdin` and `--file <path>` to `kimi -p` to read prompts from standard input or a UTF-8 file.
 - Support installing plugins from Git repository URLs or GitHub and GitLab repository subdirectories with `/plugins install`.
-- Support configuring multiple candidate models and selection rules for subagents, and use `/secondary-model` to pick one or follow the current session.
 - Support receiving and inserting follow-up messages in `kimi acp` while a turn is running.
 - Experimental: Enable the New fullscreen renderer (Beta) in `/lab` for modal model and status panels, with improved mouse interaction, image preview, and text selection.
 
 ### Polish
 
+- Polish subagent model configuration rules and interactions with `/secondary-model`.
 - Remove the default 10-minute timeout for background Bash tasks, so their duration is limited only when explicitly configured.
 - Apply explicit `allow` permission rules and session approvals before built-in dangerous-command guards and tool approval review.
 - Support non-streaming model requests via `stream = false` under `[model_overrides]` in `config.toml`.
