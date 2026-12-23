@@ -15,6 +15,7 @@ import { userCancellationReason } from '#/_base/utils/abort';
 import { Event } from '#/_base/event';
 import type { IConfigService } from '#/app/config/config';
 import type { IHostEnvironment } from '#/os/interface/hostEnvironment';
+import { EnvironmentRegistry } from '#/environment/environmentRegistry';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import { getShellPathBridge } from '#/_base/execEnv/shellPathBridge';
 import { stubWorkspaceContext } from '../../../../session/workspaceContext/stub-workspace-context';
@@ -22,6 +23,7 @@ import { stubAgentEnvironment } from '../../../../environment/stubs';
 import type { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { type ISessionContext, makeSessionContext } from '#/session/sessionContext/sessionContext';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
+import type { ProcessTree } from '#/os/interface/processTree';
 import { type BashInput, BashInputSchema } from '#/agent/tools/os/bash/bash';
 import { BashTool } from '#/agent/tools/os/bash/bashTool';
 import { BashParserService } from '#/app/bashParser/bashParserService';
@@ -392,6 +394,7 @@ async function executeTool(
 function stubConfig(values: Record<string, unknown> = {}): IConfigService {
   return {
     _serviceBrand: undefined,
+    onDidSectionChange: Event.None,
     get: (section: string) => values[section],
   } as unknown as IConfigService;
 }
@@ -402,6 +405,7 @@ function bashTool(
   ctx: ISessionContext = createTestCtx(),
   background: IAgentTaskService = createTaskChannel().service,
   config: IConfigService = stubConfig(),
+  registry?: EnvironmentRegistry,
 ): BashTool {
   const channel = channelsByService.get(background)!;
   const processService: IHostProcessService = {
@@ -419,7 +423,14 @@ function bashTool(
       shellPathBridge: env.pathClass === 'win32' ? getShellPathBridge(env) : undefined,
     },
   );
-  const environment = stubAgentEnvironment(backend, { workDir: ctx.cwd });
+  const stubbed = stubAgentEnvironment(backend, { workDir: ctx.cwd });
+  registry?.register(backend);
+  const binding = { environmentId: 'local' };
+  const environment: IAgentEnvironmentService = registry === undefined ? stubbed : {
+    ...stubbed,
+    acquire: (required) => registry.acquire(binding, required),
+    acquireWhenReady: (required) => registry.acquireWhenReady(binding, required),
+  };
   const tool = new BashTool(environment, ctx, stubWorkspaceContext(ctx.cwd), channel.toolExecutor, channel.outputs, config);
   channel.raw.addExecute(tool);
   channelsByTool.set(tool, channel);
@@ -1857,6 +1868,41 @@ describe('BashTool background mode', () => {
     const info = agentTaskInfo(handler as Parameters<typeof agentTaskInfo>[0]);
     expect(info.status).toBe(kept ? 'lost' : 'killed');
     expect(info.stopReason?.includes('pid 125') ?? false).toBe(kept);
+  });
+
+  it('lets a command outlive the host from the moment it moves to the background', async () => {
+    const processTree: ProcessTree = { pid: 125, parentPid: 1, startedAtMs: 1_000 };
+    const { proc } = pendingProcess();
+    const { runner } = createTestRunner({ ...proc, exitCode: null, unref: vi.fn(), forceKillSync: vi.fn(), processTree, outputFile: '/nonexistent/output.log' });
+    const { service } = createTaskChannel();
+    const registry = new EnvironmentRegistry();
+    const tool = bashTool(runner, createTestEnv(), createTestCtx(), service, stubConfig({ task: { keepAliveOnExit: true } }), registry);
+    const snapshots: (readonly unknown[])[] = [];
+    registry.onDidChangeTrackedProcesses(() => snapshots.push(registry.trackedProcesses()));
+    const started = executeTool(tool, context({ command: 'npm run dev' }));
+    await vi.waitFor(() => expect(proc.wait).toHaveBeenCalled());
+    const task = service.list()[0]!;
+
+    service.detach(task.taskId);
+    await started;
+
+    expect(snapshots).toEqual([[processTree], []]);
+  });
+
+  it('lets a command started in the background outlive the host', async () => {
+    const processTree: ProcessTree = { pid: 125, parentPid: 1, startedAtMs: 1_000 };
+    const { proc } = pendingProcess();
+    const { runner } = createTestRunner({ ...proc, exitCode: null, unref: vi.fn(), forceKillSync: vi.fn(), processTree, outputFile: '/nonexistent/output.log' });
+    const { service } = createTaskChannel();
+    const registry = new EnvironmentRegistry();
+    const tool = bashTool(runner, createTestEnv(), createTestCtx(), service, stubConfig({ task: { keepAliveOnExit: true } }), registry);
+    const snapshots: (readonly unknown[])[] = [];
+    registry.onDidChangeTrackedProcesses(() => snapshots.push(registry.trackedProcesses()));
+
+    await executeTool(tool, context({ command: 'npm run dev', run_in_background: true, description: 'dev server' }));
+
+    expect(snapshots.flat()).toEqual([]);
+    expect(snapshots.length).toBeGreaterThan(0);
   });
 
   it('says how to find a kept command on Windows, where the pid is only its launcher', async () => {
