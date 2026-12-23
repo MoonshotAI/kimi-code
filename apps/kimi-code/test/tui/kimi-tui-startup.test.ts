@@ -938,12 +938,12 @@ describe('KimiTUI startup', () => {
     expect(rootStatus()).toMatchObject({ state: 'blocked', kind: 'auth' });
   });
 
-  it('carries the --agent/--agent-file binding for the lazy-created first session (v2)', async () => {
+  it('carries the --agent binding for the lazy-created first session (v2)', async () => {
     const harness = makeHarness(makeSession());
     const driver = makeDriver(
       harness,
       {
-        ...makeStartupInput({ model: 'k2', agentFiles: ['agent.md'] }),
+        ...makeStartupInput({ model: 'k2' }),
         agentProfile: 'reviewer',
       },
     );
@@ -951,10 +951,7 @@ describe('KimiTUI startup', () => {
     await expect(driver.init()).resolves.toBe(false);
 
     expect(harness.createSession).not.toHaveBeenCalled();
-    expect(driver.state.appState).toMatchObject({
-      agentProfile: 'reviewer',
-      agentFiles: ['agent.md'],
-    });
+    expect(driver.state.appState).toMatchObject({ agentProfile: 'reviewer' });
   });
 
   it('pre-creates the startup environment session with its cwd override (v2)', async () => {
@@ -6181,12 +6178,12 @@ describe('KimiTUI work location', () => {
       expect(transcriptText(driver)).toContain('Deleted fix-login.');
     });
 
-    it('resolves relative startup --agent-file and --add-dir against the launch checkout before a sessionless /worktree switch', async () => {
+    it('resolves relative startup --add-dir against the launch checkout before a sessionless /worktree switch', async () => {
       const project = tempDir('kimi-location-project-');
       const worktree = tempDir('kimi-location-worktree-');
       const { harness } = worktreeHarness(project, worktree);
       const driver = makeDriver(harness, {
-        ...makeStartupInput({ model: 'k2', agentFiles: ['./local.md'] }),
+        ...makeStartupInput({ model: 'k2' }),
         additionalDirs: ['../shared', '~/team-dir'],
         workDir: project,
         projectRoot: project,
@@ -6205,7 +6202,6 @@ describe('KimiTUI work location', () => {
       expect(harness.createSession).toHaveBeenCalledWith(
         expect.objectContaining({
           workDir: worktree,
-          agentFiles: [resolve(project, 'local.md').replaceAll('\\', '/')],
           additionalDirs: [resolve(project, '..', 'shared').replaceAll('\\', '/'), '~/team-dir'],
         }),
       );
