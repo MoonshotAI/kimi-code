@@ -69,7 +69,7 @@ import { HeldCommand, type HeldExit } from './held-command';
 import { CLEANUP_ERROR, CLOSING_TITLE, DEFINED_AT, EXCLUSIONS, fullRequests, plainValue, RECORD_DATA, requestSummaries, scenarioLocation, SELF_TEST, type ActionCall, type CheckSource, type ClosingChecks, type DiskChange, type RecordData, type SelfTestTarget, type SourceLocation, type StepRequests } from './record-data';
 import { keepsRecordings, PRODUCT_LOG, recordMode, type Recording, type RecordingStart } from './replay';
 import { REBUILD_COVERAGE, rebuildCoverage, uncomparedRebuilds, type Rebuild } from './rebuilds';
-import { CLOCK_TITLE, CONFIG_TITLE, DISK_TITLES, FREE_SERVER_FOLDER_TITLE, GIT_TITLE, IDLE_SESSIONS_RELEASED_TITLE, MCP_TITLES, SECOND_CLIENT_PREFIX, SECOND_CLIENT_TITLE, SECOND_TERMINAL_PREFIX, SECOND_TERMINAL_TITLE, STEP_TITLES } from './steps';
+import { CLOCK_TITLE, CONFIG_TITLE, DISK_TITLES, FREE_SERVER_FOLDER_TITLE, GIT_TITLE, IDLE_SESSIONS_RELEASED_TITLE, MCP_TITLES, SECOND_CLIENT_PREFIX, SECOND_CLIENT_TITLE, SECOND_TERMINAL_PREFIX, SECOND_TERMINAL_TITLE, SESSION_IN_USE_TITLE, STEP_TITLES } from './steps';
 import {
   type FeedbackOptions,
   absenceReason,
@@ -117,7 +117,7 @@ import {
 export { referencedSession } from './session-reference';
 export { feedbackArchive } from './feedback-archive';
 export { occupyImportedSession } from './imported-session';
-export { busyTerminal, desktopTakenOver, ON_DESKTOP, ON_WEB, TERMINAL_AND_WEB, webTakenOver } from './takeover';
+export { busyTerminal, desktopTakenOver, HELD_CLOSE, holdNextClose, ON_DESKTOP, ON_WEB, TERMINAL_AND_WEB, webTakenOver } from './takeover';
 export { expect };
 export { expectCompactionChain, expectSummary, expectTrailingStub } from './compaction-cache';
 export { KIMI, PROTOCOLS, RESPONSES, type ProtocolCase } from './protocols';
@@ -247,6 +247,7 @@ export interface ScenarioContext<S extends Surface> {
   readonly secondClient: () => Promise<SecondClient>;
   readonly secondTerminal: () => Promise<SecondTerminal>;
   readonly idleSessionsReleased: () => Promise<void>;
+  readonly sessionInUse: () => Promise<void>;
 }
 
 export type ScenarioBody<S extends Surface> = (context: ScenarioContext<S>) => Promise<void>;
@@ -268,6 +269,7 @@ interface RunningContext {
   readonly secondClient: () => Promise<SecondClient>;
   readonly secondTerminal: () => Promise<SecondTerminal>;
   readonly idleSessionsReleased: () => Promise<void>;
+  readonly sessionInUse: () => Promise<void>;
 }
 
 type RunningBody = (context: RunningContext) => Promise<void>;
@@ -1068,6 +1070,12 @@ class ScenarioSession {
           IDLE_SESSIONS_RELEASED_TITLE,
           () => until('every client to let go of its idle sessions', async () => ((await heldSessions(home)).length === 0 ? true : undefined)).then(() => undefined),
           stepOptions({ action: 'idleSessionsReleased' }, callerLocation()),
+        ),
+      sessionInUse: () =>
+        base.step(
+          SESSION_IN_USE_TITLE,
+          () => until('a client to hold a session', async () => ((await heldSessions(home)).length > 0 ? true : undefined)).then(() => undefined),
+          stepOptions({ action: 'sessionInUse' }, callerLocation()),
         ),
     };
   }

@@ -332,6 +332,7 @@
     {"file": "sessions/busy-terminal-refuses-to-hand-over-its-session.spec.ts", "features": ["120"]},
     {"file": "sessions/session-taken-over-from-a-terminal-sends-the-message-once.spec.ts", "features": ["120"]},
     {"file": "sessions/message-goes-out-on-the-takeover-after-a-refused-one.spec.ts", "features": ["120"]},
+    {"file": "sessions/taken-over-session-stays-with-the-terminal.spec.ts", "features": ["120"]},
     {"file": "sessions/cancelled-takeover-leaves-the-other-terminals-command-running.spec.ts", "features": ["120"]},
     {"file": "sessions/confirmed-takeover-stops-the-other-terminals-command.spec.ts", "features": ["120"]},
     {"file": "sessions/window-hands-its-session-to-a-terminal-and-takes-it-back.spec.ts", "features": ["120", "K127"]},

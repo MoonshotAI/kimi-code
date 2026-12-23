@@ -320,6 +320,8 @@ export const FREE_SERVER_FOLDER_TITLE = '用户删掉占着 server/instances 登
 
 export const IDLE_SESSIONS_RELEASED_TITLE = '等几秒，直到没有客户端还占着空闲的会话';
 
+export const SESSION_IN_USE_TITLE = '等到有客户端占着会话';
+
 export const SECOND_CLIENT_TITLE = '用户在浏览器里另开一个标签页，打开同一个会话的地址';
 
 export const SECOND_CLIENT_PREFIX = '另一个标签页里：';
