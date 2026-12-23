@@ -130,7 +130,7 @@ import { OpenShortcutSettingsKey } from './lib/shortcutSettings';
 import type { ShortcutActionId } from '../shared/action-ids';
 import { openPluginSettings, useAppDialogs, useCliSessionImportNotice, useDebugContextOverlay, usePlugins, useWorkspaceFolderPicker } from './client/composables';
 import { useWorkspaceTrust } from './client/composables';
-import { useDeviceFs, useFileDiffs, usePinnedOrdering, useSessionViews, useWorkspaceFiles, useWorkspaceViews } from './client/composables';
+import { useDeviceFs, useFileDiffs, usePinnedOrdering, useSessionViews, useWorkspaceActions, useWorkspaceFiles, useWorkspaceLifecycle, useWorkspaceNavigation, useWorkspaceViews } from './client/composables';
 import { isHistoryNavigationAction, shortcutActionById } from './lib/keymap';
 import {
   canOpenInNative,
@@ -318,12 +318,11 @@ const {
   loadMoreSessions,
   ensureFlatSessions,
   loadMoreFlatSessions,
-  createWorkspace,
-  saveWorkspace,
-  openNewSessionDraft,
-  openMostRecentWorkspaceByRoot,
   getUsage,
 } = client;
+const { openWorkspaceDraft, openNewSessionDraft, openMostRecentWorkspaceByRoot } = useWorkspaceNavigation();
+const { addWorkspaceByPath, createWorkspace, saveWorkspace } = useWorkspaceActions();
+const { deleteWorkspace } = useWorkspaceLifecycle();
 watchStartupMilestones(initialized, bootStage);
 
 const isMobile = useIsMobile();
@@ -2076,7 +2075,7 @@ async function confirmDeleteWorkspace(id: string): Promise<void> {
     confirmLabel: t('workspace.removeAction'),
     variant: 'danger',
     action: async () => {
-      await client.deleteWorkspace(id);
+      await deleteWorkspace(id);
     },
   });
   if (!confirmed) return;
@@ -2836,12 +2835,12 @@ async function openWorkspaceByRoot(root: string, newChat = false): Promise<void>
     if (newChat) focusComposerAfterDraft();
     return;
   }
-  const added = newChat ? await client.addWorkspaceByPath(root) : await addWorkspace(root);
+  const added = newChat ? await addWorkspaceByPath(root) : await addWorkspace(root);
   if (!added) {
     addWorkspaceError.value = t('workspace.addFailed');
     showAddWorkspace.value = true;
   } else if (newChat && activeWorkspaceId.value) {
-    client.openWorkspaceDraft(activeWorkspaceId.value, { entry: 'newChat' });
+    openWorkspaceDraft(activeWorkspaceId.value, { entry: 'newChat' });
     focusComposerAfterDraft();
   }
 }
@@ -2880,12 +2879,12 @@ function handleCreateSession(): void {
 function handleCreateSessionInWorkspace(workspaceId: string): void {
   closePluginPage({ syncUrl: false });
   setSessionIntent('sidebar');
-  if (client.openWorkspaceDraft(workspaceId, { entry: 'workspace' })) focusComposerAfterDraft();
+  if (openWorkspaceDraft(workspaceId, { entry: 'workspace' })) focusComposerAfterDraft();
 }
 
 function handleDraftWorkspaceSelect(workspaceId: string): void {
   closePluginPage({ syncUrl: false });
-  if (client.openWorkspaceDraft(workspaceId)) focusComposerAfterDraft();
+  if (openWorkspaceDraft(workspaceId)) focusComposerAfterDraft();
 }
 
 function handleSelectSession(selection: {

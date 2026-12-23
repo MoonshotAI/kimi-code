@@ -17,9 +17,6 @@ const client = vi.hoisted(() => ({
     },
   },
   activeSessionId: { value: '' as string },
-  activeWorkspaceTrust: { value: undefined as boolean | undefined },
-  addWorkspaceByPath: vi.fn(),
-  ensureWorkspaceTrust: vi.fn(),
   startSessionAndSendPrompt: vi.fn(),
   refreshAllProviders: vi.fn(),
   selectSession: vi.fn(),
@@ -28,6 +25,14 @@ const client = vi.hoisted(() => ({
   getOAuthRegion: vi.fn(async () => 'mainland-cn' as const),
 }));
 
+const trustState = vi.hoisted(() => ({
+  activeWorkspaceTrust: { value: undefined as boolean | undefined },
+  ensureWorkspaceTrust: vi.fn(),
+}));
+const workspaceActions = vi.hoisted(() => ({ addWorkspaceByPath: vi.fn() }));
+
+vi.mock('../../../src/renderer/client/composables/useWorkspaceTrustState', () => ({ useWorkspaceTrustState: () => trustState }));
+vi.mock('../../../src/renderer/client/composables/useWorkspaceActions', () => ({ useWorkspaceActions: () => workspaceActions }));
 vi.mock('../../../src/renderer/client/client', () => ({ useKimiWebClient: () => client }));
 vi.mock('../../../src/renderer/client/composables/useIsMobile', () => ({ useIsMobile: () => ref(false) }));
 
@@ -38,7 +43,7 @@ beforeEach(() => {
   client.getOAuthRegion.mockResolvedValue('mainland-cn');
   client.activeSessionId.value = '';
   showOnlyWorkspace('workspace:new');
-  client.activeWorkspaceTrust.value = undefined;
+  trustState.activeWorkspaceTrust.value = undefined;
 });
 
 it('runs a login continuation only when the login dialog succeeds, not when it is dismissed', async () => {
@@ -90,9 +95,9 @@ it('cancels a pending workspace submission and preserves its text in the origina
 });
 
 it.each([false, undefined])('preserves the pending prompt when the selected folder trust is %s', async (trusted) => {
-  client.addWorkspaceByPath.mockResolvedValue(true);
-  client.ensureWorkspaceTrust.mockResolvedValue(undefined);
-  client.activeWorkspaceTrust.value = trusted;
+  workspaceActions.addWorkspaceByPath.mockResolvedValue(true);
+  trustState.ensureWorkspaceTrust.mockResolvedValue(undefined);
+  trustState.activeWorkspaceTrust.value = trusted;
   client.startSessionAndSendPrompt.mockClear();
   const restore = vi.fn();
   const dialogs = useAppDialogs({ restorePendingComposer: restore });
@@ -101,15 +106,15 @@ it.each([false, undefined])('preserves the pending prompt when the selected fold
 
   expect(await dialogs.addWorkspace('/project')).toBe(true);
 
-  expect(client.ensureWorkspaceTrust).toHaveBeenCalledWith('workspace:new', { background: false });
+  expect(trustState.ensureWorkspaceTrust).toHaveBeenCalledWith('workspace:new', { background: false });
   expect(client.startSessionAndSendPrompt).not.toHaveBeenCalled();
   expect(restore).toHaveBeenCalledWith(pending);
   expect(dialogs.pendingWorkspaceSubmit.value).toBeNull();
 });
 
 it('sends the pending prompt after a project is created and confirmed trusted', async () => {
-  client.ensureWorkspaceTrust.mockResolvedValue(undefined);
-  client.activeWorkspaceTrust.value = true;
+  trustState.ensureWorkspaceTrust.mockResolvedValue(undefined);
+  trustState.activeWorkspaceTrust.value = true;
   client.startSessionAndSendPrompt.mockResolvedValue({ sessionId: 'session:new', promptRejected: false });
   const restore = vi.fn();
   const beforePendingPromptSend = vi.fn();
@@ -120,7 +125,7 @@ it('sends the pending prompt after a project is created and confirmed trusted', 
 
   expect(await dialogs.completeWorkspaceCreation()).toBe(true);
 
-  expect(client.addWorkspaceByPath).not.toHaveBeenCalled();
+  expect(workspaceActions.addWorkspaceByPath).not.toHaveBeenCalled();
   expect(onWorkspaceAdded).toHaveBeenCalledOnce();
   expect(beforePendingPromptSend).toHaveBeenCalledOnce();
   expect(client.startSessionAndSendPrompt).toHaveBeenCalledWith('workspace:new', prompt);
@@ -128,11 +133,11 @@ it('sends the pending prompt after a project is created and confirmed trusted', 
 });
 
 it.each(['trust', 'send'] as const)('restores to the original draft after switching sessions during %s', async (stage) => {
-  client.addWorkspaceByPath.mockResolvedValue(true);
-  client.activeWorkspaceTrust.value = true;
+  workspaceActions.addWorkspaceByPath.mockResolvedValue(true);
+  trustState.activeWorkspaceTrust.value = true;
   let release!: () => void;
   const paused = new Promise<void>((resolve) => { release = resolve; });
-  client.ensureWorkspaceTrust.mockImplementation(() => stage === 'trust' ? paused : Promise.resolve());
+  trustState.ensureWorkspaceTrust.mockImplementation(() => stage === 'trust' ? paused : Promise.resolve());
   client.startSessionAndSendPrompt.mockImplementation(async () => {
     await paused;
     return { sessionId: 'created', promptRejected: true };
@@ -152,7 +157,7 @@ it.each(['trust', 'send'] as const)('restores to the original draft after switch
   dialogs.pendingWorkspaceSubmit.value = { prompt: { text: 'original', attachments: [] } as unknown as PromptEnvelope };
   const adding = dialogs.addWorkspace('/project');
   await vi.waitFor(() => {
-    expect(stage === 'trust' ? client.ensureWorkspaceTrust : client.startSessionAndSendPrompt).toHaveBeenCalledOnce();
+    expect(stage === 'trust' ? trustState.ensureWorkspaceTrust : client.startSessionAndSendPrompt).toHaveBeenCalledOnce();
   });
   client.activeSessionId.value = 'unrelated';
   release();

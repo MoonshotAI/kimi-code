@@ -229,6 +229,8 @@ describe('usePinnedOrdering — facade lifecycle integration', () => {
     const { sessionsStore: freshSessionsStore } = await import('../../../src/renderer/client/stores/sessions');
     const { workspacesStore: freshWorkspacesStore } = await import('../../../src/renderer/client/stores/workspaces');
     const { pinnedOrderStore: freshPinnedOrderStore } = await import('../../../src/renderer/client/stores/pinnedOrder');
+    const { useWorkspaceLifecycle } = await import('../../../src/renderer/client/composables/useWorkspaceLifecycle');
+    const { deleteWorkspace } = useWorkspaceLifecycle();
     const { pinSession, pinWorkspace } = useFreshPinnedOrdering();
     freshSessionsStore().setPinnedSessionIds([]);
     freshWorkspacesStore().setPinnedWorkspaceIds([]);
@@ -236,6 +238,7 @@ describe('usePinnedOrdering — facade lifecycle integration', () => {
     return {
       client: useKimiWebClient(),
       connectEventsIfNeeded,
+      deleteWorkspace,
       loadPinnedOrder: loadFreshPinnedOrder,
       loadPinnedWorkspaces: loadFreshPinnedWorkspaces,
       pinSession,
@@ -264,12 +267,12 @@ describe('usePinnedOrdering — facade lifecycle integration', () => {
     (clientApiMock.deleteWorkspace as ReturnType<typeof vi.fn>).mockReturnValue(
       new Promise<void>((resolve) => { resolveDelete = resolve; }),
     );
-    const { client, pinWorkspace, workspaces, order, loadPinnedOrder: loadFreshOrder, loadPinnedWorkspaces: loadFreshWorkspaces } = await freshFacade();
+    const { deleteWorkspace, pinWorkspace, workspaces, order, loadPinnedOrder: loadFreshOrder, loadPinnedWorkspaces: loadFreshWorkspaces } = await freshFacade();
     workspaces.workspaces = [makeWorkspace('w1'), makeWorkspace('w2')];
     pinWorkspace('w1');
     pinWorkspace('w2');
 
-    const pending = client.deleteWorkspace('w1');
+    const pending = deleteWorkspace('w1');
     expect(workspaces.pinnedWorkspaceIds).toEqual(['w2']);
     expect(order.pinnedOrder).toEqual(['ws:w2']);
     expect(loadFreshWorkspaces()).toEqual(['w2']);
@@ -286,12 +289,12 @@ describe('usePinnedOrdering — facade lifecycle integration', () => {
     (clientApiMock.deleteWorkspace as ReturnType<typeof vi.fn>).mockReturnValue(
       new Promise<void>((resolve) => { resolveDelete = resolve; }),
     );
-    const { client, pinWorkspace, workspaces, order, loadPinnedOrder: loadFreshOrder, loadPinnedWorkspaces: loadFreshWorkspaces } = await freshFacade();
+    const { deleteWorkspace, pinWorkspace, workspaces, order, loadPinnedOrder: loadFreshOrder, loadPinnedWorkspaces: loadFreshWorkspaces } = await freshFacade();
     workspaces.workspaces = [makeWorkspace('w1'), makeWorkspace('w2')];
     pinWorkspace('w1');
     pinWorkspace('w2');
 
-    const pending = client.deleteWorkspace('w1');
+    const pending = deleteWorkspace('w1');
     pinWorkspace('w1');
     expect(order.pinnedOrder).toEqual(['ws:w2', 'ws:w1']);
 

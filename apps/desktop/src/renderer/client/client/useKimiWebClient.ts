@@ -10,9 +10,6 @@ import {
   type ManagedWorkspaceTarget,
   type SessionWorktreeRetryInput,
 } from '../../core/api';
-import {
-  type WorkspaceSortMode,
-} from '../../core/lib';
 import type { ConnectIssue } from '../../core/lib';
 import {
   classifySessionEnvironment,
@@ -47,9 +44,6 @@ import { useGoalActions } from '../composables/useGoalActions';
 import { useMainAgentState } from '../composables/useMainAgentState';
 import { useWorkspaceFiles } from '../composables/useWorkspaceFiles';
 import { useWorkspaceLoader } from '../composables/useWorkspaceLoader';
-import { useWorkspaceActions } from '../composables/useWorkspaceActions';
-import { useWorkspaceNavigation } from '../composables/useWorkspaceNavigation';
-import { useWorkspaceLifecycle } from '../composables/useWorkspaceLifecycle';
 import { useWorkspaceViews } from '../composables/useWorkspaceViews';
 import { useFlatSessions } from '../composables/useFlatSessions';
 import { useWorkspaceRecency } from '../composables/useWorkspaceRecency';
@@ -114,7 +108,6 @@ import type {
   Session,
   TodoView,
   UIQuestion,
-  Workspace,
 } from '../../core/client/types';
 
 export type { ColorScheme, FontScale } from '../../core/composables';
@@ -242,15 +235,6 @@ function toUiQuestion(q: AppQuestionRequest): UIQuestion {
     })),
   };
 }
-
-const workspace = computed<Workspace>(() => {
-  const activeSession = sessionsStore().sessions.find((s) => s.id === sessionsStore().activeSessionId);
-  const branch = activeSession ? activeSession.cwd.split('/').pop() ?? activeSession.cwd : 'main';
-  return {
-    name: 'kimi-code',
-    branch,
-  };
-});
 
 const sessions = computed<Session[]>(() => {
   const _trackedClock = sessionViewsStore().sessionTimeClock;
@@ -470,25 +454,10 @@ const {
   loadSessionLinkTitle,
 } = useSessionMentionSearch();
 
-const {
-  activeWorkspaceTrust,
-  activeWorkspaceTrustError,
-  activeWorkspaceTrustLoading,
-  ensureWorkspaceTrust,
-  trustWorkspace,
-  observeActiveWorkspace,
-} = useWorkspaceTrustState();
+const { observeActiveWorkspace } = useWorkspaceTrustState();
 
 function workspaceIdForSession(s: { workspaceId?: string; cwd: string }): string {
   return workspacesStore().workspaceIdForSession(s);
-}
-
-function setWorkspaceSortMode(mode: WorkspaceSortMode): void {
-  workspacesStore().setWorkspaceSortMode(mode);
-}
-
-function reorderWorkspaces(ids: string[]): void {
-  workspacesStore().reorderWorkspaces(ids);
 }
 
 const { observeDaemonPermissionDefault } = usePermissionDefaults();
@@ -525,10 +494,6 @@ const activeSessionArchived = computed<boolean>(() => {
 
 const { selectSession, openSessionLink } = useSessionSelection();
 const { openSessionAdmin, closeSessionAdmin } = useSessionRoute();
-
-const { openWorkspace, openWorkspaceDraft, openNewSessionDraft, openMostRecentWorkspaceByRoot } = useWorkspaceNavigation();
-const { deleteWorkspace } = useWorkspaceLifecycle();
-const { addWorkspaceByPath, createWorkspace, saveWorkspace, setWorkspacePrimary, renameWorkspace } = useWorkspaceActions();
 
 const promptPipeline = usePromptPipeline();
 
@@ -600,7 +565,6 @@ export function useKimiWebClient() {
   if (stopKimiClient === null) throw new Error('Call startKimiClient() before useKimiWebClient().');
 
   return {
-    workspace,
     sessions,
     activeSessionId,
 
@@ -609,9 +573,6 @@ export function useKimiWebClient() {
     searchSessionMentions,
     sessionLinkTitle,
     loadSessionLinkTitle,
-    activeWorkspaceTrust,
-    activeWorkspaceTrustError,
-    activeWorkspaceTrustLoading,
     flatSessions,
     flatSessionsHasMore,
     flatSessionsLoadingMore: computed(() => sessionListStore().flatSessionsLoadingMore),
@@ -765,20 +726,11 @@ export function useKimiWebClient() {
     loadMoreSidebarFlatSessions,
     ensureDoneSessions: sessionListStore().ensureDoneSessions,
     loadMoreDoneSessions,
-    selectWorkspace: (id: string) => workspacesStore().selectWorkspace(id),
-    ensureWorkspaceTrust,
-    trustWorkspace,
-    openWorkspace,
-    openWorkspaceDraft,
-    openNewSessionDraft,
-    openMostRecentWorkspaceByRoot,
     createPromptEnvelope: promptPipeline.createPromptEnvelope,
     startSessionAndSendPrompt: promptPipeline.startSessionAndSendPrompt,
     startSessionAndActivateSkill: promptPipeline.startSessionAndActivateSkill,
     startSessionAndOpenSideChat: promptPipeline.startSessionAndOpenSideChat,
     getDraftPromotion,
-    addWorkspaceByPath,
-    createWorkspace,
 
     sendPrompt: promptPipeline.sendPrompt,
     wouldEnqueuePrompt: promptPipeline.wouldEnqueuePrompt,
@@ -823,12 +775,6 @@ export function useKimiWebClient() {
     enqueue: promptPipeline.enqueue,
     renameSession: sessionListStore().renameSession,
     regenerateSessionTitle: sessionListStore().regenerateSessionTitle,
-    renameWorkspace,
-    saveWorkspace,
-    setWorkspacePrimary,
-    deleteWorkspace,
-    reorderWorkspaces,
-    setWorkspaceSortMode,
     archiveSession: sessionListStore().archiveSession,
     exportSession: sessionActions.exportSession,
     restoreSession: sessionListStore().restoreSession,

@@ -25,7 +25,7 @@ import {
 } from '../../core/lib';
 import { useSidebarTabs, useAppearance } from '../../core/composables';
 import { SESSIONS_EXPAND_BATCH, useKimiWebClient } from '../../client/client';
-import { usePinnedOrdering, useSessionViews, useWorkspaceViews } from '../../client/composables';
+import { usePinnedOrdering, useSessionViews, useWorkspaceNavigation, useWorkspaceViews } from '../../client/composables';
 import { cliSessionImportStore, hostsStore, sessionViewsStore, sessionsStore, workspacesStore } from '../../client/stores';
 import WorkspaceIcon from '../WorkspaceIcon.vue';
 import { track } from '../../client/contracts';
@@ -75,6 +75,7 @@ const client = useKimiWebClient();
 const sessionViews = sessionViewsStore();
 const workspaces = workspacesStore();
 const sessionStore = sessionsStore();
+const { openWorkspace } = useWorkspaceNavigation();
 
 const {
   workspaceGroups: allGroups,
@@ -301,7 +302,7 @@ const {
 
 const { onDragOver: onGroupDragOver, onDrop: onGroupDrop } = useWorkspaceReorder({
   getOrder: () => allGroups.value.map((g) => g.workspace.id),
-  onReorder: (next) => void client.reorderWorkspaces(next),
+  onReorder: (next) => void workspaces.reorderWorkspaces(next),
   enabled: () =>
     workspaceSortMode.value === 'manual' &&
     !pinnedWorkspaceIdsSet.value.has(workspaceDragId.value ?? ''),
@@ -507,7 +508,7 @@ function chooseListMode(mode: SidebarViewMode): void {
 }
 
 function chooseSortMode(mode: WorkspaceSortMode): void {
-  client.setWorkspaceSortMode(mode);
+  workspaces.setWorkspaceSortMode(mode);
   closeViewMenu();
 }
 
@@ -650,7 +651,7 @@ function locateWorkspace(workspaceId: string): void {
     setSessionsCollapsed(false);
   }
   if (isCollapsed(workspaceId)) toggleCollapse(workspaceId);
-  client.openWorkspace(workspaceId);
+  openWorkspace(workspaceId);
   void nextTick(() => {
     const root = pinned ? (pinnedListRef.value?.$el as HTMLElement | null) : sessionsEl.value;
     const target = [...(root?.querySelectorAll<HTMLElement>('[data-ws-id]') ?? [])].find(

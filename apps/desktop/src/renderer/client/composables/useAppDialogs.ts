@@ -4,6 +4,8 @@ import type { PromptEnvelope } from '../client';
 import { registerArchivedSettingsOpener, registerModelPickerOpener } from '../contracts';
 import { workspacesStore } from '../stores/workspaces';
 import { useIsMobile } from './useIsMobile';
+import { useWorkspaceActions } from './useWorkspaceActions';
+import { useWorkspaceTrustState } from './useWorkspaceTrustState';
 import { useWorkspaceViews } from './useWorkspaceViews';
 import { registerWorktreeSettingsOpener } from './useWorktreeManageDialogs';
 import { openDialogCount } from '../../ui';
@@ -180,6 +182,8 @@ export function openAllPluginsManager(): void {
 export function useAppDialogs(dialogDeps?: AppDialogsDeps) {
   const client = useKimiWebClient();
   const { activeWorkspaceId } = useWorkspaceViews();
+  const { activeWorkspaceTrust, ensureWorkspaceTrust } = useWorkspaceTrustState();
+  const { addWorkspaceByPath } = useWorkspaceActions();
   const isMobile = useIsMobile();
   if (!stateInitialized) {
     stateInitialized = true;
@@ -277,8 +281,8 @@ export function useAppDialogs(dialogDeps?: AppDialogsDeps) {
     pendingWorkspaceSubmit.value = null;
     const wsId = activeWorkspaceId.value;
     if (pending && wsId) {
-      await client.ensureWorkspaceTrust(wsId, { background: false });
-      if (client.activeSessionId.value || activeWorkspaceId.value !== wsId || client.activeWorkspaceTrust.value !== true) {
+      await ensureWorkspaceTrust(wsId, { background: false });
+      if (client.activeSessionId.value || activeWorkspaceId.value !== wsId || activeWorkspaceTrust.value !== true) {
         deps?.restorePendingComposer(pending);
         return true;
       }
@@ -293,7 +297,7 @@ export function useAppDialogs(dialogDeps?: AppDialogsDeps) {
 
   async function addWorkspace(root: string): Promise<boolean> {
     addWorkspaceError.value = null;
-    const added = await client.addWorkspaceByPath(root);
+    const added = await addWorkspaceByPath(root);
     if (!added) return workspacesStore().takeAddWorkspaceCancelled();
     return completeWorkspaceCreation();
   }

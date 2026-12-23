@@ -3,7 +3,7 @@ import { createApp, h, type App } from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { initClientApi, resetClientApi, resetKimiClientDeps, setKimiClientDeps, startKimiClient, useKimiWebClient } from '../../../src/renderer/client/client';
 import { sessionViewsStore } from '../../../src/renderer/client/stores';
-import { useWorkspaceViews } from '../../../src/renderer/client/composables';
+import { useWorkspaceActions, useWorkspaceViews } from '../../../src/renderer/client/composables';
 import { appWorkspace, createFakeKimiWebApi } from '../../../src/renderer/client/testing';
 import type { AppWorkspace, KimiWebApi } from '../../../src/renderer/core/api';
 import { createKimiI18n } from '../../../src/renderer/i18n';
@@ -24,7 +24,7 @@ async function clickButton(label: string) {
 }
 
 async function withDirectoryDialog(entry: Entry, root: string, run: (confirm: () => Promise<CreationResult>) => Promise<void>) {
-  const client = useKimiWebClient();
+  const { addWorkspaceByPath, createWorkspace } = useWorkspaceActions();
   let submitted: Promise<CreationResult> | undefined;
   let dialog: App;
   if (entry === 'folder picker') {
@@ -33,14 +33,14 @@ async function withDirectoryDialog(entry: Entry, root: string, run: (confirm: ()
       getFsHome: async () => ({ home: root, recentRoots: [] }),
       browseFs: async () => ({ path: root, parent: '/', entries: [] }),
       searchFs: async () => [],
-      onAdd: (path) => { submitted = client.addWorkspaceByPath(path); },
+      onAdd: (path) => { submitted = addWorkspaceByPath(path); },
     }));
   } else {
     dialog = createApp(() => h(WorkspaceEditDialog, {
       mode: 'create',
       initialName: 'Team',
       pick: async () => [root],
-      onSubmit: ({ name, dirs }) => { submitted = client.createWorkspace({ name, paths: dirs }); },
+      onSubmit: ({ name, dirs }) => { submitted = createWorkspace({ name, paths: dirs }); },
     }));
   }
   const host = document.createElement('div');
