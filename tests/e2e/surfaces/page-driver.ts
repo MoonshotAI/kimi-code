@@ -7,6 +7,7 @@ import type { BrowserContext, Page } from '@playwright/test';
 import type { DriverEvidence } from '../support/record-data';
 import type { ApprovalExpectation, ApproveOptions, Control, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalState, InstallPluginOptions, KimiAccount, PermissionMode, PlanModeState, ProviderEdit, ReopenState, ReplyFeedback, ReplyRating, SessionBadge, SessionListView, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, SwarmMemberStatus, SwarmModeState, TaskExpectation, TaskPanelExpectation, TodoItem, ToolExpectation, TurnChanges, WorktreeRecovery } from '../support/verbs';
 import { REPLAY_TYPES, TRACE, type Recording } from '../support/replay';
+import type { NoticeWindow } from './notices';
 import type { PageObserver } from './page-observer';
 import { RendererSurface, WELCOME_DIALOG, type MenuPage } from './renderer';
 
@@ -829,6 +830,10 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     this.page = page;
   }
 
+  protected noticeWindows(): Promise<readonly NoticeWindow[]> {
+    return Promise.resolve([]);
+  }
+
   protected show(page: Page, workspace: string, menus: MenuPage): void {
     this.page = page;
     const account = this.signInAccount;
@@ -851,6 +856,8 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
           this.answeredInBrowser.add(url);
         },
       },
+      undefined,
+      () => this.noticeWindows(),
     );
   }
 
