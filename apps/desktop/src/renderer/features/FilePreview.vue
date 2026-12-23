@@ -304,7 +304,7 @@ const openWithDefaultApp = inject(OpenWithDefaultAppKey, undefined);
 const warningsStore = useWarningsStore();
 
 const remoteSshHost = computed(() => {
-  const hostId = visibleWorkspace.value?.hostId;
+  const hostId = visibleWorkspace?.value?.hostId;
   return hostId === undefined ? undefined : hostsStore().hostFor(hostId)?.host;
 });
 const remoteApps = ref<OpenInAppEntry[]>([]);
