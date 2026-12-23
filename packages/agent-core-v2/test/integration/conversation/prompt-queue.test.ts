@@ -567,10 +567,13 @@ it('messages sent while the last one is taken back or the conversation is summar
     expect(loop().cancel({ promptId: 'withdrawn' })).toBe(true);
   });
   model().expectCacheBreak('the last message was taken back', { at: 'history' });
-  model().script(say('Instead.'));
-  await session.rpc.undoHistory({ count: 1 });
+  model().script(say('Halfway.'), say('Instead.'));
+  const undone = session.rpc.undoHistory({ count: 1 });
+  for (let i = 0; i < 100 && !loop().snapshot().paused; i++) await Promise.resolve();
+  expect(submit('sent halfway').acceptedAs).toBe('queue');
+  await undone;
   await loop().settled();
-  expect(asked().at(-1)).toEqual([expect.stringContaining('cancelled the current goal'), 'instead of three']);
+  expect(asked().slice(-2)).toEqual([[expect.stringContaining('cancelled the current goal'), 'sent halfway'], ['instead of three']]);
 
   model().lane('compaction').script(held('summary', say('They counted to two.')), held('second summary', say('Never used.')));
   model().script(say('A.'), say('C.'), held('busy', say('Not finished.')), say('D.'));
@@ -581,7 +584,7 @@ it('messages sent while the last one is taken back or the conversation is summar
   await expect(loop().steer(['a'])).rejects.toMatchObject({ code: 'prompt.not_found' });
   expect(loop().cancel({ promptId: 'b' })).toBe(true);
   expect(waiting()).toEqual(['a', 'c']);
-  expect(told('started').map(({ promptId }) => promptId)).toEqual(['one', 'two', 'three', 'instead of three']);
+  expect(told('started').map(({ promptId }) => promptId)).toEqual(['one', 'two', 'three', 'sent halfway', 'instead of three']);
   model().hold('summary').release();
   await loop().settled();
   expect(asked().at(-2)!.join('\n')).toMatch(/They counted to two\.[^]*\na$/);
@@ -599,7 +602,7 @@ it('messages sent while the last one is taken back or the conversation is summar
   await loop().settled();
   expect(told('aborted').map(({ promptId }) => promptId)).toEqual(['withdrawn', 'b', 'busy']);
   const turns = (await session.persistedWireRecords()).filter(({ type }) => type === 'turn.prompt').map((record) => record['turnId']);
-  expect(turns).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+  expect(turns).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8]);
 });
 
 it('when clients hear that a message is done, its approval and swarm mode are over', async () => {
