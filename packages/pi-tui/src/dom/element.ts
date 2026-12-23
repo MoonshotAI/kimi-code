@@ -11,6 +11,7 @@ import {
 	type Listeners,
 	removeListener,
 	type TuiEvent,
+	TuiFocusEvent,
 } from "./events.ts";
 
 export interface Rect {
@@ -40,6 +41,24 @@ export class PlacedRect implements Rect {
 
 export const EMPTY_RECT: Rect = new PlacedRect(0, 0, 0, 0);
 
+export function intersect(a: Rect, b: Rect): Rect {
+	const x = Math.max(a.x, b.x);
+	const y = Math.max(a.y, b.y);
+	const right = Math.min(a.x + a.width, b.x + b.width);
+	const bottom = Math.min(a.y + a.height, b.y + b.height);
+	return { x, y, width: Math.max(0, right - x), height: Math.max(0, bottom - y) };
+}
+
+/** The smallest box around `rects`, or undefined when there are none. */
+export function boxAround(rects: readonly Rect[]): Rect | undefined {
+	if (rects.length === 0) return undefined;
+	const x = Math.min(...rects.map((rect) => rect.x));
+	const y = Math.min(...rects.map((rect) => rect.y));
+	const right = Math.max(...rects.map((rect) => rect.x + rect.width));
+	const bottom = Math.max(...rects.map((rect) => rect.y + rect.height));
+	return { x, y, width: right - x, height: bottom - y };
+}
+
 /** How an element is sized and placed as a child of a Box. */
 export interface FlexItemStyle {
 	/**
@@ -53,6 +72,10 @@ export interface FlexItemStyle {
 	 */
 	height?: number;
 	flexGrow?: number;
+	/**
+	 * How much of what does not fit the element gives up, next to its size: 1 by default, down to its minimum size. In a
+	 * ScrollView it is 0 by default, as the view scrolls, and children that set it give up their room before it does.
+	 */
 	flexShrink?: number;
 	flexBasis?: number | "auto";
 	/** Width limits apply to children of a row, height limits to children of a column. */
@@ -106,7 +129,7 @@ export interface BoxStyle extends FlexItemStyle {
 	 * Unlike CSS:
 	 * - Children of a column stay in one column.
 	 * - A child without a minWidth can be narrower than its longest word, so one with a flexBasis of 0 takes no room when
-	 *   the lines are made.
+	 *   the lines are made. In a ScrollView whose overflowX is "auto" it has a minimum; see there.
 	 */
 	flexWrap?: "nowrap" | "wrap";
 	/**
@@ -214,7 +237,10 @@ export interface CharStyle extends TextAttributes {
 
 export interface TextBlockStyle extends FlexItemStyle, CharStyle {
 	userSelect?: "text" | "none";
-	/** "nowrap" keeps each line of the text on one row, cut at the right edge, as CSS text-wrap: nowrap does. */
+	/**
+	 * "nowrap" keeps each line of the text on one row, cut at the right edge, as CSS text-wrap: nowrap does. A
+	 * ScrollView whose overflowX is "auto" scrolls to its end instead; see there.
+	 */
 	textWrap?: "wrap" | "nowrap";
 	/** "ellipsis" ends a row cut at the right edge with …, as CSS text-overflow: ellipsis does. */
 	textOverflow?: "clip" | "ellipsis";
@@ -242,6 +268,25 @@ export const NO_DIRTY_CHILD = 0x3fffffff;
 
 export const NO_CHILDREN: readonly Element[] = Object.freeze([]);
 
+export const collapseSelectionSymbol = Symbol("pi-tui.dom.collapseSelection");
+
+/** Something with a selection of its own: a text control, or the text of the page outside them. */
+export interface SelectionHolder {
+	/** Leaves nothing selected, and in a text control the caret where the selection ended. */
+	[collapseSelectionSymbol](): void;
+}
+
+/**
+ * Makes `holder` the one with the selection of the document whose root is `root`. A document has one selection, as a
+ * page in a browser does, so what held it before loses its own.
+ */
+export function takeSelection(root: Element, holder: SelectionHolder): void {
+	const extras = ensureExtras(root[layoutSymbol]);
+	const previous = extras.selectionHolder;
+	extras.selectionHolder = holder;
+	if (previous !== holder) previous?.[collapseSelectionSymbol]();
+}
+
 export class LayoutExtras {
 	/** Replaces the flex item style with a legacy stack entry, which components may change while they render. */
 	sizing: StackSizing | undefined = undefined;
@@ -266,8 +311,15 @@ export class LayoutExtras {
 	 * insets move, and a box with absolutely positioned children that can show outside it.
 	 */
 	displacedChildren = 0;
+	/** On a ScrollView: how many children in its flow have flexShrink, which it shrinks before it scrolls. */
+	shrinkingChildren = 0;
 	intrinsicWidthAt = NOT_MEASURED;
 	intrinsicWidth = 0;
+	/** In a view that scrolls sideways: the room at which nowrapWidth was measured, and what it is; see layout.ts. */
+	nowrapWidthAt = NOT_MEASURED;
+	nowrapWidth = 0;
+	/** The columns by which text that does not wrap makes the element wider than the room it lays its content out in. */
+	overhang = 0;
 	/**
 	 * Text that a copy puts before the box's text, when the selection takes that text from its start and also takes
 	 * text from outside the box.
@@ -276,10 +328,19 @@ export class LayoutExtras {
 	listeners: Listeners | undefined = undefined;
 	/** On a document root: the elements shown in its top layer, the last shown on top. */
 	topLayer: Element[] | undefined = undefined;
-	/** On a document root: the last scrollIntoView() call on an element that was not laid out yet. */
-	scrollRequest:
-		| { readonly element: Element; readonly block: ScrollLogicalPosition; readonly inline: ScrollLogicalPosition }
-		| undefined = undefined;
+	/** On an element shown in the top layer: what had the focus before, which gets it back once the element is gone. */
+	savedFocus: SavedFocus | undefined = undefined;
+	/** On a document root: the element that currently holds keyboard focus. */
+	activeElement: Element | null = null;
+	/** On a document root: what selected something last, whether or not it still has a selection. */
+	selectionHolder: SelectionHolder | null = null;
+	/**
+	 * On a document root: what the views scroll to once they are laid out again, in the order it was asked for: an
+	 * element, or null for what has the focus by then.
+	 */
+	scrollRequests: Map<Element | null, ScrollAlignment> | undefined = undefined;
+	/** On a document root: the elements that scrolled while they were laid out, to be told once the frame ends. */
+	scrolledInLayout: Set<Element> | undefined = undefined;
 }
 
 const HIDDEN = 1;
@@ -288,6 +349,10 @@ const DIRTY = 4;
 const TOP_LAYER = 8;
 const ABSOLUTE = 16;
 const INSET = 32;
+const FOCUSABLE = 64;
+const AUTO_FOCUS = 128;
+const SHRINKS = 256;
+const SIDEWAYS = 512;
 
 export class LayoutNode {
 	parent: Element | null = null;
@@ -354,6 +419,24 @@ export class LayoutNode {
 		this.flags = inset ? this.flags | INSET : this.flags & ~INSET;
 	}
 
+	/** Whether the style sets flexShrink above 0, for which a ScrollView counts the element in its shrinkingChildren. */
+	get shrinks(): boolean {
+		return (this.flags & SHRINKS) !== 0;
+	}
+
+	set shrinks(shrinks: boolean) {
+		this.flags = shrinks ? this.flags | SHRINKS : this.flags & ~SHRINKS;
+	}
+
+	/** Whether the element's content was laid out as that of a ScrollView whose overflowX is "auto"; see syncSideways(). */
+	get sideways(): boolean {
+		return (this.flags & SIDEWAYS) !== 0;
+	}
+
+	set sideways(sideways: boolean) {
+		this.flags = sideways ? this.flags | SIDEWAYS : this.flags & ~SIDEWAYS;
+	}
+
 	/** Whether the parent lays the element out among its other children. */
 	get inFlow(): boolean {
 		return (this.flags & (HIDDEN | TOP_LAYER | ABSOLUTE)) === 0;
@@ -391,6 +474,22 @@ export class LayoutNode {
 	set dirty(dirty: boolean) {
 		this.flags = dirty ? this.flags | DIRTY : this.flags & ~DIRTY;
 	}
+
+	get focusable(): boolean {
+		return (this.flags & FOCUSABLE) !== 0;
+	}
+
+	set focusable(focusable: boolean) {
+		this.flags = focusable ? this.flags | FOCUSABLE : this.flags & ~FOCUSABLE;
+	}
+
+	get autoFocus(): boolean {
+		return (this.flags & AUTO_FOCUS) !== 0;
+	}
+
+	set autoFocus(autoFocus: boolean) {
+		this.flags = autoFocus ? this.flags | AUTO_FOCUS : this.flags & ~AUTO_FOCUS;
+	}
 }
 
 export function ensureExtras(node: LayoutNode): LayoutExtras {
@@ -414,24 +513,28 @@ export function hasDisplacedChildren(box: Element): boolean {
 
 const ABSOLUTE_CHILD = 1;
 const DISPLACED_CHILD = 2;
+const SHRINKING_CHILD = 4;
 
-/** Which counts of its parent the element is in: ABSOLUTE_CHILD and DISPLACED_CHILD bits. */
-function childKinds(element: Element): number {
+/** Which counts of a `parent` the element is in: ABSOLUTE_CHILD, DISPLACED_CHILD and SHRINKING_CHILD bits. */
+function childKinds(element: Element, parent: Element): number {
 	const node = element[layoutSymbol];
 	if (node.topLayer) return 0;
 	if (node.absolute) return ABSOLUTE_CHILD | DISPLACED_CHILD;
-	return node.inset || overflows(element) ? DISPLACED_CHILD : 0;
+	const shrinks = node.shrinks && parent instanceof ScrollView;
+	return (node.inset || overflows(element) ? DISPLACED_CHILD : 0) | (shrinks ? SHRINKING_CHILD : 0);
 }
 
 /** Moves a child of the box from the counts of its `from` kinds to those of its `to` kinds. */
 function recount(box: Element, from: number, to: number): void {
 	if (from === to) return;
-	const before = childKinds(box);
 	const node = box[layoutSymbol];
+	const { parent } = node;
+	const before = parent ? childKinds(box, parent) : 0;
 	const extras = ensureExtras(node);
 	extras.absoluteChildren += Number((to & ABSOLUTE_CHILD) !== 0) - Number((from & ABSOLUTE_CHILD) !== 0);
 	extras.displacedChildren += Number((to & DISPLACED_CHILD) !== 0) - Number((from & DISPLACED_CHILD) !== 0);
-	if (node.parent) recount(node.parent, before, childKinds(box));
+	extras.shrinkingChildren += Number((to & SHRINKING_CHILD) !== 0) - Number((from & SHRINKING_CHILD) !== 0);
+	if (parent) recount(parent, before, childKinds(box, parent));
 }
 
 /** Counts the children of the box again, for a caller that put them in its array itself. */
@@ -439,22 +542,35 @@ export function recountChildren(box: Box): void {
 	const node = box[layoutSymbol];
 	let absolute = 0;
 	let displaced = 0;
+	let shrinking = 0;
 	for (const child of node.children) {
-		const kinds = childKinds(child);
+		const kinds = childKinds(child, box);
 		if ((kinds & ABSOLUTE_CHILD) !== 0) absolute++;
 		if ((kinds & DISPLACED_CHILD) !== 0) displaced++;
+		if ((kinds & SHRINKING_CHILD) !== 0) shrinking++;
 	}
-	const { extras } = node;
-	if (absolute === (extras?.absoluteChildren ?? 0) && displaced === (extras?.displacedChildren ?? 0)) return;
-	const before = childKinds(box);
+	const { extras, parent } = node;
+	const { absoluteChildren = 0, displacedChildren = 0, shrinkingChildren = 0 } = extras ?? {};
+	if (absolute === absoluteChildren && displaced === displacedChildren && shrinking === shrinkingChildren) return;
+	const before = parent ? childKinds(box, parent) : 0;
 	const counted = ensureExtras(node);
 	counted.absoluteChildren = absolute;
 	counted.displacedChildren = displaced;
-	if (node.parent) recount(node.parent, before, childKinds(box));
+	counted.shrinkingChildren = shrinking;
+	if (parent) recount(parent, before, childKinds(box, parent));
 }
 
 export interface LayoutHooks {
 	beforeLayout?(rect: Rect): void;
+	/** Called when the element got the focus. */
+	tookFocus?(): void;
+	/** On a text control: scrolls its text to the caret. */
+	scrollToCaret?(): void;
+	/**
+	 * On a text control: the cell of the caret, from the control's top left corner, or undefined while its text is not
+	 * laid out or scrolled away from the caret. Any other element shows the focus as a whole.
+	 */
+	caretCell?(): Rect | undefined;
 }
 
 export interface CanvasHooks extends LayoutHooks {
@@ -477,6 +593,11 @@ export interface ScrollHooks extends BoxHooks {
 	afterLayout(contentHeight: number, viewportHeight: number): void;
 }
 
+type SavedFocus =
+	| { readonly kind: "element"; readonly element: Element; readonly fallback: (() => void) | undefined }
+	| { readonly kind: "host"; readonly restore: () => void }
+	| { readonly kind: "none" };
+
 export interface TopLayerHooks extends BoxHooks {
 	/** Whether the element makes everything under it inert and fades it while it shows, as a modal dialog does. */
 	readonly modal?: boolean;
@@ -487,6 +608,10 @@ export interface TopLayerHooks extends BoxHooks {
 	 * events, as a browser does.
 	 */
 	leaveTopLayer(): void;
+}
+
+export function topLayerHooksOf(layer: Element): TopLayerHooks {
+	return layer[hooksSymbol] as TopLayerHooks;
 }
 
 export function createDocumentRoot(host: DocumentHost): Box {
@@ -530,20 +655,215 @@ function inTopLayer(element: Element): boolean {
 	return rootOf(element)[layoutSymbol].extras?.topLayer?.includes(element) === true;
 }
 
-/** Takes the elements that are no longer in the document out of its top layer, after a removal from it. */
-function leaveTopLayerIfRemoved(root: Element): void {
-	const stack = root[layoutSymbol].extras?.topLayer;
-	if (!stack || stack.length === 0) return;
-	for (const element of stack.slice()) {
-		if (rootOf(element) === root) continue;
-		stack.splice(stack.indexOf(element), 1);
-		(element[hooksSymbol] as TopLayerHooks).leaveTopLayer();
+export function nearestTopLayerOf(element: Element): Element | undefined {
+	for (let current: Element | null = element; current; current = current.parent) {
+		if (current[layoutSymbol].topLayer) return current;
 	}
+	return undefined;
+}
+
+export function topModalOf(root: Element): Element | undefined {
+	const stack = root[layoutSymbol].extras?.topLayer;
+	return stack?.[topModalIndexOf(stack)];
+}
+
+function topModalIndexOf(stack: readonly Element[]): number {
+	return stack.findLastIndex((layer) => topLayerHooksOf(layer).modal === true && rendered(layer));
+}
+
+/** Whether `element` is focusable, shown in a document, and not inside an inert subtree below a modal dialog. */
+export function canFocusElement(element: Element): boolean {
+	if (!element[layoutSymbol].focusable) return false;
+	let root = element;
+	let nearestLayer: Element | undefined;
+	for (let current: Element | null = element; current; current = current.parent) {
+		const node = current[layoutSymbol];
+		if (node.hidden) return false;
+		if (node.topLayer) {
+			nearestLayer ??= current;
+			if (!inTopLayer(current)) return false;
+		}
+		root = current;
+	}
+	const extras = root[layoutSymbol].extras;
+	if (!extras?.host) return false;
+	const stack = extras.topLayer;
+	if (!stack || stack.length === 0) return true;
+	const topModalIndex = topModalIndexOf(stack);
+	if (topModalIndex < 0) return true;
+	if (!nearestLayer) return false;
+	return stack.indexOf(nearestLayer) >= topModalIndex;
+}
+
+/** Moves the focus to an element without scrolling to it; false when the element has it already, or may not have it. */
+export function giveFocus(element: Element): boolean {
+	if (!canFocusElement(element)) return false;
+	const root = rootOf(element);
+	const extras = ensureExtras(root[layoutSymbol]);
+	const previous = extras.activeElement;
+	if (previous === element) return false;
+	extras.activeElement = element;
+	extras.scrollRequests?.delete(null);
+	extras.host?.onDomFocusChange?.(element);
+	extras.host?.requestRender();
+	if (previous !== null && rootOf(previous) === root) {
+		dispatchEvent(previous, new TuiFocusEvent("blur", element), false);
+		dispatchEvent(previous, new TuiFocusEvent("focusout", element), true);
+	}
+	if (extras.activeElement === element) {
+		dispatchEvent(element, new TuiFocusEvent("focus", previous), false);
+		dispatchEvent(element, new TuiFocusEvent("focusin", previous), true);
+	}
+	if (extras.activeElement !== element) return false;
+	element[hooksSymbol]?.tookFocus?.();
+	return true;
+}
+
+export function clearActiveElement(root: Element, fireEvents = false): void {
+	const extras = root[layoutSymbol].extras;
+	const previous = extras?.activeElement ?? null;
+	if (!extras || previous === null) return;
+	extras.activeElement = null;
+	extras.host?.onDomFocusChange?.(null);
+	extras.host?.requestRender();
+	if (fireEvents) {
+		dispatchEvent(previous, new TuiFocusEvent("blur", null), false);
+		dispatchEvent(previous, new TuiFocusEvent("focusout", null), true);
+	}
+}
+
+export function findInitialFocus(container: Element, requireAutoFocus: boolean): Element | undefined {
+	let firstFocusable: Element | undefined;
+	const visit = (parent: Element): Element | undefined => {
+		for (const child of parent[layoutSymbol].children) {
+			const node = child[layoutSymbol];
+			if (node.hidden || node.topLayer) continue;
+			if (node.focusable) {
+				if (node.autoFocus) return child;
+				if (!requireAutoFocus && !firstFocusable) firstFocusable = child;
+			}
+			const found = visit(child);
+			if (found) return found;
+		}
+		return undefined;
+	};
+	return visit(container) ?? firstFocusable;
+}
+
+function currentFocus(root: Element): SavedFocus {
+	const extras = root[layoutSymbol].extras;
+	const restore = extras?.host?.captureLegacyFocus?.();
+	if (extras?.activeElement) return { kind: "element", element: extras.activeElement, fallback: restore };
+	return restore ? { kind: "host", restore } : { kind: "none" };
+}
+
+/** Puts an element of the document on top of its top layer, and remembers what has the focus for when it leaves. */
+export function showInTopLayer(layer: Element): void {
+	const root = rootOf(layer);
+	ensureExtras(layer[layoutSymbol]).savedFocus = currentFocus(root);
+	topLayerOf(root).push(layer);
+}
+
+/** Closes an element of the top layer, and with `hadFocus` gives the focus back to what had it before. */
+export function hideFromTopLayer(layer: Element, hadFocus: boolean): void {
+	const root = rootOf(layer);
+	const saved = takeOutOfTopLayer(root, layer);
+	hostOf(layer)?.requestRender();
+	topLayerHooksOf(layer).leaveTopLayer();
+	if (hadFocus) restoreFocus(root, saved);
+}
+
+/**
+ * Returns what gets the focus back from the layer. The layers that would give it back to something in this one get
+ * that instead.
+ */
+function takeOutOfTopLayer(root: Element, layer: Element): SavedFocus {
+	const extras = ensureExtras(layer[layoutSymbol]);
+	const saved = extras.savedFocus ?? { kind: "none" };
+	extras.savedFocus = undefined;
+	const stack = topLayerOf(root);
+	const index = stack.indexOf(layer);
+	if (index >= 0) stack.splice(index, 1);
+	for (const other of stack) {
+		const otherExtras = ensureExtras(other[layoutSymbol]);
+		const target = otherExtras.savedFocus;
+		if (target?.kind === "element" && nearestTopLayerOf(target.element) === layer) otherExtras.savedFocus = saved;
+	}
+	return saved;
+}
+
+function restoreFocus(root: Element, saved: SavedFocus): void {
+	clearActiveElement(root, true);
+	if (saved.kind === "element") {
+		if (canFocusElement(saved.element)) {
+			giveFocus(saved.element);
+			return;
+		}
+		if (saved.fallback && topModalOf(root) === undefined) {
+			saved.fallback();
+			return;
+		}
+	}
+	if (saved.kind === "host" && topModalOf(root) === undefined) {
+		saved.restore();
+		return;
+	}
+	const remainingModal = topModalOf(root);
+	if (remainingModal) (findInitialFocus(remainingModal, false) ?? remainingModal).focus();
+}
+
+/**
+ * Takes the elements that are no longer in the document out of its top layer, after a removal from it. The focus they
+ * had goes where closing them one by one from the top would put it. A browser leaves nothing focused then, but here
+ * what the user types next would be lost.
+ */
+export function leaveTopLayerIfRemoved(root: Element): void {
+	const { extras } = root[layoutSymbol];
+	const stack = extras?.topLayer;
+	const removed = stack?.filter((layer) => rootOf(layer) !== root).reverse();
+	if (!extras || !stack || !removed?.length) {
+		dropLostFocus(root);
+		return;
+	}
+	const active = extras.activeElement;
+	const topModal = stack.findLast(
+		(layer) => topLayerHooksOf(layer).modal === true && (removed.includes(layer) || rendered(layer)),
+	);
+	let returned: SavedFocus | undefined;
+	for (const layer of removed) {
+		const hadFocus = returned
+			? returnsInto(layer, returned)
+			: layer.contains(active) || (active === null && layer === topModal);
+		const saved = takeOutOfTopLayer(root, layer);
+		topLayerHooksOf(layer).leaveTopLayer();
+		if (hadFocus) returned = saved;
+	}
+	if (returned) restoreFocus(root, returned);
+	else dropLostFocus(root);
+}
+
+/** Whether the focus that a layer above gave back went into `layer`: to what had it before, or to a modal over that. */
+function returnsInto(layer: Element, saved: SavedFocus): boolean {
+	const target = saved.kind === "element" ? saved.element : undefined;
+	if (target && canFocusElement(target)) return false;
+	return topLayerHooksOf(layer).modal === true || (target !== undefined && nearestTopLayerOf(target) === layer);
+}
+
+/** Takes the focus from an element that can no longer have it, once it is hidden or out of the document. */
+export function dropLostFocus(root: Element): void {
+	const active = root[layoutSymbol].extras?.activeElement ?? null;
+	if (active !== null && !canFocusElement(active)) clearActiveElement(root, true);
 }
 
 /** Sends the event to the target and its ancestors; returns false when a listener cancelled it. */
 export function dispatchEvent(target: Element, event: TuiEvent<unknown, unknown>, bubbles: boolean): boolean {
 	return dispatch(target, event, bubbles, (element) => element[layoutSymbol].extras?.listeners);
+}
+
+/** Sends the element's scroll event when the frame ends, since a listener may not change the document during a layout. */
+export function reportScrollAfterFrame(element: Element): void {
+	const { extras } = rootOf(element)[layoutSymbol];
+	if (extras?.host) (extras.scrolledInLayout ??= new Set()).add(element);
 }
 
 /**
@@ -580,7 +900,9 @@ export function invalidateLayout(element: Element): DocumentHost | undefined {
 function markDirty(node: LayoutNode): void {
 	node.dirty = true;
 	node.naturalHeightAt = NOT_MEASURED;
-	if (node.extras) node.extras.intrinsicWidthAt = NOT_MEASURED;
+	if (!node.extras) return;
+	node.extras.intrinsicWidthAt = NOT_MEASURED;
+	node.extras.nowrapWidthAt = NOT_MEASURED;
 }
 
 function childrenChanged(parent: Element, index: number): DocumentHost | undefined {
@@ -604,12 +926,20 @@ const REPAINT_ONLY_STYLES: ReadonlySet<PropertyKey> = new Set([
 	"borderRightColor",
 	"borderBottomColor",
 	"borderLeftColor",
+	"placeholderColor",
+	"ghostTextColor",
 	"userSelect",
-	"textOverflow",
 ]);
 
-/** Styles that decide how the parent places and paints the element; see FlexItemStyle.position. */
-const POSITION_STYLES: ReadonlySet<PropertyKey> = new Set(["position", "top", "right", "bottom", "left"]);
+/** Styles that decide which of its children a box counts; see childKinds(). */
+const COUNTED_STYLES: ReadonlySet<PropertyKey> = new Set([
+	"position",
+	"top",
+	"right",
+	"bottom",
+	"left",
+	"flexShrink",
+]);
 
 export const styleChangedSymbol = Symbol("pi-tui.dom.styleChanged");
 
@@ -626,10 +956,35 @@ const LONGHANDS: ReadonlyMap<PropertyKey, readonly PropertyKey[]> = new Map([
 	["borderColor", ["borderTopColor", "borderRightColor", "borderBottomColor", "borderLeftColor"]],
 ]);
 
+function isStyleColor(value: unknown): value is StyleColor {
+	if (typeof value !== "object" || value === null) return false;
+	const kind = (value as { readonly kind?: unknown }).kind;
+	return kind === "theme" || kind === "alpha" || kind === "rgb" || kind === "indexed" || kind === "oklch";
+}
+
+function sameStyleColor(color: StyleColor, other: StyleColor): boolean {
+	if (color === other) return true;
+	if (color.kind === "theme") return other.kind === "theme" && color.name === other.name;
+	if (color.kind === "indexed") return other.kind === "indexed" && color.index === other.index;
+	if (color.kind === "rgb") {
+		return other.kind === "rgb" && color.r === other.r && color.g === other.g && color.b === other.b;
+	}
+	if (color.kind === "oklch") {
+		const { l, c, h } = color;
+		return other.kind === "oklch" && Object.is(l, other.l) && Object.is(c, other.c) && Object.is(h, other.h);
+	}
+	return other.kind === "alpha" && Object.is(color.alpha, other.alpha) && sameStyleColor(color.color, other.color);
+}
+
+function sameStyleValue(prev: unknown, next: unknown): boolean {
+	if (Object.is(prev, next)) return true;
+	return isStyleColor(prev) && isStyleColor(next) && sameStyleColor(prev, next);
+}
+
 const notifyingHandler: ProxyHandler<OwnedStyle> = {
 	set(target, key, value) {
 		clearLonghands(target, key);
-		if (!Object.is(Reflect.get(target, key), value)) {
+		if (!sameStyleValue(Reflect.get(target, key), value)) {
 			Reflect.set(target, key, value);
 			target[ownerSymbol][styleChangedSymbol](key);
 		}
@@ -673,7 +1028,7 @@ export function detach(element: Element): DocumentHost | undefined {
 	siblings.splice(index, 1);
 	node.parent = null;
 	node.rect = EMPTY_RECT;
-	recount(parent, childKinds(element), 0);
+	recount(parent, childKinds(element, parent), 0);
 	const host = childrenChanged(parent, index);
 	leaveTopLayerIfRemoved(rootOf(parent));
 	return host;
@@ -686,7 +1041,7 @@ export function insertChild(box: Box, element: Element, index: number): Document
 	else ensureChildArray(box).splice(index, 0, element);
 	element[layoutSymbol].parent = box;
 	markContainsPolled(box, element);
-	recount(box, 0, childKinds(element));
+	recount(box, 0, childKinds(element, box));
 	return childrenChanged(box, index);
 }
 
@@ -706,7 +1061,7 @@ export function appendChildren(box: Box, elements: readonly Element[]): Document
 	for (const element of elements) {
 		element[layoutSymbol].parent = box;
 		markContainsPolled(box, element);
-		recount(box, 0, childKinds(element));
+		recount(box, 0, childKinds(element, box));
 	}
 	return childrenChanged(box, index);
 }
@@ -770,6 +1125,65 @@ export abstract class Element {
 		if (node.hidden === hidden) return;
 		node.hidden = hidden;
 		invalidateLayout(this)?.requestRender();
+		if (hidden) dropLostFocus(rootOf(this));
+	}
+
+	/**
+	 * Whether the element can have the focus, as tabindex="-1" makes it in a browser: a press on it, or in it on
+	 * something that is not focusable, gives it the focus. An Input, a TextArea and a Dialog are from the start.
+	 */
+	get focusable(): boolean {
+		return this[layoutSymbol].focusable;
+	}
+
+	set focusable(focusable: boolean) {
+		const node = this[layoutSymbol];
+		if (node.focusable === focusable) return;
+		node.focusable = focusable;
+		if (!focusable && this.isFocused) this.blur();
+	}
+
+	/**
+	 * Whether a Dialog or a Popover gives the element the focus when it opens. Without one, a Dialog gives it to its
+	 * first focusable element, and a Popover does not move it. In a component that TuiDomScreen gives the focus, the
+	 * element gets it once the component shows, unless something in the document has it.
+	 */
+	get autoFocus(): boolean {
+		return this[layoutSymbol].autoFocus;
+	}
+
+	set autoFocus(autoFocus: boolean) {
+		this[layoutSymbol].autoFocus = autoFocus;
+	}
+
+	/** Whether the element itself has the focus, as document.activeElement === element says in a browser. */
+	get isFocused(): boolean {
+		return rootOf(this)[layoutSymbol].extras?.activeElement === this;
+	}
+
+	/**
+	 * Whether the element or anything inside it has the focus, as :focus-within says in a browser. The document tree
+	 * decides what is inside, so an element holds the focus of an open Dialog or Popover that is its child.
+	 */
+	get hasFocusWithin(): boolean {
+		return this.contains(rootOf(this)[layoutSymbol].extras?.activeElement ?? null);
+	}
+
+	/**
+	 * Gives the element the focus: keys and pastes go to it. Does nothing while it has the focus already, is not
+	 * focusable or not shown, or is under an open modal dialog. As in a browser, every ScrollView around it scrolls to
+	 * show it, or the caret of an Input or a TextArea, but here no further than it takes. A press that gives the focus,
+	 * and a Dialog or Popover that gives it back, scroll nothing.
+	 */
+	focus(): void {
+		if (giveFocus(this)) revealFocus(this);
+	}
+
+	/** Takes the focus from the element, if it has it. Nothing in the document has it then. */
+	blur(): void {
+		const root = rootOf(this);
+		if (root[layoutSymbol].extras?.activeElement !== this) return;
+		clearActiveElement(root, true);
 	}
 
 	remove(): void {
@@ -803,23 +1217,17 @@ export abstract class Element {
 	}
 
 	/**
-	 * Scrolls the closest ScrollView around the element so that the element shows, as a browser does: `block` says where
-	 * it goes up and down, and `inline` where it goes across. "nearest" scrolls only when the element does not show yet,
-	 * and only as far as it takes. Both default to "nearest", as inline does in a browser, where block defaults to
-	 * "start". Unlike a browser, which scrolls each scrolling ancestor in turn, it scrolls only the closest ScrollView.
+	 * Scrolls every ScrollView around the element so that the element shows, as a browser does: `block` says where it
+	 * goes up and down, and `inline` where it goes across. "nearest" scrolls only when the element does not show yet, and
+	 * only as far as it takes. Both default to "nearest", as inline does in a browser, where block defaults to "start".
 	 * An element that is not laid out yet is scrolled to after the next layout.
 	 */
 	scrollIntoView(
 		options: { readonly block?: ScrollLogicalPosition; readonly inline?: ScrollLogicalPosition } = {},
 	): void {
-		const block = options.block ?? "nearest";
-		const inline = options.inline ?? "nearest";
-		if (!scrollIntoViewNow(this, block, inline)) {
-			const root = rootOf(this);
-			if (root[layoutSymbol].extras?.host) {
-				ensureExtras(root[layoutSymbol]).scrollRequest = { element: this, block, inline };
-			}
-		}
+		const alignment = { block: options.block ?? "nearest", inline: options.inline ?? "nearest" };
+		const root = rootOf(this);
+		if (!scrollIntoViewNow(this, alignment) || scrollsAfterLayout(root)) requestScroll(root, this, alignment);
 		hostOf(this)?.requestRender();
 	}
 
@@ -830,13 +1238,14 @@ export abstract class Element {
 			return;
 		}
 		const node = this[layoutSymbol];
-		if (POSITION_STYLES.has(key)) {
-			const kinds = childKinds(this);
-			const { style } = node;
+		if (COUNTED_STYLES.has(key)) {
+			const { parent, style } = node;
+			const kinds = parent ? childKinds(this, parent) : 0;
 			node.absolute = style.position === "absolute";
 			node.inset =
 				style.top !== undefined || style.right !== undefined || style.bottom !== undefined || style.left !== undefined;
-			if (node.parent) recount(node.parent, kinds, childKinds(this));
+			node.shrinks = (style.flexShrink ?? 0) > 0;
+			if (parent) recount(parent, kinds, childKinds(this, parent));
 		}
 		node.firstDirtyChild = 0;
 		invalidateLayout(this)?.requestRender();
@@ -869,6 +1278,14 @@ export abstract class Element {
 		}
 		return { x: 0, y: 0, width: 0, height: 0 };
 	}
+
+	/**
+	 * The boxes the element covers, in screen cells as of the last layout: one, or one per row for a Span. Empty while
+	 * the element is hidden, not laid out, or not in a document.
+	 */
+	getClientRects(): readonly Rect[] {
+		return rendered(this) && this[layoutSymbol].rect !== EMPTY_RECT ? [this.getBoundingClientRect()] : [];
+	}
 }
 
 export class Box extends Element {
@@ -898,7 +1315,7 @@ export class Box extends Element {
 		for (const element of elements) assertCanContain(this, element);
 		const children = this[layoutSymbol].children;
 		for (const child of children) {
-			recount(this, childKinds(child), 0);
+			recount(this, childKinds(child, this), 0);
 			child[layoutSymbol].parent = null;
 			child[layoutSymbol].rect = EMPTY_RECT;
 		}
@@ -953,6 +1370,17 @@ export interface ScrollStyle extends BoxStyle {
 	 * the view, as overflow-x: auto does in a browser. "hidden", the default, lets only scrollLeft and scrollIntoView()
 	 * scroll it that way, and shows no bar, as overflow-x: hidden does. The default differs from a browser, where a box
 	 * with overflow-y: auto that does not set overflow-x scrolls sideways too.
+	 *
+	 * With "auto", the view scrolls to the end of text whose textWrap is "nowrap", unless its textOverflow is "ellipsis",
+	 * in whatever boxes the text is. Other text in a column still wraps at the width it has without such text there. A
+	 * child of a row shrinks no further than such text in it, or than 10 columns of other content, unless its maxWidth is
+	 * less, and its content is laid out at the width it gets.
+	 *
+	 * Unlike a browser:
+	 * - The boxes around such text get as wide as it needs, so their borders go around it, where in a browser the text
+	 *   runs out of them. An element that sets its width, or whose maxWidth is less in a row, keeps that width and cuts
+	 *   the text.
+	 * - The other content of a child of a row keeps 10 columns rather than its longest word.
 	 */
 	overflowX?: "auto" | "hidden";
 	/**
@@ -1086,12 +1514,15 @@ export class ScrollView extends Box {
 }
 
 /**
- * The rows a view keeps across its bottom for a scroll bar, as of its last layout: 1 while its scrollbarWidth "auto"
- * draws a bar there, as its content is wider than it, and 0 otherwise.
+ * The rows a view keeps across its bottom for a scroll bar, as of its last layout unless told how wide its content and
+ * the view are: 1 while its scrollbarWidth "auto" draws a bar there, as its content is wider than it, and 0 otherwise.
  */
-export function scrollbarRows(view: ScrollView): number {
+export function scrollbarRows(
+	view: ScrollView,
+	contentWidth = view[scrollMetricsSymbol].contentWidth,
+	viewportWidth = view[scrollMetricsSymbol].viewportWidth,
+): number {
 	const { style } = view[layoutSymbol];
-	const { contentWidth, viewportWidth } = view[scrollMetricsSymbol];
 	const auto = style.scrollbarWidth === undefined || style.scrollbarWidth === "auto";
 	return auto && style.overflowX === "auto" && contentWidth > viewportWidth ? 1 : 0;
 }
@@ -1099,35 +1530,143 @@ export function scrollbarRows(view: ScrollView): number {
 /** Where scrollIntoView() puts an element in the view on one axis, as in a browser. */
 export type ScrollLogicalPosition = "start" | "center" | "end" | "nearest";
 
-/** Scrolls the closest ScrollView around a laid-out element to show it; false when the element is not laid out. */
-export function scrollIntoViewNow(
+/** Where scrollIntoView() puts an element up and down, and across. */
+export interface ScrollAlignment {
+	readonly block: ScrollLogicalPosition;
+	readonly inline: ScrollLogicalPosition;
+}
+
+const NEAREST: ScrollAlignment = { block: "nearest", inline: "nearest" };
+
+/** Scrolls every ScrollView around a laid-out element to show it; false when the element is not laid out. */
+export function scrollIntoViewNow(element: Element, alignment: ScrollAlignment): boolean {
+	return visitViewsAround(element, wholeOf(element), (view, part) => {
+		scrollPartIntoView(view, part, alignment);
+		return true;
+	});
+}
+
+/** Scrolls to the element that has the focus, or to its caret: now, or else after the next layout that has room for it. */
+export function revealFocus(element: Element): void {
+	element[hooksSymbol]?.scrollToCaret?.();
+	if (!scrollViewsToFocus(element) || scrollsAfterLayout(rootOf(element))) requestFocusReveal(element);
+}
+
+/** Makes the next layout scroll the views around the element that has the focus to show it, or its caret. */
+export function requestFocusReveal(element: Element): void {
+	requestScroll(rootOf(element), null, NEAREST);
+}
+
+/** Whether something waits for the next layout to scroll to it. What asks after it has to wait too, to go last. */
+function scrollsAfterLayout(root: Element): boolean {
+	return (root[layoutSymbol].extras?.scrollRequests?.size ?? 0) > 0;
+}
+
+function requestScroll(root: Element, target: Element | null, alignment: ScrollAlignment): void {
+	const extras = root[layoutSymbol].extras;
+	if (!extras?.host) return;
+	extras.scrollRequests ??= new Map();
+	extras.scrollRequests.delete(target);
+	extras.scrollRequests.set(target, alignment);
+}
+
+/**
+ * Scrolls every ScrollView around the element that has the focus no further than it takes to show it, or its caret.
+ * Returns false when it cannot show yet: it is not laid out, or a view around it has no room for anything.
+ */
+export function scrollViewsToFocus(element: Element): boolean {
+	const part = focusedPart(element);
+	let hasRoom = true;
+	const laidOut =
+		part !== undefined &&
+		visitViewsAround(element, part, (view, inView) => {
+			const { width, height } = windowOf(view);
+			if (width <= 0 || height <= 0) hasRoom = false;
+			else scrollPartIntoView(view, inView, NEAREST);
+			return true;
+		});
+	return laidOut && hasRoom;
+}
+
+/** Whether every ScrollView around the element that has the focus shows it, or its caret, as of the last layout. */
+export function viewsShowFocus(element: Element): boolean {
+	const part = focusedPart(element);
+	let shown = part !== undefined;
+	const laidOut =
+		part !== undefined &&
+		visitViewsAround(element, part, (view, { x, y, width, height }) => {
+			const window = windowOf(view);
+			const inWidth = x >= window.x && x + width <= window.x + window.width;
+			shown = inWidth && y >= window.y && y + height <= window.y + window.height;
+			return shown;
+		});
+	return laidOut && shown;
+}
+
+/** The caret, or the element without the columns that text that does not wrap adds to it, which a view may not fit. */
+function focusedPart(element: Element): Rect | undefined {
+	const hooks = element[hooksSymbol];
+	if (hooks?.caretCell) return hooks.caretCell();
+	const whole = wholeOf(element);
+	return { ...whole, width: whole.width - (element[layoutSymbol].extras?.overhang ?? 0) };
+}
+
+function wholeOf(element: Element): Rect {
+	const { width, height } = element[layoutSymbol].rect;
+	return { x: 0, y: 0, width, height };
+}
+
+/**
+ * Calls `visit` for each ScrollView around a laid-out element, from the closest one out, until it returns false. It
+ * gets where `part` of the element is in the view: from the view's top left corner, as if the view were not scrolled.
+ * As in a browser, a view further out gets only what the ones inside it show of the part, or the whole part when they
+ * show none of it. Returns false when the element is not laid out.
+ */
+function visitViewsAround(
 	element: Element,
-	block: ScrollLogicalPosition,
-	inline: ScrollLogicalPosition,
+	part: Rect,
+	visit: (view: ScrollView, part: Rect) => boolean,
 ): boolean {
 	const node = element[layoutSymbol];
 	if (node.rect === EMPTY_RECT || node.hidden) return false;
-	let left = 0;
-	let top = 0;
-	for (let child: Element = element; ; ) {
-		const { rect, parent } = child[layoutSymbol];
-		left += rect.x + child[layoutSymbol].shiftX;
-		top += rect.y + child[layoutSymbol].shiftY;
-		if (!parent || child[layoutSymbol].topLayer) return true;
+	let { x, y, width, height } = part;
+	for (let child = element; ; ) {
+		const { rect, parent, shiftX, shiftY, topLayer } = child[layoutSymbol];
+		x += rect.x + shiftX;
+		y += rect.y + shiftY;
+		if (!parent || topLayer) return true;
 		if (parent instanceof ScrollView) {
-			const { contentWidth, contentHeight, viewportWidth, viewportHeight } = parent[scrollMetricsSymbol];
-			const insets = insetsOf(parent[layoutSymbol].style);
-			const shownWidth = viewportWidth - insets.left - insets.right;
-			const shownHeight = viewportHeight - insets.top - insets.bottom;
-			const scrollLeft = scrollTarget(inline, parent.scrollLeft, left - insets.left, node.rect.width, shownWidth);
-			const scrollTop = scrollTarget(block, parent.scrollTop, top - insets.top, node.rect.height, shownHeight);
-			parent.scrollLeft = Math.max(0, Math.min(contentWidth - viewportWidth, scrollLeft));
-			parent.scrollTop = Math.max(0, Math.min(contentHeight - viewportHeight, scrollTop));
-			return true;
-		}
-		if (parent[layoutSymbol].rect === EMPTY_RECT) return false;
+			const inView = { x, y, width, height };
+			if (!visit(parent, inView)) return true;
+			const shown = intersect(inView, windowOf(parent));
+			if (shown.width > 0 && shown.height > 0) ({ x, y, width, height } = shown);
+			x -= parent.scrollLeft;
+			y -= parent.scrollTop;
+		} else if (parent[layoutSymbol].rect === EMPTY_RECT) return false;
 		child = parent;
 	}
+}
+
+/** The part of its content that a view shows, from the view's top left corner, as if the view were not scrolled. */
+function windowOf(view: ScrollView): Rect {
+	const { viewportWidth, viewportHeight } = view[scrollMetricsSymbol];
+	const insets = insetsOf(view[layoutSymbol].style);
+	return {
+		x: insets.left + view.scrollLeft,
+		y: insets.top + view.scrollTop,
+		width: viewportWidth - insets.left - insets.right,
+		height: viewportHeight - insets.top - insets.bottom,
+	};
+}
+
+function scrollPartIntoView(view: ScrollView, part: Rect, { block, inline }: ScrollAlignment): void {
+	const { contentWidth, contentHeight, viewportWidth, viewportHeight } = view[scrollMetricsSymbol];
+	const { left, top } = insetsOf(view[layoutSymbol].style);
+	const { width, height } = windowOf(view);
+	const scrollLeft = scrollTarget(inline, view.scrollLeft, part.x - left, part.width, width);
+	const scrollTop = scrollTarget(block, view.scrollTop, part.y - top, part.height, height);
+	view.scrollLeft = Math.max(0, Math.min(contentWidth - viewportWidth, scrollLeft));
+	view.scrollTop = Math.max(0, Math.min(contentHeight - viewportHeight, scrollTop));
 }
 
 /**
