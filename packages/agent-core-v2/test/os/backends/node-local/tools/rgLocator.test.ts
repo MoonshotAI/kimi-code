@@ -428,6 +428,29 @@ describe('ensureRgPath download branch', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('installs rg.exe from the downloaded Windows zip', async () => {
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    const payload = Buffer.from('MZ fake ripgrep');
+    const zip = new ZipFile();
+    zip.addBuffer(payload, 'ripgrep-15.0.0-x86_64-pc-windows-msvc/rg.exe');
+    zip.end();
+    const chunks: Buffer[] = [];
+    for await (const chunk of zip.outputStream) chunks.push(Buffer.from(chunk as Buffer));
+    vi.spyOn(
+      await import('#/os/backends/node-local/tools/binaryArchive'),
+      'verifyBinaryArchiveChecksum',
+    ).mockResolvedValue();
+    const fetchMock = vi.fn().mockResolvedValue(new Response(Buffer.concat(chunks)));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const resolution = await ensureRgPath(noRgProbe(), { shareDir: fakeShare, allowCachedFallback: true });
+
+    const installed = join(fakeShare, 'bin', 'rg.exe');
+    expect(fetchMock.mock.calls[0]?.[0]).toMatch(/ripgrep-15\.0\.0-x86_64-pc-windows-msvc\.zip$/);
+    expect(resolution).toEqual({ path: installed, source: 'share-bin-downloaded' });
+    expect(readFileSync(installed)).toEqual(payload);
+  });
+
   it('surfaces a network error when fetch rejects', async () => {
     globalThis.fetch = vi.fn().mockRejectedValue(new Error('network unreachable')) as typeof fetch;
 

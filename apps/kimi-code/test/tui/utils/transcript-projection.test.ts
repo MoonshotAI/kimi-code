@@ -1,4 +1,4 @@
-import type { Component } from '@moonshot-ai/pi-tui';
+import { sliceByColumn, visibleWidth, type Component } from '@moonshot-ai/pi-tui';
 import { describe, expect, it } from 'vitest';
 
 import { AgentGroupComponent } from '#/tui/components/messages/agent-group';
@@ -16,6 +16,8 @@ import type { ToolResultBlockData } from '#/tui/types';
 import {
   deriveGroupView,
   fitRunningTail,
+  isWhitespaceCode,
+  latestParagraph,
   rowStatusOf,
   tailText,
   titleText,
@@ -1204,5 +1206,86 @@ describe('fold rules', () => {
     const components = [tool('Read', { path: '/work/.mcp.json' }), tool('mcp__linear_prod___authenticate', {}, null)];
 
     expect(project(components, compact).map((item) => item.kind)).toEqual(['group', 'row']);
+  });
+});
+
+function referenceLatestParagraph(text: string): string {
+  const paragraph = text
+    .split(/\n\s*\n/)
+    .map((part) => part.replaceAll(/\s+/g, ' ').trim())
+    .findLast((part) => part.length > 0);
+  return paragraph ?? 'Thinking';
+}
+
+function referenceClip(text: string, columns: number): string {
+  if (visibleWidth(text) <= columns) return text;
+  if (columns <= 0) return '';
+  return `${sliceByColumn(text, 0, columns - 1, true).trimEnd()}…`;
+}
+
+describe('thinking tail latestParagraph equivalence and 350KB scaling', () => {
+  const widths = [1, 12, 24, 80, 120, 240, 500] as const;
+
+  function assertTailMatchesReference(input: string): void {
+    const { timeline, at } = scriptedTimeline();
+    const group = onlyGroup([new ThinkingComponent('seed', true, 'live')], compact);
+    at(0).turnStarted();
+    at(100).thinkingDelta(input);
+    const view = groupView(group, timeline, 200, true);
+    const expectedParagraph = referenceLatestParagraph(input);
+    for (const cols of widths) {
+      const expectedTail =
+        expectedParagraph === 'Thinking' ? '' : referenceClip(expectedParagraph, cols);
+      expect(tailAt(view, 200, cols)).toBe(expectedTail);
+    }
+  }
+
+  it('matches reference semantics across blank lines, CRLF, CJK, Emoji ZWJ, and zero-width combining sequences', () => {
+    const cases = [
+      '',
+      '   \n \t\r \n   ',
+      '   \n\n  Leading blank lines before thought  ',
+      'First idea\n\nSecond idea\n\n   \n\t\n  ',
+      'First\n \t\r \n   Second line 1\r\n   Second line 2\t  with   spaces',
+      'A\n\n\n\nB\n   ',
+      `Earlier thought\n\n中文推敲\u3000全角空格与 Emoji 👨‍👩‍👧‍👦 🏳️‍🌈 🧑🏽‍💻 组合宽度测试${'\n\n'.repeat(120)}`,
+      `Prefix\n\ne${'\u0301\u0300'.repeat(1500)} combining tail visible after marks and more words to clip cleanly`,
+    ];
+    for (const sample of cases) {
+      expect(latestParagraph(sample)).toBe(referenceLatestParagraph(sample));
+      assertTailMatchesReference(sample);
+    }
+    for (let code = 0; code <= 0xffff; code++) {
+      expect(isWhitespaceCode(code)).toBe(/\s/.test(String.fromCharCode(code)));
+    }
+  });
+
+  it('matches reference tail output on 350KB single-newline and 350KB no-newline thinking in constant time', () => {
+    const singleNewlineChunk = '推敲流程图节点布局宽度约束与事件循环帧预算 alpha_beta_gamma_delta_0123456789\n';
+    const singleNewline350k = singleNewlineChunk.repeat(Math.ceil(350_000 / singleNewlineChunk.length));
+    const noNewlineChunk = '推敲单段无换行长思考流式输出前缀裁剪与列宽预算 alpha_beta_gamma_0123456789   ';
+    const noNewline350k = noNewlineChunk.repeat(Math.ceil(350_000 / noNewlineChunk.length));
+
+    assertTailMatchesReference(singleNewline350k);
+    assertTailMatchesReference(noNewline350k);
+
+    const { timeline: t1, at: at1 } = scriptedTimeline();
+    const g1 = onlyGroup([new ThinkingComponent('seed', true, 'live')], compact);
+    at1(0).turnStarted();
+    at1(100).thinkingDelta(singleNewline350k);
+
+    const { timeline: t2, at: at2 } = scriptedTimeline();
+    const g2 = onlyGroup([new ThinkingComponent('seed', true, 'live')], compact);
+    at2(0).turnStarted();
+    at2(100).thinkingDelta(noNewline350k);
+
+    const started = performance.now();
+    for (let iter = 0; iter < 20; iter++) {
+      const v1 = groupView(g1, t1, 200 + iter, true);
+      const v2 = groupView(g2, t2, 200 + iter, true);
+      expect(tailAt(v1, 200 + iter, 116)?.length).toBeGreaterThan(10);
+      expect(tailAt(v2, 200 + iter, 116)?.length).toBeGreaterThan(10);
+    }
+    expect(performance.now() - started).toBeLessThan(60);
   });
 });

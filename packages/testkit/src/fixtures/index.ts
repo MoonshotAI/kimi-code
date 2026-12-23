@@ -78,7 +78,7 @@ export {
 } from '#/fixtures/mcp-http';
 export { startMcpIssuer, type McpIssuerOptions } from '#/fixtures/mcp-issuer';
 export { FAKE_MCP_OAUTH_APPROVE, FAKE_MCP_OAUTH_PATHS, type FakeMcpOAuthLog } from '#/fixtures/mcp-oauth';
-export { BROKEN_DATA_URLS, dataUrl, mp4Header, ONE_PIXEL_PNG_BASE64, solidPng } from '#/fixtures/media';
+export { BROKEN_DATA_URLS, dataUrl, mp4Header, mp4Video, ONE_PIXEL_PNG_BASE64, solidPng } from '#/fixtures/media';
 export {
   installNetworkGuard,
   NETWORK_GUARD_PRELOAD,
@@ -124,6 +124,7 @@ export {
   releasedCorpus,
   NEWER_RELEASE_SESSION_PROBLEM,
   RELEASED_ANSWER,
+  isBinaryCorpusFile,
   RELEASED_PACKAGE,
   RELEASED_PROMPT,
   RELEASED_WORKSPACE,
@@ -131,6 +132,16 @@ export {
   RICH_CONTINUE_PROMPT,
   RICH_FINAL_ANSWER,
   RICH_FIRST_PROMPT,
+  TOOL_INTERACTIVE_APPROVAL_ANSWER,
+  TOOL_INTERACTIVE_APPROVAL_PROMPT,
+  TOOL_INTERACTIVE_FIRST_ANSWER,
+  TOOL_INTERACTIVE_FIRST_PROMPT,
+  TOOL_INTERACTIVE_LAST_ANSWER,
+  TOOL_INTERACTIVE_LAST_PROMPT,
+  TOOL_INTERACTIVE_MID_ANSWER,
+  TOOL_INTERACTIVE_MID_PROMPT,
+  TOOL_INTERACTIVE_PLAN_ANSWER,
+  TOOL_INTERACTIVE_PLAN_PROMPT,
   sha256,
   templateOf,
   type CapturedPaths,

@@ -1,5 +1,5 @@
 import type { RatingResponse } from '@moonshot-ai/kimi-code-product/session-rating';
-import type { Component, TuiMouseEvent, TuiMouseEventResult } from '@moonshot-ai/pi-tui';
+import type { Component } from '@moonshot-ai/pi-tui';
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from '@moonshot-ai/pi-tui';
 import {
   Box,
@@ -91,11 +91,6 @@ export class SurveyPanelComponent implements Component, DomComponent {
     this.synced = inputs;
     this.updateElements(elements);
     return true;
-  }
-
-  handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-    if (this.elements?.root.isConnected !== true) return undefined;
-    return this.buttons.handleMouse(event);
   }
 
   private ensureElements(): SurveyElements {

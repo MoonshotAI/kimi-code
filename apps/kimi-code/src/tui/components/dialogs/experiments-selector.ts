@@ -16,11 +16,7 @@ import {
 
 import { SELECT_POINTER } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
-import {
-  focusOnUnfocusedMouse,
-  handleSearchableListMouse,
-  handleSearchableListWheel,
-} from '#/tui/utils/mouse-hit-test';
+import { focusOnUnfocusedMouse } from '#/tui/utils/mouse-hit-test';
 import { printableChar } from '#/tui/utils/printable-key';
 import { renderSearchableListStatus, SearchableList } from '#/tui/utils/searchable-list';
 
@@ -29,13 +25,18 @@ import {
   choiceLine,
   ElementDialog,
   indented,
-  rowRegions,
-  ruledFrame,
+  listView,
+  multiLine,
+  PointerPressTracker,
+  revealRow,
+  RULED_FRAME_STYLE,
   showChoice,
   singleLine,
   span,
   wrapped,
 } from './dialog-elements';
+import { scrollingFrame } from './form-elements';
+import { KeyHints } from './key-hints';
 import { ElementButtons } from './element-button';
 
 const ELLIPSIS = '…';
@@ -85,7 +86,11 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
   private readonly list: SearchableList<SelectorItem>;
   private readonly draft = new Map<string, boolean>();
   private readonly shownAt = Date.now();
-  private readonly buttons = new ElementButtons();
+  private readonly buttons = new ElementButtons({
+    active: () => this.focused,
+    onAct: () => this.updateElements(),
+  });
+  private readonly press = new PointerPressTracker();
 
   constructor(opts: ExperimentsSelectorOptions) {
     super();
@@ -155,28 +160,8 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
   }
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-    const elements = this.elements;
-    if (elements?.root.isConnected !== true) return undefined;
-    if (!this.focused) return focusOnUnfocusedMouse(event);
-    const result =
-      this.buttons.handleMouse(event) ??
-      (event.type === 'wheel'
-        ? handleSearchableListWheel(this.list, event)
-        : handleSearchableListMouse(this.list, {
-            event,
-            focused: this.focused,
-            shownAt: this.shownAt,
-            regions: rowRegions(
-              elements.items.map((row) => row.element),
-              elements.root,
-              elements.firstItem,
-            ),
-            activate: (item) => {
-              this.toggleDraft(item);
-            },
-          }));
-    this.updateElements();
-    return result;
+    if (this.elements?.root.isConnected !== true) return undefined;
+    return this.focused ? undefined : focusOnUnfocusedMouse(event);
   }
 
   render(width: number): string[] {
@@ -257,22 +242,33 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
     summaryLine.append(span('  ', { userSelect: 'none' }), summary);
     applyRow.append(applyButton, summaryLine);
     const elements: LabElements = {
-      root: ruledFrame(),
+      root: scrollingFrame(RULED_FRAME_STYLE),
       searchHint,
-      hint: singleLine('', { color: themeColor('textMuted') }),
+      hint: new KeyHints('textMuted', { paddingLeft: 1 }),
       search,
       query,
       noMatches: singleLine('No matches', { color: themeColor('textMuted') }),
-      rows: new Box(),
+      rows: listView(),
       tally: singleLine('', { color: themeColor('textMuted') }),
       applyButton,
       summary,
       items: [],
-      firstItem: 0,
     };
+    this.press.watch(elements.root);
+    elements.root.addEventListener('wheel', (event) => {
+      if (!this.focused) return;
+      event.preventDefault();
+      const view = this.list.view();
+      if (view.page.pageCount > 1 && event.deltaY !== 0) {
+        const before = view.selectedIndex;
+        if (event.deltaY < 0) this.list.pageUp();
+        else this.list.pageDown();
+        if (this.list.view().selectedIndex !== before) this.updateElements();
+      }
+    });
     elements.root.append(
       indented(1, title),
-      indented(1, elements.hint),
+      elements.hint.element,
       blankRow(),
       indented(1, search),
       indented(3, elements.noMatches),
@@ -293,20 +289,22 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
     if (view.page.pageCount > 1) hintParts.push('PgUp/PgDn page');
     hintParts.push('Space toggle', 'Enter apply', 'Esc cancel');
     if (view.query.length > 0) hintParts.push('Backspace clear');
-    elements.hint.textContent = hintParts.join(' · ');
+    elements.hint.text = hintParts.join(' · ');
     elements.searchHint.hidden = view.query.length > 0;
     elements.search.hidden = view.query.length === 0;
     elements.query.textContent = view.query;
     elements.noMatches.hidden = view.items.length > 0;
+    elements.rows.hidden = !elements.noMatches.hidden;
     const shown = view.items.slice(view.page.start, view.page.end);
     if (elements.items.length !== shown.length || elements.items.some((row, offset) => row.item !== shown[offset])) {
       elements.items = shown.map((item) => this.itemRow(item));
       elements.rows.replaceChildren(...groupedRows(elements.items));
     }
-    elements.firstItem = view.page.start;
     elements.items.forEach((row, offset) => {
-      this.showItem(row, view.page.start + offset === view.selectedIndex);
+      row.index = view.page.start + offset;
+      this.showItem(row, row.index === view.selectedIndex);
     });
+    revealRow(elements.items[view.selectedIndex - view.page.start]?.element);
     const more = view.items.length - view.page.end;
     elements.tally.hidden = view.query.length === 0 && more <= 0;
     elements.tally.textContent =
@@ -333,7 +331,15 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
     element.append(line, indented(4, detail));
     const description = wrapped(item.description, 'textMuted');
     if (description !== undefined) element.append(indented(4, description));
-    return { element, item, pointer, title, status, detail };
+    const row: LabItemRow = { element, item, pointer, title, status, detail, index: 0 };
+    this.press.bindListItem(element, this.list, {
+      active: () => this.focused,
+      shownAt: this.shownAt,
+      index: () => row.index,
+      onChange: () => this.updateElements(),
+      activate: (chosen) => this.toggleDraft(chosen),
+    });
+    return row;
   }
 
   private showItem(row: LabItemRow, selected: boolean): void {
@@ -469,7 +475,7 @@ export class ExperimentsSelectorComponent extends ElementDialog<LabElements> {
 interface LabElements {
   readonly root: Box;
   readonly searchHint: Span;
-  readonly hint: TextBlock;
+  readonly hint: KeyHints;
   readonly search: TextBlock;
   readonly query: Span;
   readonly noMatches: TextBlock;
@@ -478,7 +484,6 @@ interface LabElements {
   readonly applyButton: TextBlock;
   readonly summary: Span;
   items: LabItemRow[];
-  firstItem: number;
 }
 
 interface LabItemRow {
@@ -488,6 +493,7 @@ interface LabItemRow {
   readonly title: Span;
   readonly status: Span;
   readonly detail: TextBlock;
+  index: number;
 }
 
 const GROUP_HEADINGS: Readonly<Record<SelectorGroup, readonly [string, string]>> = {
@@ -503,7 +509,7 @@ function groupedRows(rows: readonly LabItemRow[]): Box[] {
       if (group !== undefined) out.push(blankRow());
       group = row.item.group;
       const [name, hint] = GROUP_HEADINGS[group];
-      const heading = singleLine('');
+      const heading = multiLine('');
       heading.append(
         span(name, { color: themeColor('textStrong'), bold: true }),
         span(hint, { color: themeColor('textMuted') }),

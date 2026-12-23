@@ -15,6 +15,7 @@ const entries = {
   'browser-receipt-worker': 'src/main/browser/browser-receipt-worker.ts',
   'browser-control-preload': 'src/main/browser/browser-control-preload.ts',
   'browser-overlay-preload': 'src/main/browser/browser-overlay-preload.ts',
+  'browser-toast-preload': 'src/main/browser/browser-toast-preload.ts',
   shotPreload: 'src/main/screenshot/screenshot-overlay-preload.ts',
   shotPinPreload: 'src/main/screenshot/screenshot-pin-preload.ts',
 };

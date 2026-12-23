@@ -10,7 +10,7 @@ import {
 } from '#/agent/toolExecutor/toolPrepared';
 import { mcpResultToToolReturn } from '#/features/mcp/agent/output';
 import type { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
-import { qualifyMcpToolName } from '#/mcpCore/tool-naming';
+import { qualifyMcpToolName, rememberMcpToolServer } from '#/mcpCore/tool-naming';
 import type { MCPClient, MCPToolResult } from '#/mcpCore/types';
 import {
   isMcpConnectionClosedError,
@@ -44,7 +44,7 @@ export function createMcpTool(
 ): AgentCoreTool {
   const callTool = (activeClient: MCPClient, args: unknown, signal: AbortSignal) =>
     activeClient.callTool(tool.name, (args ?? {}) as Record<string, unknown>, signal);
-  return {
+  const mcpTool: AgentCoreTool = {
     name: qualifiedName,
     description: tool.description,
     parameters: tool.parameters,
@@ -81,6 +81,8 @@ export function createMcpTool(
       });
     },
   };
+  if (options.serverName !== undefined) rememberMcpToolServer(mcpTool, options.serverName);
+  return mcpTool;
 }
 
 async function throwIfUnauthorized(

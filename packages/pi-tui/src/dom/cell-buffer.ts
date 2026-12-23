@@ -72,6 +72,9 @@ export function cellColor(color: StyleColor | undefined): number {
 	}
 }
 
+/** A background that leaves the one of the cell it is written into. */
+export const TRANSPARENT = alphaReference(0, 0, 0);
+
 /** The background `color` set inside text with the background `under`, which an opacity then mixes with. */
 export function backgroundOver(color: number, under: number): number {
 	if (color < ALPHA_REFERENCE || under === 0) return color;
@@ -101,6 +104,7 @@ export class CellColors {
 		if (color < ALPHA_REFERENCE) return this.opaque(color);
 		const { color: base, alpha, under } = alphaColors[colorValue(color)]!;
 		const below = under === 0 ? cell : this.background(under, cell);
+		if (alpha === 0) return below;
 		const shown = this.rgb(below, this.terminal.background);
 		return shown === undefined ? below : mixRgb(this.shown(this.opaque(base)), shown, alpha);
 	}

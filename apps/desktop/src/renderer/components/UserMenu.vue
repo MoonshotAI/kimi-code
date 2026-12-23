@@ -5,9 +5,9 @@ import FeedbackIcon from '~icons/kimi/feedback';
 import UserMenuWorkspaceItem from './UserMenuWorkspaceItem.vue';
 import type { ManagedQuotaResult, ManagedWorkspace } from '../api/types';
 import { showWorkspaceSwitchFailureToast } from '../lib/workspaceSwitchToast';
-import { toast, useKimiWebClient, type ColorScheme } from '@moonshot-ai/app-client/client';
-import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
-import { availableLocales, setLocale, type LocaleCode } from '../i18n';
+import { toast, useKimiWebClient, type ColorScheme } from '../client/client';
+import { useConfirmDialog } from '../client/composables';
+import { availableLocales, setLocale, type LocaleCode } from '../locale';
 import { resolvedBindingKeys } from '../composables/useShortcuts';
 import {
   formatQuotaLabel,
@@ -18,9 +18,9 @@ import {
   resolveSubmenuPlacement,
   shouldShowUpgrade,
   usagePercent,
-} from '@moonshot-ai/app-core/lib';
-import { track } from '@moonshot-ai/app-client/contracts';
-import { openUpgrade } from '@moonshot-ai/app-core/lib';
+} from '../core/lib';
+import { track } from '../client/contracts';
+import { openUpgrade } from '../core/lib';
 import {
   Avatar,
   Badge,
@@ -33,7 +33,7 @@ import {
   MenuSearch,
   ScrollArea,
   Spinner,
-} from '@moonshot-ai/app-ui';
+} from '../ui';
 
 const INLINE_WORKSPACE_LIMIT = 3;
 
@@ -435,8 +435,8 @@ watch(overflowWorkspaces, (items) => {
   }
 });
 
-watch([signedIn, client.businessMembershipRevokedOpen], ([nextSignedIn, revokedOpen]) => {
-  if (menuOpen.value && (!nextSignedIn || revokedOpen)) {
+watch(client.businessMembershipRevokedOpen, (revokedOpen) => {
+  if (menuOpen.value && revokedOpen) {
     closeMenu();
   }
 });
@@ -919,4 +919,4 @@ html.macos-desktop.vibrancy .user-menu-trigger :deep(.ui-avatar) {
 }
 </style>
 
-<style scoped src="@moonshot-ai/app-components/sidebar-row-button.css"></style>
+<style scoped src="../features/sidebar/sidebar-row-button.css"></style>

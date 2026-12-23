@@ -500,7 +500,7 @@ export class SessionEventHandler {
     }
     this.settleUnrecordedPrompts(event);
     this.host.streamingUI.resetToolUi();
-    this.host.streamingUI.finalizeTurn(sendQueued);
+    this.host.streamingUI.finalizeTurn();
     this.host.handlePromptPredictionTurnEnded?.(event);
     this.host.recordSessionActivity();
     this.renderPendingModelBlockedFallback();
@@ -784,7 +784,7 @@ export class SessionEventHandler {
   }
 
   private handleToolUpdated(event: ToolUpdatedEvent): void {
-    if (event.fields['wait'] !== undefined && this.host.streamingUI.markWaitForRunning(event.toolCallId)) {
+    if (event.fields['wait'] !== undefined && this.host.streamingUI.markTaskOutputWaitRunning(event.toolCallId)) {
       this.host.steerQueuedMessagesIntoRunningTurn();
     }
     this.syncForegroundTaskState(event);
@@ -1318,31 +1318,10 @@ export class SessionEventHandler {
 
   private finishCompaction(sendQueued: (item: QueuedMessage) => void): void {
     const hasActiveTurn = this.host.streamingUI.hasActiveTurn();
-    if (!hasActiveTurn && this.host.state.appState.loopLifecycleEvents === true) {
-      this.host.setAppState({ isCompacting: false });
-      this.host.streamingUI.resumeContinuation(sendQueued);
-      this.host.handlePromptPredictionIdle?.();
-      return;
-    }
-    if (!hasActiveTurn && this.host.state.scheduledCompaction === undefined && !this.host.state.queuedMessageDispatchPending) {
-      const next = this.host.shiftQueuedMessage();
-      if (next !== undefined) {
-        this.host.state.queuedMessageDispatchPending = true;
-      }
-      this.host.setAppState({
-        isCompacting: false,
-        streamingPhase: 'idle',
-      });
-      this.host.resetLivePane();
-      if (next !== undefined) {
-        setTimeout(() => {
-          this.host.state.queuedMessageDispatchPending = false;
-          sendQueued(next);
-        }, 0);
-      }
-    } else {
-      this.host.setAppState({ isCompacting: false });
-    }
+    this.host.setAppState({ isCompacting: false });
+    if (hasActiveTurn) return;
+    this.host.streamingUI.resumeContinuation(sendQueued);
+    this.host.handlePromptPredictionIdle?.();
   }
 
   private handleBackgroundTaskEvent(

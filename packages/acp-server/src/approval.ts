@@ -111,7 +111,7 @@ function mapPlanReviewOptionId(
   return { decision: 'error', error: 'invalid_option' };
 }
 
-export function buildPermissionToolCallUpdate(req: ApprovalRequest): ToolCallUpdate {
+export function buildPermissionToolCallUpdate(req: ApprovalRequest, subagentName?: string): ToolCallUpdate {
   const rawId = req.toolCallId ?? req.toolName;
   const toolCallId = req.turnId !== undefined ? acpToolCallId(req.turnId, rawId) : rawId;
   const { display } = req;
@@ -125,6 +125,9 @@ export function buildPermissionToolCallUpdate(req: ApprovalRequest): ToolCallUpd
     if (display.cwd !== undefined) {
       content.push({ type: 'content', content: { type: 'text', text: `Working directory\n${display.cwd}` } });
     }
+  }
+  if (subagentName !== undefined) {
+    content.push({ type: 'content', content: { type: 'text', text: `sub agent · ${subagentName}` } });
   }
   const review = req.approvalDetail;
   const prompt = review === undefined

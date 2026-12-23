@@ -123,6 +123,26 @@ describe('WorkspaceSelectorComponent on the new host', () => {
       click('Team 8'),
     ], 5);
     expect(picked).toEqual(['Team 8 personal:Team 8']);
+
+    const directPicked: string[] = [];
+    const direct = Object.assign(selector(MANY, (chosen) => directPicked.push(chosen), 5), {
+      handleMouse: () => undefined,
+    });
+    const screen = await showOnDomHost(direct, { width: 80 });
+    try {
+      pastClickGuard(screen);
+      pointer(35, 'Team 6')(screen);
+      await screen.vt.waitForRender();
+      expect(screen.vt.getViewport().find((row) => row.includes('Team 6'))).toContain('❯ Team 6');
+      wheel('Team 6', true)(screen);
+      await screen.vt.waitForRender();
+      expect(screen.vt.getViewport().join('\n')).toContain('Team 11');
+      click('Team 11')(screen);
+      await screen.vt.waitForRender();
+      expect(directPicked).toEqual(['Team 11 personal:Team 11']);
+    } finally {
+      screen.state.ui.stop();
+    }
   });
 
   it('warns on a click on a disabled workspace, as the lines did', async () => {

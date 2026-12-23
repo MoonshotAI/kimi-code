@@ -18,7 +18,7 @@ selfTest('closeAuthorizationPage', {
         kimi.pluginMarketplace({ plugins: [publishPlugin(kimi, { id: 'tracker-kit', displayName: 'Tracker Kit', apps: { tracker: mcp('tracker') } })] });
         model.script(say('Not connected yet.'));
         await product.signIn();
-        await product.installPlugin('Tracker Kit');
+        await product.installPlugin('Tracker Kit', { asksToAuthorize: 'tracker' });
         await product.closeAuthorizationPage('tracker');
         await product.newSession();
         await product.send('What can the tracker do?');
@@ -34,7 +34,7 @@ selfTest('closeAuthorizationPage', {
       run: async ({ product, kimi, mcp }) => {
         kimi.pluginMarketplace({ plugins: [publishPlugin(kimi, { id: 'tracker-kit', displayName: 'Tracker Kit', apps: { tracker: mcp('tracker') } })] });
         await product.signIn();
-        await product.installPlugin('Tracker Kit');
+        await product.installPlugin('Tracker Kit', { asksToAuthorize: 'tracker' });
         await expect(product.closeAuthorizationPage('docs')).rejects.toThrow(/^closeAuthorizationPage\(\) expected "Authorize docs", but the browser shows \["Authorize tracker"\]\./);
         await product.closeAuthorizationPage('tracker');
       },

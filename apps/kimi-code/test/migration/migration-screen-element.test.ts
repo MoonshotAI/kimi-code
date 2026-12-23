@@ -242,6 +242,7 @@ describe('MigrationScreenComponent on the new host', () => {
       [false, true].map(async (asElements) => {
         const picked: string[] = [];
         const screenComponent = migration((value) => picked.push(value));
+        if (asElements) Object.assign(screenComponent, { handleMouse: () => undefined });
         const screen = await showOnDomHost(asElements ? screenComponent : asLines(screenComponent), {
           width: 100,
           height: 40,

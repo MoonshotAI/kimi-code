@@ -10,11 +10,15 @@ import {
 import {
   Box,
   DOM_ELEMENT,
+  renderElementToAnsiLines,
   Span,
+  spansFromAnsi,
   TextBlock,
   themeColor,
   type DomComponent,
+  type Element,
   type SpanStyle,
+  type TuiWheelEvent,
 } from '@moonshot-ai/pi-tui/dom';
 import {
   DockSection,
@@ -42,14 +46,19 @@ import {
   fadeUnlessFocused,
   indented,
   indentedLine,
-  rowRegions,
-  ruledFrame,
+  keepScrollbarOffText,
+  listView,
+  PointerPressTracker,
+  revealRow,
+  RULED_FRAME_STYLE,
   showPointer,
   singleLine,
   span,
   wrapped,
   wrappedText,
 } from './dialog-elements';
+import { scrollingFrame } from './form-elements';
+import { KeyHints } from './key-hints';
 
 export interface ChoiceOption {
   readonly value: string;
@@ -108,11 +117,15 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
   private readonly opts: ChoicePickerOptions;
   private readonly list: SearchableList<ChoiceOption>;
   private readonly shownAt = Date.now();
+  private readonly pressTracker = new PointerPressTracker();
   private choiceRegions: readonly MouseRowRegion[] = [];
   private isFocused = false;
   private elements: PickerElements | undefined;
 
-  constructor(opts: ChoicePickerOptions) {
+  constructor(
+    opts: ChoicePickerOptions,
+    private readonly onSelectionChange?: () => void,
+  ) {
     this.opts = opts;
     const initialIdx = opts.options.findIndex(
       (o) => o.value === (opts.initialValue ?? opts.currentValue),
@@ -143,7 +156,9 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
   }
 
   handleInput(data: string): void {
+    const before = this.selectedValue();
     this.applyInput(data);
+    if (this.selectedValue() !== before) this.onSelectionChange?.();
     this.updateElements();
   }
 
@@ -182,9 +197,20 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
     this.list.handleKey(data);
   }
 
+  turnWheel(deltaY: number): void {
+    const view = this.list.view();
+    if (view.page.pageCount > 1 && deltaY !== 0) {
+      const before = this.selectedValue();
+      if (deltaY < 0) this.list.pageUp();
+      else this.list.pageDown();
+      if (this.selectedValue() !== before) this.onSelectionChange?.();
+      this.updateElements();
+    }
+  }
+
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
     if (!this.focused) return focusOnUnfocusedMouse(event);
-    const elements = this.elements;
+    if (this.elements?.origin?.isConnected === true) return undefined;
     const result =
       event.type === 'wheel'
         ? handleSearchableListWheel(this.list, event)
@@ -192,8 +218,7 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
             event,
             focused: this.focused,
             shownAt: this.shownAt,
-            regions:
-              elements?.origin?.isConnected === true ? rowRegions(elements.rows.children, elements.origin, elements.firstRow) : this.choiceRegions,
+            regions: this.choiceRegions,
             activate: (chosen) => {
               this.opts.onSelect(chosen.value);
             },
@@ -318,8 +343,10 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
   [DOM_ELEMENT](): Box {
     const elements = this.ensureElements();
     if (elements.root === undefined) {
-      const root = ruledFrame();
-      root.append(elements.head, elements.foot);
+      const root = scrollingFrame(RULED_FRAME_STYLE);
+      root.append(...elements.head.children, ...elements.foot.children);
+      this.pressTracker.watch(root);
+      root.addEventListener('wheel', (event) => this.onDomWheel(event));
       elements.root = root;
       elements.origin = root;
       this.updateElements();
@@ -337,11 +364,24 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
     return this.ensureElements().foot;
   }
 
+  consumeLayoutChange(): boolean {
+    const root = this.elements?.root;
+    if (root?.isConnected !== true || !keepScrollbarOffText(root)) return false;
+    this.updateElements();
+    return true;
+  }
+
   setHintSuffix(hintSuffix: string): void {
     const elements = this.ensureElements();
     if (elements.hintSuffix === hintSuffix) return;
     elements.hintSuffix = hintSuffix;
     this.updateElements();
+  }
+
+  private onDomWheel(event: TuiWheelEvent): void {
+    if (event.defaultPrevented || !this.isFocused || event.deltaY === 0) return;
+    event.preventDefault();
+    this.turnWheel(event.deltaY);
   }
 
   private ensureElements(): PickerElements {
@@ -357,7 +397,7 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
       foot: new Box(),
       hints: new Box(),
       notice: new Box(),
-      rows: new Box(),
+      rows: listView(),
       searchHint,
       search,
       query,
@@ -370,6 +410,10 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
       hintSuffix: '',
       firstRow: 0,
     };
+    this.pressTracker.watch(elements.head);
+    const onWheel = (event: TuiWheelEvent): void => this.onDomWheel(event);
+    elements.head.addEventListener('wheel', onWheel);
+    elements.foot.addEventListener('wheel', onWheel);
     elements.notice.append(...this.noticeElements());
     elements.head.append(
       indented(1, title),
@@ -401,12 +445,14 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
     elements.search.hidden = !searchable || query.length === 0;
     elements.query.textContent = query;
     elements.noMatches.hidden = items.length > 0;
+    elements.rows.hidden = !elements.noMatches.hidden;
     const shown = items.slice(page.start, page.end);
     if (elements.options.length !== shown.length || elements.options.some((row, offset) => row.option !== shown[offset])) {
       elements.options = shown.map((option) => this.optionRow(option));
       elements.rows.replaceChildren(...elements.options.map((row) => row.element));
     }
     elements.options.forEach((row, offset) => showSelected(row, page.start + offset === selectedIndex));
+    revealRow(elements.options[selectedIndex - page.start]?.element);
     elements.firstRow = page.start;
     elements.page.hidden = page.pageCount <= 1;
     elements.page.textContent = `Page ${String(page.page + 1)}/${String(page.pageCount)}`;
@@ -414,7 +460,7 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
   }
 
   private hintElements(hint: string): Box[] {
-    return hint.split(/\r?\n/).map((line) => indented(1, singleLine(line, { color: themeColor('textMuted') })));
+    return hint.split(/\r?\n/).map((line) => new KeyHints('textMuted', { paddingLeft: 1 }, line).element);
   }
 
   private noticeElements(): Box[] {
@@ -441,6 +487,19 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
     return [blankRow(), ...notice.split(/\r?\n/).flatMap((line) => wrappedText(1, line, tone))];
   }
 
+  private selectOptionRow(row: OptionRow): void {
+    const elements = this.elements;
+    if (elements === undefined) return;
+    const offset = elements.options.indexOf(row);
+    if (offset < 0) return;
+    const index = elements.firstRow + offset;
+    if (this.list.view().selectedIndex === index) return;
+    const before = this.selectedValue();
+    this.list.moveTo(index);
+    if (this.selectedValue() !== before) this.onSelectionChange?.();
+    this.updateElements();
+  }
+
   private optionRow(option: ChoiceOption): OptionRow {
     const { line, pointer, label } = choiceLine(option.label);
     if (option.value === this.opts.currentValue) {
@@ -450,7 +509,16 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
     element.append(line);
     const description = wrapped(option.description ?? '', 'textMuted');
     if (description !== undefined) element.append(indented(4, description));
-    return { element, option, pointer, label, description };
+    const row: OptionRow = { element, option, pointer, label, description };
+    this.pressTracker.bind(element, {
+      active: () => this.isFocused,
+      shownAt: this.shownAt,
+      select: () => this.selectOptionRow(row),
+      activate: () => {
+        this.opts.onSelect(option.value);
+      },
+    });
+    return row;
   }
 }
 
@@ -497,6 +565,7 @@ function optionLabelSpanStyle(option: ChoiceOption, selected: boolean): SpanStyl
 
 export interface ChoicePreview {
   render(value: string, width: number): readonly string[];
+  elements?(value: string, width: number): readonly Element[];
   invalidate(): void;
   dispose(): void;
 }
@@ -509,15 +578,23 @@ export interface PreviewChoicePickerOptions extends ChoicePickerOptions {
 }
 
 const PREVIEW_LABEL = [' Preview', ''] as const;
+const DEFAULT_PREVIEW_WIDTH = 80;
 
 export class PreviewChoicePickerComponent extends DockSection implements Focusable {
   private readonly picker: ChoicePickerComponent;
   private headPart: Box | undefined;
+  private bodyPart: Box | undefined;
   private footPart: Box | undefined;
+  private bodyKey = '';
+  private bodyGeneration = 0;
+  private bodyPalette = currentTheme.palette;
 
   constructor(private readonly opts: PreviewChoicePickerOptions) {
     super(opts.layout);
-    this.picker = new ChoicePickerComponent(opts);
+    this.picker = new ChoicePickerComponent(opts, () => {
+      this.scrollBodyToTop();
+      this.syncBody();
+    });
   }
 
   get focused(): boolean {
@@ -534,10 +611,14 @@ export class PreviewChoicePickerComponent extends DockSection implements Focusab
     if (scrollPreview !== undefined) {
       if (matchesKey(data, Key.pageUp) || matchesKey(data, Key.left)) {
         scrollPreview(-1);
+        this.bodyGeneration += 1;
+        this.syncBody();
         return;
       }
       if (matchesKey(data, Key.pageDown) || matchesKey(data, Key.right)) {
         scrollPreview(1);
+        this.bodyGeneration += 1;
+        this.syncBody();
         return;
       }
     }
@@ -554,11 +635,19 @@ export class PreviewChoicePickerComponent extends DockSection implements Focusab
     super.invalidate();
     this.picker.invalidate();
     this.opts.preview.invalidate();
+    this.bodyGeneration += 1;
+    this.syncBody();
   }
 
   override consumeOverflowChange(): boolean {
-    const changed = super.consumeOverflowChange();
-    if (changed && this.headPart?.isConnected === true) {
+    let changed = super.consumeOverflowChange();
+    if (this.bodyPalette !== currentTheme.palette) {
+      this.bodyPalette = currentTheme.palette;
+      this.opts.preview.invalidate();
+      this.bodyGeneration += 1;
+    }
+    if (this.syncBody()) changed = true;
+    if (this.headPart?.isConnected === true) {
       this.picker.setHintSuffix(this.hintSuffix(this.headPart.getBoundingClientRect().width));
     }
     return changed;
@@ -589,9 +678,14 @@ export class PreviewChoicePickerComponent extends DockSection implements Focusab
   }
 
   protected override partElement(part: DockPart): (() => Box) | undefined {
-    if (part === 'head') return () => this.headPartElement();
-    if (part === 'foot') return () => this.footPartElement();
-    return undefined;
+    switch (part) {
+      case 'head':
+        return () => this.headPartElement();
+      case 'body':
+        return () => this.bodyPartElement();
+      case 'foot':
+        return () => this.footPartElement();
+    }
   }
 
   private headPartElement(): Box {
@@ -602,9 +696,24 @@ export class PreviewChoicePickerComponent extends DockSection implements Focusab
       indentedLine(this.opts.previewLabel ?? PREVIEW_LABEL[0], { color: themeColor('textMuted') }),
       blankRow(),
     );
+    part.addEventListener('wheel', (event) => {
+      if (event.defaultPrevented || !this.focused || event.deltaY === 0) return;
+      event.preventDefault();
+      this.picker.turnWheel(event.deltaY);
+    });
     this.headPart = part;
     this.picker.setHintSuffix(this.hintSuffix(undefined));
     this.fadeParts();
+    return part;
+  }
+
+  private bodyPartElement(): Box {
+    const part = new Box();
+    part.style.paddingBottom = 1;
+    this.bodyPart = part;
+    this.bodyKey = '';
+    this.fadeParts();
+    this.syncBody();
     return part;
   }
 
@@ -617,8 +726,43 @@ export class PreviewChoicePickerComponent extends DockSection implements Focusab
     return part;
   }
 
+  private syncBody(): boolean {
+    const part = this.bodyPart;
+    if (part === undefined) return false;
+    const laidOutWidth = part.getBoundingClientRect().width;
+    const width = laidOutWidth > 0 ? laidOutWidth : DEFAULT_PREVIEW_WIDTH;
+    const value = this.picker.selectedValue();
+    const key = `${String(this.bodyGeneration)}\t${String(laidOutWidth)}\t${value ?? ''}`;
+    if (key === this.bodyKey) return false;
+    this.bodyKey = key;
+    const { preview, options } = this.opts;
+    let shownElements: readonly Element[] = [];
+    let tallestRows = 0;
+    for (const option of options) {
+      if (option.value === value) {
+        shownElements = renderPreviewElements(preview, option.value, width);
+        tallestRows = Math.max(tallestRows, measureElementsHeight(shownElements, width));
+      } else if (preview.elements !== undefined) {
+        tallestRows = Math.max(
+          tallestRows,
+          measureElementsHeight(preview.elements(option.value, width), width),
+        );
+      } else {
+        tallestRows = Math.max(tallestRows, preview.render(option.value, width).length);
+      }
+    }
+    if (value !== undefined && shownElements.length === 0 && !options.some((opt) => opt.value === value)) {
+      shownElements = renderPreviewElements(preview, value, width);
+      tallestRows = Math.max(tallestRows, measureElementsHeight(shownElements, width));
+    }
+    part.style.minHeight = tallestRows + 1;
+    part.replaceChildren(...shownElements);
+    return true;
+  }
+
   private fadeParts(): void {
     if (this.headPart !== undefined) fadeUnlessFocused(this.headPart, this.focused);
+    if (this.bodyPart !== undefined) fadeUnlessFocused(this.bodyPart, this.focused);
     if (this.footPart !== undefined) fadeUnlessFocused(this.footPart, this.focused);
   }
 
@@ -644,7 +788,10 @@ export class PreviewChoicePickerComponent extends DockSection implements Focusab
   private showingNewChoiceFromTop<T>(action: () => T): T {
     const shown = this.picker.selectedValue();
     const result = action();
-    if (this.picker.selectedValue() !== shown) this.scrollBodyToTop();
+    if (this.picker.selectedValue() !== shown) {
+      this.scrollBodyToTop();
+      this.syncBody();
+    }
     return result;
   }
 
@@ -660,6 +807,29 @@ export class PreviewChoicePickerComponent extends DockSection implements Focusab
     const finished = lines.map((line) => truncateToWidth(line, width));
     return this.focused ? finished : finished.map((line) => currentTheme.fade(line));
   }
+}
+
+function renderPreviewElements(
+  preview: ChoicePreview,
+  value: string,
+  width: number,
+): readonly Element[] {
+  if (preview.elements !== undefined) return preview.elements(value, width);
+  return preview.render(value, width).map(fallbackPreviewLineElement);
+}
+
+function fallbackPreviewLineElement(line: string): Element {
+  if (line.length === 0) return blankRow();
+  const block = singleLine('');
+  block.append(...spansFromAnsi(line));
+  return block;
+}
+
+function measureElementsHeight(elements: readonly Element[], width: number): number {
+  if (elements.length === 0) return 0;
+  const box = new Box();
+  box.append(...elements);
+  return renderElementToAnsiLines(box, width).length;
 }
 
 function optionLabelStyle(

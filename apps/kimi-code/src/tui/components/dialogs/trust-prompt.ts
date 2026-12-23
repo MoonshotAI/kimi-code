@@ -11,21 +11,24 @@ import type { WorkspaceTrustInfo } from '@moonshot-ai/kimi-code-sdk';
 
 import { SELECT_POINTER } from '#/tui/constant/symbols';
 import { currentTheme, type ColorToken } from '#/tui/theme';
+import { focusOnUnfocusedMouse, handleSelectableListMouse } from '#/tui/utils/mouse-hit-test';
 import { pageView, type PageView } from '#/tui/utils/paging';
-import { isSettlingClick } from '#/tui/utils/terminal-focus';
 
 import {
   blankRow,
   choiceLine,
+  type ChoiceLine,
   ElementDialog,
   indented,
+  multiLine,
+  PointerPressTracker,
   ruledFrame,
   showChoice,
   showText,
   singleLine,
   wrappedText,
-  type ChoiceLine,
 } from './dialog-elements';
+import { hintRows, KeyHints } from './key-hints';
 
 export type TrustPromptChoice = 'trust' | 'distrust';
 
@@ -52,6 +55,7 @@ const HEADER_ROWS = 4;
 type DisclosureRow = { readonly text: string; readonly indent: number; readonly tone: ColorToken } | undefined;
 
 interface Paging {
+  readonly headerRows: number;
   readonly canConfirm: boolean;
   readonly bodyRows: number;
   readonly pageSize: number;
@@ -63,6 +67,7 @@ interface PromptElements {
   readonly title: Box;
   readonly enlarge: Box;
   readonly full: Box;
+  readonly hint: Box;
   readonly body: ScrollView;
   readonly content: Box;
   readonly spacer: Box;
@@ -78,13 +83,14 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
   private canConfirm = true;
   private optionRows: readonly number[] = [];
   private readonly shownAt = Date.now();
+  private readonly press = new PointerPressTracker();
   private laidOut: { readonly width: number; readonly rows: number; readonly bodyRows: number } | undefined;
 
   constructor(private readonly opts: TrustPromptOptions) {
     super();
   }
 
-  consumeLayoutChange(): boolean {
+  override consumeLayoutChange(): boolean {
     const elements = this.elements;
     if (elements?.root.isConnected !== true) return false;
     const previous = this.laidOut;
@@ -123,36 +129,25 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
   }
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-    const result = this.applyMouse(event);
+    if (this.elements?.root.isConnected === true) {
+      return this.focused ? undefined : focusOnUnfocusedMouse(event);
+    }
+    const result = handleSelectableListMouse({
+      event,
+      focused: this.focused,
+      shownAt: this.shownAt,
+      regions: this.optionRows.map((row, index) => ({ start: row, end: row + 1, index })),
+      select: (index) => {
+        const changed = this.selectedIndex !== index;
+        this.selectedIndex = index;
+        return changed;
+      },
+      activate: (index) => {
+        if (this.confirmable()) this.opts.onSelect(OPTIONS[index]!.value);
+      },
+    });
     this.updateElements();
     return result;
-  }
-
-  private applyMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-    if (!this.focused) {
-      if (event.type === 'press') return { handled: true };
-      if (event.type === 'click') return { handled: true, focus: true };
-      return undefined;
-    }
-    if (event.type === 'move') {
-      const index = this.shownOptionRows().indexOf(event.y);
-      if (index === -1) return undefined;
-      const changed = this.selectedIndex !== index;
-      this.selectedIndex = index;
-      return { handled: true, render: changed };
-    }
-    if (event.button !== 'left') return undefined;
-    const index = this.shownOptionRows().indexOf(event.y);
-    if (index === -1) return undefined;
-    if (event.type === 'press') {
-      this.selectedIndex = index;
-      return { handled: true, render: true };
-    }
-    if (event.type === 'click' && this.confirmable() && !isSettlingClick(this.shownAt)) {
-      this.selectedIndex = index;
-      this.opts.onSelect(OPTIONS[index]!.value);
-    }
-    return { handled: true };
   }
 
   render(width: number): string[] {
@@ -201,12 +196,13 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
     return Math.max(0, Math.floor(this.opts.getAvailableRows?.() ?? Infinity));
   }
 
-  private pagingFor(bodyRows: number, footerRows: number): Paging {
+  private pagingFor(bodyRows: number, footerRows: number, headerRows = HEADER_ROWS): Paging {
     const availableRows = this.availableRows();
-    const needsPaging = HEADER_ROWS + bodyRows + footerRows > availableRows;
-    const pageSize = needsPaging ? availableRows - HEADER_ROWS - footerRows - 1 : bodyRows;
+    const needsPaging = headerRows + bodyRows + footerRows > availableRows;
+    const pageSize = needsPaging ? availableRows - headerRows - footerRows - 1 : bodyRows;
     return {
-      canConfirm: HEADER_ROWS + footerRows + 2 <= availableRows,
+      headerRows,
+      canConfirm: headerRows + footerRows + 2 <= availableRows,
       bodyRows,
       pageSize,
       page: pageView(bodyRows, this.disclosureIndex, pageSize),
@@ -216,19 +212,14 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
   private shownPaging(): Paging | undefined {
     if (this.elements?.root.isConnected !== true || this.laidOut === undefined) return undefined;
     const { width, bodyRows } = this.laidOut;
-    return this.pagingFor(bodyRows, this.footerNoteLines(width).length + 1 + OPTIONS.length + 1);
+    const footerRows = this.footerNoteLines(width).length + 1 + OPTIONS.length + 1;
+    const freeRows = this.availableRows() - HEADER_ROWS - footerRows - 2;
+    const moreHintRows = Math.max(0, Math.min(freeRows, hintRows(HINT, width - 1) - 1));
+    return this.pagingFor(bodyRows, footerRows, HEADER_ROWS + moreHintRows);
   }
 
   private confirmable(): boolean {
     return this.shownPaging()?.canConfirm ?? this.canConfirm;
-  }
-
-  private shownOptionRows(): readonly number[] {
-    const elements = this.elements;
-    if (elements?.root.isConnected !== true) return this.optionRows;
-    if (elements.full.hidden) return [];
-    const top = elements.root.getBoundingClientRect().y;
-    return elements.options.map(({ line }) => line.getBoundingClientRect().y - top);
   }
 
   private bodyLines(width: number): string[] {
@@ -326,14 +317,15 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
     );
     const spacer = new Box();
     const body = new ScrollView();
-    body.style.scrollbarWidth = 'none';
+    body.style.overflowY = 'hidden';
     body.append(content, spacer);
     const pageNote = singleLine('', { color: themeColor('textMuted') });
     const options = OPTIONS.map(({ label }) => choiceLine(label));
     const full = new Box();
+    const hint = new KeyHints('textMuted', { paddingLeft: 1 }, HINT).element;
     const pageRow = indented(1, pageNote);
     full.append(
-      indented(1, singleLine(HINT, { color: themeColor('textMuted') })),
+      hint,
       blankRow(),
       body,
       pageRow,
@@ -344,8 +336,9 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
     const elements: PromptElements = {
       root: ruledFrame(),
       title: indented(1, singleLine(TITLE, { color: themeColor('primary'), bold: true })),
-      enlarge: indented(1, singleLine(ENLARGE)),
+      enlarge: indented(1, multiLine(ENLARGE)),
       full,
+      hint,
       body,
       content,
       spacer,
@@ -354,6 +347,22 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
       options,
     };
     elements.root.append(elements.title, elements.enlarge, full);
+    this.press.watch(elements.root);
+    options.forEach((option, index) => {
+      this.press.bind(option.line, {
+        active: () => this.focused && !elements.full.hidden,
+        shownAt: this.shownAt,
+        select: () => {
+          if (this.selectedIndex !== index) {
+            this.selectedIndex = index;
+            this.updateElements();
+          }
+        },
+        activate: () => {
+          if (this.confirmable()) this.opts.onSelect(OPTIONS[index]!.value);
+        },
+      });
+    });
     return elements;
   }
 
@@ -368,6 +377,7 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
     elements.full.hidden = !canConfirm;
     const paged = paging !== undefined && paging.page.pageCount > 1;
     if (paging !== undefined && canConfirm) {
+      elements.hint.style.height = paging.headerRows - HEADER_ROWS + 1;
       this.disclosureIndex = paging.page.start;
       this.disclosurePageSize = paging.pageSize;
     }

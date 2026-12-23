@@ -1,5 +1,6 @@
 import type { IDisposable, TelemetryProperties } from '@moonshot-ai/agent-core-v2';
 import { Emitter } from '@moonshot-ai/agent-core-v2/_base/event';
+import type { ProcessTree } from '@moonshot-ai/agent-core-v2/os/interface/processTree';
 
 import type {
   HostBrowserRun,
@@ -41,7 +42,7 @@ export interface MainHostApi extends RpcSide {
     sessionDeleted(sessionId: string): void;
     log(level: EngineLogLevel, message: string): void;
     serverLog(payload: ServerLogPayload): void;
-    trackedProcesses(pids: readonly number[]): void;
+    trackedProcesses(processes: readonly ProcessTree[]): void;
   };
 }
 
@@ -209,8 +210,8 @@ export function serveEngineBridge(port: RpcPort, controlEnabled: boolean): Engin
     browser,
     attach: (attached) => {
       engine = attached;
-      main.notify('trackedProcesses', attached.trackedProcessIds());
-      return attached.onDidChangeTrackedProcesses(() => main.notify('trackedProcesses', attached.trackedProcessIds()));
+      main.notify('trackedProcesses', attached.trackedProcesses());
+      return attached.onDidChangeTrackedProcesses(() => main.notify('trackedProcesses', attached.trackedProcesses()));
     },
   };
 }

@@ -1,6 +1,7 @@
 import { MessageChannel } from 'node:worker_threads';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Emitter } from '@moonshot-ai/agent-core-v2/_base/event';
+import type { ProcessTree } from '@moonshot-ai/agent-core-v2/os/interface/processTree';
 
 import { createDesktopBrowserHost } from '../../../src/main/browser/browser-host';
 import { runBrowserAutomation } from '../../../src/main/browser/browser-automation';
@@ -41,7 +42,10 @@ function createControl(initial = true): Control {
   };
 }
 
-type FakeEngine = EngineHost & { pids: number[]; changePids(pids: number[]): void; readonly calls: string[] };
+type FakeEngine = EngineHost & { processes: ProcessTree[]; changeProcesses(processes: ProcessTree[]): void; readonly calls: string[] };
+
+const BASH: ProcessTree = { pid: 4101, parentPid: 4000, startedAtMs: 1_000, shell: { path: 'C:\\Git\\bin\\bash.exe', id: 'shell-1' } };
+const MCP: ProcessTree = { pid: 4102, parentPid: 4000, startedAtMs: 2_000 };
 
 function fakeEngine(overrides: Partial<EngineHost> = {}): FakeEngine {
   const changed = new Emitter<void>();
@@ -50,17 +54,17 @@ function fakeEngine(overrides: Partial<EngineHost> = {}): FakeEngine {
     host: '127.0.0.1',
     port: 50123,
     deviceId: 'device-1',
-    pids: [],
+    processes: [],
     calls,
-    changePids(pids: number[]) {
-      engine.pids = pids;
+    changeProcesses(processes: ProcessTree[]) {
+      engine.processes = processes;
       changed.fire();
     },
     recoverHosts: () => { calls.push('recoverHosts'); },
     imageMaxEdgePx: async () => 1568,
     sessionCount: async () => 3,
     wireTelemetry: async () => null,
-    trackedProcessIds: () => engine.pids,
+    trackedProcesses: () => engine.processes,
     onDidChangeTrackedProcesses: (listener: () => void) => changed.event(listener),
     killTrackedProcessesSync: () => { calls.push('killTrackedProcessesSync'); },
     close: async () => { calls.push('close'); },
@@ -86,7 +90,8 @@ function connect(engine: EngineHost = fakeEngine()) {
   const subagentControl = createControl();
   const browser = createDesktopBrowserHost(control, subagentControl);
   const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
-  const killed: number[] = [];
+  const killed: ProcessTree[] = [];
+  const ended: ProcessTree[] = [];
   const deps = {
     browser,
     log,
@@ -94,11 +99,11 @@ function connect(engine: EngineHost = fakeEngine()) {
     onSessionDeleted: vi.fn(),
     serverLog: vi.fn(),
   };
-  const main = serveMainBridge(nodeMessagePort(channel.port1), deps, new TrackedProcessMirror((pid) => killed.push(pid)));
+  const main = serveMainBridge(nodeMessagePort(channel.port1), deps, new TrackedProcessMirror((tree) => killed.push(tree), async (tree) => { ended.push(tree); }));
   const engineSide = serveEngineBridge(nodeMessagePort(channel.port2), control.enabled());
   engineSide.attach(engine);
   const remote = createRemoteEngineHost(main, { host: engine.host, port: engine.port, deviceId: engine.deviceId });
-  return { control, browser, deps, main, engineSide, remote, killed };
+  return { control, browser, deps, main, engineSide, remote, killed, ended };
 }
 
 function subagent(initial: HostBrowserSubagentState) {
@@ -257,16 +262,38 @@ describe('engine host bridge', () => {
 
   it('mirrors the processes the engine tracks and kills them from the main process', async () => {
     const engine = fakeEngine();
-    engine.pids = [4101];
+    engine.processes = [BASH];
     const { remote, killed } = connect(engine);
-    await expect.poll(() => remote.trackedProcessIds()).toEqual([4101]);
+    await expect.poll(() => remote.trackedProcesses()).toEqual([BASH]);
 
-    engine.changePids([4101, 4102]);
-    await expect.poll(() => remote.trackedProcessIds()).toEqual([4101, 4102]);
+    engine.changeProcesses([BASH, MCP]);
+    await expect.poll(() => remote.trackedProcesses()).toEqual([BASH, MCP]);
     remote.killTrackedProcessesSync();
 
-    expect(killed).toEqual([4101, 4102]);
-    expect(remote.trackedProcessIds()).toEqual([]);
+    expect(killed).toEqual([BASH, MCP]);
+    expect(remote.trackedProcesses()).toEqual([]);
+  });
+
+  it('kills the mirrored processes without blocking the main process', async () => {
+    const engine = fakeEngine();
+    engine.processes = [BASH, MCP];
+    const { remote, killed, ended } = connect(engine);
+    await expect.poll(() => remote.trackedProcesses()).toEqual([BASH, MCP]);
+
+    await remote.killTrackedProcesses();
+
+    expect({ killed, ended, left: remote.trackedProcesses() }).toEqual({ killed: [], ended: [BASH, MCP], left: [] });
+  });
+
+  it('still kills a process synchronously while its asynchronous kill is running', () => {
+    const killed: ProcessTree[] = [];
+    const mirror = new TrackedProcessMirror((tree) => killed.push(tree), () => new Promise<void>(() => {}));
+    mirror.update([BASH]);
+
+    void mirror.killAll();
+    mirror.killAllSync();
+
+    expect(killed).toEqual([BASH]);
   });
 
   it('closes the engine and then kills its processes when the main process closes it', async () => {
