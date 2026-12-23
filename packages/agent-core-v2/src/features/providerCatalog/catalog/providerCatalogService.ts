@@ -865,6 +865,7 @@ export class ProviderCatalogService extends Disposable implements IProviderCatal
       attributes: {
         modelAlias: model.id,
         providerType: model.providerType,
+        providerName: model.providerName,
       },
     });
     const resolved = initialized.with(part ?? {});

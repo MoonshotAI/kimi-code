@@ -26,6 +26,7 @@ import {
   type AgentToolResultData,
 } from '#/agent/toolExecutor/toolResult';
 import type { ToolResultSpill } from '#/tool/toolContract';
+import type { ToolResultLimiter } from '@moonshot-ai/core/tool/result-limit';
 
 export type TestNativeToolContext<Input> = Partial<AgentToolContext> & {
   readonly args: Input;
@@ -88,7 +89,6 @@ export interface NativeToolRunResult {
   readonly brief?: string;
   readonly spill?: ToolResultSpill;
   readonly truncated?: boolean;
-  readonly spillExempt?: true;
 }
 
 export async function runNativeTool<Input, TPrepared = AgentToolPrepared>(
@@ -113,7 +113,6 @@ export async function runNativeTool<Input, TPrepared = AgentToolPrepared>(
     ...(typeof fields['brief'] === 'string' ? { brief: fields['brief'] } : {}),
     ...(fields['spill'] !== undefined ? { spill: fields['spill'] } : {}),
     ...(typeof fields['truncated'] === 'boolean' ? { truncated: fields['truncated'] } : {}),
-    ...(fields['spillExempt'] === true ? { spillExempt: true as const } : {}),
   };
 }
 
@@ -152,6 +151,7 @@ export interface StubNativeToolDefinition<Input> {
   readonly description?: string;
   readonly parameters?: Record<string, unknown>;
   readonly deferred?: true;
+  readonly resultLimiter?: ToolResultLimiter;
   readonly approvalRule?: string;
   readonly prepared?: StubNativeToolPrepared | ((args: Input) => StubNativeToolPrepared);
   readonly prepare?: (
@@ -171,6 +171,7 @@ export function stubNativeTool<Input = unknown>(
     description: definition.description ?? definition.name,
     parameters: definition.parameters ?? { type: 'object', properties: {}, additionalProperties: true },
     ...(definition.deferred === true ? { deferred: true } : {}),
+    ...(definition.resultLimiter === undefined ? {} : { resultLimiter: definition.resultLimiter }),
     prepare: (context) => {
       if (definition.prepare !== undefined) return definition.prepare(context);
       const prepared = typeof definition.prepared === 'function'

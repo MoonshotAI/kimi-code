@@ -284,12 +284,13 @@ export function registerSessionsRoutes(
 
       try {
         const touched = workspaceId === undefined ? undefined : await registry.touch(workspaceId);
-        const clientKind = requestClientKind(core, req);
+        const callerKind = requestClientKind(core, req);
+        const clientKind = body.hidden === true ? 'acp' : callerKind;
         const planned =
           body.worktree === undefined
             ? undefined
             : await worktrees.planCreate(
-                touched ?? (await registry.resolveImplicit(workDir, clientKind)),
+                touched ?? (await registry.resolveImplicit(workDir, callerKind)),
                 body.worktree,
               );
         const clientCustom = customSessionMetadata(body.metadata);
@@ -299,7 +300,13 @@ export function registerSessionsRoutes(
             : withStoredSessionWorktree(clientCustom, planned.stored);
         const agentConfig = body.agent_config ?? {};
         const mainAgentBinding = await creationMainAgentBinding(core, agentConfig);
-        const { profile: _profile, model: _model, thinking: _thinking, ...settings } = agentConfig;
+        const {
+          profile: _profile,
+          model: _model,
+          thinking: _thinking,
+          tools,
+          ...settings
+        } = agentConfig;
         const appliesSettings = Object.keys(settings).some((key) => key !== 'tower_base');
         const handle = await core.accessor.get(ISessionManager).create({
           workspaceId: planned?.workspaceId ?? workspaceId,
@@ -312,6 +319,10 @@ export function registerSessionsRoutes(
               await session.accessor.get(ISessionMetadata).update({ custom });
             }
             if (appliesSettings) await applyAgentConfigToSession(session, settings);
+            if (tools === 'none') {
+              const agent = await ensureMainAgent(session);
+              agent.accessor.get(IAgentLoopService).update({ activeToolNames: [] });
+            }
           },
         });
         if (typeof body.title === 'string') {

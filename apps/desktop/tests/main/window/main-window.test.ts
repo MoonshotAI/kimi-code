@@ -1,4 +1,5 @@
 vi.mock('../../../src/main/browser/browser-overlay', () => ({ attachBrowserOverlayWindow: vi.fn() }));
+vi.mock('../../../src/main/browser/browser-toast', () => ({ attachBrowserToastWindow: vi.fn() }));
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 
 import {
@@ -90,6 +91,7 @@ const mocks = vi.hoisted(() => ({
   isLinuxNativeTitleBar: vi.fn(() => false),
   attachBrowserWindow: vi.fn(),
   attachBrowserOverlayWindow: vi.fn(),
+  attachBrowserToastWindow: vi.fn(),
   logInfo: vi.fn(),
   logStartup: vi.fn(),
   startupListeners: [] as Array<(entry: { step: string }) => void>,
@@ -101,6 +103,7 @@ const mocks = vi.hoisted(() => ({
   windows: [] as unknown[],
   focusedWebContents: null as unknown,
   browserOccluded: false,
+  browserOcclusionCapturingFocus: false,
   windowFocused: false,
   contentBounds: { x: 0, y: 0, width: 1280, height: 832 },
 }));
@@ -278,10 +281,17 @@ vi.mock('../../../src/main/app/ui-state', () => ({
   isLinuxNativeTitleBar: mocks.isLinuxNativeTitleBar,
 }));
 vi.mock('../../../src/main/diagnostics/track', () => ({ trackDesktopEvent: mocks.trackDesktopEvent, trySendDesktopEvent: vi.fn() }));
-vi.mock('../../../src/main/browser/browser-view', () => ({ attachBrowserWindow: mocks.attachBrowserWindow, isBrowserOccluded: () => mocks.browserOccluded }));
+vi.mock('../../../src/main/browser/browser-view', () => ({
+  attachBrowserWindow: mocks.attachBrowserWindow,
+  isBrowserOccluded: () => mocks.browserOccluded,
+  isBrowserOcclusionCapturingFocus: () => mocks.browserOcclusionCapturingFocus,
+}));
 vi.mock('../../../src/main/shell/terminal-menu-focus', () => ({ setTerminalMenuFocus: vi.fn(), getTerminalMenuFocus: vi.fn(() => false) }));
 vi.mock('../../../src/main/browser/browser-overlay', () => ({
   attachBrowserOverlayWindow: mocks.attachBrowserOverlayWindow,
+}));
+vi.mock('../../../src/main/browser/browser-toast', () => ({
+  attachBrowserToastWindow: mocks.attachBrowserToastWindow,
 }));
 
 describe('isAppRendererUrl', () => {
@@ -1349,6 +1359,7 @@ describe('main window host view', () => {
     mocks.windows.length = 0;
     mocks.focusedWebContents = null;
     mocks.browserOccluded = false;
+    mocks.browserOcclusionCapturingFocus = false;
     mocks.windowFocused = false;
     mocks.contentBounds = { x: 0, y: 0, width: 1280, height: 832 };
     Object.defineProperty(process, 'resourcesPath', { value: '/tmp/kimi-window-test/resources', configurable: true });
@@ -1459,6 +1470,10 @@ describe('main window host view', () => {
     win.emit('focus');
     expect(win.hostView.webContents.focus).toHaveBeenCalledTimes(1);
     mocks.browserOccluded = true;
+    mocks.browserOcclusionCapturingFocus = false;
+    win.emit('focus');
+    expect(win.hostView.webContents.focus).toHaveBeenCalledTimes(1);
+    mocks.browserOcclusionCapturingFocus = true;
     win.emit('focus');
     expect(win.hostView.webContents.focus).toHaveBeenCalledTimes(2);
   });

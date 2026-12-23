@@ -1,8 +1,8 @@
 import { defineBrowserValidator } from './browser-validator';
 import { Type, type Static } from 'typebox';
 import { BrowserIdSchema } from './browser-schema';
-import { BrowserSiteAutoplaySchema } from './browser-autoplay';
-import { BrowserSiteSoundSchema } from './browser-sound';
+import { BrowserSiteAutoplaySchema, type BrowserSiteAutoplay } from './browser-autoplay';
+import { BrowserSiteSoundSchema, type BrowserSiteSound } from './browser-sound';
 
 export const BROWSER_SITE_PERMISSIONS = ['location', 'camera', 'microphone', 'notifications', 'clipboard', 'clipboardWrite', 'fullscreen', 'midi', 'midiSysex'] as const;
 export const BrowserSitePermissionSchema = Type.Enum(BROWSER_SITE_PERMISSIONS);
@@ -76,6 +76,17 @@ export type BrowserSystemPermissionStates = Static<typeof BrowserSystemPermissio
 export function asBrowserSystemPermissionStates(value: unknown): BrowserSystemPermissionStates | null {
   const states = browserValidators.BrowserSystemPermissionStatesSchema.Parse(value);
   return states === null ? null : [...new Set(states)];
+}
+
+export interface BrowserSiteBridgeMethods {
+  browserGetSites: () => Promise<BrowserSiteInfo[]>;
+  browserGetSite: (url: string) => Promise<BrowserSiteInfo>;
+  browserSetSitePermission: (origin: string, permission: BrowserSitePermission, setting: BrowserSitePermissionSetting) => Promise<BrowserSiteInfo>;
+  browserSetSiteAutoplay: (origin: string, setting: BrowserSiteAutoplay) => Promise<BrowserSiteInfo>;
+  browserSetSiteSound: (origin: string, setting: BrowserSiteSound) => Promise<BrowserSiteInfo>;
+  browserClearSiteData: (origin: string) => Promise<BrowserSiteInfo>;
+  browserGetSystemPermissionStates: () => Promise<BrowserSitePermission[]>;
+  browserOpenSystemPermissionSettings: (permission: BrowserSitePermission) => Promise<void>;
 }
 
 export const browserValidators = {

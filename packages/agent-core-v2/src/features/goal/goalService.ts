@@ -570,7 +570,9 @@ function accountTokenUsage(context: GoalOperationContext, tokenDelta: number, go
   const tokensUsed = state.tokensUsed + Math.max(0, tokenDelta);
   void context.runtime.dispatch(new GoalUpdate({ agentId: context.runtime.agent.agentId, tokensUsed }));
   const next = requireState(context);
-  return blockIfBudgetReached(context, next) ?? toSnapshot(context, next);
+  const snapshot = toSnapshot(context, next);
+  if (!snapshot.budget.tokenBudgetReached && !snapshot.budget.wallClockBudgetReached) return snapshot;
+  return blockIfBudgetReached(context, next);
 }
 
 function incrementGoalTurn(context: GoalOperationContext, goalId?: string): GoalSnapshot | null {

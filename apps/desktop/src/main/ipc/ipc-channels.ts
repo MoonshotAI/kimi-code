@@ -58,6 +58,8 @@ export const IPC = {
   linuxNativeTitleBar: 'kimi:linux-native-titlebar',
   showWindow: 'kimi:show-window',
   hideWindow: 'kimi:hide-window',
+  pluginDebugOpenWindow: 'kimi:plugin-debug-open-window',
+  pluginDebugToggleDevTools: 'kimi:plugin-debug-toggle-devtools',
   selectionContextMenu: 'kimi:selection-context-menu',
   rendererLog: 'kimi:renderer-log',
   startupMilestone: 'kimi:startup-milestone',
@@ -173,6 +175,11 @@ export const IPC = {
   browserOverlayHostConfirm: 'kimi:browser-overlay-host-confirm',
   browserOverlayHostConfirmRequest: 'kimi:browser-overlay-host-confirm-request',
   browserOverlayHostConfirmResult: 'kimi:browser-overlay-host-confirm-result',
+  browserToastSync: 'kimi:browser-toast-sync',
+  browserToastEvent: 'kimi:browser-toast-event',
+  browserToastReady: 'kimi:browser-toast-ready',
+  browserToastConfig: 'kimi:browser-toast-config',
+  browserToastMeasured: 'kimi:browser-toast-measured',
   screenshotCapture: 'kimi:screenshot-capture',
   screenshotCancel: 'kimi:screenshot-cancel',
   screenshotHotkey: 'kimi:screenshot-hotkey',
@@ -212,11 +219,7 @@ export interface WindowsMenuPopupRequest {
   y: number;
 }
 
-export type LaunchActionPayload =
-  | { action: 'new-chat' }
-  | { action: 'open-workspace'; root: string; newChat?: boolean }
-  | { action: 'open-session'; sessionId: string }
-  | { action: 'pr-preview'; pr: number };
+export type { LaunchActionPayload } from '../../shared/launch-action';
 
 export type RendererEventChannel =
   | typeof IPC.failureToast
@@ -242,5 +245,6 @@ export type RendererEventChannel =
   | typeof IPC.browserOverlayDialogAction
   | typeof IPC.browserOverlayDialogClosed
   | typeof IPC.browserOverlayHostConfirm
+  | typeof IPC.browserToastEvent
   | typeof IPC.screenshotHotkey
   | typeof IPC.screenshotHotkeyResult;
