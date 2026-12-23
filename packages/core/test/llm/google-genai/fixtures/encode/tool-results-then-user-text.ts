@@ -69,8 +69,11 @@ export default {
                 parts: undefined,
               },
             },
-            { text: 'Summarize the conversation so far.', thoughtSignature: undefined },
           ],
+        },
+        {
+          role: 'user',
+          parts: [{ text: 'Summarize the conversation so far.', thoughtSignature: undefined }],
         },
       ],
       config: {},

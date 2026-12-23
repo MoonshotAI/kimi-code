@@ -4,6 +4,7 @@ import generationConfig from './generation-config';
 import invalidToolArguments from './invalid-tool-arguments';
 import jsonObject from './json-object';
 import openaiPassthroughBlankPart from './openai-passthrough-blank-part';
+import toolResultsThenUserReminders from './tool-results-then-user-reminders';
 import toolResultsThenUserText from './tool-results-then-user-text';
 
 export const googleGenAIEncodeFixtures = [
@@ -13,5 +14,6 @@ export const googleGenAIEncodeFixtures = [
   invalidToolArguments,
   jsonObject,
   openaiPassthroughBlankPart,
+  toolResultsThenUserReminders,
   toolResultsThenUserText,
 ];
