@@ -1,6 +1,18 @@
 import { computed, watch, type Ref } from 'vue';
 import type { AppProjectDetail, AppProjectThread, AppSession } from '@moonshot-ai/app-core/api';
+import { getStandaloneMainViewRoute } from '../client/sessionRoute';
 import { projectsStore } from '../stores/projects';
+import { sessionShellStore } from '../stores/sessionShell';
+
+export function useProjectsHubNavigation() {
+  const projectsHubOpen = computed(() => sessionShellStore().mainView === 'projects');
+
+  function openProjectsHub(): void {
+    getStandaloneMainViewRoute()?.open('projects');
+  }
+
+  return { projectsHubOpen, openProjectsHub };
+}
 
 export function useProject(activeSession: Ref<AppSession | undefined>) {
   const store = projectsStore();
