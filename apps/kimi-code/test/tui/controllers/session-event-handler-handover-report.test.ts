@@ -8,11 +8,13 @@ function makeHarness() {
   const appendTranscriptEntry = vi.fn();
   const showStatus = vi.fn();
   const showNotice = vi.fn();
+  const setAppState = vi.fn();
   const patchLivePane = vi.fn();
   const host = {
     appendTranscriptEntry,
     showStatus,
     showNotice,
+    setAppState,
     patchLivePane,
     streamingUI: {
       timeline: { outputEnded: vi.fn() },
@@ -25,12 +27,12 @@ function makeHarness() {
     handleSessionWarning(event: WarningEvent): void;
   };
   Object.defineProperty(handler, 'host', { value: host, writable: true });
-  return { handler, appendTranscriptEntry, showStatus, showNotice, patchLivePane };
+  return { handler, appendTranscriptEntry, showStatus, showNotice, setAppState, patchLivePane };
 }
 
 describe('handover structured report session warning rendering', () => {
   it('renders code-generated handover report as markdown in transcript without Warning prefix', () => {
-    const { handler, appendTranscriptEntry, showStatus, patchLivePane } = makeHarness();
+    const { handler, appendTranscriptEntry, showStatus, setAppState, patchLivePane } = makeHarness();
     handler.handleSessionWarning({
       type: 'warning',
       code: 'tower.handover_report',
@@ -53,10 +55,11 @@ describe('handover structured report session warning rendering', () => {
       pendingApproval: null,
       pendingQuestion: null,
     });
+    expect(setAppState).toHaveBeenCalledWith({ towerHandoverActive: false });
   });
 
   it('renders handover started warning as persistent notice card instead of warning toast', () => {
-    const { handler, appendTranscriptEntry, showStatus, showNotice } = makeHarness();
+    const { handler, appendTranscriptEntry, showStatus, showNotice, setAppState } = makeHarness();
     handler.handleSessionWarning({
       type: 'warning',
       code: 'tower.handover_started',
@@ -67,14 +70,16 @@ describe('handover structured report session warning rendering', () => {
       '交接状态已开启（Handover active）',
       '截止 2031-01-01T08:00:00.000Z（约 8 小时），主控权限已切到 Never Ask。',
     );
+    expect(setAppState).toHaveBeenCalledWith({ towerHandoverActive: true });
     expect(showStatus).not.toHaveBeenCalled();
     expect(appendTranscriptEntry).not.toHaveBeenCalled();
   });
 
   it('keeps ordinary warnings on the status toast path', () => {
-    const { handler, appendTranscriptEntry, showStatus, showNotice } = makeHarness();
+    const { handler, appendTranscriptEntry, showStatus, showNotice, setAppState } = makeHarness();
     handler.handleSessionWarning({ type: 'warning', code: 'other', message: 'some warning' });
     expect(showStatus).toHaveBeenCalledWith('Warning: some warning', 'warning');
+    expect(setAppState).not.toHaveBeenCalled();
     expect(showNotice).not.toHaveBeenCalled();
     expect(appendTranscriptEntry).not.toHaveBeenCalled();
   });

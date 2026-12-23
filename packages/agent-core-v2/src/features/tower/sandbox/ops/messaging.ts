@@ -215,11 +215,7 @@ export class TowerReviewOp implements AgentCoreTool<TowerReviewInput> {
         if (pending.length > 0) {
           const reviewLabel = args.status === 'clean' ? 'a clean review' : 'a merge-approved review';
           throw new TowerProtocolError(
-<<<<<<< HEAD
-            `cannot submit a clean review for "${args.target}" while ${String(pending.length)} background task(s) are still running (${pending.join('; ')}) — wait for verification tasks to finish (TaskOutput with a positive timeout) and confirm their exit codes, or stop tasks you no longer need (TaskStop), then retry tower.review`,
-=======
-            `cannot submit ${reviewLabel} for "${args.target}" while ${String(pending.length)} background task(s) are still running (${pending.join('; ')}) — wait for verification tasks to finish (WaitFor / TaskOutput) and confirm their exit codes, or stop tasks you no longer need (TaskStop), then retry tower.review`,
->>>>>>> 5f615fdbf (fix(tower): harden handover lifecycle guards and collection prompts)
+            `cannot submit ${reviewLabel} for "${args.target}" while ${String(pending.length)} background task(s) are still running (${pending.join('; ')}) — wait for verification tasks to finish (TaskOutput with a positive timeout) and confirm their exit codes, or stop tasks you no longer need (TaskStop), then retry tower.review`,
           );
         }
       }

@@ -5660,6 +5660,53 @@ describe('AgentTowerService', () => {
       }
     });
 
+    it('vetoes AskUserQuestion by tower hook during active handover even when permission is not auto', async () => {
+      const { repo, tower } = await setupHandover(2, baseTime);
+      try {
+        mode = 'yolo';
+        const during = await fire(hookContext([toolCall('AskUserQuestion', 'call_ask_during')]));
+        expect(during).toEqual({
+          kind: 'deny',
+          result: {
+            output: expect.stringContaining('AskUserQuestion is disabled during handover'),
+            isError: true,
+          },
+        });
+
+        tower.syncHandoverState?.(undefined);
+        expect(await fire(hookContext([toolCall('AskUserQuestion', 'call_ask_after')]))).toBeUndefined();
+      } finally {
+        await rm(repo, { recursive: true, force: true });
+      }
+    });
+
+    it('reports and announces the target restored mode when setMode applies asynchronously', async () => {
+      const { repo, tower } = await setupHandover(2, baseTime);
+      try {
+        const perm = ix.get(IAgentPermissionModeService);
+        const spy = vi.spyOn(perm, 'setMode').mockImplementation((next) => {
+          queueMicrotask(() => {
+            mode = next;
+          });
+        });
+        await publishHandoverTurnStart(2, 'normal', { kind: 'user' });
+        await tower.prepareHandoverTurn?.();
+        spy.mockRestore();
+
+        expect(mode).toBe('yolo');
+        const reportMd = await readFile(join(repo, '.tower', 'HANDOVER-REPORT.md'), 'utf8');
+        expect(reportMd).toContain('已恢复为 `yolo`');
+        expect(reportMd).toContain('Ask When Needed');
+        expect(reportMd).not.toContain('当前为 `auto`');
+        const notice = tower.takeHandoverExitNotice?.() ?? '';
+        expect(notice).toContain('to "yolo"');
+        expect(notice).not.toContain('to "auto"');
+        expect(notice).toContain('Ask When Needed');
+      } finally {
+        await rm(repo, { recursive: true, force: true });
+      }
+    });
+
     it('clears the agent self-restart lock when a human speaks even if handover was already stopped', async () => {
       const { repo, store, tower } = await setupHandover(2, baseTime);
       try {

@@ -3884,6 +3884,7 @@ export class KimiTUI {
       planMode: status.planMode,
       swarmMode: status.swarmMode ?? false,
       towerMode: status.towerMode ?? false,
+      towerHandoverActive: status.towerHandover !== undefined,
       contextTokens: status.contextTokens,
       maxContextTokens: status.maxContextTokens,
       contextUsage: status.contextUsage,
@@ -4007,7 +4008,7 @@ export class KimiTUI {
     this.session = undefined;
     this.state.swarmModeEntry = undefined;
     this.harness.setTelemetryContext({ sessionId: null });
-    this.setAppState({ goal: null, environment: undefined });
+    this.setAppState({ goal: null, environment: undefined, towerHandoverActive: false });
     return previous;
   }
 
