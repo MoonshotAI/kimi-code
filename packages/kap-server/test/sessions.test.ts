@@ -1539,7 +1539,7 @@ describe('server-v2 /api/v1/sessions', () => {
       useQuotaResetCard: async () => ({ kind: 'error', message: 'unused' }),
       resolveTokenProvider: () => ({ getAccessToken: async () => 'test-token' }),
       getCachedAccessToken: async () => 'test-token',
-      getTelemetryIdentity: async () => null,
+      resolveIdentity: async () => null,
       getRegion: () => 'mainland-cn',
       getRegionAsync: async () => 'mainland-cn',
     };
