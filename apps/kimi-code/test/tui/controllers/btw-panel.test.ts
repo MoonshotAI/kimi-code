@@ -54,6 +54,7 @@ function makeHarness(terminalRows = 24) {
       skills: [],
       mediaAttachmentIds: [],
       stagingPaths: [],
+      cachedVideos: [],
     }),
     releaseSkillArgumentMedia: vi.fn(),
   };

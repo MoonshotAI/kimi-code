@@ -519,7 +519,7 @@ function settleRunningToolCalls(
   );
 }
 
-function renderThinkingPreview(thinking: string, width: number): string[] {
+function renderThinkingPreview(thinking: string, width: number): readonly string[] {
   const thinkingLines = new Text(currentTheme.fg('textDim', thinking), 0, 0).render(width);
   return thinkingLines.length > THINKING_PREVIEW_LINES
     ? thinkingLines.slice(thinkingLines.length - THINKING_PREVIEW_LINES)
