@@ -13,9 +13,9 @@ let clock = 0;
 function frame(more: Partial<PageSample> = {}): PageSample {
   clock += 16;
   return {
-    document: 1, at: clock, settled: true, placed: true, restless: false, path: '/sessions/a', composer: '', composerTop: 700, covered: false, conversation: true,
-    width: 900, height: 800, inputs: 0, scrollTop: 0, scrollRange: 0, size: more.rows?.at(-1)?.position ?? 0,
-    working: '', waiting: '', queued: [], wheeled: 0, searches: 0, sends: 0, rows: [], areas: [], ...more,
+    document: 1, at: clock, settled: true, placed: true, restless: false, path: '/sessions/a', composer: '', composerTop: 700, covered: false, cover: '', conversation: true,
+    width: 900, outer: 900, height: 800, window: '1280 900', frames: Math.round(clock / 16), acted: 0, commands: 0, inputs: 0, scrollTop: 0, scrollRange: 0, size: more.rows?.at(-1)?.position ?? 0,
+    working: '', waiting: '', queued: [], wheeled: 0, searches: 0, searching: false, sends: 0, rows: [], areas: [], ...more,
   };
 }
 
@@ -23,10 +23,38 @@ const faded = (texts: readonly SampledText[], opacity: number): readonly Sampled
 const area = (name: string, texts: readonly SampledText[], acts = 0): SampledArea => ({ name, acts, left: 0, top: 0, width: 270, texts });
 const sessions = (...titles: readonly string[]): readonly SampledText[] => [...written('Kimi Code'), ...titles.map((text, index) => ({ element: 100 + index, slot: `session-${index}`, text, opacity: 1 }))];
 
+const changes = (text: string): readonly SampledText[] => [...written('Session info'), { element: 50, slot: 'changes', text, opacity: 1 }];
+const lower = (rows: readonly SampledRow[], by: number): readonly SampledRow[] => rows.map((item) => ({ ...item, top: item.top + by, bottom: item.bottom + by }));
+const later = (events: readonly PageSample[], frames: number): readonly PageSample[] => events.map((event) => ({ ...event, at: event.at + frames * 16, frames: event.frames + frames }));
 const asked = [row(1, 'user', 0, 80), row(2, 'assistant', 80, 200)];
 const followed = [...asked, row(3, 'user', 280, 80)];
 
+const page = [area('sidebar', sessions('One')), area('header', written('One')), area('input', written('Send')), area('dock', written('main'))];
+const without = (name: string): readonly SampledArea[] => page.filter((item) => item.name !== name);
+const half = [asked[0]!, row(2, 'assistant', 80, 200, { texts: written('First half.', 'Second half.') })];
+const scrolledUp = (by: number, more: Partial<PageSample> = {}): PageSample => frame({ rows: lower(asked, by), scrollTop: 1500 - by, scrollRange: 1500, ...more });
+const wheeledUp = (): readonly PageSample[] => [scrolledUp(0), scrolledUp(40, { wheeled: -40, inputs: 1, acted: 1, areas: [area('conversation', [], 1)] })];
+const steers = [row(2, 'assistant', 100, 100), row(3, 'user', 200, 80, { key: 'first', text: 'first' }), row(4, 'user', 280, 80, { key: 'second', text: 'second' })];
+const steersPushed = [row(3, 'assistant', 0, 400, { key: 'answer' }), row(4, 'user', 400, 80, { key: 'first', text: 'first' }), row(5, 'user', 480, 80, { key: 'second', text: 'second' })];
+const lastLine = [asked[0]!, row(2, 'assistant', 80, 200, { texts: written('Read it.', 'Last line.') })];
+const lastLineLate = [asked[0]!, row(2, 'assistant', 80, 200, { texts: written('Read it.') })];
+
 const steady: Record<string, readonly PictureEvent[]> = {
+  'a changed file that is committed': ['No changes', '1 file changed', 'No changes'].map((text) => frame({ areas: [area('info', changes(text))] })),
+  'a sidebar the user closed and opened': [frame({ areas: page }), frame({ areas: without('sidebar'), acted: 1 }), frame({ areas: page, acted: 2 })],
+  'a sidebar that leaves a narrow window': [frame({ areas: page }), frame({ areas: without('sidebar'), window: '375 800' }), frame({ areas: page })],
+  'an input that gives way to a question': [frame({ areas: page }), frame({ composer: undefined, areas: [...without('input').slice(0, 2), area('dock', written('Which one?', 'main'))] }), frame({ areas: page })],
+  'a dialog the page opened and closed': [frame({ rows: asked }), frame({ rows: asked, covered: true, cover: 'div.backdrop', areas: [area('popup', written('Update'))] }), frame({ rows: asked })],
+  'a picture the user opened over the conversation': [frame({ rows: asked }), frame({ rows: asked, covered: true, cover: 'div.viewer', acted: 1 }), frame({ rows: asked, acted: 2 })],
+  'an input that makes room for a queued message': [frame({ rows: asked, areas: page }), frame({ rows: asked, areas: page, height: 740, queued: ['next'] }), frame({ rows: asked, areas: page })],
+  'a conversation that is a scrollbar narrower for a while': [frame({ rows: asked }), frame({ rows: asked, width: 885 }), frame({ rows: asked })],
+  'a running reply that starts again after a failed request': [frame({ rows: half, working: 'Working…' }), frame({ rows: [asked[0]!], working: 'Retrying…' }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 40, { texts: written('Another start.') })], working: 'Working…' }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 200, { texts: written('Another start.', 'And end.') })], working: 'Working…' })],
+  'a conversation that is whole when the panel over it is put back': [frame({ rows: lastLine }), frame({ covered: true, conversation: false, acted: 1 }), frame({ rows: lastLine, acted: 2 })],
+  'two steered messages pushed down together': [frame({ rows: steers, working: 'Working…' }), frame({ rows: steersPushed, working: 'Working…', scrollTop: 300, scrollRange: 300 })],
+  'a pointer that moves after a wheel turn': [...wheeledUp(), scrolledUp(40, { wheeled: -40, inputs: 1, acted: 2, areas: [area('conversation', [], 2)] })],
+  'a wheel turn to the end that follows the reply again': [scrolledUp(40), scrolledUp(0, { wheeled: 40, inputs: 1 }), frame({ rows: lower(asked, -200), scrollTop: 1700, scrollRange: 1700, wheeled: 40, inputs: 1 })],
+  'a message that takes over a second to reach the queue on a slow computer': [frame({ rows: asked, working: 'Working…', composer: 'next' }), frame({ rows: asked, working: 'Working…', sends: 1 }), frame({ rows: asked, working: 'Working…', sends: 1, queued: ['next'], at: clock + 1100 })],
+  'a search that moves the conversation as soon as the page draws again': [scrolledUp(0), scrolledUp(0, { searches: 1 }), { ...scrolledUp(300, { searches: 1 }), at: clock + 900 }],
   'a sent message that enters with the working label': [frame({ rows: asked, composer: 'next' }), frame({ rows: followed, working: 'Requesting…' })],
   'a message sent into a running turn that waits in the queue': [frame({ rows: asked, composer: 'next' }), frame({ rows: asked, working: 'Working…', queued: ['next'] })],
   'the first message of a new conversation': [frame({ path: '/', composer: 'first' }), frame({ waiting: 'Starting conversation…', path: '/' }), frame({ working: 'Requesting…' }), frame({ rows: [row(1, 'user', 0, 80)], working: 'Requesting…' })],
@@ -64,7 +92,7 @@ const steady: Record<string, readonly PictureEvent[]> = {
   'older messages in a frame whose messages moved again before it was read': [frame({ rows: [row(16, 'assistant', 0, 600)], size: 16, scrollTop: 7000, scrollRange: 7000 }), frame({ rows: [row(14, 'assistant', 0, 600)], size: 17, scrollTop: 7000, scrollRange: 9000, settled: false, placed: false }), frame({ rows: [row(16, 'assistant', 0, 600)], size: 16, scrollTop: 7000, scrollRange: 7000 })],
   'a wheel turned far whose event arrives after a frame that changed elsewhere': [frame({ rows: [row(16, 'assistant', 0, 600)], size: 16, scrollTop: 7000, scrollRange: 7000 }), frame({ rows: [row(3, 'assistant', 0, 600)], size: 16, scrollTop: 1000, scrollRange: 7000, settled: false }), frame({ rows: [row(3, 'assistant', 0, 600)], size: 16, scrollTop: 1000, scrollRange: 7000, wheeled: -6000, inputs: 1, areas: [area('conversation', [], 1)] })],
   'a steered message pushed down by a long answer that enters above it': [frame({ rows: [row(2, 'assistant', 0, 40), row(3, 'user', 40, 80), row(4, 'user', 120, 80, { key: 'steered', text: 'steer', texts: written('steer') })], working: 'Working…' }), frame({ rows: [row(4, 'assistant', -1000, 1400, { key: 'answer' }), row(5, 'user', 400, 80, { key: 'steered', text: 'steer', texts: written('steer') })], working: 'Working…', scrollTop: 1000, scrollRange: 1000 })],
-  'a jump to the latest message right after a wheel turn': [frame({ rows: asked.map((item) => ({ ...item, top: item.top + 400, bottom: item.bottom + 400 })), scrollTop: 100, scrollRange: 500, wheeled: 0, inputs: 0, areas: [area('conversation', [], 0), area('dock', [], 0)] }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 360, bottom: item.bottom + 360 })), scrollTop: 140, scrollRange: 500, wheeled: 40, inputs: 1, areas: [area('conversation', [], 1), area('dock', [], 0)] }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 200, bottom: item.bottom + 200 })), scrollTop: 300, scrollRange: 500, wheeled: 40, inputs: 1, areas: [area('conversation', [], 1), area('dock', [], 1)] }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 0, bottom: item.bottom + 0 })), scrollTop: 500, scrollRange: 500, wheeled: 40, inputs: 1, areas: [area('conversation', [], 1), area('dock', [], 1)] })],
+  'a jump to the latest message right after a wheel turn': [frame({ rows: asked.map((item) => ({ ...item, top: item.top + 400, bottom: item.bottom + 400 })), scrollTop: 100, scrollRange: 500, wheeled: 0, inputs: 0, areas: [area('conversation', [], 0), area('dock', [], 0)] }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 360, bottom: item.bottom + 360 })), scrollTop: 140, scrollRange: 500, wheeled: 40, inputs: 1, areas: [area('conversation', [], 1), area('dock', [], 0)] }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 200, bottom: item.bottom + 200 })), scrollTop: 300, scrollRange: 500, wheeled: 40, inputs: 1, areas: [area('conversation', [], 1), area('dock', [], 1)], commands: 1 }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 0, bottom: item.bottom + 0 })), scrollTop: 500, scrollRange: 500, wheeled: 40, inputs: 1, areas: [area('conversation', [], 1), area('dock', [], 1)], commands: 1 })],
   'a search that brings an earlier place into view': [frame({ rows: asked, scrollTop: 500, scrollRange: 500 }), frame({ rows: asked, scrollTop: 500, scrollRange: 500, searches: 4 }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 300, bottom: item.bottom + 300 })), scrollTop: 200, scrollRange: 500, searches: 4, at: clock + 900 })],
   'an approval card that fades in again when the panel over it is put back': [frame({ areas: [area('dock', faded(written('Run command?', 'rm a'), 1))], at: clock + 5000 }), frame({ covered: true, conversation: false, areas: [area('panel', written('notes.md'))], at: clock + 5100 }), frame({ areas: [area('dock', [])], at: clock + 5200 }), frame({ areas: [area('dock', faded(written('Run command?', 'rm a'), 0.5))], at: clock + 5216 }), frame({ areas: [area('dock', faded(written('Run command?', 'rm a'), 1))], at: clock + 5232 })],
   'a title that changes once': [frame({ areas: [area('sidebar', sessions('Fix the bug'))] }), frame({ areas: [area('sidebar', sessions('Bug fix'))] })],
@@ -105,6 +133,21 @@ const broken: Record<string, readonly [rule: string, events: readonly PictureEve
   'history that moves while the user reads it': ['jump', [frame({ rows: asked, scrollTop: 100, scrollRange: 500 }), frame({ rows: asked, scrollTop: 100, scrollRange: 510, at: clock + 5000 }), frame({ rows: asked.map((item) => ({ ...item, top: item.top - 90, bottom: item.bottom - 90 })), scrollTop: 190, scrollRange: 510, at: clock + 5016 })]],
   'older messages in a frame where only something else changed before it was read': ['jump', [frame({ rows: [row(16, 'assistant', 0, 600)], size: 16, scrollTop: 7000, scrollRange: 7000 }), frame({ rows: [row(14, 'assistant', 0, 600)], size: 17, scrollTop: 7000, scrollRange: 9000, settled: false }), frame({ rows: [row(16, 'assistant', 0, 600)], size: 16, scrollTop: 7000, scrollRange: 7000 })]],
   'the end pushed down by earlier messages that load above it': ['jump', [frame({ rows: [row(1, 'user', 0, 80, { key: 'a' }), row(2, 'assistant', 80, 200, { key: 'b' })] }), frame({ rows: [row(5, 'user', 200, 80, { key: 'a' }), row(6, 'assistant', 280, 200, { key: 'b' })] })]],
+  'history that jumps soon after a search has found its place': ['jump', [scrolledUp(0), scrolledUp(300, { searches: 1 }), ...later([scrolledUp(300, { searches: 1 }), scrolledUp(700, { searches: 1 })], 30)]],
+  'a sidebar that leaves the page and comes back': ['flash', [frame({ areas: page }), frame({ areas: without('sidebar'), width: 1170, outer: 1170 }), frame({ areas: page })]],
+  'a header that leaves the page and comes back': ['flash', [frame({ areas: page }), frame({ areas: without('header') }), frame({ areas: page })]],
+  'session info that is empty for a frame': ['flash', [frame({ areas: [area('info', changes('No changes'))] }), frame({ areas: [area('info', [])] }), frame({ areas: [area('info', changes('No changes'))] })]],
+  'a sheet over the conversation that nobody opened': ['covered', [frame({ rows: asked }), frame({ rows: asked.map((item) => ({ ...item, content: false })), covered: true, cover: 'div' }), frame({ rows: asked })]],
+  'an input that pushes the conversation up and lets it back': ['resized', [frame({ rows: asked, areas: page }), frame({ rows: lower(asked, -106), areas: page, height: 694, composerTop: 594 }), frame({ rows: asked, areas: page })]],
+  'a conversation that gets narrow and wide again': ['resized', [frame({ rows: asked, areas: page }), frame({ rows: asked, areas: page, width: 600, outer: 600 }), frame({ rows: asked, areas: page })]],
+  'a running reply that leaves and comes back whole': ['reply-gone', [frame({ rows: half, working: 'Working…' }), frame({ rows: [asked[0]!], working: 'Working…' }), frame({ rows: half, working: 'Working…' })]],
+  'a running reply that loses its text and gets it back': ['reply-gone', [frame({ rows: half, working: 'Working…' }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 200, { texts: [] })], working: 'Working…' }), frame({ rows: half, working: 'Working…' })]],
+  'a last line that comes back after the panel over it is gone': ['flash', [frame({ rows: lastLine }), frame({ covered: true, conversation: false, acted: 1 }), frame({ rows: lastLineLate, acted: 2 }), frame({ rows: lastLine, acted: 2 })]],
+  'a steered message pushed further than the reply above it needs': ['jump', [frame({ rows: steers, working: 'Working…' }), frame({ rows: lower(steersPushed, 400), working: 'Working…' })]],
+  'a conversation that leaves its end when a reply is put above a steered message': ['jump', [frame({ rows: steers, working: 'Working…' }), frame({ rows: steersPushed, working: 'Working…', scrollTop: 100, scrollRange: 500 })]],
+  'a jump right after a wheel turn and a moved pointer': ['jump', [...wheeledUp(), scrolledUp(440, { wheeled: -40, inputs: 1, acted: 2, areas: [area('conversation', [], 2)] })]],
+  'a jump right after a wheel turn and a click elsewhere': ['jump', [...wheeledUp(), scrolledUp(440, { wheeled: -40, inputs: 1, acted: 2, areas: [area('conversation', [], 1), area('header', [], 1)] })]],
+  'a message that is nowhere for three seconds while a turn runs': ['message-nowhere', [frame({ rows: asked, working: 'Working…', composer: 'next' }), frame({ rows: asked, working: 'Working…', sends: 1 }), frame({ rows: asked, working: 'Working…', sends: 1, at: clock + 3000 })]],
   'history that jumps long after the last search': ['jump', [frame({ rows: asked, scrollTop: 500, scrollRange: 500 }), frame({ rows: asked, scrollTop: 500, scrollRange: 500, searches: 4 }), frame({ rows: asked, scrollTop: 500, scrollRange: 500, searches: 4, at: clock + 5000 }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 300, bottom: item.bottom + 300 })), scrollTop: 200, scrollRange: 500, searches: 4, at: clock + 5016 })]],
   'a wheel turned twice that goes twice as far each time': ['jump', [frame({ rows: asked.map((item) => ({ ...item, top: item.top + 0, bottom: item.bottom + 0 })), scrollTop: 500, scrollRange: 500, wheeled: 0, inputs: 0, areas: [area('conversation', [], 0)] }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 80, bottom: item.bottom + 80 })), scrollTop: 420, scrollRange: 500, wheeled: -40, inputs: 1, areas: [area('conversation', [], 1)] }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 160, bottom: item.bottom + 160 })), scrollTop: 340, scrollRange: 500, wheeled: -80, inputs: 2, areas: [area('conversation', [], 2)] })]],
   'a scroll that goes twice as far as the wheel': ['jump', [frame({ rows: asked, scrollTop: 500, scrollRange: 500 }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 80, bottom: item.bottom + 80 })), scrollTop: 420, scrollRange: 500, wheeled: -40, inputs: 1, areas: [area('conversation', [], 1)] })]],
@@ -198,3 +241,43 @@ test('the page observer sees two layouts that keep replacing each other', async 
   await page.goto(`data:text/html,${encodeURIComponent(CONVERSATION.replace('STEPS', wrap))}`);
   await expect.poll(() => observer.problems().join('\n')).toContain('(restless)');
 });
+
+const PAUSE = 'Array.from({ length: 20 }, () => () => {})';
+const SIDEBAR = "document.body.insertAdjacentHTML('afterbegin', '<aside class=\"side\">Trip plan</aside>'); const sidebar = document.querySelector('.side');";
+const SHEET = "const sheet = document.createElement('div'); sheet.style.cssText = 'position:fixed;inset:0;background:white';";
+const scroller = "document.querySelector('.chat-scroll')";
+
+const seen: readonly (readonly [name: string, rule: string, steps: string])[] = [
+  ['a sidebar that leaves the page for a moment', '(flash)', `${SIDEBAR} inFrames(...${PAUSE}, () => { sidebar.style.display = 'none'; }, () => {}, () => { sidebar.style.display = ''; });`],
+  ['a sidebar that is taken out of the page and put back', '(flash)', `${SIDEBAR} inFrames(...${PAUSE}, () => { sidebar.remove(); }, () => {}, () => { document.body.prepend(sidebar); });`],
+  ['a sheet that covers the conversation for a moment', '(covered)', `${SHEET} inFrames(...${PAUSE}, () => { document.body.append(sheet); }, () => {}, () => { sheet.remove(); });`],
+  ['a conversation that gets narrow for a moment', '(resized)', `inFrames(...${PAUSE}, () => { ${scroller}.style.marginRight = '300px'; }, () => {}, () => { ${scroller}.style.marginRight = ''; });`],
+  ['a conversation that gets lower for a moment', '(resized)', `inFrames(...${PAUSE}, () => { ${scroller}.style.height = '300px'; }, () => {}, () => { ${scroller}.style.height = '400px'; });`],
+];
+
+for (const [name, rule, steps] of seen) {
+  test(`the page observer sees ${name}`, async ({ page: tab }) => {
+    const problems = await watch(tab, steps);
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain(rule);
+  });
+}
+
+test('the page observer accepts a dialog that covers the conversation for a moment', async ({ page: tab }) => {
+  expect(await watch(tab, `${SHEET} sheet.innerHTML = '<div role="dialog" style="height:100%">Update</div>'; inFrames(...${PAUSE}, () => { document.body.append(sheet); }, () => {}, () => { sheet.remove(); });`)).toEqual([]);
+});
+
+for (const by of [0, 300]) {
+  test(`the page observer ${by === 0 ? 'accepts a pointer that moves' : 'sees a conversation that jumps while the pointer moves'} after a wheel turn`, async ({ page: tab }) => {
+    const observer = await PageObserver.attach(tab.context());
+    await tab.goto(`data:text/html,${encodeURIComponent(CONVERSATION.replace('STEPS', "list.querySelector('.u-bub').style.height = '3000px'; const scroll = document.querySelector('.chat-scroll'); scroll.scrollTop = 1000;"))}`);
+    await expect.poll(() => observer.describe()).toContain('Plan the trip.');
+    await tab.mouse.move(200, 200);
+    await tab.evaluate(() => new Promise((resolve) => { setTimeout(resolve, 300); }));
+    await tab.mouse.wheel(0, -40);
+    await expect.poll(() => tab.evaluate(() => document.querySelector('.chat-scroll')?.scrollTop)).toBe(960);
+    await tab.mouse.move(207, 200);
+    await tab.evaluate((away) => new Promise((resolve) => { document.querySelector('.chat-scroll')!.scrollTop -= away; requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve))); }), by);
+    expect(observer.problems().map((problem) => /\((\w+)\)/u.exec(problem)?.[1])).toEqual(by === 0 ? [] : ['jump']);
+  });
+}
