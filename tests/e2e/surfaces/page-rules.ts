@@ -31,7 +31,6 @@ const SETTLED_MS = 5000;
 const ACTION_MS = 1000;
 const SEARCH_MS = 3000;
 const QUIET_FRAMES = 12;
-const QUEUE_MS = 1500;
 const GAP = 48;
 const STEPS = 3;
 const DIMMER = 0.2;
@@ -591,7 +590,7 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
     }
 
     if (sample.composer !== undefined && sample.composer !== '') {
-      typed = sample.composer.startsWith('/') ? undefined : { text: sample.composer, size: sample.size, queued: sample.queued.length, sends: sample.sends, patience: sample.size === 0 ? LATE_MS : idle(sample) ? 0 : QUEUE_MS };
+      typed = sample.composer.startsWith('/') ? undefined : { text: sample.composer, size: sample.size, queued: sample.queued.length, sends: sample.sends, patience: sample.size === 0 ? LATE_MS : idle(sample) ? 0 : SETTLED_MS };
       sent = undefined;
     } else if (typed !== undefined && sample.composer === '' || typed !== undefined && sample.waiting !== '') {
       if (sample.sends > typed.sends) sent = { ...typed, since: undefined, working: '' };
