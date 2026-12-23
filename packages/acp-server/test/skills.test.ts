@@ -226,6 +226,16 @@ describe('acp-server skills / available commands', () => {
     expect(model!.requests()[0]?.rawBody).toContain('You only review changes.');
   }, 30_000);
 
+  it('says why a session cannot start with the agent given at launch', async () => {
+    const launchedElsewhere = await bootWithFixtureSkill();
+    await launchedElsewhere.close();
+    const c = await bootWithLaunchOptions({ agentProfile: 'missing-agent' });
+
+    await expect(c.send('session/new', { cwd: homeDir, mcpServers: [] })).rejects.toThrow(
+      /Cannot start a session with agent \\"missing-agent\\"/,
+    );
+  }, 30_000);
+
   it('/skill:acp-fixture activates the skill and drives a normal turn', async () => {
     const c = await bootWithFixtureSkill();
     model!.script(say('FIXTURE'));

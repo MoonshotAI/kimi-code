@@ -187,6 +187,10 @@ export class AcpServer {
       mcpServers: acpMcpServersToConfigRecord(params.mcpServers),
       environmentId: 'local',
       agentProfile: this.agentProfile,
+    }).catch((error: unknown) => {
+      if (this.agentProfile === undefined) throw error;
+      const details = error instanceof Error ? error.message : String(error);
+      throw RequestError.internalError({ details }, `Cannot start a session with agent "${this.agentProfile}": ${details}`);
     });
     return { sessionId: meta.id, ...(await this.activateSession(meta.id)) };
   }
