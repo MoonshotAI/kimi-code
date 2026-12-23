@@ -58,6 +58,19 @@ export interface ResolvedRoleConfig {
   readonly disallowedTools?: readonly string[];
 }
 
+/**
+ * First line of the auto-report a thread sends the coordinator when its turn ends.
+ * The model reads this English text as is; the desktop UI recognises this exact shape
+ * and shows a translated line instead (app-components `chat/projectThreadReport.ts`).
+ */
+export function formatThreadTurnReportHeadline(thread: {
+  readonly title: string;
+  readonly id: string;
+  readonly status: ProjectThreadStatus;
+}): string {
+  return `Thread "${thread.title}" (${thread.id}) finished its turn (status: ${thread.status}).`;
+}
+
 export class SessionThreadsService extends Disposable implements ISessionThreadsService {
   declare readonly _serviceBrand: undefined;
 
@@ -511,7 +524,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
 
     const summary = recap.length > 80 ? `${recap.slice(0, 77)}...` : recap;
     const body = [
-      `Thread "${updated.title}" (${updated.id}) finished its turn (status: ${updated.status}).`,
+      formatThreadTurnReportHeadline(updated),
       '',
       recap,
     ].join('\n');

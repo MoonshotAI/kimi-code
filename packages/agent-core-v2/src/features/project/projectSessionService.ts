@@ -242,12 +242,12 @@ export function buildCoordinatorOpeningMessage(
       const preview = summarizeFirstLines(trimmedInstructions, 120);
       lines.push(
         '',
-        `我已加载你在项目面板中配置的**项目指令**（${preview}），它会自动同步给我与所有子线程（Thread）。`,
+        `我已加载你在项目面板中配置的**指令**（${preview}），它会自动同步给我与所有子线程（Thread）。`,
       );
     } else {
       lines.push(
         '',
-        '你随时可以在右侧**项目面板**中补充项目指令，或将任意本地文件、链接与文本拖入**项目上下文**列表供全局共享。',
+        '你随时可以在右侧**项目面板**中补充**指令**，或将任意本地文件、链接与文本拖入**项目上下文**列表供全局共享。',
       );
     }
     lines.push(
@@ -272,12 +272,12 @@ export function buildCoordinatorOpeningMessage(
     const preview = summarizeFirstLines(trimmedInstructions, 140);
     lines.push(
       '',
-      `Your **Project Instructions** are active (${preview}) and shared automatically across this chat and every Thread.`,
+      `Your **Instructions** are active (${preview}) and shared automatically across this chat and every Thread.`,
     );
   } else {
     lines.push(
       '',
-      'You can add **Project Instructions** or drag files, links, and text snippets into **Project Context** in the right-hand panel at any time.',
+      'You can add **Instructions** or drag files, links, and text snippets into **Project context** in the right-hand panel at any time.',
     );
   }
   lines.push(
@@ -285,7 +285,7 @@ export function buildCoordinatorOpeningMessage(
     'Here is how we can work together:',
     '- **Plan & delegate**: Share your objective and I will break it down or spin up dedicated **Threads** for coding, research, and verification;',
     '- **Direct routing**: Mention `@thread` when addressing a specific worker—I can forward your message verbatim or coordinate across threads;',
-    '- **Custom roles & context**: Pin shared references in Project Context, or click **Add role** to design specialized thread presets together.',
+    '- **Custom roles & context**: Pin shared references in Project context, or click **Add role** to design specialized thread presets together.',
     '',
     'What would you like to tackle first?',
   );

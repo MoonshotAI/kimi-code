@@ -7,6 +7,7 @@ import { OpenThreadLinkKey } from '@moonshot-ai/app-core/contracts';
 import type { ProjectMessageTurnData } from '@moonshot-ai/app-core/client/types';
 import { projectsStore, sessionsStore } from '@moonshot-ai/app-client/stores';
 import MessageTime from './MessageTime.vue';
+import { parseProjectThreadTurnReport } from './projectThreadReport';
 
 const props = defineProps<{
   text: string;
@@ -60,13 +61,26 @@ const parsedPayload = computed(() => {
   };
 });
 
-const bodyText = computed(() => parsedPayload.value.body);
+const threadReport = computed(() =>
+  isForwarded.value ? undefined : parseProjectThreadTurnReport(parsedPayload.value.body, fromAgentId.value),
+);
+const threadReportHeadline = computed(() => {
+  const report = threadReport.value;
+  if (report === undefined) return '';
+  return t('projects.messages.threadTurnFinished', {
+    name: report.title,
+    id: report.threadId,
+    status: t(`projects.thread.status.${report.status}`),
+  });
+});
+const bodyText = computed(() => threadReport.value?.rest ?? parsedPayload.value.body);
 const coordinatorNote = computed(() => parsedPayload.value.note);
 
 const summaryText = computed(() => {
   if (props.message?.summary && props.message.summary.trim().length > 0) {
     return props.message.summary.trim();
   }
+  if (threadReportHeadline.value) return threadReportHeadline.value;
   const firstLine = bodyText.value.split('\n').find((line) => line.trim().length > 0) ?? '';
   return firstLine.replace(/^#+\s*/, '').trim();
 });
@@ -126,6 +140,7 @@ function openSender(): void {
           <div v-if="coordinatorNote" class="pms-note">
             {{ t('projects.messages.coordinatorNote', { note: coordinatorNote }) }}
           </div>
+          <div v-if="threadReportHeadline" class="pms-report">{{ threadReportHeadline }}</div>
           <Markdown :text="bodyText" />
         </div>
       </div>
@@ -273,6 +288,11 @@ function openSender(): void {
   background: var(--color-surface);
   color: var(--color-text-muted);
   font-size: var(--text-xs);
+}
+.pms-report {
+  margin-bottom: var(--space-2);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
 }
 @media (prefers-reduced-motion: reduce) {
   .pms-chevron,

@@ -299,6 +299,7 @@ export default {
     forwardedFromUser: 'Forwarded verbatim from you',
     forwardedBadge: 'Forwarded',
     coordinatorNote: 'Note: {note}',
+    threadTurnFinished: 'Thread "{name}" ({id}) finished its turn (status: {status}).',
     toCoordinator: 'Coordinator',
     steerBadge: 'Steer',
     pendingBadge: 'Pending',

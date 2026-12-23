@@ -264,3 +264,81 @@ describe('Projects Beta renderers', () => {
     expect(stripHost.textContent).toContain('Focus on pagination params');
   });
 });
+
+const AGENT_CORE_THREAD_REPORT_HEADLINES = {
+  working: 'Thread "Frontend UI" (thread_fe) finished its turn (status: working).',
+  waiting_on_you: 'Thread "Frontend UI" (thread_fe) finished its turn (status: waiting_on_you).',
+  idle: 'Thread "Frontend UI" (thread_fe) finished its turn (status: idle).',
+  done: 'Thread "Frontend UI" (thread_fe) finished its turn (status: done).',
+} as const;
+
+function threadReportProps(headline: string, fromAgentId = 'thread_fe'): Record<string, unknown> {
+  return {
+    text: `[Message from Frontend UI — Panels ready]\n\n${headline}\n\nPanels ready and tested.`,
+    message: { fromAgentId, fromLabel: 'Frontend UI', summary: 'Panels ready', delivery: 'turn' },
+  };
+}
+
+describe('Projects Beta thread auto-report', () => {
+  const zhStatus = { working: '进行中', waiting_on_you: '等待你处理', idle: '空闲', done: '已完成' } as const;
+  const enStatus = { working: 'Working', waiting_on_you: 'Waiting on you', idle: 'Idle', done: 'Done' } as const;
+
+  for (const status of Object.keys(AGENT_CORE_THREAD_REPORT_HEADLINES) as Array<keyof typeof AGENT_CORE_THREAD_REPORT_HEADLINES>) {
+    it(`shows the ${status} report in Chinese and English`, async () => {
+      const zhHost = mountComponent(ProjectMessageStrip, threadReportProps(AGENT_CORE_THREAD_REPORT_HEADLINES[status]), {
+        locale: 'zh',
+      });
+      const enHost = mountComponent(ProjectMessageStrip, threadReportProps(AGENT_CORE_THREAD_REPORT_HEADLINES[status]), {
+        locale: 'en',
+      });
+      await nextTick();
+
+      expect(zhHost.querySelector('.pms-report')?.textContent).toBe(
+        `线程「Frontend UI」（thread_fe）已结束本轮（状态：${zhStatus[status]}）。`,
+      );
+      expect(zhHost.textContent).not.toContain('finished its turn');
+      expect(zhHost.querySelector('.md-stub')?.textContent).toBe('Panels ready and tested.');
+      expect(enHost.querySelector('.pms-report')?.textContent).toBe(
+        `Thread "Frontend UI" (thread_fe) finished its turn (status: ${enStatus[status]}).`,
+      );
+    });
+  }
+
+  it('updates a report already on screen when the language changes', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const i18n = createKimiI18n({ locale: 'en' });
+    const app = createApp({ render: () => h(ProjectMessageStrip, threadReportProps(AGENT_CORE_THREAD_REPORT_HEADLINES.idle)) });
+    app.use(i18n);
+    app.mount(host);
+    mountedApps.push({ unmount: () => app.unmount(), host });
+    await nextTick();
+    expect(host.querySelector('.pms-report')?.textContent).toContain('finished its turn (status: Idle)');
+
+    (i18n.global.locale as unknown as { value: string }).value = 'zh';
+    await nextTick();
+    expect(host.querySelector('.pms-report')?.textContent).toBe('线程「Frontend UI」（thread_fe）已结束本轮（状态：空闲）。');
+  });
+
+  it('shows unrecognised or mismatched text unchanged', async () => {
+    const unknownStatus = mountComponent(
+      ProjectMessageStrip,
+      threadReportProps('Thread "Frontend UI" (thread_fe) finished its turn (status: paused).'),
+      { locale: 'zh' },
+    );
+    const otherThread = mountComponent(
+      ProjectMessageStrip,
+      threadReportProps(AGENT_CORE_THREAD_REPORT_HEADLINES.idle, 'thread_other'),
+      { locale: 'zh' },
+    );
+    const plain = mountComponent(ProjectMessageStrip, threadReportProps('Thread "Frontend UI" is still running.'), {
+      locale: 'zh',
+    });
+    await nextTick();
+
+    for (const host of [unknownStatus, otherThread, plain]) {
+      expect(host.querySelector('.pms-report')).toBeNull();
+      expect(host.querySelector('.md-stub')?.textContent).toContain('Thread "Frontend UI"');
+    }
+  });
+});

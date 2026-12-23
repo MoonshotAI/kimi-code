@@ -299,6 +299,7 @@ export default {
     forwardedFromUser: '协调者原样转发自用户',
     forwardedBadge: '原样转发',
     coordinatorNote: '附言：{note}',
+    threadTurnFinished: '线程「{name}」（{id}）已结束本轮（状态：{status}）。',
     toCoordinator: '协调者',
     steerBadge: '插话',
     pendingBadge: '待处理',
