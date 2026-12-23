@@ -117,7 +117,7 @@ export function serveMainBridge(port: RpcPort, deps: MainBridgeDeps, processes =
       serverLog: (payload) => deps.serverLog(payload),
       trackedProcesses: (tracked) => processes.update(tracked),
     },
-  });
+  }, (error) => deps.log.error('engine bridge handler failed', error));
   const availability = browser.onDidChangeAvailability(() => engine.notify('browserAvailability', browser.control.enabled()));
   return {
     engine,

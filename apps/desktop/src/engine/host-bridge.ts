@@ -203,7 +203,7 @@ export function serveEngineBridge(port: RpcPort, controlEnabled: boolean): Engin
       track: (event, properties) => track?.(event, properties),
       recoverHosts: () => engine?.recoverHosts(),
     },
-  });
+  }, (error) => bridgeEngineLog(main).error('engine bridge handler failed', error));
   const browser = createRemoteHostBrowser(main, controlEnabled);
   return {
     main,
