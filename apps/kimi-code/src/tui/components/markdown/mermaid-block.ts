@@ -7,7 +7,6 @@ import {
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
 import {
-  AnsiComponentElement,
   Box,
   DOM_ELEMENT,
   ScrollView,
@@ -59,12 +58,6 @@ const COPY_STATE_TONE: Readonly<Record<CopyState, ColorToken>> = {
   failed: 'warning',
 };
 
-interface DomShell {
-  readonly root: Box;
-  readonly domBox: Box;
-  readonly legacyView: AnsiComponentElement;
-}
-
 type DomBody = 'art' | 'fallback';
 
 function buildMermaidArtNodes(art: MermaidArt): (Span | string)[] {
@@ -87,7 +80,7 @@ function buildMermaidArtNodes(art: MermaidArt): (Span | string)[] {
   return nodes;
 }
 
-export class MermaidBlock implements DomComponent {
+export class MermaidBlock extends Box implements DomComponent {
   private copyState: CopyState = 'idle';
   private pressed = false;
   private hovered = false;
@@ -96,7 +89,6 @@ export class MermaidBlock implements DomComponent {
   private copyRevertTimer: ReturnType<typeof setTimeout> | undefined;
   private codeMarkdown: PiMarkdown | undefined;
   private drawResult: MermaidDrawResult | undefined;
-  private domShell: DomShell | undefined;
   private domBody: DomBody | undefined;
   private copyButton: TextBlock | undefined;
   private layout:
@@ -115,7 +107,9 @@ export class MermaidBlock implements DomComponent {
     private readonly paddingX: number,
     private theme: MarkdownTheme,
     private readonly options: KimiMarkdownOptions,
-  ) {}
+  ) {
+    super();
+  }
 
   matches(fenceBody: string, fenceRaw: string): boolean {
     return this.fenceBody === fenceBody && this.fenceRaw === fenceRaw;
@@ -140,25 +134,8 @@ export class MermaidBlock implements DomComponent {
   }
 
   [DOM_ELEMENT](): Box {
-    if (this.domShell === undefined) {
-      const root = new Box();
-      const domBox = new Box();
-      domBox.style.paddingLeft = this.paddingX;
-      domBox.style.paddingRight = this.paddingX;
-      domBox.hidden = true;
-      const legacyView = new AnsiComponentElement(this);
-      const shell: DomShell = { root, domBox, legacyView };
-      const probe = new AnsiComponentElement({
-        render: () => {
-          this.syncElement(shell);
-          return [];
-        },
-        invalidate: () => {},
-      });
-      root.append(probe, domBox, legacyView);
-      this.domShell = shell;
-    }
-    return this.domShell.root;
+    if (this.domBody === undefined) this.buildElement();
+    return this;
   }
 
   render(width: number): string[] {
@@ -239,19 +216,7 @@ export class MermaidBlock implements DomComponent {
     return (this.drawResult ??= drawMermaid(this.fenceBody));
   }
 
-  private syncElement({ root, domBox, legacyView }: DomShell): void {
-    if (!root.isConnected) {
-      if (!domBox.hidden) domBox.hidden = true;
-      if (legacyView.hidden) legacyView.hidden = false;
-      return;
-    }
-    this.ensureDomContent(domBox);
-    if (!legacyView.hidden) legacyView.hidden = true;
-    if (domBox.hidden) domBox.hidden = false;
-  }
-
-  private ensureDomContent(domBox: Box): void {
-    if (this.domBody !== undefined) return;
+  private buildElement(): void {
     const draw = this.draw();
     const children: Element[] = [];
     if (draw.status === 'ok' && draw.art !== null) {
@@ -279,7 +244,8 @@ export class MermaidBlock implements DomComponent {
     if (this.options.copySource === true) {
       children.push(this.buildCopyRow());
     }
-    domBox.replaceChildren(...children);
+    Object.assign(this.style, { paddingLeft: this.paddingX, paddingRight: this.paddingX });
+    this.replaceChildren(...children);
   }
 
   private buildCopyRow(): Box {
