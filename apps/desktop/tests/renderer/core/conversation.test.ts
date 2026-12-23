@@ -527,6 +527,25 @@ describe('conversationToTurns', () => {
     });
   });
 
+  it.each([
+    { variant: 'a link in the text', text: 'see [notes](kimi-code-composer://attachments/1)', inText: true },
+    { variant: 'a link after a picture', text: '![a \\] b](a(1).png) and [notes](kimi-code-composer://attachments/1)', inText: true },
+    { variant: 'a link after an unfinished picture', text: '![a]( then [notes](kimi-code-composer://attachments/1)', inText: true },
+    { variant: 'a link after a picture without an address', text: '![a] then [notes](kimi-code-composer://attachments/1)', inText: true },
+    { variant: 'a picture that points to it', text: 'see ![notes](kimi-code-composer://attachments/1)', inText: false },
+    { variant: 'a link inside the caption of the second picture', text: 'first \\![one](1.png) ![two](2.png), then ![see [notes](kimi-code-composer://attachments/1)](a.png)', inText: false },
+    { variant: 'a link the user escaped', text: 'see \\[notes](kimi-code-composer://attachments/1)', inText: false },
+    { variant: 'a link broken over two lines', text: 'see [my\nnotes](kimi-code-composer://attachments/1)', inText: false },
+    { variant: 'a link without a name', text: 'see [](kimi-code-composer://attachments/1)', inText: false },
+    { variant: 'a link to a file that was not attached', text: 'see [notes](kimi-code-composer://attachments/2)', inText: false },
+  ])('shows an attached file once: $variant', ({ text, inText }) => {
+    const [user] = project([turn(0, [opener('p0', text, { attachments: [{ kind: 'file', file_id: 'f_doc', name: 'notes.md', ordinal: 1 }] })])]);
+    const file = [expect.objectContaining({ kind: 'file', fileId: 'f_doc', name: 'notes.md' })];
+    expect(user?.text).toBe(text);
+    expect(user?.attachments).toEqual(inText ? undefined : file);
+    expect(user?.inlineAttachments).toEqual(inText ? file : undefined);
+  });
+
   it('projects each input origin to the user bubble, chip, card or row it uses', () => {
     const turns = project([
       turn(0, [opener('p0', '', { origin: { kind: 'skill', name: 'review', path: '/work/B/review/SKILL.md', args: 'src/api' } })]),
