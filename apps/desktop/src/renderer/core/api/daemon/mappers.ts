@@ -1250,6 +1250,9 @@ export function toAppEvent(wire: WireEvent): AppEvent {
       if (w.kind === 'plugins') return { type: 'pluginsChanged' };
       return { type: 'modelCatalogChanged', changed: [], unchanged: [], failed: [] };
 
+    case 'event.plugin.changed':
+      return { type: 'pluginsChanged' };
+
     case 'event.capability.changed':
       return {
         type: 'capabilityChanged',

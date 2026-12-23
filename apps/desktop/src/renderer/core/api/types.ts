@@ -1070,6 +1070,7 @@ export interface PluginWsBridgeHandlers {
   onToolCall(frame: PluginWsToolCallFrame): void;
   onHookInvoke(frame: PluginWsHookInvokeFrame): void;
   onReconnected?(): void;
+  onPluginsChanged?(): void;
 }
 
 export interface KimiEventConnection {

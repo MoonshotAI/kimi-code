@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Checkbox, Dialog, Icon, Spinner } from '../../ui';
-import { usePlugins } from '../../client/composables';
+import { beginForegroundPluginInstallFlow, usePlugins } from '../../client/composables';
 import type { AppPluginCapabilities, AppPluginSummary } from '../../core/api';
 import { isAllowedRemotePluginInstallSource, isPluginVersionAhead } from '../../core/lib';
 import ItemIcon from './ItemIcon.vue';
@@ -113,9 +113,27 @@ async function loadPreview(source: string): Promise<void> {
   }
 }
 
+let releaseForegroundFlow: (() => void) | null = null;
+
+function setForegroundFlowActive(active: boolean): void {
+  if (active) {
+    if (releaseForegroundFlow === null && typeof beginForegroundPluginInstallFlow === 'function') {
+      releaseForegroundFlow = beginForegroundPluginInstallFlow();
+    }
+    return;
+  }
+  releaseForegroundFlow?.();
+  releaseForegroundFlow = null;
+}
+
+onBeforeUnmount(() => {
+  setForegroundFlowActive(false);
+});
+
 watch(
   activeSource,
   (source) => {
+    setForegroundFlowActive(source !== null);
     if (source === null) {
       previewSeq += 1;
       return;

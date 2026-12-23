@@ -286,6 +286,51 @@ export function hasDeclaredPluginUiPermissions(
   );
 }
 
+export interface PluginApprovalInspectionTarget {
+  readonly managed?: boolean;
+  readonly state?: string;
+  readonly trustLevel?: string;
+  readonly ui?: {
+    readonly trustLevel?: string;
+    readonly permissions?: Parameters<typeof hasDeclaredPluginUiPermissions>[0];
+  };
+  readonly uiGovernance?: {
+    readonly trustLevel?: string;
+    readonly localProcessTrusted?: boolean;
+    readonly hasPendingPermissions?: boolean;
+    readonly grantedPermissions?: Parameters<typeof hasDeclaredPluginUiPermissions>[0];
+    readonly pendingPermissions?: Parameters<typeof hasDeclaredPluginUiPermissions>[0];
+  };
+}
+
+export function isPluginLocalProcessUntrusted(
+  plugin: PluginApprovalInspectionTarget | undefined,
+): boolean {
+  if (plugin === undefined || plugin.managed === true || plugin.state === 'error') return false;
+  const trustLevel =
+    plugin.trustLevel ?? plugin.uiGovernance?.trustLevel ?? plugin.ui?.trustLevel ?? 'sandbox';
+  return trustLevel === 'local-process' && plugin.uiGovernance?.localProcessTrusted !== true;
+}
+
+export function doesPluginHavePendingApproval(
+  plugin: PluginApprovalInspectionTarget | undefined,
+): boolean {
+  if (plugin === undefined || plugin.managed === true || plugin.state === 'error') return false;
+  if (isPluginLocalProcessUntrusted(plugin)) return true;
+  if (plugin.uiGovernance !== undefined) {
+    return plugin.uiGovernance.hasPendingPermissions === true;
+  }
+  return hasDeclaredPluginUiPermissions(plugin.ui?.permissions);
+}
+
+export function doesPluginNeedInitialApproval(
+  plugin: PluginApprovalInspectionTarget | undefined,
+): boolean {
+  if (!doesPluginHavePendingApproval(plugin) || plugin === undefined) return false;
+  if (isPluginLocalProcessUntrusted(plugin)) return true;
+  return !hasDeclaredPluginUiPermissions(plugin.uiGovernance?.grantedPermissions);
+}
+
 function parseSemverTuple(raw: string | undefined): {
   readonly nums: readonly number[];
   readonly prerelease: string;
