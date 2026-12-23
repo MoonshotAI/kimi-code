@@ -324,6 +324,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     } catch (error) {
       const sessionDir = handle.accessor.get(ISessionContext).sessionDir;
       this.sessions.delete(sessionId);
+      this.sessionDirs.delete(sessionId);
       await this.drainAgents(handle).catch(() => {});
       void handle.dispose();
       await this.hostFs.remove(sessionDir).catch(() => {});

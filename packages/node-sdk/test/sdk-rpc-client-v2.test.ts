@@ -4457,6 +4457,25 @@ describe('SDKRpcClientV2 workspace trust', () => {
     }
   });
 
+  it('forgets the additional directories of a session that could not be created', async () => {
+    const { harness } = await makeHarness();
+    const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-work-'));
+    const extraDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-extra-'));
+    tempDirs.push(workDir, extraDir);
+    try {
+      await harness.createSession({ workDir });
+      await expect(
+        harness.createSession({ id: 'ses_retry', workDir, additionalDirs: [extraDir], agentProfile: 'missing-agent' }),
+      ).rejects.toThrow();
+
+      const retried = await harness.createSession({ id: 'ses_retry', workDir });
+
+      expect(retried.summary?.additionalDirs).toEqual([]);
+    } finally {
+      await harness.close();
+    }
+  });
+
   it('adds a directory to the session that asked for it when the session runs in a worktree', async () => {
     const { harness } = await makeHarness();
     const { worktree } = await gitWorktreeLayout();

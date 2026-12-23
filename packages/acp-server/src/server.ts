@@ -497,7 +497,7 @@ export class AcpServer {
 
   private warnIgnoredAdditionalDirs(method: string, dirs: readonly string[] | undefined): void {
     if (dirs === undefined || dirs.length === 0) return;
-    log.warn(`acp: ${method} ignores additionalDirectories (engine merges dirs only on create)`, {
+    log.warn(`acp: ${method} ignores additionalDirectories (a fork keeps the directories of its source)`, {
       dirs,
     });
   }
