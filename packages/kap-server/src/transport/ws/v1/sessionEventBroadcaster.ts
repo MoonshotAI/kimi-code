@@ -71,6 +71,8 @@ import { toConfigResponse } from '../../../routes/config';
 import { CLOSED_SESSION_FACTS, resolveSessionFacts, toWireSession, type SessionFacts, type SessionWireFields } from '../../../routes/sessions';
 import type { SessionWorktreeService } from '../../../services/worktrees/sessionWorktreeService';
 import { toWireWorkspace } from '../../../routes/workspaces';
+import { subscribePage, type PageFrame } from '../../../services/conversation/pageSubscription';
+import { mediaOf } from '../../../services/conversation/conversationPage';
 import type { ConversationFeed, FeedEvent } from '../../../services/conversation/conversationFeed';
 import type { ModelContextMessage } from '../../../services/conversation/modelContext';
 import type {
@@ -121,13 +123,13 @@ interface AgentSubscription {
   generation: number;
   debugContext: boolean;
   conversation?: ConversationAttachment;
+  reading?: AbortController;
+  sealed?: { generation: string; branch: string; throughSeq: number };
 }
 
 interface ConversationAttachment {
   readonly feed: ConversationFeed;
   readonly listener: IDisposable;
-  readonly debugContext: boolean;
-  pending?: FeedEvent[];
 }
 
 export interface SessionSubscribeOptions {
@@ -151,6 +153,9 @@ function disposeSessionState(state: SessionState): void {
 
 function releaseConversation(subscription: AgentSubscription): void {
   subscription.generation += 1;
+  subscription.reading?.abort();
+  subscription.reading = undefined;
+  subscription.sealed = undefined;
   subscription.conversation?.listener.dispose();
   subscription.conversation = undefined;
 }
@@ -319,15 +324,68 @@ export class SessionEventBroadcaster {
     for (const sessionId of this.sessionsOf(target)) this.unsubscribe(sessionId, target);
   }
 
-  private async sync(state: SessionState, target: BroadcastTarget, agentId: string): Promise<void> {
+  private async sync(state: SessionState, target: BroadcastTarget, agentId: string, created?: ConversationFeed): Promise<void> {
     const subscription = state.targets.get(target)?.get(agentId);
     if (subscription === undefined) return;
     const generation = ++subscription.generation;
     const current = (): boolean =>
       state.targets.get(target)?.get(agentId) === subscription && subscription.generation === generation;
-    let feed: ConversationFeed;
+    const conversations = this.opts.conversations;
     try {
-      feed = await this.opts.conversations.feed(state.sessionId, agentId);
+      if (created) subscription.reading?.abort();
+      if (!created && conversations.paged && agentId !== MAIN_AGENT_ID && !subscription.debugContext && !subscription.conversation) {
+        subscription.reading?.abort();
+        const reader = new AbortController();
+        subscription.reading = reader;
+        const sealed = await conversations.sealed(state.sessionId, agentId, reader.signal).catch(() => undefined);
+        if (!current()) return;
+        if (sealed) {
+          const snapshot = await sealed.firstPage(CONVERSATION_PAGE_TURNS, reader.signal).catch(() => undefined);
+          if (!current()) return;
+          if (snapshot && !snapshot.page.turns.some(turn => turn.items.flatMap(mediaOf).length)) {
+            subscription.reading = undefined;
+            if (subscription.sealed?.generation === sealed.generation) return;
+            subscription.sealed = { generation: sealed.generation, branch: sealed.branch, throughSeq: snapshot.throughSeq };
+            this.sendConversation(target, state.sessionId, agentId, { type: 'turns', ...snapshot.page });
+            return;
+          }
+        }
+        subscription.reading = undefined;
+      }
+      const feed = await (created?.ready ?? conversations.feed(state.sessionId, agentId));
+      if (!current() || subscription.conversation?.feed === feed) return;
+      subscription.conversation?.listener.dispose();
+      const debug = subscription.debugContext;
+      const send = (event: PageFrame) => {
+        if (state.targets.get(target)?.get(agentId)?.conversation === attachment) {
+          this.sendConversation(target, state.sessionId, agentId, event);
+        }
+      };
+      let sequence = 0;
+      const handoff = subscription.sealed && feed.matches(subscription.sealed);
+      subscription.sealed = undefined;
+      const page = handoff ? undefined : subscribePage(async signal => {
+        await Promise.resolve();
+        signal.throwIfAborted();
+        if (conversations.paged) feed.flushPending();
+        const throughSeq = sequence;
+        const context = debug ? feed.modelContextSnapshot() : undefined;
+        const initial = conversations.paged
+          ? await feed.firstPage(CONVERSATION_PAGE_TURNS, debug, signal)
+          : debug ? await feed.page(undefined, CONVERSATION_PAGE_TURNS, { debugContext: true })
+            : await feed.page(undefined, CONVERSATION_PAGE_TURNS);
+        return { throughSeq, page: initial, context };
+      }, send);
+      const forward = (event: FeedEvent) => {
+        if (page) page.push(event, event.type === 'notice' ? undefined : ++sequence);
+        else send(event);
+      };
+      const listener = debug ? feed.subscribeWithModelContext(forward) : feed.subscribe(forward);
+      const attachment: ConversationAttachment = {
+        feed, listener: toDisposable(() => { page?.dispose(); listener.dispose(); }),
+      };
+      subscription.conversation = attachment;
+      await page?.ready;
     } catch (error) {
       if (!current()) return;
       this.opts.logger?.warn(
@@ -349,18 +407,6 @@ export class SessionEventBroadcaster {
       }
       return;
     }
-    if (!current() || subscription.conversation?.feed === feed) return;
-    subscription.conversation?.listener.dispose();
-    const forward = (event: FeedEvent): void => {
-      this.forwardConversation(state, target, agentId, attachment, event);
-    };
-    const attachment: ConversationAttachment = {
-      feed,
-      debugContext: subscription.debugContext,
-      listener: subscription.debugContext ? feed.subscribeWithModelContext(forward) : feed.subscribe(forward),
-    };
-    subscription.conversation = attachment;
-    await this.sendPage(state, target, agentId, attachment);
     if (!current() || agentId !== MAIN_AGENT_ID) return;
     const session = getLiveSessionById(this.opts.core.accessor, state.sessionId);
     const main = session?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
@@ -376,63 +422,19 @@ export class SessionEventBroadcaster {
     }
   }
 
-  private onFeedCreated({ sessionId, agentId }: ConversationFeedCreated): void {
+  private onFeedCreated({ sessionId, agentId, feed }: ConversationFeedCreated): void {
     const state = this.sessions.get(sessionId);
     if (state === undefined) return;
     for (const [target, agents] of state.targets) {
-      if (agents.has(agentId)) void this.sync(state, target, agentId);
+      if (agents.has(agentId)) void this.sync(state, target, agentId, feed);
     }
-  }
-
-  private forwardConversation(
-    state: SessionState,
-    target: BroadcastTarget,
-    agentId: string,
-    attachment: ConversationAttachment,
-    event: FeedEvent,
-  ): void {
-    if (state.targets.get(target)?.get(agentId)?.conversation !== attachment) return;
-    if (attachment.pending !== undefined) attachment.pending.push(event);
-    else this.sendConversation(target, state.sessionId, agentId, event);
-  }
-
-  private async sendPage(
-    state: SessionState,
-    target: BroadcastTarget,
-    agentId: string,
-    attachment: ConversationAttachment,
-  ): Promise<void> {
-    const pending: FeedEvent[] = [];
-    attachment.pending = pending;
-    const page = attachment.debugContext
-      ? await attachment.feed.page(undefined, CONVERSATION_PAGE_TURNS, { debugContext: true })
-      : await attachment.feed.page(undefined, CONVERSATION_PAGE_TURNS);
-    if (state.targets.get(target)?.get(agentId)?.conversation !== attachment) return;
-    attachment.pending = undefined;
-    try {
-      target.send({
-        type: 'turns',
-        session_id: state.sessionId,
-        agent_id: agentId,
-        event_created_at: new Date().toISOString(),
-        ...page,
-      });
-    } catch {
-    }
-    if (attachment.debugContext) {
-      const snapshot = attachment.feed.modelContextSnapshot();
-      if (snapshot.system_prompt !== undefined || snapshot.tools !== undefined) {
-        this.sendConversation(target, state.sessionId, agentId, { type: 'model_context.snapshot', ...snapshot });
-      }
-    }
-    for (const event of pending) this.sendConversation(target, state.sessionId, agentId, event);
   }
 
   private sendConversation(
     target: BroadcastTarget,
     sessionId: string,
     agentId: string,
-    event: FeedEvent,
+    event: PageFrame,
   ): void {
     try {
       target.send({

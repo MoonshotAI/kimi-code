@@ -365,6 +365,7 @@ export * from '#/features/tower/towerRateLimitService';
 export * from '#/features/tower/sandbox/exec';
 export * from '#/features/tower/sandbox/schemas';
 import '#/features/tower/flag';
+import '#/wire/flag';
 export * from '#/features/usage/agent/usage';
 export * from '#/features/usage/agent/cacheProbe';
 export * from '#/features/usage/agent/cacheProbeService';

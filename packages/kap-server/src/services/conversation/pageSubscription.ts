@@ -15,9 +15,11 @@ interface Snapshot {
   readonly context?: ModelContextSnapshot;
 }
 
+export type PageFrame = FeedEvent | ({ type: 'turns' } & DebugConversationTurnsPage);
+
 export function subscribePage(
   read: (signal: AbortSignal) => Promise<Snapshot>,
-  send: (frame: FeedEvent | ({ type: 'turns' } & DebugConversationTurnsPage)) => void,
+  send: (frame: PageFrame) => void,
 ) {
   const controller = new AbortController();
   const { signal } = controller;

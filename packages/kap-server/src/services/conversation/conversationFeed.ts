@@ -2,9 +2,6 @@ import {
   CompactionCancelled,
   Error2,
   ErrorCodes,
-  FullCompactionBegin,
-  FullCompactionCancel,
-  FullCompactionComplete,
   IAgentBlobService,
   IAgentConversationUndoService,
   IAgentLoopService,
@@ -12,28 +9,14 @@ import {
   IEventDispatcher,
   ILogService,
   IWireService,
-  InteractionRequestEvent,
-  InteractionResolvedEvent,
-  PromptCompleted,
   retryErrorFields,
-  SubagentSpawned,
   onCoreLoopEvent,
   type DurableAgentRuntimeParticipant,
   type IAgentScopeHandle,
   type IDisposable,
 } from '@moonshot-ai/agent-core-v2';
-import {
-  ContextAppendLoopEvent,
-  ContextAppendMessage,
-  ContextApplyCompaction,
-  ContextClear,
-  ContextUndo,
-} from '@moonshot-ai/agent-core-v2/agent/contextMemory/contextEvents';
-import { LlmToolsSnapshot } from '@moonshot-ai/agent-core-v2/agent/loop/llmRequestOps';
-import { TurnCancel, TurnEnded, TurnPrompt, TurnSteer } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
+import { WarningIssued } from '@moonshot-ai/agent-core-v2/agent/profile/profileOps';
 import { AgentErrorEvent } from '@moonshot-ai/agent-core-v2/features/mcp/agent/mcpEvents';
-import { ConfigUpdate, ProfileBind, WarningIssued } from '@moonshot-ai/agent-core-v2/agent/profile/profileOps';
-import { TaskStarted } from '@moonshot-ai/agent-core-v2/features/task/agent/taskOps';
 import { ToolUpdated } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
 import { isMediaPart, type StreamedMessagePart } from '@moonshot-ai/core/llm/message';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
@@ -63,7 +46,11 @@ import {
   type FeedbackTurnAttribution,
   type RunningWork,
 } from './conversationFold';
-import { isoTime, mediaPartOf, mediaTypeOf, mediaUrlOf, retryStateOf } from './conversationItems';
+import { feedbackOf, opensWithUserInput, PAGE_BYTES, PAGE_ENVELOPE_BYTES, RECORD_EVENTS, turnBytes, withLoadedMedia } from './conversationPage';
+import { ConversationWindow, conversationSummary, type FeedStorage } from './conversationWindow';
+import { PageChanged } from './pageSubscription';
+import { conversationRecord } from './turnPages';
+import { isoTime, mediaPartOf, mediaUrlOf, retryStateOf } from './conversationItems';
 import {
   withModelContext,
   type DebugConversationItem,
@@ -73,8 +60,6 @@ import {
   type ModelContextItem,
   type ModelContextSnapshot,
 } from './modelContext';
-
-const UNDOABLE_ORIGINS: ReadonlySet<string> = new Set(['user', 'skill', 'plugin_command']);
 
 type Unframed<T> = T extends unknown ? Omit<T, 'session_id' | 'agent_id' | 'event_created_at'> : never;
 
@@ -92,6 +77,7 @@ export type ModelContextListener = (event: FeedEvent) => void;
 
 export interface ConversationPageOptions {
   readonly debugContext?: boolean;
+  readonly signal?: AbortSignal;
 }
 
 interface FeedSubscriber {
@@ -119,33 +105,6 @@ interface LiveTool {
   readonly outputOffset: number;
 }
 
-export const RECORD_EVENTS = [
-  TurnPrompt,
-  ContextAppendMessage,
-  ContextAppendLoopEvent,
-  TurnSteer,
-  TurnCancel,
-  TurnEnded,
-  PromptCompleted,
-  InteractionRequestEvent,
-  InteractionResolvedEvent,
-  SubagentSpawned,
-  TaskStarted,
-  FullCompactionBegin,
-  ContextApplyCompaction,
-  FullCompactionComplete,
-  FullCompactionCancel,
-  ContextClear,
-  ContextUndo,
-  ProfileBind,
-  ConfigUpdate,
-  LlmToolsSnapshot,
-];
-
-const BLOBREF_PREFIX = 'blobref:';
-export const PAGE_BYTES = 1024 * 1024;
-export const PAGE_ENVELOPE_BYTES = 4 * 1024;
-
 const COMPACTION_CANCELLED_NOTICE: Notice = {
   level: 'warning',
   title: 'Context compaction did not finish',
@@ -154,6 +113,10 @@ const COMPACTION_CANCELLED_NOTICE: Notice = {
 
 export class ConversationFeed implements IDisposable {
   private state: ConversationState;
+  private window?: ConversationWindow;
+  private sealing?: Promise<void>;
+  private sealedState?: ConversationState;
+  private readonly lifetime = new AbortController();
   private sent: readonly ConversationTurn[] = [];
   private sentDebug: readonly DebugConversationTurn[] = [];
   private sentSnapshot: ModelContextSnapshot = {};
@@ -173,7 +136,8 @@ export class ConversationFeed implements IDisposable {
 
   constructor(
     private readonly handle: IAgentScopeHandle,
-    fork?: ConversationFork,
+    private readonly fork?: ConversationFork,
+    private readonly storage?: FeedStorage,
   ) {
     this.state = createConversationState(handle.id, fork, true);
     this.ready = this.start().then(
@@ -185,16 +149,53 @@ export class ConversationFeed implements IDisposable {
     );
   }
 
+  private seal() {
+    if (!this.storage || this.disposed || this.beforeReplay || this.state === this.sealedState) return;
+    if (this.sealing) return this.sealing;
+    const state = this.state;
+    if (!state.turns.some(turn => turn.status === 'ended')) return;
+    const wire = this.handle.accessor.get(IWireService);
+    if (wire.readOnly || !wire.journalPath()) return;
+    const current = () => !this.disposed && !this.beforeReplay && this.state === state;
+    this.sealing = ConversationWindow.seal(this.storage, state, wire, this.fork, current, this.window).then(result => {
+      if (!current() || !result) return;
+      this.flushPending();
+      if (!current()) return;
+      this.window = result.window;
+      this.sealedState = this.state = result.hot;
+      this.sent = this.state.turns;
+      this.sentDebug = this.debugTurnsOf(this.state);
+    }).catch(error => {
+      this.handle.accessor.get(ILogService).warn('conversation page cache unavailable', { error });
+    }).finally(() => {
+      this.sealing = undefined;
+      if (this.state !== state && this.state !== this.sealedState) void this.seal();
+    });
+    return this.sealing;
+  }
+
+  matches(reader: { generation: string; branch: string; throughSeq: number }) {
+    const wire = this.handle.accessor.get(IWireService);
+    const view = wire.spanView?.();
+    return view?.revision.file === reader.generation && view.revision.branch === reader.branch &&
+      wire.lineCount() === reader.throughSeq;
+  }
+
+  firstPage(limit: number, debugContext: boolean, signal: AbortSignal) {
+    return this.readPage(undefined, limit, { debugContext }, AbortSignal.any([signal, this.lifetime.signal]));
+  }
+
+  summary() {
+    return this.window?.summary() ?? conversationSummary(this.state);
+  }
+
+  async lookupFeedback(turnId: string, replyId?: string) {
+    return this.window ? this.window.feedbackTurn(turnId, replyId) : this.feedbackTurn(turnId, replyId);
+  }
+
   turns(): readonly ConversationTurn[] {
+    if (this.window) throw new Error('Use page() for windowed conversations');
     return this.state.turns;
-  }
-
-  hasTrailingRejectedPrompt(): boolean {
-    return this.state.trailingRejectedPrompt;
-  }
-
-  latestPromptId(): string | undefined {
-    return this.state.latestPromptId;
   }
 
   feedbackTurn(turnId: string, replyId?: string): FeedbackTurnAttribution | undefined {
@@ -209,6 +210,14 @@ export class ConversationFeed implements IDisposable {
   }
 
   private async undoNow(turnId: string): Promise<readonly string[]> {
+    if (this.window) {
+      const plan = await this.window.undoPlan(turnId);
+      if (plan) {
+        await this.handle.accessor.get(IAgentConversationUndoService).undo(plan.anchors);
+        return plan.removed;
+      }
+      if (this.window.coldIds().includes(turnId)) throw new Error2(ErrorCodes.SESSION_UNDO_UNAVAILABLE, `turn ${turnId} does not open with user input`);
+    }
     const turns = this.state.turns;
     const index = turns.findIndex((turn) => turn.turn_id === turnId);
     if (index === -1) throw new Error2(ErrorCodes.TURN_NOT_FOUND, `turn not found: ${turnId}`);
@@ -248,6 +257,27 @@ export class ConversationFeed implements IDisposable {
   async page(before: number | undefined, limit: number): Promise<ConversationTurnsPage>;
   async page(before: number | undefined, limit: number, options: ConversationPageOptions): Promise<DebugConversationTurnsPage>;
   async page(before: number | undefined, limit: number, options: ConversationPageOptions = {}): Promise<DebugConversationTurnsPage> {
+    const { signal } = options;
+    if (this.storage) {
+      if (before !== undefined && before <= this.state.nextOrdinal - 20) await this.seal();
+      else void this.seal();
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return await this.readPage(before, limit, options, signal ? AbortSignal.any([signal, this.lifetime.signal]) : this.lifetime.signal);
+        } catch (error) {
+          if (attempt || !(error instanceof PageChanged)) throw error;
+        }
+      }
+    }
+    return this.readPage(before, limit, options, signal);
+  }
+
+  private async readPage(before: number | undefined, limit: number, options: ConversationPageOptions, signal?: AbortSignal): Promise<DebugConversationTurnsPage> {
+    signal?.throwIfAborted();
+    if (this.window) {
+      this.flushPending();
+      return this.window.page(before, limit, options, signal, turn => withLoadedMedia(this.withLive(turn), (ref, kind) => this.loadBlob(ref, kind)));
+    }
     this.flushPending();
     const state = this.beforeReplay ?? this.state;
     const turns: readonly DebugConversationTurn[] = options.debugContext === true ? this.debugTurnsOf(state) : state.turns;
@@ -277,6 +307,7 @@ export class ConversationFeed implements IDisposable {
     if (this.disposed) return;
     this.flushPending();
     this.disposed = true;
+    this.lifetime.abort();
     for (const disposable of this.disposables.splice(0)) disposable.dispose();
     this.listeners.clear();
     this.live.clear();
@@ -316,7 +347,14 @@ export class ConversationFeed implements IDisposable {
       events: RECORD_EVENTS,
       undoable: true,
       transition: (draft, event) => {
-        applyConversationRecord(draft, event.serialize());
+        const record = event.serialize();
+        if (!this.beforeReplay && this.window?.touchesCold(record)) {
+          const restored = this.materialize();
+          const next = structuredClone(restored);
+          applyConversationRecord(next, record);
+          return next;
+        }
+        applyConversationRecord(draft, record);
       },
       onWillReplay: () => {
         this.willReplay();
@@ -346,10 +384,26 @@ export class ConversationFeed implements IDisposable {
         attach();
       }
     });
+    if (this.storage) void this.seal();
     this.sent = this.state.turns;
     this.sentDebug = this.debugTurnsOf(this.state);
     this.sentSnapshot = this.state.modelContextSnapshot;
     this.started = true;
+  }
+
+  private materialize() {
+    const wire = this.handle.accessor.get(IWireService);
+    const state = createConversationState(this.handle.id, this.fork, true);
+    for (const raw of wire.readRestorableChain()) {
+      const record = conversationRecord(this.handle.id, raw);
+      if (record) applyConversationRecord(state, record);
+    }
+    const restored = settleOrphanTurns(state, this.runningWork());
+    this.sent = restored.turns;
+    this.sentDebug = this.debugTurnsOf(restored);
+    this.window = undefined;
+    this.sealedState = undefined;
+    return restored;
   }
 
   private willReplay(): void {
@@ -361,6 +415,13 @@ export class ConversationFeed implements IDisposable {
   private didReplay(replayed: ConversationState, ok: boolean): void {
     const kept = ok ? undefined : this.beforeReplay;
     this.beforeReplay = undefined;
+    if (ok && this.window) {
+      const ids = new Set(replayed.turns.map(turn => turn.turn_id));
+      const removed = this.window.coldIds().filter(id => !ids.has(id));
+      if (removed.length) this.emit({ type: 'turns.removed', turn_ids: removed });
+      this.window = undefined;
+      this.sealedState = undefined;
+    }
     this.state = settleOrphanTurns(kept ?? replayed, this.runningWork());
     if (this.started) this.flush();
     this.firstReplay?.(ok);
@@ -374,6 +435,7 @@ export class ConversationFeed implements IDisposable {
 
   private commit(next: ConversationState): void {
     this.state = next;
+    if (!this.beforeReplay) this.window?.bind(next);
     if (!this.started || this.beforeReplay !== undefined || this.flushQueued) return;
     this.flushQueued = true;
     queueMicrotask(() => {
@@ -396,6 +458,12 @@ export class ConversationFeed implements IDisposable {
       const previous = this.sentDebug;
       this.sentDebug = nextDebug;
       this.flushTurns(previous, nextDebug, { send: (event) => { this.emitTo(true, event); }, live, owner: false });
+    }
+    if (this.storage && this.state.turns.at(-1)?.status === 'ended') {
+      const state = this.state;
+      void this.handle.accessor.get(IWireService).flush().then(() => {
+        if (this.state === state) void this.seal();
+      }).catch(error => this.handle.accessor.get(ILogService).warn('conversation page flush failed', { error }));
     }
     if (this.sentSnapshot !== this.state.modelContextSnapshot) {
       this.sentSnapshot = this.state.modelContextSnapshot;
@@ -732,41 +800,6 @@ function isModelContextEvent(event: FeedEvent): event is ModelContextEvent {
   return event.type === 'model_context.snapshot' || (event.type === 'item.ended' && event.item.type === 'model_context');
 }
 
-export function feedbackOf(
-  turn: ConversationTurn | undefined,
-  replyId: string | undefined,
-  saved: FeedbackTurnAttribution | undefined,
-  lastStep: number | undefined,
-): FeedbackTurnAttribution | undefined {
-  if (turn?.kind !== 'agent' || turn.status !== 'ended') return undefined;
-  const replyIndex = turn.items.findLastIndex((item) =>
-    item.type === 'assistant_message' && item.text.trim().length > 0 &&
-    (replyId === undefined || item.item_id === replyId),
-  );
-  if (replyIndex === -1) return undefined;
-  const stepIndex = turn.items[replyIndex]?.step_index;
-  const step = saved?.modelSteps?.find(entry => entry.step === stepIndex && entry.role === 'step');
-  if (step !== undefined) return {
-    requestId: step.requestId,
-    replyModel: step,
-    modelSteps: saved?.modelSteps?.filter(entry => entry.step <= step.step),
-  };
-  const finalRequest = lastStep === undefined
-    ? turn.outcome === 'completed' && replyIndex === turn.items.length - 1
-    : lastStep === stepIndex;
-  if (!finalRequest || saved?.modelSteps !== undefined) return {};
-  const lastReplyIndex = turn.items.findLastIndex(item =>
-    (item.type === 'assistant_message' && item.text.trim().length > 0) || (item.type === 'user_message' && item.placement === 'steer'),
-  );
-  if (replyIndex !== lastReplyIndex) return {};
-  return saved ?? {};
-}
-
-export function opensWithUserInput(turn: ConversationTurn): boolean {
-  const opener = turn.items.find((item) => item.type === 'user_message' && item.placement === 'opener');
-  return turn.kind === 'agent' && opener?.type === 'user_message' && UNDOABLE_ORIGINS.has(opener.origin.kind);
-}
-
 function headerOf(turn: DebugConversationTurn): ConversationTurnHeader {
   const { items: _items, ...header } = turn;
   return header;
@@ -788,41 +821,6 @@ function errorNotice(error: {
     code: error.code,
     detail: Object.keys(rest).length === 0 ? undefined : JSON.stringify(rest, null, 2),
   };
-}
-
-export async function withLoadedMedia(
-  turn: DebugConversationTurn,
-  loadBlob: (ref: string, kind: Media['kind']) => Promise<string | undefined>,
-): Promise<DebugConversationTurn> {
-  const refs = new Map<string, Media['kind']>();
-  for (const media of turn.items.flatMap(mediaOf)) {
-    if (media.kind !== 'file' && media.url?.startsWith(BLOBREF_PREFIX) === true) refs.set(media.url, media.kind);
-  }
-  if (refs.size === 0) return turn;
-  const loaded = new Map<string, string>();
-  await Promise.all([...refs].map(async ([ref, kind]) => {
-    const url = await loadBlob(ref, kind);
-    if (url !== undefined) loaded.set(ref, url);
-  }));
-  return loaded.size === 0 ? turn : { ...turn, items: turn.items.map((item) => withLoadedUrls(item, loaded)) };
-}
-
-export function mediaOf(item: DebugConversationItem): readonly { readonly kind: Media['kind'] | 'file'; readonly url?: string }[] {
-  if (item.type === 'user_message') return item.attachments;
-  return item.type === 'tool_call' ? item.media ?? [] : [];
-}
-
-function withLoadedUrls(item: DebugConversationItem, loaded: ReadonlyMap<string, string>): DebugConversationItem {
-  const swap = <M extends { readonly url?: string; readonly media_type?: string }>(media: M): M => {
-    const url = media.url === undefined ? undefined : loaded.get(media.url);
-    return url === undefined ? media : { ...media, url, media_type: mediaTypeOf(url) };
-  };
-  if (item.type === 'user_message') return { ...item, attachments: item.attachments.map(swap) };
-  return item.type === 'tool_call' && item.media !== undefined ? { ...item, media: item.media.map(swap) } : item;
-}
-
-export function turnBytes(turn: DebugConversationTurn): number {
-  return Buffer.byteLength(JSON.stringify(turn)) + 1;
 }
 
 function changedFields<T extends object>(before: T, after: T): Partial<T> {

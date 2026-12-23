@@ -2,7 +2,7 @@ import { event2FromRecord, type Event2Class } from '@moonshot-ai/agent-core-v2/a
 import { WIRE_PROTOCOL_VERSION } from '@moonshot-ai/agent-core-v2/wire/migration/migration';
 import type { IWireService } from '@moonshot-ai/agent-core-v2/wire/wire';
 
-import { mediaOf, PAGE_BYTES, PAGE_ENVELOPE_BYTES, RECORD_EVENTS, turnBytes, withLoadedMedia } from './conversationFeed';
+import { mediaOf, PAGE_BYTES, PAGE_ENVELOPE_BYTES, RECORD_EVENTS, turnBytes, withLoadedMedia } from './conversationPage';
 import {
   applyConversationRecord, createConversationState, settleOrphanTurns,
   type ConversationFork, type ConversationState, type FeedbackTurnAttribution,

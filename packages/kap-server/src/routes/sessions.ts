@@ -1023,47 +1023,7 @@ async function continueSessionAction(ctx: SessionActionCtx): Promise<void> {
     session.accessor.get(ISessionRunGate).begin();
     const feed = await conversations.feed(id, MAIN_AGENT_ID);
 
-    const resolveContinuableState = (): {
-      continuable: boolean;
-      ownerPromptId?: string;
-    } => {
-      if (feed.hasTrailingRejectedPrompt()) {
-        return { continuable: false };
-      }
-      const turns = feed.turns();
-      const latestTurn = turns.findLast((turn) => turn.kind === 'agent');
-      if (latestTurn === undefined) {
-        return { continuable: false };
-      }
-      let ownerPromptId = feed.latestPromptId();
-      if (ownerPromptId === undefined) {
-        const firstItem = latestTurn.items[0];
-        if (firstItem?.type === 'notification') {
-          ownerPromptId = firstItem.item_id;
-        }
-      }
-      if (ownerPromptId === undefined) {
-        for (let i = turns.length - 1; i >= 0; i -= 1) {
-          for (let j = turns[i]!.items.length - 1; j >= 0; j -= 1) {
-            const item = turns[i]!.items[j]!;
-            if (item.type === 'user_message' && item.prompt_ids.length > 0) {
-              ownerPromptId = item.prompt_ids.at(-1);
-              break;
-            }
-          }
-          if (ownerPromptId !== undefined) break;
-        }
-      }
-      return {
-        continuable:
-          latestTurn.status === 'ended' &&
-          (latestTurn.outcome === 'interrupted' ||
-            (latestTurn.outcome === 'failed' && latestTurn.end_reason !== 'blocked')),
-        ownerPromptId,
-      };
-    };
-
-    if (!resolveContinuableState().continuable) {
+    if (!feed.summary().continuable) {
       throw new Error2(
         ErrorCodes.TURN_NOT_CONTINUABLE,
         `session ${id} has no interrupted or failed turn to continue`,
@@ -1075,7 +1035,7 @@ async function continueSessionAction(ctx: SessionActionCtx): Promise<void> {
 
     assertIdle();
     session.accessor.get(ISessionRunGate).begin();
-    const finalState = resolveContinuableState();
+    const finalState = feed.summary();
     if (!finalState.continuable) {
       throw new Error2(
         ErrorCodes.TURN_NOT_CONTINUABLE,

@@ -38,6 +38,17 @@ async function publish(path: string, text: string): Promise<void> {
   }
 }
 
+const blocks = new Map<string, { text: string; size: number }>();
+let bytes = 0;
+
+function forget(path: string) {
+  const block = blocks.get(path);
+  if (block) {
+    bytes -= block.size;
+    blocks.delete(path);
+  }
+}
+
 export class TurnPageStore {
   private readonly root: string;
   private pending = Promise.resolve();
@@ -55,7 +66,9 @@ export class TurnPageStore {
   deleteSession(sessionId: string): Promise<void> {
     return this.serialize(async () => {
       await directory(this.root);
-      await rm(join(this.root, key(sessionId)), { recursive: true, force: true });
+      const session = join(this.root, key(sessionId));
+      for (const path of blocks.keys()) if (path.startsWith(session)) forget(path);
+      await rm(session, { recursive: true, force: true });
     });
   }
 
@@ -82,6 +95,7 @@ export class TurnPageStore {
     }
     for (const file of files.toSorted((a, b) => a.used - b.used)) {
       if (total <= this.budget) break;
+      forget(file.path);
       await rm(file.path, { force: true });
       total -= file.size;
     }
@@ -100,6 +114,27 @@ export class TurnPageFiles {
   async commit(version: string, body: string): Promise<void> {
     const payload = digest(version) + body;
     await publish(join(this.dir, `${this.view}.index`), digest(payload) + payload);
+  }
+
+  async cachedBlock(hash: string): Promise<string | undefined> {
+    const path = join(this.dir, `${this.view}-${hash}.page`);
+    const hit = blocks.get(path);
+    if (hit) {
+      blocks.delete(path);
+      blocks.set(path, hit);
+      return hit.text;
+    }
+    const text = await this.block(hash);
+    if (text === undefined) return;
+    const size = Math.max(text.length * 2, Buffer.byteLength(text));
+    const limit = 32 * 1024 ** 2;
+    if (size <= limit) {
+      forget(path);
+      while (bytes + size > limit) forget(blocks.keys().next().value!);
+      blocks.set(path, { text, size });
+      bytes += size;
+    }
+    return text;
   }
 
   async block(hash: string): Promise<string | undefined> {

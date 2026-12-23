@@ -287,7 +287,7 @@ export class FeedbackGateway {
     let model: string | null = null;
     if (input.kind === 'turn') {
       const feed = await conversations.feed(input.session_id, MAIN_AGENT_ID);
-      const turn = feed.feedbackTurn(input.turn_id, input.reply_id);
+      const turn = await feed.lookupFeedback(input.turn_id, input.reply_id);
       if (turn === undefined) throw new FeedbackError(ErrorCode.TURN_NOT_FOUND, 'Feedback turn not found.');
       if (turn.requestId !== undefined) info['request_id'] = turn.requestId;
       if (turn.replyModel !== undefined) {

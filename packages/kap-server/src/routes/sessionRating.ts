@@ -36,9 +36,8 @@ export function registerSessionRatingRoutes(
       const { session_id } = req.params;
       const request = req.body;
       if (request.op === 'evaluate') {
-        const turns = await conversations.mainTurns(session_id);
-        const latest = turns?.findLast((turn) => turn.kind === 'agent');
-        const completed = latest?.turn_id === request.turn_id && latest.status === 'ended';
+        const summary = await conversations.mainSummary(session_id);
+        const completed = summary?.latestAgentTurnId === request.turn_id && summary.latestAgentEnded;
         if (completed) await sessionRating.whenReady(session_id);
         const offer = completed ? sessionRating.evaluate(session_id) : undefined;
         reply.send(okEnvelope({

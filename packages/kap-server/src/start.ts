@@ -11,6 +11,7 @@ import {
   IEventService,
   IFeatureManager,
   IFlagService,
+  IBootstrapService,
   IMcpOAuthService,
   IProviderDiscoveryService,
   ISessionIndex,
@@ -86,6 +87,7 @@ import {
   shutdownServerTelemetry,
 } from './services/telemetry';
 import { createServerSessionRating } from './services/sessionRating';
+import { TurnPageStore } from './services/conversation/turnPageStore';
 import { ConversationService } from './services/conversation/conversationService';
 import type { FeedbackProxyResolver } from './services/feedback/feedbackService';
 import { ModelCatalogRefreshScheduler } from './services/modelCatalog/modelCatalogRefreshScheduler';
@@ -480,7 +482,11 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
           opts.managedIdleExitMs ?? DEFAULT_MANAGED_IDLE_EXIT_MS,
           requestClose,
         );
-  const conversations = new ConversationService(core);
+  const cliWeb = experimentalProfile === 'cli' && (opts.clientKind === 'cli' || opts.clientKind === 'cli/web' || opts.clientKind === 'cli/rc');
+  const pages = cliWeb && core.accessor.get(IFlagService).enabled('rc_cold_history')
+    ? new TurnPageStore(core.accessor.get(IBootstrapService))
+    : undefined;
+  const conversations = new ConversationService(core, pages);
   const sessionRating = createServerSessionRating(core, logger);
   const broadcaster = new SessionEventBroadcaster({
     core,

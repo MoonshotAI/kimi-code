@@ -6,6 +6,7 @@ import {
   resumeSessionById,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
+import type { ServerResponse } from 'node:http';
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
@@ -73,17 +74,19 @@ export function registerConversationRoutes(
     },
     tags: ['sessions'],
   };
-  const sendTurnsPage = async (req: TurnsPageRequest, reply: { send(payload: unknown): unknown }, debugContext: boolean) => {
+  const sendTurnsPage = async (req: TurnsPageRequest, reply: { raw?: ServerResponse; send(payload: unknown): unknown }, debugContext: boolean) => {
     const { session_id, agent_id } = req.params;
     const size = req.query.page_size ?? DEFAULT_PAGE_TURNS;
+    const controller = new AbortController();
+    const close = () => controller.abort();
+    reply.raw?.once('close', close);
     try {
-      const feed = await conversations.feed(session_id, agent_id);
-      const page = debugContext
-        ? await feed.page(req.query.before_ordinal, size, { debugContext: true })
-        : await feed.page(req.query.before_ordinal, size);
+      const page = await conversations.page(session_id, agent_id, req.query.before_ordinal, size, debugContext, controller.signal);
       reply.send(okEnvelope(page, req.id));
     } catch (error) {
-      sendMappedError(reply, req, error);
+      if (!controller.signal.aborted) sendMappedError(reply, req, error);
+    } finally {
+      reply.raw?.off('close', close);
     }
   };
   const turnsRoute = defineRoute(
