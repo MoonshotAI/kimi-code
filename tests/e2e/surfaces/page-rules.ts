@@ -105,6 +105,12 @@ function keptRows(before: readonly SampledRow[], after: readonly SampledRow[]): 
   });
 }
 
+function pushedDown({ row, old }: { readonly row: SampledRow; readonly old: SampledRow }, before: readonly SampledRow[], after: readonly SampledRow[]): boolean {
+  const above = before.find(({ position }) => position === old.position - 1);
+  const now = after.find(({ position }) => position === row.position - 1);
+  return row.position > old.position && above !== undefined && now !== undefined && above.key !== now.key;
+}
+
 function jumped(before: PageSample, after: PageSample): string | undefined {
   if (!sameArea(before, after) || after.size < before.size || after.queued.length !== before.queued.length) return undefined;
   const kept = keptRows(before.rows, after.rows);
@@ -116,8 +122,10 @@ function jumped(before: PageSample, after: PageSample): string | undefined {
   }
   const shrunk = kept.reduce((sum, { row, old }) => sum + Math.max(0, heightOf(old) - heightOf(row)), 0);
   if (shrunk > SAME) return undefined;
-  const down = Math.min(...kept.map(({ row, old }) => row.top - old.top));
-  return down > HALF_LINE ? `message ${kept[0]!.row.position} moved down by ${down} px although no message on screen got shorter` : undefined;
+  const still = kept.filter((pair) => !pushedDown(pair, before.rows, after.rows));
+  if (still.length === 0) return undefined;
+  const down = Math.min(...still.map(({ row, old }) => row.top - old.top));
+  return down > HALF_LINE ? `message ${still[0]!.row.position} moved down by ${down} px although no message on screen got shorter` : undefined;
 }
 
 function movedByItself(before: PageSample, after: PageSample): string | undefined {
@@ -448,6 +456,7 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
       else report('jump', jump);
       if (jump !== undefined) current.reading = false;
     }
+    if (last !== undefined && acts !== current.acts && last.wheeled === sample.wheeled) current.wheel = undefined;
     if (last !== undefined && last.wheeled !== sample.wheeled) current.wheel = { from: current.wheel?.from ?? last, at: sample.at };
     if (current.wheel !== undefined && last !== undefined) {
       const beyond = sameArea(last, sample) ? overscrolled(current.wheel.from, sample) : undefined;
