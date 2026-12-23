@@ -503,3 +503,52 @@ describe("TuiDomScreen inline DomComponent focus ownership, autoFocus, and right
 		assert.strictEqual(editor.textArea.value, "ab");
 	});
 });
+
+describe("TuiDomScreen keys while no element has the focus", () => {
+	before(() => setCapabilities({ images: null, trueColor: true, hyperlinks: true }));
+	after(() => resetCapabilitiesCache());
+
+	it("sends a key to the root first, and keeps it from the focused component when a listener cancels it", async () => {
+		const tui = new TestTui(20, 3);
+		const legacy = new LegacyFocusable();
+		tui.host.setLayoutRoot(legacy);
+		tui.host.setFocus(legacy);
+		await tui.start();
+		const keys: string[] = [];
+		tui.document.root.addEventListener("keydown", (event) => {
+			keys.push(event.sequence);
+			if (event.key === "x") event.preventDefault();
+		});
+
+		const paste = "\x1b[200~pasted\x1b[201~";
+		const release = "\x1b[97;1:3u";
+		for (const input of ["a", "x", "\x1b[1;5A", release, "bc", paste]) tui.terminal.sendInput(input);
+		assert.strictEqual(tui.document.activeElement, null);
+		assert.deepStrictEqual(keys, ["a", "x", "\x1b[1;5A"]);
+		assert.deepStrictEqual(legacy.inputs, ["a", "\x1b[1;5A", "bc", paste]);
+		tui.stop();
+	});
+
+	it("leaves the keys to a focused overlay and does not send them to the root", async () => {
+		const tui = new TestTui(20, 3);
+		const legacy = new LegacyFocusable();
+		const overlay = new LegacyFocusable();
+		tui.host.setLayoutRoot(legacy);
+		tui.host.setFocus(legacy);
+		await tui.start();
+		tui.host.showOverlay(overlay, { row: 0, col: 0, width: 10 });
+		await tui.draw();
+		const keys: string[] = [];
+		tui.document.root.addEventListener("keydown", (event) => {
+			keys.push(event.sequence);
+			event.preventDefault();
+		});
+
+		assert.strictEqual(tui.document.activeElement, null);
+		for (const input of ["\x1b[1;5A", "\x1b[1;5B"]) tui.terminal.sendInput(input);
+		assert.deepStrictEqual(keys, []);
+		assert.deepStrictEqual(overlay.inputs, ["\x1b[1;5A", "\x1b[1;5B"]);
+		assert.deepStrictEqual(legacy.inputs, []);
+		tui.stop();
+	});
+});

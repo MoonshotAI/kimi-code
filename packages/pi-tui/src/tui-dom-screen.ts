@@ -179,7 +179,9 @@ class FrameCache<T> {
  * the rest then go on as in TuiAltScreen, unless a listener cancelled them: a press selects text and goes to the
  * components, a click opens a link, and the wheel scrolls up and down. In the top layer or not, a press on the scroll
  * bar of a view of the document drags the bar instead, unless a listener cancelled its pointerdown, and over a view
- * that scrolls sideways, the sideways wheel and the wheel with Shift held scroll it sideways.
+ * that scrolls sideways, the sideways wheel and the wheel with Shift held scroll it sideways. While neither an element
+ * nor an overlay other than the search box has the focus, a key goes to the root first, as a browser sends it to the
+ * body, and on to the focused component unless a listener cancelled it.
  */
 export class TuiDomScreen extends AltScreenTuiBase {
 	readonly document: TuiDocument;
@@ -391,13 +393,18 @@ export class TuiDomScreen extends AltScreenTuiBase {
 			this.dispatchKeyboardTokens(raw);
 			return true;
 		}
+		const legacyOverlayFocused = this.isOverlayFocused() && !this.searchHasFocus();
+		const key = loneKeyPress(raw);
+		if (key !== undefined && !legacyOverlayFocused && !dispatchEvent(this.document.root, keydownEvent(key), true)) {
+			this.requestImmediateRender();
+			return true;
+		}
 
 		// Escape closes a popover with closeOnEscape also while a component that is not made of elements has the focus.
 		if (matchesKey(raw, "escape") && !isKeyRelease(raw)) {
 			const focused = this.getFocusedComponent();
 			const legacyAutocompleteOpen =
 				(focused as { isShowingAutocomplete?: () => boolean } | null)?.isShowingAutocomplete?.() === true;
-			const legacyOverlayFocused = this.isOverlayFocused() && !this.searchHasFocus();
 			if (
 				!legacyAutocompleteOpen &&
 				!legacyOverlayFocused &&
@@ -447,16 +454,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 				continue;
 			}
 			handledAny = true;
-			const info = describeKeyEvent(token);
-			const event = new TuiKeyboardEvent("keydown", {
-				key: info.key,
-				sequence: token,
-				repeat: info.repeat,
-				shiftKey: info.shiftKey,
-				altKey: info.altKey,
-				ctrlKey: info.ctrlKey,
-				metaKey: info.metaKey,
-			});
+			const event = keydownEvent(token);
 			if (!dispatchEvent(target, event, true)) continue;
 			if (matchesKey(token, "escape")) this.runDefaultEscapeAction();
 			else this.focusedTextControl()?.[handleKeySymbol](event);
@@ -908,6 +906,24 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		);
 		return this.extractCursorPosition(this.composeScreen(frame, rows), frame.height);
 	}
+}
+
+function loneKeyPress(raw: string): string | undefined {
+	const [key, ...rest] = splitInputSequences(raw);
+	return key === undefined || rest.length > 0 || isKeyRelease(key) ? undefined : key;
+}
+
+function keydownEvent(key: string): TuiKeyboardEvent {
+	const info = describeKeyEvent(key);
+	return new TuiKeyboardEvent("keydown", {
+		key: info.key,
+		sequence: key,
+		repeat: info.repeat,
+		shiftKey: info.shiftKey,
+		altKey: info.altKey,
+		ctrlKey: info.ctrlKey,
+		metaKey: info.metaKey,
+	});
 }
 
 function parseWithPaddingCell(line: string): ParsedLine {
