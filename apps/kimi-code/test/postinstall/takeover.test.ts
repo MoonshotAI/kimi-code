@@ -282,7 +282,7 @@ fi
 });
 
 describe.runIf(process.platform === 'win32')('global CLI takeover on Windows', () => {
-  const launcher = (script: string) => `MZ...PK\x03\x04${'\0'.repeat(26)}__main__.py${script.slice(script.indexOf('\n') + 1)}PK\x01\x02`;
+  const launcher = (script: string) => `MZ${'\0'.repeat(100 * 1024)}PK\x03\x04${'\0'.repeat(26)}__main__.py${script.slice(script.indexOf('\n') + 1)}PK\x01\x02`;
   let entry: string;
   let npm: string;
   let uv: string;
@@ -318,6 +318,23 @@ describe.runIf(process.platform === 'win32')('global CLI takeover on Windows', (
     expect(execFileSync(cmd, ['/d', '/c', 'kimi'], { cwd: root, encoding: 'utf8', env: { ...process.env, PATH: path(), Path: path() } }).trim()).toBe('npm kimi');
   });
 
+  it('takes over the launcher that pip install --user puts under APPDATA', async () => {
+    const scripts = join(root, 'Roaming', 'Python', 'Python312', 'Scripts');
+    await mkdir(scripts, { recursive: true });
+    const pipLauncher = join(scripts, 'kimi.exe');
+    await writeFile(pipLauncher, launcher(python));
+    const pathWithPip = [scripts, npm, dirname(process.execPath)].join(delimiter);
+    const before = await readFile(pipLauncher);
+
+    expect(() => ensureKimiCommand(entry, pathWithPip, { fix: true, env: {} })).toThrow(pipLauncher);
+    await expect(readFile(pipLauncher)).resolves.toEqual(before);
+
+    const result = ensureKimiCommand(entry, pathWithPip, { fix: true, env: { APPDATA: join(root, 'Roaming') } });
+    expect(result.backup).toBe(join(scripts, 'kimi-legacy.exe'));
+    await expect(readFile(result.backup!)).resolves.toEqual(before);
+    expect(existsSync(pipLauncher)).toBe(false);
+  });
+
   it.each(['an unrelated program', 'an occupied backup name', 'a launcher of a virtual environment'])('leaves %s alone', async (kind) => {
     if (kind === 'an unrelated program') await writeFile(old, 'MZ another program that mentions kimi_cli');
     if (kind === 'an occupied backup name') await writeFile(backup, 'the user put this here');
@@ -334,7 +351,7 @@ describe('package-manager and own-root detection', () => {
     const exe = join(root, 'kimi.exe');
     await writeFile(exe, 'MZ...kimi_cli');
     expect(isPythonLauncher(exe, 'win32')).toBe(false);
-    const header = 'MZ...PK\x03\x04' + '\0'.repeat(26) + '__main__.py';
+    const header = 'MZ' + '\0'.repeat(100 * 1024) + 'PK\x03\x04' + '\0'.repeat(26) + '__main__.py';
     const body = python.slice(python.indexOf('\n') + 1);
     await writeFile(exe, header + body + 'PK\x01\x02');
     expect(isPythonLauncher(exe, 'win32')).toBe(true);

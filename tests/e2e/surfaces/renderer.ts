@@ -71,6 +71,7 @@ import {
 } from '../support/verbs';
 import { mismatch, observe, ObservedMismatch, sameRows } from './observation';
 import { MissingPlugin, PLUGIN_ROW, PLUGIN_ROW_NAME, readPlugins, type PluginView } from './plugin-list';
+import { reach } from './reach';
 import { terminalPrompt, waitForTerminalEcho } from './terminal-echo';
 import { visibleTexts } from './visible-text';
 import { type SessionRowReading, type SessionTarget, waitForSessionBadge, waitForSessionTitles, waitForSidebarSessions } from './session-list';
@@ -793,7 +794,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.assertEmptyInput(verb);
     const target = this.replies().getByText(word, { exact: true });
     if ((await target.count()) !== 1) throw new Error(`${verb} needs one matching reply paragraph.`);
-    await target.dblclick({ position: { x: 5, y: 8 }, timeout: TIMEOUTS.wait });
+    await (await reach(target)).dblclick({ position: { x: 5, y: 8 }, timeout: TIMEOUTS.wait });
     await this.press(verb, ADD_TO_CHAT, this.page.getByRole('menuitem', { name: ADD_TO_CHAT, exact: true }));
     await this.expectComposer(word);
     const before = await this.conversationSize();
@@ -990,7 +991,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (prompt !== undefined && (await target.count()) !== 1) {
       throw new Error(`undo() needs the message ${JSON.stringify(prompt)} in the conversation once, but found it ${await target.count()} times.\n${await this.describe()}`);
     }
-    await target.hover({ timeout: TIMEOUTS.wait });
+    await (await reach(target)).hover({ timeout: TIMEOUTS.wait });
     await this.press('undo()', UNDO_MESSAGE, target.getByRole('button', { name: UNDO_MESSAGE, exact: true }));
     await this.press('undo()', CONFIRM, this.page.getByRole('dialog', { name: UNDO_DIALOG, exact: true }).getByRole('button', { name: CONFIRM, exact: true }));
     await this.wait('the withdrawn message to leave the conversation and come back to the message input', async () =>
@@ -1120,7 +1121,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       const cardBox = await card.boundingBox();
       if (workbarBox === null || cardBox === null) return undefined;
       const tipShown = await tip.isVisible();
-      if (tipShown) await tip.hover({ trial: true });
+      if (tipShown) await (await reach(tip)).hover({ trial: true });
       const tipBox = tipShown ? await tip.boundingBox() : null;
       const reading = JSON.stringify({ workbarBox, cardBox, tipBox });
       if (reading !== previous) {
@@ -1508,7 +1509,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.wait(`the feedback box to hold ${JSON.stringify(feedback)}`, async () => ((await box.inputValue({ timeout: TIMEOUTS.wait })) === feedback ? true : undefined));
     const submit = await this.page.getByRole('button', { name: 'Reject with feedback', exact: true }).elementHandle({ timeout: TIMEOUTS.wait });
     if (submit === null) throw new Error(`rejectWithFeedback() lost the approval before it could send the reason.\n${await this.describe()}`);
-    await submit.click({ timeout: TIMEOUTS.wait });
+    await (await reach(submit)).click({ timeout: TIMEOUTS.wait });
     await submit.waitForElementState('hidden', { timeout: TIMEOUTS.server });
   }
 
@@ -1623,7 +1624,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const dismissed = await this.dismissedQuestions();
     const pressed = await card.getByRole('button', { name: DISMISS, exact: true }).last().elementHandle({ timeout: TIMEOUTS.wait });
     if (pressed === null) throw new Error(`dismissQuestion() lost the question before it could dismiss it.\n${await this.describe()}`);
-    await pressed.click({ timeout: TIMEOUTS.wait });
+    await (await reach(pressed)).click({ timeout: TIMEOUTS.wait });
     await pressed.waitForElementState('hidden', { timeout: TIMEOUTS.server });
     await this.wait('the conversation to record that the question was dismissed', async () => ((await this.dismissedQuestions()) > dismissed ? true : undefined));
   }
@@ -1749,7 +1750,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       if ((await install.count()) === 0) {
         throw new Error(`installPlugin() found ${JSON.stringify(name)} already installed: the row has no ${JSON.stringify(INSTALL_PLUGIN)} button and reads ${JSON.stringify(squashed((await row.textContent()) ?? ''))}.\n${await this.describe()}`);
       }
-      await row.hover({ timeout: TIMEOUTS.wait });
+      await (await reach(row)).hover({ timeout: TIMEOUTS.wait });
       await this.press('installPlugin()', `${INSTALL_PLUGIN} on ${name}`, install);
       const failure = await this.wait(`${name} to finish installing`, async () => {
         if (await extensions.getByRole('tab', { name: MCP_TAB, exact: true, selected: true }).isVisible()) return [];
@@ -1792,7 +1793,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const confirm = this.page.getByRole('dialog', { name: UNINSTALL_PLUGIN_CONFIRM, exact: true });
     try {
       const row = await this.pluginRow(verb, extensions, name, 'installed');
-      await row.hover({ timeout: TIMEOUTS.wait });
+      await (await reach(row)).hover({ timeout: TIMEOUTS.wait });
       await this.press(verb, `${JSON.stringify(PLUGIN_MORE_ACTIONS)} on ${name}`, row.getByRole('button', { name: PLUGIN_MORE_ACTIONS, exact: true }));
       await this.press(verb, `${JSON.stringify(UNINSTALL_PLUGIN_MENU_ITEM)} in the menu of ${name}`, this.page.getByRole('menuitem', { name: UNINSTALL_PLUGIN_MENU_ITEM, exact: true }));
       await this.wait(`the ${JSON.stringify(UNINSTALL_PLUGIN_CONFIRM)} confirmation`, async () => ((await confirm.isVisible()) ? true : undefined));
@@ -1980,7 +1981,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       throw new Error(`setThinkingEffort() asked for ${JSON.stringify(effort)}, but ${problem}.\n${await this.describe()}`);
     }
     try {
-      await row.hover({ timeout: TIMEOUTS.wait });
+      await (await reach(row)).hover({ timeout: TIMEOUTS.wait });
     } catch (cause) {
       throw new Error(`setThinkingEffort() could not point at the ${THINKING_ROW} row: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
     }
@@ -2124,7 +2125,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (!prompt) throw new Error(`continue() could not identify the failed turn.\n${await this.describe()}`);
     const replies = await this.replyTexts();
     const stops = await this.stoppedMarks();
-    await pressed.click({ timeout: TIMEOUTS.wait });
+    await (await reach(pressed)).click({ timeout: TIMEOUTS.wait });
     await card.waitForElementState('hidden', { timeout: TIMEOUTS.server });
     this.continuation = { session, prompt, replies, stops };
   }
@@ -2339,7 +2340,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       throw new Error(`removeAttachment() needs ${JSON.stringify(name)} in the message input once, but found it ${String(found)} times. The ${MEDIA_RAIL} shows ${JSON.stringify(shown)}.\n${await this.describe()}`);
     }
     try {
-      await item.hover({ timeout: TIMEOUTS.wait });
+      await (await reach(item)).hover({ timeout: TIMEOUTS.wait });
     } catch (cause) {
       throw new Error(`removeAttachment() could not point at ${JSON.stringify(name)} in the ${MEDIA_RAIL}: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
     }
@@ -2459,7 +2460,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       const button = buttons[0];
       if (button) {
         try {
-          await button.click({ timeout: TIMEOUTS.wait });
+          await (await reach(button)).click({ timeout: TIMEOUTS.wait });
         } catch (error) {
           if (this.page.isClosed() || (await pressed.count()) > 0) throw error;
         } finally {
@@ -2799,7 +2800,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       const rows = this.conversation().locator(`:scope > ${ROW}`).filter({ has: this.page.locator(REPLY_LIST) }).filter({ hasText: containing(reply) });
       const found = await rows.count();
       if (found !== 1) throw new Error(`forkAfter() needs the reply ${JSON.stringify(reply)} in the conversation once, but found it ${found} times.\n${await this.describe()}`);
-      await rows.hover({ timeout: TIMEOUTS.wait });
+      await (await reach(rows)).hover({ timeout: TIMEOUTS.wait });
       await this.press('forkAfter()', FORK_FROM_HERE, rows.getByRole('button', { name: FORK_FROM_HERE, exact: true }));
     });
   }
@@ -2922,7 +2923,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if ((await group.count()) !== 1) throw new Error(`${verb} needs one project named ${JSON.stringify(name)} in the sidebar.\n${await this.describe()}`);
     const id = await group.getAttribute(PROJECT_ID, { timeout: TIMEOUTS.wait });
     if (!id) throw new Error(`${verb} could not identify the project ${JSON.stringify(name)}.`);
-    await group.getByText(name, { exact: true }).first().hover({ timeout: TIMEOUTS.wait });
+    await (await reach(group.getByText(name, { exact: true }).first())).hover({ timeout: TIMEOUTS.wait });
     await this.press(verb, 'the project options', group.getByRole('button', { name: 'Options', exact: true }).first());
     return this.sidebar().locator(`[${PROJECT_ID}=${quoted(id)}]`);
   }
@@ -3047,7 +3048,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const file = this.filesPanel().locator(`[data-file-path=${quoted(path)}].is-selected`);
     if (!(await file.isVisible())) throw new Error(`${verb} needs ${path} selected in the file tree.`);
     const before = await this.conversationSize();
-    await file.hover({ timeout: TIMEOUTS.wait });
+    await (await reach(file)).hover({ timeout: TIMEOUTS.wait });
     await this.press(verb, 'More actions', file.getByRole('button', { name: 'More actions' }));
     await this.press(verb, 'Add to chat', this.page.getByRole('menuitem', { name: 'Add to chat', exact: true }));
     const name = basename(path);
@@ -3062,7 +3063,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const name = this.workspaceName();
     const group = this.projectGroup(name);
     if ((await group.count()) !== 1) throw new Error(`removeWorkspace() found no project ${JSON.stringify(name)} in the sidebar.\n${await this.describe()}`);
-    await group.getByText(name, { exact: true }).first().hover({ timeout: TIMEOUTS.wait });
+    await (await reach(group.getByText(name, { exact: true }).first())).hover({ timeout: TIMEOUTS.wait });
     await this.press('removeWorkspace()', 'the project options', group.getByRole('button', { name: 'Options', exact: true }).first());
     await this.press('removeWorkspace()', REMOVE_PROJECT, this.page.getByRole('menuitem', { name: REMOVE_PROJECT, exact: true }));
     const confirm = this.page.getByRole('dialog').filter({ hasText: `Remove "${name}" from the sidebar?` });
@@ -3170,7 +3171,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   private async sessionMenu(verb: string, id: string): Promise<Locator> {
     const row = this.sessionRow(id);
     try {
-      await row.locator(SESSION_TITLE).click({ button: 'right', timeout: TIMEOUTS.wait });
+      await (await reach(row.locator(SESSION_TITLE))).click({ button: 'right', timeout: TIMEOUTS.wait });
     } catch (cause) {
       throw new Error(`${verb} could not open the menu of the session ${id}: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
     }
@@ -3333,7 +3334,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
 
   async takeOverBrowser(pages: () => readonly Page[]): Promise<void> {
     const toolbar = await this.browserPrompt(pages, 'browser-control', 'toolbar', 'Agent is in control', 'takeOverBrowser(): the agent is not in control; no toolbar is shown');
-    await toolbar.getByRole('button', { name: 'Take over', exact: true }).click({ timeout: TIMEOUTS.wait });
+    await (await reach(toolbar.getByRole('button', { name: 'Take over', exact: true }))).click({ timeout: TIMEOUTS.wait });
     await toolbar.waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
   }
 
@@ -3474,7 +3475,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (files.length !== 1 || files[0] !== file) {
       throw new Error(`answerUpload() expected ${JSON.stringify(file)}, but the dialog names ${JSON.stringify(files)}; nothing was pressed.`);
     }
-    await dialog.getByRole('button', { name: choice === 'allow' ? 'Allow once' : 'Deny', exact: true }).click({ timeout: TIMEOUTS.wait });
+    await (await reach(dialog.getByRole('button', { name: choice === 'allow' ? 'Allow once' : 'Deny', exact: true }))).click({ timeout: TIMEOUTS.wait });
     await dialog.waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
   }
 
@@ -4126,7 +4127,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       if ((await notices.count()) === 0) return true;
       const [close] = await notices.first().getByRole('button', { name: CLOSE_NOTICE, exact: true }).elementHandles();
       if (close === undefined) return undefined;
-      await close.click({ timeout: TIMEOUTS.wait });
+      await (await reach(close)).click({ timeout: TIMEOUTS.wait });
       await close.waitForElementState('hidden', { timeout: TIMEOUTS.server });
       return undefined;
     });
@@ -4305,7 +4306,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const switcher = menu.getByRole('menuitem', { name: startingWith(PROVIDER_SWITCH) });
     if ((await switcher.count()) === 0) return [];
     try {
-      await switcher.hover({ timeout: TIMEOUTS.wait });
+      await (await reach(switcher)).hover({ timeout: TIMEOUTS.wait });
     } catch (cause) {
       throw new Error(`switchModel() could not point at the ${PROVIDER_SWITCH} row: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
     }
@@ -4511,7 +4512,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       if (view.first === undefined) return;
       if (view.earlier === 'none' && view.first.position === 1 && view.first.top >= top) return;
       const button = view.earlier === 'button' ? await this.earlierButton().boundingBox({ timeout: TIMEOUTS.wait }).catch(() => null) : null;
-      if (button !== null && button.y >= top) await this.earlierButton().click({ timeout: TIMEOUTS.wait }).catch(() => undefined);
+      if (button !== null && button.y >= top) await (await reach(this.earlierButton())).click({ timeout: TIMEOUTS.wait }).catch(() => undefined);
       else await this.wheel(verb, -1);
       view = await this.steadyView(`the conversation to scroll up toward its first message for ${verb}, or to load earlier messages`, view);
     }
@@ -4714,7 +4715,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   private async setDetails(details: CardHandle, open: boolean): Promise<void> {
     const wanted = String(open);
     if ((await details.getAttribute('aria-expanded')) === wanted) return;
-    await details.click({ timeout: TIMEOUTS.wait });
+    await (await reach(details)).click({ timeout: TIMEOUTS.wait });
     await until(`the details of a command to ${open ? 'open' : 'close'}`, async () => ((await details.getAttribute('aria-expanded')) === wanted ? true : undefined), {
       timeoutMs: TIMEOUTS.wait,
     });
@@ -4736,7 +4737,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const failures: string[] = [];
     for (const head of await folded.elementHandles()) {
       try {
-        await head.click({ timeout: TIMEOUTS.wait });
+        await (await reach(head)).click({ timeout: TIMEOUTS.wait });
       } catch (error) {
         failures.push(`expanding a tool group: ${reasonOf(error)}`);
       }
@@ -4842,7 +4843,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   private async answerPlanReview(verb: string, button: Locator): Promise<void> {
     const pressed = await button.elementHandle({ timeout: TIMEOUTS.wait });
     if (pressed === null) throw new Error(`${verb} lost the plan review before it could answer it.\n${await this.describe()}`);
-    await pressed.click({ timeout: TIMEOUTS.wait });
+    await (await reach(pressed)).click({ timeout: TIMEOUTS.wait });
     await pressed.waitForElementState('hidden', { timeout: TIMEOUTS.server });
   }
 
@@ -4864,7 +4865,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   private async submitAnswer(verb: string, card: Locator, answer: string, recorded: number): Promise<void> {
     const submit = await card.getByRole('button', { name: SUBMIT, exact: true }).elementHandle({ timeout: TIMEOUTS.wait });
     if (submit === null) throw new Error(`${verb} lost the question before it could submit the answer.\n${await this.describe()}`);
-    await submit.click({ timeout: TIMEOUTS.wait });
+    await (await reach(submit)).click({ timeout: TIMEOUTS.wait });
     await submit.waitForElementState('hidden', { timeout: TIMEOUTS.server });
     await this.wait(`the conversation to record the answer ${JSON.stringify(answer)}`, async () => ((await this.collectedAnswers(answer)) > recorded ? true : undefined));
   }
@@ -4880,7 +4881,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const pressed = await button.elementHandle({ timeout: TIMEOUTS.wait });
     if (pressed === null) throw new Error(`${verb} lost the approval before it could answer it.\n${await this.describe()}`);
     const answer = async () => {
-      await pressed.click({ timeout: TIMEOUTS.wait });
+      await (await reach(pressed)).click({ timeout: TIMEOUTS.wait });
       await pressed.waitForElementState('hidden', { timeout: TIMEOUTS.server });
     };
     try {
@@ -4916,7 +4917,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const verb = 'newSessionIn()';
     const group = this.projectGroup(project);
     if ((await group.count()) !== 1) throw new Error(`${verb} needs one project named ${JSON.stringify(project)} in the sidebar.\n${await this.describe()}`);
-    await group.getByText(project, { exact: true }).first().hover({ timeout: TIMEOUTS.wait });
+    await (await reach(group.getByText(project, { exact: true }).first())).hover({ timeout: TIMEOUTS.wait });
     await this.press(verb, 'New session in this project', group.getByRole('button', { name: 'New session in this project', exact: true }));
     await this.wait('a new, empty conversation', async () => ((await this.conversationSize()) === 0 && (await this.emptyConversationReady()) ? true : undefined));
   }
@@ -5301,7 +5302,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
 
   private async press(verb: string, name: string, control: Locator): Promise<void> {
     try {
-      await control.click({ timeout: TIMEOUTS.wait });
+      await (await reach(control)).click({ timeout: TIMEOUTS.wait });
     } catch (cause) {
       throw new Error(`${verb} could not press ${name}: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
     }

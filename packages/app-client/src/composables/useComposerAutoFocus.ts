@@ -1,4 +1,4 @@
-import { ref, watch, type Ref } from 'vue';
+import { watch, type Ref } from 'vue';
 
 export interface ComposerFocusHandle {
   focus: () => void;
@@ -24,27 +24,23 @@ function isTextEntry(el: Element | null): boolean {
 export function useComposerAutoFocus(deps: ComposerAutoFocusDeps): void {
   const { sessionId, mobile, starting, dockedComposer, emptyComposer } = deps;
 
-  const focusPending = ref(false);
-
-  watch(sessionId, () => {
-    if (mobile()) return;
-    focusPending.value = true;
-  });
+  let focusPending = false;
 
   watch(
-    [focusPending, dockedComposer, emptyComposer, starting],
-    () => {
-      if (!focusPending.value) return;
+    [sessionId, dockedComposer, emptyComposer, starting],
+    ([id], [previousId]) => {
+      if (id !== previousId) focusPending = !mobile();
+      if (!focusPending) return;
       const composer = dockedComposer.value ?? emptyComposer.value;
       if (!composer) return;
       const before = typeof document !== 'undefined' ? document.activeElement : null;
       if (isTextEntry(before)) {
-        focusPending.value = false;
+        focusPending = false;
         return;
       }
       composer.focus();
       if (typeof document === 'undefined' || document.activeElement !== before) {
-        focusPending.value = false;
+        focusPending = false;
       }
     },
     { flush: 'post' },

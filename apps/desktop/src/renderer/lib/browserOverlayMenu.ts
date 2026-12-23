@@ -95,6 +95,12 @@ export function toPlainModelMenuPayload(payload: ModelSelectMenuPayload): ModelS
     ...(model.capabilities === undefined ? {} : { capabilities: [...model.capabilities] }),
     ...(model.supportEfforts === undefined ? {} : { supportEfforts: [...model.supportEfforts] }),
     ...(model.defaultEffort === undefined ? {} : { defaultEffort: model.defaultEffort }),
+    ...(model.upgrade === undefined ? {} : {
+      upgrade: {
+        model: model.upgrade.model,
+        ...(model.upgrade.retirementAt === undefined ? {} : { retirementAt: model.upgrade.retirementAt }),
+      },
+    }),
   });
   return {
     models: payload.models.map(copyModel),

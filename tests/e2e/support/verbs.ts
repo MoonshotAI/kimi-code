@@ -1077,6 +1077,7 @@ export interface SurfaceLaunch {
   readonly mcpAuthorization?: true;
   readonly terminalLagMs?: number;
   readonly sessionLoadLagMs?: number;
+  readonly serverMessageGapMs?: number;
   readonly configuredModel?: string;
   readonly serverToken?: 'typed' | 'corrected';
   readonly kimiCliMigration?: 'with-sessions';

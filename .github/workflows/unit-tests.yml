@@ -98,6 +98,11 @@ jobs:
           $targets = @(if ($env:TESTS) { -split $env:TESTS } else { "--shard=$env:SHARD/$env:SHARDS" })
           pnpm test @targets --testTimeout=30000 --reporter=default --reporter=json --reporter=./scripts/vitest-nightly-results.mjs "--outputFile.json=$env:RESULT"
           exit $LASTEXITCODE
+      # pi-tui 的测试用 node:test 写，上面的 Vitest 不会跑到。ci.yml 只在 Linux 上跑它们，这里补上另外两个系统，只在跑全量时的第一片上跑一次。
+      - name: pi-tui (node:test)
+        if: ${{ !cancelled() && runner.os != 'Linux' && inputs.tests == '' && matrix.shard == 1 }}
+        timeout-minutes: 5
+        run: pnpm --filter @moonshot-ai/pi-tui test
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
