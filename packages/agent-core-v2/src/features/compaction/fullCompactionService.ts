@@ -6,6 +6,7 @@ import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import {
   buildCompactionSummaryText,
   buildContextCompactionShape,
+  carryPrefixToolDeclarations,
   compactionProtectedTailStart,
   isRealUserInput,
   POST_COMPACT_PRESERVED_TAIL_NOTE,
@@ -1494,6 +1495,21 @@ function canPreserveLatestStep(
   let stepTokens = 0;
   for (let i = stepStart; i < stepEnd; i++) {
     stepTokens += estimateMsg(messages[i]!);
+    if (stepTokens > stepBudget) return false;
+  }
+  for (let i = stepEnd; i < messages.length; i++) {
+    const trailing = messages[i]!;
+    if (trailing.role === 'system' && (trailing.tools?.length ?? 0) > 0) {
+      stepTokens += estimateMsg(trailing);
+      if (stepTokens > stepBudget) return false;
+    }
+  }
+  const carried = carryPrefixToolDeclarations(
+    messages.slice(0, stepStart),
+    messages.slice(stepStart),
+  );
+  for (const declaration of carried) {
+    stepTokens += estimateMsg(declaration);
     if (stepTokens > stepBudget) return false;
   }
   return true;

@@ -67,6 +67,7 @@ import {
   reply,
   say,
   think,
+  thinkSigned,
   withUsage,
   type FakeModel,
   type ModelRequest,
@@ -6025,4 +6026,246 @@ describe('FullCompaction default-threshold invariants', () => {
       await ctx.expectResumeMatches();
     },
   );
+
+  it('strips invalidated thinking blocks on prefix-bound Claude models across K = 1 compaction while preserving Kimi reasoning_content', async () => {
+    const ctx = await openTestAgent({ model: model(), initialConfig: { providers: {} } });
+    await ctx.restorePersisted();
+    ctx.configure({
+      provider: {
+        ...CATALOGUED_PROVIDER,
+        type: 'anthropic',
+        model: 'claude-opus-5-6',
+      },
+      modelCapabilities: {
+        ...CATALOGUED_MODEL_CAPABILITIES,
+        maxContextSize: 262_144,
+        thinking: true,
+      },
+      tools: ['Read'],
+    });
+    ctx.get(IAgentLoopService).update({ thinkingLevel: 'medium' });
+
+    model().script(
+      withUsage({ input: 8_000, output: 120 }, thinkSigned('Plan step one.', 'sig_step_1', say('first answer'))),
+      withUsage({ input: 12_000, output: 140 }, thinkSigned('Plan step two.', 'sig_step_2', say('preserved answer'))),
+    );
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'turn one' }] });
+    expect(await ctx.untilTurnEnd()).toContainEqual(
+      expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ reason: 'completed' }) }),
+    );
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'turn two' }] });
+    expect(await ctx.untilTurnEnd()).toContainEqual(
+      expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ reason: 'completed' }) }),
+    );
+
+    model().lane('compaction').script(say('Compacted Claude 5.6 summary.'));
+    const compacted = ctx.once('compaction.completed');
+    await ctx.rpc.beginCompaction({});
+    await compacted;
+
+    const retainedAssistant = ctx.context.history().find((entry) => entry.role === 'assistant');
+    expect(retainedAssistant?.content.some((part) => part.type === 'think')).toBe(true);
+
+    model().script(
+      withUsage({ input: 9_000, output: 100 }, thinkSigned('Plan step three.', 'sig_step_3', say('after compaction'))),
+    );
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'continue after compaction' }] });
+    expect(await ctx.untilTurnEnd()).toContainEqual(
+      expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ reason: 'completed' }) }),
+    );
+
+    ctx.configure({
+      provider: CATALOGUED_PROVIDER,
+      modelCapabilities: {
+        ...CATALOGUED_MODEL_CAPABILITIES,
+        maxContextSize: 262_144,
+        thinking: true,
+      },
+      tools: ['Read'],
+    });
+    ctx.get(IAgentLoopService).update({ thinkingLevel: 'medium' });
+    model().script(withUsage({ input: 9_500, output: 80 }, say('kimi reply after model switch')));
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'switch back to kimi' }] });
+    expect(await ctx.untilTurnEnd()).toContainEqual(
+      expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ reason: 'completed' }) }),
+    );
+    const kimiMessages = (model().requests('main').at(-1)!.body as {
+      readonly messages: readonly { readonly role: string; readonly reasoning_content?: string }[];
+    }).messages;
+    expect(
+      kimiMessages.some(
+        (message) => message.role === 'assistant' && message.reasoning_content === 'Plan step two.',
+      ),
+    ).toBe(true);
+    await ctx.expectResumeMatches();
+  });
+
+  it('recovers from HTTP 400 thinking signature errors on custom gateway models and remembers the stripped blocks', async () => {
+    const ctx = await openTestAgent({ model: model(), initialConfig: { providers: {} } });
+    await ctx.restorePersisted();
+    ctx.configure({
+      provider: {
+        ...CATALOGUED_PROVIDER,
+        type: 'anthropic',
+        model: 'custom-anthropic-gateway',
+      },
+      modelCapabilities: {
+        ...CATALOGUED_MODEL_CAPABILITIES,
+        maxContextSize: 262_144,
+        thinking: true,
+      },
+      tools: ['Read'],
+    });
+    ctx.get(IAgentLoopService).update({ thinkingLevel: 'medium' });
+
+    model().script(
+      withUsage({ input: 6_000, output: 80 }, thinkSigned('Gateway reasoning.', 'sig_gateway_1', say('gateway reply'))),
+    );
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'first gateway prompt' }] });
+    expect(await ctx.untilTurnEnd()).toContainEqual(
+      expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ reason: 'completed' }) }),
+    );
+
+    model().allowCacheBreak(2, 'thinking signature recovery strips the rejected historic thinking block');
+    model().script(
+      httpError(400, {
+        message: 'messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation.',
+      }),
+      withUsage({ input: 6_500, output: 90 }, thinkSigned('Fresh reasoning.', 'sig_gateway_2', say('recovered gateway reply'))),
+      withUsage({ input: 7_000, output: 60 }, say('third gateway reply')),
+    );
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'second gateway prompt' }] });
+    expect(await ctx.untilTurnEnd()).toContainEqual(
+      expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ reason: 'completed' }) }),
+    );
+
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'third gateway prompt' }] });
+    expect(await ctx.untilTurnEnd()).toContainEqual(
+      expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ reason: 'completed' }) }),
+    );
+    const finalMessages = (model().requests('main').at(-1)!.body as {
+      readonly messages: readonly { readonly role: string; readonly content: readonly { readonly type: string; readonly signature?: string }[] }[];
+    }).messages;
+    const signatures = finalMessages
+      .filter((message) => message.role === 'assistant')
+      .flatMap((message) => message.content)
+      .flatMap((block) => (block.type === 'thinking' && block.signature !== undefined ? [block.signature] : []));
+    expect(signatures).toEqual(['sig_gateway_2']);
+  });
+
+  it('carries dynamic tool schemas called by the preserved latest step across K = 1 compaction and restart', async () => {
+    const deferredTool = LARGE_MCP_TOOL;
+    const ctx = await openTestAgent({
+      model: model(),
+      initialConfig: { providers: {}, loopControl: { reservedContextSize: 0 } },
+    });
+    ctx.get(IAgentToolSelectAnnouncementsService);
+    ctx.get(IAgentToolRegistryService).register(
+      mcpTool(deferredTool, { type: 'object', properties: { query: { type: 'string' } } }),
+      { source: 'mcp', disclosure: 'deferred' },
+    );
+    ctx.configure({
+      provider: CATALOGUED_PROVIDER,
+      modelCapabilities: { ...CATALOGUED_MODEL_CAPABILITIES, dynamically_loaded_tools: true },
+    });
+    await ctx.restorePersisted();
+    await ctx.rpc.setPermission({ mode: 'yolo' });
+
+    model().script(
+      withUsage({ input: 5_000, output: 80 }, call('select_tools', { names: [deferredTool] }, { id: 'call_select_1' })),
+      withUsage({ input: 6_000, output: 90 }, call(deferredTool, { query: 'alpha' }, { id: 'call_deferred_1', invalid: true })),
+      withUsage({ input: 7_000, output: 60 }, say('Alpha loaded and queried.')),
+    );
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'query alpha with the deferred tool' }] });
+    expect(await ctx.untilTurnEnd()).toContainEqual(
+      expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ reason: 'completed' }) }),
+    );
+
+    ctx.appendUserMessage([{ type: 'text', text: 'compact while preserving the latest tool step' }]);
+    appendContext(
+      ctx.context,
+      {
+        role: 'assistant',
+        content: [{ type: 'text', text: 'Calling deferred tool once more.' }],
+        toolCalls: [{ type: 'function', id: 'call_deferred_preserved', name: deferredTool, arguments: '{"query":"delta"}' }],
+        usage: { inputOther: 12_000, output: 80, inputCacheRead: 0, inputCacheCreation: 0 },
+      },
+      {
+        role: 'tool',
+        toolCallId: 'call_deferred_preserved',
+        content: [{ type: 'text', text: 'delta-result' }],
+      },
+    );
+
+    model().lane('compaction').script(say('Summary before preserved deferred-tool step.'));
+    const completed = ctx.once('compaction.completed');
+    await ctx.rpc.beginCompaction({});
+    await completed;
+
+    const postCompactHistory = ctx.context.history();
+    const summaryIndex = postCompactHistory.findIndex((entry) => entry.origin?.kind === 'compaction_summary');
+    const preservedCallIndex = postCompactHistory.findIndex(
+      (entry) => entry.role === 'assistant' && entry.toolCalls.some((toolCall) => toolCall.id === 'call_deferred_preserved'),
+    );
+    const carriedSchemaIndex = postCompactHistory.findIndex(
+      (entry) => entry.role === 'system' && entry.tools?.some((tool) => tool.name === deferredTool) === true,
+    );
+    expect(summaryIndex).toBeGreaterThanOrEqual(0);
+    expect(carriedSchemaIndex).toBeGreaterThan(summaryIndex);
+    expect(carriedSchemaIndex).toBeLessThan(preservedCallIndex);
+
+    model().script(
+      withUsage({ input: 5_000, output: 70 }, call(deferredTool, { query: 'epsilon' }, { id: 'call_deferred_after', invalid: true })),
+      withUsage({ input: 5_500, output: 50 }, say('Epsilon succeeded without reloading.')),
+    );
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'call the deferred tool right after compaction' }] });
+    expect(await ctx.untilTurnEnd()).toContainEqual(
+      expect.objectContaining({ event: 'turn.ended', args: expect.objectContaining({ reason: 'completed' }) }),
+    );
+    const postCompactMainBody = model().requests('main').at(-2)!.body as {
+      readonly messages: readonly { readonly role: string; readonly tools?: readonly { readonly function?: { readonly name?: string } }[] }[];
+    };
+    expect(
+      postCompactMainBody.messages.some(
+        (message) =>
+          message.role === 'system' &&
+          message.tools?.some((tool) => tool.function?.name === deferredTool) === true,
+      ),
+    ).toBe(true);
+    await ctx.expectResumeMatches();
+  });
+
+  it('falls back to K = 0 when carrying oversized dynamic tool schemas for the latest step exceeds the tail step budget', () => {
+    const hugeSchema = {
+      name: LARGE_MCP_TOOL,
+      description: `Huge schema ${'d '.repeat(35_000)}`,
+      parameters: { type: 'object', properties: { query: { type: 'string' } } },
+    };
+    const cut = planCompactionCut([
+      { role: 'user', content: [{ type: 'text', text: 'first prompt' }], origin: { kind: 'user' } },
+      {
+        role: 'assistant',
+        content: [{ type: 'text', text: 'loading huge tool' }],
+        toolCalls: [{ type: 'function', id: 'call_sel', name: 'select_tools', arguments: '{}' }],
+        usage: { inputOther: 2_000, output: 40, inputCacheRead: 0, inputCacheCreation: 0 },
+      },
+      { role: 'tool', toolCallId: 'call_sel', content: [{ type: 'text', text: 'Loaded' }] },
+      {
+        role: 'system',
+        content: [],
+        tools: [hugeSchema],
+        origin: { kind: 'injection', variant: DYNAMIC_TOOL_SCHEMA_VARIANT },
+      },
+      {
+        role: 'assistant',
+        content: [{ type: 'text', text: 'calling huge tool' }],
+        toolCalls: [{ type: 'function', id: 'call_huge', name: LARGE_MCP_TOOL, arguments: '{"query":"x"}' }],
+        usage: { inputOther: 25_000, output: 40, inputCacheRead: 0, inputCacheCreation: 0 },
+      },
+      { role: 'tool', toolCallId: 'call_huge', content: [{ type: 'text', text: 'ok' }] },
+    ]);
+
+    expect(cut.preservedStepCount).toBe(0);
+    expect(cut.toolStubs).toHaveLength(1);
+  });
 });

@@ -1,6 +1,7 @@
 import { grandTotal, usageSourceOf, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { wrapSystemReminder } from '#/features/reminder/systemReminder';
 import {
+  carryPrefixToolDeclarations,
   defaultTokenEstimate,
   isRealUserInput,
   resolveCompactionRetentionStrategy,
@@ -17,6 +18,7 @@ export {
   COMPACTION_SUFFIX_ELISION_VARIANT,
   HEAD_TAIL_RETENTION_STRATEGY_ID,
   buildCompactionElisionText,
+  carryPrefixToolDeclarations,
   collectCompactableUserMessages,
   compactionUserMessageDisposition,
   createCompactionElisionMessage,
@@ -121,7 +123,12 @@ export function buildContextCompactionShape(
     input.anchorInputTokens === undefined
       ? retained.afterSummary.map(clearRetainedAssistantUsage)
       : retained.afterSummary;
-  const suffix = [...afterSummary, ...exemptTail];
+  const rawSuffix = [...afterSummary, ...exemptTail];
+  const carriedSchemas =
+    exemptTail.length === 0
+      ? []
+      : carryPrefixToolDeclarations(committed.slice(0, input.compactedCount), rawSuffix);
+  const suffix = [...carriedSchemas, ...rawSuffix].map(invalidateRetainedAssistantThinking);
   const keptUserMessageCount = input.keptUserMessageCount ?? retained.keptUserMessageCount;
   const keptHeadUserMessageCount = input.keptHeadUserMessageCount ?? retained.keptHeadUserMessageCount;
   const appendedInjectionCount = suffix.filter((message) => message.origin?.kind === 'injection').length;
@@ -140,8 +147,13 @@ export function buildContextCompactionShape(
   };
 
   if (input.anchorInputTokens !== undefined) {
-    const anchor = refreshRetainedAnchor(suffix[0], input.anchorInputTokens);
-    const retainedSuffix = anchor === undefined ? suffix : [anchor, ...suffix.slice(1)];
+    const anchorIndex = suffix.findIndex((message) => message.role !== 'system');
+    const anchor = anchorIndex >= 0
+      ? refreshRetainedAnchor(suffix[anchorIndex], input.anchorInputTokens)
+      : undefined;
+    const retainedSuffix = anchor === undefined
+      ? suffix
+      : [...suffix.slice(0, anchorIndex), anchor, ...suffix.slice(anchorIndex + 1)];
     const messages = [...retained.beforeSummary, summaryMessage, ...withContinuationReminder(retainedSuffix)];
     return {
       ...shared,
@@ -225,6 +237,23 @@ function clearRetainedAssistantUsage(message: ContextMessage): ContextMessage {
   if (message.role !== 'assistant' || message.usage === undefined) return message;
   const { usage: _usage, ...rest } = message;
   return rest;
+}
+
+function invalidateRetainedAssistantThinking(message: ContextMessage): ContextMessage {
+  if (
+    message.role !== 'assistant' ||
+    !message.content.some((part) => part.type === 'think' && part.prefixInvalidated !== true)
+  ) {
+    return message;
+  }
+  return {
+    ...message,
+    content: message.content.map((part) =>
+      part.type === 'think' && part.prefixInvalidated !== true
+        ? { ...part, prefixInvalidated: true }
+        : part,
+    ),
+  };
 }
 
 export function buildCompactionSummaryText(

@@ -9,6 +9,7 @@ import { AgentLoopRequestObserver } from './requestObservation';
 import { registerAgentMediaPolicy, registerAgentMediaTools } from './mediaPolicy';
 import type { RequestConfigSnapshot } from './requesterContract';
 import { createStructureRecovery, createStructureResolver } from '@moonshot-ai/core/llm/policy/structure';
+import { createThinkingSignatureRecovery } from '@moonshot-ai/core/llm/policy/thinking';
 import type { LlmNoticeInput } from '@moonshot-ai/core/llm/response';
 import { shouldRenderWallTime } from '#/agent/contextMemory/toolResultRender';
 import { createManagedInstructionsResolver } from './managedInstructionsPolicy';
@@ -320,6 +321,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       onRepair: (notices: readonly LlmNoticeInput[]) => this.observer.reportProjectionRepairs(notices),
     };
     loop.policy.addRecovery(credentialRecovery);
+    loop.policy.addRecovery(createThinkingSignatureRecovery());
     loop.policy.addRecovery(createStructureRecovery(structurePolicy));
     loop.policy.addResolver(createToolSelectResolver(() => this.toolSelect));
     registerAgentMediaTools(loop.policy);

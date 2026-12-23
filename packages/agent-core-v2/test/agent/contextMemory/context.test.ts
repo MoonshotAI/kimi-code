@@ -1,4 +1,9 @@
-import type { Message, ToolCall } from '@moonshot-ai/core/llm/message';
+import {
+  TOOL_LIFECYCLE_PART_KIND,
+  type Message,
+  type ToolCall,
+  type ToolDescription,
+} from '@moonshot-ai/core/llm/message';
 import { skillActivationPart } from '@moonshot-ai/core/llm/origin';
 import { appendContext } from './stubs';
 import { say } from '@moonshot-ai/testkit/model';
@@ -1097,6 +1102,118 @@ describe('Agent context', () => {
       expect(live.messages[4]).toBe(preservedTool);
       expect(live.messages[5]?.origin).toEqual({ kind: 'injection', variant: 'compaction_continuation' });
       expect(live.tokensAfter).toBe(estimateTokensForMessages(live.messages));
+
+      const replayed = applyContextCompactionRecord(history, {
+        type: 'context.apply_compaction',
+        agentId: 'main',
+        summary: live.summary,
+        contextSummary: live.contextSummary,
+        compactedCount: live.compactedCount,
+        tokensBefore: live.tokensBefore,
+        tokensAfter: live.tokensAfter,
+        keptUserMessageCount: live.keptUserMessageCount,
+        protectedTailStart: live.protectedTailStart,
+        retentionStrategy: live.retentionStrategy,
+      });
+      expect(replayed).toEqual(live.messages);
+    });
+
+    it('marks retained thinking parts as prefixInvalidated and carries only active dynamic tool schemas called by the preserved step', () => {
+      const activeTool: ToolDescription = {
+        name: 'mcp__db__query',
+        description: 'Query database v2',
+        parameters: { type: 'object', properties: { sql: { type: 'string' } } },
+      };
+      const staleTool: ToolDescription = {
+        name: 'mcp__db__query',
+        description: 'Query database v1',
+        parameters: { type: 'object', properties: {} },
+      };
+      const unloadedTool: ToolDescription = {
+        name: 'mcp__old__removed',
+        description: 'Removed tool',
+        parameters: { type: 'object', properties: {} },
+      };
+      const unusedTool: ToolDescription = {
+        name: 'mcp__other__unused',
+        description: 'Unused tool',
+        parameters: { type: 'object', properties: {} },
+      };
+      const dynamicPrefix: ContextMessage[] = [
+        userMessage('u1'),
+        {
+          role: 'system',
+          content: [],
+          tools: [staleTool, unloadedTool, unusedTool],
+          origin: { kind: 'injection', variant: 'dynamic_tool_schema' },
+        },
+        {
+          role: 'user',
+          content: [
+            {
+              type: 'text',
+              text: '<system-reminder><tools_removed>\nmcp__old__removed\n</tools_removed></system-reminder>',
+              meta: { kind: TOOL_LIFECYCLE_PART_KIND, added: [], removed: ['mcp__old__removed'] },
+            },
+          ],
+          origin: { kind: 'injection', variant: 'loadable-tools' },
+        },
+        {
+          role: 'system',
+          content: [],
+          tools: [activeTool],
+          origin: { kind: 'injection', variant: 'dynamic_tool_schema' },
+        },
+        { role: 'assistant', content: [{ type: 'text', text: 'earlier reply' }], toolCalls: [] },
+      ];
+      const stepAssistant: ContextMessage = {
+        role: 'assistant',
+        content: [
+          { type: 'think', think: 'Querying db.', encrypted: 'sig_db' },
+          { type: 'text', text: 'Running query.' },
+        ],
+        toolCalls: [
+          { type: 'function', id: 'call_db', name: 'mcp__db__query', arguments: '{"sql":"select 1"}' },
+          { type: 'function', id: 'call_gone', name: 'mcp__old__removed', arguments: '{}' },
+        ],
+        usage: { inputOther: 50_000, output: 100, inputCacheRead: 0, inputCacheCreation: 0 },
+      };
+      const stepResults: ContextMessage[] = [
+        { role: 'tool', toolCallId: 'call_db', content: [{ type: 'text', text: '1' }] },
+        { role: 'tool', toolCallId: 'call_gone', content: [{ type: 'text', text: 'removed' }] },
+      ];
+      const history = [...dynamicPrefix, stepAssistant, ...stepResults];
+      const summary = 'Compacted db exploration.';
+      const contextSummary = buildCompactionSummaryText(summary, { hasPreservedTail: true });
+
+      const live = buildContextCompactionShape(history, {
+        summary,
+        contextSummary,
+        compactedCount: dynamicPrefix.length,
+        tokensBefore: 50_100,
+        protectedTailStart: history.length,
+        retentionStrategy: HEAD_TAIL_RETENTION_STRATEGY_ID,
+      });
+
+      expect(live.messages.map((m) => m.role)).toEqual([
+        'user',
+        'user',
+        'system',
+        'assistant',
+        'tool',
+        'tool',
+        'user',
+      ]);
+      expect(live.messages[2]).toEqual({
+        role: 'system',
+        content: [],
+        tools: [activeTool],
+        origin: { kind: 'injection', variant: 'dynamic_tool_schema' },
+      });
+      expect(live.messages[3]?.content).toEqual([
+        { type: 'think', think: 'Querying db.', encrypted: 'sig_db', prefixInvalidated: true },
+        { type: 'text', text: 'Running query.' },
+      ]);
 
       const replayed = applyContextCompactionRecord(history, {
         type: 'context.apply_compaction',
