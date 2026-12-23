@@ -285,7 +285,7 @@ type FramePolicy = 'every-step' | 'on-failure';
 
 type CaseKind = 'scenario' | 'self-test';
 
-const REBUILDS: ReadonlySet<Verb> = new Set<Verb>(['restart', 'restartDuringTurn', 'reopenOnAnotherPort', 'reconnect', 'relaunch', 'reload', 'reloadPage', 'startServer', 'openSession', 'searchSession', 'followSessionLink', 'fork']);
+const REBUILDS: ReadonlySet<Verb> = new Set<Verb>(['restart', 'restartDuringTurn', 'reopenOnAnotherPort', 'reconnect', 'relaunch', 'reload', 'reloadPage', 'startServer', 'openSession', 'searchSession', 'followSessionLink', 'fork', 'forkAfter']);
 
 const TRUST_PROMPTS: Readonly<Record<NonNullable<SurfaceLaunch['workspaceTrust']>, { readonly on: readonly Surface[]; readonly elsewhere: string }>> = {
   trust: { on: ['tui', 'desktop', 'web'], elsewhere: 'kimi acp never asks whether to trust the folder an editor opens.' },
@@ -380,7 +380,7 @@ async function readIfPresent(path: string): Promise<string | undefined> {
   }
 }
 
-function promptCheck(verb: 'send' | 'importCliSession' | 'sendWhileInUse' | 'mention' | 'attach' | 'pasteImage' | 'queue' | 'steer' | 'openSession' | 'searchSession' | 'btw' | 'startGoal' | 'quoteTerminalOutput' | 'rateReply'): (text: string) => void {
+function promptCheck(verb: 'sendPasted' | 'dropFile' | 'send' | 'importCliSession' | 'sendWhileInUse' | 'mention' | 'mentionBy' | 'editQueued' | 'discardDraft' | 'attach' | 'pasteImage' | 'queue' | 'steer' | 'openSession' | 'searchSession' | 'btw' | 'startGoal' | 'quoteTerminalOutput' | 'rateReply' | 'undo'): (text: string) => void {
   return (text) => {
     const lines = text.split('\n');
     if (verb === 'send' && lines.length > 1) {
@@ -429,7 +429,7 @@ function assertToolExpectation(expectation: ToolExpectation): void {
   }
 }
 
-function lineCheck(verb: 'expectError' | 'expectAbsent' | 'rejectWithFeedback' | 'revisePlan' | 'expectPlanReview' | 'approvePlan' | 'answer' | 'answerOther' | 'switchModel' | 'setSubagentModel' | 'installPlugin' | 'setPluginEnabled' | 'uninstallPlugin' | 'btw' | 'searchSession' | 'runInTerminal' | 'expectTerminal' | 'quoteTerminalOutput' | 'runShell' | 'expectShellOutput' | 'expectPageDialog' | 'answerPageDialog' | 'closeBrowserTab' | 'setSitePermission' | 'copyFromLinkedPage' | 'expectSubagents' | 'expectSubagentConversation' | 'openTask' | 'expectTaskPanel'): (text: string) => void {
+function lineCheck(verb: 'scrollBack' | 'scrollDown' | 'expectWindowTitle' | 'expectError' | 'expectAbsent' | 'rejectWithFeedback' | 'revisePlan' | 'expectPlanReview' | 'approvePlan' | 'answer' | 'answerSeveral' | 'answerOther' | 'compact' | 'forkAfter' | 'logOutOfProvider' | 'switchModel' | 'switchModelForSession' | 'setSubagentModel' | 'installPlugin' | 'setPluginEnabled' | 'uninstallPlugin' | 'btw' | 'searchSession' | 'runInTerminal' | 'expectTerminal' | 'quoteTerminalOutput' | 'runShell' | 'expectShellOutput' | 'expectPageDialog' | 'answerPageDialog' | 'closeBrowserTab' | 'setSitePermission' | 'copyFromLinkedPage' | 'expectSubagents' | 'expectSubagentConversation' | 'openTask' | 'expectTaskPanel'): (text: string) => void {
   return (text) => {
     if (!/^[ -~]+$/.test(text) || text !== text.trim()) {
       throw new Error(`${verb}() takes one line of printable ASCII without surrounding spaces, got ${JSON.stringify(text)}`);
@@ -487,7 +487,7 @@ function assertObjective(objective: string): void {
   }
 }
 
-function workspaceFileCheck(verb: 'mention' | 'attach' | 'pasteImage' | 'addAttachment' | 'removeAttachment' | 'sendFeedback' | 'expectTurnChanges' | 'expectGitChanges' | 'previewTreeFile' | 'sendTreeFile'): (path: string) => void {
+function workspaceFileCheck(verb: 'dropFile' | 'mention' | 'mentionBy' | 'attach' | 'pasteImage' | 'addAttachment' | 'removeAttachment' | 'sendFeedback' | 'expectTurnChanges' | 'expectGitChanges' | 'previewTreeFile' | 'sendTreeFile'): (path: string) => void {
   return (path) => {
     if (!/^[!-~]+$/.test(path) || workspaceKey(path) !== path || path.endsWith('/')) {
       throw new Error(`${verb}() takes a file as a normalized path relative to the workspace, without spaces, like "src/app.ts", got ${JSON.stringify(path)}`);
@@ -632,12 +632,32 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
     workspaceFileCheck('mention')(path);
     promptCheck('mention')(text);
   },
+  dropFile: (path, text) => {
+    workspaceFileCheck('dropFile')(path);
+    promptCheck('dropFile')(text);
+  },
   attach: (path, text) => {
     workspaceFileCheck('attach')(path);
     promptCheck('attach')(text);
   },
   addAttachment: imageFileCheck('addAttachment', 'adds'),
   removeAttachment: imageFileCheck('removeAttachment', 'takes away'),
+  mentionBy: (typed, path, text) => {
+    if (!/^[^\s@]+$/.test(typed)) throw new Error(`mentionBy() needs the characters typed after "@", without spaces. Got ${JSON.stringify(typed)}`);
+    workspaceFileCheck('mentionBy')(path);
+    promptCheck('mentionBy')(text);
+  },
+  editQueued: (text, addition) => {
+    promptCheck('editQueued')(text);
+    if (addition.trim() === '' || /[\r\n]/.test(addition)) throw new Error(`editQueued() needs one line to add to the queued message. Got ${JSON.stringify(addition)}`);
+  },
+  discardDraft: promptCheck('discardDraft'),
+  expectWindowTitle: lineCheck('expectWindowTitle'),
+  scrollBack: lineCheck('scrollBack'),
+  scrollDown: lineCheck('scrollDown'),
+  expectNotifications: (count) => {
+    if (!Number.isInteger(count) || count < 0) throw new Error(`expectNotifications() needs a whole number of notifications. Got ${count}`);
+  },
   queue: promptCheck('queue'),
   steer: promptCheck('steer'),
   expectTool: assertToolExpectation,
@@ -648,7 +668,39 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
   revisePlan: lineCheck('revisePlan'),
   expectPlanReview: lineCheck('expectPlanReview'),
   answer: lineCheck('answer'),
+  submitPastes: (text, times) => {
+    if (text.length < 2000 || !Number.isInteger(times) || times < 1) throw new Error('submitPastes() takes a text long enough to become a pasted block, and how many times to paste it.');
+  },
+  resendFewerPastes: (kept) => {
+    if (!Number.isInteger(kept) || kept < 1) throw new Error('resendFewerPastes() keeps at least one pasted block.');
+  },
+  sendPasted: (pasted, question) => {
+    if (!pasted.includes('\n')) throw new Error(`sendPasted() takes several lines, because a single line is what send() types. Got ${JSON.stringify(pasted)}`);
+    promptCheck('sendPasted')(question);
+  },
+  renameListedSession: (from, to) => {
+    if (to.trim() !== to || to === '' || to === from) throw new Error(`renameListedSession() needs a new name without spaces around it. Got ${JSON.stringify(to)}`);
+  },
+  findInConversation: (query, matches) => {
+    if (matches.length === 0 || matches.some((match) => !match.toLowerCase().includes(query.toLowerCase()))) throw new Error('findInConversation() needs the text around every match, in the order the user meets them.');
+  },
+  answerByKey: (options) => {
+    if (options.length === 0) throw new Error('answerByKey() needs at least one option to pick.');
+  },
+  answerSeveral: (options) => {
+    if (options.length < 2 || new Set(options).size !== options.length) throw new Error(`answerSeveral() takes at least two different options, got ${JSON.stringify(options)}`);
+    options.forEach(lineCheck('answerSeveral'));
+  },
   answerOther: lineCheck('answerOther'),
+  undo: (prompt) => {
+    if (prompt !== undefined) promptCheck('undo')(prompt);
+  },
+  compact: (instruction) => {
+    if (instruction !== undefined) lineCheck('compact')(instruction);
+  },
+  forkAfter: lineCheck('forkAfter'),
+  logOutOfProvider: lineCheck('logOutOfProvider'),
+  switchModelForSession: lineCheck('switchModelForSession'),
   expectApproval: assertApprovalExpectation,
   expectTurnChanges: assertTurnChanges,
   expectGitChanges: assertGitChanges,
@@ -1288,12 +1340,20 @@ class ScenarioSession {
       }
       return;
     }
-    if (verb === 'editPastedText') this.conversation.lastPrompt = String(args[2]);
+    if (verb === 'editPastedText' || verb === 'mentionBy') this.conversation.lastPrompt = String(args[2]);
+    if (verb === 'sendPasted') {
+      this.conversation.title ??= String(args[1]);
+      this.conversation.lastPrompt = String(args[1]);
+    }
     if (verb === 'quoteReply' || verb === 'pasteSessionLink') this.conversation.lastPrompt = String(args[1]);
     if (verb === 'pasteWindowsImage') this.conversation.lastPrompt = String(args[0]);
     if (verb === 'mention' || verb === 'attach' || verb === 'pasteImage' || verb === 'sendTreeFile') this.conversation.lastPrompt = String(args[1]);
     if (verb === 'undo') this.conversation.lastPrompt = undefined;
-    if (verb === 'newSession' || verb === 'switchWorktree' || verb === 'newWorktreeSession' || verb === 'addWorkspace') {
+    if (verb === 'renameListedSession') {
+      this.conversation = this.conversations.find((conversation) => conversation.title === args[0]) ?? {};
+      this.conversation.title = String(args[1]);
+    }
+    if (verb === 'newSession' || verb === 'newSessionByKey' || verb === 'newSessionIn' || verb === 'newProject' || verb === 'switchWorktree' || verb === 'newWorktreeSession' || verb === 'addWorkspace') {
       this.conversation = {};
       this.conversations.push(this.conversation);
     }
@@ -1302,13 +1362,14 @@ class ScenarioSession {
       this.conversation = this.conversations.find((item) => item.title === recovered) ?? { title: recovered };
     }
     if (verb === 'removeWorkspace') this.conversation = {};
-    if (verb === 'fork') {
-      const { title, lastPrompt } = this.conversation;
+    if (verb === 'fork' || verb === 'forkAfter') {
+      const { title } = this.conversation;
+      const lastPrompt = verb === 'fork' ? this.conversation.lastPrompt : undefined;
       this.conversation = { ...(title === undefined ? {} : { title: `Fork: ${title}` }), ...(lastPrompt === undefined ? {} : { lastPrompt }) };
       this.conversations.push(this.conversation);
     }
-    if (verb === 'openSession' || verb === 'importCliSession' || verb === 'followSessionLink' || verb === 'searchSession') {
-      const title = String(args[verb === 'searchSession' ? 1 : 0]);
+    if (verb === 'openSession' || verb === 'importCliSession' || verb === 'followSessionLink' || verb === 'searchSession' || verb === 'switchSessionByKey') {
+      const title = String(args[verb === 'searchSession' || verb === 'switchSessionByKey' ? 1 : 0]);
       this.conversation = this.conversations.find((conversation) => conversation.title === title) ?? { title };
     }
   }

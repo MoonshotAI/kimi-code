@@ -11,6 +11,7 @@ import { t } from '../client/deps';
 import { notifySessionDestroyed, notifyWorkspaceDestroyed } from '../client/sessionLifecycle';
 import { notifyPluginsShelfEvent, track } from '../contracts';
 import { traceKeyEvent } from '../lib/trace';
+import { notifyPluginConversationFrame } from '../plugins/pluginConversationTap';
 import { agentStatesStore } from '../stores/agentStates';
 import { approvalsStore } from '../stores/approvals';
 import { authStore } from '../stores/auth';
@@ -346,6 +347,7 @@ function createKimiEvents() {
   function createOnConversationHandler(): NonNullable<KimiEventHandlers['onConversation']> {
     const autoOpen = createChatMcpAutoOpen();
     return (sessionId, agentId, frame) => {
+      notifyPluginConversationFrame(sessionId, agentId, frame);
       if (agentId !== MAIN_AGENT_ID) {
         auxiliaryConversations.handleFrame(sessionId, agentId, frame);
         return;

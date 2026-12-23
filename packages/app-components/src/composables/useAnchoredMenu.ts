@@ -122,23 +122,31 @@ export function useAnchoredMenu(menuRef: Ref<AnchoredMenuEl | null | undefined>,
     return [...(menuRef.value?.el?.querySelectorAll<HTMLElement>('.ui-menu-item:not(:disabled)') ?? [])];
   }
 
+  function focusFirstItem(): void {
+    enabledItems()[0]?.focus();
+  }
+
   async function toggleMenu(event: MouseEvent): Promise<void> {
     returnFocus = event.currentTarget as HTMLElement;
     await toggleAnchored(event, 'right');
-    if (open.value) enabledItems()[0]?.focus();
+    if (open.value) focusFirstItem();
   }
 
   function restoreFocus(): void {
     if (returnFocus?.isConnected) returnFocus.focus();
   }
 
-  function onMenuKeydown(event: KeyboardEvent): void {
+  function closeAndRestoreFocus(): void {
+    close();
+    restoreFocus();
+  }
+
+  function onMenuKeydown(event: KeyboardEvent, onEscape: () => void = closeAndRestoreFocus): void {
     if (event.isComposing) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
-      close();
-      restoreFocus();
+      onEscape();
       return;
     }
     const items = enabledItems();
@@ -155,5 +163,5 @@ export function useAnchoredMenu(menuRef: Ref<AnchoredMenuEl | null | undefined>,
 
   onScopeDispose(removeListeners);
 
-  return { open, menuStyle, show, showAnchored, toggle, toggleAnchored, toggleMenu, onMenuKeydown, restoreFocus, openAt, close, place };
+  return { open, menuStyle, show, showAnchored, toggle, toggleAnchored, toggleMenu, onMenuKeydown, focusFirstItem, restoreFocus, openAt, close, place };
 }

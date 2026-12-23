@@ -139,17 +139,6 @@ describe('SettingsDialog Lab two-tier layout', () => {
         configValue: true,
       },
       {
-        id: 'read_media_merged',
-        title: 'Merged Read tool',
-        description: 'Merged Read tool',
-        env: 'KIMI_CODE_EXPERIMENTAL_READ_MEDIA_MERGED',
-        stage: 'experimental',
-        effectTiming: 'immediate',
-        enabled: false,
-        active: false,
-        source: 'default',
-      },
-      {
         id: 'auto_review',
         title: 'Tool approval review',
         description: 'Review Bash and MCP tool calls',
@@ -165,7 +154,6 @@ describe('SettingsDialog Lab two-tier layout', () => {
       context_inspector: false,
       prompt_prediction: false,
       notify_user: false,
-      read_media_merged: false,
       session_mentions: false,
       sidebar_multi_tab: false,
       tower: false,
@@ -244,9 +232,6 @@ describe('SettingsDialog Lab two-tier layout', () => {
     const notifySwitch = document.querySelector<HTMLButtonElement>(
       'button[role="switch"][aria-label="进展更新"]',
     )!;
-    const readMediaMergedSwitch = document.querySelector<HTMLButtonElement>(
-      'button[role="switch"][aria-label="统一读取图片和视频"]',
-    )!;
     const sessionMentionsSwitch = document.querySelector<HTMLButtonElement>(
       'button[role="switch"][aria-label="引用会话"]',
     )!;
@@ -263,7 +248,6 @@ describe('SettingsDialog Lab two-tier layout', () => {
     expect(contextSwitch.getAttribute('aria-checked')).toBe('false');
     expect(promptPredictionSwitch.getAttribute('aria-checked')).toBe('false');
     expect(notifySwitch.getAttribute('aria-checked')).toBe('false');
-    expect(readMediaMergedSwitch.getAttribute('aria-checked')).toBe('false');
     expect(sessionMentionsSwitch.getAttribute('aria-checked')).toBe('false');
     expect(sidebarTabsSwitch.getAttribute('aria-checked')).toBe('false');
     expect(towerSwitch.getAttribute('aria-checked')).toBe('true');
@@ -332,11 +316,6 @@ describe('SettingsDialog Lab two-tier layout', () => {
     expect(setConfig).toHaveBeenCalledWith({ experimental: { desktop: { notify_user: true } } });
     expect(notifySwitch.getAttribute('aria-checked')).toBe('true');
 
-    readMediaMergedSwitch.click();
-    await flush();
-    expect(setConfig).toHaveBeenCalledWith({ experimental: { desktop: { read_media_merged: true } } });
-    expect(readMediaMergedSwitch.getAttribute('aria-checked')).toBe('true');
-
     sessionMentionsSwitch.click();
     await flush();
     expect(setConfig).toHaveBeenCalledWith({
@@ -393,7 +372,6 @@ describe('SettingsDialog Lab two-tier layout', () => {
     ).toBeNull();
     expect(contextSwitch.disabled).toBe(true);
     expect(notifySwitch.disabled).toBe(true);
-    expect(readMediaMergedSwitch.disabled).toBe(true);
     expect(sessionMentionsSwitch.disabled).toBe(true);
     expect(sidebarTabsSwitch.disabled).toBe(true);
     expect(towerSwitch.disabled).toBe(true);

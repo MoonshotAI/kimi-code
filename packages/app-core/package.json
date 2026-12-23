@@ -17,7 +17,8 @@
     "./native-menu": "./src/nativeMenu.ts",
     "./model-select-menu": "./src/modelSelectMenu.ts",
     "./browser-reference": "./src/browserReference.ts",
-    "./shortcut-keys": "./src/lib/shortcutKeys.ts"
+    "./shortcut-keys": "./src/lib/shortcutKeys.ts",
+    "./plugin-install-source": "./src/lib/pluginInstallSource.ts"
   },
   "dependencies": {
     "@fontsource-variable/jetbrains-mono": "^5.3.0",

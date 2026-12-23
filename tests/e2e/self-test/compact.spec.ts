@@ -18,6 +18,17 @@ selfTest('compact', {
         expect(model.requests('main')[1]?.texts('user').some((text) => text.includes('Summary: the user asked a first question.'))).toBe(true);
       },
     },
+    'sends the instruction typed after the command along with the request for the summary': {
+      run: async ({ product, model }) => {
+        model.script(say('The first answer.'));
+        model.lane('compaction').script(say('Summary: the user asked a first question.'));
+        await product.send('Ask the first question.');
+        await product.waitIdle();
+        await product.expectReply('The first answer.');
+        await product.compact('Keep the file names.');
+        expect(model.requests('compaction').map((request) => request.texts('user').some((text) => text.includes('Keep the file names.')))).toEqual([true]);
+      },
+    },
   },
   negative: {
     'fails at once when the model service refuses to summarize': {
