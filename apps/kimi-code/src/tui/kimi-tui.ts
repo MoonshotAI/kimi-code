@@ -1844,7 +1844,7 @@ export class KimiTUI {
         : undefined,
     );
     if (!this.validateMediaCapabilities(extraction)) {
-      this.staging.release(stagingLease);
+      this.staging.recall(stagingLease);
       return;
     }
     if (this.cacheHint.maybeInterceptOnSubmit(text, extraction)) {
@@ -1855,7 +1855,7 @@ export class KimiTUI {
     if (session === undefined) {
       session = await this.ensureSession();
       if (session === undefined) {
-        this.staging.release(stagingLease);
+        this.staging.recall(stagingLease);
         return;
       }
     }
@@ -1917,9 +1917,9 @@ export class KimiTUI {
       return;
     }
     if (!this.validateMediaCapabilities(extraction)) {
-      this.staging.releaseMedia([
+      this.staging.releaseRecalled([
         ...extraction.imageAttachmentIds, ...extraction.videoAttachmentIds,
-      ], []);
+      ]);
       return;
     }
     if (this.cacheHint.maybeInterceptOnSubmit(text, extraction, activations)) return;
@@ -1927,9 +1927,9 @@ export class KimiTUI {
     if (session === undefined) {
       session = await this.ensureSession();
       if (session === undefined) {
-        this.staging.releaseMedia([
+        this.staging.releaseRecalled([
           ...extraction.imageAttachmentIds, ...extraction.videoAttachmentIds,
-        ], []);
+        ]);
         return;
       }
     }
@@ -2436,8 +2436,8 @@ export class KimiTUI {
     } catch {}
   }
 
-  releaseStagingMedia(mediaAttachmentIds: readonly number[]): void {
-    this.staging.releaseMedia(mediaAttachmentIds, []);
+  recallStagingMedia(mediaAttachmentIds: readonly number[]): void {
+    this.staging.releaseRecalled(mediaAttachmentIds);
   }
 
   requestQueuedGoalPromotion(): void {
