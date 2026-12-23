@@ -95,10 +95,14 @@ export function compileLinearGlob(
   }
 
   const regex = picomatch.makeRe(pattern, options);
-  const sourceInfo = analyzeRegexSource(regex.source);
-  const linearMatcher = tryCompileLinearRegex(regex, sourceInfo.totalCaptures);
+  const sourceInfo = analyzeRegexSource(regex.source, regex.flags);
+  const linearMatcher = tryCompileLinearRegex(
+    regex,
+    sourceInfo.totalCaptures,
+    sourceInfo.hasNamedCaptures,
+  );
   const safeFallback =
-    linearMatcher === null && !sourceInfo.hasBacktrackingRisk ? regex : undefined;
+    linearMatcher === null && sourceInfo.isDeterministicFallback ? regex : undefined;
 
   const matcher = (value: string): boolean => {
     if (value === '') return false;
@@ -118,13 +122,20 @@ export function compileLinearGlob(
 function tryCompileLinearRegex(
   regex: RegExp,
   totalCaptures: number,
+  hasNamedCaptures: boolean,
 ): ((input: string) => boolean) | null {
   const source = regex.source;
   const flags = regex.flags;
   if (flags !== '' && flags !== 'i') return null;
 
   const subAutomata: SubAutomatonEntry[] = [];
-  const parser = new RegexSourceParser(source, flags, totalCaptures, subAutomata);
+  const parser = new RegexSourceParser(
+    source,
+    flags,
+    totalCaptures,
+    hasNamedCaptures,
+    subAutomata,
+  );
   const rootAst = parser.parseRoot();
   if (rootAst === null) return null;
 
@@ -531,6 +542,7 @@ class RegexSourceParser {
     private readonly source: string,
     private readonly flags: string,
     private readonly totalCaptures: number,
+    private readonly hasNamedCaptures: boolean,
     private readonly subAutomata: SubAutomatonEntry[],
   ) {}
 
@@ -730,6 +742,9 @@ class RegexSourceParser {
       this.index += 2;
       return { kind: 'assert', assertion: { type: 'nonWord' } };
     }
+    if (next === 'k' && this.hasNamedCaptures) {
+      return null;
+    }
 
     const rest = this.source.slice(this.index);
     if (next >= '1' && next <= '9') {
@@ -839,13 +854,17 @@ function compileCharAtom(rawAtom: string, flags: string): CharPredicate {
     code < 128 ? ascii[code] === 1 : re.test(String.fromCharCode(code));
 }
 
-function analyzeRegexSource(source: string): {
+function analyzeRegexSource(
+  source: string,
+  flags: string,
+): {
   readonly totalCaptures: number;
-  readonly hasBacktrackingRisk: boolean;
+  readonly hasNamedCaptures: boolean;
+  readonly isDeterministicFallback: boolean;
 } {
   let totalCaptures = 0;
-  let unboundedCount = 0;
-  let hasBacktrackingRisk = false;
+  let hasNamedCaptures = false;
+  let isDeterministicFallback = (flags === '' || flags === 'i') && source.startsWith('^');
   let inClass = false;
   for (let i = 0; i < source.length; i++) {
     const ch = source[i];
@@ -853,7 +872,7 @@ function analyzeRegexSource(source: string): {
       i += 1;
       continue;
     }
-    if (ch === '[') {
+    if (ch === '[' && !inClass) {
       inClass = true;
       continue;
     }
@@ -862,22 +881,27 @@ function analyzeRegexSource(source: string): {
       continue;
     }
     if (inClass) continue;
-    if (ch === '*' || ch === '+') {
-      unboundedCount += 1;
-      if (unboundedCount > 1) hasBacktrackingRisk = true;
-      continue;
-    }
-    if (ch === ')') {
-      const next = source[i + 1];
-      if (next === '*' || next === '+' || next === '{') hasBacktrackingRisk = true;
+    if (ch === '*' || ch === '+' || ch === '?' || ch === '{' || ch === '|') {
+      isDeterministicFallback = false;
       continue;
     }
     if (ch !== '(') continue;
     if (source[i + 1] !== '?') {
       totalCaptures += 1;
+    } else if (source[i + 2] === ':') {
+      i += 2;
     } else if (source[i + 2] === '<' && source[i + 3] !== '=' && source[i + 3] !== '!') {
       totalCaptures += 1;
+      hasNamedCaptures = true;
+      const closeName = source.indexOf('>', i + 3);
+      if (closeName !== -1) {
+        i = closeName;
+      } else {
+        isDeterministicFallback = false;
+      }
+    } else {
+      isDeterministicFallback = false;
     }
   }
-  return { totalCaptures, hasBacktrackingRisk };
+  return { totalCaptures, hasNamedCaptures, isDeterministicFallback };
 }

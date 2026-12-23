@@ -53,6 +53,10 @@ const PARITY_PATTERNS = [
   'a\\0b',
   'a\\07b',
   'a\\cAb',
+  '(a)\\1',
+  '(?<g>a)\\k<g>',
+  '(a)\\k<g>',
+  '(?<g>a+)b',
 ] as const;
 
 const PARITY_VALUES = [
@@ -127,6 +131,9 @@ const PARITY_VALUES = [
   'a\u0000b',
   'a\u0007b',
   'a\u0001b',
+  'aa',
+  'ab',
+  'ak<g>',
 ] as const;
 
 const OPTION_VARIANTS: readonly (LinearGlobOptions | undefined)[] = [
@@ -154,9 +161,101 @@ describe('isLinearGlobMatch', () => {
     expect(() => isLinearGlobMatch('foo', '')).toThrow(TypeError);
   });
 
-  it('does not stall on backreference patterns combined with quantified groups', { timeout: 1_000 }, () => {
-    expect(isLinearGlobMatch(`${'a'.repeat(5_000)}b`, '((a+)\\1)+c')).toBe(false);
+  it.each([
+    {
+      label: 'numeric backreference to plus-quantified capture',
+      pattern: '(a+)\\1',
+      value: `${'a'.repeat(50_000)}b`,
+    },
+    {
+      label: 'case-insensitive numeric backreference to plus-quantified capture',
+      pattern: '(a+)\\1',
+      value: `${'a'.repeat(50_000)}b`,
+      options: { nocase: true } satisfies LinearGlobOptions,
+    },
+    {
+      label: 'numeric backreference to star-quantified capture',
+      pattern: '(a*)\\1',
+      value: `${'a'.repeat(50_000)}b`,
+    },
+    {
+      label: 'named backreference to plus-quantified capture',
+      pattern: '(?<g>a+)\\k<g>',
+      value: `${'a'.repeat(50_000)}b`,
+    },
+    {
+      label: 'numeric backreference to named plus-quantified capture',
+      pattern: '(?<g>a+)\\1',
+      value: `${'a'.repeat(50_000)}b`,
+    },
+    {
+      label: 'nested capture with numeric backreference',
+      pattern: '((a+))\\2',
+      value: `${'a'.repeat(50_000)}b`,
+    },
+    {
+      label: 'quantified group wrapping backreference',
+      pattern: '((a+)\\1)+c',
+      value: `${'a'.repeat(50_000)}b`,
+    },
+    {
+      label: 'multiple unbounded captures with backreferences',
+      pattern: '(a+)(a+)\\1\\2',
+      value: `${'a'.repeat(50_000)}b`,
+    },
+    {
+      label: 'alternating capture with numeric backreference',
+      pattern: '(a|aa)\\1',
+      value: `${'a'.repeat(50_000)}b`,
+    },
+    {
+      label: 'alternating named capture with named backreference',
+      pattern: '(?<g>a|aa)\\k<g>',
+      value: `${'a'.repeat(50_000)}b`,
+    },
+    {
+      label: 'repeated alternation cascade with backreference',
+      pattern: `${'(a|a)'.repeat(30)}\\1c`,
+      value: `${'a'.repeat(30)}b`,
+    },
+    {
+      label: 'repeated optional extglob cascade with backreference',
+      pattern: `${'?(a)'.repeat(30)}(b)\\1`,
+      value: `${'a'.repeat(30)}c`,
+    },
+    {
+      label: 'lookahead capture with backreference',
+      pattern: '(?=(a+))\\1',
+      value: `${'a'.repeat(50_000)}b`,
+    },
+    {
+      label: 'backreference inside positive lookahead',
+      pattern: '(a+)(?=\\1)',
+      value: `${'a'.repeat(50_000)}b`,
+    },
+    {
+      label: 'negated extglob wrapping backreference',
+      pattern: '!((a+)\\1)',
+      value: `${'a'.repeat(50_000)}b`,
+    },
+  ])(
+    'blocks non-deterministic backreference fallback without stalling: $label',
+    { timeout: 1_000 },
+    ({ pattern, value, options }) => {
+      expect(isLinearGlobMatch(value, pattern, options)).toBe(false);
+    },
+  );
+
+  it('preserves deterministic zero-backtracking backreference patterns', { timeout: 1_000 }, () => {
     expect(isLinearGlobMatch('aa', '(a)\\1')).toBe(true);
     expect(isLinearGlobMatch('ab', '(a)\\1')).toBe(false);
+    expect(isLinearGlobMatch('aA', '(a)\\1', { nocase: true })).toBe(true);
+    expect(isLinearGlobMatch('aa', '(?<g>a)\\k<g>')).toBe(true);
+    expect(isLinearGlobMatch('ab', '(?<g>a)\\k<g>')).toBe(false);
+    expect(isLinearGlobMatch('ak<g>', '(?<g>a)\\k<g>')).toBe(false);
+    expect(isLinearGlobMatch('ak<g>', '(a)\\k<g>')).toBe(true);
+    expect(isLinearGlobMatch('zz', '([a-z])\\1')).toBe(true);
+    expect(isLinearGlobMatch('za', '([a-z])\\1')).toBe(false);
+    expect(isLinearGlobMatch(`${'a'.repeat(50_000)}b`, '(a)\\1')).toBe(false);
   });
 });

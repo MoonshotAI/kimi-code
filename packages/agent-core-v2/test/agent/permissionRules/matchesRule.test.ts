@@ -229,6 +229,20 @@ describe('permissionRules/matchPermissionRule', () => {
       expected: false,
     },
     {
+      label: 'numeric backreference to unbounded capture in permission rule',
+      pattern: 'Bash((a+)\\1)',
+      toolName: 'Bash',
+      subject: `${'a'.repeat(50_000)}b`,
+      expected: false,
+    },
+    {
+      label: 'named backreference to unbounded capture in permission rule',
+      pattern: 'Bash((?<g>a+)\\k<g>)',
+      toolName: 'Bash',
+      subject: `${'a'.repeat(50_000)}b`,
+      expected: false,
+    },
+    {
       label: 'extglob in tool name position',
       pattern: '*(*)mcp__*(*/)zzz_nevermatch*',
       toolName: `mcp__${'x'.repeat(500)}`,
