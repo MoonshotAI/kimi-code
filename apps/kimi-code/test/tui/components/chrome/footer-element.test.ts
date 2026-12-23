@@ -423,6 +423,7 @@ describe('FooterComponent DOM element', () => {
       expect(customScreen.vt.getViewport().slice(-1)[0]).toContain('ctrl+o collapse');
     } finally {
       customScreen.state.ui.stop();
+      customFooter.setState(richState());
       customFooter.dispose();
     }
   });
