@@ -72,7 +72,7 @@ let storage: Map<string, string>;
 beforeAll(async () => {
   await import('../src/composer/Composer.vue');
   vi.resetModules();
-}, 30_000);
+});
 
 beforeEach(() => {
   storage = new Map<string, string>();
