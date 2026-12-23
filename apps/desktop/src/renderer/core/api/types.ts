@@ -1925,6 +1925,7 @@ export interface AppCustomPluginMarketplaceEntry {
   version?: string;
   iconUrl?: string;
   homepage?: string;
+  shareUrl?: string;
   sha256sum?: string;
   installSource: string;
 }
