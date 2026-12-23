@@ -10,6 +10,7 @@ import ChangesDiffLines from './ChangesDiffLines.vue';
 import { oldLinesOf, pickableRuns, type CommentPick, type DiffCommentTarget } from './commentRange';
 import { useCommentRange } from './useCommentRange';
 import { useDiffHighlighter } from './useDiffHighlighter';
+import { baseOfPath } from './changesNavigation';
 import { isOnScreen, useSlide } from './changesMotion';
 
 const props = withDefaults(
@@ -22,13 +23,15 @@ const props = withDefaults(
     wordHighlight: boolean;
     hideWhitespace: boolean;
     stagingScope?: 'uncommitted' | 'staged' | 'unstaged' | null;
+    /** The server ignores requests for more context lines. */
+    fixedContext?: boolean;
     current?: boolean;
     revealed?: readonly DiffLineRange[];
     commentTarget?: DiffCommentTarget | null;
     commentPick?: CommentPick | null;
     commentDraft?: string;
   }>(),
-  { diff: undefined, stagingScope: null, current: false, revealed: () => [], commentTarget: null, commentPick: null, commentDraft: '' },
+  { diff: undefined, stagingScope: null, fixedContext: false, current: false, revealed: () => [], commentTarget: null, commentPick: null, commentDraft: '' },
 );
 
 const emit = defineEmits<{
@@ -58,14 +61,8 @@ const STATUS_GLYPH: Record<ChangeFileSummary['status'], string> = {
   untracked: 'A',
 };
 
-const dirName = computed(() => {
-  const idx = props.file.path.lastIndexOf('/');
-  return idx >= 0 ? props.file.path.slice(0, idx + 1) : '';
-});
-const baseName = computed(() => {
-  const idx = props.file.path.lastIndexOf('/');
-  return idx >= 0 ? props.file.path.slice(idx + 1) : props.file.path;
-});
+const baseName = computed(() => baseOfPath(props.file.path));
+const dirName = computed(() => props.file.path.slice(0, props.file.path.length - baseName.value.length));
 const renamedFromBase = computed(() => {
   const from = props.file.originalPath;
   if (!from) return '';
@@ -144,6 +141,7 @@ const bodySlide = useSlide({ kind: 'height', skip: (el) => !isOnScreen(el) });
 const contextRadius = computed(() => props.diff?.contextLines ?? CONTEXT_RADIUS);
 
 function canReveal(gap: HiddenContextGap): boolean {
+  if (props.fixedContext) return gap.missing === 0;
   return gap.missing < gap.count || contextRadius.value < MAX_CONTEXT_LINES;
 }
 
@@ -235,7 +233,9 @@ function gapLabel(count: number): string {
           <div v-for="hunk in hunks" :key="hunk.id" class="cfc-hunk">
             <div v-if="hunk.gapBefore || hunkStaging(hunk)" class="cfc-hh" :class="hunkStaging(hunk) ? `is-${hunkStaging(hunk)}` : undefined">
               <Tooltip v-if="hunk.gapBefore" :text="hunk.header">
+                <span v-if="fixedContext && !canReveal(hunk.gapBefore)" class="cfc-gap">{{ gapLabel(hunk.gapBefore.count) }}</span>
                 <button
+                  v-else
                   type="button"
                   class="cfc-exp"
                   :disabled="!canReveal(hunk.gapBefore)"
@@ -514,6 +514,9 @@ function gapLabel(count: number): string {
 }
 .cfc-exp:hover:not(:disabled) {
   background: var(--color-hover);
+}
+.cfc-gap {
+  padding: 0 10px;
 }
 .cfc-hstaging {
   display: inline-flex;

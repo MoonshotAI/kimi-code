@@ -13,6 +13,8 @@ export {
   changesViewKey,
   changesScopeId,
   changesScopeToken,
+  lacksChangeDetails,
+  shownChangesScope,
   fileStageState,
   isGeneratedChangePath,
   type ChangesPanelScope,

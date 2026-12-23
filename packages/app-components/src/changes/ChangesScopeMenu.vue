@@ -27,6 +27,7 @@ export interface ScopeMenuCounts {
 
 const props = defineProps<{
   mode: 'scope' | 'base';
+  olderHost?: boolean;
   scope: ChangesPanelScope;
   commitSha: string | null;
   baseRef: string | null;
@@ -79,6 +80,13 @@ async function backToRoot(): Promise<void> {
   await nextTick();
   menuRef.value?.el?.querySelector<HTMLElement>('.ui-menu-item[aria-checked="true"]')?.focus();
 }
+
+watch(
+  () => props.olderHost,
+  (older) => {
+    if (older && subView.value === 'commits') void backToRoot();
+  },
+);
 
 const filteredCommits = computed(() => {
   const q = query.value.trim().toLowerCase();
@@ -212,12 +220,14 @@ function formatBranchCount(): string {
   return commits.count > 0 ? formatCommitCount(commits, t) : t('diff.none');
 }
 
+const UPDATE_COMMAND = 'kimi upgrade';
+
 const scopeRows = computed(() => [
   { scope: 'turn' as const, label: t('diff.scopeTurn'), desc: '', count: formatCount(props.counts.turn), dividerAfter: true },
   { scope: 'uncommitted' as const, label: t('diff.scopeUncommitted'), desc: t('diff.scopeUncommittedDesc'), count: formatCount(props.counts.uncommitted), dividerAfter: false },
   { scope: 'staged' as const, label: t('diff.scopeStaged'), desc: t('diff.scopeStagedDesc'), count: formatCount(props.counts.staged), dividerAfter: false },
   { scope: 'unstaged' as const, label: t('diff.scopeUnstaged'), desc: t('diff.scopeUnstagedDesc'), count: formatCount(props.counts.unstaged), dividerAfter: true },
-]);
+].filter((row) => !props.olderHost || row.scope === 'turn' || row.scope === 'uncommitted'));
 </script>
 
 <template>
@@ -239,27 +249,35 @@ const scopeRows = computed(() => [
         </MenuItem>
         <MenuItem v-if="row.dividerAfter" separator />
       </template>
-      <MenuItem
-        class="csm-row"
-        role="menuitemradio"
-        :aria-checked="scope === 'commit'"
-        has-popup="menu"
-        @click="openCommits"
-      >
-        <span class="csm-check-slot"><Icon v-if="scope === 'commit'" name="check" size="sm" /></span>
-        <span class="csm-body"><span class="csm-label">{{ t('diff.scopeCommit') }}…</span></span>
-        <span class="csm-right csm-chevron"><Icon name="chevron-right" size="sm" /></span>
-      </MenuItem>
-      <MenuItem
-        class="csm-row"
-        role="menuitemradio"
-        :aria-checked="scope === 'branch'"
-        @click="emit('selectScope', 'branch')"
-      >
-        <span class="csm-check-slot"><Icon v-if="scope === 'branch'" name="check" size="sm" /></span>
-        <span class="csm-body"><span class="csm-label">{{ t('diff.scopeBranch') }}</span></span>
-        <span class="csm-right">{{ formatBranchCount() }}</span>
-      </MenuItem>
+      <template v-if="olderHost">
+        <MenuItem separator />
+        <i18n-t keypath="diff.olderHostNote" tag="div" class="csm-note" role="note">
+          <template #command><code>{{ UPDATE_COMMAND }}</code></template>
+        </i18n-t>
+      </template>
+      <template v-else>
+        <MenuItem
+          class="csm-row"
+          role="menuitemradio"
+          :aria-checked="scope === 'commit'"
+          has-popup="menu"
+          @click="openCommits"
+        >
+          <span class="csm-check-slot"><Icon v-if="scope === 'commit'" name="check" size="sm" /></span>
+          <span class="csm-body"><span class="csm-label">{{ t('diff.scopeCommit') }}…</span></span>
+          <span class="csm-right csm-chevron"><Icon name="chevron-right" size="sm" /></span>
+        </MenuItem>
+        <MenuItem
+          class="csm-row"
+          role="menuitemradio"
+          :aria-checked="scope === 'branch'"
+          @click="emit('selectScope', 'branch')"
+        >
+          <span class="csm-check-slot"><Icon v-if="scope === 'branch'" name="check" size="sm" /></span>
+          <span class="csm-body"><span class="csm-label">{{ t('diff.scopeBranch') }}</span></span>
+          <span class="csm-right">{{ formatBranchCount() }}</span>
+        </MenuItem>
+      </template>
     </template>
 
     <template v-else-if="mode === 'scope'">
@@ -428,6 +446,17 @@ const scopeRows = computed(() => [
 }
 .csm-problem > span {
   min-width: 0;
+}
+.csm-note {
+  padding: var(--menu-item-padding-block) var(--menu-item-padding-inline);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  line-height: 16px;
+}
+.csm-note code {
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  white-space: nowrap;
 }
 .csm-empty {
   padding: 12px 8px;

@@ -18,6 +18,8 @@ import {
   changesViewKey,
   fileStageState,
   isGeneratedChangePath,
+  lacksChangeDetails,
+  shownChangesScope,
   type ChangesPanelScope,
   type ChangesViewState,
   type TurnDiffUnavailable,
@@ -220,8 +222,9 @@ export function useChanges() {
 
   function summarizeView(key: string, cwd?: string): ChangeFileSummary[] {
     const view = store.viewOf(key);
+    const scope = shownChangesScope(view);
     const root = key.split('\0')[1] || undefined;
-    if (view.scope === 'turn') {
+    if (scope === 'turn') {
       const turnChanges = view.turnChanges;
       if (!Array.isArray(turnChanges)) return [];
       const singleTurn = view.turnNumbers.length === 1 ? view.turnNumbers[0]! : view.turnNumber;
@@ -232,11 +235,11 @@ export function useChanges() {
       }
       return [...byPath.values()];
     }
-    if (view.scope === 'commit' || view.scope === 'branch') {
+    if (scope === 'commit' || scope === 'branch') {
       const revision: GitRevisionChanges | null = view.revision;
       if (!revision) return [];
       return revision.files.flatMap((file) => {
-        const item = summarizeGitFile(file, view.scope);
+        const item = summarizeGitFile(file, scope);
         return item === null ? [] : [item];
       });
     }
@@ -244,7 +247,7 @@ export function useChanges() {
     if (!status) return [];
     if (Array.isArray(status.files)) {
       return status.files.flatMap((file) => {
-        const item = summarizeGitFile(file, view.scope);
+        const item = summarizeGitFile(file, scope);
         return item === null ? [] : [item];
       });
     }
@@ -298,7 +301,7 @@ export function useChanges() {
       store.setScope(key, store.viewOf(key).scope, { turnNumber: opts.turnNumber });
     }
     const view = store.viewOf(key);
-    const scope = view.scope;
+    let scope = shownChangesScope(view);
     let commitSha = view.commitSha;
     const seq = store.beginViewLoad(key, opts?.refresh === true);
     viewControllers.get(key)?.abort();
@@ -344,6 +347,7 @@ export function useChanges() {
       const status = await statusPromise;
       errorSource = 'content';
       if (signal.aborted || !store.isViewSeqCurrent(key, seq)) return false;
+      scope = shownChangesScope({ scope: view.scope, status });
       if (scope === 'commit' && !commitSha && status.commits && status.commits.length > 0) {
         commitSha = status.commits[0]!.sha;
         store.viewOf(key).commitSha = commitSha;
@@ -392,7 +396,7 @@ export function useChanges() {
   ): Promise<void> {
     const key = changesViewKey(sessionId, opts?.root);
     const view = store.viewOf(key);
-    const scope = view.scope;
+    const scope = shownChangesScope(view);
     const commitSha = view.commitSha;
     const baseRef = effectiveBaseRef(key);
     const statusVersion = view.statusVersion;
@@ -461,6 +465,11 @@ export function useChanges() {
           return;
         }
         finishDiff({ lines, emptyFile: before === '' && after === '' });
+        return;
+      }
+
+      if (lacksChangeDetails(view.status) && path.endsWith('/')) {
+        finishDiff({ lines: [], unavailable: 'missing' });
         return;
       }
 
@@ -598,10 +607,11 @@ export function useChanges() {
   async function fetchContent(sessionId: string, root: string | undefined): Promise<void> {
     const key = changesViewKey(sessionId, root);
     const view = store.viewOf(key);
+    const scope = shownChangesScope(view);
     const api = getClientApi();
-    if (view.scope === 'turn') await fetchTurnChanges(api, sessionId, view);
-    else if (view.scope === 'commit') await fetchRevision(api, sessionId, root, { scope: 'commit', ref: view.commitSha });
-    else if (view.scope === 'branch') await fetchRevision(api, sessionId, root, { scope: 'branch', base: effectiveBaseRef(key) });
+    if (scope === 'turn') await fetchTurnChanges(api, sessionId, view);
+    else if (scope === 'commit') await fetchRevision(api, sessionId, root, { scope: 'commit', ref: view.commitSha });
+    else if (scope === 'branch') await fetchRevision(api, sessionId, root, { scope: 'branch', base: effectiveBaseRef(key) });
   }
 
   async function probeFileChanges(sessionId: string, paths: readonly string[], opts?: { root?: string }): Promise<string[]> {

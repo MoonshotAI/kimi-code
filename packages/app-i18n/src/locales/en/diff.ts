@@ -21,6 +21,7 @@ export default {
   scopeUnstagedDesc: 'Edits you have not staged yet',
   scopeCommit: 'Commit',
   scopeBranch: 'Branch',
+  olderHostNote: 'kimi on this host is too old for the other views. To add them, run {command} on the host, then reconnect.',
   pickCommit: 'Pick a commit',
   searchCommits: 'Search by message or hash',
   noCommits: 'No commit matches.',

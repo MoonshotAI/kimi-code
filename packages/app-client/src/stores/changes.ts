@@ -182,10 +182,19 @@ export function changesViewKey(sessionId: string, root?: string): string {
   return `${sessionId}\0${root ?? ''}`;
 }
 
+export function lacksChangeDetails(status: GitStatusEntry | null): boolean {
+  return status !== null && status.files === undefined;
+}
+
+export function shownChangesScope(view: Pick<ChangesViewState, 'scope' | 'status'>): ChangesPanelScope {
+  return view.scope !== 'turn' && lacksChangeDetails(view.status) ? 'uncommitted' : view.scope;
+}
+
 type ScopeIdentity = Pick<ChangesViewState, 'scope' | 'commitSha' | 'baseRef' | 'turnNumber' | 'turnNumbers' | 'status'>;
 
 export function changesScopeId(view: ScopeIdentity): string {
-  switch (view.scope) {
+  const scope = shownChangesScope(view);
+  switch (scope) {
     case 'commit':
       return `commit:${view.commitSha ?? ''}`;
     case 'branch':
@@ -195,13 +204,14 @@ export function changesScopeId(view: ScopeIdentity): string {
     case 'staged':
     case 'uncommitted':
     case 'unstaged':
-      return view.scope;
+      return scope;
   }
 }
 
 export function changesScopeToken(view: ScopeIdentity & Pick<ChangesViewState, 'statusVersion'>): string {
   const id = changesScopeId(view);
-  if (view.scope === 'commit' || view.scope === 'turn') return id;
+  const scope = shownChangesScope(view);
+  if (scope === 'commit' || scope === 'turn') return id;
   return `${id}:v${view.statusVersion}`;
 }
 
@@ -290,7 +300,8 @@ export const useChangesStore = defineStore('kimi.changes', () => {
       view.error = null;
       view.missingBase = null;
       if (scope !== 'commit' && scope !== 'branch') view.revision = null;
-      if (scope === 'commit' || scope === 'branch' || scope === 'turn') view.loading = true;
+      const shown = shownChangesScope(view);
+      if (shown === 'commit' || shown === 'branch' || shown === 'turn') view.loading = true;
     }
     return view;
   }
@@ -301,7 +312,8 @@ export const useChangesStore = defineStore('kimi.changes', () => {
     const view = viewOf(key);
     if (view.status !== null) {
       view.refreshing = true;
-      if (!preserve && view.scope !== 'commit' && view.scope !== 'branch') view.loading = false;
+      const shown = shownChangesScope(view);
+      if (!preserve && shown !== 'commit' && shown !== 'branch') view.loading = false;
     } else {
       view.loading = true;
       view.error = null;

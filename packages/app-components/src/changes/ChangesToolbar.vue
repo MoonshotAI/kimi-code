@@ -16,7 +16,7 @@ import {
   Tooltip,
 } from '@moonshot-ai/app-ui';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
-import { fuzzyFilterFiles } from './changesNavigation';
+import { baseOfPath, fuzzyFilterFiles } from './changesNavigation';
 
 const props = defineProps<{
   files: ChangeFileSummary[];
@@ -144,8 +144,8 @@ function highlightSlices(text: string, indices: number[], offset: number): Array
 }
 
 function pathParts(path: string): { base: string; dir: string } {
-  const idx = path.lastIndexOf('/');
-  return { base: path.slice(idx + 1), dir: idx >= 0 ? path.slice(0, idx + 1) : '' };
+  const base = baseOfPath(path);
+  return { base, dir: path.slice(0, path.length - base.length) };
 }
 </script>
 
@@ -199,7 +199,7 @@ function pathParts(path: string): { base: string; dir: string } {
           >
             <span class="ctb-dot" :class="`is-${match.file.status}`" />
             <span class="ctb-qn">
-              <template v-for="(s, si) in highlightSlices(pathParts(match.file.path).base, match.indices, match.file.path.lastIndexOf('/') + 1)" :key="si"><b v-if="s.hit">{{ s.ch }}</b><template v-else>{{ s.ch }}</template></template>
+              <template v-for="(s, si) in highlightSlices(pathParts(match.file.path).base, match.indices, pathParts(match.file.path).dir.length)" :key="si"><b v-if="s.hit">{{ s.ch }}</b><template v-else>{{ s.ch }}</template></template>
             </span>
             <span class="ctb-qd">
               <template v-for="(s, si) in highlightSlices(pathParts(match.file.path).dir, match.indices, 0)" :key="si"><b v-if="s.hit">{{ s.ch }}</b><template v-else>{{ s.ch }}</template></template>

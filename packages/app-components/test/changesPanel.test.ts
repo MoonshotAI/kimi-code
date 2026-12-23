@@ -160,6 +160,8 @@ describe('changesNavigation', () => {
       'pnpm-lock.yaml',
     ]);
     expect(fuzzyFilterFiles(files, 'gitserv')[0]?.file.path).toBe('src/gitService.ts');
+    const folder = { ...files[0], path: 'docs/notes/' };
+    expect(buildChangeTreeRows([folder], '').map((r) => [r.kind, r.label])).toEqual([['dir', 'docs'], ['file', 'notes/']]);
     const tree = buildChangeTreeRows(files, '');
     expect(tree.filter((r) => r.kind === 'file').map((r) => r.label)).toEqual(['gitService.test.ts', 'gitService.ts', 'pnpm-lock.yaml']);
   });
@@ -268,6 +270,75 @@ describe('ChangesPanel', () => {
     [...document.querySelectorAll<HTMLButtonElement>('.csm .csm-row')].find((row) => row.querySelector('.csm-label')?.textContent === label)!.click();
     await flush();
   }
+
+  describe('on a host whose kimi does not know the file details', () => {
+    const older = (): GitStatusEntry => {
+      const { files: _files, commits: _commits, refs: _refs, defaultBranch: _base, ...rest } = statusFixture();
+      return { ...rest, entries: { 'src/gitService.ts': 'modified', 'notes/': 'untracked' } };
+    };
+    const labels = (): string[] => [...document.querySelectorAll('.csm .csm-row .csm-label')].map((label) => label.textContent!.trim());
+    const openMenu = async (el: HTMLElement): Promise<void> => {
+      el.querySelector<HTMLButtonElement>('.chdr-scope')!.click();
+      await flush();
+    };
+
+    it('offers Last turn and Uncommitted with a note on how to get the rest', async () => {
+      apiMock.getGitStatus.mockResolvedValue(older());
+      apiMock.getTurnFileChanges.mockResolvedValue([]);
+      const el = mountPanel();
+      await flush();
+      await openMenu(el);
+      expect(labels()).toEqual(['Last turn', 'Uncommitted']);
+      expect(document.querySelector('.csm-note')!.textContent).toBe('kimi on this host is too old for the other views. To add them, run kimi upgrade on the host, then reconnect.');
+
+      document.querySelector<HTMLElement>('.csm .csm-row')!.click();
+      await flush();
+      expect(el.querySelector('.chdr-scope b')!.textContent).toBe('Last turn');
+      await openMenu(el);
+      expect([...document.querySelectorAll('.csm .csm-right')].at(-1)!.textContent).toBe('2 files');
+    });
+
+    it('falls back from a requested Branch view without showing it empty, and has no totals or dead buttons', async () => {
+      let answer!: (status: GitStatusEntry) => void;
+      apiMock.getGitStatus.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+      changesStore().setScope('s1\0/repo', 'branch');
+      const el = mountPanel();
+      await flush();
+      expect(el.querySelector('.cp-body')!.textContent!.trim()).toBe('Loading diff…');
+      answer(older());
+      await flush();
+      expect(el.querySelector('.chdr-scope b')!.textContent).toBe('Uncommitted');
+      expect(el.querySelector('.chdr-base')).toBeNull();
+      expect(el.querySelector('.chdr-tot')).toBeNull();
+      expect([...el.querySelectorAll('.cfc-name')].map((name) => name.textContent)).toEqual(['notes/', 'gitService.ts']);
+      expect(el.querySelector('.cfc-gap')!.textContent).toBe('9 unchanged lines');
+      expect(el.querySelector('.cfc-exp')).toBeNull();
+      expect(el.querySelector('.cp-dock')!.textContent!.trim()).toBe('2 files');
+    });
+
+    it('leaves the commit list when the host turns out to be older', async () => {
+      const el = mountPanel();
+      await flush();
+      await openMenu(el);
+      [...document.querySelectorAll<HTMLElement>('.csm .csm-row')].find((row) => row.textContent?.includes('Commit…'))!.click();
+      await flush();
+      expect(document.querySelector('.csm-list')).not.toBeNull();
+      apiMock.getGitStatus.mockResolvedValue(older());
+      await useChanges().loadChanges('s1', { root: '/repo' });
+      await flush();
+      expect(document.querySelector('.csm-list')).toBeNull();
+      expect(labels()).toEqual(['Last turn', 'Uncommitted']);
+    });
+
+    it('offers every view and no note for a folder that is not a git repository', async () => {
+      apiMock.getGitStatus.mockRejectedValue(new Error('git unavailable at /repo: fatal: not a git repository'));
+      const el = mountPanel();
+      await flush();
+      await openMenu(el);
+      expect(labels()).toEqual(['Last turn', 'Uncommitted', 'Staged', 'Unstaged', 'Commit…', 'Branch']);
+      expect(document.querySelector('.csm-note')).toBeNull();
+    });
+  });
 
   it('settles the header totals in the Branch scope when an untracked file has no line count', async () => {
     let finish!: (value: unknown) => void;

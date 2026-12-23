@@ -131,9 +131,9 @@ const prStateLabel = computed(() => {
       <button type="button" class="chdr-scope" aria-haspopup="menu" @click="emit('openScopeMenu', $event)">
         <b>{{ scopeLabel }}</b>
         <span v-if="!baseMissing" class="chdr-fc">{{ fileCountLabel }}</span>
-        <span v-if="!baseMissing" class="chdr-tot">
+        <span v-if="!baseMissing && (totals.pending || totals.known)" class="chdr-tot">
           <span v-if="totals.pending" class="chdr-wait">{{ t('diff.counting') }}</span>
-          <template v-else-if="totals.known">
+          <template v-else>
             <span class="chdr-add">+{{ totals.additions.toLocaleString() }}</span>
             <span class="chdr-del">−{{ totals.deletions.toLocaleString() }}</span>
           </template>

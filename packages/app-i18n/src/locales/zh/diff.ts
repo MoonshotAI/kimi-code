@@ -21,6 +21,7 @@ export default {
   scopeUnstagedDesc: '还没有暂存的修改',
   scopeCommit: '提交',
   scopeBranch: '分支',
+  olderHostNote: '此主机上的 kimi 版本过低，无法使用其他视图。在主机上运行 {command}，然后重新连接即可使用。',
   pickCommit: '选择提交',
   searchCommits: '按提交信息或哈希搜索',
   noCommits: '没有匹配的提交。',

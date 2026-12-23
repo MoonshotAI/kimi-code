@@ -12,6 +12,8 @@ import {
   changesScopeToken,
   changesStore,
   changesViewKey,
+  lacksChangeDetails,
+  shownChangesScope,
   type ChangesCommentAnchor,
   type ChangesDisplayPrefs,
   type ChangesFileDiffState,
@@ -83,9 +85,10 @@ const currentPath = computed({
   set: (path) => { panelState.value.currentPath = path; },
 });
 const view = computed(() => (props.sessionId ? store.viewOf(viewKey.value) : null));
-const scope = computed<ChangesPanelScope>(() => view.value?.scope ?? 'uncommitted');
+const scope = computed<ChangesPanelScope>(() => (view.value ? shownChangesScope(view.value) : 'uncommitted'));
 const prefs = computed(() => store.prefs);
 const gitStatus = computed(() => view.value?.status ?? null);
+const olderHost = computed(() => lacksChangeDetails(gitStatus.value));
 
 function absPathOf(path: string): string {
   const base = props.root ?? props.cwd;
@@ -210,6 +213,7 @@ const scopeCounts = computed(() => {
     if (s === 'branch') return scope.value === 'branch' ? raw.length : 0;
     if (s === 'staged') return gitFiles.filter((f) => f.indexStatus !== 'unchanged' && f.indexStatus !== 'untracked').length;
     if (s === 'unstaged') return gitFiles.filter((f) => f.worktreeStatus !== 'unchanged').length;
+    if (olderHost.value) return Object.keys(gitStatus.value?.entries ?? {}).length;
     return gitFiles.length || (scope.value === 'uncommitted' ? raw.length : 0);
   };
   return {
@@ -452,6 +456,10 @@ const fileMenuRef = ref<InstanceType<typeof Menu> | null>(null);
 const scopeMenu = useAnchoredMenu(scopeMenuRef, undefined, { followSize: true });
 const baseMenu = useAnchoredMenu(baseMenuRef, undefined, { followSize: true });
 const fileMenu = useAnchoredMenu(fileMenuRef, undefined, { followSize: true });
+
+watch(scope, (next) => {
+  if (next !== 'branch') baseMenu.close();
+});
 
 function closeMenus(): void {
   scopeMenu.close();
@@ -960,6 +968,7 @@ onBeforeUnmount(() => {
                 :word-highlight="prefs.wordHighlight"
                 :hide-whitespace="prefs.hideWhitespace"
                 :staging-scope="stagingScope"
+                :fixed-context="olderHost"
                 :current="currentPath === file.path"
                 :revealed="store.revealedLinesOf(diffKeyOf(file.path))"
                 :comment-target="commentOnFile(file.path)?.target"
@@ -1022,6 +1031,7 @@ onBeforeUnmount(() => {
         v-if="scopeMenu.open.value"
         ref="scopeMenuRef"
         mode="scope"
+        :older-host="olderHost"
         class="ui-menu-floating"
         :style="scopeMenu.menuStyle.value"
         :scope="scope"

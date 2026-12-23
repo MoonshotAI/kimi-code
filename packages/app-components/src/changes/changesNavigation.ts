@@ -12,14 +12,16 @@ export function changeFileKindRank(file: Pick<ChangeFileSummary, 'path' | 'gener
   return 0;
 }
 
+function nameStart(path: string): number {
+  return path.lastIndexOf('/', path.length - 2) + 1;
+}
+
 export function dirOfPath(path: string): string {
-  const idx = path.lastIndexOf('/');
-  return idx >= 0 ? path.slice(0, idx) : '';
+  return path.slice(0, Math.max(0, nameStart(path) - 1));
 }
 
 export function baseOfPath(path: string): string {
-  const idx = path.lastIndexOf('/');
-  return idx >= 0 ? path.slice(idx + 1) : path;
+  return path.slice(nameStart(path));
 }
 
 export function orderChangeFiles(files: readonly ChangeFileSummary[], opts: FileKindOrder): ChangeFileSummary[] {
@@ -101,9 +103,9 @@ export function buildChangeTreeRows(
   const visible = q ? files.filter((f) => f.path.toLowerCase().includes(q)) : files;
   const root: TreeDir = { dirs: new Map(), files: [] };
   for (const file of visible.toSorted((a, b) => a.path.localeCompare(b.path))) {
-    const parts = file.path.split('/');
+    const dir = dirOfPath(file.path);
     let node = root;
-    for (const part of parts.slice(0, -1)) {
+    for (const part of dir === '' ? [] : dir.split('/')) {
       let child = node.dirs.get(part);
       if (!child) {
         child = { dirs: new Map(), files: [] };

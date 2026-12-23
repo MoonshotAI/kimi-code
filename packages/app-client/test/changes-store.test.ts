@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DaemonApiError, type GitStatusEntry, type KimiWebApi } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../src/client/api';
 import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
-import { changesScopeId, changesStore, changesViewKey, useChangesStore } from '../src/stores/changes';
+import { changesScopeId, changesStore, changesViewKey, shownChangesScope, useChangesStore } from '../src/stores/changes';
 import { useChanges } from '../src/composables/useChanges';
 
 const apiMock = {
@@ -680,6 +680,113 @@ describe('changesStore and useChanges', () => {
       const { probeChanges } = useChanges();
       await expect(probeChanges('s1', { root: '/repo' })).resolves.toBe(false);
       expect(apiMock.getGitStatus).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('on a server that does not know the file details', () => {
+    const key = changesViewKey('s1', '/repo');
+    const olderStatus = (entries: GitStatusEntry['entries'] = { 'src/a.ts': 'modified', 'new/': 'untracked' }): GitStatusEntry => ({
+      branch: 'feat/changes',
+      ahead: 2,
+      behind: 0,
+      entries,
+      additions: 4,
+      deletions: 2,
+      pullRequest: null,
+      head: 'abc1234',
+    });
+    const revision = { files: [{ path: 'src/branch.ts', indexStatus: 'modified', worktreeStatus: 'unchanged' }], additions: 0, deletions: 0 };
+    const shown = () => shownChangesScope(changesStore().viewOf(key));
+
+    it.each(['staged', 'unstaged', 'branch', 'commit'] as const)('shows Uncommitted instead of %s and never asks for the other view', async (scope) => {
+      apiMock.getGitStatus.mockResolvedValue(olderStatus());
+      apiMock.getFileDiff.mockResolvedValue({ path: 'src/a.ts', diff: '@@ -1 +1 @@\n-a\n+b\n', truncated: false });
+      const store = changesStore();
+      const { loadChanges, loadChangeDiff, changeFilesOf } = useChanges();
+      store.setScope(key, scope, { commitSha: 'c'.repeat(40), baseRef: 'typed' });
+
+      await loadChanges('s1', { root: '/repo' });
+      expect(shown()).toBe('uncommitted');
+      expect(apiMock.getGitStatus).toHaveBeenCalledTimes(1);
+      expect(changeFilesOf(key).map((file) => [file.path, file.status, file.stagedState, file.additions])).toEqual([
+        ['src/a.ts', 'modified', 'none', null],
+        ['new/', 'added', 'none', null],
+      ]);
+
+      await loadChangeDiff('s1', 'src/a.ts', { root: '/repo' });
+      expect(apiMock.getFileDiff.mock.calls.map((call) => call[2].scope)).toEqual(['uncommitted']);
+      expect(store.diffOf(store.diffCacheKey(key, 'uncommitted', 'src/a.ts'))?.lines.length).toBeGreaterThan(0);
+    });
+
+    it('does not start loading another view that is requested later', async () => {
+      apiMock.getGitStatus.mockResolvedValue(olderStatus());
+      const store = changesStore();
+      await useChanges().loadChanges('s1', { root: '/repo' });
+      store.setScope(key, 'branch');
+      expect(shown()).toBe('uncommitted');
+      expect(store.viewOf(key).loading).toBe(false);
+      store.setScope(key, 'turn', { turnNumber: 1 });
+      expect(shown()).toBe('turn');
+      expect(store.viewOf(key).loading).toBe(true);
+    });
+
+    it('returns to the remembered view in one step once the server knows the details', async () => {
+      apiMock.getGitStatus.mockResolvedValue(olderStatus({}));
+      const store = changesStore();
+      const { loadChanges, probeChanges, changeFilesOf } = useChanges();
+      store.setScope(key, 'branch');
+      await loadChanges('s1', { root: '/repo' });
+      expect(await probeChanges('s1', { root: '/repo' })).toBe(false);
+
+      const branch = deferred<GitStatusEntry>();
+      apiMock.getGitStatus.mockImplementation((_sid: string, input: { revision?: unknown }) =>
+        input.revision === undefined ? Promise.resolve(baseStatus({ entries: {}, files: [] })) : branch.promise);
+      const probe = probeChanges('s1', { root: '/repo' });
+      await vi.waitFor(() => expect(apiMock.getGitStatus).toHaveBeenLastCalledWith('s1', expect.objectContaining({ revision: { scope: 'branch', base: 'origin/main' } }), expect.anything()));
+      expect(shown()).toBe('uncommitted');
+      branch.resolve(baseStatus({ revision } as Partial<GitStatusEntry>));
+      expect(await probe).toBe(true);
+      expect(shown()).toBe('branch');
+      expect(changeFilesOf(key).map((file) => file.path)).toEqual(['src/branch.ts']);
+    });
+
+    it('says a new folder has no diff instead of calling it unchanged', async () => {
+      apiMock.getGitStatus.mockResolvedValue(olderStatus());
+      const store = changesStore();
+      const { loadChanges, loadChangeDiff } = useChanges();
+      await loadChanges('s1', { root: '/repo' });
+      await loadChangeDiff('s1', 'new/', { root: '/repo' });
+      expect(apiMock.getFileDiff).not.toHaveBeenCalled();
+      expect(store.diffOf(store.diffCacheKey(key, 'uncommitted', 'new/'))?.unavailable).toBe('missing');
+    });
+
+    it.each([
+      ['the folder is not a git repository', () => Promise.reject(new DaemonApiError({ code: 40907, msg: 'git unavailable at /repo: fatal: not a git repository', requestId: 'r' }))],
+      ['the tree is clean', () => Promise.resolve(baseStatus({ entries: {}, files: [] }))],
+      ['git could not count lines', () => Promise.resolve(baseStatus({ statsError: 'git diff-files: fatal' }))],
+    ])('keeps the requested view of a current server when %s', async (_case, answer) => {
+      apiMock.getGitStatus.mockImplementation(answer);
+      changesStore().setScope(key, 'staged');
+      await useChanges().loadChanges('s1', { root: '/repo' });
+      expect(shown()).toBe('staged');
+    });
+
+    it('keeps the requested view while there is no answer yet', () => {
+      apiMock.getGitStatus.mockReturnValue(new Promise(() => {}));
+      changesStore().setScope(key, 'staged');
+      void useChanges().loadChanges('s1', { root: '/repo' });
+      expect(shown()).toBe('staged');
+      expect(changesStore().viewOf(key).loading).toBe(true);
+    });
+
+    it('keeps the requested view when git breaks after a good answer', async () => {
+      apiMock.getGitStatus.mockResolvedValueOnce(baseStatus()).mockRejectedValue(new Error('git unavailable at /repo: index file corrupt'));
+      const { loadChanges, refreshChanges } = useChanges();
+      changesStore().setScope(key, 'staged');
+      await loadChanges('s1', { root: '/repo' });
+      await refreshChanges('s1', { root: '/repo' });
+      expect(changesStore().viewOf(key).error).not.toBeNull();
+      expect(shown()).toBe('staged');
     });
   });
 
