@@ -95,7 +95,7 @@ describe('files shown in a project that has a .gitignore', () => {
   }
 
   function openProject(): ProjectFsService {
-    const environment = new FakeEnvironment({ environmentId: 'local', generation: 'test' }, { capabilities: ['process'] });
+    const environment = new FakeEnvironment({ environmentId: 'local', generation: 'test' }, { capabilities: ['process'], pathClass: process.platform === 'win32' ? 'win32' : 'posix' });
     const acquired = { environment, track: <T>(resource: T) => resource, dispose: () => {} };
     const service = new ProjectFsService(
       { workspaceId: 'w', cwd: root },

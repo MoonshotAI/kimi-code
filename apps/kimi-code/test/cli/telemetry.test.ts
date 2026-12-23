@@ -46,7 +46,7 @@ vi.mock('@moonshot-ai/kimi-code-sdk/lite', async (importOriginal) => {
     KimiAuthFacade: vi.fn(function () {
       return {
         getCachedAccessToken: mocks.getCachedAccessToken,
-        getTelemetryIdentity: vi.fn(async () => null),
+        resolveIdentity: vi.fn(async () => null),
       };
     }),
   };
