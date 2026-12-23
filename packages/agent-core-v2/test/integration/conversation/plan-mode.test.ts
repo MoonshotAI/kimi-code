@@ -1,4 +1,5 @@
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 
 import {
@@ -15,11 +16,10 @@ import {
   writePlan,
   type Step,
 } from '@moonshot-ai/testkit/model';
-import { dirname, join, normalize } from 'pathe';
+import { basename, dirname, join, normalize } from 'pathe';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 
-import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
-import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { IAgentEnvironmentService, IBootstrapService } from '#/index';
 
 import { stubBootstrap } from '../../app/bootstrap/stubs';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
@@ -98,10 +98,21 @@ async function planPath(): Promise<string> {
 }
 
 const questions = () => session.allEvents.filter(({ event }) => event === 'requestApproval').map(({ args }) => args);
+const planCopies = async () => {
+  const files = await readdir(join(root, 'home'), { recursive: true });
+  const copies = files.map(normalize).filter((file) => /\/v\d+\.md$/.test(file)).toSorted();
+  return Promise.all(copies.map(async (file) => [file.split('/').slice(-3).join('/'), await readFile(join(root, 'home', file), 'utf8')]));
+};
+const planNotes = () => model().requests('main').map(({ remindersSinceReply }) => remindersSinceReply.flatMap((text) => {
+  if (text.startsWith('Plan mode is no longer active')) return ['over'];
+  if (text.startsWith('Plan mode still active')) return ['short'];
+  if (!text.startsWith('Plan mode is active')) return [];
+  return [text.includes('Re-entering Plan Mode') ? 'plan exists' : 'full'];
+}).join());
 const tracked = (event: string) => telemetry.filter((record) => record.event === event).map(({ properties }) => properties);
 
 async function submitPlan(text: string, answer: Answer, { approaches, after = [say('Understood.')] }: {
-  readonly approaches?: typeof APPROACHES;
+  readonly approaches?: Parameters<typeof exitPlanMode>[0];
   readonly after?: readonly Step[];
 } = {}): Promise<{ readonly resolved: unknown }> {
   const reviewed = tracked('plan_resolved').length;
@@ -252,7 +263,9 @@ it('a saved plan stays readable when the tools run on another machine', async ()
   await open('yolo', agentService(IAgentEnvironmentService, stubPlanEnvironment({ fs: createMapFs(remote), tempDir: '/remote/tmp' })));
   await session.rpc.enterPlan({});
   const plan = normalize(await planPath());
-  await ask('Plan the change.', writePlan(PLAN));
+  const [, refused] = await ask('Plan the change.', writePlan(PLAN), write({ path: '/remote/work/main.ts', content: 'new' }));
+  expect(refused).toContain('You may only write to the current plan file');
+  expect([...remote]).toEqual([]);
   await submitPlan('Show me.', { decision: 'approved' });
 
   const others = [
@@ -270,4 +283,151 @@ it('a saved plan stays readable when the tools run on another machine', async ()
   expect(written).not.toContain('ERROR');
   expect(remote.get(plan)).toBe('changed');
   expect(await readFile(plan, 'utf8')).toBe(PLAN);
+});
+
+it('every plan waits for the user, whatever the settings and earlier answers allow', async () => {
+  const rule = (decision: 'allow' | 'deny', pattern: string) => ({ decision, scope: 'user', pattern }) as const;
+  await open('yolo', permissionRulesServices([rule('allow', 'ExitPlanMode'), rule('deny', 'Write')]));
+  const options = [{ label: 'Approach A', description: 'Small change.' }, { label: 'Approach B' }];
+  let saved = '';
+
+  for (const mode of ['yolo', 'auto', 'manual'] as const) {
+    await session.rpc.setPermission({ mode });
+    await session.rpc.enterPlan({});
+    saved = await planPath();
+    expect(await ask('Plan the change.', writePlan(PLAN))).toEqual([expect.not.stringContaining('ERROR')]);
+    const { resolved } = await submitPlan('Show me.', { decision: 'approved', scope: 'session', selectedLabel: 'Approach B' }, { approaches: options });
+    expect(resolved).toEqual([expect.objectContaining({ outcome: 'approved', chosen_option: 'Approach B' })]);
+    expect(await session.rpc.getPlan({})).toBeNull();
+  }
+
+  expect(questions()).toHaveLength(3);
+  expect(questions()).toMatchObject(Array.from({ length: 3 }, () => ({
+    toolName: 'ExitPlanMode',
+    action: 'Presenting plan and exiting plan mode',
+    display: { plan: PLAN, options: [{ label: 'Approach A' }, { label: 'Approach B' }] },
+  })));
+  const approved = model().requests('main').at(-1)!.texts('tool').at(-1);
+  expect(approved).toContain('Plan mode deactivated');
+  expect(approved).toContain(`Plan saved to: ${saved}`);
+  expect(approved).toContain(`## Approved Plan:\n${PLAN.trim()}`);
+  const [refused] = await ask('Change it.', write({ path: join(root, 'main.ts'), content: 'new' }));
+  expect(refused).toContain('denied by permission rule');
+});
+
+it('turning a plan down ends the turn, but commands already asked for still run under the usual permissions', async () => {
+  await open('yolo');
+  await session.rpc.enterPlan({});
+  await ask('Plan the change.', writePlan(PLAN));
+
+  const approval = session.takeApprovalRequest();
+  const ended = session.untilTurnEnd();
+  await send('Show me, then clean up.', batch(exitPlanMode(), bash('rm build.log')));
+  (await approval).respond({ decision: 'rejected', selectedLabel: 'Reject' });
+  await ended;
+  expect(await session.rpc.getPlan({})).not.toBeNull();
+
+  const [rejection, cleaned] = await ask('What happened?');
+  expect(rejection).toContain('Plan rejected by user. Plan mode remains active.');
+  expect(cleaned).toContain('the command ran');
+  expect(questions()).toMatchObject([{ toolName: 'ExitPlanMode' }]);
+
+  await session.rpc.setPermission({ mode: 'manual' });
+  const command = session.takeApprovalRequest();
+  const answered = ask('Clean up again.', bash('rm build.log'));
+  (await command).respond({ decision: 'rejected' });
+  expect((await answered).at(-1)).not.toContain('the command ran');
+  expect(questions().at(-1)).toMatchObject({ toolName: 'Bash' });
+});
+
+it('the plan and every version shown to the user are kept on disk, also across a restart', async () => {
+  await open('auto');
+  await session.rpc.enterPlan({});
+  const plan = await planPath();
+  const id = basename(plan, '.md');
+  expect(normalize(plan)).toMatch(/\/agents\/main\/plans\/[a-z0-9-]+\.md$/);
+  expect(await readdir(dirname(plan))).toEqual([]);
+  expect(model().requests()).toEqual([]);
+
+  await ask('Plan the change.', writePlan('# A first idea'));
+  await session.rpc.clearPlan({});
+  expect(await session.rpc.getPlan({})).toMatchObject({ path: plan, content: '' });
+  expect(await readFile(plan, 'utf8')).toBe('');
+  await ask('Start over.', writePlan(PLAN));
+  expect(await planCopies()).toEqual([]);
+  await submitPlan('Show me.', { decision: 'rejected', selectedLabel: 'Revise' });
+  expect(await planCopies()).toEqual([[`plan/${id}/v1.md`, PLAN]]);
+
+  const live = session;
+  session = await live.resumeFromWire();
+  await live.dispose();
+  expect(await session.rpc.getPlan({})).toMatchObject({ path: plan, content: PLAN });
+  const revised = `${PLAN}2. Check it.\n`;
+  await ask('Add a check.', writePlan(revised));
+  await submitPlan('Show me again.', { decision: 'approved' });
+
+  expect(await planCopies()).toEqual([[`plan/${id}/v1.md`, PLAN], [`plan/${id}/v2.md`, revised]]);
+  expect(await readFile(plan, 'utf8')).toBe(revised);
+  const shown = (await session.persistedWireRecords()).filter(({ type }) => type === 'plan.revision');
+  expect(shown).toMatchObject([PLAN, revised].map((content, index) => ({
+    id, version: index + 1, key: `plan/${id}/v${index + 1}.md`, bytes: content.length, sha256: createHash('sha256').update(content).digest('hex'),
+  })));
+});
+
+it('a session saved by an earlier version goes on with its plan', async () => {
+  await open('auto');
+  await session.rpc.enterPlan({});
+  const plans = dirname(await planPath());
+  await session.dispose();
+  await writeFile(join(plans, 'existing-plan.md'), PLAN);
+  await open('auto');
+  await session.restore([
+    { type: 'metadata', protocol_version: '1.5', min_protocol_version: '1.5', created_at: 0 },
+    { type: 'plan_mode.enter', agentId: 'main', id: 'existing-plan' },
+  ]);
+
+  expect(await session.rpc.getPlan({})).toMatchObject({ id: 'existing-plan', content: PLAN });
+  expect(normalize(await planPath())).toBe(join(plans, 'existing-plan.md'));
+  await ask('Continue.');
+  expect(planNotes()).toEqual(['plan exists']);
+  expect(model().request(0).remindersSinceReply.join()).toContain('Read the existing plan file');
+});
+
+it('the model hears about plan mode when it starts, now and then while it lasts, and once when it is over', async () => {
+  await open('yolo');
+  await ask('Plan first.', call('EnterPlanMode', {}, { invalid: true }));
+  expect(model().request(0).view.tools.map(({ name }) => name)).not.toContain('EnterPlanMode');
+  expect(await session.rpc.getPlan({})).toBeNull();
+  expect(planNotes()).toEqual(['', '']);
+
+  await session.rpc.enterPlan({});
+  await ask('Plan the change.', bash('git status'), bash('git log'), bash('git diff'), writePlan(PLAN));
+  expect(planNotes().slice(2)).toEqual(['full', '', 'short', '', 'short']);
+  expect(model().requests('main').at(-1)!.remindersSinceReply.join()).toContain(`Plan file: ${await planPath()}`);
+
+  await ask('Never mind that.');
+  expect(planNotes().at(-1)).toBe('full');
+  expect(await session.rpc.undoHistory({ count: 1 })).toBe(1);
+  model().expectCacheBreak('the undone question');
+  await ask('Is it ready?');
+  expect(model().requests('main').at(-1)!.texts('user').at(-1)).toContain('Plan mode is active');
+
+  await submitPlan('Show me.', { decision: 'approved' }, { after: [bash('git status'), say('Done.')] });
+  await ask('Thanks.');
+  expect(planNotes().slice(9)).toEqual(['full', 'over', '', '']);
+});
+
+it('the user turns plan mode on and off, and every client sees it', async () => {
+  await open('yolo');
+  const shown = () => (session.newEvents() as readonly { event: string; args: { planMode?: boolean } }[])
+    .filter(({ event, args }) => event === 'agent.status.updated' && args.planMode !== undefined).map(({ args }) => args.planMode);
+
+  await session.rpc.enterPlan({});
+  await expect(Promise.resolve().then(() => session.rpc.enterPlan({}))).rejects.toThrow('Already in plan mode');
+  expect(shown()).toEqual([true]);
+  await session.rpc.cancelPlan({});
+  expect(shown()).toEqual([false]);
+  expect(await session.rpc.getPlan({})).toBeNull();
+  await ask('Change it.', write({ path: join(root, 'main.ts'), content: 'new' }));
+  expect(await readFile(join(root, 'main.ts'), 'utf8')).toBe('new');
 });

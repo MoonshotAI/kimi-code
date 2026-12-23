@@ -52,7 +52,7 @@ function createKimiEvents() {
   const { chatHostId } = useSessionHost();
   const { mainConversations, auxiliaryConversations } = useConversations();
   const { mainConversationOf } = useMainConversation();
-  const { pruneSettledOptimisticPrompts } = useOptimisticPrompts();
+  const { noteAgentUpdatesMissed, pruneSettledOptimisticPrompts } = useOptimisticPrompts();
   const {
     isUserWatching,
     markInteractionNotified,
@@ -332,6 +332,7 @@ function createKimiEvents() {
         const { flushPendingCloses } = useSideChat();
         flushPendingCloses();
         if (connectionStore().connectionGeneration > 1) {
+          noteAgentUpdatesMissed();
           void loadWorkspaces();
           void reconcileSessionWorkAfterReconnect();
         }

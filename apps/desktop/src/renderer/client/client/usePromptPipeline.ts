@@ -750,8 +750,12 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
       }
 
       if (result.acceptedAs === 'queue') {
+        const shown = (promptStore().optimisticMessagesBySession[sid] ?? []).some(
+          (message) => message.id === tempId && message.metadata?.['kimiWeb.queued'] !== true,
+        );
         promptStore().patchOptimisticMessage(sid, tempId, {
           'kimiWeb.queued': true,
+          ...(shown ? { 'kimiWeb.shownBeforeQueued': true } : {}),
           ...markDelivery(false),
         });
         outcome = 'queued';
