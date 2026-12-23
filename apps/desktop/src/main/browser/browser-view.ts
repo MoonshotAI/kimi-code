@@ -36,7 +36,7 @@ import {
   type BrowserDeviceProfile,
   type BrowserDeviceState,
 } from '../../shared/browser-device';
-import { browserEn, browserZh } from '@moonshot-ai/app-i18n/browser';
+import { browserEn, browserZh } from '../../renderer/i18n/browser';
 import { effectiveContextMenuLocale, installBrowserContextMenu } from '../shell/context-menu';
 import { BROWSER_ANNOTATION_WORLD, browserAnnotationContextTargetScript, browserAnnotationContextTrackingScript } from './browser-annotation-script';
 import { BROWSER_LINK_CLICK_QUERY_TIMEOUT_MS, browserLinkClickedScript, browserLinkClickTrackingScript } from './browser-link-click-script';

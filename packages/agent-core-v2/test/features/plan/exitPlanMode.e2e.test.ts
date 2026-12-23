@@ -8,11 +8,16 @@ import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices, type TestInstantiationService } from '#/_base/di/test';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { IAgentPermissionGate } from '#/agent/permissionGate/permissionGate';
+import { AgentPermissionGate } from '#/agent/permissionGate/permissionGateService';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
+import { IAgentPermissionPolicyService } from '#/agent/permissionPolicy/permissionPolicy';
+import { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
 import type {
   ApprovalResponse,
   PermissionPolicyResolution,
   PermissionPolicyResult,
+  ToolAuthorizationDecision,
 } from '#/agent/permissionPolicy/types';
 import { IAgentPlanService } from '#/features/plan/plan';
 import { AgentPlanService } from '#/features/plan/planService';
@@ -22,9 +27,14 @@ import { ISessionContext, makeSessionContext } from '#/session/sessionContext/se
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { AgentToolExecutorService } from '#/agent/toolExecutor/toolExecutorService';
+import { IAgentToolResultPipelineService } from '#/agent/toolExecutor/toolResultPipeline';
+import { AgentToolResultPipelineService } from '#/agent/toolExecutor/toolResultPipelineService';
+import { IAgentToolSelectService } from '#/features/toolSelect/toolSelect';
+import { IAgentToolDedupeService } from '#/agent/toolDedupe/toolDedupe';
+import { IAgentExternalHooksService } from '#/features/externalHooks/agent/agentExternalHooks';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
-import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
+import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import { IAgentScopeContext, makeAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
 import { IEventBus } from '#/app/event/eventBus';
@@ -35,10 +45,9 @@ import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import type { ToolCall } from '@moonshot-ai/core/llm/message';
-import { memoryOutputStore } from '#/tool/executor';
+import { memoryOutputStore } from '@moonshot-ai/core/tool/output-store';
 import { renderToolResultForModel } from '#/agent/contextMemory/toolResultRender';
-import type { BeforeExecuteDecision } from '#/agent/toolExecutor/toolHooks';
-import type { ExecutableToolResult } from '#/tool/toolContract';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 import { ExitPlanModeTool } from '#/features/plan/tools/exit-plan-mode/exitPlanModeTool';
 import type { ExitPlanModeInput } from '#/features/plan/tools/exit-plan-mode/exit-plan-mode';
 
@@ -46,6 +55,8 @@ import { createReminderStub } from '../reminder/stubs';
 import { createFakeHostFs } from '../../tools/fixtures/fake-exec';
 import { registerTestAgentWireServices } from '../../wire/stubs';
 import { stubPermissionModeService } from '../../agent/permissionMode/stubs';
+import { stubPermissionPolicyService } from '../../agent/permissionPolicy/stubs';
+import { stubPermissionRulesService } from '../../agent/permissionRules/stubs';
 import { stubPlanEnvironment } from './stubs';
 import { stubLoopWithHooks } from '../../agent/loop/stubs';
 import { registerLogServices } from '../../_base/log/stubs';
@@ -65,20 +76,20 @@ type AskResult = Extract<PermissionPolicyResult, { kind: 'ask' }>;
 
 function mapResolution(
   resolution: PermissionPolicyResolution | undefined,
-): BeforeExecuteDecision | undefined {
+): ToolAuthorizationDecision | undefined {
   if (resolution === undefined) return undefined;
   if (resolution.kind === 'deny') {
-    return { veto: { output: resolution.message ?? '', isError: true } };
+    return { kind: 'deny', result: { output: resolution.message ?? '', isError: true } };
   }
   if (resolution.kind === 'approve') {
     return resolution.executionMetadata === undefined
       ? undefined
-      : { executionMetadata: resolution.executionMetadata };
+      : { kind: 'approve', executionMetadata: resolution.executionMetadata };
   }
   if (resolution.kind !== 'result') {
     throw new Error('the review stub only resolves synthetic results, approvals and denials');
   }
-  return { veto: resolution.result };
+  return { kind: 'deny', result: resolution.result };
 }
 
 interface BranchResult {
@@ -134,12 +145,16 @@ describe('ExitPlanMode approval branches end to end', () => {
         registerTestAgentWireServices(reg, 'wire/plan-e2e');
         reg.define(IAgentToolRegistryService, AgentToolRegistryService);
         reg.define(IAgentToolExecutorService, AgentToolExecutorService);
+        reg.definePartialInstance(IAgentToolSelectService, {});
+        reg.definePartialInstance(IAgentToolDedupeService, {});
+        reg.definePartialInstance(IAgentExternalHooksService, {});
+        reg.define(IAgentToolResultPipelineService, AgentToolResultPipelineService);
         reg.defineInstance(IAgentTaskOutputService, { open: memoryOutputStore().open } as unknown as IAgentTaskOutputService);
         reg.defineInstance(IAgentScopeContext, makeAgentScopeContext({ agentId: 'main', agentScope: '' }));
         reg.defineInstance(ITelemetryService, { track2: () => {}, setContext: () => {} } as unknown as ITelemetryService);
         reg.defineInstance(IAgentToolResultTruncationService, {
           _serviceBrand: undefined,
-          truncateForModel: async (input: { result: ExecutableToolResult }) => input.result,
+          truncateForModel: async (input: { result: AgentToolResultData }) => input.result,
           isSpillFilePath: () => false,
           isWireJournalPath: () => false,
         } as unknown as IAgentToolResultTruncationService);
@@ -166,6 +181,9 @@ describe('ExitPlanMode approval branches end to end', () => {
         reg.defineInstance(IAgentReminderService, createReminderStub());
         reg.defineInstance(IAgentToolApprovalService, toolApproval);
         reg.defineInstance(IAgentPermissionModeService, stubPermissionModeService(() => 'manual'));
+        reg.defineInstance(IAgentPermissionRulesService, stubPermissionRulesService(() => []));
+        reg.defineInstance(IAgentPermissionPolicyService, stubPermissionPolicyService(() => undefined));
+        reg.define(IAgentPermissionGate, AgentPermissionGate);
         reg.defineInstance(IAgentStateService, new AgentStateService());
         reg.define(IAgentPlanService, AgentPlanService);
       },

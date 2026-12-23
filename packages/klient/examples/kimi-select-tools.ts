@@ -1,4 +1,5 @@
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { createServer } from 'node:http';
+import { say, startFakeModel } from '@moonshot-ai/testkit/model';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -194,23 +195,6 @@ async function collect(
   return { text, toolCalls, finishReason };
 }
 
-const sseChunk = (delta: object, finishReason: string | null): string =>
-  JSON.stringify({
-    id: 'chatcmpl-probe',
-    object: 'chat.completion.chunk',
-    created: 0,
-    model: 'probe-model',
-    choices: [{ index: 0, delta, finish_reason: finishReason }],
-  });
-
-function writePong(res: ServerResponse): void {
-  res.writeHead(200, { 'content-type': 'text/event-stream' });
-  res.write(`data: ${sseChunk({ role: 'assistant' }, null)}\n\n`);
-  res.write(`data: ${sseChunk({ content: 'pong' }, null)}\n\n`);
-  res.write(`data: ${sseChunk({}, 'stop')}\n\n`);
-  res.end('data: [DONE]\n\n');
-}
-
 interface WireMessage {
   readonly role?: string;
   readonly tools?: readonly { function?: { name?: string } }[];
@@ -223,26 +207,8 @@ interface WireBody {
 
 async function probeWireEncoding(): Promise<void> {
   console.log('\n=== part A: wire-encoding boundary (local stub) ===');
-  const handler: (req: IncomingMessage, res: ServerResponse) => void = (_req, res) =>
-    writePong(res);
-  let lastBody: WireBody | undefined;
-
-  const server = createServer((req, res) => {
-    const chunks: Buffer[] = [];
-    req.on('data', (chunk: Buffer) => chunks.push(chunk));
-    req.on('end', () => {
-      try {
-        lastBody = JSON.parse(Buffer.concat(chunks).toString('utf8')) as WireBody;
-      } catch {
-        lastBody = undefined;
-      }
-      handler(req, res);
-    });
-  });
-  await new Promise<void>((resolve) => {
-    server.listen(0, '127.0.0.1', () => resolve());
-  });
-  const port = (server.address() as AddressInfo).port;
+  const server = await startFakeModel();
+  server.script(say('pong'), say('pong'));
 
   const registry = new ProviderCatalogService();
   const makeRequester = (providerType?: string): Requester => {
@@ -257,7 +223,7 @@ async function probeWireEncoding(): Promise<void> {
         maxContextSize: 8192,
       },
       endpoint: {
-        baseUrl: `http://127.0.0.1:${String(port)}`,
+        baseUrl: server.baseUrl,
         headers: {},
         credentials: createStaticCredentialProvider('sk-probe'),
       },
@@ -269,17 +235,17 @@ async function probeWireEncoding(): Promise<void> {
 
   const input: RequestInput = {
     systemPrompt: SYSTEM_PROMPT,
-    tools: [SELECT_TOOLS, { ...COMPUTER_USE_TOOLS[0]!, deferred: true }],
+    tools: [SELECT_TOOLS],
     messages: [
       announcementMessage(COMPUTER_USE_NAMES),
       userMessage('take a screenshot'),
-      toolDeclarationMessage([COMPUTER_USE_TOOLS[0]!]),
+      toolDeclarationMessage([{ ...COMPUTER_USE_TOOLS[0]!, deferred: true }]),
     ],
   };
 
   try {
     await collect(makeRequester('kimi'), input);
-    const kimiBody = lastBody;
+    const kimiBody = server.request(0).body as WireBody;
     const declaration = kimiBody?.messages?.find((m) => Array.isArray(m.tools));
     assert(declaration !== undefined, 'kimi: a wire message carries the loaded tool schemas');
     assert(
@@ -299,8 +265,9 @@ async function probeWireEncoding(): Promise<void> {
         `top-level tools=[${(kimiBody?.tools ?? []).map((t) => t.function?.name ?? '?').join(', ')}]`,
     );
 
+    server.expectCacheBreak('Plain OpenAI drops the Kimi tool declaration', { at: 'history', keepsBefore: 'computer_screenshot' });
     await collect(makeRequester(), input);
-    const plainBody = lastBody;
+    const plainBody = server.request(1).body as WireBody;
     assert(
       plainBody?.messages?.every((m) => !Array.isArray(m.tools)) === true,
       'openai: declaration message dropped (no wire message carries tools)',
@@ -312,11 +279,9 @@ async function probeWireEncoding(): Promise<void> {
     console.log(
       '[ok] openai: declaration message dropped — dynamic tools cannot cross a non-kimi wire',
     );
+    server.verify();
   } finally {
-    server.closeAllConnections();
-    await new Promise<void>((resolve) => {
-      server.close(() => resolve());
-    });
+    await server.close();
   }
 }
 

@@ -85,6 +85,7 @@ export type {
   McpTestResult,
 } from '#/mcp';
 export type {
+  AutoReviewConfig,
   BackgroundConfig,
   ConfigDiagnostics,
   EnvironmentsConfig,
@@ -114,6 +115,7 @@ export type {
   GoalStatus,
   GoalToolResult,
 } from '@moonshot-ai/agent-core-v2/features/goal/types';
+export type { ResumeGoalInput } from '@moonshot-ai/agent-core-v2/features/goal/goal';
 export type {
   PluginCommandDef,
   PluginGithubMetadata,
@@ -124,7 +126,7 @@ export type {
   PluginSource,
   PluginSummary,
   ReloadSummary,
-} from '@moonshot-ai/agent-core-v2/app/plugin/types';
+} from '@moonshot-ai/agent-core-v2/features/plugin/app/types';
 export type {
   MarketplaceLocation,
   MarketplaceUpdateStatus,
@@ -138,8 +140,8 @@ export type {
   PluginMarketplacePlatform,
   PluginMarketplaceTier,
   ReadPluginMarketplaceOptions,
-} from '@moonshot-ai/agent-core-v2/app/plugin/marketplace';
-export type { InstallPluginInput } from '@moonshot-ai/agent-core-v2/app/plugin/plugin';
+} from '@moonshot-ai/agent-core-v2/features/plugin/app/marketplace';
+export type { InstallPluginInput } from '@moonshot-ai/agent-core-v2/features/plugin/app/plugin';
 export type { SkillSummary } from '@moonshot-ai/agent-core-v2/features/skill/catalog/types';
 export type { ToolInfo } from '#/tool';
 export type {
@@ -246,6 +248,8 @@ export interface SuggestFilesInput {
   readonly followGitignore?: boolean;
   /** Complete against this live session's working directory, on the environment the session runs on. */
   readonly sessionId?: string;
+  /** Extra roots searched alongside the workspace's configured additional dirs when no session is given. */
+  readonly additionalDirs?: readonly string[];
 }
 
 export interface SuggestFilesItem {
@@ -259,6 +263,14 @@ export interface SuggestFilesItem {
 export interface SuggestFilesResult {
   readonly items: readonly SuggestFilesItem[];
   readonly truncated: boolean;
+}
+
+export interface SuggestFilesStreamInput extends SuggestFilesInput {
+  readonly signal?: AbortSignal;
+}
+
+export interface SuggestFilesStreamEvent extends SuggestFilesResult {
+  readonly phase: 'preview' | 'final';
 }
 
 /** Git query against a workspace root, or a live session's working directory. */
@@ -318,7 +330,6 @@ export interface PromptSubmissionResult {
   readonly promptId: string;
   readonly createdAt: string;
   readonly state: 'running' | 'queued' | 'blocked';
-  readonly turnId?: number;
   readonly steered: boolean;
 }
 

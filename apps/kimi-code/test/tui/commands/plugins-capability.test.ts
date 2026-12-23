@@ -13,6 +13,7 @@ import { resetCapabilitiesCache, setCapabilities, type Component } from '@moonsh
 
 import { __pluginsCommandInternals } from '#/tui/commands/plugins';
 import { NoticeMessageComponent } from '#/tui/components/messages/status-message';
+import { formatPluginSourceLabel } from '#/tui/utils/plugin-source-label';
 import {
   PluginInstallTrustConfirmComponent,
   PluginStopProcessesConfirmComponent,
@@ -427,6 +428,38 @@ describe('plugins command capability surface', () => {
 
     expect(installPlugin).toHaveBeenCalledWith({ source: resolve('/workspace', 'demo') });
     expect(installCapability).not.toHaveBeenCalled();
+  });
+
+  it('preserves Git, SSH, and GitLab tree sources without workspace path mangling and formats source labels', async () => {
+    const { host, installPlugin } = fakeHost({});
+    await installPluginFromSource(host, 'git@git.example.com:acme/plugins.git#main:packages/board');
+    await installPluginFromSource(host, 'ssh://git@git.example.com/acme/plugins.git#v1.2.0');
+    await installPluginFromSource(host, 'https://git.example.com/acme/plugins/-/tree/main/packages/board');
+
+    expect(installPlugin).toHaveBeenNthCalledWith(1, {
+      source: 'git@git.example.com:acme/plugins.git#main:packages/board',
+    });
+    expect(installPlugin).toHaveBeenNthCalledWith(2, {
+      source: 'ssh://git@git.example.com/acme/plugins.git#v1.2.0',
+    });
+    expect(installPlugin).toHaveBeenNthCalledWith(3, {
+      source: 'https://git.example.com/acme/plugins/-/tree/main/packages/board',
+    });
+
+    expect(
+      formatPluginSourceLabel({
+        source: 'git',
+        originalSource: 'https://git.example.com/acme/plugins/-/tree/main/packages/board',
+        github: undefined,
+      }),
+    ).toBe('git git.example.com/acme/plugins');
+    expect(
+      formatPluginSourceLabel({
+        source: 'git',
+        originalSource: 'git@git.example.com:acme/plugins.git#main:packages/board',
+        github: undefined,
+      }),
+    ).toBe('git git.example.com/acme/plugins');
   });
 
   it.each([

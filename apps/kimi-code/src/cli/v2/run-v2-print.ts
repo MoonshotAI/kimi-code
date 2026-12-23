@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 
 import {
+  CoreLoopEvent,
   IAgentCronService,
   IAgentGoalService,
   IAgentLifecycleService,
@@ -13,6 +14,7 @@ import {
   IConfigService,
   IEventBus,
   IEventDispatcher,
+  IOAuthService,
   IOAuthToolkit,
   IProjectAliases,
   IProjectService,
@@ -23,6 +25,7 @@ import {
   IProjectSessions,
   PRINT_MAX_TURNS_DEFAULT,
   PRINT_WAIT_CEILING_S_DEFAULT,
+  SessionClosedError,
   applyPrintModeConfigDefaults,
   createCloudAppender,
   ensureMainAgent,
@@ -31,7 +34,6 @@ import {
   reloadOnStale,
   ErrorCodes,
   isError2,
-  lastUserMessage,
   resumeSessionById,
   parseAgentFileText,
   resolveAgentPath,
@@ -63,7 +65,7 @@ import {
   shutdownTelemetry,
 } from '@moonshot-ai/kimi-telemetry';
 import type { GoalUpdated } from '@moonshot-ai/agent-core-v2/features/goal/goalOps';
-import type { PermissionMode } from '@moonshot-ai/agent-core-v2/agent/permissionPolicy/types';
+import type { WarningIssued } from '@moonshot-ai/agent-core-v2/agent/profile/profileOps';
 import type { HookResult } from '@moonshot-ai/agent-core-v2/features/externalHooks/agent/agentExternalHooksService';
 import type {
   ToolCallStarted,
@@ -203,15 +205,18 @@ export async function runV2Print(
   try {
     telemetryService = services.get(ITelemetryService);
     if (telemetryEnabled) {
-      telemetryService.addAppender(
-        createCloudAppender(services, {
-          deviceId,
-          appName: CLI_USER_AGENT_PRODUCT,
-          uiMode: PROMPT_UI_MODE,
-          model: opts.model ?? defaultModel,
-          getAccessToken: async () => (await auth.getCachedAccessToken()) ?? null,
-        }),
-      );
+      const oauth = services.get(IOAuthService);
+      const getIdentity = () => oauth.getTelemetryIdentity();
+      const appender = createCloudAppender(services, {
+        deviceId,
+        appName: CLI_USER_AGENT_PRODUCT,
+        uiMode: PROMPT_UI_MODE,
+        model: opts.model ?? defaultModel,
+        getAccessToken: async () => (await auth.getCachedAccessToken()) ?? null,
+        getIdentity,
+      });
+      telemetryService.addAppender(appender);
+      void appender.refreshIdentity();
       const regionResolution = currentKimiRegionResolution();
       initializeTelemetry({
         homeDir,
@@ -226,6 +231,7 @@ export async function runV2Print(
         endpoint: () => currentKimiProfile().telemetryEndpoint,
         getAccessToken: async () =>
           (await auth.getCachedAccessToken(KIMI_CODE_PROVIDER_NAME)) ?? null,
+        getIdentity,
         onUnexpectedError: (error) => console.error('[unexpected]', error),
       });
     }
@@ -258,12 +264,6 @@ export async function runV2Print(
       defaultModel,
       stderr,
     );
-    const { previousPermissionMode } = resolved;
-    if (previousPermissionMode !== undefined) {
-      restorePermission = async () => {
-        resolved.agent.accessor.get(IAgentPermissionModeService).setMode(previousPermissionMode);
-      };
-    }
     quiesceAgents = async () => {
       releaseQuiescence = await quiesceSessionAgents(resolved.session, resolved.agent);
     };
@@ -300,6 +300,13 @@ export async function runV2Print(
         resolved.session.id,
         async () => {
           resolved.session.accessor.get(ISessionRunGate).begin();
+          if (resolved.resumed && opts.model !== undefined) {
+            await resolved.agent.accessor.get(IAgentLoopService).setModel(opts.model);
+          }
+          const permission = resolved.agent.accessor.get(IAgentPermissionModeService);
+          const previous = permission.mode;
+          permission.setMode('auto');
+          if (resolved.resumed) restorePermission = async () => permission.setMode(previous);
           await runTurnOnce();
         },
         {
@@ -307,9 +314,8 @@ export async function runV2Print(
             stderr.write(`Session "${session.id}" was updated by another client; reloaded it.\n`);
             const agentContext = await ensureMainAgent(session);
             const agent = session.accessor.get(IAgentLifecycleService).handleOf(agentContext.agentId)!;
-            if (opts.model !== undefined) await agent.accessor.get(IAgentLoopService).setModel(opts.model);
-            agent.accessor.get(IAgentPermissionModeService).setMode('auto');
-            resolved = { ...resolved, session, agent };
+            restorePermission = async () => {};
+            resolved = { ...resolved, session, agent, resumed: true };
           },
         },
       );
@@ -392,7 +398,7 @@ async function canResumeAcrossDirs(
 interface ResolvedNativeSession {
   readonly session: ISessionScopeHandle;
   readonly agent: IAgentScopeHandle;
-  readonly previousPermissionMode?: PermissionMode;
+  readonly resumed: boolean;
   readonly telemetryModel: string | undefined;
   readonly goalModel: string | undefined;
 }
@@ -438,13 +444,6 @@ async function resolveNativeSession(
     }
   }
 
-  const applyModelOverride = async (
-    profile: IAgentLoopService,
-    model: string | undefined,
-  ): Promise<void> => {
-    if (model !== undefined) await profile.setModel(model);
-  };
-
   const resumeById = async (id: string): Promise<ISessionScopeHandle> => {
     const session = await resumeSessionById(services, id);
     if (session === undefined) {
@@ -461,11 +460,19 @@ async function resolveNativeSession(
     );
   };
 
-  const forceAuto = (agent: IAgentScopeHandle): PermissionMode => {
-    const permissionMode = agent.accessor.get(IAgentPermissionModeService);
-    const previous = permissionMode.mode;
-    permissionMode.setMode('auto');
-    return previous;
+  const resume = async (sessionId: string): Promise<ResolvedNativeSession> => {
+    const session = await resumeById(sessionId);
+    const agentContext = await ensureMainAgent(session);
+    const agent = session.accessor.get(IAgentLifecycleService).handleOf(agentContext.agentId)!;
+    await notePlanMode(agent, sessionId);
+    const currentModel = opts.model ?? agent.accessor.get(IAgentLoopService).getModel();
+    return {
+      session,
+      agent,
+      resumed: true,
+      telemetryModel: configuredModel(opts.model, currentModel, defaultModel),
+      goalModel: configuredModel(opts.model, currentModel),
+    };
   };
 
   if (opts.session !== undefined) {
@@ -486,21 +493,7 @@ async function resolveNativeSession(
         throw new Error(hint.summary);
       }
     }
-    const session = await resumeById(opts.session);
-    const agentContext = await ensureMainAgent(session);
-    const agent = session.accessor.get(IAgentLifecycleService).handleOf(agentContext.agentId)!;
-    await notePlanMode(agent, opts.session);
-    const profile = agent.accessor.get(IAgentLoopService);
-    await applyModelOverride(profile, opts.model);
-    const currentModel = profile.getModel();
-    const previousPermissionMode = forceAuto(agent);
-    return {
-      session,
-      agent,
-      previousPermissionMode,
-      telemetryModel: configuredModel(opts.model, currentModel, defaultModel),
-      goalModel: configuredModel(opts.model, currentModel),
-    };
+    return resume(opts.session);
   }
 
   if (opts.continue) {
@@ -513,23 +506,7 @@ async function resolveNativeSession(
       if (previous !== undefined || page.nextCursor === undefined) break;
       before = page.nextCursor;
     }
-    if (previous !== undefined) {
-      const session = await resumeById(previous.id);
-      const agentContext = await ensureMainAgent(session);
-      const agent = session.accessor.get(IAgentLifecycleService).handleOf(agentContext.agentId)!;
-      await notePlanMode(agent, previous.id);
-      const profile = agent.accessor.get(IAgentLoopService);
-      await applyModelOverride(profile, opts.model);
-      const currentModel = profile.getModel();
-      const previousPermissionMode = forceAuto(agent);
-      return {
-        session,
-        agent,
-        previousPermissionMode,
-        telemetryModel: configuredModel(opts.model, currentModel, defaultModel),
-        goalModel: configuredModel(opts.model, currentModel),
-      };
-    }
+    if (previous !== undefined) return resume(previous.id);
     stderr.write(`No sessions to continue under "${workDir}"; starting a fresh session.\n`);
   }
 
@@ -551,10 +528,10 @@ async function resolveNativeSession(
     plan.cancel();
     stderr.write('default_plan_mode is not applied in print mode, because Plan mode waits for your review.\n');
   }
-  agent.accessor.get(IAgentPermissionModeService).setMode('auto');
   return {
     session,
     agent,
+    resumed: false,
     telemetryModel: model,
     goalModel: model,
   };
@@ -624,7 +601,6 @@ async function runNativeTurn(
   const loop = agent.accessor.get(IAgentLoopService);
   const projectedSubscription = subscribeLegacyTurnEvents(bus, {
     agentId: agent.id,
-    fallbackMessage: () => lastUserMessage(loop.rawHistory()),
     isTurnEnding: () => loop.snapshot().turn?.ending === true,
     snapshot: () => loop.snapshot(),
     onEvent: (event) => {
@@ -635,27 +611,78 @@ async function runNativeTurn(
   const subscription = bus.subscribe((event: Event2<any>) => {
     dispatchNativeEvent(writer, event, stderr, toolStatuses);
   });
+  let promptId: string | undefined;
+  let turnId: number | undefined;
+  let sawOutputStep = false;
+  let finishTurnOutcome!: (outcome: LoopRunResult) => void;
+  let failTurnOutcome!: (error: Error) => void;
+  const turnOutcome = new Promise<LoopRunResult>((resolve, reject) => {
+    finishTurnOutcome = resolve;
+    failTurnOutcome = reject;
+  });
+  const promptSubscription = bus.subscribe(CoreLoopEvent, (envelope) => {
+    if (envelope.agentId !== agent.id || promptId === undefined) return;
+    const { event } = envelope;
+    if (event.type === 'turn.started') {
+      if (event.promptId === promptId || event.promptIds.includes(promptId)) turnId = event.turnId;
+      return;
+    }
+    if (event.type === 'step.started' && turnId !== undefined && event.turnId === turnId) {
+      sawOutputStep = true;
+      return;
+    }
+    if (event.type === 'turn.ended') {
+      const mine = turnId !== undefined
+        ? event.turnId === turnId
+        : event.promptId === promptId || event.promptIds.includes(promptId);
+      if (!mine) return;
+      if (event.outcome.type === 'blocked' && event.outcome.at === 'turn.starting') {
+        failTurnOutcome(new Error(
+          event.outcome.cause.reason === 'blocked'
+            ? 'Prompt hook blocked the request.'
+            : 'Prompt turn could not be started',
+        ));
+        return;
+      }
+      if (!sawOutputStep && (event.outcome.type === 'blocked' || event.outcome.type === 'failed')) {
+        failTurnOutcome(new Error('Prompt turn could not be started'));
+        return;
+      }
+      if (event.outcome.type === 'done') {
+        finishTurnOutcome({ type: 'completed', steps: 0, truncated: false });
+      } else if (event.outcome.type === 'aborted') {
+        finishTurnOutcome({ type: 'cancelled', steps: 0, reason: event.outcome.reason });
+      } else if (event.outcome.type === 'failed') {
+        finishTurnOutcome({
+          type: 'failed',
+          steps: 0,
+          error: envelope.committed?.error ?? event.outcome.error,
+        });
+      } else {
+        finishTurnOutcome({
+          type: 'failed',
+          steps: 0,
+          error: new Error(event.outcome.cause.message ?? event.outcome.cause.reason),
+        });
+      }
+      return;
+    }
+    if (event.type === 'prompt.canceled' && event.canceled && turnId === undefined && event.promptId === promptId) {
+      finishTurnOutcome({ type: 'cancelled', steps: 0, reason: undefined });
+    }
+  });
   try {
-    const { id } = loop.submit({
+    await loop.ready();
+    ({ id: promptId } = loop.submit({
       role: 'user',
       content: [{ type: 'text', text: prompt }],
       attributes: { origin: { kind: 'user' } },
-    });
-    const turn = await loop.waitPrompt(id, 'launched');
-    if (turn === undefined) {
-      writer.finish();
-      const completion = await loop.waitPrompt(id, 'completed');
-      throw new Error(
-        completion.state === 'blocked'
-          ? 'Prompt hook blocked the request.'
-          : 'Prompt turn could not be started',
-      );
-    }
-    const result = await turn.result;
+    }));
+    const result = await turnOutcome;
 
     writer.flushAssistant();
     if (result.type === 'completed') {
-      const skipTurnId = turn.id;
+      const skipTurnId = turnId;
       if (skipTurnId === undefined) {
         throw new Error('Prompt turn ended before it started');
       }
@@ -669,6 +696,10 @@ async function runNativeTurn(
           ceilingS: taskConfig?.printWaitCeilingS ?? PRINT_WAIT_CEILING_S_DEFAULT,
           maxTurns: taskConfig?.printMaxTurns ?? PRINT_MAX_TURNS_DEFAULT,
           countPending: () => countPendingBackgroundTasks(session),
+          suppressTaskNotifications: () => {
+            const active = agent.accessor.get(IAgentTaskService).list(true);
+            loop.suppressTaskNotifications(active.map((task) => task.taskId), { onRestore: true });
+          },
           drain: () => drainBackgroundTasks(session, taskConfig?.printWaitCeilingS),
           turnEndings,
           skipTurnId,
@@ -698,6 +729,7 @@ async function runNativeTurn(
     writer.finish();
     throw error instanceof Error ? error : new Error(String(error));
   } finally {
+    promptSubscription.dispose();
     projectedSubscription.dispose();
     subscription.dispose();
   }
@@ -845,6 +877,15 @@ function dispatchNativeEvent(
       }
       return;
     }
+    case 'auto_review.decision':
+      return;
+    case 'warning': {
+      const warning = event as unknown as WarningIssued;
+      if (warning.code === 'auto_review_unavailable') {
+        stderr.write(`Warning: ${warning.message}\n`);
+      }
+      return;
+    }
   }
 }
 
@@ -910,6 +951,7 @@ export interface PrintBackgroundPolicyInput {
   readonly ceilingS: number;
   readonly maxTurns: number;
   readonly countPending: () => number;
+  readonly suppressTaskNotifications?: () => void;
   readonly drain: () => Promise<void>;
   readonly turnEndings: PrintTurnEndings;
   readonly skipTurnId: number;
@@ -973,9 +1015,9 @@ export async function applyPrintBackgroundPolicy(
       }
     }
 
-    if (input.mode === 'exit') return;
-    if (input.mode === 'drain') {
-      await input.drain();
+    if (input.mode !== 'steer') {
+      input.suppressTaskNotifications?.();
+      if (input.mode === 'drain') await input.drain();
       return;
     }
 
@@ -1048,7 +1090,7 @@ async function quiesceSessionAgents(
     handles.flatMap((handle) => {
       try {
         const tasks = handle.accessor.get(IAgentTaskService);
-        return tasks.list(true).map((task) => tasks.stop(task.taskId, 'Session closed'));
+        return tasks.list(true).map((task) => tasks.stop(task.taskId, new SessionClosedError()));
       } catch {
         return [];
       }

@@ -63,7 +63,7 @@ import {
   foldDirectoryGroups,
   matchesDirectorySummary,
 } from './sessionDirectoryGroups';
-import { markSessionDirty, listDirtyMarks } from './sessionIndexDirtyJournal';
+import { dirtyMarkSessionIds, markSessionDirty, listDirtyMarks } from './sessionIndexDirtyJournal';
 import {
   SESSION_COLLECTION,
   SESSION_INDEX_MANIFEST,
@@ -241,6 +241,7 @@ export class FileSessionIndex implements ISessionIndex {
   private readinessFlight: Promise<SessionIndexStatus> | undefined;
   private projectFlight: Promise<void> | undefined;
   private reconcileFlight: Promise<void> | undefined;
+  private unreconciledIds: ReadonlySet<string> = new Set();
   private readonly shutdown = new AbortController();
   private readonly activeOperations = new Set<Promise<unknown>>();
   private disposeFlight: Promise<void> | undefined;
@@ -407,12 +408,14 @@ export class FileSessionIndex implements ISessionIndex {
         await this.ensureProjection(false);
         signalReady();
       } else {
+        this.unreconciledIds = await this.dirtySessionIds();
         this.generation = manifest.seq;
         this.markReady();
         signalReady();
         if (!(await this.manifestPrimariesFresh(manifest))) {
           this.prepareWork = 'reconciled';
           await this.ensureProjection(false);
+          this.unreconciledIds = new Set();
         } else if (!(await this.manifestFresh(manifest))) {
           this.prepareWork = 'reconciled';
           try {
@@ -446,6 +449,15 @@ export class FileSessionIndex implements ISessionIndex {
 
   private async manifestPrimariesFresh(manifest: Checkpoint): Promise<boolean> {
     return samePrimaryByProject(manifest.projectPrimaries, await this.primaryByProject());
+  }
+
+  private async dirtySessionIds(): Promise<ReadonlySet<string>> {
+    try {
+      return dirtyMarkSessionIds(await listDirtyMarks(this.storage, this.sessionsScope));
+    } catch (error) {
+      this.log.warn('session index dirty marks could not be listed at startup', { error: String(error) });
+      return new Set();
+    }
   }
 
   private manifestFresh(manifest: Checkpoint): Promise<boolean> {
@@ -598,6 +610,7 @@ export class FileSessionIndex implements ISessionIndex {
     this.reconcileFlight = flight;
     try {
       await flight;
+      this.unreconciledIds = new Set();
     } finally {
       if (this.reconcileFlight === flight) this.reconcileFlight = undefined;
     }
@@ -863,6 +876,7 @@ export class FileSessionIndex implements ISessionIndex {
   private async getFromReadModel(id: string): Promise<SessionSummary | undefined> {
     const queued = this.mirror.pending().find((summary) => summary.id === id);
     if (queued !== undefined) return queued;
+    if (this.unreconciledIds.has(id)) return this.getLegacy(id);
     const cached: unknown = await this.queryStore.get(SESSION_COLLECTION, id);
     if (isSessionSummaryShape(cached)) return normalizeSessionDirs(cached);
     const summary = await this.getLegacy(id);

@@ -10,13 +10,13 @@ import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryServi
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
 import { IBuiltinAgentProfileLoader } from '#/app/agentProfileCatalog/builtinAgentProfileLoader';
 import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
-import { IPluginService } from '#/app/plugin/plugin';
+import { IPluginService } from '#/features/plugin/app/plugin';
 import { ISessionNotify } from '#/features/notify/sessionNotify';
 import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
 import { stubLog } from '../../_base/log/stubs';
 import { stubAgentIdentity } from '../../app/agentIdentity/stubs';
 import { stubManagedPolicyService } from '../../app/managedPolicy/stubs';
-import { stubPluginService } from '../../app/plugin/stubs';
+import { stubPluginService } from '../../features/plugin/app/stubs';
 import { fakeEnvironment, stubAgentEnvironment } from '../../environment/stubs';
 import { Event } from '#/_base/event';
 import { IAgentProfileService } from '#/agent/profile/profile';
@@ -721,17 +721,38 @@ describe('AgentProfileService (wire-backed config.update)', () => {
     });
     const host = buildHost('profile-thinking-keep');
     host.svc.configure({ emitStatusUpdated: () => undefined });
-    configValues['modelOverrides'] = { temperature: 0.3, thinkingKeep: 'all' };
+    configValues['modelOverrides'] = { temperature: 0.3, thinkingKeep: 'all', stream: false };
 
     host.svc.update({ modelAlias: 'kimi-code', thinkingLevel: 'high' });
 
     expect(host.svc.resolveRequestParams()).toEqual({
+      protocol: { stream: false },
       model: {
         cacheKey: 'session-test',
         sampling: { temperature: 0.3 },
         thinking: { effort: 'high', keep: 'all' },
       },
     });
+  });
+
+  it('omits protocol.stream when unset and rejects a non-boolean modelOverrides.stream', () => {
+    modelCatalog = createModelCatalogStub({
+      'kimi-code': createTestModel({ providerType: 'kimi' }),
+    });
+    const host = buildHost('profile-stream-override');
+    host.svc.configure({ emitStatusUpdated: () => undefined });
+    host.svc.update({ modelAlias: 'kimi-code', thinkingLevel: 'high' });
+
+    configValues['modelOverrides'] = { temperature: 0.3 };
+    expect(host.svc.resolveRequestParams()).not.toHaveProperty('protocol');
+
+    configValues['modelOverrides'] = { stream: 'false' };
+    expect(() => host.svc.resolveRequestParams()).toThrow(
+      expect.objectContaining({
+        code: 'config.invalid',
+        message: expect.stringContaining('modelOverrides.stream must be a boolean'),
+      }),
+    );
   });
 
   it('exposes the provider type of the bound model, or nothing before a model binds', () => {

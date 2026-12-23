@@ -93,9 +93,22 @@ function reminders(agent: IAgentScopeHandle): string[] {
     .map(message => JSON.stringify(message.content));
 }
 
+interface StepStartingHooksView {
+  readonly hook: {
+    readonly 'step.starting'?: (
+      event: { turnId: number; step: number; messages: readonly unknown[]; profile: object },
+      signal: AbortSignal,
+    ) => unknown;
+  };
+}
+
 async function beginStep(agent: IAgentScopeHandle, firstStepOfTurn: boolean): Promise<void> {
   const loop = agent.accessor.get(IAgentLoopService);
-  await loop.hooks.onWillBeginStep.run({ turnId: 1, step: firstStepOfTurn ? 1 : 2, firstStepOfTurn, signal: new AbortController().signal });
+  const registry = Reflect.get(loop, 'loopHooks') as StepStartingHooksView;
+  await registry.hook['step.starting']?.(
+    { turnId: 1, step: firstStepOfTurn ? 1 : 2, messages: loop.rawHistory(), profile: {} },
+    new AbortController().signal,
+  );
   loop.flushReminders();
 }
 

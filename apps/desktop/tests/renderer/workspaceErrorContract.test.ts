@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   BUSINESS_WORKSPACE_DISABLED_ERROR_CODE as APP_CORE_WORKSPACE_DISABLED_CODE,
   isBusinessMembershipRevokedCode as isAppCoreBusinessMembershipRevokedCode,
-} from '@moonshot-ai/app-core/api';
+} from '../../src/renderer/core/api';
 import {
   BUSINESS_MEMBERSHIP_REVOKED_CODES,
   BUSINESS_WORKSPACE_DISABLED_ERROR_CODE as OAUTH_WORKSPACE_DISABLED_CODE,

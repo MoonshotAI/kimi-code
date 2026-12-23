@@ -130,15 +130,6 @@ export function defaultThinkingEffortForModel(model: LlmModelSpec | undefined): 
   return 'on';
 }
 
-export function declaredDefaultEffortForModel(
-  model: LlmModelSpec | undefined,
-): ThinkingEffort | undefined {
-  if (!modelSupportsThinking(model)) return undefined;
-  const declared = nonEmpty(model?.thinking?.defaultEffort);
-  if (declared === undefined) return undefined;
-  return effortsFor(model?.thinking).includes(declared) ? (declared as ThinkingEffort) : undefined;
-}
-
 export function modelSupportsThinkingEffort(
   effort: ThinkingEffort,
   model: LlmModelSpec | undefined,
