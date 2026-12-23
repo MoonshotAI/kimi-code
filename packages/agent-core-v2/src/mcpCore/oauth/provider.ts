@@ -95,6 +95,7 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
       parse: (value) => OAuthTokensSchema.safeParse(value).data,
       normalize: (tokens) => OAuthTokensSchema.safeParse(tokens).data ?? tokens,
       track: options.track,
+      acquireLock: async () => (await this.store.acquireLock?.(this.storeKey)) ?? (async () => {}),
       afterCommit: async (tokens) => {
         if (tokens === undefined) {
           await this.store.remove(metaFile);
