@@ -56,7 +56,7 @@ function readStoredCredential(): StoredCredential | undefined {
 
 async function loadAuth() {
   vi.resetModules();
-  return import('@moonshot-ai/app-core/lib');
+  return import('../../src/renderer/core/lib');
 }
 
 beforeEach(() => {

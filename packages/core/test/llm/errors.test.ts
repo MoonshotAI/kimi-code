@@ -375,7 +375,46 @@ describe('classifyKimiQuotaError', () => {
     })).toBeUndefined();
   });
 
-  it('as an API consumer, I want non-429 errors ignored even when they carry a quota code', () => {
+  it.each([
+    "You've reached your 5-hour usage limit.",
+    "You've reached your weekly usage limit. Your quota will be refreshed in the next cycle.",
+    "You've reached your usage limit for this billing cycle. Your quota will be refreshed in the next cycle.",
+    'You have reached your monthly usage limit for this billing cycle.',
+    "You've reached your weekly (7-day) usage limit. Your quota will reset when the current 7-day window ends.",
+    "You've reached kimi monthly usage limit for this billing cycle. Your quota will be refreshed in the next cycle.",
+    "You've reached the Extra Usage limit set for your account by your organization.",
+  ])('as a Kimi subscriber, I want a 403 for a used-up plan reported as quota, not as a login failure: %s', (message) => {
+    const headers = new Headers({ 'x-trace-id': 'trace-403' });
+    const expected = { kind: 'quota_exhausted', message, statusCode: 403, retryable: false, headers: { 'x-trace-id': 'trace-403' } };
+    const error = { type: 'access_terminated_error', message };
+    expect(kimiOpenAIProtocol.decodeError(RawOpenAISDKAPIError.generate(403, { error }, undefined, headers))).toMatchObject(expected);
+    expect(kimiAnthropicProtocol.decodeError(RawAnthropicSDKAPIError.generate(403, { type: 'error', error }, undefined, headers))).toMatchObject(expected);
+  });
+
+  it.each([
+    'Kimi For Coding is currently only available for Coding Agents such as Kimi CLI, Claude Code, Roo Code, Kilo Code, etc.',
+    'Your account cannot use this model. See the usage limit page for the plans that can.',
+    'Invalid Authentication',
+    '',
+  ])('as a Kimi user, I want every other 403 to stay an access failure: %s', (message) => {
+    const headers = new Headers();
+    const error = { type: 'access_terminated_error', message };
+    expect(kimiOpenAIProtocol.decodeError(RawOpenAISDKAPIError.generate(403, { error }, undefined, headers))).toMatchObject({ kind: 'auth', message });
+    expect(kimiAnthropicProtocol.decodeError(RawAnthropicSDKAPIError.generate(403, { type: 'error', error }, undefined, headers))).toMatchObject({ kind: 'auth', message });
+  });
+
+  it('as a Kimi subscriber, I want a 403 with the quota code reported as quota whatever its wording', () => {
+    const error = { type: 'exceeded_current_quota_error', message: 'No quota left.' };
+    expect(kimiOpenAIProtocol.decodeError(RawOpenAISDKAPIError.generate(403, { error }, undefined, new Headers()))).toMatchObject({ kind: 'quota_exhausted', statusCode: 403 });
+    expect(kimiAnthropicProtocol.decodeError(RawAnthropicSDKAPIError.generate(403, { type: 'error', error }, undefined, new Headers()))).toMatchObject({ kind: 'quota_exhausted', statusCode: 403 });
+  });
+
+  it('as a Kimi user, I want a rejected key to stay a login failure even when it mentions the usage limit', () => {
+    const error = { type: 'invalid_authentication_error', message: "You've reached your 5-hour usage limit." };
+    expect(kimiOpenAIProtocol.decodeError(RawOpenAISDKAPIError.generate(401, { error }, undefined, new Headers()))).toMatchObject({ kind: 'auth' });
+  });
+
+  it('as an API consumer, I want other statuses ignored even when they carry a quota code', () => {
     expect(classifyKimiQuotaError({
       status: 400,
       code: 'exceeded_current_quota_error',
@@ -586,6 +625,46 @@ describe('Google error decoding', () => {
       message: 'backend google business 503',
       statusCode: 503,
     });
+  });
+});
+
+describe('Google errors without a usable HTTP answer', () => {
+  const answered = (code: number, status: string, message: string) => new RawGoogleGenAISDKApiError({
+    status: code,
+    message: `got status: ${status}. ${JSON.stringify({ error: { code, message, status } })}`,
+  });
+
+  it.each([
+    { raw: answered(503, 'OVERLOADED', 'The model is overloaded.'), kind: 'overloaded', message: 'The model is overloaded.', retryable: true, statusCode: 503 },
+    { raw: answered(529, 'UNAVAILABLE', 'Busy.'), kind: 'overloaded', message: 'Busy.', retryable: true, statusCode: 529 },
+    { raw: new Error('The read operation timed out'), kind: 'timeout', message: 'The read operation timed out', retryable: true },
+    { raw: new Error('Deadline exceeded'), kind: 'timeout', message: 'Deadline exceeded', retryable: true },
+    { raw: new TypeError('fetch failed'), kind: 'connection', message: 'fetch failed', retryable: true },
+    {
+      raw: new TypeError('fetch failed', { cause: Object.assign(new Error('getaddrinfo ENOTFOUND gemini.example'), { code: 'ENOTFOUND' }) }),
+      kind: 'connection',
+      message: 'fetch failed',
+      retryable: false,
+    },
+    { raw: Object.assign(new Error('Permission denied'), { code: 403 }), kind: 'auth', message: 'Permission denied', retryable: false, statusCode: 403 },
+    { raw: Object.assign(new Error('Try later'), { code: 503 }), kind: 'status', message: 'Try later', retryable: true, statusCode: 503 },
+    { raw: new Error('Unexpected end of JSON input'), kind: 'provider', message: 'GoogleGenAI error: Unexpected end of JSON input', retryable: true },
+    { raw: 'aborted', kind: 'unknown', message: 'GoogleGenAI error: aborted', retryable: false },
+  ])('tells a user of Gemini what failed and whether trying again can help: $message ($kind)', ({ raw, ...expected }) => {
+    expect(convertGoogleGenAIError(raw)).toMatchObject(expected);
+  });
+
+  it.each([
+    { code: 401, message: 'API key not valid.', kind: 'auth', retryable: false },
+    { code: 403, message: 'Permission denied.', kind: 'auth', retryable: false },
+    { code: 400, message: 'maximum context length exceeded', kind: 'context_overflow', retryable: false },
+    { code: 400, message: 'text content is empty', kind: 'request_structure', retryable: false },
+    { code: 500, message: 'the engine is currently overloaded', kind: 'overloaded', retryable: true },
+  ])('recovers from an error in the middle of a Gemini answer as from the same error before it: $message', ({ code, message, kind, retryable }) => {
+    const converted = convertGoogleGenAIError(answered(code, 'ERROR', message), 'stream');
+    expect(converted).toMatchObject({ kind, message, retryable });
+    expect(converted).not.toHaveProperty('statusCode');
+    expect(convertGoogleGenAIError(Object.assign(new Error(message), { code }), 'stream')).toMatchObject({ kind, message, retryable });
   });
 });
 

@@ -63,9 +63,13 @@ export const sessionCreateSchema = z
   .object({
     title: z.string().min(1).optional(),
     cwd: z.string().min(1).optional().meta({ deprecated: true }),
+    hidden: z.boolean().optional(),
     metadata: sessionMetadataSchema.partial().optional(),
     agent_config: sessionAgentConfigPartialSchema
-      .extend({ profile: z.string().min(1).optional() })
+      .extend({
+        profile: z.string().min(1).optional(),
+        tools: z.enum(['none', 'default']).optional(),
+      })
       .optional(),
     workspace_id: workspaceIdSchema.optional(),
     workspace_root: z.string().min(1).optional(),

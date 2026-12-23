@@ -30,6 +30,14 @@ export const KIMI: ProtocolCase = {
   carries: (body, step) => body.includes(`"reasoning_content":"Working on ${step}."`),
 };
 
+export const RESPONSES: ProtocolCase = {
+  name: 'OpenAI Responses',
+  provider: { type: 'openai_responses', modelName: 'gpt-5.2', capabilities: ['thinking', 'tool_use', 'image_in'] },
+  calls: (step, ...calls) => thinkSigned(`Working on ${step}.`, base64(`signed ${step}`), reply(...calls)),
+  answer: (step, text) => thinkSigned(`Answering ${step}.`, base64(`signed ${step}`), say(text)),
+  carries: (body, step) => body.includes(`"encrypted_content":"${base64(`signed ${step}`)}"`),
+};
+
 export const PROTOCOLS: readonly ProtocolCase[] = [
   {
     name: 'Anthropic',

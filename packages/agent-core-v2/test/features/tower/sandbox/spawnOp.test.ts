@@ -780,6 +780,58 @@ describe('TowerSpawnOp', () => {
     });
   });
 
+  describe('a worker that ends before its work is done', () => {
+    beforeEach(() => {
+      runAgent.mockImplementation(
+        async (agent: AgentContext, _request: unknown, options: { signal: AbortSignal }) =>
+          ({
+            agentId: agent.agentId,
+            turn: undefined,
+            completion: new Promise((resolve, reject) => {
+              options.signal.addEventListener('abort', () => { reject(options.signal.reason as Error); }, { once: true });
+              void completion.promise.then(resolve, reject);
+            }),
+          }) as unknown as AgentRunHandle,
+      );
+    });
+
+    it('is stopped and marked as timed out once it used up its time', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      subagentTimeoutMs = 60_000;
+      await execute(WORKER_ARGS);
+
+      await vi.advanceTimersByTimeAsync(59_999);
+      expect(lastHandler?.snapshot().status).toBe('running');
+      await vi.advanceTimersByTimeAsync(1);
+      vi.useRealTimers();
+
+      await expect(lastHandler?.wait()).resolves.toMatchObject({ content: [{ type: 'text', text: 'Timed out' }], outcome: { type: 'failed' } });
+      expect(lastHandler?.snapshot().fields.task).toMatchObject({ timedOut: true, stopReason: 'Timed out' });
+      const [entry] = (await store.load()).roster.agents;
+      expect(entry).toMatchObject({ name: 'agent-build', deathStatus: 'timed_out', deathReason: 'Timed out' });
+      expect(release).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      { reason: 'The user stopped this worker.', shown: 'The user stopped this worker.' },
+      { reason: new Error('Stopped from the task list'), shown: 'Stopped from the task list' },
+      { reason: { code: 'user' }, shown: '{"code":"user"}' },
+    ])('frees its place and tells the roster why the user stopped it: $shown', async ({ reason, shown }) => {
+      await execute(WORKER_ARGS);
+      const cancel = vi.fn(() => true);
+      createdLoopStub = { snapshot: () => ({ queue: [] }), cancel };
+
+      void lastHandler?.stop(reason);
+      await lastHandler?.wait();
+
+      expect(lastHandler?.snapshot().fields.task).toMatchObject({ stopReason: shown });
+      expect(cancel).toHaveBeenCalledWith(undefined, shown);
+      const [entry] = (await store.load()).roster.agents;
+      expect(entry).toMatchObject({ name: 'agent-build', deathReason: shown });
+      expect(release).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('pins the spawned agent to the auto permission mode', async () => {
     const result = await execute(WORKER_ARGS);
 
@@ -1248,6 +1300,19 @@ describe('TowerSpawnOp', () => {
       cwd: repo,
     });
     expect(stdout.trim()).toBe('');
+  });
+
+  it.each([
+    { args: { kind: 'worker' as const, name: 'w1' }, reason: 'worker spawns require mission_id' },
+    { args: { kind: 'worker' as const, name: 'w1', mission_id: 'M9' }, reason: 'unknown mission "M9" — known missions: ' },
+    { args: { kind: 'reviewer' as const, name: 'r1' }, reason: 'reviewer spawns require review_target' },
+  ])('tells the model what is wrong with the spawn, before any side effects: $reason', async ({ args, reason }) => {
+    const result = await execute(args);
+
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain(reason);
+    expect(createAgent).not.toHaveBeenCalled();
+    expect((await store.load()).roster.agents).toEqual([]);
   });
 
   it('refuses a whitespace-padded name before any side effects', async () => {

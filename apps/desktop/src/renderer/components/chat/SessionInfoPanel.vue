@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { computed, onScopeDispose, ref, watch } from 'vue';
+import { computed, onMounted, onScopeDispose, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useContextInspector } from '@moonshot-ai/app-core/composables';
-import { sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
-import { sessionWorktreeDisplay, type CompactPhase } from '@moonshot-ai/app-components/support';
-import { useSessionInfo, useWorkspaceViews, type PanelTab } from '@moonshot-ai/app-client/composables';
-import type { PanelLauncherType } from '@moonshot-ai/app-client/panel';
+import { useContextInspector } from '../../core/composables';
+import { setSessionInfoPanelOpen } from '../../client/plugins';
+import { sessionsStore, workspacesStore } from '../../client/stores';
+import { SessionInfoPluginCards } from '../../features';
+import { sessionWorktreeDisplay, type CompactPhase } from '../../features/support';
+import { useSessionInfo, useWorkspaceViews, type PanelTab } from '../../client/composables';
+import type { PanelLauncherType } from '../../client/panel';
 import SessionInfoContext from './SessionInfoContext.vue';
 import SessionInfoFolder from './SessionInfoFolder.vue';
 import SessionInfoTabs from './SessionInfoTabs.vue';
@@ -70,7 +72,12 @@ watch(() => rows.value.map(row => row.state.status), (statuses) => {
     folderLoadingTimer = undefined;
   }, 150);
 }, { immediate: true });
+onMounted(() => {
+  setSessionInfoPanelOpen(true);
+});
+
 onScopeDispose(() => {
+  setSessionInfoPanelOpen(false);
   if (folderLoadingTimer !== undefined) clearTimeout(folderLoadingTimer);
 });
 const folderSignature = computed(() =>
@@ -165,6 +172,7 @@ watch(
         @compact="emit('compact')"
         @cancel-compact="emit('cancelCompact')"
       />
+      <SessionInfoPluginCards />
       <SessionInfoTabs
         :tabs="tabs"
         :available="available"
@@ -202,14 +210,16 @@ watch(
   box-shadow: var(--shadow-menu, var(--shadow-sm));
 }
 .si-folders { position: relative; min-height: 0; padding: var(--space-3) 0 var(--space-4); }
-.si-folders::after,
-.session-info :deep(.si-context:has(+ .sit .sit-section))::after {
-  content: "";
-  position: absolute;
-  right: var(--space-4);
-  bottom: 0;
-  left: var(--space-4);
-  height: var(--p-hairline);
-  background: var(--color-line);
-}
+  .si-folders::after,
+  .session-info :deep(.si-context:has(+ .sit .sit-section))::after,
+  .session-info :deep(.si-context:has(+ .sipc))::after,
+  .session-info :deep(.sipc:has(+ .sit .sit-section) > .sipc-section:last-child)::after {
+    content: "";
+    position: absolute;
+    right: var(--space-4);
+    bottom: 0;
+    left: var(--space-4);
+    height: var(--p-hairline);
+    background: var(--color-line);
+  }
 </style>

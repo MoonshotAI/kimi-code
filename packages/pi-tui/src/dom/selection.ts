@@ -2,6 +2,7 @@ import {
 	type SelectionModel,
 	type SelectionRange,
 	selectionColumns,
+	TextSelection,
 	topPaddingDelta,
 	wordAround,
 } from "../alt-screen-selection.ts";
@@ -29,17 +30,22 @@ import {
 import {
 	Box,
 	type BoxStyle,
+	collapseSelectionSymbol,
 	type Element,
 	EMPTY_RECT,
 	hasDisplacedChildren,
+	intersect,
 	layoutSymbol,
 	overflows,
 	type Rect,
 	ScrollView,
+	type SelectionHolder,
+	takeSelection,
 } from "./element.ts";
-import { childScreenRect, columnGapOf, intersect } from "./layout.ts";
+import { childScreenRect, columnGapOf } from "./layout.ts";
 import { scrollViewComponentOf } from "./legacy-bridge.ts";
 import { inDocumentFrame, type SelectableText, selectableText, TextBlock, textSweepSymbol } from "./text.ts";
+import { TextControl } from "./text-control.ts";
 
 export interface TextPoint {
 	readonly kind: "text";
@@ -482,6 +488,7 @@ function textPointAt(block: TextBlock, rect: Rect, x: number, y: number, selecta
 }
 
 function startsSelection({ element, rect, selectable }: Hit, x: number, y: number): boolean {
+	if (element instanceof TextControl) return false;
 	if (selectable && !(element instanceof Box)) return true;
 	if (element instanceof TextBlock) {
 		const text = selectableText(element, selectable);
@@ -1031,5 +1038,24 @@ function highlightRows(
 		if (isImageLine(line)) continue;
 		const columns = rowColumns(line, row, start, end);
 		invertCells(buffer, rect.y + shown - rowShift, rect.x + columns.start, rect.x + columns.end, clip);
+	}
+}
+
+/** The selection in the text of a document, outside its text controls. */
+export class PageSelection extends TextSelection<ElementPoint> implements SelectionHolder {
+	private readonly document: TuiDocument;
+
+	constructor(document: TuiDocument, model: ElementSelectionModel) {
+		super(model);
+		this.document = document;
+	}
+
+	override pressAt(x: number, y: number, overOverlay: boolean): void {
+		takeSelection(this.document.root, this);
+		super.pressAt(x, y, overOverlay);
+	}
+
+	[collapseSelectionSymbol](): void {
+		this.clear();
 	}
 }

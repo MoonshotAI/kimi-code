@@ -12,6 +12,16 @@ export const RICH_FIRST_PROMPT = 'Read a.log.';
 export const RICH_FINAL_ANSWER = 'The goal is complete.';
 export const RICH_CONTINUE_PROMPT = 'Continue the released session.';
 export const RICH_CONTINUE_ANSWER = 'The released session continues.';
+export const TOOL_INTERACTIVE_FIRST_PROMPT = 'Run a background smoke task and wait for it.';
+export const TOOL_INTERACTIVE_FIRST_ANSWER = 'The background task finished.';
+export const TOOL_INTERACTIVE_APPROVAL_PROMPT = 'Run a command that needs manual approval.';
+export const TOOL_INTERACTIVE_APPROVAL_ANSWER = 'The manually approved command finished.';
+export const TOOL_INTERACTIVE_MID_PROMPT = 'Update notes, track todos and load the project skill.';
+export const TOOL_INTERACTIVE_MID_ANSWER = 'Notes, todos and skill updated.';
+export const TOOL_INTERACTIVE_PLAN_PROMPT = 'Draft a short plan and exit plan mode.';
+export const TOOL_INTERACTIVE_PLAN_ANSWER = 'The plan review finished.';
+export const TOOL_INTERACTIVE_LAST_PROMPT = 'Read the media file and check the workspace.';
+export const TOOL_INTERACTIVE_LAST_ANSWER = 'The media and workspace checks are done.';
 export const NEWER_RELEASE_SESSION_PROBLEM = 'This session requires a newer version of Kimi Code. Upgrade Kimi Code to the latest version to read this session.';
 
 const CORPUS_ROOT = join(import.meta.dirname, '../../corpus');
@@ -22,7 +32,7 @@ const DESCRIPTION_FILES = new Set(['README.md', 'manifest.json']);
 const EXPECTED_DIR = 'expected/';
 const WORK_DIR_KEY = /^sessions\/(wd_[^/]+)\//;
 
-export type CorpusRecipe = 'greeting' | 'rich' | 'interactive' | 'tools';
+export type CorpusRecipe = 'greeting' | 'rich' | 'interactive' | 'tools' | 'interactive-tools';
 
 export interface CorpusManifest {
   readonly writer: string;

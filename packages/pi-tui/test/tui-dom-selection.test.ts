@@ -140,6 +140,7 @@ class Screen {
 			},
 			openUrl: (url) => this.opened.push(url),
 		});
+		this.tui.host.flash = () => {};
 	}
 
 	async show(...elements: Element[]): Promise<string[]> {
@@ -178,8 +179,7 @@ class Screen {
 			Array.from({ length: columns }, (_, x) => this.tui.cell(x, y))
 				.filter((cell) => cell.inverse)
 				.map((cell) => cell.chars)
-				.join("")
-				.replace(/ Copied! $/, ""),
+				.join(""),
 		);
 	}
 

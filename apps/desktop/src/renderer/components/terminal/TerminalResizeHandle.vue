@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useResizable } from '@moonshot-ai/app-client/composables';
+import { useResizable } from '../../client/composables';
 import { resizeHandleStep } from '../../lib/resizeSteps';
 
 const props = withDefaults(
