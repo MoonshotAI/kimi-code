@@ -328,6 +328,8 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
         if (listing?.texts.has(keyOf(entry)) === false) listing.texts.set(keyOf(entry), { height: 0, gone: undefined });
       }
     }
+    const before = state.last;
+    if (!sample.settled && sample.placed && !sample.covered && state.following && before !== undefined && before.inputs === sample.inputs && before.wheeled === sample.wheeled && allActs(before) === allActs(sample)) report('jump', jumped(before, sample));
     if (!sample.settled || sample.covered) continue;
 
     const shown = sample.rows.some((row) => row.content);

@@ -33,6 +33,7 @@ export interface PageSample {
   readonly document: number;
   readonly at: number;
   readonly settled: boolean;
+  readonly placed: boolean;
   readonly restless: boolean;
   readonly path: string;
   readonly composer: string | undefined;
@@ -102,6 +103,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
   let stale = true;
   let shape = '';
   let paintedTop = 0;
+  let painted = '';
   let last = '';
   let beat = 0;
   let inputs = 0;
@@ -236,7 +238,15 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
     return [{ name, acts: actsIn(name), left: Math.round(box.left), top: Math.round(box.top), width: Math.round(box.width), texts: name === 'conversation' ? NO_TEXTS : roots.length === 1 ? textsOf(roots[0]!) : roots.flatMap((root) => textsOf(root)) }];
   });
 
-  const describe = (settled: boolean): PageSample => {
+  const placement = (): string => {
+    const area = scroller();
+    if (area === null) return '';
+    const view = area.getBoundingClientRect();
+    const rows = [...area.querySelectorAll('.transcript-list > [role="listitem"][aria-posinset]')].map((row) => ({ position: row.getAttribute('aria-posinset'), box: row.getBoundingClientRect() }));
+    return rows.filter(({ box }) => box.bottom > view.top && box.top < view.bottom).map(({ position, box }) => `${position} ${Math.round(box.top - view.top)} ${Math.round(box.bottom - view.top)}`).join();
+  };
+
+  const describe = (settled: boolean, placed: boolean): PageSample => {
     const area = scroller();
     const composer = document.querySelector<HTMLElement>('[role="combobox"][aria-label="Message input"]');
     const rows: SampledRow[] = [];
@@ -270,6 +280,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
       document: Math.round(performance.timeOrigin),
       at: Math.round(performance.now()),
       settled,
+      placed,
       restless: unsettledFrames >= RESTLESS_FRAMES,
       path: location.pathname,
       composer: composer === null || !visible(composer) ? undefined : squash(composer instanceof HTMLTextAreaElement ? composer.value : composer.textContent),
@@ -330,7 +341,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
     beat = now;
     stale = !settled;
     shape = measured;
-    const sample = describe(settled);
+    const sample = describe(settled, settled || placement() === painted);
     const report: PageReport = {
       ...sample,
       rows: sample.rows.map(({ texts, ...row }) => ({ ...row, ...unsent(`row ${row.key}`, texts) })),
@@ -352,6 +363,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
       if (changes.length > 0) stale = true;
       touched = false;
       paintedTop = scroller()?.scrollTop ?? 0;
+      painted = placement();
     });
     if (document.documentElement !== null) layout.observe(document.documentElement);
     channel.port2.postMessage(null);
