@@ -241,3 +241,44 @@ describe('Markdown code block word-wrap cascade', () => {
     expect(computeShadowStyles(shadow, '[data-line]')[0]!.overflowWrap).toBe('anywhere');
   });
 });
+
+describe('mobile default code wrap', () => {
+  const originalUA = window.navigator.userAgent;
+  afterEach(() => {
+    Object.defineProperty(window.navigator, 'userAgent', { configurable: true, value: originalUA });
+  });
+
+  it('wraps code blocks by default on phones and still lets users turn wrap off', async () => {
+    Object.defineProperty(window.navigator, 'userAgent', {
+      configurable: true,
+      value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+    });
+    const container = await mountMarkdown('```ts\nconst message = "a fairly long string that should wrap on a narrow phone screen instead of scrolling";\n```');
+    await waitForShadowPre(container);
+    const btn = container.querySelector<HTMLButtonElement>(`button.${CODE_WRAP_TOGGLE_CLASS}`)!;
+    expect(container.classList.contains('md-code-wrap')).toBe(true);
+    expect(btn.getAttribute('aria-pressed')).toBe('true');
+
+    btn.click();
+    await nextTick();
+    expect(container.classList.contains('md-code-wrap')).toBe(false);
+    expect(btn.getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('wraps inline diff blocks by default on phones', async () => {
+    Object.defineProperty(window.navigator, 'userAgent', {
+      configurable: true,
+      value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+    });
+    app = createApp({ render: () => h(Markdown, { text: '```diff\n- const a = 1;\n+ const b = 2;\n```' }) });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.mount(host);
+    await nextTick();
+    await nextTick();
+
+    const wrapEl = host.querySelector('.diff-wrap');
+    expect(wrapEl).not.toBeNull();
+    expect(wrapEl?.classList.contains('md-code-wrap')).toBe(true);
+    expect(host.querySelector('button[aria-label="Disable word wrap"]')).not.toBeNull();
+  });
+});

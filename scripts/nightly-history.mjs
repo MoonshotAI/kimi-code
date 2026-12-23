@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { vitestCaseId } from './vitest-ci-evidence.mjs';
 import { SUITES } from './vitest-nightly-results.mjs';
 
 export const RECORD_ARTIFACT = 'nightly-record';
@@ -19,6 +20,19 @@ export function resultPart(result) {
   if (result.suite === 'artifacts' || result.source?.startsWith(ARTIFACT_RESULTS)) return 'artifacts';
   if (SUITES.includes(result.suite)) return result.suite;
   return (result.repeatEach ?? 1) > 1 ? 'repeat' : 'e2e';
+}
+
+export function matchesRun(result, run, required = false) {
+  if (!required && result.runId === undefined && result.attempt === undefined && result.shardSource === undefined) return true;
+  return typeof result.runId === 'string' && result.runId === String(run.id)
+    && Number.isSafeInteger(result.attempt) && result.attempt > 0 && result.attempt === run.attempt
+    && typeof result.shardSource === 'string' && result.shardSource === result.source;
+}
+
+export function validCase(entry) {
+  return typeof entry?.projectName === 'string' && typeof entry.file === 'string' && typeof entry.title === 'string'
+    && typeof entry.status === 'string' && (entry.metrics === undefined ||
+      (Array.isArray(entry.metrics) && entry.metrics.every(metric => typeof metric?.name === 'string')));
 }
 
 function comparedAs(result) {
@@ -55,21 +69,48 @@ export function unknownNight(night) {
 export function nightIndex(record) {
   const failed = new Set();
   const passed = new Set();
-  const files = new Set();
+  const files = new Map();
+  const uncertainFiles = new Set();
+  const missingModules = new Set();
   if (record.missing === true) return { missing: true, failed, passed, files };
+  const incomplete = record.execution?.complete === false;
   for (const result of record.results) {
+    if (incomplete && comparedAs(result) === 'e2e') continue;
     for (const failure of result.failures ?? []) failed.add(failureIdentity(result, failure));
     for (const entry of result.cases ?? []) if (entry.status === 'passed') passed.add(caseIdentity(result, entry));
-    for (const entry of result.files ?? []) if (entry.passed + entry.failed > 0) files.add(fileIdentity(result, entry));
+    if (result.files?.length === 0 && result.errors?.length) missingModules.add(identity([result.platform, comparedAs(result)]));
+    for (const entry of result.files ?? []) {
+      const id = fileIdentity(result, entry);
+      if (Array.isArray(entry.passedIds)) files.set(id, entry);
+      else if (entry.passed + entry.failed > 0) {
+        if (!entry.passed || entry.skipped > 0 || result.errors?.length) uncertainFiles.add(id);
+        else files.set(id, entry);
+      }
+    }
   }
-  return { missing: false, failed, passed, files };
+  return { missing: false, incomplete, failed, passed, files, uncertainFiles, missingModules };
+}
+
+function currentFile(result, failure) {
+  return result.files?.find(entry => entry.project === failure.project && entry.file === failure.file);
 }
 
 export function statusOn(index, result, failure) {
-  if (index.missing) return 'unknown';
-  if (index.failed.has(failureIdentity(result, failure))) return 'failed';
-  if (SUITES.includes(result.suite)) return index.files.has(fileIdentity(result, failure)) ? 'passed' : 'absent';
-  return index.passed.has(failureIdentity(result, failure)) ? 'passed' : 'absent';
+  if (index.missing || (index.incomplete && comparedAs(result) === 'e2e')) return 'unknown';
+  const key = failureIdentity(result, failure);
+  if (!SUITES.includes(result.suite)) {
+    if (index.failed.has(key)) return 'failed';
+    return index.passed.has(key) ? 'passed' : 'absent';
+  }
+  const id = fileIdentity(result, failure);
+  const file = index.files.get(id);
+  const target = vitestCaseId(failure.project, failure.title);
+  if (file?.ambiguousIds?.includes(target)) return 'unknown';
+  if (index.failed.has(key)) return 'failed';
+  if (file?.passedIds) return file.passedIds.includes(target) ? 'passed' : 'absent';
+  if (index.uncertainFiles.has(id)) return 'unknown';
+  if (file) return result.errors?.length || currentFile(result, failure)?.passedIds ? 'unknown' : 'passed';
+  return index.missingModules.has(identity([result.platform, comparedAs(result)])) ? 'unknown' : 'absent';
 }
 
 export function tracksPasses(result) {
@@ -78,6 +119,7 @@ export function tracksPasses(result) {
 
 export function crossNight(indexes, result, failure) {
   if (!tracksPasses(result)) return undefined;
+  if (SUITES.includes(result.suite) && currentFile(result, failure)?.ambiguousIds?.includes(vitestCaseId(failure.project, failure.title))) return undefined;
   const earlier = indexes.map(index => statusOn(index, result, failure)).filter(status => status !== 'absent');
   const streakEnd = earlier.findIndex(status => status !== 'failed');
   const streak = 1 + (streakEnd === -1 ? earlier.length : streakEnd);
@@ -98,10 +140,16 @@ export function markText(mark) {
   return '之前几晚没有它的记录';
 }
 
-function readRecord(dir, id) {
+function readRecord(dir, { id, sha, attempt }) {
   const record = JSON.parse(readFileSync(join(dir, RECORD_FILE), 'utf8'));
   if (record?.schema !== 1 || !Array.isArray(record.jobs) || !Array.isArray(record.results) || typeof record.run?.createdAt !== 'string') throw new Error(`${RECORD_FILE} 不是 schema 1 的每晚记录`);
   if (String(record.run.id) !== String(id)) throw new Error(`${RECORD_FILE} 记的是运行 ${record.run.id}，不是运行 ${id}`);
+  if (!sha || record.run.sha !== sha) throw new Error(`${RECORD_FILE} 的提交与运行 ${id} 不一致`);
+  if (attempt && record.run.attempt !== attempt) throw new Error(`${RECORD_FILE} 的尝试号与运行 ${id} 不一致`);
+  if (record.results.some(r => !r || !matchesRun(r, record.run)
+    || (r.cases !== undefined && (!Array.isArray(r.cases) || !r.cases.every(validCase))))) {
+    throw new Error(`${RECORD_FILE} 包含错配或损坏的分片`);
+  }
   return record;
 }
 
@@ -124,7 +172,7 @@ export async function downloadHistory({ github, run, dir, download, most = EARLI
     const target = join(dir, String(night.id));
     try {
       download(night.id, target);
-      nights.push(readRecord(target, night.id));
+      nights.push(readRecord(target, night));
     } catch (error) {
       reasons.push(failureReason(error));
       nights.push(unknownNight(night));

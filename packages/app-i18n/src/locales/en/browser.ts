@@ -223,12 +223,6 @@ export default {
       timeLeft: '{progress}, {time} left',
       paused: 'Paused - {progress}',
     },
-    timeLeft: {
-      seconds: '{n} sec | {n} secs',
-      minutes: '{n} min | {n} mins',
-      hours: '{n} hour | {n} hours',
-      days: '{n} day | {n} days',
-    },
     openDialog: {
       title: 'Open file',
       message: 'Open “{name}”?',

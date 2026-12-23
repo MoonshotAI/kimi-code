@@ -1,6 +1,6 @@
 import { ErrorCodes, Error2 } from '#/errors';
 import type { McpServerSseConfig } from './config-schema';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { McpSdkClient as Client } from './client-sdk';
 import type { OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
 import { SSEClientTransport, SseError } from '@modelcontextprotocol/sdk/client/sse.js';
 
@@ -8,9 +8,9 @@ import {
   buildRequestOptions,
   KIMI_MCP_CLIENT_NAME,
   KIMI_MCP_CLIENT_VERSION,
+  listMcpTools,
   MCP_LIVENESS_PROBE_TIMEOUT_MS,
   McpToolListChangeSource,
-  toMcpToolDefinition,
   toMcpToolResult,
   type SessionEvidence,
   type SessionEvidenceListener,
@@ -99,12 +99,8 @@ export class SseMcpClient extends McpToolListChangeSource implements MCPClient {
     }
   }
 
-  async listTools(): Promise<MCPToolDefinition[]> {
-    const result = await this.client.listTools(
-      undefined,
-      buildRequestOptions(this.startupTimeoutMs, undefined),
-    );
-    return result.tools.map(toMcpToolDefinition);
+  listTools(): Promise<MCPToolDefinition[]> {
+    return listMcpTools(this.client, this.startupTimeoutMs);
   }
 
   async callTool(

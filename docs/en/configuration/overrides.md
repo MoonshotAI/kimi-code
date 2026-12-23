@@ -70,13 +70,16 @@ Options passed at startup override the user config file for the current session 
 | `--auto` | Never Ask mode: the agent will not ask questions; only plans in Plan mode wait for your review |
 | `--plan` | Start in Plan mode |
 | `-m, --model <model>` | Use a specific model alias for this session |
-| `-p, --prompt <prompt>` | Run in non-interactive mode: execute a single prompt and exit |
+| `-p, --prompt [prompt]` | Run in non-interactive mode: execute a single prompt (inline, `--stdin`, or `--file`) and exit |
+| `--stdin` | Read the prompt from standard input until EOF (requires `-p`) |
+| `--file <file-path>` | Read the prompt from a UTF-8 text file (requires `-p`) |
 | `--output-format <format>` | Output format for `-p` mode: `text` or `stream-json` |
 | `--skills-dir <dir>` | Replace auto-discovered Skills directories (repeatable; applies to this session only) |
 
 Mutual exclusion rules (startup fails if violated):
 
 - `--output-format` can only be used with `-p`
+- `--stdin` and `--file` require `-p`, and cannot be combined with inline prompt text or with each other
 - `--prompt` cannot be combined with `--yolo` or `--plan`
 - `--continue` and `--session` cannot be used together
 - In non-prompt mode, `--yolo` and `--plan` cannot be combined with `--continue` or `--session`

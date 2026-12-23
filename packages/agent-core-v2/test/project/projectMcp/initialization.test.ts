@@ -10,14 +10,14 @@ import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices } from '#/_base/di/test';
 import { Event } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
-import { MCP_SECTION, type McpSection } from '#/app/mcpConfig/configSection';
-import { IMcpOAuthService } from '#/app/mcpConfig/oauthService';
-import { IMcpConfigStore, type McpConfigWriteEvent } from '#/app/mcpConfig/configStore';
+import { MCP_SECTION, type McpSection } from '#/features/mcp/app/mcpConfig/configSection';
+import { IMcpOAuthService } from '#/features/mcp/app/mcpConfig/oauthService';
+import { IMcpConfigStore, type McpConfigWriteEvent } from '#/features/mcp/app/mcpConfig/configStore';
 import { McpOAuthService } from '#/mcpCore/oauth/service';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
-import { IPluginService } from '#/app/plugin/plugin';
-import type { PluginReloadEvent } from '#/app/plugin/types';
+import { IPluginService } from '#/features/plugin/app/plugin';
+import type { PluginReloadEvent } from '#/features/plugin/app/types';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
@@ -31,7 +31,7 @@ import { IProjectMcpConfigService } from '#/project/projectMcpConfig/projectMcpC
 import { ProjectMcpConfigService } from '#/project/projectMcpConfig/projectMcpConfigService';
 import { IProjectMcpService } from '#/project/projectMcp/projectMcp';
 import { ProjectMcpService } from '#/project/projectMcp/projectMcpService';
-import { SessionMcpService } from '#/session/mcp/sessionMcpService';
+import { SessionMcpService } from '#/features/mcp/session/sessionMcpService';
 import { makeSessionContext } from '#/session/sessionContext/sessionContext';
 
 import { stubLog } from '../../_base/log/stubs';

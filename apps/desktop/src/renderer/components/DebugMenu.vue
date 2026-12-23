@@ -121,6 +121,9 @@ async function toggleMenu(e: MouseEvent): Promise<void> {
   }
   const btn = e.currentTarget as HTMLElement;
   void runtimeEnv.refreshState();
+  if (prPreview.active.value !== null) {
+    void prPreview.checkUpdate();
+  }
   menuOpen.value = true;
   document.addEventListener('mousedown', onDocClick);
   window.addEventListener('resize', closeMenu);
@@ -175,23 +178,59 @@ const hasSavedTestOverrides = computed(
   () => Object.keys(runtimeEnv.overrides.value).length > 0 && runtimeEnv.loadError.value === null,
 );
 
+const activeUpdate = computed(() => (prPreview.active.value === null ? null : prPreview.update.value));
+const updatingInBackground = computed(() => prPreview.busy.value && !prPreview.modalOpen.value);
+
+const prStatusBadge = computed(() => {
+  if (updatingInBackground.value) {
+    const prog = prPreview.progress.value;
+    if (prog?.phase === 'downloading' && prog.totalBytes !== undefined && prog.totalBytes > 0) {
+      return `${Math.min(100, Math.round(((prog.downloadedBytes ?? 0) / prog.totalBytes) * 100))}%`;
+    }
+    return t('settings.prPreviewPillUpdating');
+  }
+  if (activeUpdate.value?.phase === 'ready') return t('settings.prPreviewPillUpdateReady');
+  if (activeUpdate.value?.phase === 'pending') return t('settings.prPreviewPillOutdated');
+  return '';
+});
+
 const pillLabel = computed(() => {
   const activePr = prPreview.active.value;
   if (activePr !== null) {
-    return runtimeEnv.appliedEnabled.value
-      ? `PR #${activePr.pr} · ${t('settings.runtimeEnvironmentPillLabel')}`
-      : `PR #${activePr.pr}`;
+    const parts = [`PR #${activePr.pr}`];
+    if (prStatusBadge.value !== '') {
+      parts.push(prStatusBadge.value);
+    }
+    if (runtimeEnv.appliedEnabled.value) {
+      parts.push(t('settings.runtimeEnvironmentPillLabel'));
+    }
+    return parts.join(' · ');
   }
   return runtimeEnv.appliedEnabled.value ? t('settings.runtimeEnvironmentPillLabel') : branchLabel;
 });
 
 const pillTooltip = computed(() => {
   const activePr = prPreview.active.value;
-  const baseLabel = activePr !== null ? `PR #${activePr.pr} (${activePr.branch})` : branchLabel;
-  if (!runtimeEnv.appliedEnabled.value) return baseLabel;
-  const target = configuredTestTarget.value;
-  const envLabel = t('settings.runtimeEnvironmentPillLabel');
-  return target !== '' ? `${baseLabel} · ${envLabel} (${target})` : `${baseLabel} · ${envLabel}`;
+  const parts: string[] = [activePr !== null ? `PR #${activePr.pr} (${activePr.branch})` : branchLabel];
+  if (activePr !== null && activeUpdate.value !== null) {
+    parts.push(
+      activeUpdate.value.phase === 'ready'
+        ? t('settings.prPreviewTooltipUpdateReady', {
+            current: activePr.shortSha,
+            latest: activeUpdate.value.latestShortSha,
+          })
+        : t('settings.prPreviewTooltipOutdated', {
+            current: activePr.shortSha,
+            latest: activeUpdate.value.latestShortSha,
+          }),
+    );
+  }
+  if (runtimeEnv.appliedEnabled.value) {
+    const target = configuredTestTarget.value;
+    const envLabel = t('settings.runtimeEnvironmentPillLabel');
+    parts.push(target !== '' ? `${envLabel} (${target})` : envLabel);
+  }
+  return parts.join(' · ');
 });
 
 function openActivePr(): void {
@@ -204,6 +243,16 @@ function openActivePr(): void {
 function openPrPreviewModal(): void {
   closeMenu();
   prPreview.openModal();
+}
+
+async function onUpdateActivePrPreview(): Promise<void> {
+  const active = prPreview.active.value;
+  if (active === null || prPreview.busy.value) return;
+  closeMenu();
+  const result = await prPreview.start(String(active.pr));
+  if (result.status === 'error') {
+    await showResult(t('settings.prPreviewTitle'), result.message);
+  }
 }
 
 function openEnvModal(): void {
@@ -319,15 +368,29 @@ watch(
     :class="{
       'dbg--macos': isMacosDesktop,
       'dbg--pr': prPreview.active.value !== null,
+      'dbg--pr-outdated': activeUpdate?.phase === 'pending',
+      'dbg--pr-ready': activeUpdate?.phase === 'ready',
       'dbg--test': runtimeEnv.appliedEnabled.value,
     }"
   >
     <Tooltip :text="pillTooltip">
       <button class="dbg-pill" type="button" :aria-label="pillLabel" @click="toggleMenu">
-        <Spinner v-if="checking" size="xs" />
+        <Spinner v-if="checking || updatingInBackground" size="xs" />
+        <Icon
+          v-else-if="prPreview.active.value !== null && activeUpdate?.phase === 'ready'"
+          class="dbg-pill-icon"
+          name="download"
+          size="sm"
+        />
+        <Icon
+          v-else-if="prPreview.active.value !== null && activeUpdate?.phase === 'pending'"
+          class="dbg-pill-icon"
+          name="clock"
+          size="sm"
+        />
         <Icon v-else-if="prPreview.active.value !== null" class="dbg-pill-icon" name="git-pull-request" size="sm" />
         <Icon v-else class="dbg-pill-icon" name="flask" size="sm" />
-        <span v-if="prPreview.active.value !== null" class="dbg-pill-text"><span class="dbg-pill-pr-prefix">PR </span>#{{ prPreview.active.value.pr }}<template v-if="runtimeEnv.appliedEnabled.value"> · {{ t('settings.runtimeEnvironmentPillLabel') }}</template></span>
+        <span v-if="prPreview.active.value !== null" class="dbg-pill-text"><span class="dbg-pill-pr-prefix">PR </span>#{{ prPreview.active.value.pr }}<template v-if="prStatusBadge !== ''"> · {{ prStatusBadge }}</template><template v-if="runtimeEnv.appliedEnabled.value"> · {{ t('settings.runtimeEnvironmentPillLabel') }}</template></span>
         <span v-else class="dbg-pill-text">{{ pillLabel }}</span>
       </button>
     </Tooltip>
@@ -347,6 +410,17 @@ watch(
         >
           <span class="dbg-build-line">PR #{{ prPreview.active.value.pr }} · {{ prPreview.active.value.shortSha }}</span>
           <span class="dbg-build-line">{{ prPreview.active.value.branch }}</span>
+          <span
+            v-if="activeUpdate !== null"
+            class="dbg-build-line"
+            :class="activeUpdate.phase === 'ready' ? 'dbg-build-status--ready' : 'dbg-build-status--outdated'"
+          >
+            {{
+              activeUpdate.phase === 'ready'
+                ? t('settings.prPreviewMenuUpdateReady', { sha: activeUpdate.latestShortSha })
+                : t('settings.prPreviewMenuOutdated', { sha: activeUpdate.latestShortSha })
+            }}
+          </span>
           <span v-if="prPreview.hostVersion.value !== ''" class="dbg-build-line dbg-build-time">
             {{ t('settings.prPreviewHostLabel', { version: prPreview.hostVersion.value }) }}
           </span>
@@ -395,6 +469,15 @@ watch(
         </template>
 
         <MenuItem separator />
+        <MenuItem
+          v-if="activeUpdate?.phase === 'ready' && prPreview.active.value !== null"
+          role="menuitem"
+          :disabled="prPreview.busy.value"
+          @click="onUpdateActivePrPreview"
+        >
+          <Icon class="dbg-update-icon" name="download" size="sm" />
+          <span>{{ t('settings.prPreviewUpdateNowBtn', { sha: activeUpdate.latestShortSha }) }}</span>
+        </MenuItem>
         <MenuItem v-if="prPreview.available.value" role="menuitem" @click="openPrPreviewModal">
           <Icon name="git-pull-request" size="sm" />
           <span>{{ t('settings.prPreviewTitle') }}</span>
@@ -454,10 +537,26 @@ watch(
 .dbg--test .dbg-pill {
   --dbg-pill-bg: var(--color-orange);
 }
+.dbg--pr-outdated .dbg-pill {
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
+  box-shadow: inset 0 0 0 var(--p-hairline) var(--color-warning-bd);
+}
+.dbg--pr-ready .dbg-pill {
+  background: var(--color-success-soft);
+  color: var(--color-success);
+  box-shadow: inset 0 0 0 var(--p-hairline) var(--color-success-bd);
+}
 .dbg-pill:hover {
   filter: brightness(1.08);
 }
-.dbg-pill:focus-visible {
+.dbg--pr-outdated .dbg-pill:hover,
+.dbg--pr-ready .dbg-pill:hover {
+  filter: brightness(0.98);
+}
+.dbg-pill:focus-visible,
+.dbg--pr-outdated .dbg-pill:focus-visible,
+.dbg--pr-ready .dbg-pill:focus-visible {
   outline: none;
   box-shadow: var(--p-focus-ring);
 }
@@ -465,14 +564,23 @@ watch(
   flex: none;
   color: var(--color-text-on-accent);
 }
+.dbg--pr-outdated .dbg-pill-icon {
+  color: var(--color-warning);
+}
+.dbg--pr-ready .dbg-pill-icon {
+  color: var(--color-success);
+}
 .dbg-pill-text {
   min-width: 0;
   max-width: 24ch;
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.dbg--pr .dbg-pill-text {
+  max-width: 32ch;
+}
 
-@container sidebar-header (max-width: 140px) {
+@container sidebar-header (max-width: 170px) {
   .dbg-pill-pr-prefix {
     display: none;
   }
@@ -564,5 +672,15 @@ watch(
 }
 .dbg-build-time {
   color: var(--color-text-faint);
+}
+.dbg-build-status--outdated {
+  color: var(--color-warning);
+}
+.dbg-build-status--ready {
+  color: var(--color-success);
+  font-weight: var(--weight-medium);
+}
+:global(.dbg-menu) .dbg-update-icon {
+  color: var(--color-success);
 }
 </style>

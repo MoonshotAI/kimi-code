@@ -1,4 +1,4 @@
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { McpSdkClient as Client } from './client-sdk';
 import { serializeMessage } from '@modelcontextprotocol/sdk/shared/stdio.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
@@ -14,10 +14,10 @@ import {
   buildRequestOptions,
   KIMI_MCP_CLIENT_NAME,
   KIMI_MCP_CLIENT_VERSION,
+  listMcpTools,
   MCP_LIVENESS_PROBE_TIMEOUT_MS,
   McpClassifiedStartupError,
   McpToolListChangeSource,
-  toMcpToolDefinition,
   toMcpToolResult,
   type SessionEvidence,
   type SessionEvidenceListener,
@@ -119,12 +119,8 @@ export class StdioMcpClient extends McpToolListChangeSource implements MCPClient
     return this.stderrBuffer.snapshot();
   }
 
-  async listTools(): Promise<MCPToolDefinition[]> {
-    const result = await this.client.listTools(
-      undefined,
-      buildRequestOptions(this.startupTimeoutMs, undefined),
-    );
-    return result.tools.map(toMcpToolDefinition);
+  listTools(): Promise<MCPToolDefinition[]> {
+    return listMcpTools(this.client, this.startupTimeoutMs);
   }
 
   async callTool(

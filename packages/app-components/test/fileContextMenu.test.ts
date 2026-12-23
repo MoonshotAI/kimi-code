@@ -24,13 +24,14 @@ vi.mock('@moonshot-ai/app-client/composables', async () => {
 });
 
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { OpenInServiceKey, OpenWithDefaultAppKey, RevealInFolderKey, type OpenInService } from '@moonshot-ai/app-client/contracts';
+import { InsertPathMentionKey, OpenInServiceKey, OpenWithDefaultAppKey, RevealInFolderKey, type OpenInService } from '@moonshot-ai/app-client/contracts';
 import FileContextMenuHost from '../src/chat/FileContextMenuHost.vue';
 import {
   closeFileContextMenu,
   isAbsoluteFilePath,
   openFileContextMenu,
   resolveFileMenuPath,
+  showFileContextMenu,
   useFileContextMenuState,
 } from '../src/chat/fileContextMenu';
 
@@ -642,4 +643,28 @@ it('repositions the submenu after the async catalog arrives', async () => {
   resolveCatalog([{ id: 'vscode', label: 'VS Code' }]);
   await flush();
   expect(submenuEl()!.style.top).toBe('442px');
+});
+
+it('hides Add to chat when opened with allowAddToChat false and restores it for default callers', async () => {
+  app = createApp({ render: () => h(FileContextMenuHost) });
+  app.use(createKimiI18n({ locale: 'en' }));
+  app.provide(InsertPathMentionKey, vi.fn());
+  app.mount(document.createElement('div'));
+
+  const host = document.createElement('div');
+  host.innerHTML = '<button data-file-path="/tmp/a.ts">a.ts</button>';
+  document.body.append(host);
+  rightClickOn(host.querySelector('button')!);
+  await flush();
+  expect(menuTexts()).toContain('Add to chat');
+
+  closeFileContextMenu();
+  await flush();
+  showFileContextMenu(
+    new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 10, clientY: 20 }),
+    { path: '/tmp/a.ts', allowAddToChat: false },
+  );
+  await flush();
+  expect(menuTexts()).not.toContain('Add to chat');
+  expect(menuTexts()).toContain('Copy path');
 });

@@ -14,7 +14,10 @@ import {
   kimiOpenAIProtocol,
 } from '#/llm/builtin/provider/kimi/protocol';
 import { decodeError as convertAnthropicError } from '#/llm/builtin/protocol/anthropic/decode';
-import { decodeError as convertGoogleGenAIError } from '#/llm/builtin/protocol/google-genai/decode';
+import {
+  attachResponseHeaders,
+  decodeError as convertGoogleGenAIError,
+} from '#/llm/builtin/protocol/google-genai/decode';
 import { decodeError as decodeOpenAIError } from '#/llm/builtin/protocol/openai/decode';
 import { createDecoder as createOpenAIResponsesDecoder } from '#/llm/builtin/protocol/openai-responses/decode';
 import { isRetryableError } from '#/llm/policy/retry';
@@ -494,6 +497,71 @@ describe('Anthropic error decoding', () => {
       new Headers(),
     );
     expect(convertAnthropicError(raw)).toMatchObject({ kind: 'status', message: '' });
+  });
+});
+
+const HTML_HEADERS = { 'content-type': 'text/html' };
+
+function htmlPage(title: string): string {
+  return `<html>\r\n<head><title>${title}</title></head>\r\n<body><center><h1>${title}</h1></center></body>\r\n</html>\r\n`;
+}
+
+const UNPARSED_BODIES = [
+  { status: 502, body: htmlPage('502 Bad Gateway'), message: '502 Bad Gateway', kind: 'status', retryable: true },
+  { status: 502, body: '<html>bad gateway</html>', message: '', kind: 'status', retryable: true },
+  { status: 502, body: '', message: '', kind: 'status', retryable: true },
+  { status: 502, body: 'upstream connect error\r\nreset reason: overflow\n', message: 'upstream connect error reset reason: overflow', kind: 'status', retryable: true },
+  { status: 500, body: 'x'.repeat(5000), message: `${'x'.repeat(299)}…`, kind: 'status', retryable: true },
+  { status: 429, body: htmlPage('429 Too Many Requests'), message: '429 Too Many Requests', kind: 'rate_limit', retryable: true },
+  { status: 403, body: 'rate limit: this key cannot use the model', message: 'rate limit: this key cannot use the model', kind: 'auth', retryable: false },
+  { status: 404, body: htmlPage('Page not found'), message: 'Page not found', kind: 'status', retryable: false },
+  { status: 503, body: 'overloaded', message: 'overloaded', kind: 'status', retryable: true },
+] as const;
+
+describe('error bodies that are not JSON', () => {
+  it.each(UNPARSED_BODIES)('keeps the readable part of a $status body as the message without reclassifying it: $message', ({ status, body, message, kind, retryable }) => {
+    const headers = new Headers(HTML_HEADERS);
+    const expected = { kind, message, statusCode: status, retryable };
+    expect(decodeOpenAIError(RawOpenAISDKAPIError.generate(status, undefined, body, headers))).toMatchObject(expected);
+    expect(convertAnthropicError(RawAnthropicSDKAPIError.generate(status, undefined, body, headers))).toMatchObject(expected);
+  });
+
+  it.each([
+    { body: htmlPage('413 Request Entity Too Large'), message: '413 Request Entity Too Large', kind: 'request_too_large' },
+    { body: '<html><body>Payload Too Large</body></html>', message: '', kind: 'request_too_large' },
+    { body: 'http: request body too large', message: 'http: request body too large', kind: 'request_too_large' },
+    { body: 'maximum context length exceeded', message: 'maximum context length exceeded', kind: 'context_overflow' },
+    { body: 'Request failed', message: 'Request failed', kind: 'status' },
+    { body: '', message: '', kind: 'status' },
+  ])('classifies a 413 body by its text, as it does for JSON: $body', ({ body, message, kind }) => {
+    const headers = new Headers(HTML_HEADERS);
+    const expected = { kind, message, statusCode: 413, retryable: false };
+    expect(decodeOpenAIError(RawOpenAISDKAPIError.generate(413, undefined, body, headers))).toMatchObject(expected);
+    expect(convertAnthropicError(RawAnthropicSDKAPIError.generate(413, undefined, body, headers))).toMatchObject(expected);
+  });
+
+  function googleError(status: number, body: string, headers: Record<string, string>) {
+    const error = new RawGoogleGenAISDKApiError({
+      status,
+      message: JSON.stringify({ error: { message: body, code: status, status: 'Bad Gateway' } }),
+    });
+    attachResponseHeaders(error, headers);
+    return error;
+  }
+
+  it.each([
+    { status: 502, body: htmlPage('502 Bad Gateway'), message: '502 Bad Gateway', kind: 'status' },
+    { status: 502, body: '<html>bad gateway</html>', message: '', kind: 'status' },
+    { status: 429, body: htmlPage('429 Too Many Requests'), message: '429 Too Many Requests', kind: 'rate_limit' },
+    { status: 413, body: htmlPage('413 Request Entity Too Large'), message: '413 Request Entity Too Large', kind: 'request_too_large' },
+    { status: 400, body: 'maximum context length exceeded', message: 'maximum context length exceeded', kind: 'context_overflow' },
+  ])('shows a Google $status page by its title and still classifies it by its text: $message', ({ status, body, message, kind }) => {
+    expect(convertGoogleGenAIError(googleError(status, body, HTML_HEADERS))).toMatchObject({ kind, message, statusCode: status });
+  });
+
+  it('keeps a Google message that the backend sent as JSON unchanged', () => {
+    const message = '<title>thinkingBudget is unsupported</title>';
+    expect(convertGoogleGenAIError(googleError(400, message, { 'content-type': 'application/json' }))).toMatchObject({ message });
   });
 });
 

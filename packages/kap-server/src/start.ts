@@ -111,7 +111,7 @@ import { createTokenStore } from './services/auth/tokenStore';
 
 export interface ServerHostIdentity extends KimiHostIdentity {
   readonly displayName?: string;
-  readonly replyStyleGuide?: string;
+  readonly replyRendering?: string;
 }
 
 export interface ServerStartOptions {
@@ -243,7 +243,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
         requestHeaders: createKimiDefaultHeaders({ homeDir, ...opts.hostIdentity }),
         skillDirs: opts.skillDirs,
         displayName: opts.hostIdentity.displayName,
-        replyStyleGuide: opts.hostIdentity.replyStyleGuide,
+        replyRendering: opts.hostIdentity.replyRendering,
         uiCapabilities: [NOTIFY_USER_UI_CAPABILITY],
         surface: opts.hostIdentity.platform === 'kimi_code_desktop' ? 'desktop' : 'web',
         experimentalProfile,
@@ -369,6 +369,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   const app = Fastify({
     loggerInstance: logger,
     disableRequestLogging: true,
+    routerOptions: { maxParamLength: 256 },
     genReqId: (req) => resolveRequestId(req.headers),
   }) as unknown as FastifyInstance;
   app.server.requestTimeout = 0;

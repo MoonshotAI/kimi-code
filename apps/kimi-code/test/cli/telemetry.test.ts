@@ -22,6 +22,7 @@ vi.mock('@moonshot-ai/kimi-telemetry', () => ({
   initializeTelemetry: mocks.initializeTelemetry,
   flushTelemetry: vi.fn(async () => {}),
   setTelemetryContext: vi.fn(),
+  setTelemetryIdentity: vi.fn(),
   track: vi.fn(),
   withTelemetryContext: vi.fn(),
 }));
@@ -43,7 +44,10 @@ vi.mock('@moonshot-ai/kimi-code-sdk/lite', async (importOriginal) => {
     resolveConfigPath: mocks.resolveConfigPath,
     loadRuntimeConfigSafe: mocks.loadRuntimeConfigSafe,
     KimiAuthFacade: vi.fn(function () {
-      return { getCachedAccessToken: mocks.getCachedAccessToken };
+      return {
+        getCachedAccessToken: mocks.getCachedAccessToken,
+        getTelemetryIdentity: vi.fn(async () => null),
+      };
     }),
   };
 });

@@ -1,5 +1,6 @@
-import { ref, type Ref } from 'vue';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+// @vitest-environment jsdom
+import { createApp, ref, type Ref } from 'vue';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { overlayScrollbarThumb, useOverlayScrollbar } from '../src/composables/useOverlayScrollbar';
 
@@ -45,6 +46,19 @@ function fakeScroller(metrics: {
   return { offsetTop: 0, ...metrics } as unknown as HTMLElement;
 }
 
+function mountedScrollbar(element: Ref<HTMLElement | null>): ReturnType<typeof useOverlayScrollbar> {
+  let scrollbar!: ReturnType<typeof useOverlayScrollbar>;
+  const app = createApp({
+    setup() {
+      scrollbar = useOverlayScrollbar(element);
+      return () => null;
+    },
+  });
+  app.mount(document.createElement('div'));
+  onTestFinished(() => app.unmount());
+  return scrollbar;
+}
+
 describe('useOverlayScrollbar', () => {
   beforeEach(() => {
     vi.stubGlobal('getComputedStyle', () => ({ getPropertyValue: () => '' }));
@@ -52,7 +66,7 @@ describe('useOverlayScrollbar', () => {
 
   it('keeps the thumb ref identity stable while the geometry is unchanged', () => {
     const el = fakeScroller({ scrollTop: 0, scrollHeight: 800, clientHeight: 400 });
-    const { thumb, update } = useOverlayScrollbar(ref(el));
+    const { thumb, update } = mountedScrollbar(ref(el));
     update();
     const first = thumb.value;
     expect(first).not.toBeNull();
@@ -63,7 +77,7 @@ describe('useOverlayScrollbar', () => {
 
   it('replaces the thumb when the geometry changes', () => {
     const el = fakeScroller({ scrollTop: 0, scrollHeight: 800, clientHeight: 400 });
-    const { thumb, update } = useOverlayScrollbar(ref(el));
+    const { thumb, update } = mountedScrollbar(ref(el));
     update();
     const first = thumb.value;
     el.scrollTop = 100;
@@ -74,7 +88,7 @@ describe('useOverlayScrollbar', () => {
 
   it('is null while the content fits and while the scroller is unmounted', () => {
     const scrollEl: Ref<HTMLElement | null> = ref(null);
-    const { thumb, update } = useOverlayScrollbar(scrollEl);
+    const { thumb, update } = mountedScrollbar(scrollEl);
     update();
     expect(thumb.value).toBeNull();
     scrollEl.value = fakeScroller({ scrollTop: 0, scrollHeight: 400, clientHeight: 400 });
@@ -84,7 +98,7 @@ describe('useOverlayScrollbar', () => {
 
   it('anchors the thumb to the scroller’s offsetTop', () => {
     const el = fakeScroller({ scrollTop: 0, scrollHeight: 800, clientHeight: 400, offsetTop: 40 });
-    const { thumb, update } = useOverlayScrollbar(ref(el));
+    const { thumb, update } = mountedScrollbar(ref(el));
     update();
     expect(thumb.value).toEqual({ top: 40, height: 200 });
   });
@@ -93,7 +107,7 @@ describe('useOverlayScrollbar', () => {
     vi.useFakeTimers();
     try {
       const el = fakeScroller({ scrollTop: 0, scrollHeight: 800, clientHeight: 400 });
-      const sb = useOverlayScrollbar(ref(el));
+      const sb = mountedScrollbar(ref(el));
       sb.update();
       expect(sb.thumbVisible.value).toBe(false);
       sb.onListMouseEnter();

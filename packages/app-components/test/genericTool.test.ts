@@ -308,6 +308,33 @@ describe('GenericTool ReadMediaFile row', () => {
     expect(host.querySelector('.gt-media img')).not.toBeNull();
     expect(host.querySelector('.media-details')?.textContent).toBe('image/png · 1.2 MB · 1024x1024');
   });
+
+  it('renders an image returned by Read inside the Read row instead of its wrapper text or line count', async () => {
+    const tool = {
+      name: 'Read',
+      arg: '{"path":"assets/poster.png"}',
+      status: 'ok',
+      output: ['<image path="assets/poster.png"></image>'],
+      resultText: '',
+      media: {
+        kind: 'image',
+        url: 'data:image/png;base64,AAAA',
+        path: 'assets/poster.png',
+        mimeType: 'image/png',
+        bytes: 1_258_291,
+        dimensions: '1024x1024',
+      },
+    } as ToolCall;
+    mount(tool, 'zh', resolveToolRenderer(tool));
+    expect(host.querySelector('.tl-file')?.textContent).toBe('poster.png');
+    expect(host.querySelector('.tl-faint')).toBeNull();
+    expect(host.querySelector('.media-tool')).toBeNull();
+    host.querySelector<HTMLElement>('[aria-expanded="false"]')?.click();
+    await nextTick();
+    expect(host.querySelector('.media-tool img')).not.toBeNull();
+    expect(host.querySelector('.media-details')?.textContent).toBe('image/png · 1.2 MB · 1024x1024');
+    expect(host.textContent).not.toContain('<image path=');
+  });
 });
 
 describe('Write and Edit streaming rows', () => {

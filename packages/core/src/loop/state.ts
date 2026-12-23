@@ -48,7 +48,9 @@ export function trailingCalls(messages: readonly Message[]): { unresolved: ToolC
 }
 
 export function isResumable(durable: LoopRecordState): boolean {
-  if (durable.unfinished?.appended !== true) return false;
+  const unfinished = durable.unfinished;
+  if (unfinished?.appended !== true) return false;
+  if (unfinished.promptOnly === true) return false;
   const { unresolved, stopped } = trailingCalls(durable.messages);
   return !stopped && (unresolved.length > 0 || canContinue(durable.messages));
 }

@@ -1,3 +1,4 @@
+import { createFakeModel, say } from '@moonshot-ai/testkit/model';
 import { APIError as RawOpenAISDKAPIError } from 'openai/error';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -232,41 +233,11 @@ describe('ProviderCatalogService routes', () => {
     expect(supportsLlmUpload(resolved.request({ content: { messages: [] } }), 'video')).toBe(true);
     expect(supportsLlmUpload(resolved.request({ content: { messages: [] } }), 'image')).toBe(true);
 
-    const urls: string[] = [];
     const terminal: string[] = [];
     const failures: unknown[] = [];
-    vi.stubGlobal('fetch', (async (
-      input: Parameters<typeof fetch>[0],
-      init?: Parameters<typeof fetch>[1],
-    ) => {
-      urls.push(new Request(input, init).url);
-      const events = [
-        {
-          type: 'message_start',
-          message: {
-            id: 'msg_1',
-            type: 'message',
-            role: 'assistant',
-            model: 'wire-model',
-            content: [],
-            stop_reason: null,
-            stop_sequence: null,
-            usage: { input_tokens: 1, output_tokens: 1 },
-          },
-        },
-        { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
-        { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'hi' } },
-        { type: 'content_block_stop', index: 0 },
-        { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 1 } },
-        { type: 'message_stop' },
-      ];
-      return new Response(
-        events
-          .map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
-          .join(''),
-        { status: 200, headers: { 'content-type': 'text/event-stream' } },
-      );
-    }) as typeof fetch);
+    const model = createFakeModel();
+    model.lane('side').script(say('hi'), say('hi'));
+    vi.stubGlobal('fetch', model.fetch);
     const generate = async (providerOptions?: Model['providerOptions']) => {
       const routed = requesterFactory.createRequester(
         modelWith({ protocol: 'anthropic', providerType: 'kimi', providerOptions }),
@@ -285,10 +256,15 @@ describe('ProviderCatalogService routes', () => {
         failures.push(error);
       }
     };
-    await generate();
-    await generate({ betaApi: true });
+    try {
+      await generate();
+      await generate({ betaApi: true });
+      model.verify();
+    } finally {
+      await model.close();
+    }
     expect(failures).toEqual([]);
-    expect(urls.map((url) => new URL(url).searchParams.get('beta'))).toEqual([null, 'true']);
+    expect(model.requests().map(({ path }) => new URL(path, 'https://example.test').searchParams.get('beta'))).toEqual([null, 'true']);
     expect(terminal).toEqual(['llm.ended', 'llm.ended']);
   });
 

@@ -318,4 +318,136 @@ describe('DebugMenu capsule with PR preview and custom backend environment', () 
     await flushPromises();
     expect(startPrPreview).toHaveBeenCalledExactlyOnceWith('6099');
   });
+
+  it('shows Not latest while a new PR commit is building, switches to Update ready when published, and updates in one click', async () => {
+    const activeInfo = {
+      pr: 12345,
+      commitSha: 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2',
+      shortSha: 'a1b2c3d',
+      branch: 'feat/preview',
+      builtAt: '2026-12-04T00:00:00.000Z',
+      activatedAt: '2026-12-04T00:01:00.000Z',
+      nativeIncluded: false,
+      nativeFallback: false,
+    };
+    let currentState = {
+      available: true,
+      hostVersion: '1.40.0-canary.2',
+      active: activeInfo,
+      lastRollback: null,
+      update: {
+        latestCommitSha: 'e5f6a7b8e5f6a7b8e5f6a7b8e5f6a7b8e5f6a7b8',
+        latestShortSha: 'e5f6a7b',
+        phase: 'pending' as 'pending' | 'ready',
+      },
+    };
+    const stateListeners: Array<(next: typeof currentState) => void> = [];
+    const startPrPreview = vi.fn(async () => ({ status: 'relaunching' as const, info: activeInfo }));
+
+    (globalThis as { kimiDesktop?: unknown }).kimiDesktop = {
+      getCanaryInfo: vi.fn(async () => ({ enabled: true, isCanaryBuild: true, isRealCanaryBuild: true })),
+      getUpdateStatus: vi.fn(async () => ({ state: 'idle' })),
+      checkForUpdates: vi.fn(async () => ({ outcome: 'latest' })),
+      onUpdateStatus: vi.fn(() => () => {}),
+      downloadUpdate: vi.fn(async () => {}),
+      installUpdate: vi.fn(async () => {}),
+      getPrPreviewState: vi.fn(async () => currentState),
+      checkPrPreviewUpdate: vi.fn(async () => currentState),
+      startPrPreview,
+      cancelPrPreviewDownload: vi.fn(async () => {}),
+      exitPrPreview: vi.fn(async () => ({ status: 'relaunching' })),
+      dismissPrPreviewRollback: vi.fn(async () => {}),
+      onPrPreviewProgress: vi.fn(() => () => {}),
+      onPrPreviewState: vi.fn((cb: (next: typeof currentState) => void) => {
+        stateListeners.push(cb);
+        return () => {
+          const idx = stateListeners.indexOf(cb);
+          if (idx !== -1) stateListeners.splice(idx, 1);
+        };
+      }),
+      getRuntimeEnvironmentState: vi.fn(async () => ({
+        available: true,
+        enabled: false,
+        overrides: {},
+        appliedEnabled: false,
+        appliedOverrides: {},
+      })),
+      saveRuntimeEnvironment: vi.fn(),
+    };
+
+    const { IconResolverKey: DynamicIconResolverKey } = await import('@moonshot-ai/app-ui');
+    const { usePrPreview } = await import('../../src/renderer/composables/usePrPreview');
+    const { default: DebugMenu } = await import('../../src/renderer/components/DebugMenu.vue');
+    const { default: PrPreviewModal } = await import('../../src/renderer/components/PrPreviewModal.vue');
+    const prPreview = usePrPreview();
+
+    host = document.createElement('div');
+    document.body.append(host);
+    app = createApp({
+      setup() {
+        return () =>
+          h('div', [
+            h(DebugMenu),
+            h(PrPreviewModal, {
+              open: prPreview.modalOpen.value,
+              'onUpdate:open': (next: boolean) => {
+                prPreview.modalOpen.value = next;
+              },
+            }),
+          ]);
+      },
+    });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.provide(DynamicIconResolverKey, (name: string) =>
+      defineComponent({ name: `StubIcon_${name}`, render: () => h('span', { 'data-icon': name }) }),
+    );
+    app.mount(host);
+    await flushPromises();
+
+    const dbg = host.querySelector('.dbg');
+    expect(dbg?.classList.contains('dbg--pr-outdated')).toBe(true);
+    expect(dbg?.classList.contains('dbg--pr-ready')).toBe(false);
+    const pill = host.querySelector<HTMLButtonElement>('.dbg-pill')!;
+    expect(pill.textContent).toContain('PR #12345 · 非最新');
+    expect(pill.querySelector('[data-icon="clock"]')).not.toBeNull();
+
+    pill.click();
+    await flushPromises();
+    expect(document.body.querySelector('.dbg-build')?.textContent).toContain('非最新 · 最新提交 e5f6a7b 构建中');
+    expect(
+      Array.from(document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')).some((el) =>
+        el.textContent?.includes('更新至最新预览'),
+      ),
+    ).toBe(false);
+
+    pill.click();
+    await flushPromises();
+
+    currentState = {
+      ...currentState,
+      update: { ...currentState.update, phase: 'ready' },
+    };
+    for (const cb of stateListeners) {
+      cb(currentState);
+    }
+    await flushPromises();
+
+    expect(dbg?.classList.contains('dbg--pr-outdated')).toBe(false);
+    expect(dbg?.classList.contains('dbg--pr-ready')).toBe(true);
+    expect(pill.textContent).toContain('PR #12345 · 可更新');
+    expect(pill.querySelector('[data-icon="download"]')).not.toBeNull();
+
+    pill.click();
+    await flushPromises();
+    expect(document.body.querySelector('.dbg-build')?.textContent).toContain('最新提交 e5f6a7b 预览包已就绪');
+    const updateMenuItem = Array.from(document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')).find((el) =>
+      el.textContent?.includes('更新至最新预览（e5f6a7b）'),
+    );
+    expect(updateMenuItem).toBeDefined();
+
+    updateMenuItem!.click();
+    await flushPromises();
+    expect(prPreview.modalOpen.value).toBe(false);
+    expect(startPrPreview).toHaveBeenCalledExactlyOnceWith('12345');
+  });
 });

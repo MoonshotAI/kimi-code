@@ -316,6 +316,41 @@ describe('AgentReminderService', () => {
     ]);
   });
 
+  it('re-injects only the variant dropped by compaction while keeping the surviving variant single-copy', async () => {
+    const seenKept: Array<number | null> = [];
+    const seenDropped: Array<number | null> = [];
+    reminder.register('kept_variant', ({ lastInjectedAt }) => {
+      seenKept.push(lastInjectedAt);
+      return lastInjectedAt === null ? 'kept reminder' : undefined;
+    });
+    reminder.register('dropped_variant', ({ lastInjectedAt }) => {
+      seenDropped.push(lastInjectedAt);
+      return lastInjectedAt === null ? 'dropped reminder' : undefined;
+    });
+
+    const hasVariant = (message: ContextMessage, variant: string): boolean =>
+      message.origin?.kind === 'injection' && message.origin.variant === variant;
+
+    await runInjectionStep();
+    const keptMessage = context.history().find((message) => hasVariant(message, 'kept_variant'));
+    expect(keptMessage).toBeDefined();
+    spliceContext(0, context.history().length, [
+      compactionSummary('Compacted summary.'),
+      keptMessage!,
+    ]);
+    await runInjectionStep();
+
+    expect(seenKept).toEqual([null, 1]);
+    expect(seenDropped).toEqual([null, null]);
+    expect(context.history().map((message) => message.origin)).toEqual([
+      { kind: 'compaction_summary' },
+      { kind: 'injection', variant: 'kept_variant' },
+      { kind: 'injection', variant: 'dropped_variant' },
+    ]);
+    expect(context.history().filter((message) => hasVariant(message, 'kept_variant'))).toHaveLength(1);
+    expect(context.history().filter((message) => hasVariant(message, 'dropped_variant'))).toHaveLength(1);
+  });
+
   it('does not re-arm the new-turn flag for non-compaction splices', async () => {
     const seen: boolean[] = [];
     reminder.register('per_turn_test', ({ isNewTurn }) => {
@@ -330,20 +365,23 @@ describe('AgentReminderService', () => {
     expect(seen).toEqual([true, false]);
   });
 
-  it('re-reconciles within the same step when compaction lands inside the step hook chain', async () => {
+  it('keeps same-step reminders queued before a compaction splice without re-running the injector', async () => {
     const seen: boolean[] = [];
     reminder.register('per_turn_test', ({ isNewTurn }) => {
       seen.push(isNewTurn);
       return isNewTurn ? 'per-turn reminder' : undefined;
     });
-    loop.hooks.onWillBeginStep.register('test-compaction', async (_ctx, next) => {
-      spliceContext(0, 1, [compactionSummary('Compacted summary.')]);
-      await next();
+    loop.addLoopHook({
+      id: 'test-compaction',
+      point: 'step.starting',
+      hook: () => {
+        spliceContext(0, 1, [compactionSummary('Compacted summary.')]);
+      },
     });
 
     await runInjectionStep(true);
 
-    expect(seen).toEqual([true, true]);
+    expect(seen).toEqual([true]);
     expect(context.history().map((message) => message.origin)).toEqual([
       { kind: 'compaction_summary' },
       { kind: 'injection', variant: 'per_turn_test' },

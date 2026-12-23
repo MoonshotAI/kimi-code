@@ -111,8 +111,10 @@ async function onCopy(): Promise<void> {
   width: 100%;
   font-family: var(--font-mono);
   font-size: var(--text-xs);
-  white-space: pre;
-  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow-x: hidden;
+  overflow-y: auto;
   box-shadow: none;
   clip-path: inset(0 round var(--radius-md));
 }

@@ -58,7 +58,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ inputs.node }}
-          node-version-file: .nvmrc
+          node-version-file: ${{ inputs.node == '' && '.nvmrc' || '' }}
           cache: pnpm
       # The TUI and Web scenarios load the node-pty prebuild tests/e2e installs,
       # and nothing here runs apps/desktop from source, so its node-pty copy is
@@ -89,6 +89,22 @@ jobs:
       - name: Pack the CLI, install it outside the repository and globally over the latest release, and smoke test the installed copies
         shell: bash
         run: node scripts/release-smoke/cli.mjs --work "$RUNNER_TEMP/kimi-cli" --global --previous "@moonshot-ai/kimi-code@latest" --export-entry --results "$RUNNER_TEMP/e2e-results/cli.json"
+      - name: Observe the default npm 12 command in clean and legacy installations
+        id: npm-command
+        if: inputs.id == 'linux' && runner.os == 'Linux' && env.TESTKIT_CLI_ENTRY != ''
+        continue-on-error: true
+        timeout-minutes: 4
+        shell: bash
+        run: bash scripts/release-smoke/observe-npm.sh
+      - name: Save npm command observations separately from the artifact scorecard
+        if: ${{ !cancelled() && inputs.id == 'linux' && steps.npm-command.outcome != 'skipped' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: cli-command-${{ inputs.id }}
+          path: ${{ runner.temp }}/cli-command.json
+          if-no-files-found: warn
+          retention-days: 7
       - name: Install the browser the Web scenarios run in
         if: ${{ !cancelled() && env.TESTKIT_CLI_ENTRY != '' }}
         run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium
@@ -129,9 +145,7 @@ jobs:
           pnpm exec vitest run --config tests/scenarios/vitest.nightly.config.ts --reporter=default --reporter=./scripts/vitest-nightly-results.mjs
       - name: Install a virtual display and the libraries Electron and VS Code need
         if: ${{ !cancelled() && runner.os == 'Linux' && (inputs.vscode || inputs.desktop) }}
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-upgrade xvfb libgtk-3-0 libgbm1 libasound2t64
+        run: bash scripts/test-infra/install-desktop-deps.sh
       # VS Code stable runs on Linux only. What the extension host offers does
       # not depend on the system, and elsewhere stable fails for reasons outside
       # the extension: on macOS @vscode/test-electron 2.5.2 starts

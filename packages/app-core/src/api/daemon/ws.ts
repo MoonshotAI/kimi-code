@@ -7,6 +7,7 @@ import type {
   WireAgentFeedFrame,
   WireEvent,
   WireInteraction,
+  WireQueueFrame,
   WireServerFrame,
   WireTaskEvent,
   WireTaskList,
@@ -19,6 +20,7 @@ const WS_BEARER_PROTOCOL_PREFIX = 'kimi-code.bearer.';
 
 const STALE_SOCKET_MS = 25_000;
 const STALE_CHECK_INTERVAL_MS = 5_000;
+const CONNECTION_ERROR_GRACE_MS = 4_000;
 
 const SUBSCRIBE_RETRY_MAX_ATTEMPTS = 8;
 const SUBSCRIBE_RETRY_BASE_DELAY_MS = 250;
@@ -86,6 +88,7 @@ export class DaemonEventSocket {
 
   private reconnectAttempts = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private connectionErrorTimer: ReturnType<typeof setTimeout> | null = null;
 
   private lastActivityAt = 0;
   private staleCheckTimer: ReturnType<typeof setInterval> | null = null;
@@ -134,7 +137,7 @@ export class DaemonEventSocket {
 
     ws.onerror = () => {
       this.tracer.wsEvent?.({ kind: 'lifecycle', event: 'error' });
-      this.opts.handlers.onError(0, 'WebSocket error', false);
+      this.scheduleConnectionError();
     };
 
     ws.onclose = (ev?: CloseEvent) => {
@@ -168,6 +171,25 @@ export class DaemonEventSocket {
       this.reconnectTimer = null;
       this.connect();
     }, delay);
+  }
+
+  private scheduleConnectionError(): void {
+    if (this.closed || this.connectionErrorTimer !== null) return;
+    this.connectionErrorTimer = setTimeout(() => {
+      this.connectionErrorTimer = null;
+      if (this.closed || this.connected) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        this.scheduleConnectionError();
+        return;
+      }
+      this.opts.handlers.onError(0, 'WebSocket error', false);
+    }, CONNECTION_ERROR_GRACE_MS);
+  }
+
+  private clearConnectionError(): void {
+    if (this.connectionErrorTimer === null) return;
+    clearTimeout(this.connectionErrorTimer);
+    this.connectionErrorTimer = null;
   }
 
   subscribeConversation(sessionId: string, agentId: string): void {
@@ -260,6 +282,7 @@ export class DaemonEventSocket {
     this.closed = true;
     this.connected = false;
     this.stopStaleCheck();
+    this.clearConnectionError();
     this.clearSubscribeRetries();
     this.pendingSubscribes.clear();
     this.failPendingTaskCommands();
@@ -280,6 +303,12 @@ export class DaemonEventSocket {
 
   reconnect(): void {
     if (this.closed) return;
+    this.reconnectAttempts = 0;
+    if (this.connectionErrorTimer !== null) {
+      this.clearConnectionError();
+      this.scheduleConnectionError();
+    }
+    if (this.ws?.readyState === WebSocket.CONNECTING && !this.isStale()) return;
     if (this.reconnectTimer !== null) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
@@ -324,6 +353,12 @@ export class DaemonEventSocket {
       this.opts.handlers.onTask?.(task.session_id, task.agent_id, task);
       return;
     }
+    if (rawType === 'queue') {
+      const queueFrame = frame as WireQueueFrame;
+      if (this.conversationSubscriptions.get(queueFrame.session_id)?.has(queueFrame.agent_id) !== true) return;
+      this.opts.handlers.onAgentFeedFrame?.(queueFrame);
+      return;
+    }
     if (rawType === 'agent' || rawType === 'context' || rawType === 'goal' || rawType === 'todo') {
       this.opts.handlers.onAgentFeedFrame?.(frame as WireAgentFeedFrame);
       return;
@@ -365,6 +400,7 @@ export class DaemonEventSocket {
   private onOpen(): void {
     this.connected = true;
     this.reconnectAttempts = 0;
+    this.clearConnectionError();
     this.lastActivityAt = Date.now();
     this.startStaleCheck();
     this.opts.handlers.onConnectionState(true);

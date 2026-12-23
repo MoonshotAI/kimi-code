@@ -13,7 +13,7 @@ vi.mock('@moonshot-ai/app-components', () => ({
   RcDeviceSwitcher: { render: () => null },
 }));
 
-import MobileSwitcherSheet from '../../src/renderer/components/mobile/MobileSwitcherSheet.vue';
+import MobileSessionListView from '../../src/renderer/components/mobile/MobileSessionListView.vue';
 
 let app: App | null = null;
 let host: HTMLDivElement;
@@ -32,8 +32,7 @@ function session(overrides: Partial<Session> = {}): Session {
 
 function mountRows(rows: Session[]): void {
   app = createApp({
-    render: () => h(MobileSwitcherSheet, {
-      modelValue: true,
+    render: () => h(MobileSessionListView, {
       groups: [],
       flatSessions: rows,
       pinnedSessions: [],

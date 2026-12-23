@@ -1,7 +1,8 @@
-import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import type {
   PermissionPolicy,
+  PermissionPolicyContext,
+  PermissionPolicyEvaluationState,
   PermissionPolicyResult,
 } from '#/agent/permissionPolicy/types';
 
@@ -12,8 +13,11 @@ export class AutoModeAskUserQuestionDenyPermissionPolicyService implements Permi
     @IAgentPermissionModeService private readonly modeService: IAgentPermissionModeService,
   ) {}
 
-  evaluate(context: ResolvedToolExecutionHookContext): PermissionPolicyResult | undefined {
-    if (this.modeService.mode !== 'auto') return undefined;
+  evaluate(
+    context: PermissionPolicyContext,
+    state?: PermissionPolicyEvaluationState,
+  ): PermissionPolicyResult | undefined {
+    if ((state?.mode ?? this.modeService.mode) !== 'auto') return undefined;
     if (context.toolCall.name !== 'AskUserQuestion') return undefined;
     return {
       kind: 'deny',

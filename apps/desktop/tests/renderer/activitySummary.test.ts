@@ -38,9 +38,9 @@ describe('summarizeActivity', () => {
     const s = summarizeActivity(
       t,
       [tool('read'), tool('read'), tool('bash', { status: 'error' }), thinking],
-      { durationMs: 1500 },
+      { durationMs: 1500, locale: 'zh' },
     );
-    expect(s.plain).toBe('读取了 2 个文件 · 运行了 1 条命令（1 失败） · 1s');
+    expect(s.plain).toBe('读取了 2 个文件 · 运行了 1 条命令（1 失败） · 1 秒');
   });
 });
 

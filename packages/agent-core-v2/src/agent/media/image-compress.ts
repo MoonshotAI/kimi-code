@@ -79,28 +79,7 @@ export interface CompressImageResult {
   readonly kind: ImageTransformKind;
   readonly originalByteLength: number;
   readonly finalByteLength: number;
-}
-
-export async function verifyImageDecodable(
-  bytes: Uint8Array,
-  mimeType: string,
-  signal?: AbortSignal,
-): Promise<{ readonly width: number; readonly height: number } | null> {
-  signal?.throwIfAborted();
-  const normalizedMime = normalizeImageMime(mimeType);
-  if (bytes.length === 0 || bytes.length > MAX_IMAGE_DECODE_BYTES || !isRecodableImage(bytes, normalizedMime)) {
-    return null;
-  }
-  const dims = sniffImageDimensions(bytes);
-  if (dims && dims.width * dims.height > MAX_DECODE_PIXELS) return null;
-  try {
-    const image = await decodeToJimp(bytes, normalizedMime);
-    signal?.throwIfAborted();
-    return { width: image.width, height: image.height };
-  } catch (error) {
-    if (signal?.aborted) throw error;
-    return null;
-  }
+  readonly undecodable?: boolean;
 }
 
 interface PreparedCompressOptions {
@@ -135,7 +114,7 @@ export async function compressImageForModel(
   );
   const dims = sniffImageDimensions(bytes);
 
-  const passthrough = (): CompressImageResult => ({
+  const passthrough = (undecodable?: boolean): CompressImageResult => ({
     data: bytes,
     mimeType,
     width: dims?.width ?? 0,
@@ -146,6 +125,7 @@ export async function compressImageForModel(
     kind: 'untouched',
     originalByteLength: bytes.length,
     finalByteLength: bytes.length,
+    ...(undecodable ? { undecodable: true } : {}),
   });
   const finish = (
     outcome: CompressOutcome,
@@ -175,9 +155,9 @@ export async function compressImageForModel(
   }
 
   if (dims && dims.width * dims.height > MAX_DECODE_PIXELS) {
-    return finish('passthrough_guard', passthrough());
+    return finish('passthrough_guard', passthrough(true));
   }
-  if (bytes.length > maxDecodeBytes) return finish('passthrough_guard', passthrough());
+  if (bytes.length > maxDecodeBytes) return finish('passthrough_guard', passthrough(true));
 
   try {
     const image = await decodeToJimp(bytes, normalizedMime);
@@ -225,7 +205,7 @@ export async function compressImageForModel(
     );
   } catch (error) {
     if (signal?.aborted) throw error;
-    return finish('passthrough_error', passthrough());
+    return finish('passthrough_error', passthrough(true));
   }
 }
 
@@ -327,11 +307,6 @@ export async function compressBase64ForModel(
   };
 }
 
-export interface CompressedContentParts {
-  readonly parts: ContentPart[];
-  readonly captions: readonly string[];
-}
-
 export function gateImageFormatParts(
   parts: readonly ContentPart[],
   providerType?: string,
@@ -378,59 +353,6 @@ export function gateImageFormatParts(
   return out;
 }
 
-export async function compressImageContentParts(
-  parts: readonly ContentPart[],
-  options: CompressImageOptions & {
-    readonly annotate?: CompressAnnotateOptions;
-    readonly providerType?: string;
-    readonly signal?: AbortSignal;
-  } = {},
-): Promise<CompressedContentParts> {
-  const { annotate, ...compressOptions } = options;
-  const { providerType, signal } = compressOptions;
-  signal?.throwIfAborted();
-  const out: ContentPart[] = [];
-  const captions: string[] = [];
-  for (const part of gateImageFormatParts(parts, providerType)) {
-    signal?.throwIfAborted();
-    if (part.type === 'image_url') {
-      const parsed = parseImageDataUrl(part.imageUrl.url);
-      if (parsed !== null) {
-        const result = await compressBase64ForModel(parsed.base64, parsed.mimeType, compressOptions);
-        signal?.throwIfAborted();
-        if (result.changed) {
-          if (annotate !== undefined) {
-            let originalPath: string | null = null;
-            if (annotate.persistOriginal !== undefined) {
-              try {
-                originalPath = await annotate.persistOriginal(
-                  Buffer.from(parsed.base64, 'base64'),
-                  parsed.mimeType,
-                );
-              } catch {
-                signal?.throwIfAborted();
-                originalPath = null;
-              }
-            }
-            captions.push(buildCompressedImageCaption(result, parsed.mimeType, originalPath));
-          }
-          out.push({
-            type: 'image_url',
-            imageUrl: { ...part.imageUrl, url: `data:${result.mimeType};base64,${result.base64}` },
-          });
-          continue;
-        }
-      }
-    }
-    out.push(part);
-  }
-  return { parts: out, captions };
-}
-
-export interface CompressAnnotateOptions {
-  readonly persistOriginal?: (bytes: Uint8Array, mimeType: string) => Promise<string | null>;
-}
-
 export interface ImageCropRegion {
   readonly x: number;
   readonly y: number;
@@ -438,8 +360,11 @@ export interface ImageCropRegion {
   readonly height: number;
 }
 
-export interface CropImageOptions extends CompressImageOptions {
-  readonly skipResize?: boolean;
+export interface CropImageOptions {
+  readonly signal?: AbortSignal;
+  readonly maxDecodeBytes?: number;
+  readonly telemetry?: ITelemetryService;
+  readonly telemetrySource?: string;
 }
 
 export interface CropImageSuccess {
@@ -469,10 +394,10 @@ export async function cropImageForModel(
   region: ImageCropRegion,
   options: CropImageOptions = {},
 ): Promise<CropImageOutcome> {
-  const { signal, startedAt, maxEdge, byteBudget, maxDecodeBytes, normalizedMime } = prepareCompressOptions(
-    mimeType,
-    options,
-  );
+  const { signal } = options;
+  const startedAt = Date.now();
+  const maxDecodeBytes = options.maxDecodeBytes ?? MAX_IMAGE_DECODE_BYTES;
+  const normalizedMime = normalizeImageMime(mimeType);
 
   const fail = (errorKind: CropErrorKind, error: string): CropImageFailure => {
     reportCropEvent(options.telemetry, options.telemetrySource, { startedAt, ok: false, errorKind });
@@ -535,53 +460,21 @@ export async function cropImageForModel(
     const applied: ImageCropRegion = { x, y, width: w, height: h };
     image.crop({ x, y, w, h });
     const preferLossless = normalizedMime !== 'image/jpeg';
-
-    if (options.skipResize === true) {
-      const buffer = preferLossless
-        ? await image.getBuffer('image/png', { deflateLevel: 9 })
-        : await image.getBuffer('image/jpeg', { quality: 90 });
-      if (buffer.length > byteBudget) {
-        return fail(
-          'budget',
-          `The cropped region encodes to ${String(buffer.length)} bytes ` +
-            `(${formatByteSize(buffer.length)}), over the ${String(byteBudget)}-byte ` +
-            `(${formatByteSize(byteBudget)}) per-image limit. ` +
-            'Choose a smaller region, or allow downscaling.',
-        );
-      }
-      return succeed({
-        ok: true,
-        data: new Uint8Array(buffer),
-        mimeType: preferLossless ? 'image/png' : 'image/jpeg',
-        width: image.width,
-        height: image.height,
-        originalWidth,
-        originalHeight,
-        region: applied,
-        resized: false,
-        originalByteLength: bytes.length,
-        finalByteLength: buffer.length,
-      });
-    }
-
-    fitWithinEdge(image, maxEdge);
-    const encoded = await encodeWithinBudget(image, {
-      preferLossless,
-      byteBudget,
-      signal,
-    });
+    const buffer = preferLossless
+      ? await image.getBuffer('image/png', { deflateLevel: 9 })
+      : await image.getBuffer('image/jpeg', { quality: 90 });
     return succeed({
       ok: true,
-      data: new Uint8Array(encoded.data),
-      mimeType: encoded.mimeType,
-      width: encoded.width,
-      height: encoded.height,
+      data: new Uint8Array(buffer),
+      mimeType: preferLossless ? 'image/png' : 'image/jpeg',
+      width: image.width,
+      height: image.height,
       originalWidth,
       originalHeight,
       region: applied,
-      resized: encoded.width !== w || encoded.height !== h,
+      resized: false,
       originalByteLength: bytes.length,
-      finalByteLength: encoded.data.length,
+      finalByteLength: buffer.length,
     });
   } catch (error) {
     if (signal?.aborted) throw error;
@@ -831,7 +724,6 @@ type CropErrorKind =
   | 'region_invalid'
   | 'too_large'
   | 'out_of_bounds'
-  | 'budget'
   | 'decode_failed';
 
 interface CompressEventResult {

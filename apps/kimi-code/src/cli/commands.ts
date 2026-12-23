@@ -73,10 +73,12 @@ export function createProgram(
     )
     .addOption(
       new Option(
-        '-p, --prompt <prompt>',
-        'Run one prompt non-interactively and print the response.',
+        '-p, --prompt [prompt]',
+        'Run one prompt non-interactively and print the response. Use --stdin or --file to read the prompt.',
       ),
     )
+    .option('--stdin', 'Read the prompt from standard input. Requires --prompt.', false)
+    .option('--file <file-path>', 'Read the prompt from a file. Requires --prompt.')
     .addOption(
       new Option(
         '--output-format <format>',
@@ -222,7 +224,10 @@ export function createProgram(
       plan: raw['plan'] as boolean,
       model: raw['model'] as string | undefined,
       outputFormat: raw['outputFormat'] as CLIOptions['outputFormat'],
-      prompt: raw['prompt'] as string | undefined,
+      print: raw['prompt'] !== undefined,
+      prompt: raw['prompt'] === true ? undefined : (raw['prompt'] as string | undefined),
+      promptStdin: raw['stdin'] === true,
+      promptFile: raw['file'] as string | undefined,
       skillsDirs: raw['skillsDir'] as string[],
       agent: raw['agent'] as string | undefined,
       agentFiles: raw['agentFile'] as string[],

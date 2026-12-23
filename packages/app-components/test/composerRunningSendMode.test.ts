@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { createApp, h, nextTick, ref, type App } from 'vue';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
 
 const clientState = vi.hoisted(() => ({
@@ -8,7 +8,6 @@ const clientState = vi.hoisted(() => ({
   activity: null as null | { value: string },
   working: null as null | { value: boolean },
   environment: null as null | { value: string },
-  visibleWorkspace: null as null | { value: { hostId?: string } | null },
   searchFiles: null as null | ((query: string) => Promise<unknown[]>),
 }));
 
@@ -19,19 +18,16 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
   clientState.activity = vue.ref('idle');
   clientState.working = vue.ref(false);
   clientState.environment = vue.ref('local');
-  clientState.visibleWorkspace = vue.ref<{ hostId?: string } | null>(null);
   return {
     ...actual,
     useKimiWebClient: () => ({
       activeSessionId: clientState.activeSessionId!,
-      activeWorkspaceId: vue.ref('ws-1'),
-      visibleWorkspace: clientState.visibleWorkspace!,
       activity: clientState.activity!,
       working: clientState.working!,
       activeSessionEnvironment: clientState.environment!,
       isStartingFirstPrompt: vue.ref(false),
+      inFlight: vue.ref(false),
       queued: vue.ref([]),
-      searchFiles: async (query: string) => clientState.searchFiles?.(query) ?? [],
       sessionMentionCandidates: vue.ref([]),
       searchSessionMentions: vi.fn(async () => []),
       uploadImage: vi.fn(),
@@ -68,17 +64,14 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
 
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { createComposerSnapshot, textToDoc } from '@moonshot-ai/app-composer/model';
+import '../src/composer/Composer.vue';
 
 let app: App | undefined;
 let host: HTMLDivElement;
 let storage: Map<string, string>;
 
-beforeAll(async () => {
-  await import('../src/composer/Composer.vue');
-  vi.resetModules();
-});
-
 beforeEach(() => {
+  vi.resetModules();
   storage = new Map<string, string>();
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => storage.get(key) ?? null,
@@ -114,12 +107,13 @@ afterEach(() => {
   vi.resetModules();
 });
 
-async function mountFreshComposer(locale: 'zh' | 'en' = 'zh') {
+async function mountFreshComposer(locale: 'zh' | 'en' = 'zh', componentProps: Record<string, unknown> = {}) {
   const { initClientApi } = await import('@moonshot-ai/app-client/client');
   initClientApi(createFakeKimiWebApi());
-  const [{ default: Composer }, { useAppDialogs, useRunningSendMode }] = await Promise.all([
+  const [{ default: Composer }, { useAppDialogs, useRunningSendMode }, { liveComposerEditorFor }] = await Promise.all([
     import('../src/composer/Composer.vue'),
     import('@moonshot-ai/app-client/composables'),
+    import('@moonshot-ai/app-composer/runtime'),
   ]);
   let composerRef!: InstanceType<typeof Composer>;
   let dialogs!: ReturnType<typeof useAppDialogs>;
@@ -138,6 +132,7 @@ async function mountFreshComposer(locale: 'zh' | 'en' = 'zh') {
         onSubmit: (payload: Record<string, unknown>) => submits.push(payload),
         onSteer: (payload: Record<string, unknown>) => steers.push(payload),
         onCommand: (payload: Record<string, unknown>) => commands.push(payload),
+        ...componentProps,
       });
     },
   });
@@ -154,6 +149,7 @@ async function mountFreshComposer(locale: 'zh' | 'en' = 'zh') {
     commands,
     dialogs,
     runningMode,
+    liveComposerEditorFor,
   };
 }
 
@@ -389,11 +385,15 @@ describe('Composer running send mode and first-time steer tip', () => {
 
   it('shows the host model setup pill and gates submit when the ready SSH host has no models', async () => {
     const { hostsStore } = await import('@moonshot-ai/app-client/stores');
+    const { showOnlyWorkspace } = await import('@moonshot-ai/app-client/testing');
+    const { initClientApi } = await import('../../app-client/src/client/api');
+    const hostApi = createFakeKimiWebApi({ listModels: async () => [], getConfig: async () => ({ providers: {} }) } as never);
+    initClientApi(createFakeKimiWebApi({ deviceApi: () => hostApi } as never));
     const { setDraft, submits, dialogs } = await mountFreshComposer('en');
     hostsStore().loaded = true;
     hostsStore().byId = { devbox: { id: 'devbox', host: 'dev.example.test', name: 'Build box', status: 'ready' } };
     hostsStore().accounts = { devbox: { status: 'signedOut', modelsReady: false } };
-    clientState.visibleWorkspace!.value = { hostId: 'devbox' };
+    showOnlyWorkspace('ws-1', { hostId: 'devbox' });
     await nextTick();
 
     const input = host.querySelector('[aria-label="Message input"]')!;
@@ -422,6 +422,105 @@ describe('Composer running send mode and first-time steer tip', () => {
     const stopEsc = host.querySelector('.stop-esc');
     expect(stopEsc?.textContent).toBe('ESC');
   });
+
+  it('submits /compact via Mod+Enter and Mod+S while running without steering or leaving commands', async () => {
+    const { setDraft, submits, steers, commands } = await mountFreshComposer('en');
+    clientState.activity!.value = 'running';
+    clientState.working!.value = true;
+    await nextTick();
+
+    const input = host.querySelector('[aria-label="Message input"]')!;
+    setDraft('/compact keep decisions');
+    await nextTick();
+    pressKey(input, { key: 'Enter', metaKey: true });
+    await nextTick();
+
+    expect(commands).toHaveLength(1);
+    expect(commands[0]).toMatchObject({ cmd: '/compact keep decisions' });
+    expect(steers).toHaveLength(0);
+    expect(submits).toHaveLength(0);
+
+    setDraft('/compact');
+    await nextTick();
+    pressKey(input, { key: 's', metaKey: true });
+    await nextTick();
+
+    expect(commands).toHaveLength(2);
+    expect(commands[1]).toMatchObject({ cmd: '/compact' });
+
+    setDraft('/new');
+    await nextTick();
+    pressKey(input, { key: 'Enter', metaKey: true });
+    await nextTick();
+
+    expect(commands).toHaveLength(2);
+  });
+
+  it('submits /compact via Mod+Enter while running in queue mode', async () => {
+    storage.set('kimi-web.running-send-mode', 'queue');
+    const { setDraft, submits, steers, commands } = await mountFreshComposer('en');
+    clientState.activity!.value = 'running';
+    clientState.working!.value = true;
+    await nextTick();
+
+    const input = host.querySelector('[aria-label="Message input"]')!;
+    setDraft('/compact');
+    await nextTick();
+    pressKey(input, { key: 'Enter', metaKey: true });
+    await nextTick();
+
+    expect(commands).toHaveLength(1);
+    expect(commands[0]).toMatchObject({ cmd: '/compact' });
+    expect(steers).toHaveLength(0);
+    expect(submits).toHaveLength(0);
+  });
+
+  it('submits /compact on the first Mod+Enter even while the slash menu is open', async () => {
+    Object.defineProperty(Range.prototype, 'getClientRects', {
+      configurable: true,
+      value: () => [new DOMRect(0, 0, 10, 20)],
+    });
+    Object.defineProperty(Range.prototype, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => new DOMRect(0, 0, 10, 20),
+    });
+    const { submits, steers, commands, liveComposerEditorFor } = await mountFreshComposer('en');
+    clientState.activity!.value = 'running';
+    clientState.working!.value = true;
+    await nextTick();
+
+    await vi.waitFor(() => expect(liveComposerEditorFor('sess-1')).toBeDefined());
+    liveComposerEditorFor('sess-1')!.insertTextAt(0, '/compact');
+    await nextTick();
+    expect(host.querySelector('#composer-slash-menu')).not.toBeNull();
+
+    const input = host.querySelector('[aria-label="Message input"]')!;
+    pressKey(input, { key: 'Enter', metaKey: true });
+    await nextTick();
+
+    expect(commands).toHaveLength(1);
+    expect(commands[0]).toMatchObject({ cmd: '/compact' });
+    expect(steers).toHaveLength(0);
+    expect(submits).toHaveLength(0);
+    expect(host.querySelector('#composer-slash-menu')).toBeNull();
+  });
+
+  it('clears the /compact draft after queueing it while running with deferSubmitReset', async () => {
+    const { setDraft, commands, liveComposerEditorFor } = await mountFreshComposer('en', { deferSubmitReset: true });
+    clientState.activity!.value = 'running';
+    clientState.working!.value = true;
+    await nextTick();
+
+    const input = host.querySelector('[aria-label="Message input"]')!;
+    setDraft('/compact');
+    await nextTick();
+    pressKey(input, { key: 'Enter', metaKey: true });
+    await nextTick();
+
+    expect(commands).toHaveLength(1);
+    expect(commands[0]).toMatchObject({ cmd: '/compact' });
+    expect(liveComposerEditorFor('sess-1')?.getText()).toBe('');
+  });
 });
 
 describe('Composer mention menu while file results are pending', () => {
@@ -431,9 +530,22 @@ describe('Composer mention menu while file results are pending', () => {
 
   it('keeps Enter from sending the unfinished token until results arrive', async () => {
     let resolveSearch!: (files: unknown[]) => void;
-    clientState.searchFiles = () => new Promise((resolve) => {
-      resolveSearch = resolve;
+    let notifyStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      notifyStarted = resolve;
     });
+    clientState.searchFiles = () => {
+      notifyStarted();
+      return new Promise((resolve) => {
+        resolveSearch = resolve;
+      });
+    };
+    const { initClientApi } = await import('../../app-client/src/client/api');
+    initClientApi(createFakeKimiWebApi({
+      suggestFiles: async (_workspaceId: string, input: { query: string }) => ({ items: await clientState.searchFiles!(input.query) }),
+    } as never));
+    const { showOnlyWorkspace } = await import('@moonshot-ai/app-client/testing');
+    showOnlyWorkspace('ws-1');
     const { setDraft, steers } = await mountFreshComposer('en');
     clientState.activity!.value = 'running';
     clientState.working!.value = true;
@@ -446,6 +558,11 @@ describe('Composer mention menu while file results are pending', () => {
     expect(host.querySelector('.mention-searching')).not.toBeNull();
     expect(host.querySelectorAll('.mention-item')).toHaveLength(0);
 
+    pressKey(input, { key: 'Enter' });
+    await nextTick();
+    expect(steers).toHaveLength(0);
+
+    await started;
     pressKey(input, { key: 'Enter' });
     await nextTick();
     expect(steers).toHaveLength(0);
