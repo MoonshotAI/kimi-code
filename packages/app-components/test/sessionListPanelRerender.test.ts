@@ -835,16 +835,20 @@ describe('SessionListPanel re-render scope', () => {
 });
 
 describe('SessionListPanel menu actions', () => {
-  async function mountPanel(): Promise<void> {
+  const PLACES = ['pinned', 'grouped', 'flat', 'grouped done', 'flat done'] as const;
+
+  async function mountPanel(statusTab: 'open' | 'done' = 'open'): Promise<void> {
     app?.unmount();
     document.body.replaceChildren(host);
-    app = installTestPlugins(createApp(SessionListPanel, { statusTab: 'open' }));
+    app = installTestPlugins(createApp(SessionListPanel, { statusTab }));
     app.mount(host);
     await nextTick();
   }
 
-  async function chooseFor(sessionId: string, label: string): Promise<void> {
-    rowOf(sessionId)!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 100 }));
+  async function chooseFor(title: string, label: string): Promise<void> {
+    const row = [...host.querySelectorAll('*')].find((el) => el.children.length === 0 && el.textContent?.trim() === title);
+    if (row === undefined) throw new Error(`No session titled ${title}`);
+    row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 100 }));
     const item = await vi.waitFor(() => {
       const found = [...document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((el) => el.textContent?.trim() === label);
       if (found === undefined) throw new Error(`No menu item ${label}`);
@@ -854,7 +858,7 @@ describe('SessionListPanel menu actions', () => {
     await nextTick();
   }
 
-  async function show(place: 'pinned' | 'grouped' | 'flat'): Promise<string> {
+  async function show(place: (typeof PLACES)[number]): Promise<Session> {
     const target = session(0, 0);
     if (place === 'pinned') {
       fakes.views.pinnedSessions = [target];
@@ -863,17 +867,20 @@ describe('SessionListPanel menu actions', () => {
     } else if (place === 'flat') {
       saveSidebarViewMode('flat');
       fakes.client.flatSessions = ref([target]);
+    } else if (place !== 'grouped') {
+      if (place === 'flat done') saveSidebarViewMode('flat');
+      fakes.client.doneSessions = ref([target]);
     }
-    await mountPanel();
-    return target.id;
+    await mountPanel(place.endsWith('done') ? 'done' : 'open');
+    return target;
   }
 
-  it.each(['pinned', 'grouped', 'flat'] as const)('saves the new name of a session renamed in the %s list', async (place) => {
+  it.each(PLACES)('saves the new name of a session renamed in the %s list', async (place) => {
     fakes.client.renameSession = vi.fn(async () => {});
-    const id = await show(place);
+    const { id, title } = await show(place);
 
-    await chooseFor(id, 'Rename');
-    const input = rowOf(id)!.querySelector<HTMLInputElement>('.rename-input')!;
+    await chooseFor(title, 'Rename');
+    const input = host.querySelector<HTMLInputElement>('.rename-input')!;
     input.value = 'Release checklist';
     input.dispatchEvent(new Event('input', { bubbles: true }));
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
@@ -882,11 +889,11 @@ describe('SessionListPanel menu actions', () => {
     expect(fakes.client.renameSession).toHaveBeenCalledExactlyOnceWith(id, 'Release checklist');
   });
 
-  it.each(['pinned', 'grouped', 'flat'] as const)('forks the session chosen in the %s list', async (place) => {
+  it.each(PLACES)('forks the session chosen in the %s list', async (place) => {
     fakes.client.forkSession = vi.fn(async () => {});
-    const id = await show(place);
+    const { id, title } = await show(place);
 
-    await chooseFor(id, 'Fork session');
+    await chooseFor(title, 'Fork session');
 
     expect(fakes.client.forkSession).toHaveBeenCalledExactlyOnceWith(id);
   });
