@@ -398,6 +398,7 @@ class LoopActor implements Loop {
   private readonly shouldQueueTaskNotification?: CreateLoopOptions['shouldQueueTaskNotification'];
   private readonly abortGraceMs: number;
   private held = true;
+  private stopHold = false;
   private durable: LoopRecordState;
   private readonly tools = new Map<string, LiveTool>();
   private toolBatch: ActiveToolBatch | undefined;
@@ -627,6 +628,7 @@ class LoopActor implements Loop {
   }
 
   private postTurnContinuation(turn: RunningTurn, outcome: TurnOutcome): TurnContinuation | undefined {
+    if (outcome.type !== 'aborted' || turn.continueAfterAbort === true) this.stopHold = false;
     const held = outcome.type === 'aborted' && turn.continueAfterAbort === true ? false : this.held;
     return this.resolveContinuation(held);
   }
@@ -639,6 +641,10 @@ class LoopActor implements Loop {
 
   private hasFollowUpTurn(held: boolean): boolean {
     if (!held && this.mailbox.hasTrigger) return true;
+    return !this.stopHold && this.hasQueuedCompletion;
+  }
+
+  private get hasQueuedCompletion(): boolean {
     for (const slot of this.tools.values()) {
       if (slot.completionPending === true && (this.shouldQueueTaskNotification?.(slot.handler.taskId) ?? true)) {
         return true;
@@ -722,6 +728,7 @@ class LoopActor implements Loop {
       completion,
     };
     this.held = false;
+    this.stopHold = false;
     ctrl.setState(turn);
     ctrl.defer(() => {
       if (this.isCurrent(turn)) turn.machine.start();
@@ -731,6 +738,7 @@ class LoopActor implements Loop {
 
   private releaseIntake(): void {
     if (!this.resetting) this.held = false;
+    this.stopHold = false;
   }
 
   private abortRequest(): void {
@@ -963,11 +971,13 @@ class LoopActor implements Loop {
       throw new Error('Loop reset requires an idle open loop');
     }
     const previousHeld = this.held;
+    const previousStopHold = this.stopHold;
     const liveToolCallIds = new Set(
       Array.from(this.tools.values()).filter((slot) => slot.detached).map((slot) => slot.toolCall.id),
     );
     this.actor.act((ctrl) => {
       this.held = true;
+      this.stopHold = false;
       ctrl.setState({ status: 'resetting' });
     });
     if (!this.open()) return;
@@ -1015,6 +1025,7 @@ class LoopActor implements Loop {
         this.actor.act((ctrl) => {
           if (!this.open() || ctrl.state.status !== 'resetting') return;
           this.held = previousHeld;
+          this.stopHold = previousStopHold;
           ctrl.setState({ status: 'idle' });
         });
       }
@@ -1348,6 +1359,7 @@ class LoopActor implements Loop {
     }
     turn.continueAfterAbort = continueAfterAbort || turn.continueAfterAbort === true;
     this.held = true;
+    this.stopHold = !turn.continueAfterAbort && !this.hasQueuedCompletion;
     turn.machine.abort(reason);
   }
 
@@ -1521,6 +1533,7 @@ class LoopActor implements Loop {
       return;
     }
     this.held = false;
+    this.stopHold = false;
   }
 
   private retractTurn(turn: RunningTurn, outcome: TurnOutcome): boolean {
@@ -1563,6 +1576,9 @@ class LoopActor implements Loop {
       if (outcome.type === 'aborted' && turn.continueAfterAbort === true && !this.actor.closing && !this.quiescingForClose) {
         this.held = false;
       }
+      this.stopHold = outcome.type === 'aborted' &&
+        turn.continueAfterAbort !== true &&
+        this.resolveContinuation(this.held) !== 'turn';
       ctrl.setState({ status: 'idle' });
       ctrl.afterDeliver(() => {
         if (turn.completion === undefined) return;
@@ -1903,7 +1919,7 @@ class LoopActor implements Loop {
       }
       drained = true;
     }
-    if (drained && !this.resetting && !this.quiescingForClose) this.held = false;
+    if (drained && !this.resetting && !this.quiescingForClose && !this.stopHold) this.held = false;
     this.notifyCompletionWaiters();
   }
 
