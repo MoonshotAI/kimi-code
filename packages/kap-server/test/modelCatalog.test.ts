@@ -447,6 +447,20 @@ describe('server-v2 /api/v1 model/provider catalog', () => {
     expect(refreshProviderModels).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['/api/v1/models/turbo', 'unsupported action: turbo'],
+    ['/api/v1/models/turbo:', 'unsupported action: turbo:'],
+    ['/api/v1/models/turbo:archive', 'unsupported action: turbo:archive'],
+    ['/api/v1/providers:export', 'unsupported action: :export'],
+  ])('refuses POST %s and keeps the default model', async (path, reason) => {
+    await boot(CATALOG_TOML);
+
+    const { body } = await postJson(path, {});
+
+    expect(body).toMatchObject({ code: 40001, msg: reason, data: null });
+    expect((await getJson<{ default_model: string }>('/api/v1/config')).body.data.default_model).toBe('k2');
+  });
+
   it('loads the [model_catalog] config section from TOML', async () => {
     await boot(
       ['[model_catalog]', 'refresh_interval_ms = 1000', 'refresh_on_start = false', ''].join('\n'),
