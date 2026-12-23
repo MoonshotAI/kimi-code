@@ -468,7 +468,7 @@ describe('SkillManager.delete', () => {
     expect(remaining.map((entry) => entry.scope)).toEqual(['project']);
   });
 
-  it.skipIf(process.platform === 'win32')('removes only the symlink when a skill directory is linked from elsewhere', async () => {
+  it('removes only the symlink when a skill directory is linked from elsewhere', async () => {
     const targetDir = join(root, 'shared-skills', 'linked');
     const targetPath = await writeSkill(join(root, 'shared-skills'), 'linked');
     const linkPath = join(homeDir, 'skills', 'linked');

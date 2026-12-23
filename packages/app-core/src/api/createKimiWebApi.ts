@@ -19,7 +19,8 @@ export function createKimiWebApi(deps: CreateKimiWebApiDeps): KimiWebApi {
       credentialStore: deps.credentialStore,
       includeHosts,
     });
-  return new HostRouter(clientFor(deps.origin, true), (hostId) =>
-    clientFor(`${deps.origin}/api/v1/hosts/${encodeURIComponent(hostId)}/proxy`),
+  return new HostRouter(
+    clientFor(deps.origin, true),
+    (hostId) => clientFor(`${deps.origin}/api/v1/hosts/${encodeURIComponent(hostId)}/proxy`),
   ).createApi();
 }

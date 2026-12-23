@@ -484,11 +484,12 @@ describe('server-v2 config changed WS notifications', () => {
 
     await patchConfig({ yolo: true });
 
-    await vi.waitFor(() => expect(frames.length).toBeGreaterThanOrEqual(1));
-    const last = frames.at(-1) as ConfigChangedFrame;
-    expect(last.config['default_permission_mode']).toBe('yolo');
-    expect(last.config['yolo']).toBe(true);
-    expect(last.config).toHaveProperty('providers');
+    await vi.waitFor(() => {
+      const last = frames.at(-1);
+      expect(last?.config['default_permission_mode']).toBe('yolo');
+      expect(last?.config['yolo']).toBe(true);
+      expect(last?.config).toHaveProperty('providers');
+    });
   });
 
   it('publishes a flat config frame on the engine write path used by OAuth refreshes', async () => {
@@ -499,9 +500,9 @@ describe('server-v2 config changed WS notifications', () => {
     await config.ready;
     await config.replace('defaultModel', 'k2');
 
-    await vi.waitFor(() => expect(frames.length).toBeGreaterThanOrEqual(1));
-    const last = frames.at(-1) as ConfigChangedFrame;
-    expect(last.config['default_model']).toBe('k2');
+    await vi.waitFor(() => {
+      expect(frames.at(-1)?.config['default_model']).toBe('k2');
+    });
   });
 
   it('publishes change and error diagnostic events when config.toml is edited outside the process and reloaded', async () => {
@@ -524,9 +525,10 @@ describe('server-v2 config changed WS notifications', () => {
     await config.ready;
     await config.reload();
 
-    await vi.waitFor(() => expect(frames.length).toBeGreaterThanOrEqual(1), { timeout: 10000 });
-    const last = frames.at(-1) as ConfigChangedFrame;
-    expect(last.config['default_permission_mode']).toBe('yolo');
+    await vi.waitFor(
+      () => expect(frames.at(-1)?.config['default_permission_mode']).toBe('yolo'),
+      { timeout: 10000 },
+    );
 
     await writeFile(join(home as string, 'config.toml'), '= broken =', 'utf-8');
     await config.reload();
@@ -558,8 +560,8 @@ describe('server-v2 config changed WS notifications', () => {
 
     await patchConfig({ yolo: true });
 
-    await vi.waitFor(() => expect(frames.length).toBeGreaterThanOrEqual(1));
-    expect(frames.filter((frame) => frame.warnings !== undefined)).toEqual([]);
+    await vi.waitFor(() => expect(frames.at(-1)?.config['default_permission_mode']).toBe('yolo'));
+    expect(frames.flatMap((frame) => frame.warnings ?? [])).toEqual([]);
   });
 
   it('returns startup managed diagnostics in GET /config for clients that connect after startup', async () => {

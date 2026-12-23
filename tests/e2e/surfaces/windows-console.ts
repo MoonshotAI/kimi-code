@@ -11,20 +11,7 @@ function literal(text: string): string {
   return `'${text.replaceAll("'", "''")}'`;
 }
 
-export async function windowsLauncher(home: TestHome, args: readonly string[], marker: string, image: string | undefined): Promise<{ file: string; startup: WindowsStartup }> {
-  if (image && !hostedClipboard()) throw new Error('The native clipboard requires an isolated GitHub-hosted Windows runner.');
-  const file = join(home.root, `check-console-${randomUUID()}.ps1`);
-  const shellLog = `${file}.log`;
-  const cliLog = `${file}.cli.log`;
-  const script = `
-$ErrorActionPreference = 'Stop'
-function Mark-Startup([string]$stage) {
-  try {
-    [IO.File]::AppendAllText(${literal(shellLog)}, "$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) $stage" + [Environment]::NewLine)
-  } catch {}
-}
-Mark-Startup entered
-Add-Type -TypeDefinition @'
+const CONSOLE_INPUT = `Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 public static class ConsoleInput {
@@ -37,7 +24,22 @@ public static class ConsoleInput {
   }
 }
 '@
-Mark-Startup console-loaded
+Mark-Startup console-loaded`;
+
+export async function windowsLauncher(home: TestHome, args: readonly string[], marker: string, { image, readsConsole }: { readonly image: string | undefined; readonly readsConsole: boolean }): Promise<{ file: string; startup: WindowsStartup }> {
+  if (image && !hostedClipboard()) throw new Error('The native clipboard requires an isolated GitHub-hosted Windows runner.');
+  const file = join(home.root, `check-console-${randomUUID()}.ps1`);
+  const shellLog = `${file}.log`;
+  const cliLog = `${file}.cli.log`;
+  const script = `
+$ErrorActionPreference = 'Stop'
+function Mark-Startup([string]$stage) {
+  try {
+    [IO.File]::AppendAllText(${literal(shellLog)}, "$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) $stage" + [Environment]::NewLine)
+  } catch {}
+}
+Mark-Startup entered
+${readsConsole ? CONSOLE_INPUT : ''}
 $image = ${literal(image ? join(home.workspace, image) : '')}
 $info = [Diagnostics.ProcessStartInfo]::new(${literal(process.execPath)})
 $info.UseShellExecute = $false
@@ -60,16 +62,16 @@ try {
     try { [Windows.Forms.Clipboard]::SetImage($bitmap) } finally { $bitmap.Dispose() }
     Mark-Startup image-set
   }
-  Mark-Startup reading-console
-  $before = [ConsoleInput]::Read()
+${readsConsole ? `  Mark-Startup reading-console
+  $before = [ConsoleInput]::Read()` : ''}
   Mark-Startup starting-cli
   $cli = [Diagnostics.Process]::Start($info)
   Mark-Startup cli-started
   $cli.WaitForExit()
-  $after = [ConsoleInput]::Read()
+${readsConsole ? '  $after = [ConsoleInput]::Read()' : ''}
   $code = $cli.ExitCode
   [Console]::WriteLine()
-  [Console]::WriteLine("${marker}$code modes=$before,$after.")
+  [Console]::WriteLine("${marker}$code${readsConsole ? ' modes=$before,$after.' : ''}")
 } finally {
   if ($owned) {
     try { [Windows.Forms.Clipboard]::Clear() } finally { $lock.ReleaseMutex() }

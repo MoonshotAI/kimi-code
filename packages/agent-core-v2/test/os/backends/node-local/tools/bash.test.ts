@@ -986,6 +986,30 @@ describe('BashTool', () => {
     expect(result.spill?.totalChars).toBe(10 * 1024 * 1024 + 1);
   });
 
+  it.each([
+    { mebibytes: 16, ending: 'Command killed by timeout (2s)' },
+    { mebibytes: 17, ending: 'Output limit exceeded: the command produced more than 16 MiB and was terminated.' },
+  ])('ends a command that streams $mebibytes MiB and keeps running with "$ending"', async ({ mebibytes, ending }) => {
+    vi.useRealTimers();
+    const proc = processWithOpenStreamsThatExitOnKill();
+    const { runner } = createTestRunner(proc);
+    const tool = bashTool(
+      runner,
+      createTestEnv(),
+      createTestCtx(),
+      createTaskChannel().service,
+      stubConfig({ task: { bashAutoBackgroundOnTimeout: false } }),
+    );
+    const stdout = proc.stdout as PassThrough;
+    for (let written = 0; written < mebibytes; written += 1) stdout.write(Buffer.alloc(1024 * 1024, 'x'));
+
+    const result = await executeTool(tool, context({ command: 'yes', timeout: 2 }));
+
+    expect(proc.kill).toHaveBeenCalledWith('SIGTERM');
+    expect(result.isError).toBe(true);
+    expect(`${result.output as string}\n${result.spill?.suffix ?? ''}`).toContain(ending);
+  });
+
   it('does not shape output inline at the tool layer', async () => {
     const huge = Buffer.alloc(10 * 1024 * 1024 + 1, 'x');
     const { runner } = createTestRunner(processWithOutput({ stdout: huge }));
@@ -1834,6 +1858,25 @@ describe('BashTool background mode', () => {
     const info = agentTaskInfo(handler as Parameters<typeof agentTaskInfo>[0]);
     expect(info.status).toBe(kept ? 'lost' : 'killed');
     expect(info.stopReason?.includes('pid 125') ?? false).toBe(kept);
+  });
+
+  it('says how to find a kept command on Windows, where the pid is only its launcher', async () => {
+    const { proc } = pendingProcess();
+    const { runner } = createTestRunner({ ...proc, exitCode: null, unref: vi.fn(), outputFile: 'C:\\nonexistent\\output.log' });
+    const { service } = createTaskChannel();
+    const tool = bashTool(runner, createTestEnv(windowsBashEnv), createTestCtx(), service, stubConfig({ task: { keepAliveOnExit: true } }));
+    const started = executeTool(tool, context({ command: 'npm run dev', run_in_background: true, description: 'dev server' }));
+    await vi.waitFor(() => expect(proc.wait).toHaveBeenCalled());
+    const handler = [...channelsByTool.get(tool)!.handlers.values()][0]!;
+
+    void handler.stop(CLOSED);
+    await handler.wait();
+    await started;
+
+    const { stopReason } = agentTaskInfo(handler as Parameters<typeof agentTaskInfo>[0]);
+    expect(stopReason).toContain('left this command running');
+    expect(stopReason).toContain('taskkill //T //F //PID <pid>');
+    expect(stopReason).not.toContain('125');
   });
 
   it('timeout-stops a background task when an explicit timeout is passed', async () => {

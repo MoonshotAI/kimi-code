@@ -50,6 +50,7 @@ export interface PageSample {
   readonly waiting: string;
   readonly queued: readonly string[];
   readonly wheeled: number;
+  readonly searches: number;
   readonly sends: number;
   readonly rows: readonly SampledRow[];
   readonly areas: readonly SampledArea[];
@@ -108,6 +109,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
   let beat = 0;
   let inputs = 0;
   let wheeled = 0;
+  let searches = 0;
   let sends = 0;
   let unsettledFrames = 0;
   let pointer = '';
@@ -172,6 +174,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
     const area = areaOf(event.target);
     act(area);
     if (area === 'input' && (event instanceof KeyboardEvent ? event.key === 'Enter' : event.type === 'pointerdown')) sends += 1;
+    if (event.target instanceof Element && event.target.closest('.tsearch') !== null) searches += 1;
     if (event.target instanceof Node && scroller()?.contains(event.target) === true) {
       inputs += 1;
       if (event instanceof WheelEvent) wheeled += event.deltaY;
@@ -251,7 +254,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
     const composer = document.querySelector<HTMLElement>('[role="combobox"][aria-label="Message input"]');
     const rows: SampledRow[] = [];
     let size = 0;
-    let covered = false;
+    let covered = area === null && visible(document.querySelector('.app.panel-expanded .global-preview'));
     if (area !== null) {
       const view = area.getBoundingClientRect();
       const middle = document.elementFromPoint(view.left + view.width / 2, view.top + view.height / 2);
@@ -297,6 +300,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
       waiting: squash([...document.querySelectorAll('.empty-hint-title, .chat-loading, .compact-divider--live, .transcript-list > [role="listitem"]:last-child .wcb-title')].filter((element) => visible(element)).map((element) => element.textContent).join(' | ')),
       queued: [...document.querySelectorAll('.q-stack .q-text')].map((element) => squash(element.textContent)),
       wheeled: Math.round(wheeled),
+      searches,
       sends,
       rows,
       areas: sampleAreas(),

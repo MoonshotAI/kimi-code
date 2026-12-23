@@ -28,6 +28,7 @@ const LATE_MS = 1000;
 const STILL_MS = 150;
 const SETTLED_MS = 5000;
 const ACTION_MS = 1000;
+const SEARCH_MS = 3000;
 const STEPS = 3;
 const DIMMER = 0.2;
 const FRAMES_BEFORE = 6;
@@ -77,6 +78,7 @@ interface Conversation {
   movedAt: number;
   wheel: { readonly from: PageSample; at: number } | undefined;
   actedAt: number;
+  searchedAt: number;
   last: PageSample | undefined;
   unanswered: { readonly position: number; readonly at: number } | undefined;
   readonly resting: Map<string, { readonly height: number; left: number | undefined }>;
@@ -84,7 +86,7 @@ interface Conversation {
 }
 
 function begin(sample: PageSample): Conversation {
-  return { document: sample.document, path: sample.path, shown: false, blank: false, empty: undefined, members: new Map(), following: false, reading: false, acts: '', movedAt: 0, wheel: undefined, actedAt: 0, last: undefined, unanswered: undefined, resting: new Map(), workedAt: new Map() };
+  return { document: sample.document, path: sample.path, shown: false, blank: false, empty: undefined, members: new Map(), following: false, reading: false, acts: '', movedAt: 0, wheel: undefined, actedAt: 0, searchedAt: -SEARCH_MS, last: undefined, unanswered: undefined, resting: new Map(), workedAt: new Map() };
 }
 
 const heightOf = (row: SampledRow): number => row.bottom - row.top;
@@ -332,6 +334,9 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
       live = undefined;
     }
     if (sample.covered) state.empty = undefined;
+    if (sample.covered && !sample.conversation) {
+      for (const name of areas.keys()) if (!sample.areas.some((area) => area.name === name)) areas.delete(name);
+    }
     if (!sample.settled && !sample.covered) {
       const listing = areas.get('sidebar');
       for (const entry of sample.areas.find(({ name }) => name === 'sidebar')?.texts ?? []) {
@@ -446,6 +451,11 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
     if (last !== undefined && acts !== current.acts) {
       current.reading = false;
       current.movedAt = sample.at;
+    }
+    if (last !== undefined && last.searches !== sample.searches) current.searchedAt = sample.at;
+    if (sample.at - current.searchedAt < SEARCH_MS) {
+      current.following = false;
+      current.reading = false;
     }
     if (last !== undefined && acts !== current.acts) strays = undefined;
     if (last !== undefined && !inputs) {
