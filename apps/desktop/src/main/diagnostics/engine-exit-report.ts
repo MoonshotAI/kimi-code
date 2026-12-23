@@ -46,6 +46,10 @@ export function reportHeldEngineExit(): void {
   } catch {
     return;
   }
-  rmSync(path, { force: true });
+  try {
+    rmSync(path, { force: true });
+  } catch {
+    return;
+  }
   if (held !== null) trackDesktopEvent('engine_process_exit', held);
 }

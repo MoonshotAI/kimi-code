@@ -3,10 +3,22 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { logsDirMock, trackDesktopEventMock } = vi.hoisted(() => ({
+const { logsDirMock, trackDesktopEventMock, removeFailure } = vi.hoisted(() => ({
   logsDirMock: vi.fn((): string => ''),
   trackDesktopEventMock: vi.fn(),
+  removeFailure: { error: undefined as Error | undefined },
 }));
+
+vi.mock('node:fs', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs')>();
+  return {
+    ...fs,
+    rmSync: (...args: Parameters<typeof fs.rmSync>) => {
+      if (removeFailure.error !== undefined) throw removeFailure.error;
+      fs.rmSync(...args);
+    },
+  };
+});
 
 vi.mock('../../../src/main/diagnostics/log', () => ({ logsDir: logsDirMock, launchChannel: () => 'canary' }));
 vi.mock('../../../src/main/diagnostics/track', () => ({ trackDesktopEvent: trackDesktopEventMock }));
@@ -26,6 +38,7 @@ describe('engine exit reports', () => {
   });
 
   afterEach(() => {
+    removeFailure.error = undefined;
     rmSync(root, { recursive: true, force: true });
   });
 
@@ -51,6 +64,18 @@ describe('engine exit reports', () => {
     const afterRestart = await import('../../../src/main/diagnostics/engine-exit-report');
 
     afterRestart.reportHeldEngineExit();
+
+    expect(trackDesktopEventMock.mock.calls).toEqual([['engine_process_exit', GAVE_UP]]);
+  });
+
+  it('waits to send a held exit while its file cannot be removed', () => {
+    reportEngineExit(GAVE_UP);
+    removeFailure.error = Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' });
+
+    reportHeldEngineExit();
+    expect(trackDesktopEventMock).toHaveBeenCalledTimes(0);
+    removeFailure.error = undefined;
+    reportHeldEngineExit();
 
     expect(trackDesktopEventMock.mock.calls).toEqual([['engine_process_exit', GAVE_UP]]);
   });
