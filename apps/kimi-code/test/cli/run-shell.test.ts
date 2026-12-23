@@ -643,9 +643,8 @@ describe('runShell', () => {
     }
   });
 
-  it('skips stty when it cannot be resolved outside the untrusted cwd', async () => {
+  it.skipIf(process.platform === 'win32')('skips stty when it cannot be resolved outside the untrusted cwd', async () => {
     stubTuiStartup();
-    if (process.platform === 'win32') return;
     mocks.resolveCommandPath.mockReturnValue(undefined);
     await runShell(minimalCliOptions, '1.2.3-test');
     expect(mocks.resolveCommandPath).toHaveBeenCalledWith('stty');
