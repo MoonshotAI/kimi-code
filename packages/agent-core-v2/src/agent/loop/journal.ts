@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { freeze } from 'immer';
 
 import type { IDisposable } from '#/_base/di/lifecycle';
@@ -9,6 +9,7 @@ import type { IWireService } from '#/wire/wire';
 import type { WireLine } from '#/wire/tree/tree';
 import { normalizeLegacyTurnSteerRecords } from '#/wire/human';
 import { WireTurnClock } from '#/wire/turnClock';
+import { isVisibleWireTurnAppend, isWireTurnClockOnly, matchWireTurnInputRecords } from '#/wire/turnInput';
 import type { WireRecord } from '#/wire/record';
 import { dehydrateLoopJournalRecord } from '#/wire/dehydrate';
 import type { IEventDispatcher } from '#/state/eventDispatcher';
@@ -29,6 +30,7 @@ import {
   foldAppendMessage,
   foldLoopEvent,
   foldSettle,
+  resetFold,
   type LoopRecordedEvent,
 } from '#/agent/contextMemory/loopEventFold';
 import type { AssistantMessage, Message, ToolDescription, UserMessage } from '@moonshot-ai/core/llm/message';
@@ -130,35 +132,49 @@ export function restoreLoopJournal(records: readonly WireRecord[]): LoopJournalS
   for (const record of records) observeTurnRecord(clock, record);
 
   const contextRecords: WireRecord[] = [];
-  for (const record of records) {
-    if (record.type !== 'context.undo') {
-      contextRecords.push(record);
-      continue;
-    }
-    const count = record['count'];
-    if (typeof count !== 'number') continue;
-    const result = cutTurnUndo(wireLinesOf(contextRecords), new Set(), count);
-    if (result.cut === undefined) continue;
-    const removed = contextRecords.splice(result.cut.index);
-    const survivingPromptIds = new Set(contextRecords.flatMap((entry) => {
-      if (entry.type !== 'turn.prompt' || typeof entry['promptId'] !== 'string') return [];
-      return [entry['promptId']];
-    }));
-    for (const entry of removed) {
-      if (entry.type !== 'context.append_message') continue;
-      const message = entry['message'] as ContextMessage;
-      const origin = message.origin;
-      if (origin?.kind !== 'injection') continue;
-      if (origin.ownerPromptId === undefined || survivingPromptIds.has(origin.ownerPromptId)) contextRecords.push(entry);
-    }
-  }
+  for (const record of records) appendContextRecord(contextRecords, record);
+  return snapshotOf(foldContext(contextRecords), clock.nextTurnId);
+}
 
-  let context: readonly ContextMessage[] = [];
-  let profile: ProfileBindingSnapshot | undefined;
-  let profileBound = false;
-  let settledTools: readonly ToolDescription[] | undefined;
-  let requestingStep: LoopRecordedEvent | undefined;
-  for (const record of contextRecords) {
+function appendContextRecord(tail: WireRecord[], record: WireRecord, priorPrompts?: ReadonlySet<string>): void {
+  if (record.type !== 'context.undo') {
+    tail.push(record);
+    return;
+  }
+  const count = record['count'];
+  if (typeof count !== 'number') return;
+  const { cut } = cutTurnUndo(wireLinesOf(tail), new Set(), count);
+  if (cut === undefined) return;
+  const removed = tail.splice(cut.index);
+  const surviving = new Set<string>();
+  for (const entry of tail) {
+    if (entry.type === 'turn.prompt' && typeof entry['promptId'] === 'string') surviving.add(entry['promptId']);
+  }
+  for (const entry of removed) {
+    if (entry.type !== 'context.append_message') continue;
+    const { origin } = entry['message'] as ContextMessage;
+    if (origin?.kind !== 'injection') continue;
+    const owner = origin.ownerPromptId;
+    if (owner === undefined || surviving.has(owner) || priorPrompts?.has(owner)) tail.push(entry);
+  }
+}
+
+interface LoopCheckpoint {
+  readonly context: readonly ContextMessage[];
+  readonly profile?: ProfileBindingSnapshot;
+  readonly profileBound: boolean;
+  readonly settledTools?: readonly ToolDescription[];
+  readonly requestingStep?: LoopRecordedEvent;
+}
+
+function foldContext(records: readonly WireRecord[], base?: LoopCheckpoint): LoopCheckpoint {
+  let context: readonly ContextMessage[] = base === undefined ? [] : resetFold([...base.context]);
+  let profile = base?.profile;
+  let profileBound = base?.profileBound ?? false;
+  let settledTools = base?.settledTools;
+  let requestingStep = base?.requestingStep;
+  if (requestingStep !== undefined) context = foldLoopEvent(context, requestingStep, true);
+  for (const record of records) {
     switch (record.type) {
       case 'profile.bind':
         profile = reduceLoopProfileBind(profile, record as never);
@@ -200,8 +216,12 @@ export function restoreLoopJournal(records: readonly WireRecord[]): LoopJournalS
         break;
     }
   }
-  context = freeze(foldSettle(context), true);
-  const tools = settledTools;
+  return { context, profile, profileBound, settledTools, requestingStep };
+}
+
+function snapshotOf(state: LoopCheckpoint, nextTurnId: number): LoopJournalSnapshot {
+  const { profile, profileBound, settledTools: tools } = state;
+  const context = freeze(foldSettle(state.context), true);
   const systemPrompt = profile?.systemPrompt;
   return {
     profile,
@@ -217,9 +237,171 @@ export function restoreLoopJournal(records: readonly WireRecord[]): LoopJournalS
         context.map((message) => message.llmTiming === undefined ? message : { ...message, llmTiming: undefined }),
       ),
       inbox: { normal: [], notify: [], remind: [] },
-      nextTurnId: clock.nextTurnId,
+      nextTurnId,
     },
   };
+}
+
+function inputKey(input: unknown): string | undefined {
+  const json = JSON.stringify(input);
+  return json === undefined ? undefined : createHash('sha256').update(json).digest('base64');
+}
+
+function inputOrigin(origin: unknown) {
+  if (!isObject(origin)) return undefined;
+  return { kind: origin['kind'], trigger: origin['trigger'], phase: origin['phase'] };
+}
+
+function inputHeader(record: WireRecord): WireRecord {
+  return {
+    type: record.type,
+    promptId: record['promptId'],
+    messageId: record['messageId'],
+    origin: inputOrigin(record['origin']),
+    input: inputKey(record['input']),
+  };
+}
+
+export function createLoopProjection(lines: readonly WireLine[]) {
+  const source = new WireTurnClock();
+  const clock = new WireTurnClock();
+  const segments = new Map<number, number>();
+  let active: number | undefined;
+  const inputs: WireRecord[] = [];
+  const adjacentSteers = new Set<number>();
+  let previousVisible = false;
+  const priorPrompts = new Set<string>();
+  const tail: WireRecord[] = [];
+  let base: LoopCheckpoint | undefined;
+  let boundaryMessage: WireRecord | undefined;
+
+  function observe(record: WireRecord): void {
+    if (previousVisible && record.type === 'turn.steer') adjacentSteers.add(inputs.length);
+    previousVisible = isVisibleWireTurnAppend(record);
+    const explicit = record['turnId'];
+    const id = typeof explicit === 'number' && Number.isInteger(explicit) ? explicit : undefined;
+    switch (record.type) {
+      case 'turn.prompt':
+      case 'turn.steer': {
+        const steer = record.type === 'turn.steer';
+        const key = steer ? id ?? active : id;
+        const turnId = steer && key !== undefined && segments.has(key) ? source.assignSteer() : source.assignPrompt(key);
+        active = key ?? turnId;
+        segments.set(active, turnId);
+        clock.assignPrompt(turnId);
+        if (!isWireTurnClockOnly(record)) inputs.push(inputHeader(record));
+        return;
+      }
+      case 'turn.cancel':
+      case 'turn.ended': {
+        const key = id ?? active;
+        const segment = key === undefined ? undefined : segments.get(key);
+        const turnId = segment ?? id;
+        if (record.type === 'turn.ended') {
+          if (turnId !== undefined) {
+            source.observe(turnId);
+            clock.observe(turnId);
+          }
+          if (id === undefined || active === id) active = undefined;
+        } else if (record['target'] !== undefined && turnId !== undefined) {
+          source.cancelQueued(turnId);
+          clock.cancelQueued(turnId);
+        }
+        return;
+      }
+      case 'context.append_loop_event': {
+        const event = record['event'];
+        if (isObject(event) && typeof event['turnId'] === 'string' && event['type'] !== 'tool.result') {
+          const turnId = Number.parseInt(event['turnId'], 10);
+          if (Number.isInteger(turnId)) clock.observe(segments.get(turnId) ?? turnId);
+        }
+        return;
+      }
+      case 'context.append_message': {
+        const message = record['message'] as ContextMessage;
+        if (message.role === 'user') {
+          inputs.push({
+            type: record.type,
+            message: { role: 'user', id: message.id, origin: inputOrigin(message.origin), content: inputKey(message.content) },
+          });
+        }
+      }
+    }
+  }
+
+  function checkpoint(record: WireRecord): void {
+    const state = foldContext(tail, base);
+    for (const entry of tail) {
+      if (entry.type === 'turn.prompt' && typeof entry['promptId'] === 'string') priorPrompts.add(entry['promptId']);
+      if (entry.type !== 'context.append_message') continue;
+      const { role, id, origin } = entry['message'] as ContextMessage;
+      const ownerPromptId = origin?.kind === 'injection' ? origin.ownerPromptId : undefined;
+      boundaryMessage = { type: entry.type, message: { role, id, origin: { kind: origin?.kind, ownerPromptId } } };
+    }
+    base = record.type === 'context.clear'
+      ? { ...state, context: [], requestingStep: undefined }
+      : { ...state, context: applyContextCompactionRecord(
+          state.context, record as unknown as Parameters<typeof applyContextCompactionRecord>[1],
+        ) };
+    tail.length = 0;
+  }
+
+  function requiresReplay({ record }: WireLine): boolean {
+    if (record.type === 'turn.steer' && adjacentSteers.size > 0) {
+      const before = matchWireTurnInputRecords(inputs, true);
+      const after = matchWireTurnInputRecords([...inputs, inputHeader(record)], true);
+      return before.some(({ inputIndex, appendIndex }, i) => {
+        const adjacent = appendIndex + 1;
+        return adjacentSteers.has(adjacent) && (inputIndex === adjacent) !== (after[i]!.inputIndex === adjacent);
+      });
+    }
+    if (boundaryMessage === undefined || record.type !== 'context.undo') return false;
+    const count = record['count'];
+    if (typeof count !== 'number') return false;
+    return cutTurnUndo(wireLinesOf([boundaryMessage, ...tail]), new Set(), count).cut?.index === 0;
+  }
+
+  function apply(record: WireRecord): void {
+    switch (record.type) {
+      case 'context.clear':
+      case 'context.apply_compaction':
+        checkpoint(record);
+        return;
+      case 'turn.prompt':
+      case 'context.append_message':
+      case 'context.append_loop_event':
+      case 'context.undo':
+      case 'profile.bind':
+      case 'config.update':
+      case 'tools.set_active_tools':
+      case 'tools.reset_active_tools':
+      case 'tools.settled':
+        appendContextRecord(tail, record, priorPrompts);
+    }
+  }
+
+  function append(line: WireLine): void {
+    if (requiresReplay(line)) throw new Error(`${line.record.type} changes earlier history; replay the complete loop chain`);
+    const { record } = line;
+    const previousAppend = previousVisible;
+    observe(record);
+    if (record.type !== 'turn.steer') return apply(record);
+    const ids = record['promptIds'];
+    const prompt: WireRecord = {
+      type: 'turn.prompt', trigger: 'notify', origin: record['origin'], input: record['input'],
+      promptId: typeof record['messageId'] === 'string' ? record['messageId'] : Array.isArray(ids) ? ids[0] : undefined,
+    };
+    const move = previousAppend && matchWireTurnInputRecords(inputs, true).at(-1)?.inputIndex === inputs.length - 1;
+    tail.splice(tail.length - (move ? 1 : 0), 0, prompt);
+  }
+
+  for (const { record } of lines) observe(record);
+  const effective: WireRecord[] = [];
+  for (const record of normalizeLegacyTurnSteerRecords(lines.map((line) => line.record))) {
+    appendContextRecord(effective, record);
+  }
+  for (const record of effective) apply(record);
+  return { append, requiresReplay, snapshot: () => snapshotOf(foldContext(tail, base), clock.nextTurnId) };
 }
 
 function stepKey(turnId: number, step: number): string {

@@ -11,7 +11,7 @@ import { TurnEnded, TurnPrompt, TurnSteer } from '#/agent/loop/turnOps';
 import type { ReplayableStateMeta } from '#/state/state';
 import type { WireRecord } from '#/wire/record';
 import { WireTurnClock } from '#/wire/turnClock';
-import { activeChain, parseTree, type WireLine } from '#/wire/tree/tree';
+import { activeChain, AGENT_SWITCHED_TYPE, parseTree, type WireLine } from '#/wire/tree/tree';
 
 import {
   isUndoAnchorTurnPrompt,
@@ -81,82 +81,84 @@ export interface TurnUndoCutResult extends TurnUndoProjection {
 }
 
 export function projectActiveUndo(entries: readonly WireLine[]): TurnUndoProjection {
-  const tree = parseTree(entries, entries.at(-1)?.line ?? 0);
-  return projectTurnUndo(activeChain(entries, tree), tree.pairedLegacyUndoLines);
+  return createUndoProjection(entries).snapshot();
+}
+
+export function createUndoProjection(lines: readonly WireLine[]) {
+  const tree = parseTree(lines, lines.at(-1)?.line ?? 0);
+  return foldUndo(activeChain(lines, tree), tree.pairedLegacyUndoLines);
 }
 
 export function projectTurnUndo(
   records: readonly WireLine[],
   pairedLegacyUndoLines: ReadonlySet<number> = new Set(),
 ): TurnUndoProjection {
-  let anchors: TurnUndoAnchor[] = [];
+  return foldUndo(records, pairedLegacyUndoLines).snapshot();
+}
+
+type CutPosition = Pick<TurnUndoAnchor, 'cutIndex' | 'cutLine'>;
+
+function foldUndo(records: readonly WireLine[], pairedLegacyUndoLines: ReadonlySet<number>) {
+  const anchors: TurnUndoAnchor[] = [];
   let stoppedAtCompaction = false;
   const clock = new WireTurnClock();
-  for (let index = 0; index < records.length; index++) {
-    const { record, line } = records[index]!;
-    if (record.type === 'context.clear') {
-      anchors = [];
-      stoppedAtCompaction = false;
-      continue;
+  let length = 0;
+  const owned = new Map<string, CutPosition>();
+  let injections: { owner: string; start: CutPosition } | undefined;
+
+  function append({ record, line }: WireLine): void {
+    if (record.type === AGENT_SWITCHED_TYPE) throw new Error('Rebuild undo projection after branch switch');
+    const index = length++;
+    if (record.type === 'context.append_message') {
+      const message = asRecord(record['message']);
+      const origin = asRecord(message?.['origin']);
+      const id = message?.['role'] === 'user' ? message['id'] : undefined;
+      const owner = origin?.['kind'] === 'injection' ? origin['ownerPromptId'] : undefined;
+      const here = { cutIndex: index, cutLine: line - 1 };
+      const userStart = typeof id === 'string' ? owned.get(id) ?? here : undefined;
+      const start = injections !== undefined && injections.owner === owner ? injections.start : here;
+      owned.clear();
+      if (typeof id === 'string' && userStart !== undefined) owned.set(id, userStart);
+      if (typeof owner === 'string') owned.set(owner, start);
+      injections = typeof owner === 'string' && owner !== id ? { owner, start } : undefined;
+      return;
     }
-    if (record.type === 'context.apply_compaction') {
-      anchors = [];
-      stoppedAtCompaction = true;
-      continue;
+    if (record.type === 'context.clear' || record.type === 'context.apply_compaction') {
+      anchors.length = 0;
+      stoppedAtCompaction = record.type === 'context.apply_compaction';
+      return;
     }
     if (record.type === 'context.undo') {
-      if (pairedLegacyUndoLines.has(line)) continue;
+      if (pairedLegacyUndoLines.has(line)) return;
       const count = record['count'];
-      if (typeof count !== 'number' || !isValidUndoCount(count) || count > anchors.length) continue;
-      anchors = anchors.slice(0, anchors.length - count);
-      continue;
+      if (typeof count === 'number' && isValidUndoCount(count) && count <= anchors.length) anchors.length -= count;
+      return;
     }
     if (record.type === 'turn.cancel') {
       const turnId = record['turnId'];
       if (record['target'] !== undefined && typeof turnId === 'number') clock.cancelQueued(turnId);
-      continue;
+      return;
     }
-    if (record.type === 'turn.steer') {
-      const turnId = clock.assignSteer();
-      const promptIds = record['promptIds'];
-      const promptId = typeof record['messageId'] === 'string'
-        ? record['messageId']
-        : Array.isArray(promptIds) && typeof promptIds[0] === 'string' ? promptIds[0] : undefined;
-      const prompt = {
-        origin: record['origin'] as PromptOrigin | undefined,
-        trigger: 'notify' as const,
-        input: Array.isArray(record['input']) ? record['input'] as readonly ContentPart[] : [],
-        promptId,
-      };
-      if (!isUndoAnchorTurnPrompt(prompt)) continue;
-      const cutIndex = promptOwnedRecordStart(records, index, promptId);
-      anchors.push({
-        turnId,
-        promptId,
-        origin: prompt.origin,
-        input: prompt.input,
-        cutIndex,
-        cutLine: records[cutIndex]!.line - 1,
-      });
-      continue;
-    }
-    if (record.type !== 'turn.prompt') continue;
+    if (record.type !== 'turn.prompt' && record.type !== 'turn.steer') return;
     const explicitTurnId = record['turnId'];
-    const turnId = clock.assignPrompt(typeof explicitTurnId === 'number' ? explicitTurnId : undefined);
+    const turnId = record.type === 'turn.steer'
+      ? clock.assignSteer()
+      : clock.assignPrompt(typeof explicitTurnId === 'number' ? explicitTurnId : undefined);
     const prompt = turnPromptInput(record);
-    if (!isUndoAnchorTurnPrompt(prompt)) continue;
+    if (!isUndoAnchorTurnPrompt(prompt)) return;
     const promptId = prompt.promptId;
-    const cutIndex = promptOwnedRecordStart(records, index, promptId);
+    const start = promptId === undefined ? undefined : owned.get(promptId);
     anchors.push({
       turnId,
       promptId,
       origin: prompt.origin,
       input: prompt.input ?? [],
-      cutIndex,
-      cutLine: records[cutIndex]!.line - 1,
+      cutIndex: start?.cutIndex ?? index,
+      cutLine: start?.cutLine ?? line - 1,
     });
   }
-  return { anchors, stoppedAtCompaction };
+  for (const line of records) append(line);
+  return { append, snapshot: (): TurnUndoProjection => ({ anchors: anchors.slice(), stoppedAtCompaction }) };
 }
 
 export function cutTurnUndo(
@@ -184,38 +186,19 @@ export function wireLinesOf(records: readonly WireRecord[]): WireLine[] {
 
 function turnPromptInput(record: WireRecord): TurnPromptAnchorInput {
   const origin = record['origin'];
-  const trigger = record['trigger'];
+  const steer = record.type === 'turn.steer';
+  const trigger = steer ? 'notify' : record['trigger'];
   const input = record['input'];
-  const promptId = record['promptId'];
+  const promptIds = record['promptIds'];
+  const promptId = !steer ? record['promptId'] : typeof record['messageId'] === 'string'
+    ? record['messageId']
+    : Array.isArray(promptIds) ? promptIds[0] : undefined;
   return {
     origin: origin as PromptOrigin | undefined,
     trigger: trigger as TurnTrigger | undefined,
     input: Array.isArray(input) ? input as readonly ContentPart[] : [],
     promptId: typeof promptId === 'string' ? promptId : undefined,
   };
-}
-
-function promptOwnedRecordStart(
-  records: readonly WireLine[],
-  index: number,
-  promptId: string | undefined,
-): number {
-  if (promptId === undefined) return index;
-  let start = index;
-  let includedInjection = false;
-  for (let cursor = index - 1; cursor >= 0; cursor--) {
-    const record = records[cursor]!.record;
-    if (record.type !== 'context.append_message') continue;
-    const message = asRecord(record['message']);
-    const origin = asRecord(message?.['origin']);
-    const ownedMessage = message?.['id'] === promptId && message['role'] === 'user';
-    const ownedInjection = origin?.['kind'] === 'injection' && origin['ownerPromptId'] === promptId;
-    if (ownedMessage && includedInjection) break;
-    if (!ownedMessage && !ownedInjection) break;
-    start = cursor;
-    includedInjection ||= ownedInjection;
-  }
-  return start;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
