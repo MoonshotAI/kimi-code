@@ -105,6 +105,9 @@ export async function startUtilityEngine(options: UtilityEngineOptions): Promise
   let stopping = false;
   let goneReason: string | undefined;
   const exitEmitter = new Emitter<UtilityEngineExit>();
+  child.on('error', (type, location) => {
+    log.error(`[kimi-desktop] engine process error: type=${type} location=${location}`);
+  });
   const exited = new Promise<number>((resolve) => child.once('exit', resolve));
   const onGone = (_event: Electron.Event, details: Electron.Details): void => {
     if (details.type !== 'Utility' || details.name !== ENGINE_SERVICE_NAME) return;

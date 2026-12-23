@@ -193,6 +193,16 @@ describe('startUtilityEngine', () => {
     await vi.waitFor(() => expect(exits).toEqual([{ code: 0, reason: 'clean-exit', expected: true }]));
   });
 
+  it('logs a fatal engine error and keeps running until the engine exits', async () => {
+    spawnEngine(async () => fakeEngine([]));
+    const engine = await startUtilityEngine(options());
+
+    child.emit('error', 'FatalError', 'Reached heap limit', '{}');
+
+    expect(logMock.error).toHaveBeenCalledWith('[kimi-desktop] engine process error: type=FatalError location=Reached heap limit');
+    await expect(engine.sessionCount()).resolves.toBe(0);
+  });
+
   it('reports a start failure when the engine exits before it is ready', async () => {
     spawnEngine(() => new Promise(() => {}));
     const starting = startUtilityEngine(options());

@@ -1,7 +1,7 @@
 import type { IDisposable } from '@moonshot-ai/agent-core-v2';
 import { Disposable } from '@moonshot-ai/agent-core-v2/_base/di/lifecycle';
 import { Emitter, type Event } from '@moonshot-ai/agent-core-v2/_base/event';
-import { killProcessTree, killProcessTreeSync } from '@moonshot-ai/agent-core-v2/os/backends/node-local/processTree';
+import { killRecordedProcessTree, killRecordedProcessTreeSync } from '@moonshot-ai/agent-core-v2/os/backends/node-local/processTree';
 import type { ProcessTree } from '@moonshot-ai/agent-core-v2/os/interface/processTree';
 
 import type { HostBrowserRunRequest, HostBrowserSubagentState } from '../../engine/browser/browser-host-contract';
@@ -21,8 +21,8 @@ export class TrackedProcessMirror {
   readonly onDidChange: Event<void> = this.changed.event;
 
   constructor(
-    private readonly killSync: (tree: ProcessTree) => void = killProcessTreeSync,
-    private readonly kill: (tree: ProcessTree) => Promise<void> = killProcessTree,
+    private readonly killSync: (tree: ProcessTree) => void = killRecordedProcessTreeSync,
+    private readonly kill: (tree: ProcessTree) => Promise<void> = killRecordedProcessTree,
   ) {}
 
   update(processes: readonly ProcessTree[]): void {
@@ -117,7 +117,7 @@ export function serveMainBridge(port: RpcPort, deps: MainBridgeDeps, processes =
       serverLog: (payload) => deps.serverLog(payload),
       trackedProcesses: (tracked) => processes.update(tracked),
     },
-  });
+  }, (error) => deps.log.error('engine bridge handler failed', error));
   const availability = browser.onDidChangeAvailability(() => engine.notify('browserAvailability', browser.control.enabled()));
   engine.onDidClose(() => {
     availability.dispose();

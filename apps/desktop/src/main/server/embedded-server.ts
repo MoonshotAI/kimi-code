@@ -12,6 +12,7 @@ import { desktopServerSecret } from './server-auth';
 import { resolveEngineProcessMode } from './engine-mode';
 import { startUtilityEngine } from './engine-process';
 import { startSupervisedEngine, type SupervisedEngine } from './engine-supervisor';
+import { installMainEnvProxy } from './env-proxy';
 import type { EngineProcessMode } from './engine-mode';
 import { trackDesktopEvent } from '../diagnostics/track';
 import { wireDesktopTelemetry } from '../diagnostics/telemetry';
@@ -81,7 +82,7 @@ export async function startDesktopServer(
   let supervised: SupervisedEngine | undefined;
   try {
     if (mode === 'utility') {
-      supervised = await startSupervisedEngine({
+      [supervised] = await Promise.all([startSupervisedEngine({
         start: ({ port, keptBrowserSessions }) => startUtilityEngine({
           info,
           authSecret: desktopServerSecret(),
@@ -98,7 +99,7 @@ export async function startDesktopServer(
           return workingSetKb === undefined ? undefined : workingSetKb * 1024;
         },
         log,
-      });
+      }), installMainEnvProxy()]);
       engine = supervised;
     } else {
       engine = await startInlineEngine({
