@@ -3,7 +3,7 @@ import { createRenderer, defineComponent, nextTick, reactive, ref, ssrContextKey
 import { expect, it, vi } from 'vitest';
 import PanelTabBar from '../../src/renderer/components/panel/PanelTabBar.vue';
 
-vi.mock('@moonshot-ai/app-client/composables', async () => ({ useIsMobile: () => ref(false), usePanelTabDrag: (await import('../../../../packages/app-client/src/composables/usePanelTabDrag')).usePanelTabDrag }));
+vi.mock('@moonshot-ai/app-client/composables', async () => ({ useIsMobile: () => ref(false), usePlugins: () => ({ state: reactive({ installed: [], uiPluginsEnabled: false }), setEnabled: vi.fn() }), usePanelTabDrag: (await import('../../../../packages/app-client/src/composables/usePanelTabDrag')).usePanelTabDrag }));
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }));
 vi.mock('../../src/renderer/composables/useShortcuts', () => ({ resolvedBindingKeys: () => [] }));
 vi.mock('../../src/renderer/lib/browserOverlayMenu', () => ({ registerBrowserOverlayMenu: () => ({ open: ref(false), show: vi.fn(), close: vi.fn(), dispose: vi.fn() }) }));

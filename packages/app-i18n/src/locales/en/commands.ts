@@ -3,6 +3,7 @@ export default {
   plan: { desc: 'Toggle plan mode on/off' },
   swarm: { desc: 'Toggle swarm mode; /swarm <task> runs a task in swarm' },
   tower: { desc: 'Toggle tower mode; /tower <base-branch> turns it on with a base branch' },
+  pluginDev: { desc: 'Toggle Plugin Dev mode (scaffold, validate, reload, and debug extensions)' },
   goal: { desc: "Create/control a goal: /goal <objective>, /goal pause{'|'}resume{'|'}cancel" },
   btw: { desc: 'Side chat: /btw <question> asks a forked side session', argHint: '[question]' },
   compact: { desc: 'Compact the conversation history', argHint: '[instructions]', requiresSession: 'Open a session to compact its history' },
