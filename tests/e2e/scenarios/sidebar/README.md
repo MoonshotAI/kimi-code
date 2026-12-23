@@ -15,6 +15,8 @@
 | `flat-list-stays-flat-while-opening-conversations` | 改成平铺列表后，从搜索打开会话、重启，列表都保持平铺；改回分组后会话一个不少 | #6818 | 守住 #5258 |
 | `folded-project-stays-folded-until-its-conversation-is-opened` | 收起的项目重启后仍收起；从搜索打开它的会话时自动展开 | #6818 | 契约 |
 | `pinned-conversations-keep-the-order-the-user-drags` | 把置顶会话拖到最前面和最后一位，重启后顺序保持 | #6818 | 契约 |
+| `project-chosen-in-a-new-conversation-is-the-one-it-works-in` | 新会话还没发消息时换一个项目，命令在换过去的项目里执行 | 改坏代码试验：换项目点了没反应没有测试发现 | 契约。造景：两个项目各有同名文件、内容不同 |
+| `project-with-several-folders-keeps-them-all` | 新建项目时一次选三个文件夹，文件树能切到每一个并看到各自的文件；重启后还在 | 改坏代码试验：只留下第一个没有测试发现 | 契约。造景：三个文件夹有同名文件、内容不同 |
 | `new-conversations-work-in-the-folder-of-their-project` | 两个项目各用自己的加号新建会话，命令在各自的文件夹里执行；重启后回到先前的会话，仍在原来的文件夹里 | #6818 | 契约：不会在别的项目里动手。只在 Web 跑：Desktop 用系统的文件夹选择框 |
 | `new-session-stays-in-the-project-the-user-is-in` | 有两个项目时点 New Session，会话开在用户当前所在的项目里；切到另一个项目的会话再点，就开在那个项目里 | #6818 | 契约：命令不会在别的项目里执行。只在 Web 跑，原因同上 |
 | `older-conversations-come-up-after-one-is-continued` | 继续了列表里最后一个会话之后，点「Show more」仍能列出更早的会话并打开 | #6818 | 契约。造景：7 个会话，刚好超过默认显示的 5 个。#6762 要 50 个以上会话才出现，由 `packages/app-client/test/session-list-paging.test.ts` 守住 |

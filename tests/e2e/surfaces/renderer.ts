@@ -50,6 +50,7 @@ import {
   type SignInEnding,
   type PermissionMode,
   type GoalAction,
+  type GoalControl,
   type GoalState,
   type InstallPluginOptions,
   type PlanModeState,
@@ -268,6 +269,8 @@ const CLOSE_TERMINAL = 'Close terminal';
 const CLOSE_RUNNING_TERMINALS = 'Close running terminals?';
 const TERMINAL_CLOSE_CHOICES: { readonly [A in TerminalCloseAnswer]: string } = { cancel: 'Cancel', terminate: 'Terminate and close' };
 const ADD_TO_CHAT = 'Add to chat';
+const COMMENT = 'Comment';
+const SWITCH_PROJECT = 'Switch project';
 const BROWSER_OVERLAY = 'app://renderer/browser-overlay.html';
 const BROWSER_REGION = 'Browser';
 const SITE_INFORMATION = 'Site information';
@@ -801,6 +804,28 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     this.steered = [];
   }
 
+  async commentOnReply(word: string, comment: string): Promise<void> {
+    const verb = 'commentOnReply()';
+    if (!(await this.idle())) throw new Error(`${verb} needs an idle product.`);
+    await this.assertEmptyInput(verb);
+    const target = this.replies().getByText(word, { exact: true });
+    if ((await target.count()) !== 1) throw new Error(`${verb} needs one matching reply paragraph.`);
+    await target.dblclick({ position: { x: 5, y: 8 }, timeout: TIMEOUTS.wait });
+    await this.press(verb, COMMENT, this.page.getByRole('menuitem', { name: COMMENT, exact: true }));
+    const box = this.page.getByRole('dialog', { name: COMMENT, exact: true });
+    await this.press(verb, 'the comment box', box.getByRole('textbox'));
+    await this.page.keyboard.type(comment);
+    await this.press(verb, ADD_TO_CHAT, box.getByRole('button', { name: startingWith(ADD_TO_CHAT) }));
+    await this.wait(`the message input to quote ${JSON.stringify(word)}`, async () => ((await this.composer().locator('.quote-pill').filter({ hasText: word }).count()) === 1 ? true : undefined));
+    const before = await this.conversationSize();
+    await this.focusComposer(verb);
+    await this.pressSend();
+    await this.wait(`the message that quotes ${JSON.stringify(word)} to appear in the conversation`, async () =>
+      (await this.conversationSize()) > before && (await this.userRows().last().locator('.quote-pill').filter({ hasText: word }).isVisible()) && (await this.composerText()) === '' ? true : undefined,
+    );
+    this.steered = [];
+  }
+
   async cancelBusySend(): Promise<void> {
     const held = this.inUse;
     if (!held) throw new Error('cancelBusySend() needs sendWhileInUse() first.');
@@ -1056,6 +1081,26 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.page.keyboard.type(text);
     await this.page.keyboard.press('Enter');
     await this.waitForSteer('steer()', latest, text);
+  }
+
+  async steerOffline(text: string): Promise<void> {
+    const verb = 'steerOffline()';
+    await this.assertTurnRunning(verb);
+    await this.assertEmptyInput(verb);
+    const latest = await this.latestUserPosition();
+    const failures = this.notices(CANNOT_CONNECT).filter({ hasText: NO_SERVICE });
+    const earlier = await failures.count();
+    await this.typeMessage(verb, text);
+    await this.page.context().setOffline(true);
+    try {
+      await this.page.keyboard.press('Enter');
+      await this.wait(`a ${JSON.stringify(CANNOT_CONNECT)} notice about ${JSON.stringify(text)}`, async () => ((await failures.count()) > earlier ? true : undefined));
+      await this.wait(`${JSON.stringify(text)} to leave the conversation and come back to the message input`, async () =>
+        (await this.userMessages(latest + 1, text).count()) === 0 && (await this.composerText()) === text ? true : undefined,
+      );
+    } finally {
+      await this.page.context().setOffline(false);
+    }
   }
 
   async expectComposerLayout(): Promise<void> {
@@ -2364,9 +2409,19 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     }
   }
 
-  async controlGoal(action: GoalAction): Promise<void> {
+  async controlGoal(action: GoalAction, by: GoalControl = 'button'): Promise<void> {
     const before = await this.goalPillName();
     if (before === undefined) throw new Error(`controlGoal() found no goal to ${action}.\n${await this.describe()}`);
+    if (by === 'command') {
+      await this.assertEmptyInput('controlGoal()');
+      await this.typeMessage('controlGoal()', `/goal ${action}`);
+      await this.page.keyboard.press('Enter');
+      await this.wait(`the goal pill to stop reading ${JSON.stringify(before)} and the command to leave the message input`, async () =>
+        (await this.goalPillName()) !== before && (await this.composerText()) === '' ? true : undefined,
+      );
+      if (action === 'pause') await this.expectGoal('paused');
+      return;
+    }
     const panel = this.page.locator(`${GOAL_PANEL}${SHOWN}`);
     if (!(await panel.isVisible())) await this.press('controlGoal()', `the ${JSON.stringify(before)} pill`, this.goalPill());
     await this.wait('the goal panel to open', async () => ((await panel.isVisible()) ? true : undefined));
@@ -3018,8 +3073,9 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.createProject('addWorkspace()', this.workspace);
   }
 
-  private async createProject(verb: string, folder: string): Promise<void> {
+  private async createProject(verb: string, folder: string, ...more: readonly string[]): Promise<void> {
     const name = basename(folder);
+    const folders = [folder, ...more];
     const dialog = this.page.getByRole('dialog', { name: NEW_PROJECT_DIALOG });
     await this.press(verb, ADD_FOLDERS, dialog.getByRole('button', { name: ADD_FOLDERS, exact: true }));
     const picker = this.page.getByRole('dialog', { name: ADD_PROJECT_DIALOG });
@@ -3028,16 +3084,19 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.wait(`${ADD_PROJECT_DIALOG} to open its first folder`, async () =>
       (await path.inputValue({ timeout: TIMEOUTS.wait }).catch(() => '')) !== '' && (await picker.getByText(LOADING_FOLDERS, { exact: true }).count()) === 0 ? true : undefined,
     );
-    try {
-      await path.fill(folder, { timeout: TIMEOUTS.wait });
-    } catch (cause) {
-      throw new Error(`${verb} could not type the folder into ${ADD_PROJECT_DIALOG}: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
+    for (const one of folders) {
+      try {
+        await path.fill(one, { timeout: TIMEOUTS.wait });
+      } catch (cause) {
+        throw new Error(`${verb} could not type the folder into ${ADD_PROJECT_DIALOG}: ${reasonOf(cause)}\n${await this.describe()}`, { cause });
+      }
+      await this.wait(`${ADD_PROJECT_DIALOG} to accept the typed folder`, async () =>
+        (await path.inputValue({ timeout: TIMEOUTS.wait }).catch(() => '')) === one && (await add.isVisible()) ? true : undefined,
+      );
+      await this.press(verb, 'Add', add);
     }
-    await this.wait(`${ADD_PROJECT_DIALOG} to accept the typed folder`, async () =>
-      (await path.inputValue({ timeout: TIMEOUTS.wait }).catch(() => '')) === folder && (await add.isVisible()) ? true : undefined,
-    );
-    await this.press(verb, 'Add', add);
-    await this.press(verb, ADD_ONE_FOLDER, picker.getByRole('button', { name: ADD_ONE_FOLDER, exact: true }));
+    const addAll = folders.length === 1 ? ADD_ONE_FOLDER : `Add folders (${String(folders.length)})`;
+    await this.press(verb, addAll, picker.getByRole('button', { name: addAll, exact: true }));
     await this.wait(`${ADD_PROJECT_DIALOG} to hand the folder to ${NEW_PROJECT_DIALOG}`, async () => ((await picker.count()) === 0 ? true : undefined));
     await this.press(verb, 'Create', dialog.getByRole('button', { name: 'Create', exact: true }));
     await this.wait(`the sidebar to list the project ${JSON.stringify(name)}`, async () => ((await this.projectGroup(name).count()) === 1 && !(await dialog.isVisible()) ? true : undefined));
@@ -4828,11 +4887,25 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     }
   }
 
-  async newProject(folder: string): Promise<void> {
+  async newProject(folder: string, ...more: readonly string[]): Promise<void> {
     const verb = 'newProject()';
     if ((await this.projectGroup(folder).count()) > 0) throw new Error(`${verb} found the project ${JSON.stringify(folder)} already in the sidebar.\n${await this.describe()}`);
     await this.press(verb, NEW_PROJECT, this.sidebar().getByRole('button', { name: NEW_PROJECT, exact: true }));
-    await this.createProject(verb, join(this.workspace, folder));
+    await this.createProject(verb, join(this.workspace, folder), ...more.map((one) => join(this.workspace, one)));
+  }
+
+  async chooseDraftProject(project: string): Promise<void> {
+    const verb = 'chooseDraftProject()';
+    if ((await this.conversationSize()) !== 0) throw new Error(`${verb} needs a new, empty conversation; the project of a conversation that has messages is fixed.\n${await this.describe()}`);
+    const chosen = this.page.locator(`button.ws-chip${SHOWN}`);
+    const current = (await chosen.innerText({ timeout: TIMEOUTS.wait })).trim();
+    if (current === project) throw new Error(`${verb} asked for ${JSON.stringify(project)}, but the new conversation is already in that project.\n${await this.describe()}`);
+    await this.press(verb, `the project button ${JSON.stringify(current)}`, chosen);
+    const projects = this.page.getByRole('dialog', { name: SWITCH_PROJECT, exact: true });
+    await this.press(verb, project, projects.getByRole('option').filter({ has: this.page.getByText(project, { exact: true }) }));
+    await this.wait(`the new conversation to be in the project ${JSON.stringify(project)}`, async () =>
+      !(await projects.isVisible()) && (await chosen.innerText({ timeout: TIMEOUTS.wait })).trim() === project && (await this.emptyConversationReady()) ? true : undefined,
+    );
   }
 
   async newSessionIn(project: string): Promise<void> {
@@ -5172,6 +5245,21 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.press(verb, `the file link ${JSON.stringify(link)}`, shown);
     const lines = this.page.getByRole('complementary', { name: DETAIL_PANEL }).locator('[data-line] .hl-text:visible');
     await this.wait(`the file behind ${JSON.stringify(link)} to open beside the conversation with the line ${JSON.stringify(line)}`, async () => ((await lines.allInnerTexts()).includes(line) ? true : undefined));
+  }
+
+  async openSentAttachment(name: string, line: string): Promise<void> {
+    const verb = 'openSentAttachment()';
+    const sent = this.userRows().locator(`[data-attachment-name=${quoted(name)}]`);
+    if ((await sent.count()) !== 1) throw new Error(`${verb} needs one attachment ${JSON.stringify(name)} in the sent messages, but found ${String(await sent.count())}.\n${await this.describe()}`);
+    const opened = this.page.waitForEvent('popup', { timeout: TIMEOUTS.wait }).catch((cause: unknown) => reasonOf(cause));
+    await this.press(verb, `the attachment ${JSON.stringify(name)}`, sent);
+    const file = await opened;
+    if (typeof file === 'string') throw new Error(`${verb} pressed the attachment ${JSON.stringify(name)}, but nothing opened: ${file}\n${await this.describe()}`);
+    try {
+      await this.wait(`the opened attachment to show ${JSON.stringify(line)}`, async () => ((await file.locator('body').innerText({ timeout: TIMEOUTS.wait }).catch(() => '')).includes(line) ? true : undefined));
+    } finally {
+      await file.close();
+    }
   }
 
   private async followApproval(other: RendererSurface, answer: () => Promise<void>): Promise<void> {
