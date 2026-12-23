@@ -2,12 +2,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ManagedQuota } from '../src/api/types';
 import {
   MAX_USER_LEVEL,
+  extractQuotaResetPercent,
   formatQuotaLabel,
+  formatQuotaResetCardRowTitle,
+  formatQuotaResetTimestamp,
   formatResetAt,
   isCodeMembershipPlan,
   isFreePlan,
+  isQuotaResetBusinessErrorCode,
   moneyParts,
   monthlyBreakdown,
+  quotaResetApiLanguage,
   quotaUsageRows,
   shouldShowUpgrade,
   usagePercent,
@@ -20,17 +25,24 @@ const zhStrings: Record<string, string> = {
   'settings.planUsage.monthlyLimit': '每月上限',
   'settings.planUsage.resetsIn': '{duration}后重置',
   'settings.planUsage.resetDone': '已重置',
-  'settings.planUsage.durationDay': '{n} 天',
-  'settings.planUsage.durationHour': '{n} 小时',
-  'settings.planUsage.durationMinute': '{n} 分钟',
-  'settings.planUsage.durationSecond': '{n} 秒',
+  'settings.quotaReset.defaultCardName': '额度重置卡',
 };
 
-function t(key: string, params?: Record<string, unknown>): string {
-  let out = zhStrings[key] ?? key;
-  for (const [k, v] of Object.entries(params ?? {})) out = out.replace(`{${k}}`, String(v));
-  return out;
+const enStrings: Record<string, string> = {
+  'settings.planUsage.resetsIn': 'resets in {duration}',
+  'settings.planUsage.resetDone': 'reset',
+};
+
+function makeT(strings: Record<string, string>) {
+  return (key: string, params?: Record<string, unknown>): string => {
+    let out = strings[key] ?? key;
+    for (const [k, v] of Object.entries(params ?? {})) out = out.replace(`{${k}}`, String(v));
+    return out;
+  };
 }
+
+const t = makeT(zhStrings);
+const tEn = makeT(enStrings);
 
 function quota(partial: Partial<ManagedQuota>): ManagedQuota {
   return { usages: {}, extraUsage: null, ...partial };
@@ -114,11 +126,18 @@ describe('formatResetAt', () => {
     return new Date(NOW + ms).toISOString();
   }
 
-  it('breaks the remaining time down like the TUI duration format', () => {
-    expect(formatResetAt(after((5 * 86400 + 12 * 3600 + 57 * 60) * 1000), t)).toBe('5 天 12 小时 57 分钟后重置');
-    expect(formatResetAt(after((3 * 3600 + 8 * 60) * 1000), t)).toBe('3 小时 8 分钟后重置');
-    expect(formatResetAt(after(30 * 60 * 1000), t)).toBe('30 分钟后重置');
-    expect(formatResetAt(after(45 * 1000), t)).toBe('45 秒后重置');
+  it('formats the remaining time to minute precision without omitting zero units', () => {
+    expect(formatResetAt(after((3 * 86400 + 4 * 60) * 1000), t, 'zh')).toBe('3 天 0 小时 4 分钟后重置');
+    expect(formatResetAt(after((3 * 86400 + 4 * 60) * 1000), tEn, 'en')).toBe('resets in 3d 0h 4m');
+    expect(formatResetAt(after((1 * 86400 + 2 * 3600 + 10 * 60) * 1000), t, 'zh')).toBe('1 天 2 小时 10 分钟后重置');
+    expect(formatResetAt(after((1 * 86400 + 2 * 3600 + 10 * 60) * 1000), tEn, 'en')).toBe('resets in 1d 2h 10m');
+    expect(formatResetAt(after(4 * 3600 * 1000), t, 'zh')).toBe('4 小时 0 分钟后重置');
+    expect(formatResetAt(after(4 * 3600 * 1000), tEn, 'en')).toBe('resets in 4h 0m');
+    expect(formatResetAt(after((4 * 3600 + 32 * 60) * 1000), t, 'zh')).toBe('4 小时 32 分钟后重置');
+    expect(formatResetAt(after(30 * 60 * 1000), t, 'zh')).toBe('30 分钟后重置');
+    expect(formatResetAt(after((30 * 60 + 45) * 1000), t, 'zh')).toBe('30 分钟后重置');
+    expect(formatResetAt(after((30 * 60 + 45) * 1000), tEn, 'en')).toBe('resets in 30m');
+    expect(formatResetAt(after(45 * 1000), tEn, 'en')).toBe('resets in 45s');
   });
 
   it('reads an already-passed timestamp as reset', () => {
@@ -198,5 +217,31 @@ describe('moneyParts', () => {
     expect(moneyParts(325, 'CNY')).toEqual({ symbol: '¥', number: '3.25' });
     expect(moneyParts(1000, 'USD')).toEqual({ symbol: '$', number: '10.00' });
     expect(moneyParts(250, 'EUR')).toEqual({ symbol: '', number: '2.50 EUR' });
+  });
+});
+
+describe('quota reset card helpers', () => {
+  it('extracts card percentage and returns verbatim card_name with a fallback', () => {
+    expect(extractQuotaResetPercent('额度重置卡 · 25%')).toBe('25%');
+    expect(extractQuotaResetPercent('Quota Reset Card · 12.5%')).toBe('12.5%');
+    expect(extractQuotaResetPercent('额度重置卡')).toBeNull();
+    expect(formatQuotaResetCardRowTitle('额度重置卡 · 25%', t)).toBe('额度重置卡 · 25%');
+    expect(formatQuotaResetCardRowTitle('Credit Reset Card · 11%', t)).toBe('Credit Reset Card · 11%');
+    expect(formatQuotaResetCardRowTitle('   ', t)).toBe('额度重置卡');
+  });
+
+  it('formats valid timestamps as YYYY/MM/DD HH:mm and ignores invalid strings', () => {
+    const localDate = new Date(2026, 11, 20, 23, 59, 0);
+    expect(formatQuotaResetTimestamp(localDate.toISOString())).toBe('2026/12/20 23:59');
+    expect(formatQuotaResetTimestamp('invalid-date')).toBe('');
+  });
+
+  it('maps UI locales to X-Language values and recognizes quota reset business error codes', () => {
+    expect(quotaResetApiLanguage('zh')).toBe('zh-CN');
+    expect(quotaResetApiLanguage('zh-CN')).toBe('zh-CN');
+    expect(quotaResetApiLanguage('en')).toBe('en-US');
+    expect(isQuotaResetBusinessErrorCode('REASON_QUOTA_RESET_CARD_USED')).toBe(true);
+    expect(isQuotaResetBusinessErrorCode('invalid_request_error')).toBe(false);
+    expect(isQuotaResetBusinessErrorCode(undefined)).toBe(false);
   });
 });

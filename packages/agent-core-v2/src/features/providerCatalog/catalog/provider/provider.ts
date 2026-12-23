@@ -23,10 +23,19 @@ export interface ProviderConfig {
   apiKeyEnv?: string;
   oauth?: OAuthRef;
   env?: Record<string, string>;
-  source?: Record<string, unknown>;
+  registry?: string;
 }
 
 export type ProvidersSection = Record<string, ProviderConfig>;
+
+export interface ProviderRegistryConfig {
+  url: string;
+  apiKey?: string;
+  apiKeyEnv?: string;
+  exclude?: string[];
+}
+
+export type ProviderRegistriesSection = Record<string, ProviderRegistryConfig>;
 
 export interface ProvidersChangedEvent {
   readonly added: readonly string[];

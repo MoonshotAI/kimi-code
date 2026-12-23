@@ -61,6 +61,7 @@ function observeHistory(
     };
   }
   if (record.type === 'turn.ended') {
+    if ('promptIds' in record && Array.isArray(record.promptIds)) return history;
     const origin = history.currentOrigin;
     return {
       ...history,

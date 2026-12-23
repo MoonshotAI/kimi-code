@@ -30,7 +30,6 @@ import {
   followSessionLifecycles,
   getLiveSessionById,
   getOrRestoreAgent,
-  interactions,
   programForSession,
   reloadOnStale,
   reloadProgramForSession,
@@ -61,6 +60,7 @@ import { SessionMetaUpdated } from '@moonshot-ai/agent-core-v2/session/sessionMe
 import { sessionWorkDir } from '@moonshot-ai/agent-core-v2/session/workspaceContext/workspaceRoots';
 import { ErrorCode } from '../protocol/error-codes';
 import { listPendingInteractions } from '../services/conversation/interactionWire';
+import { watchSessionStopPoint } from '../services/sessionWait/sessionStopPoint';
 import type { PendingInteraction } from '../protocol/interaction';
 import type { ConversationService } from '../services/conversation/conversationService';
 import { deleteSessionRequestSchema } from '../protocol/rest-worktree';
@@ -163,6 +163,7 @@ const sessionActionRequestSchema = z.preprocess(
     metadata: z.record(z.string(), z.unknown()).optional(),
     turn_index: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
     instruction: z.string().optional(),
+    prompt_id: z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/).optional(),
     turn_id: z.string().min(1).optional(),
     agent_id: z.string().min(1).optional(),
     include_background: z.boolean().optional(),
@@ -678,7 +679,6 @@ async function readWaitSnapshot(
 ): Promise<{
   session: Session;
   pendingInteractions: PendingInteraction[];
-  settled: boolean;
   live: ISessionScopeHandle | undefined;
 }> {
   const live = getLiveSessionById(core.accessor, id);
@@ -705,11 +705,7 @@ async function readWaitSnapshot(
     pendingInteractions.length > 0 && baseSession.pending_interaction === 'none'
       ? { ...baseSession, pending_interaction: pendingInteractions[0]!.kind }
       : baseSession;
-  const settled =
-    session.activity !== 'turn' ||
-    session.pending_interaction !== 'none' ||
-    pendingInteractions.length > 0;
-  return { session, pendingInteractions, settled, live };
+  return { session, pendingInteractions, live };
 }
 
 async function persistSessionWrites(live: ISessionScopeHandle | undefined): Promise<void> {
@@ -726,128 +722,114 @@ async function waitSessionAction(
 ): Promise<void> {
   const { core, req, reply, id, body } = ctx;
   const timeoutMs = body.timeout_ms ?? DEFAULT_SESSION_WAIT_TIMEOUT_MS;
-  const initial = await readWaitSnapshot(core, id);
-  if (initial.settled) {
-    await persistSessionWrites(initial.live);
-    reply.send(
-      okEnvelope(
-        {
-          session: initial.session,
-          pending_interactions: initial.pendingInteractions,
-          timed_out: false,
-        },
-        req.id,
-      ),
-    );
-    return;
-  }
-  if (timeoutMs === 0 || initial.live === undefined) {
-    reply.send(
-      okEnvelope(
-        {
-          session: initial.session,
-          pending_interactions: initial.pendingInteractions,
-          timed_out: initial.live !== undefined,
-        },
-        req.id,
-      ),
-    );
-    return;
-  }
-
-  const liveHandle = initial.live;
-  const raw = reply.raw;
-  const outcome = await new Promise<'settled' | 'timeout' | 'aborted'>((resolve) => {
-    let done = false;
-    const disposables: IDisposable[] = [];
-    const onClose = (): void => {
-      if (raw?.writableFinished === true) return;
-      finish('aborted');
-    };
-    const finish = (result: 'settled' | 'timeout' | 'aborted'): void => {
-      if (done) return;
-      done = true;
-      raw?.off('close', onClose);
-      for (const d of disposables.splice(0)) d.dispose();
-      resolve(result);
-    };
-
-    raw?.once('close', onClose);
-    if (raw?.destroyed === true && !raw.writableFinished) {
-      finish('aborted');
+  let onStopPoint: () => void = () => {};
+  const watchedSession = getLiveSessionById(core.accessor, id);
+  const stopPoint = watchedSession === undefined
+    ? undefined
+    : watchSessionStopPoint(watchedSession, id, () => onStopPoint());
+  const atStopPoint = (pendingInteractions: readonly PendingInteraction[]): boolean =>
+    stopPoint === undefined || stopPoint.reached() || pendingInteractions.length > 0;
+  try {
+    const initial = await readWaitSnapshot(core, id);
+    if (atStopPoint(initial.pendingInteractions)) {
+      await persistSessionWrites(initial.live);
+      reply.send(
+        okEnvelope(
+          {
+            session: initial.session,
+            pending_interactions: initial.pendingInteractions,
+            timed_out: false,
+          },
+          req.id,
+        ),
+      );
+      return;
+    }
+    if (timeoutMs === 0 || initial.live === undefined) {
+      reply.send(
+        okEnvelope(
+          {
+            session: initial.session,
+            pending_interactions: initial.pendingInteractions,
+            timed_out: initial.live !== undefined,
+          },
+          req.id,
+        ),
+      );
       return;
     }
 
-    try {
+    const raw = reply.raw;
+    const outcome = await new Promise<'settled' | 'timeout' | 'aborted'>((resolve) => {
+      let done = false;
+      const disposables: IDisposable[] = [];
+      const onClose = (): void => {
+        if (raw?.writableFinished === true) return;
+        finish('aborted');
+      };
+      const finish = (result: 'settled' | 'timeout' | 'aborted'): void => {
+        if (done) return;
+        done = true;
+        onStopPoint = () => {};
+        raw?.off('close', onClose);
+        for (const d of disposables.splice(0)) d.dispose();
+        resolve(result);
+      };
+
+      raw?.once('close', onClose);
+      if (raw?.destroyed === true && !raw.writableFinished) {
+        finish('aborted');
+        return;
+      }
+
+      onStopPoint = () => finish('settled');
       disposables.push(
-        liveHandle.accessor.get(ISessionActivityView).onDidChange(({ state }) => {
-          if (!state.mainTurnActive || state.pendingInteraction !== 'none') {
-            finish('settled');
-          }
+        followSessionLifecycles(core.accessor, (service) => {
+          const closeSub = service.onDidCloseSession((event) => {
+            if (event.sessionId === id) finish('settled');
+          });
+          const archiveSub = service.onDidArchiveSession((event) => {
+            if (event.sessionId === id) finish('settled');
+          });
+          return {
+            dispose: () => {
+              closeSub.dispose();
+              archiveSub.dispose();
+            },
+          };
         }),
       );
-    } catch {
-      finish('settled');
+      const deleteSub = core.accessor.get(ISessionManager).onWillDeleteSession?.((event) => {
+        if (event.sessionId === id) finish('settled');
+      });
+      if (deleteSub !== undefined) disposables.push(deleteSub);
+
+      const timer = setTimeout(() => finish('timeout'), timeoutMs);
+      disposables.push(toDisposable(() => clearTimeout(timer)));
+
+      if (atStopPoint(listPendingInteractions(id))) finish('settled');
+    });
+
+    if (outcome === 'aborted') {
       return;
     }
 
-    disposables.push(
-      toDisposable(
-        interactions.onDidChangePending(() => {
-          if (listPendingInteractions(id).length > 0) {
-            finish('settled');
-          }
-        }),
+    const after = await readWaitSnapshot(core, id);
+    const settled = outcome === 'settled' || atStopPoint(after.pendingInteractions);
+    if (settled) await persistSessionWrites(after.live);
+    reply.send(
+      okEnvelope(
+        {
+          session: after.session,
+          pending_interactions: after.pendingInteractions,
+          timed_out: !settled,
+        },
+        req.id,
       ),
-      followSessionLifecycles(core.accessor, (service) => {
-        const closeSub = service.onDidCloseSession((event) => {
-          if (event.sessionId === id) finish('settled');
-        });
-        const archiveSub = service.onDidArchiveSession((event) => {
-          if (event.sessionId === id) finish('settled');
-        });
-        return {
-          dispose: () => {
-            closeSub.dispose();
-            archiveSub.dispose();
-          },
-        };
-      }),
     );
-    const deleteSub = core.accessor.get(ISessionManager).onWillDeleteSession?.((event) => {
-      if (event.sessionId === id) finish('settled');
-    });
-    if (deleteSub !== undefined) disposables.push(deleteSub);
-
-    const timer = setTimeout(() => finish('timeout'), timeoutMs);
-    disposables.push(toDisposable(() => clearTimeout(timer)));
-
-    const recheck = resolveSessionFacts(core, id);
-    if (
-      !recheck.mainTurnActive ||
-      recheck.pendingInteraction !== 'none' ||
-      listPendingInteractions(id).length > 0
-    ) {
-      finish('settled');
-    }
-  });
-
-  if (outcome === 'aborted') {
-    return;
+  } finally {
+    stopPoint?.dispose();
   }
-
-  const after = await readWaitSnapshot(core, id);
-  if (after.settled) await persistSessionWrites(after.live);
-  reply.send(
-    okEnvelope(
-      {
-        session: after.session,
-        pending_interactions: after.pendingInteractions,
-        timed_out: outcome === 'timeout' && !after.settled,
-      },
-      req.id,
-    ),
-  );
 }
 
 async function forkSessionAction(
@@ -899,20 +881,17 @@ async function compactSessionAction(
   ctx: SessionActionCtx<z.infer<typeof compactSessionRequestSchema>>,
 ): Promise<void> {
   const { core, req, reply, id, body } = ctx;
-  await reloadOnStale(core.accessor, id, async () => {
+  const ack = await reloadOnStale(core.accessor, id, async () => {
     const agent = await resolveMainAgent(core, id);
-    const started = agent.accessor
+    return agent.accessor
       .get(IAgentFullCompactionService)
-      .begin({ source: 'manual', instruction: normalizeOptional(body.instruction) });
-    if (!started) {
-      throw new Error2(
-        ErrorCodes.COMPACTION_UNABLE,
-        'A compaction is already running. Wait for it to finish, then retry.',
-      );
-    }
+      .submitManual({
+        ...(body.prompt_id === undefined ? {} : { promptId: body.prompt_id }),
+        instruction: normalizeOptional(body.instruction),
+      });
   });
-  requestLog(req)?.info({ session_id: id, action: 'compact' }, 'session action completed');
-  reply.send(okEnvelope({}, req.id));
+  requestLog(req)?.info({ session_id: id, action: 'compact', accepted_as: ack.acceptedAs }, 'session action completed');
+  reply.send(okEnvelope({ accepted_as: ack.acceptedAs, prompt_id: ack.promptId }, req.id));
 }
 
 async function undoSessionAction(
@@ -1033,7 +1012,8 @@ async function continueSessionAction(ctx: SessionActionCtx): Promise<void> {
 
     const assertIdle = (): void => {
       const snap = loop.snapshot();
-      const compacting = agent.accessor.get(IAgentFullCompactionService).compacting !== null;
+      const compaction = agent.accessor.get(IAgentFullCompactionService);
+      const compacting = compaction.compacting !== null || compaction.pendingManual !== null;
       if (snap.state === 'running' || snap.paused || snap.hasPendingRequests || compacting) {
         throw new Error2(ErrorCodes.SESSION_BUSY, `session ${id} is currently busy`);
       }
@@ -1132,19 +1112,20 @@ async function btwSessionAction(ctx: SessionActionCtx): Promise<void> {
   reply.send(okEnvelope({ agent_id: agentId }, req.id));
 }
 
-async function resumePromptPredictionService(core: Scope, id: string): Promise<ISessionPromptPredictionService> {
-  const session = await resumeSessionById(core.accessor, id);
-  if (session === undefined) {
-    throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${id} does not exist`);
-  }
-  return session.accessor.get(ISessionPromptPredictionService);
+function loadedPromptPredictionService(core: Scope, id: string): ISessionPromptPredictionService | undefined {
+  const session = getLiveSessionById(core.accessor, id);
+  return session?.accessor.get(ISessionPromptPredictionService);
 }
 
 async function predictPromptAction(
   ctx: SessionActionCtx<z.infer<typeof predictPromptRequestSchema>>,
 ): Promise<void> {
   const { core, req, reply, id, body } = ctx;
-  const service = await resumePromptPredictionService(core, id);
+  const service = loadedPromptPredictionService(core, id);
+  if (service === undefined) {
+    reply.send(okEnvelope(predictPromptResponseSchema.parse({ prediction: null }), req.id));
+    return;
+  }
   const disconnected = (): boolean => req.raw?.aborted === true || reply.raw?.destroyed === true;
   const onAborted = (): void => {
     service.cancel(body.prediction_id, 'disconnect');
@@ -1170,8 +1151,8 @@ async function cancelPromptPredictionAction(
   ctx: SessionActionCtx<z.infer<typeof cancelPromptPredictionRequestSchema>>,
 ): Promise<void> {
   const { core, req, reply, id, body } = ctx;
-  const service = await resumePromptPredictionService(core, id);
-  const cancelled = service.cancel(body.prediction_id, body.reason);
+  const service = loadedPromptPredictionService(core, id);
+  const cancelled = service?.cancel(body.prediction_id, body.reason) ?? false;
   reply.send(okEnvelope(cancelPromptPredictionResponseSchema.parse({ cancelled }), req.id));
 }
 
@@ -1239,17 +1220,19 @@ async function reloadSessionAction(ctx: SessionActionCtx): Promise<void> {
     for (const agent of agentLifecycle.list()) {
       const agentHandle = agentLifecycle.handleOf(agent.agentId);
       if (agentHandle === undefined) continue;
-      if (agentHandle.accessor.get(IAgentLoopService).snapshot().state === 'running') {
+      const snapshot = agentHandle.accessor.get(IAgentLoopService).snapshot();
+      if (snapshot.state === 'running' || snapshot.queue.length > 0 || snapshot.hasPendingRequests) {
         throw new Error2(
           ErrorCodes.SESSION_BUSY,
-          `Session "${id}" cannot be reloaded while a turn is running`,
+          `Session "${id}" cannot be reloaded while a turn or queued prompt is pending`,
           { details: { sessionId: id } },
         );
       }
-      if (agentHandle.accessor.get(IAgentFullCompactionService).compacting !== null) {
+      const compaction = agentHandle.accessor.get(IAgentFullCompactionService);
+      if (compaction.compacting !== null || compaction.pendingManual !== null) {
         throw new Error2(
           ErrorCodes.SESSION_BUSY,
-          `Session "${id}" cannot be reloaded while compaction is running`,
+          `Session "${id}" cannot be reloaded while compaction is scheduled or running`,
           { details: { sessionId: id } },
         );
       }

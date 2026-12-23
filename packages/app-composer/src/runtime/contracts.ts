@@ -7,6 +7,7 @@ import type { AttachmentInventoryState } from '../features/attachment/inventory'
 import type { WorkModePillSpec } from './workModePill';
 import type { TextFieldLike } from './textField';
 import type { PastedTextMeta } from '../features/pasted-text/pill';
+import type { LinkTitleResolver } from '../features/link/metadata';
 
 export interface ComposerEditorOptions {
   initialText: string;
@@ -21,6 +22,7 @@ export interface ComposerEditorOptions {
   onCompositionStart?: () => void;
   onCompositionEnd?: () => void;
   pastedTextMeta?: PastedTextMeta;
+  resolveLinkTitle?: LinkTitleResolver;
   sessionLinks?: {
     enabled?: () => boolean;
     title: (sessionId: string) => string | undefined;
@@ -70,6 +72,7 @@ export interface ComposerEditorApi extends TextFieldLike {
       range?: { start: number; end: number };
       reference: boolean;
     }[],
+    opts?: { focus?: boolean },
   ): void;
   insertAttachmentWithText(attrs: AttachmentAttrs, text: string, pos?: number, entry?: AttachmentEntry): void;
   activateAttachment(attId: string, index?: number): void;

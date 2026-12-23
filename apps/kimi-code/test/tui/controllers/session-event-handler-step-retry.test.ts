@@ -34,6 +34,7 @@ function makeHost() {
       clearNotifyPanel: vi.fn(),
       markNotifyPanelEnded: vi.fn(),
       finalizeTurn: vi.fn(),
+      finalizeContinuation: vi.fn(),
       finalizeLiveTextBuffers: vi.fn(),
       completeToolResult: vi.fn(),
     },
@@ -120,7 +121,7 @@ describe('SessionEventHandler step retry state', () => {
       { type: 'turn.step.interrupted', turnId: 1, step: 1, reason: 'error' },
       'turn.step.interrupted',
     ],
-    [{ type: 'turn.ended', turnId: 1, reason: 'completed' }, 'turn.ended'],
+    [{ type: 'turn.ended', turnId: 1, reason: 'completed', continuation: 'none' }, 'turn.ended'],
     [
       { type: 'tool.result', turnId: 1, toolCallId: 'tc1', output: 'ok', isError: false },
       'tool.result',

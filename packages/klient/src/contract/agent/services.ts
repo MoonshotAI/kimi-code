@@ -22,7 +22,7 @@ import {
 } from './schemas.js';
 
 export const agentSkillContract = {
-  activate: { input: z.tuple([activateSkillPayloadSchema]), output: promptLaunchResultSchema },
+  activate: { input: z.tuple([activateSkillPayloadSchema]), output: promptWithSkillsResultSchema },
   promptWithSkills: {
     input: z.tuple([promptWithSkillsPayloadSchema]),
     output: promptWithSkillsResultSchema,
@@ -32,7 +32,7 @@ export const agentSkillContract = {
 export const agentLoopContract = {
   submit: {
     input: z.tuple([promptPayloadSchema]),
-    output: maybe(promptLaunchResultSchema),
+    output: promptLaunchResultSchema,
   },
   notifyClient: {
     input: z.tuple([steerEntrySchema]),
@@ -107,8 +107,22 @@ export const fullCompactionInputSchema = z.object({
   instruction: z.string().optional(),
 });
 
+export const submitManualCompactionInputSchema = z.object({
+  promptId: z.string().min(1).optional(),
+  instruction: z.string().optional(),
+});
+
+export const submitManualCompactionAckSchema = z.object({
+  promptId: z.string().min(1),
+  acceptedAs: z.enum(['compact', 'queue']),
+});
+
 export const agentFullCompactionContract = {
   begin: { input: z.tuple([fullCompactionInputSchema]), output: z.boolean() },
+  submitManual: {
+    input: z.tuple([submitManualCompactionInputSchema.optional()]),
+    output: submitManualCompactionAckSchema,
+  },
 } satisfies ServiceContract;
 
 export const agentTaskContract = {

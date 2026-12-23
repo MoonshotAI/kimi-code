@@ -32,10 +32,8 @@ function openSession(id: string): void {
 }
 
 function storeBackedClient() {
-  const { activeWorkspaceId } = useWorkspaceViews();
   return {
     activeSessionId: computed(() => sessionsStore().activeSessionId ?? null),
-    activeWorkspaceId,
     status: computed(() => ({
       cwd: sessionsStore().sessions.find((item) => item.id === sessionsStore().activeSessionId)?.cwd ?? '',
     })),
@@ -157,12 +155,6 @@ describe('desktop file preview panel adapter workspace roots', () => {
         ...storeBackedClient(),
         changes: ref([]),
         gitInfo: ref(null),
-        fileDiff: ref([]),
-        fileDiffTexts: ref(null),
-        fileDiffEmptyFile: ref(false),
-        selectedDiffPath: ref(null),
-        fileDiffLoading: ref(false),
-        fileDiffRefreshing: ref(false),
       },
       diffStale: ref(false),
     } as unknown as PanelAdapterCtx;

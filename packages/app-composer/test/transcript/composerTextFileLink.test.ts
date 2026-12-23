@@ -92,7 +92,7 @@ it('opens an extensionless snapshot file and line', async () => {
   expect(openFile).not.toHaveBeenCalled();
 });
 
-it.each(['docs/foo.ts#L78', 'docs/foo.ts#78'])('opens a legacy snapshot hash line in $path', async (path) => {
+it.each(['docs/foo.ts#L78', 'docs/foo.ts#78'])('opens a legacy snapshot hash line in %s', async (path) => {
   const openFileLink = vi.fn<OpenFileLink>();
   const openFile = await clickMention(openFileLink, '', snapshotWithPath(path, 'foo.ts'));
   expect(openFileLink).toHaveBeenCalledWith({ path: 'docs/foo.ts', line: 78 }, openFile);

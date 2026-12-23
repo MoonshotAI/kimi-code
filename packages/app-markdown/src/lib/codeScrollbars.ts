@@ -7,6 +7,19 @@ export interface CodeScrollbarOptions {
   viewports?: string;
 }
 
+export function resolveCodeBlockViewport(
+  container: HTMLElement,
+  shadow: ShadowRoot | null = container.querySelector('diffs-container')?.shadowRoot ?? null,
+): HTMLElement | null {
+  const editorHost = container.querySelector<HTMLElement>('.code-editor-container');
+  const editorHidden = editorHost !== null && (
+    editorHost.getAttribute('data-markstream-host-hidden') === 'true' ||
+    getComputedStyle(editorHost).visibility === 'hidden'
+  );
+  const enhancedCode = editorHidden ? null : shadow?.querySelector<HTMLElement>('code[data-code]') ?? null;
+  return enhancedCode ?? container.querySelector<HTMLElement>('pre.code-pre-fallback') ?? container.querySelector<HTMLElement>('pre');
+}
+
 export function createCodeScrollbars(root: HTMLElement, options: CodeScrollbarOptions = {}) {
   const entries = new Map<HTMLElement, ReturnType<typeof attach>>();
   const containerSelector = options.viewports ? `${MARKDOWN_CONTAINERS}, ${options.viewports}` : MARKDOWN_CONTAINERS;
@@ -126,7 +139,7 @@ export function createCodeScrollbars(root: HTMLElement, options: CodeScrollbarOp
       schedule();
     });
     const mutations = new MutationObserver(schedule);
-    mutations.observe(container, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['data-overflow', 'data-md-nums', 'class'] });
+    mutations.observe(container, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['data-overflow', 'data-md-nums', 'class', 'data-markstream-enhancement-state', 'data-markstream-host-hidden'] });
     const shadowMutations = new MutationObserver(schedule);
     function schedule() {
       layoutDirty = true;
@@ -168,13 +181,18 @@ export function createCodeScrollbars(root: HTMLElement, options: CodeScrollbarOp
         shadow = nextShadow;
         if (shadow) shadowMutations.observe(shadow, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['data-overflow', 'data-md-nums'] });
       }
-      const next = externalViewport ? container : shadow?.querySelector<HTMLElement>('code[data-code]') ?? container.querySelector<HTMLElement>('pre');
+      const next = externalViewport ? container : resolveCodeBlockViewport(container, shadow);
       if (next !== viewport) {
-        viewport?.removeEventListener('scroll', onViewportScroll);
-        viewport?.classList.remove('md-code-scroll-viewport');
+        const previous = viewport;
+        previous?.removeEventListener('scroll', onViewportScroll);
+        previous?.classList.remove('md-code-scroll-viewport');
         viewport = next;
         viewport?.classList.add('md-code-scroll-viewport');
         viewport?.addEventListener('scroll', onViewportScroll, { passive: true });
+        if (previous && viewport) {
+          if (previous.scrollLeft) viewport.scrollLeft = previous.scrollLeft;
+          if (previous.scrollTop) viewport.scrollTop = previous.scrollTop;
+        }
       }
 
       if (!viewport) {

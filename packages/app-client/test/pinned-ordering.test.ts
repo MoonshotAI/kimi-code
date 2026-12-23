@@ -222,7 +222,8 @@ describe('usePinnedOrdering — facade lifecycle integration', () => {
     const { setKimiClientDeps: setFreshKimiClientDeps } = await import('../src/client/deps');
     initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
     setFreshKimiClientDeps({ t: (key) => key });
-    const { useKimiWebClient, connectEventsIfNeeded } = await import('../src/client/useKimiWebClient');
+    const { startKimiClient, useKimiWebClient, connectEventsIfNeeded } = await import('../src/client/useKimiWebClient');
+    startKimiClient();
     const { loadPinnedOrder: loadFreshPinnedOrder, loadPinnedWorkspaces: loadFreshPinnedWorkspaces } = await import('@moonshot-ai/app-core/lib');
     const { usePinnedOrdering: useFreshPinnedOrdering } = await import('../src/composables/usePinnedOrdering');
     const { sessionsStore: freshSessionsStore } = await import('../src/stores/sessions');

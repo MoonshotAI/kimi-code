@@ -1,4 +1,4 @@
-import { createServer, validateHeaderName, validateHeaderValue, type IncomingMessage, type ServerResponse } from 'node:http';
+import { createServer, validateHeaderName, validateHeaderValue, type IncomingMessage, type RequestListener, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
 import { TestkitError } from '#/errors';
@@ -11,9 +11,13 @@ export interface HttpEndpoint {
 }
 
 export async function serveHttp(handler: RequestHandler): Promise<HttpEndpoint> {
-  const server = createServer((request, response) => {
+  return startHttpFixture((request, response) => {
     void dispatch(handler, request, response);
   });
+}
+
+export async function startHttpFixture(listener: RequestListener): Promise<HttpEndpoint> {
+  const server = createServer(listener);
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', () => {

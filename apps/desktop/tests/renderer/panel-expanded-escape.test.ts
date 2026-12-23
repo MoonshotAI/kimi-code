@@ -13,14 +13,8 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
     ...actual,
     useKimiWebClient: () => ({
       activeSessionId: ref('session-1'),
-      activeWorkspaceId: ref('workspace-1'),
       status: ref({ cwd: '/workspace' }),
       turns: ref([]),
-      selectedDiffPath: ref(null),
-      selectedDiffRoot: ref(null),
-      fileDiffLoadStartedSeq: ref(0),
-      fileDiffLoadedSeq: ref(0),
-      loadFileDiff: vi.fn(async () => {}),
       sideChatRunningOf: () => false,
       sideChatSendingOf: () => false,
       sideChatTurnsOf: () => [],
@@ -97,6 +91,8 @@ vi.mock('../../src/renderer/components/panel/panelAdapters', () => ({
 
 import { usePanelTabs } from '@moonshot-ai/app-client/composables';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
+import { initClientApi } from '@moonshot-ai/app-client/client';
+import { createFakeKimiWebApi, showOnlyWorkspace } from '@moonshot-ai/app-client/testing';
 import PanelTabs from '../../src/renderer/components/panel/PanelTabs.vue';
 import ApprovalCard from '../../src/renderer/components/chat/ApprovalCard.vue';
 import { usePanelExpandedEscape } from '../../src/renderer/composables/usePanelExpandedEscape';
@@ -115,7 +111,6 @@ function createPanelState() {
   return usePanelTabs({
     client: {
       activeSessionId: ref('session-1'),
-      activeWorkspaceId: ref('workspace-1'),
       turns: ref([]),
       activeAppTasks: ref([]),
       auxiliaryConversations: {
@@ -149,6 +144,8 @@ let app: App | null = null;
 let host: HTMLDivElement;
 
 beforeEach(() => {
+  initClientApi(createFakeKimiWebApi());
+  showOnlyWorkspace('workspace-1');
   localStorage.clear();
   Element.prototype.scrollIntoView = () => {};
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} unobserve() {} });

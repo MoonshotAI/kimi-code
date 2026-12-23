@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { createApp, h, type App } from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { initClientApi, resetClientApi, resetKimiClientDeps, setKimiClientDeps, useKimiWebClient } from '@moonshot-ai/app-client/client';
+import { initClientApi, resetClientApi, resetKimiClientDeps, setKimiClientDeps, startKimiClient, useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { sessionViewsStore } from '@moonshot-ai/app-client/stores';
+import { useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 import { appWorkspace, createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
 import type { AppWorkspace, KimiWebApi } from '@moonshot-ai/app-core/api';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
@@ -61,8 +62,14 @@ async function withDirectoryDialog(entry: Entry, root: string, run: (confirm: ()
   }
 }
 
-beforeEach(() => setKimiClientDeps({ t: (key) => key }));
+let stopClient: () => void;
+
+beforeEach(() => {
+  setKimiClientDeps({ t: (key) => key });
+  stopClient = startKimiClient();
+});
 afterEach(() => {
+  stopClient();
   sessionViewsStore().stopSessionTimeClock();
   resetClientApi();
   resetKimiClientDeps();
@@ -77,21 +84,22 @@ it.each<Entry>(['folder picker', 'project dialog'])('retries the same unfinished
     .mockImplementation(async ({ root }) => root === first.root ? first : second);
   initClientApi(createFakeKimiWebApi({ addWorkspace, lookupWorktree: async () => null }));
   const client = useKimiWebClient();
+  const { activeWorkspaceId } = useWorkspaceViews();
 
   async function expectCreated(confirm: () => Promise<CreationResult>, workspace: AppWorkspace) {
     const previousDraft = client.draftEntryNonce.value;
     expect(await confirm()).toEqual(entry === 'folder picker' ? true : workspace);
-    expect(client.activeWorkspaceId.value).toBe(workspace.id);
+    expect(activeWorkspaceId.value).toBe(workspace.id);
     expect(client.draftEntry.value).toBe('workspace');
     expect(client.draftEntryNonce.value).toBeGreaterThan(previousDraft);
     expect(client.activeSessionId.value).toBe('');
   }
 
   async function expectLostResponse(confirm: () => Promise<CreationResult>) {
-    const initialWorkspace = client.activeWorkspaceId.value;
+    const initialWorkspace = activeWorkspaceId.value;
     const initialDraft = client.draftEntryNonce.value;
     expect(await confirm()).toEqual(entry === 'folder picker' ? false : undefined);
-    expect(client.activeWorkspaceId.value).toBe(initialWorkspace);
+    expect(activeWorkspaceId.value).toBe(initialWorkspace);
     expect(client.draftEntryNonce.value).toBe(initialDraft);
   }
 

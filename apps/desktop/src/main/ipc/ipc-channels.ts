@@ -27,11 +27,13 @@ export const IPC = {
   canaryGetInfo: 'kimi:canary-get-info',
   canaryImportStableSettings: 'kimi:canary-import-stable-settings',
   prPreviewGetState: 'kimi:pr-preview-get-state',
+  prPreviewCheckUpdate: 'kimi:pr-preview-check-update',
   prPreviewStart: 'kimi:pr-preview-start',
   prPreviewCancel: 'kimi:pr-preview-cancel',
   prPreviewExit: 'kimi:pr-preview-exit',
   prPreviewDismissRollback: 'kimi:pr-preview-dismiss-rollback',
   prPreviewProgress: 'kimi:pr-preview-progress',
+  prPreviewState: 'kimi:pr-preview-state',
   runtimeEnvironmentGetState: 'kimi:runtime-environment-get-state',
   runtimeEnvironmentSave: 'kimi:runtime-environment-save',
   trayAttention: 'kimi:tray-attention',
@@ -161,10 +163,16 @@ export const IPC = {
   browserOverlayHidden: 'kimi:browser-overlay-hidden',
   browserOverlayActivate: 'kimi:browser-overlay-activate',
   browserOverlayDismiss: 'kimi:browser-overlay-dismiss',
+  browserOverlayDismissRequest: 'kimi:browser-overlay-dismiss-request',
+  browserOverlayFocus: 'kimi:browser-overlay-focus',
   browserOverlayDialogOpen: 'kimi:browser-overlay-dialog-open',
   browserOverlayDialogClose: 'kimi:browser-overlay-dialog-close',
+  browserOverlayDialogDismiss: 'kimi:browser-overlay-dialog-dismiss',
   browserOverlayDialogAction: 'kimi:browser-overlay-dialog-action',
   browserOverlayDialogClosed: 'kimi:browser-overlay-dialog-closed',
+  browserOverlayHostConfirm: 'kimi:browser-overlay-host-confirm',
+  browserOverlayHostConfirmRequest: 'kimi:browser-overlay-host-confirm-request',
+  browserOverlayHostConfirmResult: 'kimi:browser-overlay-host-confirm-result',
   screenshotCapture: 'kimi:screenshot-capture',
   screenshotCancel: 'kimi:screenshot-cancel',
   screenshotHotkey: 'kimi:screenshot-hotkey',
@@ -219,6 +227,7 @@ export type RendererEventChannel =
   | typeof IPC.fullscreenChanged
   | typeof IPC.updateStatus
   | typeof IPC.prPreviewProgress
+  | typeof IPC.prPreviewState
   | typeof IPC.remoteControlRestoreFinished
   | typeof IPC.traySelectSession
   | typeof IPC.launchAction
@@ -232,5 +241,6 @@ export type RendererEventChannel =
   | typeof IPC.browserOverlayClosed
   | typeof IPC.browserOverlayDialogAction
   | typeof IPC.browserOverlayDialogClosed
+  | typeof IPC.browserOverlayHostConfirm
   | typeof IPC.screenshotHotkey
   | typeof IPC.screenshotHotkeyResult;

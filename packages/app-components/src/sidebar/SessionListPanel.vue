@@ -25,7 +25,7 @@ import {
 } from '@moonshot-ai/app-core/lib';
 import { useSidebarTabs, useAppearance } from '@moonshot-ai/app-core/composables';
 import { SESSIONS_EXPAND_BATCH, useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { useSessionViews, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
+import { usePinnedOrdering, useSessionViews, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 import { cliSessionImportStore, hostsStore, sessionViewsStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import WorkspaceIcon from '../WorkspaceIcon.vue';
 import { track } from '@moonshot-ai/app-client/contracts';
@@ -84,6 +84,7 @@ const {
   pinnedEntries: viewPinnedEntries,
   pendingBySession,
 } = useSessionViews();
+const { pinSession, unpinSession, togglePinSession, pinWorkspace, togglePinWorkspace, reorderPinned } = usePinnedOrdering();
 const pinnedWorkspaceIds = computed(() => workspaces.pinnedWorkspaceIds);
 const pinnedWorkspaceIdsSet = computed(() => new Set(pinnedWorkspaceIds.value));
 const pinnedEntries = computed<PinnedEntry[]>(() => {
@@ -307,7 +308,7 @@ const { onDragOver: onGroupDragOver, onDrop: onGroupDrop } = useWorkspaceReorder
 });
 
 function onDropPinnedSession(id: string): void {
-  client.unpinSession(id);
+  unpinSession(id);
 }
 
 const listMode = ref<SidebarViewMode>(loadSidebarViewMode());
@@ -535,7 +536,7 @@ const {
   onDragLeave: onSessionsPinnedDragLeave,
 } = usePinnedReturnTarget({
   isTarget: () => flatLikeListActive.value,
-  onReturn: (id) => client.unpinSession(id),
+  onReturn: (id) => unpinSession(id),
 });
 
 function handleGhClick(wsId: string, e: MouseEvent): void {
@@ -561,12 +562,12 @@ function revealPinnedSection(): void {
 
 function onPinSession(id: string): void {
   revealPinnedSection();
-  client.togglePinSession(id);
+  togglePinSession(id);
 }
 
 function onPinWorkspace(workspace: WorkspaceView): void {
   if (!workspaces.pinnedWorkspaceIds.includes(workspace.id)) revealPinnedSection();
-  client.togglePinWorkspace(workspace.id);
+  togglePinWorkspace(workspace.id);
 }
 
 function onReloadSession(id: string): void {
@@ -576,16 +577,16 @@ function onReloadSession(id: string): void {
 
 function onDropPin(id: string, target?: PinnedInsertTarget): void {
   revealPinnedSection();
-  client.pinSession(id, target);
+  pinSession(id, target);
 }
 
 function onDropPinWorkspace(workspaceId: string, target?: PinnedInsertTarget): void {
   revealPinnedSection();
-  client.pinWorkspace(workspaceId, target);
+  pinWorkspace(workspaceId, target);
 }
 
 function onReorderPinned(fromKey: string, toKey: string, position: DropPosition): void {
-  client.reorderPinned(fromKey, toKey, position);
+  reorderPinned(fromKey, toKey, position);
 }
 
 const flashSessionId = ref<string | null>(null);

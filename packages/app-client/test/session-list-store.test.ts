@@ -677,7 +677,8 @@ describe('facade bridge (rawState accessors → sessionList store)', () => {
     vi.resetModules();
     const { initClientApi: initFreshClientApi } = await import('../src/client/api');
     initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
-    const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    startKimiClient();
     const { sessionListStore: freshSessionListStore } = await import('../src/stores/sessionList');
     const client = useKimiWebClient();
 
@@ -695,7 +696,8 @@ describe('facade bridge (rawState accessors → sessionList store)', () => {
     vi.resetModules();
     const { initClientApi: initFreshClientApi } = await import('../src/client/api');
     initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
-    const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+    startKimiClient();
     const { sessionListStore: freshSessionListStore } = await import('../src/stores/sessionList');
     const client = useKimiWebClient();
 

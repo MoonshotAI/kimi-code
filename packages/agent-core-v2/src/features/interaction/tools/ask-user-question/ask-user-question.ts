@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { createDecorator } from '#/_base/di/instantiation';
-import { type AgentTool } from '#/tool/toolContract';
+import { type NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
 
 const QuestionOptionSchema = z.object({
   label: z
@@ -69,17 +69,12 @@ const AskUserQuestionInputBaseSchema = z.object({
     .min(1)
     .max(4)
     .describe('The questions to ask the user (1-4 questions).'),
-});
-
-export const AskUserQuestionInputSchemaWithBackground = AskUserQuestionInputBaseSchema.extend({
   background: z
     .boolean()
     .default(false)
     .describe(
       'Set true to ask in the background and return immediately with a background task_id; you are notified automatically when the user answers — do not poll with TaskOutput while the question is pending.',
     ),
-}).refine((data) => questionUniquenessError(data.questions) === null, {
-  error: QUESTION_UNIQUENESS_MESSAGE,
 });
 
 export const AskUserQuestionInputSchema: z.ZodType<AskUserQuestionInput> =
@@ -88,7 +83,7 @@ export const AskUserQuestionInputSchema: z.ZodType<AskUserQuestionInput> =
     { error: QUESTION_UNIQUENESS_MESSAGE },
   );
 
-export interface IAskUserQuestionTool extends AgentTool<AskUserQuestionInput> {
+export interface IAskUserQuestionTool extends NativeAgentTool<AskUserQuestionInput> {
   readonly _serviceBrand: undefined;
 }
 export const IAskUserQuestionTool = createDecorator<IAskUserQuestionTool>('askUserQuestionTool');

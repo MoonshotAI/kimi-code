@@ -1,6 +1,16 @@
 import { watch } from 'vue';
-import { isDaemonApiError, isFileTooLargeError, type AppSession, type FsEntry, type KimiWebApi, type ReadRequestOptions } from '@moonshot-ai/app-core/api';
-import { expandWorkspacePathTilde, fileUrlPath, isAbsoluteLocalPath, logWarn, pathRelativeTo, workspaceRootKey } from '@moonshot-ai/app-core/lib';
+import {
+  FS_DIRECTORY_NOT_FOUND_CODE,
+  isDaemonApiError,
+  isFileTooLargeError,
+  type AppSession,
+  type FsEntry,
+  type KimiWebApi,
+  type ReadRequestOptions,
+  type SuggestFilesOptions,
+} from '@moonshot-ai/app-core/api';
+import type { FileItem } from '@moonshot-ai/app-core/client';
+import { createImageObjectUrl, expandWorkspacePathTilde, fileUrlPath, isAbsoluteLocalPath, logWarn, pathRelativeTo, releaseImageObjectUrl, workspaceRootKey } from '@moonshot-ai/app-core/lib';
 import { getClientApi, getDeviceApi } from '../client/api';
 import { filesStore, type FileTreeWorkspaceScope } from '../stores/files';
 import { sessionsStore } from '../stores/sessions';
@@ -34,7 +44,9 @@ async function streamImageBlob(key: string, load: () => Promise<Blob>): Promise<
   try {
     const blob = await load();
     if (blob.size > IMAGE_STREAM_MAX_BYTES) return null;
-    const url = URL.createObjectURL(blob);
+    const existing = imageBlobCache.get(key);
+    if (existing) return existing.url;
+    const url = createImageObjectUrl(blob);
     imageBlobCache.set(key, { url, bytes: blob.size });
     imageBlobCacheBytes += blob.size;
     while (imageBlobCache.size > IMAGE_BLOB_CACHE_MAX_ENTRIES || (imageBlobCacheBytes > IMAGE_BLOB_CACHE_MAX_BYTES && imageBlobCache.size > 1)) {
@@ -42,7 +54,7 @@ async function streamImageBlob(key: string, load: () => Promise<Blob>): Promise<
       if (oldest === undefined) break;
       imageBlobCache.delete(oldest[0]);
       imageBlobCacheBytes -= oldest[1].bytes;
-      URL.revokeObjectURL(oldest[1].url);
+      releaseImageObjectUrl(oldest[1].url);
     }
     return url;
   } catch {
@@ -50,7 +62,7 @@ async function streamImageBlob(key: string, load: () => Promise<Blob>): Promise<
   }
 }
 
-type SuggestRequest = [input: { query: string; limit: number }, options: { signal?: AbortSignal }];
+type SuggestRequest = [input: { query: string; limit: number }, options: SuggestFilesOptions];
 type SuggestResult = Awaited<ReturnType<KimiWebApi['suggestFiles']>>;
 
 function toSessionPullRequest(
@@ -95,7 +107,9 @@ async function suggestAtRoots(
     const [workDir, ...additional] = roots as [string, ...string[]];
     const [input, options] = request;
     const reachable = await Promise.all(
-      additional.map((root) => api.suggestFilesAtRoots([root], { ...input, limit: 1 }, options).then(() => [root], () => [])),
+      additional.map((root) =>
+        api.suggestFilesAtRoots([root], { ...input, limit: 1 }, { signal: options.signal }).then(() => [root], () => []),
+      ),
     );
     return api.suggestFilesAtRoots([workDir, ...reachable.flat()], ...request);
   }
@@ -114,8 +128,21 @@ export function useWorkspaceFiles() {
   async function loadGitStatus(sessionId: string, options?: ReadRequestOptions & { root?: string }): Promise<void> {
     if (options?.signal?.aborted) return;
     const root = options?.root;
-    const requestKey = root === undefined ? undefined : `${sessionId}\0${root}`;
-    const requestSeq = requestKey === undefined ? 0 : store.nextGitStatusRequestSeq(requestKey);
+    const requestKey = root === undefined ? sessionId : `${sessionId}\0${root}`;
+    const requestSeq = store.nextGitStatusRequestSeq(requestKey);
+    const isCurrent = () => !options?.signal?.aborted && store.isGitStatusRequestCurrent(requestKey, requestSeq);
+    const checkout = root === undefined ? sessionsStore().sessions.find((s) => s.id === sessionId)?.worktree : undefined;
+
+    function updateAvailability(missing: boolean, branchMissing = false): void {
+      if (checkout?.setup.status !== 'ready' || !checkout.path || !isCurrent()) return;
+      sessionsStore().updateSession(sessionId, (session) => {
+        const worktree = session.worktree;
+        if (worktree?.setup !== checkout.setup || worktree.path !== checkout.path) return session;
+        if (!!worktree.missing === missing && !!worktree.branchMissing === branchMissing) return session;
+        return { ...session, worktree: { ...worktree, missing, branchMissing } };
+      });
+    }
+
     try {
       const api = getClientApi();
       const result = await (options === undefined
@@ -123,18 +150,24 @@ export function useWorkspaceFiles() {
         : options.root === undefined
           ? api.getGitStatus(sessionId, undefined, options)
           : api.getGitStatus(sessionId, { root: options.root }, options));
-      if (options?.signal?.aborted) return;
-      if (requestKey !== undefined && !store.isGitStatusRequestCurrent(requestKey, requestSeq)) return;
+      if (!isCurrent()) return;
       if (options?.root !== undefined) {
         store.setSessionRootGitStatus(sessionId, options.root, result);
         return;
       }
       store.setSessionGitStatus(sessionId, result);
+      if (checkout?.missing || checkout?.branchMissing) updateAvailability(false);
       const pr = toSessionPullRequest(result.pullRequest);
       sessionsStore().updateSession(sessionId, (s) =>
         samePullRequest(s.pullRequest, pr) ? s : { ...s, pullRequest: pr },
       );
-    } catch {}
+    } catch (error) {
+      if (!isDaemonApiError(error) || error.code !== FS_DIRECTORY_NOT_FOUND_CODE || !isCurrent()) return;
+      if (checkout?.setup.status !== 'ready' || !checkout.path) return;
+      const fresh = await getClientApi().getSession(sessionId, options).catch(() => undefined);
+      if (fresh?.id !== sessionId || fresh.worktree?.setup.status !== 'ready' || fresh.worktree.path !== checkout.path) return;
+      updateAvailability(fresh.worktree.missing === true, fresh.worktree.branchMissing);
+    }
   }
 
   async function loadFileTreeChildren(sessionId: string, path: string, workspace?: FileTreeWorkspaceScope): Promise<void> {
@@ -368,13 +401,22 @@ export function useWorkspaceFiles() {
         : workspacesStore().workspaceIdForSession(session);
     if (!(root ?? workspaceId)) return [];
     const roots = root === undefined ? (session === undefined ? [] : rootsUnlessInPrimary(session)) : [root];
-    const request: SuggestRequest = [{ query, limit: 20 }, { signal: options?.signal }];
+    const toFileItems = (result: SuggestResult): FileItem[] =>
+      result.items.map((item) => ({ path: item.path, name: item.name, kind: item.kind, matchPositions: item.matchPositions }));
+    const onPreview = options?.onPreview;
+    const request: SuggestRequest = [
+      { query, limit: 20 },
+      {
+        signal: options?.signal,
+        onPreview: onPreview === undefined ? undefined : (result) => onPreview(toFileItems(result)),
+      },
+    ];
     try {
-      const { items } =
+      const result =
         roots.length > 0
           ? await suggestAtRoots(workspaceMachineApi(workspaceId), roots, ...request)
           : await suggestInWorkspace(workspaceId!, ...request);
-      return items.map((item) => ({ path: item.path, name: item.name, kind: item.kind, matchPositions: item.matchPositions }));
+      return toFileItems(result);
     } catch {
       return [];
     }

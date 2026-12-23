@@ -8,7 +8,7 @@ import {
 import { ExitPlanModeTool } from '#/features/plan/tools/exit-plan-mode/exitPlanModeTool';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
 
-import { executeTool } from '../../../tools/fixtures/execute-tool';
+import { executeTool, prepareNativeTool, toolResultText } from '../../../tools/fixtures/execute-tool';
 
 const signal = new AbortController().signal;
 
@@ -40,11 +40,11 @@ async function reviewDisplay(
   service: IAgentPlanService,
   args: ExitPlanModeInput,
 ): Promise<ToolInputDisplay | undefined> {
-  const execution = await new ExitPlanModeTool(service).resolveExecution(args);
-  if ('isError' in execution && execution.isError === true) {
-    throw new Error('expected a runnable ExitPlanMode execution');
+  const preparation = await prepareNativeTool(new ExitPlanModeTool(service), args);
+  if (preparation?.type !== 'execute') {
+    throw new Error('expected an executable ExitPlanMode preparation');
   }
-  return execution.display;
+  return preparation.prepared.display;
 }
 
 describe('ExitPlanMode options schema', () => {
@@ -184,8 +184,8 @@ describe('ExitPlanMode review display', () => {
     });
 
     expect(recordRevision).not.toHaveBeenCalled();
-    expect(result.isError).toBe(true);
-    expect(result.output).toContain('No plan file found');
+    expect(result.outcome.type).toBe('failed');
+    expect(toolResultText(result)).toContain('No plan file found');
   });
 });
 
@@ -201,9 +201,10 @@ describe('ExitPlanMode without a review', () => {
     });
 
     expect(exit).not.toHaveBeenCalled();
-    expect(result.isError).toBe(true);
-    expect(result.output).toContain('could not be shown to the user for review');
-    expect(result.output).not.toContain('## Approved Plan:');
+    expect(result.outcome.type).toBe('failed');
+    const output = toolResultText(result);
+    expect(output).toContain('could not be shown to the user for review');
+    expect(output).not.toContain('## Approved Plan:');
   });
 
   it('tells the model that only the user can turn plan mode on when plan mode is off', async () => {
@@ -217,10 +218,11 @@ describe('ExitPlanMode without a review', () => {
       },
     );
 
-    expect(result.isError).toBe(true);
-    expect(result.output).toContain('only be called while plan mode is active');
-    expect(result.output).toContain('Only the user can turn plan mode on');
-    expect(result.output).not.toContain('EnterPlanMode');
+    expect(result.outcome.type).toBe('failed');
+    const output = toolResultText(result);
+    expect(output).toContain('only be called while plan mode is active');
+    expect(output).toContain('Only the user can turn plan mode on');
+    expect(output).not.toContain('EnterPlanMode');
   });
 });
 
@@ -237,12 +239,13 @@ describe('ExitPlanMode approved review', () => {
     });
 
     expect(exit).toHaveBeenCalledTimes(1);
-    expect(result.isError).toBeFalsy();
-    expect(result.output).toContain('Exited plan mode.');
-    expect(result.output).toContain('Selected approach: Approach B');
-    expect(result.output).toContain('Execute ONLY the selected approach');
-    expect(result.output).toContain('Plan saved to: /tmp/kimi-plan.md');
-    expect(result.output).toContain('## Approved Plan:\n# Plan');
+    expect(result.outcome).toEqual({ type: 'success' });
+    const output = toolResultText(result);
+    expect(output).toContain('Exited plan mode.');
+    expect(output).toContain('Selected approach: Approach B');
+    expect(output).toContain('Execute ONLY the selected approach');
+    expect(output).toContain('Plan saved to: /tmp/kimi-plan.md');
+    expect(output).toContain('## Approved Plan:\n# Plan');
   });
 
   it('returns the approved plan without an option prefix when no label was selected', async () => {
@@ -257,9 +260,10 @@ describe('ExitPlanMode approved review', () => {
     });
 
     expect(exit).toHaveBeenCalledTimes(1);
-    expect(result.isError).toBeFalsy();
-    expect(result.output).not.toContain('Selected approach:');
-    expect(result.output).toContain('## Approved Plan:\n# Plan');
+    expect(result.outcome).toEqual({ type: 'success' });
+    const output = toolResultText(result);
+    expect(output).not.toContain('Selected approach:');
+    expect(output).toContain('## Approved Plan:\n# Plan');
   });
 
   it('omits the saved-to line when the plan has no path', async () => {
@@ -281,8 +285,9 @@ describe('ExitPlanMode approved review', () => {
     );
 
     expect(exit).toHaveBeenCalledTimes(1);
-    expect(result.isError).toBeFalsy();
-    expect(result.output).toContain('## Approved Plan:\n# Plan');
-    expect(result.output).not.toContain('Plan saved to:');
+    expect(result.outcome).toEqual({ type: 'success' });
+    const output = toolResultText(result);
+    expect(output).toContain('## Approved Plan:\n# Plan');
+    expect(output).not.toContain('Plan saved to:');
   });
 });

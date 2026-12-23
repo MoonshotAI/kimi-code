@@ -15,7 +15,7 @@ import {
   type AgentTaskStartHookContext,
   type AgentTaskStopHookContext,
   ISessionSubagentService,
-} from '#/session/subagent/subagent';
+} from '#/features/subagent/session/subagent';
 import {
   type SessionCloseReason,
   type SessionCreateSource,
@@ -94,10 +94,7 @@ export class SessionExternalHooksService
       );
     }
     this._register(
-      subagents.hooks.onWillStartAgentTask.register('externalHooks', async (ctx, next) => {
-        await this.runSubagentStart(ctx);
-        await next();
-      }),
+      subagents.onWillStartAgentTask((ctx) => this.runSubagentStart(ctx)),
     );
     this._register(subagents.onDidStopAgentTask((ctx) => this.notifySubagentStop(ctx)));
     this._register({ dispose: () => this.settleSessionStart() });

@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { createApp, defineComponent, h, nextTick, type App } from 'vue';
+import { createApp, defineComponent, h, nextTick, ref, type App } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
 import WorkspaceTrustDialog from '../src/chat/WorkspaceTrustDialog.vue';
+import ConfirmDialog from '../src/dialogs/ConfirmDialog.vue';
 
 let app: App | undefined;
 let host: HTMLDivElement | undefined;
@@ -37,5 +38,30 @@ describe('workspace trust shortcut hint', () => {
 
   it('shows Ctrl and Enter on other platforms', async () => {
     expect(await trustKeys('Win32')).toEqual(['Ctrl', 'key-enter']);
+  });
+
+  it('ignores Cmd/Ctrl+Enter while another dialog is stacked above the trust prompt', async () => {
+    const topOpen = ref(true);
+    const onTrust = vi.fn();
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    app = createApp({
+      setup: () => () => [
+        h(WorkspaceTrustDialog, { open: true, onTrust }),
+        topOpen.value ? h(ConfirmDialog, { open: true, title: 'Restart Kimi Code?' }) : null,
+      ],
+    });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.mount(host);
+    await nextTick();
+    await nextTick();
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }));
+    expect(onTrust).not.toHaveBeenCalled();
+
+    topOpen.value = false;
+    await nextTick();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true, cancelable: true }));
+    expect(onTrust).toHaveBeenCalledOnce();
   });
 });

@@ -67,8 +67,8 @@ it('submits feedback and attachments without tracing text or local filenames', a
   vi.stubGlobal('fetch', request);
   const firstTrace = tracedRequests.length;
   const api = createApi();
-  await expect(api.createFeedback({ kind: 'global', source: 'command', category: 'bug', content: 'Private description' })).resolves.toEqual({ feedback_id: 42 });
-  await expect(api.updateFeedback(42, { kind: 'details', reasons: ['other'], content: 'Private details' })).resolves.toEqual({ feedback_id: 42 });
+  await expect(api.createFeedback({ kind: 'global', source: 'command', category: 'bug', content: 'Private description', contact: 'private@example.com' })).resolves.toEqual({ feedback_id: 42 });
+  await expect(api.updateFeedback(42, { kind: 'details', reasons: ['other'], content: 'Private details', contact: 'private@example.com' })).resolves.toEqual({ feedback_id: 42 });
   await expect(api.uploadFeedbackAttachment(42, { kind: 'media', file: new Blob(['file']), fileName: 'private.png' })).resolves.toEqual({ upload_id: 9 });
 
   await expect(api.uploadFeedbackSession(42, 'example-session')).resolves.toEqual({ upload_id: 10 });
@@ -79,10 +79,18 @@ it('submits feedback and attachments without tracing text or local filenames', a
     ['http://daemon.test/api/v1/feedback/42/attachments?kind=media', 'POST'],
     ['http://daemon.test/api/v1/feedback/42/attachments/session', 'POST'],
   ]);
-  expect(JSON.parse(request.mock.calls[0]?.[1].body).content).toBe('Private description');
+  expect(JSON.parse(request.mock.calls[0]?.[1].body)).toMatchObject({
+    content: 'Private description',
+    contact: 'private@example.com',
+  });
+  expect(JSON.parse(request.mock.calls[1]?.[1].body)).toMatchObject({
+    content: 'Private details',
+    contact: 'private@example.com',
+  });
   expect(request.mock.calls[2]?.[1].body.get('file').name).toBe('private.png');
   expect(request.mock.calls.map(([, options]) => options.redirect)).toEqual(['error', 'error', 'error', 'error']);
   expect(tracedRequests.slice(firstTrace).map((entry) => entry.body)).toEqual([undefined, undefined, undefined, undefined]);
+  expect(JSON.stringify(tracedRequests.slice(firstTrace))).not.toContain('private@example.com');
 });
 
 it('keeps feedback content out of tracing when the host returns an invalid response', async () => {
@@ -842,6 +850,151 @@ describe('DaemonKimiWebApi.listSkills', () => {
   });
 });
 
+describe('DaemonKimiWebApi.listSkillEntries', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn());
+  });
+
+  it('serializes repeated source and scope filters and maps entries to camelCase', async () => {
+    const request = vi.fn().mockResolvedValue(envelope({
+      skills: [{
+        name: 'deploy',
+        description: 'Deploy service',
+        source: 'custom',
+        scope: 'project',
+        path: '/repo/.kimi-code/skills/deploy/SKILL.md',
+        project_id: 'proj 1',
+        project_dir: '/repo',
+        enabled: false,
+        toggleable: true,
+        type: 'prompt',
+      }],
+    }));
+    vi.stubGlobal('fetch', request);
+
+    const entries = await createApi().listSkillEntries({ sources: ['custom'], scopes: ['project'], projectId: 'proj 1' });
+
+    expect(request.mock.calls[0]?.[0]).toBe('http://daemon.test/api/v1/skills?source=custom&scope=project&project_id=proj+1');
+    expect(entries).toEqual([{
+      name: 'deploy',
+      description: 'Deploy service',
+      source: 'custom',
+      scope: 'project',
+      path: '/repo/.kimi-code/skills/deploy/SKILL.md',
+      projectId: 'proj 1',
+      projectDir: '/repo',
+      enabled: false,
+      toggleable: true,
+      type: 'prompt',
+    }]);
+  });
+
+  it('posts path and enabled to /skills:set-enabled', async () => {
+    const request = vi.fn().mockResolvedValue(envelope({
+      name: 'acme-skill',
+      description: 'Plugin skill',
+      source: 'plugin',
+      scope: 'global',
+      plugin: { id: 'acme', name: 'Acme' },
+      enabled: true,
+      toggleable: false,
+    }));
+    vi.stubGlobal('fetch', request);
+
+    const entry = await createApi().setSkillEntryEnabled('/skills/acme/SKILL.md', true);
+
+    expect(request.mock.calls[0]?.[0]).toBe('http://daemon.test/api/v1/skills:set-enabled');
+    expect(JSON.parse(request.mock.calls[0]?.[1].body)).toEqual({ path: '/skills/acme/SKILL.md', enabled: true });
+    expect(entry.plugin).toEqual({ id: 'acme', name: 'Acme' });
+  });
+
+  it('deletes skills and MCP entries through the :delete routes', async () => {
+    const request = vi.fn().mockImplementation(async () => envelope({ ok: true }));
+    vi.stubGlobal('fetch', request);
+    const api = createApi();
+
+    await api.deleteSkillEntry('/skills/notes/SKILL.md');
+    expect(request.mock.calls[0]?.[0]).toBe('http://daemon.test/api/v1/skills:delete');
+    expect(JSON.parse(request.mock.calls[0]?.[1].body)).toEqual({ path: '/skills/notes/SKILL.md' });
+
+    await api.deleteMcpEntry({ scope: 'project', projectId: 'p-1' }, 'pg');
+    expect(request.mock.calls[1]?.[0]).toBe('http://daemon.test/api/v1/mcp/entries:delete');
+    expect(JSON.parse(request.mock.calls[1]?.[1].body)).toEqual({ target: { scope: 'project', project_id: 'p-1' }, name: 'pg' });
+  });
+});
+
+describe('DaemonKimiWebApi MCP entries', () => {
+  const wireEntry = {
+    name: 'pg',
+    source: 'custom' as const,
+    scope: 'project' as const,
+    config_path: '/repo/.mcp.json',
+    project_id: 'p-1',
+    project_dir: '/repo',
+    transport: 'stdio' as const,
+    summary: 'npx -y pg',
+    enabled: true,
+    editable: true,
+    managed: false,
+  };
+
+  it('lists entries with repeated filters and maps them to camelCase', async () => {
+    const request = vi.fn().mockResolvedValue(envelope({ servers: [wireEntry] }));
+    vi.stubGlobal('fetch', request);
+
+    const entries = await createApi().listMcpEntries({ sources: ['custom'], scopes: ['project'], projectId: 'p-1' });
+
+    expect(request.mock.calls[0]?.[0]).toBe('http://daemon.test/api/v1/mcp/entries?source=custom&scope=project&project_id=p-1');
+    expect(entries).toEqual([{
+      name: 'pg',
+      source: 'custom',
+      scope: 'project',
+      configPath: '/repo/.mcp.json',
+      projectId: 'p-1',
+      projectDir: '/repo',
+      transport: 'stdio',
+      summary: 'npx -y pg',
+      enabled: true,
+      editable: true,
+      managed: false,
+    }]);
+  });
+
+  it('reads, parses, tests, saves, and toggles MCP entries without tracing secrets', async () => {
+    const config = { command: 'npx', env: { PGPASSWORD: 'secret-value' } };
+    const request = vi.fn()
+      .mockResolvedValueOnce(envelope({ name: 'pg', scope: 'project', config_path: '/repo/.mcp.json', entry: config }))
+      .mockResolvedValueOnce(envelope({ servers: [{ name: 'pg', transport: 'stdio', entry: config }], errors: [{ server: 'pg', code: 'unsupported-type', field: 'type', message: 'no sse' }] }))
+      .mockResolvedValueOnce(envelope({ servers: [wireEntry] }))
+      .mockResolvedValueOnce(envelope({ ...wireEntry, enabled: false }))
+      .mockResolvedValueOnce(envelope({ servers: [wireEntry] }));
+    vi.stubGlobal('fetch', request);
+    const firstTrace = tracedRequests.length;
+    const api = createApi();
+    const target = { scope: 'project' as const, projectId: 'p-1' };
+
+    const content = await api.readMcpEntry(target, 'pg');
+    const parsed = await api.parseMcpEntries('{"mcpServers":{}}');
+    const saved = await api.saveMcpEntries(target, 'update', [{ name: 'pg', entry: config }]);
+    const toggled = await api.setMcpEntryEnabled(target, 'pg', false);
+    await api.saveMcpEntries({ scope: 'global' }, 'create', [{ name: 'pg', entry: config }], { overwrite: true });
+
+    const calls = request.mock.calls.map(([url, init]) => ({ url, body: JSON.parse(init.body) }));
+    expect(calls).toEqual([
+      { url: 'http://daemon.test/api/v1/mcp/entries:read', body: { target: { scope: 'project', project_id: 'p-1' }, name: 'pg' } },
+      { url: 'http://daemon.test/api/v1/mcp/entries:parse', body: { text: '{"mcpServers":{}}' } },
+      { url: 'http://daemon.test/api/v1/mcp/entries:save', body: { target: { scope: 'project', project_id: 'p-1' }, mode: 'update', servers: [{ name: 'pg', entry: config }] } },
+      { url: 'http://daemon.test/api/v1/mcp/entries:set-enabled', body: { target: { scope: 'project', project_id: 'p-1' }, name: 'pg', enabled: false } },
+      { url: 'http://daemon.test/api/v1/mcp/entries:save', body: { target: { scope: 'global' }, mode: 'create', servers: [{ name: 'pg', entry: config }], overwrite: true } },
+    ]);
+    expect(content).toEqual({ name: 'pg', scope: 'project', configPath: '/repo/.mcp.json', entry: config });
+    expect(parsed.errors[0]?.code).toBe('unsupported-type');
+    expect(saved[0]?.configPath).toBe('/repo/.mcp.json');
+    expect(toggled.enabled).toBe(false);
+    expect(tracedRequests.slice(firstTrace, firstTrace + 3).map((item) => item.body)).toEqual([undefined, undefined, undefined]);
+  });
+});
+
 describe('DaemonKimiWebApi request timeout budgets', () => {
   beforeEach(() => {
     vi.stubGlobal('fetch', vi.fn());
@@ -1246,44 +1399,69 @@ describe('DaemonKimiWebApi session media', () => {
       envelope({
         prompt_id: 'prompt-1',
         user_message_id: 'message-1',
-        status: 'running',
+        accepted_as: 'turn',
+        submitted: true,
         content: [],
         created_at: '2026-01-01T00:00:00.000Z',
       }),
     );
 
     await createApi().submitPrompt('sess/1', {
+      promptId: 'prompt-1',
       content: [{ type: 'image', source: { kind: 'sessionMedia', fileId: 'f_abc' } }],
     });
 
     const [url, init] = vi.mocked(fetch).mock.calls[0] as [string, RequestInit];
-    expect(url).toBe('http://daemon.test/api/v1/sessions/sess%2F1/prompts');
+    expect(url).toBe('http://daemon.test/api/v1/sessions/sess%2F1/prompts/prompt-1');
+    expect(init.method).toBe('PUT');
     if (typeof init.body !== 'string') throw new Error('expected JSON request body');
     expect(JSON.parse(init.body)).toMatchObject({
       content: [{ type: 'image', source: { kind: 'session_media', file_id: 'f_abc' } }],
     });
   });
 
-  it('submits a direct steer to the single-request steer endpoint', async () => {
+  it('submits a steer through PUT prompts with delivery=steer', async () => {
     vi.mocked(fetch).mockResolvedValue(envelope({
       prompt_id: 'prompt-1',
       user_message_id: 'message-1',
-      status: 'running',
+      accepted_as: 'steer',
+      submitted: true,
       content: [],
       created_at: '2026-01-01T00:00:00.000Z',
     }));
 
-    await createApi().steerPrompt('sess/1', {
+    const result = await createApi().submitPrompt('sess/1', {
+      promptId: 'prompt-1',
       content: [{ type: 'text', text: 'steer now' }],
+      delivery: 'steer',
     });
 
     const [url, init] = vi.mocked(fetch).mock.calls[0] as [string, RequestInit];
-    expect(url).toBe('http://daemon.test/api/v1/sessions/sess%2F1/steer');
-    expect(init.method).toBe('POST');
+    expect(url).toBe('http://daemon.test/api/v1/sessions/sess%2F1/prompts/prompt-1');
+    expect(init.method).toBe('PUT');
     if (typeof init.body !== 'string') throw new Error('expected JSON request body');
     expect(JSON.parse(init.body)).toMatchObject({
       content: [{ type: 'text', text: 'steer now' }],
+      delivery: 'steer',
     });
+    expect(result.acceptedAs).toBe('steer');
+  });
+
+  it('aborts and moves queued prompts and returns compact acceptance', async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(envelope({ aborted: true }))
+      .mockResolvedValueOnce(envelope({}))
+      .mockResolvedValueOnce(envelope({ accepted_as: 'queue', prompt_id: 'p_compact' }));
+    const api = createApi();
+    await expect(api.abortQueuedPrompt('sess/1', 'main', 'p_1')).resolves.toEqual({ aborted: true });
+    await api.moveQueuedPrompt('sess/1', 'main', 'p_2', 'p_1');
+    await expect(api.compactSession('sess/1', 'keep plan')).resolves.toEqual({ acceptedAs: 'queue', promptId: 'p_compact' });
+
+    const calls = vi.mocked(fetch).mock.calls as [string, RequestInit][];
+    expect(calls[0]![0]).toBe('http://daemon.test/api/v1/sessions/sess%2F1/agents/main/queue/p_1:abort');
+    expect(calls[1]![0]).toBe('http://daemon.test/api/v1/sessions/sess%2F1/agents/main/queue/p_2:move');
+    expect(JSON.parse(calls[1]![1].body as string)).toEqual({ before_prompt_id: 'p_1' });
+    expect(calls[2]![0]).toBe('http://daemon.test/api/v1/sessions/sess%2F1:compact');
   });
 });
 
@@ -1402,6 +1580,73 @@ describe('DaemonKimiWebApi.suggestFiles abort signal', () => {
   });
 });
 
+describe('DaemonKimiWebApi.suggestFiles streaming', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn());
+  });
+
+  const wireItem = (path: string, positions: number[] = [0]) => ({
+    path,
+    name: path.slice(path.lastIndexOf('/') + 1),
+    kind: 'file' as const,
+    score: 0.8,
+    match_positions: positions,
+  });
+
+  const ndjson = (frames: unknown[]): Response => {
+    const body = frames.map((data) => `${JSON.stringify({ code: 0, msg: '', request_id: 'req_1', data })}\n`).join('');
+    return new Response(body, {
+      status: 200,
+      headers: { 'content-type': 'application/x-ndjson; charset=utf-8' },
+    });
+  };
+
+  it('streams previews through onPreview and resolves the final frame', async () => {
+    vi.mocked(fetch).mockResolvedValue(ndjson([
+      { phase: 'preview', items: [], truncated: true },
+      { phase: 'preview', items: [wireItem('README.md')], truncated: true },
+      { phase: 'preview', items: [wireItem('README.md'), wireItem('docs/readme.md', [5, 6, 7, 8, 9, 10])], truncated: true },
+      { phase: 'final', items: [wireItem('README.md'), wireItem('docs/readme.md', [5, 6, 7, 8, 9, 10])], truncated: false },
+    ]));
+    const previews: string[][] = [];
+    const result = await createApi().suggestFiles('ws_1', { query: 'readme', limit: 20 }, {
+      onPreview: (preview) => previews.push(preview.items.map((item) => item.path)),
+    });
+
+    const init = vi.mocked(fetch).mock.calls[0]?.[1];
+    if (typeof init?.body !== 'string') throw new Error('expected JSON request body');
+    expect(JSON.parse(init.body)).toMatchObject({ workspace: 'ws_1', query: 'readme', limit: 20, stream: true });
+    expect(previews).toEqual([['README.md'], ['README.md', 'docs/readme.md']]);
+    expect(result.truncated).toBe(false);
+    expect(result.items[1]).toMatchObject({ path: 'docs/readme.md', matchPositions: [5, 6, 7, 8, 9, 10] });
+  });
+
+  it('keeps non-streaming requests free of the stream flag', async () => {
+    vi.mocked(fetch).mockResolvedValue(envelope({ items: [], truncated: false }));
+    await createApi().suggestFiles('ws_1', { query: 'a' });
+    const init = vi.mocked(fetch).mock.calls[0]?.[1];
+    if (typeof init?.body !== 'string') throw new Error('expected JSON request body');
+    expect(JSON.parse(init.body)).toEqual({ workspace: 'ws_1', query: 'a' });
+  });
+
+  it('falls back to a single JSON response from an older daemon without re-posting', async () => {
+    vi.mocked(fetch).mockResolvedValue(envelope({ items: [wireItem('a.ts')], truncated: false }));
+    const onPreview = vi.fn();
+    const result = await createApi().suggestFilesAtRoots(['/repo'], { query: 'a' }, { onPreview });
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1);
+    expect(onPreview).not.toHaveBeenCalled();
+    expect(result.items.map((item) => item.path)).toEqual(['a.ts']);
+  });
+
+  it('rejects with DaemonApiError when the stream reports an error frame', async () => {
+    vi.mocked(fetch).mockResolvedValue(ndjson([
+      { phase: 'error', error: { code: 40409, message: 'root not found' } },
+    ]));
+    await expect(createApi().suggestFilesAtRoots(['/missing'], { query: 'a' }, { onPreview: vi.fn() }))
+      .rejects.toMatchObject({ name: 'DaemonApiError', code: 40409 });
+  });
+});
+
 function deferredResponse(): { promise: Promise<Response>; resolve: (response: Response) => void } {
   let resolve!: (response: Response) => void;
   const promise = new Promise<Response>((onResolve) => { resolve = onResolve; });
@@ -1433,6 +1678,7 @@ const BACKGROUND_READS: Array<{
 }> = [
   { name: 'warnings', call: (api, options) => api.getSessionWarnings('sess/1', options), data: { warnings: [] }, path: '/sessions/sess%2F1/warnings' },
   { name: 'client config', call: (api, options) => api.getClientConfig('model_switch_confirm', options), data: { name: 'model_switch_confirm', config: null }, path: '/client-configs/model_switch_confirm' },
+  { name: 'resource config item', call: (api, options) => api.getResourceConfigItem('desktop_announcement', '1.7.1', options), data: { name: 'desktop_announcement', item: null }, path: '/resource-configs/desktop_announcement?client_version=1.7.1' },
   { name: 'skills', call: (api, options) => api.listSkills('sess/1', options), data: { skills: [] }, path: '/sessions/sess%2F1/skills' },
   { name: 'workspace skills', call: (api, options) => api.listSkillsForWorkspace('ws/1', options), data: { skills: [] }, path: '/workspaces/ws%2F1/skills' },
   { name: 'workspace trust', call: (api, options) => api.getWorkspaceTrust('ws/1', options), data: { trusted: true }, path: '/workspaces/ws%2F1/trust' },
@@ -1482,13 +1728,13 @@ describe('DaemonKimiWebApi background admission', () => {
     vi.mocked(fetch).mockImplementation(async (url) => {
       const path = new URL(url instanceof Request ? url.url : url).pathname;
       if (path.endsWith('/turns')) return envelope({ agent_id: 'main', turns: [], has_more: false });
-      if (path.endsWith('/prompts')) return envelope({ prompt_id: 'p1', user_message_id: 'm1', status: 'running' });
+      if (path.includes('/prompts/')) return envelope({ prompt_id: 'p1', user_message_id: 'm1', accepted_as: 'turn', submitted: true });
       if (path.includes('/interactions/')) return envelope({ outcome: 'approved', ended_at: 'now' });
       return envelope({ cancelled: true });
     });
 
     const turns = api.getAgentTurns('sess/1', 'main', { pageSize: 10 });
-    const prompt = api.submitPrompt('sess/1', { content: [{ type: 'text', text: 'test' }] });
+    const prompt = api.submitPrompt('sess/1', { promptId: 'p1', content: [{ type: 'text', text: 'test' }] });
     const cancel = api.cancelSession('sess/1');
     const approval = api.respondApproval('sess/1', 'a1', { decision: 'approved' });
     expect(fetch).toHaveBeenCalledTimes(6);
