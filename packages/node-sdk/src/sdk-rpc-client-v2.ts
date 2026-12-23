@@ -164,6 +164,7 @@ import {
   ensureMainAgent,
   getOrRestoreAgent,
   reloadOnStale,
+  reopenSessionById,
   agentContextOf,
   IAgentChangeNotifierService,
   IAgentConversationUndoService,
@@ -2596,7 +2597,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     if (this.liveSession(sessionId) !== undefined) return;
     if (!refresh && this.engineAccessor.get(ISessionTakeoverService).wasTakenOverLocally(sessionId)) return;
     try {
-      const handle = await resumeSessionById(this.engineAccessor, sessionId);
+      const handle = await reopenSessionById(this.engineAccessor, sessionId);
       if (handle === undefined) return;
       this.wireSession(handle);
       if (refresh) await this.notifyStaleReload(sessionId, await this.resumedSessionSummary(handle));

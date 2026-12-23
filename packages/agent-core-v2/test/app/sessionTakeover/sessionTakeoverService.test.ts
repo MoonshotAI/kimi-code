@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import { join } from 'node:path';
 
@@ -432,22 +432,37 @@ describe('SessionTakeoverService', () => {
     expect(a.locks.tryHold(SID)).toBe(false);
   });
 
-  it('does not take a session back on its own after handing it over, until the user asks for it', async () => {
+  it('keeps the session for the client that asked for it until that client takes the lock', async () => {
     const home = tempHome();
     const a = createInstance(home, 'kimi_code_desktop', new Map([[SID, makeLiveWithLockRef(SID, {}, home)]]));
     a.locks.hold(SID);
+    const targets: number[] = [];
+    const releaseForHandoff = a.locks.releaseForHandoff.bind(a.locks);
+    vi.spyOn(a.locks, 'releaseForHandoff').mockImplementation((id) => {
+      targets.push((JSON.parse(readFileSync(handoffFilePath(home), 'utf8')) as { targetPid: number }).targetPid);
+      return releaseForHandoff(id);
+    });
     const b = createInstance(home, 'kimi_code_cli', new Map());
-    await b.service.takeover(SID);
 
-    b.locks.release(SID);
+    expect(await b.service.takeover(SID)).toEqual({ status: 'accepted', sessionId: SID });
+    expect(targets).toEqual([process.pid]);
+    expect(existsSync(handoffFilePath(home))).toBe(false);
+  });
+
+  it('refuses a free lock that is kept for another running process', () => {
+    const home = tempHome();
+    const a = createInstance(home, 'kimi_code_desktop', new Map());
+    a.locks.hold(SID);
+    a.locks.release(SID);
+    const kept = { targetPid: process.ppid, requestId: 'request-1', hostname: os.hostname(), expiresAt: Date.now() + 10_000 };
+    writeFileSync(handoffFilePath(home), JSON.stringify(kept));
     expect(a.locks.tryHold(SID)).toBe(false);
-    expect(existsSync(lockFilePath(home))).toBe(false);
 
-    a.locks.allowAfterHandoff(SID);
+    writeFileSync(handoffFilePath(home), JSON.stringify({ ...kept, expiresAt: Date.now() - 1 }));
     expect(a.locks.tryHold(SID)).toBe(true);
   });
 
-  it('takes a session that was handed over back when the user sends or takes over', async () => {
+  it('lets the client that handed a session over take it back', async () => {
     const home = tempHome();
     const a = createInstance(home, 'kimi_code_desktop', new Map([[SID, makeLiveWithLockRef(SID, {}, home)]]));
     a.locks.hold(SID);
@@ -456,8 +471,7 @@ describe('SessionTakeoverService', () => {
     b.locks.release(SID);
 
     expect(await a.service.takeover(SID)).toEqual({ status: 'accepted', sessionId: SID });
-    a.locks.release(SID);
-    expect(a.locks.tryHold(SID)).toBe(true);
+    expect(a.locks.held(SID)).toBe(true);
   });
 
   it('gets the session as soon as the holder releases the lock without answering', async () => {

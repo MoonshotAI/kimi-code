@@ -24,13 +24,13 @@ import {
   IHostFileSystem,
   IProjectService,
   IWireService,
-  closeSessionById,
   drainSessionMetadataWrites,
   followSessionLifecycles,
   getLiveSessionById,
   getOrRestoreAgent,
   programForSession,
   reloadOnStale,
+  reopenSessionById,
   reloadProgramForSession,
   resumeSessionById,
   setSessionArchived,
@@ -48,7 +48,6 @@ import { sameDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { ISessionTakeoverService } from '@moonshot-ai/agent-core-v2/app/sessionTakeover/sessionTakeover';
 import { collectDetachedTaskRefs } from '@moonshot-ai/agent-core-v2/features/task/agent/detachedTasks';
 import { IAtomicDocumentStore } from '@moonshot-ai/agent-core-v2/persistence/interface/atomicDocumentStore';
-import { ISessionLockService } from '@moonshot-ai/agent-core-v2/persistence/interface/sessionLock';
 import { ISessionRunGate } from '@moonshot-ai/agent-core-v2/session/sessionActivity/sessionRunGate';
 import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/history';
 import { wrapSystemReminder } from '@moonshot-ai/agent-core-v2/features/reminder/systemReminder';
@@ -1283,11 +1282,7 @@ async function reloadSessionAction(ctx: SessionActionCtx): Promise<void> {
     await reloadGuard?.restoreAfterFailure();
     throw error;
   }
-  if (live !== undefined) {
-    await closeSessionById(core.accessor, id);
-  }
-  core.accessor.get(ISessionLockService).allowAfterHandoff(id);
-  const handle = await resumeSessionById(core.accessor, id);
+  const handle = await reopenSessionById(core.accessor, id);
   if (handle === undefined) {
     throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${id} does not exist`);
   }
