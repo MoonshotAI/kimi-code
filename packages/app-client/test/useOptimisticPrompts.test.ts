@@ -94,13 +94,14 @@ describe('useOptimisticPrompts', () => {
       bubble('p2'),
       bubble('p3', { 'kimiWeb.steered': true }),
       bubble('p4', { 'kimiWeb.queued': true }),
+      bubble('p5', { 'kimiWeb.queued': true, 'kimiWeb.steered': true }),
     ]);
     queue('p2', 'p3');
     const { pendingTranscriptOptimisticMessages } = useOptimisticPrompts();
 
     const pending = pendingTranscriptOptimisticMessages(SID);
 
-    expect(pending.map((message) => message.id)).toEqual(['opt-p1', 'opt-p3']);
+    expect(pending.map((message) => message.id)).toEqual(['opt-p1', 'opt-p3', 'opt-p5']);
     expect(pending[0]!.metadata?.['attempt']).toBe(2);
   });
 

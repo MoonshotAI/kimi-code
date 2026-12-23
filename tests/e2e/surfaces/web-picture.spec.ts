@@ -272,14 +272,26 @@ test('the page observer accepts a dialog that covers the conversation for a mome
 for (const by of [0, 300]) {
   test(`the page observer ${by === 0 ? 'accepts a pointer that moves' : 'sees a conversation that jumps while the pointer moves'} after a wheel turn`, async ({ page: tab }) => {
     const observer = await PageObserver.attach(tab.context());
-    await tab.goto(`data:text/html,${encodeURIComponent(CONVERSATION.replace('STEPS', "list.querySelector('.u-bub').style.height = '3000px'; const scroll = document.querySelector('.chat-scroll'); scroll.scrollTop = 1000;"))}`);
-    await expect.poll(() => observer.describe()).toContain('Plan the trip.');
+    const steps = `
+      list.querySelector('.u-bub').style.height = '3000px';
+      const scroll = document.querySelector('.chat-scroll');
+      const say = (text) => { document.querySelector('output').textContent = text; };
+      const after = (frames, next) => requestAnimationFrame(() => { if (frames === 0) next(); else after(frames - 1, next); });
+      scroll.scrollTop = 1000;
+      after(20, () => { say('still'); });
+      scroll.addEventListener('wheel', () => {
+        after(2, () => {
+          say('turned');
+          addEventListener('pointermove', () => { scroll.scrollTop -= ${by}; after(3, () => { say('moved'); }); }, { once: true });
+        });
+      }, { once: true, passive: true });`;
+    await tab.goto(`data:text/html,${encodeURIComponent(CONVERSATION.replace('STEPS', steps))}`);
+    await expect(tab.locator('output')).toHaveText('still');
     await tab.mouse.move(200, 200);
-    await tab.evaluate(() => new Promise((resolve) => { setTimeout(resolve, 300); }));
     await tab.mouse.wheel(0, -40);
-    await expect.poll(() => tab.evaluate(() => document.querySelector('.chat-scroll')?.scrollTop)).toBe(960);
+    await expect(tab.locator('output')).toHaveText('turned');
     await tab.mouse.move(207, 200);
-    await tab.evaluate((away) => new Promise((resolve) => { document.querySelector('.chat-scroll')!.scrollTop -= away; requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve))); }), by);
+    await expect(tab.locator('output')).toHaveText('moved');
     expect(observer.problems().map((problem) => /\((\w+)\)/u.exec(problem)?.[1])).toEqual(by === 0 ? [] : ['jump']);
   });
 }
