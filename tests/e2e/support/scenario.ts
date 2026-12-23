@@ -13,6 +13,7 @@ import {
   installCorpus,
   installKimiCliSession,
   installNewerReleaseSession,
+  installedCorpusText,
   type KimiCliSession,
   latestRichCorpus,
   recipeOf,
@@ -23,6 +24,7 @@ import {
   RICH_CONTINUE_ANSWER,
   RICH_CONTINUE_PROMPT,
   RICH_FINAL_ANSWER,
+  TOOL_INTERACTIVE_LAST_ANSWER,
   mergeKimiConfig,
   productRecords,
   snapshotDirectory,
@@ -180,7 +182,9 @@ export interface ScenarioOptions {
   readonly args?: readonly string[];
   readonly terminalLagMs?: number;
   readonly sessionLoadLagMs?: number;
+  readonly serverMessageGapMs?: number;
   readonly clipboard?: true;
+  readonly copyOnSelect?: false;
   readonly windowsConsole?: true;
   readonly windowsClipboard?: string;
   readonly localPages?: true;
@@ -580,6 +584,31 @@ function assertFeedbackOptions(_text: string, options?: FeedbackOptions): void {
   if (new Set(names).size !== names.length) throw new Error(`sendFeedback() needs media with distinct file names, so each one names a single picked file. Got ${JSON.stringify(media)}`);
 }
 
+function assertTyped(text: string): void {
+  if (!text.split('\n').every((line) => /^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u.test(line))) {
+    throw new Error(`typeInComposer() takes printable text; its lines are joined by "\\n" and none is empty. Got ${JSON.stringify(text)}`);
+  }
+  if (/^!|(^|\s)[/@]/.test(text)) {
+    throw new Error(`typeInComposer() cannot type a leading "!" or a word that starts with "/" or "@": the product opens shell mode or a menu for those. Got ${JSON.stringify(text)}`);
+  }
+}
+
+function assertPressed(key: string, times = 1): void {
+  if (!Number.isInteger(times) || times < 1) throw new Error(`pressInComposer() presses ${key} a whole number of times, at least once, got ${times}`);
+}
+
+function assertPastedBlock(text: string): void {
+  if (!text.split('\n').every((line) => /^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]*$/u.test(line))) {
+    throw new Error(`pasteBlock() takes printable lines joined by "\\n", got ${JSON.stringify(text)}`);
+  }
+}
+
+function assertSelected(text: string): void {
+  if (!/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]{2,}$/u.test(text)) {
+    throw new Error(`selectInComposer() drags over two or more printable characters on one line, got ${JSON.stringify(text)}`);
+  }
+}
+
 function assertPastedImage(path: string, text: string): void {
   imageFileCheck('pasteImage', 'pastes')(path);
   promptCheck('pasteImage')(text);
@@ -624,6 +653,10 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
   sendWhileInUse: (text) => promptCheck('sendWhileInUse')(text),
   pasteWindowsImage: promptCheck('pasteImage'),
   pasteImage: assertPastedImage,
+  typeInComposer: assertTyped,
+  pressInComposer: assertPressed,
+  pasteBlock: assertPastedBlock,
+  selectInComposer: assertSelected,
   previewTreeFile: workspaceFileCheck('previewTreeFile'),
   sendTreeFile: (path, text) => {
     workspaceFileCheck('sendTreeFile')(path);
@@ -846,6 +879,7 @@ class ScenarioSession {
   private noRequestAfterRebuild: string | undefined;
   private terminalLagMs: number | undefined;
   private sessionLoadLagMs: number | undefined;
+  private serverMessageGapMs: number | undefined;
   private serverToken: SurfaceLaunch['serverToken'];
   private externalServer: DesktopServer | undefined;
   private withoutProject: true | undefined;
@@ -878,6 +912,7 @@ class ScenarioSession {
     this.noRequestAfterRebuild = options.noRequestAfterRebuild;
     this.terminalLagMs = options.terminalLagMs;
     this.sessionLoadLagMs = options.sessionLoadLagMs;
+    this.serverMessageGapMs = options.serverMessageGapMs;
     this.serverToken = options.serverToken;
     this.withoutProject = options.withoutProject;
     this.serverFolderTaken = options.serverFolderTaken;
@@ -918,6 +953,7 @@ class ScenarioSession {
     await writeKimiConfig(home.dataDir, config, options.configFile);
     await this.startMcpServers(home, options.mcp);
     if (options.clock !== undefined) await setClock(home, options.clock);
+    if (options.copyOnSelect === false) await writeFile(join(home.dataDir, 'tui.toml'), 'copy_on_select = false\n');
     if (options.serverFolderTaken !== undefined) {
       const folder = serverFolderOf(home);
       await mkdir(dirname(folder), { recursive: true });
@@ -1296,6 +1332,9 @@ class ScenarioSession {
         `${verb}() does not exist on ${this.surface}: ${absenceReason(verb, this.surface)} Leave ${this.surface} out of the scenario with except or onlyOn.`,
       );
     }
+    if (verb === 'selectInComposer' && this.options.copyOnSelect !== false) {
+      throw new Error('selectInComposer() drags the mouse, and by default the terminal UI copies what a drag selects, which overwrites the system clipboard. Give the scenario copyOnSelect: false.');
+    }
     if (verb === 'reopenOnAnotherPort') {
       await this.reopenOnAnotherPort();
       return;
@@ -1409,7 +1448,7 @@ class ScenarioSession {
     return { ...diagnostic, name: `launch-${this.launches}-${diagnostic.name}` };
   }
 
-  private launchOptions(): Pick<SurfaceLaunch, 'variant' | 'editorMcpServers' | 'mcpAuthorization' | 'kimiAccount' | 'terminalLagMs' | 'sessionLoadLagMs' | 'configuredModel' | 'serverToken' | 'withoutProject' | 'serverFolderTaken'> {
+  private launchOptions(): Pick<SurfaceLaunch, 'variant' | 'editorMcpServers' | 'mcpAuthorization' | 'kimiAccount' | 'terminalLagMs' | 'sessionLoadLagMs' | 'serverMessageGapMs' | 'configuredModel' | 'serverToken' | 'withoutProject' | 'serverFolderTaken'> {
     const kimi = this.kimi;
     return {
       ...(this.variant === undefined ? {} : { variant: this.variant }),
@@ -1420,6 +1459,7 @@ class ScenarioSession {
       ...(this.mcpAuthorization === undefined ? {} : { mcpAuthorization: this.mcpAuthorization }),
       ...(this.terminalLagMs === undefined ? {} : { terminalLagMs: this.terminalLagMs }),
       ...(this.sessionLoadLagMs === undefined ? {} : { sessionLoadLagMs: this.sessionLoadLagMs }),
+      ...(this.serverMessageGapMs === undefined ? {} : { serverMessageGapMs: this.serverMessageGapMs }),
       ...(this.configuredModel === undefined ? {} : { configuredModel: this.configuredModel }),
       ...(this.serverToken === undefined ? {} : { serverToken: this.serverToken }),
       ...(this.withoutProject === undefined ? {} : { withoutProject: this.withoutProject }),
@@ -2033,6 +2073,14 @@ function assertScenarioOptions(title: string, options: ScenarioOptions): void {
       throw new Error(`Scenario "${title}" sets sessionLoadLagMs to ${options.sessionLoadLagMs}; give a whole number of milliseconds above 0.`);
     }
   }
+  if (options.serverMessageGapMs !== undefined) {
+    if (options.onlyOn?.length !== 1 || options.onlyOn[0] !== 'web') {
+      throw new Error(`Scenario "${title}" sets serverMessageGapMs, which only the Web driver applies to what the server sends the page; limit the scenario to Web.`);
+    }
+    if (!Number.isInteger(options.serverMessageGapMs) || options.serverMessageGapMs <= 0) {
+      throw new Error(`Scenario "${title}" sets serverMessageGapMs to ${options.serverMessageGapMs}; give a whole number of milliseconds above 0.`);
+    }
+  }
   if (options.workspaceTrust !== undefined) {
     const { on, elsewhere } = TRUST_PROMPTS[options.workspaceTrust];
     const outside = SURFACES.filter((surface) => notApplicableReason(options, surface) === undefined && !on.includes(surface));
@@ -2194,6 +2242,18 @@ async function installReleasedSession(home: TestHome, version: true | string): P
   await installCorpus(corpus, home);
   const id = corpus.manifest.sessionId;
   const recipe = recipeOf(corpus);
+  if (recipe === 'interactive-tools') {
+    const stateFile = Object.keys(corpus.manifest.files).find((name) => name.startsWith('sessions/') && name.split('/').length === 4 && name.endsWith('/state.json'));
+    if (stateFile === undefined) throw new Error(`Corpus ${corpus.version} has no session state.json`);
+    const state = JSON.parse(await installedCorpusText(corpus, stateFile, home)) as { title?: string };
+    return {
+      id,
+      title: state.title || id,
+      lastAnswer: TOOL_INTERACTIVE_LAST_ANSWER,
+      continuePrompt: RICH_CONTINUE_PROMPT,
+      continueAnswer: RICH_CONTINUE_ANSWER,
+    };
+  }
   return {
     id,
     title: recipe === 'rich' ? id : RELEASED_PROMPT,

@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Icon, IconButton } from '@moonshot-ai/app-ui';
-import { useConfirmDialog, useFileDiffs, useIsMobile, useIsWideMobile, usePlugins, useWarningActions, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
+import { Button, Icon, IconButton } from '../../ui';
+import { useConfirmDialog, useFileDiffs, useIsMobile, useIsWideMobile, usePlugins, useWarningActions, useWorkspaceViews } from '../../client/composables';
 import {
   isPluginPanelKeptAlive,
   reloadPluginSandbox,
@@ -11,13 +11,13 @@ import {
   touchKeepAlivePluginPanel,
   useUiPlugins,
   type UiPluginPanelEntry,
-} from '@moonshot-ai/app-client/plugins';
-import { filesStore } from '@moonshot-ai/app-client/stores';
-import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import type { useFilePreview, usePanelTabs } from '@moonshot-ai/app-client/composables';
-import type { FilePreviewRequest } from '@moonshot-ai/app-core/client';
-import { hasDesktopBridge } from '@moonshot-ai/app-core/lib';
-import { ResizeHandle, useFileStaleness } from '@moonshot-ai/app-components';
+} from '../../client/plugins';
+import { filesStore } from '../../client/stores';
+import { useKimiWebClient } from '../../client/client';
+import type { useFilePreview, usePanelTabs } from '../../client/composables';
+import type { FilePreviewRequest } from '../../core/client';
+import { hasDesktopBridge } from '../../core/lib';
+import { ResizeHandle, useFileStaleness } from '../../features';
 import { useTerminalArea } from '../../composables/terminalStartup';
 import { useNativeTerminal } from '../../composables/useNativeTerminal';
 import { createTerminalCloseGuard } from '../../lib/terminalCloseGuard';
@@ -32,10 +32,10 @@ import type {
   PluginTabPayload,
   TermTabPayload,
   TurnDiffTabPayload,
-} from '@moonshot-ai/app-client/panel';
-import { isDebugModeEnabled, setTraceEnabled } from '@moonshot-ai/app-client/trace';
-import { createSideChatCloseGuard, panelCloseTargets, type PanelCloseAction } from '@moonshot-ai/app-client/panel';
-import type { SelectionActionPayload } from '@moonshot-ai/app-client/lib';
+} from '../../client/panel';
+import { isDebugModeEnabled, setTraceEnabled } from '../../client/lib/trace';
+import { createSideChatCloseGuard, panelCloseTargets, type PanelCloseAction } from '../../client/panel';
+import type { SelectionActionPayload } from '../../client/lib';
 import { panelComponents } from './panelComponents';
 import { panelTabProps, type PanelAdapterCtx } from './panelAdapters';
 import type { OpenMediaRequest } from '../../types';
@@ -57,6 +57,7 @@ const props = defineProps<{
   canOpenTerm: boolean;
   canOpenBrowser: boolean;
   browserOccluded: boolean;
+  browserFloatingOccluded?: boolean;
   onQuoteAction: (payload: SelectionActionPayload) => void;
 }>();
 const emit = defineEmits<{
@@ -720,6 +721,7 @@ watch(
           :browser-id="binding.browserId"
           :active="browserActive(binding.tabId)"
           :occluded="browserOccluded"
+          :floating-occluded="browserFloatingOccluded"
           :expanded="panel.panelExpanded.value"
           @toggle-expanded="panel.toggleExpanded()"
           @title-change="panel.updateBrowserTabTitle(binding.tabId, $event)"

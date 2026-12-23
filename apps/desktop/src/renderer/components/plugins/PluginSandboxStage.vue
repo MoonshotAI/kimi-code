@@ -5,7 +5,7 @@ import {
   reportPluginSandboxCrash,
   setActivePluginHostTarget,
   useUiPlugins,
-} from '@moonshot-ai/app-client/plugins';
+} from '../../client/plugins';
 
 const props = defineProps<{
   pageHostSlotEl: HTMLElement | null;

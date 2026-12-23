@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
 import type { Session } from '../../types';
-import { Icon } from '@moonshot-ai/app-ui';
+import { Icon } from '../../ui';
 
 withDefaults(
   defineProps<{

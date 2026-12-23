@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { isMacosDesktop } from '@moonshot-ai/app-core/lib';
-import { Icon, IconButton, Menu, MenuItem, Spinner, Tooltip } from '@moonshot-ai/app-ui';
+import { isMacosDesktop } from '../core/lib';
+import { Icon, IconButton, Menu, MenuItem, Spinner, Tooltip } from '../ui';
 import {
   useCanaryChannel,
   useConfirmDialog,
   useUpdateStatus,
-} from '@moonshot-ai/app-client/composables';
+} from '../client/composables';
 import {
   formatRuntimeEnvironmentOverrides,
   useRuntimeEnvironment,

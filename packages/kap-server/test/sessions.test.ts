@@ -100,7 +100,9 @@ import { ConversationFeed } from '../src/services/conversation/conversationFeed'
 import { type RunningServer, startServer } from '../src/start';
 import { creationMainAgentBinding } from '../src/routes/sessionAgentConfig';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
-import { authHeaders } from './helpers/auth';
+import { authHeaders, bearerToken } from './helpers/auth';
+import { WS_BEARER_PROTOCOL_PREFIX } from '../src/transport/ws/bearerProtocol';
+import { WebSocket } from 'ws';
 import { PRODUCT_DEFAULT_READ_MODEL, settleSessionIndexReadModel } from './helpers/readModel';
 import { ensureMainAgent } from '../src/transport/mainAgent';
 import { readAgentState, readContextState, readGoalState } from '../src/transport/ws/v1/agentState';
@@ -4822,6 +4824,138 @@ describe('server-v2 /api/v1/sessions:btw', () => {
       process.off('warning', onWarning);
     }
   });
+
+  it('keeps a reclaimed side chat subscribed and continues the same conversation after idle reclaim', async () => {
+    const created = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd: home } });
+    const sessionId = created.data.id;
+    const btw = await postJson<{ agent_id: string }>(`/api/v1/sessions/${sessionId}:btw`, {});
+    const agentId = btw.data.agent_id;
+
+    const frames: Array<Record<string, unknown>> = [];
+    const ws = new WebSocket(
+      `${base.replace(/^http/, 'ws')}/api/v1/ws`,
+      `${WS_BEARER_PROTOCOL_PREFIX}${bearerToken(server as RunningServer)}`,
+    );
+    ws.on('message', (raw) => {
+      const buf = Buffer.isBuffer(raw) ? raw : Array.isArray(raw) ? Buffer.concat(raw) : Buffer.from(raw);
+      frames.push(JSON.parse(buf.toString('utf8')) as Record<string, unknown>);
+    });
+    const closeSocket = async (): Promise<void> => {
+      await new Promise<void>((resolve) => {
+        if (ws.readyState === WebSocket.CLOSED) {
+          resolve();
+          return;
+        }
+        ws.once('close', () => resolve());
+        ws.terminate();
+      });
+    };
+
+    try {
+      await new Promise<void>((resolve, reject) => {
+        ws.once('open', resolve);
+        ws.once('error', reject);
+      });
+      ws.send(JSON.stringify({
+        type: 'subscribe',
+        request_id: 'sub-btw',
+        session_id: sessionId,
+        agent_ids: ['main', agentId],
+      }));
+      await vi.waitFor(() => {
+        expect(frames.some((frame) => frame['type'] === 'response' && frame['request_id'] === 'sub-btw' && frame['code'] === 0)).toBe(true);
+        expect(frames.some((frame) => frame['type'] === 'turns' && frame['agent_id'] === agentId)).toBe(true);
+      }, { timeout: 10_000 });
+
+      sideLane.script(say('First side answer.'), say('Second side answer.'));
+      const firstQuestion = 'side question: first topic';
+      const secondQuestion = 'side question: follow up';
+      const pagesForSide = (list: Array<Record<string, unknown>>): AgentTurn[][] =>
+        list
+          .filter((frame) => frame['type'] === 'turns' && frame['agent_id'] === agentId)
+          .map((frame) => (frame['turns'] as AgentTurn[]).filter((turn) => turn.kind === 'agent'));
+
+      const firstSent = await postJson(`/api/v1/sessions/${sessionId}/prompts`, {
+        content: [{ type: 'text', text: firstQuestion }],
+        agent_id: agentId,
+        model: 'fake',
+      });
+      expect(firstSent.code).toBe(0);
+      let firstTurnId = '';
+      await vi.waitFor(async () => {
+        const own = (await agentTurns(sessionId, agentId)).filter((turn) => promptOf(turn) === firstQuestion);
+        expect(own.map(endOf)).toEqual(['completed']);
+        expect(own.map(answerOf)).toEqual([['First side answer.']]);
+        firstTurnId = own[0]!.turn_id;
+      }, { timeout: 10_000 });
+      await vi.waitFor(() => {
+        expect(frames.some((frame) => {
+          const turn = frame['turn'] as AgentTurn | undefined;
+          return frame['type'] === 'turn.ended' && frame['agent_id'] === agentId && turn?.turn_id === firstTurnId && turn.status === 'ended';
+        })).toBe(true);
+        expect(frames.some((frame) =>
+          frame['type'] === 'item.ended' && frame['agent_id'] === agentId && frame['turn_id'] === firstTurnId &&
+          (frame['item'] as { type?: string; text?: string } | undefined)?.type === 'assistant_message' &&
+          (frame['item'] as { text?: string }).text === 'First side answer.')).toBe(true);
+      }, { timeout: 10_000 });
+
+      const reclaimMark = frames.length;
+      expect(await server!.core.accessor.get(ISessionManager).closeIfIdle(sessionId, 0)).toBe(true);
+      expect(getLiveSessionById(server!.core.accessor, sessionId)).toBeUndefined();
+
+      await vi.waitFor(() => {
+        expect(
+          frames.slice(reclaimMark).some((frame) =>
+            frame['type'] === 'agent' && frame['agent_id'] === agentId &&
+            (frame['status'] === 'idle' || frame['status'] === 'ended')),
+        ).toBe(true);
+      }, { timeout: 10_000 });
+      expect(frames.slice(reclaimMark).filter((frame) => frame['type'] === 'agent' && frame['agent_id'] === agentId && frame['status'] === 'ended')).toEqual([]);
+      expect(frames.slice(reclaimMark).some((frame) => frame['type'] === 'agent' && frame['agent_id'] === agentId && frame['status'] === 'idle')).toBe(true);
+
+      const mark = frames.length;
+      const secondSent = await postJson(`/api/v1/sessions/${sessionId}/prompts`, {
+        content: [{ type: 'text', text: secondQuestion }],
+        agent_id: agentId,
+        model: 'fake',
+      });
+      expect(secondSent.code).toBe(0);
+
+      await vi.waitFor(() => {
+        const lastPage = pagesForSide(frames.slice(mark)).at(-1) ?? [];
+        const restored = lastPage.filter((turn) => promptOf(turn) === firstQuestion);
+        expect(restored.map((turn) => turn.turn_id)).toEqual([firstTurnId]);
+        expect(restored.map(endOf)).toEqual(['completed']);
+        expect(restored.map(answerOf)).toEqual([['First side answer.']]);
+      }, { timeout: 10_000 });
+
+      await vi.waitFor(() => {
+        const endedTurns = frames.slice(mark).flatMap((frame) => {
+          const turn = frame['turn'] as AgentTurn | undefined;
+          return frame['type'] === 'turn.ended' && frame['agent_id'] === agentId &&
+            turn?.status === 'ended' && turn.outcome === 'completed' && turn.turn_id !== firstTurnId
+            ? [turn]
+            : [];
+        });
+        expect(endedTurns).toHaveLength(1);
+        const secondTurn = endedTurns[0]!;
+        const items = frames.slice(mark)
+          .filter((frame) => frame['type'] === 'item.ended' && frame['agent_id'] === agentId && frame['turn_id'] === secondTurn.turn_id)
+          .map((frame) => frame['item'] as { type?: string; text?: string });
+        expect(items.some((item) => item.type === 'user_message' && item.text === secondQuestion)).toBe(true);
+        expect(items.filter((item) => item.type === 'assistant_message').map((item) => item.text)).toEqual(['Second side answer.']);
+      }, { timeout: 10_000 });
+
+      const restOwn = (await agentTurns(sessionId, agentId)).filter(
+        (turn) => promptOf(turn) === firstQuestion || promptOf(turn) === secondQuestion,
+      );
+      expect(restOwn.map(promptOf)).toEqual([firstQuestion, secondQuestion]);
+      expect(restOwn.map(endOf)).toEqual(['completed', 'completed']);
+      expect(restOwn.map(answerOf)).toEqual([['First side answer.'], ['Second side answer.']]);
+    } finally {
+      await closeSocket();
+    }
+  });
 });
 
 describe('POST /api/v1/sessions/{id}:wait and live turns buffer flush', () => {
@@ -5271,6 +5405,38 @@ kapTest(':wait keeps waiting for received prompts that have not started, wakes o
     hook.dispose();
     for (const release of entries) release();
   }
+});
+
+kapTest('answers the legacy prompt request when the prompt is aborted before its turn starts, without asking the model', { timeout: 30_000 }, async ({ kap, model }) => {
+  const session = await kap.createSession();
+  const agent = await ensureMainAgent((await resumeSessionById(kap.server.core.accessor, session.id))!);
+  const loop = agent.accessor.get(IAgentLoopService);
+  await loop.ready();
+  const starting = deferred();
+  const release = deferred();
+  const hook = loop.addLoopHook({
+    id: 'test-hold-turn-start',
+    point: 'turn.starting',
+    hook: async () => {
+      starting.resolve();
+      await release.promise;
+      return undefined;
+    },
+  });
+  onTestFinished(() => {
+    hook.dispose();
+    release.resolve();
+  });
+  const answer = kap.rest.post(`/api/v1/sessions/${session.id}/prompts`, {
+    prompt_id: 'legacy-aborted',
+    content: [{ type: 'text', text: 'Never mind.' }],
+  });
+  await starting.promise;
+  await kap.rest.post(`/api/v1/sessions/${session.id}/prompts/legacy-aborted:abort`, {});
+  release.resolve();
+  await expect(answer).resolves.toMatchObject({ prompt_id: 'legacy-aborted', status: 'queued' });
+  expect((await kap.wait(session.id, 10_000)).session.activity).toBe('idle');
+  expect(model.requests('main')).toHaveLength(0);
 });
 
 kapTest('continues a failed turn woken by an injection prompt', { timeout: 30_000 }, async ({ kap, model }) => {

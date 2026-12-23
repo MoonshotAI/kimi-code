@@ -165,7 +165,6 @@ export class OAuthManager {
   }
 
   private resolveLockTarget(): string | undefined {
-    if (process.platform === 'win32') return undefined;
     if (process.env['KIMI_DISABLE_OAUTH_LOCK'] === '1') return undefined;
     if (this.configDir === undefined) return undefined;
     return `${this.configDir}/oauth/${this.config.name}`;
@@ -191,6 +190,7 @@ export class OAuthManager {
         retries: { retries: 120, factor: 1, minTimeout: 500, maxTimeout: 1_000 },
         stale: 5_000,
         realpath: false,
+        onCompromised: () => {},
       });
       return async () => {
         try {

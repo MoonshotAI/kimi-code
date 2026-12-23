@@ -5038,6 +5038,54 @@ describe('AgentTowerService', () => {
       expect(permissionGateRan).toBe(false);
     });
 
+    it.each([
+      'git status | tee status.txt; git clean -fdx',
+      'git clean -fdx | tee cleaned.txt',
+      '(git clean -fdx)',
+      'output=$(git reset --hard)',
+      'for i in 1 2; do git reset --hard; done',
+      'if true; then git reset --hard HEAD~1; fi',
+      'git -c core.quotepath=off reset --hard',
+      'git --no-pager clean -fdx',
+      'git clean --exclude keep.txt -fdx',
+      'git clean -fdxe keep.txt',
+      'sudo git reset --hard',
+      'sudo -u root git reset --hard',
+      'env FOO=bar git clean -fdx',
+      'nice -n 5 git clean -fdx',
+      'busybox rm -rf .tower',
+      'bash -c "git reset --hard"',
+      'eval "git reset --hard"',
+      'cd -P packages/.. && git reset --hard',
+      'rm -r -- .tower',
+      "rm -rf '.tower/comms'",
+    ])('vetoes "%s", in which the dangerous command is not the whole line', async (command) => {
+      await mkdir(join(repo, 'packages'));
+      ix.get(IAgentTowerService);
+
+      const decision = await fire(bashHookContext(command));
+
+      expect(vetoOf(decision)?.isError).toBe(true);
+      expect(permissionGateRan).toBe(false);
+    });
+
+    it.each([
+      'git log | grep -c reset',
+      'echo "git clean -fdx"',
+      'git clean --interactive -fdx',
+      'busybox --help rm',
+      'cd ~/somewhere-else && git reset --hard',
+      'rm -rf ~/somewhere-else',
+      'git -C ~/somewhere-else clean -fdx',
+      'rm -- .towers',
+    ])('allows "%s", which leaves the tower files alone', async (command) => {
+      ix.get(IAgentTowerService);
+
+      await expect(fire(bashHookContext(command))).resolves.toBeUndefined();
+
+      expect(permissionGateRan).toBe(true);
+    });
+
     it.each(['git reset', 'git reset --soft HEAD~1', 'git reset --mixed'])(
       'allows "%s" without --hard',
       async (command) => {

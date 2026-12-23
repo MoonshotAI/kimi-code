@@ -28,7 +28,7 @@ agent 控制 Desktop 内置浏览器时用户守得住的边界：用户接管�
 - 原生 Choose files… 选择器及接管后用户亲自选择文件：新 E2E 不给原生对话框注入回答，留在主进程单元测试层。
 - 浏览器的跨站导航、表单填充、地址栏、控制标记及工具卡各操作的展示：本组只保留接管与上传的数据安全边界，其他浏览器行为由相应的主进程和渲染端测试覆盖。
 - 旧上传用例中重用已结束 dialogId 的 DIALOG_NOT_FOUND、对话框 answerer、origin 和 handledDialogs 的完整字段组合：这些协议变体留在浏览器自动化的主进程测试，本组通过真实模型调用观察等待、拒绝、允许与上传结果。
-- 记录弹层（`Handled page dialogs`）的角标数字、每条记录的文案，回复下 Sources 里的弹窗分组：`apps/desktop/tests/renderer/browser-control-dialogs.test.ts`、`packages/app-components/test/browserSourcesDialogs.test.ts`。
+- 记录弹层（`Handled page dialogs`）的角标数字、每条记录的文案，回复下 Sources 里的弹窗分组：`apps/desktop/tests/renderer/browser-control-dialogs.test.ts`、`apps/desktop/tests/renderer/features/browserSourcesDialogs.test.ts`。
 - 对话框挂着时各种浏览器操作都被拒、重复读取只交付一次、控制结束时去掉标记：`apps/desktop/tests/main/browser/browser-automation.test.ts`、`browser-dialogs.test.ts`，`apps/desktop/tests/renderer/browser-page-dialog-agent.test.ts`。
 - 删除仍挂着对话框的当前会话后对话框消失、记录清掉：`deleteSession()` 的契约是不删当前会话，先切走再删的话界面上没有证据；清理逻辑由 `browser-automation.test.ts` 的 `detaches pending dialogs and drops queued records when the session is deleted` 守着。
 - 关掉标签后浮层里的对话框也不见了：新 E2E 只查 agent 被拒绝，对话框随页面一起消失由 `browser-dialogs.test.ts` 的 `forgets the notices and history of a closed tab` 守着。

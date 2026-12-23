@@ -1,4 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
+import { describe, expect, it, onTestFinished } from 'vitest';
 
 import { ErrorCode } from '../src/protocol/error-codes';
 import {
@@ -8,6 +13,9 @@ import {
   parseUiPreferencesDocument,
   UiPreferencesError,
 } from '../src/services/uiPreferences/document';
+import { startServer } from '../src/start';
+import { authHeaders } from './helpers/auth';
+import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 
 function errorCodeOf(run: () => unknown): number | undefined {
   try {
@@ -153,5 +161,41 @@ describe('UI preferences file', () => {
     expect(errorCodeOf(() => parseUiPreferencesDocument({ revision: 'one', values: {} }))).toBe(
       ErrorCode.PERSISTENCE_FAILURE,
     );
+  });
+});
+
+describe('/api/v1/ui-preferences', () => {
+  it('names the preference that has the wrong shape and saves nothing from that request', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'kimi-ui-preferences-'));
+    const server = await startServer({ hostIdentity: TEST_HOST_IDENTITY, host: '127.0.0.1', port: 0, homeDir: home, logLevel: 'silent' });
+    onTestFinished(async () => {
+      await server.close();
+      await removeDirectory(home);
+    });
+    const call = async (method: 'GET' | 'PATCH' | 'POST', path: string, payload?: object): Promise<unknown> =>
+      (await server.app.inject({ method, url: `/api/v1/${path}`, headers: authHeaders(server), payload })).json();
+    const saved = { code: 0, data: { values: { 'sidebar.width': 320 } } };
+
+    await call('PATCH', 'ui-preferences', { ops: [{ op: 'set', key: 'sidebar.width', value: 320 }] });
+    expect(await call('GET', 'ui-preferences')).toMatchObject(saved);
+
+    expect(await call('PATCH', 'ui-preferences', {
+      ops: [
+        { op: 'set', key: 'sidebar.collapsed', value: true },
+        { op: 'add', key: 'sidebar.width', value: 'wide' },
+      ],
+    })).toMatchObject({
+      code: ErrorCode.UI_PREFERENCE_TYPE_MISMATCH,
+      msg: 'add needs sidebar.width to be an array',
+      data: null,
+      details: { key: 'sidebar.width' },
+    });
+    expect(await call('POST', 'ui-preferences:reset', { values: { 'sidebar.width': 1 } })).toMatchObject({
+      code: ErrorCode.VALIDATION_FAILED,
+      msg: 'unsupported action: :reset',
+      data: null,
+    });
+    const after = await call('GET', 'ui-preferences') as { data: { values: unknown } };
+    expect(after.data.values).toEqual(saved.data.values);
   });
 });
