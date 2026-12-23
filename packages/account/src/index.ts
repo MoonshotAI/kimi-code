@@ -63,6 +63,7 @@ export {
 export type { KimiHostIdentity, KimiIdentityOptions } from './identity';
 
 export { KIMI_CODE_FLOW_CONFIG } from './constants';
+export { readApiErrorDetails, readApiErrorMessage, type ApiErrorDetails } from './api-error';
 
 export {
   KIMI_REGION_MARKER_FILENAME,
@@ -102,40 +103,46 @@ export { collectLocalRegionSignals, detectKimiRegionFromLocalSignals } from './r
 export type { LocalRegionDetection, LocalRegionSignals } from './region-local';
 
 export {
+  kimiCodeEnvBaseUrl,
+  kimiCodeEnvOAuthHost,
+  KIMI_CODE_OAUTH_KEY,
+  KIMI_CODE_PROVIDER_NAME,
+  managedOAuthRef,
+  resolveKimiCodeBaseUrl,
+  resolveKimiCodeLoginAuth,
+  resolveKimiCodeOAuthKey,
+  resolveKimiCodeOAuthRef,
+  resolveKimiCodeRuntimeAuth,
+} from './managed-kimi-code';
+export {
   applyManagedApiKeyProviderModels,
   applyManagedKimiCodeLogoutConfig,
   applyManagedKimiCodeConfig,
   clearManagedKimiCodeConfig,
   fetchManagedKimiCodeModels,
-  kimiCodeEnvBaseUrl,
-  kimiCodeEnvOAuthHost,
-  KIMI_CODE_OAUTH_KEY,
   KIMI_CODE_PLATFORM_ID,
-  KIMI_CODE_PROVIDER_NAME,
   ManagedKimiCodeModelsAuthError,
   provisionManagedKimiCodeConfig,
-  resolveKimiCodeLoginAuth,
-  resolveKimiCodeOAuthKey,
-  resolveKimiCodeOAuthRef,
-  resolveKimiCodeRuntimeAuth,
   toManagedModelAlias,
+} from './managedModels';
+export type {
+  ManagedKimiEnv,
+  ManagedKimiLoginAuth,
+  ManagedKimiOAuthRef,
+  ManagedKimiOAuthRefInput,
+  ManagedKimiRuntimeAuth,
 } from './managed-kimi-code';
 export type {
   FetchManagedKimiCodeModelsOptions,
   ManagedKimiCodeApplyResult,
   ManagedKimiCodeCleanupResult,
   ManagedKimiCodeProtocol,
-  ManagedKimiEnv,
-  ManagedKimiLoginAuth,
   ManagedKimiCodeModelInfo,
   ManagedKimiCodeProvisionResult,
   ManagedKimiConfigAdapter,
   ManagedKimiConfigShape,
-  ManagedKimiOAuthRef,
-  ManagedKimiOAuthRefInput,
-  ManagedKimiRuntimeAuth,
   ProvisionManagedKimiCodeConfigOptions,
-} from './managed-kimi-code';
+} from './managedModels';
 
 export {
   fetchManagedUserInfo,

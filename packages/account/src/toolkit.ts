@@ -19,12 +19,14 @@ import {
 import {
   KIMI_CODE_OAUTH_KEY,
   KIMI_CODE_PROVIDER_NAME,
+  resolveKimiCodeOAuthKey,
+} from './managed-kimi-code';
+import {
   ManagedKimiCodeModelsAuthError,
   provisionManagedKimiCodeConfig,
-  resolveKimiCodeOAuthKey,
   type ManagedKimiCodeProvisionResult,
   type ManagedKimiConfigAdapter,
-} from './managed-kimi-code';
+} from './managedModels';
 import {
   fetchManagedUserInfo,
   kimiCodeUserInfoUrl,

@@ -150,7 +150,7 @@ const ACCOUNT_WIRE_TESTS = new Map([
   ['apps/kimi-code/test/utils/effort-switch-config.test.ts', 'CLI config decoder tests'],
   ['apps/kimi-code/test/utils/catalog-fetch.test.ts', 'CLI model catalog HTTP client'],
   ['packages/account/test/custom-registry.test.ts', 'registry parsing and credential handling'],
-  ['packages/account/test/managed-kimi-code.test.ts', 'managed model and account response parsing'],
+  ['packages/account/test/managedModels.test.ts', 'managed model response parsing'],
   ['packages/account/test/oauth-token-transaction.test.ts', 'SDK token snapshots and partial grants'],
   ['packages/node-sdk/test/catalog.test.ts', 'SDK catalog client input validation and headers'],
   ...MODEL_CATALOG_CLIENT_PROTOCOL_TESTS,

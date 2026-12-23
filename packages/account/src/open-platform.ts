@@ -1,13 +1,13 @@
 import { readApiErrorMessage } from './api-error';
 import { isRecord } from './utils';
 import { parseKimiCodeCustomHeaders } from './identity';
-import { parseSupportsThinkingType, parseThinkEfforts } from './managed-kimi-code';
+import { parseSupportsThinkingType, parseThinkEfforts } from './managedModels';
 import { MANAGED_KIMI_MODEL_FIELDS, mergeRefreshedModelAlias } from './model-alias-merge';
 import type {
   ManagedKimiCodeModelInfo,
   ManagedKimiConfigShape,
   ManagedKimiModelAlias,
-} from './managed-kimi-code';
+} from './managedModels';
 
 export type { ManagedKimiConfigShape };
 
