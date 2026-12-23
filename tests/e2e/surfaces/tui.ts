@@ -357,6 +357,7 @@ const RELOAD_COMMAND = '/reload';
 const SESSION_RELOADED = 'Session reloaded.';
 const SESSION_IN_USE = 'Session in use';
 const SESSION_STILL_IN_USE = 'Session still in use';
+const TAKEOVER_REFUSED = 'Error: The other instance';
 const RETRY_CHOICE = '❯ Retry';
 const TAKE_OVER_CHOICE = '❯ Take over';
 const STOP_TASKS_TITLE = /^Background tasks running \((\d+)\)$/;
@@ -2924,7 +2925,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     if (outcome === 'sent') this.sentAfterPrompt(screen);
     if (refused !== undefined) {
       if (outcome !== 'unsent') throw this.failure(`takeOver() expected the other client to refuse because ${JSON.stringify(refused)}, but ${JSON.stringify(text)} went out.`, await this.read());
-      await this.wait(`the terminal UI to say the other client refused because ${JSON.stringify(refused)}`, (current) => (this.appeared(screen, current, (shown) => notices(shown, refused)) ? true : undefined));
+      await this.wait(`the terminal UI to say the other client refused because ${JSON.stringify(refused)}`, (current) => (this.appeared(screen, current, (shown) => statusLines(shown, `${TAKEOVER_REFUSED} ${refused}`)) ? true : undefined));
       return;
     }
     if (outcome !== 'sent') throw this.failure(`takeOver() did not get the session, so ${JSON.stringify(text)} was not sent.`, await this.read());
