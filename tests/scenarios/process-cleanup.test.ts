@@ -78,11 +78,16 @@ const isRunning = (pid: number): boolean => {
   }
 };
 
-test.skipIf(process.platform === 'win32').for([
+const WRITE_SYSTEM_PID = '(cat /proc/$$/winpid 2>/dev/null || echo $$) > server.pid';
+const LEFTOVER_SERVER = `sh -c '${WRITE_SYSTEM_PID}; while true; do echo served >> requests.log; sleep 0.2; done' > server.log 2>&1 &`;
+const WAIT_FOR_NEXT_REQUEST = 'n=$(wc -l < requests.log); until [ "$(wc -l < requests.log)" -gt "$n" ]; do sleep 0.1; done; echo still up';
+
+// Only macOS and Linux end what a command started with &: Windows has no process group to find it by.
+test.for(([
   { ending: 'deleting the session', keepAlive: false },
   { ending: 'closing the server', keepAlive: false },
   { ending: 'closing the server', keepAlive: true },
-] as const)('a server started with & stays up between turns, and after $ending with keep_alive_on_exit=$keepAlive', { timeout: 3 * TIMEOUTS.server }, async ({ ending, keepAlive }, { model }) => {
+] as const).filter(({ keepAlive }) => keepAlive || process.platform !== 'win32'))('a server started with & stays up between turns, and after $ending with keep_alive_on_exit=$keepAlive', { timeout: 3 * TIMEOUTS.server }, async ({ ending, keepAlive }, { model }) => {
   await model.listen();
   const home = await createTestHome('leftover-processes');
   const pidFile = join(home.workspace, 'server.pid');
@@ -95,13 +100,13 @@ test.skipIf(process.platform === 'win32').for([
     const server = await KapProcess.start({ home });
     try {
       const { id } = await server.createSession();
-      model.script(bash("sh -c 'echo $$ > server.pid; exec sleep 602' > server.log 2>&1 &"), say('Started.'));
+      model.script(bash(LEFTOVER_SERVER), say('Started.'));
       await server.prompt(id, 'Start the server.');
       await server.waitIdle(id);
       await expect.poll(async () => Number(await readFile(pidFile, 'utf8').catch(() => '0')), { timeout: TIMEOUTS.server }).toBeGreaterThan(1);
       pid = Number(await readFile(pidFile, 'utf8'));
 
-      model.script(bash('kill -0 $(cat server.pid) && echo still up'), say('It is up.'));
+      model.script(bash(WAIT_FOR_NEXT_REQUEST), say('It is up.'));
       await server.prompt(id, 'Is it up?');
       await server.waitIdle(id);
       expect(model.requests('main').at(-1)?.view.messages.findLast((message) => message.role === 'tool')?.text).toContain('still up');
@@ -110,7 +115,7 @@ test.skipIf(process.platform === 'win32').for([
       if (ends) await server.rest.post(`/api/v1/sessions/${id}:delete`, {});
       await expect.poll(() => isRunning(pid), { timeout: TIMEOUTS.server }).toBe(!ends);
     } finally {
-      await server.close();
+      await server.close({ keepsRunning: keepAlive ? [pid] : [] });
     }
     expect(isRunning(pid)).toBe(keepAlive);
   } finally {
@@ -119,7 +124,6 @@ test.skipIf(process.platform === 'win32').for([
   }
 });
 
-const WRITE_SYSTEM_PID = '(cat /proc/$$/winpid 2>/dev/null || echo $$) > server.pid';
 const TICKING_COMMAND = `${WRITE_SYSTEM_PID}; i=0; while true; do i=$((i+1)); echo "request $i" || exit 1; echo $i > ticks; sleep 0.2; done`;
 
 const killCommand = (pid: number): boolean => process.kill(process.platform === 'win32' ? pid : -pid, 'SIGKILL');

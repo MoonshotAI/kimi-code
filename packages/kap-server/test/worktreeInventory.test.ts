@@ -50,6 +50,22 @@ describe('server-v2 worktree inventory', () => {
     return post<Deletion>(`/sessions/${id}:delete`, body);
   }
 
+  /** Windows refuses to delete a folder that is some process's working directory; elsewhere the mode decides. */
+  async function keepUndeletable(folder: string): Promise<void> {
+    if (process.platform !== 'win32') {
+      await chmod(folder, 0o500);
+      onTestFinished(() => chmod(folder, 0o700).catch(() => undefined));
+      return;
+    }
+    const holder = spawn(process.execPath, ['-e', 'setInterval(() => {}, 60_000)'], { cwd: folder, stdio: 'ignore' });
+    const exited = once(holder, 'exit');
+    onTestFinished(async () => {
+      holder.kill();
+      await exited;
+    });
+    await once(holder, 'spawn');
+  }
+
   function worktreeCount(root: string): number {
     return gitOutput(root, 'worktree', 'list', '--porcelain').match(/^worktree /gm)?.length ?? 0;
   }
@@ -471,15 +487,14 @@ describe('server-v2 worktree inventory', () => {
     expect(existsSync(root)).toBe(true);
   });
 
-  it.skipIf(process.platform === 'win32')('keeps the session deletion when the worktree directory cannot be removed', async () => {
+  it('keeps the session deletion when the worktree directory cannot be removed', { timeout: 60_000 }, async () => {
     const { workspaceId } = await project('delete-failure');
     const lockedWorktree = async (): Promise<Session> => {
       const session = await settledWorktree(workspaceId);
       const locked = join(session.worktree!.path!, 'locked');
       await mkdir(locked);
       await writeFile(join(locked, 'file.txt'), 'x\n');
-      await chmod(locked, 0o500);
-      onTestFinished(() => chmod(locked, 0o700).catch(() => undefined));
+      await keepUndeletable(locked);
       return session;
     };
 
