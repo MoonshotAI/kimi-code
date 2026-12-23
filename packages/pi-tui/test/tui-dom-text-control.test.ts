@@ -1,5 +1,7 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
+import { ScrollView } from "../src/components/scroll-view.ts";
+import { Text } from "../src/components/text.ts";
 import { Dialog } from "../src/dom/dialog.ts";
 import { Box } from "../src/dom/element.ts";
 import { Popover } from "../src/dom/popover.ts";
@@ -310,6 +312,54 @@ describe("TuiDomScreen selection in the text and in its fields", () => {
 		first.focus();
 		await tui.draw();
 		assert.deepStrictEqual([highlighted(), tui.host.hasActiveSelection()], ["one", false]);
+		tui.stop();
+	});
+});
+
+describe("The search box on TuiDomScreen", () => {
+	it("moves its caret and selects with the caret keys, and leaves the transcript where it is", async () => {
+		const tui = new TestTui(40, 10);
+		const lines = Array.from({ length: 30 }, (_, index) => `line ${index + 1}`).join("\n");
+		tui.host.setLayoutRoot(new ScrollView(new Text(lines, 0, 0), { follow: "end", primary: true }));
+		await tui.start();
+		tui.host.openSearch();
+		const send = async (data: string): Promise<void> => {
+			tui.terminal.sendInput(data);
+			await tui.flush();
+		};
+		await send("line 3");
+		const search = tui.document.activeElement;
+		assert.ok(search instanceof Input);
+		const screen = tui.screen();
+		for (const [key, start, end, typed] of [
+			["\x1b[D", 4, 4, "lineX 3"],
+			["\x1b[C", 6, 6, "line 3X"],
+			["\x1b[H", 0, 0, "Xline 3"],
+			["\x1b[F", 6, 6, "line 3X"],
+			["\x1b[1;2D", 4, 5, "lineX3"],
+			["\x1b[1;2C", 5, 6, "line X"],
+			["\x1b[1;2H", 0, 5, "X3"],
+			["\x1b[1;2F", 5, 6, "line X"],
+			["\x1b[1;5D", 0, 0, "Xline 3"],
+			["\x1b[1;5C", 6, 6, "line 3X"],
+			["\x1b[1;3D", 0, 0, "Xline 3"],
+			["\x1b[1;3C", 6, 6, "line 3X"],
+			["\x1b[1;6D", 0, 5, "X3"],
+			["\x1b[1;6C", 5, 6, "line X"],
+			["\x1b[1;4D", 0, 5, "X3"],
+			["\x1b[1;4C", 5, 6, "line X"],
+		] as const) {
+			const name = JSON.stringify(key);
+			search.setSelectionRange(5, 5);
+			await send(key);
+			assert.deepStrictEqual([search.selectionStart, search.selectionEnd], [start, end], name);
+			assert.deepStrictEqual(tui.screen(), screen, name);
+			await send("X");
+			assert.strictEqual(search.value, typed, name);
+			await send("\x1f");
+			assert.strictEqual(search.value, "line 3", name);
+			await tui.draw();
+		}
 		tui.stop();
 	});
 });
