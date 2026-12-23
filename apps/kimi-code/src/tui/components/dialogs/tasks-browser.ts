@@ -11,6 +11,7 @@ import {
   type TuiMouseEventResult,
   visibleWidth,
   VStack,
+  wrapTextWithAnsi,
 } from '@moonshot-ai/pi-tui';
 import type {
   BackgroundTaskInfo,
@@ -77,6 +78,14 @@ const LIST_COL_MIN = 28;
 const LIST_COL_MAX = 44;
 const LIST_COL_RATIO = 0.32;
 
+const DETAIL_CHROME_ROWS = 2;
+const DETAIL_LABEL_WIDTH = 14;
+const MIN_DETAIL_HEIGHT = 3;
+const DETAIL_CAP_FLOOR = 10;
+const MIN_PREVIEW_HEIGHT = 5;
+const FALLBACK_MIN_PANE_HEIGHT = 3;
+const DETAIL_MAX_RATIO = 0.4;
+
 const paintPrimary = (text: string): string => currentTheme.fg('primary', text);
 
 function formatFrameTitle(title: string, innerWidth?: number): string | undefined {
@@ -92,11 +101,15 @@ function computeListWidth(width: number): number {
   return Math.max(LIST_COL_MIN, Math.min(LIST_COL_MAX, Math.floor(width * LIST_COL_RATIO)));
 }
 
-function computeDetailHeight(bodyHeight: number): number {
-  return Math.min(
-    Math.max(10, Math.min(Math.floor(bodyHeight * 0.4), bodyHeight - 5)),
-    Math.max(3, bodyHeight - 3),
+export function computeDetailHeight(bodyHeight: number, contentLines: number): number {
+  const safeLines = Math.max(0, Math.floor(contentLines));
+  const desiredHeight = Math.max(MIN_DETAIL_HEIGHT, safeLines + DETAIL_CHROME_ROWS);
+  const ratioCap = Math.max(DETAIL_CAP_FLOOR, Math.floor(bodyHeight * DETAIL_MAX_RATIO));
+  const maxDetailHeight = Math.min(
+    Math.max(MIN_DETAIL_HEIGHT, Math.min(ratioCap, bodyHeight - MIN_PREVIEW_HEIGHT)),
+    Math.max(FALLBACK_MIN_PANE_HEIGHT, bodyHeight - FALLBACK_MIN_PANE_HEIGHT),
   );
+  return Math.min(desiredHeight, maxDetailHeight);
 }
 
 function isTerminal(status: BackgroundTaskStatus): boolean {
@@ -209,7 +222,11 @@ export class TasksBrowserApp extends VStack implements Focusable {
 
     const isTooSmall = (vp: { width: number; height: number }): boolean =>
       vp.width < MIN_WIDTH || vp.height < MIN_HEIGHT;
-    const isNormal = (vp: { width: number; height: number }): boolean => !isTooSmall(vp);
+    const isNormal = (vp: { width: number; height: number }): boolean => {
+      if (isTooSmall(vp)) return false;
+      this.syncSplitLayout(vp.width, vp.height);
+      return true;
+    };
 
     const tooSmallView: Component = {
       render: (width) => this.renderTooSmall(width, Math.max(1, this.terminal.rows)),
@@ -221,14 +238,7 @@ export class TasksBrowserApp extends VStack implements Focusable {
     const headerView = createInteractiveChildView(
       this,
       (width) => {
-        const listWidth = computeListWidth(width);
-        const rightWidth = Math.max(4, width - listWidth);
-        this.middleRow.setFirstBasis(listWidth);
-        const bodyHeight = Math.max(4, this.terminal.rows - 2);
-        this.rightStack.setFirstBasis(computeDetailHeight(bodyHeight));
-        this.leftBox.setTitle(formatFrameTitle(`Tasks [${this.props.filter}]`, listWidth - 2));
-        this.detailBox.setTitle(formatFrameTitle('Detail', rightWidth - 2));
-        this.previewBox.setTitle(formatFrameTitle('Preview Output', rightWidth - 2));
+        this.syncSplitLayout(width, Math.max(1, this.terminal.rows));
         return [this.renderHeader(width)];
       },
       (event) =>
@@ -264,8 +274,10 @@ export class TasksBrowserApp extends VStack implements Focusable {
     });
 
     const detailBodyView: Component = {
-      render: (innerWidth) =>
-        this.buildDetailLines().map((line) => fitExactly(line, Math.max(1, innerWidth))),
+      render: (innerWidth) => {
+        const safeWidth = Math.max(1, innerWidth);
+        return this.buildDetailLines(safeWidth).map((line) => fitExactly(line, safeWidth));
+      },
       invalidate: () => {},
     };
     this.detailScrollView = new OverflowScrollView(detailBodyView);
@@ -288,7 +300,7 @@ export class TasksBrowserApp extends VStack implements Focusable {
     });
 
     this.rightStack = new SplitColumn();
-    this.rightStack.addChild(this.detailBox, { basis: 10, shrink: 1, minSize: 3 });
+    this.rightStack.addChild(this.detailBox, { basis: MIN_DETAIL_HEIGHT, shrink: 1, minSize: 3 });
     this.rightStack.addChild(this.previewBox, { basis: 0, grow: 1, shrink: 1, minSize: 3 });
 
     this.middleRow = new SplitRow();
@@ -313,6 +325,7 @@ export class TasksBrowserApp extends VStack implements Focusable {
     this.addChild(headerView, { basis: 1, shrink: 0, visible: isNormal });
     this.addChild(this.middleRow, { basis: 0, grow: 1, shrink: 1, minSize: 4, visible: isNormal });
     this.addChild(footerView, { basis: 1, shrink: 0, visible: isNormal });
+    this.syncSplitLayout(Math.max(1, this.terminal.columns), Math.max(1, this.terminal.rows));
   }
 
   setProps(next: TasksBrowserProps): void {
@@ -866,74 +879,109 @@ export class TasksBrowserApp extends VStack implements Focusable {
     if (this.listScroll > maxScroll) this.listScroll = maxScroll;
   }
 
+  private detailContentWidth(rightWidth: number): number {
+    return this.detailScrollView.getContentWidth(Math.max(1, rightWidth - DETAIL_CHROME_ROWS));
+  }
+
+  private syncSplitLayout(width: number, rows: number): void {
+    const listWidth = computeListWidth(width);
+    const rightWidth = Math.max(4, width - listWidth);
+    const bodyHeight = Math.max(4, rows - 2);
+    const detailLines = this.buildDetailLines(this.detailContentWidth(rightWidth));
+    this.middleRow.setFirstBasis(listWidth);
+    this.rightStack.setFirstBasis(computeDetailHeight(bodyHeight, detailLines.length));
+    this.leftBox.setTitle(formatFrameTitle(`Tasks [${this.props.filter}]`, listWidth - 2));
+    this.detailBox.setTitle(formatFrameTitle('Detail', rightWidth - 2));
+    this.previewBox.setTitle(formatFrameTitle('Preview Output', rightWidth - 2));
+  }
+
   private renderRightStack(width: number, height: number): string[] {
-    const detailHeight = computeDetailHeight(height);
+    const detailLines = this.buildDetailLines(this.detailContentWidth(width));
+    const detailHeight = computeDetailHeight(height, detailLines.length);
     const previewHeight = height - detailHeight;
     return [
-      ...this.renderDetailFrame(width, detailHeight),
+      ...this.renderDetailFrame(width, detailHeight, detailLines),
       ...this.renderPreviewFrame(width, previewHeight),
     ];
   }
 
-  private buildDetailLines(): string[] {
+  private buildDetailLines(innerWidth = Number.MAX_SAFE_INTEGER): string[] {
     const task = this.sortedVisible[this.selectedIndex];
     if (task === undefined) {
       return [currentTheme.fg('textMuted', 'Select a task from the list.')];
     }
 
-    const label = (text: string): string => currentTheme.fg('textMuted', text.padEnd(14));
+    const label = (text: string): string => currentTheme.fg('textMuted', text.padEnd(DETAIL_LABEL_WIDTH));
     const value = (text: string): string => currentTheme.fg('text', text);
+    const indent = ' '.repeat(DETAIL_LABEL_WIDTH);
+    const valueWidth = innerWidth - DETAIL_LABEL_WIDTH;
+    const lines: string[] = [];
+    const pushField = (fieldLabel: string, styledValue: string): void => {
+      if (!Number.isFinite(valueWidth) || valueWidth <= 8 || visibleWidth(styledValue) <= valueWidth) {
+        lines.push(`${label(fieldLabel)}${styledValue}`);
+        return;
+      }
+      const wrapped = wrapTextWithAnsi(styledValue, valueWidth);
+      lines.push(`${label(fieldLabel)}${wrapped[0] ?? ''}`);
+      for (let i = 1; i < wrapped.length; i++) {
+        lines.push(`${indent}${wrapped[i] ?? ''}`);
+      }
+    };
 
-    const lines: string[] = [
-      `${label('Task ID:')}${value(task.taskId)}`,
-      `${label('Status:')}${currentTheme.fg(statusColor(task.status), STATUS_LABEL[task.status])}`,
-      `${label('Description:')}${value(singleLine(task.description) || '—')}`,
-    ];
+    pushField('Task ID:', value(task.taskId));
+    pushField('Status:', currentTheme.fg(statusColor(task.status), STATUS_LABEL[task.status]));
+    pushField('Description:', value(singleLine(task.description) || '—'));
     if (task.detached === false) {
-      lines.push(`${label('Mode:')}${value('Foreground')}`);
+      pushField('Mode:', value('Foreground'));
     }
     if (task.kind === 'process' && task.command && task.command !== task.description) {
-      lines.push(`${label('Command:')}${value(singleLine(task.command))}`);
+      pushField('Command:', value(singleLine(task.command)));
     }
     if (task.kind === 'agent' && task.agentId !== undefined) {
-      lines.push(`${label('Agent ID:')}${value(task.agentId)}`);
+      pushField('Agent ID:', value(task.agentId));
     }
     if (task.kind === 'agent' && task.subagentType !== undefined) {
-      lines.push(`${label('Agent type:')}${value(task.subagentType)}`);
+      pushField('Agent type:', value(task.subagentType));
     }
     if (task.kind === 'agent' && task.model !== undefined) {
-      lines.push(`${label('Model:')}${value(this.agentModelText(task) ?? task.model)}`);
+      pushField('Model:', value(this.agentModelText(task) ?? task.model));
     }
     if (task.kind === 'agent' && task.thinkingEffort !== undefined) {
-      lines.push(`${label('Effort:')}${value(task.thinkingEffort)}`);
+      pushField('Effort:', value(task.thinkingEffort));
     }
     if (task.kind === 'question') {
-      lines.push(`${label('Questions:')}${currentTheme.fg('textMuted', String(task.questionCount))}`);
+      pushField('Questions:', currentTheme.fg('textMuted', String(task.questionCount)));
       if (task.toolCallId !== undefined) {
-        lines.push(`${label('Tool call:')}${currentTheme.fg('textMuted', task.toolCallId)}`);
+        pushField('Tool call:', currentTheme.fg('textMuted', task.toolCallId));
       }
     }
-    const timing =
-      task.status === 'running'
-        ? `running ${formatRelativeTime(task.startedAt)}`
-        : task.endedAt !== null && task.endedAt !== undefined
-          ? `finished ${formatRelativeTime(task.endedAt)}`
-          : '';
-    if (timing.length > 0) lines.push(`${label('Time:')}${currentTheme.fg('textMuted', timing)}`);
+    const timing = formatRelativeTime(
+      task.status === 'running' ? task.startedAt : (task.endedAt ?? undefined),
+    );
+    if (timing.length > 0) {
+      pushField('Time:', currentTheme.fg('textMuted', timing));
+    }
     if (task.kind === 'process' && task.pid > 0) {
-      lines.push(`${label('Pid:')}${currentTheme.fg('textMuted', String(task.pid))}`);
+      pushField('Pid:', currentTheme.fg('textMuted', String(task.pid)));
     }
     if (task.kind === 'process' && task.exitCode !== null) {
-      lines.push(`${label('Exit code:')}${currentTheme.fg('textMuted', String(task.exitCode))}`);
+      pushField('Exit code:', currentTheme.fg('textMuted', String(task.exitCode)));
     }
     if (task.stopReason !== undefined && task.stopReason.length > 0) {
-      lines.push(`${label('Reason:')}${currentTheme.fg('textMuted', task.stopReason)}`);
+      pushField('Reason:', currentTheme.fg('textMuted', singleLine(task.stopReason)));
     }
     return lines;
   }
 
-  private renderDetailFrame(width: number, height: number): string[] {
-    return this.renderFrame('Detail', this.buildDetailLines(), width, height);
+  private renderDetailFrame(
+    width: number,
+    height: number,
+    detailLines: readonly string[],
+  ): string[] {
+    const innerHeight = Math.max(0, height - DETAIL_CHROME_ROWS);
+    const maxScroll = Math.max(0, detailLines.length - innerHeight);
+    const start = Math.max(0, Math.min(this.detailScrollView.scrollTop, maxScroll));
+    return this.renderFrame('Detail', detailLines.slice(start, start + innerHeight), width, height);
   }
 
   private buildPreviewLines(): string[] {
