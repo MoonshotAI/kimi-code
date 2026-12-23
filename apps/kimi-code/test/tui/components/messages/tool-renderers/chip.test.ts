@@ -90,6 +90,23 @@ describe('chip registry', () => {
     ).toBe('5 matches across 2 files');
   });
 
+  it('Grep chip sums the rows of a count_matches result unless a summary line gives the totals', () => {
+    expect(
+      chipFor(
+        'Grep',
+        { pattern: 'foo', output_mode: 'count_matches' },
+        result('src/a.ts:3\nsrc/b.ts:2'),
+      ),
+    ).toBe('5 matches across 2 files');
+    expect(
+      chipFor(
+        'Grep',
+        { pattern: 'foo', output_mode: 'count_matches' },
+        result('Found 90 total occurrences across 12 files.\nsrc/a.ts:3\nsrc/b.ts:2'),
+      ),
+    ).toBe('90 matches across 12 files');
+  });
+
   it('Grep chip counts files only when unnumbered content rows can be context', () => {
     const unnumberedContext = { pattern: 'foo', output_mode: 'content', '-n': false, '-C': 1 };
     expect(
