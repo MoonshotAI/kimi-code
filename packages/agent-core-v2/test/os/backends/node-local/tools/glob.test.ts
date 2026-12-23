@@ -4,10 +4,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { Readable, type Writable } from 'node:stream';
 
+import { rgPath } from '@vscode/ripgrep';
 import * as fc from 'fast-check';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ensureRgPath, type RgProbe } from '#/os/backends/node-local/tools/rgLocator';
+import { ensureRgPath } from '#/os/backends/node-local/tools/rgLocator';
 import { type PathClass } from '#/tool/path-access';
 import {
   runNativeTool,
@@ -115,28 +116,6 @@ function createEnvironment(
     { fs, host: environment, process },
   );
   return stubAgentEnvironment(backend);
-}
-
-function createRealRgProbe(processService: IHostProcessService): RgProbe {
-  return {
-    exec: async (args) => {
-      const [command, ...rest] = args;
-      if (command === undefined) return { exitCode: -1 };
-      const proc = await processService.spawn(command, rest);
-      try {
-        proc.stdin.end();
-      } catch {
-      }
-      proc.stdout.resume();
-      proc.stderr.resume();
-      const exitCode = await proc.wait();
-      try {
-        void proc.dispose();
-      } catch {
-      }
-      return { exitCode };
-    },
-  };
 }
 
 function withCwdOf(exec: ReturnType<typeof vi.fn>): { toHaveBeenCalledWith: (dir: string) => void; toHaveBeenCalled: () => void; not: { toHaveBeenCalled: () => void; toHaveBeenCalledWith: (dir: string) => void } } {
@@ -950,25 +929,9 @@ describe('GlobTool integration (real ripgrep)', () => {
   let realProcessService: IHostProcessService;
   let realFs: IHostFileSystem;
   let tool: GlobTool;
-  let runRealRg = false;
 
-  beforeAll(async () => {
-    try {
-      const actual = await vi.importActual<typeof import('#/os/backends/node-local/tools/rgLocator')>(
-        '#/os/backends/node-local/tools/rgLocator',
-      );
-      const probeProcessService = new HostProcessService();
-      const resolution = await actual.ensureRgPath(createRealRgProbe(probeProcessService), {
-        allowCachedFallback: false,
-      });
-      vi.mocked(ensureRgPath).mockResolvedValue(resolution);
-      runRealRg = true;
-    } catch {
-    }
-  });
-
-  beforeEach(async (testCtx) => {
-    if (!runRealRg) testCtx.skip();
+  beforeEach(async () => {
+    vi.mocked(ensureRgPath).mockResolvedValue({ path: rgPath, source: 'system-path' });
     tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'glob-rg-'));
     const info = await probeHostEnvironmentFromNode();
     realEnv = {

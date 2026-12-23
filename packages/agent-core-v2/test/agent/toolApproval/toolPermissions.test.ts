@@ -1,3 +1,5 @@
+import { delimiter, dirname } from 'node:path';
+
 import {
   bash,
   call,
@@ -10,6 +12,7 @@ import {
   type ScriptedStep,
   type Step,
 } from '@moonshot-ai/testkit/model';
+import { rgPath } from '@vscode/ripgrep';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -128,6 +131,7 @@ describe('before a tool call runs', () => {
     ['<project>/src/secrets/**', 'run'],
     ['<project>-old/secrets/**', 'run'],
   ])('a rule that protects a folder decides about the file search %s: %s', async (pattern, expected) => {
+    vi.stubEnv('PATH', `${dirname(rgPath)}${delimiter}${process.env['PATH']}`);
     const { ran } = await attempt(glob({ pattern: pattern.replace('<project>', process.cwd().replaceAll('\\', '/')) }), {
       mode: 'yolo', rules: [rule('deny', 'Glob(secrets/**)', 'Keys stay private.')],
     });
