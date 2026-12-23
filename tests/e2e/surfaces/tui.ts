@@ -52,6 +52,7 @@ import {
   type PermissionMode,
   type GoalAction,
   type GoalState,
+  type InstallPluginOptions,
   type KimiAccount,
   type SignInEnding,
   type PlanModeState,
@@ -3594,8 +3595,9 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     }
   }
 
-  async installPlugin(name: string): Promise<void> {
+  async installPlugin(name: string, { asksToAuthorize }: InstallPluginOptions = {}): Promise<void> {
     const verb = 'installPlugin()';
+    if (asksToAuthorize !== undefined) throw new Error(`${verb} cannot wait for the authorization page of ${asksToAuthorize}: the terminal UI does not open one after an install.`);
     const { before } = await this.openPlugins(verb);
     const seen: string[] = [];
     let found: PluginsPanel | undefined;
@@ -4800,7 +4802,7 @@ export async function startTui({ home, reopen, variant, workspaceTrust, kimiAcco
   if (process.platform === 'win32') {
     if (windowsConsole || windowsClipboard) {
       exitMarker = `WIN_EXIT_${randomUUID()}=`;
-      const probe = await windowsLauncher(home, args, exitMarker, windowsClipboard);
+      const probe = await windowsLauncher(home, args, exitMarker, { image: windowsClipboard, readsConsole: windowsConsole === true });
       startup = probe.startup;
       pty = spawn('pwsh.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-STA', '-File', probe.file], options);
     } else {

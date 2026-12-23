@@ -47,7 +47,7 @@ import {
   type TestHome,
   until,
 } from '@moonshot-ai/testkit/fixtures';
-import { fakeModelConfig, historyFeatures, startFakeModel, type FakeModel, type FakeProviderOptions } from '@moonshot-ai/testkit/model';
+import { fakeModelConfig, historyFeatures, startFakeModel, type BuiltInLaneName, type FakeModel, type FakeProviderOptions, type RequestFacts } from '@moonshot-ai/testkit/model';
 import { startKimiServices, type KimiServices } from '@moonshot-ai/testkit/services';
 import { expect, test as base, type TestInfo } from '@playwright/test';
 
@@ -117,9 +117,10 @@ export { feedbackArchive } from './feedback-archive';
 export { occupyImportedSession } from './imported-session';
 export { expect };
 export { expectCompactionChain, expectSummary, expectTrailingStub } from './compaction-cache';
+export { KIMI, PROTOCOLS, type ProtocolCase } from './protocols';
 export type { SecondTerminal };
 
-export { solidPng } from '@moonshot-ai/testkit/fixtures';
+export { mp4Video, solidPng } from '@moonshot-ai/testkit/fixtures';
 export { offersPluginSkill, publishPlugin, type MarketplacePlugin } from './plugins';
 export const localPageUrl = (path: string): string => pathToFileURL(path).href;
 
@@ -130,7 +131,9 @@ export interface SurfaceOptions {
   variant: Variant | undefined;
 }
 
-export type ScenarioProvider = Pick<FakeProviderOptions, 'type' | 'capabilities' | 'maxContextSize'>;
+const COMPACTION_REQUEST = 'Create a handoff summary for the';
+
+export type ScenarioProvider = Pick<FakeProviderOptions, 'type' | 'modelName' | 'capabilities' | 'maxContextSize'>;
 
 export interface ScenarioMcpServer {
   readonly tools: readonly FakeMcpTool[];
@@ -885,7 +888,7 @@ class ScenarioSession {
     if (options.kimiCliSession !== undefined) await installKimiCliSession(home, options.kimiCliSession);
     if (options.git !== undefined) await createGitRepository(home.workspace, { branches: options.git.branches });
     this.gitWorkspace = options.git !== undefined;
-    const model = await startFakeModel({ requirePromptCacheKey: true });
+    const model = await startFakeModel({ requirePromptCacheKey: true, checkFileReferences: true, spacedArguments: true, serviceStreams: true, roleOf: compactionRoleOf });
     this.model = model;
     const kimi = options.kimiAccount === undefined ? undefined : await startKimiServices({ accessToken: SIGNED_IN_TOKEN, model });
     this.kimi = kimi;
@@ -1807,7 +1810,7 @@ class ScenarioSession {
       this.checks.add('service');
       problems.push(`The fake Kimi services reported problems:\n${problemOf(error)}`);
     }
-    const keys = [...new Set(model.promptCache().filter((entry) => entry.role === 'main' && !entry.rejected).map((entry) => entry.cacheKey))];
+    const keys = [...new Set(model.promptCache().filter((entry) => entry.role === 'main' && entry.protocol !== 'google' && !entry.rejected).map((entry) => entry.cacheKey))];
     if (keys.length > this.conversations.length) {
       this.checks.add('cache');
       problems.push(
@@ -2146,6 +2149,10 @@ export function selfTestCoverage(): void {
   });
 }
 
+function compactionRoleOf({ view }: RequestFacts): BuiltInLaneName | undefined {
+  return view.messages.at(-1)?.text.includes(COMPACTION_REQUEST) === true ? 'compaction' : undefined;
+}
+
 function configuredModelOf(config: KimiConfig): string | undefined {
   return config.defaultModel === undefined ? undefined : config.models?.[config.defaultModel]?.model;
 }
@@ -2166,7 +2173,7 @@ async function installReleasedSession(home: TestHome, version: true | string): P
   const recipe = recipeOf(corpus);
   return {
     id,
-    title: recipe === 'interactive' ? RELEASED_PROMPT : id,
+    title: recipe === 'rich' ? id : RELEASED_PROMPT,
     lastAnswer: recipe === 'rich' ? RICH_FINAL_ANSWER : RELEASED_ANSWER,
     continuePrompt: RICH_CONTINUE_PROMPT,
     continueAnswer: RICH_CONTINUE_ANSWER,
