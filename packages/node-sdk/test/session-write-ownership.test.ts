@@ -135,6 +135,38 @@ it('continues both turns after opening a session before its first journal record
   model.verify();
 });
 
+it('sends after taking over a session it opened while the other client held it', async () => {
+  const { a, observer, model, closeOwner } = await clients();
+  const b = await observer.resumeSession({ id: a.id });
+  await expect(b.prompt('blocked')).rejects.toMatchObject({ code: ErrorCodes.SESSION_OCCUPIED });
+  model.lane('main').script(say('First reply.'), say('Second reply.'));
+  await prompt(a, 'First question.');
+  await closeOwner();
+  expect(await b.takeOverLock()).toMatchObject({ status: 'accepted' });
+  await prompt(b, 'Second question.');
+  const requests = model.requests('main');
+  expect(requests).toHaveLength(2);
+  expect(requests[1]!.texts('user')).toContain('First question.');
+  expect(requests[1]!.texts('user')).toContain('Second question.');
+  model.verify();
+});
+
+it('lets the client that handed a session over take it back and send', async () => {
+  const { a, observer, model, rpc } = await clients();
+  model.lane('main').script(say('First reply.'), say('Second reply.'), say('Third reply.'));
+  await prompt(a, 'First question.');
+  const b = await observer.resumeSession({ id: a.id });
+  expect(await b.takeOverLock()).toMatchObject({ status: 'accepted' });
+  await prompt(b, 'Second question.');
+  await b.close();
+  await expect(a.prompt('blocked')).rejects.toMatchObject({ code: ErrorCodes.SESSION_OCCUPIED });
+  expect(await a.takeOverLock()).toMatchObject({ status: 'accepted' });
+  await prompt(a, 'Third question.');
+  expect(rpc.engineAccessor.get(ISessionLockService).held(a.id)).toBe(true);
+  expect(model.requests('main')[2]!.texts('user')).toEqual(expect.arrayContaining(['First question.', 'Second question.', 'Third question.']));
+  model.verify();
+});
+
 it.each(['reload', 'move', 'passive close'] as const)(
   'keeps the first committed prefix and reports just the real instruction change after %s',
   async (scenario) => {

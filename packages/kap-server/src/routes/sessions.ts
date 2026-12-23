@@ -48,6 +48,7 @@ import { sameDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { ISessionTakeoverService } from '@moonshot-ai/agent-core-v2/app/sessionTakeover/sessionTakeover';
 import { collectDetachedTaskRefs } from '@moonshot-ai/agent-core-v2/features/task/agent/detachedTasks';
 import { IAtomicDocumentStore } from '@moonshot-ai/agent-core-v2/persistence/interface/atomicDocumentStore';
+import { ISessionLockService } from '@moonshot-ai/agent-core-v2/persistence/interface/sessionLock';
 import { ISessionRunGate } from '@moonshot-ai/agent-core-v2/session/sessionActivity/sessionRunGate';
 import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/history';
 import { wrapSystemReminder } from '@moonshot-ai/agent-core-v2/features/reminder/systemReminder';
@@ -405,7 +406,7 @@ export function registerSessionsRoutes(
         );
         return;
       }
-      reply.send(okEnvelope({ ...session, session_access: sessionAccessWire(core, session_id) }, req.id));
+      reply.send(okEnvelope({ ...session, session_access: session.session_access ?? sessionAccessWire(core, session_id) }, req.id));
     },
   );
   app.get(
@@ -1285,6 +1286,7 @@ async function reloadSessionAction(ctx: SessionActionCtx): Promise<void> {
   if (live !== undefined) {
     await closeSessionById(core.accessor, id);
   }
+  core.accessor.get(ISessionLockService).allowAfterHandoff(id);
   const handle = await resumeSessionById(core.accessor, id);
   if (handle === undefined) {
     throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${id} does not exist`);

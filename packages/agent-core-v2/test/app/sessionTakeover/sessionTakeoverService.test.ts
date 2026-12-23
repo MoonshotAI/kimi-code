@@ -103,7 +103,13 @@ function makeAgentHandle(
   lockFilePath: string,
   includeWire: boolean,
 ): { accessor: { get: (key: unknown) => unknown } } {
-  const loop = { loop: { state: { status: loopStatus } } } as unknown as IAgentLoopService;
+  const loop = {
+    loop: { state: { status: loopStatus } },
+    acquireGate: () => {
+      spec.onOrder?.('gate', existsSync(lockFilePath));
+      return { dispose: () => spec.onOrder?.('ungate', existsSync(lockFilePath)) };
+    },
+  } as unknown as IAgentLoopService;
   const compaction = {
     compacting: compacting ? {} : null,
     pendingManual: null,
@@ -400,8 +406,8 @@ describe('SessionTakeoverService', () => {
     const result = await b.service.takeover(SID, { mode: 'kill_background' });
     expect(result).toEqual({ status: 'accepted', sessionId: SID });
 
-    expect(order.map((entry) => entry.op)).toEqual(['wire.flush', 'stop', 'close']);
-    for (const entry of order) expect(entry.lockExists).toBe(true);
+    expect(order.map((entry) => entry.op)).toEqual(['wire.flush', 'gate', 'stop', 'close', 'ungate']);
+    for (const entry of order.slice(0, 4)) expect(entry.lockExists).toBe(true);
     expect(spec.tasks?.[0]?.status).toBe('killed');
 
     expect(a.locks.held(SID)).toBe(false);
@@ -424,6 +430,58 @@ describe('SessionTakeoverService', () => {
     expect(a.published[0]?.payload.holder).not.toHaveProperty('token');
 
     expect(a.locks.tryHold(SID)).toBe(false);
+  });
+
+  it('does not take a session back on its own after handing it over, until the user asks for it', async () => {
+    const home = tempHome();
+    const a = createInstance(home, 'kimi_code_desktop', new Map([[SID, makeLiveWithLockRef(SID, {}, home)]]));
+    a.locks.hold(SID);
+    const b = createInstance(home, 'kimi_code_cli', new Map());
+    await b.service.takeover(SID);
+
+    b.locks.release(SID);
+    expect(a.locks.tryHold(SID)).toBe(false);
+    expect(existsSync(lockFilePath(home))).toBe(false);
+
+    a.locks.allowAfterHandoff(SID);
+    expect(a.locks.tryHold(SID)).toBe(true);
+  });
+
+  it('takes a session that was handed over back when the user sends or takes over', async () => {
+    const home = tempHome();
+    const a = createInstance(home, 'kimi_code_desktop', new Map([[SID, makeLiveWithLockRef(SID, {}, home)]]));
+    a.locks.hold(SID);
+    const b = createInstance(home, 'kimi_code_cli', new Map());
+    await b.service.takeover(SID);
+    b.locks.release(SID);
+
+    expect(await a.service.takeover(SID)).toEqual({ status: 'accepted', sessionId: SID });
+    a.locks.release(SID);
+    expect(a.locks.tryHold(SID)).toBe(true);
+  });
+
+  it('gets the session as soon as the holder releases the lock without answering', async () => {
+    const home = tempHome();
+    const holderLocks = new SessionLockService(bootstrapStub(home, 'kimi_code_desktop'), logStub());
+    disposables.push(holderLocks);
+    holderLocks.hold(SID);
+    const b = createInstance(home, 'kimi_code_cli', new Map());
+
+    const pending = b.service.takeover(SID);
+    await vi.waitFor(() => expect(mailboxFiles(home)).toHaveLength(1));
+    holderLocks.release(SID);
+    expect(await pending).toEqual({ status: 'accepted', sessionId: SID });
+    expect(b.locks.held(SID)).toBe(true);
+    expect(mailboxFiles(home)).toEqual([]);
+  });
+
+  it('knows it can write a session it holds without looking up the lock holder', () => {
+    const home = tempHome();
+    const a = createInstance(home, 'kimi_code_desktop', new Map());
+    a.locks.hold(SID);
+    const peek = vi.spyOn(a.locks, 'peekHolder');
+    expect(a.service.sessionAccess(SID)).toEqual({ writable: true });
+    expect(peek).not.toHaveBeenCalled();
   });
 
   it('tracks locally taken-over sessions until the lock is reacquired', async () => {

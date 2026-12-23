@@ -41,6 +41,8 @@ export interface SessionLockHandoff {
 
 export const SESSION_LOCK_HANDOFF_SUFFIX = '.handoff';
 
+export const HANDED_OFF_TTL_MS = 60_000;
+
 export interface ISessionLockService {
   readonly _serviceBrand: undefined;
 
@@ -53,6 +55,7 @@ export interface ISessionLockService {
   held(sessionId: string): boolean;
   peekHolder(sessionId: string): SessionLockHolder | undefined;
   releaseForHandoff(sessionId: string): boolean;
+  allowAfterHandoff(sessionId: string): void;
 }
 
 export const ISessionLockService: ServiceIdentifier<ISessionLockService> =
@@ -88,6 +91,7 @@ export abstract class SessionLockHolds extends Disposable implements ISessionLoc
   declare readonly _serviceBrand: undefined;
 
   private readonly heldSessions = new Map<string, HeldState>();
+  private readonly handedOff = new Map<string, number>();
   private readonly holdEmitter = this._register(new Emitter<SessionLockHeldEvent>());
   readonly onDidHold: Event<SessionLockHeldEvent> = this.holdEmitter.event;
 
@@ -101,6 +105,7 @@ export abstract class SessionLockHolds extends Disposable implements ISessionLoc
   }
 
   tryHold(sessionId: string): boolean {
+    if (this.wasHandedOff(sessionId) && !this.held(sessionId)) return false;
     try {
       this.hold(sessionId);
       return true;
@@ -140,7 +145,12 @@ export abstract class SessionLockHolds extends Disposable implements ISessionLoc
     return undefined;
   }
 
+  allowAfterHandoff(sessionId: string): void {
+    this.handedOff.delete(sessionId);
+  }
+
   releaseForHandoff(sessionId: string): boolean {
+    this.handedOff.set(sessionId, Date.now() + HANDED_OFF_TTL_MS);
     const state = this.heldSessions.get(sessionId);
     const token = state?.token;
     if (state !== undefined) {
@@ -180,9 +190,18 @@ export abstract class SessionLockHolds extends Disposable implements ISessionLoc
     if (state === undefined) {
       state = { token: this.publish(sessionId, required), held: false, leases: 0 };
       this.heldSessions.set(sessionId, state);
+      this.handedOff.delete(sessionId);
       this.holdEmitter.fire({ sessionId });
     }
     return state;
+  }
+
+  private wasHandedOff(sessionId: string): boolean {
+    const until = this.handedOff.get(sessionId);
+    if (until === undefined) return false;
+    if (Date.now() < until) return true;
+    this.handedOff.delete(sessionId);
+    return false;
   }
 
   private unpublishIfUnused(sessionId: string, state: HeldState): void {

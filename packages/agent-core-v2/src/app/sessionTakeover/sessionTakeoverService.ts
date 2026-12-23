@@ -11,6 +11,8 @@ import type { IAgentScopeHandle, ISessionScopeHandle } from '#/_base/di/scope';
 import { onUnexpectedError } from '#/_base/errors/unexpectedError';
 import { ILogService } from '#/_base/log/log';
 import { currentProcessLiveness, processStampAlive } from '#/_base/utils/processLiveness';
+import type { LoopGate } from '@moonshot-ai/core/loop/contract/hold';
+
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { Error2, ErrorCodes } from '#/errors';
@@ -330,31 +332,16 @@ export class SessionTakeoverService extends Disposable implements ISessionTakeov
   }
 
   sessionAccess(sessionId: string): SessionAccessState {
-    const hint = this.takenOverHints.get(sessionId);
-    if (hint !== undefined && hint.expiresAt <= Date.now()) {
-      this.takenOverHints.delete(sessionId);
-    }
-    const activeHint = this.takenOverHints.get(sessionId);
-    const external = this.locks.peekHolder(sessionId);
-    const heldByOther = external !== undefined && !(external.pid === process.pid && this.locks.held(sessionId));
-    if (heldByOther) {
-      const holder = toPublicSessionLockHolder(external);
-      return { writable: false, ...(holder === undefined ? {} : { holder }) };
-    }
     if (this.locks.held(sessionId)) return { writable: true };
-    if (activeHint !== undefined) return { writable: false, holder: activeHint.holder };
+    const hint = this.takenOverHints.get(sessionId);
+    const holder = toPublicSessionLockHolder(this.locks.peekHolder(sessionId));
+    if (holder !== undefined) return { writable: false, holder };
+    if (hint !== undefined && hint.expiresAt > Date.now()) return { writable: false, holder: hint.holder };
     return { writable: true };
   }
 
   wasTakenOverLocally(sessionId: string): boolean {
-    if (this.locks.held(sessionId)) return false;
-    const hint = this.takenOverHints.get(sessionId);
-    if (hint === undefined) return false;
-    if (hint.expiresAt <= Date.now()) {
-      this.takenOverHints.delete(sessionId);
-      return false;
-    }
-    return true;
+    return this.takenOverHints.has(sessionId) && !this.locks.held(sessionId);
   }
 
   async takeover(sessionId: string, options?: SessionTakeoverOptions): Promise<SessionTakeoverResult> {
@@ -473,6 +460,10 @@ export class SessionTakeoverService extends Disposable implements ISessionTakeov
             reason: parseDeclineReason(reply.reason),
             ...(reply.backgroundTasks === undefined ? {} : { backgroundTasks: reply.backgroundTasks }),
           };
+        }
+        if (currentLock === undefined && this.tryDirectLease(sessionId)) {
+          this.removeHandoffIfRequestId(this.lockPath(sessionId), requestId);
+          return { status: 'accepted', sessionId };
         }
         const remaining = deadline - Date.now();
         await delay(Math.min(REPLY_POLL_INTERVAL_MS, Math.max(1, remaining)), controller.signal);
@@ -609,6 +600,10 @@ export class SessionTakeoverService extends Disposable implements ISessionTakeov
     this.inFlightHolderSessions.add(sessionId);
     let disposeAdmission: (() => void) | undefined;
     let handoffLease: { release(): void } | undefined;
+    const gates: LoopGate[] = [];
+    const openGates = () => {
+      for (const gate of gates.splice(0)) gate.dispose();
+    };
     try {
       if (!this.locks.held(sessionId)) return;
       const initialContext = this.liveContext(sessionId);
@@ -633,6 +628,7 @@ export class SessionTakeoverService extends Disposable implements ISessionTakeov
       handoffLease = this.locks.lease(sessionId);
 
       const releaseUncommitted = () => {
+        openGates();
         handoffLease?.release();
         handoffLease = undefined;
         disposeAdmission?.();
@@ -684,6 +680,10 @@ export class SessionTakeoverService extends Disposable implements ISessionTakeov
       const stopContext = this.liveContext(sessionId);
       const stopRefs = this.collectActiveBackgroundRefs(stopContext.entries);
       if (req.mode === 'kill_background' && stopRefs.length > 0) {
+        for (const { handle } of stopContext.entries) {
+          const gate = tryGet(handle, IAgentLoopService)?.acquireGate();
+          if (gate !== undefined) gates.push(gate);
+        }
         const stopped = await this.stopBackgroundTasksUntilGone(stopRefs);
         if (!stopped) {
           rollback('background_tasks', this.currentBackgroundTasks(sessionId));
@@ -753,6 +753,7 @@ export class SessionTakeoverService extends Disposable implements ISessionTakeov
     } catch (error) {
       onUnexpectedError(error);
     } finally {
+      openGates();
       handoffLease?.release();
       disposeAdmission?.();
       this.inFlightHolderSessions.delete(sessionId);
