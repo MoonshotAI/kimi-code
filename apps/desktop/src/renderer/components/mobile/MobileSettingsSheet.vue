@@ -4,23 +4,23 @@ import { useI18n } from 'vue-i18n';
 import type { ConversationStatus, PermissionMode } from '../../types';
 import type { ManagedUserInfo, ManagedWorkspace, ThinkingLevel } from '../../api/types';
 import { showWorkspaceSwitchFailureToast } from '../../lib/workspaceSwitchToast';
-import type { ColorScheme, FontScale } from '@moonshot-ai/app-client/client';
-import { toast, useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { effortSwitchStore } from '@moonshot-ai/app-client/stores';
-import { runningSendModeOptions, useAccount, useActivityRunFolding, useBrowserTabTitle, useConfirmDialog, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client/composables';
+import type { ColorScheme, FontScale } from '../../client/client';
+import { toast, useKimiWebClient } from '../../client/client';
+import { effortSwitchStore } from '../../client/stores';
+import { runningSendModeOptions, useAccount, useActivityRunFolding, useBrowserTabTitle, useConfirmDialog, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '../../client/composables';
 import {
   isRcLocation,
   managedWorkspaceDisplayName,
   quotaUsageRows,
   usagePercent,
-} from '@moonshot-ai/app-core/lib';
-import { BottomSheet, BrowserTabTitleSetting, KimiCodeWordmark, ProvidersPanel } from '@moonshot-ai/app-components';
+} from '../../core/lib';
+import { BottomSheet, BrowserTabTitleSetting, KimiCodeWordmark, ProvidersPanel } from '../../features';
 import LanguageSwitcher from '../settings/LanguageSwitcher.vue';
 import PlanUsageCard from '../settings/PlanUsageCard.vue';
 import QuotaResetCardsSection from '../settings/QuotaResetCardsSection.vue';
 import QuotaResetHistoryPage from '../settings/QuotaResetHistoryPage.vue';
 import { useQuotaResetCards } from '../../composables/useQuotaResetCards';
-import { Avatar, Button, Icon, Spinner, Switch } from '@moonshot-ai/app-ui';
+import { Avatar, Button, Icon, Spinner, Switch } from '../../ui';
 
 const { t, locale } = useI18n();
 const { isConfirmOpen } = useConfirmDialog();

@@ -5,7 +5,7 @@ import {
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
-import { Box, Span, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
+import { Box, Span, TextBlock, themeColor, type TextBlockStyle } from '@moonshot-ai/pi-tui/dom';
 
 import type { ThinkingEffort } from '@moonshot-ai/kimi-code-sdk';
 
@@ -52,7 +52,6 @@ interface Segment {
 
 interface EffortElements {
   readonly root: Box;
-  readonly row: TextBlock;
   readonly segments: readonly Segment[];
   readonly description: TextBlock | undefined;
 }
@@ -133,7 +132,7 @@ export class EffortSelectorComponent extends ElementDialog<EffortElements> {
     const lines: string[] = [
       currentTheme.fg('primary', '─'.repeat(width)),
       currentTheme.boldFg('primary', ` ${this.title()}`),
-      currentTheme.fg('textMuted', ` ${this.hint()}`),
+      currentTheme.fg('textMuted', ` ${this.hints().join(' · ')}`),
       ...warningLines(this.opts.warning, width),
       '',
     ];
@@ -167,11 +166,11 @@ export class EffortSelectorComponent extends ElementDialog<EffortElements> {
     return this.opts.title ?? 'Select thinking effort';
   }
 
-  private hint(): string {
+  private hints(): string[] {
     const hintParts = ['←→ switch', 'Enter select'];
     if (this.opts.onSessionOnlySelect !== undefined) hintParts.push('Alt+S session-only');
     hintParts.push('Esc cancel');
-    return hintParts.join(' · ');
+    return hintParts;
   }
 
   private hasDescriptions(): boolean {
@@ -190,11 +189,11 @@ export class EffortSelectorComponent extends ElementDialog<EffortElements> {
       whole.append(open, effortLabel(effort), close);
       return { whole, open, close };
     });
-    const row = singleLine('');
-    segments.forEach((segment, index) => {
-      if (index > 0) row.append('  ');
-      row.append(segment.whole);
-    });
+    const row = wrappingRow(
+      2,
+      segments.map((segment) => segment.whole),
+      '  ',
+    );
     const description = this.hasDescriptions()
       ? singleLine('', { color: themeColor('textMuted'), height: 1 })
       : undefined;
@@ -202,7 +201,7 @@ export class EffortSelectorComponent extends ElementDialog<EffortElements> {
     this.press.watch(root);
     row.addEventListener('pointermove', (event) => {
       if (event.buttons !== 0 || !this.focused) return;
-      const index = segmentAt(segments, event.x);
+      const index = segmentAt(segments, event);
       if (index !== undefined && this.activeIndex !== index) {
         this.activeIndex = index;
         this.updateElements();
@@ -210,7 +209,7 @@ export class EffortSelectorComponent extends ElementDialog<EffortElements> {
     });
     row.addEventListener('click', (event) => {
       if (!this.focused || !this.press.isPlainClick(event)) return;
-      const index = segmentAt(segments, this.press.pressedX() ?? event.x);
+      const index = segmentAt(segments, { x: this.press.pressedX() ?? event.x, y: event.y });
       if (index === undefined) return;
       event.preventDefault();
       if (isSettlingClick(this.shownAt)) return;
@@ -220,14 +219,14 @@ export class EffortSelectorComponent extends ElementDialog<EffortElements> {
     });
     root.append(
       indented(1, singleLine(this.title(), { color: themeColor('primary'), bold: true })),
-      indented(1, singleLine(this.hint(), { color: themeColor('textMuted') })),
+      wrappingRow(1, this.hints(), ' · ', { color: themeColor('textMuted') }),
       ...wrappedText(1, this.opts.warning ?? '', 'warning'),
       blankRow(),
-      indented(2, row),
+      row,
       ...(description === undefined ? [] : [indented(1, description)]),
       blankRow(),
     );
-    return { root, row, segments, description };
+    return { root, segments, description };
   }
 
   protected syncElements(elements: EffortElements): void {
@@ -242,10 +241,30 @@ export class EffortSelectorComponent extends ElementDialog<EffortElements> {
   }
 }
 
-function segmentAt(segments: readonly Segment[], x: number): number | undefined {
+function wrappingRow(
+  paddingLeft: number,
+  items: readonly (Span | string)[],
+  separator: string,
+  style?: Partial<TextBlockStyle>,
+): Box {
+  const row = new Box();
+  Object.assign(row.style, { flexDirection: 'row', flexWrap: 'wrap', paddingLeft });
+  items.forEach((item, index) => {
+    const block = singleLine('', style);
+    block.append(item);
+    if (index < items.length - 1) block.append(separator);
+    row.append(block);
+  });
+  return row;
+}
+
+function segmentAt(
+  segments: readonly Segment[],
+  { x, y }: { readonly x: number; readonly y: number },
+): number | undefined {
   const index = segments.findIndex(({ whole }) => {
     const rect = whole.getBoundingClientRect();
-    return x >= rect.x && x < rect.x + rect.width;
+    return x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height;
   });
   return index >= 0 ? index : undefined;
 }

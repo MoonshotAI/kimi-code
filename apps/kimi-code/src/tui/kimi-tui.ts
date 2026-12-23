@@ -3825,6 +3825,7 @@ export class KimiTUI {
         () => this.resolveApprovalEnvironment(),
         this.programStatus,
         this.streamingUI.timeline,
+        (agentId) => this.sessionEventHandler.subAgentEventHandler.descriptionOf(agentId),
       ),
     );
     session.setQuestionHandler(

@@ -1,6 +1,6 @@
 import { TestkitError } from '#/errors';
-import { googleRequestProblems } from '#/model/acceptance/google';
-import { emissionsOf, type Emission } from '#/model/emission';
+import { googleRejections } from '#/model/acceptance/google';
+import { deltasOf, emissionsOf, type Emission } from '#/model/emission';
 import {
   jsonResponse,
   objectArguments,
@@ -19,18 +19,23 @@ export const googleCodec: ProtocolCodec = {
   name: 'google',
   matches: (path) => path.includes(':streamGenerateContent') || path.includes(':generateContent'),
   parseRequest,
-  requestProblems: googleRequestProblems,
+  rejections: googleRejections,
   promptPrefix,
   encodeStream(step, context) {
     const emissions = emissionsOf({ ...step, interleaveCalls: false }, (callIndex, call) => context.callId(callIndex, call));
+    const usage = usageOf(context.usage, context.asServed === true ? thinkingShareOf(step) : 0);
+    const running = context.asServed === true && usage !== undefined ? { promptTokenCount: usage['promptTokenCount'] ?? 0, totalTokenCount: usage['promptTokenCount'] ?? 0 } : undefined;
     const segments = emissions.flatMap((emission, unit) => {
+      if (emission.type === 'text' && emission.signature === undefined) {
+        return deltasOf(emission.text, context.asServed).map((text) => ({ unit, data: sseData(responseOf(context, [{ text }], undefined, running)) }));
+      }
       const part = partOfEmission(emission);
-      return part === undefined ? [] : [{ unit, data: sseData(responseOf(context, [part])) }];
+      return part === undefined ? [] : [{ unit, data: sseData(responseOf(context, [part], undefined, running)) }];
     });
     return {
       headers: SSE_HEADERS,
       segments,
-      trailer: [sseData(responseOf(context, [], finishReasonOf(step), usageOf(context.usage)))],
+      trailer: [sseData(responseOf(context, context.asServed === true ? [{ text: '' }] : [], finishReasonOf(step), usage))],
     };
   },
   encodeStreamError(error) {
@@ -45,7 +50,8 @@ export const googleCodec: ProtocolCodec = {
     return jsonResponse(200, responseOf(context, parts, finishReasonOf(step), usageOf(context.usage)));
   },
   encodeError(error) {
-    return jsonResponse(error.status, error.body ?? errorBody(error), error.headers);
+    const { 'retry-after': _inBody, ...headers } = error.headers ?? {};
+    return jsonResponse(error.status, error.body ?? errorBody(error), headers);
   },
 };
 
@@ -72,7 +78,7 @@ function responseOf(
 function partOfEmission(emission: Emission): Record<string, unknown> | undefined {
   switch (emission.type) {
     case 'text':
-      return { text: emission.text };
+      return { text: emission.text, thoughtSignature: emission.signature };
     case 'think':
       return { text: emission.text, thought: true, thoughtSignature: emission.signature };
     case 'redacted_think':
@@ -84,12 +90,21 @@ function partOfEmission(emission: Emission): Record<string, unknown> | undefined
   }
 }
 
-function usageOf(usage: ResolvedUsage | null): Record<string, number> | undefined {
+function thinkingShareOf(step: ReplyStep): number {
+  const sizes = step.parts.map((part) => (part.type === 'call' ? JSON.stringify(part.call.args).length + part.call.name.length : part.type === 'redacted_think' ? 0 : part.text.length));
+  const total = sizes.reduce((sum, size) => sum + size, 0);
+  const thinking = step.parts.reduce((sum, part, index) => sum + (part.type === 'think' ? (sizes[index] ?? 0) : 0), 0);
+  return total === 0 ? 0 : thinking / total;
+}
+
+function usageOf(usage: ResolvedUsage | null, thinkingShare = 0): Record<string, number> | undefined {
   if (usage === null) return undefined;
   const prompt = usage.input + usage.cacheRead + usage.cacheWrite;
+  const thoughts = Math.round(usage.output * thinkingShare);
   return {
     promptTokenCount: prompt,
-    candidatesTokenCount: usage.output,
+    candidatesTokenCount: usage.output - thoughts,
+    ...(thoughts === 0 ? {} : { thoughtsTokenCount: thoughts }),
     cachedContentTokenCount: usage.cacheRead,
     totalTokenCount: prompt + usage.output,
   };
@@ -197,7 +212,7 @@ function parseRequest(body: unknown, path: string): RequestView {
         const response = asRecord(part['functionResponse']);
         const name = stringOf(response['name']);
         const text = JSON.stringify(response['response'] ?? {});
-        contentMessages.push({ role: 'tool', text, parts: [{ type: 'text', text }], calls: [], callId: callIds.forResult(name, response['id']) });
+        contentMessages.push({ role: 'tool', text, parts: [{ type: 'text', text }, ...asArray(response['parts']).map((nested) => viewPartOf(asRecord(nested)))], calls: [], callId: callIds.forResult(name, response['id']) });
       } else if (part['thought'] === true) {
         reasoning.push(stringOf(part['text']));
       } else {

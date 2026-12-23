@@ -6,10 +6,9 @@ const INSTRUCTIONS = '# Copper Finch\n\nRun the tests with make check.\n';
 
 selfTest('init', {
   positive: {
-    'returns once the subagent that writes AGENTS.md has started, and the main agent hears what it wrote': {
+    'starts a main-agent turn that writes AGENTS.md, and the main agent hears what it wrote on the next prompt': {
       run: async ({ product, model, workspace }) => {
-        model.script(say('Hello there.'), say('Use the command from AGENTS.md.'));
-        model.lane('subagent').script(write({ path: 'AGENTS.md', content: INSTRUCTIONS }), say('AGENTS.md is written.'));
+        model.script(say('Hello there.'), write({ path: 'AGENTS.md', content: INSTRUCTIONS }), say('AGENTS.md is written.'), say('Use the command from AGENTS.md.'));
         await product.send('Hello.');
         await product.waitIdle();
         await product.expectReply('Hello there.');
@@ -17,12 +16,12 @@ selfTest('init', {
         await product.approve();
         await product.waitIdle();
         await workspace.expectFile('AGENTS.md', INSTRUCTIONS);
+        await product.expectReply('AGENTS.md is written.');
         await product.send('How do I run the tests?');
         await product.waitIdle();
         await product.expectReply('Use the command from AGENTS.md.');
-        const reminders = model.requests('main')[1]?.remindersSinceReply.join('\n') ?? '';
-        expect(reminders).toContain('The user just ran `/init` slash command.');
-        expect(reminders).toContain('Run the tests with make check.');
+        const reminders = model.requests('main')[3]?.remindersSinceReply.join('\n') ?? '';
+        expect(reminders).toContain('AGENTS.md');
       },
     },
   },

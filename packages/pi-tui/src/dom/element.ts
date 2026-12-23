@@ -98,11 +98,30 @@ export interface FlexItemStyle {
 
 export interface BoxStyle extends FlexItemStyle {
 	flexDirection?: "column" | "row";
-	gap?: number;
 	/**
-	 * Where children of a row sit across it. Children of a column span its content width unless they set a width. An
-	 * absolutely positioned child without insets across the box, in a row or a column, sits where alignItems puts it,
-	 * with "stretch" at the start.
+	 * "wrap" moves children of a row that do not fit to further lines below, as CSS flex-wrap: wrap does. A child moves
+	 * whole, and one wider than the box gets a line of its own, where it shrinks by its flexShrink. flexGrow, flexShrink
+	 * and alignItems work within each line, and the lines share the rows left in a taller box, in whole rows.
+	 *
+	 * Unlike CSS:
+	 * - Children of a column stay in one column.
+	 * - A child without a minWidth can be narrower than its longest word, so one with a flexBasis of 0 takes no room when
+	 *   the lines are made.
+	 */
+	flexWrap?: "nowrap" | "wrap";
+	/**
+	 * The space between children, and between the lines of a row that wraps. Setting it clears rowGap and columnGap, as
+	 * the CSS shorthand does.
+	 */
+	gap?: number;
+	/** The rows between children of a column, or between the lines of a row that wraps, in place of gap. */
+	rowGap?: number;
+	/** The columns between children of a row, in place of gap. */
+	columnGap?: number;
+	/**
+	 * Where children of a row sit across it, or across their line when it wraps. Children of a column span its content
+	 * width unless they set a width. An absolutely positioned child without insets across the box, in a row or a column,
+	 * sits where alignItems puts it, with "stretch" at the start.
 	 */
 	alignItems?: "stretch" | "start" | "center" | "end";
 	paddingTop?: number;
@@ -600,8 +619,9 @@ interface OwnedStyle extends BoxStyle {
 	readonly [ownerSymbol]: Element;
 }
 
-/** The side properties each shorthand sets, which setting or removing the shorthand clears, as in CSS. */
+/** The properties each shorthand sets, which setting or removing the shorthand clears, as in CSS. */
 const LONGHANDS: ReadonlyMap<PropertyKey, readonly PropertyKey[]> = new Map([
+	["gap", ["rowGap", "columnGap"]],
 	["borderStyle", ["borderTopStyle", "borderRightStyle", "borderBottomStyle", "borderLeftStyle"]],
 	["borderColor", ["borderTopColor", "borderRightColor", "borderBottomColor", "borderLeftColor"]],
 ]);

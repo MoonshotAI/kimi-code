@@ -22,7 +22,6 @@ on:
       - '.github/workflows/desktop-ci.yml'
       - '.github/actions/setup-windows-test-bash/**'
       - 'apps/desktop/**'
-      - 'packages/app-*/**'
       - 'patches/**'
 
 permissions:
@@ -36,6 +35,7 @@ jobs:
   windows:
     if: github.event_name == 'pull_request'
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
 

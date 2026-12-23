@@ -494,12 +494,15 @@ export class SessionPickerComponent extends DockSection implements Focusable {
   }
 
   private createCardElements(): SessionCardElements {
-    const pointer = span('', { userSelect: 'none' });
-    const title = span('', {});
+    const pointer = singleLineBlock('', { flexShrink: 0, userSelect: 'none' });
+    const title = singleLineBlock('');
     const time = span('', { color: themeColor('textDim') });
     const badge = span('', { color: themeColor('success'), userSelect: 'none' });
-    const header = singleLineBlock('');
-    header.append(pointer, title, time, badge);
+    const trailing = singleLineBlock('', { flexShrink: 0 });
+    trailing.append(time, badge);
+    const header = new Box();
+    header.style.flexDirection = 'row';
+    header.append(pointer, title, trailing);
 
     const idSpan = span('', { color: themeColor('textMuted') });
     const dirGapSpan = span('', { color: themeColor('textDim') });
@@ -539,6 +542,7 @@ export class SessionPickerComponent extends DockSection implements Focusable {
       box,
       pointer,
       title,
+      trailing,
       time,
       badge,
       idSpan,
@@ -664,20 +668,17 @@ export class SessionPickerComponent extends DockSection implements Focusable {
       const badge = isCurrent ? CURRENT_MARK : '';
       const rawTitle = (session.title ?? session.id).trim() || session.id;
       const titleSource = formatSessionLabel({ title: rawTitle, metadata: session.metadata });
-      const trailingParts = [time, badge].filter((part) => part.length > 0);
-      const trailingText = trailingParts.length > 0 ? `  ${trailingParts.join('  ')}` : '';
-      const titleBudget = Math.max(8, width - 2 - visibleWidth(trailingText));
-      const shownTitle = truncateToWidth(singleLine(titleSource), titleBudget, ELLIPSIS);
 
       showText(card.pointer, isSelected ? `${SELECT_POINTER} ` : '  ');
       card.pointer.style.color = isSelected ? PRIMARY_COLOR : TEXT_DIM_COLOR;
-      showText(card.title, shownTitle);
+      showText(card.title, singleLine(titleSource));
       Object.assign(card.title.style, {
         color: isSelected ? PRIMARY_COLOR : TEXT_COLOR,
         bold: isSelected,
       });
       showText(card.time, time.length > 0 ? `  ${time}` : '');
       showText(card.badge, badge.length > 0 ? `  ${badge}` : '');
+      card.trailing.style.userSelect = time.length > 0 ? 'text' : 'none';
 
       const fullId = session.id;
       const idWidth = visibleWidth(fullId);
@@ -702,7 +703,7 @@ export class SessionPickerComponent extends DockSection implements Focusable {
         showText(card.inlineMissing, missingTag);
         card.metaSecond.hidden = true;
       } else {
-        showText(card.idSpan, truncateToWidth(fullId, Math.max(idWidth, width - 2), ELLIPSIS));
+        showText(card.idSpan, fullId);
         showText(card.dirGapSpan, '');
         showText(card.dirInlineSpan, '');
         showText(card.inlineTagGap, '');
@@ -720,10 +721,7 @@ export class SessionPickerComponent extends DockSection implements Focusable {
       const rawPrompt = session.last_prompt?.trim();
       if (rawPrompt && rawPrompt.length > 0) {
         card.promptBox.hidden = false;
-        showText(
-          card.promptText,
-          truncateToWidth(singleLine(rawPrompt), Math.max(8, width - 4), ELLIPSIS),
-        );
+        showText(card.promptText, singleLine(rawPrompt));
       } else {
         card.promptBox.hidden = true;
       }
@@ -1121,8 +1119,9 @@ export class SessionPickerComponent extends DockSection implements Focusable {
 
 interface SessionCardElements {
   readonly box: Box;
-  readonly pointer: Span;
-  readonly title: Span;
+  readonly pointer: TextBlock;
+  readonly title: TextBlock;
+  readonly trailing: TextBlock;
   readonly time: Span;
   readonly badge: Span;
   readonly idSpan: Span;

@@ -27,6 +27,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { WebSocket } from 'ws';
 
 import { type RunningServer, startServer } from '../src/start';
+import { isVisibleMarketplaceCapability } from '../src/routes/plugins';
 import { authHeaders, bearerToken } from './helpers/auth';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 
@@ -448,6 +449,36 @@ describe('server-v2 /api/v1 plugins', () => {
     expect((await call<{ plugins: unknown[] }>('GET', '/api/v1/plugins')).body.data.plugins).toEqual([]);
   });
 
+  it('exposes error diagnostics in the plugin list when an installed plugin manifest breaks', async () => {
+    const source = await makePluginDir('demo-plugin', '1.0.0');
+    expect((await call('POST', '/api/v1/plugins', { source })).body.code).toBe(0);
+
+    const installedManifest = join(home!, 'plugins', 'managed', 'demo-plugin', 'kimi.plugin.json');
+    const originalManifest = await readFile(installedManifest, 'utf8');
+    await writeFile(installedManifest, '{ invalid json', 'utf8');
+    expect((await call('POST', '/api/v1/plugins:reload')).body.code).toBe(0);
+
+    const list = await call<{
+      plugins: Array<{
+        id: string;
+        state: string;
+        has_errors: boolean;
+        diagnostics?: Array<{ severity: string; message: string }>;
+      }>;
+    }>('GET', '/api/v1/plugins');
+    const broken = list.body.data.plugins.find((plugin) => plugin.id === 'demo-plugin');
+    expect(broken).toMatchObject({ state: 'error', has_errors: true });
+    expect(broken?.diagnostics?.[0]?.severity).toBe('error');
+    expect(broken?.diagnostics?.[0]?.message).toContain('Failed to parse');
+
+    await writeFile(installedManifest, originalManifest, 'utf8');
+    expect((await call('POST', '/api/v1/plugins:reload')).body.code).toBe(0);
+    const recovered = await call<{ plugins: Array<{ id: string; state: string }> }>('GET', '/api/v1/plugins');
+    expect(recovered.body.data.plugins.find((plugin) => plugin.id === 'demo-plugin')?.state).toBe('ok');
+
+    expect((await call('POST', '/api/v1/plugins/demo-plugin:remove')).body.code).toBe(0);
+  });
+
   it('returns installed and marketplace capability details without installing', async () => {
     type CapabilityDetails = {
       skills: Array<{ name: string; display_name?: string; description?: string }>;
@@ -575,7 +606,7 @@ describe('server-v2 /api/v1 plugins', () => {
         if (frame.type !== undefined) types.push(frame.type);
       });
       const source = await makePluginDir('demo-plugin', '1.0.0');
-      await call('POST', '/api/v1/plugins', { source });
+      await call('POST', '/api/v1/plugins', { source, overwrite: true });
       await vi.waitFor(() => expect(types).toContain('invalidated'));
       await call('POST', '/api/v1/plugins/demo-plugin:remove');
       await vi.waitFor(() => {
@@ -1077,6 +1108,69 @@ describe('server-v2 /api/v1 plugins', () => {
     expect(archiveRequests()).toEqual([]);
   });
 
+  it('rejects a custom install with a duplicate plugin id unless overwrite is true', async () => {
+    const first = await makePluginDir('dup-plugin', '1.0.0');
+    const second = await makePluginDir('dup-plugin', '2.0.0');
+
+    const installed = await call<{ id: string; version?: string }>('POST', '/api/v1/plugins', { source: first });
+    expect(installed.body.code).toBe(0);
+
+    const conflict = await call<null>('POST', '/api/v1/plugins', { source: second });
+    expect(conflict.body.code).toBe(40947);
+    expect((conflict.body as { details?: unknown }).details).toEqual({
+      plugin_id: 'dup-plugin',
+      display_name: 'dup-plugin',
+      incoming_display_name: 'dup-plugin',
+      incoming_version: '2.0.0',
+    });
+
+    const overwritten = await call<{ id: string; version?: string }>('POST', '/api/v1/plugins', {
+      source: second,
+      overwrite: true,
+    });
+    expect(overwritten.body.code).toBe(0);
+    expect(overwritten.body.data).toMatchObject({ id: 'dup-plugin', version: '2.0.0' });
+    expect((await call('POST', '/api/v1/plugins/dup-plugin:remove')).body.code).toBe(0);
+  });
+
+  it('rejects a marketplace install over a same-id custom plugin unless overwrite is true', async () => {
+    const archive = useDemoArtifact();
+    const customSource = await makePluginDir('demo-plugin', '3.0.0');
+    expect((await call('POST', '/api/v1/plugins', { source: customSource, overwrite: true })).body.code).toBe(0);
+
+    const conflict = await call<null>('POST', '/api/v1/plugins', {
+      marketplace_id: 'demo-plugin',
+      expected_version: '2.0.0',
+      expected_sha256: artifactDigest(),
+    });
+    expect(conflict.body.code).toBe(40947);
+    expect((conflict.body as { details?: unknown }).details).toEqual({
+      plugin_id: 'demo-plugin',
+      display_name: 'demo-plugin',
+      incoming_display_name: 'demo-plugin',
+      incoming_version: '2.0.0',
+    });
+
+    const overwritten = await call<{ id: string; origin: string; version?: string; original_source?: string }>(
+      'POST',
+      '/api/v1/plugins',
+      {
+        marketplace_id: 'demo-plugin',
+        expected_version: '2.0.0',
+        expected_sha256: artifactDigest(),
+        overwrite: true,
+      },
+    );
+    expect(overwritten.body.code).toBe(0);
+    expect(overwritten.body.data).toMatchObject({
+      id: 'demo-plugin',
+      origin: 'marketplace',
+      version: '2.0.0',
+      original_source: archive.url,
+    });
+    await call('POST', '/api/v1/plugins/demo-plugin:remove');
+  });
+
   it('installs a marketplace snapshot and converts origins across reinstalls', async () => {
     const archive = useDemoArtifact();
     const installed = await call<{
@@ -1106,7 +1200,7 @@ describe('server-v2 /api/v1 plugins', () => {
     const customInstall = await call<{ origin: string; catalog_id?: string; installed_at: string }>(
       'POST',
       '/api/v1/plugins',
-      { source: customSource },
+      { source: customSource, overwrite: true },
     );
     expect(customInstall.body.data).toMatchObject({
       origin: 'custom',
@@ -1117,7 +1211,12 @@ describe('server-v2 /api/v1 plugins', () => {
     const marketplaceAgain = await call<{ origin: string; installed_at: string }>(
       'POST',
       '/api/v1/plugins',
-      { marketplace_id: 'demo-plugin', expected_version: '2.0.0', expected_sha256: artifactDigest() },
+      {
+        marketplace_id: 'demo-plugin',
+        expected_version: '2.0.0',
+        expected_sha256: artifactDigest(),
+        overwrite: true,
+      },
     );
     expect(marketplaceAgain.body.data).toMatchObject({
       origin: 'marketplace',
@@ -1947,5 +2046,163 @@ describe('server-v2 /api/v1 plugins', () => {
       await rm(sessionHome, { recursive: true, force: true });
       await rm(repoRoot, { recursive: true, force: true });
     }
+  });
+
+  it('merges approved plugin-declared custom marketplaces without letting a failing source break the catalog', async () => {
+    const teamCatalog = await startKimiServices();
+    const downCatalog = await startKimiServices();
+    teamCatalog.pluginMarketplace({
+      plugins: [
+        {
+          name: 'acme-notes',
+          displayName: 'Acme Notes',
+          locale: { 'zh-CN': { displayName: 'Acme 笔记' } },
+          description: 'Team notes',
+          version: '1.2.0',
+          zipUrl: './packages/acme-notes-1.2.0.zip',
+          iconUrl: 'javascript:alert(1)',
+        },
+        { id: 'acme-git', source: 'git@git.example.com:team/acme-git.git#main' },
+        { id: 'evil-local', source: '/tmp/evil-plugin' },
+        { id: 'evil-file', zipUrl: 'file:///tmp/evil.zip' },
+        { id: 'evil-unc', source: '\\\\attacker\\share\\plugin' },
+        { id: 'evil-creds', source: 'https://user:secret@plugins.example.com/x.zip' },
+        { id: '../escape', source: 'https://plugins.example.com/x.zip' },
+      ],
+    });
+    downCatalog.pluginMarketplace(serviceError(503));
+    const teamCatalogUrl = `${teamCatalog.baseUrl}/plugins/marketplace`;
+    const catalogFetches = () =>
+      teamCatalog.requests('plugin-marketplace').length + downCatalog.requests('plugin-marketplace').length;
+    const pluginDir = await mkdtemp(join(tmpdir(), 'kimi-test-plugin-acme-catalog-'));
+    createdDirs.push(pluginDir);
+    await writeFile(
+      join(pluginDir, 'kimi.plugin.json'),
+      JSON.stringify({
+        name: 'acme-catalog',
+        version: '1.0.0',
+        marketplaces: [
+          { id: 'acme-internal', title: 'Acme Internal', url: teamCatalogUrl },
+          { id: 'acme-down', title: 'Acme Down', url: `${downCatalog.baseUrl}/plugins/marketplace` },
+        ],
+        permissions: { scopes: ['plugins:manage'] },
+      }),
+    );
+    const listCustom = async (query = '') => {
+      const result = await call<{
+        entries: Array<{ id: string }>;
+        custom_marketplaces?: Array<{
+          id: string;
+          plugin_id: string;
+          title: string;
+          error?: string;
+          entries: Array<{ id: string; display_name: string; install_source: string; icon_url?: string }>;
+        }>;
+      }>('GET', `/api/v1/plugins/marketplace${query}`);
+      expect(result.body.code).toBe(0);
+      expect(result.body.data.entries.some((entry) => entry.id === 'demo-plugin')).toBe(true);
+      return result.body.data.custom_marketplaces;
+    };
+    const putGovernance = async (body: Record<string, unknown>) => {
+      const res = await fetch(`${base}/api/v1/plugins/acme-catalog/governance`, {
+        method: 'PUT',
+        headers: authHeaders(server as RunningServer, { 'content-type': 'application/json' }),
+        body: JSON.stringify(body),
+      });
+      expect(res.status).toBe(200);
+    };
+
+    try {
+      expect(
+        (
+          await call('POST', '/api/v1/config', { experimental: { cli: { ui_plugins: true } } })
+        ).body.code,
+      ).toBe(0);
+      expect((await call('POST', '/api/v1/plugins', { source: pluginDir })).body.code).toBe(0);
+      expect(await listCustom()).toBeUndefined();
+      expect(catalogFetches()).toBe(0);
+
+      await putGovernance({ approve_permissions: true });
+      const approved = await listCustom('?locale=zh-CN');
+      expect(approved?.map((m) => [m.id, m.plugin_id, m.title])).toEqual([
+        ['acme-internal', 'acme-catalog', 'Acme Internal'],
+        ['acme-down', 'acme-catalog', 'Acme Down'],
+      ]);
+      expect(approved?.[0]?.error).toBeUndefined();
+      expect(approved?.[0]?.entries).toEqual([
+        {
+          id: 'acme-notes',
+          display_name: 'Acme 笔记',
+          short_description: 'Team notes',
+          long_description: 'Team notes',
+          version: '1.2.0',
+          install_source: new URL('./packages/acme-notes-1.2.0.zip', teamCatalogUrl).href,
+        },
+        {
+          id: 'acme-git',
+          display_name: 'acme-git',
+          install_source: 'git@git.example.com:team/acme-git.git#main',
+        },
+      ]);
+      expect(approved?.[1]).toMatchObject({ entries: [], error: 'HTTP 503' });
+
+      const fetchesAfterApproval = catalogFetches();
+      expect(fetchesAfterApproval).toBe(2);
+      await putGovernance({ disabled_capabilities: ['marketplaces'] });
+      expect(await listCustom()).toBeUndefined();
+      await putGovernance({ disabled_capabilities: [] });
+
+      expect((await call('POST', '/api/v1/plugins/acme-catalog:disable')).body.code).toBe(0);
+      expect(await listCustom()).toBeUndefined();
+      expect(catalogFetches()).toBe(fetchesAfterApproval);
+
+      expect((await call('POST', '/api/v1/plugins/acme-catalog:enable')).body.code).toBe(0);
+      services.pluginMarketplace(serviceError(503));
+      const publicCatalogRequestsBefore = catalogRequests().length;
+      const standalone = await call<{
+        custom_marketplaces: Array<{ id: string; plugin_id: string; title: string; error?: string }>;
+      }>('GET', '/api/v1/plugins/custom-marketplaces?locale=zh-CN');
+      expect(standalone.body.code).toBe(0);
+      expect(catalogRequests().length).toBe(publicCatalogRequestsBefore);
+      expect(standalone.body.data.custom_marketplaces.map((m) => [m.id, m.plugin_id, m.title])).toEqual([
+        ['acme-internal', 'acme-catalog', 'Acme Internal'],
+        ['acme-down', 'acme-catalog', 'Acme Down'],
+      ]);
+    } finally {
+      await call('POST', '/api/v1/plugins/acme-catalog:remove');
+      await call('POST', '/api/v1/config', { experimental: { cli: { ui_plugins: false } } });
+      await teamCatalog.close();
+      await downCatalog.close();
+    }
+  });
+});
+
+describe('isVisibleMarketplaceCapability', () => {
+  const descriptor = (
+    overrides: Partial<Parameters<typeof isVisibleMarketplaceCapability>[0]>,
+  ): Parameters<typeof isVisibleMarketplaceCapability>[0] => ({
+    id: 'kimi-cu',
+    pluginId: 'kimi-cu',
+    displayName: 'Kimi Computer Use',
+    description: 'macOS GUI automation',
+    supported: true,
+    ...overrides,
+  });
+
+  it('lists supported capabilities and macOS CU below the minimum version, but hides other unsupported platforms', () => {
+    expect(isVisibleMarketplaceCapability(descriptor({}), 'kimi-cu', 'kimi-cu')).toBe(true);
+    expect(
+      isVisibleMarketplaceCapability(
+        descriptor({ supported: false, unsupportedReason: { code: 'macos-version', minVersion: '14.0' } }),
+        'kimi-cu',
+        'kimi-cu',
+      ),
+    ).toBe(true);
+    for (const unsupportedReason of [{ code: 'macos' }, { code: 'windows-x64' }, { code: 'platform' }] as const) {
+      expect(
+        isVisibleMarketplaceCapability(descriptor({ supported: false, unsupportedReason }), 'kimi-cu', 'kimi-cu'),
+      ).toBe(false);
+    }
+    expect(isVisibleMarketplaceCapability(descriptor({}), 'kimi-cu', 'kimi-cu-win')).toBe(false);
   });
 });

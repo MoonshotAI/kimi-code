@@ -32,7 +32,17 @@ function pushJob(job, name) {
   return { name, minutes: limit === null ? null : Math.min(limit, suite) };
 }
 
-export function reportPlan({ macos = true, yaml = readFileSync(workflow, 'utf8') } = {}) {
+const shardLists = /^\$\{\{ fromJSON\(needs\.gate\.outputs\.self_tests == 'false' && '(\[[\d, ]+\])' \|\| '(\[[\d, ]+\])'\) \}\}$/;
+
+function shardsOf(job, selfTests) {
+  const shard = job.strategy?.matrix.shard ?? [1];
+  if (Array.isArray(shard)) return shard;
+  const lists = shardLists.exec(shard);
+  if (lists === null) throw new Error(`Cannot read the shards from ${shard}`);
+  return JSON.parse(lists[selfTests ? 2 : 1]);
+}
+
+export function reportPlan({ macos = true, selfTests = true, yaml = readFileSync(workflow, 'utf8') } = {}) {
   const { parse } = createRequire(import.meta.url)('yaml');
   const { jobs } = parse(yaml);
   const plan = [];
@@ -47,9 +57,9 @@ export function reportPlan({ macos = true, yaml = readFileSync(workflow, 'utf8')
   }
   for (const job of ['acp', 'desktop', 'web']) {
     const suite = jobs[job].steps.find(step => step.id === 'suite');
-    const shards = jobs[job].strategy?.matrix.shard ?? [1];
+    const shards = shardsOf(jobs[job], selfTests);
     for (const shard of shards) {
-      const name = jobs[job].name?.replace('${{ matrix.shard }}', String(shard));
+      const name = jobs[job].name?.replace('${{ matrix.shard }}', String(shard)).replace('${{ strategy.job-total }}', String(shards.length));
       add('linux', job, projectsOf(suite.run), shard, shards.length, pushJob(jobs[job], name));
     }
   }

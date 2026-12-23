@@ -18,6 +18,7 @@ import {
   AnsiComponentElement,
   Box,
   Dialog,
+  renderElementToAnsiLines,
   ScrollView,
   TextBlock,
   themeColor,
@@ -59,9 +60,20 @@ const WIDE_DIALOG_THRESHOLD = 80;
 const COMPACT_HEIGHT_THRESHOLD = 22;
 const TIGHT_CHROME_HEIGHT_THRESHOLD = 20;
 const SINGLE_LINE_WARNING_HEIGHT_THRESHOLD = 13;
+const DENSITY = {
+  roomy: 0,
+  compact: 1,
+  tightChrome: 2,
+  noSpacers: 3,
+  singleLineWarning: 4,
+  noHints: 5,
+} as const;
 const DEFAULT_FALLBACK_COLS = 120;
 const DEFAULT_FALLBACK_ROWS = 36;
 const DEFAULT_PAGE_STEP = 8;
+const CURRENT_LABEL = '  ● current ';
+const MIN_NAME_COLUMNS = 18;
+const MIN_CURRENT_NAME_COLUMNS = 7;
 
 const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
@@ -435,10 +447,11 @@ interface ModelRowNode {
   readonly item: ModelItem;
   readonly index: number;
   readonly element: Box;
-  readonly leftBlock: TextBlock;
+  readonly leftBlock: Box;
+  readonly nameBlock: TextBlock;
   readonly markerSpan: Span;
   readonly nameSpan: Span;
-  readonly currentSpan: Span;
+  readonly currentBlock: TextBlock;
   readonly metaText: TextBlock;
   readonly rightGutter: TextBlock;
 }
@@ -455,6 +468,7 @@ class ModelListView extends ScrollView {
   private readonly onCommitIndex: (index: number, altKey: boolean) => void;
   private items: readonly ModelItem[] = [];
   private rowNodes: readonly ModelRowNode[] = [];
+  private revealedHeight = 0;
   private selectedIndex = 0;
   private currentAlias = '';
   private showProvider = false;
@@ -537,6 +551,10 @@ class ModelListView extends ScrollView {
 
   syncAfterLayout(): void {
     if (this.clientWidth <= 0 || this.rowNodes.length === 0) return;
+    if (this.clientHeight !== this.revealedHeight) {
+      this.revealedHeight = this.clientHeight;
+      this.pendingReveal = true;
+    }
     if (this.pendingReveal) {
       this.pendingReveal = false;
       this.revealSelectedNow();
@@ -578,19 +596,22 @@ class ModelListView extends ScrollView {
 
     const markerSpan = span('   ', { userSelect: 'none' });
     const nameSpan = span(item.name, { userSelect: 'none' });
-    const currentSpan = span(' ', { color: themeColor('success'), userSelect: 'none' });
-    const leftBlock = singleLine('', {
+    const nameBlock = singleLine('', { userSelect: 'none' });
+    nameBlock.append(markerSpan, nameSpan);
+    const currentBlock = singleLine('', {
+      color: themeColor('success'),
+      height: 1,
       flexGrow: 1,
-      flexShrink: 1,
-      minWidth: 18,
+      flexShrink: 0,
       userSelect: 'none',
     });
-    leftBlock.append(markerSpan, nameSpan, currentSpan);
+    const leftBlock = new Box();
+    Object.assign(leftBlock.style, { flexDirection: 'row', flexGrow: 1, flexBasis: 0 });
+    leftBlock.append(nameBlock, currentBlock);
 
     const metaText = singleLine('', {
       flexShrink: 1,
       minWidth: 0,
-      maxWidth: 26,
       userSelect: 'none',
     });
     const rightGutter = singleLine('   ', {
@@ -605,9 +626,10 @@ class ModelListView extends ScrollView {
       index,
       element: rowBox,
       leftBlock,
+      nameBlock,
       markerSpan,
       nameSpan,
-      currentSpan,
+      currentBlock,
       metaText,
       rightGutter,
     };
@@ -674,8 +696,13 @@ class ModelListView extends ScrollView {
     node.nameSpan.style.color = themeColor(isSelected ? 'textStrong' : 'text');
     node.nameSpan.style.bold = isSelected;
 
-    node.currentSpan.textContent = isCurrent ? '  ● current ' : ' ';
-    node.leftBlock.style.backgroundColor = rowBg;
+    const currentLabel = isCurrent ? CURRENT_LABEL : '';
+    node.currentBlock.textContent = currentLabel;
+    const minNameColumns = isCurrent ? MIN_CURRENT_NAME_COLUMNS : MIN_NAME_COLUMNS;
+    node.leftBlock.style.minWidth =
+      Math.min(minNameColumns, visibleWidth(node.nameBlock.textContent)) + currentLabel.length;
+    node.nameBlock.style.backgroundColor = rowBg;
+    node.currentBlock.style.backgroundColor = rowBg;
 
     if (this.showProvider) {
       node.metaText.hidden = false;
@@ -715,6 +742,7 @@ class ThinkingWorkbench extends Box {
   private readonly descLine: TextBlock;
   private currentItem: ModelItem | undefined;
   private activeEffort = 'off';
+  private description = '';
   private segmentKey = '';
   private pillCtrls: readonly ButtonControl[] = [];
 
@@ -730,10 +758,9 @@ class ThinkingWorkbench extends Box {
 
     Object.assign(this.topRow.style, {
       flexDirection: 'row',
-      alignItems: 'center',
+      alignItems: 'start',
       paddingLeft: 3,
       paddingRight: 3,
-      height: 1,
       flexShrink: 0,
       userSelect: 'none',
     });
@@ -746,10 +773,8 @@ class ThinkingWorkbench extends Box {
 
     Object.assign(this.pillsBox.style, {
       flexDirection: 'row',
-      gap: 1,
-      alignItems: 'center',
-      flexShrink: 0,
-      height: 1,
+      flexWrap: 'wrap',
+      columnGap: 1,
       userSelect: 'none',
     });
 
@@ -794,14 +819,11 @@ class ThinkingWorkbench extends Box {
   update(params: {
     readonly item: ModelItem | undefined;
     readonly activeEffort: string;
-    readonly dialogWidth: number;
-    readonly compactHeight?: boolean;
     readonly effortDescriptions: Readonly<Record<string, string>> | undefined;
   }): void {
-    const { item, activeEffort, dialogWidth, compactHeight, effortDescriptions } = params;
+    const { item, activeEffort, effortDescriptions } = params;
     this.currentItem = item;
     this.activeEffort = activeEffort;
-    const singleLineLayout = dialogWidth >= WIDE_DIALOG_THRESHOLD;
 
     if (item === undefined) {
       this.segmentKey = '__empty__';
@@ -809,9 +831,7 @@ class ThinkingWorkbench extends Box {
       this.pillsBox.replaceChildren(
         singleLine('No model selected', { color: TEXT_MUTED_UI, userSelect: 'none' }),
       );
-      this.topSpacer.hidden = true;
-      this.rightDescText.hidden = true;
-      this.descRow.hidden = true;
+      this.description = '';
       return;
     }
 
@@ -844,10 +864,7 @@ class ThinkingWorkbench extends Box {
         }
       } else {
         for (const effort of segments) {
-          const btn = singleLine(` ${compactEffortLabel(effort)} `, {
-            flexShrink: 0,
-            userSelect: 'none',
-          });
+          const btn = singleLine(` ${compactEffortLabel(effort)} `, { userSelect: 'none' });
           const ctrl = bindButton(btn, {
             onClick: () => {
               if (this.currentItem !== undefined) this.onSelectEffort(this.currentItem, effort);
@@ -885,34 +902,29 @@ class ThinkingWorkbench extends Box {
     for (const ctrl of this.pillCtrls) ctrl.refresh();
 
     const customDesc = effortDescriptions?.[activeEffort]?.trim();
-    const desc =
+    this.description =
       availability === 'unsupported'
         ? 'Standard non-reasoning model'
         : customDesc && customDesc.length > 0
           ? customDesc
           : (DEFAULT_EFFORT_DESCRIPTIONS[activeEffort] ?? '');
+    this.rightDescText.textContent = this.description;
+    this.descLine.textContent = this.description;
+  }
 
-    if (singleLineLayout) {
-      this.topSpacer.hidden = desc.length === 0;
-      this.rightDescText.hidden = desc.length === 0;
-      this.rightDescText.textContent = desc;
-      this.descRow.hidden = true;
-    } else if (compactHeight === true) {
-      this.topSpacer.hidden = true;
-      this.rightDescText.hidden = true;
-      this.descRow.hidden = true;
-    } else {
-      this.topSpacer.hidden = true;
-      this.rightDescText.hidden = true;
-      this.descRow.hidden = desc.length === 0;
-      this.descLine.textContent = desc;
-    }
+  arrange(dialogWidth: number, compact: boolean): void {
+    const wide = dialogWidth >= WIDE_DIALOG_THRESHOLD;
+    const described = this.description.length > 0;
+    this.pillsBox.style.flexShrink = wide ? 0 : 1;
+    this.topSpacer.hidden = !wide || !described;
+    this.rightDescText.hidden = !wide || !described;
+    this.descRow.hidden = wide || compact || !described;
   }
 }
 
 class DialogFooterBar extends Box {
   private readonly host: TuiDomScreen;
-  private readonly hintsLine: TextBlock;
+  private readonly hints = new Box();
   private readonly sessionBtn: TextBlock;
   private readonly applyBtn: TextBlock;
   private readonly sessionCtrl: ButtonControl;
@@ -925,31 +937,22 @@ class DialogFooterBar extends Box {
 
     Object.assign(this.style, {
       flexDirection: 'row',
-      alignItems: 'center',
-      gap: 1,
+      flexWrap: 'wrap',
+      columnGap: 1,
       paddingLeft: 3,
       paddingRight: 3,
-      height: 1,
       flexShrink: 0,
       userSelect: 'none',
     });
 
-    this.hintsLine = singleLine('', {
-      flexGrow: 1,
-      flexShrink: 1,
-      minWidth: 0,
-      userSelect: 'none',
-    });
+    Object.assign(this.hints.style, { flexDirection: 'row', flexWrap: 'wrap', flexGrow: 1 });
 
     const actionsBox = new Box();
-    Object.assign(actionsBox.style, {
-      flexDirection: 'row',
-      gap: 1,
-      alignItems: 'center',
-      flexShrink: 0,
-      height: 1,
-      userSelect: 'none',
-    });
+    Object.assign(actionsBox.style, { flexDirection: 'row', flexGrow: 1, flexShrink: 0 });
+    const pushRight = new Box();
+    pushRight.style.flexGrow = 1;
+    const buttons = new Box();
+    Object.assign(buttons.style, { flexDirection: 'row', columnGap: 1, flexShrink: 0 });
 
     this.sessionBtn = singleLine(' Session only ', {
       flexShrink: 0,
@@ -997,8 +1000,9 @@ class DialogFooterBar extends Box {
       },
     });
 
-    actionsBox.append(this.sessionBtn, this.applyBtn);
-    this.append(this.hintsLine, actionsBox);
+    buttons.append(this.sessionBtn, this.applyBtn);
+    actionsBox.append(pushRight, buttons);
+    this.append(this.hints, actionsBox);
   }
 
   update(params: {
@@ -1016,15 +1020,21 @@ class DialogFooterBar extends Box {
       ...(params.showThinkingHint ? ([['←→', 'effort']] as const) : []),
       ...(params.showProviderHint ? ([['tab', 'provider']] as const) : []),
     ];
-    const nodes: Span[] = [];
-    parts.forEach(([keyText, labelText], idx) => {
-      if (idx > 0) nodes.push(span(' · ', { color: TEXT_SUBTLE_UI, userSelect: 'none' }));
-      nodes.push(
-        span(keyText, { color: TEXT_SECONDARY, userSelect: 'none' }),
-        span(` ${labelText}`, { color: TEXT_MUTED_UI, userSelect: 'none' }),
-      );
-    });
-    this.hintsLine.replaceChildren(...nodes);
+    this.hints.replaceChildren(
+      ...parts.map(([keyText, labelText], idx) => {
+        const hint = singleLine('');
+        hint.append(
+          span(keyText, { color: TEXT_SECONDARY }),
+          span(` ${labelText}`, { color: TEXT_MUTED_UI }),
+        );
+        if (idx < parts.length - 1) hint.append(span(' · ', { color: TEXT_SUBTLE_UI }));
+        return hint;
+      }),
+    );
+  }
+
+  showHints(shown: boolean): void {
+    this.hints.hidden = !shown;
   }
 
   refreshStyles(): void {
@@ -1058,12 +1068,16 @@ export class ModelPickerDialog implements Component, Focusable {
   private readonly searchCountText: TextBlock;
   private readonly clearBtn: TextBlock;
   private readonly searchTabSpacer = spacerRow(1);
+  private readonly beforeListSpacer = spacerRow(1);
   private readonly tabBar: ProviderTabBar;
   private readonly list: ModelListView;
   private readonly footerBox = new Box();
+  private readonly afterListSpacer = spacerRow(1);
   private readonly workbench: ThinkingWorkbench;
   private readonly beforeFooterSpacer = spacerRow(1);
   private readonly footerBar: DialogFooterBar;
+  private fittedSize = '';
+  private density: number = DENSITY.roomy;
 
   private activeTabKey: ProviderTab['key'];
   private query = '';
@@ -1242,7 +1256,6 @@ export class ModelPickerDialog implements Component, Focusable {
 
     this.tabBar = new ProviderTabBar(host, (tabKey) => this.switchTab(tabKey));
     const showTabs = this.providerCount > 1;
-    this.searchTabSpacer.hidden = !showTabs;
     this.tabBar.hidden = !showTabs;
 
     this.headerBox.append(
@@ -1252,7 +1265,7 @@ export class ModelPickerDialog implements Component, Focusable {
       this.searchRow,
       this.searchTabSpacer,
       this.tabBar,
-      spacerRow(1),
+      this.beforeListSpacer,
     );
 
     this.list = new ModelListView({
@@ -1281,13 +1294,12 @@ export class ModelPickerDialog implements Component, Focusable {
     });
     const showThinking = opts.thinkingControl !== false;
     this.workbench.hidden = !showThinking;
-    this.beforeFooterSpacer.hidden = !showThinking;
 
     this.footerBar = new DialogFooterBar(host, (sessionOnly) =>
       this.commitSelected(sessionOnly && this.opts.onSessionOnlySelect !== undefined),
     );
 
-    this.footerBox.append(spacerRow(1), this.workbench, this.beforeFooterSpacer, this.footerBar);
+    this.footerBox.append(this.afterListSpacer, this.workbench, this.beforeFooterSpacer, this.footerBar);
 
     this.dialog.append(this.headerBox, this.list, this.footerBox);
     this.dialog.addEventListener('close', () => this.handleDialogClosed());
@@ -1313,8 +1325,8 @@ export class ModelPickerDialog implements Component, Focusable {
     host.resetTextSelection();
     if (state.activeDialog === null) state.activeDialog = 'model';
     this.previousFocus = host.getFocusedComponent();
-    this.syncUI({ revealTab: true, revealRow: true, resetScroll: true });
     host.document.root.append(this.dialog);
+    this.syncUI({ revealTab: true, revealRow: true, resetScroll: true });
     this.dialog.showModal();
     host.setFocus(this);
     this.disposeEffect = host.addLayoutEffect(() => this.syncLayout());
@@ -1595,21 +1607,8 @@ export class ModelPickerDialog implements Component, Focusable {
     const rows = this.host.terminal.rows || DEFAULT_FALLBACK_ROWS;
     const dialogWidth = computeDialogWidth(cols);
     const dialogHeight = computeDialogHeight(rows);
-    const compactHeight = dialogHeight < COMPACT_HEIGHT_THRESHOLD;
-    const tightChrome = dialogHeight < TIGHT_CHROME_HEIGHT_THRESHOLD;
-    const singleLineWarning = dialogHeight <= SINGLE_LINE_WARNING_HEIGHT_THRESHOLD;
-    const showTabs = this.providerCount > 1;
-    const showThinking = this.opts.thinkingControl !== false;
     this.dialog.style.width = dialogWidth;
     this.dialog.style.height = dialogHeight;
-    this.headerBox.style.paddingTop = tightChrome ? 0 : 1;
-    this.footerBox.style.paddingBottom = tightChrome ? 0 : 1;
-    this.warningText.style.textWrap = singleLineWarning ? 'nowrap' : 'wrap';
-    this.warningText.style.textOverflow = singleLineWarning ? 'ellipsis' : undefined;
-    this.afterTitleSpacer.hidden = compactHeight;
-    this.searchTabSpacer.hidden = !showTabs || compactHeight;
-    this.list.style.minHeight = compactHeight ? 2 : 3;
-    this.beforeFooterSpacer.hidden = !showThinking || compactHeight;
 
     const scopeTotal = this.itemsForTab(this.activeTabKey).length;
     const choices = this.filteredChoices();
@@ -1683,12 +1682,10 @@ export class ModelPickerDialog implements Component, Focusable {
       });
     }
 
-    if (showThinking) {
+    if (this.opts.thinkingControl !== false) {
       this.workbench.update({
         item: selectedItem,
         activeEffort,
-        dialogWidth,
-        compactHeight,
         effortDescriptions: this.opts.effortDescriptions,
       });
     }
@@ -1699,7 +1696,47 @@ export class ModelPickerDialog implements Component, Focusable {
       showProviderHint: this.providerCount > 1,
       hasModel: selectedItem !== undefined,
     });
+    this.fitHeight(dialogWidth, dialogHeight);
     this.host.requestRender();
+  }
+
+  private fitHeight(dialogWidth: number, dialogHeight: number): void {
+    const size = `${String(dialogWidth)}x${String(dialogHeight)}`;
+    if (size !== this.fittedSize) {
+      this.fittedSize = size;
+      this.density =
+        dialogHeight < TIGHT_CHROME_HEIGHT_THRESHOLD
+          ? DENSITY.tightChrome
+          : dialogHeight < COMPACT_HEIGHT_THRESHOLD
+            ? DENSITY.compact
+            : DENSITY.roomy;
+    }
+    const rowsOf = (box: Box): number => renderElementToAnsiLines(box, dialogWidth).length;
+    for (; ; this.density++) {
+      const listRows = this.density >= DENSITY.compact ? 2 : 3;
+      this.arrange(this.density, listRows, dialogWidth, dialogHeight);
+      if (this.density === DENSITY.noHints) return;
+      if (rowsOf(this.headerBox) + listRows + rowsOf(this.footerBox) <= dialogHeight) return;
+    }
+  }
+
+  private arrange(density: number, listRows: number, dialogWidth: number, dialogHeight: number): void {
+    const compact = density >= DENSITY.compact;
+    const tightChrome = density >= DENSITY.tightChrome;
+    const singleLineWarning =
+      density >= DENSITY.singleLineWarning || dialogHeight <= SINGLE_LINE_WARNING_HEIGHT_THRESHOLD;
+    this.headerBox.style.paddingTop = tightChrome ? 0 : 1;
+    this.footerBox.style.paddingBottom = tightChrome ? 0 : 1;
+    this.warningText.style.textWrap = singleLineWarning ? 'nowrap' : 'wrap';
+    this.warningText.style.textOverflow = singleLineWarning ? 'ellipsis' : undefined;
+    this.afterTitleSpacer.hidden = compact;
+    this.searchTabSpacer.hidden = this.providerCount <= 1 || compact;
+    this.beforeListSpacer.hidden = density >= DENSITY.noSpacers;
+    this.list.style.minHeight = listRows;
+    this.afterListSpacer.hidden = density >= DENSITY.noSpacers;
+    this.beforeFooterSpacer.hidden = this.opts.thinkingControl === false || compact;
+    this.workbench.arrange(dialogWidth, compact);
+    this.footerBar.showHints(density < DENSITY.noHints);
   }
 
   private syncLayout(): void {

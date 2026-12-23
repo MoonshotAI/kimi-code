@@ -1,6 +1,7 @@
 import { open, stat, type FileHandle } from 'node:fs/promises';
 import type { Readable } from 'node:stream';
 
+import { CLOSED } from '@moonshot-ai/core/loop/contract/outcome';
 import { textToolContent } from '@moonshot-ai/core/tool/tool-executor';
 import type {
   ToolExecuteContext,
@@ -22,6 +23,7 @@ import {
 } from '#/agent/toolExecutor/toolPrepared';
 import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import { resolveAgentTaskConfig } from '#/features/task/agent/configSection';
+import { SessionClosedError } from '#/features/task/agent/task';
 import { IConfigService } from '#/app/config/config';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
@@ -60,7 +62,7 @@ const OUTPUT_FILE_SIZE_CHECK_MS = 5_000;
 const READ_ONLY_PARSE_OPTIONS = { timeoutMs: 500, maxNodes: 10_000 } as const;
 
 const BACKGROUND_GUIDANCE =
-  'For long-running builds, tests, watchers, or servers that the conversation should not wait on, set `run_in_background=true` with a short `description`; the call returns a task ID. Background commands run without a timeout by default. You are notified automatically when the task completes, so return control to the user instead of waiting on it. Use `TaskList` to check running tasks, `TaskOutput` to wait or read incremental output (`timeout: 0` for a snapshot), and `TaskStop` only to cancel.';
+  'For long-running builds, tests, watchers, or servers that the conversation should not wait on, set `run_in_background=true` with a short `description`; the call returns a task ID. Background commands run without a timeout by default. You are notified automatically when the task completes, so return control to the user instead of waiting on it. Use `TaskList` to check running tasks, `TaskOutput` to wait or read incremental output (`timeout: 0` for a snapshot), and `TaskStop` only to cancel. Do not use `&` or `nohup` for this: such processes are not tasks you can check or stop, and they end with the session.';
 
 const TIMEOUT_MOVES_TO_BACKGROUND =
   'Set `timeout` for possibly long-running commands. A foreground command that hits its timeout is moved to the background instead of being killed, and you are notified when it completes. The user can also move a running foreground command to the background at any time.';
@@ -250,11 +252,21 @@ export class BashTool implements IBashTool {
     prepared.stop = (context) => {
       stopWhileStarting = context;
     };
+    let detached = startsInBackground;
+    // Only a command that writes straight to its output file can outlive this process.
+    const keepsRunning = (): boolean =>
+      detached && proc.outputFile !== undefined && resolveAgentTaskConfig(this.config)?.keepAliveOnExit === true;
+    const leavesRunning = (reason: unknown): boolean =>
+      (reason === CLOSED || reason instanceof SessionClosedError) && keepsRunning();
     let proc: IHostProcess;
     try {
       proc = lease.track(
         await this.spawn(lease.environment.process!, view, args.cwd, command, candidateOutputFile),
         this.ctx.sessionId,
+        {
+          endLeftovers: resolveAgentTaskConfig(this.config)?.keepAliveOnExit !== true,
+          keepOnExit: keepsRunning,
+        },
       );
     } catch (error) {
       lease.dispose();
@@ -264,9 +276,9 @@ export class BashTool implements IBashTool {
 
     const outputFile = proc.outputFile;
     const directOutput = outputFile !== undefined ? ctx.useOutputFile() : undefined;
-    let detached = startsInBackground;
     let timedOut = false;
     let stopReason: string | undefined;
+    let leftRunning = false;
     let outputLimitTripped = false;
     let outputBytes = 0;
     let detachScenario: 'foreground_detached' | 'foreground_detached_by_user' = 'foreground_detached_by_user';
@@ -322,6 +334,7 @@ export class BashTool implements IBashTool {
           timeoutMs,
           timedOut: status === 'timed_out' || undefined,
           stopReason,
+          leftRunning: leftRunning || undefined,
         },
       });
     };
@@ -385,6 +398,15 @@ export class BashTool implements IBashTool {
       };
     });
     const stop = ({ reason, abandon }: BashStopContext): void => {
+      if (proc.exitCode === null && leavesRunning(reason)) {
+        leftRunning = true;
+        stopReason = view.host.osKind === 'Windows' ? KEPT_ON_WINDOWS : `The session closed and left this command running (pid ${String(proc.pid)}). It is no longer tracked; stop it with kill when it is not needed.`;
+        setFields('running', null);
+        proc.unref?.();
+        lease.dispose();
+        abandon();
+        return;
+      }
       if (!detached && isBashUserCancellation(reason)) {
         prepared.interruptionResult = (abort) => {
           if (builder.nChars === 0) return undefined;
@@ -434,7 +456,7 @@ export class BashTool implements IBashTool {
       try {
         const outcome = await executeProcess(proc, signal, onProcessOutput, (text) => {
           ctx.write(text);
-        });
+        }, leavesRunning);
         status = timedOut ? 'timed_out' : outcome.exitCode === 0 ? 'completed' : 'failed';
       } catch (error) {
         status = timedOut ? 'timed_out' : signal.aborted ? 'killed' : 'failed';
@@ -685,6 +707,10 @@ function shellQuote(s: string): string {
   return `'${s.replaceAll("'", "'\\''")}'`;
 }
 
+// `proc.pid` is Git Bash's launcher there, which ends with this process while the command goes on.
+const KEPT_ON_WINDOWS =
+  'The session closed and left this command running. It is no longer tracked. When it is not needed, find its Windows process ID by its port or command line, then stop it with `taskkill //T //F //PID <pid>`.';
+
 const WINDOWS_NUL_REDIRECT = /(\d?&?>+\s*)[Nn][Uu][Ll](?=\s|$|[|&;)\n])/g;
 
 function rewriteWindowsNullRedirect(command: string): string {
@@ -700,6 +726,7 @@ async function executeProcess(
   signal: AbortSignal,
   onOutput: (kind: ProcessOutputKind, text: string) => void,
   write: (text: string) => void,
+  leavesRunning: (reason: unknown) => boolean,
 ): Promise<{ readonly exitCode: number | null }> {
   const forwardOutput = (kind: ProcessOutputKind, text: string): void => {
     if (text.length === 0) return;
@@ -713,6 +740,7 @@ async function executeProcess(
   void streamDrained.catch(() => {});
 
   const requestStop = (): void => {
+    if (leavesRunning(signal.reason)) return;
     void proc.kill('SIGTERM').catch(() => {});
   };
   if (signal.aborted) requestStop();

@@ -21,7 +21,7 @@ import { collectBrowserAnnotationAssets, completeBrowserAnnotationCapture, cance
 import { getMainWindow, sendToRenderer } from '../../window/window-registry';
 import { getTerminalManager } from '../../terminal/manager';
 import { effectiveContextMenuLocale } from '../../shell/context-menu';
-import { browserEn, browserZh } from '@moonshot-ai/app-i18n/browser';
+import { browserEn, browserZh } from '../../../renderer/i18n/browser';
 import { setBrowserAgentControl, setBrowserSubagentControl } from '../../browser/browser-agent-control';
 import { log } from '../../diagnostics/log';
 import { trackDesktopEvent } from '../../diagnostics/track';

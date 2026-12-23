@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
+import { createFakeKimiWebApi } from '../../src/renderer/client/testing';
 import { createApp, defineComponent, h, nextTick, ref, type App } from 'vue';
-import { STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
-import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
-import { ConfirmDialogHost } from '@moonshot-ai/app-components';
+import { STORAGE_KEYS } from '../../src/renderer/core/lib';
+import { useConfirmDialog } from '../../src/renderer/client/composables';
+import { ConfirmDialogHost } from '../../src/renderer/features';
 
-vi.mock('@moonshot-ai/app-markdown', () => ({
+vi.mock('../../src/renderer/markdown', () => ({
   Markdown: defineComponent({ render: () => h('div') }),
   HistoryImageCacheKey: Symbol('HistoryImageCache'),
   createHistoryImageCache: () => ({}),
@@ -22,9 +22,9 @@ afterEach(async () => {
   app = null;
   document.body.innerHTML = '';
   localStorage.clear();
-  const { configStore } = await import('@moonshot-ai/app-client/stores');
+  const { configStore } = await import('../../src/renderer/client/stores');
   configStore().resetConfig();
-  const { resetClientApi, resetKimiClientDeps } = await import('@moonshot-ai/app-client/client');
+  const { resetClientApi, resetKimiClientDeps } = await import('../../src/renderer/client/client');
   resetClientApi();
   resetKimiClientDeps();
 });
@@ -42,12 +42,12 @@ describe('SettingsDialog Lab two-tier layout', () => {
     const setConfig = vi.fn().mockResolvedValue({ providers: {} });
     const getMeta = vi.fn().mockResolvedValue(null);
 
-    const { IconResolverKey } = await import('@moonshot-ai/app-ui');
-    const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
-    const { initClientApi, setKimiClientDeps, startKimiClient } = await import('@moonshot-ai/app-client/client');
-    const { useContextInspector, useSidebarTabs } = await import('@moonshot-ai/app-core/composables');
-    const { clientPinia, configStore } = await import('@moonshot-ai/app-client/stores');
-    const { default: i18n } = await import('../../src/renderer/i18n');
+    const { IconResolverKey } = await import('../../src/renderer/ui');
+    const { KimiI18nKey } = await import('../../src/renderer/i18n');
+    const { initClientApi, setKimiClientDeps, startKimiClient } = await import('../../src/renderer/client/client');
+    const { useContextInspector, useSidebarTabs } = await import('../../src/renderer/core/composables');
+    const { clientPinia, configStore } = await import('../../src/renderer/client/stores');
+    const { default: i18n } = await import('../../src/renderer/locale');
     const { default: SettingsDialog } = await import(
       '../../src/renderer/components/settings/SettingsDialog.vue'
     );
@@ -139,17 +139,6 @@ describe('SettingsDialog Lab two-tier layout', () => {
         configValue: true,
       },
       {
-        id: 'read_media_merged',
-        title: 'Merged Read tool',
-        description: 'Merged Read tool',
-        env: 'KIMI_CODE_EXPERIMENTAL_READ_MEDIA_MERGED',
-        stage: 'experimental',
-        effectTiming: 'immediate',
-        enabled: false,
-        active: false,
-        source: 'default',
-      },
-      {
         id: 'auto_review',
         title: 'Tool approval review',
         description: 'Review Bash and MCP tool calls',
@@ -165,7 +154,6 @@ describe('SettingsDialog Lab two-tier layout', () => {
       context_inspector: false,
       prompt_prediction: false,
       notify_user: false,
-      read_media_merged: false,
       session_mentions: false,
       sidebar_multi_tab: false,
       tower: false,
@@ -244,9 +232,6 @@ describe('SettingsDialog Lab two-tier layout', () => {
     const notifySwitch = document.querySelector<HTMLButtonElement>(
       'button[role="switch"][aria-label="进展更新"]',
     )!;
-    const readMediaMergedSwitch = document.querySelector<HTMLButtonElement>(
-      'button[role="switch"][aria-label="统一读取图片和视频"]',
-    )!;
     const sessionMentionsSwitch = document.querySelector<HTMLButtonElement>(
       'button[role="switch"][aria-label="引用会话"]',
     )!;
@@ -263,7 +248,6 @@ describe('SettingsDialog Lab two-tier layout', () => {
     expect(contextSwitch.getAttribute('aria-checked')).toBe('false');
     expect(promptPredictionSwitch.getAttribute('aria-checked')).toBe('false');
     expect(notifySwitch.getAttribute('aria-checked')).toBe('false');
-    expect(readMediaMergedSwitch.getAttribute('aria-checked')).toBe('false');
     expect(sessionMentionsSwitch.getAttribute('aria-checked')).toBe('false');
     expect(sidebarTabsSwitch.getAttribute('aria-checked')).toBe('false');
     expect(towerSwitch.getAttribute('aria-checked')).toBe('true');
@@ -332,11 +316,6 @@ describe('SettingsDialog Lab two-tier layout', () => {
     expect(setConfig).toHaveBeenCalledWith({ experimental: { desktop: { notify_user: true } } });
     expect(notifySwitch.getAttribute('aria-checked')).toBe('true');
 
-    readMediaMergedSwitch.click();
-    await flush();
-    expect(setConfig).toHaveBeenCalledWith({ experimental: { desktop: { read_media_merged: true } } });
-    expect(readMediaMergedSwitch.getAttribute('aria-checked')).toBe('true');
-
     sessionMentionsSwitch.click();
     await flush();
     expect(setConfig).toHaveBeenCalledWith({
@@ -393,7 +372,6 @@ describe('SettingsDialog Lab two-tier layout', () => {
     ).toBeNull();
     expect(contextSwitch.disabled).toBe(true);
     expect(notifySwitch.disabled).toBe(true);
-    expect(readMediaMergedSwitch.disabled).toBe(true);
     expect(sessionMentionsSwitch.disabled).toBe(true);
     expect(sidebarTabsSwitch.disabled).toBe(true);
     expect(towerSwitch.disabled).toBe(true);
@@ -402,11 +380,11 @@ describe('SettingsDialog Lab two-tier layout', () => {
 
   it('does not add extra hints when toggling Tower in Lab', async () => {
     vi.stubGlobal('kimiDesktop', undefined);
-    const { IconResolverKey } = await import('@moonshot-ai/app-ui');
-    const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
-    const { initClientApi, setKimiClientDeps, startKimiClient } = await import('@moonshot-ai/app-client/client');
-    const { clientPinia, configStore } = await import('@moonshot-ai/app-client/stores');
-    const { default: i18n } = await import('../../src/renderer/i18n');
+    const { IconResolverKey } = await import('../../src/renderer/ui');
+    const { KimiI18nKey } = await import('../../src/renderer/i18n');
+    const { initClientApi, setKimiClientDeps, startKimiClient } = await import('../../src/renderer/client/client');
+    const { clientPinia, configStore } = await import('../../src/renderer/client/stores');
+    const { default: i18n } = await import('../../src/renderer/locale');
     const { default: SettingsDialog } = await import(
       '../../src/renderer/components/settings/SettingsDialog.vue'
     );
@@ -477,11 +455,11 @@ describe('SettingsDialog Lab two-tier layout', () => {
 
   it('prompts when enabling auto_review without [auto_review].model for non-managed users, and skips the prompt when configured or signed in to managed Kimi Code', async () => {
     vi.stubGlobal('kimiDesktop', undefined);
-    const { IconResolverKey } = await import('@moonshot-ai/app-ui');
-    const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
-    const { initClientApi, setKimiClientDeps, startKimiClient } = await import('@moonshot-ai/app-client/client');
-    const { clientPinia, configStore } = await import('@moonshot-ai/app-client/stores');
-    const { default: i18n } = await import('../../src/renderer/i18n');
+    const { IconResolverKey } = await import('../../src/renderer/ui');
+    const { KimiI18nKey } = await import('../../src/renderer/i18n');
+    const { initClientApi, setKimiClientDeps, startKimiClient } = await import('../../src/renderer/client/client');
+    const { clientPinia, configStore } = await import('../../src/renderer/client/stores');
+    const { default: i18n } = await import('../../src/renderer/locale');
     const { default: SettingsDialog } = await import(
       '../../src/renderer/components/settings/SettingsDialog.vue'
     );

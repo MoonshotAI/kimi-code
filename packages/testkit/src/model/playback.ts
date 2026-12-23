@@ -116,6 +116,11 @@ async function streamReply(step: ReplyStep, playback: Playback): Promise<void> {
       sink.end();
       request.transition('failed');
       return;
+    case 'cut-short':
+      ensureHead();
+      sink.end();
+      request.transition('cut');
+      return;
     case 'disconnect':
       ensureHead();
       if (step.ending.afterUsage === true && encoding.usageOnly !== undefined) await writeData(encoding.usageOnly, playback);
@@ -159,6 +164,7 @@ async function jsonReply(step: ReplyStep, playback: Playback): Promise<void> {
     case 'stream-error':
       respondError(step.ending.error, playback);
       return;
+    case 'cut-short':
     case 'disconnect':
       request.transition('cut');
       sink.resetConnection();

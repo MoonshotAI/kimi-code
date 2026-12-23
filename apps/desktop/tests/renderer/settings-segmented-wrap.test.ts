@@ -4,20 +4,20 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, h, nextTick, type App } from 'vue';
-import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
-import { resetClientApi, resetKimiClientDeps } from '@moonshot-ai/app-client/client';
+import { createFakeKimiWebApi } from '../../src/renderer/client/testing';
+import { resetClientApi, resetKimiClientDeps } from '../../src/renderer/client/client';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const settingsCommonCss = readFileSync(
-  resolve(here, '../../../../packages/app-components/src/settings/settings-common.css'),
+  resolve(here, '../../src/renderer/features/settings/settings-common.css'),
   'utf8',
 );
 const segmentedControlSource = readFileSync(
-  resolve(here, '../../../../packages/app-ui/src/components/ui/SegmentedControl.vue'),
+  resolve(here, '../../src/renderer/ui/components/ui/SegmentedControl.vue'),
   'utf8',
 );
 
-vi.mock('@moonshot-ai/app-markdown', () => ({
+vi.mock('../../src/renderer/markdown', () => ({
   Markdown: defineComponent({ render: () => h('div') }),
   HistoryImageCacheKey: Symbol('HistoryImageCache'),
   createHistoryImageCache: () => ({}),
@@ -47,11 +47,11 @@ it('moves settings segmented controls below their label intact instead of wrappi
   styleEl.textContent = `${segmentedCss}\n${settingsCommonCss}`;
   document.head.append(styleEl);
 
-  const { IconResolverKey } = await import('@moonshot-ai/app-ui');
-  const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
-  const { initClientApi, setKimiClientDeps, startKimiClient } = await import('@moonshot-ai/app-client/client');
-  const { clientPinia } = await import('@moonshot-ai/app-client/stores');
-  const { default: i18n } = await import('../../src/renderer/i18n');
+  const { IconResolverKey } = await import('../../src/renderer/ui');
+  const { KimiI18nKey } = await import('../../src/renderer/i18n');
+  const { initClientApi, setKimiClientDeps, startKimiClient } = await import('../../src/renderer/client/client');
+  const { clientPinia } = await import('../../src/renderer/client/stores');
+  const { default: i18n } = await import('../../src/renderer/locale');
   const { default: SettingsDialog } = await import('../../src/renderer/components/settings/SettingsDialog.vue');
   initClientApi(createFakeKimiWebApi());
   setKimiClientDeps({ t: (key: string) => key } as never);

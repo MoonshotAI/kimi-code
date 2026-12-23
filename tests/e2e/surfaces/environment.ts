@@ -13,6 +13,10 @@ export function clockFileOf(home: TestHome): string {
   return join(home.root, 'clock.txt');
 }
 
+export function cronClockFileOf(home: TestHome): string {
+  return join(home.root, 'cron-clock.txt');
+}
+
 export function userBinOf(home: TestHome): string {
   return join(home.root, 'user-bin');
 }
@@ -24,8 +28,9 @@ export function pathKeyOf(env: Readonly<Record<string, string>>): string {
 
 export function productEnv(home: TestHome, account: KimiAccount | undefined, set: Readonly<Record<string, string | undefined>> = {}): Record<string, string> {
   const clock = clockFileOf(home);
+  const clocks = existsSync(clock) ? { KIMI_CODE_CLOCK_FILE: clock, KIMI_CRON_CLOCK: `file:${cronClockFileOf(home)}` } : {};
   const services = account === undefined ? {} : { KIMI_CODE_BASE_URL: account.baseUrl, KIMI_CODE_OAUTH_HOST: account.oauthHost };
-  const env = kimiCliEnv(home, { ...USER_DEFAULTS, ...codeCoverageEnv(), ...(existsSync(clock) ? { KIMI_CODE_CLOCK_FILE: clock } : {}), ...services, ...set });
+  const env = kimiCliEnv(home, { ...USER_DEFAULTS, ...codeCoverageEnv(), ...clocks, ...services, ...set });
   const bin = userBinOf(home);
   if (existsSync(bin)) {
     const key = pathKeyOf(env);

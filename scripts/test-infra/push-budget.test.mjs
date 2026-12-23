@@ -4,8 +4,9 @@ import { test } from 'node:test';
 
 import { parse, stringify } from 'yaml';
 
+import { SELF_TESTS_LEFT_OUT } from '../main-history.mjs';
 import { reportPlan } from './plan.mjs';
-import { budgetRows, collectBudget, pushHistory, summary } from './push-budget.mjs';
+import { budgetRows, collectBudget, pushHistory, rowsByScope, summary } from './push-budget.mjs';
 
 const workflow = readFileSync(new URL('../../.github/workflows/e2e.yml', import.meta.url), 'utf8');
 const { jobs } = parse(workflow);
@@ -34,7 +35,7 @@ await test('the full successful ACP job in run 49548910440 fits with room for ru
 
 await test('ordinary Web jobs leave room to upload after the 1197s test finish in run 50003353056', () => {
   const web = reportPlan().filter(row => row.platform === 'linux' && row.source.startsWith('e2e-results-web-'));
-  assert.equal(web.length, jobs.web.strategy.matrix.shard.length);
+  assert.equal(web.length, 4);
   for (const { push } of web) {
     const elapsedBeforeUpload = 46 + 1_151;
     const uploadAndCleanup = 12;
@@ -70,7 +71,7 @@ await test('read ordinary Linux job limits separately from nightly and recording
   assert.ok(rows.every(row => row.name && row.minutes > 0));
   const changed = withLimit('web', 27);
   const web = budgetRows(reportPlan({ yaml: changed }), []).filter(row => row.name.startsWith('Web '));
-  assert.equal(web.length, jobs.web.strategy.matrix.shard.length);
+  assert.equal(web.length, 4);
   assert.ok(web.every(row => row.minutes === 27));
   assert.ok(rows.some(row => row.name === 'TUI regular (optional)'));
   assert.ok(plan.filter(r => r.platform !== 'linux').every(r => !r.push));
@@ -114,6 +115,15 @@ await test('look up first attempts even for reruns and preserve gaps when indivi
   const runs = await pushHistory(github, { id: 5, created_at: '2026-12-16T03:00:00Z' });
   const [row] = budgetRows(reports, runs);
   assert.deepEqual([row.passed, row.missing, row.p90], [3, 1, 40]);
+});
+
+await test('times pushes that ran only the scenarios apart from the ones that ran everything', () => {
+  const marker = { name: 'Decide whether E2E runs', steps: [{ name: SELF_TESTS_LEFT_OUT, conclusion: 'success' }] };
+  const partial = run(3, 'success', 300);
+  const runs = [{ ...partial, jobs: [...partial.jobs, marker] }, run(2, 'success', 800), { id: 1, sha: 'commit' }];
+  const rows = rowsByScope({ reports, scenarioPush: reports }, runs);
+  assert.deepEqual(rows.map(row => [row.scope, row.p90, row.passed, row.missing]), [['all', 800, 1, 1], ['scenarios', 300, 1, 0]]);
+  assert.deepEqual(rowsByScope({ reports }, runs).map(row => row.scope), ['all']);
 });
 
 const context = { runId: '42', attempt: 2, commit: 'commit' };

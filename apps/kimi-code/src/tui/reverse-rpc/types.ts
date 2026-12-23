@@ -111,6 +111,7 @@ export interface ApprovalPanelData {
   display: DisplayBlock[];
   choices: ApprovalPanelChoice[];
   environment?: string;
+  subagent?: string;
 }
 
 export interface QuestionPanelItem {
