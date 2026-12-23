@@ -64,13 +64,17 @@ watch(minimized, (isMin) => {
   }
   if (!isMin) {
     if (paneMounted.value) {
-      void nextTick(() => runPane(true));
+      void nextTick(() => {
+        fitOtherInput();
+        runPane(true);
+      });
       return;
     }
     paneMounted.value = true;
     void nextTick(() => {
       const el = paneEl.value;
       if (el) el.style.height = '0px';
+      fitOtherInput();
       runPane(true);
     });
     return;
@@ -180,7 +184,26 @@ function toggleMulti(qid: string, optionId: string): void {
 
 const otherTexts = ref<Record<string, string>>({});
 
-const otherInputEl = ref<HTMLInputElement | null>(null);
+const otherInputEl = ref<HTMLTextAreaElement | null>(null);
+const OTHER_INPUT_FALLBACK_MAX_HEIGHT = 122;
+
+function fitOtherInput(): void {
+  const el = otherInputEl.value;
+  if (!el) return;
+  el.style.height = 'auto';
+  const scrollHeight = el.scrollHeight;
+  if (scrollHeight <= 0) {
+    el.style.height = '';
+    el.style.overflowY = 'hidden';
+    return;
+  }
+  const border = Math.max(0, el.offsetHeight - el.clientHeight);
+  const needed = scrollHeight + border;
+  const parsedMax = Number.parseFloat(window.getComputedStyle(el).maxHeight);
+  const maxHeight = Number.isFinite(parsedMax) && parsedMax > 0 ? parsedMax : OTHER_INPUT_FALLBACK_MAX_HEIGHT;
+  el.style.height = `${Math.min(needed, maxHeight)}px`;
+  el.style.overflowY = needed > maxHeight + 1 ? 'auto' : 'hidden';
+}
 
 function pickOther(qid: string): void {
   const q = props.question.questions.find((qi) => qi.id === qid)!;
@@ -196,9 +219,19 @@ function pickOther(qid: string): void {
   }
 }
 
+function onOtherInput(qid: string): void {
+  pickOther(qid);
+  fitOtherInput();
+}
+
 function selectOther(qid: string): void {
   pickOther(qid);
-  nextTick(() => otherInputEl.value?.focus());
+  void nextTick(() => {
+    fitOtherInput();
+    if (document.activeElement !== otherInputEl.value) {
+      otherInputEl.value?.focus();
+    }
+  });
 }
 
 function isSelected(qid: string, optionId: string): boolean {
@@ -274,22 +307,55 @@ watch(highlight, () => {
 });
 
 watch(step, () => {
+  if (document.activeElement === otherInputEl.value && !isOtherSelected(current.value.id)) {
+    otherInputEl.value?.blur();
+  }
   void nextTick(() => {
+    fitOtherInput();
     const body = cardEl.value?.querySelector<HTMLElement>('.qbody');
     if (body) body.scrollTop = 0;
     if (cardEl.value) cardEl.value.scrollTop = 0;
   });
 });
 
+watch(
+  () => [current.value.id, current.value.allowOther, otherTexts.value[current.value.id]],
+  () => void nextTick(fitOtherInput),
+  { immediate: true },
+);
+
+watch(otherInputEl, (el) => {
+  if (el) fitOtherInput();
+});
+
+let widthObserver: ResizeObserver | null = null;
+let lastCardWidth = 0;
+
+function observeCardWidth(): void {
+  if (typeof ResizeObserver === 'undefined' || !cardEl.value) return;
+  widthObserver?.disconnect();
+  widthObserver = new ResizeObserver((entries) => {
+    const w = entries[0]?.contentRect.width ?? 0;
+    if (w !== lastCardWidth) {
+      lastCardWidth = w;
+      fitOtherInput();
+    }
+  });
+  widthObserver.observe(cardEl.value);
+}
+
 function handleKeydown(e: KeyboardEvent): void {
-  const tag = (document.activeElement?.tagName ?? '').toLowerCase();
-  const inField = tag === 'input' || tag === 'textarea';
+  const active = document.activeElement;
+  const tag = (active?.tagName ?? '').toLowerCase();
+  const inField = tag === 'input' || tag === 'textarea' || (active instanceof HTMLElement && active.isContentEditable);
+  const inExternalField = inField && !cardEl.value?.contains(active);
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (busy.value) return;
   if (isImeKeyEvent(e)) return;
   if (openDialogCount.value > 0) return;
 
   if (e.key === 'Enter') {
+    if (e.shiftKey || e.defaultPrevented || inExternalField) return;
     e.preventDefault();
     if (minimized.value) return;
     if (step.value < total.value - 1 && isCurrentAnswered()) {
@@ -301,8 +367,7 @@ function handleKeydown(e: KeyboardEvent): void {
   }
 
   if (e.key === 'Escape') {
-    if (openDialogCount.value > 0 || e.defaultPrevented) return;
-    if (inField && !cardEl.value?.contains(document.activeElement)) return;
+    if (openDialogCount.value > 0 || e.defaultPrevented || inExternalField) return;
     e.preventDefault();
     dismiss();
     return;
@@ -365,10 +430,28 @@ function handleKeydown(e: KeyboardEvent): void {
   }
 }
 
-onMounted(() => document.addEventListener('keydown', handleKeydown));
-onActivated(() => document.addEventListener('keydown', handleKeydown));
-onDeactivated(() => document.removeEventListener('keydown', handleKeydown));
-onUnmounted(() => document.removeEventListener('keydown', handleKeydown));
+function attachListeners(): void {
+  document.addEventListener('keydown', handleKeydown);
+  window.addEventListener('resize', fitOtherInput);
+  observeCardWidth();
+}
+
+function detachListeners(): void {
+  document.removeEventListener('keydown', handleKeydown);
+  window.removeEventListener('resize', fitOtherInput);
+  widthObserver?.disconnect();
+}
+
+onMounted(() => {
+  attachListeners();
+  fitOtherInput();
+});
+onActivated(() => {
+  attachListeners();
+  void nextTick(fitOtherInput);
+});
+onDeactivated(detachListeners);
+onUnmounted(detachListeners);
 </script>
 
 <template>
@@ -431,13 +514,13 @@ onUnmounted(() => document.removeEventListener('keydown', handleKeydown));
                 <span class="qopt-label">{{ current.otherLabel || t('question.otherLabel') }}</span>
                 <span v-if="current.otherDescription" class="qopt-desc">{{ current.otherDescription }}</span>
               </span>
-              <input
+              <textarea
                 ref="otherInputEl"
                 v-model="otherTexts[current.id]"
                 class="other-input"
-                type="text"
+                rows="1"
                 :placeholder="current.otherLabel || t('question.otherPlaceholder')"
-                @input="pickOther(current.id)"
+                @input="onOtherInput(current.id)"
                 @focus="pickOther(current.id)"
               />
               <span v-if="current.options.length < 9" class="qopt-key">{{ current.options.length + 1 }}</span>
@@ -676,10 +759,25 @@ onUnmounted(() => document.removeEventListener('keydown', handleKeydown));
   font: var(--text-base)/var(--leading-normal) var(--font-ui);
 }
 
+.qopt-other {
+  align-items: flex-start;
+}
+.qopt-other > .qopt-glyph,
+.qopt-other > .qopt-key {
+  align-self: flex-start;
+  margin-top: calc((var(--text-xs) * var(--leading-normal) + 12px + 2 * var(--p-hairline) - 22px) / 2);
+}
+.qopt-other > .qopt-text-other {
+  align-self: flex-start;
+  margin-top: calc((var(--text-xs) * var(--leading-normal) + 12px + 2 * var(--p-hairline) - var(--text-base) * var(--leading-normal)) / 2);
+}
+
 .qopt-text-other { flex: 0 1 auto; }
 
 .other-input {
   flex: 1;
+  display: block;
+  box-sizing: border-box;
   font: var(--text-xs)/var(--leading-normal) var(--font-ui);
   border: var(--p-hairline) solid var(--color-line);
   border-radius: var(--radius-md);
@@ -688,6 +786,12 @@ onUnmounted(() => document.removeEventListener('keydown', handleKeydown));
   color: var(--color-text);
   background: transparent;
   min-width: 12ch;
+  max-height: calc(6 * 1em * var(--leading-normal) + 12px + 2 * var(--p-hairline));
+  resize: none;
+  overflow-y: hidden;
+  overflow-wrap: anywhere;
+  user-select: text;
+  cursor: text;
 }
 .other-input::placeholder {
   color: var(--color-text-muted);
@@ -720,7 +824,16 @@ onUnmounted(() => document.removeEventListener('keydown', handleKeydown));
     min-height: 44px;
     padding: var(--space-3);
   }
-  .qopt-other { flex-wrap: wrap; }
+  .qopt-other {
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .qopt-other > .qopt-glyph,
+  .qopt-other > .qopt-key,
+  .qopt-other > .qopt-text-other {
+    align-self: center;
+    margin-top: 0;
+  }
   .qopt-other .qopt-text-other { flex: 1; }
   .other-input {
     order: 4;

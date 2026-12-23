@@ -14,7 +14,8 @@ vi.mock('../../../src/renderer/markdown', async () => {
 });
 
 import { createKimiI18n } from '../../../src/renderer/i18n';
-import { IconResolverKey } from '../../../src/renderer/ui';
+import { IconResolverKey, resetImeComposition } from '../../../src/renderer/ui';
+import type { QuestionResponse } from '../../../src/renderer/core/api';
 import type { UIQuestion } from '../../../src/renderer/core/client/types';
 import QuestionCard from '../../../src/renderer/features/chat/QuestionCard.vue';
 
@@ -22,6 +23,7 @@ let app: App | null = null;
 let host: HTMLDivElement | null = null;
 
 afterEach(() => {
+  resetImeComposition();
   app?.unmount();
   app = null;
   host?.remove();
@@ -246,5 +248,236 @@ describe('QuestionCard with several questions', () => {
     await card.pick('Staging');
     await card.press('qmain');
     expect(card.shown()).toEqual({ title: 'When should it ship?', selected: [] });
+  });
+});
+
+function mountCard(
+  input: UIQuestion,
+  onAnswer: (questionId: string, response: QuestionResponse) => void = () => {},
+): HTMLDivElement {
+  host = document.createElement('div');
+  document.body.append(host);
+  app = createApp({
+    render: () => h(QuestionCard, { question: input, onAnswer }),
+  });
+  app.use(createKimiI18n({ locale: 'en' }));
+  app.provide(IconResolverKey, (name: string) => ({ render: () => h('svg', { 'data-icon': name }) }));
+  app.mount(host);
+  return host;
+}
+
+function keydown(target: EventTarget, init: KeyboardEventInit): KeyboardEvent {
+  const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init });
+  target.dispatchEvent(event);
+  return event;
+}
+
+describe('QuestionCard multiline Other textarea', () => {
+  it('renders Other as an auto-growing textarea that scrolls once exceeding max height', async () => {
+    const root = mountCard({
+      questionId: 'q-other-size',
+      sessionId: 's-1',
+      questions: [
+        {
+          id: 'q_0',
+          question: 'How should we migrate?',
+          options: [{ id: 'opt_0', label: 'Dual write' }],
+          multiSelect: false,
+          allowOther: true,
+        },
+      ],
+    });
+    await nextTick();
+
+    const textarea = root.querySelector('.other-input');
+    expect(textarea).toBeInstanceOf(HTMLTextAreaElement);
+    const ta = textarea as HTMLTextAreaElement;
+    expect(ta.rows).toBe(1);
+
+    let mockedScrollHeight = 76;
+    Object.defineProperty(ta, 'scrollHeight', {
+      configurable: true,
+      get: () => mockedScrollHeight,
+    });
+
+    ta.focus();
+    ta.value = '1. Migrate read path first\n2. Dual-write for one release\n3. Flip primary store';
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    await nextTick();
+
+    expect(ta.style.height).toBe('76px');
+    expect(ta.style.overflowY).toBe('hidden');
+
+    mockedScrollHeight = 180;
+    ta.value = Array.from({ length: 9 }, (_, i) => `Step ${i + 1}: detail`).join('\n');
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    await nextTick();
+
+    expect(ta.style.height).toBe('122px');
+    expect(ta.style.overflowY).toBe('auto');
+  });
+
+  it('allows Shift+Enter newlines and guards IME Enter, while plain Enter submits multiline text', async () => {
+    const onAnswer = vi.fn<(questionId: string, response: QuestionResponse) => void>();
+    const root = mountCard(
+      {
+        questionId: 'q-other-keys',
+        sessionId: 's-1',
+        questions: [
+          {
+            id: 'q_0',
+            question: 'Any constraints?',
+            options: [{ id: 'opt_0', label: 'None' }],
+            multiSelect: false,
+            allowOther: true,
+          },
+        ],
+      },
+      onAnswer,
+    );
+    await nextTick();
+
+    const ta = root.querySelector<HTMLTextAreaElement>('.other-input')!;
+    ta.focus();
+    const multiline = 'Keep backward compatibility\nAvoid new runtime dependencies';
+    ta.value = multiline;
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    await nextTick();
+
+    const shiftEnter = keydown(ta, { key: 'Enter', shiftKey: true });
+    expect(shiftEnter.defaultPrevented).toBe(false);
+    expect(onAnswer).not.toHaveBeenCalled();
+
+    const imeEnter = keydown(ta, { key: 'Enter', isComposing: true });
+    expect(imeEnter.defaultPrevented).toBe(false);
+    expect(onAnswer).not.toHaveBeenCalled();
+
+    const plainEnter = keydown(ta, { key: 'Enter' });
+    expect(plainEnter.defaultPrevented).toBe(true);
+    expect(onAnswer).toHaveBeenCalledTimes(1);
+    expect(onAnswer).toHaveBeenCalledWith('q-other-keys', {
+      answers: {
+        q_0: { kind: 'other', text: multiline },
+      },
+      method: 'click',
+    });
+  });
+
+  it('does not hijack arrow, digit, or space keys when focused inside Other textarea', async () => {
+    const onAnswer = vi.fn<(questionId: string, response: QuestionResponse) => void>();
+    const root = mountCard(
+      {
+        questionId: 'q-other-multi',
+        sessionId: 's-1',
+        questions: [
+          {
+            id: 'q_0',
+            question: 'Which checks should run?',
+            options: [
+              { id: 'lint', label: 'Lint' },
+              { id: 'unit', label: 'Unit tests' },
+            ],
+            multiSelect: true,
+            allowOther: true,
+          },
+        ],
+      },
+      onAnswer,
+    );
+    await nextTick();
+
+    root.querySelectorAll<HTMLElement>('.qopt')[0]!.click();
+    await nextTick();
+
+    const ta = root.querySelector<HTMLTextAreaElement>('.other-input')!;
+    ta.focus();
+    ta.value = '1. Smoke suite\n2. Accessibility audit';
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    await nextTick();
+
+    for (const key of ['1', '2', ' ', 'ArrowUp', 'ArrowDown']) {
+      const ev = keydown(ta, { key });
+      expect(ev.defaultPrevented).toBe(false);
+    }
+    await nextTick();
+
+    const selectedOptionLabels = [...root.querySelectorAll('.qopt.selected .qopt-label')].map(
+      (el) => el.textContent,
+    );
+    expect(selectedOptionLabels).toEqual(['Lint', 'Other']);
+
+    keydown(ta, { key: 'Enter' });
+    expect(onAnswer).toHaveBeenCalledWith('q-other-multi', {
+      answers: {
+        q_0: {
+          kind: 'multiWithOther',
+          optionIds: ['lint'],
+          otherText: '1. Smoke suite\n2. Accessibility audit',
+        },
+      },
+      method: 'click',
+    });
+  });
+
+  it('restores auto-grown height when paging back to a previous multiline Other answer', async () => {
+    const onAnswer = vi.fn<(questionId: string, response: QuestionResponse) => void>();
+    const root = mountCard(
+      {
+        questionId: 'q-other-paging',
+        sessionId: 's-1',
+        questions: [
+          {
+            id: 'q_0',
+            question: 'First question',
+            options: [{ id: 'a', label: 'Option A' }],
+            multiSelect: false,
+            allowOther: true,
+          },
+          {
+            id: 'q_1',
+            question: 'Second question',
+            options: [{ id: 'b', label: 'Option B' }],
+            multiSelect: false,
+            allowOther: true,
+          },
+        ],
+      },
+      onAnswer,
+    );
+    await nextTick();
+
+    const ta = root.querySelector<HTMLTextAreaElement>('.other-input')!;
+    Object.defineProperty(ta, 'scrollHeight', {
+      configurable: true,
+      get: () => (ta.value.includes('\n') ? 88 : 30),
+    });
+
+    ta.focus();
+    const firstNotes = 'Line 1 context\nLine 2 requirement\nLine 3 acceptance';
+    ta.value = firstNotes;
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+    await nextTick();
+    expect(ta.style.height).toBe('88px');
+
+    keydown(ta, { key: 'Enter' });
+    await nextTick();
+    await nextTick();
+    expect(root.querySelector('.qtitle')?.textContent).toBe('Second question');
+    expect(document.activeElement).not.toBe(ta);
+    expect(ta.style.height).toBe('30px');
+
+    keydown(document.body, { key: '1' });
+    await nextTick();
+
+    const backBtn = [...root.querySelectorAll('button')].find((b) =>
+      b.textContent?.includes('Previous question'),
+    )!;
+    backBtn.click();
+    await nextTick();
+    await nextTick();
+
+    expect(root.querySelector('.qtitle')?.textContent).toBe('First question');
+    expect(ta.value).toBe(firstNotes);
+    expect(ta.style.height).toBe('88px');
   });
 });
