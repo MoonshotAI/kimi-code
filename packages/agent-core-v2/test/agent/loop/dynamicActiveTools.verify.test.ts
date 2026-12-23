@@ -228,7 +228,7 @@ test('keeps the tool list when the subagent model pool changes between turns, an
   const [first, second, third] = model.requests('main');
   const liveAgent = liveToolDescription(agent, 'Agent');
   expect(liveAgent).toBeDefined();
-  expect(liveAgent).not.toBe(requestToolDescription(first!, 'Agent'));
+  expect(liveAgent).toBe(requestToolDescription(first!, 'Agent'));
   expect(second!.view.tools).toEqual(first!.view.tools);
   expect(third!.view.tools).toEqual(first!.view.tools);
   expect(textAddedSince(first!, second!)).toContain('provider/vision');
@@ -309,17 +309,13 @@ test('keeps the prefix when a model catalog refresh changes the thinking support
   const [first, second, third] = model.requests('main');
   expectRefreshConversation(model);
   expect(maxOutputTokens(first!)).toBeGreaterThan(64_000);
-  expect(maxOutputTokens(third!)).toBeLessThan(64_000);
+  expect(maxOutputTokens(third!)).toBe(64_000);
   expect(second!.view.tools).toEqual(first!.view.tools);
   expect(third!.view.tools).toEqual(first!.view.tools);
 });
 
-for (const { capability, tool } of [
-  { capability: 'image_in', tool: 'ReadMediaFile' },
-  { capability: 'video_in', tool: 'ReadMediaFile' },
-  { capability: 'dynamically_loaded_tools', tool: 'select_tools' },
-]) {
-  test(`breaks the prefix once when a catalog refresh adds ${tool} for ${capability}`, async ({
+for (const capability of ['image_in', 'video_in']) {
+  test(`keeps the tool list when a model catalog refresh gives the session model ${capability}`, async ({
     agent,
     model,
   }) => {
@@ -332,19 +328,42 @@ for (const { capability, tool } of [
       capabilities: [...(record.capabilities ?? []), capability],
     }));
     await runTurn(agent, 'second');
-    model.expectCacheBreak('a model catalog refresh added a tool to the request', { at: 'header' });
     await runTurn(agent, 'third');
 
     const [first, second, third] = model.requests('main');
-    expect(toolNames(first!)).not.toContain(tool);
+    expect(toolNames(first!)).toContain('Read');
+    expect(toolNames(first!)).not.toContain('ReadMediaFile');
     expect(second!.view.tools).toEqual(first!.view.tools);
-    expect(toolNames(third!)).toContain(tool);
+    expect(third!.view.tools).toEqual(first!.view.tools);
     expectRefreshConversation(model);
-    expect(third!.view.tools).toHaveLength(second!.view.tools.length + 1);
-    expect(third!.view.tools.filter((item) => item.name !== tool)).toEqual(second!.view.tools);
-    expect(third!.view.system).toBe(second!.view.system);
-    expect(model.promptCache().find((entry) => entry.request === third!.index)?.break?.region).toBe('tools');
-    expect(model.promptCache().filter((entry) => entry.role === 'main').map((entry) => entry.break?.part))
-      .toEqual([undefined, undefined, 'header']);
   });
 }
+
+test('breaks the prefix once when a catalog refresh adds select_tools for dynamically_loaded_tools', async ({
+  agent,
+  model,
+}) => {
+  agent.configure({ provider: MOCK_PROVIDER, modelCapabilities: TEXT_ONLY_MODEL });
+  model.script(say('turn one'), say('turn two'), say('turn three'));
+
+  await runTurn(agent, 'first');
+  await refreshSessionModel(agent, (record) => ({
+    ...record,
+    capabilities: [...(record.capabilities ?? []), 'dynamically_loaded_tools'],
+  }));
+  await runTurn(agent, 'second');
+  model.expectCacheBreak('a model catalog refresh added a tool to the request', { at: 'header' });
+  await runTurn(agent, 'third');
+
+  const [first, second, third] = model.requests('main');
+  expect(toolNames(first!)).not.toContain('select_tools');
+  expect(second!.view.tools).toEqual(first!.view.tools);
+  expect(toolNames(third!)).toContain('select_tools');
+  expectRefreshConversation(model);
+  expect(third!.view.tools).toHaveLength(second!.view.tools.length + 1);
+  expect(third!.view.tools.filter((item) => item.name !== 'select_tools')).toEqual(second!.view.tools);
+  expect(third!.view.system).toBe(second!.view.system);
+  expect(model.promptCache().find((entry) => entry.request === third!.index)?.break?.region).toBe('tools');
+  expect(model.promptCache().filter((entry) => entry.role === 'main').map((entry) => entry.break?.part))
+    .toEqual([undefined, undefined, 'header']);
+});

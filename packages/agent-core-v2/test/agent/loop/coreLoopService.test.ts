@@ -22,7 +22,6 @@ import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
 import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import { IWireService } from '#/wire/wire';
 import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
@@ -168,7 +167,7 @@ describe('core LoopService integration', () => {
     expect(preview.systemPrompt).toBe(loop.getSystemPrompt());
     expect(preview.tools).toBe(loop.baselineTools());
     expect(preview.tools.find((tool) => tool.name === 'DeferredPreview')?.deferred).toBe(true);
-    expect(preview.tools.some((tool) => tool.name === 'ReadMediaFile')).toBe(true);
+    expect(preview.tools.some((tool) => tool.name === 'Read')).toBe(true);
     expect(preview.messages[0]).toMatchObject({
       role: 'user',
       content: [{ type: 'text', text: 'run it' }],
@@ -219,12 +218,6 @@ describe('core LoopService integration', () => {
         now.mockReturnValue(100);
       },
     });
-    const truncation = ctx.get(IAgentToolResultTruncationService);
-    const truncate = truncation.truncateForModel.bind(truncation);
-    const finalizer = vi.spyOn(truncation, 'truncateForModel').mockImplementation(async (input) => {
-      now.mockReturnValue(250);
-      return truncate(input);
-    });
     try {
       const lookupCall = call('Lookup', { query: 'moon' }, { id: 'call_lookup', invalid: true });
       const lookupTool = stubNativeTool<{ query: string }>({
@@ -243,6 +236,12 @@ describe('core LoopService integration', () => {
           toolCtx.write('live-output\n');
           now.mockReturnValue(150);
           return { output: 'lookup-result' };
+        },
+        resultLimiter: {
+          limit: (body) => {
+            now.mockReturnValue(250);
+            return { body, truncated: false };
+          },
         },
       });
       await ctx.get(IConfigService).set(LOOP_CONTROL_SECTION, { maxStepsPerTurn: 0 });
@@ -298,7 +297,6 @@ describe('core LoopService integration', () => {
       expect(ctx.get(IAgentToolExecutorService).handlers()).toEqual([]);
     } finally {
       subscription.dispose();
-      finalizer.mockRestore();
       setClock();
       now.mockRestore();
     }
@@ -2895,6 +2893,81 @@ describe('AgentLoopService beforeStart barrier and single construction', () => {
       expect(model().requests('main').map((request) => request.firstUserText)).toEqual(['hi']);
       await ctx.expectResumeMatches();
     } finally {
+      await ctx.dispose();
+    }
+  });
+
+  it('admits a synchronous submit before ready as queue and dispatches it once ready resolves', async () => {
+    const ctx = createTestAgent({ model: model(), autoStart: false });
+    await ctx.open();
+    const gate = createControlledPromise<void>();
+    try {
+      const loop = ctx.get(IAgentLoopService);
+      loop.beforeStart('hold', () => gate);
+      model().script(say('ok'));
+
+      expect(loop.canDispatchImmediately()).toBe(false);
+      const submitted = loop.submit({
+        role: 'user',
+        content: [{ type: 'text', text: 'early' }],
+        attributes: { promptId: 'p_early', origin: { kind: 'user' } },
+      });
+      expect(submitted.acceptedAs).toBe('queue');
+      expect(loop.loop.state.inbox.normal.map((entry) => entry.attributes?.promptId)).toEqual(['p_early']);
+
+      const starting = loop.ready();
+      expect(loop.canDispatchImmediately()).toBe(false);
+      expect(model().requests()).toHaveLength(0);
+      gate.resolve();
+      await starting;
+      await loop.settled();
+      expect(model().requests('main').map((request) => request.firstUserText)).toEqual(['early']);
+      await ctx.expectResumeMatches();
+    } finally {
+      gate.resolve();
+      await ctx.dispose();
+    }
+  });
+
+  it('starts the first prompt as a turn without parking it in inbox.normal once ready resolves', async () => {
+    const ctx = createTestAgent({ model: model(), autoStart: false });
+    await ctx.open();
+    const gate = createControlledPromise<void>();
+    try {
+      const loop = ctx.get(IAgentLoopService);
+      loop.beforeStart('hold', () => gate);
+      model().script(held('first-turn', say('first')), say('second'));
+
+      const starting = loop.ready();
+      expect(loop.canDispatchImmediately()).toBe(false);
+      gate.resolve();
+      await starting;
+      expect(loop.canDispatchImmediately()).toBe(true);
+
+      const first = loop.submit({
+        role: 'user',
+        content: [{ type: 'text', text: 'first' }],
+        attributes: { promptId: 'p_first', origin: { kind: 'user' } },
+      });
+      expect(first.acceptedAs).toBe('turn');
+      expect(loop.loop.state.inbox.normal).toHaveLength(0);
+      expect(loop.loop.state.status).toBe('running');
+
+      const second = loop.submit({
+        role: 'user',
+        content: [{ type: 'text', text: 'second' }],
+        attributes: { promptId: 'p_second', origin: { kind: 'user' } },
+      });
+      expect(second.acceptedAs).toBe('queue');
+      expect(loop.loop.state.inbox.normal.map((entry) => entry.attributes?.promptId)).toEqual(['p_second']);
+      expect(loop.moveQueued('p_second', 'p_first')).toBe(false);
+
+      model().hold('first-turn').release();
+      await loop.settled();
+      expect(model().requests('main').map((request) => request.userTextsSinceReply.at(-1))).toEqual(['first', 'second']);
+      await ctx.expectResumeMatches();
+    } finally {
+      gate.resolve();
       await ctx.dispose();
     }
   });

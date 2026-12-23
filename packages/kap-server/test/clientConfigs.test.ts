@@ -167,6 +167,17 @@ describe('fetchClientConfig', () => {
     });
   });
 
+  it('turns effort descriptions and confirmations off when the cloud sends something else than settings', async () => {
+    for (const reply of ['soon', null, 7]) {
+      const service = createKimiServices();
+      service.clientConfig(EFFORT_SWITCH_CONFIG_NAME, reply);
+      expect(await fetchClientConfig(EFFORT_SWITCH_CONFIG_NAME, service.baseUrl, service.fetch)).toEqual({
+        descriptions: { enable: false, items: {} },
+        confirm: { enable: false, rules: [] },
+      });
+    }
+  });
+
   it('returns undefined when the fetch throws', async () => {
     const fetchImpl = vi.fn(async () => {
       throw new Error('network down');
@@ -280,6 +291,7 @@ describe('server-v2 GET /api/v1/client-configs/{name}', () => {
             from: 'low',
             to: 'high',
             session_type: 'old',
+            model_id: 'k2',
             hint: { en: 'Switch effort?', zh: '切换思考强度？' },
             warning: { en: 'Cache may be lost.', zh: '缓存可能失效。' },
           },

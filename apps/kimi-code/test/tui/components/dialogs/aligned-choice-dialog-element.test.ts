@@ -108,6 +108,21 @@ describe('aligned choice dialogs on the new host', () => {
       click('Start a new session'),
     ]);
     expect(picked).toEqual(['new']);
+
+    const onSelect = vi.fn();
+    const dialog = Object.assign(cacheHint(onSelect), { handleMouse: () => undefined });
+    const screen = await showOnDomHost(dialog, WIDE);
+    try {
+      pastClickGuard(screen);
+      pointer(35, 'Continue as-is')(screen);
+      await screen.vt.waitForRender();
+      expect(screen.vt.getViewport().find((row) => row.includes('Continue as-is'))).toContain('❯ Continue as-is');
+      click('Start a new session')(screen);
+      await screen.vt.waitForRender();
+      expect(onSelect).toHaveBeenCalledExactlyOnceWith('new');
+    } finally {
+      screen.state.ui.stop();
+    }
   });
 
   it('wraps a note and a description that do not fit, where the lines cut them', async () => {

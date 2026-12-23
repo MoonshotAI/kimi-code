@@ -1,4 +1,4 @@
-import { dirname, relative, resolve } from 'pathe';
+import { dirname, isAbsolute, normalize, relative, resolve } from 'pathe';
 
 import { ensureRgPath, rgUnavailableMessage } from '#/os/backends/node-local/tools/rgLocator';
 import type { Environment } from '#/environment/environment';
@@ -33,6 +33,7 @@ import {
   isWithinDirectory,
   type PathClass,
   isSensitiveFile,
+  normalizeUserPath,
   SENSITIVE_DOT_VARIANT_SUFFIXES,
   type WorkspaceConfig,
 } from '#/tool/path-access';
@@ -102,6 +103,7 @@ export class GlobTool implements IGlobTool {
       args.path,
     );
     const searchRoots = [root];
+    const rootRelativePattern = anchorPattern(args.pattern, root, env.pathClass).replace(/^\//, '');
     const detailParts: string[] = [`pattern: ${args.pattern}`];
     if (args.path !== undefined) {
       detailParts.push(`path: ${args.path}`);
@@ -122,7 +124,7 @@ export class GlobTool implements IGlobTool {
           detail: detailParts.join(', '),
         },
         approvalRule: literalRulePattern(this.name, args.pattern),
-        matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.pattern),
+        matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.pattern, rootRelativePattern),
         searchRoots,
         expectedGeneration,
         env,
@@ -206,9 +208,10 @@ export class GlobTool implements IGlobTool {
     }
 
     const searchCwd = globSearchCwd(searchRoot, env.pathClass);
+    const rgArgs = { ...args, pattern: anchorPattern(args.pattern, searchRoot, env.pathClass) };
     let run;
     try {
-      run = await runRgOnce(processService, buildRgArgs(rgPath, args, false, searchRoot, searchCwd), signal, { cwd: searchCwd });
+      run = await runRgOnce(processService, buildRgArgs(rgPath, rgArgs, false, searchRoot, searchCwd), signal, { cwd: searchCwd });
     } catch (error) {
       return { isError: true, output: formatSpawnError(error, environment) };
     }
@@ -218,7 +221,7 @@ export class GlobTool implements IGlobTool {
 
     if (shouldRetryRipgrepEagain(run)) {
       try {
-        run = await runRgOnce(processService, buildRgArgs(rgPath, args, true, searchRoot, searchCwd), signal, { cwd: searchCwd });
+        run = await runRgOnce(processService, buildRgArgs(rgPath, rgArgs, true, searchRoot, searchCwd), signal, { cwd: searchCwd });
       } catch (error) {
         return { isError: true, output: formatSpawnError(error, environment) };
       }
@@ -351,6 +354,23 @@ function globSearchCwd(searchRoot: string, pathClass: PathClass): string {
     cwd = parent;
   }
   return cwd;
+}
+
+function anchorPattern(pattern: string, searchRoot: string, pathClass: PathClass): string {
+  const slashed = pathClass === 'win32' ? pattern.replaceAll('\\', '/') : pattern;
+  const dotted = /^(?:\.\/+)+/.exec(slashed);
+  if (dotted !== null) return `/${slashed.slice(dotted[0].length)}`;
+  const absolute = normalizeUserPath(slashed, pathClass);
+  if (!isAbsolute(absolute)) return pattern;
+  const relativePattern = stripDirectoryPrefix(absolute, normalize(searchRoot), pathClass);
+  return relativePattern === undefined ? pattern : `/${relativePattern}`;
+}
+
+function stripDirectoryPrefix(path: string, directory: string, pathClass: PathClass): string | undefined {
+  const prefix = directory.endsWith('/') ? directory : `${directory}/`;
+  const head = path.slice(0, prefix.length);
+  const matches = pathClass === 'win32' ? head.toLowerCase() === prefix.toLowerCase() : head === prefix;
+  return matches ? path.slice(prefix.length) : undefined;
 }
 
 function buildRgArgs(

@@ -52,6 +52,36 @@ describe('sliceMainRecordsAtTurn', () => {
     expect(slice.records).toContainEqual(legacy);
   });
 
+  it.each([
+    { typed: 'a plugin command', origin: { kind: 'plugin_command', trigger: 'user-slash', pluginId: 'demo', commandName: 'deploy' }, counts: true },
+    { typed: 'a shell command', origin: { kind: 'shell_command', phase: 'input' }, counts: true },
+    { typed: 'the output of a shell command', origin: { kind: 'shell_command', phase: 'output' }, counts: false },
+    { typed: 'a plugin command run by the model', origin: { kind: 'plugin_command', trigger: 'model-tool', pluginId: 'demo', commandName: 'deploy' }, counts: false },
+    { typed: 'a reminder', origin: { kind: 'injection', variant: 'reminder' }, counts: false },
+  ])('counts $typed as a turn that the user can fork from: $counts', ({ origin, counts }) => {
+    const special: WireRecord = {
+      type: 'context.append_message',
+      message: { role: 'user', content: [{ type: 'text', text: 'special' }], origin },
+      time: 4,
+    };
+    const records: WireRecord[] = [
+      { type: 'metadata', protocol_version: '1.5', created_at: 1 },
+      userTurnRecord('first', 2),
+      { type: 'turn.ended', turnId: 0, reason: 'completed', time: 3 },
+      special,
+      { type: 'turn.ended', turnId: 1, reason: 'cancelled', time: 5 },
+      userTurnRecord('last', 6),
+    ];
+
+    const second = sliceMainRecordsAtTurn(records, 'example-source', 1);
+
+    expect(second.records.at(-1)).toMatchObject(counts ? { type: 'turn.ended', turnId: 1 } : { message: { content: [{ text: 'last' }] } });
+    expect(second.records).toContainEqual(special);
+    expect(sliceMainRecordsAtTurn(records, 'example-source', 0).records.some((record) => record === special)).toBe(!counts);
+    expect(() => sliceMainRecordsAtTurn(records, 'example-source', counts ? 3 : 2))
+      .toThrow(`Turn ${String(counts ? 3 : 2)} was not found in session "example-source"`);
+  });
+
   it('keeps the last turn outcome when a blocked turn without a prompt record follows it', () => {
     const record: WireRecord = { type: 'context.append_message', message: { role: 'user', content: [{ type: 'text', text: 'hello' }], origin: { kind: 'user' } }, time: 2 };
     const slice = sliceMainRecordsAtTurn([

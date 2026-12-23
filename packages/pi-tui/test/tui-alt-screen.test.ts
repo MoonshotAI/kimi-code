@@ -1508,6 +1508,39 @@ describe("TuiAltScreen", () => {
 		tui.stop();
 	});
 
+	it("recovers terminal focus on keys and pastes before the viewport consumes them", async (context) => {
+		const terminal = new VirtualTerminal(32, 8);
+		const tui = new TuiAltScreen(terminal);
+		tui.setLayoutRoot(new ScrollView(new Text("line\n".repeat(30), 0, 0), { follow: "end" }));
+		const order: string[] = [];
+		tui.recoverTerminalFocus = () => order.push("recover");
+		tui.addInputListener(() => {
+			order.push("listener");
+			return { consume: true };
+		});
+		tui.start();
+		context.after(() => tui.stop());
+		await terminal.waitForRender();
+
+		const check = (data: string, ...expected: string[]) => {
+			terminal.sendInput(data);
+			assert.deepStrictEqual(order.splice(0), expected, JSON.stringify(data));
+		};
+		const reportsAndFragments = [
+			"\x1b[1;2R", "\x1b[?1;2c", "\x1b]11;rgb:0/0/0\x07", "\x1b[97;1:3u",
+			"\x1b[", "\x1b[1", "\x1b[3", "\x1b[200~", "\x80",
+		];
+		const keysAndPastes = [
+			"\x1b", "\r", "中", "🙂", "\x1b[20013u", "\x1b[200~one\ntwo\x1b[201~",
+			"\x1b[1~", "\x1b[4~", "\x1b[7~", "\x1b[8~", "\x1b[3$", "\x1b[3^",
+		];
+		for (const data of reportsAndFragments) check(data, "listener");
+		for (const data of keysAndPastes) check(data, "recover", "listener");
+		const before = tui.viewportTop;
+		check("\x1b[5~", "recover");
+		assert.ok(tui.viewportTop < before);
+	});
+
 	it("ignores the mouse gesture that refocuses the terminal and accepts the next deliberate click", async (context) => {
 		context.mock.timers.enable({ apis: ["Date"] });
 		context.mock.timers.setTime(1_000);
@@ -2678,6 +2711,28 @@ describe("TuiAltScreen", () => {
 		assert.deepStrictEqual(
 			terminal.getViewport().map((line) => line.trimEnd()),
 			["line 5", "line 6", "line 7", "line 8"],
+		);
+
+		tui.stop();
+	});
+
+	it("scrolls up and down with Shift held as without it, and ignores sideways wheel events with Shift", async () => {
+		const terminal = new VirtualTerminal(20, 4);
+		const tui = new TuiAltScreen(terminal);
+		tui.addChild(new Text(Array.from({ length: 8 }, (_, index) => `line ${index + 1}`).join("\n"), 0, 0));
+		tui.start();
+		await terminal.waitForRender();
+
+		// Shift adds 4 to the button code: 68 and 69 turn the wheel up and down, 70 and 71 sideways; Alt adds 8.
+		for (const button of [68, 68, 70, 71, 79]) terminal.sendInput(`\x1b[<${button};1;1M`);
+		await terminal.waitForRender();
+		assert.strictEqual(tui.viewportTop, 2);
+		terminal.sendInput("\x1b[<69;1;1M");
+		await terminal.waitForRender();
+		assert.strictEqual(tui.viewportTop, 3);
+		assert.deepStrictEqual(
+			terminal.getViewport().map((line) => line.trimEnd()),
+			["line 4", "line 5", "line 6", "line 7"],
 		);
 
 		tui.stop();

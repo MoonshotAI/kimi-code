@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSSRApp, effectScope, h, nextTick } from 'vue';
 import { renderToString } from 'vue/server-renderer';
-import { ContextRing } from '@moonshot-ai/app-ui';
+import { ContextRing } from '../../src/renderer/ui';
 import type { BrowserDownloadItem } from '../../src/shared/browser-data';
 
 const mocks = vi.hoisted(() => ({

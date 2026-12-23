@@ -57,6 +57,7 @@ export function parityAppState(): AppState {
     sessionTitle: null,
     mcpServersSummary: null,
     tuiMode: 'fullscreen',
+    wheelScrollLines: 1,
   };
 }
 
@@ -145,8 +146,7 @@ export async function expectSameBothWays<TPicked>(
     for (const [index, step] of [() => {}, ...steps].entries()) {
       step(before);
       step(after);
-      await settle(before);
-      await settle(after);
+      await Promise.all([settle(before), settle(after)]);
       expect(screenCells(after.vt), `after step ${String(index)}`).toEqual(screenCells(before.vt));
     }
     expect(picked.after).toEqual(picked.before);

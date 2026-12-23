@@ -1,4 +1,4 @@
-import type { BrowserPanelSession } from '@moonshot-ai/app-core/browser-panel-state';
+import type { BrowserPanelSession } from '../renderer/core/client/browserPanelState';
 import { Type } from 'typebox';
 
 import { BrowserIdSchema } from './browser-schema';

@@ -105,7 +105,7 @@ export class TwinDeadline {
 }
 
 export function createTwinModel(): FakeModel {
-  const model = createFakeModel({ checkMessages: false, checkCalls: false, checkPromptCache: false, sideReply: RESUME_CHECK_REPLY });
+  const model = createFakeModel({ checkMessages: false, checkCalls: false, checkRequests: false, checkPromptCache: false, sideReply: RESUME_CHECK_REPLY });
   for (const lane of ['main', 'subagent', 'compaction']) model.lane(lane).unscripted({ reply: say(RESUME_CHECK_REPLY) });
   return model;
 }

@@ -65,6 +65,21 @@ describe('toErrorPayload', () => {
     expect(toErrorPayload(error).details).toBeUndefined();
   });
 
+  it.each([
+    [502, 'HTTP 502 Bad Gateway'],
+    [529, 'HTTP 529'],
+  ])('names the HTTP status when a model error with status %i has no message', (statusCode, message) => {
+    const status = { statusCode, requestId: null, retryAfterMs: null, headers: null, retryable: true };
+    expect(toErrorPayload({ kind: 'status', message: '', ...status })).toMatchObject({ message, details: { statusCode } });
+    const thrown = Object.assign(new Error2('provider.api_error', ' ', { details: { statusCode } }), { statusCode });
+    expect(toErrorPayload(thrown)).toMatchObject({ message, details: { statusCode } });
+  });
+
+  it('leaves the message empty when neither a message nor a model status is known', () => {
+    expect(toErrorPayload({ kind: 'provider', message: '', retryable: true }).message).toBe('');
+    expect(toErrorPayload(new Error2('internal', '', { details: { statusCode: 503 } })).message).toBe('');
+  });
+
   it('collapses an uncoded Error to internal', () => {
     const payload = toErrorPayload(new Error('boom'));
     expect(payload.code).toBe('internal');

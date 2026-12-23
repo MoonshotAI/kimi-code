@@ -4,8 +4,9 @@ import type {
   TuiMouseDispatchResult,
   TuiMouseEvent,
   TuiMouseEventResult,
+  ViewportTUI,
 } from '@moonshot-ai/pi-tui';
-import { DOM_ELEMENT, type Box, type DomComponent } from '@moonshot-ai/pi-tui/dom';
+import { DOM_ELEMENT, type Box, type DomComponent, type TuiPointerEvent } from '@moonshot-ai/pi-tui/dom';
 
 import {
   GutterContainer,
@@ -27,8 +28,10 @@ import { ThinkingComponent } from '#/tui/components/messages/thinking';
 import {
   countedByExpandHint,
   hasHiddenContent,
+  hasLayoutWidth,
   isExpandable,
   isExpandedComponent,
+  type HasLayoutWidth,
 } from '#/tui/utils/component-capabilities';
 import { itemText } from '#/tui/utils/group-view';
 import {
@@ -44,6 +47,7 @@ import {
   type GroupProjection,
   type TranscriptProjection,
 } from '#/tui/utils/transcript-projection';
+import { PlainClicks } from '#/tui/utils/plain-click';
 import { isTurnBoundaryComponent } from '#/tui/utils/transcript-turns';
 import {
   expandCutoffIndex,
@@ -59,6 +63,9 @@ export interface TranscriptGroupingHost {
   foldingChanged(): void;
 }
 
+export type TranscriptUi = Pick<TUI, 'requestRender' | 'requestAnimationFrame' | 'cancelAnimationFrame'> &
+  Partial<Pick<ViewportTUI, 'hasActiveSelection'>>;
+
 interface ProjectionCache {
   readonly sourceVersion: number;
   readonly options: TranscriptPresentationOptions;
@@ -66,7 +73,7 @@ interface ProjectionCache {
   readonly projections: readonly TranscriptProjection[];
   readonly viewChildren: readonly Component[];
   readonly viewSourceIndices: readonly number[];
-  readonly thoughts: readonly ThinkingComponent[];
+  readonly widthAware: readonly HasLayoutWidth[];
 }
 
 export class TranscriptContainer implements DomComponent, TranscriptGroupInteraction {
@@ -87,14 +94,17 @@ export class TranscriptContainer implements DomComponent, TranscriptGroupInterac
   private layoutWidth = 80;
   private timeline: TimelineReader = new TurnTimeline();
   private host: TranscriptGroupingHost | undefined;
+  private readonly clicks = new PlainClicks(() => this.ui.hasActiveSelection?.() === true);
+  private watchedBox: Box | undefined;
 
   constructor(
     leftPad: number,
     rightPad: number,
-    private readonly ui: Pick<TUI, 'requestRender' | 'requestAnimationFrame' | 'cancelAnimationFrame'>,
+    private readonly ui: TranscriptUi,
   ) {
     this.gutter = new GutterContainer(leftPad, rightPad);
-    this.gutter.setUnhandledClick((index) => this.toggleViewIndex(index));
+    this.gutter.setUnhandledClick((index, event) =>
+      event === undefined || this.plainClick(event) ? this.toggleViewIndex(index) : undefined);
   }
 
   get children(): readonly Component[] {
@@ -195,8 +205,13 @@ export class TranscriptContainer implements DomComponent, TranscriptGroupInterac
 
   [DOM_ELEMENT](): Box {
     this.ensureProjection();
-    this.syncExpandedGroups();
-    return this.gutter.element();
+    this.syncGroups();
+    const box = this.gutter.element();
+    if (this.watchedBox !== box) {
+      this.watchedBox = box;
+      this.clicks.watch(box);
+    }
+    return box;
   }
 
   syncAfterLayout(): void {
@@ -204,14 +219,14 @@ export class TranscriptContainer implements DomComponent, TranscriptGroupInterac
     const width = Math.max(1, laidOut?.contentWidth ?? this.layoutWidth);
     if (width !== this.layoutWidth) {
       this.layoutWidth = width;
-      for (const thought of this.ensureProjection().thoughts) thought.setLayoutWidth(width);
+      for (const item of this.ensureProjection().widthAware) item.setLayoutWidth(width);
     }
-    this.syncExpandedGroups();
+    this.syncGroups();
   }
 
-  private syncExpandedGroups(): void {
+  private syncGroups(): void {
     for (const group of this.groups.values()) {
-      if (group.isExpanded) group.syncElement(this.layoutWidth);
+      group.setLayoutWidth(this.layoutWidth);
     }
   }
 
@@ -262,6 +277,10 @@ export class TranscriptContainer implements DomComponent, TranscriptGroupInterac
   viewportRows(): number | undefined {
     const rows = this.host?.viewportRows();
     return rows !== undefined && rows > 0 ? rows : undefined;
+  }
+
+  plainClick(event: TuiPointerEvent): boolean {
+    return this.clicks.accepts(event);
   }
 
   toggleToolOutputExpansion(): boolean {
@@ -339,7 +358,7 @@ export class TranscriptContainer implements DomComponent, TranscriptGroupInterac
     const cutoff = this.firstExpandableSourceIndex();
     const viewChildren: Component[] = [];
     const viewSourceIndices: number[] = [];
-    const thoughts: ThinkingComponent[] = [];
+    const widthAware: HasLayoutWidth[] = [];
     const nextGroups = new Map<Component, TranscriptGroupComponent>();
     const nextRows = new Map<Component, TranscriptRowComponent>();
     for (const [index, projection] of projections.entries()) {
@@ -347,7 +366,9 @@ export class TranscriptContainer implements DomComponent, TranscriptGroupInterac
         const { item } = projection;
         const row = this.rows.get(item.source) ?? new TranscriptRowComponent(item, this.timeline, this);
         row.setItem(item, this.timeline);
+        row.setLayoutWidth(this.layoutWidth);
         nextRows.set(item.source, row);
+        widthAware.push(row);
         viewChildren.push(row);
         viewSourceIndices.push(item.sourceIndex);
         continue;
@@ -355,11 +376,13 @@ export class TranscriptContainer implements DomComponent, TranscriptGroupInterac
       if (projection.kind === 'single') {
         const { item } = projection;
         if (item.display instanceof ThinkingComponent) {
-          item.display.setLayoutWidth(this.layoutWidth);
           item.display.setFinishedForm(
             this.isOpenedOutsideGroup(item) ? { kind: 'opened', title: itemText(item) } : { kind: 'standalone' },
           );
-          thoughts.push(item.display);
+        }
+        if (hasLayoutWidth(item.display)) {
+          item.display.setLayoutWidth(this.layoutWidth);
+          widthAware.push(item.display);
         }
         viewChildren.push(item.display);
         viewSourceIndices.push(item.sourceIndex);
@@ -380,6 +403,7 @@ export class TranscriptContainer implements DomComponent, TranscriptGroupInterac
         timeline: this.timeline,
       };
       const group = this.groups.get(projection.anchor) ?? new TranscriptGroupComponent(model, this);
+      group.setLayoutWidth(this.layoutWidth);
       group.setModel(model);
       nextGroups.set(projection.anchor, group);
       viewChildren.push(group);
@@ -402,7 +426,7 @@ export class TranscriptContainer implements DomComponent, TranscriptGroupInterac
       projections,
       viewChildren,
       viewSourceIndices,
-      thoughts,
+      widthAware,
     };
     return this.projectionCache;
   }

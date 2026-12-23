@@ -16,6 +16,7 @@ import { IAgentMcpService } from '#/features/mcp/agent/mcp';
 import { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
 import { SessionMediaStoreService } from '#/agent/media/sessionMediaStoreService';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
+import { DEFAULT_PERMISSION_MODE_SECTION } from '#/agent/permissionMode/configSection';
 import { AgentPermissionModeService } from '#/agent/permissionMode/permissionModeService';
 import { PERMISSION_SECTION } from '#/agent/permissionRules/configSection';
 import { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
@@ -674,7 +675,7 @@ describe('AgentLifecycleService', () => {
     expect(main.agentId).toBe('main');
     expect(svc.get('main')).toBe(main);
     expect(svc.handleOf('main')).toBeDefined();
-    expect(loopReady).not.toHaveBeenCalled();
+    expect(loopReady).toHaveBeenCalledTimes(1);
     expect(svc.list()).toEqual([main]);
     await svc.remove(main);
     expect(svc.get('main')).toBeUndefined();
@@ -1183,6 +1184,7 @@ describe('AgentLifecycleService', () => {
     };
     const log = recordingAppendLog([existing]);
     ix.stub(IAppendLogStore, log.store);
+    loopHasPersistedState = true;
     const svc = ix.get(IAgentLifecycleService);
 
     await svc.create({ agentId: 'main' });
@@ -1190,7 +1192,7 @@ describe('AgentLifecycleService', () => {
     expect(log.appended.some((record) => record.type === 'metadata')).toBe(false);
     expect(log.appended.some((record) => record.type === 'profile.bind')).toBe(false);
     expect(loopSetProfile).not.toHaveBeenCalled();
-    expect(loopReady).not.toHaveBeenCalled();
+    expect(loopReady).toHaveBeenCalledTimes(1);
   });
 
   it('leaves permission mode at the default when permissionMode is omitted', async () => {
@@ -1204,7 +1206,8 @@ describe('AgentLifecycleService', () => {
     ix.stub(IConfigService, {
       ready: Promise.resolve(),
       assertValid: () => {},
-      get: (() => 'auto') as IConfigService['get'],
+      get: ((section: unknown) =>
+        section === DEFAULT_PERMISSION_MODE_SECTION ? 'auto' : undefined) as IConfigService['get'],
       onDidSectionChange: (() => ({ dispose: () => {} })) as IConfigService['onDidSectionChange'],
     } as unknown as IConfigService);
 
@@ -1255,8 +1258,10 @@ describe('AgentLifecycleService', () => {
     ix.stub(IConfigService, {
       ready: Promise.resolve(),
       assertValid: () => {},
-      get: ((section: unknown) =>
-        section === PERMISSION_SECTION ? { rules: [rule] } : 'manual') as IConfigService['get'],
+      get: ((section: unknown) => {
+        if (section === PERMISSION_SECTION) return { rules: [rule] };
+        return section === DEFAULT_PERMISSION_MODE_SECTION ? 'manual' : undefined;
+      }) as IConfigService['get'],
       onDidSectionChange: (() => ({ dispose: () => {} })) as IConfigService['onDidSectionChange'],
     } as unknown as IConfigService);
 
@@ -1274,7 +1279,8 @@ describe('AgentLifecycleService', () => {
     ix.stub(IConfigService, {
       ready: Promise.resolve(),
       assertValid: () => {},
-      get: (() => 'auto') as IConfigService['get'],
+      get: ((section: unknown) =>
+        section === DEFAULT_PERMISSION_MODE_SECTION ? 'auto' : undefined) as IConfigService['get'],
       onDidSectionChange: (() => ({ dispose: () => {} })) as IConfigService['onDidSectionChange'],
     } as unknown as IConfigService);
 
@@ -1537,6 +1543,62 @@ describe('AgentLifecycleService', () => {
     expect(handle.agentId).toBe('main');
 
     releaseReady();
+  });
+
+  it('binds the default main profile during creation before warming up loop readiness', async () => {
+    let releaseReady!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      releaseReady = resolve;
+    });
+    ix.stub(ISessionMcpHandle, {
+      _serviceBrand: undefined,
+      ready,
+      connectionManager: new McpConnectionManager({ log: noopLog }),
+    } satisfies ISessionMcpHandle);
+    ix.stub(IConfigService, {
+      ready: Promise.resolve(),
+      assertValid: () => {},
+      get: ((section: unknown) => section === 'defaultModel' ? 'kimi-test' : undefined) as IConfigService['get'],
+      onDidSectionChange: (() => ({ dispose: () => {} })) as IConfigService['onDidSectionChange'],
+    } as unknown as IConfigService);
+    ix.stub(IProviderCatalogService, {
+      _serviceBrand: undefined,
+      get: () => ({
+        id: 'kimi-test',
+        aliases: [],
+        protocol: 'openai',
+        spec: {
+          provider: 'stub',
+          name: 'stub',
+          capability: {},
+          thinking: { alwaysThinking: false },
+          maxContextSize: 1_000,
+        },
+        endpoint: { headers: {} },
+      }),
+    } as unknown as IProviderCatalogService);
+
+    const svc = ix.get(IAgentLifecycleService);
+    await svc.create({ agentId: 'main' });
+
+    expect(loopSetProfile).toHaveBeenCalledTimes(1);
+    expect(loopSetProfile).toHaveBeenCalledWith(expect.objectContaining({
+      profileName: DEFAULT_AGENT_PROFILE_NAME,
+      modelAlias: 'kimi-test',
+      systemPrompt: 'test system prompt',
+    }));
+    expect(loopReady).toHaveBeenCalledTimes(1);
+    expect(loopSetProfile.mock.invocationCallOrder[0]).toBeLessThan(loopReady.mock.invocationCallOrder[0]!);
+    releaseReady();
+  });
+
+  it('leaves a fresh main agent unbound when no default model is configured and skips default binding for subagents', async () => {
+    const svc = ix.get(IAgentLifecycleService);
+    await svc.create({ agentId: 'main' });
+    await svc.create({ agentId: 'agent-1' });
+
+    expect(loopSetProfile).not.toHaveBeenCalled();
+    expect(loopReady).toHaveBeenCalledTimes(2);
   });
 
   it('exposes the in-flight handle and joins it after bootstrap', async () => {

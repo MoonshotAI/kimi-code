@@ -168,6 +168,7 @@ export interface RunRecord {
   readonly setup: Readonly<Record<string, unknown>> | null;
   readonly disk: readonly DiskChange[] | null;
   readonly desktopShutdown?: RecordData['desktopShutdown'];
+  readonly desktopCommands?: number;
   readonly desktopCleanup?: CleanupRecord;
   readonly closing: { readonly ran: boolean; readonly problems: readonly string[] } | null;
   readonly failure: RecordFailure | null;
@@ -423,6 +424,7 @@ export function buildRecord(input: RecordInput): RunRecord {
     disk: data?.disk ?? null,
     closing: data?.closing ?? null,
     ...(data?.desktopShutdown ? { desktopShutdown: data.desktopShutdown } : {}),
+    ...(data?.desktopCommands ? { desktopCommands: data.desktopCommands } : {}),
     ...(data?.desktopCleanup ? { desktopCleanup: indexCleanup(data.desktopCleanup, reported) } : {}),
     failure: failureOf(input, steps, failureFrame, timelines),
     media: input.media,
@@ -449,6 +451,10 @@ export function recordProblems(record: RunRecord): string[] {
     if (step.endMs < step.startMs) problems.push(`step ${step.index} ends before it starts`);
   }
   if (record.attempt.status === 'passed') {
+    const commands = record.desktopCommands;
+    if (commands !== undefined && commands !== record.desktopShutdown?.flatMap(item => item.background ?? []).length) {
+      problems.push('Desktop background exit evidence is missing or duplicated');
+    }
     if (record.desktopCleanup) {
       for (const sample of record.desktopCleanup.samples) {
         if (sample.driverStep !== undefined && sample.step === undefined) problems.push(`Desktop action ${sample.driverStep} has no report step`);
@@ -462,6 +468,15 @@ export function recordProblems(record: RunRecord): string[] {
       if (shutdown.exitCode !== 0 || shutdown.exitMs === null) problems.push(`Desktop launch ${shutdown.launch} has no clean exit`);
       if (shutdown.context === 'rejected') problems.push(`Desktop launch ${shutdown.launch} reported a rejected close`);
       if (shutdown.context === 'pending' && shutdown.pipesReleasedMs === null) problems.push(`Desktop launch ${shutdown.launch} has no verified close or pipe release`);
+      for (const command of shutdown.background ?? []) {
+        const { pid, started, releasedAfterExitMs: released, verifiedAfterExitMs: verified } = command;
+        if (shutdown.context !== 'fulfilled' || shutdown.pipesReleasedMs !== null ||
+          !pid || !Number.isSafeInteger(pid) || pid < 1 || !started || started === '0' ||
+          command.exitCode !== 0 || released === null || verified === null ||
+          !Number.isFinite(released) || !Number.isFinite(verified) || released < 0 || verified < released) {
+          problems.push(`Desktop launch ${shutdown.launch} has an unverified background exit`);
+        }
+      }
     }
   }
   if (FAILED.has(record.attempt.status) && record.failure === null) problems.push('the attempt failed but the record has no failure');
@@ -536,6 +551,9 @@ export function renderMarkdown(record: RunRecord): string {
       `- 进程退出 ${ms(shutdown.exitMs)}，退出码 ${shutdown.exitCode ?? '—'}，信号 ${shutdown.signal ?? '—'}`,
       `- 子进程 close 事件 ${ms(shutdown.processCloseMs)}，兜底释放管道 ${ms(shutdown.pipesReleasedMs)}`,
       `- Playwright 关闭${context}`);
+    for (const command of shutdown.background ?? []) {
+      lines.push(`- 后台脚本 PID ${command.pid ?? '—'}，退出码 ${command.exitCode ?? '—'}。主进程退出后 ${ms(command.releasedAfterExitMs)} 解除等待，${ms(command.verifiedAfterExitMs)} 核实进程退出。`);
+    }
   }
   if (record.desktopCleanup) {
     const { home, pending, samples, firstFailure } = record.desktopCleanup;

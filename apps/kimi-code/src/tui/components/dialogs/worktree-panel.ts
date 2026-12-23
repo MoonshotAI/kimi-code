@@ -29,13 +29,19 @@ import { abbreviateHome } from '#/utils/paths';
 
 import {
   blankRow,
+  choiceLine,
   fadeUnlessFocused,
   indented,
+  multiLine,
+  PointerPressTracker,
   ruledFoot,
   ruledHead,
+  showChoice,
+  showText,
   singleLine,
   span,
 } from './dialog-elements';
+import { KeyHints } from './key-hints';
 import { truncatePathLeft } from './session-picker';
 
 export type WorktreePanelRow =
@@ -94,7 +100,7 @@ export function suggestWorktreeName(query: string): string | undefined {
 interface HeadElements {
   readonly box: Box;
   readonly searchHint: Span;
-  readonly hint: TextBlock;
+  readonly hint: KeyHints;
   readonly notice: Box;
   readonly search: Box;
   readonly query: Span;
@@ -107,15 +113,39 @@ interface FootElements {
   readonly count: TextBlock;
 }
 
+interface BodyRowElements {
+  readonly element: Box;
+  readonly nameCell: TextBlock;
+  readonly pointer: Span;
+  readonly label: Span;
+  readonly sideCell: TextBlock;
+  readonly tagSpan: Span;
+  readonly currentSpan: Span;
+  index: number;
+}
+
+interface BodyElements {
+  readonly box: Box;
+  readonly emptyNodes: readonly Box[];
+  readonly emptyHeading: TextBlock;
+  readonly createCta: Span;
+  readonly rows: BodyRowElements[];
+  mode: 'none' | 'empty' | 'rows';
+  shownCount: number;
+}
+
 export class WorktreePanelComponent extends DockSection implements Focusable {
   private readonly list: SearchableList<WorktreePanelRow>;
   private readonly shownAt = Date.now();
+  private readonly press = new PointerPressTracker();
   private totalRows: number;
   private notice: WorktreePanelNotice | undefined;
   private rowRegions: readonly MouseRowRegion[] = [];
   private emptyCreateRow: MouseRowRegion | undefined;
   private isFocused = false;
   private head: HeadElements | undefined;
+  private body: BodyElements | undefined;
+  private bodyWidth = 0;
   private foot: FootElements | undefined;
 
   constructor(private readonly opts: WorktreePanelOptions) {
@@ -151,6 +181,7 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
   }
 
   handleInput(data: string): void {
+    this.press.clearWheelSync();
     this.applyInput(data);
     this.updateParts();
   }
@@ -214,10 +245,21 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
     }
   }
 
+  override consumeOverflowChange(): boolean {
+    let changed = super.consumeOverflowChange();
+    const width = this.body?.box.getBoundingClientRect().width ?? 0;
+    if (width > 0 && width !== this.bodyWidth) {
+      this.bodyWidth = width;
+      this.updateParts();
+      changed = true;
+    }
+    return changed;
+  }
+
   protected override partElement(part: DockPart): (() => Box) | undefined {
     if (part === 'head') return () => this.headElement();
-    if (part === 'foot') return () => this.footElement();
-    return undefined;
+    if (part === 'body') return () => this.bodyElement();
+    return () => this.footElement();
   }
 
   protected override handlePartMouse(part: DockPart, event: TuiMouseEvent): TuiMouseEventResult | undefined {
@@ -228,6 +270,7 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
 
   private partMouse(part: DockPart, event: TuiMouseEvent): TuiMouseEventResult | undefined {
     if (!this.focused) return focusOnUnfocusedMouse(event);
+    if (this.body?.box.isConnected === true) return undefined;
     if (part !== 'body') return undefined;
     if (this.emptyCreateRow !== undefined) {
       return handleSelectableListMouse({
@@ -262,17 +305,90 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
       span(`  ${this.opts.repoName}`, { color: themeColor('textMuted') }),
       searchHint,
     );
-    const hint = singleLine('', { color: themeColor('textMuted') });
+    const hint = new KeyHints('textMuted', { paddingLeft: 1 });
     const query = span('', { color: themeColor('text') });
     const searchLine = singleLine('');
     searchLine.append(span('Search: ', { color: themeColor('primary') }), query);
     const search = indented(1, searchLine);
     const notice = new Box();
     const box = ruledHead();
-    box.append(indented(1, title), indented(1, hint), notice, blankRow(), search);
+    box.append(indented(1, title), hint.element, notice, blankRow(), search);
     this.head = { box, searchHint, hint, notice, search, query, shownNotice: undefined };
     this.updateParts();
     return box;
+  }
+
+  private bodyElement(): Box {
+    const box = new Box();
+    this.press.watch(box);
+    const emptyHeading = singleLine('', { color: themeColor('textMuted') });
+    const createCta = span('', { color: themeColor('primary'), bold: true });
+    const createRow = singleLine('');
+    createRow.append(
+      span(`  ${SELECT_POINTER} `, { color: themeColor('primary'), userSelect: 'none' }),
+      createCta,
+      span('  from HEAD', { color: themeColor('textMuted') }),
+    );
+    this.press.bind(createRow, {
+      active: () => this.focused,
+      selectOnHover: () => false,
+      shownAt: this.shownAt,
+      select: () => {},
+      activate: () => {
+        this.opts.onNew(suggestWorktreeName(this.list.view().query));
+        this.updateParts();
+      },
+    });
+    const createBox = new Box();
+    createBox.append(createRow);
+    this.body = {
+      box,
+      emptyNodes: [indented(2, emptyHeading), blankRow(), createBox],
+      emptyHeading,
+      createCta,
+      rows: [],
+      mode: 'none',
+      shownCount: 0,
+    };
+    this.updateParts();
+    return box;
+  }
+
+  private createBodyRow(): BodyRowElements {
+    const { line: nameCell, pointer, label } = choiceLine('');
+    nameCell.style.flexShrink = 0;
+    const tagSpan = span('', {});
+    const currentSpan = span('', { color: themeColor('success'), userSelect: 'none' });
+    const sideCell = singleLine('', { flexBasis: 0, flexGrow: 1 });
+    sideCell.append(tagSpan, currentSpan);
+    const element = new Box();
+    Object.assign(element.style, { flexDirection: 'row', gap: 2 });
+    element.append(nameCell, sideCell);
+    const item: BodyRowElements = {
+      element,
+      nameCell,
+      pointer,
+      label,
+      sideCell,
+      tagSpan,
+      currentSpan,
+      index: 0,
+    };
+    this.press.bind(element, {
+      active: () => this.focused,
+      shownAt: this.shownAt,
+      select: () => {
+        if (this.selectIndex(item.index)) this.updateParts();
+      },
+      activate: () => {
+        const row = this.list.view().items[item.index];
+        if (row !== undefined) {
+          this.open(row);
+          this.updateParts();
+        }
+      },
+    });
+    return item;
   }
 
   private footElement(): Box {
@@ -293,12 +409,12 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
   }
 
   private updateParts(): void {
-    const { head, foot } = this;
-    if (head === undefined && foot === undefined) return;
+    const { head, body, foot } = this;
+    if (head === undefined && body === undefined && foot === undefined) return;
     const view = this.list.view();
     if (head !== undefined) {
       head.searchHint.hidden = view.query.length > 0;
-      head.hint.textContent = hintText(view.query);
+      head.hint.text = hintText(view.query);
       head.search.hidden = view.query.length === 0;
       head.query.textContent = view.query;
       if (head.shownNotice !== this.notice) {
@@ -307,6 +423,9 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
       }
       fadeUnlessFocused(head.box, this.focused);
     }
+    if (body !== undefined) {
+      this.syncBody(body, view);
+    }
     if (foot !== undefined) {
       const count = this.counterText(view);
       foot.count.textContent = count;
@@ -314,6 +433,64 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
       foot.status.hidden = count === '' && view.items[view.selectedIndex] === undefined;
       fadeUnlessFocused(foot.box, this.focused);
     }
+  }
+
+  private syncBody(
+    body: BodyElements,
+    view: ReturnType<SearchableList<WorktreePanelRow>['view']>,
+  ): void {
+    const startIndex = this.layout === undefined ? view.page.start : 0;
+    const rows =
+      this.layout === undefined ? view.items.slice(view.page.start, view.page.end) : view.items;
+    if (rows.length === 0) {
+      showText(
+        body.emptyHeading,
+        view.query.trim().length > 0 ? 'No matches' : 'No worktrees yet.',
+      );
+      const suggested = suggestWorktreeName(view.query);
+      showText(
+        body.createCta,
+        suggested === undefined ? '+ Create new worktree' : `+ Create "${suggested}"`,
+      );
+      if (body.mode !== 'empty') {
+        body.mode = 'empty';
+        body.shownCount = 0;
+        body.box.replaceChildren(...body.emptyNodes);
+      }
+      fadeUnlessFocused(body.box, this.focused);
+      return;
+    }
+    while (body.rows.length < rows.length) body.rows.push(this.createBodyRow());
+    const measuredWidth = this.bodyWidth > 0 ? this.bodyWidth : body.box.getBoundingClientRect().width;
+    const nameWidth = measureNameWidth(
+      rows,
+      this.opts.repoName,
+      measuredWidth > 0 ? measuredWidth : Number.MAX_SAFE_INTEGER,
+    );
+    rows.forEach((row, offset) => {
+      const item = body.rows[offset]!;
+      const index = startIndex + offset;
+      const selected = index === view.selectedIndex;
+      item.index = index;
+      item.nameCell.style.width = 4 + nameWidth;
+      showText(item.label, rowName(row, this.opts.repoName));
+      showChoice(item.pointer, item.label, selected);
+      const tag = rowSideTag(row);
+      showText(item.tagSpan, tag?.text ?? '');
+      if (tag !== undefined) item.tagSpan.style.color = themeColor(tag.tone);
+      showText(
+        item.currentSpan,
+        row.current ? (tag === undefined ? CURRENT_MARK : ` ${CURRENT_MARK}`) : '',
+      );
+      item.sideCell.hidden = tag === undefined && !row.current;
+      item.sideCell.style.userSelect = tag === undefined ? 'none' : undefined;
+    });
+    if (body.mode !== 'rows' || body.shownCount !== rows.length) {
+      body.mode = 'rows';
+      body.shownCount = rows.length;
+      body.box.replaceChildren(...body.rows.slice(0, rows.length).map((item) => item.element));
+    }
+    fadeUnlessFocused(body.box, this.focused);
   }
 
   private selectedPathLine(width: number): string {
@@ -433,6 +610,18 @@ export class WorktreePanelComponent extends DockSection implements Focusable {
   private ensureSelectedVisible(): void {
     if (this.layout === undefined) return;
     const selected = this.list.view().selectedIndex;
+    if (this.body?.box.isConnected === true) {
+      this.updateParts();
+      if (this.body.mode === 'rows') {
+        const item = this.body.rows
+          .slice(0, this.body.shownCount)
+          .find((entry) => entry.index === selected);
+        if (item !== undefined) {
+          this.ensureBodyElementVisible(item.element);
+          return;
+        }
+      }
+    }
     const region = this.rowRegions.find((item) => item.index === selected);
     if (region !== undefined) {
       this.ensureBodyVisible(region.start, region.end);
@@ -473,7 +662,7 @@ function noticeRows(notice: WorktreePanelNotice | undefined): Box[] {
   if (notice === undefined) return [];
   return notice.text
     .split('\n')
-    .map((line) => (line === '' ? blankRow() : indented(1, singleLine(line, { color: themeColor(notice.tone) }))));
+    .map((line) => (line === '' ? blankRow() : indented(1, multiLine(line, { color: themeColor(notice.tone) }))));
 }
 
 function rowName(row: WorktreePanelRow, repoName: string): string {

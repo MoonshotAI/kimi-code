@@ -12,6 +12,8 @@ import { stubLoopWithHooks } from '../../../../agent/loop/stubs';
 import { AgentToolContribution, type AgentToolContribution as AgentToolContributionRecord } from '#/agent/toolRegistry/toolContribution';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
+import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
+import { stubToolExecutorEvents } from '../../../../agent/toolExecutor/stubs';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
@@ -26,6 +28,7 @@ import {
 import type { ExecutableTool as CoreExecutableTool } from '@moonshot-ai/core/tool/types';
 import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
 import {
+  prepareNativeTool,
   runNativeTool,
   type NativeToolRunResult,
   type TestNativeToolContext,
@@ -335,6 +338,7 @@ describe('GrepTool', () => {
             isToolActiveForDisclosure: () => true,
           });
           reg.define(IAgentToolRegistryService, AgentToolRegistryService);
+          reg.defineInstance(IAgentToolExecutorService, stubToolExecutorEvents().executor);
           reg.define(IAgentToolActivationService, AgentToolActivationService);
           reg.defineInstance(ISessionToolPolicyGate, {
             _serviceBrand: undefined,
@@ -486,6 +490,15 @@ describe('GrepTool', () => {
     expect(toolContentString(countResult)).toBe(
       ['Found 2 total occurrences across 1 file.', '/extra/pkg/b.ts:2'].join('\n'),
     );
+  });
+
+  it('applies a permission rule to the pattern that the model searches for', async () => {
+    const tool = new GrepTool(createFakeKaos(), workspace);
+    const preparation = await prepareNativeTool(tool, { pattern: 'TODO: later' });
+    if (preparation === undefined) throw new TypeError('expected runnable preparation');
+
+    expect(preparation.prepared.matchesRule?.('TODO*')).toBe(true);
+    expect(preparation.prepared.matchesRule?.('FIXME*')).toBe(false);
   });
 
   it('returns an explicit non-sensitive message when ripgrep finds no matches', async () => {
@@ -1188,6 +1201,78 @@ describe('GrepTool', () => {
     expect(result.output).toContain('c.ts:3:hit');
     expect(result.output).not.toContain('a.ts:1:hit');
     expect(result.output).toContain('Use offset=3 to see more');
+  });
+
+  it.each(['files_with_matches', 'content', 'count_matches'] as const)(
+    'pages through every file exactly once in %s mode when ripgrep changes its output order',
+    async (output_mode) => {
+      const files = Array.from({ length: 12 }, (_, index) => `/workspace/src/f${String(index)}.ts`);
+      const orders = [files, files.toReversed(), [...files.slice(5), ...files.slice(0, 5)]];
+      const render = (path: string): string =>
+        output_mode === 'files_with_matches'
+          ? nullRecord(path)
+          : output_mode === 'count_matches'
+            ? `${nullRecord(path, '2')}\n`
+            : `${nullRecord(path, '3:hit')}\n${nullRecord(path, '9:hit')}\n`;
+      const exec = vi.fn();
+      for (const order of orders) {
+        exec.mockResolvedValueOnce(processWithOutput(order.map(render).join('')));
+      }
+      const tool = new GrepTool(createFakeKaos({ exec, stat: async () => statResult(1) }), {
+        workspaceDir: '/workspace',
+        additionalDirs: [],
+      });
+
+      const pageSize = output_mode === 'content' ? 8 : 4;
+      const seen: string[] = [];
+      for (const page of [0, 1, 2]) {
+        const result = await executeTool(
+          tool,
+          context({ pattern: 'hit', output_mode, head_limit: pageSize, offset: page * pageSize }),
+        );
+        seen.push(...toolContentString(result).split('\n').filter((line) => line.startsWith('src/')));
+      }
+
+      const expected = files.map((path) => path.slice('/workspace/'.length));
+      expect(seen).toEqual(
+        output_mode === 'files_with_matches'
+          ? expected
+          : output_mode === 'count_matches'
+            ? expected.map((path) => `${path}:2`)
+            : expected.flatMap((path) => [`${path}:3:hit`, `${path}:9:hit`]),
+      );
+    },
+  );
+
+  it('keeps context groups with their file when it orders content by path', async () => {
+    const stdout = [
+      nullRecord('/workspace/src/b.ts', '1:hit'),
+      nullRecord('/workspace/src/b.ts', '2-after'),
+      '--',
+      nullRecord('/workspace/src/b.ts', '8:hit'),
+      '--',
+      nullRecord('/workspace/src/a.ts', '4-before'),
+      nullRecord('/workspace/src/a.ts', '5:hit'),
+      '',
+    ].join('\n');
+    const tool = new GrepTool(
+      createFakeKaos({ exec: vi.fn().mockResolvedValue(processWithOutput(stdout)) }),
+      { workspaceDir: '/workspace', additionalDirs: [] },
+    );
+
+    const result = await executeTool(tool, context({ pattern: 'hit', output_mode: 'content', '-C': 1 }));
+
+    expect(toolContentString(result)).toBe(
+      [
+        'src/a.ts-4-before',
+        'src/a.ts:5:hit',
+        '--',
+        'src/b.ts:1:hit',
+        'src/b.ts-2-after',
+        '--',
+        'src/b.ts:8:hit',
+      ].join('\n'),
+    );
   });
 
   it('limits grep output to 250 lines by default', async () => {

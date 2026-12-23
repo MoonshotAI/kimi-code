@@ -312,6 +312,50 @@ if (process.argv.some((arg) => arg.includes('--probe'))) process.stdout.write('x
     }),
   );
 
+  it.each(['\n', ''])('names the version of a host that is too old to connect to when its answer ends with %j', (ending) =>
+    withFakeSsh(
+      `process.stdout.write(${JSON.stringify(`__KIMI_ENSURE_DAEMON__${JSON.stringify({ protocol: HOST_PROTOCOL_VERSION - 1, api_level: HOST_API_LEVEL, version: '0.39.0' })}${ending}`)});`,
+      async (ssh) => {
+        const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
+        try {
+          await expect(bridge.connect()).rejects.toMatchObject({ failure: 'executor_outdated', remoteVersion: '0.39.0' });
+          expect(bridge).toMatchObject({ status: 'disconnected', failure: 'executor_outdated', remoteVersion: '0.39.0' });
+          expect(bridge.session).toBeUndefined();
+        } finally {
+          bridge.dispose();
+        }
+      },
+    ),
+  );
+
+  it('says that the connection timed out when the host accepts it and then stays silent', () =>
+    withFakeSsh('setInterval(() => {}, 2 ** 30);', async (ssh) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
+      try {
+        const answers = [bridge.connect(), bridge.probe()].map((attempt) => attempt.catch((error: unknown) => error));
+        await vi.advanceTimersByTimeAsync(60_000);
+        for (const answer of await Promise.all(answers)) {
+          expect(answer).toMatchObject({ failure: 'connect_timeout', message: 'ssh timed out' });
+        }
+      } finally {
+        bridge.dispose();
+        vi.useRealTimers();
+      }
+    }),
+  );
+
+  it('names the ssh program that could not be started', async () => {
+    const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: '/missing/ssh' });
+    try {
+      const failure = { failure: 'unknown', message: 'spawn /missing/ssh ENOENT' };
+      await expect(bridge.probe()).rejects.toMatchObject(failure);
+      await expect(bridge.connect()).rejects.toMatchObject(failure);
+    } finally {
+      bridge.dispose();
+    }
+  });
+
   it('kills a bootstrap ssh when disposed before it finishes', () =>
     withFakeSsh(
       (dir) => `
@@ -861,6 +905,26 @@ describe('host HTTP session', () => {
     const pending = session.request({ method: 'GET', path: '/held', headers: {} });
     stream.destroy();
     await expect(pending).rejects.toMatchObject({ failure: 'unavailable' });
+  });
+
+  it('sends nothing to the host for a request that is already cancelled, too large or made after the connection ended', async () => {
+    const written: string[] = [];
+    const session = new StdioHostSession(new Duplex({
+      read() {},
+      write(chunk, _encoding, callback) {
+        written.push(String(chunk));
+        callback();
+      },
+    }));
+    const request = { method: 'POST', path: '/upload', headers: {} };
+    await expect(session.request({ ...request, signal: AbortSignal.abort() })).rejects.toMatchObject({ failure: 'cancelled' });
+    await expect(session.request({ ...request, body: Buffer.alloc(HOST_RPC_MAX_BODY_BYTES + 1) })).rejects.toMatchObject({
+      failure: 'body_too_large',
+      message: `HTTP body exceeds the ${String(HOST_RPC_MAX_BODY_BYTES)} byte host proxy limit`,
+    });
+    session.close();
+    await expect(session.request(request)).rejects.toMatchObject({ failure: 'unavailable', message: 'host session is closed' });
+    expect(written).toEqual([]);
   });
 
   it('rejects concurrent in-flight requests without uncaught EPIPE when ssh exits mid-write', () =>

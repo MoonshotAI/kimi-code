@@ -7,8 +7,8 @@
 ## 怎么读一个场景
 
 - **标题就是行为。** `scenario()` 的第一个参数用英文写一个用户行为，文件名是它的缩写。
-- **本体里的断言只是一部分。** 收尾时还有几项每个场景都查、不写在本体里的检查：工作区快照（没声明的磁盘改动算失败）、`model.verify()`（剧本用完、没有多出的请求）、缓存账本（请求要延续前一个，见 [`scenarios/cache/README.md`](scenarios/cache/README.md)）、产品空闲且能正常退出、退出后它拉起的进程都退出了（重启前的关闭也查）、除了假模型不连别的地址。驱动的动作本身也带检查，例如 Desktop 和 Web 的 `steer()` 会查输入框附近的像素间距（见 [`scenarios/layout/README.md`](scenarios/layout/README.md)）。
-- **哪些面不跑写在代码里。** `except`、`onlyOn`、`exceptVariants`、`exceptPlatforms` 都带理由，README 只在理由属于「现状」时提一句。
+- **本体里的断言只是一部分。** 收尾时还有几项每个场景都查、不写在本体里的检查：工作区快照（没声明的磁盘改动算失败）、`model.verify()`（剧本用完、没有多出的请求）、缓存账本（请求要延续前一个，见 [`scenarios/cache/README.md`](scenarios/cache/README.md)）、产品空闲且能正常退出、Web 的画面过程（见[下文](#画面过程检查)）、退出后它拉起的进程都退出了（重启前的关闭也查）、除了假模型不连别的地址。驱动的动作本身也带检查，例如 Desktop 和 Web 的 `steer()` 会查输入框附近的像素间距（见 [`scenarios/layout/README.md`](scenarios/layout/README.md)）。
+- **哪些面不跑写在代码里。** `except`、`onlyOn`、`exceptVariants`、`exceptPlatforms` 都带理由，README 只在理由属于「现状」时提一句。只在 TUI 新全屏渲染器上成立的场景列在 `playwright.config.ts` 的 `NEW_RENDERER_ONLY`，其他 TUI 工程不跑。
 
 ## 会话归属、外部服务和剪贴板
 
@@ -17,6 +17,8 @@
 Desktop 连接独立服务和导入 CLI 会话都需要 CLI 构建产物。令牌场景还需要 Chromium，先通过本机 Web 界面创建项目，再让 Desktop 从独立的空目录连接。CI 的 Desktop 分片和夜间复跑任务会准备这些依赖。
 
 带 `clipboard` 或 `windowsClipboard` 的操作会使用系统剪贴板，只在 GitHub 托管的临时机器上运行。本地和自托管机器跳过这些用例，避免读写个人剪贴板。窗口内的复制粘贴在同一台机器上串行执行。Windows 终端在独立的作业里粘贴夹具图片，退出后清空该剪贴板。成功粘贴 PNG 后，收尾检查按本次请求中的引用读取实际上传的图片，解码后核对尺寸和像素，不依赖文件名或编码后的 PNG 字节是否相同。
+
+终端里用鼠标拖选，产品默认会马上复制，覆盖本机的系统剪贴板。这类用例带 `copyOnSelect: false`，产品改为只在按 Ctrl+C 时复制；没有这个选项，`selectInComposer` 拒绝拖动鼠标。驱动按 Ctrl+C 之前先取消选中，所以本机也能跑。
 
 ## 失败时先看哪一步
 
@@ -34,6 +36,24 @@ Desktop 连接独立服务和导入 CLI 会话都需要 CLI 构建产物。令�
 
 `approval-sync.spec.ts` 对单次批准、会话批准和拒绝各验证两种顺序。第二页点击后立即关原页，或等原页关闭后才移除第二页的按钮。只有一次真实点击、原卡未变、原页在确认期间关闭且第二页仍在，驱动又在等待原卡隐藏时因页面关闭或元素失联而拒绝，才算验证成功。换卡、多次点击和非预期关闭原因分别检查。关页本身不能证明决定已同步，真实场景仍检查两页回复、工具和文件。
 
+## 画面过程检查
+
+每个 Web 场景运行时，`PageObserver` 在页面画完每一帧后读一次对话区，收尾时按下面几条规则检查。场景不用写任何东西。任何一条不符合，场景就失败，报错里带出事前几帧，附件 `web-frames` 里有最近的全部帧。
+
+| 规则 | 不允许出现的画面 |
+|---|---|
+| `blank` | 对话区显示过内容，之后同一会话里一帧什么都没有 |
+| `message-gone` | 用户的消息显示过，之后哪里都找不到：不在对话里，不在排队里，也没有退回输入框。用户自己撤销的，或还没开始回答就被用户停止的，不算 |
+| `message-nowhere` | 在已有内容的会话里，消息离开了输入框，页面已经说在处理，但对话和排队区都没有它 |
+| `jump` | 停在底部时，屏幕上的消息大小没变，却整体往下跳，或者换成了更早的消息 |
+| `flicker` | 已经结束的回复自己变高变矮，又回到原来的高度 |
+| `restless` | 页面每画完一帧就又改一次布局，连续几十帧停不下来 |
+
+- **只看顺序，不看用了多久。** 机器慢只会漏看，不会凭空报错。画完之后又变过的帧不用来判错。
+- **不判断的情况。** 切换会话和刷新之后重新开始算。对话框盖住对话区时不判断。用户在对话区里点击、滚动之后，位置和高度重新开始算。
+- **看不到的情况。** 颜色和透明度的变化、侧栏和右侧面板、正在输出的回复自己收起又展开、新会话第一条消息出现之前的等待。Desktop 还没有接入。
+- **红了先看帧记录。** 先当产品问题查。不要给单个场景加豁免。规则真的看错了，改 `surfaces/page-rules.ts`，并在 `surfaces/web-picture.spec.ts` 补一个正例。
+
 ## 三类断言：什么时候能改
 
 每个目录的 README 在「改动须知」一列里，把不显而易见的断言归到这三类：
@@ -41,7 +61,7 @@ Desktop 连接独立服务和导入 CLI 会话都需要 CLI 构建产物。令�
 | 类 | 是什么 | 能不能改 |
 |---|---|---|
 | 契约 | 来自修过的 bug、负责人的决定、已发布的行为，或者发给模型的文字（工具结果、提醒的原文就是提示词） | 改了就是改产品行为。PR 里写明为什么改、谁同意的，由维护者确认；不能为了让自己的改动通过而改 |
-| 现状 | 产品目前的做法或已登记的缺口，例如 `except` 理由以 `Product gap` 开头的、某个面暂时没有的功能、界面上的措辞和间距 | 产品有意改变这项行为时，在同一个 PR 里同步改断言，并写进 PR 的行为变化表 |
+| 现状 | 产品目前的做法或已登记的缺口，例如 `except` 理由以 `Product gap` 开头的、某个面暂时没有的功能、界面上的措辞和间距 | 产品有意改变这项行为时，在同一个 PR 里同步改断言，并写进 PR 的“产品行为变更”一节 |
 | 造景 | 只为把场景造出来的取值：重试次数上限、退避秒数、文件内容、示例文案 | 随便改，只要场景仍然在测同一件事 |
 
 一条断言没写在「改动须知」里，就按契约对待。拿不准时先问，不要先改。
@@ -64,6 +84,7 @@ Desktop 连接独立服务和导入 CLI 会话都需要 CLI 构建产物。令�
 | [`browser/`](scenarios/browser/README.md) | 用户接管后 agent 的下一步被拒绝，工作区外文件上传须经用户批准，拒绝时页面收不到文件 |
 | [`cache/`](scenarios/cache/README.md) | 用户操作之后，请求仍然延续 prompt 缓存前缀 |
 | [`changes/`](scenarios/changes/README.md) | 回复下的改动卡片和 Changes 视图列出的文件、每个文件的改动行和磁盘上一致，重启、撤销、提交之后跟着变 |
+| [`composer/`](scenarios/composer/README.md) | 在终端输入框里选中、删除、粘贴、写长草稿，光标在看得见的地方，发出去的就是改完的那段话 |
 | [`config/`](scenarios/config/README.md) | 用户配置在四个面上都生效，写错时不挡会话、看得到哪里错 |
 | [`conversation/`](scenarios/conversation/README.md) | 重启、压缩、撤销之后对话接得上，模型收到的上下文对 |
 | [`errors/`](scenarios/errors/README.md) | 模型服务出错时重试或明确失败，失败后能接着用 |
@@ -74,16 +95,19 @@ Desktop 连接独立服务和导入 CLI 会话都需要 CLI 构建产物。令�
 | [`layout/`](scenarios/layout/README.md) | 窄窗口里内容不丢、不重复 |
 | [`model/`](scenarios/model/README.md) | 切换的模型和思考强度进了请求 |
 | [`plugins/`](scenarios/plugins/README.md) | 从插件市场装的插件，它的技能在之后的新会话里给到模型，关掉、卸载之后不再给 |
+| [`panel/`](scenarios/panel/README.md) | 每个会话记得自己在右侧开着的文件，展开和还原面板不影响等待中的审批 |
 | [`plan/`](scenarios/plan/README.md) | 批准、修改、拒绝计划和选方案的结果跟用户的选择一致，计划模式该关就关、该留就留 |
+| [`providers/`](scenarios/providers/README.md) | 换成 Anthropic 或 Google 协议的模型后，带工具的对话、重启、压缩和中途换模型照常进行，发出的请求都被服务接受 |
 | [`question/`](scenarios/question/README.md) | 模型提问时用户的回答原样交给模型 |
 | [`sessions/`](scenarios/sessions/README.md) | 对一个会话的操作不影响其他会话 |
 | [`shell-mode/`](scenarios/shell-mode/README.md) | TUI 里用 `!` 运行的命令在工作区里执行，命令和输出随下一条消息到达模型，重启后还在 |
 | [`shell/`](scenarios/shell/README.md) | 命令只跑一次、输出和退出码交给模型，后台命令跑完会报告 |
-| [`sidebar/`](scenarios/sidebar/README.md) | 侧栏整理换了 Web 地址也还在 |
+| [`sidebar/`](scenarios/sidebar/README.md) | 在侧栏里新建、切换、改名、折叠、排序，打开的是选中的会话，做过的整理一直都在 |
 | [`startup/`](scenarios/startup/README.md) | MCP 服务、Kimi 账号服务一直不响应时，产品照样启动、答完消息、正常退出 |
 | [`terminal-panel/`](scenarios/terminal-panel/README.md) | Desktop 终端面板里的命令在工作区里跑，关掉还在跑程序的终端前先问，引用进消息的终端输出送到模型 |
 | [`terminal/`](scenarios/terminal/README.md) | TUI 退出后用户的终端正常 |
 | [`todos/`](scenarios/todos/README.md) | agent 记下的待办清单在各面上跟着更新，重启、撤销之后对得上，新会话里没有旧清单 |
+| [`tools/`](scenarios/tools/README.md) | 模型替用户上网查资料、定时提醒、临时加载工具：内容完整地交给模型，重启之后还在，删掉就不再触发 |
 | [`turn/`](scenarios/turn/README.md) | 回合进行中的停止、排队、插话，以及产品自己开的回合 |
 | [`workspace/`](scenarios/workspace/README.md) | 信任文件夹之后才读它的项目指令 |
 | [`worktrees/`](scenarios/worktrees/README.md) | 删除 worktree 之前说清会丢多少未提交的文件，取消时一个不丢，删掉之后主检出和两个会话都还在 |

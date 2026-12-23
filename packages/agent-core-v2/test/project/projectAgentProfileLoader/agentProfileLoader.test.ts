@@ -205,6 +205,7 @@ function pluginStub(
     onDidMutate: () => ({ dispose: () => {} }),
     withMcpServersSuspended: async (_id, task) => task(),
     listPlugins: async () => [],
+    pluginOrigin: () => undefined,
     installPlugin: async () => ({ id: '' }) as never,
     setPluginEnabled: async () => {},
     setPluginMcpServerEnabled: async () => {},

@@ -1,5 +1,11 @@
 # @moonshot-ai/kimi-code-sdk
 
+## 0.26.2
+
+### Patch Changes
+
+- [#6697](https://github.com/MoonshotAI/kimi-code/pull/6697) [`70f7d1a`](https://github.com/MoonshotAI/kimi-code/commit/70f7d1a9ae0c83b2eb538b88c39ec7363c1e8931) Thanks [@sailist](https://github.com/sailist)! - Bind the default main-agent profile during agent creation, warm up the startup barrier as soon as the agent scope is assembled, and await agent readiness before admitting prompts so a prompt accepted as a turn is never exposed in the queue while MCP connects.
+
 ## 0.26.1
 
 ### Patch Changes

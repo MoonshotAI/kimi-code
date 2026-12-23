@@ -15,6 +15,7 @@ interface ModelSwitchRule {
   from: string | string[];
   to: string | string[];
   session_type: 'old' | 'new' | 'all';
+  model_id?: string | string[];
   hint?: { en?: string; zh?: string };
   warning?: { en?: string; zh?: string };
 }
@@ -26,22 +27,21 @@ interface ModelSwitchConfirmConfig {
 
 const modelIdListSchema = z.union([z.string(), z.array(z.string()).min(1)]);
 
-const modelSwitchRuleSchema = z.object({
+const switchRuleEndpointsSchema = z.object({
   from: modelIdListSchema,
   to: modelIdListSchema,
+});
+
+const effortSwitchDescriptionSchema = z.object({
+  en: z.string().optional(),
+  zh: z.string().optional(),
+});
+
+const modelSwitchRuleSchema = switchRuleEndpointsSchema.extend({
   session_type: z.enum(['old', 'new', 'all']),
-  hint: z
-    .object({
-      en: z.string().optional(),
-      zh: z.string().optional(),
-    })
-    .optional(),
-  warning: z
-    .object({
-      en: z.string().optional(),
-      zh: z.string().optional(),
-    })
-    .optional(),
+  model_id: modelIdListSchema.optional(),
+  hint: effortSwitchDescriptionSchema.optional(),
+  warning: effortSwitchDescriptionSchema.optional(),
 });
 
 const modelSwitchConfirmConfigSchema = z.unknown().transform((raw): ModelSwitchConfirmConfig => {
@@ -67,11 +67,6 @@ interface EffortSwitchConfig {
   };
   confirm: ModelSwitchConfirmConfig;
 }
-
-const effortSwitchDescriptionSchema = z.object({
-  en: z.string().optional(),
-  zh: z.string().optional(),
-});
 
 function parseEffortDescriptions(raw: unknown): EffortSwitchConfig['descriptions'] {
   if (typeof raw !== 'object' || raw === null) return { enable: false, items: {} };

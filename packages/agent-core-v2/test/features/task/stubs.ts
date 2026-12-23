@@ -33,7 +33,7 @@ import {
 
 let bashTaskSequence = 0;
 let agentTaskSequence = 0;
-const TASK_TOOLS = ['TaskList', 'TaskOutput', 'TaskStop', 'WaitFor'];
+const TASK_TOOLS = ['TaskList', 'TaskOutput', 'TaskStop'];
 
 function ensureActiveTools(ctx: TestAgentContext, names: readonly string[]): void {
   const active = ctx.get(IAgentLoopService).data().activeToolNames;
@@ -254,6 +254,13 @@ export function createTaskChannel(
       const output = store.open(taskId);
       output.append(chunk);
       await output.flush();
+    },
+    writeTaskOutput: async (taskId, text) => {
+      if (persistence !== undefined) return persistence.writeTaskOutput(taskId, text);
+      const output = store.open(taskId);
+      output.append(text);
+      await output.flush();
+      return `/tmp/${taskId}/output.log`;
     },
     readTaskOutputSnapshot: async (taskId, maxPreviewBytes) => {
       if (persistence !== undefined) return persistence.readTaskOutputSnapshot(taskId, maxPreviewBytes);

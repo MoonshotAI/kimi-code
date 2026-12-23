@@ -32,7 +32,7 @@ const root = 'C:\\Kimi Code\\resources\\windows-bash';
 const bin = `${root}\\usr\\bin`;
 const bundledFile = (path: string) => path.includes('\\windows-bash\\');
 const standardTemp = win32.join(userInfo().homedir, 'AppData', 'Local', 'Temp');
-const stagedRoot = fileURLToPath(new URL('../../../resources-stage/windows-bash/', import.meta.url));
+const stagedRoot = fileURLToPath(new URL('../../resources-stage/windows-bash/', import.meta.url));
 const systemGit = 'C:\\Program Files\\Git\\cmd\\git.exe';
 
 describe('logWindowsBashSelection', () => {

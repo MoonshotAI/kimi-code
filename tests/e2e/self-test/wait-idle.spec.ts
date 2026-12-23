@@ -4,7 +4,7 @@ import { expect, selfTest, selfTestCase } from '../support/scenario';
 
 const QUESTION = 'Which database should we use?';
 const ASK = askUserQuestion({ questions: [{ question: QUESTION, header: 'Database', options: [{ label: 'Postgres' }, { label: 'SQLite' }], multi_select: false }] });
-const NO_QUEUE_ON_ACP = 'ACP has no way to send a message while a turn runs, so nothing ever waits in a queue there.';
+const NO_QUEUE_ON_ACP = 'ACP has no way to queue a message for the next turn while one runs, so nothing ever waits in a queue there.';
 
 selfTest('waitIdle', {
   positive: {
@@ -78,6 +78,13 @@ selfTest('waitIdle', {
     'returns once a command has finished, even though it left a process running in the background': {
       workspace: {
         'linger.sh': `here=$PWD
+if [ -s hold ] && [ "$#" -eq 0 ]; then
+  IFS= read -r owner < hold || exit 1
+  exec sh "$0" "$owner"
+fi
+if [ "$#" -eq 1 ]; then
+  trap 'code=$?; if [ -f hold ]; then code=1; fi; printf "%s %s\\n" "$1" "$code" > hold.exit' EXIT
+fi
 for tick in $(seq 1 300); do
   [ -d "$here" ] && [ -f hold ] || exit 0
   if [ ! -f answer ] && [ -s challenge ] && IFS= read -r token < challenge; then

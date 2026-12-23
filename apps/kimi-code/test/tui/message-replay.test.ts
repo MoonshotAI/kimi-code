@@ -1314,6 +1314,30 @@ describe('KimiTUI resume message replay', () => {
     expect(users[1]!.skillNames).toEqual(['review']);
   });
 
+  it('replays /init as its own user turn showing the full generation prompt', async () => {
+    const driver = await replayIntoDriver([
+      message('user', [{ type: 'text', text: 'first prompt' }], { origin: { kind: 'user' } }),
+      message('assistant', [{ type: 'text', text: 'first answer' }]),
+      message('user', [{ type: 'text', text: 'raw /init generation prompt' }], {
+        origin: { kind: 'user' },
+      }),
+      message('assistant', [{ type: 'text', text: 'AGENTS.md is written.' }]),
+    ]);
+
+    const entries = driver.state.transcriptEntries;
+    expect(entries.map((entry) => entry.content)).toEqual([
+      'first prompt',
+      'first answer',
+      'raw /init generation prompt',
+      'AGENTS.md is written.',
+    ]);
+    expect(entries[2]!.kind).toBe('user');
+    const assistants = entries.filter((entry) => entry.kind === 'assistant');
+    expect(assistants).toHaveLength(2);
+    expect(assistants[1]!.turnId).not.toBe(assistants[0]!.turnId);
+    expect(assistants[1]!.turnId).toBe(entries[2]!.turnId);
+  });
+
   it('records live user-slash skill activations without rendering a card', async () => {
     const driver = await makeDriver(makeSession([]));
 

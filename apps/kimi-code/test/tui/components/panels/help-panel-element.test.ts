@@ -93,6 +93,7 @@ describe('HelpPanelComponent on the new host', () => {
   });
 
   it('scrolls itself with the wheel, where the wheel went past the lines to the conversation', async () => {
+    expect('handleMouse' in panel(8)).toBe(false);
     const shown = await Promise.all(
       [false, true].map(async (asElements) => {
         const help = panel(8);

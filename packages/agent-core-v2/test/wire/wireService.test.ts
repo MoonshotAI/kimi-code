@@ -602,6 +602,8 @@ describe('WireService readJournal', () => {
       'garbage' as unknown as WireRecord,
       { type: 'metadata', protocol_version: WIRE_PROTOCOL_VERSION, created_at: 1 },
       42 as unknown as WireRecord,
+      null as unknown as WireRecord,
+      [] as unknown as WireRecord,
       { type: 'wire.test.ok', time: 3 },
     ];
     const stub = wireOverLog(recordingWireLog(seeded), 'malformed-lines');
@@ -615,15 +617,10 @@ describe('WireService readJournal', () => {
         { type: 'metadata', protocol_version: WIRE_PROTOCOL_VERSION, created_at: 1 },
         { type: 'wire.test.ok', time: 3 },
       ]);
-      expect(unexpected).toHaveLength(2);
-      expect(unexpected[0]).toMatchObject({
+      expect(unexpected).toEqual([0, 1, 2, 3].map((index) => expect.objectContaining({
         code: 'wire.unknown_record',
-        details: { type: undefined, index: 0 },
-      });
-      expect(unexpected[1]).toMatchObject({
-        code: 'wire.unknown_record',
-        details: { type: undefined, index: 1 },
-      });
+        details: { type: undefined, index },
+      })));
     } finally {
       resetUnexpectedErrorHandler();
     }

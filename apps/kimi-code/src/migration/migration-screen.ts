@@ -14,7 +14,7 @@ import {
   ElementDialog,
   indented,
   indentedLine,
-  rowRegions,
+  PointerPressTracker,
   ruledFrame,
   showChoice,
   showSpinner,
@@ -27,7 +27,7 @@ import {
 } from '#/tui/components/dialogs/dialog-elements';
 import type { ColorPalette } from '#/tui/theme/colors';
 import { currentTheme, type ColorToken } from '#/tui/theme';
-import { handleSelectableListMouse } from '#/tui/utils/mouse-hit-test';
+import { focusOnUnfocusedMouse } from '#/tui/utils/mouse-hit-test';
 import {
   resolveMigrationScope,
   runMigration as realRunMigration,
@@ -117,6 +117,7 @@ export class MigrationScreenComponent extends ElementDialog<ScreenElements> {
   private migrationFailed = false;
   private migrationFailureReason: string | undefined;
   private readonly shownAt = Date.now();
+  private readonly press = new PointerPressTracker();
 
   constructor(opts: MigrationScreenOptions) {
     super();
@@ -190,30 +191,10 @@ export class MigrationScreenComponent extends ElementDialog<ScreenElements> {
   }
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-    const body = this.elements?.body;
-    if (this.elements?.root.isConnected !== true || body?.kind !== 'ask') return undefined;
-    if (event.type === 'drag' || event.type === 'release') return undefined;
-    const result = handleSelectableListMouse({
-      event,
-      focused: this.focused,
-      shownAt: this.shownAt,
-      regions: rowRegions(
-        body.options.map((option) => option.line),
-        this.elements.root,
-        0,
-      ),
-      select: (index) => {
-        const changed = this.selectedIndex !== index;
-        this.selectedIndex = index;
-        return changed;
-      },
-      activate: (index) => {
-        const chosen = this.currentStep().options[index];
-        if (chosen !== undefined) this.advance(chosen.value);
-      },
-    });
-    this.updateElements();
-    return result;
+    if (this.elements?.root.isConnected === true && !this.focused) {
+      return focusOnUnfocusedMouse(event);
+    }
+    return undefined;
   }
 
   protected applyInput(data: string): void {
@@ -497,7 +478,9 @@ export class MigrationScreenComponent extends ElementDialog<ScreenElements> {
   }
 
   protected createElements(): ScreenElements {
-    return { root: ruledFrame(), phase: undefined, body: undefined };
+    const root = ruledFrame();
+    this.press.watch(root);
+    return { root, phase: undefined, body: undefined };
   }
 
   private rebuildElements(): void {
@@ -533,7 +516,29 @@ export class MigrationScreenComponent extends ElementDialog<ScreenElements> {
   private buildPhase(root: Box): AskElements | ProgressElements | undefined {
     if (this.phase === 'ask1' || this.phase === 'ask2') {
       const step = this.currentStep();
-      const options = step.options.map((option) => choiceLine(option.label));
+      const options = step.options.map((option, index) => {
+        const row = choiceLine(option.label);
+        this.press.bind(row.line, {
+          active: () => this.focused && (this.phase === 'ask1' || this.phase === 'ask2'),
+          shownAt: this.shownAt,
+          select: () => {
+            if (this.selectedIndex !== index) {
+              this.selectedIndex = index;
+              this.updateElements();
+              this.opts.requestRender?.();
+            }
+          },
+          activate: () => {
+            const chosen = this.currentStep().options[index];
+            if (chosen !== undefined) {
+              this.advance(chosen.value);
+              this.updateElements();
+              this.opts.requestRender?.();
+            }
+          },
+        });
+        return row;
+      });
       root.replaceChildren(
         titleRow('Migrate from kimi-cli', 'primary'),
         blankRow(),

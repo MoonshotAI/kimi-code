@@ -1,14 +1,25 @@
 import {
+  ANIMATION_FRAME_INTERVAL_MS,
+  resetCapabilitiesCache,
+  setCapabilities,
   Text,
   TuiDomScreen,
   type Component,
   type Terminal,
   type TuiMouseEvent,
 } from '@moonshot-ai/pi-tui';
-import { Box, DOM_ELEMENT, type DomComponent, renderElementToAnsiLines, TextBlock } from '@moonshot-ai/pi-tui/dom';
+import {
+  Box,
+  DOM_ELEMENT,
+  type DomComponent,
+  renderElementToAnsiLines,
+  TextBlock,
+  themeColor,
+  withAlpha,
+} from '@moonshot-ai/pi-tui/dom';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import chalk from 'chalk';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AssistantMessageComponent } from '#/tui/components/messages/assistant-message';
 import { ThinkingComponent } from '#/tui/components/messages/thinking';
@@ -16,14 +27,21 @@ import { ToolCallComponent } from '#/tui/components/messages/tool-call';
 import { UserMessageComponent } from '#/tui/components/messages/user-message';
 import { CHROME_GUTTER } from '#/tui/constant/rendering';
 import { createTUIState } from '#/tui/kimi-tui';
+import { currentTheme } from '#/tui/theme';
 import { mountFooter } from '#/tui/tui-state';
 import type { AppState } from '#/tui/types';
 import { beginScreenTakeover, endScreenTakeover } from '#/tui/utils/screen-takeover';
 import { markTranscriptComponent } from '#/tui/utils/transcript-component-metadata';
+import { TurnTimeline } from '#/tui/utils/turn-timeline';
 import { copyTextToClipboard } from '#/utils/clipboard/clipboard-text';
+import { openUrl } from '#/utils/open-url';
 
 vi.mock('#/utils/clipboard/clipboard-text', () => ({
   copyTextToClipboard: vi.fn(async () => 'osc52'),
+}));
+
+vi.mock('#/utils/open-url', () => ({
+  openUrl: vi.fn(),
 }));
 
 const WIDTH = 80;
@@ -917,5 +935,395 @@ describe('transcript elements on the DOM host', () => {
     expect(screenRows(vt).join('\n')).toContain('log line 29 streamed');
     expect(screenRows(vt).join('\n')).not.toContain('Jump to bottom');
     screen.stop();
+  });
+});
+
+type Cell = readonly [x: number, y: number];
+
+async function pointer(vt: VirtualTerminal, code: number, final: 'M' | 'm', [x, y]: Cell): Promise<void> {
+  vt.sendInput(`\u001B[<${String(code)};${String(x + 1)};${String(y + 1)}${final}`);
+  await vt.waitForRender();
+}
+
+function backgroundAt(vt: VirtualTerminal, [x, y]: Cell): string {
+  const cell = vt.getCell(x, y);
+  return `${String(cell.bgMode)}:${String(cell.bg)}`;
+}
+
+class Swatches implements DomComponent {
+  private readonly box = new Box();
+
+  constructor() {
+    for (const [label, alpha] of [['hovered swatch', 0.08], ['pressed swatch', 0.14]] as const) {
+      const block = new TextBlock(label);
+      block.style.backgroundColor = withAlpha(themeColor('text'), alpha);
+      this.box.append(block);
+    }
+  }
+
+  [DOM_ELEMENT](): Box {
+    return this.box;
+  }
+
+  render(width: number): string[] {
+    return renderElementToAnsiLines(this.box, width);
+  }
+
+  invalidate(): void {}
+}
+
+class LinkedFold implements Component {
+  expanded = false;
+
+  render(): string[] {
+    const link = '\u001B]8;;https://example.test/authorize\u001B\\the link\u001B]8;;\u001B\\';
+    return [`open ${link} to sign in`, 'second line of the item', ...(this.expanded ? ['shown when open'] : [])];
+  }
+
+  invalidate(): void {}
+
+  setExpanded(expanded: boolean): void {
+    this.expanded = expanded;
+  }
+
+  isExpanded(): boolean {
+    return this.expanded;
+  }
+
+  hasHiddenContent(): boolean {
+    return true;
+  }
+}
+
+function readTools(count: number): ToolCallComponent[] {
+  return Array.from({ length: count }, (_, index) =>
+    new ToolCallComponent(
+      { id: `read-${String(index)}`, name: 'Read', args: { path: `/work/r${String(index)}.ts` } },
+      { tool_call_id: `read-${String(index)}`, output: 'x', is_error: false },
+      undefined,
+      '/work',
+    ));
+}
+
+describe('pointer events in the transcript on the DOM host', () => {
+  let chalkLevel = chalk.level;
+
+  beforeEach(() => {
+    chalkLevel = chalk.level;
+    chalk.level = 3;
+    setCapabilities({ images: null, trueColor: true, hyperlinks: true });
+  });
+
+  afterEach(() => {
+    chalk.level = chalkLevel;
+    resetCapabilitiesCache();
+    currentTheme.setTerminalBackground(undefined);
+    vi.mocked(openUrl).mockClear();
+  });
+
+  async function mountGroup(): Promise<Awaited<ReturnType<typeof mount>>> {
+    const mounted = await mount();
+    const { state, vt, screen } = mounted;
+    hostTranscript(state);
+    state.transcriptContainer.setPresentationOptions({ fullscreen: true, toolCallDensity: 'compact', thinking: 'grouped' });
+    addUser(state, 'u1', 'read the files');
+    for (const tool of readTools(3)) state.transcriptContainer.addChild(tool);
+    state.transcriptContainer.addChild(new Swatches());
+    screen.renderNow();
+    await vt.flush();
+    return mounted;
+  }
+
+  it('lights a tool group row under the pointer as buttons do, darker while pressed, and folds and expands the group on click as before', async () => {
+    currentTheme.setTerminalBackground('#1E1E1E');
+    const { vt, screen } = await mountGroup();
+    vt.sendInput('\u001B]11;rgb:1e1e/1e1e/1e1e\u0007');
+    vt.sendInput('\u001B[?1;2c');
+    for (let frame = 0; frame < 3; frame++) await vt.waitForRender();
+    const hovered = backgroundAt(vt, [CHROME_GUTTER, rowOf(vt, 'hovered swatch')]);
+    const pressed = backgroundAt(vt, [CHROME_GUTTER, rowOf(vt, 'pressed swatch')]);
+    const title: Cell = [CHROME_GUTTER + 4, rowOf(vt, 'Read 3 files')];
+    const idle = backgroundAt(vt, title);
+    const user: Cell = [CHROME_GUTTER + 4, rowOf(vt, 'read the files')];
+    expect(new Set([hovered, pressed, idle]).size).toBe(3);
+
+    const looks: string[] = [];
+    await pointer(vt, 35, 'M', title);
+    looks.push(backgroundAt(vt, title), backgroundAt(vt, [WIDTH - CHROME_GUTTER - 1, title[1]]));
+    await pointer(vt, 0, 'M', title);
+    looks.push(backgroundAt(vt, title));
+    await pointer(vt, 0, 'm', title);
+    looks.push(backgroundAt(vt, title));
+    expect(looks).toEqual([hovered, hovered, pressed, hovered]);
+    expect(rowOf(vt, '├ Read r0.ts')).toBeGreaterThan(title[1]);
+
+    const member: Cell = [CHROME_GUTTER + 4, rowOf(vt, '├ Read r1.ts')];
+    await pointer(vt, 35, 'M', member);
+    expect([backgroundAt(vt, member), backgroundAt(vt, title)]).toEqual([hovered, idle]);
+    await pointer(vt, 35, 'M', user);
+    expect([backgroundAt(vt, member), backgroundAt(vt, title)]).toEqual([idle, idle]);
+
+    await pointer(vt, 35, 'M', title);
+    await pointer(vt, 0, 'M', title);
+    await pointer(vt, 0, 'm', title);
+    expect(rowOf(vt, '├ Read r0.ts')).toBe(-1);
+    expect(backgroundAt(vt, title)).toBe(hovered);
+    screen.stop();
+  });
+
+  it('draws no light under the pointer while the terminal background is unknown', async () => {
+    const { vt, screen } = await mountGroup();
+    const title: Cell = [CHROME_GUTTER + 4, rowOf(vt, 'Read 3 files')];
+    const idle = backgroundAt(vt, title);
+    await pointer(vt, 35, 'M', title);
+    const hovered = backgroundAt(vt, title);
+    await pointer(vt, 0, 'M', title);
+    expect([hovered, backgroundAt(vt, title)]).toEqual([idle, idle]);
+    screen.stop();
+  });
+
+  it('folds and expands items and groups on the click the document sends, even after a listener cancelled the press', async () => {
+    const { state, vt, screen } = await mountGroup();
+    const fold = new LinkedFold();
+    state.transcriptContainer.addChild(fold);
+    screen.renderNow();
+    await vt.flush();
+    screen.document.root.addEventListener('pointerdown', (event) => event.preventDefault(), { capture: true });
+
+    await click(vt, rowOf(vt, 'Read 3 files'), CHROME_GUTTER + 4);
+    expect(rowOf(vt, '├ Read r0.ts')).toBeGreaterThan(0);
+    await click(vt, rowOf(vt, 'second line of the item'), CHROME_GUTTER + 4);
+    expect(fold.expanded).toBe(true);
+    await click(vt, rowOf(vt, 'second line of the item'), 0);
+    expect(fold.expanded).toBe(false);
+    screen.stop();
+  });
+
+  it('keeps an item folded after a drag across it and after a click on a link in it, which opens the link', async () => {
+    const { state, vt, screen } = await mount();
+    const fold = new LinkedFold();
+    state.transcriptContainer.addChild(fold);
+    addBody(state, 'tail', 3);
+    screen.renderNow();
+    await vt.flush();
+    const row = rowOf(vt, 'second line of the item');
+
+    expect(await drag(vt, [CHROME_GUTTER + 2, row], [CHROME_GUTTER + 8, row])).toBe('cond li');
+    expect(fold.expanded).toBe(false);
+    await pointer(vt, 0, 'M', [CHROME_GUTTER + 2, row]);
+    await pointer(vt, 32, 'M', [CHROME_GUTTER + 6, row]);
+    await pointer(vt, 32, 'M', [CHROME_GUTTER + 2, row]);
+    await pointer(vt, 0, 'm', [CHROME_GUTTER + 2, row]);
+    expect(fold.expanded).toBe(false);
+
+    const link = rowOf(vt, 'the link');
+    await click(vt, link, screenRows(vt)[link]!.indexOf('the link') + 2);
+    expect(vi.mocked(openUrl).mock.calls).toEqual([['https://example.test/authorize']]);
+    expect(fold.expanded).toBe(false);
+
+    await click(vt, row, CHROME_GUTTER + 2);
+    expect(fold.expanded).toBe(true);
+    screen.stop();
+  });
+
+  it('keeps an item open on a double click that selects a word in it', async () => {
+    const { state, vt, screen } = await mount();
+    const fold = new LinkedFold();
+    state.transcriptContainer.addChild(fold);
+    addBody(state, 'tail', 3);
+    screen.renderNow();
+    await vt.flush();
+    const word: Cell = [CHROME_GUTTER + 3, rowOf(vt, 'second line of the item')];
+
+    const copied = vi.mocked(copyTextToClipboard);
+    copied.mockClear();
+    await click(vt, word[1], word[0]);
+    expect(fold.expanded).toBe(true);
+    expect(rowOf(vt, 'second line of the item')).toBe(word[1]);
+    await click(vt, word[1], word[0]);
+    expect(fold.expanded).toBe(true);
+    expect(copied.mock.calls.map(([text]) => text)).toEqual(['second']);
+    screen.stop();
+  });
+
+  it('keeps a tool group folded after a drag outside the transcript that returns directly to the pressed cell', async () => {
+    const { state, vt, screen } = await mount();
+    hostTranscript(state);
+    state.transcriptContainer.setPresentationOptions({ fullscreen: true, toolCallDensity: 'compact', thinking: 'grouped' });
+    addBody(state, 'lead', HEIGHT);
+    for (const tool of readTools(3)) state.transcriptContainer.addChild(tool);
+    screen.scrollToBottom();
+    screen.renderNow();
+    await vt.flush();
+
+    const titleRow = rowOf(vt, 'Read 3 files');
+    expect(titleRow).toBeGreaterThan(0);
+    const title: Cell = [CHROME_GUTTER + 4, titleRow];
+    await pointer(vt, 0, 'M', title);
+    await pointer(vt, 32, 'M', [title[0], HEIGHT - 1]);
+    await pointer(vt, 32, 'M', title);
+    await pointer(vt, 0, 'm', title);
+    expect(rowOf(vt, '├ Read r0.ts')).toBe(-1);
+    screen.stop();
+  });
+
+  it('keeps active requestAnimationFrame callbacks bounded across 40 live folded Thinking frames and drains to zero after finalize', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(100_000);
+    const state = createTUIState({
+      initialAppState: appState(),
+      startup: { continueLast: false, yolo: false, auto: false, plan: false },
+      tuiDom: true,
+    });
+    const vt = new VirtualTerminal(WIDTH, HEIGHT);
+    (state.ui as { terminal: Terminal }).terminal = vt;
+    mountFooter(state);
+    hostTranscript(state);
+    state.transcriptContainer.setPresentationOptions({
+      fullscreen: true,
+      toolCallDensity: 'compact',
+      thinking: 'grouped',
+    });
+
+    const screen = state.ui;
+    if (!(screen instanceof TuiDomScreen)) throw new Error('expected TuiDomScreen');
+
+    const activeHandles = new Set<number>();
+    const rawRequest = screen.requestAnimationFrame.bind(screen);
+    const rawCancel = screen.cancelAnimationFrame.bind(screen);
+    vi.spyOn(screen, 'requestAnimationFrame').mockImplementation((callback) => {
+      let handle = 0;
+      handle = rawRequest((time) => {
+        activeHandles.delete(handle);
+        callback(time);
+      });
+      activeHandles.add(handle);
+      return handle;
+    });
+    vi.spyOn(screen, 'cancelAnimationFrame').mockImplementation((handle) => {
+      activeHandles.delete(handle);
+      rawCancel(handle);
+    });
+
+    screen.start();
+    try {
+      const timeline = new TurnTimeline();
+      state.transcriptContainer.setTimeline(timeline);
+      timeline.turnStarted();
+
+      let fullText = 'Initial reasoning paragraph.\n\nStep 0 layout analysis.';
+      timeline.thinkingDelta(fullText);
+      const thinking = new ThinkingComponent(fullText, true, 'live', screen);
+      state.transcriptContainer.addChild(thinking);
+      screen.renderNow();
+
+      const countsPerTick: number[] = [];
+      for (let tick = 1; tick <= 40; tick++) {
+        const chunk =
+          tick % 4 === 0
+            ? `\n\nParagraph ${String(tick)} checking CJK 推敲 and width invariants.`
+            : ` clause_${String(tick)}`;
+        fullText += chunk;
+        timeline.thinkingDelta(chunk);
+        thinking.setText(fullText);
+        screen.requestRender();
+        vi.advanceTimersByTime(ANIMATION_FRAME_INTERVAL_MS);
+        countsPerTick.push(activeHandles.size);
+      }
+
+      expect(Math.max(...countsPerTick)).toBeLessThan(6);
+      expect(countsPerTick[39]).toBeLessThanOrEqual(countsPerTick[5]! + 1);
+
+      thinking.finalize({ known: true, ms: 4_800 });
+      timeline.turnEnded('completed');
+      screen.requestRender();
+      vi.advanceTimersByTime(2_500);
+
+      expect(activeHandles.size).toBe(0);
+    } finally {
+      screen.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it('lazily materializes folded grouped Thinking with CJK and Emoji on Ctrl+O and click expansion and copies cleanly', async () => {
+    const { state, vt, screen } = await mount();
+    try {
+      hostTranscript(state);
+      state.transcriptContainer.setPresentationOptions({
+        fullscreen: true,
+        toolCallDensity: 'compact',
+        thinking: 'grouped',
+      });
+      const timeline = new TurnTimeline();
+      state.transcriptContainer.setTimeline(timeline);
+      timeline.turnStarted();
+
+      const lines = [
+        '第一段推敲：检查折叠态惰性 DOM 构建边界。',
+        'Second line with Emoji 👨‍👩‍👧‍👦 and 🏳️‍🌈 flags.',
+        'Third line verifying middle content integrity.',
+        '第四段收尾：确认展开后完整渲染且无引导线污染。',
+      ];
+      let streamed = lines[0]!;
+      timeline.thinkingDelta(streamed);
+      const thinking = new ThinkingComponent(streamed, true, 'live', screen);
+      state.transcriptContainer.addChild(thinking);
+      screen.renderNow();
+      await vt.flush();
+
+      for (const nextLine of lines.slice(1)) {
+        const delta = `\n${nextLine}`;
+        streamed += delta;
+        timeline.thinkingDelta(delta);
+        thinking.setText(streamed);
+      }
+      thinking.finalize({ known: true, ms: 3_000 });
+      timeline.turnEnded('completed');
+      screen.renderNow();
+      await vt.flush();
+
+      expect(rowOf(vt, 'Thought for 3s')).toBeGreaterThanOrEqual(0);
+      expect(rowOf(vt, '第一段推敲')).toBe(-1);
+
+      state.transcriptContainer.toggleToolOutputExpansion();
+      screen.renderNow();
+      await vt.flush();
+
+      const firstRow = rowOf(vt, '第一段推敲');
+      const lastRow = rowOf(vt, '第四段收尾');
+      expect(firstRow).toBeGreaterThan(0);
+      expect(rowOf(vt, '👨‍👩‍👧‍👦')).toBeGreaterThan(firstRow);
+      expect(lastRow).toBeGreaterThan(firstRow);
+
+      const startX = screenRows(vt)[firstRow]!.indexOf('第一段推敲');
+      const copiedCtrlO = await drag(vt, [startX, firstRow], [WIDTH - 4, lastRow]);
+      expect(copiedCtrlO).toContain('第一段推敲：检查折叠态惰性 DOM 构建边界。');
+      expect(copiedCtrlO).toContain('Second line with Emoji 👨‍👩‍👧‍👦 and 🏳️‍🌈 flags.');
+      expect(copiedCtrlO).toContain('第四段收尾：确认展开后完整渲染且无引导线污染。');
+      expect(copiedCtrlO).not.toContain('├');
+      expect(copiedCtrlO).not.toContain('└');
+
+      state.transcriptContainer.toggleToolOutputExpansion();
+      screen.renderNow();
+      await vt.flush();
+      expect(rowOf(vt, '第一段推敲')).toBe(-1);
+
+      await click(vt, rowOf(vt, 'Thought for 3s'), CHROME_GUTTER + 4);
+      const clickFirstRow = rowOf(vt, '第一段推敲');
+      const clickLastRow = rowOf(vt, '第四段收尾');
+      expect(clickFirstRow).toBeGreaterThan(0);
+      expect(clickLastRow).toBeGreaterThan(clickFirstRow);
+
+      const copiedClick = await drag(
+        vt,
+        [screenRows(vt)[clickFirstRow]!.indexOf('第一段推敲'), clickFirstRow],
+        [WIDTH - 4, clickLastRow],
+      );
+      expect(copiedClick).toContain('第一段推敲：检查折叠态惰性 DOM 构建边界。');
+      expect(copiedClick).toContain('第四段收尾：确认展开后完整渲染且无引导线污染。');
+    } finally {
+      screen.stop();
+    }
   });
 });

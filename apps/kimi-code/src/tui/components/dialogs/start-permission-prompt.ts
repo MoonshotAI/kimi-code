@@ -7,25 +7,25 @@ import {
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
-import { AnsiComponentElement, Box, themeColor, type Span, type TextBlock } from '@moonshot-ai/pi-tui/dom';
+import { AnsiComponentElement, Box, TextBlock, themeColor, type Span } from '@moonshot-ai/pi-tui/dom';
 
 import { DockSection, type DockLayout, type DockPart } from '#/tui/components/chrome/dock-section';
 import { SELECT_POINTER } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
-import { rowIndexAt } from '#/tui/utils/mouse-hit-test';
 import { isSettlingClick } from '#/tui/utils/terminal-focus';
 
 import {
   blankRow,
   indented,
+  PointerPressTracker,
   pointerSpan,
-  rowRegions,
   ruledFoot,
   ruledHead,
   showPointer,
   singleLine,
   span,
 } from './dialog-elements';
+import { KeyHints } from './key-hints';
 import { paintHoverRow } from './hover-row';
 
 export type StartPermissionChoice = 'auto' | 'yolo' | 'manual' | 'cancel';
@@ -60,7 +60,7 @@ interface OptionElements {
 interface FootElements {
   readonly box: Box;
   readonly options: readonly OptionElements[];
-  readonly hint: TextBlock;
+  readonly hint: KeyHints;
 }
 
 export class StartPermissionPromptComponent<
@@ -71,6 +71,7 @@ export class StartPermissionPromptComponent<
   private choiceRows: readonly number[] = [];
   private hoverIndex: number | undefined;
   private readonly shownAt = Date.now();
+  private readonly press = new PointerPressTracker();
   private foot: FootElements | undefined;
 
   constructor(private readonly opts: StartPermissionPromptOptions<TChoice>) {
@@ -86,7 +87,7 @@ export class StartPermissionPromptComponent<
     const changed = super.consumeOverflowChange();
     const foot = this.foot;
     if (changed && foot?.box.isConnected === true) {
-      foot.hint.textContent = footHint(this.bodyOverflows(foot.box.getBoundingClientRect().width));
+      foot.hint.text = footHint(this.bodyOverflows(foot.box.getBoundingClientRect().width));
     }
     return changed;
   }
@@ -197,14 +198,34 @@ export class StartPermissionPromptComponent<
   }
 
   protected override partElement(part: DockPart): (() => Box) | undefined {
-    if (this.layout === undefined || part === 'body') return undefined;
-    return part === 'head' ? () => this.headElement() : () => this.footElement();
+    if (this.layout === undefined) return undefined;
+    if (part === 'head') return () => this.headElement();
+    if (part === 'body') return () => this.bodyElement();
+    return () => this.footElement();
   }
 
   private headElement(): Box {
     const head = ruledHead();
     head.append(indented(1, singleLine(this.opts.title, { color: themeColor('primary'), bold: true })), blankRow());
     return head;
+  }
+
+  private bodyElement(): Box {
+    const body = new Box();
+    Object.assign(body.style, { paddingLeft: 1, paddingRight: 1 });
+    for (const paragraph of this.opts.noticeLines) {
+      const block = new TextBlock('');
+      for (const part of paragraph.split(MODE_NAMES)) {
+        if (part.length === 0) continue;
+        block.append(
+          isModeName(part)
+            ? span(part, { color: themeColor('textStrong'), bold: true })
+            : span(part, { color: themeColor('textMuted') }),
+        );
+      }
+      body.append(block, blankRow());
+    }
+    return body;
   }
 
   private footElement(): Box {
@@ -217,10 +238,27 @@ export class StartPermissionPromptComponent<
         invalidate: () => {},
       }),
     );
-    const hint = singleLine(footHint(false), { color: themeColor('textMuted') });
+    const hint = new KeyHints('textMuted', { paddingLeft: 1 }, footHint(false));
     const hasArea = this.opts.options.some((option) => option.description.trim() !== '');
     const box = ruledFoot();
-    box.append(...options.map((option) => option.row), ...(hasArea ? [blankRow(), area] : []), blankRow(), indented(1, hint));
+    this.press.watch(box);
+    options.forEach((option, index) => {
+      this.press.bind(option.row, {
+        active: () => this.focused,
+        clickActive: () => true,
+        shownAt: this.shownAt,
+        select: () => {
+          if (this.selectedIndex !== index) {
+            this.selectedIndex = index;
+            this.showSelected();
+          }
+        },
+        activate: () => {
+          this.opts.onSelect(this.opts.options[index]!.value);
+        },
+      });
+    });
+    box.append(...options.map((option) => option.row), ...(hasArea ? [blankRow(), area] : []), blankRow(), hint.element);
     this.foot = { box, options, hint };
     this.showSelected();
     return box;
@@ -239,34 +277,11 @@ export class StartPermissionPromptComponent<
     });
   }
 
-  private handleOptionMouse(foot: FootElements, event: TuiMouseEvent): TuiMouseEventResult | undefined {
-    const regions = rowRegions(foot.options.map((option) => option.row), foot.box, 0);
-    const index = rowIndexAt(regions, event.y);
-    if (index === undefined) return undefined;
-    if (event.type === 'move') {
-      if (!this.focused) return undefined;
-      const changed = index !== this.selectedIndex;
-      this.selectedIndex = index;
-      return { handled: true, render: changed };
-    }
-    if (event.button !== 'left') return undefined;
-    if (event.type === 'click' && !isSettlingClick(this.shownAt)) {
-      this.selectedIndex = index;
-      this.opts.onSelect(this.opts.options[index]!.value);
-    }
-    return { handled: true };
-  }
-
   protected override handlePartMouse(
     part: DockPart,
     event: TuiMouseEvent,
   ): TuiMouseEventResult | undefined {
-    const foot = this.foot;
-    if (foot?.box.isConnected === true) {
-      const result = part === 'foot' ? this.handleOptionMouse(foot, event) : undefined;
-      this.showSelected();
-      return result;
-    }
+    if (this.foot?.box.isConnected === true) return undefined;
     if (this.layout === undefined) return undefined;
     const index = part === 'foot' ? this.choiceRows.indexOf(event.y) : -1;
     if (event.type === 'move') {
