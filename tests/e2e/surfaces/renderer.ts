@@ -3,6 +3,7 @@ import { basename, isAbsolute, join } from 'node:path';
 
 import { usingClipboard } from './clipboard';
 import { dropFile } from './drop-file';
+import { Notices, type NoticeWindows } from './notices';
 import { TIMEOUTS, until, WaitTimeoutError } from '@moonshot-ai/testkit/fixtures';
 import type { Locator, Page } from '@playwright/test';
 
@@ -672,6 +673,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     kimi: RendererSignIn | undefined,
     browser: RendererBrowser | undefined,
     private readonly originalTab?: RendererSurface,
+    private readonly noticeWindows: NoticeWindows = () => Promise.resolve([]),
   ) {
     this.page = page;
     this.workspace = workspace;
@@ -2135,8 +2137,13 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   }
 
   async expectNotice(text: string): Promise<void> {
-    const shown = this.page.getByRole('status').and(this.page.locator(SHOWN));
-    const settled = await this.settle(`a notice showing ${JSON.stringify(text)}`, () => this.shows(shown, text, text), [shown]);
+    const shown = this.notices();
+    const settled = await this.settle(
+      `a notice showing ${JSON.stringify(text)}`,
+      () => this.shows(shown, text, text),
+      [shown],
+      async () => (await this.idle()) && (await shown.settled()),
+    );
     if (settled === 'over' && !(await this.revealed('expectNotice()', shown, text, text))) {
       throw new Error(`expectNotice() found no notice showing ${JSON.stringify(text)}; the notices on screen are ${JSON.stringify(await shown.allTextContents())}.\n${await this.describe()}`);
     }
@@ -2173,7 +2180,11 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (this.page.isClosed()) return 'The page is closed.';
     try {
       const tree = await this.page.locator('body').ariaSnapshot();
-      return `Page:\n${tree.split('\n').slice(-DESCRIBED_LINES).join('\n')}`;
+      const page = `Page:\n${tree.split('\n').slice(-DESCRIBED_LINES).join('\n')}`;
+      const elsewhere = (await this.noticeWindows()).filter(({ shown }) => shown);
+      if (elsewhere.length === 0) return page;
+      const notices = await Promise.all(elsewhere.map((window) => window.page.locator('body').ariaSnapshot()));
+      return `${page}\nNotices in a window of their own:\n${notices.join('\n')}`;
     } catch (error) {
       return `The page could not be read: ${reasonOf(error)}`;
     }
@@ -2208,7 +2219,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (size === 0) throw new Error(`reload() reloads the open conversation, but it shows no message yet; send one first.\n${await this.describe()}`);
     const reloaded = this.notices(SESSION_RELOADED);
     const failed = this.notices(REQUEST_FAILED);
-    await this.closeNotices(`the ${SESSION_RELOADED} and failure notices left from earlier`, reloaded.or(failed));
+    await this.closeNotices(`the ${SESSION_RELOADED} and failure notices left from earlier`, reloaded, failed);
     await this.pickCommand('reload()', RELOAD_COMMAND, RELOAD_LABEL);
     let noticed = false;
     const outcome = await this.wait(`a ${SESSION_RELOADED} notice, with the conversation still there`, async () => {
@@ -3144,7 +3155,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.closeNotices(`the notices showing ${JSON.stringify(problem)} left from earlier`, this.notices(problem));
     await this.checkSessionTarget('openBrokenSession()', target);
     await this.press('openBrokenSession()', `the session ${JSON.stringify(title)} in the sidebar`, this.sessionRow(target.id).locator(SESSION_TITLE));
-    const shown = this.page.getByRole('status').and(this.page.locator(SHOWN));
+    const shown = this.notices();
     const prompt = firstPromptOf(title);
     let outcome: 'told' | 'opened';
     try {
@@ -3980,7 +3991,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     );
     await this.wait('the restored draft and connection error to be visible without overlapping', async () => {
       if ((await failures.count()) <= earlier) return undefined;
-      const [draft, error] = await Promise.all([this.composer().boundingBox(), failures.last().boundingBox()]);
+      const [draft, error] = await Promise.all([this.composer().boundingBox(), failures.lastBox()]);
       if (!draft || !error) return undefined;
       return error.y + error.height <= draft.y || draft.y + draft.height <= error.y ||
         error.x + error.width <= draft.x || draft.x + draft.width <= error.x || undefined;
@@ -4055,14 +4066,16 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.press(verb, `${typed} in the slash menu`, option.first());
   }
 
-  private notices(text: string | RegExp): Locator {
-    return this.page.getByRole('status').and(this.page.locator(SHOWN)).filter({ hasText: text });
+  private notices(text?: string | RegExp): Notices {
+    const shown = new Notices(this.page, this.noticeWindows, (page) => page.getByRole('status').and(page.locator(SHOWN)));
+    return text === undefined ? shown : shown.filter({ hasText: text });
   }
 
-  private async closeNotices(label: string, notices: Locator): Promise<void> {
+  private async closeNotices(label: string, ...notices: readonly Notices[]): Promise<void> {
     await this.wait(`${label} to close`, async () => {
-      if ((await notices.count()) === 0) return true;
-      const [close] = await notices.first().getByRole('button', { name: CLOSE_NOTICE, exact: true }).elementHandles();
+      const [notice] = (await Promise.all(notices.map((each) => each.first()))).filter((each) => each !== undefined);
+      if (notice === undefined) return true;
+      const [close] = await notice.getByRole('button', { name: CLOSE_NOTICE, exact: true }).elementHandles();
       if (close === undefined) return undefined;
       await (await reach(close)).click({ timeout: TIMEOUTS.wait });
       await close.waitForElementState('hidden', { timeout: TIMEOUTS.server });
@@ -5217,12 +5230,13 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     }
   }
 
-  private async shows(areas: Locator, hasText: string | RegExp, text: string): Promise<boolean> {
+  private async shows(areas: Locator | Notices, hasText: string | RegExp, text: string): Promise<boolean> {
     const wanted = squashed(text).toLowerCase();
-    return (await visibleTexts(areas.filter({ hasText }))).some((shown) => squashed(shown).toLowerCase().includes(wanted));
+    const matching = areas.filter({ hasText });
+    return (await (matching instanceof Notices ? matching.visibleTexts() : visibleTexts(matching))).some((shown) => squashed(shown).toLowerCase().includes(wanted));
   }
 
-  private async revealed(verb: string, areas: Locator, hasText: string | RegExp, text: string, evidence?: DriverEvidence): Promise<boolean> {
+  private async revealed(verb: string, areas: Locator | Notices, hasText: string | RegExp, text: string, evidence?: DriverEvidence): Promise<boolean> {
     if ((await areas.filter({ hasText }).count()) === 0) return false;
     try {
       return await until(`${JSON.stringify(text)} to become visible`, () => this.shows(areas, hasText, text), { timeoutMs: REVEAL_MS });
@@ -5263,7 +5277,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   private settle(
     label: string,
     evidence: () => Promise<boolean>,
-    watched: readonly Locator[] = [],
+    watched: readonly Pick<Locator, 'allTextContents'>[] = [],
     quiet: (reports: BackgroundReports) => Promise<boolean> = () => this.idle(),
   ): Promise<'found' | 'over'> {
     let settled: string | undefined;
