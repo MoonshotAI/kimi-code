@@ -229,7 +229,7 @@ import {
   rewriteMediaPlaceholders,
 } from './utils/image-placeholder';
 import type { ExtractionResult } from './utils/image-placeholder';
-import { installInputLatencyProbe } from './utils/input-latency';
+import { installInputLatencyProbe, type InputLatencyProbe } from './utils/input-latency';
 import {
   isInTurnUserOrigin,
   steerEventParts,
@@ -506,6 +506,7 @@ export class KimiTUI {
   readonly worktreeCreation: WorktreeCreationController;
   readonly worktreePanel: WorktreePanelController;
   readonly worktreeExit: WorktreeExitController;
+  private inputLatencyProbe: InputLatencyProbe | undefined;
   private editorReplacementOnDisplaced: (() => void) | undefined;
   private editorReplacementOnReplaced: (() => void) | undefined;
   private editorReplacementOwner: ReverseRpcModalOwner | undefined;
@@ -938,7 +939,7 @@ export class KimiTUI {
       }
       startupSpinner.dismiss();
       startupTrace('initMainTui:end');
-      if (process.env['KIMI_TUI_INPUT_LATENCY']) installInputLatencyProbe(this.state.ui);
+      if (process.env['KIMI_TUI_INPUT_LATENCY']) this.inputLatencyProbe = installInputLatencyProbe(this.state.ui);
       startupTrace('eventLoop:started');
       try {
         this.startBackgroundFdAutocomplete();
@@ -1617,6 +1618,7 @@ export class KimiTUI {
       wheelScrollLines: resolveWheelScrollLines(this.state.appState.wheelScrollLines),
       onBeforeStart: () => {
         this.remountLayout();
+        this.inputLatencyProbe?.mount(this.state.ui);
         this.editorKeyboard.resetSelectionCopyState();
       },
     });
