@@ -1251,7 +1251,7 @@ describe('useModelProviderState provider refresh failures', () => {
     apiMock.refreshAllProviders.mockResolvedValue(
       refreshResult([
         { provider: 'kimi-code', reason: 'API key expired' },
-        { provider: 'free-tokens', reason: 'HTTP 500' },
+        { provider: 'acme', reason: 'HTTP 500' },
       ]),
     );
     apiMock.refreshProvider.mockResolvedValue(refreshResult([], ['kimi-code']));

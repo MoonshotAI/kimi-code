@@ -435,7 +435,7 @@ kimi provider add https://registry.example.com/v1/models/api.json
 删除指定供应商及其所有模型 alias。如果被删除的供应商正好是 `default_model` 所属，则同时清空 `default_model`。
 
 ```sh
-kimi provider remove kohub
+kimi provider remove acme
 ```
 
 #### `kimi provider list`
