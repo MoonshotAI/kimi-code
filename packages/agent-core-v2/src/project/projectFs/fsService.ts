@@ -314,9 +314,9 @@ export class ProjectFsService implements IProjectFsService {
     while (queue.length > 0) {
       const entry = queue.shift()!;
       if (budgetExhausted && entry.viaSymlink) continue;
-      let names: readonly string[];
+      let dirEntries: readonly HostDirEntry[];
       try {
-        names = (await this.hostFs.readdir(absOf(entry.relPath))).map((e) => e.name);
+        dirEntries = await this.hostFs.readdir(absOf(entry.relPath));
       } catch (error) {
         if (entry.relPath === (rel === '.' ? '' : rel) ||
           (error instanceof Error2 && error.code === ErrorCodes.OS_FS_DIRECTORY_TOO_LARGE)) {
@@ -330,11 +330,12 @@ export class ProjectFsService implements IProjectFsService {
         readonly childRel: string;
         readonly ancestorOfAllowed: boolean;
       }[] = [];
-      for (const name of names) {
+      for (const dirEntry of dirEntries) {
+        const { name } = dirEntry;
         if (!req.show_hidden && isHidden(name)) continue;
         const childRel = entry.relPath === '' ? name : `${entry.relPath}/${name}`;
         let ancestorOfAllowed = false;
-        if (gitignore && (gitignore.ignores(childRel) || gitignore.ignores(`${childRel}/`))) {
+        if (gitignore && isGitignored(gitignore, childRel, dirEntry)) {
           if (req.allow_ignored_globs === undefined) continue;
           if (!matchesAnyGlob(childRel, req.allow_ignored_globs)) {
             if (!globCanMatchBelow(childRel, req.allow_ignored_globs)) continue;
@@ -1332,7 +1333,7 @@ export class ProjectFsService implements IProjectFsService {
         const name = entry.name;
         if (!req.show_hidden && isHidden(name)) continue;
         if (VCS_METADATA_DIRS.has(name)) continue;
-        const ignored = matcher !== undefined && (matcher.ignores(name) || matcher.ignores(`${name}/`));
+        const ignored = matcher !== undefined && isGitignored(matcher, name, entry);
         if (req.follow_gitignore && ignored) continue;
         if (req.exclude_globs !== undefined && matchesAnyGlob(name, req.exclude_globs)) continue;
         if (req.include_globs !== undefined && !matchesAnyGlob(name, req.include_globs)) continue;
@@ -2141,6 +2142,11 @@ async function mapWithConcurrency<T, R>(
   });
   await Promise.all(workers);
   return results;
+}
+
+function isGitignored(matcher: Ignore, relPath: string, entry: HostDirEntry): boolean {
+  if (entry.isSymbolicLink === true) return matcher.ignores(relPath) || matcher.ignores(`${relPath}/`);
+  return matcher.ignores(entry.isDirectory ? `${relPath}/` : relPath);
 }
 
 function sortChildren(
