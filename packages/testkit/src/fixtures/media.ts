@@ -30,6 +30,24 @@ export function mp4Header(): Buffer {
   return box;
 }
 
+export function mp4Video(seconds: number): Buffer {
+  const timing = Buffer.alloc(20);
+  timing.writeUInt32BE(1000, 12);
+  timing.writeUInt32BE(seconds * 1000, 16);
+  const track = Buffer.alloc(84);
+  track.writeUInt32BE(320 * 0x10000, 76);
+  track.writeUInt32BE(240 * 0x10000, 80);
+  const movie = mp4Box('moov', mp4Box('mvhd', Buffer.concat([timing, Buffer.alloc(80)])), mp4Box('trak', mp4Box('tkhd', track), mp4Box('mdia', mp4Box('mdhd', Buffer.concat([timing, Buffer.alloc(4)])))));
+  return Buffer.concat([mp4Header(), movie]);
+}
+
+function mp4Box(type: string, ...content: readonly Buffer[]): Buffer {
+  const head = Buffer.alloc(8);
+  head.writeUInt32BE(head.length + content.reduce((total, part) => total + part.length, 0), 0);
+  head.write(type, 4, 'ascii');
+  return Buffer.concat([head, ...content]);
+}
+
 export function dataUrl(mediaType: string, bytes: Uint8Array): string {
   return `data:${mediaType};base64,${Buffer.from(bytes).toString('base64')}`;
 }
