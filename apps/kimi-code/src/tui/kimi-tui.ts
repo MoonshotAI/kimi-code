@@ -45,7 +45,7 @@ import {
   Spacer,
 } from '@moonshot-ai/pi-tui';
 
-import { resolveAdditionalDirs, resolveLaunchPaths } from '#/cli/launch-paths';
+import { resolveAdditionalDirs } from '#/cli/launch-paths';
 import type { CLIOptions } from '#/cli/options';
 import { raceWithTimeout, signalExitCode } from '#/cli/run-prompt';
 import { MigrationScreenComponent, type MigrationScreenResult } from '#/migration/index';
@@ -576,7 +576,6 @@ export class KimiTUI {
         model: startupInput.cliOptions.model,
         additionalDirs: startupInput.additionalDirs,
         agentProfile: startupInput.agentProfile,
-        agentFiles: startupInput.cliOptions.agentFiles,
         environment:
           startupInput.cliOptions.worktree !== undefined ? 'local' : startupInput.cliOptions.environment,
         environmentCwd:
@@ -1276,18 +1275,9 @@ export class KimiTUI {
       this.resolvedStartupAdditionalDirs ?? this.options.startup.additionalDirs,
       launchDir,
     );
-    if (additionalDirs !== undefined) this.resolvedStartupAdditionalDirs = additionalDirs;
-    const agentFiles =
-      this.state.appState.agentFiles !== undefined && this.state.appState.agentFiles.length > 0
-        ? resolveLaunchPaths({ agentFiles: [...this.state.appState.agentFiles], skillsDirs: [] }, launchDir)
-            .agentFiles
-        : undefined;
-    if (additionalDirs !== undefined || agentFiles !== undefined) {
-      this.setAppState({
-        ...(additionalDirs === undefined ? {} : { additionalDirs }),
-        ...(agentFiles === undefined ? {} : { agentFiles }),
-      });
-    }
+    if (additionalDirs === undefined) return;
+    this.resolvedStartupAdditionalDirs = additionalDirs;
+    this.setAppState({ additionalDirs });
   }
 
   private async planStartupResume(target: SessionSummary): Promise<void> {
@@ -1331,7 +1321,6 @@ export class KimiTUI {
       permission: startup.auto ? 'auto' : startup.yolo ? 'yolo' : undefined,
       planMode: startup.plan ? true : undefined,
       agentProfile: startup.agentProfile,
-      agentFiles: startup.agentFiles?.length ? [...startup.agentFiles] : undefined,
     };
     const startupAdditionalDirs =
       this.resolvedStartupAdditionalDirs ?? this.options.startup.additionalDirs ?? [];
@@ -1855,7 +1844,7 @@ export class KimiTUI {
         : undefined,
     );
     if (!this.validateMediaCapabilities(extraction)) {
-      this.staging.release(stagingLease);
+      this.staging.recall(stagingLease);
       return;
     }
     if (this.cacheHint.maybeInterceptOnSubmit(text, extraction)) {
@@ -1866,7 +1855,7 @@ export class KimiTUI {
     if (session === undefined) {
       session = await this.ensureSession();
       if (session === undefined) {
-        this.staging.release(stagingLease);
+        this.staging.recall(stagingLease);
         return;
       }
     }
@@ -1928,9 +1917,9 @@ export class KimiTUI {
       return;
     }
     if (!this.validateMediaCapabilities(extraction)) {
-      this.staging.releaseMedia([
+      this.staging.releaseRecalled([
         ...extraction.imageAttachmentIds, ...extraction.videoAttachmentIds,
-      ], []);
+      ]);
       return;
     }
     if (this.cacheHint.maybeInterceptOnSubmit(text, extraction, activations)) return;
@@ -1938,9 +1927,9 @@ export class KimiTUI {
     if (session === undefined) {
       session = await this.ensureSession();
       if (session === undefined) {
-        this.staging.releaseMedia([
+        this.staging.releaseRecalled([
           ...extraction.imageAttachmentIds, ...extraction.videoAttachmentIds,
-        ], []);
+        ]);
         return;
       }
     }
@@ -2447,8 +2436,8 @@ export class KimiTUI {
     } catch {}
   }
 
-  releaseStagingMedia(mediaAttachmentIds: readonly number[]): void {
-    this.staging.releaseMedia(mediaAttachmentIds, []);
+  recallStagingMedia(mediaAttachmentIds: readonly number[]): void {
+    this.staging.releaseRecalled(mediaAttachmentIds);
   }
 
   requestQueuedGoalPromotion(): void {
@@ -3495,10 +3484,7 @@ export class KimiTUI {
     if (!startup.plan) {
       patch.planMode = config.defaultPlanMode === true;
     }
-    if (startup.agentProfile !== undefined || startup.agentFiles !== undefined) {
-      patch.agentProfile = startup.agentProfile;
-      patch.agentFiles = startup.agentFiles?.length ? [...startup.agentFiles] : undefined;
-    }
+    if (startup.agentProfile !== undefined) patch.agentProfile = startup.agentProfile;
     this.setAppState(patch);
   }
 
@@ -3575,9 +3561,6 @@ export class KimiTUI {
     if (bindStartupAgent) {
       if (this.state.appState.agentProfile !== undefined) {
         options.agentProfile = this.state.appState.agentProfile;
-      }
-      if (this.state.appState.agentFiles !== undefined) {
-        options.agentFiles = [...this.state.appState.agentFiles];
       }
       if (this.options.startup.environment !== undefined) {
         options.environmentId = this.options.startup.environment;

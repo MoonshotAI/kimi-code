@@ -396,7 +396,7 @@ function makeFakeHarness(toolUpdates = false) {
       },
     ],
     [IOAuthToolkit, { getCachedAccessToken: vi.fn(async () => undefined) }],
-    [IOAuthService, { getTelemetryIdentity: vi.fn(async () => null) }],
+    [IOAuthService, { resolveIdentity: vi.fn(async () => null) }],
     [IProviderCatalogService, { ready: Promise.resolve() }],
     [IEventService, { subscribe: vi.fn(() => ({ dispose: vi.fn() })) }],
     [ILogService, { warn: vi.fn() }],
