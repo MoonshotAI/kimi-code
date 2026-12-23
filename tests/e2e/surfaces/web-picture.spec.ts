@@ -350,6 +350,31 @@ test('the page observer sees text outside the conversation that leaves and comes
   expect(problems[0]).toContain('Trip plan');
 });
 
+const messageWithPicture = (text: string, input: string): string => `
+  const sizes = (count) => { for (const row of list.children) row.setAttribute('aria-setsize', String(count)); };
+  const input = document.querySelector('[role=combobox]');
+  inFrames(
+    () => { list.insertAdjacentHTML('beforeend', '<div role="listitem" aria-posinset="3" data-row-key="c"><div data-row-kind="user"><div class="u-bub" data-turn-id="c"><div class="u-media-rail"><button style="width:100%">1</button></div>${text === '' ? '' : `<div class="u-text">${text}</div>`}</div></div></div>'); sizes(3); },
+    () => {},
+    () => { list.lastElementChild.remove(); sizes(2); input.textContent = '${input}'; },
+    () => {},
+  );`;
+
+test('the page observer accepts a message with a picture that goes back to the input', async ({ page }) => {
+  expect(await watch(page, messageWithPicture('Put it on the cover.', 'Put it on the cover.'))).toEqual([]);
+});
+
+for (const [name, text, input] of [
+  ['a message with a picture that leaves while the input holds another text', 'Put it on the cover.', 'Put it away.'],
+  ['a picture sent without text that leaves', '', ''],
+] as const) {
+  test(`the page observer sees ${name}`, async ({ page }) => {
+    const problems = await watch(page, messageWithPicture(text, input));
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain('(message-gone)');
+  });
+}
+
 test('the page observer ignores a change that is undone before it is painted', async ({ page }) => {
   expect(await watch(page, "inFrames(() => { list.style.visibility = 'hidden'; list.getBoundingClientRect(); list.style.visibility = ''; });")).toEqual([]);
 });

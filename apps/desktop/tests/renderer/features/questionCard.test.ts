@@ -156,6 +156,16 @@ describe('QuestionCard multi-select answers', () => {
     expect(card.submitted()).toEqual({ kind: 'multiWithOther', optionIds: ['opt_0_0', 'opt_0_2'], otherText: 'Also run the benchmarks' });
   });
 
+  it('sends the options still ticked after one of them is cleared again', async () => {
+    const card = await mountMulti();
+    await card.toggle('Lint');
+    await card.toggle('Typecheck');
+    await card.toggle('Tests');
+    await card.toggle('Lint');
+
+    expect(card.submitted()).toEqual({ kind: 'multi', optionIds: ['opt_0_1', 'opt_0_2'] });
+  });
+
   it('keeps the typed answer when a ticked option is cleared again', async () => {
     const card = await mountMulti();
     await card.toggle('Lint');
