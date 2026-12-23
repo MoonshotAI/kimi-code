@@ -63,6 +63,7 @@ async function freshFacade() {
   const { DaemonApiError, DaemonNetworkError } = await import('../../../src/renderer/core/api');
   return {
     client: useKimiWebClient(),
+    hooks: await import('../../../src/renderer/client/composables'),
     auth: authStore(),
     models: modelsStore(),
     sessions: sessionsStore(),
@@ -442,7 +443,7 @@ describe('ensureChatReady — the §2.3 decision flow', () => {
   });
 
   it('rejects switchManagedWorkspace while a local managed session turn is busy', async () => {
-    const { client, auth, models, sessions } = await freshFacade();
+    const { hooks, auth, models, sessions } = await freshFacade();
     auth.managedProviderStatus = 'authenticated';
     auth.managedMembership = 'member';
     models.setModels([MANAGED_MODEL]);
@@ -455,7 +456,7 @@ describe('ensureChatReady — the §2.3 decision flow', () => {
     ]);
     clientApiMock.switchManagedWorkspace = vi.fn();
 
-    const outcome = await client.switchManagedWorkspace(
+    const outcome = await hooks.useManagedAccount().switchManagedWorkspace(
       { kind: 'business', businessId: 'biz_1' },
       'Acme AI',
     );
@@ -597,21 +598,21 @@ describe('remote chat isolation', () => {
   });
 
   it('keeps the local default when selecting a remote model and still saves local selections', async () => {
-    const { client, models, workspaces, nextTick } = await remoteFacade();
+    const { hooks, models, workspaces, nextTick } = await remoteFacade();
     models.setModels([MODEL]);
     models.setDefaultModel('openai/gpt-4o');
     clientApiMock.getConfig = vi.fn(async () => ({ providers: {}, defaultModel: 'openai/gpt-4o' }));
     clientApiMock.setConfig = vi.fn(async (patch) => patch);
-    await client.selectModel('managed:kimi-code/kimi-k2');
-    await client.saveModelSelection('managed:kimi-code/kimi-k2');
+    await hooks.useModelSwitching().selectModel('managed:kimi-code/kimi-k2');
+    await hooks.useModelSwitching().saveModelSelection('managed:kimi-code/kimi-k2');
     expect(clientApiMock.setConfig).not.toHaveBeenCalled();
     expect(models.defaultModel).toBe('openai/gpt-4o');
     workspaces.workspaces = [];
     workspaces.storedActiveWorkspaceId = null;
     models.setDefaultModel(null);
     await nextTick();
-    await client.selectModel('openai/gpt-4o');
-    await client.saveModelSelection('openai/gpt-4o');
+    await hooks.useModelSwitching().selectModel('openai/gpt-4o');
+    await hooks.useModelSwitching().saveModelSelection('openai/gpt-4o');
     expect(clientApiMock.setConfig).toHaveBeenCalledWith(expect.objectContaining({ defaultModel: 'openai/gpt-4o' }));
   });
 });
@@ -637,23 +638,23 @@ describe('model picker default persistence', () => {
     ['thinking off for a Kimi subscription model as picked', SUBSCRIPTION_MODEL, 'off', { enabled: false }],
     ['an effort above the default of another provider model as picked', OTHER_MODEL, 'max', { enabled: true, effort: 'max' }],
   ])('saves %s together with the model', async (_label, model, level, thinking) => {
-    const { client } = await localFacade();
+    const { hooks } = await localFacade();
     const { id } = model as { id: string };
-    await client.setThinking(level);
-    await client.saveModelSelection(id);
+    await hooks.useModelSwitching().setThinking(level);
+    await hooks.useModelSwitching().saveModelSelection(id);
     expect(clientApiMock.setConfig).toHaveBeenCalledWith({ defaultModel: id, thinking });
   });
 
   it('skips the write when the config already holds the picked model and effort', async () => {
-    const { client, config } = await localFacade();
+    const { hooks, config } = await localFacade();
     clientApiMock.getConfig = vi.fn(async () => ({
       providers: {},
       defaultModel: 'openai/effort-model',
       thinking: { enabled: true, effort: 'low' },
     }));
     await config.loadConfig();
-    await client.setThinking('low');
-    await client.saveModelSelection('openai/effort-model');
+    await hooks.useModelSwitching().setThinking('low');
+    await hooks.useModelSwitching().saveModelSelection('openai/effort-model');
     expect(clientApiMock.setConfig).not.toHaveBeenCalled();
   });
 });
@@ -1367,7 +1368,7 @@ describe('the just-opened cold session model window', () => {
     f.sessions.setActiveSessionId('s1');
     clientApiMock.updateSession = vi.fn(async () => ({}));
 
-    await expect(f.client.setSessionModel('s2', MODEL.id)).resolves.toBe(true);
+    await expect(f.hooks.useModelSwitching().setSessionModel('s2', MODEL.id)).resolves.toBe(true);
 
     expect(clientApiMock.updateSession).toHaveBeenCalledWith(
       's2',

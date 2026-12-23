@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import { useKimiWebClient } from '../../client/client';
 import type { AppSession } from '../../api/types';
@@ -27,7 +28,7 @@ import DockIconPicker from './DockIconPicker.vue';
 import BrowserSettingsTab from '../browser/BrowserSettingsTab.vue';
 import { copyTextToClipboard, hasDesktopBridge, isLinuxDesktop, isMacosDesktop, isRcLocation, prefersNativeTitleBar, providerDisplayName } from '../../core/lib';
 import { useContextInspector, useSessionMentions, useSidebarTabs } from '../../core/composables';
-import { configStore, hostsStore, workspacesStore, modelsStore, sessionListStore } from '../../client/stores';
+import { configStore, hostsStore, workspacesStore, modelsStore, sessionListStore, authStore } from '../../client/stores';
 import { runningSendModeOptions, useActivityRunFolding, useInlineSlashTrigger, usePasteImageAutoMention, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '../../client';
 import { useVibrancy } from '../../composables/useVibrancy';
 import { usePreventSystemSleep } from '../../composables/usePreventSystemSleep';
@@ -719,10 +720,11 @@ watch(activeTab, () => {
 });
 
 const client = useKimiWebClient();
+const { managedMembership } = storeToRefs(authStore());
 const { restoreSession, loadArchivedSessions, hasDeletedTombstone } = sessionListStore();
 const { deleteSessionWithToast } = useSessionToasts();
 
-const showPlanUpgrade = computed(() => signedIn.value && client.managedMembership.value === 'free');
+const showPlanUpgrade = computed(() => signedIn.value && managedMembership.value === 'free');
 const planUsageCardRef = ref<InstanceType<typeof PlanUsageCard> | null>(null);
 const quotaResetPlanUnsupported = computed(
   () => showPlanUpgrade.value || planUsageCardRef.value?.isFreeAccountError === true,

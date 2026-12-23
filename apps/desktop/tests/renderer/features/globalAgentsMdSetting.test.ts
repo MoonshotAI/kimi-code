@@ -12,8 +12,6 @@ const fakes = vi.hoisted(() => ({
 }));
 
 vi.mock('../../../src/renderer/client/client', () => ({
-  useKimiWebClient: () => ({
-  }),
   toast: fakes.toast,
 }));
 

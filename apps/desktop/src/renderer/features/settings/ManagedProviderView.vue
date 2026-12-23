@@ -4,8 +4,8 @@ import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import type { AppProvider } from '../../core/api';
 import { providerModelRows } from '../../core/lib';
-import { useKimiWebClient } from '../../client/client';
-import { configStore, warningsStore } from '../../client/stores';
+import { configStore, warningsStore, authStore } from '../../client/stores';
+import { useModelProvider } from '../../client/composables';
 import { Badge, Button, Icon, IconButton } from '../../ui';
 import ProviderBrandIcon from './ProviderBrandIcon.vue';
 
@@ -19,13 +19,14 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
-const client = useKimiWebClient();
+const { refreshOAuthProviderModels } = useModelProvider();
+const { managedProviderStatus, managedUserInfo } = storeToRefs(authStore());
 const { config } = storeToRefs(configStore());
 const { pushWarning } = warningsStore();
 
-const signedIn = computed(() => client.managedProviderStatus.value === 'authenticated');
+const signedIn = computed(() => managedProviderStatus.value === 'authenticated');
 const accountName = computed(() => {
-  const info = client.managedUserInfo.value;
+  const info = managedUserInfo.value;
   return info?.nickname || info?.email || '';
 });
 
@@ -40,7 +41,7 @@ async function refreshModels(): Promise<void> {
   if (refreshing.value) return;
   refreshing.value = true;
   try {
-    const result = await client.refreshOAuthProviderModels();
+    const result = await refreshOAuthProviderModels();
     if (result.ok) {
       pushWarning({ severity: 'success', title: t('providers.refreshModelsDone') });
     } else {

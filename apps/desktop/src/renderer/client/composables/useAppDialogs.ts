@@ -21,6 +21,8 @@ import {
   requestPluginsInstalledListFocus,
 } from './plugins/pluginDetailsFocus';
 import { getStandaloneMainViewRoute } from '../client/sessionRoute';
+import { authStore } from '../stores/auth';
+import { useModelProvider } from './useModelProvider';
 
 export type PendingWorkspaceSubmit = {
   prompt: PromptEnvelope;
@@ -184,6 +186,8 @@ export function openAllPluginsManager(): void {
 
 export function useAppDialogs(dialogDeps?: AppDialogsDeps) {
   const client = useKimiWebClient();
+  const { refreshAllProviders, getOAuthRegion } = useModelProvider();
+  const { checkAuth } = authStore();
   const { onboarded, setOnboarded } = useOnboarding();
   const { dangerousBypassAuth } = storeToRefs(configStore());
   const { activeWorkspaceId } = useWorkspaceViews();
@@ -229,7 +233,7 @@ export function useAppDialogs(dialogDeps?: AppDialogsDeps) {
       deps.openQuickModelMenu(targetSid);
       return;
     }
-    await client.refreshAllProviders();
+    await refreshAllProviders();
   }
 
   registerModelPickerOpener(openModelPicker);
@@ -317,9 +321,9 @@ export function useAppDialogs(dialogDeps?: AppDialogsDeps) {
     const continuation = loginSuccessContinuation;
     loginSuccessContinuation = null;
     showLogin.value = false;
-    await client.checkAuth();
+    await checkAuth();
     await client.load();
-    void resolveUpgradeRegion(() => client.getOAuthRegion());
+    void resolveUpgradeRegion(() => getOAuthRegion());
     continuation?.();
   }
 

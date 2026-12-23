@@ -38,6 +38,12 @@ const workspaceActions = vi.hoisted(() => ({ addWorkspaceByPath: vi.fn() }));
 vi.mock('../../../src/renderer/client/composables/useWorkspaceTrustState', () => ({ useWorkspaceTrustState: () => trustState }));
 vi.mock('../../../src/renderer/client/composables/useWorkspaceActions', () => ({ useWorkspaceActions: () => workspaceActions }));
 vi.mock('../../../src/renderer/client/composables/useOnboarding', () => ({ useOnboarding: () => onboarding }));
+vi.mock('../../../src/renderer/client/composables/useModelProvider', async (importOriginal) => {
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables/useModelProvider')>()),
+    useModelProvider: () => ({ refreshAllProviders: client.refreshAllProviders, getOAuthRegion: client.getOAuthRegion }),
+  };
+});
 vi.mock('../../../src/renderer/client/client', () => ({ useKimiWebClient: () => client }));
 vi.mock('../../../src/renderer/client/composables/useIsMobile', () => ({ useIsMobile: () => ref(false) }));
 

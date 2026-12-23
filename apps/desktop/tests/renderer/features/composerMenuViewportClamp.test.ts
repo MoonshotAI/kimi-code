@@ -53,6 +53,34 @@ vi.mock('../../../src/renderer/client/composables/useConversationStatus', async 
     useConversationStatus: () => ({ status: clientState.status! }),
   };
 });
+vi.mock('../../../src/renderer/client/composables/useModelProvider', async (importOriginal) => {
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables/useModelProvider')>()),
+    useModelProvider: () => ({
+      models: clientState.models!,
+      recentModelIds: clientState.recentModelIds!,
+      refreshAllProviders: clientState.refreshAllProviders,
+    }),
+  };
+});
+vi.mock('../../../src/renderer/client/composables/useActiveSkills', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables/useActiveSkills')>()),
+    useActiveSkills: () => ({ skills: vue.ref([]), skillsLoaded: vue.ref(true) }),
+  };
+});
+vi.mock('../../../src/renderer/client/composables/useModelSwitching', async (importOriginal) => {
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables/useModelSwitching')>()),
+    useModelSwitching: () => ({
+      setThinking: clientState.setThinking,
+      selectModel: clientState.selectModel,
+      setSessionModel: clientState.setSessionModel,
+      saveModelSelection: clientState.saveModelSelection,
+    }),
+  };
+});
 vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const vue = await import('vue');
@@ -87,10 +115,6 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
       goalMode: vue.ref(false),
       goal: vue.ref(null),
       activationBadges: vue.ref([]),
-      models: clientState.models!,
-      recentModelIds: clientState.recentModelIds!,
-      skills: vue.ref([]),
-      skillsLoaded: vue.ref(true),
       chatGateVerdict: vue.ref('ok'),
       promptPrediction: vue.ref(null),
       acceptPromptPrediction: vi.fn(() => null),
@@ -100,12 +124,7 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
       togglePlanMode: vi.fn(),
       toggleSwarmMode: vi.fn(),
       toggleTowerMode: vi.fn(),
-      setThinking: clientState.setThinking,
       setPermission: vi.fn(),
-      selectModel: clientState.selectModel,
-      setSessionModel: clientState.setSessionModel,
-      saveModelSelection: clientState.saveModelSelection,
-      refreshAllProviders: clientState.refreshAllProviders,
     }),
     getClientApi: () => ({
       getSessionContextSummary: vi.fn(async () => ({

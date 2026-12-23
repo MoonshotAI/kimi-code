@@ -87,6 +87,7 @@ it('restarts same-session and same-workspace observations after boot', async () 
   const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
   startKimiClient();
   const client = useKimiWebClient();
+  const hooks = await import('../../../src/renderer/client/composables');
   const { useWorkspaceViews } = await import('../../../src/renderer/client/composables/useWorkspaceViews');
   const { activeWorkspaceId } = useWorkspaceViews();
   await client.selectSession('same');
@@ -137,8 +138,8 @@ it('restarts same-session and same-workspace observations after boot', async () 
   newSessionSkills.resolve([{ name: 'new session skill' } as AppSkill]);
   newWorkspaceSkills.resolve([{ name: 'new workspace skill' } as AppSkill]);
   await vi.waitFor(() => {
-    expect(client.skillsLoaded.value).toBe(true);
-    expect(client.skills.value.map(skill => skill.name)).toEqual(['new session skill']);
+    expect(hooks.useActiveSkills().skillsLoaded.value).toBe(true);
+    expect(hooks.useActiveSkills().skills.value.map(skill => skill.name)).toEqual(['new session skill']);
     expect(modelsStore().skillsFetchedByWorkspace.ws1).toBe(true);
     expect(modelsStore().skillsByWorkspace.ws1?.map(skill => skill.name)).toEqual(['new workspace skill']);
   });

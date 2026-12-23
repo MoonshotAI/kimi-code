@@ -46,9 +46,11 @@ vi.mock('../../../src/renderer/client/stores', async (importOriginal) => {
   };
 });
 vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
+  const vue = await import('vue');
   return {
     ...(await importOriginal<typeof import('../../../src/renderer/client/composables')>()),
     useWorkspaceFiles: () => ({ resolveImageUrl: (src: string) => src }),
+    useActiveSkills: () => ({ skills: vue.ref([{ name: 'review', path: '/work/A/review/SKILL.md' }]) }),
   };
 });
 vi.mock('../../../src/renderer/client/client', async () => {
@@ -56,7 +58,6 @@ vi.mock('../../../src/renderer/client/client', async () => {
   return {
     useKimiWebClient: () => ({
       activeSessionId: vue.ref(null),
-      skills: vue.ref([{ name: 'review', path: '/work/A/review/SKILL.md' }]),
       unqueue,
       cancelScheduledCompaction,
     }),

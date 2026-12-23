@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import { storeToRefs } from 'pinia';
 import { MANAGED_KIMI_CODE_PROVIDER_ID } from '../../core/api';
 import { matchProviderPreset, matchProviderPresetByBaseUrl } from '../../core/lib';
-import { useKimiWebClient } from '../../client/client';
 import kimiSvg from '@lobehub/icons-static-svg/icons/kimi.svg?raw';
 import zaiSvg from '@lobehub/icons-static-svg/icons/zai.svg?raw';
 import zhipuSvg from '@lobehub/icons-static-svg/icons/zhipu.svg?raw';
 import deepseekSvg from '@lobehub/icons-static-svg/icons/deepseek.svg?raw';
 import minimaxSvg from '@lobehub/icons-static-svg/icons/minimax.svg?raw';
 import qwenSvg from '@lobehub/icons-static-svg/icons/qwen.svg?raw';
+import { useModelProvider } from '../../client/composables';
+import { modelsStore } from '../../client/stores';
 
 type Brand = 'kimi' | 'zai' | 'zhipu' | 'deepseek' | 'minimax' | 'qwen';
 
@@ -28,16 +30,16 @@ const props = withDefaults(
   }>(),
   { size: 'md' },
 );
+const { providers } = useModelProvider();
+const { catalogProviders } = storeToRefs(modelsStore());
 
-const client = useKimiWebClient();
-
-const provider = computed(() => client.providers.value.find((p) => p.id === props.id));
+const provider = computed(() => providers.value.find((p) => p.id === props.id));
 
 const brand = computed<Brand | null>(() => {
   if (props.id === MANAGED_KIMI_CODE_PROVIDER_ID) return 'kimi';
   return (
-    matchProviderPreset(props.id, client.presetCatalogProviders.value)?.preset.icon ??
-    matchProviderPresetByBaseUrl(provider.value?.baseUrl, client.presetCatalogProviders.value)
+    matchProviderPreset(props.id, catalogProviders.value)?.preset.icon ??
+    matchProviderPresetByBaseUrl(provider.value?.baseUrl, catalogProviders.value)
       ?.preset.icon ??
     null
   );

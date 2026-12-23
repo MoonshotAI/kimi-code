@@ -11,6 +11,12 @@ vi.mock('../../../src/renderer/client/stores', async (importOriginal) => {
     ...(await importOriginal<typeof import('../../../src/renderer/client/stores')>()),
     configStore: () => vue.reactive({ loadConfig: client.current.loadConfig, config: client.current.config }),
     warningsStore: () => vue.reactive({ pushWarning: client.current.notify }),
+    modelsStore: () => vue.reactive({
+      catalogProviders: client.current.presetCatalogProviders,
+      loadCatalogProviders: client.current.loadPresetCatalog,
+      catalogState: client.current.presetCatalogState,
+    }),
+    authStore: () => vue.reactive({ managedProviderStatus: client.current.managedProviderStatus }),
   };
 });
 vi.mock('../../../src/renderer/client/client', () => ({
@@ -24,6 +30,18 @@ vi.mock('../../../src/renderer/client/composables', async (importOriginal) => ({
       (client.current as { deleteProviderRegistry: (id: string) => Promise<boolean> }).deleteProviderRegistry(id),
   }),
   useConversationStatus: () => ({ status: client.current.status }),
+  useModelProvider: () => ({
+      providers: client.current.providers,
+      loadModels: client.current.loadModels,
+      updateProvider: client.current.updateProvider,
+      fetchProviderModels: client.current.fetchProviderModels,
+      models: client.current.models,
+      loadCatalogProviders: client.current.loadCatalogProviders,
+      loadProviders: client.current.loadProviders,
+      deleteProvider: client.current.deleteProvider,
+      getProvider: client.current.getProvider,
+      importCustomRegistry: client.current.importCustomRegistry,
+    }),
 }));
 
 import { useConfirmDialog } from '../../../src/renderer/client/composables';

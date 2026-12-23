@@ -37,23 +37,21 @@ vi.mock('../../src/renderer/client/stores', async (importOriginal) => {
     ...(await importOriginal<typeof import('../../src/renderer/client/stores')>()),
     configStore: () => vue.reactive({ config: mockConfig, updateConfig: mockUpdateConfig }),
     warningsStore: () => vue.reactive({ pushWarning: mockNotify }),
+    authStore: () => vue.reactive({
+      managedProviderStatus: mockManagedProviderStatus,
+      managedUserInfo: mockManagedUserInfo,
+      managedWorkspaces: mockManagedWorkspaces,
+      managedWorkspacesLoading: mockManagedWorkspacesLoading,
+      managedWorkspacesError: mockManagedWorkspacesError,
+      hasBusinessWorkspace: mockHasBusinessWorkspace,
+      switchingWorkspaceKey: mockSwitchingWorkspaceKey,
+      probeMembership: mockProbeManagedMembership,
+      reloadManagedWorkspaces: mockReloadManagedWorkspaces,
+    }),
   };
 });
 vi.mock('../../src/renderer/client/client', () => ({
   toast: (...args: unknown[]) => mockToast(...args),
-  useKimiWebClient: () => ({
-    managedProviderStatus: mockManagedProviderStatus,
-    managedUserInfo: mockManagedUserInfo,
-    managedWorkspaces: mockManagedWorkspaces,
-    managedWorkspacesLoading: mockManagedWorkspacesLoading,
-    managedWorkspacesError: mockManagedWorkspacesError,
-    hasBusinessWorkspace: mockHasBusinessWorkspace,
-    switchingWorkspaceKey: mockSwitchingWorkspaceKey,
-    probeManagedMembership: mockProbeManagedMembership,
-    reloadManagedWorkspaces: mockReloadManagedWorkspaces,
-    switchManagedWorkspace: mockSwitchManagedWorkspace,
-    getUsage: mockGetUsage,
-  }),
 }));
 
 vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
@@ -61,6 +59,7 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
   return {
     ...actual,
     useConfirmDialog: () => ({ confirm: vi.fn(), isConfirmOpen: ref(false) }),
+    useManagedAccount: () => ({ switchManagedWorkspace: mockSwitchManagedWorkspace, getUsage: mockGetUsage }),
   };
 });
 

@@ -24,6 +24,9 @@ vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
   return {
     ...(await importOriginal<typeof import('../../../src/renderer/client/composables')>()),
     useConversationStatus: () => ({ status: vue.ref({}) }),
+    useModelProvider: () => ({ models: vue.ref([]), recentModelIds: vue.ref([]) }),
+    useActiveSkills: () => ({ skills: vue.ref([]), skillsLoaded: vue.ref(true) }),
+    useModelSwitching: () => ({ setThinking: vi.fn(), selectModel: vi.fn() }),
   };
 });
 vi.mock('../../../src/renderer/client/stores', async (importOriginal) => {
@@ -59,10 +62,6 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
       goalMode: vue.ref(false),
       goal: vue.ref(null),
       activationBadges: vue.ref([]),
-      models: vue.ref([]),
-      recentModelIds: vue.ref([]),
-      skills: vue.ref([]),
-      skillsLoaded: vue.ref(true),
       chatGateVerdict: vue.ref(null),
       promptPrediction: clientState.promptPrediction,
       promptPredictionHasTurn: vue.ref(true),
@@ -73,9 +72,7 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
       togglePlanMode: vi.fn(),
       toggleSwarmMode: vi.fn(),
       toggleTowerMode: vi.fn(),
-      setThinking: vi.fn(),
       setPermission: vi.fn(),
-      selectModel: vi.fn(),
     }),
   };
 });

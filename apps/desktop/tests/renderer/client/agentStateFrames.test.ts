@@ -222,6 +222,7 @@ describe('agent state frames', () => {
     startKimiClient();
     const { sessionsStore } = await import('../../../src/renderer/client/stores/sessions');
     const client = useKimiWebClient();
+    const hooks = await import('../../../src/renderer/client/composables');
     await client.load();
     await client.selectSession('s_1');
     await flush();
@@ -234,7 +235,7 @@ describe('agent state frames', () => {
       towerMode: false,
     });
 
-    const switching = client.setSessionModel('s_1', 'model-2');
+    const switching = hooks.useModelSwitching().setSessionModel('s_1', 'model-2');
     await flush();
     handlersRef.handlers?.onAgentState?.('s_1', 'main', frame('model-1'));
     await flush();
@@ -271,6 +272,7 @@ describe('agent state frames', () => {
     startKimiClient();
     const { sessionsStore } = await import('../../../src/renderer/client/stores/sessions');
     const client = useKimiWebClient();
+    const hooks = await import('../../../src/renderer/client/composables');
     await client.load();
     await client.selectSession('s_1');
     await flush();
@@ -279,7 +281,7 @@ describe('agent state frames', () => {
     await flush();
     expect(modelOf()).toBe('model-1');
 
-    await expect(client.setSessionModel('s_1', 'model-2')).resolves.toBe(true);
+    await expect(hooks.useModelSwitching().setSessionModel('s_1', 'model-2')).resolves.toBe(true);
     expect(modelOf()).toBe('model-2');
 
     handlersRef.handlers?.onAgentState?.('s_1', 'main', state('model-2', 2));
@@ -435,6 +437,7 @@ describe('agent state frames', () => {
     startKimiClient();
     const { sessionsStore } = await import('../../../src/renderer/client/stores/sessions');
     const client = useKimiWebClient();
+    const hooks = await import('../../../src/renderer/client/composables');
     await client.load();
     await client.selectSession('s_1');
     await flush();
@@ -442,7 +445,7 @@ describe('agent state frames', () => {
     handlersRef.handlers?.onAgentState?.('s_1', 'main', state('model-1', 1));
     await flush();
 
-    const write = client.setSessionModel('s_1', 'model-2');
+    const write = hooks.useModelSwitching().setSessionModel('s_1', 'model-2');
     await flush();
     handlersRef.handlers?.onAgentState?.('s_1', 'main', state('model-3', 3));
     handlersRef.handlers?.onConnectionChange(true, 'host-1');
@@ -471,9 +474,10 @@ describe('agent state frames', () => {
     startKimiClient();
     const { modeStore } = await import('../../../src/renderer/client/stores/mode');
     const client = useKimiWebClient();
+    const hooks = await import('../../../src/renderer/client/composables');
     await client.load();
     await flush();
-    await client.setThinking('max');
+    await hooks.useModelSwitching().setThinking('max');
     const starting = client.startSessionAndSendPrompt(
       'workspace-1',
       client.createPromptEnvelope({ text: 'hello' }),
@@ -518,12 +522,13 @@ describe('agent state frames', () => {
     startKimiClient();
     const { sessionsStore } = await import('../../../src/renderer/client/stores/sessions');
     const client = useKimiWebClient();
+    const hooks = await import('../../../src/renderer/client/composables');
     await client.load();
     await client.selectSession('s_1');
     await flush();
     const modelOf = () => sessionsStore().sessions.find((s) => s.id === 's_1')?.model;
 
-    const switching = client.setSessionModel('s_1', 'model-2');
+    const switching = hooks.useModelSwitching().setSessionModel('s_1', 'model-2');
     await flush();
     handlersRef.handlers?.onAgentState?.('s_1', 'main', {
       status: 'idle',
@@ -557,6 +562,7 @@ describe('agent state frames', () => {
     const { sessionsStore } = await import('../../../src/renderer/client/stores/sessions');
     const { modeStore } = await import('../../../src/renderer/client/stores/mode');
     const client = useKimiWebClient();
+    const hooks = await import('../../../src/renderer/client/composables');
     await client.load();
     await client.selectSession('s_1');
     await flush();
@@ -568,7 +574,7 @@ describe('agent state frames', () => {
     expect(modelOf()).toBe('');
     expect(modeStore().thinkingBySession['s_1']).toBeUndefined();
 
-    await expect(client.setSessionModel('s_1', 'model-2')).resolves.toBe(false);
+    await expect(hooks.useModelSwitching().setSessionModel('s_1', 'model-2')).resolves.toBe(false);
     expect(modelOf()).toBe('');
   });
 
@@ -587,12 +593,13 @@ describe('agent state frames', () => {
     const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
     startKimiClient();
     const client = useKimiWebClient();
+    const hooks = await import('../../../src/renderer/client/composables');
     await client.load();
     await client.selectSession('s_1');
     await flush();
 
-    const first = client.setSessionModel('s_1', 'model-2');
-    const second = client.setSessionModel('s_1', 'model-3');
+    const first = hooks.useModelSwitching().setSessionModel('s_1', 'model-2');
+    const second = hooks.useModelSwitching().setSessionModel('s_1', 'model-3');
     await expect(first).resolves.toBe(false);
     await expect(second).resolves.toBe(false);
   });

@@ -28,6 +28,26 @@ vi.mock('../../../src/renderer/client/composables/useConversationStatus', async 
     useConversationStatus: () => ({ status: vue.ref({}) }),
   };
 });
+vi.mock('../../../src/renderer/client/composables/useModelProvider', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables/useModelProvider')>()),
+    useModelProvider: () => ({ models: vue.ref([]), recentModelIds: vue.ref([]) }),
+  };
+});
+vi.mock('../../../src/renderer/client/composables/useActiveSkills', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables/useActiveSkills')>()),
+    useActiveSkills: () => ({ skills: vue.ref([]), skillsLoaded: vue.ref(true) }),
+  };
+});
+vi.mock('../../../src/renderer/client/composables/useModelSwitching', async (importOriginal) => {
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables/useModelSwitching')>()),
+    useModelSwitching: () => ({ setThinking: vi.fn(), selectModel: vi.fn() }),
+  };
+});
 vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const vue = await import('vue');
@@ -54,10 +74,6 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
       goalMode: vue.ref(false),
       goal: vue.ref(null),
       activationBadges: vue.ref([]),
-      models: vue.ref([]),
-      recentModelIds: vue.ref([]),
-      skills: vue.ref([]),
-      skillsLoaded: vue.ref(true),
       chatGateVerdict: vue.ref(null),
       promptPrediction: vue.ref(null),
       acceptPromptPrediction: vi.fn(() => null),
@@ -67,9 +83,7 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
       togglePlanMode: vi.fn(),
       toggleSwarmMode: vi.fn(),
       toggleTowerMode: vi.fn(),
-      setThinking: vi.fn(),
       setPermission: vi.fn(),
-      selectModel: vi.fn(),
     }),
   };
 });

@@ -11,6 +11,7 @@ vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
   return {
     ...(await importOriginal<typeof import('../../../src/renderer/client/composables')>()),
     useConversationStatus: () => ({ status: vue.ref({}) }),
+    useActiveSkills: () => ({ skills: vue.ref([]), skillsLoaded: vue.ref(true) }),
   };
 });
 vi.mock('../../../src/renderer/client/stores', async (importOriginal) => {
@@ -27,7 +28,7 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
     ['working', 'isStartingFirstPrompt', 'inFlight', 'planMode', 'planArmed', 'swarmMode', 'towerMode', 'goalMode'].map((name) => [name, ref(false)]),
   );
   const none = Object.fromEntries(['goal', 'chatGateVerdict', 'promptPrediction'].map((name) => [name, ref(null)]));
-  const lists = Object.fromEntries(['queued', 'activationBadges', 'models', 'recentModelIds', 'skills'].map((name) => [name, ref([])]));
+  const lists = Object.fromEntries(['queued', 'activationBadges', 'models', 'recentModelIds'].map((name) => [name, ref([])]));
   return {
     ...actual,
     useKimiWebClient: () => ({
@@ -38,7 +39,6 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
       activeSessionEnvironment: ref('local'),
       activity: ref('idle'),
       thinking: ref('high'),
-      skillsLoaded: ref(true),
       uploadImage: client.upload,
       acceptPromptPrediction: () => null,
       handlePromptPredictionInput: vi.fn(),

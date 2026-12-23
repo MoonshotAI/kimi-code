@@ -51,7 +51,7 @@ import { retryDelayLabel, retryRawReason, retryTooltipText, type ChatTurnRetry }
 import SelectionActionBubble from './SelectionActionBubble.vue';
 import TableSelectionContextMenu from './TableSelectionContextMenu.vue';
 import { Icon, IconButton, Spinner, Button, Tooltip } from '../../ui';
-import { useActivityRunFolding, useConfirmDialog, useDebugContextOverlay, useIsMobile, useTaskActions, useTurnFolding, useWorkspaceFiles } from '../../client/composables';
+import { useActivityRunFolding, useConfirmDialog, useDebugContextOverlay, useIsMobile, useTaskActions, useTurnFolding, useWorkspaceFiles, useActiveSkills } from '../../client/composables';
 import { panelApiKey } from '../../client/panel';
 import { copyTextToClipboard, formatMessageTime, formatTokens, sessionWorktreeHoldsPrompts } from '../../core/lib';
 import { editRefillAttachments } from '../../client/lib';
@@ -97,6 +97,7 @@ const isMobile = useIsMobile();
 const queueSteerLabel = computed(() => t(isMobile.value ? 'composer.queueSteerMobile' : 'composer.queueSteer'));
 
 const client = useKimiWebClient();
+const { skills } = useActiveSkills();
 const { resolveImageUrl } = useWorkspaceFiles();
 const { experimentalFlags } = storeToRefs(configStore());
 const { pushWarning } = warningsStore();
@@ -960,7 +961,7 @@ const undoableTurnIds = computed(() => {
 });
 
 function defaultSkillPath(name: string): string | undefined {
-  return client.skills.value.find((skill) => skill.name.toLowerCase() === name.toLowerCase())?.path;
+  return skills.value.find((skill) => skill.name.toLowerCase() === name.toLowerCase())?.path;
 }
 
 function canEditTurn(turn: ChatTurn): boolean {

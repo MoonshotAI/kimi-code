@@ -4,13 +4,8 @@ import { getClientApi } from './api';
 import { t } from './deps';
 import { getDraftPromotion } from './draftPromotion';
 import {
-  isBusinessMembershipRevokedCode,
-  MANAGED_KIMI_CODE_PROVIDER_ID,
-  type ManagedWorkspace,
-  type ManagedWorkspaceTarget,
   type SessionWorktreeRetryInput,
 } from '../../core/api';
-import type { ConnectIssue } from '../../core/lib';
 import {
   classifySessionEnvironment,
   type SessionEnvironmentKind,
@@ -21,7 +16,6 @@ import { subagentDisplayName } from '../../core/client';
 import { sessionPlansOf } from '../../core/client';
 import { useAppearance } from '../../core/composables';
 import { promptAttachmentToTurnAttachment, queuedContentAttachment } from './attachmentsToContent';
-import type { ManagedMembership } from './types';
 import { setConversationHooks, useConversations } from '../composables/useConversations';
 import { useMainConversation } from '../composables/useMainConversation';
 import { useMainTranscript } from '../composables/useMainTranscript';
@@ -31,23 +25,20 @@ import { useWorkspaceTrustState } from '../composables/useWorkspaceTrustState';
 import { useHostWorkspaceRefresh } from '../composables/useHostWorkspaceRefresh';
 import { useKimiConnection } from '../composables/useKimiConnection';
 import { useSessionActivity } from '../composables/useSessionActivity';
-import { useChatGate, useModelProvider } from '../composables/useModelProvider';
+import { useChatGate } from '../composables/useModelProvider';
 import { useSessionSelection } from '../composables/useSessionSelection';
 import { useSideChat } from '../composables/useSideChat';
 import { useTaskViews } from '../composables/useTaskViews';
 import { usePromptPipeline } from '../composables/usePromptPipeline';
 import { useSessionActions } from '../composables/useSessionActions';
 import { useSessionWorktreeSync } from '../composables/useSessionWorktreeSync';
-import { useModelSwitching } from '../composables/useModelSwitching';
 import { useGoalActions } from '../composables/useGoalActions';
 import { useMainAgentState } from '../composables/useMainAgentState';
 import { useWorkspaceFiles } from '../composables/useWorkspaceFiles';
 import { useWorkspaceLoader } from '../composables/useWorkspaceLoader';
-import { useWorkspaceViews } from '../composables/useWorkspaceViews';
 import { useWorkspaceRecency } from '../composables/useWorkspaceRecency';
 import { usePageEvents } from '../composables/usePageEvents';
 import { useOnboarding } from '../composables/useOnboarding';
-import { useSessionHost } from '../composables/useSessionHost';
 import { workspaceModeActions } from '../lib/workspaceModeActions';
 import { useSessionAdmin } from '../composables/useSessionAdmin';
 import { useSessionToasts } from '../composables/useSessionToasts';
@@ -57,12 +48,10 @@ import { usePermissionDefaults } from '../composables/usePermissionDefaults';
 import { sessionsStore } from '../stores/sessions';
 import { sessionListStore } from '../stores/sessionList';
 import { approvalsStore } from '../stores/approvals';
-import { modelsStore } from '../stores/models';
 import { modeStore } from '../stores/mode';
 import { goalStore } from '../stores/goal';
 import { tasksStore } from '../stores/tasks';
 import { agentStatesStore } from '../stores/agentStates';
-import { authStore } from '../stores/auth';
 import { permissionsStore } from '../stores/permissions';
 import { promptStore } from '../stores/prompt';
 import { sessionShellStore } from '../stores/sessionShell';
@@ -72,16 +61,13 @@ const MAIN_AGENT_ID = 'main';
 
 useAppearance();
 import type {
-  AppCatalogProvider,
   AppGoal,
   AppModel,
   AppProvider,
   AppQuestionRequest,
   AppSession,
   SessionPlan,
-  AppSkill,
   ApprovalDecision,
-  ManagedUserInfo,
   ThinkingLevel,
 } from '../../core/api';
 import type { CompactionStatus } from '../../core/api';
@@ -114,15 +100,9 @@ export type {
 } from './types';
 
 const { observeNewSessionAgentState } = useMainAgentState();
-const { isLocalManagedSession } = useSessionHost();
-const {
-  mainConversations,
-  auxiliaryConversations,
-  hasPendingLocalWork,
-} = useConversations();
+const { mainConversations, auxiliaryConversations } = useConversations();
 const {
   mainConversationOf,
-  mainTurnRunning,
   isMainCompactingOrStarting,
   activeMainConversation,
   sessionExecutionState,
@@ -154,11 +134,8 @@ const { followOnboarding } = useOnboarding();
 
 const { observeSessionMoves } = useWorkspaceFiles();
 const { observeUnseenWorkspaces } = useWorkspaceLoader();
-const { activeWorkspaceId } = useWorkspaceViews();
 const { observeWorkspaceRecency, observeWorkspaceOrder } = useWorkspaceRecency();
 const { observeSessionWorktrees } = useSessionWorktreeSync();
-
-const connectIssue = computed<ConnectIssue | null>(() => authStore().connectIssue);
 
 const {
   promptPrediction,
@@ -221,20 +198,6 @@ function toUiQuestion(q: AppQuestionRequest): UIQuestion {
 
 const activeSessionId = computed<string>(() => sessionsStore().activeSessionId ?? '');
 
-const skills = computed<AppSkill[]>(() => {
-  const sid = sessionsStore().activeSessionId;
-  if (sid) return modelProvider.skillsBySession.value[sid] ?? [];
-  const wid = activeWorkspaceId.value;
-  return wid ? (modelProvider.skillsByWorkspace.value[wid] ?? []) : [];
-});
-
-const skillsLoaded = computed<boolean>(() => {
-  const sid = sessionsStore().activeSessionId;
-  if (sid) return modelProvider.skillsFetchedBySession.value[sid] === true;
-  const wid = activeWorkspaceId.value;
-  return wid ? modelProvider.skillsFetchedByWorkspace.value[wid] === true : false;
-});
-
 const sideChat = useSideChat();
 
 const {
@@ -251,24 +214,6 @@ observeSessionBusyWindow();
 observeNewSessionAgentState();
 
 observeActiveMainConversation();
-
-function hasActiveLocalManagedWork(): boolean {
-  if (!authStore().signedIn) return false;
-  if (promptStore().isStartingFirstPrompt) {
-    const defaultModel = modelsStore().defaultModel;
-    const entry = defaultModel
-      ? modelsStore().models.find((m) => m.id === defaultModel || m.model === defaultModel)
-      : undefined;
-    if (entry?.provider === MANAGED_KIMI_CODE_PROVIDER_ID) return true;
-  }
-  for (const session of sessionsStore().sessions) {
-    if (!isLocalManagedSession(session.id)) continue;
-    if (session.busy || mainTurnRunning(session.id) || hasPendingLocalWork(session.id)) {
-      return true;
-    }
-  }
-  return false;
-}
 
 const goal = computed<AppGoal | null>(() => {
   const sid = sessionsStore().activeSessionId;
@@ -382,20 +327,6 @@ const pendingApprovals = computed<
   }));
 });
 
-const modelProvider = useModelProvider();
-const presetCatalogProviders = computed<AppCatalogProvider[]>(() => modelsStore().catalogProviders);
-const presetCatalogState = computed(() => modelsStore().catalogState);
-const managedProviderStatus = computed<string | null>(() => authStore().managedProviderStatus);
-const managedUserInfo = computed<ManagedUserInfo | null>(() => authStore().managedUserInfo);
-const managedMembership = computed<ManagedMembership>(() => authStore().managedMembership);
-const managedWorkspaces = computed<readonly ManagedWorkspace[]>(() => authStore().managedWorkspaces);
-const managedWorkspacesLoading = computed<boolean>(() => authStore().managedWorkspacesLoading);
-const managedWorkspacesError = computed<string | null>(() => authStore().managedWorkspacesError);
-const hasBusinessWorkspace = computed<boolean>(() => authStore().hasBusinessWorkspace);
-const recentWorkspaceKeys = computed<readonly string[]>(() => authStore().recentWorkspaceKeys);
-const switchingWorkspaceKey = computed<string | null>(() => authStore().switchingWorkspaceKey);
-const businessMembershipRevokedOpen = computed<boolean>(() => authStore().businessMembershipRevokedOpen);
-
 const { observeActiveWorkspace } = useWorkspaceTrustState();
 
 const { observeDaemonPermissionDefault } = usePermissionDefaults();
@@ -421,7 +352,6 @@ const activeSessionEnvironment = computed<SessionEnvironmentKind>(() =>
 );
 
 const sessionActions = useSessionActions();
-const { selectModel, saveModelSelection, setSessionModel, setThinking } = useModelSwitching();
 
 const { initialized, bootStage, bootRetries, load, cancel: cancelWorkspaceBoot } = useWorkspaceBoot();
 const { installStoreHooks } = useStoreHooks();
@@ -510,7 +440,6 @@ export function useKimiWebClient() {
     hasMoreMessages,
     loadMoreMessagesError,
     initialized,
-    connectIssue,
     bootStage,
     bootRetries,
     permission,
@@ -536,10 +465,6 @@ export function useKimiWebClient() {
     inFlight,
     working,
     isStartingFirstPrompt,
-
-    models: modelProvider.models,
-    recentModelIds: modelProvider.recentModelIds,
-    providers: modelProvider.providers,
 
     load,
     selectSession,
@@ -591,7 +516,6 @@ export function useKimiWebClient() {
     taskOutputOf,
 
     setPermission: permissionsStore().setPermission,
-    setThinking,
     ...workspaceModeActions(promptPipeline.sendTowerPrompt),
     createGoal,
     controlGoal,
@@ -606,69 +530,12 @@ export function useKimiWebClient() {
     unqueue: promptPipeline.unqueue,
     reorderQueue: promptPipeline.reorderQueue,
 
-    loadModels: modelProvider.loadModels,
-    loadProviders: modelProvider.loadProviders,
-    skills,
-    skillsLoaded,
     activateSkill: promptPipeline.activateSkill,
-    selectModel,
-    saveModelSelection,
-    setSessionModel,
-    addProvider: modelProvider.addProvider,
-    updateProvider: modelProvider.updateProvider,
-    getProvider: modelProvider.getProvider,
-    deleteProvider: modelProvider.deleteProvider,
-    refreshAllProviders: modelProvider.refreshAllProviders,
-    refreshOAuthProviderModels: modelProvider.refreshOAuthProviderModels,
-    loadCatalogProviders: modelProvider.loadCatalogProviders,
-    importCatalogProvider: modelProvider.importCatalogProvider,
-    importCustomRegistry: modelProvider.importCustomRegistry,
-    fetchProviderModels: modelProvider.fetchProviderModels,
 
-    presetCatalogProviders,
-    presetCatalogState,
-    loadPresetCatalog: modelsStore().loadCatalogProviders,
-    managedProviderStatus,
-    managedUserInfo,
-    managedMembership,
-    managedWorkspaces,
-    managedWorkspacesLoading,
-    managedWorkspacesError,
-    hasBusinessWorkspace,
-    recentWorkspaceKeys,
-    switchingWorkspaceKey,
-    businessMembershipRevokedOpen,
     chatGateVerdict,
     ensureChatReady,
     sendFailureVerdict,
     dismissSendFailureVerdict,
-
-    checkAuth: () => authStore().checkAuth(),
-    probeManagedMembership: () => authStore().probeMembership(),
-    reloadManagedWorkspaces: () => authStore().reloadManagedWorkspaces(),
-    switchManagedWorkspace: async (target: ManagedWorkspaceTarget, displayName?: string) => {
-      if (hasActiveLocalManagedWork()) {
-        return { ok: false as const, message: t('account.switchBusyMessage') };
-      }
-      return authStore().switchManagedWorkspace(target, displayName);
-    },
-    acknowledgeBusinessMembershipRevoked: () => authStore().acknowledgeBusinessMembershipRevoked(),
-    startOAuthLogin: modelProvider.startOAuthLogin,
-    pollOAuthLogin: modelProvider.pollOAuthLogin,
-    cancelOAuthLogin: modelProvider.cancelOAuthLogin,
-    getOAuthRegion: modelProvider.getOAuthRegion,
-    getUsage: async () => {
-      const result = await modelProvider.getUsage();
-      if (
-        result.kind === 'error' &&
-        isBusinessMembershipRevokedCode(result.errorCode) &&
-        authStore().signedIn
-      ) {
-        void authStore().handleBusinessMembershipRevoked();
-      }
-      return result;
-    },
-    logout: authStore().logout,
   };
 }
 

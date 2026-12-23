@@ -1593,7 +1593,7 @@ describe('model availability notices', () => {
     clientApiMock['updateSession'] = vi.fn(async () => {
       throw new Error('offline');
     });
-    await h.client.selectModel('stub');
+    await h.hooks.useModelSwitching().selectModel('stub');
     expect(h.stores.sessionRuntimeStore().unavailableModelBySession['s1']).toBe('old-model');
   });
 
@@ -1602,7 +1602,7 @@ describe('model availability notices', () => {
     h.frame('s1', { type: 'notice', level: 'warning', code: 'model.not_configured', title: 'old-model' });
     clientApiMock['updateSession'] = vi.fn(async () => ({ id: 's1' }));
     clientApiMock['setConfig'] = vi.fn(async (patch) => patch);
-    await h.client.selectModel('stub');
+    await h.hooks.useModelSwitching().selectModel('stub');
     expect(h.stores.sessionRuntimeStore().unavailableModelBySession['s1']).toBeUndefined();
 
     h.frame('s1', { type: 'notice', level: 'warning', code: 'model.not_configured', title: 'old-model' });

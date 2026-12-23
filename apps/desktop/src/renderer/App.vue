@@ -69,7 +69,7 @@ import {
   useUiPlugins,
 } from './client/plugins';
 import { getKimiWebApi } from './api';
-import { useAccount, useConfirmDialog, useExtensionsNavigation, useSelectionQuoteBubble, useUpdateStatus, useSidebarSessionLists, useSessionToasts, useFlatSessions, useSessionActions, useConversationStatus, useDocumentBaseTitle } from './client/composables';
+import { useAccount, useConfirmDialog, useExtensionsNavigation, useSelectionQuoteBubble, useUpdateStatus, useSidebarSessionLists, useSessionToasts, useFlatSessions, useSessionActions, useConversationStatus, useDocumentBaseTitle, useModelSwitching, useManagedAccount, useModelProvider, useActiveSkills } from './client/composables';
 import { runComposerMenuEdit } from './editor/runtime';
 import { startMentionTooltip } from './editor/transcript';
 import type { AttachmentEntry } from './editor/features/attachment';
@@ -174,6 +174,11 @@ let offAuthRequired: (() => void) | null = null;
 
 useMenuDragRegions();
 const client = useKimiWebClient();
+const { setThinking } = useModelSwitching();
+const { getUsage } = useManagedAccount();
+const { startOAuthLogin, pollOAuthLogin, cancelOAuthLogin, getOAuthRegion } = useModelProvider();
+const { skills, skillsLoaded } = useActiveSkills();
+const { checkAuth, logout } = authStore();
 const { status } = useConversationStatus();
 const { config, serverVersion, experimentalFlags } = storeToRefs(configStore());
 const { colorScheme, fontScale, setFontScale, setColorScheme } = useAppearance();
@@ -265,7 +270,7 @@ provide(
   (toolCallId: string): SwarmMember[] => client.swarmMembersByToolCallId.value.get(toolCallId) ?? [],
 );
 provide(ModelDisplayKey, (alias: string | undefined): string | undefined =>
-  modelDisplayName(alias, client.models.value),
+  modelDisplayName(alias, activeModels.value),
 );
 const { t, locale } = useI18n();
 onUnmounted(observeDesktopFailureToasts(pushWarning, t));
@@ -294,7 +299,7 @@ const { pending: modelSwitchConfirmPending } = storeToRefs(modelSwitchConfirmSto
 const { pending: effortSwitchConfirmPending } = storeToRefs(effortSwitchStore());
 const { notifyEnabled, notifySound, notifyPermission } = storeToRefs(notificationsStore());
 const { setNotifyEnabled, setNotifySound } = notificationsStore();
-const { signedIn, managedProviderStatus, managedUserInfo, authChecked } = storeToRefs(authStore());
+const { signedIn, managedProviderStatus, managedUserInfo, authChecked, connectIssue } = storeToRefs(authStore());
 const { pinnedSessionIds } = storeToRefs(sessionsStore());
 const { pendingQuestionActions, pendingApprovalActions } = storeToRefs(approvalsStore());
 const { synced: uiPreferencesSynced } = storeToRefs(uiPreferencesStore());
@@ -302,7 +307,6 @@ const {
   activeSessionId,
   mainView,
   initialized,
-  connectIssue,
   bootStage,
   bootRetries,
   planMode,
@@ -313,12 +317,10 @@ const {
   working,
   queued,
   loadMoreMessagesError,
-  setThinking,
   togglePlanMode,
   toggleGoalMode,
   toggleSwarmMode,
   setPermission,
-  getUsage,
 } = client;
 const { openWorkspaceDraft, openNewSessionDraft, openMostRecentWorkspaceByRoot } = useWorkspaceNavigation();
 const { addWorkspaceByPath, createWorkspace, saveWorkspace } = useWorkspaceActions();
@@ -449,9 +451,9 @@ function syncAppHeight(): void {
   });
 }
 
-setUpgradeRegionProbe(() => client.getOAuthRegion());
+setUpgradeRegionProbe(() => getOAuthRegion());
 function refreshUpgradeRegion(): void {
-  void resolveUpgradeRegion(() => client.getOAuthRegion());
+  void resolveUpgradeRegion(() => getOAuthRegion());
 }
 
 onMounted(() => {
@@ -1593,7 +1595,7 @@ const pastedTextStats = usePastedTextStats();
 
 onMounted(() => {
   const stop = startMentionTooltip({
-    resolveSkill: (name, path) => client.skills.value.find((s) => s.name === name && (path === undefined || s.path === path)) ?? null,
+    resolveSkill: (name, path) => skills.value.find((s) => s.name === name && (path === undefined || s.path === path)) ?? null,
     openPath: (target) => void panel.openFilePreview(target),
     openAttachment: (target) => onAttachmentOpen(target),
     openSkillLabel: () => t('mention.openSkill'),
@@ -1635,7 +1637,7 @@ onMounted(() => {
           ? t('mention.stateUploaded')
           : t('mention.stateUploadFailed'),
     probePath: (path, kind) => probeWorkspacePath(path, kind),
-    skillsLoaded: () => client.skillsLoaded.value,
+    skillsLoaded: () => skillsLoaded.value,
     probeScope: () => client.activeSessionId.value || activeWorkspaceId.value,
   });
   onUnmounted(stop);
@@ -1987,7 +1989,7 @@ async function confirmLogout(): Promise<void> {
     message: t('sidebar.logoutConfirmMessage'),
     variant: 'danger',
     action: async () => {
-      await client.logout();
+      await logout();
       refreshUpgradeRegion();
     },
   });
@@ -2091,7 +2093,7 @@ async function handleUpdateConfig(patch: AppConfigPatch): Promise<void> {
   try {
     const saved = await updateConfig(patch);
     if (saved) {
-      await client.checkAuth();
+      await checkAuth();
     }
   } finally {
     configSaving.value = false;
@@ -2099,19 +2101,19 @@ async function handleUpdateConfig(patch: AppConfigPatch): Promise<void> {
 }
 
 async function handleStartOAuthLogin(region?: OAuthRegion) {
-  return client.startOAuthLogin(region);
+  return startOAuthLogin(region);
 }
 
 async function handlePollOAuthLogin() {
-  return client.pollOAuthLogin();
+  return pollOAuthLogin();
 }
 
 async function handleCancelOAuthLogin() {
-  return client.cancelOAuthLogin();
+  return cancelOAuthLogin();
 }
 
 async function handleGetOAuthRegion() {
-  return client.getOAuthRegion();
+  return getOAuthRegion();
 }
 
 const hostLoginId = computed(() => hostsStore().loginHostId);
@@ -2126,7 +2128,7 @@ const hostLoginTitle = computed(() => {
 
 async function handleWizardLoginSuccess(): Promise<void> {
   completeOnboarding();
-  await client.checkAuth();
+  await checkAuth();
   await client.load();
   refreshUpgradeRegion();
 }

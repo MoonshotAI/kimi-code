@@ -86,7 +86,7 @@ import {
   resolveEffortDescription,
   thinkingLevelForModelSwitch,
 } from '../../core/lib';
-import { openAgentSettings, openHostSettings, useInlineSlashTrigger, useInputHistory, useIsMobile, useRunningSendMode, useSlashMenu, useWorkspaceFiles, useWorkspaceViews, useSessionMentionSearch, useConversationStatus } from '../../client/composables';
+import { openAgentSettings, openHostSettings, useInlineSlashTrigger, useInputHistory, useIsMobile, useRunningSendMode, useSlashMenu, useWorkspaceFiles, useWorkspaceViews, useSessionMentionSearch, useConversationStatus, useModelProvider, useModelSwitching, useActiveSkills } from '../../client/composables';
 import { useMentionMenu, type MentionEntry } from '../../client/composables';
 import { useUiPlugins } from '../../client/plugins';
 import { useComposerDraft } from '../../client/composables';
@@ -189,6 +189,9 @@ const composerStatusNote = computed(() => props.sessionSubmitBlockedReason ?? pr
 const { t, locale } = useI18n();
 const providerCatalog = modelsStore();
 const client = useKimiWebClient();
+const { models, recentModelIds: recentIds, refreshAllProviders } = useModelProvider();
+const { selectModel, saveModelSelection, setSessionModel, setThinking } = useModelSwitching();
+const { skills, skillsLoaded } = useActiveSkills();
 const { status } = useConversationStatus();
 const { config, experimentalFlags } = storeToRefs(configStore());
 const { pushWarning } = warningsStore();
@@ -225,10 +228,6 @@ const towerMode = client.towerMode;
 const goalMode = client.goalMode;
 const goal = client.goal;
 const activationBadges = client.activationBadges;
-const models = client.models;
-const recentIds = client.recentModelIds;
-const skills = client.skills;
-const skillsLoaded = client.skillsLoaded;
 const gateVerdict = client.chatGateVerdict;
 
 const isMobile = useIsMobile();
@@ -2564,7 +2563,7 @@ function hasAnyToolbarMenuOpen(): boolean {
 
 function toggleDropdown(targetSid?: string): void {
   const opening = !dropdownOpen.value;
-  if (opening) void client.refreshAllProviders();
+  if (opening) void refreshAllProviders();
   if (nativeModelMenu?.available && !isMobile.value && modelPillRef.value !== null) {
     closePermDropdown();
     closeCtxCard();
@@ -3462,7 +3461,7 @@ function commitModelMenuDraft(): void {
   const targetSid = menuTargetSessionId;
   if (modelId === undefined || sessionId.value !== menuOpenedSessionId) return;
   if (targetSid !== null && targetSid !== undefined && targetSid !== sessionId.value) {
-    if (menuThinkingLevel.value !== undefined) void client.setSessionModel(targetSid, modelId, menuThinkingLevel.value);
+    if (menuThinkingLevel.value !== undefined) void setSessionModel(targetSid, modelId, menuThinkingLevel.value);
     return;
   }
   const effort =
@@ -3476,9 +3475,9 @@ function commitModelMenuDraft(): void {
       currentSessionId: sessionId.value,
       getCurrentModelId: () => status.value?.modelId,
       getCurrentSessionId: () => sessionId.value,
-      selectModel: (id) => client.selectModel(id),
-      setThinking: (level) => client.setThinking(level),
-      saveSelection: (id) => client.saveModelSelection(id),
+      selectModel: (id) => selectModel(id),
+      setThinking: (level) => setThinking(level),
+      saveSelection: (id) => saveModelSelection(id),
     },
   );
 }

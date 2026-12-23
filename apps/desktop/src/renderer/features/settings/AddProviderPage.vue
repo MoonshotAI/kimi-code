@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import type { AppCatalogProvider } from '../../core/api';
 import {
@@ -16,8 +17,8 @@ import {
   providerDisplayName,
   type ModelRow,
 } from '../../core/lib';
-import { useKimiWebClient } from '../../client/client';
-import { warningsStore } from '../../client/stores';
+import { warningsStore, modelsStore } from '../../client/stores';
+import { useModelProvider } from '../../client/composables';
 import { Badge, Banner, Button, Icon, IconButton, Input, Spinner } from '../../ui';
 import ProviderBrandIcon from './ProviderBrandIcon.vue';
 import ProviderForm from './ProviderForm.vue';
@@ -32,7 +33,15 @@ const emit = defineEmits<{
 type Source = 'preset' | 'catalog' | 'registry' | 'manual';
 
 const { t, te } = useI18n();
-const client = useKimiWebClient();
+const {
+  providers,
+  addProvider,
+  updateProvider,
+  loadCatalogProviders,
+  importCatalogProvider,
+  importCustomRegistry,
+} = useModelProvider();
+const { catalogProviders: presetCatalogItems, catalogState: presetCatalogState } = storeToRefs(modelsStore());
 const { pushWarning } = warningsStore();
 
 const source = ref<Source>('preset');
@@ -47,8 +56,6 @@ function selectPreset(key: string): void {
   source.value = 'preset';
 }
 
-const presetCatalogItems = computed(() => client.presetCatalogProviders.value);
-const presetCatalogState = computed(() => client.presetCatalogState.value);
 const visiblePresets = computed(() => {
   if (presetCatalogState.value !== 'ready') return PROVIDER_PRESETS;
   return PROVIDER_PRESETS.filter(
@@ -73,7 +80,7 @@ const catalogItems = ref<AppCatalogProvider[]>([]);
 
 async function loadCatalog(): Promise<void> {
   catalogState.value = 'loading';
-  const result = await client.loadCatalogProviders();
+  const result = await loadCatalogProviders();
   if (result.kind === 'ok') {
     catalogItems.value = result.items;
     catalogState.value = 'ready';
@@ -141,7 +148,7 @@ function backToCatalogList(): void {
 const overwritten = computed(() => {
   if (selected.value === null) return undefined;
   const id = importForm.value.id.trim();
-  return id === '' ? undefined : client.providers.value.find((p) => p.id === id);
+  return id === '' ? undefined : providers.value.find((p) => p.id === id);
 });
 
 const importErrorBox = ref<HTMLElement>();
@@ -192,7 +199,7 @@ async function submitImport(): Promise<void> {
         showImportError(t('providers.error.baseUrlRequired'));
         return;
       }
-      const message = await client.addProvider(
+      const message = await addProvider(
         buildAddProviderInput({
           id,
           displayName: form.name,
@@ -210,7 +217,7 @@ async function submitImport(): Promise<void> {
       emit('added', id);
       return;
     }
-    const message = await client.importCatalogProvider({
+    const message = await importCatalogProvider({
       catalogId: entry.id,
       apiKey: form.apiKey.trim(),
       ...(baseUrl === '' ? {} : { baseUrl }),
@@ -222,8 +229,8 @@ async function submitImport(): Promise<void> {
       return;
     }
     if (tableTouched.value) {
-      const imported = client.providers.value.find((item) => item.id === id);
-      const pruneMessage = await client.updateProvider(id, {
+      const imported = providers.value.find((item) => item.id === id);
+      const pruneMessage = await updateProvider(id, {
         type: imported?.type ?? entry.wireType ?? 'openai',
         models: buildAddProviderInput({
           id,
@@ -271,7 +278,7 @@ async function submitRegistry(): Promise<void> {
   importingRegistry.value = true;
   try {
     const apiKey = registryForm.value.apiKey.trim();
-    const result = await client.importCustomRegistry({
+    const result = await importCustomRegistry({
       url,
       ...(apiKey === '' ? {} : { apiKey }),
     });
