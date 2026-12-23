@@ -86,7 +86,7 @@ export class KapProcess extends KapClient {
     let started: readonly ProcessEntry[] = [];
     try {
       if (mode === 'close' && !exitedEarly) {
-        started = (await childProcessTree(child.pid)).filter((entry) => !keepsRunning.includes(entry.group ?? entry.pid));
+        started = (await childProcessTree(child.pid)).filter((entry) => !staysOpen(entry, child.pid, keepsRunning));
       }
       const exit = mode === 'crash' ? await child.forceKill() : await this.shutdown(child);
       await this.closeSockets();
@@ -140,6 +140,11 @@ async function launch(options: StartKapProcessOptions, port: string): Promise<{ 
     await child.forceKill();
     throw new TestkitError(`The KAP server failed to start\n${child.describe()}`, { cause });
   }
+}
+
+function staysOpen(entry: ProcessEntry, server: number | undefined, keepsRunning: readonly number[]): boolean {
+  const consoleSharedWithKeptCommands = keepsRunning.length > 0 && process.platform === 'win32' && entry.parent === server && /\\conhost\.exe\b/i.test(entry.command);
+  return consoleSharedWithKeptCommands || keepsRunning.includes(entry.group ?? entry.pid);
 }
 
 function killedByTest(exit: ProcessExit): boolean {
