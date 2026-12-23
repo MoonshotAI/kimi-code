@@ -39,66 +39,68 @@ let paneAnim: Animation | undefined;
 let paneTimer: ReturnType<typeof setTimeout> | null = null;
 let switchingQuestion = false;
 
-function settlePane(open: boolean): void {
-  const el = paneEl.value;
-  if (!el) return;
-  el.style.height = open ? 'auto' : '0px';
+function resetPaneTimer(): void {
+  if (paneTimer === null) return;
+  clearTimeout(paneTimer);
+  paneTimer = null;
+}
+
+function stopPaneAnim(): void {
+  paneAnim?.cancel();
+  paneAnim = undefined;
+}
+
+function applyPaneOpenState(open: boolean): void {
+  if (paneEl.value) paneEl.value.style.height = open ? 'auto' : '0px';
   paneAnimating.value = false;
 }
 
-function runPane(open: boolean): void {
+function animatePaneHeight(open: boolean): void {
   const el = paneEl.value;
   if (!el) return;
-  if (typeof el.animate !== 'function' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    settlePane(open);
+  if (typeof el.animate !== 'function' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true) {
+    applyPaneOpenState(open);
     return;
   }
-  paneAnim?.cancel();
-  const from = el.getBoundingClientRect().height;
+  stopPaneAnim();
+  const startPx = `${el.getBoundingClientRect().height}px`;
   el.style.height = 'auto';
-  const to = open ? el.getBoundingClientRect().height : 0;
-  el.style.height = `${from}px`;
+  const targetPx = open ? `${el.getBoundingClientRect().height}px` : '0px';
+  el.style.height = startPx;
   paneAnimating.value = true;
-  paneAnim = el.animate(
-    [{ height: `${from}px` }, { height: `${to}px` }],
-    { duration: 220, easing: 'cubic-bezier(0.2, 0, 0, 1)' },
-  );
-  paneAnim.onfinish = () => {
+  const anim = el.animate([{ height: startPx }, { height: targetPx }], {
+    duration: 220,
+    easing: 'cubic-bezier(0.2, 0, 0, 1)',
+  });
+  paneAnim = anim;
+  anim.onfinish = () => {
     paneAnim = undefined;
-    settlePane(open);
+    applyPaneOpenState(open);
   };
 }
 
-watch(minimized, (isMin) => {
-  if (paneTimer !== null) {
-    clearTimeout(paneTimer);
-    paneTimer = null;
-  }
+watch(minimized, (collapsed) => {
+  resetPaneTimer();
   if (switchingQuestion) {
-    paneAnim?.cancel();
-    paneAnim = undefined;
+    stopPaneAnim();
     paneAnimating.value = false;
-    paneMounted.value = !isMin;
+    paneMounted.value = !collapsed;
     return;
   }
-  if (!isMin) {
-    if (paneMounted.value) {
-      void nextTick(() => runPane(true));
-      return;
-    }
-    paneMounted.value = true;
-    void nextTick(() => {
-      const el = paneEl.value;
-      if (el) el.style.height = '0px';
-      runPane(true);
-    });
+  if (collapsed) {
+    animatePaneHeight(false);
+    paneTimer = setTimeout(() => {
+      paneTimer = null;
+      paneMounted.value = false;
+    }, 260);
     return;
   }
-  runPane(false);
-  paneTimer = setTimeout(() => {
-    paneTimer = null;
-    paneMounted.value = false;
-  }, 260);
+  const newlyMounted = !paneMounted.value;
+  if (newlyMounted) paneMounted.value = true;
+  void nextTick(() => {
+    if (newlyMounted && paneEl.value) paneEl.value.style.height = '0px';
+    animatePaneHeight(true);
+  });
 });
 
 function expandFromBar(): void {
