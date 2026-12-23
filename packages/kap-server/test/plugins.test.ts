@@ -36,6 +36,7 @@ interface Envelope<T> {
   msg: string;
   data: T;
   request_id: string;
+  details?: unknown;
 }
 
 const GLOBAL_CATALOG_URL = `${KIMI_REGION_PROFILES.global.baseUrl}/plugins/marketplace`;
@@ -1782,6 +1783,7 @@ describe('server-v2 /api/v1 plugins', () => {
 
     expect(result.body.code).toBe(50001);
     expect(result.body.msg).toContain('re-login required');
+    expect(result.body.details).toBeUndefined();
     expect(catalogRequests()).toEqual([]);
   });
 
@@ -1807,7 +1809,49 @@ describe('server-v2 /api/v1 plugins', () => {
 
     expect(result.body.code).toBe(50001);
     expect(result.body.msg).toContain('HTTP 401');
+    expect(result.body.details).toBeUndefined();
     expect(catalogRequests()).toHaveLength(1);
+  });
+
+  it.each([
+    { label: 'HTTP 503', fail: () => services.pluginMarketplace(serviceError(503, 'unavailable')) },
+    {
+      label: 'a transport failure',
+      fail: () => {
+        const currentFetch = globalThis.fetch;
+        vi.stubGlobal(
+          'fetch',
+          vi.fn(async (input: string | URL, init?: RequestInit) => {
+            if (String(input) === catalogUrl) {
+              throw new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } });
+            }
+            return currentFetch(input as never, init);
+          }),
+        );
+      },
+    },
+  ])('tags marketplace $label failures with a network reason', async ({ fail }) => {
+    await server?.close();
+    vi.stubEnv('KIMI_CODE_PLUGIN_MARKETPLACE_URL', undefined);
+    vi.stubEnv('KIMI_CODE_BASE_URL', services.baseUrl);
+    vi.spyOn(KimiOAuthToolkit.prototype, 'tokenProvider').mockReturnValue({
+      getAccessToken: async () => 'managed-token',
+    });
+    fail();
+    server = await startServer({
+      hostIdentity: TEST_HOST_IDENTITY,
+      host: '127.0.0.1',
+      port: 0,
+      homeDir: home!,
+      logLevel: 'silent',
+    });
+    base = `http://127.0.0.1:${server.port}`;
+    custom = true;
+
+    const result = await call('GET', '/api/v1/plugins/marketplace');
+
+    expect(result.body.code).toBe(50001);
+    expect(result.body.details).toEqual({ reason: 'network' });
   });
 
   it('does not fall back to the source checkout when the default catalog fails', async () => {

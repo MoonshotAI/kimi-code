@@ -13,6 +13,7 @@
 | `leaving-the-session-list-shows-the-conversation-as-it-was` | 用户打开会话列表时会话标题正好到达，按 Esc 退出后，对话画面和之前逐行一样，包括上一回合的用时小结；接着能继续对话 | #6818 | 契约：退出列表不丢画面内容。造景：压住标题请求，等列表打开后再放行。只在 TUI 上跑，其他面的会话列表一直在旁边 |
 | `renamed-project-keeps-its-pinned-conversations` | 项目改名并置顶后重启，按新项目名取消置顶，两个会话各自保留原来的回答 | #6154 功能地图缺口，Desktop 1.7.1 项目菜单 | 契约：项目操作不能改变会话归属或重复发送。现状：置顶状态和名称跨重启保留。造景：两条行程 |
 | `terminal-renames-the-selected-session` | 终端用 /title 改名再读回，重启后按新标题打开原对话，另一会话不受影响 | #6154 功能地图缺口，CLI 2.10.1 会话标题命令 | 契约：标题、列表和实际重开的对话一致。造景：两条路线与不同回答 |
+| `terminal-shows-the-same-modes-after-restart` | 重启终端后，底栏仍显示会话的权限模式、计划模式和 Swarm | #6892 弄坏产品后没有测试发现 | 契约：底栏显示的模式就是会话真正的模式。计划模式和 Swarm 不能同时开，所以分两次重启 |
 | `cancelling-an-imported-session-send-restores-the-draft` | 取消向占用中的导入会话发送，草稿只回到原会话。切走再切回，释放后手动提交只发一次 | #6424 | 契约。造景：对照另一会话的空输入框和模型历史 |
 | `desktop-imports-a-busy-cli-session-and-retries-once` | 从侧栏导入 CLI 会话，CLI 再次占用期间不能发送。退出后重试一次，模型收到终端新回答和唯一草稿 | #6424 | 契约。造景：CLI 先离开会话才能导入。导入后重新占用，独立会话不能串入 |
 | `each-session-keeps-its-summary-and-later-replies` | 两个会话各自压缩、补充要求。重启后分别追问，模型只带本会话的摘要和后续问答 | 延伸 #5423 的手动压缩与重开 | 契约。摘要和原回答使用不同文字，核对压缩输入、界面和追问的上下文 |
@@ -38,7 +39,7 @@
 | `an-older-release-session-can-steer-queue-and-stop` | 打开同一份 2.9.1 语料，插话、排队、停止。重启后保留旧历史、已完成回复和停止前的部分回复，追问只发送一次 | #6201、#6255 后补旅程 J5 | TUI、Desktop、Web 验证完整组合。ACP 的编辑器在一个提示完成前不能插话或排队，用同一语料验证取消后能续聊 |
 | `editor-resumes-a-session-after-the-agent-restarts` | 编辑器在 `kimi acp` 重启后用 `session/resume` 接回会话：产品不把历史再发给编辑器，接着聊的请求带着之前的提问、读到的文件内容和回答 | `session/resume` 随 ACP 服务端在 #2571 加入；它的低层测试都在同一个进程里关掉再恢复，没跨过真进程重启（功能 A03） | 契约：`session/resume` 不回放历史（编辑器自己留着对话），恢复的上下文完整。只在 ACP 跑：别的面显示的是产品回放的历史 |
 | `session-reopened-from-the-command-line-carries-on` | 用户退出 TUI 后照着打印的「To resume this session」命令（`kimi -r <ID>`，和 `-S <ID>` 同一条路）回到退出前打开的会话，再用不带 ID 的 `kimi -S` 在选择器里选另一个会话；两次接着聊的请求都只带各自会话的历史 | 功能 C13；启动时重开会话的路由由 #5293 改过，之前 TUI 驱动重开只用 `--continue` | 契约：按 ID 重开的是那个会话，不是最近的会话；选择器选中的会话接着聊，不串历史。只在 TUI 跑：只有 TUI 从用户敲的命令启动。造景：退出前先回到较早的会话，按 ID 重开和 `--continue` 才会落在不同的会话上 |
-| `session-picked-with-a-model-flag-uses-that-model` | `kimi -S -m <模型>` 在选择器里选中会话后，接着聊的请求发给 `-m` 指定的模型，带着这个会话之前的历史 | 62 号写场景时发现选择器这条路不认 `-m`（`-S <ID>` 和 `--continue` 都认），修在同一个 PR，单测在 `apps/kimi-code/test/tui/kimi-tui-startup.test.ts`；选择器选中后应用启动选项的代码由 #5293 改过。功能 C13、C17 | 契约：`-m` 对这次启动打开的会话生效，不管会话是怎么选的。只在 TUI 跑。换了模型，下一个请求有自己的缓存，所以写了 `noRequestAfterRebuild` |
+| `session-picked-with-a-model-flag-uses-that-model` | `kimi -S -m <模型>` 在选择器里选中会话后，接着聊的请求发给 `-m` 指定的模型，带着这个会话之前的历史 | 写场景时发现选择器这条路不认 `-m`（`-S <ID>` 和 `--continue` 都认），修在同一个 PR，单测在 `apps/kimi-code/test/tui/kimi-tui-startup.test.ts`；选择器选中后应用启动选项的代码由 #5293 改过。功能 C13、C17 | 契约：`-m` 对这次启动打开的会话生效，不管会话是怎么选的。只在 TUI 跑。换了模型，下一个请求有自己的缓存，所以写了 `noRequestAfterRebuild` |
 | `session-a-newer-release-wrote-says-why-it-cannot-open` | 用户打开一条更新的版本写下的会话：产品说明这个版本读不了它、要升级，界面不卡住，开新会话照常聊；打不开的会话不发请求 | #4927（Web 打开加载失败的会话后界面失去响应，修在 code-app 并随 Web 产物同步）；同一契约在 TUI、ACP 上也查 | 契约：给出原因（`newerReleaseSession.problem`，要用户升级），之后能接着用；打不开的会话不发请求。造景：选项 `newerReleaseSession` 装入的会话 wire 文件头要求协议 99.0。Desktop 启动时自动打开最近的会话，也就是这一条，所以场景先开新会话；Desktop 那时也会弹出同样的提示，但几秒后消失，场景不查启动这一刻 |
 
 ## 不在这里

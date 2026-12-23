@@ -10,7 +10,9 @@ import { ShutdownObserver } from '../support/desktop-shutdown';
 import { recordMode } from '../support/replay';
 import { StartupFailure, type BrowserControl, type Diagnostic, type KimiAccount, type PageDialogAnswerer, type ReopenState, type SitePermissionSetting, type SurfaceDriver, type SurfaceLaunch, type TerminalCloseAnswer } from '../support/verbs';
 import type { DesktopServer } from './web';
+import { DesktopNotices } from './desktop-notices';
 import { productEnv } from './environment';
+import type { NoticeWindow } from './notices';
 import { offlineStubs } from './offline';
 import { OFFLINE_NAMES, PageDriver, reasonOf } from './page-driver';
 import { approveAuthorizationPage, authorizationPageTitle, browserLogOf, loadSignInPage, openedIn } from './system-browser';
@@ -46,6 +48,7 @@ class DesktopDriver extends PageDriver {
   private readonly browserLog: string;
   private readonly serverFolderTaken: boolean;
   private readonly external: DesktopServer | undefined;
+  private readonly notices: DesktopNotices;
   private failurePage: Page | undefined;
   private output = '';
   private shutdown: ShutdownObserver | undefined;
@@ -62,6 +65,7 @@ class DesktopDriver extends PageDriver {
     this.serverFolderTaken = serverFolderTaken;
     this.external = external;
     this.app = app;
+    this.notices = new DesktopNotices(app);
     this.child = app.process();
     this.workspace = home.workspace;
     this.networkLog = networkLog;
@@ -191,6 +195,10 @@ class DesktopDriver extends PageDriver {
     await page.getByRole('status', { name: 'Connecting…' }).first().waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
     await page.getByRole('combobox', { name: 'Message input' }).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
     if (this.reopening) await this.awaitResumed(this.lastPrompt);
+  }
+
+  protected override noticeWindows(): Promise<readonly NoticeWindow[]> {
+    return this.notices.windows();
   }
 
   protected openedInBrowser(): readonly string[] {

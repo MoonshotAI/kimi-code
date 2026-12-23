@@ -6,9 +6,67 @@ import {
   normalizeCustomMarketplaceEntry,
 } from '../../src/services/plugins/customMarketplaces';
 
-const MARKETPLACE_URL = 'https://catalog.example.com/plugins/marketplace.json';
+const MARKETPLACE_URL = 'https://plugins.example.com/marketplace.json';
+const SUBDIR_MARKETPLACE_URL = 'https://catalog.example.com/plugins/marketplace.json';
 
-describe('customMarketplaces entry id and display name normalization', () => {
+describe('normalizeCustomMarketplaceEntry', () => {
+  it('passes through HTTP(S) homepage and share URLs from either key spelling', () => {
+    expect(
+      normalizeCustomMarketplaceEntry(
+        {
+          id: 'demo-board',
+          zipUrl: './packages/demo-board-1.0.0.zip',
+          homepage: 'https://plugins.example.com/demo-board',
+          shareUrl: 'https://plugins.example.com/?install=demo-board',
+        },
+        MARKETPLACE_URL,
+      ),
+    ).toMatchObject({
+      id: 'demo-board',
+      homepage: 'https://plugins.example.com/demo-board',
+      share_url: 'https://plugins.example.com/?install=demo-board',
+      install_source: 'https://plugins.example.com/packages/demo-board-1.0.0.zip',
+    });
+
+    expect(
+      normalizeCustomMarketplaceEntry(
+        {
+          id: 'demo-notes',
+          source: 'https://plugins.example.com/demo-notes.zip',
+          homepage: 'http://plugins.example.com/demo-notes',
+          share_url: 'http://plugins.example.com/?install=demo-notes',
+        },
+        MARKETPLACE_URL,
+      ),
+    ).toMatchObject({
+      homepage: 'http://plugins.example.com/demo-notes',
+      share_url: 'http://plugins.example.com/?install=demo-notes',
+    });
+  });
+
+  it.each([
+    ['javascript URL', 'javascript:alert(1)'],
+    ['file URL', 'file:///tmp/evil.html'],
+    ['data URL', 'data:text/html,<script>alert(1)</script>'],
+    ['embedded credentials', 'https://user:secret@plugins.example.com/?install=demo-board'],
+    ['embedded username', 'https://user@plugins.example.com/?install=demo-board'],
+    ['relative path', './demo-board'],
+    ['custom scheme', 'kimi-code://plugin-install?id=demo-board'],
+  ])('drops a %s homepage and share URL', (_label, unsafe) => {
+    const entry = normalizeCustomMarketplaceEntry(
+      {
+        id: 'demo-board',
+        source: 'https://plugins.example.com/demo-board.zip',
+        homepage: unsafe,
+        shareUrl: unsafe,
+      },
+      MARKETPLACE_URL,
+    );
+    expect(entry).toBeDefined();
+    expect(entry).not.toHaveProperty('homepage');
+    expect(entry).not.toHaveProperty('share_url');
+  });
+
   it('uses id as unique identifier and resolves displayName ?? name ?? id including locale.<tag>.name', () => {
     const entry = {
       id: 'kimi-code-sprint-board',
@@ -24,7 +82,7 @@ describe('customMarketplaces entry id and display name normalization', () => {
       },
     };
 
-    const en = normalizeCustomMarketplaceEntry(entry, MARKETPLACE_URL, 'en-US');
+    const en = normalizeCustomMarketplaceEntry(entry, SUBDIR_MARKETPLACE_URL, 'en-US');
     expect(en).toEqual({
       id: 'kimi-code-sprint-board',
       display_name: 'Sprint Board（冲刺看板）',
@@ -34,7 +92,7 @@ describe('customMarketplaces entry id and display name normalization', () => {
       install_source: 'https://catalog.example.com/plugins/releases/kimi-code-sprint-board-1.2.0.zip',
     });
 
-    const zh = normalizeCustomMarketplaceEntry(entry, MARKETPLACE_URL, 'zh-CN');
+    const zh = normalizeCustomMarketplaceEntry(entry, SUBDIR_MARKETPLACE_URL, 'zh-CN');
     expect(zh).toEqual({
       id: 'kimi-code-sprint-board',
       display_name: '冲刺看板',
@@ -59,7 +117,7 @@ describe('customMarketplaces entry id and display name normalization', () => {
           },
         },
       },
-      MARKETPLACE_URL,
+      SUBDIR_MARKETPLACE_URL,
       'zh-CN',
     );
     expect(withDisplayName?.id).toBe('kimi-code-sprint-board');
@@ -70,7 +128,7 @@ describe('customMarketplaces entry id and display name normalization', () => {
         id: 'kimi-code-id-only',
         source: 'https://releases.example.com/id-only.zip',
       },
-      MARKETPLACE_URL,
+      SUBDIR_MARKETPLACE_URL,
     );
     expect(idOnly?.id).toBe('kimi-code-id-only');
     expect(idOnly?.display_name).toBe('kimi-code-id-only');
@@ -84,6 +142,8 @@ describe('customMarketplaces entry id and display name normalization', () => {
           id: 'kimi-code-sprint-board',
           name: 'Sprint Board',
           source: './sprint-board.zip',
+          homepage: 'https://plugins.example.com/sprint-board',
+          shareUrl: 'https://plugins.example.com/?install=kimi-code-sprint-board',
           locale: { 'zh-CN': { name: '冲刺看板' } },
         },
         {
@@ -114,6 +174,8 @@ describe('customMarketplaces entry id and display name normalization', () => {
             {
               id: 'kimi-code-sprint-board',
               display_name: '冲刺看板',
+              homepage: 'https://plugins.example.com/sprint-board',
+              share_url: 'https://plugins.example.com/?install=kimi-code-sprint-board',
               install_source: `${catalog.baseUrl}/plugins/sprint-board.zip`,
             },
             {
