@@ -296,7 +296,6 @@ export function formatHookInputData(input: Record<string, unknown>): Record<stri
 
 function matches(pattern: string, value: string): boolean {
   if (pattern.length === 0) return true;
-  if (!isSafeLinearHookMatcher(pattern)) return false;
   try {
     return new RegExp(pattern).test(value);
   } catch {
