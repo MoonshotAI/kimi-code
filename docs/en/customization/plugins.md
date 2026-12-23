@@ -67,7 +67,7 @@ Git checkouts run non-interactively (`GIT_TERMINAL_PROMPT=0` and SSH `BatchMode=
 
 ### Notes
 
-- Plugin changes apply after `/reload` or in new sessions. After installing, enabling/disabling, or removing a plugin, run `/reload` or `/new`; the current session will not update.
+- Installing, enabling/disabling, removing, or toggling MCP servers on a regular plugin applies its hooks, MCP servers, skills, and agents to the current session automatically without `/reload` or `/new`; only `sessionStart` hooks run in a new session. Official capability plugins (Kimi Computer Use, Kimi Browser Extension) also reconnect any previously failed MCP servers automatically once their local service finishes installing.
 - Local installations are copied to `$KIMI_CODE_HOME/plugins/managed/<id>/`, and the CLI always runs from this managed copy. Editing the original source directory after installation has no effect; you must reinstall. On Windows, if a session is using the plugin during an update, the new version goes into a sibling `<id>~…` folder, and a later update or removal cleans up the old one.
 - Removing a plugin only deletes the installation record; the managed copy and original source files remain on disk.
 - Plugins are currently installed per-user and apply to all projects; project-level installation scope is not yet supported.
@@ -107,7 +107,7 @@ All official plugins share the same installation and upgrade flow:
 
 1. Run `/plugins` and press `Tab` to select **Official**
 2. Find the plugin you want and press `Enter` to install
-3. After installation completes, run `/reload` or `/new` to activate it
+3. Once installation completes, it connects and takes effect in the current session automatically
 
 ::: info Note
 Kimi Browser Extension installs in two parts: after the steps above, you also need to [install the browser extension](#install-the-browser-extension) before it works.
@@ -240,7 +240,7 @@ The first time you use Kimi Computer Use after installation, it shows an authori
 
 #### Notes for the Windows version
 
-The Windows version (WinCU) installs differently from the macOS one: run `/plugins install https://cdn.kimi.com/kimi-computer-use-windows/latest/kimi-cu-win-plugin.zip` in Kimi Code, then restart after installation. A few things to know before using it:
+The Windows version (WinCU) installs differently from the macOS one: install it from `/plugins` (or run `/plugins install https://cdn.kimi.com/kimi-computer-use-windows/latest/kimi-cu-win-plugin.zip`) in Kimi Code, and its MCP server reconnects automatically once installation completes. A few things to know before using it:
 
 - **It may briefly take over your mouse and keyboard**: Unlike the macOS version, the Windows version cannot reliably inject input in the background; it may briefly activate the target window and use your real mouse and keyboard while performing actions
 - **System requirements**: Windows 10 version 1903 (Build 18362) or later, or Windows 11, x64; a real interactive desktop session is required, and Windows Server needs Desktop Experience
@@ -441,7 +441,7 @@ my-plugin/
     reviewer.md
 ```
 
-Plugin agents rank below every other file source: on a name collision, user-level, extra, project-level, and `--agent-file` agents all win over the plugin-provided one, and replacing a built-in agent still requires an explicit `override: true` in the frontmatter. After installing, enabling, disabling, or removing a plugin, the agent list refreshes in a new session (or on `/reload`); on the v2 engine the live session also refreshes after `/plugins reload`.
+Plugin agents rank below every other file source: on a name collision, user-level, extra, project-level, and `--agent-file` agents all win over the plugin-provided one, and replacing a built-in agent still requires an explicit `override: true` in the frontmatter. After installing, enabling, disabling, or removing a plugin, the current session's agent list refreshes automatically and notifies the main agent on the next step, and newly spawned subagents use the latest list right away.
 
 ## MCP Servers in Plugins
 
@@ -474,14 +474,11 @@ HTTP server (remote service):
 
 For stdio servers, `command` can be a command on `PATH` or a path starting with `./` within the plugin root directory. `cwd` likewise must start with `./` and be within the plugin root directory; otherwise the server is ignored.
 
-Plugin MCP servers start after `/reload` or in new sessions. To enable or disable a server:
+Enabling or disabling a plugin MCP server applies in the current session automatically without `/reload`:
 
 ```sh
 /plugins mcp disable kimi-finance finance
-/reload
-
 /plugins mcp enable kimi-finance finance
-/reload
 ```
 
 ## Hooks in Plugins
@@ -515,7 +512,7 @@ Plugins have a limited loading scope. The following operations do not occur duri
 
 - Command-type plugin tools and legacy tool environments are not executed
 - All paths must remain within the plugin root directory after symbolic link resolution
-- MCP servers of enabled plugins start after `/reload` or in new sessions and can be disabled at any time from `/plugins`
+- MCP servers of enabled plugins connect automatically in the current session (and in new sessions) and can be disabled at any time from `/plugins`
 - Broken manifests or unsafe paths appear in `/plugins info <id>` diagnostics and do not affect other sessions
 
 IT administrators can also deploy read-only organization-managed plugins under `plugins/<dir>/` in the OS-level managed directory: they shadow same-ID user plugins, users cannot disable, remove, or override their MCP servers, and `policy.toml [plugins]` can restrict machines to managed plugins only. See [Organization-managed policy](../configuration/managed-policy.md#managed-plugins-plugins).

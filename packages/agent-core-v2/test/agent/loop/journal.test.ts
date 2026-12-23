@@ -726,7 +726,7 @@ describe('loop journal terminal records', () => {
         error: {
           code: 'loop.max_steps_exceeded',
           name: 'LoopError',
-          message: 'Turn exceeded maxSteps=2. If max_steps_per_turn is too small, raise it in config.toml (loop_control.max_steps_per_turn), or run "/update-config" to update it, then "/reload".',
+          message: 'Turn exceeded maxSteps=2. Raise loop_control.max_steps_per_turn in config.toml (takes effect without /reload for subsequent turns) or run "/update-config" to update it.',
           details: { maxSteps: 2 },
           retryable: false,
         },

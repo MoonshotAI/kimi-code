@@ -72,6 +72,11 @@ import { IFlagService } from '#/app/flag/flag';
 import { MODELS_SECTION } from '#/features/providerCatalog/config/configSection';
 import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 import { normalizeAgentProfile, type AgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
+import type { ContextMessage } from '#/agent/contextMemory/types';
+import {
+  subagentRolesFold,
+  SUBAGENT_ROLES_REMINDER_VARIANT,
+} from '#/features/subagent/agent/subagentRolesReminder';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import { ISessionMetadata, type AgentMeta } from '#/session/sessionMetadata/sessionMetadata';
 import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
@@ -1018,6 +1023,75 @@ describe('subagent roles reminder', () => {
     expect(roleReminders()).toHaveLength(4);
   });
 
+  it('pushes Updated diff when only tools or prompt change on a same-name profile', async () => {
+    const agent = normalizeAgentProfile({
+      name: 'agent',
+      description: 'Default agent',
+      subagents: ['coder', 'explore'],
+      systemPrompt: () => 'agent',
+    });
+    const makeCoder = (tools: string[], prompt: string): AgentProfile =>
+      normalizeAgentProfile({
+        name: 'coder',
+        description: 'Coder',
+        tools,
+        systemPrompt: () => prompt,
+      });
+    const explore = normalizeAgentProfile({
+      name: 'explore',
+      description: 'Explorer',
+      tools: ['Read'],
+      systemPrompt: () => 'explore',
+    });
+    const live = mutableCatalog(agent, [makeCoder(['Read'], 'prompt v1'), explore]);
+    ctx = await openTestAgent(
+      { model: model() },
+      sessionService(ISessionAgentProfileCatalog, live.catalog),
+    );
+    await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: 'mock-model' });
+
+    await runTurn('turn 1');
+    expect(roleReminders()).toHaveLength(1);
+    expect(roleReminders()[0]).toContain('- coder: Coder');
+
+    live.profiles[0] = makeCoder(['Read', 'Edit'], 'prompt v1');
+    await live.fire();
+    await runTurn('turn 2');
+    expect(roleReminders()).toHaveLength(2);
+    expect(roleReminders()[1]).toContain('Updated:');
+    expect(roleReminders()[1]).toContain('- coder: Coder');
+    expect(roleReminders()[1]).not.toContain('Added:');
+    expect(roleReminders()[1]).not.toContain('Removed:');
+    expect(roleReminders()[1]).not.toContain('- explore:');
+    expect(roleReminders()[1]).toContain('Newly spawned subagents use the latest');
+
+    live.profiles[0] = makeCoder(['Read', 'Edit'], 'prompt v2 ${plugin_sections}');
+    await live.fire();
+    await runTurn('turn 3');
+    expect(roleReminders()).toHaveLength(3);
+    expect(roleReminders()[2]).toContain('Updated:');
+    expect(roleReminders()[2]).toContain('- coder: Coder');
+    expect(roleReminders()[2]).not.toContain('- explore:');
+    expect(roleReminders()[2]).not.toMatch(/[0-9a-f]{64}/);
+
+    const lastInjection = ctx
+      .get(IAgentLoopService)
+      .history()
+      .filter(
+        (message) =>
+          message.origin?.kind === 'injection' &&
+          message.origin.variant === SUBAGENT_ROLES_REMINDER_VARIANT,
+      )
+      .at(-1);
+    const disclosure = lastInjection?.origin?.kind === 'injection' ? lastInjection.origin.disclosure : undefined;
+    expect(disclosure).toMatchObject({
+      entries: { coder: { description: 'Coder', hash: expect.any(String) } },
+    });
+
+    await runTurn('turn 4');
+    expect(roleReminders()).toHaveLength(3);
+  });
+
   it('honors the caller binding allowlist and excludes delegating targets when inherited', async () => {
     const defaultProfile = normalizeAgentProfile({
       name: 'agent',
@@ -1118,6 +1192,64 @@ describe('subagent roles reminder', () => {
 
     await runTurn('turn 3');
     expect(roleReminders()).toHaveLength(1);
+  });
+});
+
+describe('subagentRolesFold', () => {
+  function injectionMessage(disclosure: unknown): ContextMessage {
+    return {
+      role: 'user',
+      content: [{ type: 'text', text: 'state' }],
+      origin: { kind: 'injection', variant: SUBAGENT_ROLES_REMINDER_VARIANT, disclosure },
+    };
+  }
+
+  it('reconstructs disclosed entries from visible messages and marks compaction for full re-baseline', () => {
+    let state = subagentRolesFold.initial();
+    expect(state).toEqual({ entries: {}, needsFull: true });
+
+    state = subagentRolesFold.reduce(
+      state,
+      injectionMessage({ entries: { coder: { description: 'Coder', hash: 'abc123' } }, full: true }),
+    );
+    expect(state.needsFull).toBe(false);
+    expect(state.entries['coder']?.hash).toBe('abc123');
+
+    const unrelated: ContextMessage = {
+      role: 'user',
+      content: [{ type: 'text', text: 'unrelated' }],
+      origin: { kind: 'user' },
+    };
+    const replayed = subagentRolesFold.reduce(subagentRolesFold.initial(), unrelated);
+    expect(replayed.needsFull).toBe(true);
+
+    const compaction: ContextMessage = {
+      role: 'user',
+      content: [{ type: 'text', text: 'summary' }],
+      origin: { kind: 'compaction_summary' },
+    };
+    const compacted = subagentRolesFold.reduce(state, compaction);
+    expect(compacted.needsFull).toBe(true);
+    expect(compacted.entries['coder']?.hash).toBe('abc123');
+
+    const afterFull = subagentRolesFold.reduce(
+      compacted,
+      injectionMessage({
+        entries: { coder: { description: 'Coder', hash: 'def456' } },
+        full: true,
+      }),
+    );
+    expect(afterFull.needsFull).toBe(false);
+    expect(afterFull.entries['coder']?.hash).toBe('def456');
+  });
+
+  it('treats missing or legacy disclosure entries as needing a baseline', () => {
+    let state = subagentRolesFold.initial();
+    state = subagentRolesFold.reduce(state, injectionMessage({ entries: { coder: { hash: 'abc' } } }));
+    expect(state.needsFull).toBe(true);
+    state = subagentRolesFold.reduce(state, injectionMessage({}));
+    expect(state.needsFull).toBe(true);
+    expect(state.entries['coder']?.hash).toBe('abc');
   });
 });
 

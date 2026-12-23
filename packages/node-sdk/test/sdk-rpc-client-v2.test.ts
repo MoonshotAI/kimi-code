@@ -35,6 +35,7 @@ import {
 import { runStepStarting } from '@moonshot-ai/core/hook/loop/run';
 import type { LoopHookRegistry } from '@moonshot-ai/core/hook/loop/registry';
 import type { Message as LoopMessage } from '@moonshot-ai/core/llm/message';
+import { KimiConfigSchema } from '#/config/schema';
 import { foldAgentWireReplay } from '#/v2/resume-replay';
 import {
   drainQueryStoreDisposals,
@@ -2712,6 +2713,26 @@ key = "${titleOAuthRef.key}"
       const reread = await harness.getConfig({ reload: true });
       expect(reread.environments?.['added-box']).toMatchObject({ type: 'ssh', host: 'added-box' });
       expect(reread.environments?.['fake-box']).toMatchObject({ type: 'ssh', host: 'fake-box' });
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it('reads [watch] enabled through getConfig and preserves it through KimiConfigSchema', async () => {
+    const homeDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-watch-'));
+    tempDirs.push(homeDir);
+    await writeFile(join(homeDir, 'config.toml'), '[watch]\nenabled = false\n', 'utf-8');
+    vi.stubEnv('KIMI_CODE_WATCH', undefined);
+    const harness = createKimiHarness({ homeDir, identity: TEST_IDENTITY });
+    try {
+      const config = await harness.getConfig();
+      expect(config.watch).toEqual({ enabled: false });
+      expect(KimiConfigSchema.parse(config).watch?.enabled).toBe(false);
+
+      await writeFile(join(homeDir, 'config.toml'), '[watch]\nenabled = true\n', 'utf-8');
+      const reread = await harness.getConfig({ reload: true });
+      expect(reread.watch).toEqual({ enabled: true });
+      expect(KimiConfigSchema.parse(reread).watch?.enabled).toBe(true);
     } finally {
       await harness.close();
     }

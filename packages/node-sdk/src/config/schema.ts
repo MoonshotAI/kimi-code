@@ -180,6 +180,12 @@ export const McpConfigSchema = z.object({
 
 export type McpConfig = z.infer<typeof McpConfigSchema>;
 
+export const WatchConfigSchema = z.object({
+  enabled: z.boolean().optional(),
+});
+
+export type WatchConfig = z.infer<typeof WatchConfigSchema>;
+
 export const ImageConfigSchema = CoreImageConfigSchema;
 
 export type ImageConfig = z.infer<typeof ImageConfigSchema>;
@@ -318,6 +324,7 @@ export const KimiConfigSchema = z.object({
   telemetry: z.boolean().optional(),
   disableFeedbackSurvey: z.boolean().optional(),
   updateChannel: z.enum(['latest', 'canary', 'stable']).optional(),
+  watch: WatchConfigSchema.optional(),
   raw: z.record(z.string(), z.unknown()).optional(),
 });
 
