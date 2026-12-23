@@ -82,7 +82,7 @@ interface Conversation {
   acts: string;
   movedAt: number;
   movedFrame: number;
-  wheel: { readonly from: PageSample; at: number; frame: number } | undefined;
+  wheel: { readonly from: PageSample; readonly turned: number; at: number; frame: number } | undefined;
   actedAt: number;
   arriving: boolean;
   scrolledFrame: number;
@@ -163,7 +163,7 @@ function wheelsLater(events: readonly PictureEvent[], index: number, sample: Pag
 }
 
 function wheelArrives(wheel: Conversation['wheel'], before: PageSample, after: PageSample): boolean {
-  return wheel !== undefined && before.scrollTop !== after.scrollTop && Math.sign(after.scrollTop - before.scrollTop) === Math.sign(before.wheeled - wheel.from.wheeled) && Math.abs(after.scrollTop - before.scrollTop) <= Math.abs(before.wheeled - wheel.from.wheeled) + OVERSCROLL && (after.at - wheel.at < LATE_MS || after.frames - wheel.frame <= STILL_FRAMES);
+  return wheel !== undefined && before.scrollTop !== after.scrollTop && Math.sign(after.scrollTop - before.scrollTop) === Math.sign(before.wheeled - wheel.turned) && Math.abs(after.scrollTop - before.scrollTop) <= Math.abs(before.wheeled - wheel.turned) + OVERSCROLL && (after.at - wheel.at < LATE_MS || after.frames - wheel.frame <= STILL_FRAMES);
 }
 
 function overscrolled(from: PageSample, sample: PageSample): string | undefined {
@@ -638,7 +638,7 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
       const jump = current.following ? jumped(last, sample) : current.reading ? movedByItself(last, sample) : undefined;
       const next = events[index + 1];
       const wheeled = next !== undefined && !('withdrawn' in next) && next.document === sample.document ? next.wheeled - sample.wheeled : 0;
-      if (jump !== undefined && wheeled !== 0 && Math.sign(wheeled) === Math.sign(sample.scrollTop - last.scrollTop)) current.wheel ??= { from: last, at: sample.at, frame: sample.frames };
+      if (jump !== undefined && wheeled !== 0 && Math.sign(wheeled) === Math.sign(sample.scrollTop - last.scrollTop)) current.wheel ??= { from: last, turned: last.wheeled, at: sample.at, frame: sample.frames };
       else if (jump !== undefined && !wheelArrives(current.wheel, last, sample)) {
         report('jump', jump);
         current.wheel = undefined;
@@ -646,7 +646,10 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
       if (jump !== undefined) current.reading = false;
     }
     if (last !== undefined && last.wheeled === sample.wheeled && (last.inputs !== sample.inputs || last.commands !== sample.commands)) current.wheel = undefined;
-    if (last !== undefined && last.wheeled !== sample.wheeled) current.wheel = { from: current.wheel?.from ?? last, at: sample.at, frame: sample.frames };
+    if (last !== undefined && last.wheeled !== sample.wheeled) {
+      const turnsOn = current.wheel !== undefined && sample.at - current.wheel.at < LATE_MS && (sample.wheeled - last.wheeled) * (last.wheeled - current.wheel.turned) >= 0;
+      current.wheel = { from: current.wheel?.from ?? last, turned: turnsOn ? current.wheel!.turned : last.wheeled, at: sample.at, frame: sample.frames };
+    }
     if (current.wheel !== undefined && last !== undefined) {
       const beyond = sameArea(last, sample) ? overscrolled(current.wheel.from, sample) : undefined;
       const more = beyond !== undefined && wheelsLater(events, index, sample, sample.wheeled - current.wheel.from.wheeled);
@@ -672,7 +675,7 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
       current.workedAt.set(sample.size, sample.at);
     }
     const views = [
-      ...sample.areas.filter(({ name }) => name !== 'conversation').map((area) => ({ ...area, texts: keepTitles(titles, sample, area) })).map(({ name, texts, acts: own }) => ({ name, texts, height: 0, since: [SHARED_ACTS.has(name) ? acts : own, name === 'sidebar' ? '' : sample.path].join(' '), finished: true })),
+      ...sample.areas.filter(({ name }) => name !== 'conversation').map((area) => ({ ...area, texts: keepTitles(titles, sample, area) })).map(({ name, texts, acts: own }) => ({ name, texts, height: 0, since: [SHARED_ACTS.has(name) ? acts : own, name === 'sidebar' ? '' : sample.path, name === 'input' && sample.size === 0 ? 'empty' : ''].join(' '), finished: true })),
       ...sample.rows.filter((row, at) => row.kind !== 'user' || sample.rows.findIndex(({ kind, text }) => kind === 'user' && text === row.text) === at).map((row) => ({
         name: row.kind === 'user' ? `user ${row.text}` : `row ${row.position}`,
         texts: row.kind === 'user' ? sample.rows.filter(({ kind, text }) => kind === 'user' && text === row.text).flatMap(({ texts }) => texts) : row.texts,

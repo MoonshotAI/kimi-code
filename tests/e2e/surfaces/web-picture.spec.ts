@@ -83,6 +83,20 @@ function smoothReturnToLatest(): readonly PictureEvent[] {
   return frames;
 }
 
+function turnBackWhileStreaming(): readonly PictureEvent[] {
+  const start = clock;
+  const streaming = (step: number, up: number, more: Partial<PageSample>): PageSample =>
+    frame({ at: start + step * 60, rows: [row(2, 'assistant', -800 + up - step * 20, 1500 + step * 20)], scrollTop: 3000 + step * 20 - up, scrollRange: 3000 + step * 20, working: 'Working…', ...more });
+  const frames = [
+    streaming(1, 400, {}),
+    ...[2, 3, 4, 5, 6, 7, 8, 9].map((step) => streaming(step, 0, { wheeled: 400, inputs: 1 })),
+    streaming(10, 0, { wheeled: 200, inputs: 2 }),
+    ...[11, 12, 13].map((step) => streaming(step, 200 + (step - 11) * 20, { wheeled: 200, inputs: 2 })),
+  ];
+  clock = start + 13 * 60;
+  return frames;
+}
+
 const steady: Record<string, readonly PictureEvent[]> = {
   'a changed file that is committed': ['No changes', '1 file changed', 'No changes'].map((text) => frame({ areas: [area('info', changes(text))] })),
   'a sidebar the user closed and opened': [frame({ areas: page }), frame({ areas: without('sidebar'), acted: 1 }), frame({ areas: page, acted: 2 })],
@@ -116,6 +130,7 @@ const steady: Record<string, readonly PictureEvent[]> = {
   'a conversation behind a dialog': [frame({ rows: asked }), frame({ rows: asked.map((item) => ({ ...item, content: false })), covered: true })],
   'a frame that changed again before it was read': [frame({ rows: asked }), frame({ size: 2, settled: false, placed: false }), frame({ rows: asked })],
   'a wheel turn that moves the page after its wheel event was sampled': wheelSettledAfterEvent,
+  'a wheel turn back up that arrives late after one to the end, while the reply is written': turnBackWhileStreaming(),
   'returning to the latest message smoothly after reading earlier ones': smoothReturnToLatest(),
   'history that moves up for a new message': [frame({ rows: asked }), frame({ rows: [row(1, 'user', -60, 80), row(2, 'assistant', 20, 200), row(3, 'user', 220, 80)], scrollTop: 60, scrollRange: 60 })],
   'steps that fold when the turn ends': [frame({ rows: asked, working: 'Working…', scrollTop: 90, scrollRange: 90 }), frame({ rows: [row(1, 'user', 50, 80), row(2, 'assistant', 130, 150)], scrollTop: 40, scrollRange: 40 })],
@@ -132,6 +147,7 @@ const steady: Record<string, readonly PictureEvent[]> = {
   'a new conversation that has no session info until its first message': [frame({ rows: [], areas: [...page, area('info', written('Tokens'))] }), frame({ rows: [], areas: without('header') }), frame({ rows: asked, areas: [...page, area('info', written('Tokens'))] })],
   'a message a slow computer puts in the queue after two seconds': [frame({ rows: asked, working: 'Working…', composer: 'next' }), frame({ rows: asked, working: 'Working…', sends: 1 }), frame({ rows: asked, working: 'Working…', sends: 1, at: clock + 2000 }), frame({ rows: asked, working: 'Working…', sends: 1, queued: ['next'], at: clock + 2100 })],
   'a running reply that comes back the same after the page said it was retrying': [frame({ rows: half, working: 'Working…' }), frame({ rows: [asked[0]!], working: 'Retrying (1/10) · 2s' }), frame({ rows: [asked[0]!], working: 'Requesting…' }), frame({ rows: half, working: 'Working…' })],
+  'an input that loads its permission mode again with the first message': [frame({ rows: [], areas: [area('input', written('Always Ask'))] }), frame({ rows: [], areas: [area('input', written('Send'))] }), frame({ rows: asked, areas: [area('input', written('Always Ask'))] })],
   'a new conversation that has no header until its first message': [frame({ rows: [], areas: page }), frame({ rows: [], areas: without('header') }), frame({ rows: asked, areas: page })],
   'the known return of a new title to New session': [frame({ path: '/sessions/session-0', areas: [area('sidebar', sessions('Fix the bug')), area('header', written('workspace', 'Fix the bug'))] }), frame({ path: '/sessions/session-0', areas: [area('sidebar', sessions('New session')), area('header', written('workspace'))] }), frame({ path: '/sessions/session-0', areas: [area('sidebar', sessions('Fix the bug')), area('header', written('workspace', 'Fix the bug'))] })],
   'steps that are drawn again while they fold at the end of a turn': [frame({ rows: [asked[0]!, row(2, 'assistant', 80, 140, { texts: written('Todo', 'Two steps left.') })], working: 'Working…' }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 140, { texts: written('Two steps left.') })] }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 96, { texts: written('Todo', 'Two steps left.') })] }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 90, { texts: written('Two steps left.') })] })],
@@ -202,6 +218,8 @@ const broken: Record<string, readonly [rule: string, events: readonly PictureEve
   'a running reply that has grown when it comes back': ['reply-gone', [frame({ rows: half, working: 'Working…' }), frame({ rows: [asked[0]!], working: 'Working…' }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 260, { texts: written('First half.', 'Second half. And more.') })], working: 'Working…' })]],
   'session info that blinks beside its messages': ['flash', [frame({ rows: asked, areas: [...page, area('info', written('Tokens'))] }), frame({ rows: asked, areas: page }), frame({ rows: asked, areas: [...page, area('info', written('Tokens'))] })]],
   'session info that blinks before the first message': ['flash', [frame({ rows: [], areas: [...page, area('info', written('Tokens'))] }), frame({ rows: [], areas: page }), frame({ rows: [], areas: [...page, area('info', written('Tokens'))] })]],
+  'a permission mode that blinks before the first message': ['flash', [frame({ rows: [], areas: [area('input', written('Always Ask'))] }), frame({ rows: [], areas: [area('input', written('Send'))] }), frame({ rows: [], areas: [area('input', written('Always Ask'))] })]],
+  'a permission mode that blinks beside its messages': ['flash', [frame({ rows: asked, areas: [area('input', written('Always Ask'))] }), frame({ rows: asked, areas: [area('input', written('Send'))] }), frame({ rows: asked, areas: [area('input', written('Always Ask'))] })]],
   'a header that blinks before the first message': ['flash', [frame({ rows: [], areas: page }), frame({ rows: [], areas: without('header') }), frame({ rows: [], areas: page })]],
   'history that jumps after a click on the input': ['jump', [scrolledUp(300), clickedInput(300), ...later([clickedInput(300), clickedInput(600)], 30)]],
   'history that jumps after a few letters in the input': ['jump', [scrolledUp(300), clickedInput(300, { composer: 'Than' }), ...later([clickedInput(300, { composer: 'Thanks' }), clickedInput(600, { composer: 'Thanks' })], 30)]],
