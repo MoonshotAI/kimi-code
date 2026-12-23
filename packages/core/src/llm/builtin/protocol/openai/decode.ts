@@ -489,11 +489,12 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
       | { code?: unknown; message?: unknown; type?: unknown }
       | undefined;
     const message = typeof body?.message === 'string' ? body.message : '';
-    const code =
-      error.code ?? (typeof body?.code === 'string' ? body.code : undefined);
-    const type =
-      error.type ?? (typeof body?.type === 'string' ? body.type : undefined);
-    const statusCode = source === 'stream' ? undefined : error.status;
+    const rawCode = error.code ?? body?.code;
+    const code = typeof rawCode === 'string' && rawCode.length > 0 ? rawCode : undefined;
+    const rawType = error.type ?? body?.type;
+    const type = typeof rawType === 'string' && rawType.length > 0 ? rawType : undefined;
+    const statusCode =
+      source === 'stream' || typeof error.status !== 'number' ? undefined : error.status;
     const statusInfo = {
       requestId: error.requestID ?? null,
       retryAfterMs: parseRetryAfterMs(error.headers),
@@ -508,6 +509,19 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
     if (isContextOverflowErrorCode(code) || isContextOverflowErrorCode(type)) {
       return { kind: 'context_overflow', message, statusCode, retryable: false, ...statusInfo };
     }
+    if (
+      (isOpenAIRateLimitErrorCode(code) || isOpenAIRateLimitErrorCode(type)) &&
+      !isOpenAIInsufficientQuotaCode(code)
+    ) {
+      return {
+        kind: 'rate_limit',
+        message,
+        retryable: true,
+        ...statusInfo,
+        ...(statusCode === undefined ? {} : { statusCode }),
+        ...(statusCode !== undefined && code !== undefined ? { code } : {}),
+      };
+    }
     if (statusCode !== undefined) {
       return toLlmStatusErrorMessage({
         statusCode,
@@ -518,9 +532,6 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
       });
     }
     if (error.error !== undefined) {
-      if (isOpenAIRateLimitErrorCode(code) || isOpenAIRateLimitErrorCode(type)) {
-        return { kind: 'rate_limit', message, retryable: true, ...statusInfo };
-      }
       return toLlmStreamErrorMessage({
         businessCode: error.status,
         message,
