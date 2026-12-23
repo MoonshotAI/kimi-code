@@ -863,11 +863,13 @@ describe('attachments of an earlier message or an earlier visit', () => {
     localStorage.setItem(draftStorageKey('left-behind'), `read ${mention('plan.md', 1)} first`);
     localStorage.setItem(draftAttachmentsStorageKey('left-behind'), JSON.stringify([
       { attId: '1', key: 'blob:1', kind: 'file', name: 'plan.md', size: 3, fileId: 'old-doc' },
+      { attId: '2', key: 'blob:2', kind: 'image', name: 'pic.png', size: 3, fileId: 'old-pic' },
     ]));
     const page = await openWithUploads({ sessionId: 'left-behind' });
     expect(textOf(field())).toBe('read plan.md first');
+    expect(thumbs()).toEqual(['pic.png']);
     await pressKey('Enter');
-    expect(sent(page)).toEqual({ text: `read ${mention('plan.md', 1)} first`, files: ['old-doc'] });
+    expect(sent(page)).toEqual({ text: `read ${mention('plan.md', 1)} first`, files: ['old-doc', 'old-pic'] });
   });
 
   it('keeps unsent words and pictures of a session while the user visits another one', async () => {
