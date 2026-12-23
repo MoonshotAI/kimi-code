@@ -103,7 +103,7 @@ worker 会在预留的 scope 内提交所有交付物，并将 `reports/q3/summa
 1. **发起交接（面向已有现场交班，支持零输入全默认）。** 在终端输入 `/tower handover`（可附一句初始想法或方向）。普通 Tower 未开时仍走正常开启逻辑先开启 Tower（`.tower` 里已有的任务和分支记录会保留），并提示交接后任何交互都会立即退出交接、在跑 worker 不会被杀。界面上作为用户消息出现的只有这一行短命令本身；收集契约的详细引导由 Tower 通过隐藏的系统注入（`injection`）发给模型，不会刷在输入框或消息时间线里。主控先只读盘点当前现场（`tower.status()`、`tower.missions()`、未读 inbox、板上分支与 mission scope、本会话里你已经在推进的目标，以及 `package.json` scripts 等标准验证脚本），再基于真实现场用 `AskUserQuestion` 一次问下表 3 个问题（备注里已说清的项不会重复问）。
 2. **确认契约。** 主控展示完整契约、接班时接管的在跑现场摘要（未完结 mission、在跑 worker/reviewer、未读卡点及与 `forbiddenScopes` 冲突的在跑任务）、建议的基线验证命令 `verifyCommands`、权限变化和安全底线（明确提示后续你发来的任何消息都会立即退出交接并恢复原权限），再弹一次确认问题。确认开始、修改或按 Esc 取消（取消不进入交接状态，权限不变）。
 3. **接管在跑现场并迭代闭环。** 确认后代码持久化冻结契约（含 `verifyCommands`、`inheritedMissionIds`（接班时未完结任务）与接班前全部任务记录），把主控切到 Never Ask（工具自动执行、`AskUserQuestion` 禁用），并创建含冻结 charter、`Inherited Live Board` 快照与 `Final Handoff Summary` 小节的 `.tower/HANDOVER.md`。主控先接管在跑现场（不取消也不重启正在跑的 worker，优先回复卡点/升级、派审与合入就绪分支），再按下方的第一性原理循环推进。
-4. **代码硬兜底与代码生成报告。** 交接期间由代码强制执行下方的「硬兜底规则」；每次退出都会由代码直接生成并 print 结构化交接班报告（不靠 LLM 撰写总结，同时写入 `.tower/HANDOVER-REPORT.md` 并以 Markdown 卡片或通知展示）。在 TUI 中，`tower.handover.start` 真正启动成功后还会在消息时间线里追加一张持久保留的「交接状态已开启」提示卡（取消收集不会生成），退出时的代码报告卡片也持久保留；运行期间可用 `/status` 的 `Handover` 一行查看当前是 `off`、运行中（含剩余分钟和截止时间）还是 `closing`，重启后不跨进程恢复提示卡。
+4. **代码硬兜底与代码生成报告。** 交接期间由代码强制执行下方的「硬兜底规则」；每次退出都会由代码直接生成并 print 结构化交接班报告（不靠 LLM 撰写总结，同时写入 `.tower/HANDOVER-REPORT.md` 并以 Markdown 卡片或通知展示）。在 TUI 中，`tower.handover.start` 真正启动成功后还会在消息时间线里追加一张持久保留的「交接状态已开启」提示卡（取消收集不会生成），退出时的代码报告卡片也持久保留；运行期间底部状态栏（footer）在 `tower` 旁持续显示 `handover` 徽标（启动、各类退出和恢复会话时随运行状态同步，恢复/重连会话也会从 `getStatus()` 校准），可用 `/status` 的 `Handover` 一行查看当前是 `off`、运行中（含剩余分钟和截止时间）还是 `closing`；启动提示卡本身重启后不跨进程重放，但 `handover` 徽标会随恢复的交接状态重新出现。
 5. **恢复现场。** 所有退出路径都会恢复你原来的主控权限模式并保留普通 Tower，在跑的 worker 不会被杀，后续普通 Tower 信箱唤醒仍可协调剩余在途任务。
 
 契约三问与候选（每题第一个候选为默认值，均可用 `Other` 自定义）：
@@ -127,6 +127,7 @@ worker 会在预留的 scope 内提交所有交付物，并将 `reports/q3/summa
 代码强制执行的「硬兜底规则」：
 
 - **禁止自审自批与自改契约**：build 分支在交接期拒绝 `tower` 自审，必须独立 reviewer；主控一旦调用 `tower.handover.stop`（或到期自动退出），代码上锁，**主控自己不能再次 `start` 来重写契约或延长时间，只有人发来新消息才解锁**。
+- **交接期间代码禁用 `AskUserQuestion`**：只要交接状态仍处于激活态，Tower 自身的工具钩子就会直接拒绝 `AskUserQuestion`（即使主控权限被切离 `auto` 也会拦下），避免无人值守时弹出选择框卡住。注意这只在交接未退出时生效——**一旦你发来任何消息，交接立即退出、普通 Tower 仍保持开启并会继续响应信箱唤醒**，权限恢复为进入前的模式；如果恢复成 `yolo`（Ask When Needed）或 `manual`（Always Ask），后续普通 Tower 回合执行风险命令或提问仍会向你弹确认框（弹出的选项确认框是权限审批，不是交接内的 `AskUserQuestion`）。退出报告与退出提示会写明真实恢复后的权限模式及含义。
 - **禁改红线不可绕过**：合并门禁强制检查 charter `forbiddenScopes`，即使扩大 mission `scope` 或拿到 clean review 也不能合并命中禁改路径的分支。
 - **验收任务不能靠 drop 糊弄**：交接期 `acceptance: true` 任务不能用 `task_drop` 删除（`openTasks` 门禁仍要求完成）。主控若判断方向不值得做，仍可把整个 mission 标为 `abandoned` 放弃而不合入。
 - **收敛与防作弊**：build review 为 `p2` 且 `merge: "merge"` 时不再强制返工、可通过门禁（P1 仍阻塞，且 `p2` merge 结论同样要求 reviewer 后台验证任务已跑完，不能在测试未跑完时放行）；每分支本次交接累计评审上限 5 轮（换 reviewer 名不重置，交接前评审不占额度）；空闲唤醒以 mission 状态、已完成任务数和分支 commit 变化计进展（改写日志文字不算），连续 3 次无进展冷却 15 分钟；模型过载/额度耗尽仍走原有退避。

@@ -201,7 +201,7 @@ export class TowerHandoverStopOp implements AgentCoreTool<TowerHandoverStopInput
           `handover mode is not active — if a handoff report was already printed by the system it is saved at ${join(TOWER_ROOT, 'HANDOVER-REPORT.md')}; do not restart handover yourself`,
         );
       }
-      restoreHandoverPermissionMode(this.permissionMode, stopped);
+      const restore = restoreHandoverPermissionMode(this.permissionMode, stopped);
       this.tower.syncHandoverState?.(undefined);
       const report = await emitHandoverReport({
         store,
@@ -209,8 +209,8 @@ export class TowerHandoverStopOp implements AgentCoreTool<TowerHandoverStopInput
         agentId: this.scopeContext.agentId,
         handover: stopped,
         exitKind: 'agent-stop',
-        permissionAfter: this.permissionMode.mode,
-        permissionRestored: this.permissionMode.mode === stopped.permissionModeBefore,
+        permissionAfter: restore.modeAfter,
+        permissionRestored: restore.restored,
       }).catch(() => undefined);
       const body =
         report === undefined

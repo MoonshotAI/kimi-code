@@ -371,6 +371,17 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
         starting: (context) => {
           if (!this.flags.enabled(TOWER_FLAG_ID)) return undefined;
           if (!this.isActive) return undefined;
+          if (context.call.name === 'AskUserQuestion') {
+            if (this.handover === undefined) return undefined;
+            return rejectToolCall(
+              context,
+              denyToolExecution(
+                this.toolApproval.formatDenyMessage(
+                  'AskUserQuestion is disabled during handover — you hold product decision-making until handover exits. Decide from the charter and evidence, record trade-offs in .tower/HANDOVER.md, and continue; if human input is genuinely required, call tower.handover.stop first so the human can answer in normal conversation.',
+                ),
+              ),
+            );
+          }
           if (context.call.name === 'CreateGoal') {
             return rejectToolCall(
               context,
@@ -961,12 +972,21 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     let permissionRestored = true;
     let permissionAfter = this.permissionMode.mode;
     if (active !== undefined) {
-      restoreHandoverPermissionMode(this.permissionMode, active);
-      permissionAfter = this.permissionMode.mode;
-      permissionRestored = permissionAfter === active.permissionModeBefore;
+      const restore = restoreHandoverPermissionMode(this.permissionMode, active);
+      permissionAfter = restore.modeAfter;
+      permissionRestored = restore.restored;
+      const modeNote =
+        permissionAfter === 'auto'
+          ? 'Never Ask, automatic'
+          : permissionAfter === 'yolo'
+            ? 'Ask When Needed — risky actions and questions can still prompt the human'
+            : 'Always Ask — human approval is required';
+      const permissionPhrase = permissionRestored
+        ? `restored main permission mode to "${permissionAfter}" (${modeNote})`
+        : `left main permission mode at "${permissionAfter}" (${modeNote}; pre-handover mode was "${active.permissionModeBefore}")`;
       this.handoverExitNotice = [
-        `[Handover mode (交接状态) ended — human message received. The system has ALREADY exited handover mode, cancelled its pending handover wakes, and restored main permission mode to "${permissionAfter}". Normal Tower mode is still active. The system has ALSO ALREADY printed a code-generated structured handover report to the user (saved at ${join(TOWER_ROOT, HANDOVER_REPORT_FILE)}).]`,
-        `Do NOT call tower.handover.stop and do NOT repeat or rewrite that report's statistics. In your reply, add one short sentence in the human's language confirming handover exited and permission was restored (you may add at most 1-2 sentences on subjective direction trade-offs from ${join(TOWER_ROOT, HANDOVER_JOURNAL_FILE)} if directly relevant), then respond normally to the human message below.`,
+        `[Handover mode (交接状态) ended — human message received. Handover is now OFF (only ordinary Tower remains on). The system has ALREADY exited handover mode, cancelled its pending handover wakes, and ${permissionPhrase}. Ordinary Tower inbox wakes can still run turns in this non-handover state${permissionAfter === 'auto' ? '' : ', and non-auto permission mode can show approval/question prompts to the human'}. The system has ALSO ALREADY printed a code-generated structured handover report to the user (saved at ${join(TOWER_ROOT, HANDOVER_REPORT_FILE)}).]`,
+        `Do NOT call tower.handover.stop and do NOT repeat or rewrite that report's statistics. In your reply, state plainly in one short sentence in the human's language that handover has exited and what permission mode is now active ("${permissionAfter}" — ${modeNote}); do not imply handover is still running. Then respond normally to the human message below.`,
       ].join(' ');
       this.syncHandoverState(undefined);
     }
@@ -1047,15 +1067,15 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     const stopped = await store.stopHandover(reason, { byUser: true });
     this.syncHandoverState(undefined);
     if (stopped !== undefined) {
-      restoreHandoverPermissionMode(this.permissionMode, stopped);
+      const restore = restoreHandoverPermissionMode(this.permissionMode, stopped);
       await emitHandoverReport({
         store,
         dispatcher: this.dispatcher,
         agentId: this.agentCtx.agentId,
         handover: stopped,
         exitKind: 'tower-off',
-        permissionAfter: this.permissionMode.mode,
-        permissionRestored: this.permissionMode.mode === stopped.permissionModeBefore,
+        permissionAfter: restore.modeAfter,
+        permissionRestored: restore.restored,
         runningAgentCount: this.activeAgentIds()?.size,
       }).catch(() => undefined);
     }
@@ -1074,7 +1094,8 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
   ): Promise<void> {
     const stopped = await store.stopHandover('handover time budget and closing grace ended');
     this.syncHandoverState(undefined);
-    if (stopped !== undefined) restoreHandoverPermissionMode(this.permissionMode, stopped);
+    const restore =
+      stopped === undefined ? undefined : restoreHandoverPermissionMode(this.permissionMode, stopped);
     this.log.info(`tower: handover run from ${handover.startedAt} exited after closing grace`);
     await emitHandoverReport({
       store,
@@ -1082,8 +1103,9 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
       agentId: this.agentCtx.agentId,
       handover,
       exitKind: 'timeout-closing',
-      permissionAfter: this.permissionMode.mode,
-      permissionRestored: this.permissionMode.mode === handover.permissionModeBefore,
+      permissionAfter: restore?.modeAfter ?? this.permissionMode.mode,
+      permissionRestored:
+        restore?.restored ?? this.permissionMode.mode === handover.permissionModeBefore,
       runningAgentCount: this.activeAgentIds()?.size,
     }).catch(() => undefined);
   }

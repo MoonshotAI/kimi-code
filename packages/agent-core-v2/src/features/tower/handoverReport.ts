@@ -87,6 +87,12 @@ const MISSION_STATUS_LABELS: Record<TowerMission['status'], string> = {
 
 const WORKER_SUMMARY_HEADINGS = ['交付结论', '结论', '交付结果', '实测结论', 'Summary', 'summary'];
 
+const PERMISSION_MODE_NOTES: Record<PermissionMode, string> = {
+  auto: 'Never Ask：自动执行与决策，拒绝 AskUserQuestion',
+  yolo: 'Ask When Needed：日常编辑与命令自动执行，但风险操作和提问仍会弹窗请求人类确认',
+  manual: 'Always Ask：除自动只读外均需人类逐项审批',
+};
+
 function shortSha(sha: string | undefined): string {
   return sha === undefined || sha.length === 0 ? '(unknown)' : sha.slice(0, 7);
 }
@@ -522,7 +528,7 @@ export function renderHandoverReportMarkdown(data: HandoverReportData): string {
     '',
     `- 退出原因：${EXIT_KIND_LABELS[data.exitKind]}`,
     `- 时段：${data.handover.startedAt} → ${new Date(data.generatedAtMs).toISOString()}（约 ${hoursText}，原定截止 ${data.handover.deadlineAt}）`,
-    `- 权限模式：${data.permissionRestored ? `已恢复为 \`${data.permissionAfter}\`` : `当前为 \`${data.permissionAfter}\`（原模式 \`${data.handover.permissionModeBefore}\`）`}；普通 Tower 保持开启`,
+    `- 权限模式：${data.permissionRestored ? `已恢复为 \`${data.permissionAfter}\`` : `当前为 \`${data.permissionAfter}\`（原模式 \`${data.handover.permissionModeBefore}\`）`}（${PERMISSION_MODE_NOTES[data.permissionAfter]}）；普通 Tower 保持开启（交接已退出，后续普通 Tower 信箱唤醒仍会继续跑${data.permissionAfter === 'auto' ? '' : '，非 Never Ask 权限下可能弹出审批或提问框'}）`,
     `- 本次相关任务状态：${countLine}${selection.legacy ? '（未记录接班快照，列出当前未完结/近期任务）' : `（交接新建 ${String(selection.created.length)} 个 + 接班时未完结 ${String(selection.inherited.length)} 个；统计覆盖所列任务）`}`,
     '',
     '### 1. 交接成果速览',

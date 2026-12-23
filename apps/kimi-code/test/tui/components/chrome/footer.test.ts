@@ -258,6 +258,20 @@ describe('FooterComponent', () => {
     const off = new FooterComponent(appState);
     expect(off.render(120).join('\n')).not.toContain('tower');
   });
+
+  it('shows the handover chip alongside tower only while handover is active', () => {
+    const on = new FooterComponent({
+      ...appState,
+      towerMode: true,
+      towerHandoverActive: true,
+    });
+    const onText = stripVTControlCharacters(on.render(160).join('\n'));
+    expect(onText).toContain('tower');
+    expect(onText).toContain('handover');
+
+    const off = new FooterComponent({ ...appState, towerMode: true });
+    expect(stripVTControlCharacters(off.render(160).join('\n'))).not.toContain('handover');
+  });
 });
 
 describe('FooterComponent overrides', () => {

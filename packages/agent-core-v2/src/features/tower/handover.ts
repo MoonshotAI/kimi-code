@@ -45,24 +45,33 @@ export function isHandoverWorkerSpawnAllowed(
   return handover === undefined || !isHandoverClosing(handover, nowMs);
 }
 
+export interface HandoverPermissionRestoreResult {
+  readonly modeAfter: TowerHandoverState['permissionModeBefore'];
+  readonly restored: boolean;
+}
+
 export function restoreHandoverPermissionMode(
   permissionMode: {
     readonly mode: TowerHandoverState['permissionModeBefore'];
     setMode(mode: TowerHandoverState['permissionModeBefore']): void;
   },
   handover: TowerHandoverState,
-): string {
+): HandoverPermissionRestoreResult {
+  const currentMode = permissionMode.mode;
   if (handover.permissionModeBefore === 'auto') {
-    return '';
+    return { modeAfter: currentMode, restored: currentMode === 'auto' };
   }
-  if (permissionMode.mode !== 'auto') {
-    return ` Main permission mode is currently "${permissionMode.mode}" (left unchanged because it is no longer auto).`;
+  if (currentMode !== 'auto') {
+    return {
+      modeAfter: currentMode,
+      restored: currentMode === handover.permissionModeBefore,
+    };
   }
   try {
     permissionMode.setMode(handover.permissionModeBefore);
-    return ` Main permission mode restored to "${handover.permissionModeBefore}".`;
-  } catch (error) {
-    return ` Warning: failed to restore permission mode "${handover.permissionModeBefore}" (${error instanceof Error ? error.message : String(error)}).`;
+    return { modeAfter: handover.permissionModeBefore, restored: true };
+  } catch {
+    return { modeAfter: currentMode, restored: false };
   }
 }
 

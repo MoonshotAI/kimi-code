@@ -1145,10 +1145,12 @@ export class SessionEventHandler {
 
   private handleSessionWarning(event: WarningEvent): void {
     if (event.code === 'tower.handover_started') {
+      this.host.setAppState({ towerHandoverActive: true });
       this.host.showNotice('交接状态已开启（Handover active）', event.message);
       return;
     }
     if (event.code === 'tower.handover_report' || event.message.includes('<!-- handover-report -->')) {
+      this.host.setAppState({ towerHandoverActive: false });
       this.host.streamingUI.timeline.outputEnded();
       this.host.streamingUI.flushNow();
       this.host.streamingUI.finalizeAssistantStream();
