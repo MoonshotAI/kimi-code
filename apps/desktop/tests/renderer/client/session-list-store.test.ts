@@ -14,8 +14,8 @@ import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
 import { warningsStore } from '../../../src/renderer/client/stores/warnings';
 import { useFlatSessions } from '../../../src/renderer/client/composables/useFlatSessions';
 import { useWorkspaceFiles } from '../../../src/renderer/client/composables/useWorkspaceFiles';
-import { useWorkspaceActions } from '../../../src/renderer/client/composables/useWorkspaceActions';
-import { useWorkspaceLifecycle } from '../../../src/renderer/client/composables/useWorkspaceLifecycle';
+import { createWorkspaceActions } from '../../../src/renderer/client/composables/useWorkspaceActions';
+import { createWorkspaceLifecycle } from '../../../src/renderer/client/composables/useWorkspaceLifecycle';
 import { useWorkspaceViews } from '../../../src/renderer/client/composables/useWorkspaceViews';
 import { createWorkspaceNavigationStub } from '../../../src/renderer/client/testing/workspaceNavigation';
 
@@ -540,12 +540,12 @@ describe('session directories after a project moves', () => {
   const listDirectory = vi.fn();
   const getGitStatus = vi.fn();
   const setWorkspacePrimary = vi.fn();
-  const { setWorkspacePrimary: promoteWorkspacePrimary } = useWorkspaceActions({
+  const { setWorkspacePrimary: promoteWorkspacePrimary } = createWorkspaceActions({
     t: (key) => key,
     refreshWorkspaceSkills: vi.fn(),
     navigation: createWorkspaceNavigationStub(),
   });
-  const { applyWorkspaceEvent } = useWorkspaceLifecycle(createWorkspaceNavigationStub());
+  const { applyWorkspaceEvent } = createWorkspaceLifecycle(createWorkspaceNavigationStub());
   const { activePanelRoots } = useWorkspaceViews();
   let stopObserving: (() => void) | undefined;
 
