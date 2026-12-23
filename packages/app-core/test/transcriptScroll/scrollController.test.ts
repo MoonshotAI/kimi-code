@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest';
-import { createDomAnchors, HOLD_MS, type AnchorPath, type ScrollMode } from '../../src/lib/transcriptScroll';
+import { createDomAnchors, createDomScrollAdapter, createScrollController, HOLD_MS, LayoutModel, RowHeightCache, type AnchorPath, type ResizeEntryLike, type ScrollMode } from '../../src/lib/transcriptScroll';
 import { blockRows, DOCK_GAP, LayoutSim, mulberry32, textRows, type SimRow } from './layoutSim';
 
 const ROW = 278;
@@ -1101,5 +1101,150 @@ describe('randomized invariants', () => {
     }
     expect(followChecks).toBeGreaterThan(150);
     expect(anchoredChecks).toBeGreaterThan(150);
+  });
+});
+
+describe('layout batching', () => {
+  it('reads layout once before the follow write and skips a duplicate resize pass in the same frame', () => {
+    const scroller = document.createElement('div');
+    const list = document.createElement('div');
+    scroller.append(list);
+    document.body.replaceChildren(scroller);
+    const viewport = 400;
+    const heights = Array.from({ length: 12 }, () => 100);
+    let rawTop = 0;
+    let layoutDirty = true;
+    let reflows = 0;
+    let frameSeq = 0;
+    const contentHeight = (): number => heights.reduce((sum, height) => sum + height, 0);
+    const maxTop = (): number => Math.max(0, contentHeight() - viewport);
+    const flushLayout = (): void => {
+      if (!layoutDirty) return;
+      layoutDirty = false;
+      reflows++;
+    };
+    const measurePass = (run: () => void): number => {
+      const before = reflows;
+      run();
+      return reflows - before;
+    };
+    const rect = (top: number, height: number): DOMRect =>
+      ({ top, bottom: top + height, height, left: 0, right: 800, width: 800, x: 0, y: top, toJSON() {} }) as DOMRect;
+
+    Object.defineProperties(scroller, {
+      scrollTop: {
+        configurable: true,
+        get: () => {
+          flushLayout();
+          if (rawTop > maxTop()) rawTop = maxTop();
+          return rawTop;
+        },
+        set: (value: number) => {
+          flushLayout();
+          rawTop = Math.min(Math.max(0, value), maxTop());
+          layoutDirty = true;
+        },
+      },
+      scrollHeight: {
+        configurable: true,
+        get: () => {
+          flushLayout();
+          return contentHeight();
+        },
+      },
+      clientHeight: {
+        configurable: true,
+        get: () => {
+          flushLayout();
+          return viewport;
+        },
+      },
+      getBoundingClientRect: {
+        configurable: true,
+        value: () => {
+          flushLayout();
+          return rect(0, viewport);
+        },
+      },
+    });
+
+    const rowEls = heights.map((_, index) => {
+      const el = document.createElement('div');
+      el.dataset['rowKey'] = `r${index}`;
+      Object.defineProperty(el, 'getBoundingClientRect', {
+        configurable: true,
+        value: () => {
+          flushLayout();
+          const top = heights.slice(0, index).reduce((sum, height) => sum + height, 0) - rawTop;
+          return rect(top, heights[index]!);
+        },
+      });
+      list.append(el);
+      return el;
+    });
+    Object.defineProperty(list, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => {
+        flushLayout();
+        return rect(-rawTop, contentHeight());
+      },
+    });
+
+    const model = new LayoutModel({ scope: 'batch', cache: new RowHeightCache() });
+    model.setRows(heights.map((height, index) => ({ key: `r${index}`, estimate: height })));
+    let roCallback!: (entries: readonly ResizeEntryLike[]) => void;
+    let moCallback!: () => void;
+    const baseAdapter = createDomScrollAdapter({ scroller, model, list: () => list, applyLayout: () => {} });
+    let picks = 0;
+    const adapter = {
+      ...baseAdapter,
+      pickAnchor(...args: Parameters<typeof baseAdapter.pickAnchor>) {
+        picks++;
+        return baseAdapter.pickAnchor(...args);
+      },
+    };
+    const controller = createScrollController(adapter, {
+      createResizeObserver: (callback) => {
+        roCallback = callback;
+        return { observe() {}, unobserve() {}, disconnect() {} };
+      },
+      createMutationObserver: (callback) => {
+        moCallback = callback;
+        return { observe() {}, takeRecords: () => [], disconnect() {} };
+      },
+      requestFrame: () => ++frameSeq,
+      cancelFrame: () => {},
+    });
+    try {
+      for (const [index, el] of rowEls.entries()) controller.observeRow(`r${index}`, el);
+      controller.sync();
+      expect(scroller.scrollTop).toBe(800);
+      expect(controller.state.activeRowKey).toBe('r10');
+
+      picks = 0;
+      heights[11] = 300;
+      layoutDirty = true;
+      moCallback();
+      expect(measurePass(() => controller.sync())).toBe(1);
+
+      expect(controller.state.following).toBe(true);
+      expect(controller.state.activeRowKey).toBe('r11');
+      expect(picks).toBe(1);
+      expect(scroller.scrollTop).toBe(1000);
+
+      expect(measurePass(() => {
+        roCallback([{
+          target: rowEls[11]!,
+          borderBoxSize: [{ blockSize: 300, inlineSize: 800 }],
+          contentBoxSize: [{ blockSize: 300, inlineSize: 800 }],
+          contentRect: { width: 800, height: 300 },
+        }]);
+      })).toBe(0);
+
+      expect(picks).toBe(1);
+      expect(rawTop).toBe(1000);
+    } finally {
+      controller.dispose();
+    }
   });
 });
