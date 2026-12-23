@@ -1,6 +1,3 @@
-import { globSync } from 'node:fs';
-import { resolve } from 'node:path';
-
 import type { ModelAlias, PluginSummary } from '@moonshot-ai/kimi-code-sdk/lite';
 import {
   CombinedAutocompleteProvider,
@@ -301,6 +298,12 @@ const PANELS: readonly MountedPanel[] = [
 
 type Constructor = abstract new (...args: never[]) => object;
 
+declare global {
+  interface ImportMeta {
+    glob(pattern: string): Record<string, () => Promise<Record<string, unknown>>>;
+  }
+}
+
 const CHANGES_AFTER_LAYOUT = ['consumeLayoutChange', 'consumeOverflowChange'];
 
 const withChildren = (component: Component): Component[] => [
@@ -355,9 +358,8 @@ describe('a panel that changes itself after a layout', () => {
   });
 
   it('is in the list above', async () => {
-    const root = resolve(import.meta.dirname, '../../../src/tui/components');
     const modules = await Promise.all(
-      globSync('**/*.ts', { cwd: root }).map((file) => import(resolve(root, file)) as Promise<Record<string, unknown>>),
+      Object.values(import.meta.glob('../../../src/tui/components/**/*.ts')).map((load) => load()),
     );
     const types = new Set(
       modules
