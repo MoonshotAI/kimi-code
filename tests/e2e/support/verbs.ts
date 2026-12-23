@@ -815,7 +815,7 @@ interface VerbSignatures {
   expectSessionListView(view: SessionListView): Promise<void>;
   foldProject(name: string): Promise<void>;
   expectProjectFolded(name: string, folded: boolean): Promise<void>;
-  dragPinnedSession(title: string, above: string): Promise<void>;
+  dragPinnedSession(title: string, place: 'above' | 'below', other: string): Promise<void>;
   expectPinnedOrder(titles: readonly string[]): Promise<void>;
   switchPanelTab(title: string, line: string): Promise<void>;
   closePanelTab(title: string): Promise<void>;

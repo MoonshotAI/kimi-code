@@ -246,6 +246,7 @@
     {"file": "sidebar/folded-project-stays-folded-until-its-conversation-is-opened.spec.ts", "features": ["65", "70"]},
     {"file": "sidebar/pinned-conversations-keep-the-order-the-user-drags.spec.ts", "features": ["58"]},
     {"file": "sidebar/new-conversations-work-in-the-folder-of-their-project.spec.ts", "features": ["55", "68"]},
+    {"file": "sidebar/new-session-stays-in-the-project-the-user-is-in.spec.ts", "features": ["55", "68"]},
     {"file": "sidebar/older-conversations-come-up-after-one-is-continued.spec.ts", "features": ["56", "66"]},
     {"file": "startup/desktop-corrects-the-external-server-token-and-restarts.spec.ts", "features": ["05", "38", "K001", "K032", "K046"]},
     {"file": "startup/answers-after-a-restart-while-kimi-services-never-answer.spec.ts", "features": ["02", "38", "A02", "A08", "C02", "C12", "K020", "K032", "K046", "K091", "T38"]},

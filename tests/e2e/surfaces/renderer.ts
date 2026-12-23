@@ -4934,13 +4934,15 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     return this.sidebar().locator('[data-pin-key]');
   }
 
-  async dragPinnedSession(title: string, above: string): Promise<void> {
+  async dragPinnedSession(title: string, place: 'above' | 'below', other: string): Promise<void> {
     const verb = 'dragPinnedSession()';
     const order = await this.pinnedTitles();
-    if (!order.includes(title) || !order.includes(above)) throw new Error(`${verb} needs both sessions pinned, but the Pinned section lists ${JSON.stringify(order)}.\n${await this.describe()}`);
+    if (!order.includes(title) || !order.includes(other)) throw new Error(`${verb} needs both sessions pinned, but the Pinned section lists ${JSON.stringify(order)}.\n${await this.describe()}`);
     const row = (wanted: string) => this.pinnedRows().filter({ has: this.page.locator(SESSION_TITLE).getByText(wanted, { exact: true }) });
-    await row(title).dragTo(row(above), { targetPosition: { x: 40, y: 3 }, timeout: TIMEOUTS.wait });
-    await this.expectPinnedOrder(order.filter((other) => other !== title).flatMap((other) => (other === above ? [title, above] : [other])));
+    const target = await row(other).boundingBox();
+    if (target === null) throw new Error(`${verb} cannot see ${JSON.stringify(other)} in the Pinned section.\n${await this.describe()}`);
+    await row(title).dragTo(row(other), { targetPosition: { x: 40, y: place === 'above' ? 3 : target.height - 3 }, timeout: TIMEOUTS.wait });
+    await this.expectPinnedOrder(order.filter((entry) => entry !== title).flatMap((entry) => (entry !== other ? [entry] : place === 'above' ? [title, other] : [other, title])));
   }
 
   async expectPinnedOrder(titles: readonly string[]): Promise<void> {
@@ -5026,20 +5028,17 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   }
 
   async findInConversation(query: string, matches: readonly string[]): Promise<void> {
-    const verb = 'findInConversation()';
     await this.page.keyboard.press('ControlOrMeta+f');
     const bar = this.page.getByRole('search');
     const input = bar.getByPlaceholder('Search chat…', { exact: true });
     await this.wait('the search bar of the conversation to take the keyboard', async () => ((await input.and(this.page.locator(':focus')).count()) === 1 ? true : undefined));
     await this.page.keyboard.type(query);
     const ring = this.page.locator('.tsearch-ring').first();
-    const seen = new Map<number, string>();
-    for (let step = 0; step < matches.length; step += 1) {
-      const at = await this.wait(`the search to show another of ${String(matches.length)} matches`, async () => {
-        const count = /^(\d+)\/(\d+)/.exec((await bar.getByRole('status').innerText()).trim());
-        if (count === null || Number(count[2]) !== matches.length || seen.has(Number(count[1]))) return undefined;
-        return Number(count[1]);
-      });
+    const current = async () => {
+      const count = /^(\d+)\/(\d+)/.exec((await bar.getByRole('status').innerText()).trim());
+      return count === null || Number(count[2]) !== matches.length ? undefined : Number(count[1]);
+    };
+    const inView = async (at: number) => {
       const expected = matches[at - 1]!;
       await this.wait(`the match ${String(at)} in ${JSON.stringify(expected)} to be marked in view`, async () => {
         const mark = await ring.boundingBox();
@@ -5049,12 +5048,21 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
         const around = (await text.count()) === 1 ? await text.boundingBox() : null;
         return around !== null && mark.y + mark.height / 2 >= around.y && mark.y + mark.height / 2 <= around.y + around.height ? true : undefined;
       });
-      seen.set(at, expected);
-      if (step + 1 < matches.length) await this.page.keyboard.press('Enter');
+    };
+    const start = await this.wait(`the search to show one of ${String(matches.length)} matches`, current);
+    await inView(start);
+    const wrap = (at: number) => ((at - 1 + matches.length) % matches.length) + 1;
+    let next = start;
+    for (const [key, direction] of [['Enter', 1], ['Shift+Enter', -1]] as const) {
+      for (let step = 1; step < matches.length; step += 1) {
+        next = wrap(next + direction);
+        await this.page.keyboard.press(key);
+        await this.wait(`${key} to go to match ${String(next)} of ${String(matches.length)}`, async () => ((await current()) === next ? true : undefined));
+        await inView(next);
+      }
     }
     await this.page.keyboard.press('Escape');
     await this.wait('the search bar to close', async () => ((await bar.count()) === 0 ? true : undefined));
-    if (seen.size !== matches.length) throw new Error(`${verb} did not reach every match.\n${await this.describe()}`);
   }
 
   async approveByKey(options?: ApproveOptions): Promise<void> {

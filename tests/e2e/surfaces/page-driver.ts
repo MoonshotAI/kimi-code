@@ -454,8 +454,8 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().expectProjectFolded(name, folded);
   }
 
-  dragPinnedSession(title: string, above: string): Promise<void> {
-    return this.window().dragPinnedSession(title, above);
+  dragPinnedSession(title: string, place: 'above' | 'below', other: string): Promise<void> {
+    return this.window().dragPinnedSession(title, place, other);
   }
 
   expectPinnedOrder(titles: readonly string[]): Promise<void> {
