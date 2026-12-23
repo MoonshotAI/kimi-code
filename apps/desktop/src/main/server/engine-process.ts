@@ -113,8 +113,8 @@ export async function startUtilityEngine(options: UtilityEngineOptions): Promise
   };
   app.on('child-process-gone', onGone);
   void exited.then((code) => {
-    app.off('child-process-gone', onGone);
     setImmediate(() => {
+      app.off('child-process-gone', onGone);
       exitEmitter.fire({ code, reason: goneReason ?? (code === 0 ? 'clean-exit' : 'abnormal-exit'), expected: stopping });
       exitEmitter.dispose();
     });
