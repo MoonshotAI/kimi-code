@@ -169,7 +169,11 @@ import {
 import { ProgramStatusController } from './controllers/program-status';
 import { PromptPredictionController } from './controllers/prompt-prediction';
 import { SessionEventHandler } from './controllers/session-event-handler';
-import { showSessionOccupancyPrompt } from './controllers/session-occupancy';
+import {
+  otherOpenSessionPids,
+  promptSessionOpenElsewhere,
+  showSessionOccupancyPrompt,
+} from './controllers/session-occupancy';
 import { SessionReplayRenderer } from './controllers/session-replay';
 import { StagingLeaseTracker, type StagingLease } from './controllers/staging-leases';
 import { StreamingUIController } from './controllers/streaming-ui';
@@ -1363,6 +1367,20 @@ export class KimiTUI {
             const hint = resumeElsewhereHint(startup.sessionFlag, target.workDir);
             process.stderr.write(`${currentTheme.fg('warning', `${hint.summary}\n${hint.detail}`)}\n\n`);
             throw new Error(hint.summary);
+          }
+          const sessionDir = typeof target.sessionDir === 'string' ? target.sessionDir : '';
+          if (sessionDir.length > 0) {
+            const openPids = await otherOpenSessionPids(sessionDir);
+            if (openPids.length > 0) {
+              const choice = await promptSessionOpenElsewhere(this, {
+                sessionId: target.id,
+                pids: openPids,
+              });
+              if (choice === 'pick-another') {
+                this.state.startupState = 'picker';
+                return false;
+              }
+            }
           }
           session = await this.harness.resumeSession({
             id: startup.sessionFlag,

@@ -523,6 +523,102 @@ describe('KimiTUI startup', () => {
     );
   });
 
+  it('routes a resume of a session already open in another process to the picker by default', async () => {
+    const sessionDir = existingDir('ses-open-other');
+    mkdirSync(join(sessionDir, 'presence'), { recursive: true });
+    writeFileSync(
+      join(sessionDir, 'presence', 'other.json'),
+      JSON.stringify({ version: 1, pid: process.ppid, startedAt: Date.now() }),
+    );
+    const session = makeSession({ id: 'ses-open' });
+    const harness = makeHarness(session, {
+      listSessions: vi.fn(async () => [{ id: 'ses-open', workDir: '/tmp/proj-a', sessionDir }]),
+    });
+    const driver = makeDriver(
+      harness,
+      makeStartupInput({ session: 'ses-open' }),
+    );
+    const mountSpy = vi.spyOn(
+      driver as unknown as { mountEditorReplacement(panel: unknown): void },
+      'mountEditorReplacement',
+    );
+
+    const pending = driver.init();
+    await vi.waitFor(() => {
+      expect(mountSpy).toHaveBeenCalledOnce();
+    });
+    const picker = mountSpy.mock.calls[0]![0] as ChoicePickerComponent;
+    expect(picker).toBeInstanceOf(ChoicePickerComponent);
+    expect(harness.resumeSession).not.toHaveBeenCalled();
+
+    picker.handleInput('\r');
+
+    await expect(pending).resolves.toBe(false);
+    expect(harness.resumeSession).not.toHaveBeenCalled();
+    expect(driver.state.startupState).toBe('picker');
+  });
+
+  it('still resumes an already-open session when the user explicitly chooses to open it anyway', async () => {
+    const sessionDir = existingDir('ses-open-anyway');
+    mkdirSync(join(sessionDir, 'presence'), { recursive: true });
+    writeFileSync(
+      join(sessionDir, 'presence', 'other.json'),
+      JSON.stringify({ version: 1, pid: process.ppid, startedAt: Date.now() }),
+    );
+    const session = makeSession({ id: 'ses-open' });
+    const harness = makeHarness(session, {
+      listSessions: vi.fn(async () => [{ id: 'ses-open', workDir: '/tmp/proj-a', sessionDir }]),
+    });
+    const driver = makeDriver(
+      harness,
+      makeStartupInput({ session: 'ses-open' }),
+    );
+    const mountSpy = vi.spyOn(
+      driver as unknown as { mountEditorReplacement(panel: unknown): void },
+      'mountEditorReplacement',
+    );
+
+    const pending = driver.init();
+    await vi.waitFor(() => {
+      expect(mountSpy).toHaveBeenCalledOnce();
+    });
+    const picker = mountSpy.mock.calls[0]![0] as ChoicePickerComponent;
+    picker.handleInput('\u001B[B');
+    picker.handleInput('\r');
+
+    await expect(pending).resolves.toBe(true);
+    expect(harness.resumeSession).toHaveBeenCalledOnce();
+    expect(harness.resumeSession).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'ses-open', replayTurnLimit: REPLAY_FETCH_TURN_LIMIT }),
+    );
+  });
+
+  it('resumes directly without prompting when presence only has a dead process marker', async () => {
+    const sessionDir = existingDir('ses-open-stale-presence');
+    mkdirSync(join(sessionDir, 'presence'), { recursive: true });
+    writeFileSync(
+      join(sessionDir, 'presence', 'dead.json'),
+      JSON.stringify({ version: 1, pid: 999_999_999, startedAt: Date.now() }),
+    );
+    const session = makeSession({ id: 'ses-open' });
+    const harness = makeHarness(session, {
+      listSessions: vi.fn(async () => [{ id: 'ses-open', workDir: '/tmp/proj-a', sessionDir }]),
+    });
+    const driver = makeDriver(
+      harness,
+      makeStartupInput({ session: 'ses-open' }),
+    );
+    const mountSpy = vi.spyOn(
+      driver as unknown as { mountEditorReplacement(panel: unknown): void },
+      'mountEditorReplacement',
+    );
+
+    await expect(driver.init()).resolves.toBe(true);
+
+    expect(mountSpy).not.toHaveBeenCalled();
+    expect(harness.resumeSession).toHaveBeenCalledOnce();
+  });
+
   it('starts session-less on the v2 engine and carries startup flags to appState', async () => {
     const harness = makeHarness(makeSession(), {
       getConfig: vi.fn(async () => ({
