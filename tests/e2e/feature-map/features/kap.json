@@ -183,6 +183,7 @@
     {"id": "K183", "feature": "经 WebSocket 注册、注销客户端沙盒动态插件工具并回传调用结果", "surfaces": ["kap"], "risk": "P1", "sources": ["kap-ws:plugin_tool_register", "kap-ws:plugin_tool_unregister", "kap-ws:plugin_tool_result"], "tests": ["packages/kap-server/test/uiPlugins.test.ts"], "flag": "ui_plugins"},
     {"id": "K184", "feature": "经 WebSocket 注册、注销客户端沙盒动态 JS hook 并回传执行结果", "surfaces": ["kap"], "risk": "P1", "sources": ["kap-ws:plugin_hook_register", "kap-ws:plugin_hook_unregister", "kap-ws:plugin_hook_result"], "tests": ["packages/kap-server/test/uiPlugins.test.ts"], "flag": "ui_plugins"},
     {"id": "K185", "feature": "按已启用插件授权的网络域名白名单代发 HTTP/HTTPS 请求，消除沙盒空源跨域失败", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:POST /api/v1/plugins/{plugin_id}/net:fetch"], "tests": ["packages/kap-server/test/uiPlugins.test.ts"], "flag": "ui_plugins"},
-    {"id": "K186", "feature": "校验指定工作树是否已合入主分支，支持安全清理已合并工作树", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:POST /api/v1/plugins/{plugin_id}/worktrees:check-merged"], "tests": ["packages/kap-server/test/uiPlugins.test.ts"], "flag": "ui_plugins"}
+    {"id": "K186", "feature": "校验指定工作树是否已合入主分支，支持安全清理已合并工作树", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:POST /api/v1/plugins/{plugin_id}/worktrees:check-merged"], "tests": ["packages/kap-server/test/uiPlugins.test.ts"], "flag": "ui_plugins"},
+    {"id": "K187", "feature": "独立列出已启用且已授权 UI 插件贡献的自定义插件市场源", "surfaces": ["kap"], "risk": "P1", "sources": ["kap:GET /api/v1/plugins/custom-marketplaces"], "tests": ["packages/kap-server/test/plugins.test.ts"], "flag": "ui_plugins"}
   ]
 }

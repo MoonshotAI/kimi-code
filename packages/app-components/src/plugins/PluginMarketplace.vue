@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { EmptyState } from '@moonshot-ai/app-ui';
 import {
   usePlugins,
+  type PluginCustomMarketplaceGroup,
   type PluginViewModel,
   matchesPluginSearch,
   type PluginRowAttention,
@@ -14,13 +15,13 @@ import PluginSectionList from './PluginSectionList.vue';
 const props = withDefaults(defineProps<{
   search?: string;
   layout?: 'card' | 'grid';
-  filter?: string;
+  customGroup?: PluginCustomMarketplaceGroup;
   catalogUnavailable?: boolean;
   attentionFor?: (row: PluginViewModel) => PluginRowAttention | undefined;
 }>(), {
   search: '',
   layout: 'card',
-  filter: 'all',
+  customGroup: undefined,
   catalogUnavailable: false,
   attentionFor: undefined,
 });
@@ -31,20 +32,19 @@ const emit = defineEmits<{
 }>();
 
 const { t, locale } = useI18n();
-const { officialRows, curatedRows, customMarketplaceGroups } = usePlugins({ locale });
+const { officialRows, curatedRows } = usePlugins({ locale });
 
 const query = computed(() => props.search.trim());
 const searching = computed(() => query.value !== '');
 const filteredSections = computed(() => {
-  const all = [
-    ...customMarketplaceGroups.value.map((group) => ({ key: group.key, title: group.title, rows: group.rows })),
-    { key: 'official', title: t('settings.plugins.official'), rows: officialRows.value },
-    { key: 'curated', title: t('settings.plugins.curated'), rows: curatedRows.value },
-  ];
-  const selected = props.filter === 'all' ? all : all.filter((section) => section.key === props.filter);
-  return (selected.length > 0 ? selected : all).map((section) => ({
+  const baseSections = props.customGroup !== undefined
+    ? [{ key: props.customGroup.key, title: '', rows: props.customGroup.rows }]
+    : [
+        { key: 'official', title: t('settings.plugins.official'), rows: officialRows.value },
+        { key: 'curated', title: t('settings.plugins.curated'), rows: curatedRows.value },
+      ];
+  return baseSections.map((section) => ({
     ...section,
-    title: selected.length === 1 ? '' : section.title,
     rows: section.rows.filter((row) => matchesPluginSearch(row, query.value)),
   }));
 });
@@ -59,9 +59,11 @@ const sections = computed(() => searching.value
   ? [{ key: 'results', title: '', rows: searchResults.value }]
   : filteredSections.value);
 const unreachableMarketplace = computed(() =>
-  customMarketplaceGroups.value.find(
-    (group) => group.key === props.filter && group.error !== undefined && group.rows.length === 0,
-  ),
+  props.customGroup !== undefined &&
+  props.customGroup.error !== undefined &&
+  props.customGroup.rows.length === 0
+    ? props.customGroup
+    : undefined,
 );
 const listLayout = computed(() => {
   if (searching.value) return 'list' as const;

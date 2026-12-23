@@ -35,6 +35,7 @@ import {
 } from '#/app/managedPolicy/managedPolicyService';
 import {
   IManagedPolicyTrustChecker,
+  ManagedPolicyTrustCheckerService,
   createPosixTrustChecker,
   posixTrustViolation,
   windowsTrustViolation,
@@ -516,6 +517,14 @@ describe('managed policy service', () => {
     const { managed } = createServices({}, createPosixTrustChecker(uid));
     expect(managed.skippedFiles).toEqual([writable]);
     expect(managed.instructions).toContain('Trusted instructions.');
+  });
+
+  it('accepts managed files on Windows, where every writable file reports mode 666', () => {
+    const file = writeManaged(managedDir, 'config.toml', '[loop_control]\nmax_steps_per_turn = 99\n', 0o666);
+    const violations = (platform: NodeJS.Platform) =>
+      new ManagedPolicyTrustCheckerService({ ...stubBootstrap(workDir), platform }).checkPaths([file]);
+    expect(violations('win32')).toEqual(new Map());
+    expect([...violations('linux').keys()]).toEqual([file]);
   });
 
   it('skips the whole layer when the managed root directory is untrusted', () => {

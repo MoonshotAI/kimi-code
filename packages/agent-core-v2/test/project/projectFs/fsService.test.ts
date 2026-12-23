@@ -3821,6 +3821,103 @@ describe('WorkspaceFsService.list', () => {
     expect(result.items.find((i) => i.name === 'src')?.kind).toBe('directory');
   });
 
+  it.each([
+    {
+      rules: 'anchored directories',
+      gitignore: '/*\n!/*.md\n!/docs/\n',
+      root: ['README.md', 'docs'],
+      docs: ['a.md', 'img'],
+    },
+    {
+      rules: 'every directory and one extension',
+      gitignore: '*\n!*/\n!*.md\n',
+      root: ['README.md', 'build', 'docs'],
+      docs: ['a.md', 'img'],
+    },
+    {
+      rules: 'nested paths',
+      gitignore: '/*\n!/docs/\n/docs/*\n!/docs/img/\n',
+      root: ['docs'],
+      docs: ['img'],
+    },
+  ])('lists directories that .gitignore re-includes by $rules', async ({ gitignore, root, docs }) => {
+    const fs = makeSession(
+      {
+        '.gitignore': gitignore,
+        'README.md': '',
+        'main.ts': '',
+        'docs/a.md': '',
+        'docs/img/b.png': '',
+        'build/out.js': '',
+      },
+      emptyHandler,
+    );
+    const listed = await fs.list({
+      path: '.',
+      depth: 2,
+      limit: 200,
+      show_hidden: false,
+      follow_gitignore: true,
+      sort: 'name_asc',
+      include_git_status: false,
+    });
+    expect(listed.items.map((i) => i.name).toSorted()).toEqual(root);
+    expect(listed.children_by_path?.['docs']?.map((i) => i.name).toSorted()).toEqual(docs);
+
+    const suggested = await fs.search({ query: '', limit: 50, follow_gitignore: true });
+    expect(suggested.items.map((i) => i.name).toSorted()).toEqual(root);
+  });
+
+  it('applies directory-only .gitignore rules to directories and symlinks but not to files', async () => {
+    const fs = makeSession(
+      { '.gitignore': 'out/\nlink/\ncache/\n', 'out/a.js': '', 'real/a.ts': '', cache: '' },
+      emptyHandler,
+      [],
+      defaultGitStub(),
+      [],
+      undefined,
+      { link: '/repo/real' },
+    );
+    const listed = await fs.list({
+      path: '.',
+      depth: 1,
+      limit: 200,
+      show_hidden: false,
+      follow_gitignore: true,
+      sort: 'name_asc',
+      include_git_status: false,
+    });
+    expect(listed.items.map((i) => i.name).toSorted()).toEqual(['cache', 'real']);
+  });
+
+  it.each([
+    { rules: 'no rules', gitignore: '' },
+    { rules: 'every directory re-included', gitignore: '*\n!*/\n!*.md\n' },
+    { rules: 'every entry re-included', gitignore: '/*\n!/**\n' },
+  ])('never lists git metadata with $rules', async ({ gitignore }) => {
+    const fs = makeSession(
+      {
+        '.gitignore': gitignore,
+        '.git/config': '',
+        'docs/a.md': '',
+        'docs/.git': 'gitdir: ../.git/modules/docs\n',
+      },
+      emptyHandler,
+    );
+    const listed = await fs.list({
+      path: '.',
+      depth: 2,
+      limit: 200,
+      show_hidden: true,
+      follow_gitignore: true,
+      sort: 'name_asc',
+      include_git_status: false,
+    });
+    expect(listed.items.map((i) => i.name)).toContain('docs');
+    expect(listed.items.map((i) => i.name)).not.toContain('.git');
+    expect(listed.children_by_path?.['docs']?.map((i) => i.name)).toEqual(['a.md']);
+  });
+
   it('returns children_by_path for depth > 1', async () => {
     const fs = makeSession({ 'src/a.ts': '', 'src/sub/b.ts': '' }, emptyHandler);
     const result = await fs.list({

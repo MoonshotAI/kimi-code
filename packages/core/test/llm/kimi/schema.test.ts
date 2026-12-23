@@ -643,6 +643,54 @@ describe('derefJsonSchema and recursive schemas', () => {
 });
 
 describe('normalizeKimiToolSchema required and tuple normalization', () => {
+  it('sends boolean property schemas as object schemas wherever a tool declares properties', () => {
+    const source = {
+      type: 'object',
+      properties: { kind: { const: 'inline', type: 'string' }, evidence: true, removed: false },
+      required: ['kind', 'evidence'],
+      additionalProperties: false,
+    };
+    const sent = {
+      type: 'object',
+      properties: { kind: { const: 'inline', type: 'string' }, evidence: { type: 'string' } },
+      required: ['kind', 'evidence'],
+      additionalProperties: false,
+    };
+
+    const result = normalizeKimiToolSchema({
+      type: 'object',
+      $defs: { Source: { oneOf: [source] } },
+      properties: {
+        direct: true,
+        inline: source,
+        union: { oneOf: [source] },
+        ref: { $ref: '#/$defs/Source' },
+        list: { type: 'array', items: source },
+        map: { type: 'object', additionalProperties: source },
+        nullable: { type: ['object', 'null'], properties: { value: true } },
+        open: { type: 'object', additionalProperties: true },
+      },
+      required: ['direct'],
+    });
+
+    expect(result).toEqual({
+      type: 'object',
+      properties: {
+        direct: { type: 'string' },
+        inline: sent,
+        union: { anyOf: [sent] },
+        ref: { anyOf: [sent] },
+        list: { type: 'array', items: sent },
+        map: { type: 'object', additionalProperties: sent },
+        nullable: {
+          anyOf: [{ type: 'object', properties: { value: { type: 'string' } } }, { type: 'null' }],
+        },
+        open: { type: 'object', additionalProperties: true },
+      },
+      required: ['direct'],
+    });
+  });
+
   it('drops required names that are not declared in properties', () => {
     const result = normalizeKimiToolSchema({
       type: 'object',
