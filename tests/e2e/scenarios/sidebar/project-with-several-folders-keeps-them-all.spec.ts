@@ -10,7 +10,7 @@ scenario(
     workspace: { 'api/port.txt': '8080\n', 'site/port.txt': '3000\n', 'docs/port.txt': '4000\n' },
   },
   async ({ product, model, workspace }) => {
-    model.script(say('Ready to compare the ports.'));
+    model.script(say('Ready to compare the ports.'), say('They all differ.'));
     await product.newProject('api', 'site', 'docs');
     await product.newSessionIn('api');
     await product.send('Get ready to compare the ports.');
@@ -23,5 +23,8 @@ scenario(
     await product.restart();
     await product.expectReply('Ready to compare the ports.');
     await product.previewTreeFile('port.txt', '3000', workspace.path('site'));
+    await product.send('Do the ports differ?');
+    await product.waitIdle();
+    await product.expectReply('They all differ.');
   },
 );

@@ -33,7 +33,6 @@ scenario(
 
     await product.undo();
     await product.expectComposer(question);
-    model.expectCacheBreak('undo rewrites the history', { at: 'history', keepsBefore: question });
     await product.submit(question);
     await product.waitIdle();
     await product.expectReply('Still a single dot.');

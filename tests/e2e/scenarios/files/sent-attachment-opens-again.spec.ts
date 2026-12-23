@@ -13,7 +13,7 @@ scenario(
   },
   async ({ product, model }) => {
     const question = 'What does this checklist ask for?';
-    model.script(say('Bump the version, then tag.'));
+    model.script(say('Bump the version, then tag.'), say('Nothing else.'));
     await product.attach('notes.txt', question);
     await product.waitIdle();
     await product.expectReply('Bump the version, then tag.');
@@ -22,5 +22,8 @@ scenario(
     await product.restart();
     await product.expectTranscript(question);
     await product.openSentAttachment('notes.txt', LINE);
+    await product.send('Is anything else on it?');
+    await product.waitIdle();
+    await product.expectReply('Nothing else.');
   },
 );
