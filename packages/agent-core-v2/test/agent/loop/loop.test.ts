@@ -1019,7 +1019,7 @@ describe('Agent loop', () => {
     { name: 'a completed step', script: () => [say('done')], requestId: undefined },
     { name: 'a step whose request failed', script: () => [httpError(400, { requestId: 'req_example_failed' })], requestId: 'req_example_failed' },
     { name: 'a step retried after a failed attempt', script: () => [httpError(500, { requestId: 'req_example_retried' }), say('done')], requestId: undefined },
-  ])('writes on step.end the model and request id that turn.ended attributes to $name', async ({ script, requestId }) => {
+  ])('writes on step.end the provider, protocol, model and request id for $name', async ({ script, requestId }) => {
     profile.update({ activeToolNames: [] });
 
     model().script(...script());
@@ -1033,7 +1033,7 @@ describe('Agent loop', () => {
       .find((event) => event.type === 'step.end');
     const modelSteps = records.find((record) => record.type === 'turn.ended')?.['modelSteps'] as TurnEndedPayload['modelSteps'];
     expect(modelSteps).toEqual([expect.objectContaining({ step: 1, role: 'step', provider: 'openai', model: 'mock-model', requestId })]);
-    expect(stepEnd).toMatchObject({ step: 1, provider: 'openai', model: 'mock-model' });
+    expect(stepEnd).toMatchObject({ step: 1, provider: 'test-provider', protocol: 'openai', model: 'mock-model' });
     expect(stepEnd?.type === 'step.end' ? stepEnd.requestId : undefined).toBe(requestId);
   });
 
