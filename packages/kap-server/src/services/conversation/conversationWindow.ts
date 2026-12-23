@@ -175,13 +175,22 @@ export class ConversationWindow {
     return window;
   }
 
-  bind(state: ConversationState) {
+  invalidate() {
     this.revision++;
+  }
+
+  bind(state: ConversationState) {
+    this.invalidate();
     this.state = state;
   }
 
-  coldIds() {
-    return [...this.cold.entries()].sort(([a], [b]) => a - b).map(([, entry]) => entry.id);
+  hasCold(id: string) {
+    const ordinal = this.links.get(`id:${id}`);
+    return ordinal !== undefined && this.cold.get(ordinal)?.id === id;
+  }
+
+  turnIds() {
+    return Array.from({ length: this.state.nextOrdinal }, (_, i) => this.entry(i).id);
   }
 
   static async restore(store: TurnPageStore, source: TurnPageSource, signal?: AbortSignal) {

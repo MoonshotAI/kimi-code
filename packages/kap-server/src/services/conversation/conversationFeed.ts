@@ -165,7 +165,7 @@ export class ConversationFeed implements IDisposable {
       this.sealedState = this.state = result.hot;
       this.sent = this.state.turns;
       this.sentDebug = this.debugTurnsOf(this.state);
-    }).catch(error => {
+    }).catch((error: unknown) => {
       this.handle.accessor.get(ILogService).warn('conversation page cache unavailable', { error });
     }).finally(() => {
       this.sealing = undefined;
@@ -216,7 +216,7 @@ export class ConversationFeed implements IDisposable {
         await this.handle.accessor.get(IAgentConversationUndoService).undo(plan.anchors);
         return plan.removed;
       }
-      if (this.window.coldIds().includes(turnId)) throw new Error2(ErrorCodes.SESSION_UNDO_UNAVAILABLE, `turn ${turnId} does not open with user input`);
+      if (this.window.hasCold(turnId)) throw new Error2(ErrorCodes.SESSION_UNDO_UNAVAILABLE, `turn ${turnId} does not open with user input`);
     }
     const turns = this.state.turns;
     const index = turns.findIndex((turn) => turn.turn_id === turnId);
@@ -259,8 +259,7 @@ export class ConversationFeed implements IDisposable {
   async page(before: number | undefined, limit: number, options: ConversationPageOptions = {}): Promise<DebugConversationTurnsPage> {
     const { signal } = options;
     if (this.storage) {
-      if (before !== undefined && before <= this.state.nextOrdinal - 20) await this.seal();
-      else void this.seal();
+      void this.seal();
       for (let attempt = 0; ; attempt++) {
         try {
           return await this.readPage(before, limit, options, signal ? AbortSignal.any([signal, this.lifetime.signal]) : this.lifetime.signal);
@@ -274,11 +273,14 @@ export class ConversationFeed implements IDisposable {
 
   private async readPage(before: number | undefined, limit: number, options: ConversationPageOptions, signal?: AbortSignal): Promise<DebugConversationTurnsPage> {
     signal?.throwIfAborted();
-    if (this.window) {
-      this.flushPending();
-      return this.window.page(before, limit, options, signal, turn => withLoadedMedia(this.withLive(turn), (ref, kind) => this.loadBlob(ref, kind)));
-    }
     this.flushPending();
+    if (this.window) {
+      const live = new Map<string, DebugConversationTurn>();
+      for (const turn of this.state.turns) {
+        if (turn.status === 'running') live.set(turn.turn_id, this.withLive(options.debugContext ? withModelContext(turn, this.state.modelContext[turn.turn_id]) : turn));
+      }
+      return this.window.page(before, limit, options, signal, turn => withLoadedMedia(live.get(turn.turn_id) ?? turn, (ref, kind) => this.loadBlob(ref, kind)));
+    }
     const state = this.beforeReplay ?? this.state;
     const turns: readonly DebugConversationTurn[] = options.debugContext === true ? this.debugTurnsOf(state) : state.turns;
     const end = before === undefined ? turns.length : turns.findIndex((turn) => turn.ordinal >= before);
@@ -401,12 +403,14 @@ export class ConversationFeed implements IDisposable {
     const restored = settleOrphanTurns(state, this.runningWork());
     this.sent = restored.turns;
     this.sentDebug = this.debugTurnsOf(restored);
+    this.window?.invalidate();
     this.window = undefined;
     this.sealedState = undefined;
     return restored;
   }
 
   private willReplay(): void {
+    this.window?.invalidate();
     this.beforeReplay ??= this.state;
     this.dropLive(() => true);
     this.tools.clear();
@@ -415,15 +419,13 @@ export class ConversationFeed implements IDisposable {
   private didReplay(replayed: ConversationState, ok: boolean): void {
     const kept = ok ? undefined : this.beforeReplay;
     this.beforeReplay = undefined;
-    if (ok && this.window) {
-      const ids = new Set(replayed.turns.map(turn => turn.turn_id));
-      const removed = this.window.coldIds().filter(id => !ids.has(id));
-      if (removed.length) this.emit({ type: 'turns.removed', turn_ids: removed });
+    const previous = ok ? this.window : undefined;
+    if (previous) {
       this.window = undefined;
       this.sealedState = undefined;
     }
     this.state = settleOrphanTurns(kept ?? replayed, this.runningWork());
-    if (this.started) this.flush();
+    if (this.started) this.flush(previous);
     this.firstReplay?.(ok);
     this.firstReplay = undefined;
   }
@@ -435,7 +437,10 @@ export class ConversationFeed implements IDisposable {
 
   private commit(next: ConversationState): void {
     this.state = next;
-    if (!this.beforeReplay) this.window?.bind(next);
+    if (!this.beforeReplay) {
+      this.sealedState = undefined;
+      this.window?.bind(next);
+    }
     if (!this.started || this.beforeReplay !== undefined || this.flushQueued) return;
     this.flushQueued = true;
     queueMicrotask(() => {
@@ -443,7 +448,7 @@ export class ConversationFeed implements IDisposable {
     });
   }
 
-  private flush(): void {
+  private flush(history?: ConversationWindow): void {
     this.flushQueued = false;
     if (this.disposed || this.beforeReplay !== undefined) return;
     const live = new Map(this.live);
@@ -451,19 +456,19 @@ export class ConversationFeed implements IDisposable {
     if (this.sent !== next) {
       const previous = this.sent;
       this.sent = next;
-      this.flushTurns(previous, next, { send: (event) => { this.emitTo(false, event); }, live, owner: true });
+      this.flushTurns(previous, next, { send: (event) => { this.emitTo(false, event); }, live, owner: true }, history);
     }
     const nextDebug = this.debugTurnsOf(this.state);
     if (this.sentDebug !== nextDebug) {
       const previous = this.sentDebug;
       this.sentDebug = nextDebug;
-      this.flushTurns(previous, nextDebug, { send: (event) => { this.emitTo(true, event); }, live, owner: false });
+      this.flushTurns(previous, nextDebug, { send: (event) => { this.emitTo(true, event); }, live, owner: false }, history);
     }
     if (this.storage && this.state.turns.at(-1)?.status === 'ended') {
       const state = this.state;
       void this.handle.accessor.get(IWireService).flush().then(() => {
         if (this.state === state) void this.seal();
-      }).catch(error => this.handle.accessor.get(ILogService).warn('conversation page flush failed', { error }));
+      }).catch((error: unknown) => this.handle.accessor.get(ILogService).warn('conversation page flush failed', { error }));
     }
     if (this.sentSnapshot !== this.state.modelContextSnapshot) {
       this.sentSnapshot = this.state.modelContextSnapshot;
@@ -471,9 +476,11 @@ export class ConversationFeed implements IDisposable {
     }
   }
 
-  private flushTurns(previous: readonly DebugConversationTurn[], next: readonly DebugConversationTurn[], target: FlushTarget): void {
+  private flushTurns(previous: readonly DebugConversationTurn[], next: readonly DebugConversationTurn[], target: FlushTarget, history?: ConversationWindow): void {
     const nextById = new Map(next.map((turn) => [turn.turn_id, turn]));
-    const removed = previous.filter((turn) => !nextById.has(turn.turn_id)).map((turn) => turn.turn_id);
+    const removed = history
+      ? history.turnIds().filter(id => !nextById.has(id))
+      : previous.filter((turn) => !nextById.has(turn.turn_id)).map((turn) => turn.turn_id);
     if (removed.length > 0) {
       if (target.owner) {
         const gone = new Set(removed);
@@ -486,6 +493,7 @@ export class ConversationFeed implements IDisposable {
     }
     const previousById = new Map(previous.map((turn) => [turn.turn_id, turn]));
     for (const turn of next) {
+      if (history?.hasCold(turn.turn_id)) continue;
       const before = previousById.get(turn.turn_id);
       if (before !== turn) this.emitTurnChanges(before, turn, target);
     }

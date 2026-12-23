@@ -51,48 +51,80 @@ it.each([
       expect(await res.json()).toMatchObject({ code: 0, data: { has_more: before > 2, turns: [before - 2, before - 1].map(ordinal => ({ ordinal, items: [{ text: `question ${ordinal + 1}` }] })) } });
     };
     await page(2);
-    if (child) {
-      await lifecycle.remove(child);
-      await page(2);
-      expect(lifecycle.handleOf(agentId)).toBeUndefined();
-    }
+    await vi.waitFor(async () => {
+      const files = await readdir(join(homeDir, 'cache'), { recursive: true }).catch(() => [] as string[]);
+      expect(files.some(file => file.endsWith('normal.index'))).toBe(enabled);
+      expect(files.some(file => file.endsWith('.page'))).toBe(enabled);
+    });
+    if (child) await lifecycle.remove(child);
+    await page(2);
+    expect(lifecycle.handleOf(agentId)).toBe(child ? undefined : agent);
     await server.close();
     server = await boot();
     await page(25);
     await page(6);
     await page(2);
-    if (child) {
-      const restored = (await resumeSessionById(server.core.accessor, id))!.accessor.get(IAgentLifecycleService);
-      const ws = new WebSocket(`ws://127.0.0.1:${server.port}/api/v1/ws`, { headers: authHeaders(server) });
-      const types: string[] = [];
-      ws.on('message', raw => {
-        const { type } = JSON.parse(raw.toString()) as { type: string };
-        if (/^(turn|item|notice)/.test(type)) types.push(type);
-      });
-      try {
-        await once(ws, 'open');
-        ws.send(JSON.stringify({ type: 'subscribe', request_id: 'r1', session_id: id, agent_ids: [agentId] }));
-        await vi.waitFor(() => expect(types).toEqual(['turns']));
-        expect(restored.handleOf(agentId)).toBeUndefined();
-        await restored.create({ agentId });
-        const live = restored.handleOf(agentId)!.accessor.get(IEventDispatcher);
-        await live.dispatch(new TurnPrompt({ agentId, turnId: 26, origin, input: [] }));
-        await live.dispatch(new ContextAppendMessage({ agentId, message: {
-          role: 'user', origin, content: [{ type: 'text', text: 'continued' }],
-        } }));
-        await vi.waitFor(() => expect(types).toContain('turn.started'));
-        expect(types.filter(type => type === 'turns')).toHaveLength(1);
-        expect(types).not.toContain('turns.removed');
-      } finally {
-        ws.close();
-        await once(ws, 'close');
-      }
-    }
-    const files = await readdir(join(homeDir, 'cache'), { recursive: true }).catch(() => [] as string[]);
-    expect(files.some(file => file.endsWith('normal.index'))).toBe(enabled);
-    expect(files.some(file => file.endsWith('.page'))).toBe(enabled);
+    if (child) await verifyHandoff(server, id, agentId);
+    else await verifyUndo(server, id);
   } finally {
     await server.close();
     await rm(homeDir, { recursive: true, force: true });
   }
 });
+
+async function verifyHandoff(server: Awaited<ReturnType<typeof startServer>>, id: string, agentId: string) {
+  const origin = { kind: 'user' } as const;
+  const restored = (await resumeSessionById(server.core.accessor, id))!.accessor.get(IAgentLifecycleService);
+  const ws = new WebSocket(`ws://127.0.0.1:${server.port}/api/v1/ws`, { headers: authHeaders(server) });
+  const types: string[] = [];
+  ws.on('message', raw => {
+    if (!Buffer.isBuffer(raw)) return;
+    const { type } = JSON.parse(raw.toString()) as { type: string };
+    if (/^(turn|item|notice)/.test(type)) types.push(type);
+  });
+  try {
+    await once(ws, 'open');
+    ws.send(JSON.stringify({ type: 'subscribe', request_id: 'r1', session_id: id, agent_ids: [agentId] }));
+    await vi.waitFor(() => expect(types).toEqual(['turns']));
+    expect(restored.handleOf(agentId)).toBeUndefined();
+    await restored.create({ agentId });
+    const live = restored.handleOf(agentId)!.accessor.get(IEventDispatcher);
+    await live.dispatch(new TurnPrompt({ agentId, turnId: 26, origin, input: [] }));
+    await live.dispatch(new ContextAppendMessage({ agentId, message: {
+      role: 'user', origin, content: [{ type: 'text', text: 'continued' }],
+    } }));
+    await vi.waitFor(() => expect(types).toContain('turn.started'));
+    expect(types.filter(type => type === 'turns')).toHaveLength(1);
+    expect(types).not.toContain('turns.removed');
+  } finally {
+    ws.close();
+    await once(ws, 'close');
+  }
+}
+
+async function verifyUndo(server: Awaited<ReturnType<typeof startServer>>, id: string) {
+  const base = `http://127.0.0.1:${server.port}`;
+  const path = `/api/v1/sessions/${id}`;
+  const page = await authedFetch(server, base, `${path}/agents/main/turns?page_size=25`);
+  const { data: { turns } } = await page.json() as { data: { turns: { turn_id: string }[] } };
+  const ws = new WebSocket(`ws://127.0.0.1:${server.port}/api/v1/ws`, { headers: authHeaders(server) });
+  const frames: { type: string; turn_ids?: string[] }[] = [];
+  ws.on('message', raw => {
+    if (Buffer.isBuffer(raw)) frames.push(JSON.parse(raw.toString()) as typeof frames[number]);
+  });
+  try {
+    await once(ws, 'open');
+    ws.send(JSON.stringify({ type: 'subscribe', request_id: 'r1', session_id: id }));
+    await vi.waitFor(() => expect(frames.some(frame => frame.type === 'turns')).toBe(true));
+    const undo = await authedFetch(server, base, `${path}:undo`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ turn_id: turns[2]!.turn_id }),
+    });
+    const removed = turns.slice(2).map(turn => turn.turn_id);
+    expect(await undo.json()).toMatchObject({ code: 0, data: { removed_turn_ids: removed } });
+    await vi.waitFor(() => expect(frames.filter(frame => frame.type === 'turns.removed')).toMatchObject([{ turn_ids: removed }]));
+    expect(frames.some(frame => frame.type === 'turn.started')).toBe(false);
+  } finally {
+    ws.close();
+    await once(ws, 'close');
+  }
+}

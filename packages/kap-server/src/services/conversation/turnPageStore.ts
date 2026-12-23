@@ -127,7 +127,7 @@ export class TurnPageFiles {
     const text = await this.block(hash);
     if (text === undefined) return;
     const size = Math.max(text.length * 2, Buffer.byteLength(text));
-    const limit = 32 * 1024 ** 2;
+    const limit = 4 * 1024 ** 2;
     if (size <= limit) {
       forget(path);
       while (bytes + size > limit) forget(blocks.keys().next().value!);
