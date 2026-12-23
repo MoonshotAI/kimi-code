@@ -113,6 +113,7 @@ export class TaskRequests {
     if (unwatch.success) {
       const key = watchKey(unwatch.data);
       this.enqueue(key, async () => {
+        if (this.disposed) return;
         this.unwatch(key);
         this.sink.respond(requestId, ErrorCode.SUCCESS);
       });
@@ -171,8 +172,11 @@ export class TaskRequests {
     const { request_id: requestId, session_id: sessionId, agent_id: agentId, task_id: taskId } = request;
     const key = watchKey(request);
     this.unwatch(key);
+    let responded = false;
     const fail = (code: number, msg: string): void => {
       this.unwatch(key);
+      if (this.disposed || responded) return;
+      responded = true;
       this.sink.respond(requestId, code, msg);
     };
 
@@ -198,8 +202,13 @@ export class TaskRequests {
 
     let close: IDisposable | undefined;
     let unobserve: (() => void) | undefined;
+    let cancelRead!: () => void;
+    const cancelled = new Promise<undefined>((resolve) => {
+      cancelRead = () => resolve(undefined);
+    });
     const watch = {
       dispose: () => {
+        cancelRead();
         try {
           close?.dispose();
           unobserve?.();
@@ -210,7 +219,9 @@ export class TaskRequests {
     };
     this.watches.set(key, watch);
     try {
-      close = resolved.onClose?.(() => this.unwatch(key));
+      close = resolved.onClose?.(() => {
+        if (this.watches.get(key) === watch) fail(ErrorCode.TASK_NOT_FOUND, 'task not found');
+      });
       const pending: AgentTaskOutputChunk[] = [];
       let live = false;
       const forward = (chunk: { readonly offset: number; readonly text: string }): void => {
@@ -239,10 +250,10 @@ export class TaskRequests {
 
       let tail: AgentTaskOutputTail;
       try {
-        const persisted = await outputs.readTaskOutputTail(
-          taskId,
-          request.tail_bytes ?? TASK_OUTPUT_DEFAULT_TAIL_BYTES,
-        );
+        const persisted = await Promise.race([
+          outputs.readTaskOutputTail(taskId, request.tail_bytes ?? TASK_OUTPUT_DEFAULT_TAIL_BYTES),
+          cancelled,
+        ]);
         if (this.watches.get(key) !== watch) return;
         if (persisted !== undefined) {
           tail = persisted;
@@ -260,7 +271,9 @@ export class TaskRequests {
       const first = firstChunk(tail.offset, tail.data, request.since_offset);
       cursor.end = first.end;
       const info = taskInfo(resolved.channel, taskId);
-      this.sink.respond(requestId, ErrorCode.SUCCESS, undefined, info === undefined ? undefined : toTaskState(info));
+      const state = info === undefined ? undefined : toTaskState(info);
+      responded = true;
+      this.sink.respond(requestId, ErrorCode.SUCCESS, undefined, state);
       forward(first);
       for (const chunk of pending) {
         const rest = chunkAfter(chunk, first.end);
