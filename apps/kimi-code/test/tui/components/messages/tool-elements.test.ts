@@ -1,4 +1,4 @@
-import { join } from 'node:path';
+import { join, normalize, sep } from 'node:path';
 
 import {
   resetCapabilitiesCache,
@@ -1310,8 +1310,9 @@ describe('native span links and group rows on the DOM host', () => {
       if (isToolCallId(runningId)) timeline.callStarted(runningId, 'Bash');
       state.transcriptContainer.setTimeline(timeline);
 
-      const deep = 'packages/core/src/services/session/transcript/window/window-projection.ts';
-      const chinese = '文档/项目说明/渲染器/新版全屏渲染器的窗口投影与滚动条行为说明文档.md';
+      const deep = normalize('packages/core/src/services/session/transcript/window/window-projection.ts');
+      const chinese = normalize('文档/项目说明/渲染器/新版全屏渲染器的窗口投影与滚动条行为说明文档.md');
+      const sepPattern = sep === '\\' ? '\\\\' : sep;
       const command = 'pnpm --filter @scope/some-package run build --mode production --verbose';
       const edit = (id: string, path: string, isError: boolean): ToolCallComponent =>
         new ToolCallComponent(
@@ -1348,9 +1349,9 @@ describe('native span links and group rows on the DOM host', () => {
         vt.resize(columns, 24);
         await vt.waitForRender();
         expect(toolRows()).toEqual([
-          expect.stringMatching(/^Edit packages\/core\/src.*… · \+1 -1$/),
-          expect.stringMatching(/^Edit packages\/core\/src.*… · failed$/),
-          expect.stringMatching(/^Edit 文档\/项目说明.*… {1,2}· failed$/),
+          expect.stringMatching(new RegExp(`^Edit packages${sepPattern}core${sepPattern}src.*… · \\+1 -1$`)),
+          expect.stringMatching(new RegExp(`^Edit packages${sepPattern}core${sepPattern}src.*… · failed$`)),
+          expect.stringMatching(new RegExp(`^Edit 文档${sepPattern}项目说明.*… {1,2}· failed$`)),
           expect.stringMatching(/^Bash row-command pnpm --filter.*… · failed$/),
           expect.stringMatching(/^Bash row-running pnpm --filter.*… · \d+s$/),
         ]);
@@ -1384,7 +1385,7 @@ describe('native span links and group rows on the DOM host', () => {
         toolCallDensity: 'balanced',
         thinking: 'grouped',
       });
-      const deep = 'packages/core/src/services/session/transcript/projection.ts';
+      const deep = normalize('packages/core/src/services/session/transcript/projection.ts');
       const command = 'pnpm --filter=@scope/some-package run build --mode production &&\n  node 脚本/检查渲染器.mjs --all\ntrue';
       addUser(state, 'u-open', 'edit the file');
       state.transcriptContainer.addChild(
@@ -1409,7 +1410,7 @@ describe('native span links and group rows on the DOM host', () => {
 
       const edit = rowOf(vt, 'Edit packages');
       expect(screenRows(vt).slice(edit, edit + 2)).toEqual([
-        ' ● Edit packages/core/src/services/session/transcript/proje',
+        ` ● Edit ${normalize('packages/core/src/services/session/transcript/proje')}`,
         '        ction.ts · +2 -1',
       ]);
       expect(await drag(vt, [0, edit], [59, edit + 1])).toBe(`Edit ${deep} · +2 -1`);
