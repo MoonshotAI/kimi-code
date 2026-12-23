@@ -1190,55 +1190,71 @@ describe('WsConnectionV1 task output', () => {
     expect(output.listenerCount()).toBe(0);
   });
 
-  it.each(['success', 'failure', 'disconnect', 'already acknowledged'])(
-    'settles task.watch once when the agent closes (tail: %s)',
-    async (outcome) => {
+  const closedDuringRead = [
+    { type: 'response', request_id: 'r1', code: 40406, msg: 'task not found' },
+    ok('r2'),
+  ];
+  const acknowledged = [ok('r1'), expect.objectContaining({ type: 'task.output', offset: 0, text: startLines })];
+
+  it.each([
+    { outcome: 'success', expected: closedDuringRead },
+    { outcome: 'failure', expected: closedDuringRead },
+    { outcome: 'disconnect', expected: [] },
+    { outcome: 'already acknowledged', expected: acknowledged },
+  ])(
+    'settles task.watch once when the agent closes (tail: $outcome)',
+    async ({ outcome, expected }) => {
       const output = await makeTaskOutput('', startLines);
       const socket = new FakeSocket();
       const dispose = vi.fn();
       const detach = vi.fn();
       let closeAgent!: () => void;
+      let tailRead!: ReturnType<IAgentTaskOutputService['readTaskOutputTail']>;
       const conn = makeConn(socket, {
-        taskSource: async (...args) => ({
-          ...await output.source(...args),
-          lease: { dispose },
-          onClose(listener: () => void) {
-            closeAgent = listener;
-            return { dispose: detach };
-          },
-        }),
+        taskSource: async (...args) => {
+          const resolved = await output.source(...args);
+          if (resolved.kind !== 'found') return resolved;
+          const { outputs } = resolved.channel;
+          const readTail = outputs.readTaskOutputTail.bind(outputs);
+          vi.spyOn(outputs, 'readTaskOutputTail').mockImplementation((id, maxBytes) => {
+            tailRead = readTail(id, maxBytes);
+            return tailRead;
+          });
+          return {
+            ...resolved,
+            lease: { dispose },
+            onClose(listener: () => void) {
+              closeAgent = listener;
+              return { dispose: detach };
+            },
+          };
+        },
       });
       const address = { session_id: 's1', agent_id: 'main', task_id: output.taskId };
       const release = output.holdTailRead();
       send(socket, { type: 'task.watch', request_id: 'r1', ...address });
-      await vi.waitFor(() => expect(output.listenerCount()).toBe(1));
-      if (outcome === 'already acknowledged') {
-        release();
-        await vi.waitFor(() => expect(taskFrames(socket)).toHaveLength(2));
-      }
+      await vi.waitFor(() => expect(tailRead).toBeDefined());
+      expect(output.listenerCount()).toBe(1);
+      const alreadyAcknowledged = outcome === 'already acknowledged';
+      if (alreadyAcknowledged) release();
+      await vi.waitFor(() => expect(taskFrames(socket)).toEqual(alreadyAcknowledged ? acknowledged : []));
       if (outcome === 'disconnect') conn.close();
       closeAgent();
       expect(output.listenerCount()).toBe(0);
       expect(dispose).toHaveBeenCalledTimes(1);
       expect(detach).toHaveBeenCalledTimes(1);
-      if (outcome === 'already acknowledged') {
-        expect(taskFrames(socket)).toEqual([ok('r1'), expect.objectContaining({ type: 'task.output' })]);
-      } else {
-        const expected = outcome === 'disconnect' ? [] : [
-          { type: 'response', request_id: 'r1', code: 40406, msg: 'task not found' },
-          ok('r2'),
-        ];
-        if (outcome !== 'disconnect') {
-          send(socket, { type: 'task.unwatch', request_id: 'r2', ...address });
-          await vi.waitFor(() => expect(taskFrames(socket)).toEqual(expected));
-        }
-        if (outcome === 'failure') output.failTailRead();
-        release();
-        await new Promise<void>((resolve) => setImmediate(resolve));
-        expect(taskFrames(socket)).toEqual(expected);
+      if (outcome === 'success' || outcome === 'failure') {
+        send(socket, { type: 'task.unwatch', request_id: 'r2', ...address });
       }
+      await vi.waitFor(() => expect(taskFrames(socket)).toEqual(expected));
+      if (outcome === 'failure') output.failTailRead();
+      if (!alreadyAcknowledged) release();
+      const [read] = await Promise.allSettled([tailRead]);
+      expect(read.status).toBe(outcome === 'failure' ? 'rejected' : 'fulfilled');
+      expect(taskFrames(socket)).toEqual(expected);
       conn.close();
       expect(dispose).toHaveBeenCalledTimes(1);
+      expect(detach).toHaveBeenCalledTimes(1);
     },
   );
 
