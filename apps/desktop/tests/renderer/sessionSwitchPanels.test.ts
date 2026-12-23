@@ -20,6 +20,7 @@ interface QueueActions {
 const mocks = vi.hoisted(() => ({
   client: null as unknown,
   queueActions: null as QueueActions | null,
+  composer: {} as Record<string, unknown>,
   agentMounts: 0,
   syncBounds: (() => {}) as () => void,
 }));
@@ -46,7 +47,12 @@ vi.mock('../../src/renderer/composables/useNativeTerminal', () => ({
 }));
 
 vi.mock('../../src/renderer/components/chat/ChatDock.vue', () => ({
-  default: { render: () => h('div', { class: 'chat-dock' }) },
+  default: {
+    setup(_props: unknown, { expose }: { expose: (exposed: Record<string, unknown>) => void }) {
+      expose(mocks.composer);
+      return () => h('div', { class: 'chat-dock' });
+    },
+  },
 }));
 
 vi.mock('../../src/renderer/components/panel/PanelTabBar.vue', () => ({
@@ -236,6 +242,7 @@ function createFilePreviewMock() {
 }
 
 beforeEach(() => {
+  mocks.composer = {};
   showOnlyWorkspace('ws-1');
   localStorage.clear();
   vi.stubGlobal('Worker', TestWorker);
@@ -381,6 +388,19 @@ describe('session switch panel transitions', () => {
     expect(client.unqueue).toHaveBeenCalledExactlyOnceWith('second');
     expect(localStorage.getItem(draftStorageKey('session-a'))).toBe(withdrawn ? 'original draft' : null);
     expect(localStorage.getItem(draftStorageKey('session-b'))).toBeNull();
+  });
+
+  it('takes a queued message back into the composer together with its attachments', async () => {
+    const client = mocks.client as ReturnType<typeof createMockClient>;
+    client.unqueue.mockResolvedValueOnce(true);
+    const composer = { loadForEdit: vi.fn(), loadAttachmentsForEdit: vi.fn(), focus: vi.fn() };
+    mocks.composer = composer;
+    const attachments = [{ kind: 'file' as const, url: '', fileId: 'notes-file', name: 'notes.txt' }];
+    mountShell({ queued: [{ id: 'first', text: 'Read the notes', attachmentCount: 1, attachments }] });
+
+    await mocks.queueActions!.onEditQueued('first');
+    expect(composer.loadForEdit).toHaveBeenCalledExactlyOnceWith('Read the notes', undefined);
+    expect(composer.loadAttachmentsForEdit).toHaveBeenCalledExactlyOnceWith(attachments);
   });
 
   it('snaps session info across session switches and slides it with same-session panel toggles', async () => {
