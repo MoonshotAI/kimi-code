@@ -160,9 +160,9 @@ function createTestFs(kaos: FakeKaos): IHostFileSystem {
   };
 }
 
-// The ignore-rules listing of a glob search. It fails here, so every result of the main search is kept.
+// What the search asks ripgrep about the ignore rules. It fails here, so every result of the main search is kept.
 function listsAllowedFiles(args: readonly string[]): boolean {
-  return args.includes('--files') && args.includes('--null');
+  return args.includes('--files') && (args.includes('--null') || args.includes('--quiet'));
 }
 
 function createTestProcessService(kaos: FakeKaos): IHostProcessService {

@@ -41,9 +41,11 @@ import {
   anchorPattern,
   createRgProbe,
   describeSkippedPaths,
+  enterNamedDirectories,
   findIgnoredPaths,
   gitignoreAppliesWithoutRepository,
   ignoredPathsNotice,
+  isIgnoredDirectory,
   prepareSearchToolContext,
   relativizeIfUnder,
   rgFileFilterArgs,
@@ -168,16 +170,22 @@ export class GrepTool implements IGrepTool {
       return failedToolReturn(rgUnavailableMessage(error, environment));
     }
 
-    const target = await resolveSearchTarget(fs, searchRoot, pathClass);
+    const target = await resolveSearchTarget(fs, searchRoot, args.glob, pathClass);
     if (target === undefined) return failedToolReturn(`${searchRoot} does not exist`);
-    const filter: RgFileFilter = {
+    const requested: RgFileFilter = {
       searchRoot: target.directory,
       cwd: target.cwd,
-      pattern: args.glob === undefined ? undefined : anchorPattern(args.glob, target.directory, pathClass),
+      pattern: target.pattern,
       includeIgnored: args.include_ignored === true,
       gitignoreWithoutRepository:
         args.include_ignored !== true &&
         (await gitignoreAppliesWithoutRepository(fs, target.directory, workspace, pathClass)),
+    };
+    const filter: RgFileFilter = {
+      ...requested,
+      includeIgnored:
+        requested.includeIgnored ||
+        (!target.isFile && (await isIgnoredDirectory(fs, processService, rgPath, requested, workspace, pathClass, signal))),
     };
 
     let runResult: RunRgResult;
@@ -370,6 +378,7 @@ export class GrepTool implements IGrepTool {
 interface SearchTarget {
   readonly isFile: boolean;
   readonly directory: string;
+  readonly pattern: string | undefined;
   readonly cwd: string;
   readonly operand: string;
 }
@@ -379,6 +388,7 @@ interface SearchTarget {
 async function resolveSearchTarget(
   fs: IHostFileSystem,
   searchRoot: string,
+  glob: string | undefined,
   pathClass: PathClass,
 ): Promise<SearchTarget | undefined> {
   let isFile = false;
@@ -387,10 +397,14 @@ async function resolveSearchTarget(
   } catch (error) {
     if (isHostFsNotFound(error)) return undefined;
   }
-  const directory = isFile ? dirname(searchRoot) : searchRoot;
+  const folder = isFile ? dirname(searchRoot) : searchRoot;
+  const anchored = glob === undefined ? undefined : anchorPattern(glob, folder, pathClass);
+  const { directory, pattern } = isFile
+    ? { directory: folder, pattern: anchored }
+    : await enterNamedDirectories(fs, folder, anchored);
   const cwd = rgSearchCwd(directory, pathClass);
-  const operand = cwd === directory ? (isFile ? `./${basename(searchRoot)}` : '.') : searchRoot;
-  return { isFile, directory, cwd, operand };
+  const operand = cwd === directory ? (isFile ? `./${basename(searchRoot)}` : '.') : isFile ? searchRoot : directory;
+  return { isFile, directory, pattern, cwd, operand };
 }
 
 function formatSpawnError(error: unknown, environment: Environment): string {

@@ -40,9 +40,11 @@ import {
   anchorPattern,
   createRgProbe,
   describeSkippedPaths,
+  enterNamedDirectories,
   findIgnoredPaths,
   gitignoreAppliesWithoutRepository,
   ignoredPathsNotice,
+  isIgnoredDirectory,
   prepareSearchToolContext,
   relativizeIfUnder,
   rgFileFilterArgs,
@@ -196,15 +198,22 @@ export class GlobTool implements IGlobTool {
       return { isError: true, output: rgUnavailableMessage(error, environment) };
     }
 
-    const searchCwd = rgSearchCwd(searchRoot, env.pathClass);
-    const filter: RgFileFilter = {
-      searchRoot,
+    const named = await enterNamedDirectories(fs, searchRoot, anchorPattern(args.pattern, searchRoot, env.pathClass));
+    const searchCwd = rgSearchCwd(named.directory, env.pathClass);
+    const requested: RgFileFilter = {
+      searchRoot: named.directory,
       cwd: searchCwd,
-      pattern: anchorPattern(args.pattern, searchRoot, env.pathClass),
+      pattern: named.pattern,
       includeIgnored: args.include_ignored === true,
       gitignoreWithoutRepository:
         args.include_ignored !== true &&
-        (await gitignoreAppliesWithoutRepository(fs, searchRoot, workspace, env.pathClass)),
+        (await gitignoreAppliesWithoutRepository(fs, named.directory, workspace, env.pathClass)),
+    };
+    const filter: RgFileFilter = {
+      ...requested,
+      includeIgnored:
+        requested.includeIgnored ||
+        (await isIgnoredDirectory(fs, processService, rgPath, requested, workspace, env.pathClass, signal)),
     };
     let run;
     try {
@@ -247,7 +256,7 @@ export class GlobTool implements IGlobTool {
     if (signal.aborted) {
       return { isError: true, output: 'Glob aborted' };
     }
-    const rawPaths = listed.filter((p) => ignored?.has(p) !== true).map((p) => resolve(searchRoot, p));
+    const rawPaths = listed.filter((p) => ignored?.has(p) !== true).map((p) => resolve(named.directory, p));
 
     const kept: string[] = [];
     let filteredSensitive = 0;

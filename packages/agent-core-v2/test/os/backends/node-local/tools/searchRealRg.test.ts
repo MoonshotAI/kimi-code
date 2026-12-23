@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { globSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -197,7 +198,6 @@ describe('ignored files in Grep and Glob (real ripgrep)', () => {
     ['out/*', ['out/keep.txt']],
     ['*.log', []],
     ['*.gen.ts', []],
-    ['node_modules/**', []],
     ['**/node_modules/**/*.ts', []],
     ['*.{ts,log}', ['a.ts', 'packages/app/index.ts', 'packages/app/build/index.ts']],
     ['.github/**', ['.github/ci.yml']],
@@ -248,6 +248,183 @@ describe('ignored files in Grep and Glob (real ripgrep)', () => {
         expect(shown(Grep), `Grep ${pattern}`).toEqual(expected);
       }),
       { seed: 1244, numRuns: 40 },
+    );
+  }, 60_000);
+});
+
+describe('ignored folders that the search names (real ripgrep)', () => {
+  beforeEach(async () => {
+    await write({
+      ...needles(['src/a.ts', 'src/node_modules/x/b.ts', 'node_modules/dep/index.ts', '.venv/lib/v.ts', 'dist/bundle.ts', 'gen/one.ts', 'gen/two.log']),
+      '.git/HEAD': 'ref: refs/heads/main\n',
+      '.gitignore': 'node_modules/\n/dist/*\n!/dist/.gitkeep\n*.log\n',
+      '.venv/.gitignore': '*\n',
+      'dist/.gitkeep': '',
+    });
+  });
+
+  it.each<[folder: string, pattern: string, expected: string]>([
+    ['node_modules/dep', '*.ts', 'node_modules/dep/index.ts'],
+    ['.venv/lib', '*.ts', '.venv/lib/v.ts'],
+    ['.venv', '**/*.ts', '.venv/lib/v.ts'],
+    ['dist', '*.ts', 'dist/bundle.ts'],
+  ])('finds the files of %s by path and by pattern', async (folder, pattern, expected) => {
+    const byPath = [
+      await grep({ pattern: 'needle', path: folder, glob: pattern }),
+      await grep({ pattern: 'needle', path: folder }),
+      await grep({ pattern: 'needle', glob: `${folder}/${pattern}` }),
+    ];
+
+    expect(byPath.map(({ output }) => output)).toEqual([expected, expected, expected]);
+    expect((await glob({ pattern, path: folder })).output).toBe(expected.slice(folder.length + 1));
+    expect((await glob({ pattern: `${folder}/${pattern}` })).output).toBe(expected);
+  });
+
+  it('finds the build output of a dependency although the project ignores such folders everywhere', async () => {
+    await write({ ...needles(['node_modules/react/index.ts', 'node_modules/react/dist/a.ts', 'node_modules/react/node_modules/b/c.ts']), '.gitignore': 'node_modules/\ndist/\n' });
+
+    const { Glob, Grep } = await filesMatching('node_modules/react/**/*.ts');
+
+    for (const files of [Glob, Grep]) expect(files).toEqual(['node_modules/react/dist/a.ts', 'node_modules/react/index.ts', 'node_modules/react/node_modules/b/c.ts']);
+  });
+
+  it('applies the rules of a repository inside an ignored folder', async () => {
+    await write({ ...needles(['vendor/tool/src/a.ts', 'vendor/tool/src/b.log']), 'vendor/tool/.git/HEAD': 'ref: refs/heads/main\n', 'vendor/tool/.gitignore': '*.log\n', '.gitignore': 'vendor/\n' });
+
+    const { Glob, Grep } = await filesMatching('vendor/tool/src/*');
+
+    expect([Glob, Grep]).toEqual([['vendor/tool/src/a.ts'], ['vendor/tool/src/a.ts']]);
+  });
+
+  it('still leaves out ignored files inside a named folder that has other files', async () => {
+    const { Glob, Grep, found } = await filesMatching('gen/*');
+    const inSource = await filesMatching('src/**/*.ts');
+
+    expect([Glob, Grep]).toEqual([['gen/one.ts'], ['gen/one.ts']]);
+    expect(found.Glob.output).toContain('1 matching file is excluded');
+    expect([inSource.Glob, inSource.Grep]).toEqual([['src/a.ts'], ['src/a.ts']]);
+  });
+
+  it.each(['*.ts', '**/*.ts', '**/dep/*.ts', '{node_modules,src}/**/*.ts'])('does not enter ignored folders for the broad pattern %s', async (pattern) => {
+    const { Glob, Grep } = await filesMatching(pattern);
+
+    for (const files of [Glob, Grep]) expect(files.filter((name) => /node_modules|\.venv|dist/.test(name))).toEqual([]);
+  });
+
+  it.skipIf(process.platform === 'win32')('does not follow a link that a pattern names out of the searched folder', async () => {
+    await write(needles(['project/a.ts', 'outside/secret.ts']));
+    await fs.symlink(path.join(root, 'outside'), path.join(root, 'project/link'));
+
+    const found = [
+      await glob({ pattern: 'link/**', path: 'project' }),
+      await glob({ pattern: 'link/*.ts', path: 'project' }),
+      await grep({ pattern: 'needle', glob: 'link/**', path: 'project' }),
+    ];
+
+    for (const { output } of found) expect(output).not.toContain('secret.ts');
+  });
+
+  it('keeps version control internals and sensitive files out of a named folder', async () => {
+    await write(needles(['node_modules/dep/.env', 'node_modules/dep/.git/config', '.aws/credentials']));
+
+    for (const pattern of ['.git/**', 'node_modules/dep/.git/*', 'node_modules/dep/.env', '.aws/*']) {
+      const { Glob, Grep } = await filesMatching(pattern);
+      expect([...Glob, ...Grep].filter((line) => /config$|HEAD$|^(?!No |Filtered ).*(?:\.env|credentials)$/.test(line)), pattern).toEqual([]);
+    }
+  });
+});
+
+describe('random projects (real ripgrep, compared with git and the file system)', () => {
+  const folder = fc.constantFrom('src', 'lib', 'a b', 'out', 'node_modules');
+  const name = fc.constantFrom('x.ts', 'y.js', 'x.gen.ts', 'z.log', '[id].ts', '-flag.ts', 'ä é.ts', "it's.js", '{x}.ts', '#n.ts', '!n.ts');
+  const file = fc.tuple(fc.array(folder, { maxLength: 3 }), name).map(([folders, last]) => [...folders, last].join('/'));
+  const rule = fc.constantFrom('*.log', '*.gen.ts', 'out/', '/out', 'out/*', 'node_modules', '!x.gen.ts', '!out/x.ts', 'lib/**/x.ts', 'a b/', '**/lib', '\\#n.ts', '\\!n.ts', '[xy].js', '*');
+  const rules = fc.array(rule, { maxLength: 4 }).map((lines) => lines.join('\n'));
+  const pattern = fc.constantFrom('**/*', '*', '*.ts', '*.{ts,js}', '**/*.ts', '**/lib/**', '**/out/*', '{src,out,lib}/**/*.ts', '*/*.ts', '**/x.*', '[so]*/**', '?.ts', '**/node_modules/**/*.ts');
+
+  it('finds exactly the files that match the pattern and that git does not ignore', async () => {
+    let run = 0;
+    const base = root;
+    await fc.assert(
+      fc.asyncProperty(fc.uniqueArray(file, { minLength: 4, maxLength: 14 }), rules, rules, pattern, async (files, topRules, nestedRules, search) => {
+        root = path.join(base, String((run += 1)));
+        try {
+          await write({ ...needles(files), '.gitignore': topRules, 'src/.gitignore': nestedRules });
+          const git = (...args: string[]) => execFileSync('git', ['-c', 'core.excludesFile=', ...args], { cwd: root, encoding: 'utf8' });
+          git('init', '-q');
+          const allowed = new Set(git('ls-files', '-z', '--others', '--exclude-standard').split('\0'));
+          const matching = new Set(globSync(search, { cwd: root }).map((found) => found.replaceAll('\\', '/')));
+          const anyDepth = !search.includes('/');
+          const matches = (found: string) => (anyDepth && !['*', '**'].includes(search) ? new Set(globSync(`**/${search}`, { cwd: root }).map((entry) => entry.replaceAll('\\', '/'))).has(found) : search === '*' || matching.has(found));
+          const expected = files.filter((found) => allowed.has(found) && matches(found)).toSorted();
+          const { Glob, Grep } = await filesMatching(search);
+          const own = (lines: readonly string[]) => lines.filter((line) => !line.endsWith('.gitignore'));
+          expect(own(Glob), `Glob ${search}`).toEqual(expected);
+          expect(own(Grep), `Grep ${search}`).toEqual(expected);
+        } finally {
+          root = base;
+        }
+      }),
+      { seed: 6887, numRuns: 60 },
+    );
+  }, 60_000);
+
+  it('finds the files of a named folder, ignored ones only when the folder is ignored or has no others', async () => {
+    let run = 0;
+    const base = root;
+    const named = fc.tuple(fc.constantFrom('src', 'lib', 'out', 'node_modules', 'src/out', 'a b'), fc.constantFrom('**/*.ts', '*.ts', '**/*.{ts,js}'));
+    await fc.assert(
+      fc.asyncProperty(fc.uniqueArray(file, { minLength: 4, maxLength: 14 }), rules, rules, named, async (files, topRules, nestedRules, [directory, search]) => {
+        root = path.join(base, String((run += 1)));
+        try {
+          await write({ ...needles(files), '.gitignore': topRules, 'src/.gitignore': nestedRules });
+          const git = (...args: string[]) => execFileSync('git', ['-c', 'core.excludesFile=', ...args], { cwd: root, encoding: 'utf8' });
+          git('init', '-q');
+          const allowed = new Set(git('ls-files', '-z', '--others', '--exclude-standard').split('\0'));
+          const inside = files.filter((found) => found.startsWith(`${directory}/`));
+          const excluded = git('ls-files', '--others', '--ignored', '--exclude-standard', '--directory').split('\n').some((entry) => entry.endsWith('/') && `${directory}/`.startsWith(entry.replaceAll('"', '')));
+          const visible = !excluded && inside.some((found) => allowed.has(found));
+          const matching = new Set(globSync(`${directory}/${search}`, { cwd: root }).map((found) => found.replaceAll('\\', '/')));
+          const expected = inside.filter((found) => matching.has(found) && (allowed.has(found) || !visible)).toSorted();
+          const { Glob, Grep } = await filesMatching(`${directory}/${search}`);
+          expect(Glob, 'Glob').toEqual(expected);
+          expect(Grep, 'Grep').toEqual(expected);
+        } finally {
+          root = base;
+        }
+      }),
+      { seed: 6887, numRuns: 60 },
+    );
+  }, 60_000);
+
+  it('pages through results without losing or repeating any', async () => {
+    const lines = fc.array(fc.constantFrom('needle', 'other', 'needle needle', '', 'x:1:needle', '--'), { maxLength: 12 });
+    let run = 0;
+    const base = root;
+    await fc.assert(
+      fc.asyncProperty(fc.uniqueArray(file, { minLength: 1, maxLength: 6 }), fc.array(lines, { minLength: 6, maxLength: 6 }), fc.integer({ min: 1, max: 5 }), fc.constantFrom('content' as const, 'files_with_matches' as const, 'count_matches' as const), async (files, contents, size, mode) => {
+        root = path.join(base, String((run += 1)));
+        try {
+          await write(Object.fromEntries(files.map((name, index) => [name, contents[index]!.join('\n')])));
+          const expected = files.flatMap((name, index) => {
+            const hits = contents[index]!.flatMap((line, at) => (line.includes('needle') ? [`${name}:${String(at + 1)}:${line}`] : []));
+            const total = contents[index]!.join('\n').split('needle').length - 1;
+            if (mode === 'content') return hits;
+            return total === 0 ? [] : [mode === 'count_matches' ? `${name}:${String(total)}` : name];
+          });
+          const seen: string[] = [];
+          for (let offset = 0; offset < expected.length; offset += size) {
+            const { output } = await grep({ pattern: 'needle', output_mode: mode, head_limit: size, offset });
+            const page = output.split('\n').filter((line) => expected.includes(line));
+            expect(page.length, output).toBe(Math.min(size, expected.length - offset));
+            seen.push(...page);
+          }
+          expect(seen.toSorted()).toEqual(expected.toSorted());
+        } finally {
+          root = base;
+        }
+      }),
+      { seed: 6887, numRuns: 40 },
     );
   }, 60_000);
 });

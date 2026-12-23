@@ -204,6 +204,123 @@ export async function gitignoreAppliesWithoutRepository(
   }
 }
 
+/**
+ * Moves the plain folder names at the start of a pattern into the search root. `node_modules/react/**`
+ * names its folder as clearly as a search path does, and ripgrep would not enter it from above when it
+ * is ignored. A symbolic link stays in the pattern, because it can lead out of the folder that the
+ * search was allowed to read.
+ */
+export async function enterNamedDirectories(
+  fs: IHostFileSystem,
+  directory: string,
+  pattern: string | undefined,
+): Promise<{ readonly directory: string; readonly pattern: string | undefined }> {
+  const segments = pattern?.replace(/^\//, '').split('/') ?? [];
+  let named = 0;
+  while (named < segments.length - 1 && isPlainFolderName(segments[named]!)) named += 1;
+  if (segments.at(-1) === '') return { directory, pattern };
+  for (; named > 0; named -= 1) {
+    const candidate = join(directory, ...segments.slice(0, named));
+    try {
+      const [root, target, { isDirectory }] = await Promise.all([fs.realpath(directory), fs.realpath(candidate), fs.stat(candidate)]);
+      if (isDirectory && normalize(target) === join(root, ...segments.slice(0, named))) {
+        return { directory: candidate, pattern: `/${segments.slice(named).join('/')}` };
+      }
+    } catch {
+    }
+  }
+  return { directory, pattern };
+}
+
+function isPlainFolderName(segment: string): boolean {
+  return !/^\.{0,2}$|[*?[\]{}!\\]/.test(segment) && !VCS_DIRECTORIES_TO_EXCLUDE.some((name) => name === segment.toLowerCase());
+}
+
+/**
+ * Whether the caller named a folder that the ignore rules exclude, such as `node_modules/react`, or one
+ * where they leave nothing to see, such as `.venv` with its own `*`. Applying them there would only hide
+ * what was asked for. Hidden files do not count: a folder with ignored contents often keeps a `.gitkeep`.
+ */
+export async function isIgnoredDirectory(
+  fs: IHostFileSystem,
+  processService: IHostProcessService,
+  rgPath: string,
+  filter: RgFileFilter,
+  workspace: WorkspaceConfig,
+  pathClass: PathClass,
+  signal: AbortSignal,
+): Promise<boolean> {
+  const { searchRoot, cwd } = filter;
+  if (filter.includeIgnored || isWithinDirectory(workspace.workspaceDir, searchRoot, pathClass)) return false;
+  const listsNothing = async (directory: string, directoryCwd: string, args: readonly string[]) => {
+    try {
+      const run = await runRgOnce(
+        processService,
+        [rgPath, '--files', '--quiet', ...args, directoryCwd === directory ? '.' : directory],
+        signal,
+        { cwd: directoryCwd },
+      );
+      return run.kind === 'result' && run.exitCode === 1 && !run.timedOut;
+    } catch {
+      return false;
+    }
+  };
+  const isExcluded = async () => {
+    const top = await findRulesRoot(fs, searchRoot, workspace, pathClass);
+    if (top === undefined || top === searchRoot) return false;
+    const topCwd = rgSearchCwd(top, pathClass);
+    const [exclusions, only] = [rgFileFilterArgs({ ...filter, searchRoot: top, cwd: topCwd, pattern: undefined }), onlyDirectoryGlobs(relative(top, searchRoot))];
+    return listsNothing(top, topCwd, [...only.flatMap((glob) => ['--glob', rebasePattern(glob, top, topCwd)]), ...exclusions]);
+  };
+  const visible = [...rgFileFilterArgs({ ...filter, pattern: undefined }), '--glob', rebasePattern('!.*', searchRoot, cwd)];
+  return (await Promise.all([listsNothing(searchRoot, cwd, visible), isExcluded()])).includes(true);
+}
+
+// The closest folder above whose ignore rules decide about `directory`: its repository or a workspace folder.
+async function findRulesRoot(
+  fs: IHostFileSystem,
+  directory: string,
+  workspace: WorkspaceConfig,
+  pathClass: PathClass,
+): Promise<string | undefined> {
+  const roots = [workspace.workspaceDir, ...workspace.additionalDirs];
+  for (let current = directory; ; current = dirname(current)) {
+    if (roots.some((root) => isWithinDirectory(root, current, pathClass))) return current;
+    for (const name of ['.git', '.jj']) {
+      try {
+        await fs.stat(join(current, name));
+        return current;
+      } catch {
+      }
+    }
+    if (dirname(current) === current) return undefined;
+  }
+}
+
+/**
+ * Globs that list the files of one folder and only if the ignore rules let ripgrep reach it: they match
+ * the contents but not the folder itself. The negative ones keep ripgrep out of the folders beside the
+ * path. Naming the path in a positive glob instead would override the ignore rules.
+ */
+function onlyDirectoryGlobs(path: string): string[] {
+  const globs: string[] = [];
+  let parent = '';
+  for (const name of path.split('/')) {
+    let start = `${parent}/`;
+    for (const character of name) {
+      if (!/[\\^\]!-]/.test(character)) globs.push(`!${start}[!${character}]*`);
+      start += escapeGlob(character);
+    }
+    globs.push(`!${start}?*`);
+    parent = start;
+  }
+  return [...globs, `${parent}/**`];
+}
+
+function escapeGlob(text: string): string {
+  return text.replace(/[\\*?[\]{}!]/g, '\\$&');
+}
+
 // The last matching --glob wins, so the exclusions have to follow the caller's pattern.
 export function rgFileFilterArgs(filter: RgFileFilter): string[] {
   const { searchRoot, cwd, pattern, includeIgnored, gitignoreWithoutRepository } = filter;
@@ -228,7 +345,7 @@ function rebasePattern(pattern: string, searchRoot: string, cwd: string): string
   const negative = pattern.startsWith('!');
   const body = negative ? pattern.slice(1) : pattern;
   if (body.length === 0) return pattern;
-  const prefix = relative(cwd, searchRoot).replace(/[\\*?[\]{}!]/g, '\\$&');
+  const prefix = escapeGlob(relative(cwd, searchRoot));
   const anchored = body.startsWith('/') || body.replace(/\/$/, '').includes('/');
   return `${negative ? '!' : ''}${prefix}/${anchored ? body.replace(/^\//, '') : `**/${body}`}`;
 }

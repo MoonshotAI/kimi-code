@@ -100,9 +100,9 @@ function createTestEnv(opts: { home?: string; pathClass?: PathClass } = {}): IHo
   };
 }
 
-// The ignore-rules listing of a glob search. It fails here, so every result of the main search is kept.
+// What the search asks ripgrep about the ignore rules. It fails here, so every result of the main search is kept.
 function listsAllowedFiles(args: readonly string[]): boolean {
-  return args.includes('--files') && args.includes('--null');
+  return args.includes('--files') && (args.includes('--null') || args.includes('--quiet'));
 }
 
 function createTestProcessService(spawn: ReturnType<typeof vi.fn>): IHostProcessService {
@@ -197,7 +197,8 @@ function makeTool(
   } = {},
 ): { tool: GlobTool; exec: ReturnType<typeof vi.fn>; withCwd: ReturnType<typeof withCwdOf> } {
   const exec = opts.exec ?? execReturning('');
-  const { fs } = createTestFs({ stat: opts.stat, readdir: opts.readdir });
+  const { fs: testFs } = createTestFs({ stat: opts.stat, readdir: opts.readdir });
+  const fs: IHostFileSystem = { ...testFs, realpath: async (path) => path.replaceAll('\\', '/') };
   const processService = createTestProcessService(exec);
   const env = createTestEnv({ home: opts.home, pathClass: opts.pathClass });
   const tool = new GlobTool(
@@ -256,7 +257,7 @@ describe('GlobTool', () => {
     expect(args).toContain('--sortr=modified');
     expect(args).not.toContain('--sort=modified');
     expect(result.output).toBe('src/new.ts\nsrc/old.ts');
-    withCwd.toHaveBeenCalledWith('/workspace');
+    withCwd.toHaveBeenCalledWith('/workspace/src');
   });
 
   it('uses the backend path class when displaying paths relative to a windows root', async () => {
@@ -269,23 +270,25 @@ describe('GlobTool', () => {
     const result = await execute(tool, { pattern: 'src/**/*.ts', path: 'C:\\WORKSPACE' });
 
     expect(result.output).toBe('src/old.ts');
-    withCwd.toHaveBeenCalledWith('C:/WORKSPACE');
+    withCwd.toHaveBeenCalledWith('C:/WORKSPACE/src');
   });
 
   it.each([
-    ['C:\\workspace\\src\\*.ts', '/src/*.ts'],
-    ['c:/WORKSPACE/src/**/*.ts', '/src/**/*.ts'],
-    ['/c/workspace/src/*.ts', '/src/*.ts'],
-    ['.\\src\\*.ts', '/src/*.ts'],
-    ['C:\\other\\*.ts', 'C:\\other\\*.ts'],
-    ['/src/*.ts', '/src/*.ts'],
-  ])('anchors the windows pattern %s to the search root', async (pattern, expected) => {
+    ['C:\\workspace\\src\\*.ts', 'C:/workspace/src', '/*.ts'],
+    ['c:/WORKSPACE/src/**/*.ts', 'C:/workspace/src', '/**/*.ts'],
+    ['/c/workspace/src/*.ts', 'C:/workspace/src', '/*.ts'],
+    ['.\\src\\*.ts', 'C:/workspace/src', '/*.ts'],
+    ['C:\\other\\*.ts', 'C:\\workspace', 'C:\\other\\*.ts'],
+    ['/src/*.ts', 'C:/workspace/src', '/*.ts'],
+    ['/s*/*.ts', 'C:\\workspace', '/s*/*.ts'],
+  ])('resolves the windows pattern %s from the search root', async (pattern, folder, expected) => {
     const exec = execReturning('');
-    const { tool } = makeTool(stubWorkspaceContext('C:\\workspace'), { pathClass: 'win32', exec });
+    const { tool, withCwd } = makeTool(stubWorkspaceContext('C:\\workspace'), { pathClass: 'win32', exec });
 
     await execute(tool, { pattern });
 
     const args = execArgs(exec);
+    withCwd.toHaveBeenCalledWith(folder);
     expect(args.filter((_, index) => args[index - 1] === '--glob')).toContain(expected);
   });
 
@@ -367,7 +370,7 @@ describe('GlobTool', () => {
 
     expect(result.output).toBe('/extra/pkg/a.ts');
     expect(exec).toHaveBeenCalledTimes(1);
-    withCwd.toHaveBeenCalledWith('/extra');
+    withCwd.toHaveBeenCalledWith('/extra/pkg');
     expect(execArgs(exec).at(-1)).toBe('.');
   });
 
