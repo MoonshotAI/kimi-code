@@ -10,6 +10,7 @@ This page documents the changes in each Kimi Code CLI release.
 
 ### Polish
 
+- Reduce memory usage from heavy streaming tool output in long sessions
 - Polish subagent model configuration rules and interactions via the `/secondary-model` command
 - Add `--stdin` and `--file` flags to `kimi -p` to read prompts from stdin or a UTF-8 file
 - Support installing plugins from Git repository URLs or GitHub and GitLab monorepo subdirectories with `/plugins install`
