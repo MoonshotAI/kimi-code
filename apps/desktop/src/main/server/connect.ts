@@ -150,18 +150,25 @@ async function closeStoppedEngine(handle: DesktopServerHandle): Promise<void> {
   }
 }
 
+function restoreRemoteControl(origin: string, token: string | undefined, win: MainWindow | null): void {
+  void restoreRemoteControlOnStartup(origin, token, fetch, () => {
+    if (win !== null && !win.isDestroyed()) win.webContents.send(IPC.remoteControlRestoreFinished);
+  });
+}
+
 function followEngine(handle: DesktopServerHandle): void {
   let origin = handle.origin;
   handle.onDidRestart((next) => {
     if (serverHandle !== handle) return;
     setEmbeddedServerOrigin(next);
+    const win = getMainWindow();
     if (next === origin) {
       log.info(`[kimi-desktop] engine restarted on ${redactUrlForLog(next)}`);
+      restoreRemoteControl(next, desktopServerSecret(), win);
       return;
     }
     log.info(`[kimi-desktop] engine restarted on a new address ${redactUrlForLog(next)}; reloading the window`);
     origin = next;
-    const win = getMainWindow();
     if (win !== null && !win.isDestroyed()) void connect(win);
   });
   handle.onDidFail((failure) => {
@@ -288,9 +295,7 @@ async function connectOnce(win: MainWindow): Promise<void> {
     if (!win.isDestroyed()) {
       const serverToken = target.external ? token : desktopServerSecret();
       setServerRegionSource(origin, serverToken);
-      void restoreRemoteControlOnStartup(origin, serverToken, fetch, () => {
-        if (!win.isDestroyed()) win.webContents.send(IPC.remoteControlRestoreFinished);
-      });
+      restoreRemoteControl(origin, serverToken, win);
       const url = rendererUrl(origin, token, devBase, isOnboarded(), isVibrancyEnabled(), !target.external, isLinuxNativeTitleBar());
       const loadStartedAt = Date.now();
       logStartup('load-url', `url=${redactUrlForLog(url)}`);
