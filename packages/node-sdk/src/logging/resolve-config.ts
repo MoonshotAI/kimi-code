@@ -1,4 +1,4 @@
-import { resolveGlobalLogPath } from './logger';
+import { getRootLogger, resolveGlobalLogPath } from './logger';
 import type { LogLevel, LoggingConfig } from './types';
 
 export const DEFAULT_LOG_LEVEL: LogLevel = 'info';
@@ -23,6 +23,10 @@ export function resolveLoggingConfig(input: ResolveLoggingInput): LoggingConfig 
       parsePositiveInt(env['KIMI_LOG_SESSION_MAX_BYTES']) ?? DEFAULT_SESSION_MAX_BYTES,
     sessionFiles: parsePositiveInt(env['KIMI_LOG_SESSION_FILES']) ?? DEFAULT_SESSION_FILES,
   };
+}
+
+export function configureDiagnosticLogs(homeDir: string): Promise<void> {
+  return getRootLogger().configure(resolveLoggingConfig({ homeDir }));
 }
 
 function parseLevel(value: string | undefined): LogLevel | undefined {
