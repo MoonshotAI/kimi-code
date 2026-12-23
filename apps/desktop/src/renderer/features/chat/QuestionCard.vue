@@ -64,17 +64,13 @@ watch(minimized, (isMin) => {
   }
   if (!isMin) {
     if (paneMounted.value) {
-      void nextTick(() => {
-        fitOtherInput();
-        runPane(true);
-      });
+      void nextTick(() => runPane(true));
       return;
     }
     paneMounted.value = true;
     void nextTick(() => {
       const el = paneEl.value;
       if (el) el.style.height = '0px';
-      fitOtherInput();
       runPane(true);
     });
     return;
@@ -185,24 +181,20 @@ function toggleMulti(qid: string, optionId: string): void {
 const otherTexts = ref<Record<string, string>>({});
 
 const otherInputEl = ref<HTMLTextAreaElement | null>(null);
-const OTHER_INPUT_FALLBACK_MAX_HEIGHT = 122;
 
 function fitOtherInput(): void {
   const el = otherInputEl.value;
   if (!el) return;
   el.style.height = 'auto';
-  const scrollHeight = el.scrollHeight;
-  if (scrollHeight <= 0) {
+  if (el.scrollHeight <= 0) {
     el.style.height = '';
     el.style.overflowY = 'hidden';
     return;
   }
-  const border = Math.max(0, el.offsetHeight - el.clientHeight);
-  const needed = scrollHeight + border;
-  const parsedMax = Number.parseFloat(window.getComputedStyle(el).maxHeight);
-  const maxHeight = Number.isFinite(parsedMax) && parsedMax > 0 ? parsedMax : OTHER_INPUT_FALLBACK_MAX_HEIGHT;
-  el.style.height = `${Math.min(needed, maxHeight)}px`;
-  el.style.overflowY = needed > maxHeight + 1 ? 'auto' : 'hidden';
+  const totalHeight = el.scrollHeight + Math.max(0, el.offsetHeight - el.clientHeight);
+  const cssCap = Number.parseFloat(window.getComputedStyle(el).maxHeight) || 122;
+  el.style.height = `${Math.min(totalHeight, cssCap)}px`;
+  el.style.overflowY = totalHeight > cssCap + 1 ? 'auto' : 'hidden';
 }
 
 function pickOther(qid: string): void {
@@ -324,25 +316,14 @@ watch(
   { immediate: true },
 );
 
-watch(otherInputEl, (el) => {
-  if (el) fitOtherInput();
+watch(otherInputEl, (el, _, onCleanup) => {
+  if (!el) return;
+  fitOtherInput();
+  if (typeof ResizeObserver === 'undefined') return;
+  const ro = new ResizeObserver(fitOtherInput);
+  ro.observe(cardEl.value ?? el);
+  onCleanup(() => ro.disconnect());
 });
-
-let widthObserver: ResizeObserver | null = null;
-let lastCardWidth = 0;
-
-function observeCardWidth(): void {
-  if (typeof ResizeObserver === 'undefined' || !cardEl.value) return;
-  widthObserver?.disconnect();
-  widthObserver = new ResizeObserver((entries) => {
-    const w = entries[0]?.contentRect.width ?? 0;
-    if (w !== lastCardWidth) {
-      lastCardWidth = w;
-      fitOtherInput();
-    }
-  });
-  widthObserver.observe(cardEl.value);
-}
 
 function handleKeydown(e: KeyboardEvent): void {
   const active = document.activeElement;
@@ -430,28 +411,11 @@ function handleKeydown(e: KeyboardEvent): void {
   }
 }
 
-function attachListeners(): void {
-  document.addEventListener('keydown', handleKeydown);
-  window.addEventListener('resize', fitOtherInput);
-  observeCardWidth();
-}
-
-function detachListeners(): void {
-  document.removeEventListener('keydown', handleKeydown);
-  window.removeEventListener('resize', fitOtherInput);
-  widthObserver?.disconnect();
-}
-
-onMounted(() => {
-  attachListeners();
-  fitOtherInput();
-});
-onActivated(() => {
-  attachListeners();
-  void nextTick(fitOtherInput);
-});
-onDeactivated(detachListeners);
-onUnmounted(detachListeners);
+onMounted(() => document.addEventListener('keydown', handleKeydown));
+onActivated(() => document.addEventListener('keydown', handleKeydown));
+onActivated(() => void nextTick(fitOtherInput));
+onDeactivated(() => document.removeEventListener('keydown', handleKeydown));
+onUnmounted(() => document.removeEventListener('keydown', handleKeydown));
 </script>
 
 <template>
@@ -760,16 +724,17 @@ onUnmounted(detachListeners);
 }
 
 .qopt-other {
+  --other-row-h: calc(var(--text-xs) * var(--leading-normal) + 12px + 2 * var(--p-hairline));
   align-items: flex-start;
 }
 .qopt-other > .qopt-glyph,
 .qopt-other > .qopt-key {
   align-self: flex-start;
-  margin-top: calc((var(--text-xs) * var(--leading-normal) + 12px + 2 * var(--p-hairline) - 22px) / 2);
+  margin-top: calc((var(--other-row-h) - 22px) / 2);
 }
 .qopt-other > .qopt-text-other {
   align-self: flex-start;
-  margin-top: calc((var(--text-xs) * var(--leading-normal) + 12px + 2 * var(--p-hairline) - var(--text-base) * var(--leading-normal)) / 2);
+  margin-top: calc((var(--other-row-h) - var(--text-base) * var(--leading-normal)) / 2);
 }
 
 .qopt-text-other { flex: 0 1 auto; }
