@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { FitAddon } from '@xterm/addon-fit';
 import type { Terminal } from '@xterm/xterm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineComponent, h, nextTick } from 'vue';
@@ -32,8 +33,8 @@ import PanelTermTab from '../../src/renderer/components/terminal/PanelTermTab.vu
 import TerminalView from '../../src/renderer/components/terminal/TerminalView.vue';
 import { createNativeTerminalStore, type NativeTerminalStore } from '../../src/renderer/composables/useNativeTerminal';
 
-const KEY_CODES: Record<string, number> = { '`': 192, 'Enter': 13, 'b': 66, 'c': 67, 'k': 75 };
-const CODES: Record<string, string> = { '`': 'Backquote', 'Enter': 'Enter' };
+const KEY_CODES: Record<string, number> = { '`': 192, 'Enter': 13, 'Tab': 9, 'b': 66, 'c': 67, 'k': 75 };
+const CODES: Record<string, string> = { '`': 'Backquote', 'Enter': 'Enter', 'Tab': 'Tab' };
 
 function shells() {
   let output: (id: string, data: string) => void = () => {};
@@ -74,18 +75,18 @@ let resized: () => void;
 const Shells = defineComponent(() => () => [
   h('div', { class: 'panel-tab-bar' }, h('button', 'Files tab')),
   h('input', { 'aria-label': 'Message' }),
-  ...store.tabs.value.map(tab => h(TerminalView, {
-    key: tab.id,
-    tabId: tab.id,
-    active: tab.id === store.activeTabId.value,
-    onQuoteAction: (payload: SelectionActionPayload) => quoted.push(payload),
-  })),
   ...['pty-1'].filter(id => store.panelTabOf(id) !== undefined).map(id => h('section', { 'key': `side-${id}`, 'aria-label': 'Side panel' }, h(PanelTermTab, {
     ptyId: id,
     error: null,
     active: true,
     onQuoteAction: (payload: SelectionActionPayload) => quoted.push(payload),
   }))),
+  ...store.tabs.value.map(tab => h(TerminalView, {
+    key: tab.id,
+    tabId: tab.id,
+    active: tab.id === store.activeTabId.value,
+    onQuoteAction: (payload: SelectionActionPayload) => quoted.push(payload),
+  })),
 ]);
 
 const terminal = (id = 'pty-1') => desk.terminals.get(id) as Terminal;
@@ -124,6 +125,12 @@ async function mount(count = 1): Promise<void> {
   await settle();
 }
 
+async function sendToSidePanel(): Promise<void> {
+  store.moveTabToPanel('pty-1');
+  await settle();
+  await new Promise(resolve => requestAnimationFrame(resolve));
+}
+
 async function openTabs(count = 1): Promise<void> {
   store.openPanel('/repo');
   await vi.waitFor(() => expect(store.tabs.value).toHaveLength(1));
@@ -135,6 +142,11 @@ async function openTabs(count = 1): Promise<void> {
 async function pointer(target: EventTarget, name: string, init: MouseEventInit = {}): Promise<void> {
   target.dispatchEvent(new MouseEvent(name, { bubbles: true, button: 0, clientX: 40, clientY: 60, ...init }));
   await settle();
+}
+
+function giveRoom(): void {
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800);
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(300);
 }
 
 const quoteMenu = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.trim() === 'Add to chat');
@@ -175,6 +187,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   localStorage.clear();
@@ -266,7 +279,9 @@ describe('keys the terminal shares with the app', () => {
 
   it.each<[name: string, mac: boolean, key: string, modifiers: KeyboardEventInit, typed: string[]]>([
     ['Ctrl+` to the app', false, '`', { ctrlKey: true }, []],
+    ['Ctrl+Tab to the app', false, 'Tab', { ctrlKey: true }, []],
     ['Command+B to the app on a Mac', true, 'b', { metaKey: true }, []],
+    ['Enter to the shell on a Mac', true, 'Enter', {}, ['\r']],
     ['Ctrl+B to the shell', false, 'b', { ctrlKey: true }, ['\u0002']],
     ['Ctrl+K to the shell', false, 'k', { ctrlKey: true }, ['\u000B']],
   ])('leaves %s', async (_name, mac, key, modifiers, typed) => {
@@ -289,6 +304,31 @@ describe('selected terminal text', () => {
     expect(quoted).toEqual([{ action: 'quote', quote: 'world' }]);
     expect(quoteMenu()).toBeUndefined();
     expect(terminal().hasSelection()).toBe(false);
+  });
+
+  it('gets its menu when the pointer is let go outside the terminal', async () => {
+    await openTabs();
+    await mount();
+    work.print('pty-1', 'hello world');
+    await shows(terminal(), 'hello world');
+    await pointer(terminal().element!.parentElement!, 'pointerdown');
+    terminal().select(6, 0, 5);
+    await pointer(document, 'pointerup');
+    await vi.waitFor(() => expect(quoteMenu()).toBeDefined());
+    quoteMenu()!.click();
+    await settle();
+    expect(quoted).toEqual([{ action: 'quote', quote: 'world' }]);
+  });
+
+  it('keeps its menu in the side panel when the terminal panel closes', async () => {
+    await openTabs(2);
+    await mount(2);
+    work.print('pty-1', 'hello world');
+    await sendToSidePanel();
+    await selectWord(terminal(), 'world');
+    store.closePanel();
+    await settle();
+    expect(quoteMenu()).toBeDefined();
   });
 
   it('loses its menu when another terminal is chosen or the panel closes, but stays selected', async () => {
@@ -370,13 +410,38 @@ describe('focus and size', () => {
     expect(work.bridge.nativeTerminalResize.mock.calls.slice(1)).toEqual([['pty-1', 100, 30]]);
   });
 
-  it('changes the font of an open terminal at once', async () => {
+  it('fits a terminal at once when its tab is chosen or the panel opens again', async () => {
+    await openTabs(2);
+    await mount(2);
+    giveRoom();
+    const fits = vi.spyOn(FitAddon.prototype, 'proposeDimensions').mockReturnValue({ cols: 90, rows: 20 });
+    store.activateTab('pty-1');
+    await settle();
+    expect(work.bridge.nativeTerminalResize.mock.lastCall).toEqual(['pty-1', 90, 20]);
+
+    store.closePanel();
+    fits.mockReturnValue({ cols: 50, rows: 10 });
+    await settle();
+    store.openPanel('/repo');
+    await settle();
+    expect(work.bridge.nativeTerminalResize.mock.lastCall).toEqual(['pty-1', 50, 10]);
+  });
+
+  it('changes the font of an open terminal at once and then tells the shell its new size', async () => {
+    useFontPrefs().setFontPref('terminal', { mode: 'custom', families: ['Hack'], size: 14 });
     await openTabs();
     await mount();
+    expect(terminal().options.fontSize).toBe(14);
+    giveRoom();
+    vi.spyOn(FitAddon.prototype, 'proposeDimensions').mockReturnValue({ cols: 70, rows: 20 });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     useFontPrefs().setFontPref('terminal', { mode: 'custom', families: ['Fira Code'], size: 18 });
     await nextTick();
     expect(terminal().options.fontSize).toBe(18);
     expect(terminal().options.fontFamily).toMatch(/^"?Fira Code"?, /);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(work.bridge.nativeTerminalResize.mock.lastCall).toEqual(['pty-1', 70, 20]);
+    expect(terminal().cols).toBe(70);
   });
 });
 
@@ -395,4 +460,49 @@ it('keeps its text and types once after moving to the side panel', async () => {
   await shows(terminal(), 'still here', 'and more');
   hit(terminal(), 'Enter');
   expect(sent()).toEqual([['pty-1', '\r']]);
+});
+
+it('works after it was sent to the side panel while it was still opening, and after coming back', async () => {
+  await openTabs();
+  render(Shells);
+  store.moveTabToPanel('pty-1');
+  await vi.waitFor(() => expect(desk.terminals.size).toBe(1));
+  await settle();
+  work.print('pty-1', 'ready');
+  await shows(terminal(), 'ready');
+
+  store.moveTabToBottom('pty-1', 0);
+  await settle();
+  expect(document.querySelector('[aria-label="Side panel"]')).toBeNull();
+  expect(document.body.contains(terminal().element!)).toBe(true);
+  work.print('pty-1', ' again');
+  await shows(terminal(), 'ready again');
+  hit(terminal(), 'Enter');
+  expect(sent()).toEqual([['pty-1', '\r']]);
+
+  await sendToSidePanel();
+  work.print('pty-1', ' and again');
+  await shows(terminal(), 'ready again and again');
+  type(terminal(), 'x');
+  expect(sent().at(-1)).toEqual(['pty-1', 'x']);
+});
+
+it.each([
+  ['the newest line stays in view', 176, 185],
+  ['the lines being read stay in view', 40, 40],
+])('fits the side panel after moving, and %s', async (_name, from, to) => {
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(320);
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(20);
+  await openTabs();
+  await mount();
+  giveRoom();
+  work.print('pty-1', Array.from({ length: 200 }, (_, index) => `line ${index}`).join('\r\n'));
+  await vi.waitFor(() => expect(lines(terminal())).toHaveLength(200));
+  await new Promise(resolve => requestAnimationFrame(resolve));
+  terminal().scrollToLine(from);
+  vi.spyOn(FitAddon.prototype, 'proposeDimensions').mockReturnValue({ cols: 60, rows: 15 });
+  expect(terminal().buffer.active.viewportY).toBe(from);
+  await sendToSidePanel();
+  expect(work.bridge.nativeTerminalResize.mock.lastCall).toEqual(['pty-1', 60, 15]);
+  expect(terminal().buffer.active.viewportY).toBe(to);
 });

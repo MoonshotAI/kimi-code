@@ -14,10 +14,11 @@ let removed: string[];
 let scope: EffectScope;
 let panel: ReturnType<typeof usePanelTabs>;
 let startSessionAndOpenSideChat: ReturnType<typeof vi.fn>;
+let disk: Parameters<typeof usePanelTabs>[0]['storage'];
 
-const nameOf = ({ payload }: PanelTab): string => {
-  const { path, title, agentId } = payload as Partial<FileTabPayload & PluginTabPayload & BtwTabPayload>;
-  return path ?? title ?? agentId ?? '';
+const nameOf = ({ type, payload }: PanelTab): string => {
+  const { path, title, agentId } = (payload ?? {}) as Partial<FileTabPayload & PluginTabPayload & BtwTabPayload>;
+  return path ?? title ?? agentId ?? type;
 };
 const shown = () => panel.panelTabs.value.map(nameOf);
 const selected = () => panel.panelTabs.value.filter(tab => tab.id === panel.activeTabId.value).map(nameOf);
@@ -29,13 +30,7 @@ async function openChat(id: string | null): Promise<void> {
   await nextTick();
 }
 
-beforeEach(() => {
-  initClientApi(createFakeKimiWebApi());
-  showOnlyWorkspace('w1');
-  active.value = 'chat-1';
-  sideChats = {};
-  removed = [];
-  startSessionAndOpenSideChat = vi.fn(async () => null);
+function startApp(): void {
   scope = effectScope();
   panel = scope.run(() => usePanelTabs({
     client: {
@@ -54,9 +49,20 @@ beforeEach(() => {
     } as never,
     sideWidth: ref(240),
     t: (key: string) => key,
-    storage: undefined,
+    storage: disk,
     onTabRemoved: tab => removed.push(nameOf(tab)),
   }))!;
+}
+
+beforeEach(() => {
+  initClientApi(createFakeKimiWebApi());
+  showOnlyWorkspace('w1');
+  active.value = 'chat-1';
+  sideChats = {};
+  removed = [];
+  disk = undefined;
+  startSessionAndOpenSideChat = vi.fn(async () => null);
+  startApp();
 });
 
 afterEach(() => {
@@ -70,6 +76,7 @@ describe('panels of a plugin that was turned off', () => {
 
   it('close in this conversation and in the ones left behind, and other tabs stay', async () => {
     openFile('a.ts');
+    panel.openFilesPanel();
     openPlugin('notes', 'list');
     openPlugin('clock', 'main');
     await openChat('chat-2');
@@ -77,15 +84,16 @@ describe('panels of a plugin that was turned off', () => {
     openPlugin('notes', 'board');
     openPlugin('notes', 'list');
     openFile('c.ts');
+    openFile('d.ts');
     panel.activateTab(panel.panelTabs.value[1]!.id);
     await openChat('chat-3');
     openPlugin('notes', 'list');
     await openChat('chat-1');
 
     panel.closePluginPanels('notes');
-    expect(shown()).toEqual(['a.ts', 'clock/main']);
+    expect(shown()).toEqual(['a.ts', 'files', 'clock/main']);
     await openChat('chat-2');
-    expect(shown()).toEqual(['b.ts', 'c.ts']);
+    expect(shown()).toEqual(['b.ts', 'c.ts', 'd.ts']);
     expect(selected()).toEqual(['c.ts']);
     expect(panel.panelVisible.value).toBe(true);
     await openChat('chat-3');
@@ -97,13 +105,37 @@ describe('panels of a plugin that was turned off', () => {
     openPlugin('notes', 'board');
     openPlugin('notes', 'list');
     openFile('a.ts');
+    openFile('b.ts');
+    panel.activateTab(panel.panelTabs.value[2]!.id);
     await openChat('chat-2');
     openPlugin('notes', 'board');
     panel.closePluginPanels('notes', 'board');
     expect(shown()).toEqual([]);
     await openChat('chat-1');
-    expect(shown()).toEqual(['notes/list', 'a.ts']);
+    expect(shown()).toEqual(['notes/list', 'a.ts', 'b.ts']);
     expect(selected()).toEqual(['a.ts']);
+  });
+
+  it('do not come back in a conversation that is opened after a restart', async () => {
+    const saved = new Map<string, string>();
+    disk = {
+      get length() { return saved.size; },
+      key: index => [...saved.keys()][index] ?? null,
+      getItem: key => saved.get(key) ?? null,
+      setItem: (key, value) => { saved.set(key, value); },
+      removeItem: (key) => { saved.delete(key); },
+    };
+    scope.stop();
+    startApp();
+    openFile('a.ts');
+    openPlugin('notes', 'list');
+    await openChat('chat-2');
+    panel.closePluginPanels('notes');
+
+    scope.stop();
+    startApp();
+    await openChat('chat-1');
+    expect(shown()).toEqual(['a.ts']);
   });
 });
 
@@ -115,6 +147,7 @@ describe('a side chat removed while its conversation is in the background', () =
     openSide('side-1');
     openSide('side-2');
     openFile('a.ts');
+    openFile('b.ts');
     panel.activateTab(panel.panelTabs.value[selectedIndex]!.id);
     await openChat('chat-2');
     sideChats['chat-1'] = targets('side-2');
@@ -128,7 +161,7 @@ describe('a side chat removed while its conversation is in the background', () =
     expect(destroyPanelBtwTab('chat-1', 'side-1')).toBe(true);
     expect(removed).toEqual(['side-1']);
     await openChat('chat-1');
-    expect(shown()).toEqual(['side-2', 'a.ts']);
+    expect(shown()).toEqual(['side-2', 'a.ts', 'b.ts']);
     expect(selected()).toEqual([expected]);
     expect(panel.panelVisible.value).toBe(true);
   });

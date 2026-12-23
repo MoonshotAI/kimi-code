@@ -148,6 +148,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -181,8 +182,13 @@ describe('going to a page', () => {
     await settle();
     expect(textOf(screen.getByRole('alert'))).toBe('Enter a valid web address');
 
-    await exposed.navigateTo('https://news.example/');
+    const loaded = deferred<BrowserState>();
+    host.browserNavigate.mockReturnValueOnce(loaded.promise);
+    const going = exposed.navigateTo('https://news.example/');
     await settle();
+    expect(screen.queryByRole('alert')).toBeNull();
+    loaded.resolve({ ...EMPTY_BROWSER_STATE, url: 'https://news.example/' });
+    await going;
     expect(screen.queryByRole('alert')).toBeNull();
     expect(address().value).toBe('https://news.example/');
   });
@@ -236,6 +242,9 @@ describe('going to a page', () => {
     await open();
     await exposed.focusAddress();
     expect(document.activeElement).toBe(address());
+    address().setSelectionRange(3, 3);
+    await exposed.focusAddress();
+    expect([address().selectionStart, address().selectionEnd]).toEqual([0, GUIDE.length]);
 
     address().blur();
     shown.occluded = true;
@@ -243,6 +252,19 @@ describe('going to a page', () => {
     await exposed.focusAddress();
     expect(document.activeElement).not.toBe(address());
   });
+});
+
+it('closes the suggested pages when the keyboard moves on from the address', async () => {
+  await open();
+  host.browserGetData.mockResolvedValue({ history: [{ id: 'h1', url: `${GUIDE}/install`, title: 'Install', visitedAt: 1 }], downloads: [] } as never);
+  address().dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+  address().focus();
+  await settle(8);
+  expect(overlay.labels()).toEqual(['Install']);
+
+  button('Browser menu').focus();
+  await settle();
+  expect(overlay.shown.menu).toBeNull();
 });
 
 describe('the browser menu', () => {
@@ -348,6 +370,10 @@ describe('finding text in the page', () => {
     expect(document.activeElement).toBe(field());
     expect(button('Next match').disabled).toBe(true);
     expect(button('Previous match').disabled).toBe(true);
+    field().closest('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true, cancelable: true }));
+    await settle();
+    expect(host.browserFind).not.toHaveBeenCalled();
 
     typeInto(field(), 'kimi');
     await settle();
@@ -380,9 +406,11 @@ describe('finding text in the page', () => {
     expect(screen.queryByRole('textbox', { name: 'Find in page' })).toBeNull();
     expect(host.browserStopFind).toHaveBeenCalledTimes(2);
 
+    host.browserFind.mockClear();
     await menu('Find in page');
     expect(field().value).toBe('code');
-    expect(host.browserFind).toHaveBeenLastCalledWith('page', 'code', { forward: true, findNext: false });
+    expect([field().selectionStart, field().selectionEnd]).toEqual([0, 4]);
+    expect(host.browserFind).toHaveBeenCalledExactlyOnceWith('page', 'code', { forward: true, findNext: false });
   });
 });
 
@@ -447,10 +475,10 @@ describe('trying other screen sizes', () => {
     { handle: 'Drag to resize page width and height', key: 'ArrowUp', shift: false, size: { width: 393, height: 851 } },
   ])('resizes with $key on "$handle" (Shift: $shift)', async ({ handle, key, shift, size }) => {
     await open({ url: GUIDE, device: device({}) });
-    button(handle).dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey: shift, bubbles: true, cancelable: true }));
+    expect(button(handle).dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey: shift, bubbles: true, cancelable: true }))).toBe(false);
     await settle();
     expect(lastRequest()).toMatchObject({ profileId: 'responsive', ...size });
-    press(button(handle), 'Home');
+    expect(press(button(handle), 'Home').defaultPrevented).toBe(false);
     await settle();
     expect(host.browserSetDeviceMode).toHaveBeenCalledOnce();
   });
@@ -467,18 +495,22 @@ describe('trying other screen sizes', () => {
     grip.setPointerCapture = vi.fn();
     grip.hasPointerCapture = () => true;
     grip.releasePointerCapture = vi.fn();
-    const pointer = (type: string, x: number, y: number, init: PointerEventInit = {}) => {
+    expect(grip.parentElement!.style).toMatchObject({ left: '351px', top: '237px', width: '197px', height: '426px' });
+    const pointer = async (type: string, x: number, y: number, init: PointerEventInit = {}) => {
       const { pointerId = 7, ...mouse } = init;
       const event = new MouseEvent(type, { clientX: x, clientY: y, bubbles: true, cancelable: true, ...mouse });
       grip.dispatchEvent(Object.assign(event, { pointerId }));
-      return settle();
+      await settle();
+      return event;
     };
 
     await pointer('pointerdown', 200, 300, { button: 2 });
     await pointer('pointermove', 220, 290);
     expect(host.browserSetDeviceMode).not.toHaveBeenCalled();
 
-    await pointer('pointerdown', 200, 300);
+    expect((await pointer('pointerdown', 200, 300)).defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(grip);
+    expect(grip.setPointerCapture).toHaveBeenCalledExactlyOnceWith(7);
     await pointer('pointermove', 220, 290, { pointerId: 8 });
     expect(host.browserSetDeviceMode).not.toHaveBeenCalled();
     await pointer('pointermove', 220, 290);
@@ -503,7 +535,40 @@ describe('trying other screen sizes', () => {
 
     slow.resolve({ ...EMPTY_BROWSER_STATE, url: GUIDE, device: device({ width: 394 }) });
     await settle(8);
-    expect(host.browserSetDeviceMode.mock.calls.map(([, request]) => (request as { width?: number }).width)).toEqual([394, 403]);
+    const widths = () => host.browserSetDeviceMode.mock.calls.map(([, request]) => (request as { width?: number }).width);
+    expect(widths()).toEqual([394, 403]);
+    press(grip, 'ArrowRight');
+    await settle();
+    expect(widths()).toEqual([394, 403, 404]);
+  });
+
+  it('hides the toolbar only after a slow resize is over, also when that one failed', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await open({ url: GUIDE, device: device({}) });
+    const slow = deferred<BrowserState>();
+    host.browserSetDeviceMode.mockReturnValueOnce(slow.promise);
+    press(button('Drag to resize page width'), 'ArrowRight');
+    await settle();
+    await menu('Hide device toolbar');
+    expect(host.browserSetDeviceMode).toHaveBeenCalledOnce();
+
+    slow.reject(new Error('page crashed'));
+    await settle(8);
+    expect(lastRequest()).toEqual({ enabled: false });
+    expect(screen.queryAllByLabel('Viewport width')).toEqual([]);
+  });
+
+  it('sends no further size for a tab that was closed during a slow resize', async () => {
+    await open({ url: GUIDE, device: device({}) });
+    const slow = deferred<BrowserState>();
+    host.browserSetDeviceMode.mockReturnValueOnce(slow.promise);
+    press(button('Drag to resize page width'), 'ArrowRight');
+    await settle();
+    press(button('Drag to resize page width'), 'ArrowRight');
+    cleanup();
+    slow.resolve({ ...EMPTY_BROWSER_STATE, url: GUIDE, device: device({ width: 394 }) });
+    await settle(8);
+    expect(host.browserSetDeviceMode).toHaveBeenCalledOnce();
   });
 });
 
@@ -555,8 +620,28 @@ describe('downloads', () => {
     expect(host.browserGetDownloads).toHaveBeenCalledOnce();
   });
 
+  it('shows a file that just finished for a moment, and longer once the reader pressed the button', async () => {
+    await open();
+    await host.downloadsChange([file('first', {}), file('second', {})]);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const done = { state: 'completed' as const, receivedBytes: 100, active: undefined, savePath: 'finished.zip' };
+    await host.downloadsChange([file('first', done), file('second', {})]);
+    expect(overlay.labels()).toContain('first.zip');
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(overlay.shown.menu).toBeNull();
+
+    await host.downloadsChange([file('first', done), file('second', done)]);
+    await click(button('Downloads'));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(overlay.labels()).toContain('second.zip');
+    await click(button('Downloads'));
+    expect(overlay.shown.menu).toBeNull();
+  });
+
   it('leads to the full list', async () => {
     await openDownloads(file('manual', { state: 'completed', receivedBytes: 100, active: undefined, savePath: 'finished.zip' }));
+    const { items, footerStart } = overlay.shown.menu!;
+    expect(items.slice(footerStart)).toEqual([{ kind: 'separator' }, expect.objectContaining({ label: 'See all downloads' })]);
     await overlay.pick('See all downloads');
     expect(events.openSettings).toHaveBeenCalledExactlyOnceWith('downloads');
     expect(host.browserOpenDownload).not.toHaveBeenCalled();
@@ -590,6 +675,26 @@ describe('site permissions', () => {
     await overlay.choose('camera.block', true);
 
     expect(overlay.shown.menu!.items).toContainEqual(expect.objectContaining({ kind: 'note', label: 'Could not update site settings. Try again.' }));
+    expect(choice('camera').value).toBe('camera.ask');
+
+    await overlay.choose('camera.block', true);
+    expect(overlay.shown.menu!.items).not.toContainEqual(expect.objectContaining({ kind: 'note', label: 'Could not update site settings. Try again.' }));
+    expect(choice('camera').value).toBe('camera.block');
+  });
+
+  it('keep showing the site that is open now when an older choice is stored late', async () => {
+    await open();
+    await click(button('Site information'));
+    const stored = deferred<BrowserSiteInfo>();
+    host.browserSetSitePermission.mockReturnValueOnce(stored.promise);
+    await overlay.choose('camera.block', true);
+    await host.pageChanges({ url: 'https://news.example/' });
+    host.browserGetSite.mockResolvedValue({ origin: 'https://news.example', cookieCount: 1, permissions: {} } as BrowserSiteInfo);
+    await click(button('Site information'));
+
+    stored.resolve({ origin: 'https://docs.example', cookieCount: 3, permissions: { camera: 'block' } } as BrowserSiteInfo);
+    await settle(8);
+    expect(overlay.shown.menu!.items[0]).toMatchObject({ label: 'https://news.example' });
     expect(choice('camera').value).toBe('camera.ask');
   });
 });

@@ -19,6 +19,7 @@ import {
   ResolveDetachableTaskKey,
 } from '../../../src/renderer/client/contracts';
 import { panelApiKey } from '../../../src/renderer/client/panel';
+import { HistoryStateKey } from '../../../src/renderer/core/contracts';
 import type { TaskItem, ToolCall } from '../../../src/renderer/core/client/types';
 import CronNotice from '../../../src/renderer/features/chat/CronNotice.vue';
 import ToolCallCard from '../../../src/renderer/features/chat/ToolCall.vue';
@@ -75,6 +76,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
@@ -170,6 +172,26 @@ describe('sub agent card', () => {
   });
 });
 
+it.each<[string, Partial<ToolCall> & Pick<ToolCall, 'name'>, boolean]>([
+  ['an agent', { name: 'Agent', arg: '{"description":"Audit"}' }, true],
+  ['a plan that starts open', { name: 'ExitPlanMode', planPath: '/work/plan.md', defaultExpanded: true }, true],
+  ['a plan', { name: 'ExitPlanMode', planPath: '/work/plan.md' }, false],
+])('keeps the card of %s as the reader left it after scrolling away and back', async (_name, tool, open) => {
+  const history = new Map<string, unknown>();
+  const label = (isOpen: boolean) => msg(isOpen ? 'tools.disclosure.collapse' : 'tools.disclosure.expand');
+  const show = async () => {
+    renderCard(call(tool), { provide: [[HistoryStateKey as InjectionKey<unknown>, history]] });
+    await settle();
+  };
+  await show();
+  screen.getByRole('button', { name: label(open) }).click();
+  await settle();
+  cleanup();
+  await show();
+  expect(screen.queryByRole('button', { name: label(!open) })).not.toBeNull();
+  expect(screen.queryByRole('button', { name: label(open) })).toBeNull();
+});
+
 describe('to-do list card', () => {
   const todos = [
     { title: 'Write the parser', status: 'done' },
@@ -230,10 +252,12 @@ describe('to-do list card', () => {
     renderCard(tool);
     await settle();
     expect(expandable()).toBe(false);
+    expect(statusName()).toBe('running');
 
     tool.arg = JSON.stringify({ todos });
     tool.status = 'ok';
     await settle();
+    expect(statusName()).toBeUndefined();
     screen.getByRole('button', { name: msg('tools.disclosure.collapse') });
     screen.getByText('Update the docs');
   });
@@ -381,6 +405,16 @@ describe('scheduled reminder notice', () => {
     await settle();
     expect(headOf()).toBe(head);
     screen.getByText('Check the deploy');
+  });
+
+  it('names its job while the pointer is on the title', async () => {
+    vi.useFakeTimers();
+    render(CronNotice, { text: 'Check the deploy', cron: { jobId: 'job-1', cron: '0 * * * *', recurring: true } });
+    await settle();
+    document.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 10, clientY: 10 }));
+    screen.getByText('Scheduled reminder fired · Hourly at minute 0').dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 24, clientY: 18 }));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(textOf(screen.getByRole('tooltip'))).toBe('job job-1');
   });
 
   it('leaves out the bubble when the reminder has no prompt', async () => {
@@ -597,8 +631,17 @@ describe('media in a tool result', () => {
     await settle();
     await expand();
     screen.getByText(details);
+    expect(document.querySelector('video')).toBeNull();
     screen.getByRole('button', { name }).click();
     expect(onOpenMedia).toHaveBeenCalledExactlyOnceWith({ media: expect.objectContaining({ kind: 'video', fileId: media.fileId }), originImg: null });
+  });
+
+  it('shows the first frame of a video that is already here', async () => {
+    renderCard(call({ name: 'mcp__studio__render', output: ['done'], media: { kind: 'video', url: 'blob:clip', fileId: 'f1', path: '/work/out/demo.mp4' } }));
+    await settle();
+    await expand();
+    expect(document.querySelector('video')?.getAttribute('src')).toBe('blob:clip');
+    expect(document.querySelector('video')?.controls).toBe(false);
   });
 
   it('plays a sound in place', async () => {

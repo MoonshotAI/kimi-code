@@ -8,6 +8,9 @@ import type { ChatTurn, ToolCall } from '../../src/renderer/core/client';
 import { OpenMarkdownImageKey, ResolveImageKey } from '../../src/renderer/core/contracts';
 import { initClientApi, resetClientApi } from '../../src/renderer/client/client';
 import { InsertPathMentionKey, OpenInServiceKey, OpenWithDefaultAppKey, RevealInFolderKey } from '../../src/renderer/client/contracts';
+import { useWorkspaceFiles } from '../../src/renderer/client/composables';
+import { captureQuoteSource } from '../../src/renderer/client/lib';
+import { panelApiKey } from '../../src/renderer/client/panel';
 import { filesStore, sessionsStore, warningsStore } from '../../src/renderer/client/stores';
 import { appSession, checkOperationFailures, createFakeKimiWebApi, showOnlyWorkspace } from '../../src/renderer/client/testing';
 import { cleanup, getByRole, pointerDown, press, render, screen, settle, textOf, typeInto, within } from './features/helpers/dom';
@@ -23,6 +26,7 @@ vi.mock('shiki', () => ({
   codeToTokens: async (code: string) => ({ tokens: code.split('\n').map(content => [{ content, offset: 0 }]) }),
 }));
 
+import PlanPanel from '../../src/renderer/features/chat/dock/PlanPanel.vue';
 import FilesPanel from '../../src/renderer/features/FilesPanel.vue';
 
 interface SavedFile {
@@ -131,6 +135,20 @@ async function choose(name: string): Promise<void> {
   await click(within(menu()).getByRole('menuitem', { name }));
 }
 
+function escapeReachesThePage(): boolean {
+  let reached = false;
+  const listen = () => { reached = true; };
+  document.addEventListener('keydown', listen);
+  press(document.body, 'Escape');
+  document.removeEventListener('keydown', listen);
+  return reached;
+}
+
+function placeButtonsAt(edges: { top: number; bottom: number; left: number; right: number }): void {
+  vi.spyOn(HTMLButtonElement.prototype, 'getBoundingClientRect').mockReturnValue(edges as DOMRect);
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(180);
+}
+
 async function rowMenu(path: string): Promise<void> {
   await click(getByRole(row(path), 'button', { name: 'More actions' }));
 }
@@ -151,8 +169,8 @@ async function mount(provide: Array<[unknown, unknown]> = []): Promise<void> {
   await settle(8);
 }
 
-async function open(path: string, options: { line?: number; provide?: Array<[unknown, unknown]> } = {}): Promise<void> {
-  filesStore().setFilePreviewTarget('s1', { path, line: options.line });
+async function open(path: string, options: { line?: number; content?: string; provide?: Array<[unknown, unknown]> } = {}): Promise<void> {
+  filesStore().setFilePreviewTarget('s1', { path, line: options.line, content: options.content });
   await mount(options.provide);
 }
 
@@ -190,11 +208,11 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.useRealTimers();
-  for (const id of ['s1', 's2']) {
-    filesStore().setFilePreviewTarget(id, null);
-    filesStore().clearSessionFileTree(id);
-  }
+  for (const id of ['s1', 's2', 'workspace:w1']) filesStore().setFilePreviewTarget(id, null);
+  for (const id of Object.keys(filesStore().fileTreeBySession)) filesStore().clearSessionFileTree(id);
+  filesStore().fileTreeRootByWorkspace = {};
   sessionsStore().sessions = [];
   sessionsStore().activeSessionId = undefined;
   showOnlyWorkspace(null);
@@ -214,7 +232,7 @@ describe('file tree', () => {
     await click(row('src'));
     await treeShows('src', 'docs', 'empty', 'README.md', 'data.csv');
 
-    press(row('empty'), ' ');
+    expect(press(row('empty'), ' ').defaultPrevented).toBe(true);
     await settle(8);
     expect(screen.queryByText('(Empty)')).not.toBeNull();
     press(row('src'), 'Enter');
@@ -230,6 +248,34 @@ describe('file tree', () => {
     expect(sourceLines()).toEqual(['const util = 2;']);
     await click(row('src/main.ts'));
     expect(sourceLines()).toEqual(['const main = 1;']);
+    expect(listed().filter(path => row(path!).classList.contains('is-selected'))).toEqual(['src/main.ts']);
+  });
+
+  it('stays hidden once it was hidden', async () => {
+    await mount();
+    await click(button('Hide file tree'));
+    cleanup();
+    await mount();
+    expect(listed()).toEqual([]);
+
+    await click(button('Show file tree'));
+    cleanup();
+    await mount();
+    await treeShows('src', 'docs', 'empty', 'README.md', 'data.csv');
+  });
+
+  it('keeps the menu for a while after the last of two copies', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await mount();
+    await rowMenu('README.md');
+    await choose('Copy path');
+    await vi.advanceTimersByTimeAsync(1000);
+    await choose('Copied');
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(choices()).toContain('Copied');
+    await vi.advanceTimersByTimeAsync(400);
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(copied).toHaveBeenCalledTimes(2);
   });
 
   it('retries only the folder that could not be listed', async () => {
@@ -267,8 +313,10 @@ describe('file tree', () => {
     work.folders.set('src', [entry('src/main.ts'), entry('src/new.ts')]);
     work.folders.set('.', [entry('src', 'directory'), entry('CHANGELOG.md')]);
     expect(listed()).not.toContain('src/new.ts');
+    vi.mocked(work.api.listDirectory).mockClear();
 
     await click(button('Refresh'));
+    expect(vi.mocked(work.api.listDirectory).mock.calls.map(([, input]) => input.path)).toEqual(['.', 'src']);
     await treeShows('src', 'src/main.ts', 'src/new.ts', 'CHANGELOG.md');
     expect((button('Refresh') as HTMLButtonElement).disabled).toBe(false);
   });
@@ -284,6 +332,24 @@ describe('file tree', () => {
     expect(vi.mocked(work.api.readHostFileContent).mock.calls.map(([path]) => path)).toEqual(['/work/app/src/main.ts']);
     expect(sourceLines()).toEqual(['const main = 1;']);
     expect(work.api.listDirectory).not.toHaveBeenCalled();
+  });
+
+  it('opens a file of an extra project folder before the first message', async () => {
+    sessionsStore().activeSessionId = undefined;
+    showOnlyWorkspace('w1', { root: PROJECT, name: 'app', additionalDirs: ['/work/lib'] });
+    work.folders.set('/work/lib', [entry('index.ts')]);
+    work.outside.set('/work/lib/index.ts', { content: 'export {};', mime: 'text/plain' });
+    await mount();
+    await click(button('Switch file tree root'));
+    await click(within(menu()).getByRole('menuitemradio', { name: 'lib' }));
+    await treeShows('index.ts');
+    work.folders.set('/work/lib', [entry('index.ts'), entry('new.ts')]);
+    await click(button('Refresh'));
+    await treeShows('index.ts', 'new.ts');
+    await click(row('index.ts'));
+
+    expect(vi.mocked(work.api.readHostFileContent).mock.calls.at(-1)?.[0]).toBe('/work/lib/index.ts');
+    expect(sourceLines()).toEqual(['export {};']);
   });
 
   it('copies, reveals and mentions the file whose menu was opened', async () => {
@@ -305,6 +371,11 @@ describe('file tree', () => {
     await choose('Reveal in folder');
     expect(revealed.mock.calls).toEqual([['/work/app/src/main.ts']]);
     expect(screen.queryByRole('menu')).toBeNull();
+
+    revealed.mockImplementation(useWorkspaceFiles().revealWorkspaceFile);
+    await rowMenu('src/main.ts');
+    await choose('Reveal in folder');
+    expect(work.api.revealFile).toHaveBeenCalledExactlyOnceWith('s1', { path: '/work/app/src/main.ts' });
 
     await rowMenu('src');
     await choose('Add to chat');
@@ -338,12 +409,14 @@ describe('file tree', () => {
     copied.mockResolvedValue(false);
     revealed.mockResolvedValue(false);
     await mount();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     await rowMenu('README.md');
     await choose('Copy path');
     expect(warnings()).toEqual(['Failed to copy']);
     expect(screen.queryByRole('menu')).toBeNull();
 
     await rowMenu('README.md');
+    await vi.advanceTimersByTimeAsync(2000);
     await choose('Reveal in folder');
     expect(warnings()).toContain('Could not open the containing folder');
   });
@@ -527,6 +600,7 @@ describe('file contents', () => {
 
     await click(row('src'));
     await click(row('src/main.ts'));
+    expect(button('Enable word wrap').getAttribute('aria-pressed')).toBe('false');
     await click(row('about.htm'));
     expect(mode()).toEqual(['Preview']);
     expect(document.querySelector('iframe')!.getAttribute('srcdoc')).toContain('<p>About</p>');
@@ -542,6 +616,25 @@ describe('file contents', () => {
     await vi.waitFor(() => expect(screen.queryByRole('heading', { name: 'Guide' })).not.toBeNull());
   });
 
+  it('renders the next Markdown file again after its source was read and another kind of file was opened', async () => {
+    await openSaved('docs/guide.md', { content: '# Guide', mime: 'text/markdown' });
+    await click(screen.getByRole('tab', { name: 'Source' }));
+    await click(row('data.csv'));
+    await click(row('README.md'));
+    expect(mode()).toEqual(['Preview']);
+    expect(sourceLines()).toEqual([]);
+  });
+
+  it.each([
+    { file: 'JSON that was reformatted for reading', content: '{"a":1}', source: 'package.json' },
+    { file: 'JSON shown as it is written', content: '{\n  "a": 1\n}', source: 'package.json:L2' },
+  ])('quotes from $file as $source', async ({ content, source }) => {
+    await openSaved('package.json', { content, mime: 'application/json' });
+    document.getSelection()!.selectAllChildren(document.querySelector('[data-line="2"] .hl-text')!);
+    expect(captureQuoteSource(document.getSelection(), 'package.json')).toBe(source);
+    document.getSelection()!.removeAllRanges();
+  });
+
   it('finds the local pictures of a Markdown file from its own folder', async () => {
     await openSaved('docs/guide.md', {
       content: ['![near](img/a.png)', '![up](../logo.png)', '![web](https://example.com/w.png)', '![root](/srv/r.png)'].join('\n\n'),
@@ -555,6 +648,20 @@ describe('file contents', () => {
     await open('src/main.ts', { line: 2 });
     const marked = [...document.querySelectorAll<HTMLElement>('[data-line].target')].map(line => line.dataset.line);
     expect(marked).toEqual(['2']);
+  });
+
+  it('brings the requested line to the middle of the page', async () => {
+    const shownAt = (item: Element): number => {
+      const line = Number((item as HTMLElement).dataset.line ?? 0);
+      return line === 0 ? 100 : 100 + (line - 1) * 20 - body()!.scrollTop;
+    };
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(300);
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      return { top: shownAt(this), height: 20 } as DOMRect;
+    });
+    work.files.set('src/main.ts', { content: Array.from({ length: 90 }, (_, index) => `line ${index + 1}`).join('\n'), mime: 'text/plain' });
+    await open('src/main.ts', { line: 60 });
+    expect(shownAt(document.querySelector('[data-line="60"]')!)).toBe(240);
   });
 });
 
@@ -630,6 +737,33 @@ describe('large, missing and unreadable files', () => {
     expect(sourceLines()).toEqual(['const util = 2;']);
   });
 
+  it.each<[name: string, path: string, prepare: () => void]>([
+    ['a picture', 'logo.png', () => {}],
+    ['the start of a large file', 'huge.log', () => work.files.set('huge.log', tooLarge(99_999_999))],
+  ])('keeps showing the next file when %s left behind fails to load', async (_name, path, prepare) => {
+    prepare();
+    const slow = deferred<never>();
+    vi.mocked(work.api.downloadSessionFile).mockReturnValueOnce(slow.promise);
+    work.folders.set('.', [entry(path), entry('data.csv')]);
+    await mount();
+    await click(row(path));
+    await click(row('data.csv'));
+    slow.reject(new Error('socket closed'));
+    await settle(8);
+    expect(textOf(body())).toBe('1 name age');
+  });
+
+  it('comes back to the file that was open in a conversation', async () => {
+    await mount();
+    await click(row('data.csv'));
+    sessionsStore().activeSessionId = 's2';
+    await settle(8);
+    expect(screen.queryByText('Select a file to preview')).not.toBeNull();
+    sessionsStore().activeSessionId = 's1';
+    await settle(8);
+    expect(textOf(body())).toBe('1 name age');
+  });
+
   it('leaves the file behind when another conversation is opened', async () => {
     const slow = deferred<Awaited<ReturnType<typeof work.api.readFile>>>();
     vi.mocked(work.api.readFile).mockReturnValueOnce(slow.promise);
@@ -681,6 +815,24 @@ describe('a file changed by Kimi while it is open', () => {
     await click(refresh());
     await vi.waitFor(() => expect(sourceLines()).toEqual(['const main = 3;']));
     expect(refresh().disabled).toBe(true);
+
+    const again = edit('src/main.ts', 'ok');
+    turns.value = [...turns.value!, { ...again, id: `${again.id}-again` }];
+    await settle();
+    work.files.set('src/main.ts', { content: 'const main = 4;', mime: 'text/plain' });
+    await click(refresh());
+    await vi.waitFor(() => expect(sourceLines()).toEqual(['const main = 4;']));
+  });
+
+  it('never calls a plan written in the conversation outdated', async () => {
+    cleanup();
+    await open('plans/refactor.md', { content: '# Refactor' });
+    for (const status of ['running', 'ok'] as const) {
+      turns.value = [edit('src/main.ts', status), { ...edit('plans/refactor.md', status), id: `plan-${turn}` }];
+      await settle();
+    }
+    expect(screen.queryByRole('heading', { name: 'Refactor' })).not.toBeNull();
+    expect(refresh().disabled).toBe(true);
   });
 
   it('keeps showing the old text while refreshing and when the refresh fails', async () => {
@@ -726,6 +878,20 @@ describe('actions for the open file', () => {
     expect(vi.mocked(work.api.revealFile).mock.calls).toEqual([['s1', { path: 'src/main.ts' }]]);
   });
 
+  it('opens its menu under the button', async () => {
+    await open('src/main.ts');
+    placeButtonsAt({ top: 40, bottom: 64, left: 300, right: 324 });
+    await click(moreActions());
+    expect(menu().style).toMatchObject({ top: '68px', left: '144px' });
+  });
+
+  it('gives Escape back when the file is left with the menu open', async () => {
+    await open('src/main.ts');
+    await click(moreActions());
+    cleanup();
+    expect(escapeReachesThePage()).toBe(true);
+  });
+
   it('opens the file at the requested line, copies the shown text and downloads the file', async () => {
     const downloads: string[] = [];
     const onDownload = (event: Event) => {
@@ -757,8 +923,8 @@ describe('actions for the open file', () => {
   it('closes the menu without acting on a second click, Escape, a click elsewhere or a resize', async () => {
     await open('src/main.ts');
     const leave: Array<() => void> = [
-      () => moreActions().click(),
-      () => press(document.body, 'Escape'),
+      () => { pointerDown(moreActions()); moreActions().click(); },
+      () => expect(escapeReachesThePage()).toBe(false),
       () => pointerDown(document.body),
       () => window.dispatchEvent(new Event('resize')),
       () => window.dispatchEvent(new Event('blur')),
@@ -772,6 +938,7 @@ describe('actions for the open file', () => {
       close();
       await settle();
       expect(screen.queryByRole('menu')).toBeNull();
+      expect(escapeReachesThePage()).toBe(true);
     }
     expect(work.api.openFile).not.toHaveBeenCalled();
     expect(copied).not.toHaveBeenCalled();
@@ -845,6 +1012,7 @@ describe('opening the file in another app', () => {
     const service = apps({ id: 'finder', label: 'Finder' }, { id: 'code', label: 'VS Code', preferred: true }, { id: 'zed', label: 'Zed' });
     await openWith(service);
     expect(service.catalog.mock.calls).toEqual([['file', '/work/app/src/main.ts']]);
+    expect(button('Open in VS Code').querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,Y29kZQ==');
     await click(button('Open in VS Code'));
     expect(service.open.mock.calls).toEqual([['code', { path: '/work/app/src/main.ts' }]]);
 
@@ -852,6 +1020,7 @@ describe('opening the file in another app', () => {
     expect(choices()).toEqual(['Finder', 'VS Code', 'Zed', 'Copy path']);
     await choose('Zed');
     await vi.waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    expect(button('Open in Zed').querySelector('img')).toBeNull();
     await click(button('Open in Zed'));
     expect(service.open.mock.calls.slice(1)).toEqual([['zed', { path: '/work/app/src/main.ts' }], ['zed', { path: '/work/app/src/main.ts' }]]);
     expect(screen.queryByRole('button', { name: 'Reveal' })).toBeNull();
@@ -861,10 +1030,11 @@ describe('opening the file in another app', () => {
     const service = apps({ id: 'code', label: 'VS Code' }, { id: 'zed', label: 'Zed' });
     await openWith(service);
     const leave: Array<() => void> = [
-      () => caret().click(),
-      () => press(document.body, 'Escape'),
+      () => { pointerDown(caret()); caret().click(); },
+      () => expect(escapeReachesThePage()).toBe(false),
       () => pointerDown(document.body),
       () => window.dispatchEvent(new Event('resize')),
+      () => window.dispatchEvent(new Event('blur')),
     ];
     for (const close of leave) {
       await click(caret());
@@ -876,8 +1046,18 @@ describe('opening the file in another app', () => {
       await settle();
       expect(caret().getAttribute('aria-expanded')).toBe('false');
       await vi.waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+      expect(escapeReachesThePage()).toBe(true);
     }
     expect(service.open).not.toHaveBeenCalled();
+  });
+
+  it('lists the apps under the arrow and gives Escape back when the file is left meanwhile', async () => {
+    await openWith(apps({ id: 'code', label: 'VS Code' }));
+    placeButtonsAt({ top: 40, bottom: 64, left: 300, right: 324 });
+    await click(caret());
+    expect(menu().style).toMatchObject({ top: '68px', left: '144px' });
+    cleanup();
+    expect(escapeReachesThePage()).toBe(true);
   });
 
   it('copies the path from the list, and directly when no app is installed', async () => {
@@ -897,5 +1077,38 @@ describe('opening the file in another app', () => {
     await click(button('Copy path'));
     expect(copied.mock.calls).toEqual([['/work/app/src/main.ts'], ['/work/app/src/main.ts']]);
     expect(service.open).not.toHaveBeenCalled();
+    cleanup();
+
+    copied.mockResolvedValue(false);
+    await openWith(apps({ id: 'code', label: 'VS Code' }));
+    await click(caret());
+    await choose('Copy path');
+    expect(choices()).toEqual(['VS Code', 'Copy path']);
+  });
+});
+
+describe('the plan above the message box', () => {
+  const showPlan = async (plan: { plan?: string; path?: string }) => {
+    const openFile = vi.fn();
+    render(PlanPanel, { plan }, { provide: [[panelApiKey, { openFile }]] as never });
+    await settle(8);
+    return openFile;
+  };
+
+  it('opens a file it mentions and shows where that file is', async () => {
+    const openFile = await showPlan({ plan: 'Start with src/main.ts today', path: '/work/plans/refactor.md' });
+    await vi.waitFor(() => screen.getByRole('button', { name: 'src/main.ts' }));
+    const mention = screen.getByRole('button', { name: 'src/main.ts' });
+    expect(mention.title).toBe('/work/app/src/main.ts');
+    await click(mention);
+    expect(openFile.mock.calls).toEqual([[{ path: 'src/main.ts', assumed: true }]]);
+    expect(screen.queryByText('/work/plans/refactor.md')).toBeNull();
+  });
+
+  it('opens its own file when it has no text here', async () => {
+    const openFile = await showPlan({ path: '/work/plans/refactor.md' });
+    expect(screen.queryByText('No inline content — open it in the side panel:')).not.toBeNull();
+    await click(screen.getByText('/work/plans/refactor.md'));
+    expect(openFile.mock.calls).toEqual([[{ path: '/work/plans/refactor.md' }]]);
   });
 });

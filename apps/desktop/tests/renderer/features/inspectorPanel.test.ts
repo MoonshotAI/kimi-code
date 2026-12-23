@@ -127,6 +127,7 @@ describe('the list of requests and events', () => {
     ['one source', () => pick('All sources', 'WebSocket'), [MORNING.subscribed, MORNING.tasks]],
     ['app events', () => pick('All sources', 'App'), [MORNING.theme, MORNING.failed]],
     ['one conversation', () => pick('All sessions', 's2'), [MORNING.prompted, MORNING.refused, MORNING.tasks]],
+    ['the conversation a message was sent for', () => pick('All sessions', 's1'), [MORNING.sent, MORNING.answered, MORNING.subscribed, MORNING.failed]],
     ['one agent', () => pick('All agents', 'helper'), [MORNING.tasks]],
     ['errors', () => click(button('Errors only')), [MORNING.refused, MORNING.failed]],
   ])('narrows the list to %s', async (_name, act, expected) => {
@@ -201,7 +202,7 @@ describe('the list of requests and events', () => {
     request('r1');
     await arrive();
     const list = row('/messages').parentElement!;
-    Object.defineProperties(list, { scrollHeight: { value: 900, configurable: true }, clientHeight: { value: 300 } });
+    Object.defineProperties(list, { scrollHeight: { get: () => (rowButtons().length > 1 ? 900 : 450) }, clientHeight: { value: 300 } });
     request('r2');
     await arrive();
     expect(list.scrollTop).toBe(900);
@@ -222,17 +223,35 @@ describe('the list of requests and events', () => {
     expect(button('Follow latest').getAttribute('aria-pressed')).toBe('true');
   });
 
+  it('keeps only what a problem report needs once debugging is switched off', async () => {
+    setDebugModeEnabled(false);
+    recordMorning();
+    await arrive();
+    expect(rows()).toEqual([MORNING.failed]);
+  });
+
   it('downloads only the entries that match the filters', async () => {
     const saved: string[][] = [];
+    const files: { name: string; from: string | null }[] = [];
     vi.stubGlobal('Blob', function blob(parts: string[]) { saved.push(parts); });
     URL.createObjectURL = () => '#log';
-    URL.revokeObjectURL = () => {};
+    URL.revokeObjectURL = vi.fn();
+    const take = (event: MouseEvent) => {
+      if (event.target instanceof HTMLAnchorElement) files.push({ name: event.target.download, from: event.target.getAttribute('href') });
+    };
+    document.addEventListener('click', take);
     recordMorning();
     await arrive();
     await click(button('Errors only'));
     await click(button('Download filtered entries'));
     const labels = saved[0]![0]!.split('\n').map(line => (JSON.parse(line) as { label: string }).label);
+    document.removeEventListener('click', take);
     expect(labels).toEqual(['← POST /sessions/s2/prompts 200 code=40901 "session is busy" 40ms', 'prompt:failed']);
+    expect(files).toEqual([{ name: expect.stringMatching(/-log-2026-11-1[789]T[\d-]+Z\.jsonl$/), from: '#log' }]);
+    expect(document.querySelectorAll('a')).toHaveLength(0);
+    expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(vi.mocked(URL.revokeObjectURL).mock.calls).toEqual([['#log']]);
   });
 });
 
@@ -358,6 +377,7 @@ describe('the details of a request', () => {
     await tab('Timing');
     expect(pairs()).toEqual({ 'Queued at': time(500), 'Sent at': time(1000), 'Ended at': time(2500) });
     expect(shows('Queued 500ms Request 1.5s Total 2.0s')).toBe(true);
+    expect([...document.querySelectorAll<HTMLElement>('.http-segment')].map(({ style }) => [style.left, style.width])).toEqual([['0%', '25%'], ['25%', '75%']]);
   });
 
   it('leaves the queue out of the timing of a request that did not wait', async () => {
@@ -365,6 +385,8 @@ describe('the details of a request', () => {
     response('r1', { durationMs: 80 });
     await open();
     await tab('Timing');
+    expect(summary()).toContain('200 OK 80ms');
+    expect(summary()).not.toContain('queued');
     expect(pairs()).toEqual({ 'Sent at': time(0), 'Ended at': time(0) });
     expect(shows('Request 80ms Total 80ms')).toBe(true);
   });
@@ -392,5 +414,18 @@ describe('the details of a request', () => {
     await click(button('Close details'));
     expect(screen.queryByRole('button', { name: 'Copy JSON' })).toBeNull();
     expect(rows()).toHaveLength(2);
+  });
+
+  it('shows an event of the app and offers to copy it right after another one was copied', async () => {
+    request('r1');
+    traceClientEvent('theme changed');
+    await open();
+    await click(button('Copy JSON'));
+    expect(screen.queryByRole('button', { name: 'Copied' })).not.toBeNull();
+    await click(row('theme changed'));
+    expect(shownJson()).toMatchObject({ label: '· theme changed' });
+    expect(screen.queryByRole('button', { name: 'Copied' })).toBeNull();
+    await click(button('Copy JSON'));
+    expect(JSON.parse(copied.mock.calls[1]![0])).toMatchObject({ label: '· theme changed' });
   });
 });

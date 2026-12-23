@@ -283,6 +283,26 @@ it('returns from one change to the list of changes', () => {
   expect(filesStore().selectedDiffPath).toBeNull();
 });
 
+it.each([
+  ['is being sent', { running: false, sending: true, error: 'overloaded' }, false],
+  ['is being answered', { running: true, sending: false, error: 'overloaded' }, false],
+  ['could not be answered', { running: false, sending: false, error: 'overloaded' }, true],
+  ['was answered', { running: false, sending: false, error: null }, false],
+])('shows a side question that %s with its error only after it stopped', (_name, { running, sending, error }, failed) => {
+  const of = <T>(value: T) => (agentId: string) => (agentId === 'side-1' ? value : undefined);
+  const props = panelTabProps({ id: 'btw-1', type: 'btw', payload: { parentId: 's2', agentId: 'side-1', seq: 1 } } as PanelTab, {
+    panel: {},
+    client: {
+      ...storeBackedClient(),
+      sideChatRunningOf: of(running),
+      sideChatSendingOf: of(sending),
+      sideChatTurnErrorOf: of(error),
+      sideChatTurnsOf: () => [],
+    },
+  } as unknown as PanelAdapterCtx);
+  expect(props).toMatchObject({ running, sending, turnFailed: failed, turnError: error });
+});
+
 it('sends and stops a side chat of its own conversation, and only in a trusted project', async () => {
   const send = vi.fn(async () => true);
   const cancel = vi.fn(async () => true);

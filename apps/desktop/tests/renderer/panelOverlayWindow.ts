@@ -35,7 +35,11 @@ export function overlayWindow() {
   return {
     bridge: {
       browserOverlaySupported: true,
-      browserOverlayOpenMenu: (request: BrowserOverlayMenuRequest) => { shown.menu = request; },
+      browserOverlayOpenMenu: (request: BrowserOverlayMenuRequest) => {
+        const replaced = shown.menu;
+        shown.menu = request;
+        if (replaced !== null && replaced.menuId !== request.menuId) for (const cb of listeners.closed) cb({ menuId: replaced.menuId, reason: 'replaced' });
+      },
       browserOverlayCloseMenu: (menuId: string) => {
         if (shown.menu?.menuId === menuId) shown.menu = null;
         for (const cb of listeners.closed) cb({ menuId, reason: 'programmatic' });
@@ -57,6 +61,12 @@ export function overlayWindow() {
       const item = items().find(candidate => candidate.label === label);
       if (item === undefined || item.disabled === true) throw new Error(`Cannot choose "${label}" from ${items().map(entry => entry.label).join(', ')}`);
       await choose(item.id, item.keepOpen === true);
+    },
+    async leave(reason: 'escape' | 'dismiss'): Promise<void> {
+      const menuId = shown.menu!.menuId;
+      shown.menu = null;
+      for (const cb of listeners.closed) cb({ menuId, reason });
+      await settle();
     },
     async answer(action: BrowserOverlayDialogAction['action'], value?: string): Promise<void> {
       const dialogId = shown.dialog!.dialogId;

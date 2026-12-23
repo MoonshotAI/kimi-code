@@ -219,7 +219,7 @@ describe('links in a finished reply', () => {
   it('offer to open a web page outside or in the side panel', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const openInPanel = vi.fn();
-    show('See [first](https://docs.example/a) and [second](https://docs.example/b)', { provide: [[OpenSidebarBrowserUrlKey, () => openInPanel]] });
+    const { i18n } = show('See [first](https://docs.example/a) and [second](https://docs.example/b)', { provide: [[OpenSidebarBrowserUrlKey, () => openInPanel]] });
     await ready(() => link('second'));
     const hover = async (name: string, x: number) => {
       link(name).dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: x, clientY: 5 }));
@@ -227,12 +227,21 @@ describe('links in a finished reply', () => {
     };
     await hover('first', 1);
     await hover('second', 2);
+    const bubble = screen.getByRole('tooltip').parentElement!;
+    link('second').getBoundingClientRect = () => ({ top: 100, bottom: 120, left: 200, right: 240, width: 40, height: 20 }) as DOMRect;
+    layoutChanged();
+    expect(bubble.style).toMatchObject({ top: '94px', left: '220px' });
     await use(screen.getByRole('button', { name: 'Right panel' }));
     expect(openInPanel.mock.calls).toEqual([['https://docs.example/b']]);
     await hover('first', 3);
     await use(screen.getByRole('button', { name: 'External' }));
     expect(openWindow.mock.calls.map(([url]) => url as string)).toEqual(['https://docs.example/a']);
     expect(openInPanel).toHaveBeenCalledTimes(1);
+
+    i18n.global.locale.value = 'zh';
+    await hover('second', 4);
+    screen.getByRole('button', { name: '外部打开' });
+    screen.getByRole('button', { name: '右侧面板打开' });
   });
 });
 
@@ -389,18 +398,32 @@ describe('choices made while reading', () => {
     expect([...document.querySelectorAll('th')].map(cell => cell.getAttribute('aria-label'))).toEqual(['Name，选择整列', 'Colour，选择整列']);
     expect([...wraps(), ...numbers(), ...widths()]).toEqual([]);
   });
+
+  it('puts the buttons of a table without any code around it in that language too', async () => {
+    const { i18n } = show(FRUIT);
+    await ready(() => expect(widths()).toEqual(['Widen table']));
+    i18n.global.locale.value = 'zh';
+    await settle();
+    expect(names(/表格|table/i).toSorted()).toEqual(['加宽表格', '复制表格'].toSorted());
+    expect([...document.querySelectorAll('th')].map(cell => cell.getAttribute('aria-label'))).toEqual(['Name，选择整列', 'Colour，选择整列']);
+  });
 });
 
-it('makes room for the numbers of a long list', async () => {
-  show('99. almost\n100. there\n\ntext\n\n1. first\n2. second');
+it.each([
+  ['99. almost\n100. there\n\ntext\n\n1. first\n2. second', ['5ch', '3ch']],
+  ['<ol start="1000"><li>late</li></ol>', ['6ch']],
+  [`<ol reversed>${'<li>step</li>'.repeat(12)}</ol>`, ['4ch']],
+])('makes room for the numbers of a long list', async (text, widths) => {
+  show(text);
   const room = () => [...document.querySelectorAll('ol')].map(list => list.style.getPropertyValue('--md-list-marker-width'));
-  await ready(() => expect(room()).toEqual(['5ch', '3ch']));
+  await ready(() => expect(room()).toEqual(widths));
 });
 
 describe('Markdown quoted in a reply', () => {
   const NOTES = [fence('markdown', '# Plan', '- step'), fence('md', '# Notes', '- idea')].join('\n\n');
   const headings = () => screen.queryAllByRole('heading').map(item => textOf(item));
   const tabs = (name: string) => screen.queryAllByRole('tab', { name });
+  const sourceHidden = () => [...document.querySelectorAll('.code-block-container')].map(item => item.classList.contains('markdown-preview-active'));
   const chosen = () => screen.queryAllByRole('tab').filter(item => item.getAttribute('aria-selected') === 'true').map(item => textOf(item));
 
   it('is shown as a page on request, also after the reply was scrolled away and back', async () => {
@@ -410,14 +433,17 @@ describe('Markdown quoted in a reply', () => {
     await use(tabs('Preview')[1]!);
     await ready(() => expect(headings()).toEqual(['Notes']));
     expect(chosen()).toEqual(['Code', 'Preview']);
+    expect(sourceHidden()).toEqual([false, true]);
 
     reply.shown = false;
     await settle();
     reply.shown = true;
     await ready(() => expect(headings()).toEqual(['Notes']));
     expect(chosen()).toEqual(['Code', 'Preview']);
+    expect(sourceHidden()).toEqual([false, true]);
     await use(tabs('Code')[1]!);
     expect(headings()).toEqual([]);
+    expect(sourceHidden()).toEqual([false, false]);
     expect(chosen()).toEqual(['Code', 'Code']);
   });
 
@@ -432,6 +458,10 @@ describe('Markdown quoted in a reply', () => {
     expect(headings()).toEqual([]);
     await use(tabs('Preview')[0]!);
     await ready(() => expect(headings()).toEqual(['Plan B']));
+
+    reply.text = fence('ts', 'const plan = 1;');
+    await ready(() => expect(tabs('Preview')).toEqual([]));
+    expect(sourceHidden()).toEqual([false]);
   });
 });
 
@@ -454,17 +484,28 @@ describe('pictures of a reply', () => {
     await settle();
     expect(picture('Gone')).toBe('gone.png');
     expect(resolveImage.mock.calls).toEqual([['gone.png'], ['chart.png']]);
+
+    const elsewhere = vi.fn(resolveImage.getMockImplementation());
+    reply.resolveImage = elsewhere;
+    await vi.runAllTimersAsync();
+    reply.text += '\n\nand on';
+    await vi.runAllTimersAsync();
+    expect(elsewhere.mock.calls).toEqual([['gone.png'], ['chart.png']]);
   });
 
   it('keeps the new picture when the old request fails late', async () => {
     const slow = deferred<string>();
     const { reply } = show('![Chart](chart.png)', { resolveImage: () => slow.promise });
     await settle();
-    reply.resolveImage = async () => OTHER;
+    const moved = vi.fn(async (_src: string) => OTHER);
+    reply.resolveImage = moved;
     await ready(() => expect(picture('Chart')).toBe(OTHER));
     slow.reject(new Error('not found'));
     await settle();
     expect(picture('Chart')).toBe(OTHER);
+    reply.text += '\n\nand more';
+    await settle();
+    expect(moved.mock.calls).toEqual([['chart.png']]);
   });
 
   it('finds a file whose name has a percent sign', async () => {

@@ -5,8 +5,10 @@ import { defineComponent, h, onUnmounted, ref } from 'vue';
 import type { BrowserState } from '../../src/shared/browser';
 import type { NativeTerminalBridge, TerminalActivity } from '../../src/shared/terminal-activity';
 import { initClientApi, resetClientApi } from '../../src/renderer/client/client';
-import { usePanelTabs } from '../../src/renderer/client/composables';
+import { __resetPluginsForTests, usePanelTabs, usePlugins } from '../../src/renderer/client/composables';
+import { setDebugModeEnabled } from '../../src/renderer/client/lib/trace';
 import type { BrowserTabPayload, PanelLauncherType, TermTabPayload } from '../../src/renderer/client/panel';
+import { __resetUiPluginHostForTests, attachUiPluginPort } from '../../src/renderer/client/plugins';
 import { warningsStore } from '../../src/renderer/client/stores';
 import { checkOperationFailures, createFakeKimiWebApi, showOnlyWorkspace } from '../../src/renderer/client/testing';
 import { cleanup, containing, getByRole, msg, nextMillisecond, press, render, screen, settle, textOf, within } from './features/helpers/dom';
@@ -75,6 +77,7 @@ vi.mock('../../src/renderer/components/panel/panelComponents', async () => {
       file: page('file page'),
       files: page('files page'),
       diff: page('changes page'),
+      inspector: page('inspector page'),
       btw: defineComponent({
         inheritAttrs: false,
         setup(_props, { expose }) {
@@ -113,8 +116,13 @@ function terminals() {
 }
 
 function browserHost() {
+  const copies = new Set<string>();
   return {
-    browserClone: vi.fn(async (_source: string, _target: string): Promise<BrowserState> => pageState({ url: 'https://docs.example/guide', title: 'Guide' })),
+    browserClone: vi.fn(async (_source: string, target: string): Promise<BrowserState> => {
+      if (typeof target !== 'string' || copies.has(target)) throw new Error('A copy needs an id of its own');
+      copies.add(target);
+      return pageState({ url: 'https://docs.example/guide', title: 'Guide copy' });
+    }),
     browserClose: vi.fn(),
     browserTabCommand: vi.fn(async ({ action }: { browserId: string; action: string }): Promise<BrowserState> =>
       pageState({ url: 'https://docs.example/guide', title: 'Guide', muted: action === 'mute' })),
@@ -155,7 +163,7 @@ function kimiClient() {
       return { target: { agentId: `side-${nextSideChat}`, seq: nextSideChat }, sent: false };
     }),
     closeSideChat: vi.fn(),
-    sideChatTargetsOfSession: () => [],
+    sideChatTargetsOfSession: (_session: string): { agentId: string; seq: number }[] => [],
     sideChatRunningOf: (id: string) => sideChats.get(id)?.running === true,
     sideChatSendingOf: (id: string) => sideChats.get(id)?.sending === true,
     sideChatTurnsOf: (id: string) => sideChats.get(id)?.turns ?? [],
@@ -242,10 +250,19 @@ async function click(target: HTMLElement): Promise<void> {
   await settle();
 }
 
+async function clickWithMouse(target: HTMLElement): Promise<void> {
+  target.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+  await settle();
+  expect(target.isConnected).toBe(true);
+  await click(target);
+}
+
 async function rightClick(name: string): Promise<void> {
   await nextMillisecond();
-  tab(name).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 30, clientY: 12 }));
+  const asked = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 30, clientY: 12 });
+  tab(name).dispatchEvent(asked);
   await settle();
+  expect(asked.defaultPrevented).toBe(true);
 }
 
 const inPageMenu = () => screen.getByRole('menu');
@@ -274,7 +291,11 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  setDebugModeEnabled(false);
+  __resetUiPluginHostForTests();
+  __resetPluginsForTests();
   showOnlyWorkspace(null);
+  warningsStore().warnings = [];
   resetClientApi();
   vi.unstubAllGlobals();
 });
@@ -339,6 +360,7 @@ describe('closing tabs', () => {
     await openFiles('a.ts');
     await rightClick('a.ts');
     expect(overlay.disabled()).toEqual(['Close Other Tabs', 'Close Tabs to the Right']);
+    expect(screen.queryByRole('menu')).toBeNull();
 
     await openFiles('b.ts');
     await rightClick('a.ts');
@@ -363,7 +385,7 @@ describe('closing tabs', () => {
     expect(textOf(question)).toContain('npm (PID 4242)');
     expect(textOf(question)).toContain('/repo/web');
     await click(within(question).getByRole('button', { name: 'Cancel' }));
-    expect(panel.panelTabs.value).toHaveLength(3);
+    expect(tabNames()).toEqual(['a.ts', 'zsh', 'npm']);
     expect(shells.bridge.closeNativeTerminal).not.toHaveBeenCalled();
 
     await click(cross);
@@ -483,12 +505,22 @@ describe('moving between tabs with the keyboard', () => {
     expect(await go('x')).toBe('b.ts');
   });
 
+  it('scrolls nothing with the arrows and leaves Tab and Enter their usual meaning', async () => {
+    await mount();
+    await openFiles('a.ts', 'b.ts');
+    await click(tab('b.ts'));
+
+    expect(['ArrowLeft', 'ArrowRight', 'Home', 'End'].filter(key => !press(document.activeElement!, key).defaultPrevented)).toEqual([]);
+    expect(['Tab', 'Enter', ' '].filter(key => press(document.activeElement!, key).defaultPrevented)).toEqual([]);
+  });
+
   it('carries the focused tab along with Alt and an arrow', async () => {
     await mount();
     await openFiles('a.ts', 'b.ts', 'c.ts');
     const carry = async (key: string) => {
-      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, altKey: true, bubbles: true, cancelable: true }));
+      const goesBackInHistory = document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, altKey: true, bubbles: true, cancelable: true }));
       await settle();
+      expect(goesBackInHistory).toBe(false);
     };
     await click(tab('c.ts'));
 
@@ -511,16 +543,22 @@ describe('moving between tabs with the keyboard', () => {
     await openFiles('a.ts', 'b.ts');
     await click(tab('b.ts'));
 
-    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { ...init, bubbles: true, cancelable: true }));
+    const opensSystemMenu = document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { ...init, bubbles: true, cancelable: true }));
     await settle();
+    expect(opensSystemMenu).toBe(false);
     expect(menuLabels()).toEqual(['Close tab', 'Close Other Tabs', 'Close Tabs to the Right', 'Close All Tabs']);
     expect(focused()).toBe('Close tab');
-    press(document.activeElement!, 'ArrowDown');
+    expect(press(document.activeElement!, 'ArrowDown').defaultPrevented).toBe(true);
     expect(focused()).toBe('Close Other Tabs');
     press(document.activeElement!, 'ArrowDown');
     expect(focused()).toBe('Close All Tabs');
-    press(document.activeElement!, 'Escape');
+    expect(press(document.activeElement!, 'Enter').defaultPrevented).toBe(false);
+    const elsewhere = vi.fn();
+    document.addEventListener('keydown', elsewhere);
+    expect(press(document.activeElement!, 'Escape').defaultPrevented).toBe(true);
+    document.removeEventListener('keydown', elsewhere);
     await menuGone();
+    expect(elsewhere).not.toHaveBeenCalled();
 
     expect(focused()).toBe('b.ts');
     expect(tabNames()).toEqual(['a.ts', 'b.ts']);
@@ -566,9 +604,10 @@ describe('the new tab button', () => {
 
     await click(plus());
     expect(menuLabels()).toEqual(['Files', 'Side Chat']);
-    await click(within(inPageMenu()).getByRole('menuitem', { name: 'Files' }));
+    await clickWithMouse(within(inPageMenu()).getByRole('menuitem', { name: 'Files' }));
 
     await menuGone();
+    expect(focused()).toBe('New tab');
     expect(tabNames()).toEqual(['Changes', 'Files']);
     expect(selected()).toEqual(['Files']);
     expect(screen.getByRole('region', { name: 'files page' })).toBeTruthy();
@@ -587,7 +626,9 @@ describe('the new tab button', () => {
     expect(focused()).toBe('Side Chat');
     press(document.activeElement!, 'ArrowDown');
     expect(focused()).toBe('Changes');
-    press(document.activeElement!, 'ArrowDown');
+    expect(press(document.activeElement!, 'ArrowDown').defaultPrevented).toBe(true);
+    expect(focused()).toBe('Files');
+    expect(['Enter', ' ', 'Tab'].filter(key => press(document.activeElement!, key).defaultPrevented)).toEqual([]);
     expect(focused()).toBe('Files');
     const elsewhere = vi.fn();
     document.addEventListener('keydown', elsewhere);
@@ -607,7 +648,7 @@ describe('the new tab button', () => {
 
     await click(plus());
     expect(menuLabels()).toEqual(['Changes', 'Files', 'Side Chat']);
-    await click(plus());
+    await clickWithMouse(plus());
     await menuGone();
 
     await click(plus());
@@ -647,6 +688,101 @@ describe('the new tab button', () => {
     expect(tabNames()).toEqual(['a.ts', 'Browser']);
     expect(focused()).toBe(`Address of ${browserId(1)}`);
   });
+
+  it('keeps the list of the desktop app open while its own window has the keyboard, until a second press', async () => {
+    await mount();
+    await openFiles('a.ts');
+    const message = screen.getByRole('textbox', { name: 'Message' });
+
+    await click(plus());
+    plus().blur();
+    await settle();
+    expect(overlay.labels()).toEqual(['Changes', 'Browser', 'Terminal', 'Files', 'Side Chat']);
+    expect(plus().getAttribute('aria-expanded')).toBe('true');
+    await clickWithMouse(plus());
+    expect(overlay.shown.menu).toBeNull();
+    expect(plus().getAttribute('aria-expanded')).toBe('false');
+
+    const elsewhere = vi.fn();
+    document.addEventListener('keydown', elsewhere);
+    expect(press(message, 'Escape').defaultPrevented).toBe(false);
+    document.removeEventListener('keydown', elsewhere);
+    expect(elsewhere).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    { menu: 'the list of new tabs', open: () => click(plus()) },
+    { menu: 'the menu of a file tab', open: () => rightClick('a.ts') },
+    { menu: 'the menu of a browser tab', open: () => rightClick('Guide') },
+  ])('takes $menu away together with the panel', async ({ open }) => {
+    await mount();
+    await openFiles('a.ts');
+    panel.openTab('browser', { browserId: 'guide', title: 'Guide' } satisfies BrowserTabPayload);
+    await settle();
+
+    await open();
+    expect(overlay.shown.menu).not.toBeNull();
+    panel.hidePanel();
+    await settle();
+
+    expect(overlay.shown.menu).toBeNull();
+  });
+
+  it('opens the panel of the plugin that was chosen', async () => {
+    usePlugins().state.uiPluginsEnabled = true;
+    for (const [pluginId, title] of [['acme-board', 'Acme Board'], ['acme-notes', 'Acme Notes']] as const) {
+      const panels = [{ id: 'main', title }];
+      attachUiPluginPort({ pluginId, displayName: title, manifest: { panels } }, { postMessage() {}, addEventListener() {}, removeEventListener() {}, start() {}, close() {} } as never);
+    }
+    await mount();
+    await openFiles('a.ts');
+
+    await click(plus());
+    expect(overlay.labels().slice(-2)).toEqual(['Acme Board', 'Acme Notes']);
+    await overlay.pick('Acme Notes');
+
+    expect(tabNames()).toEqual(['a.ts', 'Acme Notes']);
+    expect(selected()).toEqual(['Acme Notes']);
+  });
+
+  it.each([
+    { label: 'Changes', page: 'changes page' },
+    { label: 'Files', page: 'files page' },
+    { label: 'Inspector', page: 'inspector page' },
+  ])('"$label" shows that page', async ({ label, page }) => {
+    setDebugModeEnabled(true);
+    await mount();
+    await openFiles('a.ts');
+
+    await click(plus());
+    await overlay.pick(label);
+
+    expect(tabNames()).toEqual(['a.ts', label]);
+    expect(screen.getByRole('region', { name: page })).toBeTruthy();
+    expect(client.openSideChatOn).not.toHaveBeenCalled();
+  });
+
+  it('opens a side chat behind the tab the reader is on when they carried on meanwhile', async () => {
+    const ready = deferred();
+    client.openSideChatOn.mockImplementationOnce(async () => {
+      await ready.promise;
+      return { target: { agentId: 'side-1', seq: 1 }, sent: false };
+    });
+    await mount();
+    await openFiles('a.ts');
+    const message = screen.getByRole('textbox', { name: 'Message' });
+
+    await click(plus());
+    await overlay.pick('Side Chat');
+    message.focus();
+    press(message, 'h');
+    ready.resolve();
+    await settle();
+
+    expect(tabNames()).toEqual(['a.ts', 'Side Chat']);
+    expect(selected()).toEqual(['a.ts']);
+    expect(focused()).toBe('Message');
+  });
 });
 
 const browserId = (index: number) => (panel.panelTabs.value[index]!.payload as BrowserTabPayload).browserId;
@@ -678,10 +814,85 @@ describe('the empty panel', () => {
     expect(focused()).toBe('Side chat question');
   });
 
+  it('puts the keyboard on the terminal of a project that has no session yet, even if Enter was held down', async () => {
+    client.activeSessionId.value = null;
+    const started = deferred();
+    onOpenTerm = vi.fn(async () => {
+      await started.promise;
+      await openTerminal();
+    });
+    await mount();
+    panel.showPanel();
+    await settle();
+
+    await click(within(launcher()).getByRole('button', { name: containing('Terminal') }));
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true }));
+    started.resolve();
+    await vi.waitFor(() => expect(tabNames()).toEqual(['zsh']));
+    await settle();
+
+    expect(focused()).toBe('zsh');
+  });
+
   it.each([
+    { what: 'terminal', name: 'Terminal' },
+    { what: 'side chat', name: 'Side Chat' },
+  ])('leaves the keyboard alone when another session came to the front before the $what was ready', async ({ name }) => {
+    client.activeSessionId.value = 'session-b';
+    client.sideChatTargetsOfSession = (session: string) => (session === 'session-b' ? [{ agentId: 'side-1', seq: 1 }] : []);
+    const ready = deferred();
+    onOpenTerm = vi.fn(() => ready.promise);
+    await mount();
+    await panel.openSideChatTab();
+    client.activeSessionId.value = 'session-a';
+    await settle();
+    panel.showPanel();
+    await settle();
+    client.openSideChatOn.mockImplementationOnce(async () => {
+      await ready.promise;
+      return { target: { agentId: 'side-a', seq: 2 }, sent: false };
+    });
+
+    await click(within(launcher()).getByRole('button', { name: containing(name) }));
+    client.activeSessionId.value = 'session-b';
+    await settle();
+    screen.getByRole('textbox', { name: 'Message' }).focus();
+    ready.resolve();
+    await settle();
+
+    expect(tabNames()[0]).toBe('Side Chat');
+    expect(focused()).toBe('Message');
+  });
+
+  const userActions = [
     { when: 'clicked elsewhere', act: (message: HTMLElement) => message.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })) },
     { when: 'started typing', act: (message: HTMLElement) => press(message, 'h') },
-  ])('does not take the keyboard from a reader who has $when while the terminal started', async ({ act }) => {
+    { when: 'switched to another window', act: () => window.dispatchEvent(new Event('blur')) },
+    { when: 'covered the app', act: () => document.dispatchEvent(new Event('visibilitychange')) },
+  ];
+
+  it.each(userActions)('shows a copied page at once although the reader $when, long after a terminal was opened here', async ({ act }) => {
+    const copied = deferred<BrowserState>();
+    await mount();
+    panel.showPanel();
+    await settle();
+    await click(within(launcher()).getByRole('button', { name: containing('Terminal') }));
+    await vi.waitFor(() => expect(tabNames()).toEqual(['zsh']));
+    panel.openTab('browser', { browserId: 'guide', title: 'Guide' } satisfies BrowserTabPayload);
+    await settle();
+    host.browserClone.mockReturnValueOnce(copied.promise);
+
+    await rightClick('Guide');
+    await overlay.pick('Duplicate tab');
+    act(screen.getByRole('textbox', { name: 'Message' }));
+    copied.resolve(pageState({ title: 'Guide copy' }));
+    await settle();
+
+    expect(tabNames()).toEqual(['zsh', 'Guide', 'Guide copy']);
+    expect(selected()).toEqual(['Guide copy']);
+  });
+
+  it.each(userActions)('does not take the keyboard from a reader who has $when while the terminal started', async ({ act }) => {
     const started = deferred();
     onOpenTerm = vi.fn(async () => {
       await started.promise;
@@ -742,6 +953,49 @@ describe('a browser tab', () => {
       'New tab to the right', 'Reload', 'Duplicate tab', 'Rename tab', 'Copy URL', 'Open in external browser', 'Mute tab',
       'Fork session', 'Close tab', 'Close other tabs', 'Close tabs to the right',
     ]);
+  });
+
+  it('offers to close other tabs only where there are some', async () => {
+    await mount();
+    await openBrowser('Guide');
+    await rightClick('Guide');
+    expect(overlay.disabled()).toEqual(['Close other tabs', 'Close tabs to the right']);
+
+    await openBrowser('News');
+    await rightClick('News');
+    expect(overlay.disabled()).toEqual(['Close tabs to the right']);
+    await rightClick('Guide');
+    expect(overlay.disabled()).toEqual([]);
+  });
+
+  it('returns to the tab when its menu is left with Escape and keeps the page that is shown', async () => {
+    await mount();
+    await openBrowser('Guide');
+    await openBrowser('News');
+    screen.getByRole('textbox', { name: 'Message' }).focus();
+
+    await rightClick('Guide');
+    await overlay.leave('escape');
+    await vi.waitFor(() => expect(focused()).toBe('Guide'));
+    press(document.activeElement!, 'Home');
+    await settle();
+
+    expect(selected()).toEqual(['News']);
+    expect(overlay.shown.menu).toBeNull();
+  });
+
+  it('does nothing when the tab went away while its menu was open', async () => {
+    await mount();
+    await openBrowser('Guide');
+    await openBrowser('News');
+    await rightClick('Guide');
+    panel.closeTab(panel.panelTabs.value[0]!.id);
+    await settle();
+
+    await overlay.pick('Reload');
+
+    expect(tabNames()).toEqual(['News']);
+    expect(warningsStore().warnings).toEqual([]);
   });
 
   it('keeps a name the reader gave it until that name is cleared', async () => {
@@ -837,10 +1091,12 @@ describe('a browser tab', () => {
     await rightClick('Guide');
     await overlay.pick('Duplicate tab');
 
-    expect(tabNames()).toEqual(['Guide', 'Guide', 'a.ts']);
+    expect(tabNames()).toEqual(['Guide', 'Guide copy', 'a.ts']);
     expect(host.browserClone).toHaveBeenCalledExactlyOnceWith(browserId(0), browserId(1));
     expect(browserId(1)).not.toBe(browserId(0));
     expect(panel.activeTabId.value).toBe(panel.panelTabs.value[1]!.id);
+    await rightClick('Guide copy');
+    expect(overlay.disabled()).toEqual([]);
   });
 
   it('leaves the reader where they went while the copy was made', async () => {
@@ -890,6 +1146,7 @@ describe('a browser tab', () => {
     await overlay.pick('Fork session');
 
     expect(selected()).toEqual(['Guide']);
+    expect(tabNames()).toEqual(['Guide', 'News']);
     expect(client.forkSession).toHaveBeenCalledExactlyOnceWith('session-a');
   });
 
@@ -910,6 +1167,21 @@ describe('a browser tab', () => {
     expect(tabNames()).toEqual(left);
     expect(selected()).toEqual([now]);
     expect(focused()).toBe(now);
+  });
+
+  it('leaves the keyboard on the tab whose menu closed the ones to its right', async () => {
+    await mount();
+    await openBrowser('Guide');
+    await openBrowser('News');
+    await openFiles('c.ts');
+    await click(tab('Guide'));
+
+    await rightClick('News');
+    await overlay.pick('Close tabs to the right');
+
+    expect(tabNames()).toEqual(['Guide', 'News']);
+    expect(selected()).toEqual(['Guide']);
+    expect(focused()).toBe('News');
   });
 
   it('says so when the browser refuses an action', async () => {
@@ -962,6 +1234,14 @@ describe('a browser tab', () => {
     expect(await view.browserShortcut('new-tab')).toBe(true);
     await settle();
     expect(tabNames()).toEqual(['Guide', 'News', 'a.ts', 'Browser']);
+  });
+
+  it('leaves its shortcuts to the web browser when the app runs inside one', async () => {
+    await mount({ desktop: false });
+    await openFiles('a.ts');
+    expect(await view.browserShortcut('new-tab')).toBe(false);
+    expect(await view.browserShortcut('reload')).toBe(false);
+    expect(panel.panelTabs.value.map(item => item.type)).toEqual(['file']);
   });
 
   it('opens a link from the conversation in a tab of its own', async () => {
