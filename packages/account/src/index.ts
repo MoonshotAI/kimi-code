@@ -191,39 +191,6 @@ export type {
 } from './managed-tools';
 
 export {
-  FEEDBACK_PRESIGN_TIMEOUT_MS,
-  FEEDBACK_REQUEST_TIMEOUT_MS,
-  feedbackActionUrl,
-  fetchSubmitFeedback,
-  fetchUpdateFeedback,
-  kimiCodeFeedbackUrl,
-} from './managed-feedback';
-export type {
-  FeedbackAction,
-  FetchSubmitFeedbackError,
-  FetchSubmitFeedbackOk,
-  FetchSubmitFeedbackResult,
-  SubmitFeedbackBody,
-  UpdateFeedbackBody,
-} from './managed-feedback';
-
-export {
-  FEEDBACK_COMPLETE_TIMEOUT_MS,
-  fetchCompleteFeedbackUpload,
-  fetchCreateFeedbackUploadUrl,
-  kimiCodeFeedbackUploadCompleteUrl,
-  kimiCodeFeedbackUploadUrl,
-} from './managed-feedback-upload';
-export type {
-  CompleteFeedbackUploadBody,
-  CreateFeedbackUploadUrlBody,
-  CreateFeedbackUploadUrlResponse,
-  FetchCompleteFeedbackUploadResult,
-  FetchCreateFeedbackUploadUrlResult,
-  FetchFeedbackUploadError,
-} from './managed-feedback-upload';
-
-export {
   applyOpenPlatformConfig,
   capabilitiesForModel,
   fetchOpenPlatformModels,

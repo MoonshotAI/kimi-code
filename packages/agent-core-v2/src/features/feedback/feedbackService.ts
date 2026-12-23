@@ -7,14 +7,11 @@ import { pipeline } from 'node:stream/promises';
 
 import {
   apiKeyEnvMissingMessage,
-  fetchCompleteFeedbackUpload,
-  fetchCreateFeedbackUploadUrl,
-  fetchSubmitFeedback,
   KIMI_CODE_PROVIDER_NAME,
-  kimiCodeFeedbackUrl,
   resolveKimiCodeRuntimeAuth,
-  type SubmitFeedbackBody,
 } from '@moonshot-ai/kimi-code-account';
+import { fetchCompleteFeedbackUpload, fetchCreateFeedbackUploadUrl } from './feedbackUploadClient';
+import { fetchSubmitFeedback, kimiCodeFeedbackUrl, type SubmitFeedbackBody } from './feedbackClient';
 import { ILogService } from '#/_base/log/log';
 import { IOAuthService } from '#/features/auth/auth';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';

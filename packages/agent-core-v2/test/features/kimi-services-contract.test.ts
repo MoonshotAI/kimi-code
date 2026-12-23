@@ -4,15 +4,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   applyManagedKimiCodeConfig,
   fetchChatTitle,
-  fetchCompleteFeedbackUpload,
-  fetchCreateFeedbackUploadUrl,
   fetchManagedAccountProfile,
   fetchManagedKimiCodeModels,
   fetchManagedUsage,
   fetchManagedUserInfo,
-  fetchSubmitFeedback,
-  fetchUpdateFeedback,
-  kimiCodeFeedbackUrl,
   kimiCodeToolsUrl,
   pollDeviceToken,
   refreshAccessToken,
@@ -20,6 +15,15 @@ import {
   type ManagedKimiConfigShape,
   type OAuthFlowConfig,
 } from '@moonshot-ai/kimi-code-account';
+import {
+  fetchCompleteFeedbackUpload,
+  fetchCreateFeedbackUploadUrl,
+} from '#/features/feedback/feedbackUploadClient';
+import {
+  fetchSubmitFeedback,
+  fetchUpdateFeedback,
+  kimiCodeFeedbackUrl,
+} from '#/features/feedback/feedbackClient';
 
 const ACCESS_TOKEN = 'contract-token';
 
