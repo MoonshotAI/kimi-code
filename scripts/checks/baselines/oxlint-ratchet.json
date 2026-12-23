@@ -205,7 +205,6 @@
     "apps/desktop/src/main/browser/browser-view.ts": 2,
     "apps/desktop/src/main/ipc/handlers/browserIpc.ts": 3,
     "apps/desktop/src/renderer/App.vue": 6,
-    "apps/desktop/src/renderer/client/client/boot.ts": 1,
     "apps/desktop/src/renderer/client/client/useModelProviderState.ts": 1,
     "apps/desktop/src/renderer/client/client/useSideChat.ts": 2,
     "apps/desktop/src/renderer/client/composables/useComposerDraft.ts": 1,

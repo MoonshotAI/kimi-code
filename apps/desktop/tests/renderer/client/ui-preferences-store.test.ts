@@ -1,11 +1,16 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { applyUiPreferenceOp, type UiPreferenceOperation } from '@moonshot-ai/kimi-code-product/ui-preferences';
 import { DaemonApiError, DaemonNetworkError } from '../../../src/renderer/core/api';
 import {
+  loadPinnedOrder,
   loadRunningSendMode,
   loadSidebarViewMode,
+  loadWorkspaceRecencyFloor,
+  savePinnedOrder,
   savePinnedSessions,
   saveRunningSendMode,
+  saveWorkspaceRecencyFloor,
   STORAGE_KEYS,
   UI_PREFERENCE_KEYS,
   uiPreferences,
@@ -13,16 +18,10 @@ import {
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
 import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
-import { uiPreferencesStore } from '../../../src/renderer/client/stores/uiPreferences';
+import { setUiPreferencesHooks, uiPreferencesStore } from '../../../src/renderer/client/stores/uiPreferences';
 
 const SERVER = 'http://127.0.0.1:58627';
 const PINNED = UI_PREFERENCE_KEYS.sidebarPinnedSessions;
-
-interface Op {
-  readonly op: string;
-  readonly key: string;
-  readonly value?: unknown;
-}
 
 function fakeServer(initial: Record<string, unknown> = {}) {
   const state = { revision: 0, values: { ...initial } };
@@ -35,12 +34,25 @@ function fakeServer(initial: Record<string, unknown> = {}) {
       state.revision += 1;
       return { revision: state.revision, imported: Object.keys(incoming), skipped: [] };
     }),
-    patchUiPreferences: vi.fn(async (ops: readonly Op[]) => {
+    patchUiPreferences: vi.fn(async (ops: readonly UiPreferenceOperation[]) => {
+      if (ops.length > 200) {
+        throw new DaemonApiError({
+          code: 40001,
+          msg: 'ops: Too big: expected array to have <=200 items',
+          requestId: 'req-ops-limit',
+        });
+      }
       const changed: Record<string, unknown> = {};
       for (const op of ops) {
-        const current = (state.values[op.key] as unknown[] | undefined) ?? [];
-        state.values[op.key] = op.op === 'add' ? [...current, op.value] : op.value;
-        changed[op.key] = state.values[op.key];
+        const applied = applyUiPreferenceOp(state.values[op.key], op);
+        if (!applied.ok) continue;
+        if (applied.value === undefined) {
+          delete state.values[op.key];
+          changed[op.key] = null;
+        } else {
+          state.values[op.key] = applied.value;
+          changed[op.key] = applied.value;
+        }
       }
       state.revision += 1;
       return { revision: state.revision, changed };
@@ -68,6 +80,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setUiPreferencesHooks(null);
   vi.useRealTimers();
   resetClientApi();
 });
@@ -272,5 +285,84 @@ describe('UI preferences store', () => {
 
     expect(loadRunningSendMode()).toBe('queue');
     expect(state.values[UI_PREFERENCE_KEYS.composerRunningSendMode]).toBe('queue');
+  });
+
+  it('splits 206 queued operations from stale pin cleanup into 200-item batches without failing', async () => {
+    const pushOperationFailure = vi.fn();
+    setUiPreferencesHooks({ pushOperationFailure });
+    const staleIds = Array.from({ length: 205 }, (_, i) => `stale-${i}`);
+    const initialOrder = staleIds.map((id) => `session:${id}`);
+    const { api, state } = fakeServer({
+      [PINNED]: staleIds,
+      [UI_PREFERENCE_KEYS.sidebarPinnedOrder]: initialOrder,
+    });
+    state.revision = 1;
+    await uiPreferencesStore().refresh();
+
+    let releaseSnapshot!: () => void;
+    api.getUiPreferences.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          releaseSnapshot = () => resolve({ revision: state.revision, values: { ...state.values } });
+        }),
+    );
+    const pendingRefresh = uiPreferencesStore().refresh();
+    for (let i = 0; i < staleIds.length; i++) {
+      const remaining = staleIds.slice(i + 1);
+      savePinnedOrder(remaining.map((id) => `session:${id}`));
+      savePinnedSessions(remaining);
+    }
+    releaseSnapshot();
+    await pendingRefresh;
+    await vi.waitFor(() => expect(uiPreferences.hasQueued()).toBe(false));
+
+    expect(pushOperationFailure).not.toHaveBeenCalled();
+    expect(api.patchUiPreferences).toHaveBeenCalledTimes(2);
+    expect(api.patchUiPreferences.mock.calls[0]?.[0]).toHaveLength(200);
+    expect(api.patchUiPreferences.mock.calls[1]?.[0]).toHaveLength(6);
+    expect(state.values[PINNED]).toEqual([]);
+    expect(state.values[UI_PREFERENCE_KEYS.sidebarPinnedOrder]).toEqual([]);
+    expect(loadPinnedOrder()).toEqual([]);
+  });
+
+  it('flushes 450 distinct incremental operations across three sequential batches and survives mid-flight disconnect', async () => {
+    const pushOperationFailure = vi.fn();
+    setUiPreferencesHooks({ pushOperationFailure });
+    const { api, state } = fakeServer({ [PINNED]: [], [UI_PREFERENCE_KEYS.sidebarWorkspaceRecencyFloor]: {} });
+    state.revision = 1;
+    await uiPreferencesStore().refresh();
+
+    let callCount = 0;
+    const baseImpl = api.patchUiPreferences.getMockImplementation()!;
+    api.patchUiPreferences.mockImplementation(async (ops) => {
+      callCount += 1;
+      if (callCount === 2) throw unreachable();
+      return baseImpl(ops);
+    });
+
+    const pinned: string[] = [];
+    for (let i = 0; i < 225; i++) {
+      pinned.push(`pin-${i}`);
+      savePinnedSessions(pinned);
+    }
+    const floor: Record<string, number> = {};
+    for (let i = 0; i < 225; i++) {
+      floor[`ws-${i}`] = i + 1;
+      saveWorkspaceRecencyFloor(floor);
+    }
+
+    await vi.waitFor(() => expect(api.patchUiPreferences).toHaveBeenCalledTimes(2));
+    expect(pushOperationFailure).not.toHaveBeenCalled();
+    expect(uiPreferences.hasQueued()).toBe(true);
+    expect((state.values[PINNED] as string[]).length).toBe(200);
+
+    await uiPreferencesStore().refresh();
+    await vi.waitFor(() => expect(uiPreferences.hasQueued()).toBe(false));
+
+    expect(pushOperationFailure).not.toHaveBeenCalled();
+    expect(api.patchUiPreferences).toHaveBeenCalledTimes(4);
+    expect(api.patchUiPreferences.mock.calls.map((call) => call[0].length)).toEqual([200, 200, 200, 50]);
+    expect(state.values[PINNED]).toEqual(pinned);
+    expect(loadWorkspaceRecencyFloor()).toEqual(floor);
   });
 });

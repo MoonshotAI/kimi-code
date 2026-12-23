@@ -1,8 +1,19 @@
 import { getClientApi } from './api';
 import { ref } from 'vue';
 import type { ReadRequestOptions } from '../../core/api';
-import type { BootStage } from '../../core/lib';
-import { hasDesktopBridge, logError, logInfo, logWarn, mainViewFromLocation, readPluginPageFromLocation, readSessionIdFromLocation } from '../../core/lib';
+import {
+  followUiPreferences,
+  hasDesktopBridge,
+  loadPinnedSessions,
+  logError,
+  logInfo,
+  logWarn,
+  mainViewFromLocation,
+  readPluginPageFromLocation,
+  readSessionIdFromLocation,
+  UI_PREFERENCE_KEYS,
+  type BootStage,
+} from '../../core/lib';
 import {
   activePluginPageKey,
   checkPluginPageAvailability,
@@ -26,7 +37,6 @@ import type { UseModelProviderState } from './useModelProviderState';
 import type { UseSessionSelection } from './sessionSelection';
 import { routeLocation } from './sessionRoute';
 import { resetObservationScopes } from './observationScope';
-import { followUiPreferences, loadPinnedSessions, UI_PREFERENCE_KEYS } from '../../core/lib';
 import { sessionShellStore } from '../stores/sessionShell';
 
 const FIRST_LOAD_AUTH_RETRY_MS = 2000;
@@ -126,13 +136,46 @@ export function createWorkspaceBoot(deps: WorkspaceBootDeps) {
 
   let controller: AbortController | undefined;
   let loadGeneration = 0;
+  const inFlightBackfillById = new Map<string, AbortSignal>();
+  const stalePinnedIds = new Set<string>();
+  let pendingStaleUnpins: { signal: AbortSignal; ids: string[] } | undefined;
+
+  function queueStaleUnpin(id: string, signal: AbortSignal): void {
+    if (signal.aborted) return;
+    if (pendingStaleUnpins === undefined || pendingStaleUnpins.signal !== signal) {
+      const batch = { signal, ids: [id] };
+      pendingStaleUnpins = batch;
+      queueMicrotask(() => {
+        if (pendingStaleUnpins === batch) pendingStaleUnpins = undefined;
+        if (!batch.signal.aborted && batch.ids.length > 0) deps.unpinSessions(batch.ids);
+      });
+      return;
+    }
+    if (!pendingStaleUnpins.ids.includes(id)) pendingStaleUnpins.ids.push(id);
+  }
 
   function backfillPinnedSessions(options: ReadRequestOptions & { signal: AbortSignal }): void {
-    for (const id of loadPinnedSessions()) {
-      if (sessionsStore().sessions.some((s) => s.id === id)) continue;
+    if (options.signal.aborted) return;
+    const loadedIds = new Set(sessionsStore().sessions.map((s) => s.id));
+    const pinnedIds = loadPinnedSessions();
+    const pinnedSet = new Set(pinnedIds);
+    for (const id of stalePinnedIds) {
+      if (!pinnedSet.has(id) || loadedIds.has(id)) stalePinnedIds.delete(id);
+    }
+    for (const id of pinnedIds) {
+      if (loadedIds.has(id) || stalePinnedIds.has(id)) continue;
+      const activeSignal = inFlightBackfillById.get(id);
+      if (activeSignal !== undefined && !activeSignal.aborted) continue;
+      inFlightBackfillById.set(id, options.signal);
       void deps.sessionSelection.backfillPinnedSession(id, options).then((outcome) => {
-        if (!options.signal.aborted && outcome === 'stale') deps.unpinSessions([id]);
-      }).catch(() => {});
+        if (options.signal.aborted) return;
+        if (outcome === 'stale') {
+          stalePinnedIds.add(id);
+          queueStaleUnpin(id, options.signal);
+        }
+      }).catch(() => {}).finally(() => {
+        if (inFlightBackfillById.get(id) === options.signal) inFlightBackfillById.delete(id);
+      });
     }
   }
 
@@ -143,6 +186,9 @@ export function createWorkspaceBoot(deps: WorkspaceBootDeps) {
   function cancel(): void {
     controller?.abort();
     controller = undefined;
+    inFlightBackfillById.clear();
+    stalePinnedIds.clear();
+    pendingStaleUnpins = undefined;
     sessionListStore().cancelBackgroundReads();
     resetObservationScopes();
     sessionShellStore().loading = false;
