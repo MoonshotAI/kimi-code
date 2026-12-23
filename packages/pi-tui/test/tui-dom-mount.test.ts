@@ -505,7 +505,7 @@ describe("TuiDomScreen scroll content lines", () => {
 	before(() => setCapabilities({ images: null, trueColor: true, hyperlinks: true }));
 	after(() => resetCapabilitiesCache());
 
-	it("builds the lines of scroll content only when something reads them", async () => {
+	it("never renders a mounted tree as lines, not even for a prompt key", async () => {
 		const mounted = new Mounted("first", "second", "third", "fourth");
 		mounted.box.append(new TextCanvas("first", "second"), new TextCanvas("third", "fourth"));
 		const status = new Lines("status");
@@ -525,36 +525,12 @@ describe("TuiDomScreen scroll content lines", () => {
 		assert.deepStrictEqual(tui.screen(), ["status 2", "third", "fourth"]);
 		status.setLines("status 3");
 		assert.deepStrictEqual(await tui.draw(), ["status 3", "third", "fourth"]);
-		assert.strictEqual(mounted.renders, 0);
 
 		tui.terminal.sendInput("\x1b[1;6A");
 		await tui.flush();
-		assert.ok(mounted.renders > 0);
-		const renders = mounted.renders;
 		status.setLines("status 4");
 		await tui.draw();
-		assert.strictEqual(mounted.renders, renders);
-		tui.stop();
-	});
-
-	it("jumps to the prompts that a mounted tree marks in its lines, at the rows where it paints them", async () => {
-		const turns = [["> one", "a", "b"], ["> two", "c"], ["> three", "d", "e", "f"]];
-		const mounted = new Mounted(...turns.flatMap(([prompt, ...answer]) => [`\x1b]133;A\x07${prompt}`, ...answer]));
-		mounted.box.append(...turns.map((turn) => new TextCanvas(...turn)));
-		const content = new VStack([new Text("header", 0, 0), { component: mounted, basis: "auto" }]);
-		const tui = new TestTui(20, 3);
-		await tui.start();
-		tui.host.setLayoutRoot(new ScrollView(content, { follow: "end", primary: true, scrollbar: "hidden" }));
-		assert.deepStrictEqual(await tui.draw(), ["d", "e", "f"]);
-		const jump = async (key: string) => {
-			tui.terminal.sendInput(key);
-			await tui.flush();
-			return tui.screen();
-		};
-		assert.deepStrictEqual(await jump("\x1b[1;6A"), ["> three", "d", "e"]);
-		assert.deepStrictEqual(await jump("\x1b[1;6A"), ["> two", "c", "> three"]);
-		assert.deepStrictEqual(await jump("\x1b[1;6A"), ["> one", "a", "b"]);
-		assert.deepStrictEqual(await jump("\x1b[1;6B"), ["> two", "c", "> three"]);
+		assert.strictEqual(mounted.renders, 0);
 		tui.stop();
 	});
 

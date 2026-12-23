@@ -167,21 +167,22 @@ class FrameCache<T> {
  *
  * The component tree the TUI itself holds - the layout root, or its children inside a scrolling viewport - is
  * projected onto elements of the document, which lay it out into the frame TuiAltScreen lays out for the same tree.
- * Everything else works as in TuiAltScreen, on that frame, except text selection and search. Selection selects the
- * text of the elements, as a browser selects the text of a page, and of a dialog. Search finds matches in the text of
- * the elements in the primary scroll view and highlights them where the elements show that text, and its box is an
- * element of the top layer, above all else there. Each frame paints the rows of the components, then the document's
- * own elements over them and the search highlights on their text, then the scroll bars and selection, then the
- * jump-to-end label and overlays, then the document's top layer, with the selection in a dialog right over the
- * dialog, and the flash messages over all of them. Pointer events go to the element under the pointer: in the top
- * layer first; then the root under an overlay, the scrolling element under the jump-to-end label, and a scroll view's
- * element under its scroll bar, where TuiAltScreen gives the event to them; then the rest of the document. Those over
- * the rest then go on as in TuiAltScreen, unless a listener cancelled them: a press selects text and goes to the
- * components, a click opens a link, and the wheel scrolls up and down. In the top layer or not, a press on the scroll
- * bar of a view of the document drags the bar instead, unless a listener cancelled its pointerdown, and over a view
- * that scrolls sideways, the sideways wheel and the wheel with Shift held scroll it sideways. While neither an element
- * nor an overlay other than the search box has the focus, a key goes to the root first, as a browser sends it to the
- * body, and on to the focused component unless a listener cancelled it.
+ * Everything else works as in TuiAltScreen, on that frame, except text selection, search and jumping between prompts.
+ * Selection selects the text of the elements, as a browser selects the text of a page, and of a dialog. Search finds
+ * matches in the text of the elements in the primary scroll view and highlights them where the elements show that text,
+ * and its box is an element of the top layer, above all else there. Each frame paints the rows of the components, then
+ * the document's own elements over them and the search highlights on their text, then the scroll bars and selection,
+ * then the jump-to-end label and overlays, then the document's top layer, with the selection in a dialog right over the
+ * dialog, and the flash messages over all of them. Pointer events go to the element under the pointer: in the top layer
+ * first; then the root under an overlay, the scrolling element under the jump-to-end label, and a scroll view's element
+ * under its scroll bar, where TuiAltScreen gives the event to them; then the rest of the document. Those over the rest
+ * then go on as in TuiAltScreen, unless a listener cancelled them: a press selects text and goes to the components, a
+ * click opens a link, and the wheel scrolls up and down. In the top layer or not, a press on the scroll bar of a view
+ * of the document drags the bar instead, unless a listener cancelled its pointerdown, and over a view that scrolls
+ * sideways, the sideways wheel and the wheel with Shift held scroll it sideways. The keys that jump between prompts in
+ * TuiAltScreen go on to the document instead, and while neither an element nor an overlay other than the search box
+ * has the focus, a key goes to the root first, as a browser sends it to the body, and on to the focused component
+ * unless a listener cancelled it.
  */
 export class TuiDomScreen extends AltScreenTuiBase {
 	readonly document: TuiDocument;
@@ -348,6 +349,10 @@ export class TuiDomScreen extends AltScreenTuiBase {
 
 	protected override handlesSearchCloseInKeyboardPipeline(): boolean {
 		return true;
+	}
+
+	protected override jumpsBetweenPrompts(): boolean {
+		return false;
 	}
 
 	protected override shouldDeferViewportInput(): boolean {
