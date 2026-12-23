@@ -122,13 +122,13 @@ describe('QuestionCard multi-select answers', () => {
         await nextTick();
       },
       async typeOther(text: string) {
-        const box = card.querySelector<HTMLInputElement>('input[type="text"]')!;
+        const box = card.querySelector<HTMLInputElement | HTMLTextAreaElement>('.other-input')!;
         box.focus();
         box.value = text;
         box.dispatchEvent(new Event('input', { bubbles: true }));
         await nextTick();
       },
-      typed: () => card.querySelector<HTMLInputElement>('input[type="text"]')!.value,
+      typed: () => card.querySelector<HTMLInputElement | HTMLTextAreaElement>('.other-input')!.value,
       submitted() {
         card.querySelector<HTMLButtonElement>('button.qmain')!.click();
         expect(onAnswer).toHaveBeenCalledOnce();

@@ -293,7 +293,7 @@ function regionsBack(regions: Map<string, Region>, sample: PageSample): string |
   let found: string | undefined;
   const situation = situationOf(sample);
   for (const [name, region] of regions) {
-    if (region.situation !== situation || (name === 'input' && asksUser(sample))) regions.delete(name);
+    if (region.situation !== situation || (name === 'input' && asksUser(sample)) || (name === 'header' && sample.size === 0)) regions.delete(name);
     else if (!sample.areas.some((area) => area.name === name)) region.gone ??= sample.at;
   }
   for (const { name, texts } of sample.areas) {
