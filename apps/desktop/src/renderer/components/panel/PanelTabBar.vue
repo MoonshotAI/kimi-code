@@ -316,6 +316,7 @@ watch(() => props.tabs.map(tab => tab.id).join(','), closeContextMenu);
 const fallbackAddOpen = ref(false);
 const addBtnRef = ref<InstanceType<typeof IconButton> | null>(null);
 const addMenuRef = ref<InstanceType<typeof Menu> | null>(null);
+const addMenuStyle = ref<Record<string, string>>({});
 
 const { panels: pluginPanels } = useUiPlugins();
 const { hasValidIconUrl, markIconUrlFailed } = useFailedIconUrls();
@@ -328,7 +329,7 @@ function pickAddPlugin(entry: UiPluginPanelEntry): void {
 const addOverlayMenu = registerBrowserOverlayMenu({
   id: 'panel-tabs.add',
   width: 220,
-  placement: 'bottom-end',
+  placement: 'bottom-start',
 
   offset: 4,
   items: () => [
@@ -426,6 +427,23 @@ function onDocKeydown(e: KeyboardEvent): void {
   closeAddMenu({ refocus: true });
 }
 
+function updateAddMenuPosition(): void {
+  const bar = rootEl.value;
+  const trigger = addBtnRef.value?.el;
+  if (!bar || !trigger) return;
+  const barRect = bar.getBoundingClientRect();
+  const btnRect = trigger.getBoundingClientRect();
+  if (barRect.width <= 0) {
+    addMenuStyle.value = {};
+    return;
+  }
+  const menuWidth = addMenuRef.value?.el?.offsetWidth || 220;
+  const rawLeft = btnRect.left - barRect.left;
+  const maxLeft = Math.max(8, barRect.width - menuWidth - 8);
+  const left = Math.min(Math.max(8, rawLeft), maxLeft);
+  addMenuStyle.value = { left: `${Math.round(left)}px`, right: 'auto' };
+}
+
 function openAddMenu(initialFocus: 'none' | 'first-item' = 'none'): void {
   closeContextMenu();
   if (addOpen.value) return;
@@ -434,16 +452,18 @@ function openAddMenu(initialFocus: 'none' | 'first-item' = 'none'): void {
     addOverlayMenu.show(trigger, { initialFocus });
     return;
   }
+  updateAddMenuPosition();
   fallbackAddOpen.value = true;
   document.addEventListener('mousedown', onDocMousedown);
   window.addEventListener('keydown', onDocKeydown, true);
-  if (initialFocus === 'first-item') {
-    void nextTick(() => {
+  void nextTick(() => {
+    updateAddMenuPosition();
+    if (initialFocus === 'first-item') {
       addMenuRef.value?.el
         ?.querySelector<HTMLElement>('.ui-menu-item:not(:disabled)')
         ?.focus();
-    });
-  }
+    }
+  });
 }
 
 function openAddMenuFromKeyboard(): void {
@@ -630,24 +650,26 @@ const addMenuItems = computed(() =>
           <Icon name="close" size="sm" />
         </button>
       </div>
+      <div class="ptb-add">
+        <IconButton
+          ref="addBtnRef"
+          size="sm"
+          :label="t('panel.newTab')"
+          :tooltip="t('panel.newTab')"
+          aria-haspopup="menu"
+          :aria-expanded="addOpen"
+          @click="toggleAddMenu"
+          @keydown.down.prevent="openAddMenuFromKeyboard"
+          @keydown.up.prevent="openAddMenuFromKeyboard"
+          @focusout="onMenuFocusLeave"
+        >
+          <Icon name="plus" />
+        </IconButton>
+      </div>
       <span class="ptb-drag-fill" aria-hidden="true" />
     </div>
-    <div class="ptb-tail">
+    <div v-if="$slots['tail-leading'] || (canExpand && tabs.length > 0) || !isMobile" class="ptb-tail">
       <slot name="tail-leading" />
-      <IconButton
-        ref="addBtnRef"
-        size="sm"
-        :label="t('panel.newTab')"
-        :tooltip="t('panel.newTab')"
-        aria-haspopup="menu"
-        :aria-expanded="addOpen"
-        @click="toggleAddMenu"
-        @keydown.down.prevent="openAddMenuFromKeyboard"
-        @keydown.up.prevent="openAddMenuFromKeyboard"
-        @focusout="onMenuFocusLeave"
-      >
-        <Icon name="plus" />
-      </IconButton>
       <IconButton
         v-if="canExpand && tabs.length > 0"
         size="sm"
@@ -672,6 +694,7 @@ const addMenuItems = computed(() =>
       v-if="addOpen && !addOverlayMenu.available"
       ref="addMenuRef"
       class="panel-add-menu"
+      :style="addMenuStyle"
       @keydown="onMenuKeydown"
       @focusout="onMenuFocusLeave"
     >
@@ -747,11 +770,26 @@ const addMenuItems = computed(() =>
   align-items: center;
   gap: var(--space-05);
   padding-inline: var(--browser-permission-glow-gutter);
+  scroll-padding-right: calc(var(--icon-button-sm) + var(--space-1));
   overflow-x: auto;
   scrollbar-width: none;
 }
 .ptb-tabs::-webkit-scrollbar {
   display: none;
+}
+.ptb-add {
+  position: sticky;
+  right: 0;
+  z-index: var(--z-sticky);
+  flex: none;
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  padding-left: var(--space-05);
+  background: var(--color-bg);
+}
+.panel-tab-bar.is-drop-target .ptb-add {
+  background: var(--color-hover);
 }
 .ptb-drag-fill {
   flex: 1;
@@ -907,6 +945,9 @@ const addMenuItems = computed(() =>
   gap: var(--space-05);
   padding-left: var(--space-1);
 }
+.ptb-tail:empty {
+  display: none;
+}
 .panel-add-menu {
   position: absolute;
   top: calc(var(--panel-head-h) - var(--space-1-5));
@@ -929,6 +970,7 @@ const addMenuItems = computed(() =>
 }
 @media (hover: none), (max-width: 640px) {
   .ptb-x,
+  .ptb-add :deep(.ui-icon-button),
   .ptb-tail :deep(.ui-icon-button) {
     position: relative;
   }
@@ -937,6 +979,7 @@ const addMenuItems = computed(() =>
     position: absolute;
     inset: calc(-1 * (var(--touch-target-min) - var(--panel-tab-x-size)) / 2);
   }
+  .ptb-add :deep(.ui-icon-button)::after,
   .ptb-tail :deep(.ui-icon-button)::after {
     content: '';
     position: absolute;
