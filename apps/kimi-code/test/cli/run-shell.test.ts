@@ -1325,6 +1325,27 @@ describe('runShell', () => {
     }
   });
 
+  it('leaves out the resume instructions when nothing was said', async () => {
+    stubTuiStartup();
+    mocks.tuiGetCurrentSessionId.mockReturnValue('ses-1');
+    const stdout = captureProcessWrite('stdout');
+    const stderr = captureProcessWrite('stderr');
+    const exitSpy = mockProcessExit();
+    try {
+      await runShell(minimalCliOptions, '1.2.3-test');
+      const [tui] = mocks.kimiTuiConstructor.mock.calls[0]! as [{ onExit: () => Promise<void> }];
+
+      await expectSuccessfulExit(tui.onExit, exitSpy);
+
+      expect(stdout.text()).toBe(' Bye!\n');
+      expect(stderr.text()).toBe('');
+    } finally {
+      exitSpy.mockRestore();
+      stdout.restore();
+      stderr.restore();
+    }
+  });
+
   it('prints the opened web URL from the TUI exit handler when set', async () => {
     mocks.loadTuiConfig.mockResolvedValue({
       theme: 'dark',
