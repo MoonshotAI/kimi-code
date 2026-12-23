@@ -2,17 +2,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, h, type App, type VNode } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
-import { getIcon, type IconName } from '@moonshot-ai/app-ui/icons';
-import type { KimiWebApi } from '@moonshot-ai/app-core/api';
-import { STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
-import { conversationToTurns } from '@moonshot-ai/app-core/client';
-import type { ConversationTurn, ModelContextSnapshot } from '@moonshot-ai/app-core/conversation';
-import { initClientApi, resetClientApi, startKimiClient } from '@moonshot-ai/app-client/client';
-import { debugModeLockSource, isTraceEnabled, setDebugModeEnabled } from '@moonshot-ai/app-client/trace';
-import { useDebugContextOverlay } from '@moonshot-ai/app-client/composables';
-import { ChatPane } from '@moonshot-ai/app-components';
+import { createKimiI18n } from '../../src/renderer/i18n';
+import { IconResolverKey } from '../../src/renderer/ui';
+import { getIcon, type IconName } from '../../src/renderer/ui/icons/icons';
+import type { KimiWebApi } from '../../src/renderer/core/api';
+import { STORAGE_KEYS } from '../../src/renderer/core/lib';
+import { conversationToTurns } from '../../src/renderer/core/client';
+import type { ConversationTurn, ModelContextSnapshot } from '../../src/renderer/core/conversation';
+import { initClientApi, resetClientApi, startKimiClient } from '../../src/renderer/client/client';
+import { debugModeLockSource, isTraceEnabled, setDebugModeEnabled } from '../../src/renderer/client/lib/trace';
+import { useDebugContextOverlay } from '../../src/renderer/client/composables';
+import { ChatPane } from '../../src/renderer/features';
 
 const AT = '2026-01-01T00:00:00.000Z';
 const NOTE = '<system-reminder>Output truncated to 100 lines.</system-reminder>';
@@ -58,7 +58,8 @@ const STREAM: ConversationTurn[] = [
           finish_reason: 'tool_calls',
           usage: { input_other: 1200, output: 300, input_cache_read: 800, input_cache_creation: 0 },
           timing: { first_token_ms: 420, stream_ms: 3000 },
-          provider: 'kimi',
+          provider: 'my-gateway',
+          protocol: 'openai',
           model: 'kimi-k3',
           request_id: 'req_example_1',
         },
@@ -253,15 +254,15 @@ describe('ChatPane in debug mode', () => {
     expect(isTraceEnabled()).toBe(false);
   });
 
-  it('shows the provider, model and request id of each step below its metrics', async () => {
+  it('shows the provider, protocol, model and request id of each step below its metrics', async () => {
     const pane = mountStream();
 
     await vi.waitFor(() => expect(pane.querySelectorAll('.request-debug-line')).toHaveLength(2));
     const [metrics, identity] = [...pane.querySelectorAll('.request-debug-line')].map((line) => line.textContent);
     expect(metrics).toBe('TTFT 420ms · 100.0 tok/s · in 2k (cache 40%) · out 300 · tool_calls');
-    expect(identity).toBe('kimi/kimi-k3 · req_example_1');
+    expect(identity).toBe('my-gateway/kimi-k3 · openai · req_example_1');
     expect(pane.querySelector('.request-debug')?.getAttribute('title')).toMatch(
-      /^provider kimi\nmodel kimi-k3\nrequest_id req_example_1\n/,
+      /^provider my-gateway\nprotocol openai\nmodel kimi-k3\nrequest_id req_example_1\n/,
     );
   });
 
@@ -350,7 +351,7 @@ describe('ChatPane in debug mode', () => {
     window.history.replaceState(null, '', '/?kimi_debug=1');
     try {
       vi.resetModules();
-      const trace = await import('@moonshot-ai/app-client/trace');
+      const trace = await import('../../src/renderer/client/lib/trace');
       window.history.replaceState(null, '', '/sessions/s_debug');
       expect(trace.debugModeLockSource()).toBe('KIMI_CODE_DEBUG');
       expect(trace.isDebugModeEnabled()).toBe(true);

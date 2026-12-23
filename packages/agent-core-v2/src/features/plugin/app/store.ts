@@ -23,6 +23,7 @@ export interface InstalledRecord {
   readonly enabled: boolean;
   readonly installedAt: string;
   readonly updatedAt?: string;
+  readonly installedContentHash?: string;
   readonly originalSource?: string;
   readonly capabilities?: PluginCapabilityState;
   readonly github?: PluginGithubMetadata;

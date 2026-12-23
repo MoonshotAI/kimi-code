@@ -17,6 +17,7 @@ const OUTPUT_LOG_KEY = 'output.log';
 const MAX_RECENT_FAILURES = 64;
 const MAX_ERROR_CHARS = 1024;
 const textDecoder = new TextDecoder();
+const textEncoder = new TextEncoder();
 
 export interface AgentTaskPersistenceRoot {
   readonly dir: string;
@@ -273,6 +274,13 @@ export class AgentTaskPersistence {
       }
       const persisted = await this.readTaskOutputData(taskId);
       if (persisted !== undefined) await this.mirrorOutput(taskId, persisted, target);
+    });
+  }
+
+  async writeTaskOutput(taskId: string, text: string): Promise<string> {
+    return this.serializeOutput(taskId, async () => {
+      await this.bytes.write(this.taskOutputScope(taskId), OUTPUT_LOG_KEY, textEncoder.encode(text), { atomic: true });
+      return this.taskOutputFileAt(taskId, this.primaryRoot());
     });
   }
 

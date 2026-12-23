@@ -67,13 +67,14 @@ function rerunCase(failure, { repeats, timeout, runCase }) {
 }
 
 export function rerunFailures({ results, runCase, save, now = Date.now, repeats = REPEATS, most = MOST, budget = BUDGET }) {
-  const chosen = Math.min(most, results.failures.length);
+  const isScenario = index => results.failures[index].file?.startsWith('scenarios/') === true;
+  const chosen = [...results.failures.keys()].toSorted((a, b) => isScenario(b) - isScenario(a)).slice(0, most);
   const deadline = now() + budget;
-  const failures = results.failures.map((failure, index) => (index < chosen ? { ...failure, rerun: { failed: 0, passed: 0, unfinished: repeats } } : failure));
+  const failures = results.failures.map((failure, index) => (chosen.includes(index) ? { ...failure, rerun: { failed: 0, passed: 0, unfinished: repeats } } : failure));
   const current = { ...results, rerun: { repeats, most }, failures };
   save(current);
-  for (let index = 0; index < chosen; index += 1) {
-    const timeout = Math.floor((deadline - now()) / (chosen - index));
+  for (const [turn, index] of chosen.entries()) {
+    const timeout = Math.floor((deadline - now()) / (chosen.length - turn));
     if (timeout <= 0) break;
     failures[index].rerun = rerunCase(failures[index], { repeats, timeout, runCase });
     save(current);
@@ -120,7 +121,7 @@ function main() {
   }
   const save = current => writeFileSync(path, `${JSON.stringify(current, null, 2)}\n`);
   const rerun = rerunFailures({ results, runCase: playwrightRun, save });
-  console.log(`Reran the first ${Math.min(MOST, results.failures.length)} failed cases up to ${REPEATS} times each on this commit:`);
+  console.log(`Reran ${Math.min(MOST, results.failures.length)} failed cases, scenarios first, up to ${REPEATS} times each on this commit:`);
   for (const failure of rerun.failures) console.log(`- ${outcomeLine(failure)}`);
 }
 

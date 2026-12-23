@@ -51,7 +51,7 @@ void test('protocol directory rejects fastify and node imports even before they 
 
 void test('browser and SDK consumers may only import kap-server types and keep it out of runtime dependencies', () => {
   const findings = checkTypeOnlyConsumers({
-    files: ['packages/app-core/src/api/daemon/wire.ts', 'packages/klient/src/contract/good.ts'],
+    files: ['apps/desktop/src/renderer/core/api/daemon/wire.ts', 'packages/klient/src/contract/good.ts'],
     readText: (file) =>
       file.includes('wire.ts')
         ? "export * from '@moonshot-ai/kap-server/contract';"

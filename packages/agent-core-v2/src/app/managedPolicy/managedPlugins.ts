@@ -65,9 +65,10 @@ function collectTreePaths(root: string): string[] {
   return [root, ...names.toSorted().flatMap((name) => collectTreePaths(join(root, name)))];
 }
 
-function toArray(value: string | readonly string[] | undefined): readonly string[] {
+function toPathArray(value: string | readonly unknown[] | undefined): readonly string[] {
   if (value === undefined) return [];
-  return typeof value === 'string' ? [value] : value;
+  if (typeof value === 'string') return [value];
+  return value.filter((item): item is string => typeof item === 'string');
 }
 
 function resolveContainedPath(input: {
@@ -112,7 +113,7 @@ function validateManifestPaths(
   manifest: PluginManifestFile,
 ): void {
   for (const field of ['skills', 'agents'] as const) {
-    for (const entry of toArray(manifest[field])) {
+    for (const entry of toPathArray(manifest[field])) {
       resolveContainedPath({
         pluginRoot,
         pluginRootReal,
@@ -123,7 +124,7 @@ function validateManifestPaths(
       });
     }
   }
-  for (const entry of toArray(manifest.commands)) {
+  for (const entry of toPathArray(manifest.commands)) {
     resolveContainedPath({
       pluginRoot,
       pluginRootReal,
@@ -131,6 +132,16 @@ function validateManifestPaths(
       field: 'commands',
       value: entry,
       expect: 'any',
+    });
+  }
+  if (manifest.main !== undefined) {
+    resolveContainedPath({
+      pluginRoot,
+      pluginRootReal,
+      manifestPath,
+      field: 'main',
+      value: manifest.main,
+      expect: 'file',
     });
   }
   if (manifest.interface?.locales !== undefined) {

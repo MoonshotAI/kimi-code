@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, h, nextTick, type App } from 'vue';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
+import { createKimiI18n } from '../../src/renderer/i18n';
+import { IconResolverKey } from '../../src/renderer/ui';
 
 const confirmMock = vi.fn().mockResolvedValue(true);
 
-vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/composables')>();
+vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/client/composables')>();
   return { ...actual, useConfirmDialog: () => ({ confirm: confirmMock }) };
 });
 
@@ -375,7 +375,7 @@ describe('DebugMenu capsule with PR preview and custom backend environment', () 
       saveRuntimeEnvironment: vi.fn(),
     };
 
-    const { IconResolverKey: DynamicIconResolverKey } = await import('@moonshot-ai/app-ui');
+    const { IconResolverKey: DynamicIconResolverKey } = await import('../../src/renderer/ui');
     const { usePrPreview } = await import('../../src/renderer/composables/usePrPreview');
     const { default: DebugMenu } = await import('../../src/renderer/components/DebugMenu.vue');
     const { default: PrPreviewModal } = await import('../../src/renderer/components/PrPreviewModal.vue');

@@ -134,6 +134,11 @@ const mocks = vi.hoisted(() => ({
   browserOverlayHidden: vi.fn(),
   browserOverlayActivate: vi.fn(),
   browserOverlayDismiss: vi.fn(),
+  toastSender: {},
+  browserToastSync: vi.fn(),
+  browserToastReady: vi.fn(),
+  browserToastMeasured: vi.fn(),
+  browserToastEvent: vi.fn(),
   shouldBlockQuit: vi.fn(async () => false),
   shouldBlockRelaunch: vi.fn(async () => false),
   resolveQuitConfirmResponse: vi.fn(),
@@ -283,6 +288,13 @@ vi.mock('../../../src/main/browser/browser-overlay', () => ({
   activateBrowserOverlayItem: mocks.browserOverlayActivate,
   dismissBrowserOverlay: mocks.browserOverlayDismiss,
   isBrowserOverlaySender: vi.fn((sender: unknown) => sender === mocks.overlaySender),
+}));
+vi.mock('../../../src/main/browser/browser-toast', () => ({
+  syncBrowserToast: mocks.browserToastSync,
+  markBrowserToastReady: mocks.browserToastReady,
+  showBrowserToastMeasured: mocks.browserToastMeasured,
+  forwardBrowserToastEvent: mocks.browserToastEvent,
+  isBrowserToastSender: vi.fn((sender: unknown) => sender === mocks.toastSender),
 }));
 vi.mock('../../../src/main/server/connect', () => ({ readServerToken: vi.fn() }));
 vi.mock('../../../src/main/system/open-in', () => ({
@@ -1606,5 +1618,69 @@ describe('quitConfirmResponse', () => {
     handler(IPC.quitConfirmResponse)({ sender: mainWebContents }, 'quit');
     handler(IPC.quitConfirmResponse)({ sender: {} }, { choice: 'quit', requestId: 1 });
     expect(mocks.resolveQuitConfirmResponse).not.toHaveBeenCalled();
+  });
+});
+
+describe('plugin debug IPC sender gating', () => {
+  it('allows main and registered plugin debug renderers for base IPC and toggleDevTools while rejecting unregistered senders', async () => {
+    const { registerAppWebContents } = await import('../../../src/main/server/server-auth');
+    const { EventEmitter } = await import('node:events');
+    let devToolsOpened = false;
+    const debugSender = Object.assign(new EventEmitter(), {
+      id: 777,
+      isDestroyed: () => false,
+      isDevToolsOpened: () => devToolsOpened,
+      openDevTools: vi.fn(() => {
+        devToolsOpened = true;
+      }),
+      closeDevTools: vi.fn(() => {
+        devToolsOpened = false;
+      }),
+    });
+    const foreignSender = {
+      id: 999,
+      isDestroyed: () => false,
+      isDevToolsOpened: () => false,
+      openDevTools: vi.fn(),
+      closeDevTools: vi.fn(),
+    };
+    registerAppWebContents(debugSender as never);
+
+    expect(await handler(IPC.pluginDebugToggleDevTools)({ sender: foreignSender })).toEqual({
+      opened: false,
+    });
+    expect(foreignSender.openDevTools).not.toHaveBeenCalled();
+
+    expect(await handler(IPC.pluginDebugToggleDevTools)({ sender: debugSender })).toEqual({
+      opened: true,
+    });
+    expect(debugSender.openDevTools).toHaveBeenCalledWith({ mode: 'right' });
+
+    expect(await handler(IPC.pluginDebugToggleDevTools)({ sender: debugSender })).toEqual({
+      opened: false,
+    });
+    expect(debugSender.closeDevTools).toHaveBeenCalledOnce();
+
+    expect(handler(IPC.writeClipboardText)({ sender: foreignSender }, 'secret')).toBe(false);
+    expect(handler(IPC.writeClipboardText)({ sender: debugSender }, 'copied-text')).toBe(true);
+    expect(mocks.clipboardWriteText).toHaveBeenCalledWith('copied-text');
+
+    expect(() => handler(IPC.openExternal)({ sender: foreignSender }, 'https://example.com')).toThrow(
+      'openExternal: unknown sender',
+    );
+    await handler(IPC.openExternal)({ sender: debugSender }, 'https://example.com');
+    expect(mocks.openExternal).toHaveBeenCalledWith('https://example.com');
+
+    expect(await handler(IPC.pluginDebugOpenWindow)({ sender: foreignSender }, { pluginId: 'demo' })).toEqual({
+      opened: false,
+    });
+    expect(await handler(IPC.pluginDebugOpenWindow)({ sender: debugSender }, { pluginId: '   ' })).toEqual({
+      opened: false,
+    });
+
+    debugSender.emit('destroyed');
+    expect(await handler(IPC.pluginDebugToggleDevTools)({ sender: debugSender })).toEqual({
+      opened: false,
+    });
   });
 });

@@ -435,7 +435,7 @@ If a provider ID already exists, it is removed and re-created. The default model
 Remove the specified provider and all its model aliases. If the removed provider is the one referenced by `default_model`, `default_model` is also cleared.
 
 ```sh
-kimi provider remove kohub
+kimi provider remove acme
 ```
 
 #### `kimi provider list`

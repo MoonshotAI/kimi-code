@@ -63,6 +63,11 @@ export async function runHostSlashCommand(
     return result.status === "finished";
   }
 
+  if (command.name === "init") {
+    const result = await runtime.runTurnAction(command.raw, () => runtime.session.init());
+    return result.status === "finished";
+  }
+
   const actionId = runtime.beginHostAction(command.raw, command.name === "import");
   const emit = (text: string): void => runtime.emitHostText(text, actionId);
   try {
@@ -76,10 +81,6 @@ export async function runHostSlashCommand(
       }
     } else {
       switch (command.name) {
-        case "init":
-          await runtime.session.init();
-          emit("AGENTS.md has been generated.");
-          break;
         case "compact":
           await runtime.compactHostAction(actionId, command.args || undefined);
           emit("The context has been compacted.");

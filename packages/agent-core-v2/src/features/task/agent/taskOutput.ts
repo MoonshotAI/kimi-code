@@ -36,6 +36,7 @@ export interface IAgentTaskOutputService extends ToolOutputStore {
   readonly _serviceBrand: undefined;
   taskOutputPhysicalPath(taskId: string): string;
   appendTaskOutput(taskId: string, chunk: string): Promise<void>;
+  writeTaskOutput(taskId: string, text: string): Promise<string>;
   readTaskOutputSnapshot(taskId: string, maxPreviewBytes: number): ReturnType<AgentTaskPersistence['readTaskOutputSnapshot']>;
   readTaskOutputTail(taskId: string, maxBytes: number): Promise<AgentTaskOutputTail | undefined>;
   followTaskOutput?(taskId: string, startOffset: number | (() => number | undefined), listener: (chunk: string, offset: number) => void): () => void;
@@ -85,6 +86,10 @@ export class AgentTaskOutputService implements IAgentTaskOutputService {
 
   appendTaskOutput(taskId: string, chunk: string): Promise<void> {
     return this.persistence.appendTaskOutput(taskId, chunk);
+  }
+
+  writeTaskOutput(taskId: string, text: string): Promise<string> {
+    return this.persistence.writeTaskOutput(taskId, text);
   }
 
   readTaskOutputSnapshot(taskId: string, maxPreviewBytes: number): ReturnType<AgentTaskPersistence['readTaskOutputSnapshot']> {

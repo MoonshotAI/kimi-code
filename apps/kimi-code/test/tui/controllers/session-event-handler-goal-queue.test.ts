@@ -72,6 +72,8 @@ function makeHost(options: { createGoalRejects?: boolean } = {}) {
       clearNotifyPanel: vi.fn(),
       markNotifyPanelEnded: vi.fn(),
       finalizeTurn: vi.fn(),
+      finalizeContinuation: vi.fn(),
+      resumeContinuation: vi.fn(),
       hasActiveTurn: vi.fn(() => false),
       hasThinkingDraft: vi.fn(() => false),
       flushThinkingToTranscript: vi.fn(),
@@ -106,8 +108,20 @@ function makeHost(options: { createGoalRejects?: boolean } = {}) {
     Object.assign(host.state.appState, patch);
   });
   host.streamingUI.finalizeTurn.mockImplementation(() => {
-    host.setAppState({ streamingPhase: 'idle' });
+    host.setAppState({ streamingPhase: 'waiting' });
   });
+  const settle = (sendQueued: (item: unknown) => void) => {
+    const next = host.shiftQueuedMessage();
+    host.state.queuedMessageDispatchPending = next !== undefined;
+    host.setAppState({ streamingPhase: 'idle' });
+    if (next === undefined) return;
+    setTimeout(() => {
+      host.state.queuedMessageDispatchPending = false;
+      sendQueued(next);
+    }, 0);
+  };
+  host.streamingUI.finalizeContinuation.mockImplementation(settle);
+  host.streamingUI.resumeContinuation.mockImplementation(settle);
   return { host: host as any, session };
 }
 
@@ -147,6 +161,7 @@ function turnEndedEvent() {
     agentId: 'main',
     turnId: 1,
     reason: 'completed',
+    continuation: 'none',
   } as const;
 }
 
@@ -219,17 +234,6 @@ describe('SessionEventHandler goal queue promotion', () => {
       Object.assign(host.state.appState, patch);
     });
     host.shiftQueuedMessage.mockImplementation(() => host.state.queuedMessages.shift());
-    host.streamingUI.finalizeTurn.mockImplementation((sendQueued: (item: unknown) => void) => {
-      const next = host.shiftQueuedMessage();
-      if (next !== undefined) {
-        host.setAppState({ streamingPhase: 'idle' });
-        setTimeout(() => {
-          sendQueued(next);
-        }, 0);
-        return;
-      }
-      host.setAppState({ streamingPhase: 'idle' });
-    });
     host.sendQueuedMessage.mockImplementation((_session: unknown, item: { text: string }) => {
       if (item.text === 'queued user turn') {
         host.setAppState({ streamingPhase: 'waiting' });

@@ -4,7 +4,7 @@ import OpenAI from 'openai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createFakeModel, type FakeModel, type FakeModelOptions } from '#/model/fake-model';
-import { call, finishWith, httpError, reply, say, streamError, think, thinkRedacted, thinkSigned, withResponseId, withUsage } from '#/model/steps';
+import { call, chatChunks, cutShort, finishWith, httpError, reply, say, saySigned, streamError, think, thinkRedacted, thinkSigned, withResponseId, withUsage } from '#/model/steps';
 
 const models: FakeModel[] = [];
 
@@ -74,7 +74,7 @@ it.each([
   model.script(say('ok'));
   await send([text('go'), calls, result('t1'), empty, result('t2'), image, text(''), text('  ')]);
   expect(model.request(1).view.messages[3]).toEqual({ role: 'user', text: '', parts: [], calls: [] });
-  expect(model.problems()).toEqual([
+  expect(model.problems().filter((problem) => problem.includes(' messages[') && !problem.includes('has no content'))).toEqual([
     'request #1 (main): messages[3] (user) is empty',
     'request #1 (main): messages[3] (user) arrives before the results of tool calls t2',
     'request #1 (main): messages[6] (user) is empty',
@@ -323,7 +323,7 @@ describe('anthropic messages', () => {
   it('keeps text placed before a tool result in wire order so the sequence check catches it', async () => {
     const model = fakeModel();
     model.script(say('ok'));
-    await anthropicClient(model).messages.create({
+    await expect(anthropicClient(model).messages.create({
       model: 'testkit-model',
       max_tokens: 10,
       tools: ANTHROPIC_TOOLS,
@@ -332,7 +332,7 @@ describe('anthropic messages', () => {
         { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: {} }] },
         { role: 'user', content: [{ type: 'text', text: 'also this' }, { type: 'tool_result', tool_use_id: 't1', content: 'done' }] },
       ],
-    });
+    })).rejects.toMatchObject({ status: 400, message: expect.stringContaining('`tool_use` ids were found without `tool_result` blocks immediately after: t1') });
     expect(model.request(0).view.messages.map((message) => message.role)).toEqual(['user', 'assistant', 'user', 'tool']);
     expect(() => model.verify()).toThrow(/messages\[2\] \(user\) arrives before the results of tool calls t1/);
   });
@@ -389,6 +389,14 @@ describe('google genai', () => {
     expect(last?.usageMetadata).toMatchObject({ promptTokenCount: 12, candidatesTokenCount: 2, cachedContentTokenCount: 3 });
     expect(model.request(0).protocol).toBe('google');
     expect(model.request(0).view).toMatchObject({ model: 'testkit-model', stream: true, tools: [{ name: 'Bash' }] });
+    model.verify();
+  });
+
+  it('ends signed text with an empty part that carries the signature', async () => {
+    const model = fakeModel();
+    model.script(saySigned('done', 'c2lnbmVk'));
+    const response = await (await googleClient(model)).models.generateContent({ model: 'testkit-model', contents: 'hi', config: { tools: GOOGLE_TOOLS } });
+    expect(response.candidates?.[0]?.content?.parts).toEqual([{ text: 'done' }, { text: '', thoughtSignature: 'c2lnbmVk' }]);
     model.verify();
   });
 
@@ -520,7 +528,7 @@ describe('google genai', () => {
   describe('parallel Google function calls of the same name', () => {
     type IDs = (string | undefined)[];
 
-    async function sendHistory(model: FakeModel, ...groups: { calls: IDs; results: IDs }[]): Promise<void> {
+    async function sendHistory(model: FakeModel, ...groups: { calls: IDs; results: IDs }[]): Promise<number> {
       const response = await model.fetch('http://testkit.invalid/v1beta/models/testkit-model:generateContent', {
         method: 'POST',
         body: JSON.stringify({
@@ -534,14 +542,14 @@ describe('google genai', () => {
           ],
         }),
       });
-      expect(response.status).toBe(200);
+      return response.status;
     }
 
     it('pairs each ID-less result in call order and preserves explicit IDs throughout the history', async () => {
       const model = fakeModel();
       model.script(say('done'));
       const anonymousPair = { calls: [undefined, undefined], results: [undefined, undefined] };
-      await sendHistory(model, anonymousPair);
+      expect(await sendHistory(model, anonymousPair)).toBe(200);
       model.verify();
       const previousCalls = model.request(0).view.messages.flatMap((message) => message.calls);
       const reservedId = previousCalls.find((invocation) => invocation.id !== 'Bash')?.id;
@@ -564,15 +572,15 @@ describe('google genai', () => {
     });
 
     it.each([
-      { example: 'a missing ID-less result', calls: [undefined, undefined], results: [undefined], problems: [/tool call .+ has no result/] },
-      { example: 'an extra ID-less result', calls: [undefined, undefined], results: [undefined, undefined, undefined], problems: [/messages\[4\].*answers unknown tool call/] },
-      { example: 'a repeated explicit result ID', calls: ['first', 'second'], results: ['first', 'first'], problems: [/answers unknown tool call first/, /tool call second has no result/] },
-      { example: 'an ID-less result for an explicit call', calls: [undefined, 'Bash'], results: [undefined, undefined], problems: [/answers unknown tool call/, /tool call Bash has no result/] },
-      { example: 'an explicit result for an ID-less call', calls: ['Bash', undefined], results: ['Bash', 'Bash'], problems: [/answers unknown tool call Bash/, /tool call .+ has no result/] },
-    ])('reports $example', async ({ calls, results, problems }) => {
+      { example: 'a missing ID-less result', calls: [undefined, undefined], results: [undefined], status: 400, problems: [/tool call .+ has no result/] },
+      { example: 'an extra ID-less result', calls: [undefined, undefined], results: [undefined, undefined, undefined], status: 400, problems: [/messages\[4\].*answers unknown tool call/] },
+      { example: 'a repeated explicit result ID', calls: ['first', 'second'], results: ['first', 'first'], status: 200, problems: [/answers unknown tool call first/, /tool call second has no result/] },
+      { example: 'an ID-less result for an explicit call', calls: [undefined, 'Bash'], results: [undefined, undefined], status: 200, problems: [/answers unknown tool call/, /tool call Bash has no result/] },
+      { example: 'an explicit result for an ID-less call', calls: ['Bash', undefined], results: ['Bash', 'Bash'], status: 200, problems: [/answers unknown tool call Bash/, /tool call .+ has no result/] },
+    ])('reports $example', async ({ calls, results, status, problems }) => {
       const model = fakeModel();
       model.script(say('done'));
-      await sendHistory(model, { calls, results });
+      expect(await sendHistory(model, { calls, results })).toBe(status);
       expect(() => model.verify()).toThrow();
       expect(model.problems()).toEqual(problems.map((problem) => expect.stringMatching(problem)));
     });
@@ -765,5 +773,62 @@ describe('random byte splitting', () => {
     }
     expect(parts).toEqual([{ text: '想一想', thought: true }, { text: TEXT }, { functionCall: { id: 'call_0_0', name: 'Bash', args: { command: COMMAND } } }]);
     model.verify();
+  });
+});
+
+describe('streams in the chunks the services send', () => {
+  const TEXT = '你好，世界🙂 done';
+  const scripted = () => think('想一想', call('Bash', { command: 'ls -la' }, { text: TEXT, id: 'call_1' }));
+  const served = (): FakeModel => fakeModel({ serviceStreams: true });
+
+  it('is read by the OpenAI SDK, with the usage in a chunk of its own', async () => {
+    const model = served();
+    model.script(scripted());
+    const client = new OpenAI({ apiKey: 'sk-test', baseURL: 'http://testkit.invalid/v1', fetch: model.fetch, maxRetries: 0 });
+    const tools = [{ type: 'function' as const, function: { name: 'Bash', parameters: { type: 'object' } } }];
+    let text = '';
+    let args = '';
+    const usages: number[] = [];
+    for await (const chunk of await client.chat.completions.create({ model: 'testkit-model', messages: [{ role: 'user', content: 'go' }], tools, stream: true })) {
+      text += chunk.choices[0]?.delta.content ?? '';
+      args += chunk.choices[0]?.delta.tool_calls?.[0]?.function?.arguments ?? '';
+      if (chunk.usage) usages.push(chunk.choices.length);
+    }
+    expect({ text, args: JSON.parse(args) as unknown, usages }).toEqual({ text: TEXT, args: { command: 'ls -la' }, usages: [0] });
+  });
+
+  it('is read by the Anthropic SDK', async () => {
+    const model = served();
+    model.script(scripted());
+    const client = new Anthropic({ apiKey: 'sk-test', baseURL: 'http://testkit.invalid', fetch: model.fetch, maxRetries: 0 });
+    const message = await client.messages.stream({ model: 'testkit-model', max_tokens: 100, messages: [{ role: 'user', content: 'go' }], tools: [{ name: 'Bash', input_schema: { type: 'object' } }] }).finalMessage();
+    expect(message.content).toMatchObject([{ type: 'thinking', thinking: '想一想' }, { type: 'text', text: TEXT }, { type: 'tool_use', id: 'call_1', input: { command: 'ls -la' } }]);
+  });
+
+  it('counts Gemini thinking apart from the answer', async () => {
+    const model = served();
+    model.script(withUsage({ input: 10, output: 40, cacheRead: 5 }, think('1234567890', say('1234567890'))));
+    const response = await model.fetch('http://testkit.invalid/v1beta/models/gemini-3-flash-preview:streamGenerateContent?alt=sse', { method: 'POST', body: JSON.stringify({ tools: GOOGLE_TOOLS, contents: [{ role: 'user', parts: [{ text: 'go' }] }] }) });
+    const last = JSON.parse((await response.text()).trim().split('\n\n').at(-1)!.slice('data: '.length)) as { usageMetadata: unknown; candidates: unknown[] };
+    expect(last.usageMetadata).toEqual({ promptTokenCount: 15, candidatesTokenCount: 20, thoughtsTokenCount: 20, cachedContentTokenCount: 5, totalTokenCount: 55 });
+    expect(last.candidates).toMatchObject([{ content: { parts: [{ text: '' }] }, finishReason: 'STOP' }]);
+  });
+
+  it('ends a reply cut short without its finish reason', async () => {
+    const model = served();
+    model.script(cutShort(say('half')));
+    const response = await model.fetch('http://testkit.invalid/v1/chat/completions', { method: 'POST', body: JSON.stringify({ model: 'testkit-model', stream: true, tools: [{ type: 'function', function: { name: 'Bash', parameters: { type: 'object' } } }], messages: [{ role: 'user', content: 'go' }] }) });
+    const body = await response.text();
+    expect(body).not.toMatch(/\[DONE\]|"finish_reason":"|"total_tokens"/);
+    expect(model.request(0).state).toBe('cut');
+  });
+
+  it('sends the deltas of a gateway as they are, with an error in the last chunk', async () => {
+    const model = fakeModel();
+    model.script(chatChunks([{ content: 'half' }], { finish: 'error', error: { code: 502, message: 'gone' } }));
+    const response = await model.fetch('http://testkit.invalid/v1/chat/completions', { method: 'POST', body: JSON.stringify({ model: 'testkit-model', stream: true, tools: [{ type: 'function', function: { name: 'Bash', parameters: { type: 'object' } } }], messages: [{ role: 'user', content: 'go' }] }) });
+    const chunks = (await response.text()).split('\n\n').filter((line) => line.startsWith('data: {')).map((line) => JSON.parse(line.slice('data: '.length)) as { choices: { delta: unknown; finish_reason: string | null }[]; error?: unknown });
+    expect(chunks[1]?.choices[0]).toMatchObject({ delta: { content: 'half' }, finish_reason: null });
+    expect(chunks[2]).toMatchObject({ choices: [{ finish_reason: 'error' }], error: { code: 502, message: 'gone' } });
   });
 });

@@ -79,6 +79,7 @@ export const requestDebugSchema = z.object({
   usage: usageSchema.optional(),
   timing: requestTimingSchema.optional(),
   provider: z.string().optional(),
+  protocol: z.string().optional(),
   model: z.string().optional(),
   request_id: z.string().optional(),
 });

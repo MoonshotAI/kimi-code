@@ -1539,3 +1539,196 @@ describe('refreshProviderModels', () => {
     expect(host.setConfig).not.toHaveBeenCalled();
   });
 });
+
+describe('refreshProviderModels reports what each provider needs', () => {
+  const managedUrl = 'https://api.kimi.com/coding/v1';
+  const oauth = { storage: 'file', key: 'oauth/kimi-code' } as const;
+
+  function serveAccounts() {
+    const managed = createKimiServices();
+    const openPlatform = createKimiServices();
+    vi.stubGlobal('fetch', async (input: Parameters<typeof fetch>[0], init?: RequestInit) =>
+      (fetchInputUrl(input).startsWith(managedUrl) ? managed : openPlatform).fetch(input, init));
+    onTestFinished(() => {
+      managed.verify();
+      openPlatform.verify();
+    });
+    return { managed, openPlatform };
+  }
+
+  function hostFor(config: ManagedKimiConfigShape) {
+    const host = makeRefreshHost(config);
+    return {
+      ...host,
+      refresh: () => refreshProviderModels({
+        getConfig: async () => host.current(),
+        removeProvider: host.removeProvider,
+        setConfig: host.setConfig,
+        resolveOAuthToken: async () => 'access-token',
+      }),
+    };
+  }
+
+  it('names the setting to fix for every provider whose credential is unusable, and contacts none of them', async () => {
+    const { managed, openPlatform } = serveAccounts();
+    const kimi = { type: 'kimi', baseUrl: managedUrl } as const;
+    const host = hostFor({
+      providers: {
+        [KIMI_CODE_PROVIDER_NAME]: { ...kimi, apiKey: 'sk-inline', oauth },
+        both: { ...kimi, apiKey: 'sk-inline', apiKeyEnv: 'TEAM_KEY' },
+        unset: { ...kimi, apiKeyEnv: 'TEAM_KEY_UNSET' },
+        empty: { ...kimi, apiKey: '' },
+        'moonshot-cn': { ...kimi, env: { KIMI_API_KEY: 'sk-env' }, oauth },
+      },
+    });
+    vi.stubEnv('TEAM_KEY_UNSET', '');
+
+    await expect(host.refresh()).resolves.toMatchObject({
+      changed: [],
+      unchanged: [],
+      failed: [
+        {
+          provider: KIMI_CODE_PROVIDER_NAME,
+          reason: `Provider "${KIMI_CODE_PROVIDER_NAME}" has both apiKey and oauth set in config.toml - they are mutually exclusive. Remove one.`,
+        },
+        {
+          provider: 'moonshot-cn',
+          reason: 'Provider "moonshot-cn" has both apiKey and oauth set in config.toml - they are mutually exclusive. Remove one.',
+        },
+        {
+          provider: 'both',
+          reason: 'Provider "both" has both apiKey and apiKeyEnv set in config.toml - they are mutually exclusive. Remove one.',
+        },
+        {
+          provider: 'unset',
+          reason: 'Provider "unset" declares api_key_env = "TEAM_KEY_UNSET" in config.toml, but the environment variable is not set or is empty.',
+        },
+      ],
+    });
+    expect([...managed.requests(), ...openPlatform.requests()]).toEqual([]);
+    expect(host.setConfig).not.toHaveBeenCalled();
+  });
+
+  it('keeps the managed models when the list cannot be loaded and still refreshes the open platform', async () => {
+    const { managed, openPlatform } = serveAccounts();
+    for (let refresh = 0; refresh < 2; refresh += 1) {
+      managed.accountReply('models', { status: 503, body: { error: { message: 'Down for maintenance' } } });
+      openPlatform.accountReply('models', {
+        status: 200,
+        body: {
+          data: [
+            { id: 'kimi-k2', context_length: 131072, supports_reasoning: true, think_efforts: { support: false, valid_efforts: ['low'] } },
+            {
+              id: 'kimi-k3',
+              context_length: 1048576,
+              think_efforts: { support: true, valid_efforts: ['low', '', 'high'], default_effort: 'high' },
+            },
+            { id: 'embedding-1', context_length: 8192 },
+          ],
+        },
+      });
+    }
+    const managedAlias = { provider: KIMI_CODE_PROVIDER_NAME, model: 'kimi-for-coding', maxContextSize: 262144 };
+    const host = hostFor({
+      providers: {
+        [KIMI_CODE_PROVIDER_NAME]: { type: 'kimi', baseUrl: managedUrl, apiKey: '', oauth },
+        'moonshot-cn': { type: 'kimi', baseUrl: 'https://api.moonshot.cn/v1', apiKey: 'sk-open' },
+      },
+      models: {
+        'kimi-code/kimi-for-coding': managedAlias,
+        'moonshot-cn/kimi-k3': { provider: 'moonshot-cn', model: 'kimi-k3', maxContextSize: 1 },
+      },
+      defaultModel: 'moonshot-cn/kimi-k3',
+    });
+    const failed = [{ provider: KIMI_CODE_PROVIDER_NAME, reason: 'Down for maintenance' }];
+
+    await expect(host.refresh()).resolves.toMatchObject({
+      changed: [{ providerId: 'moonshot-cn', added: 1, removed: 0 }],
+      failed,
+    });
+    expect(host.current()).toMatchObject({
+      defaultModel: 'moonshot-cn/kimi-k3',
+      models: {
+        'kimi-code/kimi-for-coding': managedAlias,
+        'moonshot-cn/kimi-k2': { maxContextSize: 131072 },
+        'moonshot-cn/kimi-k3': { maxContextSize: 1048576, supportEfforts: ['low', 'high'], defaultEffort: 'high' },
+      },
+    });
+    expect(host.current().models?.['moonshot-cn/kimi-k2']).not.toHaveProperty('supportEfforts');
+    expect(Object.keys(host.current().models ?? {})).not.toContain('moonshot-cn/embedding-1');
+
+    host.setConfig.mockClear();
+    await expect(host.refresh()).resolves.toMatchObject({ changed: [], unchanged: ['moonshot-cn'], failed });
+    expect(host.setConfig).not.toHaveBeenCalled();
+    expect(managed.requests().map(({ path, authorization }) => [path, authorization])).toEqual([
+      ['/coding/v1/models', 'Bearer access-token'],
+      ['/coding/v1/models', 'Bearer access-token'],
+    ]);
+    expect(openPlatform.requests().map(({ path, authorization }) => [path, authorization])).toEqual([
+      ['/v1/models', 'Bearer sk-open'],
+      ['/v1/models', 'Bearer sk-open'],
+    ]);
+  });
+
+  const registryUrl = 'https://registry.example.test/api.json';
+  const entry = (id: string, api = `https://${id}.example.test/v1`) => ({
+    id,
+    name: id,
+    api,
+    type: 'openai',
+    models: { chat: { id: 'chat' } },
+  });
+
+  it('adds the usable providers of a registry and explains every entry it leaves out', async () => {
+    vi.stubGlobal('fetch', registryFetch(
+      Object.fromEntries(['moonshot-ai', 'signed-in', 'fresh'].map((id) => [id, entry(id)])),
+    ));
+    const signedIn = { type: 'kimi', baseUrl: 'https://team.example.test', oauth: { storage: 'file', key: 'oauth/team' } } as const;
+    const host = hostFor({
+      providerRegistries: { team: { url: registryUrl, apiKey: 'sk-registry' } },
+      providers: { 'signed-in': { ...signedIn } },
+    });
+
+    await expect(host.refresh()).resolves.toMatchObject({
+      changed: [{ providerId: 'fresh', added: 1, removed: 0 }],
+      failed: [
+        { provider: 'moonshot-ai', reason: 'Custom registry provider id "moonshot-ai" is reserved by Kimi Code.' },
+        { provider: 'signed-in', reason: 'Custom registry provider "signed-in" is managed by OAuth; log out before importing it.' },
+      ],
+    });
+    expect(Object.keys(host.current().providers).toSorted()).toEqual(['fresh', 'signed-in']);
+    expect(host.current().providers['signed-in']).toEqual(signedIn);
+  });
+
+  it('does not follow a registry provider to a new address with a key from the environment', async () => {
+    vi.stubGlobal('fetch', registryFetch({ moved: entry('moved', 'https://elsewhere.example.test/v1') }));
+    vi.stubEnv('REGISTRY_KEY', 'sk-registry');
+    const moved = { type: 'openai', baseUrl: 'https://moved.example.test/v1', apiKeyEnv: 'REGISTRY_KEY', registry: 'team' } as const;
+    const host = hostFor({
+      providerRegistries: { team: { url: registryUrl, apiKeyEnv: 'REGISTRY_KEY' } },
+      providers: { moved: { ...moved } },
+      models: { 'moved/chat': { provider: 'moved', model: 'chat', maxContextSize: 131072 } },
+    });
+
+    await expect(host.refresh()).resolves.toMatchObject({
+      changed: [],
+      failed: [{ provider: 'moved', reason: expect.stringContaining('Custom registry provider "moved" changed endpoint') }],
+    });
+    expect(host.current().providers['moved']).toEqual(moved);
+  });
+
+  it('keeps the providers of a registry whose list is empty', async () => {
+    vi.stubGlobal('fetch', registryFetch({ broken: { id: 'broken' } }));
+    const kept = { type: 'openai', baseUrl: 'https://kept.example.test/v1', apiKey: 'sk-registry', registry: 'team' } as const;
+    const host = hostFor({
+      providerRegistries: { team: { url: registryUrl, apiKey: 'sk-registry' } },
+      providers: { kept: { ...kept } },
+    });
+
+    await expect(host.refresh()).resolves.toMatchObject({
+      changed: [],
+      failed: [{ provider: 'kept', reason: `Custom registry at ${registryUrl} contained no usable providers.` }],
+    });
+    expect(host.current().providers).toEqual({ kept });
+  });
+});

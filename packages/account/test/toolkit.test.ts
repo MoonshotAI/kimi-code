@@ -1492,3 +1492,268 @@ describe('KimiOAuthToolkit', () => {
     },
   );
 });
+
+describe('KimiOAuthToolkit sign-in recovery', () => {
+  const rejected = { status: 401, body: { error: { message: 'The access token is not accepted.' } } };
+
+  function signInWithStoredToken() {
+    const storage = new MemoryTokenStorage();
+    storage.tokens.set('kimi-code', token('stored-access'));
+    const account = accountForTest({
+      accessToken: 'stored-access',
+      refreshToken: 'refresh-stored-access',
+      deviceCode: { userCode: 'ABCD-1234', interval: 1, omitOptionalFields: true },
+    });
+    vi.stubGlobal('fetch', deviceLogin(account));
+    const written: unknown[] = [];
+    const toolkit = new KimiOAuthToolkit<ManagedKimiConfigShape>({
+      homeDir: tempHome(),
+      identity: TEST_IDENTITY,
+      storage,
+      fetchImpl: account.fetch,
+      now: () => 100,
+      sleep: async () => {},
+      configAdapter: {
+        read: () => ({ providers: {} }),
+        write: (config) => {
+          written.push(config);
+        },
+        apply: applyManagedKimiCodeConfig,
+      },
+    });
+    return { account, toolkit, written, endpoints: () => account.requests().map(({ endpoint }) => endpoint) };
+  }
+
+  it.each([
+    {
+      label: 'the stored session cannot be renewed',
+      arrange: (account: ReturnType<typeof accountForTest>) => {
+        account.accountReply('models', rejected);
+        account.accountReply('refresh', { status: 400, body: { error: 'invalid_grant' } });
+      },
+      endpoints: ['models', 'refresh', 'device-authorization', 'sign-in-page', 'token', 'models'],
+    },
+    {
+      label: 'the renewed session is refused as well',
+      arrange: (account: ReturnType<typeof accountForTest>) => {
+        account.accountReply('models', rejected);
+        account.accountReply('models', rejected);
+      },
+      endpoints: ['models', 'refresh', 'models', 'device-authorization', 'sign-in-page', 'token', 'models'],
+    },
+  ])('asks the user to sign in again when $label', async ({ arrange, endpoints }) => {
+    const signIn = signInWithStoredToken();
+    arrange(signIn.account);
+    const onDeviceCode = vi.fn();
+
+    await expect(signIn.toolkit.login(undefined, { onDeviceCode })).resolves.toMatchObject({
+      ok: true,
+      provision: { defaultModel: 'kimi-code/kimi-for-coding' },
+    });
+
+    expect(onDeviceCode).toHaveBeenCalledTimes(1);
+    expect(signIn.endpoints()).toEqual(endpoints);
+    expect(signIn.written).toHaveLength(1);
+  });
+
+  it.each([
+    {
+      label: 'the model list is unavailable',
+      arrange: (account: ReturnType<typeof accountForTest>) => {
+        account.accountReply('models', { status: 503, body: { error: { message: 'Down for maintenance' } } });
+      },
+      message: 'Down for maintenance',
+      endpoints: ['models'],
+    },
+    {
+      label: 'the model list is unavailable after renewing the session',
+      arrange: (account: ReturnType<typeof accountForTest>) => {
+        account.accountReply('models', rejected);
+        account.accountReply('models', { status: 503, body: { error: { message: 'Down for maintenance' } } });
+      },
+      message: 'Down for maintenance',
+      endpoints: ['models', 'refresh', 'models'],
+    },
+    {
+      label: 'renewing the session is not allowed for this client',
+      arrange: (account: ReturnType<typeof accountForTest>) => {
+        account.accountReply('models', rejected);
+        account.accountReply('refresh', { status: 400, body: { error: 'invalid_client', error_description: 'Unknown client' } });
+      },
+      message: 'Unknown client',
+      endpoints: ['models', 'refresh'],
+    },
+  ])('reports the failure without asking to sign in again when $label', async ({ arrange, message, endpoints }) => {
+    const signIn = signInWithStoredToken();
+    arrange(signIn.account);
+    const onDeviceCode = vi.fn();
+
+    await expect(signIn.toolkit.login(undefined, { onDeviceCode })).rejects.toThrow(message);
+
+    expect(onDeviceCode).not.toHaveBeenCalled();
+    expect(signIn.endpoints()).toEqual(endpoints);
+    expect(signIn.written).toEqual([]);
+  });
+});
+
+describe('KimiOAuthToolkit workspace switch', () => {
+  const profile = {
+    user_id: 'u-1',
+    nickname: 'Ada',
+    status: 'USER_STATUS_NORMAL',
+    region: 'REGION_CN',
+    user_level: 50,
+    user_level_name: 'Premium',
+    domain: 1,
+    domain_name: 'DOMAIN_EXAMPLE',
+    workspace_name: 'Acme',
+  };
+  const acme: WorkspaceTarget = { kind: 'business', businessId: 'biz_1' };
+
+  function switching() {
+    const storage = new MemoryTokenStorage();
+    storage.tokens.set('kimi-code', token('before'));
+    const account = accountForTest();
+    vi.stubGlobal('fetch', account.fetch);
+    const write = vi.fn();
+    const toolkit = new KimiOAuthToolkit<ManagedKimiConfigShape>({
+      homeDir: tempHome(),
+      identity: TEST_IDENTITY,
+      storage,
+      fetchImpl: account.fetch,
+      now: () => 100,
+      configAdapter: { read: () => ({ providers: {} }), write, apply: applyManagedKimiCodeConfig },
+    });
+    const accepted = (access: string): AccountReply => ({
+      status: 200,
+      body: { access_token: access, refresh_token: `refresh-${access}`, expires_in: 3600, scope: '', token_type: 'Bearer' },
+    });
+    return { storage, account, toolkit, write, accepted, endpoints: () => account.requests().map(({ endpoint }) => endpoint) };
+  }
+
+  it('finishes the switch and lists what could not be saved or refreshed', async () => {
+    const { storage, account, toolkit, write, accepted } = switching();
+    account.accountReply('workspace-switch', accepted('after'));
+    account.accountReply('models', { status: 503, body: { error: { message: 'Down for maintenance' } } });
+    account.accountReply('user-info', { status: 200, body: profile });
+    account.accountReply('workspaces', { status: 200, body: workspaces('business') });
+    vi.spyOn(storage, 'save').mockRejectedValueOnce(new Error('disk is full'));
+
+    await expect(toolkit.switchWorkspace(acme)).resolves.toMatchObject({
+      ok: true,
+      target: acme,
+      profile: { activeWorkspaceName: 'Acme' },
+      warning:
+        'Workspace switched, but failed to persist credentials: disk is full Failed to refresh model config: Down for maintenance',
+    });
+    expect(write).not.toHaveBeenCalled();
+    await expect(toolkit.getCachedAccessToken()).resolves.toBe('after');
+    expect(account.requests('workspaces').map(({ authorization }) => authorization)).toEqual(['Bearer after']);
+  });
+
+  it('keeps the current session when the account service refuses the switch for its own reasons', async () => {
+    const { storage, account, toolkit, endpoints } = switching();
+    account.accountReply('workspace-switch', {
+      status: 403,
+      body: { error: 'access_denied', error_description: 'Single sign-on is required' },
+    });
+
+    await expect(toolkit.switchWorkspace(acme)).rejects.toMatchObject({
+      message: expect.stringContaining('Single sign-on is required'),
+      status: 403,
+      oauthError: 'access_denied',
+      committed: false,
+    });
+    expect(endpoints()).toEqual(['workspace-switch']);
+    expect(storage.tokens.get('kimi-code')?.accessToken).toBe('before');
+  });
+
+  it.each([
+    { moment: 'right after the switch', held: undefined, endpoints: ['workspace-switch'] },
+    { moment: 'while models are loading', held: 'models', endpoints: ['workspace-switch', 'models'] },
+    { moment: 'while the profile is loading', held: 'user-info', endpoints: ['workspace-switch', 'models', 'user-info', 'workspaces'] },
+  ] as const)('follows another window that signs out or switches again $moment', async ({ held, endpoints }) => {
+    const signedOut = expect.objectContaining({ message: 'No token for "managed:kimi-code". Run /login to authenticate.' });
+    const switched = { providerName: KIMI_CODE_PROVIDER_NAME, ok: true, target: acme };
+    for (const { other, outcome } of [
+      { other: undefined, outcome: signedOut },
+      { other: token('other-window'), outcome: switched },
+    ]) {
+      const run = switching();
+      run.account.accountReply('workspace-switch', run.accepted('after'));
+      if (held === 'user-info') {
+        run.account.accountReply('user-info', { status: 200, body: profile });
+        run.account.accountReply('workspaces', { status: 200, body: workspaces('business') });
+      }
+      const act = (): void => {
+        if (other === undefined) run.storage.tokens.delete('kimi-code');
+        else run.storage.tokens.set('kimi-code', other);
+      };
+      const gate = held === undefined ? undefined : run.account.holdNext(held);
+      if (gate === undefined) {
+        vi.spyOn(run.storage, 'save').mockImplementationOnce(async () => act());
+      }
+      const result = run.toolkit.switchWorkspace(acme).catch((error: unknown) => error);
+      await gate?.reached();
+      if (gate !== undefined) act();
+      gate?.release();
+
+      expect(await result).toEqual(outcome);
+      expect(run.endpoints().toSorted()).toEqual([...endpoints].toSorted());
+      expect(run.storage.tokens.get('kimi-code')).toEqual(other);
+    }
+  });
+});
+
+describe('KimiOAuthToolkit quota requests', () => {
+  it('asks the configured address for the quota of the signed-in account', async () => {
+    const storage = new MemoryTokenStorage();
+    storage.tokens.set('kimi-code', token('access-1'));
+    const account = accountForTest({ accessToken: 'access-1' });
+    account.accountReply('usages', {
+      status: 200,
+      body: { goods_version: 1, usages: { limit_5h: { used_ratio: 0.25, reset_time: '2026-12-22T18:00:00Z' } } },
+    });
+    const toolkit = new KimiOAuthToolkit({
+      homeDir: tempHome(),
+      identity: TEST_IDENTITY,
+      storage,
+      now: () => 100,
+      fetchImpl: account.fetch,
+    });
+
+    await expect(
+      toolkit.getManagedUsage(undefined, {
+        baseUrl: `${account.origin}/team/coding/v1/`,
+        oauthRef: { key: 'oauth/kimi-code' },
+      }),
+    ).resolves.toMatchObject({ kind: 'ok', quota: { usages: { limit5h: { usedRatio: 0.25, resetAt: '2026-12-22T18:00:00Z' } } } });
+
+    expect(account.requests().map(({ path, authorization }) => [path, authorization])).toEqual([
+      ['/team/coding/v1/usages', 'Bearer access-1'],
+    ]);
+  });
+
+  it.each([
+    { action: 'lists quota reset cards', run: (toolkit: KimiOAuthToolkit) => toolkit.listQuotaResetCards() },
+    { action: 'checks a quota reset card', run: (toolkit: KimiOAuthToolkit) => toolkit.getQuotaResetCardEligibility('card_1') },
+    { action: 'uses a quota reset card', run: (toolkit: KimiOAuthToolkit) => toolkit.useQuotaResetCard('card_1') },
+  ])('answers with an error and sends nothing when a signed-out user $action', async ({ run }) => {
+    const account = accountForTest();
+    vi.stubGlobal('fetch', account.fetch);
+    const toolkit = new KimiOAuthToolkit({
+      homeDir: tempHome(),
+      identity: TEST_IDENTITY,
+      storage: new MemoryTokenStorage(),
+      now: () => 100,
+      fetchImpl: account.fetch,
+    });
+
+    await expect(run(toolkit)).resolves.toEqual({
+      kind: 'error',
+      status: 401,
+      message: expect.stringMatching(/^No token for .*Run \/login to authenticate\.$/),
+    });
+    expect(account.requests()).toEqual([]);
+  });
+});

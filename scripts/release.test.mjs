@@ -382,7 +382,7 @@ void test('release workflow runs candidate tests directly and supports manual SH
   assert.equal(tests.if, "needs.candidate.outputs.publish == 'true'");
   assert.equal(tests.steps[0].with.ref, '${{ needs.candidate.outputs.sha }}');
   assert.ok(tests.strategy.matrix.shard.length > 1);
-  assert.ok(tests.steps.some((step) => /^pnpm run test --shard=\$\{\{ matrix\.shard \}\}\/\$\{\{ strategy\.job-total \}\} --exclude='[^']+\/test\/reconnect\/[^']+'$/.test(step.run ?? '')));
+  assert.ok(tests.steps.some((step) => /^pnpm run test --shard=\$\{\{ matrix\.shard \}\}\/\$\{\{ strategy\.job-total \}\} --exclude='[^']+\/tests\/renderer\/core\/reconnect\/[^']+'$/.test(step.run ?? '')));
   assert.doesNotMatch(source, /gh workflow run ci\.yml/);
   assert.doesNotMatch(source, /gh run watch/);
   assert.doesNotMatch(source, /ci-run-id/);

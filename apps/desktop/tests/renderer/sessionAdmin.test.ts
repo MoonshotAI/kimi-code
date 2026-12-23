@@ -9,11 +9,11 @@ import {
   setKimiClientDeps,
   createSessionAdmin,
   type SessionAdminFilters, initClientApi, resetClientApi,
-} from '@moonshot-ai/app-client/client';
-import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
-import { pageItems } from '@moonshot-ai/app-components/support';
-import { sessionListStore, workspacesStore } from '@moonshot-ai/app-client/stores';
-import type { AppSession, SessionsPage } from '@moonshot-ai/app-core/api';
+} from '../../src/renderer/client/client';
+import { createFakeKimiWebApi } from '../../src/renderer/client/testing';
+import { pageItems } from '../../src/renderer/features/support';
+import { sessionListStore, workspacesStore } from '../../src/renderer/client/stores';
+import type { AppSession, SessionsPage } from '../../src/renderer/core/api';
 
 
 beforeEach(() => {
@@ -853,7 +853,7 @@ describe('session admin batch chunking (>5000 ids)', () => {
 describe('admin batch toast plan', () => {
   it('plans a toast only when something succeeded; undo inverts the direction', async () => {
     const { planAdminBatchToast, undoBatchDirectionOf } = await import(
-      '@moonshot-ai/app-components/support'
+      '../../src/renderer/features/support'
     );
 
     expect(

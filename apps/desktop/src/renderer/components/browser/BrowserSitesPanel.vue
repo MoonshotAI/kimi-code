@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Icon, Input, Select } from '@moonshot-ai/app-ui';
+import { Button, Icon, Input, Select } from '../../ui';
 import { BROWSER_SITE_PERMISSIONS, isBrowserSiteSetting, type BrowserSiteInfo, type BrowserSitePermission } from '../../../shared/browser-sites';
 import { isBrowserSiteAutoplay } from '../../../shared/browser-autoplay';
 import { isBrowserSiteSound } from '../../../shared/browser-sound';
@@ -134,7 +134,7 @@ onMounted(() => void refresh());
   </section>
 </template>
 
-<style scoped src="@moonshot-ai/app-components/settings-common.css"></style>
+<style scoped src="../../features/settings/settings-common.css"></style>
 
 <style scoped>
 .browser-sites { min-width: 0; display: flex; flex-direction: column; align-items: stretch; gap: var(--space-3); }

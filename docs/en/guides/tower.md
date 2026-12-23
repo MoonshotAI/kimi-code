@@ -118,6 +118,8 @@ After Kimi Code restarts, if another session takes over the current project, the
 
 Tower is mutually exclusive with Goal, Plan, and swarm modes. Entering Tower exits Plan or swarm and pauses the active goal; activating a goal or entering Plan or swarm also exits Tower. Tower state remains on disk, and you can return later with `/tower on`.
 
+`TodoList` is unavailable while Tower is active. Entering Tower clears any existing todo list so it does not linger in todo panels or in summaries created by context compaction, and undoing earlier turns keeps it cleared. Exiting Tower restores `TodoList` without bringing back the cleared list.
+
 Without `[secondary_model]`, workers inherit Tower's current model; when a single candidate model is configured, newly spawned workers bind it automatically; when two or more candidates are configured, Tower must name one of the available models for every worker it spawns, following the selection rule, and with `follow_main` it can pass `inherit` to use Tower's current model. Reviewers inherit Tower's current model by default, so the merge-gate review runs on the same model as the tower; a reviewer switches to another model only when an explicit available alias is passed. See [Subagent model pool](../configuration/config-files.md#subagent-model-pool) for configuration details.
 
 You can explicitly choose the model for an individual new spawn in a normal message. For example, assuming `smart/slow` is configured in the pool:
@@ -131,7 +133,7 @@ To control token costs, list a single cheaper model in `[secondary_model.models]
 
 ## Safety and resource cost
 
-Worktrees isolate writes, but they are not a security sandbox. Workers can read repository content and run tools with your permissions. In Never Ask mode, workers and reviewers do not request your approval for individual actions. Tower workers do not have the `Agent` tool and cannot spawn subagents. Mission scopes and merge checks are process constraints, not security boundaries.
+Worktrees isolate writes, but they are not a security sandbox. Workers can read repository content and run tools with your permissions. In Never Ask mode, workers and reviewers do not request your approval for individual actions, but they inherit the parent profile's [`tools` and `disallowedTools`](../customization/agents.md#agent-file-format) restrictions and refuse those tools before execution. A `tools` allowlist always keeps `TowerExec` and the other Tower worker protocol tool names (`TowerComplete`, `TowerSend`, `TowerFinding`, `TowerReview`, `TowerMission`) so workers can coordinate with the tower; `disallowedTools` still applies to them. Tower workers do not have the `Agent` tool and cannot spawn subagents. Mission scopes and merge checks are process constraints, not security boundaries.
 
 Each worker and reviewer has an independent model context and consumes tokens separately. Tower's planning, message routing, recovery, and merge turns also consume tokens. More agents increase pressure on quota, CPU, and disk. Tower caps concurrently running workers and reviewers at a combined total of 256. `/tower status` shows the current numeric budget and running count without starting a model turn. Start with a small number of independent missions and remove finished worktrees to reclaim disk space.
 

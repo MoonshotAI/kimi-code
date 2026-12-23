@@ -433,7 +433,7 @@ describe('Agent resume', () => {
     await live.rpc.prompt({ input: [{ type: 'text', text: 'Prompt before resume' }] });
     await live.untilTurnEnd();
     const liveTools = modelOf(live).requests().at(-1)!.view.tools.map((tool) => tool.name);
-    expect(liveTools).toContain('ReadMediaFile');
+    expect(liveTools).toContain('Read');
 
     const resumed = resumeAgent({
       persistence: new RecordingAgentPersistence(persistence.records as unknown as WireRecord[]),

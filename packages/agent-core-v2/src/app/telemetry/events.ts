@@ -150,6 +150,10 @@ export interface ToolCallEvent {
   dup_type: 'normal' | 'same_step' | 'cross_step';
   error_type?: 'cancelled' | 'error';
   request_id?: string;
+  mcp_name?: string;
+  plugin_id?: string;
+  origin?: 'marketplace' | 'custom';
+  error_code?: number;
 }
 
 export interface ApiErrorEvent {
@@ -171,6 +175,9 @@ export interface ApiErrorEvent {
 export interface SkillInvokedEvent {
   skill_name: string;
   trigger: 'user-slash' | 'model-tool';
+  plugin_id?: string;
+  origin?: 'marketplace' | 'custom' | 'builtin';
+  outcome?: 'ok' | 'error';
 }
 
 export interface FlowInvokedEvent {
@@ -318,6 +325,7 @@ export interface PluginToggleEvent {
   plugin_id: string;
   enabled: boolean;
   enabled_plugins?: string;
+  origin?: 'marketplace' | 'custom';
 }
 
 export interface PredictionRequestedEvent {
@@ -402,12 +410,27 @@ export interface BackgroundTaskCompletedEvent {
   status: 'running' | 'completed' | 'failed' | 'timed_out' | 'killed' | 'lost';
 }
 
+export interface TaskOutputCompletedEvent {
+  outcome: 'completed' | 'snapshot' | 'timed_out' | 'task_not_found' | 'aborted' | 'interrupted';
+  timeout_ms: number;
+  waited_ms: number;
+  has_task_id: boolean;
+  extra_completed_count: number;
+}
+
 export interface WaitForCompletedEvent {
   outcome: 'completed' | 'timed_out' | 'task_not_found' | 'aborted' | 'interrupted';
   timeout_ms: number;
   waited_ms: number;
   has_task_id: boolean;
   extra_completed_count: number;
+}
+
+export interface DeprecatedToolCalledEvent {
+  turn_id?: number;
+  tool_call_id: string;
+  tool_name: string;
+  request_id?: string;
 }
 
 export interface ModelSwitchEvent {
@@ -1110,6 +1133,10 @@ export const telemetryEventDefinitions = {
       error_type: 'Error category when the call failed',
       request_id:
         'Trace id of the LLM request that produced this tool call; absent for non-Kimi protocols',
+      mcp_name: 'MCP server name; only set for MCP tool calls',
+      plugin_id: 'Id or name of the plugin providing the MCP server; only set for plugin MCP tool calls',
+      origin: 'marketplace for plugin-bundled MCP servers, custom for custom-plugin or user-configured MCP servers; only set for MCP tool calls',
+      error_code: 'Numeric backend error code when the call failed with one',
     },
   }),
   api_error: defineAgentTelemetryEvent<ApiErrorEvent>({
@@ -1138,6 +1165,9 @@ export const telemetryEventDefinitions = {
     properties: {
       skill_name: 'Skill name',
       trigger: 'How the skill was triggered',
+      plugin_id: 'Id or name of the plugin providing the skill; absent for standalone skills',
+      origin: 'marketplace for marketplace plugin skills, custom for custom plugin or standalone custom skills, builtin for built-in skills',
+      outcome: 'Whether the skill activation succeeded',
     },
   }),
   flow_invoked: defineAgentTelemetryEvent<FlowInvokedEvent>({
@@ -1333,6 +1363,7 @@ export const telemetryEventDefinitions = {
       enabled: 'Whether the plugin is enabled after the toggle',
       enabled_plugins:
         'Comma-separated sorted ids of enabled, loaded plugins after the toggle commits; empty string for a known empty set',
+      origin: 'marketplace for marketplace plugins, custom for custom plugins',
     },
   }),
   prediction_requested: defineAgentTelemetryEvent<PredictionRequestedEvent>({
@@ -1440,9 +1471,21 @@ export const telemetryEventDefinitions = {
       status: 'Terminal task status',
     },
   }),
+  task_output_completed: defineAgentTelemetryEvent<TaskOutputCompletedEvent>({
+    owner: 'kimi-code',
+    comment: 'A TaskOutput tool call returns.',
+    properties: {
+      outcome:
+        'How the call ended: non-blocking snapshot, the task finished, the wait timed out, the task id was unknown, or the wait was aborted',
+      timeout_ms: 'Timeout argument in milliseconds',
+      waited_ms: 'Actual wall-clock wait time in milliseconds',
+      has_task_id: 'Whether a specific task id was given',
+      extra_completed_count: 'Number of additional tasks that finished within the wait window',
+    },
+  }),
   wait_for_completed: defineAgentTelemetryEvent<WaitForCompletedEvent>({
     owner: 'kimi-code',
-    comment: 'A WaitFor tool call returns.',
+    comment: 'A legacy WaitFor tool call returns in a session created before WaitFor was retired.',
     properties: {
       outcome:
         'How the wait ended: the waited task finished, the wait timed out, the task id was unknown, or the wait was aborted',
@@ -1450,6 +1493,16 @@ export const telemetryEventDefinitions = {
       waited_ms: 'Actual wall-clock wait time in milliseconds',
       has_task_id: 'Whether a specific task id was given',
       extra_completed_count: 'Number of additional tasks that finished within the wait window',
+    },
+  }),
+  deprecated_tool_called: defineAgentTelemetryEvent<DeprecatedToolCalledEvent>({
+    owner: 'kimi-code',
+    comment: 'A retired built-in tool starts executing in a restored legacy session.',
+    properties: {
+      turn_id: 'Per-agent turn index (main or subagent); pair with agent_id to locate a turn within a session',
+      tool_call_id: 'Provider-assigned tool call id',
+      tool_name: 'Retired tool name',
+      request_id: 'Trace id of the LLM request that produced the tool call; absent for non-Kimi protocols',
     },
   }),
   model_switch: defineAgentTelemetryEvent<ModelSwitchEvent>({

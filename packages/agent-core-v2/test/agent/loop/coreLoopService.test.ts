@@ -22,7 +22,6 @@ import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
-import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
 import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import { IWireService } from '#/wire/wire';
 import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
@@ -168,7 +167,7 @@ describe('core LoopService integration', () => {
     expect(preview.systemPrompt).toBe(loop.getSystemPrompt());
     expect(preview.tools).toBe(loop.baselineTools());
     expect(preview.tools.find((tool) => tool.name === 'DeferredPreview')?.deferred).toBe(true);
-    expect(preview.tools.some((tool) => tool.name === 'ReadMediaFile')).toBe(true);
+    expect(preview.tools.some((tool) => tool.name === 'Read')).toBe(true);
     expect(preview.messages[0]).toMatchObject({
       role: 'user',
       content: [{ type: 'text', text: 'run it' }],
@@ -219,12 +218,6 @@ describe('core LoopService integration', () => {
         now.mockReturnValue(100);
       },
     });
-    const truncation = ctx.get(IAgentToolResultTruncationService);
-    const truncate = truncation.truncateForModel.bind(truncation);
-    const finalizer = vi.spyOn(truncation, 'truncateForModel').mockImplementation(async (input) => {
-      now.mockReturnValue(250);
-      return truncate(input);
-    });
     try {
       const lookupCall = call('Lookup', { query: 'moon' }, { id: 'call_lookup', invalid: true });
       const lookupTool = stubNativeTool<{ query: string }>({
@@ -243,6 +236,12 @@ describe('core LoopService integration', () => {
           toolCtx.write('live-output\n');
           now.mockReturnValue(150);
           return { output: 'lookup-result' };
+        },
+        resultLimiter: {
+          limit: (body) => {
+            now.mockReturnValue(250);
+            return { body, truncated: false };
+          },
         },
       });
       await ctx.get(IConfigService).set(LOOP_CONTROL_SECTION, { maxStepsPerTurn: 0 });
@@ -298,7 +297,6 @@ describe('core LoopService integration', () => {
       expect(ctx.get(IAgentToolExecutorService).handlers()).toEqual([]);
     } finally {
       subscription.dispose();
-      finalizer.mockRestore();
       setClock();
       now.mockRestore();
     }

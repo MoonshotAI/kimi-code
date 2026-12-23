@@ -9,22 +9,66 @@ import {
   PLUGIN_NAME_REGEX,
   type PluginCommandEntry,
   type PluginDiagnostic,
+  type PluginDiagnosticSeverity,
   type PluginInterface,
   type PluginInterfaceOverride,
+  type PluginLocaleEntry,
   type PluginManifest,
   type PluginManifestKind,
+  type PluginUiLocaleOverrides,
+  type PluginUiSettingLocaleOverride,
 } from './types';
+import {
+  CURRENT_PLUGIN_API_VERSION,
+  normalizeUiPermissions,
+  PluginApiVersionSchema,
+  PluginContributedMarketplaceSchema,
+  PluginContributedPageSchema,
+  PluginContributedPanelSchema,
+  PluginContributedSessionCardSchema,
+  PluginMainEntrySchema,
+  PluginPermissionsSchema,
+  PluginUiSettingsArraySchema,
+  type PluginContributedMarketplace,
+  type PluginContributedPage,
+  type PluginContributedPanel,
+  type PluginContributedSessionCard,
+  type PluginTrustLevel,
+  type PluginUiManifest,
+  type PluginUiPermissions,
+  type PluginUiSetting,
+} from './uiContract';
 
 export const KIMI_PLUGIN_ROOT_PATH = 'kimi.plugin.json';
 export const KIMI_PLUGIN_DIR_PATH = '.kimi-plugin/plugin.json';
 
 export const PLUGIN_SYSTEM_PROMPT_MAX_BYTES = 32 * 1024;
+export const PLUGIN_ICON_MAX_BYTES = 256 * 1024;
+
+const PLUGIN_ICON_MIME_BY_EXT: Readonly<Record<string, string>> = {
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.gif': 'image/gif',
+  '.ico': 'image/x-icon',
+  '.avif': 'image/avif',
+};
+
+const SAFE_INLINE_DATA_IMAGE_ICON_RE =
+  /^data:image\/(?:svg\+xml|png|jpeg|jpg|gif|webp|avif|x-icon|vnd\.microsoft\.icon);(?:base64,[A-Za-z0-9+/=]+|utf8,.+)$/;
+
+const BUILTIN_ICON_NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 const relativePathListSchema = z.union([z.string(), z.array(z.string())]);
 
 export const PluginManifestFileSchema = z.object({
   name: z.string().trim().min(1).regex(PLUGIN_NAME_REGEX),
+  displayName: z.string().trim().min(1).optional(),
+  icon: z.string().trim().min(1).optional(),
   version: z.string().optional(),
+  apiVersion: PluginApiVersionSchema.optional(),
   description: z.string().optional(),
   keywords: z.array(z.string()).optional(),
   author: z
@@ -32,6 +76,13 @@ export const PluginManifestFileSchema = z.object({
     .optional(),
   homepage: z.string().optional(),
   license: z.string().optional(),
+  main: PluginMainEntrySchema.optional(),
+  pages: z.array(PluginContributedPageSchema).optional(),
+  panels: z.array(PluginContributedPanelSchema).optional(),
+  sessionCards: z.array(PluginContributedSessionCardSchema).optional(),
+  marketplaces: z.array(PluginContributedMarketplaceSchema).optional(),
+  settings: PluginUiSettingsArraySchema.optional(),
+  permissions: PluginPermissionsSchema.optional(),
   skills: relativePathListSchema.optional(),
   rootSkillFallback: z.boolean().optional(),
   agents: relativePathListSchema.optional(),
@@ -39,6 +90,7 @@ export const PluginManifestFileSchema = z.object({
   mcpServers: z.record(z.string().trim().min(1), McpServerConfigSchema).optional(),
   hooks: z.array(HookDefSchema).optional(),
   commands: relativePathListSchema.optional(),
+  locales: z.string().optional(),
   interface: z.object({ locales: z.string().optional() }).optional(),
   skillInstructions: z.string().optional(),
   systemPrompt: z.string().optional(),
@@ -56,13 +108,41 @@ const UNSUPPORTED_RUNTIME_FIELDS = [
   'bootstrap',
 ] as const;
 
+const TOP_LEVEL_UI_KEYS = [
+  'main',
+  'apiVersion',
+  'pages',
+  'panels',
+  'sessionCards',
+  'marketplaces',
+  'settings',
+  'permissions',
+] as const;
+
 export interface ParsedManifestResult {
   readonly manifest?: PluginManifest;
-  readonly interfaceLocales?: Readonly<Record<string, PluginInterface>>;
+  readonly interfaceLocales?: Readonly<Record<string, PluginLocaleEntry>>;
   readonly manifestKind?: PluginManifestKind;
   readonly manifestPath?: string;
   readonly shadowedManifestPath?: string;
   readonly diagnostics: readonly PluginDiagnostic[];
+}
+
+export function computePluginTrustLevel(
+  mcpServers: Readonly<Record<string, McpServerConfig>> | undefined,
+  hooks: readonly HookDefConfig[] | undefined,
+): PluginTrustLevel {
+  if (hooks !== undefined && hooks.length > 0) {
+    return 'local-process';
+  }
+  if (mcpServers !== undefined) {
+    for (const config of Object.values(mcpServers)) {
+      if (config.transport !== 'http' && config.transport !== 'sse') {
+        return 'local-process';
+      }
+    }
+  }
+  return 'sandbox';
 }
 
 export async function parseManifest(pluginRoot: string): Promise<ParsedManifestResult> {
@@ -127,6 +207,8 @@ export async function parseManifest(pluginRoot: string): Promise<ParsedManifestR
     return { manifestKind, manifestPath, shadowedManifestPath, diagnostics };
   }
 
+  const apiVersion = readApiVersionField(raw['apiVersion'], diagnostics);
+
   let skills = await resolveDirListField(pluginRoot, 'skills', raw['skills'], diagnostics);
   let rootSkillFallback: boolean | undefined;
   if (raw['skills'] === undefined) {
@@ -152,8 +234,32 @@ export async function parseManifest(pluginRoot: string): Promise<ParsedManifestR
 
   recordUnsupportedRuntimeFields(raw, diagnostics);
 
+  const mcpServers = await readMcpServers(pluginRoot, raw['mcpServers'], diagnostics);
+  const hooks = readHooks(raw['hooks'], diagnostics);
+  const commands = await readCommands(pluginRoot, raw['commands'], diagnostics);
+  const trustLevel = computePluginTrustLevel(mcpServers, hooks);
+  const displayName = stringField(raw, 'displayName');
+  const icon = await readIconField(pluginRoot, raw['icon'], diagnostics);
+  const ui = await readExtensionManifest({
+    pluginRoot,
+    raw,
+    apiVersion,
+    displayName,
+    icon,
+    trustLevel,
+    diagnostics,
+  });
+  const baseInterface = readInterface(raw['interface']);
+  const mergedInterface =
+    displayName !== undefined
+      ? { ...baseInterface, displayName: displayName ?? baseInterface?.displayName }
+      : baseInterface;
+
   const manifest: PluginManifest = {
     name,
+    displayName,
+    icon,
+    apiVersion,
     version: stringField(raw, 'version'),
     description: stringField(raw, 'description'),
     keywords: stringArrayField(raw, 'keywords'),
@@ -164,16 +270,53 @@ export async function parseManifest(pluginRoot: string): Promise<ParsedManifestR
     rootSkillFallback,
     agents,
     sessionStart: readSessionStart(raw['sessionStart'], diagnostics),
-    mcpServers: await readMcpServers(pluginRoot, raw['mcpServers'], diagnostics),
-    hooks: readHooks(raw['hooks'], diagnostics),
-    commands: await readCommands(pluginRoot, raw['commands'], diagnostics),
-    interface: readInterface(raw['interface']),
+    mcpServers,
+    hooks,
+    commands,
+    interface: mergedInterface,
     skillInstructions,
     systemPrompt,
+    main: ui?.main,
+    pages: ui?.pages,
+    panels: ui?.panels,
+    sessionCards: ui?.sessionCards,
+    settings: ui?.settings,
+    permissions: ui?.permissions,
+    trustLevel,
+    ui,
   };
 
-  const interfaceLocales = await readInterfaceLocales(pluginRoot, manifest, diagnostics);
+  const interfaceLocales = await readInterfaceLocales(
+    pluginRoot,
+    readLocalesField(raw, manifest, diagnostics),
+    diagnostics,
+  );
   return { manifest, interfaceLocales, manifestKind, manifestPath, shadowedManifestPath, diagnostics };
+}
+
+function readApiVersionField(
+  rawApiVersion: unknown,
+  diagnostics: PluginDiagnostic[],
+): number | undefined {
+  if (rawApiVersion === undefined) return undefined;
+  if (
+    typeof rawApiVersion !== 'number' ||
+    !Number.isInteger(rawApiVersion) ||
+    rawApiVersion < 1
+  ) {
+    diagnostics.push({
+      severity: 'error',
+      message: `"apiVersion" must be a positive integer (got ${JSON.stringify(rawApiVersion)})`,
+    });
+    return undefined;
+  }
+  if (rawApiVersion > CURRENT_PLUGIN_API_VERSION) {
+    diagnostics.push({
+      severity: 'warn',
+      message: `Plugin requires apiVersion ${rawApiVersion}, which is newer than this Kimi Code client (supports apiVersion ${CURRENT_PLUGIN_API_VERSION}); upgrade Kimi Code to activate this plugin`,
+    });
+  }
+  return rawApiVersion;
 }
 
 function recordUnsupportedRuntimeFields(
@@ -189,6 +332,390 @@ function recordUnsupportedRuntimeFields(
   }
 }
 
+async function readIconField(
+  pluginRoot: string,
+  rawIcon: unknown,
+  diagnostics: PluginDiagnostic[],
+  field = 'icon',
+): Promise<string | undefined> {
+  if (rawIcon === undefined) return undefined;
+  if (typeof rawIcon !== 'string' || rawIcon.trim().length === 0) {
+    diagnostics.push({ severity: 'warn', message: `"${field}" must be a non-empty string` });
+    return undefined;
+  }
+  const trimmed = rawIcon.trim();
+  if (trimmed.startsWith('./')) {
+    if (/[\0?#]/.test(trimmed)) {
+      diagnostics.push({
+        severity: 'warn',
+        message: `"${field}" relative path must not contain query, hash, or null characters (${trimmed})`,
+      });
+      return undefined;
+    }
+    const requestedExt = path.extname(trimmed).toLowerCase();
+    if (PLUGIN_ICON_MIME_BY_EXT[requestedExt] === undefined) {
+      diagnostics.push({
+        severity: 'warn',
+        message: `"${field}" has unsupported image extension (${trimmed})`,
+      });
+      return undefined;
+    }
+    const lexicalRoot = path.resolve(pluginRoot);
+    const lexicalTarget = path.resolve(pluginRoot, trimmed);
+    if (lexicalTarget === lexicalRoot || !isWithin(lexicalTarget, lexicalRoot)) {
+      diagnostics.push({
+        severity: 'warn',
+        message: `"${field}" path resolves outside the plugin (${trimmed})`,
+      });
+      return undefined;
+    }
+    let rootReal: string;
+    try {
+      rootReal = await realpath(pluginRoot);
+    } catch {
+      diagnostics.push({
+        severity: 'warn',
+        message: `"${field}" plugin root cannot be resolved (${trimmed})`,
+      });
+      return undefined;
+    }
+    let targetReal: string;
+    try {
+      targetReal = await realpath(lexicalTarget);
+    } catch {
+      const parentReal = await realpath(path.dirname(lexicalTarget)).catch(() => undefined);
+      if (parentReal !== undefined && !isWithin(parentReal, rootReal)) {
+        diagnostics.push({
+          severity: 'warn',
+          message: `"${field}" path resolves outside the plugin (${trimmed})`,
+        });
+        return undefined;
+      }
+      diagnostics.push({
+        severity: 'warn',
+        message: `"${field}" file does not exist (${trimmed})`,
+      });
+      return undefined;
+    }
+    if (targetReal === rootReal || !isWithin(targetReal, rootReal)) {
+      diagnostics.push({
+        severity: 'warn',
+        message: `"${field}" path resolves outside the plugin (${trimmed})`,
+      });
+      return undefined;
+    }
+    const fileStat = await stat(targetReal).catch(() => undefined);
+    if (fileStat === undefined || !fileStat.isFile()) {
+      diagnostics.push({
+        severity: 'warn',
+        message: `"${field}" is not a file (${trimmed})`,
+      });
+      return undefined;
+    }
+    const resolvedExt = path.extname(targetReal).toLowerCase();
+    const mime = PLUGIN_ICON_MIME_BY_EXT[resolvedExt];
+    if (mime === undefined) {
+      diagnostics.push({
+        severity: 'warn',
+        message: `"${field}" target has unsupported image extension (${trimmed})`,
+      });
+      return undefined;
+    }
+    if (fileStat.size > PLUGIN_ICON_MAX_BYTES) {
+      diagnostics.push({
+        severity: 'warn',
+        message: `"${field}" is ${fileStat.size} bytes, exceeding the ${PLUGIN_ICON_MAX_BYTES / 1024} KB limit (${trimmed})`,
+      });
+      return undefined;
+    }
+    let bytes: Buffer;
+    try {
+      bytes = await readFile(targetReal);
+    } catch (error) {
+      diagnostics.push({
+        severity: 'warn',
+        message: `Failed to read "${field}" (${trimmed}): ${(error as Error).message}`,
+      });
+      return undefined;
+    }
+    if (bytes.byteLength > PLUGIN_ICON_MAX_BYTES) {
+      diagnostics.push({
+        severity: 'warn',
+        message: `"${field}" is ${bytes.byteLength} bytes, exceeding the ${PLUGIN_ICON_MAX_BYTES / 1024} KB limit (${trimmed})`,
+      });
+      return undefined;
+    }
+    return `data:${mime};base64,${bytes.toString('base64')}`;
+  }
+  if (trimmed.startsWith('data:')) {
+    const byteLength = Buffer.byteLength(trimmed, 'utf8');
+    if (trimmed.length > PLUGIN_ICON_MAX_BYTES || byteLength > PLUGIN_ICON_MAX_BYTES) {
+      diagnostics.push({
+        severity: 'warn',
+        message: `"${field}" data URI exceeds the ${PLUGIN_ICON_MAX_BYTES / 1024} KB limit`,
+      });
+      return undefined;
+    }
+    if (!SAFE_INLINE_DATA_IMAGE_ICON_RE.test(trimmed)) {
+      diagnostics.push({
+        severity: 'warn',
+        message: `"${field}" data URI must be a safe data:image/*;base64,... or data:image/*;utf8,... URI`,
+      });
+      return undefined;
+    }
+    return trimmed;
+  }
+  if (trimmed.startsWith('../') || trimmed.startsWith('..\\') || path.isAbsolute(trimmed)) {
+    diagnostics.push({
+      severity: 'warn',
+      message: `"${field}" path resolves outside the plugin (${trimmed})`,
+    });
+    return undefined;
+  }
+  if (!BUILTIN_ICON_NAME_RE.test(trimmed)) {
+    diagnostics.push({
+      severity: 'warn',
+      message: `"${field}" must be an icon name, "./" relative image file path, or safe data:image/* URI (got "${trimmed}")`,
+    });
+    return undefined;
+  }
+  return trimmed;
+}
+
+async function resolveEntryModulePath(
+  pluginRoot: string,
+  field: string,
+  rawEntry: string,
+  diagnostics: PluginDiagnostic[],
+): Promise<{ readonly main: string; readonly entryPath: string } | undefined> {
+  const trimmed = rawEntry.trim();
+  if (!trimmed.startsWith('./')) {
+    diagnostics.push({
+      severity: 'error',
+      message: `"${field}" path must start with "./" (got "${trimmed}")`,
+    });
+    return undefined;
+  }
+  const resolved = await resolvePluginPathField({
+    pluginRoot,
+    field,
+    value: trimmed,
+    diagnostics,
+    severity: 'error',
+  });
+  if (resolved === undefined) return undefined;
+  if (!/\.(?:m?js)$/i.test(trimmed) || !/\.(?:m?js)$/i.test(resolved)) {
+    diagnostics.push({
+      severity: 'error',
+      message: `"${field}" must be a .js or .mjs file (${trimmed})`,
+    });
+    return undefined;
+  }
+  if (!(await isFile(resolved))) {
+    diagnostics.push({
+      severity: 'error',
+      message: `"${field}" is not a file (${trimmed})`,
+    });
+    return undefined;
+  }
+  const rootReal = await realpath(pluginRoot).catch(() => pluginRoot);
+  const entryPath = path.relative(rootReal, resolved).split(path.sep).join('/');
+  return { main: `./${entryPath}`, entryPath };
+}
+
+function parseTopLevelField<T>(
+  raw: Record<string, unknown>,
+  field: string,
+  schema: z.ZodType<T>,
+  diagnostics: PluginDiagnostic[],
+): { readonly ok: true; readonly value: T | undefined } | { readonly ok: false } {
+  const candidate = raw[field];
+  if (candidate === undefined) {
+    return { ok: true, value: undefined };
+  }
+  const parsed = schema.safeParse(candidate);
+  if (!parsed.success) {
+    diagnostics.push({
+      severity: 'error',
+      message: `Invalid "${field}": ${parsed.error.issues.map((i) => `${i.path.join('.') || field}: ${i.message}`).join('; ')}`,
+    });
+    return { ok: false };
+  }
+  return { ok: true, value: parsed.data };
+}
+
+function validateUniqueIds(
+  field: string,
+  items: readonly { readonly id: string }[] | undefined,
+  diagnostics: PluginDiagnostic[],
+): boolean {
+  if (items === undefined) return true;
+  const seen = new Set<string>();
+  for (const item of items) {
+    if (seen.has(item.id)) {
+      diagnostics.push({
+        severity: 'error',
+        message: `Duplicate "${field}" id "${item.id}"`,
+      });
+      return false;
+    }
+    seen.add(item.id);
+  }
+  return true;
+}
+
+async function readExtensionManifest(input: {
+  readonly pluginRoot: string;
+  readonly raw: Record<string, unknown>;
+  readonly apiVersion?: number;
+  readonly displayName?: string;
+  readonly icon?: string;
+  readonly trustLevel: PluginTrustLevel;
+  readonly diagnostics: PluginDiagnostic[];
+}): Promise<PluginUiManifest | undefined> {
+  const { pluginRoot, raw, diagnostics } = input;
+  const hasTopLevelExtension = TOP_LEVEL_UI_KEYS.some((key) => raw[key] !== undefined);
+  if (!hasTopLevelExtension) {
+    return undefined;
+  }
+
+  const errorCountBefore = diagnostics.filter((d) => d.severity === 'error').length;
+
+  let entryResolved: { readonly main: string; readonly entryPath: string } | undefined;
+  if (raw['main'] !== undefined) {
+    if (typeof raw['main'] !== 'string' || raw['main'].trim().length === 0) {
+      diagnostics.push({ severity: 'error', message: '"main" must be a non-empty string' });
+      return undefined;
+    }
+    entryResolved = await resolveEntryModulePath(pluginRoot, 'main', raw['main'], diagnostics);
+    if (entryResolved === undefined) return undefined;
+  }
+
+  const pagesRes = parseTopLevelField<readonly PluginContributedPage[]>(
+    raw,
+    'pages',
+    z.array(PluginContributedPageSchema),
+    diagnostics,
+  );
+  if (!pagesRes.ok || !validateUniqueIds('pages', pagesRes.value, diagnostics)) {
+    return undefined;
+  }
+
+  const panelsRes = parseTopLevelField<readonly PluginContributedPanel[]>(
+    raw,
+    'panels',
+    z.array(PluginContributedPanelSchema),
+    diagnostics,
+  );
+  if (!panelsRes.ok || !validateUniqueIds('panels', panelsRes.value, diagnostics)) {
+    return undefined;
+  }
+
+  const cardsRes = parseTopLevelField<readonly PluginContributedSessionCard[]>(
+    raw,
+    'sessionCards',
+    z.array(PluginContributedSessionCardSchema),
+    diagnostics,
+  );
+  if (!cardsRes.ok || !validateUniqueIds('sessionCards', cardsRes.value, diagnostics)) {
+    return undefined;
+  }
+
+  const marketplacesRes = parseTopLevelField<readonly PluginContributedMarketplace[]>(
+    raw,
+    'marketplaces',
+    z.array(PluginContributedMarketplaceSchema),
+    diagnostics,
+  );
+  if (!marketplacesRes.ok || !validateUniqueIds('marketplaces', marketplacesRes.value, diagnostics)) {
+    return undefined;
+  }
+
+  const settingsRes = parseTopLevelField<readonly PluginUiSetting[]>(
+    raw,
+    'settings',
+    PluginUiSettingsArraySchema,
+    diagnostics,
+  );
+  if (!settingsRes.ok) {
+    return undefined;
+  }
+
+  let permissions: PluginUiPermissions | undefined;
+  if (raw['permissions'] !== undefined) {
+    const parsedPerm = PluginPermissionsSchema.safeParse(raw['permissions']);
+    if (!parsedPerm.success) {
+      diagnostics.push({
+        severity: 'error',
+        message: `Invalid "permissions": ${parsedPerm.error.issues.map((i) => `${i.path.join('.') || 'permissions'}: ${i.message}`).join('; ')}`,
+      });
+      return undefined;
+    }
+    permissions = normalizeUiPermissions(parsedPerm.data);
+  }
+
+  if (diagnostics.filter((d) => d.severity === 'error').length > errorCountBefore) {
+    return undefined;
+  }
+
+  let normalizedPages: PluginContributedPage[] | undefined;
+  if (pagesRes.value !== undefined) {
+    normalizedPages = [];
+    for (const [index, page] of pagesRes.value.entries()) {
+      const resolvedIcon =
+        page.icon !== undefined
+          ? await readIconField(pluginRoot, page.icon, diagnostics, `pages[${index}].icon`)
+          : undefined;
+      const { icon: _rawPageIcon, ...rest } = page;
+      normalizedPages.push({
+        ...rest,
+        ...(resolvedIcon !== undefined ? { icon: resolvedIcon } : {}),
+      });
+    }
+  }
+
+  let normalizedPanels: PluginContributedPanel[] | undefined;
+  if (panelsRes.value !== undefined) {
+    normalizedPanels = [];
+    for (const [index, panel] of panelsRes.value.entries()) {
+      const resolvedIcon =
+        panel.icon !== undefined
+          ? await readIconField(pluginRoot, panel.icon, diagnostics, `panels[${index}].icon`)
+          : undefined;
+      const { icon: _rawPanelIcon, ...rest } = panel;
+      normalizedPanels.push({
+        ...rest,
+        ...(resolvedIcon !== undefined ? { icon: resolvedIcon } : {}),
+      });
+    }
+  }
+
+  return {
+    ...(input.apiVersion !== undefined ? { apiVersion: input.apiVersion } : {}),
+    ...(entryResolved !== undefined
+      ? {
+          main: entryResolved.main,
+          entryPath: entryResolved.entryPath,
+        }
+      : {}),
+    ...(input.displayName !== undefined ? { displayName: input.displayName } : {}),
+    ...(input.icon !== undefined ? { icon: input.icon } : {}),
+    ...(normalizedPages !== undefined ? { pages: normalizedPages } : {}),
+    ...(normalizedPanels !== undefined ? { panels: normalizedPanels } : {}),
+    ...(cardsRes.value !== undefined ? { sessionCards: [...cardsRes.value] } : {}),
+    ...(marketplacesRes.value !== undefined ? { marketplaces: [...marketplacesRes.value] } : {}),
+    ...(settingsRes.value !== undefined ? { settings: [...settingsRes.value] } : {}),
+    ...(permissions !== undefined ? { permissions } : {}),
+    trustLevel: input.trustLevel,
+  };
+}
+
+function parseStringOrArrayField(raw: unknown): string[] | null {
+  if (typeof raw === 'string') return [raw];
+  if (Array.isArray(raw) && raw.every((entry) => typeof entry === 'string')) return [...raw];
+  return null;
+}
+
 async function resolveDirListField(
   pluginRoot: string,
   field: string,
@@ -196,12 +723,8 @@ async function resolveDirListField(
   diagnostics: PluginDiagnostic[],
 ): Promise<readonly string[]> {
   if (raw === undefined) return [];
-  const entries: string[] = [];
-  if (typeof raw === 'string') {
-    entries.push(raw);
-  } else if (Array.isArray(raw) && raw.every((entry) => typeof entry === 'string')) {
-    entries.push(...raw);
-  } else {
+  const entries = parseStringOrArrayField(raw);
+  if (entries === null) {
     diagnostics.push({ severity: 'error', message: `"${field}" must be a string or string[]` });
     return [];
   }
@@ -247,10 +770,12 @@ async function resolvePluginPathField(input: {
   readonly field: string;
   readonly value: string;
   readonly diagnostics: PluginDiagnostic[];
+  readonly severity?: PluginDiagnosticSeverity;
 }): Promise<string | undefined> {
+  const severity = input.severity ?? 'warn';
   if (!input.value.startsWith('./')) {
     input.diagnostics.push({
-      severity: 'warn',
+      severity,
       message: `"${input.field}" path must start with "./" (got "${input.value}")`,
     });
     return undefined;
@@ -265,7 +790,7 @@ async function resolvePluginPathField(input: {
   const rootReal = await realpath(input.pluginRoot).catch(() => input.pluginRoot);
   if (!isWithin(real, rootReal)) {
     input.diagnostics.push({
-      severity: 'warn',
+      severity,
       message: `"${input.field}" path resolves outside the plugin (${input.value})`,
     });
     return undefined;
@@ -432,12 +957,8 @@ async function readCommands(
   diagnostics: PluginDiagnostic[],
 ): Promise<readonly PluginCommandEntry[] | undefined> {
   if (raw === undefined) return undefined;
-  const entries: string[] = [];
-  if (typeof raw === 'string') {
-    entries.push(raw);
-  } else if (Array.isArray(raw) && raw.every((entry) => typeof entry === 'string')) {
-    entries.push(...raw);
-  } else {
+  const entries = parseStringOrArrayField(raw);
+  if (entries === null) {
     diagnostics.push({ severity: 'warn', message: '"commands" must be a string or string[]' });
     return undefined;
   }
@@ -582,22 +1103,42 @@ function readInterfaceOverrides(raw: unknown): PluginInterface['mcpOverrides'] {
   return entries.length === 0 ? undefined : Object.fromEntries(entries);
 }
 
-async function readInterfaceLocales(
-  pluginRoot: string,
+interface LocalesFieldRef {
+  readonly field: 'locales' | 'interface.locales';
+  readonly value: string;
+}
+
+function readLocalesField(
+  raw: Record<string, unknown>,
   manifest: PluginManifest,
   diagnostics: PluginDiagnostic[],
-): Promise<Readonly<Record<string, PluginInterface>> | undefined> {
-  const value = manifest.interface?.locales;
-  if (value === undefined) return undefined;
+): LocalesFieldRef | undefined {
+  const topLevel = raw['locales'];
+  if (topLevel !== undefined) {
+    const value = typeof topLevel === 'string' ? topLevel.trim() : '';
+    if (value.length > 0) return { field: 'locales', value };
+    diagnostics.push({ severity: 'warn', message: '"locales" must be a non-empty relative path' });
+  }
+  const nested = manifest.interface?.locales;
+  return nested === undefined ? undefined : { field: 'interface.locales', value: nested };
+}
+
+async function readInterfaceLocales(
+  pluginRoot: string,
+  ref: LocalesFieldRef | undefined,
+  diagnostics: PluginDiagnostic[],
+): Promise<Readonly<Record<string, PluginLocaleEntry>> | undefined> {
+  if (ref === undefined) return undefined;
+  const { field, value } = ref;
   const localeRoot = await resolvePluginPathField({
     pluginRoot,
-    field: 'interface.locales',
+    field,
     value,
     diagnostics,
   });
   if (localeRoot === undefined) return undefined;
   if (!(await isDir(localeRoot))) {
-    diagnostics.push({ severity: 'warn', message: '"interface.locales" path is not a directory' });
+    diagnostics.push({ severity: 'warn', message: `"${field}" path is not a directory` });
     return undefined;
   }
   let files: string[];
@@ -606,26 +1147,26 @@ async function readInterfaceLocales(
   } catch (error) {
     diagnostics.push({
       severity: 'warn',
-      message: `Failed to read "interface.locales": ${(error as Error).message}`,
+      message: `Failed to read "${field}": ${(error as Error).message}`,
     });
     return undefined;
   }
-  const entries: Array<[string, PluginInterface]> = [];
+  const entries: Array<[string, PluginLocaleEntry]> = [];
   for (const file of files) {
     if (!file.endsWith('.json')) continue;
     const locale = file.slice(0, -'.json'.length);
     const real = await realpath(path.join(localeRoot, file)).catch(() => undefined);
     if (real === undefined || !isWithin(real, localeRoot) || !(await isFile(real))) {
-      diagnostics.push({ severity: 'warn', message: `"interface.locales" file is invalid (${file})` });
+      diagnostics.push({ severity: 'warn', message: `"${field}" file is invalid (${file})` });
       continue;
     }
     try {
       const raw: unknown = JSON.parse(await readFile(real, 'utf8'));
-      const localized = readInterface(raw);
+      const localized = readLocaleEntry(raw);
       if (localized === undefined) {
         diagnostics.push({
           severity: 'warn',
-          message: `"interface.locales" file has no supported display fields (${file})`,
+          message: `"${field}" file has no supported display fields (${file})`,
         });
         continue;
       }
@@ -635,6 +1176,64 @@ async function readInterfaceLocales(
         severity: 'warn',
         message: `Failed to parse interface locale "${locale}": ${(error as Error).message}`,
       });
+    }
+  }
+  return entries.length === 0 ? undefined : Object.fromEntries(entries);
+}
+
+function readLocaleEntry(raw: unknown): PluginLocaleEntry | undefined {
+  if (!isObject(raw)) return undefined;
+  const base = readInterface(raw);
+  const description = stringField(raw, 'description');
+  const ui = readUiLocaleOverrides(raw);
+  if (base === undefined && description === undefined && ui === undefined) return undefined;
+  return {
+    ...base,
+    ...(description !== undefined ? { description } : {}),
+    ...(ui !== undefined ? { ui } : {}),
+  };
+}
+
+function readUiLocaleOverrides(raw: Record<string, unknown>): PluginUiLocaleOverrides | undefined {
+  const out: PluginUiLocaleOverrides = {
+    pages: readTitleOverrides(raw['pages']),
+    panels: readTitleOverrides(raw['panels']),
+    sessionCards: readTitleOverrides(raw['sessionCards']),
+    marketplaces: readTitleOverrides(raw['marketplaces']),
+    settings: readSettingOverrides(raw['settings']),
+  };
+  return Object.values(out).some((value) => value !== undefined) ? out : undefined;
+}
+
+function readTitleOverrides(raw: unknown): Readonly<Record<string, string>> | undefined {
+  if (!isObject(raw)) return undefined;
+  const entries: Array<[string, string]> = [];
+  for (const [id, value] of Object.entries(raw)) {
+    const title =
+      typeof value === 'string'
+        ? value.trim()
+        : isObject(value)
+          ? (stringField(value, 'title') ?? '')
+          : '';
+    if (title.length > 0) entries.push([id, title]);
+  }
+  return entries.length === 0 ? undefined : Object.fromEntries(entries);
+}
+
+function readSettingOverrides(
+  raw: unknown,
+): Readonly<Record<string, PluginUiSettingLocaleOverride>> | undefined {
+  if (!isObject(raw)) return undefined;
+  const entries: Array<[string, PluginUiSettingLocaleOverride]> = [];
+  for (const [key, value] of Object.entries(raw)) {
+    const override: PluginUiSettingLocaleOverride =
+      typeof value === 'string'
+        ? { title: value.trim() || undefined }
+        : isObject(value)
+          ? { title: stringField(value, 'title'), description: stringField(value, 'description') }
+          : {};
+    if (override.title !== undefined || override.description !== undefined) {
+      entries.push([key, override]);
     }
   }
   return entries.length === 0 ? undefined : Object.fromEntries(entries);

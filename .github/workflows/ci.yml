@@ -68,7 +68,7 @@ jobs:
             scripts/release-smoke/{cli.mjs,install-path.mjs,install-path.test.mjs,observe-npm.sh} .github/workflows/release-artifacts.yml)
           if [[ -n "$changed" ]]; then bash scripts/release-smoke/observe-npm.sh; fi
       - name: Test automatic reconnect on the built CLI
-        run: pnpm exec vitest run packages/app-core/test/reconnect/server-restart.test.ts
+        run: pnpm exec vitest run apps/desktop/tests/renderer/core/reconnect/server-restart.test.ts
         env:
           TESTKIT_CLI_BUILD: dist
       - name: Save CLI Web assets for the tested release commit
@@ -123,7 +123,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
         if: fromJSON(steps.select.outputs.shards) >= matrix.shard
       # Keep the KAP server suite and every tests/scenarios case in these shards.
-      - run: pnpm run test ${{ steps.select.outputs.filters }} --shard=${{ matrix.shard }}/${{ steps.select.outputs.shards }} --passWithNoTests --exclude='**/test/reconnect/**' --reporter=default --reporter=github-actions --reporter=./scripts/vitest-ci-evidence.mjs
+      - run: pnpm run test ${{ steps.select.outputs.filters }} --shard=${{ matrix.shard }}/${{ steps.select.outputs.shards }} --passWithNoTests --exclude='**/tests/renderer/core/reconnect/**' --reporter=default --reporter=github-actions --reporter=./scripts/vitest-ci-evidence.mjs
         if: fromJSON(steps.select.outputs.shards) >= matrix.shard
         id: vitest
         env:
@@ -143,6 +143,7 @@ jobs:
   # so they share one runner instead of holding one each.
   test-standalone-suites:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     steps:
       - uses: actions/checkout@v4
@@ -162,6 +163,7 @@ jobs:
 
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     outputs:
       infrastructure: ${{ steps.infrastructure.outputs.selection }}
 
@@ -238,6 +240,7 @@ jobs:
 
   typecheck:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
       - uses: actions/checkout@v4
@@ -250,23 +253,29 @@ jobs:
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
+      # Every program is checked even when an earlier one failed, so one run
+      # reports every type error.
       - name: Typecheck
         run: |
           pnpm exec tsc --version
+          failed=()
           for config in packages/*/tsconfig.json apps/kimi-code/tsconfig.json tests/scenarios/tsconfig.json tests/e2e/tsconfig.json; do
-            # Source-only app packages are typechecked through the desktop
-            # renderer program below, not standalone under the root tsc setup.
-            case "${config}" in
-              packages/app-*/tsconfig.json) continue ;;
-            esac
             echo "Typechecking ${config}"
-            pnpm exec tsc -p "${config}" --noEmit
+            pnpm exec tsc -p "${config}" --noEmit || failed+=("${config}")
           done
+          if (( ${#failed[@]} > 0 )); then
+            printf 'Type errors in %s\n' "${failed[@]}"
+            exit 1
+          fi
       - name: Typecheck desktop
+        if: ${{ !cancelled() }}
         run: pnpm --filter kimi-code-app run typecheck
       - name: Typecheck VS Code extension
+        if: ${{ !cancelled() }}
         run: pnpm --filter kimi-code run typecheck
       - name: Typecheck vis-server
+        if: ${{ !cancelled() }}
         run: pnpm --filter @moonshot-ai/vis-server run typecheck
       - name: Typecheck vis-web
+        if: ${{ !cancelled() }}
         run: pnpm --filter @moonshot-ai/vis-web run typecheck

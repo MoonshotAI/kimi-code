@@ -71,6 +71,18 @@ describe('launcher lowering', () => {
   });
 });
 
+describe('docker launcher lowering', () => {
+  it('runs the executor in the named container, on the configured docker context when there is one', () => {
+    expect(resolveLauncher({ type: 'docker', container: 'web', remoteBin: '/opt/kimi' })).toMatchObject({
+      program: 'docker',
+      args: ['exec', '-i', 'web', 'sh', '-c', `exec '/opt/kimi' 'exec-server' '--listen' 'stdio'`],
+    });
+    expect(resolveLauncher({ type: 'docker', container: 'web', context: 'staging', remoteBin: '/opt/kimi' }).args).toEqual(
+      ['--context', 'staging', 'exec', '-i', 'web', 'sh', '-c', `exec '/opt/kimi' 'exec-server' '--listen' 'stdio'`],
+    );
+  });
+});
+
 describe('launcher operand validation', () => {
   it('rejects an ssh host that would be parsed as an option', () => {
     expect(() => resolveLauncher({ type: 'ssh', host: '-oProxyCommand=./pwn' })).toThrow(
@@ -125,6 +137,15 @@ describe('ssh remote command quoting', () => {
     );
     expect(resolveLauncher({ type: 'ssh', host: 'dev-box', remoteBin: '~' }).args.at(-1)).toBe(
       `"$HOME" 'exec-server' '--listen' 'stdio'`,
+    );
+    expect(resolveLauncher({ type: 'ssh', host: 'dev-box', remoteBin: '~deploy' }).args.at(-1)).toBe(
+      `~deploy 'exec-server' '--listen' 'stdio'`,
+    );
+    expect(resolveLauncher({ type: 'ssh', host: 'dev-box', remoteBin: '~deploy/' }).args.at(-1)).toBe(
+      `~deploy/ 'exec-server' '--listen' 'stdio'`,
+    );
+    expect(resolveLauncher({ type: 'ssh', host: 'dev-box', remoteBin: '~deploy; reboot' }).args.at(-1)).toBe(
+      `'~deploy; reboot' 'exec-server' '--listen' 'stdio'`,
     );
   });
 

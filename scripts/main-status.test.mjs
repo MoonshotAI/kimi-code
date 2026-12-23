@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
+import { SELF_TESTS_LEFT_OUT } from './main-history.mjs';
 import { errorsIn, failedCases, failedJobs, report, surfacesOf, WATCHED } from './main-status.mjs';
 
 const REPOSITORY = 'https://github.com/example/repo';
@@ -193,6 +194,30 @@ await test('announces another surface that breaks during a red spell, and the re
   assert.equal(textOf(both[0]).match(/\*\*上次通过以来的提交\*\*/g).length, 1);
 });
 
+function scenariosOnly(run) {
+  return { ...run, attempts: run.attempts.map(jobs => [...jobs, { name: 'Decide whether E2E runs', conclusion: 'skipped', steps: [{ name: SELF_TESTS_LEFT_OUT, conclusion: 'success' }] }]) };
+}
+
+await test('does not take a push that ran no self-tests as proof that a surface broken by a push that ran them works again', async () => {
+  const { visit, titles } = world();
+  const [first, second, third, fourth, fifth, sixth] = acp('failure', 'failure', 'success', 'success', 'success', 'success');
+  await visit([first, second]);
+  await visit([first, second, scenariosOnly(third), scenariosOnly(fourth)]);
+  assert.deepEqual(titles(), ['主线 E2E 没通过 · ACP']);
+  await visit([first, second, scenariosOnly(third), scenariosOnly(fourth), fifth, scenariosOnly(sixth)]);
+  assert.deepEqual(titles(), ['主线 E2E 没通过 · ACP', '主线 E2E 恢复了 · ACP']);
+});
+
+await test('announces and clears a surface whose scenarios break in pushes that ran no self-tests', async () => {
+  const { visit, reruns, titles } = world();
+  const runs = acp('success', 'failure', 'failure', 'success', 'success').map((run, index) => (index === 0 ? run : scenariosOnly(run)));
+  await visit(runs.slice(0, 2));
+  assert.deepEqual([reruns, titles()], [[2], []]);
+  await visit(runs.slice(0, 3));
+  await visit(runs);
+  assert.deepEqual(titles(), ['主线 E2E 没通过 · ACP', '主线 E2E 恢复了 · ACP']);
+});
+
 await test('forgets a surface that no longer runs in builds that worked, so it does not hold back the recovery of the others', async () => {
   const { visit, titles } = world();
   const both = [1, 2].map(id => push(id, { [BUILD]: 'success', [ACP]: 'failure', 'Old (optional)': 'failure' }));
@@ -255,6 +280,12 @@ await test('lists the failed E2E cases of the last attempt only, once per case',
   const result = (attempt, project, title) => ({ platform: 'linux', shard: null, attempt, errors: [], failures: [{ project, title, note: 'expected a reply' }] });
   const lines = await failedCases({ run: { id: 2 }, attempt: 2 }, async () => [result(1, 'web', 'passed when rerun'), result(2, 'acp', 'answers the first prompt'), result(2, 'acp-bare', 'answers the first prompt')]);
   assert.deepEqual(lines, ['· answers the first prompt（acp、acp-bare）：expected a reply']);
+});
+
+await test('marks a case the suite limit cut short, so it does not read as a failure of its own', async () => {
+  const errors = ['被整体时限停下'];
+  const failures = [{ project: 'ACP', title: 'waits for the reply', status: 'interrupted', note: '' }];
+  assert.deepEqual(await failedCases({ run: { id: 1 }, attempt: 1 }, async () => [{ attempt: 1, errors, failures }]), ['· waits for the reply（ACP）（被中断）', '· 用例以外的错误：被整体时限停下']);
 });
 
 await test('lists the errors in the logs of the failed CI jobs, and names a job whose log says nothing or cannot be read', async () => {
