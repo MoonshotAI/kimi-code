@@ -33,6 +33,8 @@ import type { DecodeSink, Decoder } from '#/llm/protocol/protocol';
 export type RawUsage = {
   prompt_tokens?: number;
   completion_tokens?: number;
+  total_tokens?: number;
+  cache_creation_input_tokens?: number;
   cached_tokens?: number;
   prompt_tokens_details?: { cached_tokens?: number; cache_write_tokens?: number } | null;
 };
@@ -248,14 +250,29 @@ export function parseUsage(usage: RawUsage | null | undefined): Partial<TokenUsa
   }
   const promptTokens = usage.prompt_tokens ?? 0;
   const cached = usage.cached_tokens ?? usage.prompt_tokens_details?.cached_tokens;
-  const cacheWrite = usage.prompt_tokens_details?.cache_write_tokens ?? 0;
+  const reportedWrite = usage.prompt_tokens_details?.cache_write_tokens ?? 0;
+  const separate = separateCacheWrite(usage, promptTokens, cached ?? 0, reportedWrite);
+  const cacheWrite = separate ?? reportedWrite;
   return {
-    inputOther: promptTokens - (cached ?? 0) - cacheWrite,
+    inputOther: separate === undefined ? promptTokens - (cached ?? 0) - cacheWrite : promptTokens,
     output: usage.completion_tokens ?? 0,
     inputCacheRead: cached,
     inputCacheCreation: cacheWrite,
     raw: usage as Record<string, unknown>,
   };
+}
+
+function separateCacheWrite(
+  usage: RawUsage,
+  promptTokens: number,
+  cacheRead: number,
+  reportedWrite: number,
+): number | undefined {
+  const cacheWrite = reportedWrite || (usage.cache_creation_input_tokens ?? 0);
+  if (cacheRead + cacheWrite === 0) return undefined;
+  const separateTotal = promptTokens + cacheRead + cacheWrite + (usage.completion_tokens ?? 0);
+  if (usage.total_tokens === separateTotal || cacheRead + reportedWrite > promptTokens) return cacheWrite;
+  return undefined;
 }
 
 export function replay(response: RawResponse): RawChunk[] {
