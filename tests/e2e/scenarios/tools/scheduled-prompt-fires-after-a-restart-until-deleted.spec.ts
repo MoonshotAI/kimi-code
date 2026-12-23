@@ -54,7 +54,7 @@ scenario(
     const created = jobOf(requests[1]);
     expect(created, '前提：创建后模型拿到任务编号').toBeDefined();
     const fired = requests[2]!.userTextsSinceReply;
-    expect(fired.filter((text) => text.includes(prompt)), '到点后只把定好的提示交给模型一次').toHaveLength(1);
+    expect(fired.filter((text) => text.includes(prompt)), '到点后把定好的提示交给模型，同一个请求里只有一份').toHaveLength(1);
     expect(fired.join('\n'), '触发的正是创建的那个任务').toContain(`jobId="${created!}"`);
     expect(jobOf(requests[4]), '列出时还是同一个任务').toBe(created);
     expect(requests[7]?.texts('tool').at(-1), '删除后重启，任务没有回来').toContain('cron_jobs: 0');
