@@ -1301,6 +1301,10 @@ export function toAppModel(wire: WireModel): AppModel {
     capabilities: wire.capabilities,
     supportEfforts: wire.support_efforts,
     defaultEffort: wire.default_effort,
+    upgrade:
+      wire.upgrade === undefined
+        ? undefined
+        : { model: wire.upgrade.model, retirementAt: wire.upgrade.retirement_at },
   };
 }
 

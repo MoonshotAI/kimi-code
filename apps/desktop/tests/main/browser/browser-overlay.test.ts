@@ -1508,6 +1508,14 @@ describe('browser overlay model menu', () => {
     expect(asBrowserOverlayMenuRequest({ ...request, items: [], modelMenu: { ...modelMenu, recentModels: [model, model, model, model] } })).toBeNull();
   });
 
+  it('carries a retiring model upgrade through the model menu payload and rejects unknown upgrade fields', () => {
+    const retiring = { ...model, id: 'managed:kimi-code/k2', model: 'k2', upgrade: { model: model.id, retirementAt: '2026-12-22T16:00:00Z' } };
+    const payload = { ...modelMenu, models: [model, retiring], providerModels: [model, retiring] };
+    expect(asBrowserOverlayMenuRequest({ ...request, items: [], modelMenu: payload })).toMatchObject({ modelMenu: payload });
+    const withMarkdown = { ...retiring, upgrade: { ...retiring.upgrade, migrationMarkdown: 'k2 is retiring' } };
+    expect(asBrowserOverlayMenuRequest({ ...request, items: [], modelMenu: { ...payload, models: [model, withMarkdown] } })).toBeNull();
+  });
+
   it('accepts custom model menu options and select-option actions, and rejects malformed options', () => {
     const options = [
       { id: 'follow', label: '跟随主模型', description: '由主会话决定', selected: true, placement: 'top' },

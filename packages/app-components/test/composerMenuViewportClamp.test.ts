@@ -118,6 +118,8 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
 
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
+import { IconResolverKey } from '@moonshot-ai/app-ui';
+import { getIcon, type IconName } from '@moonshot-ai/app-ui/icons';
 import '../src/composer/Composer.vue';
 
 let app: App | undefined;
@@ -253,6 +255,7 @@ async function mountComposer(viewportWidth: number, viewportHeight: number): Pro
     render: () => h(Composer, { ref: (el) => { composerInstance = el as typeof composerInstance; } }),
   });
   app.use(createKimiI18n({ locale: 'zh' }));
+  app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
   app.mount(host);
   await nextTick();
 }
@@ -312,6 +315,20 @@ async function setContextInspectorEnabled(enabled: boolean): Promise<void> {
   const { useContextInspector } = await import('@moonshot-ai/app-core/composables');
   useContextInspector().setContextInspectorEnabled(enabled);
 }
+
+describe('Composer model pill retirement', () => {
+  it('marks the current model with a muted indicator while its provider retires it and clears once the catalog drops the upgrade', async () => {
+    isMobileViewport = false;
+    const [astra, sol] = defaultModels();
+    clientState.models!.value = [astra!, { ...sol!, upgrade: { model: astra!.id, retirementAt: '2026-12-22T16:00:00Z' } }];
+    await mountComposer(1200, 820);
+    expect(host.querySelector('.model-pill .mp-retiring')).not.toBeNull();
+
+    clientState.models!.value = [astra!, sol!];
+    await nextTick();
+    expect(host.querySelector('.model-pill .mp-retiring')).toBeNull();
+  });
+});
 
 describe('Composer context ring', () => {
   it('stays a static usage indicator while the context inspector is off', async () => {

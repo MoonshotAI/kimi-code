@@ -55,3 +55,27 @@ export function modelCapabilityText(item: ReturnType<typeof modelCapabilityItems
       return t('model.capabilityAlwaysThinking');
   }
 }
+
+const RETIREMENT_DATE_FORMAT: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
+
+export interface ModelRetirement {
+  target: AppModel;
+  date?: string;
+}
+
+export function modelRetirement(model: AppModel, models: readonly AppModel[], locale: string): ModelRetirement | undefined {
+  const upgrade = model.upgrade;
+  if (upgrade === undefined || upgrade.model === model.id) return undefined;
+  const target = models.find((candidate) => candidate.id === upgrade.model && candidate.provider === model.provider);
+  if (target === undefined) return undefined;
+  const retirementAt = upgrade.retirementAt === undefined ? Number.NaN : Date.parse(upgrade.retirementAt);
+  if (!Number.isFinite(retirementAt)) return { target };
+  return { target, date: new Intl.DateTimeFormat(locale, RETIREMENT_DATE_FORMAT).format(retirementAt) };
+}
+
+export function modelRetirementNotice(retirement: ModelRetirement, t: Translate): string {
+  const target = retirement.target.displayName ?? retirement.target.model;
+  return retirement.date === undefined
+    ? t('model.retiring', { target })
+    : t('model.retiringOn', { target, date: retirement.date });
+}

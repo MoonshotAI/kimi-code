@@ -54,6 +54,7 @@ let composerMenuSequence = 0;
 <script setup lang="ts">
 import { useComposerNativeMenuHost } from './nativeMenus';
 import { applyModelMenuDraft } from './modelMenuDraft';
+import { modelRetirement, modelRetirementNotice } from './modelMenuShared';
 import BrowserReferenceDetails from './BrowserReferenceDetails.vue';
 import { resolveContextUsageParts } from './ContextComposition.vue';
 import ContextSummaryBody, { resolveCompactPhase } from './ContextSummaryBody.vue';
@@ -3246,6 +3247,7 @@ const recentModelsSnapshot = ref<AppModel[]>([]);
 const providerModelsSnapshot = ref<AppModel[]>([]);
 const webModelMenuMaxHeight = ref(480);
 const modelDropdownRef = ref<InstanceType<typeof ModelSelectMenu> | null>(null);
+trackMenuSurface(dropdownOpen, modelDropdownRef);
 const menuDraftModelId = ref<string | undefined>(status.value?.modelId);
 const menuDraftEffortSegment = ref<string>();
 let menuSelectionPicked = false;
@@ -3289,6 +3291,17 @@ const pillThinkingSuffix = computed(() =>
     : thinkingSuffix.value,
 );
 const modelIconLabel = computed(() => `${pillModelLabel.value}${pillThinkingSuffix.value}`);
+const pillRetirementNotice = computed(() => {
+  const model = previewingCurrentSession.value && menuModel.value !== undefined ? menuModel.value : currentModel.value;
+  const retirement = model === undefined ? undefined : modelRetirement(model, models.value ?? [], locale.value);
+  return retirement === undefined ? undefined : modelRetirementNotice(retirement, t);
+});
+const modelPillTooltip = computed(() => {
+  if (dropdownOpen.value) return null;
+  const notice = pillRetirementNotice.value;
+  if (!modelPillCollapsed.value) return notice ?? null;
+  return notice === undefined ? modelIconLabel.value : `${modelIconLabel.value}\n${notice}`;
+});
 
 watch(
   [
@@ -3298,6 +3311,7 @@ watch(
     pluginDevOn,
     pillThinkingSuffix,
     pillModelLabel,
+    pillRetirementNotice,
     () => stopButtonVisible.value,
     gateVerdict,
     hostSetupId,
@@ -3987,7 +4001,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
             </template>
           </button>
           </Tooltip>
-          <Tooltip v-else-if="status && !isSideChat && (gateVerdict === 'ok' || (gateVerdict === 'upgrade' && currentModel))" :text="modelPillCollapsed ? modelIconLabel : null">
+          <Tooltip v-else-if="status && !isSideChat && (gateVerdict === 'ok' || (gateVerdict === 'upgrade' && currentModel))" :text="modelPillTooltip">
           <button
             ref="modelPillRef"
             type="button"
@@ -3998,8 +4012,9 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
             :aria-label="modelPillCollapsed ? modelIconLabel : undefined"
             @click.stop="toggleDropdown()"
           >
-            <Icon v-if="modelPillCollapsed" name="model" size="md" />
+            <Icon v-if="modelPillCollapsed" :name="pillRetirementNotice === undefined ? 'model' : 'alert-triangle'" size="md" :class="{ 'mp-retiring': pillRetirementNotice !== undefined }" />
             <template v-else>
+              <Icon v-if="pillRetirementNotice !== undefined" name="alert-triangle" size="sm" class="mp-retiring" />
               <span ref="mpNameRef" class="mp-name">{{ pillModelLabel }}</span>
               <span v-if="pillThinkingSuffix" class="think-suffix">{{ pillThinkingSuffix }}</span>
               <Icon class="cv" name="chevron-down" size="sm" />
@@ -5327,6 +5342,10 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
 .model-pill .think-suffix {
   color: var(--color-accent);
   font-weight: var(--weight-medium);
+  flex: none;
+}
+.model-pill .mp-retiring {
+  color: var(--color-text-muted);
   flex: none;
 }
 .model-pill .cv {
