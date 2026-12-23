@@ -8,6 +8,7 @@ import { createRendererLogWriter } from '../diagnostics/renderer-log';
 import { desktopServerSecret } from './server-auth';
 import { resolveEngineProcessMode } from './engine-mode';
 import { startUtilityEngine } from './engine-process';
+import { installMainEnvProxy } from './env-proxy';
 import { wireDesktopTelemetry } from '../diagnostics/telemetry';
 import { createDesktopBrowserHost } from '../browser/browser-host';
 import { startBrowserTestEndpoint, type BrowserTestEndpoint } from '../browser/browser-test-endpoint';
@@ -65,13 +66,13 @@ export async function startDesktopServer(
   let engine: EngineHost;
   try {
     engine = mode === 'utility'
-      ? await startUtilityEngine({
+      ? (await Promise.all([startUtilityEngine({
         info,
         authSecret: desktopServerSecret(),
         webAssetsDir: opts.webAssetsDir,
         corsOrigins,
         deps: { browser: browserHost, log, resolveProxy, onSessionDeleted: forgetSessionBrowserDialogs, serverLog },
-      })
+      }), installMainEnvProxy()]))[0]
       : await startInlineEngine({
         info,
         log,

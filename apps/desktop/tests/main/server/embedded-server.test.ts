@@ -25,6 +25,7 @@ const {
   forgetSessionBrowserDialogsMock,
   collectBrowserDialogReminderMock,
   startUtilityEngineMock,
+  installMainEnvProxyMock,
 } = vi.hoisted(() => ({
   startServerMock: vi.fn(),
   installProxyMock: vi.fn(),
@@ -43,6 +44,7 @@ const {
   forgetSessionBrowserDialogsMock: vi.fn(),
   collectBrowserDialogReminderMock: vi.fn(),
   startUtilityEngineMock: vi.fn(),
+  installMainEnvProxyMock: vi.fn(async () => {}),
 }));
 
 vi.mock('electron', () => ({
@@ -82,6 +84,9 @@ vi.mock('../../../src/main/diagnostics/telemetry', () => ({
 vi.mock('../../../src/main/browser/browser-agent-control', () => ({
   browserAgentControl: { enabled: () => true, onDidChange: () => () => undefined },
   browserSubagentControl: { enabled: () => false, onDidChange: () => () => undefined },
+}));
+vi.mock('../../../src/main/server/env-proxy', () => ({
+  installMainEnvProxy: installMainEnvProxyMock,
 }));
 vi.mock('../../../src/main/server/engine-process', () => ({
   startUtilityEngine: startUtilityEngineMock,
@@ -131,6 +136,7 @@ describe('startDesktopServer', () => {
     startServerMock.mockReset();
     resolveWindowsBashEnvMock.mockReset().mockResolvedValue(undefined);
     installProxyMock.mockReset();
+    installMainEnvProxyMock.mockClear();
     resolveProxyMock.mockReset().mockResolvedValue('PROXY 127.0.0.1:7890; DIRECT');
     createKimiDeviceIdMock.mockReset().mockReturnValue('device-1');
     wireDesktopTelemetryMock.mockReset().mockResolvedValue(null);
@@ -452,6 +458,7 @@ describe('startDesktopServer', () => {
       deps: expect.objectContaining({ browser: browserHost, onSessionDeleted: forgetSessionBrowserDialogsMock }),
     });
     expect(wireDesktopTelemetryMock).toHaveBeenCalledWith(expect.anything(), { deviceId: 'device-utility' });
+    expect(installMainEnvProxyMock).toHaveBeenCalledOnce();
     await handle.close();
     expect(engineClose).toHaveBeenCalledOnce();
   });
