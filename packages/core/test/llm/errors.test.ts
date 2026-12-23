@@ -589,6 +589,46 @@ describe('Google error decoding', () => {
   });
 });
 
+describe('Google errors without a usable HTTP answer', () => {
+  const answered = (code: number, status: string, message: string) => new RawGoogleGenAISDKApiError({
+    status: code,
+    message: `got status: ${status}. ${JSON.stringify({ error: { code, message, status } })}`,
+  });
+
+  it.each([
+    { raw: answered(503, 'OVERLOADED', 'The model is overloaded.'), kind: 'overloaded', message: 'The model is overloaded.', retryable: true, statusCode: 503 },
+    { raw: answered(529, 'UNAVAILABLE', 'Busy.'), kind: 'overloaded', message: 'Busy.', retryable: true, statusCode: 529 },
+    { raw: new Error('The read operation timed out'), kind: 'timeout', message: 'The read operation timed out', retryable: true },
+    { raw: new Error('Deadline exceeded'), kind: 'timeout', message: 'Deadline exceeded', retryable: true },
+    { raw: new TypeError('fetch failed'), kind: 'connection', message: 'fetch failed', retryable: true },
+    {
+      raw: new TypeError('fetch failed', { cause: Object.assign(new Error('getaddrinfo ENOTFOUND gemini.example'), { code: 'ENOTFOUND' }) }),
+      kind: 'connection',
+      message: 'fetch failed',
+      retryable: false,
+    },
+    { raw: Object.assign(new Error('Permission denied'), { code: 403 }), kind: 'auth', message: 'Permission denied', retryable: false, statusCode: 403 },
+    { raw: Object.assign(new Error('Try later'), { code: 503 }), kind: 'status', message: 'Try later', retryable: true, statusCode: 503 },
+    { raw: new Error('Unexpected end of JSON input'), kind: 'provider', message: 'GoogleGenAI error: Unexpected end of JSON input', retryable: true },
+    { raw: 'aborted', kind: 'unknown', message: 'GoogleGenAI error: aborted', retryable: false },
+  ])('tells a user of Gemini what failed and whether trying again can help: $message ($kind)', ({ raw, ...expected }) => {
+    expect(convertGoogleGenAIError(raw)).toMatchObject(expected);
+  });
+
+  it.each([
+    { code: 401, message: 'API key not valid.', kind: 'auth', retryable: false },
+    { code: 403, message: 'Permission denied.', kind: 'auth', retryable: false },
+    { code: 400, message: 'maximum context length exceeded', kind: 'context_overflow', retryable: false },
+    { code: 400, message: 'text content is empty', kind: 'request_structure', retryable: false },
+    { code: 500, message: 'the engine is currently overloaded', kind: 'overloaded', retryable: true },
+  ])('recovers from an error in the middle of a Gemini answer as from the same error before it: $message', ({ code, message, kind, retryable }) => {
+    const converted = convertGoogleGenAIError(answered(code, 'ERROR', message), 'stream');
+    expect(converted).toMatchObject({ kind, message, retryable });
+    expect(converted).not.toHaveProperty('statusCode');
+    expect(convertGoogleGenAIError(Object.assign(new Error(message), { code }), 'stream')).toMatchObject({ kind, message, retryable });
+  });
+});
+
 describe('OpenAI Responses stream errors', () => {
   function streamError(event: Record<string, unknown>): LlmRemoteErrorMessage {
     let failure: LlmRemoteErrorMessage | undefined;
