@@ -819,6 +819,65 @@ describe('follow()', () => {
     expect(s.controller.state.following).toBe(true);
   });
 
+  function appendGuessedRow(s: LayoutSim): { anchor: HTMLElement; before: number } {
+    s.controller.follow({ smooth: true });
+    s.frame();
+    const anchor = s.rowEl('r11');
+    const before = s.visualTop(anchor);
+    s.insertRows(12, [{ key: 'reply', height: 60, estimate: 700, mounted: false }]);
+    s.controller.sync();
+    expect(s.visualTop(anchor)).toBe(before);
+    return { anchor, before };
+  }
+
+  function visualTopsUntilSettled(s: LayoutSim, el: HTMLElement): number[] {
+    const tops = [s.visualTop(el)];
+    for (let i = 0; i < 40 && s.hasPendingFrame(); i++) {
+      s.frame();
+      tops.push(s.visualTop(el));
+    }
+    return tops;
+  }
+
+  it('never moves the previous rows back down when the appended row is much shorter than estimated', () => {
+    const s = setup();
+    const { anchor, before } = appendGuessedRow(s);
+    s.mount('reply');
+    s.flushResize();
+    const tops = visualTopsUntilSettled(s, anchor);
+    expect(tops[0]).toBeLessThanOrEqual(before);
+    expect(tops).toEqual(tops.toSorted((a, b) => b - a));
+    expect(s.distanceFromBottom()).toBeLessThan(1);
+    expect(s.controller.state.following).toBe(true);
+  });
+
+  it('keeps the previous rows in place when content above shrinks together with the appended row', () => {
+    const s = setup();
+    const { anchor, before } = appendGuessedRow(s);
+    s.mount('reply');
+    s.setChildHeight('r0', 'md', 0, 5);
+    s.setChildHeight('r1', 'md', 0, 300);
+    s.setChildHeight('r2', 'md', 2, 5);
+    s.flushResize();
+    const tops = visualTopsUntilSettled(s, anchor);
+    expect(tops[0]).toBe(before);
+    expect(tops).toEqual(tops.toSorted((a, b) => b - a));
+    expect(s.distanceFromBottom()).toBeLessThan(1);
+  });
+
+  it('still reaches the bottom when the previous row is replaced during the slide', () => {
+    const s = setup();
+    appendGuessedRow(s);
+    s.removeRow('r11');
+    s.insertRows(11, textRows(1, 278, 'confirmed'));
+    s.mount('reply');
+    s.flushResize();
+    const tops = visualTopsUntilSettled(s, s.rowEl('confirmed0'));
+    expect(tops).toEqual(tops.toSorted((a, b) => b - a));
+    expect(s.distanceFromBottom()).toBeLessThan(1);
+    expect(s.controller.state.following).toBe(true);
+  });
+
   it('jumps to a row appended after a smooth follow when reduced motion is preferred', () => {
     const s = setup();
     s.reducedMotion = true;
