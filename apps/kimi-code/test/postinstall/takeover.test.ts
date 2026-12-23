@@ -318,6 +318,23 @@ describe.runIf(process.platform === 'win32')('global CLI takeover on Windows', (
     expect(execFileSync(cmd, ['/d', '/c', 'kimi'], { cwd: root, encoding: 'utf8', env: { ...process.env, PATH: path(), Path: path() } }).trim()).toBe('npm kimi');
   });
 
+  it('takes over the launcher that pip install --user puts under APPDATA', async () => {
+    const scripts = join(root, 'Roaming', 'Python', 'Python312', 'Scripts');
+    await mkdir(scripts, { recursive: true });
+    const pipLauncher = join(scripts, 'kimi.exe');
+    await writeFile(pipLauncher, launcher(python));
+    const pathWithPip = [scripts, npm, dirname(process.execPath)].join(delimiter);
+    const before = await readFile(pipLauncher);
+
+    expect(() => ensureKimiCommand(entry, pathWithPip, { fix: true, env: {} })).toThrow(pipLauncher);
+    await expect(readFile(pipLauncher)).resolves.toEqual(before);
+
+    const result = ensureKimiCommand(entry, pathWithPip, { fix: true, env: { APPDATA: join(root, 'Roaming') } });
+    expect(result.backup).toBe(join(scripts, 'kimi-legacy.exe'));
+    await expect(readFile(result.backup!)).resolves.toEqual(before);
+    expect(existsSync(pipLauncher)).toBe(false);
+  });
+
   it.each(['an unrelated program', 'an occupied backup name', 'a launcher of a virtual environment'])('leaves %s alone', async (kind) => {
     if (kind === 'an unrelated program') await writeFile(old, 'MZ another program that mentions kimi_cli');
     if (kind === 'an occupied backup name') await writeFile(backup, 'the user put this here');
