@@ -12,6 +12,15 @@ interface DesktopEnv {
   nativeTitleBar: boolean;
 }
 
+export interface KimiDesktopBridge {
+  sessionLinksSupported?: boolean;
+  openPluginDebugWindow?: (payload: {
+    pluginId: string;
+    pluginName?: string;
+  }) => Promise<{ opened: boolean; reused?: boolean }>;
+  togglePluginDebugDevTools?: () => Promise<{ opened: boolean }>;
+}
+
 export function hasDesktopBridge(): boolean {
   return (globalThis as { kimiDesktop?: unknown }).kimiDesktop !== undefined ||
     (typeof window !== 'undefined' && (window as { kimiDesktop?: unknown }).kimiDesktop !== undefined);

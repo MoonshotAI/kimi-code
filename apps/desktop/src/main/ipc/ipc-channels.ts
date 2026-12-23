@@ -58,6 +58,8 @@ export const IPC = {
   linuxNativeTitleBar: 'kimi:linux-native-titlebar',
   showWindow: 'kimi:show-window',
   hideWindow: 'kimi:hide-window',
+  pluginDebugOpenWindow: 'kimi:plugin-debug-open-window',
+  pluginDebugToggleDevTools: 'kimi:plugin-debug-toggle-devtools',
   selectionContextMenu: 'kimi:selection-context-menu',
   rendererLog: 'kimi:renderer-log',
   startupMilestone: 'kimi:startup-milestone',
@@ -212,11 +214,7 @@ export interface WindowsMenuPopupRequest {
   y: number;
 }
 
-export type LaunchActionPayload =
-  | { action: 'new-chat' }
-  | { action: 'open-workspace'; root: string; newChat?: boolean }
-  | { action: 'open-session'; sessionId: string }
-  | { action: 'pr-preview'; pr: number };
+export type { LaunchActionPayload } from '../../shared/launch-action';
 
 export type RendererEventChannel =
   | typeof IPC.failureToast

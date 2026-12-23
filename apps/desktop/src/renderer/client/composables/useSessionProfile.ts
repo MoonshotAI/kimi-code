@@ -3,7 +3,7 @@ import { getClientApi } from '../client/api';
 import type { PersistSessionProfilePatch } from '../client/useModelProviderState';
 import { agentStatesStore } from '../stores/agentStates';
 import { authStore } from '../stores/auth';
-import { modeStore } from '../stores/mode';
+import { ackPluginDevPending, modeStore } from '../stores/mode';
 import { permissionsStore } from '../stores/permissions';
 import { sessionRuntimeStore } from '../stores/sessionRuntime';
 import { sessionsStore } from '../stores/sessions';
@@ -18,6 +18,7 @@ interface ProfileWriteTokens {
   thinking: number | undefined;
   swarm: number | undefined;
   tower: number | undefined;
+  pluginDev: number | undefined;
   plan: number | undefined;
   permission: number | undefined;
 }
@@ -39,6 +40,7 @@ export function useSessionProfile() {
       thinking: patch.thinking !== undefined ? modeStore().pendingThinkingBySession[sid] : undefined,
       swarm: patch.swarmMode !== undefined ? modeStore().pendingSwarmBySession[sid] : undefined,
       tower: patch.towerMode !== undefined ? modeStore().pendingTowerBySession[sid] : undefined,
+      pluginDev: patch.pluginDevMode !== undefined ? modeStore().pendingPluginDevBySession[sid] : undefined,
       plan: patch.planMode !== undefined ? modeStore().pendingPlanBySession[sid] : undefined,
       permission:
         patch.permissionMode !== undefined && permissionsStore().explicit[sid] === patch.permissionMode
@@ -79,6 +81,7 @@ export function useSessionProfile() {
     ackThinkingPending(modeStore(), sid, tokens.thinking);
     ackSwarmPending(modeStore(), sid, tokens.swarm);
     ackTowerPending(modeStore(), sid, tokens.tower);
+    ackPluginDevPending(modeStore(), sid, tokens.pluginDev);
     ackPlanPending(modeStore(), sid, tokens.plan);
     permissionsStore().settleExplicit(sid, tokens.permission, ok);
     if (!ok || !preserveDraftThinking) resyncMainAgentState(sid);

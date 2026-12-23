@@ -46,6 +46,7 @@ export default {
   addPlanDesc: '启用计划模式',
   addSwarmDesc: '高消耗：并行运行大量子 agent',
   addTowerDesc: '启用 tower 模式',
+  addPluginDevDesc: '启用插件开发模式',
   noCommands: '无匹配命令',
   slashCommandsGroup: '命令',
   menuHintNavigate: '切换',

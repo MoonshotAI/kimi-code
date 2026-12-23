@@ -1,6 +1,28 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
+import type { IDisposable } from '#/_base/di/lifecycle';
 import type { Event } from '#/_base/event';
-import type { HookBlockDecision, HookMatcherValue, HookResult } from '../internal/types';
+import type {
+  HookBlockDecision,
+  HookEventType,
+  HookMatcherValue,
+  HookResult,
+} from '../internal/types';
+
+export const RUNTIME_JS_HOOK_TIMEOUT_MS = 3_000;
+
+export interface RuntimeJsHookRegistrationInput {
+  readonly id: string;
+  readonly pluginId: string;
+  readonly connectionId: string;
+  readonly sessionId?: string;
+  readonly event: HookEventType;
+  readonly matcher?: string;
+  readonly timeoutMs?: number;
+  readonly invoke: (
+    input: Record<string, unknown>,
+    signal: AbortSignal,
+  ) => Promise<unknown>;
+}
 
 export interface ExternalHooksRunnerTriggerArgs {
   readonly matcherValue?: HookMatcherValue;
@@ -30,6 +52,10 @@ export interface IExternalHooksRunnerService {
   ): Promise<HookBlockDecision | undefined>;
   fireAndForgetTrigger(event: string, args?: ExternalHooksRunnerTriggerArgs): Promise<HookResult[]>;
   hasHooksFor(event: string): boolean;
+  registerRuntimeHook?(input: RuntimeJsHookRegistrationInput): Promise<IDisposable>;
+  unregisterRuntimeHook?(id: string, connectionId?: string): boolean;
+  unregisterConnectionHooks?(connectionId: string): number;
+  unregisterPluginHooks?(pluginId: string): number;
 }
 
 export const IExternalHooksRunnerService: ServiceIdentifier<IExternalHooksRunnerService> =

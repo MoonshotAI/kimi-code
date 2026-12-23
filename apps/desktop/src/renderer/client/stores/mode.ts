@@ -57,6 +57,39 @@ function saveModeMapToStorage(key: string, map: Record<string, boolean>): void {
   }
 }
 
+let pluginDevWriteSeq = 0;
+
+export function markPluginDevPending(
+  state: { pendingPluginDevBySession: Record<string, number> },
+  sessionId: string,
+): number {
+  const token = ++pluginDevWriteSeq;
+  state.pendingPluginDevBySession[sessionId] = token;
+  return token;
+}
+
+export function ackPluginDevPending(
+  state: { pendingPluginDevBySession: Record<string, number> },
+  sessionId: string,
+  token: number | undefined,
+): boolean {
+  if (token === undefined || state.pendingPluginDevBySession[sessionId] !== token) return false;
+  delete state.pendingPluginDevBySession[sessionId];
+  return true;
+}
+
+export function foldDaemonPluginDevMode(
+  state: {
+    pluginDevModeBySession: Record<string, boolean>;
+    pendingPluginDevBySession: Record<string, number>;
+  },
+  sessionId: string,
+  daemonMode: boolean,
+): void {
+  if (state.pendingPluginDevBySession[sessionId] !== undefined) return;
+  state.pluginDevModeBySession[sessionId] = daemonMode;
+}
+
 export const useModeStore = defineStore('kimi.mode', () => {
   const thinking = ref<ThinkingLevel | undefined>(undefined);
   const draftThinkingExplicit = ref(false);
@@ -69,8 +102,19 @@ export const useModeStore = defineStore('kimi.mode', () => {
   const pendingSwarmBySession = ref<Record<string, number>>({});
   const towerModeBySession = ref<Record<string, boolean>>(loadModeMapFromStorage(STORAGE_KEYS.towerMode));
   const pendingTowerBySession = ref<Record<string, number>>({});
+  const pluginDevModeBySession = ref<Record<string, boolean>>(
+    loadModeMapFromStorage(STORAGE_KEYS.pluginDevMode),
+  );
+  const pendingPluginDevBySession = ref<Record<string, number>>({});
   const goalModeBySession = ref<Record<string, boolean>>(loadModeMapFromStorage(STORAGE_KEYS.goalMode));
-  const draftModes = reactive<{ planMode: boolean; swarmMode: boolean; towerMode: boolean; towerBase?: string; goalMode: boolean }>({
+  const draftModes = reactive<{
+    planMode: boolean;
+    swarmMode: boolean;
+    towerMode: boolean;
+    towerBase?: string;
+    pluginDevMode?: boolean;
+    goalMode: boolean;
+  }>({
     planMode: false,
     swarmMode: false,
     towerMode: false,
@@ -97,6 +141,11 @@ export const useModeStore = defineStore('kimi.mode', () => {
     if (!sid) return draftModes.towerMode;
     return towerModeBySession.value[sid] ?? false;
   });
+  const pluginDevMode = computed<boolean>(() => {
+    const sid = sessionsStore().activeSessionId;
+    if (!sid) return draftModes.pluginDevMode === true;
+    return pluginDevModeBySession.value[sid] ?? false;
+  });
   const goalMode = computed<boolean>(() => {
     const sid = sessionsStore().activeSessionId;
     return sid ? (goalModeBySession.value[sid] ?? false) : draftModes.goalMode;
@@ -112,6 +161,10 @@ export const useModeStore = defineStore('kimi.mode', () => {
 
   function saveTowerModeToStorage(): void {
     saveModeMapToStorage(STORAGE_KEYS.towerMode, towerModeBySession.value);
+  }
+
+  function savePluginDevModeToStorage(): void {
+    saveModeMapToStorage(STORAGE_KEYS.pluginDevMode, pluginDevModeBySession.value);
   }
 
   function saveGoalModeToStorage(): void {
@@ -256,10 +309,50 @@ export const useModeStore = defineStore('kimi.mode', () => {
     setGoalMode(!current);
   }
 
+  function setPluginDevMode(on: boolean): void {
+    const sid = sessionsStore().activeSessionId;
+    if (sid) {
+      pluginDevModeBySession.value = { ...pluginDevModeBySession.value, [sid]: on };
+      savePluginDevModeToStorage();
+      markPluginDevPending({ pendingPluginDevBySession: pendingPluginDevBySession.value }, sid);
+      void modeHooks?.persistSessionProfile({ pluginDevMode: on }, sid);
+    } else if (on) {
+      draftModes.pluginDevMode = true;
+    } else {
+      delete draftModes.pluginDevMode;
+    }
+  }
+
   function toggleTowerMode(): void {
     const sid = sessionsStore().activeSessionId;
     const current = sid ? (towerModeBySession.value[sid] ?? false) : draftModes.towerMode;
     void setTowerMode(!current);
+  }
+
+  function togglePluginDevMode(): void {
+    const sid = sessionsStore().activeSessionId;
+    const current = sid ? (pluginDevModeBySession.value[sid] ?? false) : draftModes.pluginDevMode === true;
+    setPluginDevMode(!current);
+  }
+
+  function forgetSession(sessionId: string): void {
+    delete planModeBySession.value[sessionId];
+    delete planArmedBySession.value[sessionId];
+    delete pendingPlanBySession.value[sessionId];
+    delete swarmModeBySession.value[sessionId];
+    delete pendingSwarmBySession.value[sessionId];
+    delete towerModeBySession.value[sessionId];
+    delete pendingTowerBySession.value[sessionId];
+    delete pluginDevModeBySession.value[sessionId];
+    delete pendingPluginDevBySession.value[sessionId];
+    delete goalModeBySession.value[sessionId];
+    delete thinkingBySession.value[sessionId];
+    delete pendingThinkingBySession.value[sessionId];
+    savePlanModeToStorage();
+    saveSwarmModeToStorage();
+    saveTowerModeToStorage();
+    savePluginDevModeToStorage();
+    saveGoalModeToStorage();
   }
 
   function resetMode(): void {
@@ -274,11 +367,14 @@ export const useModeStore = defineStore('kimi.mode', () => {
     pendingSwarmBySession.value = {};
     towerModeBySession.value = {};
     pendingTowerBySession.value = {};
+    pluginDevModeBySession.value = {};
+    pendingPluginDevBySession.value = {};
     goalModeBySession.value = {};
     draftModes.planMode = false;
     draftModes.swarmMode = false;
     draftModes.towerMode = false;
     draftModes.towerBase = undefined;
+    delete draftModes.pluginDevMode;
     draftModes.goalMode = false;
   }
 
@@ -294,26 +390,33 @@ export const useModeStore = defineStore('kimi.mode', () => {
     pendingSwarmBySession,
     towerModeBySession,
     pendingTowerBySession,
+    pluginDevModeBySession,
+    pendingPluginDevBySession,
     goalModeBySession,
     draftModes,
     planMode,
     planArmed,
     swarmMode,
     towerMode,
+    pluginDevMode,
     goalMode,
     savePlanModeToStorage,
     saveSwarmModeToStorage,
     saveTowerModeToStorage,
+    savePluginDevModeToStorage,
     saveGoalModeToStorage,
     setPlanMode,
     setSwarmMode,
     setTowerMode,
+    setPluginDevMode,
     setGoalMode,
     enableSwarmMode,
     togglePlanMode,
     toggleSwarmMode,
     toggleGoalMode,
     toggleTowerMode,
+    togglePluginDevMode,
+    forgetSession,
     resetMode,
   };
 });

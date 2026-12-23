@@ -2,6 +2,7 @@ import { computed, inject, watch, type ComputedRef } from 'vue';
 import type { ToolCall, ToolStatus } from '../../../core/client/types';
 import type { Translator } from '../../../core/contracts';
 import { panelApiKey } from '../../../client/panel';
+import { resolvePluginToolPresentation } from '../../../client/plugins';
 import { normalizeToolName } from '../../../core/lib';
 import { useHistoryState } from '../historyState';
 import { toolLabel, toolSummary } from '../../lib/toolMeta';
@@ -18,9 +19,16 @@ export function useToolCard(props: ToolCardProps, t: Translator) {
   const kind = computed(() => normalizeToolName(props.tool.name));
   const args = computed(() => parseArgRecord(props.tool.arg));
   const argText = computed(() => argFallbackText(props.tool.arg));
+  const pluginPresentation = computed(() =>
+    resolvePluginToolPresentation(props.tool.name, props.tool.arg, props.tool.id),
+  );
   const toolNameLabel = computed(() => toolLabel(t, props.tool.name));
-  const label = computed(() => toolLabel(t, props.tool.name, props.tool.arg));
-  const summary = computed(() => toolSummary(t, props.tool.name, props.tool.arg));
+  const label = computed(
+    () => pluginPresentation.value?.label ?? toolLabel(t, props.tool.name, props.tool.arg),
+  );
+  const summary = computed(
+    () => pluginPresentation.value?.summary ?? toolSummary(t, props.tool.name, props.tool.arg),
+  );
   const summaryFull = computed(() => toolSummary(t, props.tool.name, props.tool.arg, true));
   const hasOutput = computed(() => !!props.tool.output && props.tool.output.length > 0);
 

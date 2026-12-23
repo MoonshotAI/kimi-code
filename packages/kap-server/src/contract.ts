@@ -49,4 +49,5 @@ export * from './protocol/workspace';
 export * from './protocol/worktree';
 export * from './protocol/ws-agent';
 export * from './protocol/ws-control';
+export * from './protocol/ws-plugin';
 export * from './protocol/ws-task';

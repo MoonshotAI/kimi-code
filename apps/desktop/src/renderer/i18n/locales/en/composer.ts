@@ -46,6 +46,7 @@ export default {
   addPlanDesc: 'Turn plan mode on',
   addSwarmDesc: 'High usage: runs many sub-agents in parallel',
   addTowerDesc: 'Turn tower mode on',
+  addPluginDevDesc: 'Turn Plugin Dev mode on',
   noCommands: 'No commands',
   slashCommandsGroup: 'Commands',
   menuHintNavigate: 'navigate',
