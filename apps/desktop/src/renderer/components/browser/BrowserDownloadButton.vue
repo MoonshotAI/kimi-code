@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onScopeDispose, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { anyMenuOpen, ContextRing, Icon, IconButton } from '@moonshot-ai/app-ui';
+import { anyMenuOpen, ContextRing, Icon, IconButton } from '../../ui';
 import type { BrowserDownloadAction, BrowserDownloadItem } from '../../../shared/browser-data';
 import type { BrowserOverlayMenuItem } from '../../../shared/browser-overlay';
 import { openBrowserOverlayDialogCount } from '../../lib/browserOverlayDialog';

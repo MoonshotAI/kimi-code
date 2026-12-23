@@ -31,7 +31,7 @@ jobs:
         id: instrumented
         continue-on-error: true
         run: >-
-          pnpm exec vitest run --exclude='**/test/reconnect/**'
+          pnpm exec vitest run --exclude='**/tests/renderer/core/reconnect/**'
           --coverage --coverage.reportOnFailure --coverage.reporter=json-summary --coverage.reportsDirectory=.tmp/unit-coverage
           --reporter=default --reporter=json --outputFile.json=.tmp/unit-tests/vitest.json
       - name: Summarize coverage per package and list the files where no line ran

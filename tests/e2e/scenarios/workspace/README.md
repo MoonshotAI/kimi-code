@@ -14,7 +14,7 @@
 ## 不在这里
 
 - 信任新文件夹对缓存前缀的影响：`cache/trusting-a-new-folder-keeps-the-prefix`。
-- Desktop 和 Web 上拒绝信任之后发送被拦住、弹窗重新出现：`packages/app-client/test/workspace-trust.test.ts`。
+- Desktop 和 Web 上拒绝信任之后发送被拦住、弹窗重新出现：`apps/desktop/tests/renderer/client/workspace-trust.test.ts`。
 - 其他场景默认预先信任工作区，所以这两条之外的场景测不到这个对话框。
 
 ## 红了先看

@@ -1,6 +1,6 @@
 import { computed, ref, watch, type Ref } from 'vue';
 import { lt, valid } from 'semver';
-import type { UpdateCheckResult, UpdateStatus } from '@moonshot-ai/app-client/composables';
+import type { UpdateCheckResult, UpdateStatus } from '../client/composables';
 import { track } from './track';
 
 export type ForcedUpgradePhase = 'idle' | 'prompt' | 'checking' | 'downloading' | 'downloaded' | 'installing' | 'error' | 'skipped';

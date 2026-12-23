@@ -170,6 +170,7 @@
     {"file": "files/dropped-file-is-the-one-the-model-opens.spec.ts", "features": ["21"]},
     {"file": "files/file-links-in-a-reply-open-the-file.spec.ts", "features": ["83"]},
     {"file": "files/file-search-in-the-panel-opens-a-nested-file.spec.ts", "features": ["82", "83"]},
+    {"file": "files/file-tree-follows-gitignore-edits.spec.ts", "features": ["82", "83"]},
     {"file": "flags/model-flag-picks-the-model.spec.ts", "features": ["C17"]},
     {"file": "flags/plan-flag-starts-in-plan-mode.spec.ts", "features": ["C16"]},
     {"file": "flags/yolo-flag-asks-only-for-risky-actions.spec.ts", "features": ["C14", "L06", "T57"]},

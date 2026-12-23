@@ -212,10 +212,6 @@ const MACOS_NOISE = new Set(['.DS_Store', '.AppleDouble', '.LSOverride']);
 export class ProjectFsService implements IProjectFsService {
   declare readonly _serviceBrand: undefined;
 
-  private readonly gitignoreCache = new Map<string, {
-    readonly matcher: Ignore;
-    readonly walkRules: readonly string[];
-  }>();
   private rgResolution: RgResolution | null | undefined = undefined;
   private fdResolution: FdResolution | null | undefined = undefined;
   private fdDownload: Promise<void> | undefined = undefined;
@@ -1333,7 +1329,7 @@ export class ProjectFsService implements IProjectFsService {
         const name = entry.name;
         if (!req.show_hidden && isHidden(name)) continue;
         if (VCS_METADATA_DIRS.has(name)) continue;
-        const ignored = matcher !== undefined && isGitignored(matcher, name, entry);
+        const ignored = isGitignored(matcher, name, entry);
         if (req.follow_gitignore && ignored) continue;
         if (req.exclude_globs !== undefined && matchesAnyGlob(name, req.exclude_globs)) continue;
         if (req.include_globs !== undefined && !matchesAnyGlob(name, req.include_globs)) continue;
@@ -1798,29 +1794,17 @@ export class ProjectFsService implements IProjectFsService {
     }
   }
 
-  private async matcherFor(rootDir: string): Promise<Ignore | undefined> {
-    return (await this.ignoreFor(rootDir)).matcher;
+  private async matcherFor(rootDir: string): Promise<Ignore> {
+    return ignore().add(await this.walkIgnoreFor(rootDir));
   }
 
   private async walkIgnoreFor(rootDir: string): Promise<readonly string[]> {
-    return (await this.ignoreFor(rootDir)).walkRules;
-  }
-
-  private async ignoreFor(rootDir: string): Promise<{
-    readonly matcher: Ignore;
-    readonly walkRules: readonly string[];
-  }> {
-    const cached = this.gitignoreCache.get(rootDir);
-    if (cached !== undefined) return cached;
     let contents = '';
     try {
       contents = await this.hostFs.readText(this.path.join(rootDir, '.gitignore'));
     } catch {
     }
-    const rules = [...contents.split(/\r?\n/), ...WALK_DEFAULT_IGNORE];
-    const result = { matcher: ignore().add(rules), walkRules: rules };
-    this.gitignoreCache.set(rootDir, result);
-    return result;
+    return [...contents.split(/\r?\n/), ...WALK_DEFAULT_IGNORE];
   }
 
   private async resolveFd(signal: AbortSignal): Promise<FdResolution | null> {

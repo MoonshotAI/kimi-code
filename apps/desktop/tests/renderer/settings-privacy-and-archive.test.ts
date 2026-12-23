@@ -2,19 +2,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, h, nextTick, ref, type App } from 'vue';
 
-vi.mock('@moonshot-ai/app-markdown', () => ({
+vi.mock('../../src/renderer/markdown', () => ({
   Markdown: defineComponent({ render: () => h('div') }),
   HistoryImageCacheKey: Symbol('HistoryImageCache'),
   createHistoryImageCache: () => ({}),
 }));
 
-import type { AppConfig, AppSession } from '@moonshot-ai/app-core/api';
-import { initClientApi, resetClientApi, resetKimiClientDeps, setKimiClientDeps, startKimiClient } from '@moonshot-ai/app-client/client';
-import { clientPinia } from '@moonshot-ai/app-client/stores';
-import { appSession, createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
-import { ConfirmDialogHost } from '@moonshot-ai/app-components';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
+import type { AppConfig, AppSession } from '../../src/renderer/core/api';
+import { initClientApi, resetClientApi, resetKimiClientDeps, setKimiClientDeps, startKimiClient } from '../../src/renderer/client/client';
+import { clientPinia } from '../../src/renderer/client/stores';
+import { appSession, createFakeKimiWebApi } from '../../src/renderer/client/testing';
+import { ConfirmDialogHost } from '../../src/renderer/features';
+import { createKimiI18n } from '../../src/renderer/i18n';
+import { IconResolverKey } from '../../src/renderer/ui';
 import SettingsDialog from '../../src/renderer/components/settings/SettingsDialog.vue';
 
 const i18n = createKimiI18n({ locale: 'en' });

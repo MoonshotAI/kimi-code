@@ -2,8 +2,8 @@
 import { onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 
-import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
-import { Icon, Link } from '@moonshot-ai/app-ui';
+import { copyTextToClipboard } from '../../core/lib';
+import { Icon, Link } from '../../ui';
 
 import { createRemoteControlQrDataUrl } from '../../lib/remoteControlQr';
 import { track } from '../../lib/track';

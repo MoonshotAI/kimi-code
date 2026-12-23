@@ -1,0 +1,55 @@
+// @vitest-environment jsdom
+
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import type { KimiEventConnection } from '../../../src/renderer/core/api';
+import { STORAGE_KEYS } from '../../../src/renderer/core/lib';
+import { usePageEvents } from '../../../src/renderer/client/composables/usePageEvents';
+import { setEventConn } from '../../../src/renderer/client/stores/connection';
+import { sessionViewsStore } from '../../../src/renderer/client/stores/sessionViews';
+import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
+
+function staleConnection(): KimiEventConnection & { reconnect: ReturnType<typeof vi.fn> } {
+  return { health: () => ({ stale: true }), reconnect: vi.fn() } as unknown as KimiEventConnection & {
+    reconnect: ReturnType<typeof vi.fn>;
+  };
+}
+
+afterEach(() => {
+  setEventConn(null);
+  sessionsStore().setActiveSessionId(undefined);
+  window.localStorage.clear();
+});
+
+describe('usePageEvents', () => {
+  it('reconnects a stale socket when the page regains focus, comes back online or is shown again until stopped', () => {
+    const connection = staleConnection();
+    setEventConn(connection);
+    const { listenToPageEvents } = usePageEvents();
+    const stop = listenToPageEvents();
+
+    window.dispatchEvent(new Event('focus'));
+    window.dispatchEvent(new Event('online'));
+    window.dispatchEvent(new Event('pageshow'));
+    expect(connection.reconnect).toHaveBeenCalledTimes(3);
+
+    stop();
+    window.dispatchEvent(new Event('focus'));
+    window.dispatchEvent(new Event('pageshow'));
+    expect(connection.reconnect).toHaveBeenCalledTimes(3);
+  });
+
+  it('picks up unread marks written by another window and clears the one on the session in view', () => {
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    sessionsStore().setActiveSessionId('active');
+    const { listenToPageEvents } = usePageEvents();
+    const stop = listenToPageEvents();
+
+    window.localStorage.setItem(STORAGE_KEYS.unread, JSON.stringify({ active: true, other: true }));
+    window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEYS.unread }));
+    stop();
+
+    expect(sessionViewsStore().unreadBySession.other).toBe(true);
+    expect(sessionViewsStore().unreadBySession.active).toBeUndefined();
+  });
+});

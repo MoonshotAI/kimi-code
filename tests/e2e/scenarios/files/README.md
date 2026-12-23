@@ -27,15 +27,16 @@
 | `dropped-file-is-the-one-the-model-opens` | 把文件拖进输入框再发送，模型打开的正是这个文件 | #6818 | 契约。造景：经浏览器调试接口发出真实的拖拽事件 |
 | `file-links-in-a-reply-open-the-file` | 点回复里的文件链接，在对话旁打开对应文件；项目里的和 `~/` 开头的都能打开 | #6818 | 契约 |
 | `file-search-in-the-panel-opens-a-nested-file` | 在文件树里敲文件名的几个字母，还没展开的文件夹里的文件也能找到并打开；换个词再搜，打开的是新找到的那个 | #6818 | 契约 |
+| `file-tree-follows-gitignore-edits` | `.gitignore` 先忽略全部再放行一个文件夹时，文件树里能展开它并打开里面的文件；改 `.gitignore` 再放行一个，不重启，新会话的文件树里就能打开新放行的文件 | #6857，修 bug #6334 | 契约。造景：文件夹名和正文 |
 
 ## 不在这里
 
 - 批准之前文件不变、拒绝之后文件不变：`approval/`。
 - 整文件 Write 的覆盖语义与按原格式精确替换的 Edit 分开验证。
 - TUI 补全菜单的排序、同名文件显示完整路径、带空格的路径加引号、没有 `fd` 时的文件系统回退：`apps/kimi-code/test/tui/components/editor/file-mention-provider.test.ts`。
-- Desktop 和 Web 的提及标签怎么写进消息：`packages/app-composer/test/model/mention-matrix.test.ts`。
+- Desktop 和 Web 的提及标签怎么写进消息：`apps/desktop/tests/renderer/editor/model/mention-matrix.test.ts`。
 - ACP 的 `resource_link` 和内嵌资源怎么变成模型看到的文字：`packages/acp-server/test/convert.test.ts`。
-- 粘贴一大段文字后折叠成占位、发送时展开：没有场景。Desktop 和 Web 的折叠只在浏览器的粘贴事件里发生，驱动只按键和点击，造不出这个事件；两边的折叠和展开由 `packages/app-composer/test/runtime/pasted-text-paste.test.ts` 和 `apps/kimi-code/test/tui/components/editor/custom-editor.test.ts` 覆盖。
+- 粘贴一大段文字后折叠成占位、发送时展开：没有场景。Desktop 和 Web 的折叠只在浏览器的粘贴事件里发生，驱动只按键和点击，造不出这个事件；两边的折叠和展开由 `apps/desktop/tests/renderer/editor/runtime/pasted-text-paste.test.ts` 和 `apps/kimi-code/test/tui/components/editor/custom-editor.test.ts` 覆盖。
 - 模型没声明能看图时图片怎么处理：没有场景。现状是 TUI、Desktop、Web 的图片被引擎换成「不支持图片」的文字，ACP 的图片照样发给模型，两边不一致，等产品给出结论再定契约。
 
 ## 红了先看

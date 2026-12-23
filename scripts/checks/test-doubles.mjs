@@ -146,7 +146,7 @@ export const MODEL_CATALOG_CLIENT_PROTOCOL_TESTS = new Map([
 ]);
 
 const ACCOUNT_WIRE_TESTS = new Map([
-  ['packages/app-core/test/daemon-client.test.ts', 'the KAP client checks internal envelopes and the config endpoint'],
+  ['apps/desktop/tests/renderer/core/daemon-client.test.ts', 'the KAP client checks internal envelopes and the config endpoint'],
   ['apps/kimi-code/test/utils/effort-switch-config.test.ts', 'CLI config decoder tests'],
   ['apps/kimi-code/test/utils/catalog-fetch.test.ts', 'CLI model catalog HTTP client'],
   ['packages/account/test/custom-registry.test.ts', 'registry parsing and credential handling'],

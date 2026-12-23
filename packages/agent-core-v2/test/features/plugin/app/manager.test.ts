@@ -1,7 +1,9 @@
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { once } from 'node:events';
+import { mkdtemp, mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 
 import { createKimiServices, createAssetDownload, createGitHubSource, startKimiServices } from '@moonshot-ai/testkit/services';
 import { zipDirectory } from '@moonshot-ai/testkit/fixtures';
@@ -9,6 +11,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { PluginManager } from '#/features/plugin/app/manager';
 import { discoverFileSkills } from '#/features/skill/catalog/fileSkillDiscovery';
+
+const inUseFolders = vi.hoisted(() => new Set<string>());
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  return {
+    ...actual,
+    rename: async (from: string, to: string) => {
+      if (inUseFolders.has(from)) {
+        throw Object.assign(new Error(`EBUSY: resource busy or locked, rename '${from}' -> '${to}'`), {
+          code: 'EBUSY',
+        });
+      }
+      await actual.rename(from, to);
+    },
+  };
+});
 
 describe('PluginManager', () => {
   let home: string;
@@ -1190,6 +1209,116 @@ describe('PluginManager', () => {
       await rm(legacyRoot, { recursive: true, force: true });
       await rm(fixture.dir, { recursive: true, force: true });
     }
+  });
+
+  describe('updating a plugin whose folder is in use', () => {
+    const platform = process.platform;
+
+    beforeEach(async () => {
+      home = await realpath(home);
+      await rm(join(home, 'plugins', 'installed.json'));
+    });
+
+    afterEach(() => {
+      inUseFolders.clear();
+      Object.defineProperty(process, 'platform', { value: platform });
+    });
+
+    async function installVersion(manager: PluginManager, name: string, version: string): Promise<string> {
+      await writeFile(join(root, 'kimi.plugin.json'), JSON.stringify({ name, version }), 'utf8');
+      return (await manager.install(root)).root;
+    }
+
+    async function versionIn(folder: string): Promise<string> {
+      const manifest = JSON.parse(await readFile(join(folder, 'kimi.plugin.json'), 'utf8')) as { version: string };
+      return manifest.version;
+    }
+
+    function installedFolders(): Promise<string[]> {
+      return readdir(join(home, 'plugins', 'managed'));
+    }
+
+    it('installs the update beside the folder on Windows and keeps the running copy whole', async () => {
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      const manager = new PluginManager({ kimiHomeDir: home });
+      await manager.load();
+      const running = await installVersion(manager, 'demo', '1.0.0');
+      inUseFolders.add(running);
+
+      const updated = await installVersion(manager, 'demo', '2.0.0');
+
+      expect(updated).not.toBe(running);
+      expect(await versionIn(running)).toBe('1.0.0');
+      const restarted = new PluginManager({ kimiHomeDir: home });
+      await restarted.load();
+      expect(restarted.get('demo')).toMatchObject({ root: updated, state: 'ok', manifest: { version: '2.0.0' } });
+    });
+
+    it('returns to the usual folder and removes old copies once nothing uses them', async () => {
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      const manager = new PluginManager({ kimiHomeDir: home });
+      await manager.load();
+      const first = await installVersion(manager, 'demo', '1.0.0');
+      inUseFolders.add(first);
+      const second = await installVersion(manager, 'demo', '2.0.0');
+      inUseFolders.add(second);
+      const third = await installVersion(manager, 'demo', '3.0.0');
+      expect((await installedFolders()).toSorted()).toEqual([first, second, third].map((folder) => basename(folder)).toSorted());
+
+      inUseFolders.clear();
+      const fourth = await installVersion(manager, 'demo', '4.0.0');
+
+      expect(fourth).toBe(first);
+      expect(await versionIn(fourth)).toBe('4.0.0');
+      expect(await installedFolders()).toEqual(['demo']);
+    });
+
+    it('leaves plugins with similar names alone when it removes old copies', async () => {
+      Object.defineProperty(process, 'platform', { value: 'win32' });
+      const manager = new PluginManager({ kimiHomeDir: home });
+      await manager.load();
+      for (const name of ['demo@team', 'demo-extra']) await installVersion(manager, name, '1.0.0');
+      inUseFolders.add(await installVersion(manager, 'demo', '1.0.0'));
+      await installVersion(manager, 'demo', '2.0.0');
+
+      await manager.remove('demo');
+
+      expect((await installedFolders()).toSorted()).toEqual(['demo-extra', 'demo@team']);
+    });
+
+    it('reports the error on other systems instead of installing beside the folder', async () => {
+      Object.defineProperty(process, 'platform', { value: 'linux' });
+      const manager = new PluginManager({ kimiHomeDir: home });
+      await manager.load();
+      const running = await installVersion(manager, 'demo', '1.0.0');
+      inUseFolders.add(running);
+
+      await expect(installVersion(manager, 'demo', '2.0.0')).rejects.toThrow('EBUSY');
+
+      expect(manager.get('demo')).toMatchObject({ root: running, manifest: { version: '1.0.0' } });
+      expect(await installedFolders()).toEqual(['demo']);
+    });
+
+    it.skipIf(platform !== 'win32')('updates a plugin while a program runs in its folder', async () => {
+      const manager = new PluginManager({ kimiHomeDir: home });
+      await manager.load();
+      const running = await installVersion(manager, 'demo', '1.0.0');
+      const program = spawn(process.execPath, ['-e', "process.stdin.resume(); console.log('ready')"], { cwd: running });
+      await once(program.stdout, 'data');
+      try {
+        const updated = await installVersion(manager, 'demo', '2.0.0');
+
+        expect(dirname(updated)).toBe(dirname(running));
+        expect(await versionIn(updated)).toBe('2.0.0');
+        expect(await versionIn(running)).toBe('1.0.0');
+      } finally {
+        program.stdin.end();
+        await once(program, 'exit');
+      }
+
+      expect(await installVersion(manager, 'demo', '3.0.0')).toBe(running);
+      expect(await installedFolders()).toEqual(['demo']);
+    });
   });
 
   it('persists enabled state changes', async () => {
