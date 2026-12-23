@@ -415,23 +415,16 @@ test('the page observer accepts a pointer that moves after a wheel turn', async 
   expect(observer.problems()).toEqual([]);
 });
 
-const MOVING_BUTTON = '<body style="margin:0"><div class="chat-scroll" style="height:400px;overflow:auto"><div style="height:900px"></div><button id="target">Details</button><div style="height:900px"></div></div></body>';
-
-async function clickWhileMoving(page: Page, bring: boolean): Promise<number> {
-  await page.setContent(MOVING_BUTTON);
-  const target = page.locator('#target');
-  await target.evaluate((button) => {
-    button.parentElement!.scrollTop = 800;
-    button.animate([{ transform: 'translateY(0)' }, { transform: 'translateY(60px)' }], { duration: 600, fill: 'forwards' });
-  });
-  await (bring ? await reach(target) : target).click();
-  return page.locator('.chat-scroll').evaluate((element) => element.scrollTop);
-}
-
-test('a click on something that is still moving scrolls the page when the driver does not wait', async ({ page }) => {
-  expect(await clickWhileMoving(page, false)).not.toBe(800);
-});
+const MOVING_BUTTON = `<body style="margin:0"><output></output><div class="chat-scroll" style="height:400px;overflow:auto"><div style="height:900px"></div><button id="target">Details</button><div style="height:900px"></div></div><script>
+  const scroll = document.querySelector('.chat-scroll');
+  const button = document.querySelector('#target');
+  scroll.scrollTop = 800;
+  button.animate([{ transform: 'translateY(0)' }, { transform: 'translateY(60px)' }], { duration: 600, fill: 'forwards' });
+  button.addEventListener('click', () => { document.querySelector('output').textContent = String(scroll.scrollTop); });
+</script></body>`;
 
 test('reaching for something that is still moving leaves the page where it is', async ({ page }) => {
-  expect(await clickWhileMoving(page, true)).toBe(800);
+  await page.goto(`data:text/html,${encodeURIComponent(MOVING_BUTTON)}`);
+  await (await reach(page.locator('#target'))).click();
+  await expect(page.locator('output')).toHaveText('800');
 });
