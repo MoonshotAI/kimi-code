@@ -12,6 +12,7 @@ const fakes = vi.hoisted(() => ({
     unpinnedWorkspaceGroups: unknown[];
     pinnedWorkspaceGroups: unknown[];
     pinnedSessions: unknown[];
+    projectSessions?: unknown[];
     pinnedEntries?: unknown[];
     pendingBySession: Record<string, { approvals: number; questions: number }>;
     unreadBySession: Record<string, boolean>;
@@ -52,6 +53,7 @@ vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
       unpinnedWorkspaceGroups: computed(() => fakes.views.unpinnedWorkspaceGroups),
       pinnedWorkspaceGroups: computed(() => fakes.views.pinnedWorkspaceGroups),
       pinnedSessions: computed(() => fakes.views.pinnedSessions),
+      projectSessions: computed(() => fakes.views.projectSessions ?? []),
       pinnedEntries: computed(() => fakes.views.pinnedEntries),
       pendingBySession: computed(() => fakes.views.pendingBySession),
     }),

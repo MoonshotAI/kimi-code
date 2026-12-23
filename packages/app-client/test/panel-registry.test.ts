@@ -34,6 +34,9 @@ describe('panel registry', () => {
         'files',
         'inspector',
         'plugin',
+        'project',
+        'project-overview',
+        'project-thread',
         'term',
         'turn-diff',
       ].sort(),
@@ -131,8 +134,17 @@ describe('panel registry', () => {
     expect(panelRegistry.term.title(undefined, t)).toBe('panel.tabs.term');
   });
 
-  it('orders launcher entries as diff, browser, term, files, btw, inspector with registry metadata', () => {
-    expect([...panelLauncherOrder]).toEqual(['diff', 'browser', 'term', 'files', 'btw', 'inspector']);
+  it('orders launcher entries as project, project-overview, diff, browser, term, files, btw, inspector with registry metadata', () => {
+    expect([...panelLauncherOrder]).toEqual([
+      'project',
+      'project-overview',
+      'diff',
+      'browser',
+      'term',
+      'files',
+      'btw',
+      'inspector',
+    ]);
     for (const type of panelLauncherOrder) {
       expect(panelRegistry[type].icon, `${type} icon`).toBeTruthy();
       expect(panelRegistry[type].i18nKey, `${type} i18nKey`).toBeTruthy();

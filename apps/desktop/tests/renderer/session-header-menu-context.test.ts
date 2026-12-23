@@ -99,7 +99,7 @@ function mountHeader() {
   vi.stubGlobal('document', { addEventListener() {}, removeEventListener() {} });
   vi.stubGlobal('window', { addEventListener() {}, removeEventListener() {} });
   const app = renderer.createApp(defineComponent(() => {
-    (ChatHeader as unknown as { setup: (props: unknown, context: unknown) => unknown }).setup({}, { expose() {}, emit });
+    (ChatHeader as unknown as { setup: (props: unknown, context: unknown) => unknown }).setup({ forkEnabled: true }, { expose() {}, emit });
     return () => h('div');
   }));
   app.provide(ssrContextKey, {});
