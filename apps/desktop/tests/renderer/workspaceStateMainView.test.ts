@@ -9,7 +9,7 @@ import {
   setKimiClientDeps, initClientApi, resetClientApi, getClientApi,
 } from '@moonshot-ai/app-client/client';
 import { checkOperationFailures, createFakeKimiWebApi, createWorkspaceRig } from '@moonshot-ai/app-client/testing';
-import { useWorkspaceViews } from '@moonshot-ai/app-client/composables';
+import { useExtensionsNavigation, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 
 
 beforeEach(() => {
@@ -734,5 +734,70 @@ describe('session admin on mobile devices', () => {
     expect(sessionShellStore().mainView).toBe('sessionAdmin');
     expect(url.path()).toBe('/admin/sessions');
     expect(url.added()).toBe(0);
+  });
+});
+
+describe('extensions main view', () => {
+  it('openMainView(extensions) pushes /extensions and closeMainView restores the chat URL', () => {
+    const { url, ws } = createState({
+      initialPath: '/sessions/s1',
+      sessions: [pooledSession('s1')],
+      activeSessionId: 's1',
+    });
+
+    ws.openMainView('extensions');
+    expect(sessionShellStore().mainView).toBe('extensions');
+    expect(url.path()).toBe('/extensions');
+
+    ws.closeMainView();
+    expect(sessionShellStore().mainView).toBe('chat');
+    expect(url.path()).toBe('/sessions/s1');
+  });
+
+  it('selecting a session leaves the extensions view and pushes the session URL', async () => {
+    const { url, ws } = await createBoundState({
+      initialPath: '/',
+      sessions: [pooledSession('s1')],
+    });
+    ws.openMainView('extensions');
+
+    await ws.selectSession('s1');
+
+    expect(sessionShellStore().mainView).toBe('chat');
+    expect(url.path()).toBe('/sessions/s1');
+  });
+
+  it('load() deep link /extensions opens the extensions view and keeps the URL', async () => {
+    const { url, ws } = createState({
+      initialPath: '/extensions',
+      sessions: [pooledSession('s1')],
+    });
+
+    await ws.load();
+
+    expect(sessionShellStore().mainView).toBe('extensions');
+    expect(sessionsStore().activeSessionId).toBe('s1');
+    expect(url.path()).toBe('/extensions');
+    expect(url.added()).toBe(0);
+  });
+
+  it('useExtensionsNavigation opens /extensions and closes back to the active session', () => {
+    const { url } = createState({
+      initialPath: '/sessions/s1',
+      sessions: [pooledSession('s1')],
+      activeSessionId: 's1',
+    });
+    const { openExtensions, closeExtensions } = useExtensionsNavigation();
+
+    closeExtensions();
+    expect(sessionShellStore().mainView).toBe('chat');
+
+    openExtensions();
+    expect(sessionShellStore().mainView).toBe('extensions');
+    expect(url.path()).toBe('/extensions');
+
+    closeExtensions();
+    expect(sessionShellStore().mainView).toBe('chat');
+    expect(url.path()).toBe('/sessions/s1');
   });
 });

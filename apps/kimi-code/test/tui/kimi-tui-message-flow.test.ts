@@ -672,6 +672,38 @@ describe('KimiTUI message flow', () => {
     expect(harness.track).toHaveBeenCalledWith('shortcut_paste', { kind: 'text' });
   });
 
+  it('replaces the draft with what the user saved in their own editor on Ctrl+G', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'kimi-own-editor-'));
+    tempDirs.push(dir);
+    const script = join(dir, 'editor.mjs');
+    await writeFile(script, "import { appendFileSync } from 'node:fs';\nappendFileSync(process.argv.at(-1), ' and a second line\\r\\nadded in the editor\\n');\n");
+    const { driver } = await makeDriver();
+    driver.state.appState.editorCommand = `"${process.execPath}" "${script}"`;
+    driver.state.editor.setText('a draft');
+
+    driver.state.editor.handleInput('\u0007');
+
+    await vi.waitFor(() => {
+      expect(driver.state.editor.getText()).toBe('a draft and a second line\nadded in the editor');
+    }, { timeout: 10_000 });
+    expect(driver.state.externalEditorRunning).toBe(false);
+    expect(driver.state.ui.getFocusedComponent()).toBe(driver.state.editor);
+  }, 15_000);
+
+  it('keeps the draft when the user quits their own editor with an error', async () => {
+    const { driver } = await makeDriver();
+    driver.state.appState.editorCommand = `"${process.execPath}" -e "process.exit(1)" --`;
+    driver.state.editor.setText('a draft');
+
+    driver.state.editor.handleInput('\u0007');
+
+    expect(driver.state.externalEditorRunning).toBe(true);
+    await vi.waitFor(() => {
+      expect(driver.state.externalEditorRunning).toBe(false);
+    }, { timeout: 10_000 });
+    expect(driver.state.editor.getText()).toBe('a draft');
+  }, 15_000);
+
   it('lazily creates the session on the first message (v2 engine)', async () => {
     const session = makeSession({ id: 'ses-lazy' });
     const startupInput: KimiTUIStartupInput = {
@@ -10432,6 +10464,81 @@ max_context_size = 262144
     expect(driver.state.activitySpinner).toBeNull();
   });
 
+  async function startShellCommand(detachBackgroundTask: () => Promise<unknown>) {
+    let finish!: (result: { stdout: string; stderr: string; isError: boolean; backgrounded?: boolean }) => void;
+    const runShellCommand = vi.fn(() => new Promise((resolve) => {
+      finish = resolve;
+    }));
+    const detach = vi.fn(detachBackgroundTask);
+    const { driver } = await makeDriver(makeSession({
+      runShellCommand,
+      detachBackgroundTask: detach,
+      listBackgroundTasks: vi.fn(async () => []),
+    }));
+    driver.state.appState.inputMode = 'bash';
+    driver.state.editor.inputMode = 'bash';
+    driver.handleUserInput('sleep 30');
+    const commandId = driver.state.transcriptEntries.at(-1)!.id;
+    const emit = (event: Record<string, unknown>) => {
+      driver.sessionEventHandler.handleEvent({ agentId: 'main', sessionId: 'ses-1', commandId, ...event } as unknown as Event, vi.fn());
+    };
+    const screen = () => stripSgr(driver.state.transcriptContainer.render(120).join('\n'));
+    return { driver, detach, emit, finish, screen };
+  }
+
+  it('moves a running ! command to the background with Ctrl+B and leaves its card alone afterwards', async () => {
+    const { driver, detach, emit, finish, screen } = await startShellCommand(async () => ({ taskId: 'bash-task-1' }));
+
+    driver.state.editor.handleInput('\u0002');
+    expect(driver.state.footer.getTransientHint()).toBe('Command is still starting — try again.');
+    expect(detach).not.toHaveBeenCalled();
+
+    emit({ type: 'shell.started', taskId: 'bash-task-1' });
+    emit({ type: 'shell.output', update: { kind: 'stdout', text: 'first line\n' } });
+    driver.state.editor.handleInput('\u0002');
+
+    await vi.waitFor(() => { expect(screen()).toContain('Moved to background.'); });
+    expect(detach).toHaveBeenCalledExactlyOnceWith('bash-task-1');
+    expect(driver.state.footer.getTransientHint()).toBe('Moved to background. /tasks to view.');
+
+    finish({ stdout: '', stderr: '', isError: false, backgrounded: true });
+    emit({ type: 'shell.output', update: { kind: 'stdout', text: 'printed later\n' } });
+    await Promise.resolve();
+    expect(screen()).toContain('Moved to background.');
+    expect(screen()).not.toContain('printed later');
+
+    driver.state.editor.handleInput('\u0002');
+    await vi.waitFor(() => { expect(driver.state.footer.getTransientHint()).toBe('No foreground task running.'); });
+    expect(detach).toHaveBeenCalledOnce();
+  });
+
+  it('shows the result of a ! command that ended before Ctrl+B could move it', async () => {
+    const { driver, emit, finish, screen } = await startShellCommand(async () => undefined);
+    emit({ type: 'shell.started', taskId: 'bash-task-1' });
+
+    driver.state.editor.handleInput('\u0002');
+    await vi.waitFor(() => { expect(driver.state.footer.getTransientHint()).toBe('Command already finished.'); });
+    finish({ stdout: 'all done', stderr: '', isError: false });
+
+    await vi.waitFor(() => { expect(screen()).toContain('all done'); });
+    expect(screen()).not.toContain('Moved to background.');
+    expect(driver.state.appState.streamingPhase).toBe('idle');
+  });
+
+  it('keeps following a ! command that could not be moved to the background', async () => {
+    const { driver, emit, finish, screen } = await startShellCommand(async () => {
+      throw new Error('engine is gone');
+    });
+    emit({ type: 'shell.started', taskId: 'bash-task-1' });
+
+    driver.state.editor.handleInput('\u0002');
+    await vi.waitFor(() => { expect(screen()).toContain('Failed to move to background: engine is gone'); });
+    finish({ stdout: 'all done', stderr: '', isError: false });
+
+    await vi.waitFor(() => { expect(screen()).toContain('all done'); });
+    expect(driver.state.appState.streamingPhase).toBe('idle');
+  });
+
   it('collapses long ! output to its first 10 rows and expands it with ctrl+o', async () => {
     const stdout = Array.from({ length: 30 }, (_, i) => `row-${String(i + 1).padStart(2, '0')}`).join(
       '\n',
@@ -13114,6 +13221,48 @@ max_context_size = 262144
     controller.respond({ answers: ['third'] });
     await expect(third).resolves.toMatchObject({ answers: ['third'] });
     expect(controller.hasPending()).toBe(false);
+  });
+
+  it('opens the whole file from an approval with Ctrl+E and returns to the same approval on Escape', async () => {
+    const { driver } = await makeDriver();
+    const { ui } = driver.state;
+    const press = (key: string) => {
+      ui.getFocusedComponent()!.handleInput!(key);
+    };
+    const screen = () => stripSgr(ui.render(100).join('\n'));
+    const decided = vi.fn();
+    void (driver as any).approvalController.show({
+      id: 'approval-1',
+      tool_call_id: 'approval-1',
+      tool_name: 'Write',
+      action: 'Write file',
+      description: 'Write a file',
+      display: [{
+        type: 'file_content',
+        path: 'long.txt',
+        content: Array.from({ length: 15 }, (_, i) => `file line ${String(i + 1)}`).join('\n'),
+      }],
+      choices: [{ label: 'Approve once', response: 'approved' }, { label: 'Reject', response: 'rejected' }],
+    }).then(decided);
+    await vi.waitFor(() => { expect(ui.getFocusedComponent()).toBeInstanceOf(ApprovalPanelComponent); });
+    const approval = ui.getFocusedComponent();
+    expect(screen()).not.toContain('file line 15');
+
+    press('\u0005');
+    expect(screen()).toContain('file line 15');
+    expect(screen()).not.toContain('Approve once');
+
+    press('\u001B');
+    expect(ui.getFocusedComponent()).toBe(approval);
+    expect(screen()).toContain('Approve once');
+    expect(screen()).not.toContain('file line 15');
+    expect(decided).not.toHaveBeenCalled();
+
+    press('1');
+    await vi.waitFor(() => {
+      expect(decided).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ decision: 'approved' }));
+    });
+    expect(ui.getFocusedComponent()).toBe(driver.state.editor);
   });
 
   it('advances a queued question after an ordinary panel replaces the approval', async () => {

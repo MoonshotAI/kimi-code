@@ -90,17 +90,20 @@ export async function executeModelSkill(
       ) ?? catalog.catalog.getSkill(args.skill)
     : catalog.catalog.getSkill(args.skill, args.path);
   if (skill === undefined) {
+    skillService.recordInvocationFailure(args.skill, 'model-tool');
     if (catalog.catalog.isDisabled(args.skill, args.path)) {
       return failedToolReturn(`Skill "${args.skill}" is disabled.`);
     }
     return failedToolReturn(`Skill "${args.skill}" not found in the current skill listing.`);
   }
   if (skill.metadata.disableModelInvocation === true) {
+    skillService.recordInvocationFailure(skill.name, 'model-tool');
     return failedToolReturn(
       `Skill "${args.skill}" can only be triggered by the user (model invocation is disabled).`,
     );
   }
   if (!isInlineSkillType(skill.metadata.type)) {
+    skillService.recordInvocationFailure(skill.name, 'model-tool');
     return failedToolReturn(
       `Skill "${skill.name}" is not an inline skill and cannot be invoked by the model in v1.`,
     );
