@@ -486,7 +486,8 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   const pages = cliWeb && core.accessor.get(IFlagService).enabled('rc_cold_history')
     ? new TurnPageStore(core.accessor.get(IBootstrapService))
     : undefined;
-  const conversations = new ConversationService(core, pages);
+  const customHost = !!opts.features?.length || !!opts.seeds?.length;
+  const conversations = new ConversationService(core, pages, customHost);
   const sessionRating = createServerSessionRating(core, logger);
   const broadcaster = new SessionEventBroadcaster({
     core,

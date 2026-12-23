@@ -618,11 +618,33 @@ export class EventDispatcherService extends Service implements IEventDispatcher 
         this.queue.push({ event, resolve, reject });
       });
     }
+    if ((event.type === 'turn.steer' || event.type === 'context.undo') && this.wire.needsReplayForAppend?.(event.serialize())) {
+      return this.dispatchWithHistory(event);
+    }
     try {
       this.runInDispatchCriticalSection(() => this.executeEvent(event));
       return Promise.resolve();
     } catch (error) {
       return Promise.reject(error);
+    }
+  }
+
+  private async dispatchWithHistory(event: Event2<unknown>): Promise<void> {
+    this.dispatching = true;
+    this.dispatchingSince = Date.now();
+    try {
+      await this.wire.withReplayView(() => {
+        this.dispatching = false;
+        this.runInDispatchCriticalSection(() => this.executeEvent(event));
+      });
+    } catch (error) {
+      if (this.dispatching) {
+        this.dispatching = false;
+        this.dispatchingSince = undefined;
+        this.queueStuckWarned = false;
+        for (const entry of this.queue.splice(0)) entry.reject(error);
+      }
+      throw error;
     }
   }
 

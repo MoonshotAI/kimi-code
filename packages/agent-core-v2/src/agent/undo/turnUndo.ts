@@ -190,7 +190,7 @@ function turnPromptInput(record: WireRecord): TurnPromptAnchorInput {
   const trigger = steer ? 'notify' : record['trigger'];
   const input = record['input'];
   const promptIds = record['promptIds'];
-  const promptId = !steer ? record['promptId'] : typeof record['messageId'] === 'string'
+  const promptId: unknown = !steer ? record['promptId'] : typeof record['messageId'] === 'string'
     ? record['messageId']
     : Array.isArray(promptIds) ? promptIds[0] : undefined;
   return {

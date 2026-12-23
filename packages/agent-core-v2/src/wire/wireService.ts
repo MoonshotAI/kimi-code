@@ -40,8 +40,10 @@ import {
   type SwitchedBranch,
   type SwitchBranchInput,
 } from './journal';
-import { ReplayIndex, type ReplayKind, useReplayView } from './replaySource';
-import { WireSpans, type WireSpanView } from './wireSpans';
+import { createLoopProjection } from '#/agent/loop/journal';
+import { createUndoProjection } from '#/agent/undo/turnUndo';
+import { ReplayIndex, type ReplayKind, type RuntimeSnapshots, useReplayView } from './replaySource';
+import { BLOCK_LINES, WireSpans, type WireSpanView } from './wireSpans';
 import { WireWindow } from './wireWindow';
 import { repairWireJournal } from './repair';
 import {
@@ -120,6 +122,11 @@ export class WireService extends Service implements IWireService, IAgentJournal 
   private pendingSwitch = false;
   private readonly replica: MutableReplica<WireReplicaRecord> = createReplica<WireReplicaRecord>();
   private replicaRevision = 0;
+  private runtime?: {
+    through: number;
+    loop: ReturnType<typeof createLoopProjection>;
+    undo: ReturnType<typeof createUndoProjection>;
+  };
   private readonly projections = new Map<'loop' | 'undo', { fold: unknown; value: unknown }>();
   private replayIndex: ReplayIndex;
   private restoreChainsCache:
@@ -225,6 +232,7 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     }
     if (rescan) this.writeBuffer.length = 0;
     this.window = new WireWindow();
+    this.runtime = undefined;
     this.epoch++;
     this.spans = scan.spans;
     this.replica.reset(scan.entries);
@@ -293,15 +301,32 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     return { dispose: () => { if (this.retirementGuard === guard) this.retirementGuard = undefined; } };
   }
 
-  confirmPublished({ view, throughSeq }: { view: WireSpanView; throughSeq: number }, runtimeReadyThrough: number): number {
+  private buildRuntime() {
+    return {
+      loop: createLoopProjection(this.readLoopChain()),
+      undo: createUndoProjection(this.readHumanJournal()),
+      through: this.lines,
+    };
+  }
+
+  needsReplayForAppend(record: WireRecord): boolean {
+    return this.runtime?.loop.requiresReplay({ record, line: this.lines + 1 }) ?? false;
+  }
+
+  confirmPublished({ view, throughSeq }: { view: WireSpanView; throughSeq: number }, runtimeReadyThrough = this.lines): number {
     const previous = this.window.through;
-    if (!this.opened || this.observing || this.openPromise || this.pendingSwitch ||
+    if (Math.min(throughSeq, runtimeReadyThrough) < previous + BLOCK_LINES || throughSeq > this.lines ||
+        !this.opened || this.observing || this.openPromise || this.pendingSwitch ||
         this.writeBuffer.length || this.writeDrain || this.lastWriteError ||
         !this.spans?.owns(view) || !view.current() || this.externallyModified() ||
         !this.sessionLocks.tryHold(this.sessionContext.sessionId) ||
         !this.retirementGuard?.() || !view.current()) return previous;
-    const cut = this.window.retire(this.spans.durableThrough, throughSeq, runtimeReadyThrough);
+    const runtime = this.runtime ?? this.buildRuntime();
+    if (!view.current()) return previous;
+    const ready = Math.min(runtimeReadyThrough, runtime.through);
+    const cut = this.window.retire(this.spans.durableThrough, throughSeq, ready);
     if (cut > previous) {
+      this.runtime = runtime;
       this.replica.reset(this.replica.entries().filter((entry) => entry.seq > cut));
       this.clearCaches();
       this.replayIndex.releaseUsage();
@@ -369,8 +394,26 @@ export class WireService extends Service implements IWireService, IAgentJournal 
   }
 
   private appendOpened(item: PreparedAppend): void {
-    this.lines += 1;
+    const runtime = this.runtime;
+    const record = item.runtime;
+    const rebuild = runtime && (record.type === AGENT_SWITCHED_TYPE || this.needsReplayForAppend(record));
+    if (rebuild && !this.prefix) throw new BugIndicatingError('Historical change requires a replay view');
+    const line = this.lines + 1;
+    if (runtime && !rebuild) {
+      const human = isHumanRecordType(record.type);
+      if ((human || isLoopProfileRecordType(record.type)) && record.type !== 'context.undone' &&
+          !(record.type === 'context.undo' && this.treeSnapshot?.pairedLegacyUndoLines.has(line))) {
+        runtime.loop.append({ record, line });
+      }
+      if (human) runtime.undo.append({ record, line });
+      runtime.through = line;
+    }
+    this.lines = line;
     this.replica.append(toReplicaEntry(item.persistent, this.lines, item.runtime));
+    if (rebuild) {
+      if (record.type === AGENT_SWITCHED_TYPE) this.updateTreeSnapshot(this.runtimeLines(), this.lines);
+      this.runtime = this.buildRuntime();
+    }
     this.replicaRevision += 1;
     this.clearCaches();
     this.replayIndex.append(item.runtime);
@@ -497,10 +540,12 @@ export class WireService extends Service implements IWireService, IAgentJournal 
     return this.withHistory(() => useReplayView(this.readRestoreChains(), run));
   }
 
-  project<T>(kind: 'loop' | 'undo', fold: (lines: readonly WireLine[]) => T): T {
+  project<K extends keyof RuntimeSnapshots>(kind: K, fold: (lines: readonly WireLine[]) => RuntimeSnapshots[K]): RuntimeSnapshots[K] {
     const cached = this.projections.get(kind);
-    if (cached?.fold === fold) return cached.value as T;
-    const value = fold(kind === 'loop' ? this.readLoopChain() : this.readHumanJournal());
+    if (cached?.fold === fold) return cached.value as RuntimeSnapshots[K];
+    const value = this.runtime
+      ? this.runtime[kind].snapshot() as RuntimeSnapshots[K]
+      : fold(kind === 'loop' ? this.readLoopChain() : this.readHumanJournal());
     this.projections.set(kind, { fold, value });
     return value;
   }

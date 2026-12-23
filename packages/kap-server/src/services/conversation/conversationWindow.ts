@@ -77,6 +77,7 @@ export function conversationSummary(state: ConversationState, cold?: ReadonlyMap
 export interface FeedStorage {
   store: TurnPageStore;
   sessionId: string;
+  keepWire?: boolean;
 }
 
 const HOT_TURNS = 20;

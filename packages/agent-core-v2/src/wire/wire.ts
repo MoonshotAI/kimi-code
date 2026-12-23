@@ -26,7 +26,8 @@ export interface IWireService extends IAgentJournal, ReplaySource {
   beginClose?(): void;
   spanView?(): WireSpanView | undefined;
   bindRetirementGuard?(guard: () => boolean): { dispose(): void };
-  confirmPublished?(published: { view: WireSpanView; throughSeq: number }, runtimeReadyThrough: number): number;
+  confirmPublished?(published: { view: WireSpanView; throughSeq: number }, runtimeReadyThrough?: number): number;
+  needsReplayForAppend?(record: WireRecord): boolean;
 
   seal(): Promise<void>;
   open(): Promise<void>;

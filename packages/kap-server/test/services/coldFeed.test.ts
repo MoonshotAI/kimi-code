@@ -12,6 +12,7 @@ import { AgentStateService } from '@moonshot-ai/agent-core-v2/agent/state/agentS
 import { EventBusService } from '@moonshot-ai/agent-core-v2/app/event/eventBusService';
 import { EventDispatcherService } from '@moonshot-ai/agent-core-v2/state/eventDispatcherService';
 import type { WireRecord } from '@moonshot-ai/agent-core-v2/wire/record';
+import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { expect, it, onTestFinished, vi } from 'vitest';
 
 import { ConversationFeed, type FeedEvent } from '../../src/services/conversation/conversationFeed';
@@ -149,6 +150,25 @@ it('keeps the entire burst in order when the pending changes exceed the memory l
   await Promise.all(outputs.map(output => dispatcher.dispatch(late(output))));
   expect((await feed.page(1, 1)).turns[0]?.items.at(-1)).toMatchObject({ output: '144' });
   expect(events.flatMap(e => e.type === 'item.ended' && e.item.type === 'tool_call' ? [e.item.output] : [])).toEqual(outputs);
+});
+
+it('delivers changes appended during a journal snapshot without retrying the page', async () => {
+  const { feed, dispatcher, events, stream, journal } = await setup();
+  const entered = deferred();
+  const resume = deferred();
+  stream.mockImplementationOnce(async function* () {
+    const snapshot = journal.slice();
+    entered.resolve();
+    await resume.promise;
+    for (const [i, record] of snapshot.entries()) yield { line: i + 1, record };
+  });
+  const outputs = Array.from({ length: 270 }, (_, i) => String(i));
+  await Promise.all(outputs.map(output => dispatcher.dispatch(late(output))));
+  await entered.promise;
+  await dispatcher.dispatch(late('last'));
+  resume.resolve();
+  expect((await feed.page(1, 1)).turns[0]?.items.at(-1)).toMatchObject({ output: 'last' });
+  expect(events.flatMap(e => e.type === 'item.ended' && e.item.type === 'tool_call' ? [e.item.output] : [])).toEqual([...outputs, 'last']);
 });
 
 it('clears the entire directory before a pending late result can resurface', async () => {

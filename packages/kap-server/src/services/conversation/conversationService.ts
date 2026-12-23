@@ -47,7 +47,7 @@ export class ConversationService implements IDisposable {
 
   private readonly deletion?: IDisposable;
 
-  constructor(private readonly core: Scope, private readonly pages?: TurnPageStore) {
+  constructor(private readonly core: Scope, private readonly pages?: TurnPageStore, private readonly keepWire = false) {
     const manager = core.accessor.get(ISessionManager);
     if (pages) this.deletion = manager.onWillDeleteSession?.(({ sessionId }) => {
       void pages.deleteSession(sessionId).catch(() => undefined);
@@ -163,7 +163,8 @@ export class ConversationService implements IDisposable {
     const previous = entry.feeds.get(handle.id);
     if (previous?.context === context) return previous.feed;
     previous?.feed.dispose();
-    const feed = new ConversationFeed(handle, forkOf(entry.session, handle.id), this.pages && { store: this.pages, sessionId });
+    const storage = this.pages && { store: this.pages, sessionId, keepWire: this.keepWire };
+    const feed = new ConversationFeed(handle, forkOf(entry.session, handle.id), storage);
     entry.feeds.set(handle.id, { context, feed });
     feed.ready.catch(() => {
       if (entry.feeds.get(handle.id)?.feed === feed) entry.feeds.delete(handle.id);

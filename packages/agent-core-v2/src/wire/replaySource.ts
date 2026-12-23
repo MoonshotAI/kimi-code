@@ -1,14 +1,21 @@
 import type { ContextMessage } from '#/agent/contextMemory/types';
+import type { LoopJournalSnapshot } from '#/agent/loop/journal';
+import type { TurnUndoProjection } from '#/agent/undo/turnUndo';
 import type { WireRecord } from './record';
 import type { WireLine } from './tree';
 import type { WireRestoreChains } from './wire';
 
 export type ReplayKind = 'raw' | 'active' | 'restorable' | 'journal';
 
+export interface RuntimeSnapshots {
+  loop: LoopJournalSnapshot;
+  undo: TurnUndoProjection;
+}
+
 export interface ReplaySource {
   stream(kind: ReplayKind, signal?: AbortSignal): AsyncIterable<WireLine>;
   withReplayView<T>(run: (view: WireRestoreChains) => T): Promise<T>;
-  project<T>(kind: 'loop' | 'undo', fold: (lines: readonly WireLine[]) => T): T;
+  project<K extends keyof RuntimeSnapshots>(kind: K, fold: (lines: readonly WireLine[]) => RuntimeSnapshots[K]): RuntimeSnapshots[K];
 }
 
 export function useReplayView<T>(chains: WireRestoreChains, run: (view: WireRestoreChains) => T): T {

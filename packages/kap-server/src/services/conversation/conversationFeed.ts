@@ -207,6 +207,7 @@ export class ConversationFeed implements IDisposable {
       this.sealedState = this.state = result.hot;
       this.sent = this.state.turns;
       this.sentDebug = this.debugTurnsOf(this.state);
+      if (result.published && !this.storage?.keepWire) wire.confirmPublished?.(result.published);
     }).catch((error: unknown) => {
       this.handle.accessor.get(ILogService).warn('conversation page cache unavailable', { error });
     }).finally(() => {
@@ -475,8 +476,8 @@ export class ConversationFeed implements IDisposable {
           for await (const { line, record } of wire.stream('journal', signal)) {
             if (line < change.start) continue;
             if (line > change.end) break;
-            const next = conversationRecord(this.handle.id, record);
-            if (next) await this.applyChange(next, line, signal);
+            const update = conversationRecord(this.handle.id, record);
+            if (update) await this.applyChange(update, line, signal);
             change.start = line + 1;
           }
           if (change.start <= change.end) throw new PageChanged();
@@ -492,7 +493,7 @@ export class ConversationFeed implements IDisposable {
       this.draining = undefined;
       throw error;
     });
-    void this.draining.catch(error => this.handle.accessor.get(ILogService).warn('conversation update failed', { error }));
+    void this.draining.catch((error: unknown) => this.handle.accessor.get(ILogService).warn('conversation update failed', { error }));
   }
 
   private async applyChange(record: WireRecord, line: number, signal: AbortSignal) {

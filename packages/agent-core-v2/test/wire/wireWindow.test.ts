@@ -16,6 +16,10 @@ import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { UsageAgentModelDefinition } from '#/features/usage/session/usageAgentModel';
 import { UsageRecord } from '#/features/usage/agent/usageOps';
+import { restoreLoopJournal } from '#/agent/loop/journal';
+import { projectActiveUndo } from '#/agent/undo/turnUndo';
+import { ContextUndo } from '#/agent/contextMemory/contextEvents';
+import { TurnSteer } from '#/agent/loop/turnOps';
 import { WireService } from '#/wire/wireService';
 import { registerAppendLogStore } from '../persistence/appendLog';
 import { registerTestAgentWire, registerTestEventDispatcher } from './stubs';
@@ -72,10 +76,11 @@ it('rehydrates the exact prefix and commits a synchronous late attachment with c
   expect(wire.confirmPublished({ view, throughSeq: 260 }, 260)).toBe(256);
   const read = storage.readStream.bind(storage);
   let entered = false;
+  const end = view.get(256)!.end - 1;
   storage.readStream = async function* (scope, key, range) {
+    expect(range).toEqual({ start: 0, end });
     if (!entered) {
       entered = true;
-      expect(range).toEqual({ start: 0, end: view.get(256)!.end - 1 });
       await dispatcher.dispatch(usage(4));
     }
     yield* read(scope, key, range);
@@ -182,7 +187,8 @@ it('retains uncommitted lines, rejects old publications and releases cancelled s
   for (let i = 0; i < 130; i++) wire.appendRecord({ type: 'task.example', text: 'tail' });
   expect(wire.confirmPublished({ view, throughSeq: 260 }, 260)).toBe(0);
   const current = wire.spanView();
-  if (current) expect(wire.confirmPublished({ view: current, throughSeq: 390 }, 390)).toBe(256);
+  const confirmed = current && wire.confirmPublished({ view: current, throughSeq: 390 }, 390);
+  expect(confirmed).toBe(current ? 256 : undefined);
   await wire.flush();
   const published = { view: wire.spanView()!, throughSeq: 390 };
   expect(wire.confirmPublished(published, 256)).toBe(256);
@@ -197,3 +203,40 @@ it('retains uncommitted lines, rejects old publications and releases cancelled s
     expect(journal.at(-1)?.['text']).toBe('tail');
   });
 });
+
+for (const legacy of ['undo', 'steer']) {
+  it(`preserves synchronous model input and undo anchors through legacy ${legacy} and branch restore`, async () => {
+    const { wire, dispatcher } = await session();
+    const origin = { kind: 'user' } as const;
+    const agentId = 'test-agent';
+    const text = (value: string) => [{ type: 'text' as const, text: value }];
+    const prompt = (promptId: string) => wire.appendRecord({ type: 'turn.prompt', input: text(promptId), origin, promptId, trigger: 'normal' });
+    for (const id of ['a', 'b']) {
+      wire.appendRecord({ type: 'context.append_message', message: { role: 'user', id: legacy === 'undo' ? id : undefined, content: text(id) } });
+    }
+    if (legacy === 'undo') {
+      wire.appendRecord({ type: 'context.clear' });
+      prompt('b');
+    } else wire.appendRecord({ type: 'turn.steer', input: text('b') });
+    await wire.flush();
+    expect(wire.confirmPublished({ view: wire.spanView()!, throughSeq: wire.lineCount() })).toBe(256);
+    const check = async () => {
+      const loop = wire.project('loop', lines => restoreLoopJournal(lines.map(row => row.record)));
+      const undo = wire.project('undo', projectActiveUndo);
+      await wire.withReplayView(() => {
+        expect(loop).toStrictEqual(restoreLoopJournal(wire.readLoopChain().map(row => row.record)));
+        expect(undo).toStrictEqual(projectActiveUndo(wire.readHumanJournal()));
+      });
+    };
+    await check();
+    await dispatcher.dispatch(legacy === 'undo' ? new ContextUndo({ agentId, count: 1 }) : new TurnSteer({ agentId, origin, input: text('a') }));
+    await check();
+    prompt('new');
+    await check();
+    await wire.switchBranch({ turns: 1 });
+    await check();
+    prompt('again');
+    await check();
+    await wire.flush();
+  });
+}
