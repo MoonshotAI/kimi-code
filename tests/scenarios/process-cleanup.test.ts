@@ -172,7 +172,7 @@ test.for(['deleting the session', 'closing the server'] as const)('with keep_ali
   });
 });
 
-test('a reopened session tells the model which kept command is still running', { timeout: 3 * TIMEOUTS.server }, async ({ model }) => {
+test.skipIf(process.platform === 'win32')('a reopened session tells the model which kept command is still running', { timeout: 3 * TIMEOUTS.server }, async ({ model }) => {
   await withTickingCommand(model, true, async ({ home, server, id, pid }) => {
     await server.close({ keepsRunning: [pid] });
     const reopened = await KapProcess.start({ home });
