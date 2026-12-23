@@ -979,7 +979,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     const tokensBefore =
       latestAnchor !== undefined
         ? assistantUsageTotal(latestAnchor)!
-        : this.historyRequestTokens(prefixToSummarize);
+        : this.historyRequestTokens(originalHistory);
     const latestAnchorUsage =
       latestAnchor === undefined ? undefined : assistantUsageOf(latestAnchor);
     const measuredPrefixTokens =
@@ -1349,6 +1349,18 @@ function findLatestAssistantUsageIndex(messages: readonly Message[]): number {
   return -1;
 }
 
+function isPartialAssistant(message: Message): boolean {
+  if (message.role !== 'assistant') return false;
+  return (message as ContextMessage).partial === true || message.attributes?.partial === true;
+}
+
+function findLatestCommittedAssistantIndex(messages: readonly Message[]): number {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i]!.role === 'assistant' && !isPartialAssistant(messages[i]!)) return i;
+  }
+  return -1;
+}
+
 interface HistoryTokenProfile {
   readonly estimateMessage: (message: Message) => number;
   readonly estimateRequest: (messages: readonly Message[]) => number;
@@ -1380,7 +1392,9 @@ export function planCompactionCut(
   options?: PlanCompactionCutOptions,
 ): CompactionCut {
   const latestUsageIndex = findLatestAssistantUsageIndex(messages);
-  if (latestUsageIndex < 0) {
+  const stepStart =
+    latestUsageIndex >= 0 ? latestUsageIndex : findLatestCommittedAssistantIndex(messages);
+  if (stepStart < 0) {
     return {
       anchorIndex: -1,
       latestUsageIndex: -1,
@@ -1390,8 +1404,8 @@ export function planCompactionCut(
       preservedStepCount: 0,
     };
   }
-  const latestAnchor = messages[latestUsageIndex]!;
-  let latestStepEnd = latestUsageIndex + 1;
+  const latestAnchor = messages[stepStart]!;
+  let latestStepEnd = stepStart + 1;
   if (latestAnchor.role === 'assistant' && latestAnchor.toolCalls.length > 0) {
     while (latestStepEnd < messages.length && messages[latestStepEnd]!.role === 'tool') {
       latestStepEnd += 1;
@@ -1402,16 +1416,27 @@ export function planCompactionCut(
   if (
     maxPreservedSteps >= 1 &&
     options?.hasDanglingToolCalls !== true &&
-    canPreserveLatestStep(messages, latestUsageIndex, latestStepEnd, options)
+    canPreserveLatestStep(messages, stepStart, latestStepEnd, options)
   ) {
-    const summaryPrefix = messages.slice(0, latestUsageIndex);
+    const summaryPrefix = messages.slice(0, stepStart);
     return {
       anchorIndex: findLatestAssistantUsageIndex(summaryPrefix),
       latestUsageIndex,
       summaryPrefix,
       toolStubs: [],
-      compactedCount: latestUsageIndex,
+      compactedCount: stepStart,
       preservedStepCount: 1,
+    };
+  }
+
+  if (latestUsageIndex < 0) {
+    return {
+      anchorIndex: -1,
+      latestUsageIndex: -1,
+      summaryPrefix: messages,
+      toolStubs: [],
+      compactedCount: messages.length,
+      preservedStepCount: 0,
     };
   }
 
@@ -1438,10 +1463,10 @@ function canPreserveLatestStep(
   options?: PlanCompactionCutOptions,
 ): boolean {
   const stepAnchor = messages[stepStart];
-  if (stepAnchor?.role !== 'assistant' || stepAnchor.partial === true) return false;
+  if (stepAnchor?.role !== 'assistant' || isPartialAssistant(stepAnchor)) return false;
   const hasEarlierAssistant = messages
     .slice(0, stepStart)
-    .some((message) => message.role === 'assistant' && message.partial !== true);
+    .some((message) => message.role === 'assistant' && !isPartialAssistant(message));
   if (!hasEarlierAssistant) return false;
 
   if (stepAnchor.toolCalls.length > 0) {
@@ -1480,8 +1505,7 @@ function assistantUsageOf(message: Message): TokenUsage | undefined {
 }
 
 function assistantUsageTotal(message: Message): number | undefined {
-  if (message.role !== 'assistant') return undefined;
-  if ((message as ContextMessage).partial === true || message.attributes?.partial === true) return undefined;
+  if (message.role !== 'assistant' || isPartialAssistant(message)) return undefined;
   const usage = assistantUsageOf(message);
   if (usage === undefined) return undefined;
   const total = grandTotal(usage);

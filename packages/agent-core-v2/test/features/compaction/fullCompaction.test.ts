@@ -322,12 +322,53 @@ describe('compaction cut point', () => {
     expect(cut.compactedCount).toBe(2);
   });
 
-  it('summarizes the whole history when no assistant carries positive usage', () => {
+  it('summarizes the whole history when no assistant carries positive usage on a single-step history', () => {
     const history: Message[] = [createUserMessage('u1'), assistant('a1')];
     const cut = planCompactionCut(history);
     expect(cut.anchorIndex).toBe(-1);
+    expect(cut.latestUsageIndex).toBe(-1);
+    expect(cut.preservedStepCount).toBe(0);
     expect(cut.summaryPrefix).toHaveLength(2);
     expect(cut.compactedCount).toBe(2);
+  });
+
+  it('preserves the latest closed step when no assistant carries positive usage on a multi-step history', () => {
+    const emptyUsage: TokenUsage = { inputOther: 0, output: 0, inputCacheCreation: 0 };
+    const history: Message[] = [
+      createUserMessage('u1'),
+      assistant('a1', { attributes: { usage: emptyUsage } }),
+      createUserMessage('u2'),
+      assistant('', {
+        attributes: { usage: emptyUsage },
+        toolCalls: [{ type: 'function', id: 'c1', name: 'Lookup', arguments: '{}' }],
+      }),
+      { role: 'tool', toolCallId: 'c1', content: [{ type: 'text', text: 'r1' }] },
+    ];
+    const cut = planCompactionCut(history);
+    expect(cut.anchorIndex).toBe(-1);
+    expect(cut.latestUsageIndex).toBe(-1);
+    expect(cut.preservedStepCount).toBe(1);
+    expect(cut.summaryPrefix).toEqual(history.slice(0, 3));
+    expect(cut.toolStubs).toEqual([]);
+    expect(cut.compactedCount).toBe(3);
+
+    const withPartialTail = planCompactionCut([
+      ...history,
+      assistant('', { attributes: { partial: true } }),
+    ]);
+    expect(withPartialTail.anchorIndex).toBe(-1);
+    expect(withPartialTail.latestUsageIndex).toBe(-1);
+    expect(withPartialTail.preservedStepCount).toBe(0);
+    expect(withPartialTail.compactedCount).toBe(6);
+
+    const oversized = planCompactionCut(history, {
+      estimateMessage: () => MAX_PRESERVED_TAIL_STEP_TOKENS + 1,
+    });
+    expect(oversized.anchorIndex).toBe(-1);
+    expect(oversized.latestUsageIndex).toBe(-1);
+    expect(oversized.preservedStepCount).toBe(0);
+    expect(oversized.summaryPrefix).toEqual(history);
+    expect(oversized.compactedCount).toBe(5);
   });
 });
 
@@ -534,6 +575,75 @@ describe('FullCompaction', () => {
     } finally {
       capture.dispose();
     }
+  });
+
+  it('preserves the latest closed tool step and measures full pre-compaction tokens when history has no positive usage', async () => {
+    const ctx = await openTestAgent({ model: model() });
+    ctx.configure({
+      provider: CATALOGUED_PROVIDER,
+      modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
+    });
+    appendContext(
+      ctx.context,
+      { role: 'user', content: [{ type: 'text', text: 'first question' }], origin: { kind: 'user' } },
+      {
+        role: 'assistant',
+        content: [{ type: 'text', text: `earlier analysis ${'x'.repeat(8_000)}` }],
+        toolCalls: [],
+        usage: { inputOther: 0, output: 0, inputCacheCreation: 0 },
+      },
+      { role: 'user', content: [{ type: 'text', text: 'check latest log' }], origin: { kind: 'user' } },
+      {
+        role: 'assistant',
+        content: [],
+        toolCalls: [{ type: 'function', id: 'call_log', name: 'Read', arguments: '{"file_path":"error.log"}' }],
+        usage: { inputOther: 0, output: 0, inputCacheCreation: 0 },
+      },
+      {
+        role: 'tool',
+        toolCallId: 'call_log',
+        content: [{ type: 'text', text: `KIMIPUMP_ERROR_LOG ${'y'.repeat(2_000)}` }],
+      },
+    );
+
+    const completed = ctx.once('compaction.completed');
+    model().lane('compaction').script(say('Usage-free prefix summary.'));
+    await ctx.rpc.beginCompaction({});
+    await completed;
+
+    const [compactionCall] = model().requests('compaction');
+    expect(compactionCall?.view.messages.map((message) => message.role)).toEqual([
+      'user',
+      'assistant',
+      'user',
+      'user',
+    ]);
+    expect(sentTexts(compactionCall!).some((text) => text.includes('KIMIPUMP_ERROR_LOG'))).toBe(false);
+    const applyEvent = ctx.newEvents().find(
+      (event): event is { event: 'context.apply_compaction'; args: { compactedCount: number; tokensBefore: number; tokensAfter: number } } =>
+        typeof event === 'object' && event !== null && 'event' in event && event.event === 'context.apply_compaction',
+    );
+    expect(applyEvent?.args.compactedCount).toBe(3);
+    expect(applyEvent?.args.tokensBefore).toBeGreaterThan(applyEvent?.args.tokensAfter ?? Infinity);
+
+    const history = ctx.context.history();
+    expect(history.map((message) => message.role)).toEqual([
+      'user',
+      'user',
+      'user',
+      'assistant',
+      'tool',
+      'user',
+    ]);
+    expect(history[2]?.content[0]).toMatchObject({
+      type: 'text',
+      text: expect.stringContaining(POST_COMPACT_PRESERVED_TAIL_NOTE),
+    });
+    expect(history[4]?.content[0]).toMatchObject({
+      type: 'text',
+      text: expect.stringContaining('KIMIPUMP_ERROR_LOG'),
+    });
+    await ctx.expectResumeMatches();
   });
 
   it('stubs the latest assistant tool results in the summary request and compacts through the closed exchange when no earlier step exists', async () => {
