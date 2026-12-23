@@ -1266,8 +1266,11 @@ export function defineKlientConformance(
       const agent = session.agent('main');
       const pending: string[][] = [];
       const resolved: Array<{ id: string; response: unknown }> = [];
+      const heardBeforeLeaving: string[] = [];
       const ended = deferred();
+      const leaving = session.events.on('interactions.resolved', ({ id }) => heardBeforeLeaving.push(id));
       const subscriptions = [
+        leaving,
         session.events.on('interactions.changed', (list) => pending.push(list.map(({ kind }) => kind))),
         session.events.on('interactions.resolved', ({ id, response }) => resolved.push({ id, response })),
         agent.events.on('turn.ended', () => ended.resolve()),
@@ -1295,6 +1298,8 @@ export function defineKlientConformance(
 
         const first = await nextOf(() => session.questions.list()) as { id: string; questions: readonly { question: string }[] };
         expect(first.questions.map((item) => item.question)).toEqual(['Which color?']);
+        await vi.waitFor(() => expect(heardBeforeLeaving).toEqual([approval.id]));
+        leaving.dispose();
         expect(await session.status()).toBe('awaiting_question');
         expect(await session.approvals.list()).toEqual([]);
         expect((await session.interactions.list('question')).map(({ id }) => id)).toEqual([first.id]);
@@ -1308,6 +1313,7 @@ export function defineKlientConformance(
         expect(await readFile(join(workDir, 'note.txt'), 'utf8')).toBe('approved text');
         expect(model.request(2).texts('tool').at(-1)).toContain('Blue');
         expect(resolved.map(({ id }) => id)).toEqual([approval.id, first.id, second.id]);
+        expect(heardBeforeLeaving).toEqual([approval.id]);
         expect(resolved[0]?.response).toMatchObject({ decision: 'approved' });
         expect(resolved[2]?.response).toBeNull();
         expect(pending).toEqual([['approval'], [], ['question'], [], ['question'], []]);

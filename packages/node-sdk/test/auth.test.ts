@@ -724,17 +724,19 @@ describe('the signed-in account', () => {
         { accessToken: 'first-access', refreshToken: 'refresh', expiresAt: 1, scope: '', tokenType: 'Bearer', expiresIn: 3600 },
       );
     }
-    vi.stubGlobal('fetch', services.fetch);
+    const fetched = vi.fn(services.fetch);
+    vi.stubGlobal('fetch', fetched);
     onTestFinished(async () => {
       vi.unstubAllGlobals();
       await services.close();
       await rm(homeDir, { recursive: true, force: true });
     });
-    return { services, facade: new KimiAuthFacade({ homeDir, configPath, identity: TEST_IDENTITY }) };
+    const addresses = () => fetched.mock.calls.map(([input]) => (input instanceof Request ? input.url : String(input)));
+    return { services, addresses, facade: new KimiAuthFacade({ homeDir, configPath, identity: TEST_IDENTITY }) };
   }
 
   it('answers usage, user info, workspaces and profile from the endpoint in config.toml with a renewed token', async () => {
-    const { facade, services } = await openAccount({ signedIn: true });
+    const { addresses, facade, services } = await openAccount({ signedIn: true });
 
     expect(await facade.status()).toEqual({ providers: [expect.objectContaining({ providerName: KIMI_CODE_PROVIDER_NAME, hasToken: true })] });
     expect(await facade.getManagedUsage()).toMatchObject({ kind: 'ok' });
@@ -746,6 +748,7 @@ describe('the signed-in account', () => {
     expect(new Set(asked.map(({ accessToken }) => accessToken))).toEqual(new Set([services.accessToken]));
     expect(services.accessToken).not.toBe('first-access');
     expect(services.requests('refresh')).toHaveLength(1);
+    expect(addresses().filter((address) => address.startsWith(`${services.baseUrl}/`))).toHaveLength(asked.length);
     await expect(facade.resolveOAuthTokenProvider(KIMI_CODE_PROVIDER_NAME).getAccessToken()).resolves.toBe(services.accessToken);
   });
 
