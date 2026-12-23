@@ -83,6 +83,7 @@ interface Conversation {
   movedAt: number;
   wheel: { readonly from: PageSample; at: number } | undefined;
   actedAt: number;
+  sending: boolean;
   searchedAt: number;
   searchedFrame: number;
   last: PageSample | undefined;
@@ -92,7 +93,7 @@ interface Conversation {
 }
 
 function begin(sample: PageSample): Conversation {
-  return { document: sample.document, path: sample.path, shown: false, blank: false, empty: undefined, members: new Map(), following: false, reading: false, acts: '', movedAt: 0, wheel: undefined, actedAt: 0, searchedAt: -SEARCH_MS, searchedFrame: 0, last: undefined, unanswered: undefined, resting: new Map(), workedAt: new Map() };
+  return { document: sample.document, path: sample.path, shown: false, blank: false, empty: undefined, members: new Map(), following: false, reading: false, acts: '', movedAt: 0, wheel: undefined, actedAt: 0, sending: false, searchedAt: -SEARCH_MS, searchedFrame: 0, last: undefined, unanswered: undefined, resting: new Map(), workedAt: new Map() };
 }
 
 const heightOf = (row: SampledRow): number => row.bottom - row.top;
@@ -599,16 +600,18 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
     const inputs = last !== undefined && last.inputs !== sample.inputs;
     if (last !== undefined && sample.at - current.movedAt > STILL_MS) {
       if (current.wheel !== undefined && sample.at - current.wheel.at > LATE_MS) current.wheel = undefined;
-      current.reading = current.wheel === undefined && !current.following && last.scrollRange > 0;
+      current.reading = current.wheel === undefined && !current.following && !current.sending && last.scrollRange > 0;
     }
     if (inputs) current.following = false;
+    if (last !== undefined && last.sends !== sample.sends) current.sending = true;
     if (sample.scrollRange - sample.scrollTop <= AT_BOTTOM) current.following = true;
+    if (inputs || current.following) current.sending = false;
     if (last !== undefined && acts !== current.acts) {
       current.reading = false;
       current.movedAt = sample.at;
     }
     if (last !== undefined && last.searches !== sample.searches) current.searchedAt = sample.at;
-    const searchOver = last !== undefined && last.searches === sample.searches && sample.frames - current.searchedFrame > SEARCHED_FRAMES;
+    const searchOver = last !== undefined && !last.searching && last.searches === sample.searches && sample.frames - current.searchedFrame > SEARCHED_FRAMES;
     if (sample.searching || last === undefined || last.searches !== sample.searches || (!searchOver && last.scrollTop !== sample.scrollTop)) current.searchedFrame = sample.frames;
     if (sample.at - current.searchedAt < SEARCH_MS && !searchOver) {
       current.following = false;
