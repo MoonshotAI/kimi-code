@@ -444,6 +444,9 @@ html[data-color-scheme="dark"] {
   --duration-base: 160ms;
   --duration-slow: 260ms;
   --motion-layout: var(--duration-slow) var(--ease-in-out);
+  --motion-hover: background var(--duration-base) var(--ease-out), color var(--duration-base) var(--ease-out);
+  --motion-field: border-color var(--duration-base) var(--ease-out), box-shadow var(--duration-base) var(--ease-out),
+    background var(--duration-base) var(--ease-out);
   /* Tooltip show delay (mention-tip; mirrors TooltipBubble's hover gate). */
   --duration-tooltip: 300ms;
   /* Spinner rotation period (the mention-tip probe spinner). */
@@ -1321,6 +1324,17 @@ a.mention-folder {
   font-family: var(--font-ui);
   font-size: var(--text-xs);
   overflow-wrap: anywhere;
+}
+
+.ui-field-surface {
+  border: var(--p-hairline) solid var(--color-line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-overlay);
+  box-shadow: var(--shadow-xs);
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
 }
 
 .mention-tip {

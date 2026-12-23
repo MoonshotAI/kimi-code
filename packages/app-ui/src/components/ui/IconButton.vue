@@ -51,8 +51,7 @@ defineExpose({ el });
   background: transparent;
   color: var(--color-text-muted);
   cursor: pointer;
-  transition: background var(--duration-base) var(--ease-out),
-    color var(--duration-base) var(--ease-out);
+  transition: var(--motion-hover);
 }
 .ui-icon-button:hover:not(:disabled) { background: var(--color-hover); color: var(--color-text); }
 .ui-icon-button--danger:hover:not(:disabled) { background: var(--color-danger-soft); color: var(--color-danger); }

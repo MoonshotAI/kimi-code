@@ -10,7 +10,7 @@ import { OpenInServiceKey, OpenWithDefaultAppKey } from '@moonshot-ai/app-client
 import { useIsMobile, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 import { useWarningsStore } from '@moonshot-ai/app-client/stores';
 import { isOfficeDocumentPath } from '@moonshot-ai/app-core/preview';
-import { Button, Icon, IconButton, Menu, MenuItem, PanelHeader, SegmentedControl, Spinner } from '@moonshot-ai/app-ui';
+import { Button, Icon, IconButton, Menu, MenuItem, PanelHeader, placeAnchoredMenu, SegmentedControl, Spinner } from '@moonshot-ai/app-ui';
 import { stripLeadingSlash } from './lib/displayPath';
 import HighlightedCode from './HighlightedCode.vue';
 import HtmlOpenActions from './HtmlOpenActions.vue';
@@ -361,21 +361,7 @@ async function openMenu(): Promise<void> {
   const btn = (menuTriggerRef.value?.$el as HTMLElement | undefined) ?? null;
   const menu = menuRef.value?.el;
   if (!btn || !menu) return;
-  const r = btn.getBoundingClientRect();
-  const gap = 4;
-  const margin = 8;
-  const menuW = menu.offsetWidth;
-  const menuH = menu.offsetHeight;
-  let top = r.bottom + gap;
-  if (top + menuH > window.innerHeight - margin) {
-    top = Math.max(margin, r.top - menuH - gap);
-  }
-  let left = r.right - menuW;
-  if (left < margin) left = margin;
-  menuStyle.value = {
-    top: `${Math.round(top)}px`,
-    left: `${Math.round(left)}px`,
-  };
+  menuStyle.value = placeAnchoredMenu(btn, menu, 'end').style;
 }
 
 function closeMenu(): void {
