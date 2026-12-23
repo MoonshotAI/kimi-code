@@ -12,12 +12,14 @@ import {
 import { grandTotal } from '@moonshot-ai/core/llm/usage';
 import { buildImageCompressionCaption } from '#/agent/media/image-compress';
 import {
+  buildCompactionSummaryText,
   buildContextCompactionShape,
   COMPACT_USER_MESSAGE_HEAD_TOKENS,
   COMPACT_USER_MESSAGE_MAX_TOKENS,
   COMPACTION_ELISION_VARIANT,
   COMPACTION_SUFFIX_ELISION_VARIANT,
   HEAD_TAIL_RETENTION_STRATEGY_ID,
+  POST_COMPACT_PRESERVED_TAIL_NOTE,
   selectCompactionUserMessages,
   truncatePendingUserMessage,
   type CompactionRetentionInput,
@@ -848,7 +850,7 @@ describe('Agent context', () => {
       expect(shape.tokensAfter).toBeGreaterThan(estimateTokens('summary'));
     });
 
-    it('uses a post-cut assistant usage anchor when the suffix carries one', () => {
+    it('clears pre-compaction assistant usage on a retained post-cut step so tokensAfter is estimated from the compacted context', () => {
       const anchor: ContextMessage = {
         role: 'assistant',
         content: [{ type: 'text', text: 'post-cut reply' }],
@@ -860,6 +862,32 @@ describe('Agent context', () => {
       const shape = buildContextCompactionShape(history, {
         summary: 'summary',
         compactedCount: 2,
+        tokensBefore: 0,
+      });
+
+      expect(shape.messages).toHaveLength(5);
+      expect(shape.messages[3]).toEqual({
+        role: 'assistant',
+        content: [{ type: 'text', text: 'post-cut reply' }],
+        toolCalls: [],
+      });
+      expect(shape.messages[3]?.usage).toBeUndefined();
+      expect(shape.tokensAfter).toBe(estimateTokensForMessages(shape.messages));
+    });
+
+    it('uses an exempt post-cut assistant usage anchor appended after protectedTailStart', () => {
+      const anchor: ContextMessage = {
+        role: 'assistant',
+        content: [{ type: 'text', text: 'post-cut reply' }],
+        toolCalls: [],
+        usage: { inputOther: 4_000, output: 100, inputCacheCreation: 0 },
+      };
+      const history = [userMessage('u1'), userMessage('u2'), anchor, userMessage('pending')];
+
+      const shape = buildContextCompactionShape(history, {
+        summary: 'summary',
+        compactedCount: 2,
+        protectedTailStart: 2,
         tokensBefore: 0,
       });
 
@@ -1023,6 +1051,66 @@ describe('Agent context', () => {
 
       expect(replayed.messages).toEqual(live.messages);
       expect(replayed.tokensAfter).toBe(live.tokensAfter);
+    });
+  });
+
+  describe('compaction handoff with a preserved latest step (K = 1)', () => {
+    const call: ToolCall = { type: 'function', id: 'call_recent', name: 'Read', arguments: '{"path":"notes.txt"}' };
+    const preservedAssistant: ContextMessage = {
+      role: 'assistant',
+      content: [{ type: 'text', text: 'Checking notes.txt.' }],
+      toolCalls: [call],
+      usage: { inputOther: 180_000, output: 120, inputCacheRead: 0, inputCacheCreation: 0 },
+    };
+    const preservedTool: ContextMessage = {
+      role: 'tool',
+      toolCallId: 'call_recent',
+      content: [{ type: 'text', text: 'launch on friday' }],
+    };
+    const prefix: ContextMessage[] = [
+      userMessage('u1'),
+      { role: 'assistant', content: [{ type: 'text', text: 'a1' }], toolCalls: [] },
+      userMessage('u2'),
+    ];
+
+    it('appends the preserved-tail notice to contextSummary, strips stale usage, and replays identically', () => {
+      const summary = 'Earlier work covered u1.';
+      const contextSummary = buildCompactionSummaryText(summary, { hasPreservedTail: true });
+      expect(contextSummary).toContain(POST_COMPACT_PRESERVED_TAIL_NOTE);
+      expect(buildCompactionSummaryText(summary)).not.toContain(POST_COMPACT_PRESERVED_TAIL_NOTE);
+
+      const history = [...prefix, preservedAssistant, preservedTool];
+      const live = buildContextCompactionShape(history, {
+        summary,
+        contextSummary,
+        compactedCount: prefix.length,
+        tokensBefore: 180_120,
+        protectedTailStart: history.length,
+        retentionStrategy: HEAD_TAIL_RETENTION_STRATEGY_ID,
+      });
+
+      expect(live.messages.map((m) => m.role)).toEqual(['user', 'user', 'user', 'assistant', 'tool', 'user']);
+      expect(live.messages.slice(0, 2).map(textOf)).toEqual(['u1', 'u2']);
+      expect(live.messages[2]?.origin?.kind).toBe('compaction_summary');
+      expect(textOf(live.messages[2]!)).toContain(POST_COMPACT_PRESERVED_TAIL_NOTE);
+      expect(live.messages[3]?.usage).toBeUndefined();
+      expect(live.messages[4]).toBe(preservedTool);
+      expect(live.messages[5]?.origin).toEqual({ kind: 'injection', variant: 'compaction_continuation' });
+      expect(live.tokensAfter).toBe(estimateTokensForMessages(live.messages));
+
+      const replayed = applyContextCompactionRecord(history, {
+        type: 'context.apply_compaction',
+        agentId: 'main',
+        summary: live.summary,
+        contextSummary: live.contextSummary,
+        compactedCount: live.compactedCount,
+        tokensBefore: live.tokensBefore,
+        tokensAfter: live.tokensAfter,
+        keptUserMessageCount: live.keptUserMessageCount,
+        protectedTailStart: live.protectedTailStart,
+        retentionStrategy: live.retentionStrategy,
+      });
+      expect(replayed).toEqual(live.messages);
     });
   });
 

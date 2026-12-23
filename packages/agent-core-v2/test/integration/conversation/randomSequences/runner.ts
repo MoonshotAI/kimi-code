@@ -32,7 +32,11 @@ import type { RecordedEventEntry } from '../../../snapshot/events';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { renderCompactionInstruction } from '#/features/compaction/compactionInstruction';
 import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
-import { planCompactionCut, shrinkCompactionHistoryAfterOverflow } from '#/features/compaction/fullCompactionService';
+import {
+  type AgentFullCompactionService,
+  type CompactionCut,
+  shrinkCompactionHistoryAfterOverflow,
+} from '#/features/compaction/fullCompactionService';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
@@ -1069,8 +1073,12 @@ export class Conversation {
     return sent;
   }
 
+  private planCut(): CompactionCut {
+    return (this.agent.get(IAgentFullCompactionService) as AgentFullCompactionService).planCut();
+  }
+
   private summaryPrefix(): readonly ContextMessage[] {
-    return planCompactionCut(this.loop().history()).summaryPrefix;
+    return this.planCut().summaryPrefix;
   }
 
   private observeAutomaticCompaction(): void {
@@ -1078,8 +1086,9 @@ export class Conversation {
       if (task.trigger !== 'auto') return;
       const baseline = this.lastMainRequest(this.loop().getModel());
       if (baseline === undefined) return;
-      const kept = this.compactionCutoff(baseline, this.summaryPrefix())?.kept;
-      const capture = capturedTools(this.loop().history(), baseline.lane);
+      const cut = this.planCut();
+      const kept = this.compactionCutoff(baseline, cut.summaryPrefix)?.kept;
+      const capture = capturedTools(this.loop().history(), baseline.lane, cut);
       const first = this.model.requests().length;
       void task.promise.then(() => {
         const entry = this.model.promptCache().find((request) => request.request >= first && request.role === 'compaction' && !request.rejected);
@@ -1094,25 +1103,36 @@ export class Conversation {
 
   private compactionCutoff(baseline: ModelRequest, prefix: readonly ContextMessage[]): { readonly position: number; readonly kept?: PromptBoundary } | undefined {
     const last = prefix.at(-1);
-    if (last?.role !== 'assistant' && last?.role !== 'tool') return undefined;
+    if (last === undefined) return undefined;
     const messages = baseline.view.messages;
     const replies = prefix.filter((message) => message.role === 'assistant');
     const anchor = replies.at(-1);
-    const sent = messages.filter((message) => message.role === 'assistant')[replies.length - 1];
+    const sent = anchor === undefined ? undefined : messages.filter((message) => message.role === 'assistant')[replies.length - 1];
     if (anchor === undefined || sent === undefined) return undefined;
     let position = messages.indexOf(sent) + 1;
+    const anchorPos = prefix.lastIndexOf(anchor);
     if (anchor.toolCalls.length === 0) {
       const text = anchor.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
       if (text === '' || sent.text !== text || sent.calls.length !== 0) return undefined;
     } else {
       const ids = new Set(anchor.toolCalls.map((call) => call.rawId ?? call.id));
       if (sent.calls.length !== ids.size || !sent.calls.every((call) => ids.has(call.id))) return undefined;
-      if (last.role === 'tool') {
+      if (prefix[anchorPos + 1]?.role === 'tool') {
         while (ids.size > 0) {
           const result = messages[position++];
           if (result?.role !== 'tool' || result.callId === undefined || !ids.delete(result.callId)) return undefined;
         }
       }
+    }
+    const trailingUsers = prefix.slice(anchorPos + 1).filter((message) => message.role !== 'tool');
+    for (const user of trailingUsers) {
+      const text = user.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
+      if (text === '') continue;
+      while (position < messages.length && messages[position]?.role === 'user' && !messages[position]!.text.includes(text)) {
+        position += 1;
+      }
+      if (messages[position]?.role !== 'user' || !messages[position]!.text.includes(text)) return undefined;
+      position += 1;
     }
     const omitted = messages[position];
     if (omitted === undefined) return undefined;

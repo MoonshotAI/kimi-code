@@ -36,6 +36,8 @@ export {
 } from './compactionRetention';
 
 export const COMPACTION_SUMMARY_PREFIX = summaryPrefixTemplate.trimEnd();
+export const POST_COMPACT_PRESERVED_TAIL_NOTE =
+  'The messages after this summary are the most recent step from before compaction, kept verbatim. The summary was written without seeing them, so something it says has not happened yet may already have happened in them.';
 export const COMPACTION_CONTINUATION_VARIANT = 'compaction_continuation';
 
 export interface ContextCompactionShapeInput {
@@ -115,7 +117,11 @@ export function buildContextCompactionShape(
     maxTokens: input.postCompactionBudget ?? Number.POSITIVE_INFINITY,
     estimate,
   });
-  const suffix = [...retained.afterSummary, ...exemptTail];
+  const afterSummary =
+    input.anchorInputTokens === undefined
+      ? retained.afterSummary.map(clearRetainedAssistantUsage)
+      : retained.afterSummary;
+  const suffix = [...afterSummary, ...exemptTail];
   const keptUserMessageCount = input.keptUserMessageCount ?? retained.keptUserMessageCount;
   const keptHeadUserMessageCount = input.keptHeadUserMessageCount ?? retained.keptHeadUserMessageCount;
   const appendedInjectionCount = suffix.filter((message) => message.origin?.kind === 'injection').length;
@@ -215,9 +221,21 @@ function isToolExchangeClosed(messages: readonly ContextMessage[]): boolean {
   return assistant.toolCalls.length <= answered;
 }
 
-export function buildCompactionSummaryText(summary: string): string {
+function clearRetainedAssistantUsage(message: ContextMessage): ContextMessage {
+  if (message.role !== 'assistant' || message.usage === undefined) return message;
+  const { usage: _usage, ...rest } = message;
+  return rest;
+}
+
+export function buildCompactionSummaryText(
+  summary: string,
+  options?: { readonly hasPreservedTail?: boolean },
+): string {
   const suffix = summary.trim();
-  return `${COMPACTION_SUMMARY_PREFIX}\n${suffix.length > 0 ? suffix : '(no summary available)'}`;
+  const base = `${COMPACTION_SUMMARY_PREFIX}\n${suffix.length > 0 ? suffix : '(no summary available)'}`;
+  return options?.hasPreservedTail === true
+    ? `${base}\n\n${POST_COMPACT_PRESERVED_TAIL_NOTE}`
+    : base;
 }
 
 export function createCompactionSummaryMessage(text: string): ContextMessage {

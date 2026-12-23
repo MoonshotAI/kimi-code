@@ -14,6 +14,7 @@ import { afterEach, describe, expect, it, test as base, vi } from 'vitest';
 import { compactionRequestUsedTokens } from '#/features/compaction/compactionBudget';
 import {
   COMPACTION_TOOL_RESULT_STUB,
+  MAX_PRESERVED_TAIL_STEP_TOKENS,
   planCompactionCut,
   fullCompactionActiveTurnIdKey,
   fullCompactionCompactionCountInTurnKey,
@@ -27,6 +28,7 @@ import { IAgentStateService } from '#/agent/state/agentState';
 import {
   buildCompactionContinuationText,
   COMPACTION_SUMMARY_PREFIX,
+  POST_COMPACT_PRESERVED_TAIL_NOTE,
 } from '#/agent/contextMemory/compactionHandoff';
 import type { SystemTriggerOrigin } from '#/agent/contextMemory/types';
 import { makeHookRunner } from '../../features/externalHooks/runner-stub';
@@ -152,6 +154,10 @@ describe('compaction request budget', () => {
     expect(args.estimatedRequestTokens).toBe(21_000);
   });
 
+  it('excludes anchor output tokens when includeAnchorOutput is false', () => {
+    expect(compactionRequestUsedTokens(input({ includeAnchorOutput: false }))).toBe(1_114);
+  });
+
   it('uses numeric grand totals when cache read details are unreported', () => {
     expect(compactionRequestUsedTokens(input({
       anchorUsage: { inputOther: 800, inputCacheCreation: 0, output: 100 },
@@ -203,12 +209,14 @@ describe('compaction cut point', () => {
     ];
     const cut = planCompactionCut(history);
     expect(cut.anchorIndex).toBe(1);
+    expect(cut.latestUsageIndex).toBe(1);
+    expect(cut.preservedStepCount).toBe(0);
     expect(cut.summaryPrefix).toHaveLength(2);
     expect(cut.toolStubs).toEqual([]);
     expect(cut.compactedCount).toBe(2);
   });
 
-  it('stubs settled tool results in the summary input and extends the replacement cut through them', () => {
+  it('preserves the latest closed tool step after the cut on a multi-step history (K = 1)', () => {
     const history: Message[] = [
       createUserMessage('u1'),
       assistant('a1', { attributes: { usage } }),
@@ -225,15 +233,79 @@ describe('compaction cut point', () => {
       createUserMessage('pending u3'),
     ];
     const cut = planCompactionCut(history);
-    expect(cut.anchorIndex).toBe(3);
-    expect(cut.summaryPrefix).toHaveLength(4);
-    expect(cut.summaryPrefix.at(-1)).toBe(history[3]);
-    expect(cut.toolStubs).toEqual([
+    expect(cut.anchorIndex).toBe(1);
+    expect(cut.latestUsageIndex).toBe(3);
+    expect(cut.preservedStepCount).toBe(1);
+    expect(cut.summaryPrefix).toEqual(history.slice(0, 3));
+    expect(cut.toolStubs).toEqual([]);
+    expect(cut.compactedCount).toBe(3);
+    expect(history.slice(cut.compactedCount).map((message) => message.role)).toEqual([
+      'assistant',
+      'tool',
+      'tool',
+      'user',
+    ]);
+  });
+
+  it('falls back to stubbing settled tool results (K = 0) when preservation conditions do not hold', () => {
+    const multiStepHistory: Message[] = [
+      createUserMessage('u1'),
+      assistant('a1', { attributes: { usage } }),
+      createUserMessage('u2'),
+      assistant('', {
+        attributes: { usage },
+        toolCalls: [
+          { type: 'function', id: 'c1', name: 'Lookup', arguments: '{}' },
+          { type: 'function', id: 'c2', name: 'Lookup', arguments: '{}' },
+        ],
+      }),
+      { role: 'tool', toolCallId: 'c1', content: [{ type: 'text', text: 'r1' }] },
+      { role: 'tool', toolCallId: 'c2', content: [{ type: 'text', text: 'r2' }] },
+      createUserMessage('pending u3'),
+    ];
+    const expectedStubs = [
       { role: 'tool', toolCallId: 'c1', content: [{ type: 'text', text: COMPACTION_TOOL_RESULT_STUB }] },
       { role: 'tool', toolCallId: 'c2', content: [{ type: 'text', text: COMPACTION_TOOL_RESULT_STUB }] },
+    ];
+
+    const zeroPreserved = planCompactionCut(multiStepHistory, { maxPreservedSteps: 0 });
+    expect(zeroPreserved.preservedStepCount).toBe(0);
+    expect(zeroPreserved.anchorIndex).toBe(3);
+    expect(zeroPreserved.summaryPrefix).toHaveLength(4);
+    expect(zeroPreserved.summaryPrefix.at(-1)).toBe(multiStepHistory[3]);
+    expect(zeroPreserved.toolStubs).toEqual(expectedStubs);
+    expect(zeroPreserved.compactedCount).toBe(6);
+    expect(multiStepHistory.slice(zeroPreserved.compactedCount).map((message) => message.role)).toEqual(['user']);
+
+    const singleStepCut = planCompactionCut(multiStepHistory.slice(2));
+    expect(singleStepCut.preservedStepCount).toBe(0);
+    expect(singleStepCut.toolStubs).toEqual(expectedStubs);
+    expect(singleStepCut.compactedCount).toBe(4);
+
+    const overHardCap = planCompactionCut(multiStepHistory, {
+      estimateMessage: () => Math.ceil(MAX_PRESERVED_TAIL_STEP_TOKENS / 2) + 1,
+    });
+    expect(overHardCap.preservedStepCount).toBe(0);
+    expect(overHardCap.toolStubs).toEqual(expectedStubs);
+
+    const overBudgetRatio = planCompactionCut(multiStepHistory, {
+      postCompactionBudget: 1_000,
+      estimateMessage: () => 100,
+    });
+    expect(overBudgetRatio.preservedStepCount).toBe(0);
+    expect(overBudgetRatio.toolStubs).toEqual(expectedStubs);
+
+    const dangling = planCompactionCut(multiStepHistory, { hasDanglingToolCalls: true });
+    expect(dangling.preservedStepCount).toBe(0);
+    expect(dangling.toolStubs).toEqual(expectedStubs);
+
+    const unanswered = planCompactionCut([
+      ...multiStepHistory.slice(0, 5),
+      createUserMessage('pending u3'),
     ]);
-    expect(cut.compactedCount).toBe(6);
-    expect(history.slice(cut.compactedCount).map((message) => message.role)).toEqual(['user']);
+    expect(unanswered.preservedStepCount).toBe(0);
+    expect(unanswered.toolStubs).toEqual(expectedStubs);
+    expect(unanswered.compactedCount).toBe(5);
   });
 
   it('ignores uncommitted partial placeholders and non-positive usage when finding the anchor', () => {
@@ -317,7 +389,6 @@ describe('FullCompaction', () => {
         user: text "old user two"
         assistant: text "old assistant two"
         user: text "recent user three"
-        assistant: text "recent assistant three"
         user: text <compaction-instruction>
     `);
     expect(ctx.compactHistory()).toEqual([
@@ -328,12 +399,17 @@ describe('FullCompaction', () => {
         role: 'user',
         text: expect.stringContaining('Compacted summary.'),
       },
+      { role: 'assistant', text: 'recent assistant three' },
       { role: 'user', text: buildCompactionContinuationText() },
     ]);
-    expect(ctx.context.history().at(-2)?.content[0]).toMatchObject({
+    expect(ctx.context.history().at(-3)?.content[0]).toMatchObject({
       type: 'text',
-      text: expect.stringContaining('The conversation so far has been compacted'),
+      text: expect.stringContaining(POST_COMPACT_PRESERVED_TAIL_NOTE),
     });
+    expect(ctx.context.history().at(-2)).toMatchObject({
+      role: 'assistant',
+    });
+    expect(ctx.tokenCounting.get().measured).toBe(0);
     expect(ctx.context.history().at(-1)).toMatchObject({
       role: 'user',
       origin: { kind: 'injection', variant: 'compaction_continuation' },
@@ -353,7 +429,7 @@ describe('FullCompaction', () => {
         tokens_before: expect.any(Number),
         tokens_after: expect.any(Number),
         duration_ms: expect.any(Number),
-        compacted_count: 6,
+        compacted_count: 5,
         retry_count: 0,
         thinking_effort: 'off',
         input_tokens: 1215,
@@ -365,7 +441,102 @@ describe('FullCompaction', () => {
     await ctx.expectResumeMatches();
   });
 
-  it('stubs the latest assistant tool results in the summary request and compacts through the closed exchange', async () => {
+  it('preserves the latest closed tool exchange verbatim after the summary on a multi-step history', async () => {
+    const maxContextTokens = 200_000;
+    const ctx = await openTestAgent(
+      {
+        model: model(),
+        initialConfig: { loopControl: { compactionTriggerRatio: 0.4, reservedContextSize: 0 } },
+      },
+      permissionModeServices('yolo'),
+    );
+    ctx.configure({
+      provider: CATALOGUED_PROVIDER,
+      modelCapabilities: { ...CATALOGUED_MODEL_CAPABILITIES, maxContextSize: maxContextTokens },
+    });
+    const models = (ctx as unknown as MutableKimiConfig).kimiConfig.models;
+    models![CATALOGUED_PROVIDER.model] = {
+      ...models![CATALOGUED_PROVIDER.model]!,
+      maxOutputSize: 180_000,
+    };
+    ctx.notifyModelConfigChanged();
+    const lookupTool = stubNativeTool<{ query: string }>({
+      name: 'Lookup',
+      description: 'Look up a short test value.',
+      parameters: {
+        type: 'object',
+        properties: { query: { type: 'string' } },
+        required: ['query'],
+        additionalProperties: false,
+      },
+      execute: ({ args }) => ({ output: `lookup-result-${args.query}` }),
+    });
+    ctx.get(IAgentToolRegistryService).register(lookupTool);
+    let historyAtCompact: readonly import('#/agent/contextMemory/types').ContextMessage[] = [];
+    const capture = ctx.get(IAgentFullCompactionService).onWillCompact(() => {
+      historyAtCompact = ctx.context.history();
+    });
+    try {
+      model().script(say('first reply'));
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'first question' }] });
+      await ctx.untilTurnEnd();
+
+      model().script(
+        withUsage(
+          { input: 84_800, output: 200 },
+          batch(
+            call('Lookup', { query: 'one' }, { id: 'call_one' }),
+            call('Lookup', { query: 'two' }, { id: 'call_two' }),
+          ),
+        ),
+        say('Recovered after tool exchange compaction.'),
+      );
+      model().lane('compaction').script(say('Closed tool exchange summary.'));
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'run both lookups' }] });
+      const events = await ctx.untilTurnEnd();
+
+      const anchor = historyAtCompact.findLast((message) => message.role === 'assistant')!;
+      const toolResults = historyAtCompact.slice(historyAtCompact.indexOf(anchor) + 1);
+      expect(toolResults.map((message) => message.role)).toEqual(['tool', 'tool']);
+
+      const [compactionCall] = model().requests('compaction');
+      expect(compactionCall?.view.messages.map((message) => message.role)).toEqual([
+        'user',
+        'assistant',
+        'user',
+        'user',
+      ]);
+      expect(sentTexts(compactionCall!).some((text) => text.includes('lookup-result'))).toBe(false);
+      expect(maxCompletionTokens(compactionCall)).toBe(180_000);
+      expect(events).toContainEqual(
+        expect.objectContaining({
+          event: 'compaction.completed',
+          args: expect.objectContaining({
+            result: expect.objectContaining({ compactedCount: 3, tokensBefore: 85_000 }),
+          }),
+        }),
+      );
+      const retryRequest = model().requests('main').at(-1)!;
+      expect(retryRequest.view.messages.map((message) => message.role)).toEqual([
+        'user',
+        'user',
+        'user',
+        'assistant',
+        'tool',
+        'tool',
+        'user',
+      ]);
+      expect(sentTexts(retryRequest).some((text) => text.includes('Closed tool exchange summary.'))).toBe(true);
+      expect(sentTexts(retryRequest).some((text) => text.includes(POST_COMPACT_PRESERVED_TAIL_NOTE))).toBe(true);
+      expect(sentTexts(retryRequest).some((text) => text.includes('lookup-result-one'))).toBe(true);
+      expect(sentTexts(retryRequest).some((text) => text.includes('lookup-result-two'))).toBe(true);
+      await ctx.expectResumeMatches();
+    } finally {
+      capture.dispose();
+    }
+  });
+
+  it('stubs the latest assistant tool results in the summary request and compacts through the closed exchange when no earlier step exists', async () => {
     const maxContextTokens = 200_000;
     const ctx = await openTestAgent(
       {
@@ -401,10 +572,6 @@ describe('FullCompaction', () => {
       historyAtCompact = ctx.context.history();
     });
     try {
-      model().script(say('first reply'));
-      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'first question' }] });
-      await ctx.untilTurnEnd();
-
       model().script(
         withUsage(
           { input: 84_800, output: 200 },
@@ -427,8 +594,6 @@ describe('FullCompaction', () => {
       expect(compactionCall?.view.messages.map((message) => message.role)).toEqual([
         'user',
         'assistant',
-        'user',
-        'assistant',
         'tool',
         'tool',
         'user',
@@ -443,12 +608,12 @@ describe('FullCompaction', () => {
         expect.objectContaining({
           event: 'compaction.completed',
           args: expect.objectContaining({
-            result: expect.objectContaining({ compactedCount: 6, tokensBefore: 85_000 }),
+            result: expect.objectContaining({ compactedCount: 4, tokensBefore: 85_000 }),
           }),
         }),
       );
       const retryRequest = model().requests('main').at(-1)!;
-      expect(retryRequest.view.messages.map((message) => message.role)).toEqual(['user', 'user', 'user', 'user']);
+      expect(retryRequest.view.messages.map((message) => message.role)).toEqual(['user', 'user', 'user']);
       expect(sentTexts(retryRequest).some((text) => text.includes('Closed tool exchange summary.'))).toBe(true);
       await ctx.expectResumeMatches();
     } finally {
@@ -458,7 +623,7 @@ describe('FullCompaction', () => {
 
   it('recovers from main-request overflow caused by large concurrent tool results without squeezing the summary budget', async () => {
     const maxContextTokens = 262_144;
-    const largeToolOutput = `LARGE-TOOL-PAYLOAD-${'x'.repeat(200_000)}`;
+    const largeToolOutput = `LARGE-TOOL-PAYLOAD-${'x'.repeat(40_000)}`;
     const ctx = await openTestAgent({ model: model() }, permissionModeServices('yolo'));
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
@@ -532,7 +697,7 @@ describe('FullCompaction', () => {
 
   it('recovers from a near-window length-truncated thinking-only main response without blind retries', async () => {
     const maxContextTokens = 262_144;
-    const largeToolOutput = `LARGE-TOOL-PAYLOAD-${'x'.repeat(200_000)}`;
+    const largeToolOutput = `LARGE-TOOL-PAYLOAD-${'x'.repeat(40_000)}`;
     const ctx = await openTestAgent({ model: model() }, permissionModeServices('yolo'));
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
@@ -597,6 +762,62 @@ describe('FullCompaction', () => {
     expect(sentTexts(lastMain).some((text) => text.includes('Summary without large tool payloads.'))).toBe(true);
     const lastAssistant = ctx.context.history().findLast((message) => message.role === 'assistant');
     expect(lastAssistant?.content.map((part) => (part.type === 'text' ? part.text : '')).join('')).toBe('Recovered after near-window length truncation.');
+    await ctx.expectResumeMatches();
+  });
+
+  it('drops to K = 0 on a second consecutive overflow compaction when keeping the latest step still overflows', async () => {
+    const maxContextTokens = 262_144;
+    const ctx = await openTestAgent({ model: model() }, permissionModeServices('yolo'));
+    ctx.configure({
+      provider: CATALOGUED_PROVIDER,
+      modelCapabilities: { ...CATALOGUED_MODEL_CAPABILITIES, maxContextSize: maxContextTokens },
+    });
+    const lookupTool = stubNativeTool<{ path: string }>({
+      name: 'LookupSmall',
+      description: 'Read a moderate test payload.',
+      parameters: {
+        type: 'object',
+        properties: { path: { type: 'string' } },
+        required: ['path'],
+        additionalProperties: false,
+      },
+      execute: ({ args }) => ({ output: `moderate-payload-${args.path}` }),
+    });
+    ctx.get(IAgentToolRegistryService).register(lookupTool);
+
+    model().script(
+      withUsage({ input: 60_000, output: 100 }, say('first reply')),
+      withUsage(
+        { input: 199_800, output: 200 },
+        call('LookupSmall', { path: 'a.txt' }, { id: 'call_mod_a' }),
+      ),
+      httpError(400, { message: 'Context length exceeded', requestId: 'req-overflow-1' }),
+      httpError(400, { message: 'Context length exceeded', requestId: 'req-overflow-2' }),
+      say('Recovered after second overflow compaction.'),
+    );
+    model().lane('compaction').script(
+      say('First overflow summary preserving latest step.'),
+      say('Second overflow summary compacting through latest step.'),
+    );
+
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'first question' }] });
+    await ctx.untilTurnEnd();
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'read moderate file' }] });
+    await ctx.untilTurnEnd();
+
+    const compactions = model().requests('compaction');
+    expect(compactions).toHaveLength(2);
+    expect(compactions[0]!.view.messages.some((message) => message.role === 'tool')).toBe(false);
+    const firstRetryMain = model().requests('main')[3]!;
+    expect(sentTexts(firstRetryMain).some((text) => text.includes('moderate-payload-a.txt'))).toBe(true);
+    expect(
+      compactions[1]!.view.messages
+        .filter((message) => message.role === 'tool')
+        .map((message) => message.text),
+    ).toEqual(['moderate-payload-a.txt']);
+    const finalMain = model().requests('main').at(-1)!;
+    expect(sentTexts(finalMain).some((text) => text.includes('Second overflow summary compacting through latest step.'))).toBe(true);
+    expect(sentTexts(finalMain).some((text) => text.includes('moderate-payload-a.txt'))).toBe(false);
     await ctx.expectResumeMatches();
   });
 
@@ -856,7 +1077,6 @@ describe('FullCompaction', () => {
       'user',
       'assistant',
       'user',
-      'assistant',
       'user',
     ]);
     expect(
@@ -932,6 +1152,7 @@ describe('FullCompaction', () => {
         role: 'user',
         text: expect.stringContaining('Recovered compacted summary.'),
       },
+      { role: 'assistant', text: 'recent assistant two' },
       { role: 'user', text: buildCompactionContinuationText() },
     ]);
     await ctx.expectResumeMatches();
@@ -1194,7 +1415,11 @@ describe('FullCompaction', () => {
     expect(ctx.compactHistory()).toEqual([
       { role: 'user', text: 'old user one' },
       { role: 'user', text: 'recent user two' },
-      { role: 'user', text: `${COMPACTION_SUMMARY_PREFIX}\nRecovered compacted summary.` },
+      {
+        role: 'user',
+        text: `${COMPACTION_SUMMARY_PREFIX}\nRecovered compacted summary.\n\n${POST_COMPACT_PRESERVED_TAIL_NOTE}`,
+      },
+      { role: 'assistant', text: 'recent assistant two' },
       { role: 'user', text: buildCompactionContinuationText() },
     ]);
     expect(
@@ -1242,7 +1467,11 @@ describe('FullCompaction', () => {
     expect(ctx.compactHistory()).toEqual([
       { role: 'user', text: 'old user one' },
       { role: 'user', text: 'recent user two' },
-      { role: 'user', text: `${COMPACTION_SUMMARY_PREFIX}\nRecovered compacted summary.` },
+      {
+        role: 'user',
+        text: `${COMPACTION_SUMMARY_PREFIX}\nRecovered compacted summary.\n\n${POST_COMPACT_PRESERVED_TAIL_NOTE}`,
+      },
+      { role: 'assistant', text: 'recent assistant two' },
       { role: 'user', text: buildCompactionContinuationText() },
     ]);
     vi.useRealTimers();
@@ -2080,8 +2309,7 @@ describe('FullCompaction', () => {
   }
 
   function expectedEstimatedCompactionTokensAfter(ctx: TestAgentContext): number {
-    const history = ctx.context.history();
-    expect(history.some((message) => message.role === 'assistant')).toBe(false);
+    expect(ctx.tokenCounting.get().measured).toBe(0);
     return ctx.tokenCounting.statusSize();
   }
 
@@ -2328,7 +2556,6 @@ describe('FullCompaction', () => {
         user: text "old user one"
         assistant: text "old assistant one"
         user: text "recent user two"
-        assistant: text "recent assistant two"
         user: text <compaction-instruction>
     `);
     expect(ctx.compactHistory()).toMatchInlineSnapshot(`
@@ -2344,7 +2571,13 @@ describe('FullCompaction', () => {
         {
           "role": "user",
           "text": "The conversation so far has been compacted to free up context. What follows is your own working summary of this task — use it to continue your train of thought rather than starting over. Do not redo work it reports as done or re-run checks it reports as passed; check anything it marks as unverified before relying on it. Any user messages earlier in this context are preserved verbatim from the compacted conversation; where a system-reminder note among them marks an omitted middle section, the user messages it replaced are covered by this summary. The summary records which earlier requests were already addressed.
-      Compacted prefix.",
+      Compacted prefix.
+
+      The messages after this summary are the most recent step from before compaction, kept verbatim. The summary was written without seeing them, so something it says has not happened yet may already have happened in them.",
+        },
+        {
+          "role": "assistant",
+          "text": "recent assistant two",
         },
         {
           "role": "user",
@@ -2444,11 +2677,15 @@ describe('FullCompaction', () => {
     expect(countEvents(events, 'compaction.completed')).toBe(1);
     expect(compactionHistories).toHaveLength(2);
     expect(compactionHistories[0]!.some((text) => text.includes('history chunk 1 '))).toBe(true);
-    expect(compactionHistories[0]!.some((text) => text.includes('history chunk 22'))).toBe(true);
+    expect(compactionHistories[0]!.some((text) => text.includes('history chunk 21'))).toBe(true);
+    expect(compactionHistories[0]!.some((text) => text.includes('history chunk 22'))).toBe(false);
     expect(compactionHistories[1]!.some((text) => text.includes('history chunk 1 '))).toBe(false);
+    expect(compactionHistories[1]!.some((text) => text.includes('history chunk 20'))).toBe(true);
     expect(compactionHistories[1]!.some((text) => text.includes('history chunk 21'))).toBe(true);
-    expect(compactionHistories[1]!.some((text) => text.includes('history chunk 22'))).toBe(true);
-    expect(ctx.compactHistory().some((message) => message.role === 'assistant')).toBe(false);
+    expect(compactionHistories[1]!.some((text) => text.includes('history chunk 22'))).toBe(false);
+    expect(ctx.compactHistory().filter((message) => message.role === 'assistant')).toEqual([
+      { role: 'assistant', text: expect.stringContaining('history chunk 22') },
+    ]);
     expect(ctx.compactHistory().at(-1)?.text).toBe(buildCompactionContinuationText());
     expect(ctx.contextData().tokenCount).toBeLessThan(maxContextTokens * 0.85);
     await ctx.expectResumeMatches();
@@ -2494,7 +2731,6 @@ describe('FullCompaction', () => {
         user: text "old user one"
         assistant: text "old assistant one"
         user: text "recent user two"
-        assistant: text "recent assistant two"
         user: text <compaction-instruction>
     `);
     expect(ctx.compactHistory()).toMatchInlineSnapshot(`[]`);
@@ -2629,7 +2865,6 @@ describe('FullCompaction', () => {
           user: text "old user two"
           assistant: text "old assistant two"
           user: text "recent user three"
-          assistant: text "recent assistant three"
           user: text <compaction-instruction>
 
       call 2:
@@ -2637,7 +2872,8 @@ describe('FullCompaction', () => {
           user: text "old user one"
           user: text "old user two"
           user: text "recent user three"
-          user: text "The conversation so far has been compacted to free up context. What follows is your own working summary of this task — use it to continue your train of thought rather than starting over. Do not redo work it reports as done or re-run checks it reports as passed; check anything it marks as unverified before relying on it. Any user messages earlier in this context are preserved verbatim from the compacted conversation; where a system-reminder note among them marks an omitted middle section, the user messages it replaced are covered by this summary. The summary records which earlier requests were already addressed.\\nAuto compacted summary."
+          user: text "The conversation so far has been compacted to free up context. What follows is your own working summary of this task — use it to continue your train of thought rather than starting over. Do not redo work it reports as done or re-run checks it reports as passed; check anything it marks as unverified before relying on it. Any user messages earlier in this context are preserved verbatim from the compacted conversation; where a system-reminder note among them marks an omitted middle section, the user messages it replaced are covered by this summary. The summary records which earlier requests were already addressed.\\nAuto compacted summary.\\n\\nThe messages after this summary are the most recent step from before compaction, kept verbatim. The summary was written without seeing them, so something it says has not happened yet may already have happened in them."
+          assistant: text "recent assistant three"
           user: text "Answer after compacting"
     `);
     expect(records).toContainEqual({
@@ -2646,7 +2882,7 @@ describe('FullCompaction', () => {
         source: 'auto',
         tokens_before: expect.any(Number),
         tokens_after: expect.any(Number),
-        compacted_count: 6,
+        compacted_count: 5,
         retry_count: 0,
       }),
     });
@@ -2984,6 +3220,7 @@ describe('FullCompaction', () => {
         role: 'user',
         text: expect.stringContaining('Compacted after single-message compact.'),
       },
+      { role: 'assistant', text: 'recent assistant two' },
       { role: 'user', text: buildCompactionContinuationText() },
     ]);
     await ctx.expectResumeMatches();
@@ -3360,9 +3597,12 @@ describe('FullCompaction', () => {
       just because these instructions happen to be in English.
 
       Make the summary self-sufficient: the next turn will see only the preserved
-      messages and this summary — every other assistant message, tool call, and tool
-      result above will be gone. In your own words, preserve what you genuinely need
-      to continue:
+      messages (earlier user inputs and, when it fits, the most recent assistant step
+      with its tool results kept verbatim after your summary) and this summary — every
+      other assistant message, tool call, and tool result above will be gone. Summarize
+      everything shown above without guessing beyond it; if a newer step was held back
+      to follow your summary verbatim, you do not see it here. In your own words,
+      preserve what you genuinely need to continue:
 
       - What the latest request is actually asking for: your reading of its intent and
         any ambiguity you have already resolved — not a re-transcription, since what
@@ -3633,7 +3873,7 @@ describe('FullCompaction', () => {
         args: expect.objectContaining({
           result: expect.objectContaining({
             summary: 'Plain 413 compacted summary.',
-            compactedCount: 4,
+            compactedCount: 3,
             droppedCount: 1,
           }),
         }),
@@ -3961,9 +4201,12 @@ describe('FullCompaction', () => {
       just because these instructions happen to be in English.
 
       Make the summary self-sufficient: the next turn will see only the preserved
-      messages and this summary — every other assistant message, tool call, and tool
-      result above will be gone. In your own words, preserve what you genuinely need
-      to continue:
+      messages (earlier user inputs and, when it fits, the most recent assistant step
+      with its tool results kept verbatim after your summary) and this summary — every
+      other assistant message, tool call, and tool result above will be gone. Summarize
+      everything shown above without guessing beyond it; if a newer step was held back
+      to follow your summary verbatim, you do not see it here. In your own words,
+      preserve what you genuinely need to continue:
 
       - What the latest request is actually asking for: your reading of its intent and
         any ambiguity you have already resolved — not a re-transcription, since what
@@ -4037,9 +4280,12 @@ describe('FullCompaction', () => {
       just because these instructions happen to be in English.
 
       Make the summary self-sufficient: the next turn will see only the preserved
-      messages and this summary — every other assistant message, tool call, and tool
-      result above will be gone. In your own words, preserve what you genuinely need
-      to continue:
+      messages (earlier user inputs and, when it fits, the most recent assistant step
+      with its tool results kept verbatim after your summary) and this summary — every
+      other assistant message, tool call, and tool result above will be gone. Summarize
+      everything shown above without guessing beyond it; if a newer step was held back
+      to follow your summary verbatim, you do not see it here. In your own words,
+      preserve what you genuinely need to continue:
 
       - What the latest request is actually asking for: your reading of its intent and
         any ambiguity you have already resolved — not a re-transcription, since what
@@ -4138,7 +4384,7 @@ describe('FullCompaction', () => {
     await completed;
 
     const history = ctx.compactHistory();
-    expect(history).toHaveLength(4);
+    expect(history).toHaveLength(5);
     expect(history[0]).toMatchObject({
       role: 'user',
       text: 'old user one',
@@ -4154,10 +4400,14 @@ describe('FullCompaction', () => {
       ),
     });
     expect(history[3]).toMatchObject({
+      role: 'assistant',
+      text: 'recent assistant two',
+    });
+    expect(history[4]).toMatchObject({
       role: 'user',
       text: buildCompactionContinuationText(),
     });
-    expect(ctx.context.history().at(-2)?.content[0]).toMatchObject({
+    expect(ctx.context.history().at(-3)?.content[0]).toMatchObject({
       type: 'text',
       text: expect.stringContaining('The conversation so far has been compacted'),
     });
@@ -5049,13 +5299,14 @@ describe('FullCompaction request window', () => {
       'user',
       'assistant',
       'user',
-      'assistant',
       'user',
     ]);
     const texts = sentTexts(model().requests()[0]);
     expect(texts.some((text) => text.includes('old user one'))).toBe(true);
+    expect(texts.some((text) => text.includes('old assistant one'))).toBe(true);
     expect(texts.some((text) => text.includes('recent user two'))).toBe(true);
-    expect(texts.some((text) => text.includes('recent assistant two'))).toBe(true);
+    expect(texts.some((text) => text.includes('recent assistant two'))).toBe(false);
+    expect(ctx.compactHistory().some((entry) => entry.role === 'assistant' && entry.text === 'recent assistant two')).toBe(true);
     await ctx.expectResumeMatches();
   });
 
@@ -5078,8 +5329,11 @@ describe('FullCompaction request window', () => {
     expect(compactionInputs[1]!.some((entry) => entry.includes('old user one'))).toBe(false);
     expect(compactionInputs[1]!.some((entry) => entry.includes('mid user two'))).toBe(true);
     expect(compactionInputs[1]!.some((entry) => entry.includes('recent user three'))).toBe(true);
-    expect(compactionInputs[0]!.some((entry) => entry.includes('recent assistant three'))).toBe(true);
-    expect(compactionInputs[1]!.some((entry) => entry.includes('recent assistant three'))).toBe(true);
+    expect(compactionInputs[0]!.some((entry) => entry.includes('mid assistant two'))).toBe(true);
+    expect(compactionInputs[1]!.some((entry) => entry.includes('mid assistant two'))).toBe(true);
+    expect(compactionInputs[0]!.some((entry) => entry.includes('recent assistant three'))).toBe(false);
+    expect(compactionInputs[1]!.some((entry) => entry.includes('recent assistant three'))).toBe(false);
+    expect(sentTexts(model().requests('main').at(-1)).some((entry) => entry.includes('recent assistant three'))).toBe(true);
     expect(compactionInputs.flat().some((entry) => entry.includes('continue the task'))).toBe(false);
     expect(events).toContainEqual(
       expect.objectContaining({
@@ -5299,8 +5553,10 @@ describe('FullCompaction request window', () => {
     expect(model().requests()).toHaveLength(1);
     const texts = sentTexts(model().requests()[0]);
     expect(texts.some((text) => text.includes('old user one'))).toBe(true);
+    expect(texts.some((text) => text.includes('mid assistant two'))).toBe(true);
     expect(texts.some((text) => text.includes('recent user three'))).toBe(true);
-    expect(texts.some((text) => text.includes('recent assistant three'))).toBe(true);
+    expect(texts.some((text) => text.includes('recent assistant three'))).toBe(false);
+    expect(ctx.compactHistory().some((entry) => entry.role === 'assistant' && entry.text === 'recent assistant three')).toBe(true);
     expect(maxCompletionTokens(model().requests()[0])).toBe(131_072);
     const events = ctx.newEvents();
     expect(events).toContainEqual(
