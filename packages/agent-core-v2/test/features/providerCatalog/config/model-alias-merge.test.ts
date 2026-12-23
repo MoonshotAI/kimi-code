@@ -4,7 +4,7 @@ import {
   CUSTOM_REGISTRY_MODEL_FIELDS,
   MANAGED_KIMI_MODEL_FIELDS,
   mergeRefreshedModelAlias,
-} from '../src/model-alias-merge';
+} from '#/features/providerCatalog/config/model-alias-merge';
 
 describe('mergeRefreshedModelAlias', () => {
   it('preserves overrides while refreshing managed fields', () => {
