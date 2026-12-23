@@ -901,7 +901,14 @@ async function undoSessionAction(
   const removed = await reloadOnStale(
     core.accessor,
     id,
-    async () => (await conversations.feed(id, body.agent_id ?? MAIN_AGENT_ID)).undo(body.turn_id),
+    async () => {
+      const { feed, lease } = await conversations.acquireFeed(id, body.agent_id ?? MAIN_AGENT_ID, 'run');
+      try {
+        return await feed.undo(body.turn_id);
+      } finally {
+        lease.dispose();
+      }
+    },
     { retry: false },
   );
   requestLog(req)?.info({ session_id: id, action: 'undo' }, 'session action completed');
