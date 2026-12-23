@@ -3705,6 +3705,34 @@ describe('WorkspaceFsService.list', () => {
     expect(listed.items.map((i) => i.name).toSorted()).toEqual(['cache', 'real']);
   });
 
+  it.each([
+    { rules: 'no rules', gitignore: '' },
+    { rules: 'every directory re-included', gitignore: '*\n!*/\n!*.md\n' },
+    { rules: 'every entry re-included', gitignore: '/*\n!/**\n' },
+  ])('never lists git metadata with $rules', async ({ gitignore }) => {
+    const fs = makeSession(
+      {
+        '.gitignore': gitignore,
+        '.git/config': '',
+        'docs/a.md': '',
+        'docs/.git': 'gitdir: ../.git/modules/docs\n',
+      },
+      emptyHandler,
+    );
+    const listed = await fs.list({
+      path: '.',
+      depth: 2,
+      limit: 200,
+      show_hidden: true,
+      follow_gitignore: true,
+      sort: 'name_asc',
+      include_git_status: false,
+    });
+    expect(listed.items.map((i) => i.name)).toContain('docs');
+    expect(listed.items.map((i) => i.name)).not.toContain('.git');
+    expect(listed.children_by_path?.['docs']?.map((i) => i.name)).toEqual(['a.md']);
+  });
+
   it('returns children_by_path for depth > 1', async () => {
     const fs = makeSession({ 'src/a.ts': '', 'src/sub/b.ts': '' }, emptyHandler);
     const result = await fs.list({

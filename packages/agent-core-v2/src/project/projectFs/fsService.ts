@@ -1812,16 +1812,13 @@ export class ProjectFsService implements IProjectFsService {
   }> {
     const cached = this.gitignoreCache.get(rootDir);
     if (cached !== undefined) return cached;
-    const ig = ignore();
-    ig.add(WALK_DEFAULT_IGNORE.map((dir) => `${dir}/`));
     let contents = '';
     try {
       contents = await this.hostFs.readText(this.path.join(rootDir, '.gitignore'));
-      ig.add(contents);
     } catch {
     }
     const rules = [...contents.split(/\r?\n/), ...WALK_DEFAULT_IGNORE];
-    const result = { matcher: ig, walkRules: rules };
+    const result = { matcher: ignore().add(rules), walkRules: rules };
     this.gitignoreCache.set(rootDir, result);
     return result;
   }
