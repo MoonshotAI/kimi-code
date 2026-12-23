@@ -25,6 +25,7 @@
 | `dropped-file-is-the-one-the-model-opens` | 把文件拖进输入框再发送，模型打开的正是这个文件 | #6818 | 契约。造景：经浏览器调试接口发出真实的拖拽事件 |
 | `file-links-in-a-reply-open-the-file` | 点回复里的文件链接，在对话旁打开对应文件；项目里的和 `~/` 开头的都能打开 | #6818 | 契约 |
 | `file-search-in-the-panel-opens-a-nested-file` | 在文件树里敲文件名的几个字母，还没展开的文件夹里的文件也能找到并打开；换个词再搜，打开的是新找到的那个 | #6818 | 契约 |
+| `file-tree-follows-gitignore-edits` | `.gitignore` 先忽略全部再放行一个文件夹时，文件树里能展开它并打开里面的文件；改 `.gitignore` 再放行一个，不重启，新会话的文件树里就能打开新放行的文件 | #6857，修 bug #6334 | 契约。造景：文件夹名和正文 |
 
 ## 不在这里
 

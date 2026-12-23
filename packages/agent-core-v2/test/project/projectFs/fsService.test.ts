@@ -191,7 +191,9 @@ function fakeFs(
       if (c === undefined) throw enoent(p);
       return typeof c === 'string' ? c : c.toString('utf8');
     },
-    writeText: async () => {},
+    writeText: async (p, content) => {
+      fileMap.set(p, content);
+    },
     appendText: async () => {},
     readBytes: async (p, n, offset = 0) => {
       const c = fileMap.get(resolveSymlinks(p));
@@ -3703,6 +3705,37 @@ describe('WorkspaceFsService.list', () => {
       include_git_status: false,
     });
     expect(listed.items.map((i) => i.name).toSorted()).toEqual(['cache', 'real']);
+  });
+
+  it('applies .gitignore edits to the next listing', async () => {
+    const hostFs = fakeFs({ '.gitignore': '', 'src/a.ts': '', 'dist/a.js': '' });
+    const fs = makeRemoteSession({}, emptyHandler, [], 'local', '/home/test', hostFs);
+    const names = async () => {
+      const listed = await fs.list({
+        path: '.',
+        depth: 1,
+        limit: 200,
+        show_hidden: false,
+        follow_gitignore: true,
+        sort: 'name_asc',
+        include_git_status: false,
+      });
+      const suggested = await fs.search({ query: '', limit: 50, follow_gitignore: true });
+      const searched = await fs.search({ query: 'a', limit: 50, follow_gitignore: true });
+      return {
+        listed: listed.items.map((i) => i.name).toSorted(),
+        suggested: suggested.items.map((i) => i.name).toSorted(),
+        searched: searched.items.map((i) => i.name).toSorted(),
+      };
+    };
+    const all = { listed: ['dist', 'src'], suggested: ['dist', 'src'], searched: ['a.js', 'a.ts'] };
+    const withoutDist = { listed: ['src'], suggested: ['src'], searched: ['a.ts'] };
+
+    expect(await names()).toEqual(all);
+    await hostFs.writeText('/repo/.gitignore', 'dist/\n');
+    expect(await names()).toEqual(withoutDist);
+    await hostFs.writeText('/repo/.gitignore', '');
+    expect(await names()).toEqual(all);
   });
 
   it.each([
