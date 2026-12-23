@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { codePointBoundaryStart, sliceOnCodePointBoundary } from '#/_base/text/code-points';
+import { codePointBoundaryStart, sliceOnCodePointBoundary } from '#/utils/code-points';
 
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
