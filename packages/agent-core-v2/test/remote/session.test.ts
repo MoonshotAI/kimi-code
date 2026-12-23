@@ -1,9 +1,11 @@
+import { execFile } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createConnection, createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { createRequire } from 'node:module';
+import { promisify } from 'node:util';
 
 import { programStandIn } from '@moonshot-ai/testkit/fixtures';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -318,6 +320,23 @@ describe('SSH askpass helper', () => {
       expect(askpass.env['SSH_ASKPASS']).toBe('C:\\tools\\kimi.exe');
     } finally {
       await askpass.close();
+    }
+  });
+
+  it('answers a password prompt on Windows but leaves the other Node programs ssh starts, such as a ProxyCommand, alone', { timeout: 60_000 }, async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'askpass programs-'));
+    const program = join(directory, 'proxy.cjs');
+    await writeFile(program, `process.stdout.write('proxy ' + process.argv.slice(2).join(' '));`);
+    const askpass = await createAskpassOnWindows([process.execPath, tsxCli(), join(here, 'fixtures', 'ssh-askpass-child.ts')]);
+    const run = promisify(execFile);
+    const options = { env: { ...process.env, ...askpass.env }, encoding: 'utf8' as const, windowsHide: true };
+    try {
+      expect((await run(askpass.env['SSH_ASKPASS']!, ["me@dev-box's password: "], options)).stdout).toBe('example-password\n');
+      expect((await run(process.execPath, [program], options)).stdout).toBe('proxy ');
+      expect((await run(process.execPath, [program, 'dev-box', '22'], options)).stdout).toBe('proxy dev-box 22');
+    } finally {
+      await askpass.close();
+      await rm(directory, { recursive: true, force: true });
     }
   });
 });
