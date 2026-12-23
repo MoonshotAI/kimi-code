@@ -49,6 +49,7 @@ import {
   type PermissionMode,
   type GoalAction,
   type GoalState,
+  type InstallPluginOptions,
   type PlanModeState,
   type WorktreeRecovery,
   type ToolExpectation,
@@ -1672,7 +1673,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.closeSettings(verb, settings);
   }
 
-  async installPlugin(name: string): Promise<void> {
+  async installPlugin(name: string, { asksToAuthorize }: InstallPluginOptions = {}): Promise<void> {
     const extensions = await this.openPlugins('installPlugin()', 'marketplace');
     try {
       const row = await this.pluginRow('installPlugin()', extensions, name, 'marketplace');
@@ -1689,6 +1690,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
         return (await row.getByRole('switch', { name: PLUGIN_ENABLED, exact: true }).isVisible()) && (await install.count()) === 0 ? [] : undefined;
       });
       if (failure.length > 0) throw new Error(`installPlugin() saw ${name} fail to install: ${JSON.stringify(failure)}\n${await this.describe()}`);
+      if (asksToAuthorize !== undefined) await this.openAuthorizationPage('installPlugin()', asksToAuthorize);
     } finally {
       await this.closePlugins('installPlugin()', extensions);
     }
@@ -1775,6 +1777,10 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   }
 
   async closeAuthorizationPage(app: string): Promise<void> {
+    await this.browser.close(await this.openAuthorizationPage('closeAuthorizationPage()', app));
+  }
+
+  private async openAuthorizationPage(verb: string, app: string): Promise<string> {
     const wanted = authorizationPageTitle(app);
     const result = await this.wait(`the browser to show the authorization page of ${app}`, async () => {
       const titles: string[] = [];
@@ -1787,9 +1793,9 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       return titles.length > 0 && titles.every((title) => /^Authorize \S/u.test(title)) ? { titles } : undefined;
     });
     if (result.url === undefined) {
-      throw new Error(`closeAuthorizationPage() expected ${JSON.stringify(wanted)}, but the browser shows ${JSON.stringify(result.titles)}.\n${await this.describe()}`);
+      throw new Error(`${verb} expected ${JSON.stringify(wanted)}, but the browser shows ${JSON.stringify(result.titles)}.\n${await this.describe()}`);
     }
-    await this.browser.close(result.url);
+    return result.url;
   }
 
   async connectPluginApp(plugin: string, app: string): Promise<void> {
