@@ -27,6 +27,7 @@ function show(block: ApprovalBlock, extra: Record<string, unknown> = {}) {
 const key = (name: string, init: KeyboardEventInit = {}) =>
   document.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...init }));
 const button = (name: string) => screen.getByRole('button', { name: containing(name) }) as HTMLButtonElement;
+const isFolded = (el: HTMLElement) => el.closest('[style*="height: 0px"]') !== null;
 const comment = () => screen.getByRole('textbox') as HTMLTextAreaElement;
 const write = (text: string) => {
   comment().value = text;
@@ -132,7 +133,8 @@ describe('rejecting with a comment', () => {
   it('goes back to the choices with Escape without answering', async () => {
     await start(command);
     write('never mind');
-    press(comment(), 'Escape');
+    expect(press(comment(), 'a').defaultPrevented).toBe(false);
+    expect(press(comment(), 'Escape').defaultPrevented).toBe(true);
     await vi.runAllTimersAsync();
     expect(decide).not.toHaveBeenCalled();
     expect(screen.queryByRole('textbox')).toBeNull();
@@ -184,15 +186,18 @@ describe('putting the request aside', () => {
     key('Enter');
     expect(decide.mock.calls).toEqual([[{ decision: 'approved' }]]);
     expect(button(msg('approval.reject'))).toBeInstanceOf(HTMLButtonElement);
+    expect(isFolded(button(msg('approval.reject')))).toBe(false);
   });
 
   it('stays open when it is brought back before it has folded away', async () => {
     show(command);
     button(msg('question.minimize')).click();
     await vi.advanceTimersByTimeAsync(100);
+    expect(isFolded(screen.getByText('$ pnpm test'))).toBe(true);
     button(msg('question.expand')).click();
     await vi.advanceTimersByTimeAsync(1000);
     expect(button(msg('approval.approveSession')).disabled).toBe(false);
+    expect(isFolded(button(msg('approval.approveSession')))).toBe(false);
   });
 
   it.each<{ block: ApprovalBlock; title: string; peek: string }>([

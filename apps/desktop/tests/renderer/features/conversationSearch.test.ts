@@ -5,8 +5,8 @@ vi.mock('../../../src/renderer/markdown', () => import('./helpers/plainMarkdown'
 
 import { collectMatchRanges, isApplePlatform } from '../../../src/renderer/core/lib';
 import { openDialogCount } from '../../../src/renderer/ui';
-import { cleanup, msg, press, screen, settle, typeInto } from './helpers/dom';
-import { addSession, eventually, exchange, openConversation, reply, restoreLayout, stackMessages, stubBrowser, type ConversationRig, userMessage } from './helpers/conversationRig';
+import { cleanup, msg, nextMillisecond, press, screen, settle, typeInto } from './helpers/dom';
+import { addSession, eventually, exchange, openConversation, reply, restoreLayout, stackMessages, stubBrowser, type ConversationRig, userMessage, watchSizes } from './helpers/conversationRig';
 
 const SEARCH_DEBOUNCE_MS = 800;
 
@@ -42,6 +42,7 @@ const resultCount = (): string => screen.getByRole('search').querySelector('[rol
 const step = (key: 'previous' | 'next'): HTMLButtonElement =>
   screen.getByRole('button', { name: msg(`conversation.search.${key}`) }) as HTMLButtonElement;
 
+const isSearching = (): boolean => screen.queryAllByLabel(msg('conversation.search.searching')).length > 0;
 const canStep = (): boolean => step('next').closest('[inert="true"]') === null && !step('next').disabled;
 
 function pressFind(target: EventTarget = document.body): KeyboardEvent {
@@ -69,6 +70,7 @@ async function openSearch(options: Parameters<typeof openConversation>[0] = { tu
   await settle();
   pressFind();
   await settle();
+  await nextMillisecond();
   return { rig, layout };
 }
 
@@ -114,7 +116,11 @@ describe('searching in the open conversation', () => {
     expect(currentMatch()).toBe('Port in The Port is 8080.');
     expect(framedMessages()).toEqual([1]);
     expect(layout.messageInView()).toContain('The Port is 8080.');
+    expect(layout.pane.scrollTop).toBe(1210);
 
+    expect(press(searchBox(), 't').defaultPrevented).toBe(false);
+    await settle();
+    expect(resultCount()).toBe('2/3 results');
     press(searchBox(), 'Enter');
     await settle();
     expect(resultCount()).toBe('3/3 results');
@@ -165,6 +171,136 @@ describe('searching in the open conversation', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(screen.queryAllByLabel(msg('conversation.search.searching'))).toEqual([]);
     expect(resultCount()).toBe('1/3 results');
+
+    typeInto(searchBox(), 'ports');
+    await settle();
+    expect(isSearching()).toBe(true);
+    typeInto(searchBox(), '');
+    await settle();
+    expect(isSearching()).toBe(false);
+    expect(allMatches()).toEqual([]);
+    expect(framedMessages()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
+    expect(isSearching()).toBe(false);
+  });
+
+  it('keeps waiting for the user to finish typing while a reply is being written', async () => {
+    const { rig, layout } = await openSearch();
+    await searchFor('port');
+    vi.useFakeTimers();
+    rig.startTurn(3, [userMessage('u3', 'And the metrics?'), { ...reply('a3', 'They are'), status: 'running', outcome: undefined }]);
+    await vi.advanceTimersByTimeAsync(20);
+    const write = (delta: string) => rig.frame({ type: 'item.delta', turn_id: 't3', item_id: 'a3', field: 'text', delta });
+
+    write(' on 9100.');
+    await vi.advanceTimersByTimeAsync(20);
+    typeInto(searchBox(), '9100');
+    await vi.advanceTimersByTimeAsync(500);
+    expect(isSearching()).toBe(true);
+    expect(currentMatch()).toBe('port in Which port does the server use?');
+
+    vi.setSystemTime(Date.now() + 5000);
+    write(' Not on 9090.');
+    await vi.advanceTimersByTimeAsync(50);
+    expect(isSearching()).toBe(true);
+    expect(allMatches()).toHaveLength(3);
+
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
+    expect(isSearching()).toBe(false);
+    expect(resultCount()).toBe('1/1 results');
+    expect(layout.messageInView()).toContain('They are on 9100. Not on 9090.');
+  });
+
+  it('forgets a search that was still waiting when the user closes it', async () => {
+    const { rig, layout } = await openSearch();
+    vi.useFakeTimers();
+    typeInto(searchBox(), '9090');
+    press(searchBox(), 'Escape');
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
+    expect(allMatches()).toEqual([]);
+    expect(layout.messageInView()).toContain('Which port does the server use?');
+
+    pressFind();
+    await vi.advanceTimersByTimeAsync(20);
+    await searchFor('port');
+    expect(allMatches()).not.toEqual([]);
+    rig.startTurn(3, [userMessage('u3', 'Which other port?'), { ...reply('a3', 'None'), status: 'running', outcome: undefined }]);
+    await vi.advanceTimersByTimeAsync(20);
+    rig.frame({ type: 'item.delta', turn_id: 't3', item_id: 'a3', field: 'text', delta: ', only that port.' });
+    await vi.advanceTimersByTimeAsync(20);
+    press(searchBox(), 'Escape');
+    await vi.advanceTimersByTimeAsync(SEARCH_DEBOUNCE_MS);
+    expect(allMatches()).toEqual([]);
+    expect(currentMatch()).toBeUndefined();
+  });
+
+  it('keeps the frame on the match while the messages around it change size', async () => {
+    const resize = watchSizes();
+    const { rig, layout } = await openSearch();
+    resize(layout.pane);
+    await settle();
+    expect(framedMessages()).toEqual([]);
+
+    await searchFor('8080');
+    expect(framedMessages()).toEqual([1]);
+    vi.useFakeTimers();
+    layout.growAbove(2000);
+    layout.pane.dispatchEvent(new Event('scroll'));
+    await vi.advanceTimersByTimeAsync(150);
+    expect(framedMessages()).toEqual([3]);
+
+    for (const [index, target] of [layout.pane, rig.host.querySelector('.content-wrap')!].entries()) {
+      layout.growAbove(1000);
+      resize(target);
+      await settle();
+      expect(framedMessages()).toEqual([4 + index]);
+    }
+  });
+
+  it('finds text in a message that is still waiting to be sent, and leaves out what is folded away', async () => {
+    const { rig, layout } = await openSearch();
+    rig.queue([{ promptId: 'p1', content: [{ type: 'text', text: 'Then restart the server' }], createdAt: '2026-01-01T00:00:00.000Z' }]);
+    await settle();
+    await searchFor('restart');
+    expect(resultCount()).toBe('1/1 results');
+    expect(currentMatch()).toBe('restart in Then restart the server');
+    expect(framedMessages()).toHaveLength(1);
+
+    rig.host.querySelector<HTMLElement>('[data-row-key="u0"] [data-turn-id]')!.style.display = 'none';
+    layout.scrollTo(0);
+    await searchFor('server');
+    expect(allMatches()).toEqual(['server in Then restart the server']);
+  });
+
+  it('still counts, frames and goes to each match in a browser that cannot colour them', async () => {
+    vi.stubGlobal('CSS', {});
+    vi.stubGlobal('Highlight', undefined);
+    const { layout } = await openSearch();
+    await searchFor('8080');
+    expect(resultCount()).toBe('1/1 results');
+    expect(framedMessages()).toEqual([1]);
+    expect(layout.messageInView()).toContain('The Port is 8080.');
+    await searchFor('kubernetes');
+    expect(resultCount()).toBe('No results');
+    expect(framedMessages()).toEqual([]);
+  });
+
+  it('reports how many matches a search found in ranges, and never the words', async () => {
+    const track = vi.fn();
+    vi.stubGlobal('kimiDesktop', { track });
+    const words = { aa: 10, bb: 11, cc: 50, dd: 51 };
+    await openSearch({ turns: [exchange(0, 'Count', Object.entries(words).map(([word, times]) => `${word} `.repeat(times)).join('').trim())] });
+    for (const word of ['none', ...Object.keys(words)]) await searchFor(word);
+    step('next').click();
+    typeInto(searchBox(), '');
+    await settle();
+
+    const searches = track.mock.calls.filter(([event]) => String(event).startsWith('search_'));
+    expect(searches).toEqual([
+      ['search_opened', {}],
+      ...['0', '1-10', '11-50', '11-50', '50+'].map((bucket) => ['search_executed', { scope: 'current_session', result_count_bucket: bucket }]),
+    ]);
+    expect(JSON.stringify(track.mock.calls)).not.toMatch(/none|aa|bb|cc|dd/);
   });
 
   it('reports no results, offers nothing to step to and clears the marks with the query', async () => {

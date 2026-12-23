@@ -13,6 +13,7 @@ import type { BtwTabPayload } from '../../../src/renderer/client/panel';
 import { panelTabProps, type PanelAdapterCtx } from '../../../src/renderer/components/panel/panelAdapters';
 import { liveComposerEditorFor } from '../../../src/renderer/editor/runtime';
 import { AppToasts, SideChatPanel } from '../../../src/renderer/features';
+import AgentDetailPanel from '../../../src/renderer/features/chat/AgentDetailPanel.vue';
 import { cleanup, msg, press, render, screen, settle, textOf } from './helpers/dom';
 import { addSession, enterConversation, eventually, exchange, reply, restoreLayout, stubBrowser, turnOf, userMessage, type ConversationOptions } from './helpers/conversationRig';
 
@@ -52,6 +53,7 @@ async function openPanel(options: ConversationOptions = {}, question?: string) {
       const tab = panel.activeTab.value as PanelTab | undefined;
       return [
         tab?.type === 'btw' ? h(SideChatPanel as never, { ref: instance, key: tab.id, ...panelTabProps(tab, context) }) : undefined,
+        tab?.type === 'agent' ? h(AgentDetailPanel as never, { key: tab.id, ...panelTabProps(tab, context) }) : undefined,
         h(AppToasts),
       ];
     },
@@ -262,6 +264,21 @@ describe('stopping a side answer with Escape', () => {
     expect(again()).toBe(false);
   });
 
+  it('forgets the first press once the answer was stopped with the button', async () => {
+    const side = await openPanel({}, 'Why 8080?');
+    await side.begin(0, 'Why 8080?');
+    press(field(), 'Escape');
+    await settle();
+    screen.getByRole('button', { name: msg('composer.interruptConfirm') }).click();
+    await settle();
+    expect(side.cancelSession.mock.calls).toEqual([[side.sessionId, { agentId: 'side-1' }]]);
+    expect(again()).toBe(false);
+    press(field(), 'Escape');
+    await settle();
+    expect(side.cancelSession).toHaveBeenCalledTimes(1);
+    expect(again()).toBe(true);
+  });
+
   it('leaves the key to others when nothing is running', async () => {
     const side = await openPanel({}, 'Why 8080?');
     await side.begin(0, 'Why 8080?');
@@ -294,6 +311,19 @@ describe('a side chat that was closed', () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(side.closeAgent.mock.calls).toEqual(Array.from({ length: calls }, () => [side.sessionId, 'side-1']));
   });
+});
+
+it('shows a sub agent as working only until the server has removed it', async () => {
+  const side = await openPanel();
+  const working = () => document.querySelector('[data-panel-content]')!.textContent!.includes(msg('conversation.requesting'));
+  side.agentStatus({ status: 'running' }, side.sessionId, 'agent-1');
+  side.agentStatus({ status: 'running' }, side.sessionId, 'agent-2');
+  side.panel.openAgentPanel('agent-1');
+  await eventually(() => expect(working()).toBe(true));
+  side.agentStatus({ status: 'ended' }, side.sessionId, 'agent-1');
+  await eventually(() => expect(working()).toBe(false));
+  side.panel.openAgentPanel('agent-2');
+  await eventually(() => expect(working()).toBe(true));
 });
 
 describe('reading a side chat', () => {

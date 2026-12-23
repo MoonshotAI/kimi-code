@@ -12,7 +12,7 @@ import { createFakeKimiWebApi } from '../../../src/renderer/client/testing';
 import type { AgentMember, ChatTurn } from '../../../src/renderer/core/client/types';
 import AgentDetailPanel from '../../../src/renderer/features/chat/AgentDetailPanel.vue';
 import { cleanup, containing, msg, render, screen, textOf } from './helpers/dom';
-import { restoreLayout, stubBrowser } from './helpers/conversationRig';
+import { restoreLayout, stackMessages, stubBrowser, watchSizes } from './helpers/conversationRig';
 
 const member = (extra: Partial<AgentMember> = {}): AgentMember => ({
   id: 'agent-1', name: 'Look for the port', phase: 'completed', kind: 'subagent', status: 'completed', prompt: 'Find where the port is set', ...extra,
@@ -62,6 +62,7 @@ describe('looking into a sub agent', () => {
       turns: [asked('Find where the port is set'), answered('a1', 'It is set in config.ts')],
     });
     expect(occurrences('Find where the port is set')).toBe(1);
+    expect([...document.querySelectorAll('[data-row-key]')].map((row) => row.getAttribute('data-row-key'))).toEqual(['meta', 'prompt', 'a1']);
     expect(textOf(document.body)).toMatch(/^Explore · Model k2 · high Find where the port is set .*It is set in config\.ts/);
   });
 
@@ -99,6 +100,46 @@ describe('looking into a sub agent', () => {
     expect(openFile.mock.calls).toEqual([[expect.objectContaining({ path: 'src/server.ts' })]]);
   });
 
+  it('names a compaction of its context without offering a summary that cannot be opened', async () => {
+    const openCompaction = vi.fn();
+    const compacted: ChatTurn = { id: 'c1', role: 'compaction', no: 2, text: 'The port is in config.ts', compaction: { trigger: 'auto', status: 'completed' } as never };
+    await show({ turns: [answered('a1', 'Reading'), compacted, answered('a2', 'Done')] }, { openCompaction });
+    const mark = screen.getByRole('separator');
+    expect(textOf(mark)).not.toBe('');
+    expect(mark.querySelector('button')).toBeNull();
+    mark.querySelector<HTMLElement>('.cd-card')!.click();
+    expect(openCompaction).not.toHaveBeenCalled();
+  });
+
+  it('leaves the user where they scrolled to, and goes back to the end with one click', async () => {
+    const resize = watchSizes();
+    const turns = [answered('a1', 'Reading'), answered('a2', 'Still reading')];
+    const props = await show({ turns: [...turns], running: true });
+    const layout = stackMessages(document.body, { scroller: '[data-panel-content]', rows: '[data-row-key]' });
+    const back = () => screen.queryByRole('button', { name: msg('conversation.backToBottom') });
+    const nextStep = async (id: string, text: string) => {
+      turns.push(answered(id, text));
+      props['turns'] = [...turns];
+      await frames();
+      resize(layout.pane);
+      await frames();
+    };
+    await nextStep('a3', 'Comparing');
+    expect([layout.messageInView(), back()]).toEqual([expect.stringContaining('Comparing'), null]);
+    layout.pane.dispatchEvent(new WheelEvent('wheel', { deltaY: -2000, bubbles: true }));
+    layout.scrollTo(1);
+    await frames();
+    expect(layout.messageInView()).toContain('Reading');
+    expect(back()).not.toBeNull();
+    await nextStep('a4', 'Writing');
+    expect(layout.messageInView()).toContain('Reading');
+    back()!.click();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect([layout.messageInView(), back()]).toEqual([expect.stringContaining('Writing'), null]);
+    await nextStep('a5', 'Done');
+    expect(layout.messageInView()).toContain('Done');
+  });
+
   it('asks for earlier steps when told to', async () => {
     const onLoadOlderMessages = vi.fn();
     await show({ turns: [answered('a1', 'Done')], hasMore: true, onLoadOlderMessages });
@@ -113,6 +154,10 @@ describe('looking into a sub agent', () => {
     expect(occurrences('First result') + occurrences('Find where the port is set')).toBe(0);
     expect(occurrences('Run the tests')).toBe(1);
     expect(occurrences('Second result')).toBe(1);
+    Object.assign(props, { member: member({ id: 'agent-3', prompt: undefined }), turns: [asked('Clean up'), answered('c1', 'Third result')] });
+    await frames();
+    expect(occurrences('Second result') + occurrences('Run the tests')).toBe(0);
+    expect([occurrences('Clean up'), occurrences('Third result')]).toEqual([1, 1]);
   });
 });
 
@@ -177,6 +222,31 @@ describe('a long task description', () => {
       await frames();
       expect(state()).toEqual([msg('tasks.expand'), 'false']);
     }
+  });
+
+  it.each([
+    { does: 'opens it', name: 'tasks.expand', inView: 'Find where the port is set' },
+    { does: 'folds it', name: 'tasks.collapse', inView: 'Find where the port is set' },
+    { does: 'opens a step', name: 'thinking.panelTitle', inView: 'Where could it be?' },
+  ])('leaves the view where it is when the user $does while the next step comes in below', async ({ name, inView }) => {
+    lines(7);
+    const resize = watchSizes();
+    const thought: ChatTurn = { ...answered('a1', 'Reading'), blocks: [{ kind: 'thinking', thinking: 'Where could it be?' }, { kind: 'text', text: 'Reading', final: true }] };
+    const turns = inView === 'Where could it be?' ? [thought] : [];
+    const props = await show({ turns, running: true });
+    const layout = stackMessages(document.body, { scroller: '[data-panel-content]', rows: '[data-row-key]' });
+    if (name === 'tasks.collapse') screen.getByRole('button', { name: msg('tasks.expand') }).click();
+    resize(layout.pane);
+    await frames();
+    expect(layout.messageInView()).toContain(inView);
+    screen.getByRole('button', { name: containing(msg(name)) }).click();
+    await frames();
+    props['turns'] = [...turns, answered('a2', 'Found it')];
+    await frames();
+    resize(layout.pane);
+    await frames();
+    expect(document.body.textContent).toContain('Found it');
+    expect(layout.messageInView()).toContain(inView);
   });
 
   it('is not folded when it fits, until the panel gets narrower or the task longer', async () => {

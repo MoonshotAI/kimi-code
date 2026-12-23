@@ -1,13 +1,17 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 vi.mock('../../../src/renderer/markdown', () => import('./helpers/plainMarkdown'));
 
 import { OpenInServiceKey } from '../../../src/renderer/client/contracts';
 import { approvalsStore, sessionsStore } from '../../../src/renderer/client/stores';
+import { liveComposerEditorFor } from '../../../src/renderer/editor/runtime';
+import { setContextInspectorEnabled } from '../../../src/renderer/core/composables';
+import { composerSessionScope } from '../../../src/renderer/core/lib';
+import { openDialogCount } from '../../../src/renderer/ui';
 import type { AppApprovalRequest, AppGoal } from '../../../src/renderer/core/api';
-import { cleanup, containing, getByRole, msg, pointerDown, press, queryByRole, screen, settle, textOf } from './helpers/dom';
-import { appSessionOf, eventually, exchange, openConversation, restoreLayout, stubBrowser, turnOf, userMessage } from './helpers/conversationRig';
+import { cleanup, containing, getByRole, msg, nextMillisecond, pointerDown, press, queryByRole, screen, settle, textOf } from './helpers/dom';
+import { addSession, appSessionOf, eventually, exchange, openConversation, reply, restoreLayout, stackMessages, stubBrowser, turnOf, userMessage } from './helpers/conversationRig';
 
 const talk = [exchange(0, 'Which port does it use?', 'It listens on 8080.')];
 const composer = (): HTMLElement => document.querySelector<HTMLElement>('[contenteditable="true"]')!;
@@ -34,6 +38,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   Reflect.deleteProperty(navigator, 'clipboard');
+  setContextInspectorEnabled(false);
   restoreLayout();
 });
 
@@ -92,6 +97,39 @@ describe('the options of a conversation', () => {
       await eventually(() => expect(screen.queryByRole('menuitem', { name: msg('header.forkSession') })).toBeNull());
     }
     expect(writeText).not.toHaveBeenCalled();
+  });
+
+  it('open right below their button, or above it where there is no room below', async () => {
+    await openConversation({ turns: talk });
+    for (const { buttonAt, menuAt } of [{ buttonAt: 40, menuAt: '64px' }, { buttonAt: 740, menuAt: '736px' }]) {
+      button(msg('header.options')).getBoundingClientRect = () => new DOMRect(300, buttonAt, 20, 20);
+      await openOptions();
+      const { left, top } = menuItem(msg('header.renameSession')).closest<HTMLElement>('.ui-menu-floating')!.style;
+      expect([left, top]).toEqual(['300px', menuAt]);
+      press(document.body, 'Escape');
+      await eventually(() => expect(screen.queryByRole('menuitem', { name: msg('header.renameSession') })).toBeNull());
+    }
+  });
+
+  it('open above a web page where the application draws the menu, and rename from there', async () => {
+    let choose!: (action: { menuId: string; itemId: string }) => void;
+    const browserOverlayOpenMenu = vi.fn<(request: { menuId: string; items: Array<{ id?: string; label?: string }> }) => void>();
+    vi.stubGlobal('kimiDesktop', {
+      browserOverlaySupported: true,
+      browserOverlayOpenMenu,
+      browserOverlayCloseMenu: vi.fn(),
+      onBrowserOverlayAction: (listener: typeof choose) => {
+        choose = listener;
+        return () => {};
+      },
+      onBrowserOverlayClosed: () => () => {},
+    });
+    const rig = await openConversation({ turns: talk });
+    await openOptions();
+    expect(browserOverlayOpenMenu).toHaveBeenCalledTimes(1);
+    const [{ menuId, items }] = browserOverlayOpenMenu.mock.calls[0]!;
+    choose({ menuId, itemId: items.find(({ label }) => label === msg('header.renameSession'))!.id! });
+    await eventually(() => expect(document.activeElement).toBe(rig.host.querySelector('header input')));
   });
 
   it('copy the last answer or the id and mark only what was copied, until the clipboard refuses', async () => {
@@ -232,6 +270,10 @@ describe('the goal of a conversation', () => {
       () => pointerDown(document.querySelector('header')!),
       () => button(msg('tasks.closePanel')).click(),
       () => pill('status.goalStatusPaused').click(),
+      () => {
+        pointerDown(pill('status.goalStatusPaused'));
+        pill('status.goalStatusPaused').click();
+      },
       () => rig.wire.onAgentGoal!(rig.sessionId, 'main', null),
     ];
     for (const close of closers) {
@@ -248,6 +290,65 @@ describe('the goal of a conversation', () => {
     expect(interrupts).not.toHaveBeenCalled();
     expect(updateSession).not.toHaveBeenCalled();
   });
+
+  it('stays open while a key is meant for something else', async () => {
+    const { rig, updateSession } = await open('paused');
+    const isOpen = () => queryByRole(document.body, 'button', { name: msg('tasks.closePanel') }) !== null;
+    await openOptions();
+    pill('status.goalStatusPaused').click();
+    await settle();
+    press(document.body, 'Escape');
+    await eventually(() => expect(screen.queryByRole('menuitem', { name: msg('header.forkSession') })).toBeNull());
+    expect(isOpen()).toBe(true);
+
+    const terminal = document.createElement('div');
+    terminal.className = 'terminal-host';
+    document.body.append(terminal);
+    const presses: Array<[EventTarget, KeyboardEventInit]> = [
+      [document.body, { key: 'a' }],
+      [document.body, { key: 'Escape', repeat: true }],
+      [document.body, { key: 'Escape', isComposing: true }],
+      [terminal, { key: 'Escape' }],
+    ];
+    for (const [target, init] of presses) {
+      const event = new KeyboardEvent('keydown', { ...init, bubbles: true, cancelable: true });
+      target.dispatchEvent(event);
+      await settle();
+      expect([event.defaultPrevented, isOpen()]).toEqual([false, true]);
+    }
+    terminal.remove();
+
+    liveComposerEditorFor(composerSessionScope(rig.sessionId))!.replaceTextRange({ start: 0, end: 0 }, '/', { focus: true });
+    await eventually(() => expect(composer().getAttribute('aria-expanded')).toBe('true'));
+    press(composer(), 'Escape');
+    await settle();
+    expect([composer().getAttribute('aria-expanded'), isOpen()]).toEqual(['false', true]);
+
+    openDialogCount.value += 1;
+    press(document.body, 'Escape');
+    openDialogCount.value -= 1;
+    await settle();
+    expect(isOpen()).toBe(true);
+
+    button(msg('status.goalEdit')).click();
+    await settle();
+    const editor = screen.getByRole('textbox', { name: msg('status.goalEdit') });
+    await nextMillisecond();
+    press(editor, 'Escape');
+    await settle();
+    expect(screen.queryByRole('textbox', { name: msg('status.goalEdit') })).toBeNull();
+    expect(isOpen()).toBe(true);
+
+    button(msg('status.goalCancel')).click();
+    await settle();
+    expect(document.body.textContent).toContain(msg('status.goalCancelConfirm'));
+    press(document.activeElement!, 'Escape');
+    await eventually(() => expect(document.body.textContent).not.toContain(msg('status.goalCancelConfirm')));
+    expect(isOpen()).toBe(true);
+    expect(updateSession).not.toHaveBeenCalled();
+    press(document.body, 'Escape');
+    await eventually(() => expect(isOpen()).toBe(false));
+  });
 });
 
 describe('the list of steps', () => {
@@ -260,8 +361,13 @@ describe('the list of steps', () => {
     button(`${msg('tasks.todoProgressTitle')} 1/3`).click();
     await settle();
     for (const step of ['Find the port', 'Change it', 'Run the tests']) expect(document.body.textContent).toContain(step);
+    expect(document.querySelector('[data-icon="check-list"]')).toBeNull();
+    rig.wire.onAgentTodos!(rig.sessionId, 'main', [{ title: 'Find the port', status: 'done' }]);
+    await settle();
+    expect(button(`${msg('tasks.todoProgressTitle')} 1/1`).querySelector('[data-icon="check-list"]')).not.toBeNull();
     rig.wire.onAgentTodos!(rig.sessionId, 'main', []);
-    await eventually(() => expect(document.body.textContent).not.toContain('Run the tests'));
+    await eventually(() => expect(document.body.textContent).not.toContain(msg('tasks.todoProgressTitle')));
+    expect(document.body.textContent).not.toContain('Run the tests');
   });
 });
 
@@ -272,10 +378,13 @@ describe('the plan of a conversation', () => {
       name: 'ExitPlanMode', display: { kind: 'plan_review', plan: 'Move every port to 9090', path: '/plans/ports.md', review: { state: 'approved' } },
     } as const;
     await openConversation({ turns: [...talk, turnOf(1, [userMessage('u1', 'Plan it'), plan])] });
+    const timesApproved = () => document.body.textContent.split(msg('tools.plan.review.approved')).length - 1;
+    const inTheConversation = timesApproved();
     button(msg('status.planLabel')).click();
     await settle();
     const panel = document.body.textContent;
     expect(panel).toContain(msg('tools.plan.review.approved'));
+    expect(timesApproved()).toBe(inTheConversation + 1);
     expect(screen.getByRole('button', { name: msg('tasks.openPanel') })).toBeInstanceOf(HTMLElement);
   });
 });
@@ -340,6 +449,83 @@ describe('a menu of the composer', () => {
     rig.event({ type: 'approvalRequested', sessionId: rig.sessionId, approval });
     await settle();
     expect(opener.getAttribute('aria-expanded')).toBe('false');
+  });
+});
+
+describe('what is open around the message field', () => {
+  const askToRun = async (rig: Awaited<ReturnType<typeof openConversation>>) => {
+    const approval = { approvalId: 'ap-1', sessionId: rig.sessionId, toolCallId: 'call-1', toolName: 'Bash', action: 'pnpm test', display: { kind: 'shell', command: 'pnpm test' } } as const;
+    rig.event({ type: 'approvalRequested', sessionId: rig.sessionId, approval });
+    await settle();
+  };
+  const start = async (options: Parameters<typeof openConversation>[0] = {}) => {
+    const rig = await openConversation({ turns: talk, ...options });
+    rig.startTurn(1, [userMessage('u1', 'Run it')]);
+    await settle();
+    return rig;
+  };
+
+  it.each([
+    { menu: 'commands', text: '/' },
+    { menu: 'files', text: '@' },
+  ])('is closed when a request takes its place: the menu of $menu', async ({ text }) => {
+    const rig = await start({ api: { searchFiles: async () => ({ items: [], truncated: false }) } as never });
+    liveComposerEditorFor(composerSessionScope(rig.sessionId))!.replaceTextRange({ start: 0, end: 0 }, text, { focus: true });
+    await eventually(() => expect(composer().getAttribute('aria-expanded')).toBe('true'));
+    await askToRun(rig);
+    expect(composer().getAttribute('aria-expanded')).toBe('false');
+    expect(textOf(composer())).toBe(text);
+  });
+
+  it('is closed when a request takes its place: how full the context is', async () => {
+    setContextInspectorEnabled(true);
+    const rig = await start();
+    const ring = button(msg('status.ctxTooltip', { used: '0', max: '0', pct: 0 }));
+    ring.click();
+    await settle();
+    expect(ring.getAttribute('aria-expanded')).toBe('true');
+    await askToRun(rig);
+    expect(ring.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('is closed when a request takes its place: an attached video', async () => {
+    vi.stubGlobal('URL', Object.assign(Object.create(URL), { createObjectURL: () => 'blob:clip', revokeObjectURL: () => {} }));
+    vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
+    const blob = async () => new Blob(['clip'], { type: 'video/mp4' });
+    const rig = await start({ api: { getSessionMediaBlob: blob, getFileBlob: blob } });
+    rig.pane.loadComposerForEdit('Look', [{ kind: 'video', url: 'https://files.example/f1', fileId: 'f1', name: 'demo.mp4', mediaType: 'video/mp4', size: 10 }]);
+    await settle();
+    await nextMillisecond();
+    button('demo.mp4').click();
+    await settle();
+    expect(screen.queryAllByRole('dialog')).toHaveLength(1);
+    await askToRun(rig);
+    expect(screen.queryAllByRole('dialog')).toHaveLength(0);
+  });
+
+  it('is closed when a request takes its place: a captured part of a page, whose comment stays as it was', async () => {
+    const rig = await start();
+    rig.pane.loadComposerForEdit('', undefined, undefined, {
+      version: 1,
+      doc: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'browser_reference', attrs: { refId: 'br_save', label: 'Save button' } }] }] },
+      attachments: [],
+      attachmentOrder: [],
+      browserReferences: [{ id: 'br_save', captureId: 'bc_save', comment: 'Too small' }],
+      browserCaptures: [{
+        version: 1, id: 'bc_save', ordinal: 1, label: 'Save button', capturedAt: '2026-01-01T00:00:00.000Z',
+        page: { url: 'https://example.com/settings', title: 'Settings' },
+        target: { kind: 'element', tagName: 'button', bounds: { x: 0, y: 0, width: 10, height: 10 } },
+        viewport: { width: 800, height: 600, scrollX: 0, scrollY: 0, zoomFactor: 1, devicePixelRatio: 1 },
+      }],
+    });
+    await settle();
+    await nextMillisecond();
+    composer().querySelector<HTMLElement>('[data-browser-ref-id]')!.click();
+    await settle();
+    expect(screen.queryAllByRole('dialog', { name: 'Save button' })).toHaveLength(1);
+    await askToRun(rig);
+    await eventually(() => expect(screen.queryAllByRole('dialog')).toHaveLength(0));
+    expect(textOf(composer())).toBe('Save button Too small');
   });
 });
 
@@ -429,6 +615,9 @@ describe('choosing the project of a new conversation', () => {
     expect(textOf(document.activeElement)).toContain('Workspace');
     expect(press(document.activeElement!, 'ArrowDown').defaultPrevented).toBe(true);
     expect(textOf(document.activeElement)).toContain('Elsewhere');
+    expect(press(document.activeElement!, 'Enter').defaultPrevented).toBe(false);
+    expect(press(document.activeElement!, 'Tab').defaultPrevented).toBe(false);
+    expect(textOf(document.activeElement)).toContain('Elsewhere');
     expect(press(document.activeElement!, 'Escape').defaultPrevented).toBe(true);
     await settle();
     expect(dialog()).toBeNull();
@@ -457,6 +646,15 @@ describe('choosing the project of a new conversation', () => {
     await settle();
     screen.getByRole('button', { name: containing(msg('conversation.addWorkspace')) }).click();
     expect(onAddWorkspace).toHaveBeenCalledTimes(1);
+    expect(onSelectWorkspace).toHaveBeenCalledTimes(1);
+
+    const isOpen = () => screen.queryByRole('listbox', { name: msg('conversation.switchWorkspace') }) !== null;
+    await eventually(() => expect(isOpen()).toBe(false));
+    chip().click();
+    await settle();
+    expect(isOpen()).toBe(true);
+    chip().click();
+    await eventually(() => expect(isOpen()).toBe(false));
     expect(onSelectWorkspace).toHaveBeenCalledTimes(1);
   });
 });
@@ -501,6 +699,24 @@ describe('stopping a running reply with Escape', () => {
     expect(onInterrupt).not.toHaveBeenCalled();
   });
 
+  it.each([msg('composer.addMenu'), 'Thinking'])('does not take a press for it while a menu of the composer is open: %s', async (name) => {
+    const { onInterrupt } = await start();
+    const opener = getByRole(document.body, 'button', { name: containing(name) });
+    opener.click();
+    await settle();
+    expect(opener.getAttribute('aria-expanded')).toBe('true');
+    press(opener, 'Escape');
+    press(opener, 'Escape');
+    await settle();
+    expect(again()).toBe(false);
+    expect(onInterrupt).not.toHaveBeenCalled();
+    opener.click();
+    await eventually(() => expect(opener.getAttribute('aria-expanded')).toBe('false'));
+    press(opener, 'Escape');
+    await settle();
+    expect(again()).toBe(true);
+  });
+
   it('does nothing once the reply is finished', async () => {
     const { rig, onInterrupt } = await start();
     rig.endTurn(1);
@@ -510,5 +726,82 @@ describe('stopping a running reply with Escape', () => {
     await settle();
     expect(again()).toBe(false);
     expect(onInterrupt).not.toHaveBeenCalled();
+  });
+});
+
+describe('a reply that broke off', () => {
+  const resume = () => screen.queryByRole('button', { name: containing(msg('conversation.turnFailedResume')) });
+  const breakOff = async (options: Parameters<typeof openConversation>[0] = {}) => {
+    const onContinue = vi.fn();
+    const rig = await openConversation({ turns: talk, on: { onContinue }, ...options });
+    rig.startTurn(1, [userMessage('u1', 'Move it to 9090'), reply('a1', 'Moving')]);
+    rig.endTurn(1, 'failed');
+    await eventually(() => expect(resume()).not.toBeNull());
+    return { rig, onContinue };
+  };
+
+  it('goes on from the end of the conversation when the user has scrolled up', async () => {
+    const { rig, onContinue } = await breakOff();
+    const layout = stackMessages(rig.host);
+    layout.scrollTo(1);
+    await settle();
+    expect(layout.messageInView()).toContain('It listens on 8080.');
+    resume()!.click();
+    await eventually(() => expect(layout.messageInView()).toContain('Moving'));
+    expect(onContinue).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not go on while it is unknown whether the project is trusted, and asks about that once', async () => {
+    let answer!: (trust: { trusted: boolean }) => void;
+    const getWorkspaceTrust = vi.fn((_workspaceId: string) => new Promise<{ trusted: boolean }>((resolve) => {
+      answer = resolve;
+    }));
+    const { onContinue } = await breakOff({ session: { workspaceId: 'workspace-3', cwd: '/third' }, api: { getWorkspaceTrust } });
+    onTestFinished(() => answer({ trusted: true }));
+    const asked = () => getWorkspaceTrust.mock.calls.filter(([workspaceId]) => workspaceId === 'workspace-3');
+    expect(asked()).toHaveLength(1);
+    resume()!.click();
+    resume()!.click();
+    await settle();
+    expect(asked()).toHaveLength(1);
+    expect(onContinue).not.toHaveBeenCalled();
+    answer({ trusted: true });
+    await settle();
+    resume()!.click();
+    await eventually(() => expect(onContinue).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe('moving to another conversation', () => {
+  it.each([
+    { on: 'a desktop', mobile: false, ready: true },
+    { on: 'a phone, where the keyboard would cover it', mobile: true, ready: false },
+  ])('has the composer ready for typing: $ready on $on', async ({ mobile, ready }) => {
+    const rig = await openConversation({ turns: talk, props: { mobile } });
+    composer().blur();
+    await rig.client.selectSession(addSession([exchange(0, 'Which host?', 'It runs on localhost.')]));
+    await eventually(() => expect(document.body.textContent).toContain('It runs on localhost.'));
+    await settle();
+    expect(document.activeElement === composer()).toBe(ready);
+  });
+
+  it('that starts with the first message leaves the composer ready for the next one', async () => {
+    let accept!: () => void;
+    const submitPrompt = vi.fn(() => new Promise<{ promptId: string }>((resolve) => {
+      accept = () => resolve({ promptId: 'p1' });
+    }));
+    const created = addSession([]);
+    const rig = await openConversation({ turns: talk, api: { submitPrompt, createSession: async () => appSessionOf(created), updateSession: async () => appSessionOf(created) } as never });
+    rig.client.openWorkspaceDraft('workspace-1');
+    await settle();
+    const started = rig.client.startSessionAndSendPrompt('workspace-1', rig.client.createPromptEnvelope({ text: 'Move it to 9090' }));
+    await eventually(() => expect(submitPrompt).toHaveBeenCalledTimes(1));
+    await settle();
+    const field = () => document.querySelector<HTMLElement>('[data-composer-input], .ProseMirror')!;
+    expect(field().getAttribute('contenteditable')).toBe('false');
+    accept();
+    await started;
+    await settle();
+    expect(document.activeElement).toBe(composer());
   });
 });

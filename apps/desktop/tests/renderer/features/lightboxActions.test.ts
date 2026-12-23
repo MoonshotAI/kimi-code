@@ -2,13 +2,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ImagePreviewOptions } from '../../../src/renderer/client/lib';
 
-const preview = vi.hoisted(() => ({ options: null as unknown as ImagePreviewOptions, close: vi.fn() }));
+const preview = vi.hoisted(() => ({ options: null as unknown as ImagePreviewOptions, src: null as string | null, close: vi.fn() }));
 
 vi.mock('../../../src/renderer/client/lib/mediaPreview', () => ({
   openImagePreview: (options: ImagePreviewOptions) => {
     preview.options = options;
     options.onOpen?.();
-    return { close: preview.close, currentIndex: () => options.index, currentSrc: () => null };
+    return { close: preview.close, currentIndex: () => options.index, currentSrc: () => preview.src };
   },
 }));
 
@@ -54,7 +54,8 @@ const openMenu = async () => {
 const menu = () => screen.queryAllByRole('menuitem');
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  vi.resetAllMocks();
+  preview.src = null;
   saved = [];
   initClientApi(createFakeKimiWebApi(files as never));
   warningsStore().setWarnings([]);
@@ -99,11 +100,39 @@ describe('a picture shown large', () => {
     expect(warnings()).toEqual([]);
   });
 
+  it('is saved from what is already on screen, and asked for again only when that is gone', async () => {
+    await show({ media: first });
+    preview.src = 'blob:on-screen';
+    tool('mediaPreview.saveAs').click();
+    await eventually(() => expect(saved).toEqual(['first.png']));
+    expect(fetched.mock.calls).toEqual([['blob:on-screen']]);
+    expect(files.getSessionMediaBlob).not.toHaveBeenCalled();
+
+    fetched.mockRejectedValueOnce(new Error('revoked'));
+    tool('mediaPreview.saveAs').click();
+    await eventually(() => expect(saved).toEqual(['first.png', 'first.jpg']));
+    fetched.mockResolvedValueOnce(new Response('gone', { status: 404 }));
+    tool('mediaPreview.saveAs').click();
+    await eventually(() => expect(saved).toEqual(['first.png', 'first.jpg', 'first.jpg']));
+    expect(files.getSessionMediaBlob).toHaveBeenCalledTimes(2);
+    expect(warnings()).toEqual([]);
+  });
+
+  it('is not saved as a file when its address answers with an error page', async () => {
+    await show({ media: unnamed });
+    fetched.mockResolvedValueOnce(new Response('Not found', { status: 404 }));
+    tool('mediaPreview.saveAs').click();
+    await eventually(() => expect(warnings()).toEqual([msg('mediaPreview.saveFailed')]));
+    expect(saved).toEqual([]);
+  });
+
   it('is copied as it is, or as PNG when the clipboard does not take its format', async () => {
     await show({ media: first });
     clipboard.write.mockImplementation(async ([item]) => { if (item!.types[0] !== 'image/png') throw new Error('Type image/jpeg not supported'); });
-    vi.stubGlobal('createImageBitmap', async () => ({ width: 3, height: 2, close: () => {} }));
-    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage: () => {} } as never);
+    const picture = { width: 3, height: 2, close: () => {} };
+    const drawn: unknown[][] = [];
+    vi.stubGlobal('createImageBitmap', async () => picture);
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage: (...args: unknown[]) => { drawn.push(args); } } as never);
     const sizes: number[][] = [];
     vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(function (this: HTMLCanvasElement, done, type) {
       sizes.push([this.width, this.height]);
@@ -114,6 +143,7 @@ describe('a picture shown large', () => {
     await eventually(() => expect(clipboard.write.mock.calls.map(([[item]]) => item!.types)).toEqual([['image/jpeg'], ['image/png']]));
     await settle();
     expect(sizes).toEqual([[3, 2]]);
+    expect(drawn).toEqual([[picture, 0, 0]]);
     expect(menu()).toEqual([]);
     expect(warnings()).toEqual([]);
   });
@@ -145,10 +175,12 @@ describe('the menu of a picture', () => {
     expect(menu().map((item) => textOf(item))).toEqual(names);
     const at = () => textOf(document.activeElement);
     expect(at()).toBe(names[0]);
-    press(document.activeElement!, 'ArrowUp');
+    expect(press(document.activeElement!, 'Enter').defaultPrevented).toBe(false);
+    expect(at()).toBe(names[0]);
+    expect(press(document.activeElement!, 'ArrowUp').defaultPrevented).toBe(true);
     expect(at()).toBe(names[4]);
     press(document.activeElement!, 'ArrowDown');
-    press(document.activeElement!, 'Tab');
+    expect(press(document.activeElement!, 'Tab').defaultPrevented).toBe(true);
     expect(at()).toBe(names[1]);
     document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
     expect(at()).toBe(names[0]);
@@ -160,7 +192,7 @@ describe('the menu of a picture', () => {
     await openMenu();
     const conversation = vi.fn();
     document.addEventListener('keydown', conversation);
-    press(document.activeElement!, 'Escape');
+    expect(press(document.activeElement!, 'Escape').defaultPrevented).toBe(true);
     document.removeEventListener('keydown', conversation);
     await settle();
     expect(conversation).not.toHaveBeenCalled();
@@ -184,6 +216,33 @@ describe('the menu of a picture', () => {
     screen.getByRole('menuitem', { name: msg('mediaPreview.copyPath') }).click();
     await eventually(() => expect(clipboard.writeText.mock.calls).toEqual([['/srv/app/first.png']]));
     expect(menu()).toEqual([]);
+    expect(warnings()).toEqual([]);
+
+    clipboard.writeText.mockRejectedValueOnce(new Error('denied'));
+    await openMenu();
+    screen.getByRole('menuitem', { name: msg('mediaPreview.copyPath') }).click();
+    await eventually(() => expect(warnings()).toEqual([msg('mediaPreview.copyFailed')]));
+  });
+
+  it('is gone as soon as one of its actions is chosen', async () => {
+    await show({ media: first });
+    const outcomes = [
+      { name: 'saveAs', done: () => expect(saved).toEqual(['first.jpg']) },
+      { name: 'reveal', done: () => expect(reveal.mock.calls).toEqual([['/srv/app/first.png']]) },
+      { name: 'openDefault', done: () => expect(openDefault.mock.calls).toEqual([['/srv/app/first.png']]) },
+    ];
+    for (const { name, done } of outcomes) {
+      await openMenu();
+      screen.getByRole('menuitem', { name: msg(`mediaPreview.${name}`) }).click();
+      await settle();
+      expect(menu()).toEqual([]);
+      await eventually(done);
+    }
+    await openMenu();
+    preview.options.onSlideChange!(0);
+    await settle();
+    expect(menu()).toEqual([]);
+    expect(warnings()).toEqual([]);
   });
 });
 
@@ -205,13 +264,18 @@ describe('a video shown large', () => {
     expect(openDialogCount.value).toBe(before + 1);
     const player = dialog.querySelector('video')!;
     player.tabIndex = 0;
+    expect(press(closer, 'Tab').defaultPrevented).toBe(false);
     player.focus();
-    press(player, 'Tab');
+    expect(press(player, ' ').defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(player);
+    expect(press(player, 'Tab').defaultPrevented).toBe(true);
     expect(document.activeElement).toBe(closer);
-    closer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
+    const back = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true });
+    closer.dispatchEvent(back);
+    expect(back.defaultPrevented).toBe(true);
     expect(document.activeElement).toBe(player);
     button.focus();
-    press(button, 'Tab');
+    expect(press(button, 'Tab').defaultPrevented).toBe(true);
     expect(document.activeElement).toBe(closer);
 
     shown.unmount();

@@ -21,7 +21,8 @@ import type { ConversationStatus } from '../../../../src/renderer/types';
 import { initClientApi } from '../../../../src/renderer/client/client/api';
 import { setKimiClientDeps } from '../../../../src/renderer/client/client/deps';
 import { startKimiClient, useKimiWebClient } from '../../../../src/renderer/client/client/useKimiWebClient';
-import { warningsStore } from '../../../../src/renderer/client/stores';
+import { useWorkspaceViews } from '../../../../src/renderer/client/composables/useWorkspaceViews';
+import { warningsStore, workspacesStore } from '../../../../src/renderer/client/stores';
 import { createFakeKimiWebApi } from '../../../../src/renderer/client/testing';
 import ConversationPane from '../../../../src/renderer/components/chat/ConversationPane.vue';
 import { AppToasts, ConfirmDialogHost } from '../../../../src/renderer/features';
@@ -146,10 +147,12 @@ const base: Partial<KimiWebApi> = {
   listWorkspaces: async () => [
     { id: 'workspace-1', root: '/workspace', name: 'Workspace', kind: 'managed', additionalDirs: [], sessionCount: 1 },
     { id: 'workspace-2', root: '/elsewhere', name: 'Elsewhere', kind: 'managed', additionalDirs: [], sessionCount: 0 },
+    { id: 'workspace-3', root: '/third', name: 'Third', kind: 'managed', additionalDirs: [], sessionCount: 0 },
   ],
   getSession: async (id: string) => sessions.get(id) ?? appSessionOf(id),
   getGitStatus: async () => ({ branch: '', ahead: 0, behind: 0, entries: {}, additions: 0, deletions: 0, pullRequest: null }),
   getFileUrl: (fileId: string) => `https://files.example/${fileId}`,
+  getSessionMediaUrl: (sessionId: string, fileId: string) => `https://files.example/${sessionId}/${fileId}`,
   predictNextPrompt: async () => null,
   cancelPromptPrediction: async () => true,
   generateSessionTitle: async () => null,
@@ -173,6 +176,7 @@ export function stubBrowser(): void {
     removeEventListener: vi.fn(),
   }));
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ font: '', measureText: (text: string) => ({ width: text.length * 7 }) } as never);
+  vi.spyOn(document.defaultView!, 'scrollBy').mockImplementation(() => {});
   document.elementFromPoint = () => null;
   layOutText(() => [rectFrom(0, 20)]);
 }
@@ -193,16 +197,22 @@ function rectFrom(top: number, height: number): DOMRect {
   return { x: 0, y: top, top, left: 0, width: 800, height, right: 800, bottom: top + height, toJSON: () => ({}) };
 }
 
-export function stackMessages(host: HTMLElement) {
-  const pane = host.querySelector<HTMLElement>('.chat-scroll')!;
-  const rows = () => [...pane.querySelectorAll<HTMLElement>('[role="listitem"][data-row-key]')];
-  const topOf = (el: Element): number => {
-    const index = rows().findIndex((row) => row.contains(el));
-    return Math.max(0, index) * ROW_HEIGHT - pane.scrollTop;
+export function stackMessages(host: HTMLElement, { scroller = '.chat-scroll', rows: rowSelector = '[role="listitem"][data-row-key]' } = {}) {
+  const pane = host.querySelector<HTMLElement>(scroller)!;
+  let above = 0;
+  const stacked = () => {
+    let top = above;
+    const rows: Array<{ row: HTMLElement; top: number }> = [];
+    for (const el of pane.querySelectorAll<HTMLElement>(`${rowSelector}, .transcript-space`)) {
+      if (el.hasAttribute('data-row-key')) rows.push({ row: el, top });
+      top += el.hasAttribute('data-row-key') ? ROW_HEIGHT : Number.parseFloat(el.style.height) || 0;
+    }
+    return { rows, height: top };
   };
+  const topOf = (el: Element): number => (stacked().rows.find(({ row }) => row.contains(el))?.top ?? above) - pane.scrollTop;
   Object.defineProperties(pane, {
     clientHeight: { configurable: true, value: PANE_HEIGHT },
-    scrollHeight: { configurable: true, get: () => rows().length * ROW_HEIGHT },
+    scrollHeight: { configurable: true, get: () => stacked().height },
   });
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     return this.contains(pane) ? rectFrom(0, PANE_HEIGHT) : rectFrom(topOf(this), ROW_HEIGHT);
@@ -218,7 +228,37 @@ export function stackMessages(host: HTMLElement) {
       pane.scrollTop = index * ROW_HEIGHT;
       pane.dispatchEvent(new Event('scroll'));
     },
-    messageInView: (): string => rows()[Math.floor((pane.scrollTop + PANE_HEIGHT / 2) / ROW_HEIGHT)]?.querySelector('[data-turn-id]')?.textContent ?? '',
+    growAbove(pixels: number): void {
+      above += pixels;
+    },
+    messageInView(): string {
+      const middle = pane.scrollTop + PANE_HEIGHT / 2;
+      const found = stacked().rows.find(({ top }) => top <= middle && middle < top + ROW_HEIGHT);
+      return (found?.row.querySelector('[data-turn-id]') ?? found?.row)?.textContent ?? '';
+    },
+  };
+}
+
+export function watchSizes(): (target: Element) => void {
+  const watched = new Map<Element, Set<() => void>>();
+  vi.stubGlobal('ResizeObserver', class {
+    private readonly reports = new Map<Element, () => void>();
+    constructor(private readonly callback: (entries: Array<{ target: Element; contentRect: DOMRect }>) => void) {}
+    observe(target: Element): void {
+      const report = () => this.callback([{ target, contentRect: rectFrom(0, 100) }]);
+      this.reports.set(target, report);
+      watched.set(target, (watched.get(target) ?? new Set()).add(report));
+    }
+    unobserve(target: Element): void {
+      watched.get(target)?.delete(this.reports.get(target)!);
+    }
+    disconnect(): void {
+      for (const target of this.reports.keys()) this.unobserve(target);
+    }
+  });
+  return (target) => {
+    const reports = [...(watched.get(target) ?? [])];
+    for (const report of reports) report();
   };
 }
 
@@ -279,6 +319,8 @@ export async function enterConversation(options: ConversationOptions = {}): Prom
   await booted;
   const client = useKimiWebClient();
   warningsStore().setWarnings([]);
+  if (useWorkspaceViews().activeWorkspaceId.value !== 'workspace-1') await client.selectSession(addSession([]));
+  workspacesStore().clearWorkspaceTrustState(['workspace-2', 'workspace-3'], true);
   await client.selectSession(sessionId);
   if (options.turns !== undefined) await eventually(() => { if (client.sessionLoading.value) throw new Error('Conversation is still loading'); });
   return {

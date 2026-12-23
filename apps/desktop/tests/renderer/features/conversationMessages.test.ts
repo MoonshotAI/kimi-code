@@ -13,12 +13,13 @@ vi.mock('../../../src/renderer/client/lib/mediaPreview', () => ({
   },
 }));
 
-import { SelectionContextMenuKey } from '../../../src/renderer/client/contracts';
+import { SelectionContextMenuKey, setComposerKeymapResolver } from '../../../src/renderer/client/contracts';
 import type { AppQueuedInput } from '../../../src/renderer/core/api';
 import type { CompactionItem, ConversationTurn } from '../../../src/renderer/core/conversation';
 import { closeFileContextMenu, useFileContextMenuState } from '../../../src/renderer/features/chat/fileContextMenu';
+import { ensureTableSelection } from '../../../src/renderer/markdown/lib/tableSelection';
 import { cleanup, containing, getByRole, msg, press, queryByRole, screen, settle, textOf } from './helpers/dom';
-import { addSession, appSessionOf, eventually, exchange, openConversation, reply, restoreLayout, stackMessages, stubBrowser, turnOf, userMessage } from './helpers/conversationRig';
+import { addSession, appSessionOf, eventually, exchange, openConversation, reply, restoreLayout, stackMessages, stubBrowser, turnOf, userMessage, watchSizes } from './helpers/conversationRig';
 
 const talk = [exchange(0, 'Which port does it use?', 'It listens on 8080.'), exchange(1, 'Move it to 9090', 'Moved to 9090.')];
 
@@ -42,6 +43,8 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   Reflect.deleteProperty(navigator, 'clipboard');
+  Reflect.deleteProperty(document, 'execCommand');
+  setComposerKeymapResolver(null);
   restoreLayout();
 });
 
@@ -135,6 +138,20 @@ describe('older messages', () => {
     await eventually(() => expect(shown()).toEqual(['u1', 'a1', 'u2', 'a2']));
     expect(document.body.textContent).not.toContain(msg('conversation.loadingOlder'));
     expect(screen.queryByRole('button', { name: msg('conversation.loadOlder') })).toBeNull();
+  });
+
+  it.each([{ on: 'a phone', mobile: true }, { on: 'a computer', mobile: false }])('leave the message that is being read where it is on $on', async ({ mobile }) => {
+    const getAgentTurns = vi.fn(async () => older);
+    const rig = await openConversation({ turns: [exchange(2, 'Latest question', 'Latest answer')], hasMore: true, api: { getAgentTurns }, props: { mobile } });
+    const layout = stackMessages(rig.host);
+    layout.pane.dispatchEvent(new WheelEvent('wheel', { deltaY: -500, bubbles: true }));
+    layout.scrollTo(0);
+    await settle();
+    expect(layout.messageInView()).toContain('Latest question');
+    button(msg('conversation.loadOlder')).click();
+    await eventually(() => expect(shown()).toEqual(expect.arrayContaining(['a1', 'u2', 'a2'])));
+    await settle();
+    expect(layout.messageInView()).toContain('Latest question');
   });
 
   it('that arrive after switching away stay in their own conversation', async () => {
@@ -315,6 +332,116 @@ describe('pictures in messages', () => {
     await eventually(() => expect(preview.shown).toHaveLength(2));
     expect(preview.shown[1]).toMatchObject({ index: 2 });
   });
+
+  it('leave room for the other files of the message', async () => {
+    const notes = { kind: 'file' as const, file_id: 'f1', name: 'notes.pdf', media_type: 'application/pdf', size: 10, ordinal: 1 };
+    await openConversation({ turns: [turnOf(0, [userMessage('u0', 'Compare', { attachments: [picture('one.png', 1), notes] as never }), reply('a0', 'Done')])] });
+    expect(button('one.png', messageOf('u0'))).toBeInstanceOf(HTMLElement);
+    expect(messageOf('u0').textContent).toContain('notes.pdf');
+    expect(messageOf('u0').textContent!.split('one.png')).toHaveLength(1);
+  });
+});
+
+describe('a video in a message', () => {
+  const clip = { kind: 'video' as const, file_id: 'f1', name: 'demo.mp4', media_type: 'video/mp4', size: 10, ordinal: 1 };
+  const openVideo = async () => {
+    const videos: HTMLVideoElement[] = [];
+    vi.stubGlobal('URL', Object.assign(Object.create(URL), { createObjectURL: () => 'blob:clip', revokeObjectURL: () => {} }));
+    vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLMediaElement) {
+      if (this.isConnected || videos.includes(this as HTMLVideoElement)) return;
+      videos.push(this as HTMLVideoElement);
+      for (const [key, value] of Object.entries({ duration: 0.05, videoWidth: 640, videoHeight: 480 })) Object.defineProperty(this, key, { configurable: true, value });
+    });
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage: () => {}, font: '', measureText: () => ({ width: 7 }) } as never);
+    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/jpeg;base64,frame');
+    const getSessionMediaBlob = vi.fn(async () => new Blob(['clip'], { type: 'video/mp4' }));
+    const rig = await openConversation({ turns: [turnOf(0, [userMessage('u0', 'Watch this', { attachments: [clip] }), reply('a0', 'Done')])], api: { getSessionMediaBlob } });
+    const frame = () => messageOf('u0').querySelector('img')?.getAttribute('src');
+    const load = async () => {
+      await eventually(() => expect(videos).toHaveLength(1));
+      expect(getSessionMediaBlob.mock.calls).toEqual([[rig.sessionId, clip.file_id, expect.objectContaining({ prefixBytes: 2 * 1024 * 1024 })]]);
+      expect(frame()).toBeUndefined();
+      videos[0]!.dispatchEvent(new Event('loadeddata'));
+    };
+    return { getSessionMediaBlob, frame, load };
+  };
+
+  it('shows one of its frames once it has been scrolled into view', async () => {
+    const appear: Array<(entries: Array<{ isIntersecting: boolean }>) => void> = [];
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(report: (typeof appear)[number]) { appear.push(report); }
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    });
+    const { getSessionMediaBlob, frame, load } = await openVideo();
+    for (const report of appear) report([{ isIntersecting: false }]);
+    await settle();
+    expect(getSessionMediaBlob).not.toHaveBeenCalled();
+    for (const report of appear) report([{ isIntersecting: true }]);
+    await load();
+    await eventually(() => expect(frame()).toBe('data:image/jpeg;base64,frame'));
+  });
+
+  it('shows one of its frames at once in a browser that cannot tell what is in view', async () => {
+    vi.stubGlobal('IntersectionObserver', undefined);
+    const { frame, load } = await openVideo();
+    await load();
+    await eventually(() => expect(frame()).toBe('data:image/jpeg;base64,frame'));
+  });
+});
+
+describe('a long message', () => {
+  it('stays in view when the user folds it just before the reply comes in', async () => {
+    const resize = watchSizes();
+    const rig = await openConversation({ turns: talk });
+    rig.startTurn(2, [userMessage('u2', 'A long log')]);
+    await settle();
+    const text = messageOf('u2').querySelector<HTMLElement>('.u-text')!;
+    text.style.lineHeight = '20px';
+    Object.defineProperty(text, 'scrollHeight', { configurable: true, value: 800 });
+    resize(text);
+    await settle();
+    const layout = stackMessages(rig.host);
+    messageOf('u2').querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!.click();
+    await settle();
+    resize(layout.pane);
+    expect(layout.messageInView()).toContain('A long log');
+    messageOf('u2').querySelector<HTMLButtonElement>('button[aria-expanded="true"]')!.click();
+    await settle();
+    rig.frame({ type: 'item.started', turn_id: 't2', item: reply('a2', 'It says that the port is taken.') });
+    await eventually(() => expect(shown()).toContain('a2'));
+    resize(layout.pane);
+    await eventually(() => expect(button(msg('conversation.jumpToLatestAria'))).toBeInstanceOf(HTMLElement));
+    expect(layout.messageInView()).toContain('A long log');
+    button(msg('conversation.jumpToLatestAria')).click();
+    await eventually(() => expect(layout.messageInView()).toContain('It says that the port is taken.'));
+  });
+
+  it('is folded, unfolds on request and folds again', async () => {
+    const resize = watchSizes();
+    const long = Array.from({ length: 40 }, (_, line) => `line ${line} of the log`).join('\n');
+    await openConversation({ turns: [exchange(0, long, 'A long log.'), exchange(1, 'Thanks', 'You are welcome.')] });
+    for (const id of ['u0', 'u1']) {
+      const text = messageOf(id).querySelector<HTMLElement>('.u-text')!;
+      text.style.lineHeight = '20px';
+      Object.defineProperty(text, 'scrollHeight', { configurable: true, value: id === 'u0' ? 800 : 20 });
+      resize(text);
+    }
+    await settle();
+    const toggle = () => messageOf('u0').querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+    const folded = () => [toggle().getAttribute('aria-expanded'), textOf(toggle())];
+    expect(messageOf('u1').querySelector('button[aria-expanded]')).toBeNull();
+    const start = folded();
+    expect(start[0]).toBe('false');
+    toggle().click();
+    await settle();
+    expect(folded()[0]).toBe('true');
+    expect(folded()[1]).not.toBe(start[1]);
+    toggle().click();
+    await settle();
+    expect(folded()).toEqual(start);
+  });
 });
 
 describe('selecting text in a reply', () => {
@@ -353,7 +480,9 @@ describe('selecting text in a reply', () => {
     target.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowRight', shiftKey: true, bubbles: true }));
     const comment = await eventually(() => screen.getByRole('menuitem', { name: msg('selection.comment') }));
     await eventually(() => expect(document.activeElement).toBe(comment));
-    press(comment, 'ArrowDown');
+    expect(press(comment, 'Enter').defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(comment);
+    expect(press(comment, 'ArrowDown').defaultPrevented).toBe(true);
     expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: msg('selection.addToChat') }));
     press(document.activeElement!, 'Escape');
     await settle();
@@ -364,6 +493,17 @@ describe('selecting text in a reply', () => {
     const again = selectIn('a0', 'listens');
     document.dispatchEvent(new Event('selectionchange'));
     mouseup(again);
+    await eventually(() => expect(actions()).toHaveLength(2));
+    await settle();
+    expect(document.activeElement).toBe(composer());
+
+    press(document.body, 'Escape');
+    await settle();
+    messageOf('a0').dispatchEvent(new KeyboardEvent('keyup', { key: 'Shift', bubbles: true }));
+    messageOf('a0').dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+    selectIn('a0', '8080');
+    document.dispatchEvent(new Event('selectionchange'));
+    document.dispatchEvent(new MouseEvent('pointerup', { button: 0 }));
     await eventually(() => expect(actions()).toHaveLength(2));
     await settle();
     expect(document.activeElement).toBe(composer());
@@ -390,6 +530,17 @@ describe('selecting text in a reply', () => {
     document.dispatchEvent(new Event('selectionchange'));
     await vi.advanceTimersByTimeAsync(1000);
     expect(actions()).toHaveLength(2);
+
+    press(document.body, 'Escape');
+    await vi.advanceTimersByTimeAsync(20);
+    for (const words of ['It listens', 'It listens on', 'It listens on 8080']) {
+      selectIn('a0', words);
+      document.dispatchEvent(new Event('selectionchange'));
+      await vi.advanceTimersByTimeAsync(200);
+      expect(actions()).toEqual([]);
+    }
+    await vi.advanceTimersByTimeAsync(100);
+    expect(actions()).toHaveLength(2);
   });
 
   it('keeps the comment that is being written when the text cursor moves into it', async () => {
@@ -410,8 +561,40 @@ describe('selecting text in a reply', () => {
     expect(onQuoteAction).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ action: 'comment', quote: 'listens on 8080', comment: 'Is that right?' }));
   });
 
+  it('writes and sends the comment with the keys the user has chosen for that', async () => {
+    const only = (wanted: Partial<KeyboardEventInit>) => ({
+      matches: (event: KeyboardEvent) => event.key === 'Enter' && event.ctrlKey === (wanted.ctrlKey ?? false) && event.altKey === (wanted.altKey ?? false),
+    });
+    setComposerKeymapResolver((action) => ({ send: only({ ctrlKey: true }), newline: only({ altKey: true }), swallow: only({}) })[action]);
+    const onQuoteAction = vi.fn();
+    await openConversation({ turns: talk, on: { onQuoteAction } });
+    mouseup(selectIn('a0', 'listens on 8080'));
+    (await eventually(() => screen.getByRole('menuitem', { name: msg('selection.comment') }))).click();
+    await settle();
+    const comment = document.querySelector('textarea')!;
+    const enter = (init: KeyboardEventInit) => {
+      const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init });
+      comment.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    const write = (text: string) => {
+      comment.value += text;
+      comment.dispatchEvent(new Event('input', { bubbles: true }));
+      return true;
+    };
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: (_command: string, _ui: boolean, text: string) => write(text) });
+    write('Is that');
+    expect(enter({ altKey: true })).toBe(true);
+    write('right?');
+    expect(enter({})).toBe(true);
+    expect(onQuoteAction).not.toHaveBeenCalled();
+    expect(enter({ ctrlKey: true })).toBe(true);
+    expect(onQuoteAction).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ action: 'comment', comment: 'Is that\nright?' }));
+  });
+
   it('gives way to the menu of a file that is right-clicked', async () => {
-    await openConversation({ turns: [exchange(0, 'Look at [port.ts](src/port.ts)', 'It listens on 8080.')] });
+    const systemMenu = vi.fn();
+    await openConversation({ turns: [exchange(0, 'Look at [port.ts](src/port.ts)', 'It listens on 8080.')], provide: [[SelectionContextMenuKey as never, systemMenu]] });
     mouseup(selectIn('a0', '8080'));
     await eventually(() => expect(actions()).toHaveLength(2));
     const file = messageOf('u0').querySelector('[data-mention-path]')!;
@@ -420,6 +603,56 @@ describe('selecting text in a reply', () => {
     expect(useFileContextMenuState()).toMatchObject({ open: true, path: 'src/port.ts', x: 5, y: 6 });
     expect(actions()).toEqual([]);
     closeFileContextMenu();
+
+    selectIn('u0', 'port.ts');
+    file.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 5, clientY: 6 }));
+    await settle();
+    expect(useFileContextMenuState()).toMatchObject({ open: true, path: 'src/port.ts' });
+    expect(systemMenu).not.toHaveBeenCalled();
+    closeFileContextMenu();
+  });
+
+  it('opens the menu of the table when cells of a table are selected', async () => {
+    const systemMenu = vi.fn();
+    const onQuoteAction = vi.fn();
+    await openConversation({ turns: talk, on: { onQuoteAction }, provide: [[SelectionContextMenuKey as never, systemMenu]] });
+    const table = document.createElement('div');
+    table.className = 'table-node-wrapper';
+    table.innerHTML = '<table><thead><tr><th>Name</th><th>Port</th></tr></thead><tbody><tr><td>web</td><td>8080</td></tr></tbody></table>';
+    messageOf('a0').querySelector('p')!.after(table);
+    ensureTableSelection(table, { selectColumn: 'Select column' });
+    const [name, , web, port] = table.querySelectorAll('th, td');
+    const mouse = (type: string, target: Element, init: MouseEventInit = {}) => target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, ...init }));
+    const rightClick = (target: Element) => mouse('contextmenu', target, { button: 2, clientX: 400, clientY: 300 });
+    expect(rightClick(web!)).toBe(true);
+
+    mouseup(selectIn('a0', 'listens on 8080'));
+    await eventually(() => expect(actions()).toHaveLength(2));
+    window.getSelection()!.removeAllRanges();
+    mouse('pointerdown', name!, { clientX: 10, clientY: 10 });
+    mouse('pointermove', port!, { clientX: 80, clientY: 50 });
+    mouse('pointerup', port!, { clientX: 80, clientY: 50 });
+    expect(rightClick(web!)).toBe(false);
+    await eventually(() => expect(actions()).toContain(msg('conversation.selectWholeTable')));
+    expect(actions()).not.toContain(msg('selection.comment'));
+    screen.getByRole('menuitem', { name: msg('selection.addToChat') }).click();
+    await settle();
+    expect(onQuoteAction).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ action: 'quote', quote: '| Name | Port |\n| --- | --- |\n| web | 8080 |' }));
+    expect(systemMenu).not.toHaveBeenCalled();
+  });
+
+  it('leaves the right-click to the browser on the web, and next to the selection everywhere', async () => {
+    const systemMenu = vi.fn();
+    const rightClick = (clientX: number, clientY: number) =>
+      selectIn('a0', 'listens on 8080').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX, clientY }));
+    const web = await openConversation({ turns: talk });
+    expect(rightClick(400, 15)).toBe(true);
+    web.unmount();
+    await openConversation({ turns: talk, provide: [[SelectionContextMenuKey as never, systemMenu]] });
+    expect(rightClick(400, 500)).toBe(true);
+    expect(systemMenu).not.toHaveBeenCalled();
+    expect(rightClick(400, 15)).toBe(false);
+    expect(systemMenu).toHaveBeenCalledTimes(1);
   });
 
   it('opens the menu as soon as the key is released', async () => {
@@ -460,8 +693,15 @@ describe('selecting text in a reply', () => {
     expect(actions()).toEqual([]);
     selectIn('a0', 'listens on 8080');
     document.dispatchEvent(new Event('selectionchange'));
+    mouse('pointerdown', 2, 400, 15);
     mouse('contextmenu', 2, 400, 15);
     await eventually(() => expect(place().left).toBe('400px'));
+
+    press(document.body, 'Escape');
+    await settle();
+    selectIn('a0', '8080');
+    document.dispatchEvent(new Event('selectionchange'));
+    await eventually(() => expect(actions()).toHaveLength(2));
   });
 
   it('offers nothing for the user\'s own message, or for a reply shown in another panel', async () => {
@@ -474,9 +714,13 @@ describe('selecting text in a reply', () => {
     mouseup(selectIn('a0', '8080'));
     await vi.advanceTimersByTimeAsync(1000);
     expect(actions()).toHaveLength(2);
+    press(document.body, 'Escape');
     document.body.append(panel);
     selectIn(panel, 'listens on 8080');
     document.dispatchEvent(new Event('selectionchange'));
+    document.dispatchEvent(new MouseEvent('pointerup', { button: 0 }));
+    await vi.advanceTimersByTimeAsync(20);
+    expect(actions()).toEqual([]);
     await vi.advanceTimersByTimeAsync(1000);
     panel.remove();
     expect(actions()).toEqual([]);
@@ -542,6 +786,83 @@ describe('looking back while the conversation goes on', () => {
     await settle();
     getByRole(screen.getByRole('dialog'), 'button', { name: containing(msg('common.confirm')) }).click();
     await eventually(() => expect(layout.messageInView()).toContain('Restarted.'));
+  });
+
+  it('stays where the user went with the keyboard when the next message comes in, but not for keys pressed in a menu', async () => {
+    const rig = await openConversation({ turns: [turnOf(0, [reply('a0', 'It started earlier.')]), exchange(1, 'Move it to 9090', 'Moved to 9090.'), exchange(2, 'Thanks', 'You are welcome.')] });
+    const layout = stackMessages(rig.host);
+    const question = () => document.querySelector(`nav[aria-label="${msg('conversation.toc')}"] [aria-current]`)?.getAttribute('aria-label');
+    layout.scrollTo(4.4);
+    await settle();
+    const menu = button(msg('composer.addMenu'));
+    menu.click();
+    await settle();
+    press(document.body, 'ArrowUp');
+    menu.click();
+    await settle();
+    rig.startTurn(3, [userMessage('u3', 'Restart it')]);
+    await eventually(() => expect(layout.messageInView()).toContain('Restart it'));
+
+    press(document.body, 'PageUp');
+    rig.frame({ type: 'item.started', turn_id: 't3', item: reply('a3', 'Restarted.') });
+    await eventually(() => expect(shown()).toContain('a3'));
+    await settle();
+    expect(layout.messageInView()).toContain('Restart it');
+    layout.scrollTo(0);
+    await settle();
+    expect(layout.messageInView()).toContain('It started earlier.');
+    expect(question()).toBe('Move it to 9090');
+  });
+
+  it('keeps every message of a selection when the user scrolls far away from it in a long conversation', async () => {
+    const rig = await openConversation({ turns: Array.from({ length: 30 }, (_, index) => exchange(index, `Question ${index}.`, `Answer ${index}.`)) });
+    const layout = stackMessages(rig.host);
+    const wheel = (deltaY: number) => layout.pane.dispatchEvent(new WheelEvent('wheel', { deltaY, bubbles: true }));
+    wheel(-60_000);
+    layout.scrollTo(1.2);
+    await eventually(() => expect(shown()).toHaveLength(5));
+    const nearby = shown();
+    const selected = nearby.slice(0, 3);
+    const textIn = (id: string) => messageOf(id).querySelector('[data-turn-id]')!;
+    const range = document.createRange();
+    range.setStartBefore(textIn(selected[0]!));
+    range.setEndAfter(textIn(selected[2]!));
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(range);
+    document.dispatchEvent(new Event('selectionchange'));
+    await settle();
+    wheel(60_000);
+    layout.scrollTo(12);
+    await eventually(() => expect(shown()).not.toEqual(nearby));
+    expect(layout.messageInView()).toMatch(/Question|Answer/);
+    expect(shown()).toEqual(expect.arrayContaining(selected));
+    const words = window.getSelection()!.toString();
+    for (const id of selected) expect(words).toContain(`${id.startsWith('u') ? 'Question' : 'Answer'} ${id.slice(1)}.`);
+  });
+
+  it('shows text right away when a quick swipe on a phone moves three screens in a long conversation', async () => {
+    const rig = await openConversation({ turns: Array.from({ length: 30 }, (_, index) => exchange(index, `Question ${index}.`, `Answer ${index}.`)), props: { mobile: true } });
+    const layout = stackMessages(rig.host);
+    layout.pane.dispatchEvent(new WheelEvent('wheel', { deltaY: -60_000, bubbles: true }));
+    layout.scrollTo(12);
+    await settle();
+    const start = layout.pane.scrollTop;
+    expect(layout.messageInView()).toMatch(/Question|Answer/);
+    layout.pane.scrollTop = start - 3 * layout.pane.clientHeight;
+    expect(layout.messageInView()).toMatch(/Question|Answer/);
+    layout.pane.scrollTop = start + 3 * layout.pane.clientHeight;
+    expect(layout.messageInView()).toMatch(/Question|Answer/);
+  });
+
+  it('goes to the latest message at once when the user has asked for less motion', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(prefers-reduced-motion: reduce)', addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+    const rig = await openConversation({ turns: talk });
+    const layout = stackMessages(rig.host);
+    layout.scrollTo(3.4);
+    layout.scrollTo(0);
+    const latest = await eventually(() => button(msg('conversation.jumpToLatestAria')));
+    latest.click();
+    expect(layout.messageInView()).toContain('Moved to 9090.');
   });
 
   it('lists the files that the reply changed in this conversation', async () => {
