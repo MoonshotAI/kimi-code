@@ -22,15 +22,15 @@ export class WireWindow {
     return this.retired;
   }
 
-  async *blocks(storage: IFileSystemStorageService, scope: string, spans: WireSpans, signal?: AbortSignal) {
+  async *blocks(storage: IFileSystemStorageService, scope: string, spans: WireSpans, signal?: AbortSignal, include?: (line: number) => boolean) {
     let first = 1;
     while (first <= this.retired) {
       signal?.throwIfAborted();
       const head = spans.at(first);
-      if (!head) { first++; continue; }
+      if (!head || (include && !include(first))) { first++; continue; }
       let end = head.end;
       let last = first;
-      while (last < this.retired) {
+      while (last < this.retired && (!include || include(last + 1))) {
         const span = spans.at(last + 1);
         if (span && span.end - head.start > 2 * 1024 ** 2) break;
         if (span) end = span.end;

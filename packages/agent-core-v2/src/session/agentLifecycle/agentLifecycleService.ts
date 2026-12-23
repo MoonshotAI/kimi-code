@@ -280,7 +280,8 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
         await wire.seal();
         await wire.open();
       };
-      if (this.bootstrap.args.surface === 'web' && this.instantiation.invokeFunction(accessor => accessor.get(IFlagService).enabled('rc_cold_history'))) {
+      const coldHistory = this.instantiation.invokeFunction(accessor => accessor.get(IFlagService).enabled('rc_cold_history'));
+      if (coldHistory && this.bootstrap.args.surface === 'web') {
         const controller = new AbortController();
         this.opening.set(agentId, controller);
         try {

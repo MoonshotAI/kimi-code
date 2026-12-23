@@ -169,6 +169,28 @@ it('pairs a legacy steer and its message across a block boundary and preserves s
   expect(await read()).toStrictEqual(switched);
 });
 
+it('streams the surviving branch without reading the removed tool payload into memory', async () => {
+  const { wire, storage } = await session();
+  wire.appendRecord({ type: 'turn.prompt', turnId: 1, promptId: 'keep', origin: { kind: 'user' }, input: [] });
+  wire.appendRecord({ type: 'turn.prompt', turnId: 2, promptId: 'drop', origin: { kind: 'user' }, input: [] });
+  wire.appendRecord({ type: 'task.example', text: 'x'.repeat(3 * 1024 ** 2) });
+  await wire.switchBranch({ turns: 1 });
+  for (let i = 0; i < 120; i++) wire.appendRecord({ type: 'task.example', text: `tail-${i}` });
+  await wire.flush();
+  const expected = wire.readRestorableChain();
+  const view = wire.spanView()!;
+  const removed = view.get(263)!;
+  expect(wire.confirmPublished({ view, throughSeq: wire.lineCount() })).toBe(384);
+  const read = storage.readStream.bind(storage);
+  storage.readStream = async function* (scope, key, range) {
+    if (!range || (range.start < removed.end && range.end >= removed.start)) throw new Error('read removed body');
+    yield* read(scope, key, range);
+  };
+  const result = [];
+  for await (const { record } of wire.stream('restorable')) result.push(record);
+  expect(result).toStrictEqual(expected);
+});
+
 it('accepts the first synchronous usage event after retirement without reading the prefix', async () => {
   const { wire, view, total, dispatcher, usage } = await session(false);
   expect(wire.confirmPublished({ view, throughSeq: 260 }, 260)).toBe(256);

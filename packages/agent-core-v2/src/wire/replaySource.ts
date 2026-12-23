@@ -31,6 +31,8 @@ export class ReplayIndex {
   private usage: WireRecord[] | undefined = [];
   readonly delivered = new Set<string>();
   hasSteer = false;
+  readonly prompts = new Map<number, string | undefined>();
+  readonly injections = new Map<number, string | undefined>();
 
   constructor(private readonly agentId: string) {}
 
@@ -38,15 +40,23 @@ export class ReplayIndex {
     this.usage = undefined;
   }
 
-  append(record: WireRecord): void {
+  append(record: WireRecord, line: number): void {
     if (record.type === 'turn.steer') this.hasSteer = true;
+    if (record.type === 'turn.prompt') {
+      const id = record['promptId'];
+      this.prompts.set(line, typeof id === 'string' ? id : undefined);
+    }
     if (record.type === 'usage.record' && this.usage) {
       if (this.usage.length >= 1024) this.releaseUsage();
       else this.usage.push(record);
     }
     if (record.type !== 'context.append_message') return;
+    const message = record['message'] as ContextMessage | undefined;
+    const origin = message?.origin;
+    if (origin?.kind === 'injection' && typeof message?.role === 'string' && Array.isArray(message.content)) {
+      this.injections.set(line, origin.ownerPromptId);
+    }
     if (record['agentId'] !== undefined && record['agentId'] !== this.agentId) return;
-    const origin = (record['message'] as ContextMessage | undefined)?.origin;
     if (origin?.kind === 'task') this.delivered.add(`${origin.taskId}\0${origin.status}\0${origin.notificationId}`);
   }
 

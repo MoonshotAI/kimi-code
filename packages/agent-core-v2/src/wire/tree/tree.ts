@@ -105,9 +105,9 @@ export function parseTree(entries: readonly WireLine[], lastLine: number): WireT
   };
 }
 
-export function activeChain(entries: readonly WireLine[], tree: WireTree): WireLine[] {
+export function activeRanges(tree: WireTree) {
   const segments = new Map(tree.segments.map((segment) => [segment.branch, segment]));
-  const out: WireLine[] = [];
+  const ranges: { floor: number; ceil: number }[] = [];
   const visited = new Set<string>();
   const walk = (branch: string, upto: number | undefined): void => {
     if (visited.has(branch)) {
@@ -121,12 +121,20 @@ export function activeChain(entries: readonly WireLine[], tree: WireTree): WireL
     if (segment.edge !== undefined) walk(segment.edge.base.branch, segment.edge.base.line);
     const floor = segment.edge === undefined ? 1 : segment.edge.line + 1;
     const ceil = upto ?? segment.toLine;
+    ranges.push({ floor, ceil });
+  };
+  walk(tree.activeBranch, undefined);
+  return ranges;
+}
+
+export function activeChain(entries: readonly WireLine[], tree: WireTree): WireLine[] {
+  const out: WireLine[] = [];
+  for (const { floor, ceil } of activeRanges(tree)) {
     for (const entry of entries) {
       if (entry.record.type === AGENT_SWITCHED_TYPE) continue;
       if (entry.line < floor || entry.line > ceil) continue;
       out.push(entry);
     }
-  };
-  walk(tree.activeBranch, undefined);
+  }
   return out;
 }
