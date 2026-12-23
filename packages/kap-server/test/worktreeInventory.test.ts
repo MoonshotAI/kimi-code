@@ -360,7 +360,7 @@ describe('server-v2 worktree inventory', () => {
 
     expect(inspected.data).toEqual({
       items: [{ path: healthy, branch: 'inspect-healthy', uncommitted_files: 1, unpushed_commits: 0, sessions: [] }],
-      errors: { [broken]: { code: ErrorCode.FS_GIT_UNAVAILABLE, msg: expect.stringContaining(`of ${broken}.`) } },
+      errors: { [broken]: { code: ErrorCode.FS_GIT_UNAVAILABLE, msg: expect.stringContaining(`of ${slashPathOf(broken)}.`) } },
     });
   });
 
