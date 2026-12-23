@@ -17,16 +17,18 @@ import { pageView, type PageView } from '#/tui/utils/paging';
 import {
   blankRow,
   choiceLine,
+  type ChoiceLine,
   ElementDialog,
   indented,
+  multiLine,
   PointerPressTracker,
   ruledFrame,
   showChoice,
   showText,
   singleLine,
   wrappedText,
-  type ChoiceLine,
 } from './dialog-elements';
+import { hintRows, KeyHints } from './key-hints';
 
 export type TrustPromptChoice = 'trust' | 'distrust';
 
@@ -53,6 +55,7 @@ const HEADER_ROWS = 4;
 type DisclosureRow = { readonly text: string; readonly indent: number; readonly tone: ColorToken } | undefined;
 
 interface Paging {
+  readonly headerRows: number;
   readonly canConfirm: boolean;
   readonly bodyRows: number;
   readonly pageSize: number;
@@ -64,6 +67,7 @@ interface PromptElements {
   readonly title: Box;
   readonly enlarge: Box;
   readonly full: Box;
+  readonly hint: Box;
   readonly body: ScrollView;
   readonly content: Box;
   readonly spacer: Box;
@@ -86,7 +90,7 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
     super();
   }
 
-  consumeLayoutChange(): boolean {
+  override consumeLayoutChange(): boolean {
     const elements = this.elements;
     if (elements?.root.isConnected !== true) return false;
     const previous = this.laidOut;
@@ -192,12 +196,13 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
     return Math.max(0, Math.floor(this.opts.getAvailableRows?.() ?? Infinity));
   }
 
-  private pagingFor(bodyRows: number, footerRows: number): Paging {
+  private pagingFor(bodyRows: number, footerRows: number, headerRows = HEADER_ROWS): Paging {
     const availableRows = this.availableRows();
-    const needsPaging = HEADER_ROWS + bodyRows + footerRows > availableRows;
-    const pageSize = needsPaging ? availableRows - HEADER_ROWS - footerRows - 1 : bodyRows;
+    const needsPaging = headerRows + bodyRows + footerRows > availableRows;
+    const pageSize = needsPaging ? availableRows - headerRows - footerRows - 1 : bodyRows;
     return {
-      canConfirm: HEADER_ROWS + footerRows + 2 <= availableRows,
+      headerRows,
+      canConfirm: headerRows + footerRows + 2 <= availableRows,
       bodyRows,
       pageSize,
       page: pageView(bodyRows, this.disclosureIndex, pageSize),
@@ -207,7 +212,10 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
   private shownPaging(): Paging | undefined {
     if (this.elements?.root.isConnected !== true || this.laidOut === undefined) return undefined;
     const { width, bodyRows } = this.laidOut;
-    return this.pagingFor(bodyRows, this.footerNoteLines(width).length + 1 + OPTIONS.length + 1);
+    const footerRows = this.footerNoteLines(width).length + 1 + OPTIONS.length + 1;
+    const freeRows = this.availableRows() - HEADER_ROWS - footerRows - 2;
+    const moreHintRows = Math.max(0, Math.min(freeRows, hintRows(HINT, width - 1) - 1));
+    return this.pagingFor(bodyRows, footerRows, HEADER_ROWS + moreHintRows);
   }
 
   private confirmable(): boolean {
@@ -309,14 +317,15 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
     );
     const spacer = new Box();
     const body = new ScrollView();
-    body.style.scrollbarWidth = 'none';
+    body.style.overflowY = 'hidden';
     body.append(content, spacer);
     const pageNote = singleLine('', { color: themeColor('textMuted') });
     const options = OPTIONS.map(({ label }) => choiceLine(label));
     const full = new Box();
+    const hint = new KeyHints('textMuted', { paddingLeft: 1 }, HINT).element;
     const pageRow = indented(1, pageNote);
     full.append(
-      indented(1, singleLine(HINT, { color: themeColor('textMuted') })),
+      hint,
       blankRow(),
       body,
       pageRow,
@@ -327,8 +336,9 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
     const elements: PromptElements = {
       root: ruledFrame(),
       title: indented(1, singleLine(TITLE, { color: themeColor('primary'), bold: true })),
-      enlarge: indented(1, singleLine(ENLARGE)),
+      enlarge: indented(1, multiLine(ENLARGE)),
       full,
+      hint,
       body,
       content,
       spacer,
@@ -367,6 +377,7 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
     elements.full.hidden = !canConfirm;
     const paged = paging !== undefined && paging.page.pageCount > 1;
     if (paging !== undefined && canConfirm) {
+      elements.hint.style.height = paging.headerRows - HEADER_ROWS + 1;
       this.disclosureIndex = paging.page.start;
       this.disclosurePageSize = paging.pageSize;
     }

@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join as nativeJoin } from 'node:path';
 import { join } from 'pathe';
@@ -52,6 +52,23 @@ describe('HostFileSystem streamed writes', () => {
 
     expect((await fs.stat(path)).size).toBe(0);
     await expect(fs.readBytes(path)).resolves.toEqual(new Uint8Array(0));
+  });
+});
+
+describe.skipIf(process.platform === 'win32')('HostFileSystem file permissions', () => {
+  it.each([
+    ['writeText', (path: string) => fs.writeText(path, 'new')],
+    ['writeBytes', (path: string) => fs.writeBytes(path, new Uint8Array([110, 101, 119]))],
+    ['appendText', (path: string) => fs.appendText(path, 'new')],
+  ])('%s keeps an executable file executable', async (_, write) => {
+    const path = join(dir, 'run.sh');
+    await writeFile(path, 'old');
+    await chmod(path, 0o755);
+
+    await write(path);
+
+    await expect(fs.readText(path)).resolves.toContain('new');
+    expect((await stat(path)).mode & 0o777).toBe(0o755);
   });
 });
 

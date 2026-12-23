@@ -1,19 +1,39 @@
 import { elementAt, type TuiDocument, topLayerRects } from "./document.ts";
 import {
 	bordersOf,
+	canFocusElement,
 	dispatchEvent,
 	type Element,
 	EMPTY_RECT,
+	giveFocus,
 	layoutSymbol,
+	nearestTopLayerOf,
 	type Rect,
 	ScrollView,
 	scrollMetricsSymbol,
+	takeSelection,
 } from "./element.ts";
 import { type PointerButton, type PointerEventInit, TuiCancelEvent, TuiPointerEvent, TuiWheelEvent } from "./events.ts";
 import { Dialog } from "./dialog.ts";
 import { scrollViewComponentOf } from "./legacy-bridge.ts";
 import { Popover } from "./popover.ts";
-import { type ScrollAxis, type ScrollbarGeometry, scrollbarGeometry, scrollForThumb } from "./scrollbar.ts";
+import {
+	isScrollableElement,
+	type ScrollableElement,
+	type ScrollAxis,
+	type ScrollbarGeometry,
+	scrollbarGeometry,
+	scrollForThumb,
+} from "./scrollbar.ts";
+import {
+	pointerDragSymbol,
+	pointerPressSymbol,
+	pointerReleaseSymbol,
+	TextArea,
+	TextControl,
+	userScrollSymbol,
+	wheelScrollSymbol,
+} from "./text-control.ts";
 
 /** A pointer event as the host reads it from the terminal, at a cell of the document. */
 export interface PointerInput {
@@ -75,7 +95,7 @@ function hitWithin(element: Element, rect: Rect, x: number, y: number): Element 
 	let over = hit;
 	// A view draws its bars after all that is inside it, so the outermost thumb on the cell is on top.
 	for (let at: Element | null = hit; at; at = at === element ? null : at.parent) {
-		if (at instanceof ScrollView && thumbCovers(at, x, y)) over = at;
+		if ((at instanceof ScrollView || at instanceof TextArea) && thumbCovers(at, x, y)) over = at;
 	}
 	return over;
 }
@@ -84,14 +104,14 @@ function hitWithin(element: Element, rect: Rect, x: number, y: number): Element 
  * Whether the view's thin bar along `axis` draws its thumb, and no track, over its last column or row, as it has no
  * border on that side.
  */
-function thumbOverContent(view: ScrollView, axis: ScrollAxis): boolean {
+function thumbOverContent(view: ScrollableElement, axis: ScrollAxis): boolean {
 	const { style } = view[layoutSymbol];
 	const borders = bordersOf(style);
 	return style.scrollbarWidth === "thin" && (axis === "x" ? borders.bottom : borders.right) === 0;
 }
 
 /** Whether a thumb the view draws over its content is on the cell. */
-function thumbCovers(view: ScrollView, x: number, y: number): boolean {
+function thumbCovers(view: ScrollableElement, x: number, y: number): boolean {
 	const rect = view.getBoundingClientRect();
 	return SCROLL_AXES.some((axis) => {
 		const geometry = thumbOverContent(view, axis) ? scrollbarGeometry(view, rect, axis) : undefined;
@@ -116,6 +136,42 @@ function contains(rect: Rect, x: number, y: number): boolean {
  * the elements under it, or undefined where the host draws nothing that takes the pointer.
  */
 export type PointerCover = (x: number, y: number) => Element | undefined;
+
+/** Counts the presses or clicks that follow each other on an element at one place: 1, 2, 3 and then 1 again. */
+class ClickCounter {
+	private last:
+		| {
+				readonly target: Element;
+				readonly time: number;
+				readonly x: number;
+				readonly y: number;
+				readonly count: number;
+		  }
+		| undefined;
+
+	count(target: Element, input: PointerInput): number {
+		const now = Date.now();
+		const { last } = this;
+		const repeated =
+			last !== undefined &&
+			last.target === target &&
+			now - last.time <= DOUBLE_CLICK_MS &&
+			last.y === input.y &&
+			Math.abs(last.x - input.x) <= 1;
+		const count = repeated ? (last.count % 3) + 1 : 1;
+		this.last = { target, time: now, x: input.x, y: input.y, count };
+		return count;
+	}
+
+	forget(): void {
+		this.last = undefined;
+	}
+
+	/** Lets go of an element that left the document. */
+	forgetRemoved(): void {
+		if (this.last && !this.last.target.isConnected) this.forget();
+	}
+}
 
 /**
  * The pointer of a document: it sends pointer events to elements, keeps track of the element under the pointer, and
@@ -154,16 +210,10 @@ export class DocumentPointer {
 				readonly cancelled: boolean;
 		  }
 		| undefined;
-	private dragged: { readonly view: ScrollView; readonly axis: ScrollAxis; readonly grabOffset: number } | undefined;
-	private lastClick:
-		| {
-				readonly target: Element;
-				readonly time: number;
-				readonly x: number;
-				readonly y: number;
-				readonly count: number;
-		  }
-		| undefined;
+	private dragged: { readonly view: ScrollableElement; readonly axis: ScrollAxis; readonly grabOffset: number } | undefined;
+	private editing: TextControl | undefined;
+	private readonly presses = new ClickCounter();
+	private readonly clicks = new ClickCounter();
 	private cancelledClick = false;
 
 	/** `cover` tells what the host draws over the rest of the document, which takes the pointer there first. */
@@ -175,6 +225,11 @@ export class DocumentPointer {
 	/** Whether a listener cancelled the click the last event sent, so the host opens no link and clicks no component. */
 	get clickCancelled(): boolean {
 		return this.cancelledClick;
+	}
+
+	/** Whether a listener cancelled the pointerdown of the active press. */
+	get pressCancelled(): boolean {
+		return this.pressed?.cancelled === true;
 	}
 
 	/**
@@ -220,6 +275,25 @@ export class DocumentPointer {
 					break;
 				}
 				const outside = layer !== undefined && onBackdrop(layer, input);
+				if (allowed && input.button === "left" && !outside) {
+					focusOnPress(this.document, target, layer);
+					if (target instanceof TextControl) {
+						takeSelection(this.document.root, target);
+						const count = this.presses.count(target, input);
+						target[pointerPressSymbol](input.x, input.y, input.shift, count);
+						this.editing = target;
+						this.pressed = {
+							target,
+							layer,
+							button: "left",
+							onBackdrop: false,
+							selects: false,
+							cancelled: true,
+						};
+						route = "document";
+						break;
+					}
+				}
 				const selects = allowed && input.button === "left" && layer instanceof Dialog;
 				this.pressed = { target, layer, button: input.button, onBackdrop: outside, selects, cancelled: !allowed };
 				if (selects) route = "selection";
@@ -243,6 +317,8 @@ export class DocumentPointer {
 				else if (layer || deltaX !== 0) {
 					scrollByWheel(this.document, target, layer, deltaX, deltaY);
 					route = "document";
+				} else if (scrollNativeVerticalInFlow(this.document, target, deltaY)) {
+					route = "document";
 				}
 				break;
 			}
@@ -256,7 +332,8 @@ export class DocumentPointer {
 	 * last once it left the document, which a next click can no longer be on.
 	 */
 	afterFrame(): void {
-		if (this.lastClick && !this.lastClick.target.isConnected) this.lastClick = undefined;
+		this.clicks.forgetRemoved();
+		this.presses.forgetRemoved();
 		this.updateHover();
 	}
 
@@ -323,9 +400,15 @@ export class DocumentPointer {
 		const over = hit?.element.isConnected ? hit.element : this.document.root;
 		const init = this.init(input);
 		if (!ends) {
+			if (this.editing?.isConnected && (input.type === "drag" || input.type === "move")) {
+				this.editing[pointerDragSymbol](input.x, input.y);
+				// As with a selection of the page, a press after a drag starts counting clicks again.
+				this.presses.forget();
+			}
 			dispatchEvent(over, new TuiPointerEvent("pointermove", init, { cancelable: true }), true);
 			return route;
 		}
+		if (this.editing?.isConnected) this.editing[pointerReleaseSymbol]();
 		dispatchEvent(over, new TuiPointerEvent("pointerup", init, { cancelable: true }), true);
 		this.endGesture();
 		// As in a browser, a dialog that closes on a click outside it closes when the press and the release were both on
@@ -339,7 +422,7 @@ export class DocumentPointer {
 		const target =
 			pressed.button === "left" && pressed.target.isConnected ? commonAncestor(pressed.target, over) : undefined;
 		if (target) {
-			const detail = this.clickCount(target, input);
+			const detail = this.clicks.count(target, input);
 			const click = new TuiPointerEvent("click", { ...init, detail }, { cancelable: true });
 			this.cancelledClick = !dispatchEvent(target, click, true);
 		}
@@ -351,7 +434,9 @@ export class DocumentPointer {
 	}
 
 	private startScrollbarDrag(target: Element, input: PointerInput): boolean {
-		if (input.button !== "left" || !(target instanceof ScrollView)) return false;
+		if (input.button !== "left" || !(target instanceof ScrollView || target instanceof TextArea) || !isScrollableElement(target)) {
+			return false;
+		}
 		const rect = target.getBoundingClientRect();
 		for (const axis of SCROLL_AXES) {
 			const geometry = scrollbarGeometry(target, rect, axis);
@@ -374,6 +459,7 @@ export class DocumentPointer {
 		const geometry = scrollbarGeometry(view, view.getBoundingClientRect(), axis);
 		if (!geometry) return;
 		if (axis === "x") view.scrollLeft = scrollForThumb(geometry, x, grabOffset);
+		else if (view instanceof TextArea) view[userScrollSymbol](scrollForThumb(geometry, y, grabOffset));
 		else view.scrollTop = scrollForThumb(geometry, y, grabOffset);
 	}
 
@@ -383,6 +469,7 @@ export class DocumentPointer {
 			this.document.root[layoutSymbol].extras?.host?.requestRender();
 		}
 		this.dragged = undefined;
+		this.editing = undefined;
 		this.pressed = undefined;
 	}
 
@@ -397,20 +484,6 @@ export class DocumentPointer {
 			if (!element.closeOnOutsideClick) continue;
 			if (dispatchEvent(element, new TuiCancelEvent("outside"), false)) element.close();
 		}
-	}
-
-	private clickCount(target: Element, input: PointerInput): number {
-		const now = Date.now();
-		const last = this.lastClick;
-		const repeated =
-			last !== undefined &&
-			last.target === target &&
-			now - last.time <= DOUBLE_CLICK_MS &&
-			last.y === input.y &&
-			Math.abs(last.x - input.x) <= 1;
-		const count = repeated ? (last.count % 3) + 1 : 1;
-		this.lastClick = { target, time: now, x: input.x, y: input.y, count };
-		return count;
 	}
 
 	private init(input: PointerInput): PointerEventInit {
@@ -480,7 +553,10 @@ export function scrollByWheel(
 ): boolean {
 	const page = document.scrollingElement;
 	for (let element: Element | null = target; element; element = element.parent) {
-		if (element instanceof ScrollView) {
+		if (element instanceof TextArea) {
+			if (deltaX === 0 && element[wheelScrollSymbol](deltaY)) return true;
+			if (element.style.overscrollBehavior === "contain") return false;
+		} else if (element instanceof ScrollView) {
 			if (scrollOnce(element, deltaX, deltaY)) return true;
 			if (element === page) return false;
 			const contains = element.style.overscrollBehavior === "contain";
@@ -492,6 +568,24 @@ export function scrollByWheel(
 	// still, even from a popover shown over the dialog.
 	if (!page || topLayerRects(document).some((rect) => rect.modal)) return false;
 	return scrollOnce(page, deltaX, deltaY);
+}
+
+/** Handles vertical wheel over native TextArea or non-bridged DOM ScrollViews outside the top layer. */
+function scrollNativeVerticalInFlow(document: TuiDocument, target: Element, deltaY: number): boolean {
+	const page = document.scrollingElement;
+	for (let element: Element | null = target; element; element = element.parent) {
+		if (element instanceof TextArea) {
+			if (element[wheelScrollSymbol](deltaY)) return true;
+			if (element.style.overscrollBehavior === "contain") return true;
+		} else if (element instanceof ScrollView && !scrollViewComponentOf(element)) {
+			if (scrollOnce(element, 0, deltaY)) return true;
+			if (element === page || element.style.overscrollBehavior === "contain") return true;
+		} else if (element === page) {
+			return false;
+		}
+	}
+	if (!page || scrollViewComponentOf(page) || topLayerRects(document).some((rect) => rect.modal)) return false;
+	return scrollOnce(page, 0, deltaY);
 }
 
 /** Scrolls the view by as much of a turn of the wheel as it can, and returns whether it scrolled. */
@@ -518,4 +612,20 @@ function clamp(scroll: number, max: number): number {
 /** Whether the pointer is outside `layer`, on its backdrop, when the layer is a dialog. */
 function onBackdrop(layer: Element, input: PointerInput): boolean {
 	return layer instanceof Dialog && !contains(layer[layoutSymbol].rect, input.x, input.y);
+}
+
+/**
+ * Focuses the nearest focusable ancestor on a left press, and as in a browser scrolls nothing to it. Unlike a browser,
+ * pressing non-focusable display content keeps the current activeElement so terminal users can continue typing after
+ * scrolling or selecting output.
+ */
+function focusOnPress(document: TuiDocument, target: Element, layer: Element | undefined): void {
+	const current = document.activeElement;
+	const currentLayer = current ? nearestTopLayerOf(current) : undefined;
+	for (let element: Element | null = target; element; element = element === layer ? null : element.parent) {
+		if (!canFocusElement(element)) continue;
+		if (element instanceof Dialog && currentLayer === element) return;
+		giveFocus(element);
+		return;
+	}
 }

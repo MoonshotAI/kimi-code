@@ -185,6 +185,7 @@ describe('WsConnectionV1 control frames', () => {
 
     socket.emit('message', JSON.stringify({ type: 'client_hello', id: 'hello', payload: { client_id: 'c1' } }));
     socket.emit('message', JSON.stringify({ type: 'subscribe_v2', id: 'old', payload: { session_id: 's1' } }));
+    socket.emit('message', '{ not json');
     socket.emit('message', command('subscribe', { session_id: 's1' }, 'sub'));
     await vi.waitFor(() => expect(responses(socket)).toHaveLength(1));
 

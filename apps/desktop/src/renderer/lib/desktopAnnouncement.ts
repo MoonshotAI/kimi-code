@@ -2,7 +2,7 @@ import type {
   DesktopAnnouncement,
   DesktopAnnouncementButton,
   DesktopAnnouncementText,
-} from '@moonshot-ai/app-core/api';
+} from '../core/api';
 
 const MEDIA_PRELOAD_TIMEOUT_MS = 10_000;
 const SUPPORTED_ACTIONS = new Set(['link', 'close']);

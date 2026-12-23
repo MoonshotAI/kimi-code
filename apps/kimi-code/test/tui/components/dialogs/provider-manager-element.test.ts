@@ -156,19 +156,22 @@ describe('ProviderManagerComponent on the new host', () => {
     });
   });
 
-  it('ends a cut row with one …, where the lines ended it with ...', async () => {
+  it('wraps the hint, where the lines cut it', async () => {
     const shown = await Promise.all(
       [false, true].map(async (asElements) => {
         const panel = manager(PROVIDERS, vi.fn());
         const screen = await showOnDomHost(asElements ? panel : asLines(panel), { width: 30 });
         try {
-          return screen.vt.getViewport().find((row) => row.includes('navigate'))?.trimEnd();
+          return screen.vt
+            .getViewport()
+            .filter((row) => /navigate|Esc cancel/.test(row))
+            .map((row) => row.trimEnd());
         } finally {
           screen.state.ui.stop();
         }
       }),
     );
-    expect(shown).toEqual(['  ↑↓ navigate · D delete ·...', '  ↑↓ navigate · D delete · E…']);
+    expect(shown).toEqual([['  ↑↓ navigate · D delete ·...'], ['  ↑↓ navigate · D delete ·', '  Esc cancel']]);
   });
 
   it('copies the platforms and their addresses without the pointer, the current mark or the indentation', async () => {

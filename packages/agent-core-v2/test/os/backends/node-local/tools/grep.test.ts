@@ -28,6 +28,7 @@ import {
 import type { ExecutableTool as CoreExecutableTool } from '@moonshot-ai/core/tool/types';
 import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
 import {
+  prepareNativeTool,
   runNativeTool,
   type NativeToolRunResult,
   type TestNativeToolContext,
@@ -489,6 +490,15 @@ describe('GrepTool', () => {
     expect(toolContentString(countResult)).toBe(
       ['Found 2 total occurrences across 1 file.', '/extra/pkg/b.ts:2'].join('\n'),
     );
+  });
+
+  it('applies a permission rule to the pattern that the model searches for', async () => {
+    const tool = new GrepTool(createFakeKaos(), workspace);
+    const preparation = await prepareNativeTool(tool, { pattern: 'TODO: later' });
+    if (preparation === undefined) throw new TypeError('expected runnable preparation');
+
+    expect(preparation.prepared.matchesRule?.('TODO*')).toBe(true);
+    expect(preparation.prepared.matchesRule?.('FIXME*')).toBe(false);
   });
 
   it('returns an explicit non-sensitive message when ripgrep finds no matches', async () => {

@@ -371,6 +371,39 @@ describe('SkillManager files', () => {
     });
   });
 
+  it('says which skill or file cannot be shown', async () => {
+    const skillPath = await writeSkill(join(homeDir, 'skills'), 'review');
+    const skillDir = dirname(skillPath);
+    await mkdir(join(skillDir, 'references'));
+    await writeFile(join(skillDir, 'huge.md'), 'x'.repeat(2 * 1024 * 1024 + 1));
+    const manager = createManager();
+    const missingSkill = join(homeDir, 'skills', 'missing', 'SKILL.md');
+
+    await expect(manager.readFile({ path: skillPath }, 'references')).rejects.toMatchObject({
+      code: ErrorCodes.REQUEST_INVALID,
+      message: 'Skill file "references" is not a regular file',
+    });
+    await expect(manager.readFile({ path: skillPath }, 'huge.md')).rejects.toMatchObject({
+      code: ErrorCodes.REQUEST_INVALID,
+      message: 'Skill file "huge.md" is too large to preview',
+    });
+    await expect(manager.listFiles({ path: missingSkill })).rejects.toMatchObject({
+      code: ErrorCodes.SKILL_NOT_FOUND,
+      message: `Skill "${missingSkill}" was not found`,
+    });
+    await expect(manager.listFiles({ path: join(skillDir, 'huge.md') })).rejects.toMatchObject({
+      code: ErrorCodes.REQUEST_INVALID,
+    });
+    await expect(manager.readFile({ builtin: 'write-goal' }, 'notes.md')).rejects.toMatchObject({
+      code: ErrorCodes.SKILL_NOT_FOUND,
+      message: 'Built-in skill "write-goal" has no file "notes.md"',
+    });
+    await expect(manager.listFiles({ builtin: 'missing' })).rejects.toMatchObject({
+      code: ErrorCodes.SKILL_NOT_FOUND,
+      message: 'Built-in skill "missing" was not found',
+    });
+  });
+
   it('exposes a built-in skill as a single SKILL.md with frontmatter', async () => {
     const manager = createManager();
 
@@ -468,7 +501,7 @@ describe('SkillManager.delete', () => {
     expect(remaining.map((entry) => entry.scope)).toEqual(['project']);
   });
 
-  it.skipIf(process.platform === 'win32')('removes only the symlink when a skill directory is linked from elsewhere', async () => {
+  it('removes only the symlink when a skill directory is linked from elsewhere', async () => {
     const targetDir = join(root, 'shared-skills', 'linked');
     const targetPath = await writeSkill(join(root, 'shared-skills'), 'linked');
     const linkPath = join(homeDir, 'skills', 'linked');

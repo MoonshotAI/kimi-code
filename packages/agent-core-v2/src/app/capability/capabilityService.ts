@@ -1,4 +1,4 @@
-import { homedir } from 'node:os';
+import { homedir, release as osRelease } from 'node:os';
 import { Disposable } from '#/_base/di/lifecycle';
 import { Emitter, type Event } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
@@ -69,6 +69,7 @@ export class CapabilityService extends Disposable implements ICapabilityService 
       const ctx = {
         platform: process.platform,
         arch: process.arch,
+        osRelease: osRelease(),
         kimiHomeDir: bootstrap.homeDir,
         userHomeDir: homedir(),
         plugins,
@@ -90,6 +91,9 @@ export class CapabilityService extends Disposable implements ICapabilityService 
       displayName: entry.displayName,
       description: entry.description,
       supported: entry.supported,
+      ...(entry.supported || entry.unsupportedReason === undefined
+        ? {}
+        : { unsupportedReason: entry.unsupportedReason }),
     }));
   }
 
@@ -203,7 +207,22 @@ export class CapabilityService extends Disposable implements ICapabilityService 
     return entry;
   }
 
+  private unsupportedStatus(entry: CapabilityEntry): CapabilityStatus {
+    return {
+      id: entry.id,
+      pluginId: entry.pluginId,
+      displayName: entry.displayName,
+      description: entry.description,
+      install: this.installProgress.get(entry.id) ?? IDLE_PROGRESS,
+      supported: false,
+      ...(entry.unsupportedReason === undefined ? {} : { unsupportedReason: entry.unsupportedReason }),
+      state: 'unsupported',
+      steps: [],
+    };
+  }
+
   private async statusOf(entry: CapabilityEntry): Promise<CapabilityStatus> {
+    if (!entry.supported) return this.unsupportedStatus(entry);
     const install = this.installProgress.get(entry.id) ?? IDLE_PROGRESS;
     const base = {
       id: entry.id,
@@ -212,9 +231,6 @@ export class CapabilityService extends Disposable implements ICapabilityService 
       description: entry.description,
       install,
     };
-    if (!entry.supported) {
-      return { ...base, supported: false, state: 'unsupported', steps: [] };
-    }
     const detected = await entry.detect();
     const required = detected.steps.filter((step) => step.optional !== true);
     const requiredOk = required.length > 0 && required.every((step) => step.state === 'ok');
@@ -233,20 +249,15 @@ export class CapabilityService extends Disposable implements ICapabilityService 
     try {
       return await this.statusOf(entry);
     } catch (error) {
+      if (!entry.supported) return this.unsupportedStatus(entry);
       const install = this.installProgress.get(entry.id) ?? IDLE_PROGRESS;
       const detail = error instanceof Error ? error.message : String(error);
-      const base = {
+      return {
         id: entry.id,
         pluginId: entry.pluginId,
         displayName: entry.displayName,
         description: entry.description,
         install,
-      };
-      if (!entry.supported) {
-        return { ...base, supported: false, state: 'unsupported', steps: [] };
-      }
-      return {
-        ...base,
         supported: true,
         state: 'partial',
         steps: [{ id: 'detect', state: 'failed' as const, detail }],

@@ -12,6 +12,16 @@ export const RICH_FIRST_PROMPT = 'Read a.log.';
 export const RICH_FINAL_ANSWER = 'The goal is complete.';
 export const RICH_CONTINUE_PROMPT = 'Continue the released session.';
 export const RICH_CONTINUE_ANSWER = 'The released session continues.';
+export const TOOL_INTERACTIVE_FIRST_PROMPT = 'Run a background smoke task and wait for it.';
+export const TOOL_INTERACTIVE_FIRST_ANSWER = 'The background task finished.';
+export const TOOL_INTERACTIVE_APPROVAL_PROMPT = 'Run a command that needs manual approval.';
+export const TOOL_INTERACTIVE_APPROVAL_ANSWER = 'The manually approved command finished.';
+export const TOOL_INTERACTIVE_MID_PROMPT = 'Update notes, track todos and load the project skill.';
+export const TOOL_INTERACTIVE_MID_ANSWER = 'Notes, todos and skill updated.';
+export const TOOL_INTERACTIVE_PLAN_PROMPT = 'Draft a short plan and exit plan mode.';
+export const TOOL_INTERACTIVE_PLAN_ANSWER = 'The plan review finished.';
+export const TOOL_INTERACTIVE_LAST_PROMPT = 'Read the media file and check the workspace.';
+export const TOOL_INTERACTIVE_LAST_ANSWER = 'The media and workspace checks are done.';
 export const NEWER_RELEASE_SESSION_PROBLEM = 'This session requires a newer version of Kimi Code. Upgrade Kimi Code to the latest version to read this session.';
 
 const CORPUS_ROOT = join(import.meta.dirname, '../../corpus');
@@ -22,7 +32,7 @@ const DESCRIPTION_FILES = new Set(['README.md', 'manifest.json']);
 const EXPECTED_DIR = 'expected/';
 const WORK_DIR_KEY = /^sessions\/(wd_[^/]+)\//;
 
-export type CorpusRecipe = 'greeting' | 'rich' | 'interactive';
+export type CorpusRecipe = 'greeting' | 'rich' | 'interactive' | 'tools' | 'interactive-tools';
 
 export interface CorpusManifest {
   readonly writer: string;
@@ -85,8 +95,8 @@ export function recipeOf(corpus: ReleasedCorpus): CorpusRecipe {
   return corpus.manifest.recipe ?? 'greeting';
 }
 
-export function sha256(text: string): string {
-  return createHash('sha256').update(text).digest('hex');
+export function sha256(content: string | Uint8Array): string {
+  return createHash('sha256').update(content).digest('hex');
 }
 
 export async function corpusProblems(corpus: ReleasedCorpus): Promise<string[]> {
@@ -99,7 +109,7 @@ export async function corpusProblems(corpus: ReleasedCorpus): Promise<string[]> 
   for (const file of present) if (manifest.files[file] === undefined) problems.push(`${file} is not listed in the manifest`);
   for (const [file, digest] of Object.entries(manifest.files)) {
     if (!present.includes(file)) problems.push(`${file} is listed in the manifest but missing`);
-    else if (sha256(await readFile(join(corpus.dir, file), 'utf8')) !== digest) problems.push(`${file} no longer matches its manifest digest`);
+    else if (sha256(await readFile(join(corpus.dir, file))) !== digest) problems.push(`${file} no longer matches its manifest digest`);
   }
   if (!(await filesUnder(corpus.dir)).includes('README.md')) problems.push('README.md is missing');
   return problems;
@@ -109,8 +119,12 @@ export async function installCorpus(corpus: ReleasedCorpus, home: TestHome): Pro
   for (const file of Object.keys(corpus.manifest.files).filter((name) => !name.startsWith(EXPECTED_DIR))) {
     const target = installedCorpusPath(corpus, file, home);
     await mkdir(dirname(target), { recursive: true });
-    await writeFile(target, await installedCorpusText(corpus, file, home));
+    await writeFile(target, isBinaryCorpusFile(file) ? await readFile(join(corpus.dir, file)) : await installedCorpusText(corpus, file, home));
   }
+}
+
+export function isBinaryCorpusFile(file: string): boolean {
+  return ['blobs', 'media'].includes(file.split('/').at(-2) ?? '');
 }
 
 export function installedCorpusPath(corpus: ReleasedCorpus, file: string, home: TestHome): string {

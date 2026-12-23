@@ -21,13 +21,21 @@ import type {
 } from './types';
 
 export type InstallPluginInput =
-  | { readonly source: string }
+  | {
+      readonly source: string;
+      readonly grantPermissions?: boolean;
+      readonly trustLocalProcess?: boolean;
+      readonly rejectIfInstalled?: boolean;
+    }
   | {
       readonly marketplaceId: string;
       readonly expectedVersion?: string;
       readonly expectedSha256?: string;
       readonly marketplaceSource?: string;
       readonly migrateFrom?: string;
+      readonly grantPermissions?: boolean;
+      readonly trustLocalProcess?: boolean;
+      readonly rejectIfInstalled?: boolean;
     };
 
 export interface SetPluginEnabledInput {
@@ -41,8 +49,19 @@ export interface SetPluginMcpServerEnabledInput {
   readonly enabled: boolean;
 }
 
+export interface ReloadInstalledPluginInput {
+  readonly id: string;
+  readonly grantPermissions?: boolean;
+  readonly trustLocalProcess?: boolean;
+}
+
 export interface RemovePluginInput {
   readonly id: string;
+  readonly deleteData?: boolean;
+}
+
+export interface ListPluginsInput {
+  readonly locale?: string;
 }
 
 export interface GetPluginInfoInput {
@@ -50,18 +69,25 @@ export interface GetPluginInfoInput {
   readonly locale?: string;
 }
 
-export interface PreviewPluginInput {
-  readonly marketplaceId: string;
-  readonly expectedVersion?: string;
-  readonly expectedSha256?: string;
-  readonly locale?: string;
-}
+export type PreviewPluginInput =
+  | {
+      readonly marketplaceId: string;
+      readonly expectedVersion?: string;
+      readonly expectedSha256?: string;
+      readonly locale?: string;
+    }
+  | {
+      readonly source: string;
+      readonly locale?: string;
+    };
 
 export interface IPluginService {
   readonly _serviceBrand: undefined;
 
-  listPlugins(): Promise<readonly PluginSummary[]>;
+  listPlugins(input?: ListPluginsInput): Promise<readonly PluginSummary[]>;
+  pluginOrigin(id: string): 'marketplace' | 'custom' | undefined;
   installPlugin(input: InstallPluginInput): Promise<PluginSummary>;
+  reloadPlugin?(input: ReloadInstalledPluginInput): Promise<PluginSummary>;
   setPluginEnabled(input: SetPluginEnabledInput): Promise<void>;
   setPluginMcpServerEnabled(input: SetPluginMcpServerEnabledInput): Promise<void>;
   removePlugin(input: RemovePluginInput): Promise<void>;

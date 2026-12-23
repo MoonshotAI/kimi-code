@@ -24,8 +24,8 @@ const rules = [
     project: 'web',
     file: model,
     paths: [
-      'packages/app-components/src/settings/SecondaryModelPicker.vue',
-      'packages/app-components/src/settings/SecondaryModelSettings.vue',
+      'apps/desktop/src/renderer/features/settings/SecondaryModelPicker.vue',
+      'apps/desktop/src/renderer/features/settings/SecondaryModelSettings.vue',
     ],
   },
 ];

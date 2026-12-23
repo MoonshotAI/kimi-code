@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createApp, nextTick, type App } from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { createKimiI18n } from '../../src/renderer/i18n';
 import BrowserControlSurfaceView from '../../src/renderer/components/browser/BrowserControlSurface.vue';
 import { browserControlDialogLabels } from '../../src/renderer/lib/browserControlPresentation';
 import type { BrowserControlDialogs, BrowserControlSurface, BrowserControlSurfaceBridge } from '../../src/shared/browser-control';

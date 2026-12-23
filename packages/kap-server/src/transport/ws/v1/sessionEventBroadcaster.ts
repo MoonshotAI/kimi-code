@@ -28,6 +28,7 @@ import {
   ISessionIndex,
   ISessionManager,
   ISessionMetadata,
+  ISessionStateService,
   IProjectService,
   followSessionLifecycles,
   isVisibleToClient,
@@ -37,6 +38,7 @@ import {
   getLiveSessionById,
   missingConfiguredModelAlias,
   resumeSessionById,
+  sessionMetadataDataKey,
   interactions,
   toDisposable,
 } from '@moonshot-ai/agent-core-v2';
@@ -157,6 +159,16 @@ function releaseConversation(subscription: AgentSubscription): void {
   subscription.loading = undefined;
   subscription.conversation?.listener.dispose();
   subscription.conversation = undefined;
+}
+
+function isAgentRegistered(session: ISessionScopeHandle, agentId: string): boolean {
+  try {
+    const states: ISessionStateService | undefined = session.accessor.get(ISessionStateService);
+    if (!states?.has(sessionMetadataDataKey)) return false;
+    return states.get(sessionMetadataDataKey)?.agents?.[agentId] !== undefined;
+  } catch {
+    return false;
+  }
 }
 
 const AGENT_STATE_CONFIG_DOMAINS = new Set(['models', 'providers']);
@@ -568,6 +580,7 @@ export class SessionEventBroadcaster {
       },
       undefined,
       this.opts.logger,
+      (agentId) => isAgentRegistered(session, agentId),
     );
     state.tasks = tasks;
     state.agents = agentStates;
