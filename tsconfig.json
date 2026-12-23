@@ -37,7 +37,9 @@
     "apps/desktop/packages/*/src/**/*.ts",
     "apps/desktop/packages/*/src/**/*.tsx",
     "apps/desktop/packages/*/test/**/*.ts",
-    "apps/desktop/packages/*/test/**/*.tsx"
+    "apps/desktop/packages/*/test/**/*.tsx",
+    "apps/desktop/tests/renderer/features/**/*.ts",
+    "apps/desktop/tests/renderer/features/**/*.tsx"
   ],
   "exclude": [
     "node_modules",
