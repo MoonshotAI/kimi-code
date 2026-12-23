@@ -19,11 +19,13 @@ import { IEventDispatcher } from '#/state/eventDispatcher';
 
 import { stubFlag } from '../../../app/flag/stubs';
 import { StubConfigService } from '../../../stubs';
+import { createReminderStub } from '../../reminder/stubs';
 
 function assistantMessage(text: string): ContextMessage {
   return {
     role: 'assistant',
     content: [{ type: 'text', text }],
+    toolCalls: [],
   };
 }
 
@@ -69,14 +71,15 @@ describe('AgentPluginDevService reminder cadence and Node execution architecture
       removeActiveTool: () => {},
       addLoopHook: () => toDisposable(() => {}),
     } as unknown as IAgentLoopService);
-    ix.set(IAgentReminderService, {
-      _serviceBrand: undefined,
-      register: (_variant, provider) => {
-        registeredProvider = provider as ContextInjectionProvider;
-        return toDisposable(() => {});
-      },
-      notify: () => {},
-    } as unknown as IAgentReminderService);
+    ix.set(
+      IAgentReminderService,
+      createReminderStub({
+        register: (_variant, provider) => {
+          registeredProvider = provider as ContextInjectionProvider;
+          return toDisposable(() => {});
+        },
+      }),
+    );
     ix.set(IPluginService, { _serviceBrand: undefined } as unknown as IPluginService);
     ix.set(
       IPluginUiGovernanceService,
