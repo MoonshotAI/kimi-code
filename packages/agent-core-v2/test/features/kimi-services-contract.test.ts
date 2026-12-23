@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
   applyManagedKimiCodeConfig,
-  fetchChatTitle,
   fetchCompleteFeedbackUpload,
   fetchCreateFeedbackUploadUrl,
   fetchManagedAccountProfile,
@@ -13,13 +12,13 @@ import {
   fetchSubmitFeedback,
   fetchUpdateFeedback,
   kimiCodeFeedbackUrl,
-  kimiCodeToolsUrl,
   pollDeviceToken,
   refreshAccessToken,
   requestDeviceAuthorization,
   type ManagedKimiConfigShape,
   type OAuthFlowConfig,
 } from '@moonshot-ai/kimi-code-account';
+import { fetchChatTitle, kimiCodeToolsUrl } from '#/features/sessionTitle/titleClient';
 
 const ACCESS_TOKEN = 'contract-token';
 

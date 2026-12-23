@@ -117,7 +117,7 @@ export const ENGINE_HARNESS_IMPORTERS = new Map([
 ]);
 
 export const KIMI_CLIENT_PROTOCOL_TESTS = new Map([
-  ['packages/account/test/managed-tools.test.ts', 'the title client checks the exact tool body'],
+  ['packages/agent-core-v2/test/features/sessionTitle/titleClient.test.ts', 'the title client checks the exact tool body'],
   ['packages/account/test/managed-feedback.test.ts', 'the feedback client checks raw endpoints'],
   ['packages/account/test/managed-feedback-upload.test.ts', 'the upload client parses signed URL and part payloads'],
   ['packages/agent-core-v2/test/features/kimi-services-contract.test.ts', 'the managed clients check the testkit service protocol'],

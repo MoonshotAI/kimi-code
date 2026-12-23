@@ -183,13 +183,6 @@ export type {
   ManagedUsageResult,
 } from './managed-usage';
 
-export { fetchChatTitle, kimiCodeToolsUrl } from './managed-tools';
-export type {
-  FetchChatTitleError,
-  FetchChatTitleOk,
-  FetchChatTitleResult,
-} from './managed-tools';
-
 export {
   FEEDBACK_PRESIGN_TIMEOUT_MS,
   FEEDBACK_REQUEST_TIMEOUT_MS,

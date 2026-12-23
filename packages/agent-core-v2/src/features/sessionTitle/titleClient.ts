@@ -1,6 +1,5 @@
-import { readApiErrorMessage } from './api-error';
-import { kimiCodeBaseUrl } from './managed-usage';
-import { isRecord } from './utils';
+import { readApiErrorMessage, kimiCodeBaseUrl } from '@moonshot-ai/kimi-code-account';
+import { isPlainObject as isRecord } from '#/app/config/configPure';
 
 export interface FetchChatTitleOk {
   readonly kind: 'ok';
