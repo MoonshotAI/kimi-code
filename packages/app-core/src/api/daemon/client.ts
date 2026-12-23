@@ -314,6 +314,7 @@ import type {
   WirePluginInfo,
   WirePluginKvGet,
   WirePluginKvList,
+  WirePluginCustomMarketplacesResponse,
   WirePluginMarketplaceResponse,
   WirePluginMcpToolCallResponse,
   WirePluginNetFetchResponse,
@@ -461,9 +462,6 @@ export interface DaemonKimiWebApiOptions {
 export class DaemonKimiWebApi implements KimiWebApi {
   private readonly http: DaemonHttpClient;
   private readonly tracer: Tracer;
-  private pluginMarketplaceRequest:
-    | { readonly locale: string | undefined; readonly promise: Promise<WirePluginMarketplaceResponse> }
-    | undefined;
 
   constructor(private readonly opts: DaemonKimiWebApiOptions) {
     this.tracer = opts.tracer ?? noopTracer;
@@ -1424,34 +1422,16 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return toAppPluginCapabilities(data);
   }
 
-  private fetchPluginMarketplace(
-    locale: string | undefined,
-    reuseAnyLocale: boolean,
-  ): Promise<WirePluginMarketplaceResponse> {
-    const inflight = this.pluginMarketplaceRequest;
-    if (inflight !== undefined && (reuseAnyLocale || inflight.locale === locale)) {
-      return inflight.promise;
-    }
-    const promise = this.http.get<WirePluginMarketplaceResponse>(
-      '/plugins/marketplace',
-      locale === undefined ? undefined : { locale },
-    );
-    const request = { locale, promise };
-    this.pluginMarketplaceRequest = request;
-    const clear = () => {
-      if (this.pluginMarketplaceRequest === request) this.pluginMarketplaceRequest = undefined;
-    };
-    promise.then(clear, clear);
-    return promise;
-  }
-
   async listPluginMarketplace(): Promise<AppPluginMarketplaceEntry[]> {
-    const data = await this.fetchPluginMarketplace(undefined, true);
+    const data = await this.http.get<WirePluginMarketplaceResponse>('/plugins/marketplace');
     return (data.entries ?? []).map(toAppPluginMarketplaceEntry);
   }
 
   async listCustomPluginMarketplaces(locale?: string): Promise<AppCustomPluginMarketplace[]> {
-    const data = await this.fetchPluginMarketplace(locale, false);
+    const data = await this.http.get<WirePluginCustomMarketplacesResponse>(
+      '/plugins/custom-marketplaces',
+      locale === undefined ? undefined : { locale },
+    );
     return (data.custom_marketplaces ?? []).map(toAppCustomPluginMarketplace);
   }
 

@@ -104,33 +104,10 @@ describe('the todo list', () => {
 });
 
 describe('a reminder about the todo list', () => {
-  it('comes after ten steps without an update, and again ten steps later', async () => {
+  it('never injects a stale todo reminder after many steps without an update', async () => {
     const session = await open();
     await ask(session, todoList([{ title: 'write tests', status: 'pending' }]), ...otherWork(21), say('Still on it.'));
-    expect(reminders()).toEqual(Array.from({ length: 23 }, (_, index) => (index === 11 || index === 21 ? 1 : 0)));
-    expect(model().requests('main')[11]!.remindersSinceReply).toEqual([
-      expect.stringMatching(/^The todo list has not been updated in the last 10 steps \(0\/1 done, none in_progress\).*1\. \[pending\] write tests$/s),
-    ]);
-    await session.dispose();
-  });
-
-  it.each([
-    ['is empty', []],
-    ['has no open item', [{ title: 'write tests', status: 'done' }]],
-  ] as const)('does not come when the list %s', async (_, todos) => {
-    const session = await open();
-    await ask(session, todoList(todos), ...otherWork(11), say('Done.'));
-    expect(reminders()).toEqual(Array.from({ length: 13 }, () => 0));
-    await session.dispose();
-  });
-
-  it('does not come to a subagent', async () => {
-    const session = await open();
-    model().lane('subagent').script(
-      todoList([{ title: 'sub task', status: 'pending' }]), ...otherWork(11), say('The delegated work is finished. '.repeat(20)),
-    );
-    await ask(session, delegate({ description: 'Help', prompt: 'Do the delegated work.', subagent_type: 'coder' }), say('Done.'));
-    expect(reminders('subagent')).toEqual(Array.from({ length: 13 }, () => 0));
+    expect(reminders()).toEqual(Array.from({ length: 23 }, () => 0));
     await session.dispose();
   });
 });
@@ -176,9 +153,7 @@ it('telemetry tells how each turn left the todo list', async () => {
   await session.untilTurnEnd();
   await ask(session, say('Nothing left.'));
 
-  expect(of('todo_reminder_shown')).toEqual([
-    expect.objectContaining({ turn_id: 1, steps_since_write: 10, item_count: 2, open_count: 1 }),
-  ]);
+  expect(of('todo_reminder_shown')).toEqual([]);
   expect(of('todo_turn_ended')).toEqual([
     expect.objectContaining({ turn_id: 1, reason: 'completed', item_count: 2, open_count: 1, updated_in_turn: true }),
     expect.objectContaining({ turn_id: 2, reason: 'cancelled', item_count: 2, open_count: 1, updated_in_turn: false }),

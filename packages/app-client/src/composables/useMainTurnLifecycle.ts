@@ -71,6 +71,8 @@ function createMainTurnLifecycle() {
     promptIdOf,
     pruneEchoedPrompts: pruneEchoedOptimisticPrompts,
     keepQueuedOptimisticPrompts,
+    noteAgentRunRecorded,
+    settleMissedPrompts,
   } = useOptimisticPrompts();
   const { handlePredictionTurnStarted, reducePredictionTurnEnded, handlePredictionTurnsRemoved } = usePromptPrediction();
   const { onMainTurnEnd } = useInteractionNotifications();
@@ -139,6 +141,7 @@ function createMainTurnLifecycle() {
       }
       clearTurnFileHistorySession(sessionId);
     }
+    settleMissedPrompts(sessionId);
     const phases = turnPhasesOf(entry);
     const frontier = initial ? Infinity : Math.max(-1, ...previous.map((turn) => turn.ordinal));
     const pending = new Set((promptStore().optimisticMessagesBySession[sessionId] ?? []).map(promptIdOf));
@@ -276,7 +279,10 @@ function createMainTurnLifecycle() {
     onTurnEnded: onMainTurnEnded,
     onTurnsRemoved: onMainTurnsRemoved,
     onItem: (entry, item) => {
-      if (item.type === 'user_message') pruneEchoedPrompts(entry.sessionId);
+      if (item.type === 'user_message') {
+        if (item.placement === 'opener') noteAgentRunRecorded(entry.sessionId, item.prompt_ids[0]);
+        pruneEchoedPrompts(entry.sessionId);
+      }
       if (item.type === 'system' && item.kind === 'compaction') settleMainCompaction(entry, false);
     },
     onChange: (entry) => observeMainRating(entry.sessionId),

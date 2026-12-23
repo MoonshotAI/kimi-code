@@ -64,6 +64,7 @@ import {
   pluginKvListResponseSchema,
   pluginKvPutRequestSchema,
   pluginKvQuerySchema,
+  pluginCustomMarketplacesResponseSchema,
   pluginMarketplaceQuerySchema,
   pluginMarketplaceResponseSchema,
   pluginMcpToolCallParamSchema,
@@ -514,6 +515,12 @@ async function collectCustomMarketplaceSources(
   return sources;
 }
 
+function fetchApprovedCustomMarketplaces(core: Scope, locale: string | undefined) {
+  return collectCustomMarketplaceSources(core, locale)
+    .then((sources) => loadCustomMarketplaces(sources, locale))
+    .catch(() => []);
+}
+
 export function registerPluginsRoutes(
   app: PluginsRouteHost,
   core: Scope,
@@ -539,9 +546,7 @@ export function registerPluginsRoutes(
       operationId: 'listPluginMarketplace',
     },
     async (req, reply) => {
-      const customMarketplacesPromise = collectCustomMarketplaceSources(core, req.query.locale)
-        .then((sources) => loadCustomMarketplaces(sources, req.query.locale))
-        .catch(() => []);
+      const customMarketplacesPromise = fetchApprovedCustomMarketplaces(core, req.query.locale);
       let marketplace: PluginMarketplace;
       try {
         marketplace = await core.accessor.get(IPluginMarketplaceService).listMarketplace();
@@ -634,6 +639,28 @@ export function registerPluginsRoutes(
     marketplaceRoute.path,
     marketplaceRoute.options,
     marketplaceRoute.handler as Parameters<PluginsRouteHost['get']>[2],
+  );
+
+  const customMarketplacesRoute = defineRoute(
+    {
+      method: 'GET',
+      path: '/plugins/custom-marketplaces',
+      querystring: pluginMarketplaceQuerySchema,
+      success: { data: pluginCustomMarketplacesResponseSchema },
+      errors: {},
+      description: 'List custom plugin marketplaces contributed by enabled UI plugins',
+      tags: ['plugins'],
+      operationId: 'listCustomPluginMarketplaces',
+    },
+    async (req, reply) => {
+      const customMarketplaces = await fetchApprovedCustomMarketplaces(core, req.query.locale);
+      reply.send(okEnvelope({ custom_marketplaces: customMarketplaces }, req.id));
+    },
+  );
+  app.get(
+    customMarketplacesRoute.path,
+    customMarketplacesRoute.options,
+    customMarketplacesRoute.handler as Parameters<PluginsRouteHost['get']>[2],
   );
 
   const listRoute = defineRoute(

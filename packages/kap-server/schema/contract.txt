@@ -701,6 +701,32 @@ GET /api/v1/plugins response 200.details: any optional
 GET /api/v1/plugins response 200.msg: string
 GET /api/v1/plugins response 200.request_id: string
 GET /api/v1/plugins response 200: object closed
+GET /api/v1/plugins/custom-marketplaces param query:locale: string minLength=1 optional
+GET /api/v1/plugins/custom-marketplaces response 200.code: enum 0
+GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces: array
+GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces[].entries: array
+GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces[].entries[].display_name: string
+GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces[].entries[].homepage: string optional
+GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces[].entries[].icon_url: string optional
+GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces[].entries[].id: string
+GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces[].entries[].install_source: string
+GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces[].entries[].long_description: string optional
+GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces[].entries[].sha256sum: string optional
+GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces[].entries[].short_description: string optional
+GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces[].entries[].version: string optional
+GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces[].entries[]: object closed
+GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces[].error: string optional
+GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces[].id: string
+GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces[].plugin_id: string
+GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces[].title: string
+GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces[].url: string
+GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces[]: object closed
+GET /api/v1/plugins/custom-marketplaces response 200.data: object closed
+GET /api/v1/plugins/custom-marketplaces response 200.details: any optional
+GET /api/v1/plugins/custom-marketplaces response 200.msg: string
+GET /api/v1/plugins/custom-marketplaces response 200.request_id: string
+GET /api/v1/plugins/custom-marketplaces response 200: object closed
+GET /api/v1/plugins/custom-marketplaces: operation
 GET /api/v1/plugins/marketplace param query:locale: string minLength=1 optional
 GET /api/v1/plugins/marketplace response 200.code: enum 0
 GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces: array optional

@@ -1,16 +1,22 @@
 import { computed, nextTick, ref, watch, type ComputedRef, type Ref } from 'vue';
-import type { PluginViewModel } from './usePlugins';
+import type { PluginCustomMarketplaceGroup, PluginViewModel } from './usePlugins';
 
-export type PluginSourceView = 'marketplace' | 'installed';
+export type CustomMarketplaceTabKey = `custom:${string}`;
+export type PluginSourceView = 'marketplace' | 'installed' | CustomMarketplaceTabKey;
+
+export function isCustomMarketplaceTab(view: PluginSourceView): view is CustomMarketplaceTabKey {
+  return view.startsWith('custom:');
+}
 
 export function usePluginDetails(options: {
   activeView: Ref<PluginSourceView>;
   containerRef: Ref<HTMLElement | null>;
   installedRows: ComputedRef<readonly PluginViewModel[]>;
   marketplaceRows: ComputedRef<readonly PluginViewModel[]>;
+  customMarketplaceGroups?: ComputedRef<readonly PluginCustomMarketplaceGroup[]>;
   onBeforeOpen?: () => void;
 }) {
-  const { installedRows, marketplaceRows } = options;
+  const { installedRows, marketplaceRows, customMarketplaceGroups } = options;
   const selectedRowId = ref<string | null>(null);
   let detailsReturnRowId: string | null = null;
 
@@ -18,10 +24,18 @@ export function usePluginDetails(options: {
     return view === 'installed' ? (row.installedPlugin?.id ?? row.id) : row.id;
   }
 
+  function activeRows(view: PluginSourceView): readonly PluginViewModel[] {
+    if (view === 'installed') return installedRows.value;
+    if (isCustomMarketplaceTab(view)) {
+      return customMarketplaceGroups?.value.find((group) => group.key === view)?.rows ?? [];
+    }
+    return marketplaceRows.value;
+  }
+
   const selectedRow = computed(() =>
     selectedRowId.value === null
       ? undefined
-      : (options.activeView.value === 'installed' ? installedRows.value : marketplaceRows.value)
+      : activeRows(options.activeView.value)
         .find((row) => selectionId(row, options.activeView.value) === selectedRowId.value),
   );
 
