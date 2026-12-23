@@ -1,4 +1,4 @@
-import { join, normalize } from 'pathe';
+import { basename, dirname, join, normalize } from 'pathe';
 import {
     type FsDiffResponse,
     type FsGitStatusResponse,
@@ -221,19 +221,31 @@ export class GitService implements IGitService {
       return cached.value;
     }
 
+    const linkedGitDir = await this.linkedWorktreeGitDir(cwd);
     const res = await this.runCommand(
       'gh',
       ['pr', 'view', '--json', 'number,url,state,isDraft'],
-      cwd,
+      linkedGitDir === undefined ? cwd : dirname(dirname(linkedGitDir)),
       {
-        env: { GH_NO_UPDATE_NOTIFIER: '1', GH_PROMPT_DISABLED: '1' },
+        env: {
+          GH_NO_UPDATE_NOTIFIER: '1',
+          GH_PROMPT_DISABLED: '1',
+          ...(linkedGitDir === undefined ? {} : { GIT_DIR: linkedGitDir }),
+        },
         timeoutMs: PR_SPAWN_TIMEOUT_MS,
         shareKey: branch,
+        refuseProgramsIn: cwd,
       },
     );
     const value = classifyPullRequestLookup(res);
     this.pullRequestCache.set(cwd, { branch, value, fetchedAt: now });
     return value;
+  }
+
+  private async linkedWorktreeGitDir(cwd: string): Promise<string | undefined> {
+    const found = await findGitWorkTree(this.fs, cwd);
+    if (found === null || found.controlDirPath === found.dotGitPath) return undefined;
+    return basename(dirname(found.controlDirPath)) === 'worktrees' ? found.controlDirPath : undefined;
   }
 
   private runCommand(
@@ -249,6 +261,7 @@ export class GitService implements IGitService {
       options.env ?? null,
       options.timeoutMs ?? null,
       options.shareKey ?? null,
+      options.refuseProgramsIn ?? null,
     ]);
     const running = this.runningCommands.get(key);
     if (running !== undefined) return running;
@@ -265,7 +278,7 @@ export class GitService implements IGitService {
     cwd: string,
     options: RunOptions,
   ): Promise<RunResult> {
-    const program = this.environmentId === LOCAL_ENVIRONMENT_ID ? localProgramPath(cmd, cwd) : cmd;
+    const program = this.environmentId === LOCAL_ENVIRONMENT_ID ? localProgramPath(cmd, options.refuseProgramsIn ?? cwd) : cmd;
     if (program === undefined) {
       return { exitCode: -1, stdout: '', stderr: '', unavailable: true };
     }
@@ -364,6 +377,7 @@ interface RunOptions {
   readonly timeoutMs?: number;
   readonly env?: Record<string, string>;
   readonly shareKey?: string;
+  readonly refuseProgramsIn?: string;
 }
 
 function localProgramPath(cmd: string, cwd: string): string | undefined {

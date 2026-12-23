@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, isAbsolute, join } from 'node:path';
 
@@ -405,6 +405,61 @@ describe('GitService', () => {
         rmSync(fakeBin, { recursive: true, force: true });
       });
     }
+
+    it('lets the user remove a linked worktree while gh still looks up its pull request', async () => {
+      writeFileSync(join(repo, 'a.txt'), 'hello\n');
+      commitAll('init');
+      const parent = realpathSync.native(mkdtempSync(join(tmpdir(), 'git-service-worktree-')));
+      const fakeBin = mkdtempSync(join(tmpdir(), 'fake-gh-'));
+      const lookups: Promise<unknown>[] = [];
+      onTestFinished(async () => {
+        await Promise.allSettled(lookups);
+        for (const dir of [parent, fakeBin]) rmSync(dir, { recursive: true, force: true });
+      });
+      const worktree = join(parent, 'wt');
+      git(repo, 'worktree', 'add', '-q', '-b', 'wt-branch', worktree);
+      const seen = join(fakeBin, 'branch.txt');
+      const json = '{"number":7,"url":"https://github.com/acme/repo/pull/7","state":"OPEN","isDraft":false}';
+      const isWindows = process.platform === 'win32';
+      writeFileSync(
+        join(fakeBin, isWindows ? 'gh.cmd' : 'gh'),
+        isWindows
+          ? ['@echo off', 'git branch --show-current > "%~dp0branch.txt"', 'ping -n 4 127.0.0.1 > nul', `echo ${json}`, ''].join('\r\n')
+          : ['#!/bin/sh', `git branch --show-current > '${seen}'`, 'sleep 3', `printf '%s\\n' '${json}'`, ''].join('\n'),
+        { mode: 0o755 },
+      );
+      vi.stubEnv('PATH', `${fakeBin}${delimiter}${process.env['PATH'] ?? ''}`);
+
+      let settled = false;
+      const lookup = service.pullRequestLookup(worktree).finally(() => {
+        settled = true;
+      });
+      lookups.push(lookup);
+      await vi.waitFor(() => expect(readFileSync(seen, 'utf8').trim()).toBe('wt-branch'), { timeout: 2_500 });
+      git(repo, 'worktree', 'remove', worktree);
+
+      expect(settled).toBe(false);
+      expect(existsSync(worktree)).toBe(false);
+      expect(await lookup).toMatchObject({ status: 'found', pullRequest: { number: 7 } });
+    }, 15_000);
+
+    it('never runs a gh planted inside a linked worktree', async () => {
+      writeFileSync(join(repo, 'a.txt'), 'hello\n');
+      commitAll('init');
+      const parent = realpathSync.native(mkdtempSync(join(tmpdir(), 'git-service-worktree-')));
+      onTestFinished(() => rmSync(parent, { recursive: true, force: true }));
+      const worktree = join(parent, 'wt');
+      git(repo, 'worktree', 'add', '-q', '-b', 'wt-branch', worktree);
+      const planted = join(worktree, 'bin');
+      mkdirSync(planted);
+      const isWindows = process.platform === 'win32';
+      writeFileSync(join(planted, isWindows ? 'gh.cmd' : 'gh'), isWindows ? '@echo off\r\n' : '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+      vi.stubEnv('PATH', planted);
+      const spawn = vi.spyOn(HostProcessService.prototype, 'spawn');
+
+      expect(await service.pullRequestLookup(worktree)).toEqual({ pullRequest: null, status: 'unavailable' });
+      expect(spawn).not.toHaveBeenCalled();
+    });
 
     it('runs each command once when the file panel and the session info read the repository root together', async () => {
       writeFileSync(join(repo, 'a.txt'), 'one\n');
