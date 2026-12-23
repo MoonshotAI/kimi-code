@@ -132,10 +132,10 @@ describe('before a tool call runs', () => {
     ['<project>-old/secrets/**', 'run'],
   ])('a rule that protects a folder decides about the file search %s: %s', async (pattern, expected) => {
     vi.stubEnv('PATH', `${dirname(rgPath)}${delimiter}${process.env['PATH']}`);
-    const { ran } = await attempt(glob({ pattern: pattern.replace('<project>', process.cwd().replaceAll('\\', '/')) }), {
+    const { result } = await attempt(glob({ pattern: pattern.replace('<project>', process.cwd().replaceAll('\\', '/')) }), {
       mode: 'yolo', rules: [rule('deny', 'Glob(secrets/**)', 'Keys stay private.')],
     });
-    expect(ran).toBe(expected === 'run');
+    expect(result).toContain(expected === 'run' ? RAN : 'Keys stay private.');
   });
 
   it('the user is asked, and the call runs once approved', async () => {
