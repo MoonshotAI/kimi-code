@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -1203,5 +1203,145 @@ describe('PluginManager', () => {
       plugins: Array<{ id: string; enabled: boolean }>;
     };
     expect(stored.plugins).toEqual([expect.objectContaining({ id: 'demo', enabled: false })]);
+  });
+
+  it('refuses a plugin source it cannot verify before touching what is installed', async () => {
+    const manager = new PluginManager({ kimiHomeDir: home });
+    await manager.load();
+    const installedFile = await readFile(join(home, 'plugins', 'installed.json'), 'utf8');
+    const verified = { expectedSha256: '0'.repeat(64), expectedPluginId: 'demo' };
+
+    await expect(manager.install(root, verified)).rejects.toThrow(
+      'Marketplace plugin installation requires an HTTP(S) ZIP source',
+    );
+    await expect(manager.inspect(root, verified)).rejects.toThrow(
+      'Marketplace plugin inspection requires an HTTP(S) ZIP source',
+    );
+    await expect(
+      manager.installAndReload(root, { expectedPluginId: 'demo', migrateFrom: 'demo' }),
+    ).rejects.toThrow('Plugin migration source and target must differ (both are "demo")');
+    await expect(manager.install(join(root, 'kimi.plugin.json'))).rejects.toThrow(
+      `Plugin root is not a directory: ${join(root, 'kimi.plugin.json')}`,
+    );
+    await expect(manager.update('demo')).rejects.toThrow(
+      'Plugin "demo" has no recorded install source to update from',
+    );
+
+    expect(manager.list().map((record) => record.id)).toEqual(['demo']);
+    await expect(readFile(join(home, 'plugins', 'installed.json'), 'utf8')).resolves.toBe(installedFile);
+  });
+
+  it.each([
+    {
+      label: 'has no manifest',
+      files: { 'README.md': 'hello' },
+      message: /^Cannot inspect plugin from .+: .*(?:kimi\.plugin\.json|manifest)/i,
+    },
+    {
+      label: 'has a manifest without a name',
+      files: { 'kimi.plugin.json': '{"version":"1.0.0"}' },
+      message: /^Cannot inspect plugin from .+: .*"name"/,
+    },
+    {
+      label: 'is another plugin',
+      files: { 'kimi.plugin.json': '{"name":"other"}' },
+      message: 'Plugin manifest ID mismatch: expected "board", got "other"',
+    },
+    {
+      label: 'reads skills from outside its folder',
+      files: { 'kimi.plugin.json': '{"name":"board","skills":["./../skills"]}' },
+      message: 'Plugin "board" has an invalid manifest',
+    },
+  ])('explains why a plugin that $label cannot be previewed', async ({ files, message }) => {
+    const source = await mkdtemp(join(root, 'preview-'));
+    for (const [name, content] of Object.entries(files)) await writeFile(join(source, name), content, 'utf8');
+    const manager = new PluginManager({ kimiHomeDir: home });
+
+    await expect(manager.inspect(source, { expectedPluginId: 'board' })).rejects.toThrow(message);
+  });
+
+  it('points at the plugin folder when a local folder or an archive holds several plugins', async () => {
+    const source = await realpath(await mkdtemp(join(root, 'collection-')));
+    await writeFile(join(source, 'README.md'), 'Plugins of the team', 'utf8');
+    for (const id of ['board', 'chart']) {
+      await mkdir(join(source, 'packages', id), { recursive: true });
+      await writeFile(join(source, 'packages', id, 'kimi.plugin.json'), JSON.stringify({ name: id }), 'utf8');
+    }
+    const manager = new PluginManager({ kimiHomeDir: home });
+    const found = 'but found 2 plugins in subdirectories (packages/board, packages/chart)';
+
+    const local = await manager.install(source).catch((error: unknown) => String(error));
+    expect(local).toContain(found);
+    expect(local).toContain(`e.g. ${join(source, 'packages', 'board')}`);
+
+    const archive = createAssetDownload(await zipDirectory(source));
+    const zipped = await manager
+      .install('https://example.test/collection.zip', { fetchImpl: archive.fetch })
+      .catch((error: unknown) => String(error));
+    expect(zipped).toContain(found);
+    expect(zipped).toContain('Install a specific plugin subdirectory');
+    expect(manager.list()).toEqual([]);
+
+    await expect(manager.install(join(source, 'packages', 'board'))).resolves.toMatchObject({ id: 'board' });
+  });
+
+  it('updates a GitHub plugin only after the followed release or branch received a new commit', async () => {
+    const [first, second] = ['1'.repeat(40), '2'.repeat(40)];
+    const oldPackage = await makeZip('board', '1.0.0');
+    const newPackage = await makeZip('board', '1.1.0');
+    try {
+      const install = createGitHubSource({ repository: 'acme/board', releaseTag: 'v1', commits: [first], archive: oldPackage.buffer });
+      vi.stubGlobal('fetch', install.fetch);
+      const manager = new PluginManager({ kimiHomeDir: home });
+      await manager.load();
+      const installed = await manager.install('https://github.com/acme/board');
+      expect(installed.github).toMatchObject({ ref: { kind: 'tag', value: 'v1' }, installedSha: first });
+
+      const unchanged = createGitHubSource({ repository: 'acme/board', releaseTag: 'v1', commits: [first] });
+      vi.stubGlobal('fetch', unchanged.fetch);
+      await expect(manager.update('board')).resolves.toBe(installed);
+      unchanged.verify();
+
+      const moved = createGitHubSource({
+        repository: 'acme/board',
+        releaseTag: 'v1',
+        commits: [second, second],
+        archive: newPackage.buffer,
+      });
+      vi.stubGlobal('fetch', moved.fetch);
+      await expect(manager.update('board')).resolves.toMatchObject({
+        id: 'board',
+        manifest: { version: '1.1.0' },
+        github: { installedSha: second },
+        installedAt: installed.installedAt,
+      });
+      moved.verify();
+    } finally {
+      await rm(oldPackage.dir, { recursive: true, force: true });
+      await rm(newPackage.dir, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses a WebBridge migration to a package whose manifest is broken', async () => {
+    const legacyRoot = await makeLegacyWebbridge();
+    const fixture = await makeZip('kimi-browser-extension', '2.0.0', 'kimi-webbridge', async (sourceRoot) => {
+      await writeFile(
+        join(sourceRoot, 'kimi.plugin.json'),
+        JSON.stringify({ name: 'kimi-browser-extension', skills: ['./skills', './../outside'] }),
+        'utf8',
+      );
+    });
+    try {
+      const manager = new PluginManager({ kimiHomeDir: home });
+      await manager.load();
+
+      await expect(installWebbridge(manager, fixture)).rejects.toThrow(
+        /^Plugin "kimi-browser-extension" has an unhealthy manifest: .*skills/,
+      );
+      expect(manager.list().map((record) => record.id)).toEqual(['kimi-webbridge']);
+    } finally {
+      await rm(legacyRoot, { recursive: true, force: true });
+      await rm(fixture.dir, { recursive: true, force: true });
+    }
   });
 });
