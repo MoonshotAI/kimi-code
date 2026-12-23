@@ -95,7 +95,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
     agents.length === 0
       ? '检查输入框上方没有后台子 agent 的按钮'
       : `打开后台子 agent 列表，检查只有${agents.map(({ description, status }) => `${quote(description)}${TASK_STATUS_WORDS[status]}`).join('、')}`,
-  setSwarmMode: (state) => (state === 'on' ? '用户在输入框的 Add 菜单里打开 Swarm 模式' : '用户关掉输入框上的 Swarm 模式'),
+  setSwarmMode: (state) => `用户${state === 'on' ? '打开' : '关掉'} Swarm 模式`,
   expectSwarm: (description, members) =>
     `检查 Swarm 卡片${quote(description)}：成员依次${members.map((status) => SWARM_MEMBER_WORDS[status]).join('、')}，完成计数 ${members.filter((status) => status === 'finished').length} / ${members.length}`,
   expectSubagentConversation: (description, { from, replies }) =>

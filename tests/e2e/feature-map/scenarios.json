@@ -9,6 +9,7 @@
     {"file": "agents/extra-agent-directory-selects-the-helper.spec.ts", "features": ["G09"]},
     {"file": "agents/refused-subagent-tells-the-model-why.spec.ts", "features": ["37", "47", "A13", "L18", "T62"]},
     {"file": "agents/swarm-card-shows-each-member-while-it-runs.spec.ts", "features": ["50", "K152", "L19"]},
+    {"file": "agents/terminal-swarm-reports-every-member-back.spec.ts", "features": ["L19", "T06"]},
     {"file": "approval/terminal-permission-shortcuts.spec.ts", "features": ["T01", "T02"]},
     {"file": "approval/approval-shows-the-change-before-it-runs.spec.ts", "features": ["32", "A14", "K104", "L03", "T57"]},
     {"file": "approval/approval-shows-what-will-run.spec.ts", "features": ["32", "A14", "K104", "L02", "L03", "L06", "T57"]},
