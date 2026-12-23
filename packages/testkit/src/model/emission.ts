@@ -1,9 +1,10 @@
+import { TestkitError } from '#/errors';
 import type { ResolvedUsage } from '#/model/protocols/codec';
 import { argumentChunkCount, argumentsText } from '#/model/steps';
 import type { ReplyStep, ToolCallSpec } from '#/model/types';
 
 export type Emission =
-  | { readonly type: 'text'; readonly text: string }
+  | { readonly type: 'text'; readonly text: string; readonly signature?: string }
   | { readonly type: 'think'; readonly text: string; readonly signature?: string }
   | { readonly type: 'redacted_think'; readonly data: string }
   | {
@@ -28,6 +29,11 @@ interface PendingCall {
   readonly call: ToolCallSpec;
   readonly arguments: string;
   readonly pieces: readonly string[];
+}
+
+export function unsignedText(emission: Extract<Emission, { type: 'text' }>): string {
+  if (emission.signature !== undefined) throw new TestkitError('saySigned() is only supported by the google protocol');
+  return emission.text;
 }
 
 export function emissionsOf(step: ReplyStep, callId: (callIndex: number, call: ToolCallSpec) => string): Emission[] {
@@ -55,7 +61,7 @@ export function emissionsOf(step: ReplyStep, callId: (callIndex: number, call: T
     flush();
     emissions.push(
       part.type === 'text'
-        ? { type: 'text', text: part.text }
+        ? { type: 'text', text: part.text, signature: part.signature }
         : part.type === 'think'
           ? { type: 'think', text: part.text, signature: part.signature }
           : { type: 'redacted_think', data: part.data },
@@ -82,6 +88,11 @@ export function splitText(text: string, pieces: number): string[] {
   const characters = Array.from(text);
   const size = Math.ceil(characters.length / pieces);
   return Array.from({ length: pieces }, (_, index) => characters.slice(index * size, (index + 1) * size).join(''));
+}
+
+export function deltasOf(text: string, asServed: boolean | undefined): string[] {
+  const length = Array.from(text).length;
+  return asServed === true && length > 1 ? splitText(text, Math.min(3, length)).filter((piece) => piece !== '') : [text];
 }
 
 function sequential(calls: readonly PendingCall[]): Emission[] {

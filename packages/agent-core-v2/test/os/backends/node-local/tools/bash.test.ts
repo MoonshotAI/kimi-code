@@ -986,6 +986,30 @@ describe('BashTool', () => {
     expect(result.spill?.totalChars).toBe(10 * 1024 * 1024 + 1);
   });
 
+  it.each([
+    { mebibytes: 16, ending: 'Command killed by timeout (2s)' },
+    { mebibytes: 17, ending: 'Output limit exceeded: the command produced more than 16 MiB and was terminated.' },
+  ])('ends a command that streams $mebibytes MiB and keeps running with "$ending"', async ({ mebibytes, ending }) => {
+    vi.useRealTimers();
+    const proc = processWithOpenStreamsThatExitOnKill();
+    const { runner } = createTestRunner(proc);
+    const tool = bashTool(
+      runner,
+      createTestEnv(),
+      createTestCtx(),
+      createTaskChannel().service,
+      stubConfig({ task: { bashAutoBackgroundOnTimeout: false } }),
+    );
+    const stdout = proc.stdout as PassThrough;
+    for (let written = 0; written < mebibytes; written += 1) stdout.write(Buffer.alloc(1024 * 1024, 'x'));
+
+    const result = await executeTool(tool, context({ command: 'yes', timeout: 2 }));
+
+    expect(proc.kill).toHaveBeenCalledWith('SIGTERM');
+    expect(result.isError).toBe(true);
+    expect(`${result.output as string}\n${result.spill?.suffix ?? ''}`).toContain(ending);
+  });
+
   it('does not shape output inline at the tool layer', async () => {
     const huge = Buffer.alloc(10 * 1024 * 1024 + 1, 'x');
     const { runner } = createTestRunner(processWithOutput({ stdout: huge }));
