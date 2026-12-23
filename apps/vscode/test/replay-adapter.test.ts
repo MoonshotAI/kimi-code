@@ -359,6 +359,35 @@ describe("replay adapter (renders the public SDK resume state for the Webview)",
     });
   });
 
+  it("restores the plan of a replayed ExitPlanMode call into its result", () => {
+    const planCall = message("assistant", [], {
+      toolCalls: [{ type: "function", id: "plan-1", name: "ExitPlanMode", arguments: "{}" }],
+    });
+    const events = replay([
+      prompt("Plan it"),
+      record(
+        {
+          ...planCall,
+          toolCallDisplays: {
+            "plan-1": { kind: "plan_review", plan: "# Ship it\n\n- step one", path: "/workspace/plan.md" },
+          },
+        },
+        2,
+      ),
+      record(message("tool", [{ type: "text", text: "Exited plan mode." }], { toolCallId: "plan-1" }), 3),
+    ]);
+
+    expect(events).toContainEqual(expect.objectContaining({
+      type: "ToolResult",
+      payload: expect.objectContaining({
+        tool_call_id: "plan-1",
+        return_value: expect.objectContaining({
+          display: [{ type: "plan", plan: "# Ship it\n\n- step one", path: "/workspace/plan.md" }],
+        }),
+      }),
+    }));
+  });
+
   it("closes a completed compaction when its replay record has a result", () => {
     const events = replay([
       record(message("user", [{ type: "text", text: "Continue" }], { origin: { kind: "user" } })),
