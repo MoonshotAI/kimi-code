@@ -194,6 +194,7 @@ class CallControl<TContext> {
   private readonly total: TimeSpan;
   private execution: TimeSpan | undefined;
   private log: ToolOutput | undefined;
+  private unsubscribeOutput: (() => void) | undefined;
   private currentPhase: ToolPhase = 'resolve';
   private currentArgs: unknown;
   private outcome: ToolOutcome | undefined;
@@ -336,6 +337,17 @@ class CallControl<TContext> {
         throw failure;
       }
       result = this.errorResult(error, [{ type: 'text', text: error.reason }]);
+    } finally {
+      const unsubscribe = this.unsubscribeOutput;
+      this.unsubscribeOutput = undefined;
+      try {
+        unsubscribe?.();
+      } catch (error) {
+        log.warn({
+          ...this.logContext('tool.output_unsubscribe_failed'),
+          reason: errorMessage(error),
+        }, 'tool event');
+      }
     }
     this.change(() => {
       this.settledResult = result;
@@ -598,7 +610,7 @@ class CallControl<TContext> {
   private outputLog(): ToolOutput {
     if (this.log === undefined) {
       this.log = this.store.open(this.taskId);
-      this.log.onAppend?.((chunk, offset) => {
+      this.unsubscribeOutput = this.log.onAppend?.((chunk, offset) => {
         this.emit({ type: 'output', offset, text: chunk });
       });
     }

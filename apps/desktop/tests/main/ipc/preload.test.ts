@@ -29,10 +29,12 @@ const WHITELIST = [
   'onBrowserOverlayClosed',
   'canaryImportStableSettings',
   'cancelPrPreviewDownload',
+  'checkPrPreviewUpdate',
   'dismissPrPreviewRollback',
   'exitPrPreview',
   'getPrPreviewState',
   'onPrPreviewProgress',
+  'onPrPreviewState',
   'startPrPreview',
   'browserAutomationUiRespond',
   'browserBack',
@@ -85,6 +87,8 @@ const WHITELIST = [
   'browserOverlayOpenDialog',
   'browserOverlayResolveHostConfirm',
   'onBrowserOverlayHostConfirm',
+  'browserToastSync',
+  'onBrowserToastEvent',
   'browserReload',
   'browserPrint',
   'browserSetBounds',
@@ -160,6 +164,7 @@ const WHITELIST = [
   'onUpdateStatus',
   'openExternal',
   'openInApp',
+  'openPluginDebugWindow',
   'setDockIconChoice',
   'setGlobalShortcut',
   'setGlobalShortcutSuspended',
@@ -180,6 +185,7 @@ const WHITELIST = [
   'showSaveDialog',
   'showSelectionContextMenu',
   'showWindow',
+  'togglePluginDebugDevTools',
   'track',
   'updateServerCredential',
   'writeClipboardText',
@@ -492,6 +498,23 @@ describe('kimiDesktop preload bridge', () => {
 
     await exposed.openInApp('ghostty', '/work/dir');
     expect(invoke).toHaveBeenCalledWith('kimi:open-in', 'ghostty', '/work/dir');
+
+    invoke.mockResolvedValueOnce({ opened: true, reused: false });
+    await expect(
+      exposed.openPluginDebugWindow({ pluginId: ' acme-board ', pluginName: ' Acme Board ' }),
+    ).resolves.toEqual({ opened: true, reused: false });
+    expect(invoke).toHaveBeenCalledWith('kimi:plugin-debug-open-window', {
+      pluginId: 'acme-board',
+      pluginName: 'Acme Board',
+    });
+    await expect(exposed.openPluginDebugWindow({ pluginId: '   ' })).resolves.toEqual({ opened: false });
+    await expect(exposed.openPluginDebugWindow(null)).resolves.toEqual({ opened: false });
+
+    invoke.mockResolvedValueOnce({ opened: true });
+    await expect(exposed.togglePluginDebugDevTools()).resolves.toEqual({ opened: true });
+    expect(invoke).toHaveBeenCalledWith('kimi:plugin-debug-toggle-devtools');
+    invoke.mockResolvedValueOnce('invalid');
+    await expect(exposed.togglePluginDebugDevTools()).resolves.toEqual({ opened: false });
 
     await exposed.isFullscreen();
     expect(invoke).toHaveBeenCalledWith('kimi:is-fullscreen');
@@ -1011,6 +1034,49 @@ describe('kimiDesktop preload bridge', () => {
     listeners.get('kimi:launch-action')?.({}, { action: 'pr-preview', pr: -1 });
     listeners.get('kimi:launch-action')?.({}, { action: 'pr-preview', pr: '6054' });
     expect(launchCb).toHaveBeenCalledTimes(5);
+    listeners.get('kimi:launch-action')?.({}, {
+      action: 'plugin-deep-link',
+      url: 'kimi-code://plugins/acme-board/oauth/callback?code=abc',
+    });
+    expect(launchCb).toHaveBeenLastCalledWith({
+      action: 'plugin-deep-link',
+      url: 'kimi-code://plugins/acme-board/oauth/callback?code=abc',
+    });
+    listeners.get('kimi:launch-action')?.({}, {
+      action: 'plugin-deep-link',
+      url: 'kimi-code-canary://plugins/acme-board/oauth/callback?code=canary',
+    });
+    expect(launchCb).toHaveBeenLastCalledWith({
+      action: 'plugin-deep-link',
+      url: 'kimi-code-canary://plugins/acme-board/oauth/callback?code=canary',
+    });
+    listeners.get('kimi:launch-action')?.({}, {
+      action: 'plugin-deep-link',
+      url: 'https://evil.example.test/callback',
+    });
+    expect(launchCb).toHaveBeenCalledTimes(7);
+    listeners.get('kimi:launch-action')?.({}, {
+      action: 'plugin-install',
+      source: 'https://plugins.example.com/demo-1.0.0.zip',
+      extra: true,
+    });
+    expect(launchCb).toHaveBeenLastCalledWith({
+      action: 'plugin-install',
+      source: 'https://plugins.example.com/demo-1.0.0.zip',
+    });
+    listeners.get('kimi:launch-action')?.({}, { action: 'plugin-install', catalogId: 'official-plugin' });
+    expect(launchCb).toHaveBeenLastCalledWith({ action: 'plugin-install', catalogId: 'official-plugin' });
+    expect(launchCb).toHaveBeenCalledTimes(9);
+    listeners.get('kimi:launch-action')?.({}, { action: 'plugin-install', source: '/tmp/evil-plugin' });
+    listeners.get('kimi:launch-action')?.({}, { action: 'plugin-install', source: 'file:///tmp/evil.zip' });
+    listeners.get('kimi:launch-action')?.({}, { action: 'plugin-install', catalogId: '../evil' });
+    listeners.get('kimi:launch-action')?.({}, {
+      action: 'plugin-install',
+      source: 'https://plugins.example.com/demo-1.0.0.zip',
+      catalogId: 'official-plugin',
+    });
+    listeners.get('kimi:launch-action')?.({}, { action: 'plugin-install' });
+    expect(launchCb).toHaveBeenCalledTimes(9);
 
     const deepLinkAuthCb = vi.fn();
     exposed.onDeepLinkAuth(deepLinkAuthCb);
@@ -1179,7 +1245,9 @@ describe('kimiDesktop preload bridge', () => {
     });
 
     invoke.mockResolvedValueOnce('junk');
-    await expect(exposed.getPrPreviewState()).resolves.toMatchObject({ available: false, active: null });
+    await expect(exposed.getPrPreviewState()).resolves.toMatchObject({ available: false, active: null, update: null });
+    invoke.mockResolvedValueOnce('junk');
+    await expect(exposed.checkPrPreviewUpdate()).resolves.toMatchObject({ available: false, active: null, update: null });
     await expect(exposed.startPrPreview(123 as unknown as string)).resolves.toMatchObject({ status: 'error', code: 'invalid-pr' });
     await expect(exposed.saveRuntimeEnvironment('bad' as never)).resolves.toMatchObject({ status: 'invalid', code: 'invalid-shape' });
 
@@ -1189,6 +1257,33 @@ describe('kimiDesktop preload bridge', () => {
     listeners.get('kimi:pr-preview-progress')?.({}, { pr: 'bad', phase: 'unknown' });
     expect(progressReceived).toEqual([{ pr: 42, phase: 'downloading', downloadedBytes: 100, totalBytes: 200 }]);
     offProgress();
+
+    const stateReceived: unknown[] = [];
+    const offState = exposed.onPrPreviewState((payload: unknown) => stateReceived.push(payload));
+    listeners.get('kimi:pr-preview-state')?.({}, {
+      available: true,
+      hostVersion: '1.7.0-canary.1',
+      active: {
+        pr: 42,
+        commitSha: 'a'.repeat(40),
+        shortSha: 'aaaaaaa',
+        branch: 'feat/test',
+        builtAt: '2026-12-20T00:00:00Z',
+        activatedAt: '2026-12-20T00:01:00Z',
+        nativeIncluded: false,
+        nativeFallback: false,
+      },
+      lastRollback: null,
+      update: {
+        latestCommitSha: 'b'.repeat(40),
+        latestShortSha: 'bbbbbbb',
+        phase: 'ready',
+      },
+    });
+    listeners.get('kimi:pr-preview-state')?.({}, { available: 'bad' });
+    expect(stateReceived).toHaveLength(1);
+    expect(stateReceived[0]).toMatchObject({ update: { phase: 'ready', latestShortSha: 'bbbbbbb' } });
+    offState();
   });
 
   it('resolves dropped-file paths via webUtils, mapping failures to null', async () => {

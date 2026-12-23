@@ -39,6 +39,7 @@ export type KimiEndpoint =
   | 'user-info'
   | 'workspaces'
   | 'search'
+  | 'fetch'
   | 'usages'
   | 'model'
   | 'title'
@@ -144,6 +145,7 @@ export interface KimiServicesOptions {
   readonly storage?: { readonly origin: string; readonly query?: string; readonly omitEtag?: boolean };
   readonly managedModels?: readonly ManagedModel[];
   readonly searchResults?: readonly { readonly title: string; readonly url: string; readonly snippet: string }[];
+  readonly webPages?: Readonly<Record<string, string>>;
   readonly refreshToken?: string;
   readonly nextTokens?: { readonly access: string; readonly refresh: string; readonly scope?: string };
   readonly deviceCode?: { readonly userCode: string; readonly interval: number; readonly omitOptionalFields?: boolean };
@@ -582,6 +584,8 @@ class KimiServicesImpl implements KimiServices {
         return (sink) => respond(sink, 200, { data: this.options.managedModels ?? ACCOUNT_MODELS });
       case 'search':
         return (sink) => respond(sink, 200, { search_results: this.options.searchResults });
+      case 'fetch':
+        return this.answerFetch(body);
       case 'user-info':
         return (sink) => respond(sink, 200, ACCOUNT_PROFILE);
       case 'workspaces':
@@ -589,6 +593,21 @@ class KimiServicesImpl implements KimiServices {
       case 'usages':
         return (sink) => respond(sink, 200, { usages: {} });
     }
+  }
+
+  private answerFetch(body: Readonly<Record<string, unknown>>): Answer {
+    const url = body['url'];
+    const pages = this.options.webPages ?? {};
+    const page = typeof url === 'string' && Object.hasOwn(pages, url) ? pages[url] : undefined;
+    if (page === undefined) {
+      this.log.problem(`the product fetched ${JSON.stringify(url)}, which is not one of the webPages the test declared`);
+      return (sink) => respond(sink, 404, { message: 'the fake Kimi services have no such page' });
+    }
+    return (sink) => {
+      sink.head(200, { 'content-type': 'text/markdown; charset=utf-8' });
+      sink.write(page);
+      sink.end();
+    };
   }
 
   private answerModel(request: ServiceRequest, incoming: IncomingRequest, path: string): Answer {
@@ -873,6 +892,7 @@ class KimiServicesImpl implements KimiServices {
       return grant === REFRESH_TOKEN_GRANT ? 'refresh' : 'token';
     }
     if (this.options.searchResults !== undefined && path.endsWith('/search')) return 'search';
+    if (this.options.webPages !== undefined && path.endsWith('/fetch')) return 'fetch';
     if (path.endsWith('/tools')) return 'title';
     if (path.endsWith('/feedback')) return 'feedback';
     if (path.endsWith('/feedback/update')) return 'feedback-update';

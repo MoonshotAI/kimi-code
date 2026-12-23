@@ -435,6 +435,7 @@ describe('FeedbackInputDialogComponent', () => {
     const collected: FeedbackInputDialogResult[] = [];
     const vt = new VirtualTerminal(80, 20);
     const ui = new TuiAltScreen(vt);
+    if (ui instanceof TuiDomScreen) ui.document.theme = documentTheme(currentTheme.palette);
     const dialog = new FeedbackInputDialogComponent(ui, (result) => {
       collected.push(result);
     });

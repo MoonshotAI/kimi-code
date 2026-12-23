@@ -63,7 +63,13 @@ async function expectSameAsLines(
 ): Promise<readonly GoalStartPermissionChoice[]> {
   await expectDrawnByElements(
     new GoalStartPermissionPromptComponent(goalOptions(setup)),
-    ['Start a goal', 'Switch to Never Ask and start', '↑↓ navigate · Enter select · Esc cancel'],
+    [
+      'Start a goal',
+      setup.mode === 'yolo'
+        ? 'Switch to Never Ask if you want questions skipped during goal work.'
+        : 'You can go back without losing your command.',
+      'Switch to Never Ask and start',
+    ],
     WIDE,
   );
   return expectSameBothWays<GoalStartPermissionChoice>(
@@ -187,13 +193,19 @@ describe('StartPermissionPromptComponent on the new host', () => {
     }
   });
 
-  it('copies its title, options, description and hint without the pointer or the indentation', async () => {
+  it('copies its title, notice, options, description and hint without the pointer or the indentation', async () => {
     const screen = await showOnDomHost(new GoalStartPermissionPromptComponent(goalOptions({ mode: 'yolo' })), WIDE);
     try {
       await drag(screen, textStart(screen, 'Start a goal'), textEnd(screen, 'mode?'));
+      await drag(screen, textStart(screen, 'Ask When Needed mode approves'), textEnd(screen, 'during goal work.'));
       await drag(screen, textEnd(screen, 'Esc cancel'), [0, rowIndex(screen, 'Switch to Never Ask and start') - 1]);
       expect(copies).toEqual([
         'Start a goal in Ask When Needed mode?',
+        [
+          'Ask When Needed mode approves tools automatically, but can still stop for questions.',
+          '',
+          'Switch to Never Ask if you want questions skipped during goal work.',
+        ].join('\n'),
         [
           'Switch to Never Ask and start',
           'Keep Ask When Needed and start',

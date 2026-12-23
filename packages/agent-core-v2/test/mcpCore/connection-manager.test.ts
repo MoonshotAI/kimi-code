@@ -17,9 +17,11 @@ import { HttpMcpClient } from '#/mcpCore/client-http';
 import {
   KIMI_MCP_CLIENT_NAME,
   McpToolListChangeSource,
+  McpToolOutcomeUnknownError,
   type SessionEvidenceListener,
 } from '#/mcpCore/client-shared';
 import { McpConnectionManager, type McpConnectionManagerOptions, type McpServerEntry } from '#/mcpCore/connection-manager';
+import { subscribeMcpOAuthEvents } from '#/mcpCore/oauth/connectionBinding';
 import { McpOAuthService } from '#/mcpCore/oauth/service';
 import type { StoredMcpOAuthTokens } from '#/mcpCore/oauth/provider';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
@@ -60,6 +62,7 @@ function createManager(options: McpConnectionManagerOptions = {}): McpConnection
   });
 }
 
+import { stubLogger } from '../_base/log/stubs';
 import { deferred, fakeMcpServer, startFakeMcpHttpServer } from '@moonshot-ai/testkit/fixtures';
 
 import {
@@ -568,6 +571,16 @@ describe('McpConnectionManager', () => {
       const entry = cm.get('off');
       expect(entry?.status).toBe('disabled');
       expect(entry?.toolCount).toBe(0);
+    } finally {
+      await cm.shutdown();
+    }
+  });
+
+  it('withholds only the tools listed in disabledTools', async () => {
+    const cm = createManager();
+    try {
+      await cm.connectAll({ filtered: { ...stdioConfig(), disabledTools: ['boom'] } });
+      expect([...cm.resolved('filtered')!.enabledNames]).toEqual(['echo', 'read_env', 'whoami']);
     } finally {
       await cm.shutdown();
     }
@@ -1718,6 +1731,40 @@ describe('McpConnectionManager', () => {
     }
   }, 15000);
 
+  it('connects with the new sign-in when the user signs in while the server is still answering', async () => {
+    const firstAnswer = deferred();
+    const asked = deferred();
+    const server = await startFakeMcpHttpServer({
+      tools: [{ name: 'search' }],
+      intercept: async (request) => {
+        if (request.headers['authorization'] === 'Bearer fresh-token') return undefined;
+        asked.resolve();
+        await firstAnswer.promise;
+        return { status: 401, headers: { 'www-authenticate': 'Bearer realm="mcp"' }, json: { error: 'unauthorized' } };
+      },
+    });
+    const oauthService = new McpOAuthService({ store: createMemoryMcpOAuthStore() });
+    const cm = createManager({ oauthService });
+    const unsubscribe = subscribeMcpOAuthEvents(oauthService, stubLogger(), cm);
+    try {
+      const connected = cm.connectAll({ notion: { transport: 'http', url: server.url, startupTimeoutMs: 5_000 } });
+      await asked.promise;
+      expect(cm.get('notion')?.status).toBe('pending');
+
+      await oauthService.getProvider('notion', server.url).saveTokens({ access_token: 'fresh-token', token_type: 'Bearer' });
+      firstAnswer.resolve();
+      await connected;
+
+      await vi.waitFor(() => {
+        expect(cm.get('notion')).toMatchObject({ status: 'connected', toolCount: 1 });
+      });
+    } finally {
+      unsubscribe();
+      await cm.shutdown();
+      await server.close();
+    }
+  }, 15000);
+
   it('marks HTTP 401 as failed when no OAuth service is configured', async () => {
     const server = await startFakeMcpHttpServer({ tools: [], intercept: () => ({ status: 401, text: 'nope' }) });
     const cm = createManager();
@@ -1858,6 +1905,7 @@ describe('McpConnectionManager', () => {
       internalClient?.onerror?.(new Error('Maximum reconnection attempts (3) exceeded.'));
       await probeStarted.promise;
       expect(ping).toHaveBeenCalled();
+      expect(cm.resolved('remote')?.client).toBe(clientBefore);
       let shutdownSettled = false;
       const shutting = cm.shutdown().then(() => {
         shutdownSettled = true;
@@ -2126,6 +2174,47 @@ describe('McpConnectionManager', () => {
       await replacement?.close();
     }
   }, 15000);
+
+  it('signs in with the saved token when it connects', async () => {
+    const server = await startEchoHttpMcpServer({ bearerToken: 'saved-token' });
+    const oauthService = new McpOAuthService({ store: createMemoryMcpOAuthStore() });
+    await oauthService.getProvider('hyper', server.url).saveTokens({ access_token: 'saved-token', token_type: 'Bearer' });
+    const cm = createManager({ oauthService });
+    try {
+      await cm.connectAll({ hyper: { transport: 'http', url: server.url } });
+      expect(cm.get('hyper')).toMatchObject({ status: 'connected', toolCount: 1 });
+    } finally {
+      await cm.shutdown();
+      await server.close();
+    }
+  });
+
+  it.each([
+    ['rejects a key from the config', 401, { headers: { 'x-api-key': 'expired' } }],
+    ['rejects a token from the environment', 401, { bearerTokenEnvVar: 'EXAMPLE_TOKEN' }],
+    ['fails for another reason', 500, {}],
+  ])('does not ask for a login when a tool call %s', async (_reason, status, credentials) => {
+    const server = await startEchoHttpMcpServer({
+      intercept: (request) => (request.rpcMethods.includes('tools/call') ? { status, text: 'refused' } : undefined),
+    });
+    const cm = createManager({
+      oauthService: new McpOAuthService({ store: createMemoryMcpOAuthStore() }),
+      envLookup: () => 'expired',
+    });
+    try {
+      await cm.connectAll({ hyper: { transport: 'http', url: server.url, ...credentials } });
+      const { client } = cm.resolved('hyper')!;
+      const callError: unknown = await client.callTool('echo', { text: 'hi' }).catch((error: unknown) => error);
+      expect(callError).toBeInstanceOf(McpToolOutcomeUnknownError);
+      const { cause } = callError as McpToolOutcomeUnknownError;
+      expect(cause).toMatchObject({ code: status });
+      await expect(cm.markNeedsAuth('hyper', cause, client)).resolves.toBe(false);
+      expect(cm.get('hyper')?.status).toBe('connected');
+    } finally {
+      await cm.shutdown();
+      await server.close();
+    }
+  });
 
   it('ignores application-level errors that merely mention unauthorized', async () => {
     const server = await startAnonymousDiscoveryHttpMcpServer();

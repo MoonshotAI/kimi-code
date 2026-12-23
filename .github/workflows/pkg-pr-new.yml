@@ -15,6 +15,7 @@ jobs:
   changes:
     name: Detect desktop native changes
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     if: github.repository == 'MoonshotAI/kimi-code' && github.event.pull_request.head.repo.full_name == 'MoonshotAI/kimi-code'
     outputs:
       native_changed: ${{ steps.detect.outputs.native_changed }}
@@ -58,6 +59,7 @@ jobs:
           - runner: windows-latest
             target: win32-x64
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     steps:
       - name: Checkout native sources
         uses: actions/checkout@v6
@@ -101,6 +103,7 @@ jobs:
   publish:
     name: Publish Kimi Code preview
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     needs: [changes, native]
     if: >-
       always() &&

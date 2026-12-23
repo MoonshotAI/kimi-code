@@ -15,6 +15,7 @@ import { invalidateThemedContent } from '#/tui/tui-state';
 import {
   blurToEditor,
   click,
+  elementTexts,
   expectSameBothWays,
   key,
   pastClickGuard,
@@ -36,6 +37,7 @@ vi.mock('#/utils/clipboard/clipboard-text', async (importOriginal) => ({
 }));
 
 const NOW = Date.parse('2026-05-11T12:00:00.000Z');
+const UP = '\u001B[A';
 const DOWN = '\u001B[B';
 const BACKSPACE = '\u007F';
 const CTRL_X = '\u0018';
@@ -94,6 +96,7 @@ function expectPickerSameAsLines(
     [
       () => {
         expect(shown?.['elements']?.head.isConnected).toBe(true);
+        expect(shown?.['elements']?.body.isConnected).toBe(true);
       },
       ...steps,
     ],
@@ -110,6 +113,10 @@ function find(screen: Screen, text: string): { x: number; y: number } {
 
 function send(screen: Screen, code: number, final: 'M' | 'm', { x, y }: { x: number; y: number }): void {
   screen.vt.sendInput(`\u001B[<${String(code)};${String(x + 1)};${String(y + 1)}${final}`);
+}
+
+function belowHints(rows: readonly string[]): readonly string[] {
+  return rows.slice(rows.indexOf('', rows.findIndex((row) => row.includes('↑↓ navigate'))));
 }
 
 function background(screen: Screen, { x, y }: { x: number; y: number }): string {
@@ -322,6 +329,159 @@ describe('SessionPickerComponent head and foot on the new host', () => {
         'Sessions  (type to search)\n↑↓ navigate · Tab switch · Ctrl+A all · Enter select · Esc cancel',
         '3 loaded · scroll for more',
       ]);
+    } finally {
+      screen.state.ui.stop();
+    }
+  });
+
+  it('selects a session card under the pointer, scrolls with the wheel, and copies cards without pointers, current marks, prompt markers or indentation', async () => {
+    const onSelect = vi.fn();
+    const picker = new SessionPickerComponent(options({ sessions: sessions(5), onSelect }));
+    const screen = await showOnDomHost(picker, { width: 100, height: 40 });
+    try {
+      pastClickGuard(screen);
+      const firstTitle = find(screen, 'Refactor the session list');
+      const secondDir = find(screen, '/tmp/project-1');
+      const endX = secondDir.x + '/tmp/project-1'.length;
+      send(screen, 0, 'M', firstTitle);
+      send(screen, 32, 'M', { x: endX, y: secondDir.y });
+      send(screen, 0, 'm', { x: endX, y: secondDir.y });
+      for (let frame = 0; frame < 20 && copies.length === 0; frame++) await screen.vt.waitForRender();
+      expect(copies).toEqual([
+        [
+          'Refactor the session list  just now',
+          'ses_0   /tmp/project-0',
+          'prompt 0',
+          '',
+          'Session 1  1h ago',
+          'ses_1   /tmp/project-1',
+        ].join('\n'),
+      ]);
+      expect(onSelect).not.toHaveBeenCalled();
+
+      const secondTitle = find(screen, 'Session 1');
+      send(screen, 35, 'M', secondTitle);
+      await settle(screen);
+      expect(screen.vt.getViewport()[secondTitle.y]).toContain('❯ Session 1');
+
+      send(screen, 65, 'M', secondTitle);
+      send(screen, 65, 'M', secondTitle);
+      send(screen, 65, 'M', secondTitle);
+      await settle(screen);
+      expect(screen.vt.getViewport().join('\n')).toContain('› prompt 2');
+
+      const scrolledRows = screen.vt.getViewport();
+      const thumbY = scrolledRows.findIndex((row, index) => index >= firstTitle.y && row.includes('┃'));
+      const barX = scrolledRows[thumbY]!.indexOf('┃');
+      send(screen, 0, 'M', { x: barX, y: thumbY });
+      send(screen, 32, 'M', { x: barX, y: firstTitle.y + 7 });
+      send(screen, 0, 'm', { x: barX, y: firstTitle.y + 7 });
+      await settle(screen);
+      expect(screen.vt.getViewport().join('\n')).toContain('Session 4');
+
+      click('Session 4')(screen);
+      await settle(screen);
+      expect(onSelect).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'ses_4' }));
+    } finally {
+      screen.state.ui.stop();
+    }
+  });
+
+  it('cuts a long title before the time and the current mark, and a long prompt at the end, as the lines did', async () => {
+    const title = '请列出所有接口的名称、参数和返回值，并说明每个接口在什么情况下会返回错误，以及调用方应该如何处理';
+    const prompt = 'Now compare the list with the documentation page by page, and write down every difference that you find on the way';
+    const long: SessionRow[] = [
+      { id: 'ses_zh', title, last_prompt: prompt, work_dir: '/tmp/project', updated_at: NOW },
+      { id: 'ses_en', title: prompt, last_prompt: title, work_dir: '/tmp/project', updated_at: NOW - 3_600_000 },
+    ];
+    for (const width of [100, 80, 60, 44, 36]) {
+      const [lines, elements] = await Promise.all(
+        [LineSessionPicker, SessionPickerComponent].map(async (Picker) => {
+          const screen = await showOnDomHost(new Picker(options({ sessions: long, currentSessionId: 'ses_zh' })), { width, height: 40 });
+          try {
+            await settle(screen);
+            return screen.vt.getViewport().map((row) => row.replaceAll(/… {3}(?=\S)/g, '…  ').trimEnd());
+          } finally {
+            screen.state.ui.stop();
+          }
+        }),
+      );
+      expect(elements!.find((row) => row.includes('请列出')), String(width)).toMatch(/… {2}just now {2}← current$/);
+      expect(belowHints(elements!), String(width)).toEqual(belowHints(lines!));
+    }
+
+    const screen = await showOnDomHost(new SessionPickerComponent(options({ sessions: long })), { width: 60, height: 40 });
+    try {
+      await settle(screen);
+      const from = find(screen, '请列出');
+      const to = find(screen, 'Now compare the list with');
+      send(screen, 0, 'M', from);
+      send(screen, 32, 'M', { x: 59, y: from.y + 2 });
+      send(screen, 0, 'm', { x: 59, y: from.y + 2 });
+      for (let frame = 0; frame < 20 && copies.length === 0; frame++) await screen.vt.waitForRender();
+      expect(to.y).toBe(from.y + 2);
+      expect(copies).toEqual([[`${title}  just now`, 'ses_zh   /tmp/project', prompt].join('\n')]);
+    } finally {
+      screen.state.ui.stop();
+    }
+  });
+
+  it('copies the title of a session without a time as it is, also of the current one', async () => {
+    const untimed = sessions(2).map((session) => ({ ...session, updated_at: 0 }));
+    const screen = await showOnDomHost(new SessionPickerComponent(options({ sessions: untimed })), { width: 60, height: 40 });
+    try {
+      await settle(screen);
+      const from = find(screen, 'Refactor the session list');
+      const to = find(screen, 'Session 1');
+      send(screen, 0, 'M', from);
+      send(screen, 32, 'M', { x: 59, y: to.y });
+      send(screen, 0, 'm', { x: 59, y: to.y });
+      for (let frame = 0; frame < 20 && copies.length === 0; frame++) await screen.vt.waitForRender();
+      expect(copies).toEqual([
+        ['Refactor the session list', 'ses_0   /tmp/project-0', 'prompt 0', '', 'Session 1'].join('\n'),
+      ]);
+    } finally {
+      screen.state.ui.stop();
+    }
+  });
+
+  it('updates the selected session under a stationary pointer on wheel scroll, loads sessions past 50 on scroll, and preserves keyboard navigation', async () => {
+    const onSelect = vi.fn();
+    const picker = new SessionPickerComponent(
+      options({ sessions: sessions(60), layout: { maxBodyRows: 8 }, onSelect }),
+    );
+    const screen = await showOnDomHost(picker, { width: 100, height: 40 });
+    try {
+      expect(elementTexts(screen).some((text) => text.includes('Session 50'))).toBe(false);
+
+      const hover = find(screen, 'Session 1');
+      send(screen, 35, 'M', hover);
+      await settle(screen);
+      expect(screen.vt.getViewport()[hover.y]).toContain('❯ Session 1');
+
+      for (let turn = 0; turn < 3; turn++) send(screen, 65, 'M', hover);
+      await settle(screen);
+      expect(screen.vt.getViewport()[hover.y]).toContain('❯ Session 2');
+
+      for (
+        let batch = 0;
+        batch < 45 && !screen.vt.getViewport().some((row) => row.includes('Session 59'));
+        batch++
+      ) {
+        for (let turn = 0; turn < 5; turn++) send(screen, 65, 'M', hover);
+        await settle(screen);
+      }
+      expect(elementTexts(screen).some((text) => text.includes('Session 59'))).toBe(true);
+      expect(screen.vt.getViewport().join('\n')).toContain('Session 59');
+      expect(screen.vt.getViewport().some((row) => row.includes('❯ Session 58'))).toBe(true);
+
+      for (let step = 0; step < 6; step++) key(UP)(screen);
+      await settle(screen);
+      expect(screen.vt.getViewport().some((row) => row.includes('❯ Session 52'))).toBe(true);
+
+      key('\r')(screen);
+      await settle(screen);
+      expect(onSelect).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'ses_52' }));
     } finally {
       screen.state.ui.stop();
     }

@@ -5,6 +5,7 @@ export const OSC133_ZONE_END = '\u001B]133;B\u0007';
 export const OSC133_ZONE_FINAL = '\u001B]133;C\u0007';
 
 export const CHROME_GUTTER = 1;
+export const WIDTH_BEFORE_LAYOUT = 80;
 
 export const RESULT_PREVIEW_LINES = 3;
 export const SHELL_OUTPUT_PREVIEW_LINES = 10;

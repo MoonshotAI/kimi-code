@@ -1,4 +1,5 @@
 import { Spacer, type Component } from '@moonshot-ai/pi-tui';
+import { DOM_ELEMENT, type DomComponent } from '@moonshot-ai/pi-tui/dom';
 import chalk from 'chalk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -229,6 +230,24 @@ describe('SurveyPanelComponent on the new host', () => {
     }
   });
 
+  it('rates on a release back inside the pressed option after a drag out', async () => {
+    const { calls, actions } = recorder();
+    const screen = await showSurvey({ phase: 'open' }, actions);
+    try {
+      const fine = find(screen, '2: Fine');
+      send(screen, 0, 'M', fine);
+      send(screen, 32, 'M', { x: fine.x + 9, y: fine.y });
+      await settle(screen);
+      expect(calls).toEqual([]);
+      send(screen, 32, 'M', fine);
+      send(screen, 0, 'm', fine);
+      await settle(screen);
+      expect(calls).toEqual(['choose 1']);
+    } finally {
+      screen.state.ui.stop();
+    }
+  });
+
   it('rates from a column of options on a narrow screen, lighting only the label', async () => {
     const { calls, actions } = recorder();
     const screen = await showSurvey({ phase: 'open' }, actions, 30);
@@ -304,6 +323,62 @@ describe('SurveyPanelComponent on the new host', () => {
       send(screen, 0, 'm', { x: dismiss.x + '0: Dismiss'.length, y: dismiss.y });
       for (let frame = 0; frame < 20 && copies.length === 0; frame++) await screen.vt.waitForRender();
       expect(copies.join('\n')).not.toMatch(/Kimi doing|Bad|Dismiss/);
+    } finally {
+      screen.state.ui.stop();
+    }
+  });
+
+  it('handles presses, drags and clicks directly on its element tree without handleMouse', async () => {
+    const { calls, actions } = recorder();
+    const view: SurveyPanelView = { phase: 'open' };
+    const panel = new SurveyPanelComponent(view, actions);
+    const elementOnly: Shown & DomComponent = {
+      focused: false,
+      render: () => [],
+      invalidate: () => {},
+      [DOM_ELEMENT]: () => panel[DOM_ELEMENT](),
+    };
+    const screen = await showOnDomHost(elementOnly, {
+      width: 100,
+      height: 30,
+      mount: (state, item) => {
+        state.surveyContainer.addChild(new Spacer(1));
+        state.surveyContainer.addChild(item);
+        state.ui.setFocus(state.editor);
+      },
+    });
+    try {
+      screen.state.ui.setFocus(screen.state.editor);
+      screen.vt.sendInput('\u001B]11;rgb:1818/1818/1818\u0007');
+      screen.vt.sendInput('\u001B[?1;2c');
+      panel.consumeLayoutChange();
+      screen.state.ui.requestRender();
+      await settle(screen);
+      const fine = find(screen, '2: Fine');
+      send(screen, 35, 'M', fine);
+      await settle(screen);
+      const hovered = background(screen, fine);
+      expect(hovered).not.toBe(DEFAULT_BACKGROUND);
+      send(screen, 0, 'M', fine);
+      await settle(screen);
+      expect(background(screen, fine)).not.toBe(hovered);
+      send(screen, 32, 'M', { x: fine.x + 9, y: fine.y });
+      send(screen, 32, 'M', fine);
+      send(screen, 0, 'm', fine);
+      await settle(screen);
+      expect(calls).toEqual(['choose 1']);
+      view.phase = 'pending';
+      view.response = 'fine';
+      panel.consumeLayoutChange();
+      screen.state.ui.requestRender();
+      await settle(screen);
+      const undo = find(screen, '[escape: undo]');
+      send(screen, 0, 'M', undo);
+      send(screen, 0, 'm', undo);
+      await settle(screen);
+      expect(calls).toEqual(['choose 1', 'undo']);
+      expect(screen.state.ui.getFocusedComponent()).toBe(screen.state.editor);
+      expect('handleMouse' in panel).toBe(false);
     } finally {
       screen.state.ui.stop();
     }

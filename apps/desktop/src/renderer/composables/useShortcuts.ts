@@ -1,6 +1,6 @@
 
 import { nextTick, reactive, watch } from 'vue';
-import { bindingKeyNames, hasDesktopBridge } from '@moonshot-ai/app-core/lib';
+import { bindingKeyNames, hasDesktopBridge } from '../core/lib';
 import {
   isBrowserReservedBinding,
   isHardcodedBinding,
@@ -14,10 +14,10 @@ import {
   shortcutActionById,
   type ShortcutScope,
 } from '../lib/keymap';
-import { safeGetJson, safeSetJson, STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
+import { safeGetJson, safeSetJson, STORAGE_KEYS } from '../core/lib';
 import type { ShortcutActionId } from '../../shared/action-ids';
 import type { GlobalShortcutFailureReason, GlobalShortcutResult } from '../../shared/global-shortcut';
-import { isMacosDesktop } from '@moonshot-ai/app-core/lib';
+import { isMacosDesktop } from '../core/lib';
 
 export type ShortcutOverrides = Record<string, string | null>;
 

@@ -7,6 +7,7 @@ import type { IHostProcessService } from '#/os/interface/hostProcess';
 export interface CapabilityEntryContext {
   readonly platform: NodeJS.Platform;
   readonly arch: string;
+  readonly osRelease?: string;
   readonly kimiHomeDir: string;
   readonly userHomeDir: string;
   readonly plugins: IPluginService;

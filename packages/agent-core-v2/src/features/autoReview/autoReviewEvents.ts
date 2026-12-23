@@ -1,7 +1,7 @@
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
 import { z } from 'zod';
 
-import { sliceOnCodePointBoundary } from '#/_base/text/code-points';
+import { sliceOnCodePointBoundary } from '@moonshot-ai/core/utils/code-points';
 import { ContextClear } from '#/agent/contextMemory/contextEvents';
 import { PermissionRecordApprovalResult } from '#/agent/permissionRules/permissionRulesOps';
 import { AgentEvent2, registerEvent2Class } from '#/app/event/event2';

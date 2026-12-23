@@ -17,6 +17,8 @@ export type AgentTaskFields = AgentTaskFieldsBase &
         readonly exitCode: number | null;
         readonly stopCode?: string;
         readonly parentToolCallId?: string;
+        /** The session closed without stopping the process. */
+        readonly leftRunning?: boolean;
       }
     | {
         readonly kind: 'agent';
@@ -47,7 +49,9 @@ export function agentTaskInfo(
   const base = {
     taskId: snapshot.taskId,
     description: fields.description,
-    status: agentTaskStatus(snapshot.status, fields.timedOut === true),
+    status: fields.kind === 'process' && fields.leftRunning === true && snapshot.status === 'aborted'
+      ? 'lost' as const
+      : agentTaskStatus(snapshot.status, fields.timedOut === true),
     detached: snapshot.detached,
     startedAt: timing.startedAt,
     endedAt: timing.endedAt,

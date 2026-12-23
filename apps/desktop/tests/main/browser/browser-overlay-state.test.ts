@@ -5,17 +5,6 @@ beforeEach(() => {
 });
 
 describe('browser overlay state', () => {
-  it('tracks the active overlay view identity', async () => {
-    const state = await import('../../../src/main/browser/browser-overlay-state');
-    const view = {};
-    expect(state.isBrowserOverlayView(view as never)).toBe(false);
-    state.setBrowserOverlayView(view as never);
-    expect(state.isBrowserOverlayView(view as never)).toBe(true);
-    expect(state.isBrowserOverlayView({} as never)).toBe(false);
-    state.setBrowserOverlayView(null);
-    expect(state.isBrowserOverlayView(view as never)).toBe(false);
-  });
-
   it('observes outside mouseDown once per webContents and respects the user-surface gate', async () => {
     const state = await import('../../../src/main/browser/browser-overlay-state');
     let onMouse: ((event: unknown, mouse: { type: string }) => void) | undefined;

@@ -127,6 +127,14 @@ describe('convertMCPContentBlock', () => {
     });
   });
 
+  test('names a resource that arrives without any content', () => {
+    const block = { type: 'resource', resource: { uri: 'file:///notes.txt' } } as unknown as MCPContentBlock;
+    expect(convertMCPContentBlock(block)).toMatchObject({
+      type: 'text',
+      text: expect.stringContaining('resource (uri: file:///notes.txt) carried no text or blob payload.'),
+    });
+  });
+
   test('converts audio block to AudioURLPart with audio/mpeg default', () => {
     const block: MCPContentBlock = { type: 'audio', data: 'BBB' };
     expect(convertMCPContentBlock(block)).toEqual({
@@ -894,6 +902,29 @@ describe('createMcpTool', () => {
     }).wait();
     expect(settled.outcome).toMatchObject({ type: 'aborted', error: { data: reason } });
     expect(calls).toBe(1);
+  });
+
+  test('shows the model what a failing tool said and marks the call as failed', async () => {
+    const client = {
+      async listTools() {
+        return [];
+      },
+      async callTool() {
+        return { content: [{ type: 'text', text: 'repository not found' }], isError: true };
+      },
+      async ping() {},
+    } satisfies MCPClient;
+    const tool = createMcpTool(
+      'mcp__server__tool',
+      { name: 'tool', description: 'Tool', parameters: {} },
+      client,
+      { attachmentStore: testMediaStore() },
+    );
+
+    await expect(runNativeTool(tool, { turnId: 1, toolCallId: 'call_mcp', args: {} })).resolves.toMatchObject({
+      output: 'repository not found',
+      isError: true,
+    });
   });
 
   test('omits truncated when the MCP output was not truncated', async () => {

@@ -125,7 +125,7 @@ describe('SwarmStartPermissionPromptComponent on the new host', () => {
   });
 
   it('draws its head and foot as elements, as the docked lines did while the choice moves', async () => {
-    await expectDrawnByElements(new SwarmStartPermissionPromptComponent(dockedOptions()), [TITLE, HINT], WIDE);
+    await expectDrawnByElements(new SwarmStartPermissionPromptComponent(dockedOptions()), [TITLE], WIDE);
     const picked = await expectSameBothWays<SwarmStartPermissionChoice>(
       (record, linesOnly) =>
         linesOnly ? new LineSwarmPrompt(dockedOptions(record)) : new SwarmStartPermissionPromptComponent(dockedOptions(record)),

@@ -7,7 +7,9 @@ export class RecordingTerminal extends VirtualTerminal {
 	readonly writes: string[] = [];
 
 	override write(data: string): void {
-		this.writes.push(data);
+		// On Windows the TUI enables mouse tracking again 50ms and 200ms after it starts, between any two frames.
+		const repeatsMouseTracking = data.startsWith("\x1b[?1000h") && this.writes.includes(data);
+		if (!repeatsMouseTracking) this.writes.push(data);
 		super.write(data);
 	}
 }

@@ -1,7 +1,8 @@
 /* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
-import { IInstantiationService } from '#/_base/di/instantiation';
+import { IInstantiationService, type LiveRef, ref } from '#/_base/di/instantiation';
 import { Service } from '#/_base/di/service';
 import { isPlainRecord } from '#/_base/utils/canonical-args';
+import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { USER_PROMPT_ORIGIN, type ContextMessage, type PromptOrigin } from '#/agent/contextMemory/types';
@@ -16,7 +17,11 @@ import {
   type CoreTurnEndResult,
   type CoreTurnStart,
 } from '#/agent/loop/coreLoopEvent';
-import { IAgentLoopService } from '#/agent/loop/loop';
+import { historyEntryFromContext } from '#/agent/loop/history';
+import {
+  IAgentLoopService,
+  type LoopStepTool,
+} from '#/agent/loop/loop';
 import { TurnEnded } from '#/agent/loop/turnOps';
 import type { FinishReason } from '@moonshot-ai/core/llm/response';
 import { emptyUsage, type TokenUsage } from '@moonshot-ai/core/llm/usage';
@@ -46,10 +51,12 @@ import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { IWireService } from '#/wire/wire';
 
+import { wrapSystemReminder } from '#/features/reminder/systemReminder';
 import { IAgentExternalHooksService } from './agentExternalHooks';
 import { IExternalHooksRunnerService, type HookExecutionError } from '../app/externalHooksRunner';
 import {
   blockDecision,
+  collectAdditionalContext,
   updatedInputDecision,
   updatedToolOutputDecision,
 } from '../internal/matchHooks';
@@ -113,6 +120,8 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
     @IWireService private readonly wire: IWireService,
     @ISessionExternalHooksService private readonly sessionHooks: ISessionExternalHooksService,
+    @ref(IAgentEnvironmentBindingService)
+    private readonly environmentBindingRef?: LiveRef<IAgentEnvironmentBindingService>,
   ) {
     super();
     this._register({
@@ -147,12 +156,27 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
       if (sessionStartContext !== undefined) {
         this.loop.remind(sessionStartHookEntry(sessionStartContext));
       }
-      this._register(this.loop.addLoopHook({
-        id: 'externalHooksSessionStart',
-        point: 'step.starting',
-        onFailure: 'block',
-        hook: () => this.sessionHooks.whenSessionStartSettled?.(),
-      }));
+      const envBinding = this.environmentBindingRef?.current;
+      if (envBinding !== undefined) {
+        if (envBinding.current.cwd !== undefined) {
+          this.sessionHooks.notifyCwdChanged?.(envBinding.current.cwd);
+        }
+        this._register(
+          envBinding.onDidChange((binding) => {
+            if (binding.cwd !== undefined) {
+              this.sessionHooks.notifyCwdChanged?.(binding.cwd);
+            }
+          }),
+        );
+      }
+      this._register(
+        this.loop.addLoopHook({
+          id: 'externalHooksSessionStart',
+          point: 'step.starting',
+          onFailure: 'block',
+          hook: () => this.sessionHooks.whenSessionStartSettled?.(),
+        }),
+      );
     }
   }
 
@@ -389,22 +413,74 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
   }
 
   private registerLoopHooks(loop: IAgentLoopService): void {
-    this._register(loop.addLoopHook({
-      id: 'externalHooks:step-facts',
-      point: 'step.stopping',
-      blocking: false,
-      hook: (event) => {
-        if (event.draft.type === 'aborted') return;
-        const turn = this.loop.snapshot().turn;
-        this.stepFactsByTurn.set(event.turnId, {
-          turnId: event.turnId,
-          step: event.step,
-          firstStepOfTurn: event.step === 1,
-          finishReason: turn?.providerFinishReason ?? 'completed',
-          usage: turn?.usage ?? emptyUsage(),
-        });
-      },
-    }));
+    this._register(
+      loop.addLoopHook({
+        id: 'externalHooks:step-facts',
+        point: 'step.stopping',
+        blocking: false,
+        hook: async (event, signal) => {
+          if (event.draft.type === 'aborted') return;
+          const turn = this.loop.snapshot().turn;
+          this.stepFactsByTurn.set(event.turnId, {
+            turnId: event.turnId,
+            step: event.step,
+            firstStepOfTurn: event.step === 1,
+            finishReason: turn?.providerFinishReason ?? 'completed',
+            usage: turn?.usage ?? emptyUsage(),
+          });
+          const tools = this.loop.stepTools();
+          if (tools.length > 0) {
+            await this.runPostToolBatch(event.turnId, event.step, tools, signal);
+          }
+        },
+      }),
+    );
+  }
+
+  private async runPostToolBatch(
+    turnId: number,
+    step: number,
+    tools: readonly LoopStepTool[],
+    signal: AbortSignal,
+  ): Promise<void> {
+    await this.runner.settled();
+    if (!this.runner.hasHooksFor('PostToolBatch')) return;
+    if (signal.aborted) return;
+    const toolNames = tools.map((item) => item.toolCall.name);
+    const results = await this.runner.trigger('PostToolBatch', {
+      matcherValue: toolNames.join(','),
+      signal,
+      cwd: await this.hookCwd(),
+      sessionId: this.sessionContext.sessionId,
+      inputData: this.withSessionFacts({
+        turnId,
+        step,
+        agentId: this.scopeContext.agentId,
+        toolNames,
+        tools: tools.map((item) => ({
+          toolCallId: item.toolCall.id,
+          toolName: item.toolCall.name,
+          isError: item.result?.isError === true,
+        })),
+      }),
+    });
+    if (signal.aborted) return;
+    const additionalContext = collectAdditionalContext(results);
+    if (additionalContext === undefined) return;
+    this.loop.remind(
+      historyEntryFromContext({
+        role: 'user',
+        content: [
+          {
+            type: 'text',
+            text: wrapSystemReminder(
+              `PostToolBatch hook additional context:\n${additionalContext}`,
+            ),
+          },
+        ],
+        origin: { kind: 'injection', variant: 'post_tool_batch_hook' },
+      }),
+    );
   }
 
   private registerFullCompactionHooks(fullCompaction: IAgentFullCompactionService): void {

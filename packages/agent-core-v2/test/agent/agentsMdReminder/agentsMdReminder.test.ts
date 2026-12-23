@@ -42,12 +42,9 @@ import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import { memoryOutputStore } from '@moonshot-ai/core/tool/output-store';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
-import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
-import { ToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncationService';
 import { IEventBus } from '#/app/event/eventBus';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -138,11 +135,10 @@ function createHarness(
         });
         reg.define(IAgentToolRegistryService, AgentToolRegistryService);
         reg.define(IAgentToolExecutorService, AgentToolExecutorService);
-        reg.defineInstance(IAgentTaskOutputService, { open: memoryOutputStore().open } as unknown as IAgentTaskOutputService);
-        reg.definePartialInstance(IFileSystemStorageService, {
-          write: async () => {},
-        });
-        reg.define(IAgentToolResultTruncationService, ToolResultTruncationService);
+        reg.defineInstance(IAgentTaskOutputService, {
+          open: memoryOutputStore().open,
+          writeTaskOutput: async (taskId: string) => `/tmp/${taskId}/output.log`,
+        } as unknown as IAgentTaskOutputService);
         reg.definePartialInstance(IAgentToolSelectService, {});
         reg.definePartialInstance(IAgentExternalHooksService, {});
         if (options.withDedupe !== true) reg.definePartialInstance(IAgentToolDedupeService, {});

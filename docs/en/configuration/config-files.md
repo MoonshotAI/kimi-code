@@ -105,6 +105,7 @@ Fields in the config file fall into two categories: **top-level scalars** that d
 | `extra_skill_dirs` | `array<string>` | — | Extra skill search directories, layered on top of the default directories |
 | `extra_agent_dirs` | `array<string>` | — | Extra custom agent search directories, layered on top of the default directories |
 | `builtin_product_skills` | `boolean` | `true` | Whether the built-in skills that document Kimi Code itself are offered to the model |
+| `cloud_instructions` | `boolean` | `true` | Whether the main agent, on a Kimi Code model you are signed in to in the CLI or the desktop app, uses built-in instructions tuned for that model and delivered from the cloud in place of the bundled ones when such instructions exist; set to `false` to always use the bundled instructions. A `SYSTEM.md` or agent file that does not reference `${base_prompt}` keeps its own text either way |
 | `telemetry` | `boolean` | `true` | Whether anonymous telemetry is enabled; disabled only when explicitly set to `false` |
 | `auto_session_title` | `boolean` | `true` | Whether clients may automatically generate session titles; disabled only when explicitly set to `false` |
 | `disable_feedback_survey` | `boolean` | `false` | Turn off the occasional session rating prompt in the CLI and the desktop app |
@@ -447,7 +448,7 @@ timeout_ms = 30000
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
-| `keep_alive_on_exit` | `boolean` | `false` | Whether to keep still-running background tasks when the session closes; in print mode only a fallback when `print_background_mode` is unset (`true` = `drain`) |
+| `keep_alive_on_exit` | `boolean` | `false` | Whether to keep background `Bash` commands that are still running on this machine when the session closes or Kimi Code exits. Background subagents and commands in remote environments always stop. Kimi Code no longer manages a kept command: it shows as lost when you reopen the session, and you stop it yourself. In print mode, also a fallback when `print_background_mode` is unset (`true` = `drain`) |
 | `kill_grace_period_ms` | `integer` | `5000` | Grace period in milliseconds after a task is asked to terminate; still-running tasks are force-stopped when it elapses |
 | `bash_auto_background_on_timeout` | `boolean` | `true` | Move a foreground `Bash` command to a background task on timeout instead of killing it; set to `false` to kill timed-out foreground commands instead |
 | `bash_task_timeout_s` | `integer` | `0` | Default timeout (seconds) for background `Bash` tasks when the call omits `timeout`, also used to re-arm foreground commands moved to the background; unset or `0` (default) means no timeout, so tasks run until they finish on their own or are stopped manually. Explicit per-call `timeout` values are unaffected |
@@ -581,12 +582,12 @@ Both values must be positive integers. A call's `max_chars` overrides the defaul
 
 ## `image`
 
-`image` controls how images are compressed before being sent to the model, across every ingestion point (pasted or attached images, `Read` / `ReadMediaFile` reads, images in MCP tool results, and so on). Images are stored losslessly when they enter the session and fitted once from the original when each model request is built for its delivery channel.
+`image` controls how images are compressed before being sent to the model, across every ingestion point (pasted or attached images, `Read` reads, images in MCP tool results, and so on). Images are stored losslessly when they enter the session and fitted once from the original when each model request is built for its delivery channel.
 
 | Field | Type | Default | Description |
 | --- | --- | --- | --- |
 | `max_edge_px` | `integer` | `2000` | Longest-edge ceiling in pixels; larger images scale down proportionally. Raising it preserves more detail at the cost of larger request bodies |
-| `read_byte_budget` | `integer` | `512000` (500 KB) | Per-image byte budget when images are sent inline (base64-encoded in the request body); larger images are compressed before sending. Images uploaded to the model as files (for example with Kimi models) do not count toward the request body, so they are exempt and bounded only by `max_edge_px`; images read with `full_resolution` skip default fitting and are omitted with cropping guidance if they exceed the provider inline byte limit (or `read_byte_budget` when configured higher), or uploaded as-is when file upload is used |
+| `read_byte_budget` | `integer` | `512000` (500 KB) | Per-image byte budget when images are sent inline (base64-encoded in the request body); larger images are compressed before sending. Images uploaded to the model as files (for example with Kimi models) do not count toward the request body, so they are exempt and bounded only by `max_edge_px`; images read with `ReadMediaFile`'s `full_resolution` (available only in sessions created before media reading moved into [`Read`](../reference/tools.md#file-tools)) skip default fitting and are omitted with cropping guidance if they exceed the provider inline byte limit (or `read_byte_budget` when configured higher), or uploaded as-is when file upload is used |
 
 Images that cannot be re-encoded (such as GIF, animated WebP, or images the decoder cannot read) skip compression and are sent inline as-is up to the provider's inline byte limit, regardless of `read_byte_budget`.
 
@@ -646,14 +647,12 @@ Within either sub-table, `beta = true` enables all `Beta`-stage features for tha
 [experimental.cli]
 beta = true
 notify_user = true
-wait_for = true
 tower = true
 
 [experimental.desktop]
 beta = false
 context_inspector = true
 notify_user = true
-wait_for = true
 ```
 
 ## `services`

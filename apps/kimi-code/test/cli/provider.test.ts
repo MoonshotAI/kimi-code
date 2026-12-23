@@ -149,18 +149,18 @@ async function tryRun<T>(fn: () => Promise<T>): Promise<T | undefined> {
 const REGISTRY_PATH = '/v1/models/api.json';
 const REGISTRY_URL = `https://registry.example.test${REGISTRY_PATH}`;
 const REGISTRY_BODY = {
-  kohub: {
-    id: 'kohub',
-    name: 'KoHub Anthropic',
+  acme: {
+    id: 'acme',
+    name: 'Acme Anthropic',
     api: 'https://registry.example.test',
     type: 'anthropic',
     models: {
       'claude-opus-4-7': { id: 'claude-opus-4-7', name: 'Claude Opus 4-7', tool_call: true },
     },
   },
-  'kohub-responses': {
-    id: 'kohub-responses',
-    name: 'KoHub Responses',
+  'acme-responses': {
+    id: 'acme-responses',
+    name: 'Acme Responses',
     api: 'https://registry.example.test/v1',
     type: 'openai_responses',
     models: {
@@ -281,29 +281,29 @@ describe('kimi provider add', () => {
     expect(catalog.requests()).toMatchObject([{ path: REGISTRY_PATH, authorization: 'Bearer sk-test-token' }]);
 
     const finalConfig = (await current());
-    expect(Object.keys(finalConfig.providers).toSorted()).toEqual(['kohub', 'kohub-responses']);
-    const kohub = finalConfig.providers['kohub']!;
-    expect(kohub.type).toBe('anthropic');
-    expect(kohub.baseUrl).toBe('https://registry.example.test');
-    expect(kohub.apiKey).toBe('sk-test-token');
-    expect(kohub.registry).toBe('registry-example-test');
+    expect(Object.keys(finalConfig.providers).toSorted()).toEqual(['acme', 'acme-responses']);
+    const acme = finalConfig.providers['acme']!;
+    expect(acme.type).toBe('anthropic');
+    expect(acme.baseUrl).toBe('https://registry.example.test');
+    expect(acme.apiKey).toBe('sk-test-token');
+    expect(acme.registry).toBe('registry-example-test');
     expect(finalConfig.providerRegistries).toEqual({
       'registry-example-test': { url: REGISTRY_URL, apiKey: 'sk-test-token' },
     });
 
-    expect(finalConfig.models?.['kohub/claude-opus-4-7']).toMatchObject({
-      provider: 'kohub',
+    expect(finalConfig.models?.['acme/claude-opus-4-7']).toMatchObject({
+      provider: 'acme',
       model: 'claude-opus-4-7',
     });
-    expect(finalConfig.models?.['kohub-responses/gpt-5.5']).toMatchObject({
-      provider: 'kohub-responses',
+    expect(finalConfig.models?.['acme-responses/gpt-5.5']).toMatchObject({
+      provider: 'acme-responses',
       model: 'gpt-5.5',
     });
 
     const output = stdout.join('');
     expect(output).toContain('Imported 2 providers (2 models)');
-    expect(output).toContain('- kohub');
-    expect(output).toContain('- kohub-responses');
+    expect(output).toContain('- acme');
+    expect(output).toContain('- acme-responses');
   });
 
   it('persists registry removals and clears dangling defaults', async () => {
@@ -311,7 +311,7 @@ describe('kimi provider add', () => {
     const initial: KimiConfig = {
       providerRegistries: { reg: { url: REGISTRY_URL, apiKey: 'old' } },
       providers: {
-        kohub: {
+        acme: {
           type: 'anthropic',
           baseUrl: 'https://registry.example.test',
           registry: 'reg',
@@ -359,16 +359,16 @@ describe('kimi provider add', () => {
     const initial: KimiConfig = {
       providerRegistries: { reg: { url: REGISTRY_URL, apiKey: 'sk-old' } },
       providers: {
-        kohub: {
+        acme: {
           type: 'openai',
           baseUrl: 'https://registry.example.test/v1',
           registry: 'reg',
         },
       },
       models: {
-        'kohub/m1': { provider: 'kohub', model: 'm1', maxContextSize: 1024 },
+        'acme/m1': { provider: 'acme', model: 'm1', maxContextSize: 1024 },
       },
-      defaultModel: 'kohub/m1',
+      defaultModel: 'acme/m1',
     } as unknown as KimiConfig;
     const { harness, current } = await makeRegistryHarness(initial);
     const { deps, exitCodes } = makeDeps(harness);
@@ -397,7 +397,7 @@ describe('kimi provider add', () => {
     const initial: KimiConfig = {
       providerRegistries: { reg: { url: REGISTRY_URL, apiKey: 'sk-stored' } },
       providers: {
-        kohub: {
+        acme: {
           type: 'anthropic',
           baseUrl: 'https://registry.example.test',
           registry: 'reg',
@@ -420,11 +420,11 @@ describe('kimi provider remove', () => {
   it('removes a provider and reports success', async () => {
     const initial: KimiConfig = {
       providers: {
-        kohub: { type: 'anthropic', baseUrl: 'https://x', apiKey: 'k' },
+        acme: { type: 'anthropic', baseUrl: 'https://x', apiKey: 'k' },
       },
       models: {
-        'kohub/m': {
-          provider: 'kohub',
+        'acme/m': {
+          provider: 'acme',
           model: 'm',
           maxContextSize: 1024,
           capabilities: [],
@@ -434,12 +434,12 @@ describe('kimi provider remove', () => {
     const { harness, removeCalls, current } = makeHarness(initial);
     const { deps, stdout, exitCodes } = makeDeps(harness);
 
-    await tryRun(() => handleProviderRemove(deps, 'kohub'));
+    await tryRun(() => handleProviderRemove(deps, 'acme'));
 
     expect(exitCodes).toEqual([]);
-    expect(removeCalls).toEqual(['kohub']);
-    expect(current().providers['kohub']).toBeUndefined();
-    expect(stdout.join('')).toContain('Removed provider "kohub"');
+    expect(removeCalls).toEqual(['acme']);
+    expect(current().providers['acme']).toBeUndefined();
+    expect(stdout.join('')).toContain('Removed provider "acme"');
   });
 
   it('exits 1 when the provider id does not exist', async () => {
@@ -457,7 +457,7 @@ describe('kimi provider list', () => {
   const config: KimiConfig = {
     providerRegistries: { reg: { url: REGISTRY_URL, apiKey: 'k' } },
     providers: {
-      kohub: {
+      acme: {
         type: 'anthropic',
         baseUrl: 'https://x',
         registry: 'reg',
@@ -470,14 +470,14 @@ describe('kimi provider list', () => {
       manual: { type: 'openai', baseUrl: 'https://y', apiKey: 'm' },
     },
     models: {
-      'kohub/a': {
-        provider: 'kohub',
+      'acme/a': {
+        provider: 'acme',
         model: 'a',
         maxContextSize: 1024,
         capabilities: [],
       },
-      'kohub/b': {
-        provider: 'kohub',
+      'acme/b': {
+        provider: 'acme',
         model: 'b',
         maxContextSize: 1024,
         capabilities: [],
@@ -489,7 +489,7 @@ describe('kimi provider list', () => {
         capabilities: [],
       },
     },
-    defaultModel: 'kohub/a',
+    defaultModel: 'acme/a',
   } as unknown as KimiConfig;
 
   it('renders one row per provider with counts and source labels', async () => {
@@ -499,10 +499,10 @@ describe('kimi provider list', () => {
     await tryRun(() => handleProviderList(deps, { json: false }));
 
     const out = stdout.join('');
-    expect(out).toMatch(/kohub\s+type=anthropic\s+models=2\s+source=apiJson\(/);
+    expect(out).toMatch(/acme\s+type=anthropic\s+models=2\s+source=apiJson\(/);
     expect(out).toMatch(/managed:kimi-code\s+type=kimi\s+models=0\s+source=oauth/);
     expect(out).toMatch(/manual\s+type=openai\s+models=1\s+source=inline/);
-    expect(out).toContain('Default model: kohub/a');
+    expect(out).toContain('Default model: acme/a');
   });
 
   it('prints a friendly message when nothing is configured', async () => {
@@ -525,11 +525,11 @@ describe('kimi provider list', () => {
       models: Record<string, unknown>;
     };
     expect(Object.keys(parsed.providers).toSorted()).toEqual([
-      'kohub',
+      'acme',
       'managed:kimi-code',
       'manual',
     ]);
-    expect(Object.keys(parsed.models)).toContain('kohub/a');
+    expect(Object.keys(parsed.models)).toContain('acme/a');
   });
 });
 
@@ -555,7 +555,7 @@ describe('registerProviderCommand', () => {
     expect(exitCodes).toEqual([]);
     expect(requestedUrls).toEqual([REGISTRY_URL]);
     expect(catalog.requests()).toMatchObject([{ path: REGISTRY_PATH, authorization: 'Bearer sk-cli' }]);
-    expect(Object.keys((await current()).providers).toSorted()).toEqual(['kohub', 'kohub-responses']);
+    expect(Object.keys((await current()).providers).toSorted()).toEqual(['acme', 'acme-responses']);
     expect(stdout.join('')).toContain('Imported 2 providers');
   });
 

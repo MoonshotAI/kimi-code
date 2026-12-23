@@ -53,6 +53,7 @@ import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 import type { ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
 
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
+import { ISessionNotify } from '#/features/notify/sessionNotify';
 
 import { deferredAgentIdentityStub } from '../../app/agentIdentity/stubs';
 import { hostPathClass } from '../../mcpCore/stubs';
@@ -381,6 +382,36 @@ describe('AgentProfileService.bind', () => {
     await ctx.get(IAgentLoopService).bindProfile({ profile: 'wild-main', model: MOCK_MODEL });
 
     expect(svc.data().subagents).toEqual(['*']);
+  });
+
+  it('waits for the session notify state before the first bind is journaled', async () => {
+    let releaseNotify!: () => void;
+    const notifyReady = new Promise<void>((resolve) => {
+      releaseNotify = resolve;
+    });
+    let readyAwaited = false;
+    ctx = await openTestAgent(
+      sessionService(ISessionNotify, {
+        _serviceBrand: undefined,
+        enabled: false,
+        get ready() {
+          readyAwaited = true;
+          return notifyReady;
+        },
+      }),
+      hostEnvironmentServices(homeDir),
+    );
+    const svc = ctx.get(IAgentLoopService);
+
+    const binding = svc.bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME, model: MOCK_MODEL });
+    await vi.waitFor(() => {
+      expect(readyAwaited).toBe(true);
+    });
+    expect(svc.isRunnable()).toBe(false);
+
+    releaseNotify();
+    await binding;
+    expect(svc.isRunnable()).toBe(true);
   });
 
   it('waits for the identity freeze instead of racing it', async () => {
