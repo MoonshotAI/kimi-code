@@ -3,15 +3,11 @@ import { randomUUID } from 'node:crypto';
 import {
   DeviceCodeTimeoutError,
   describeManagedOAuthFailure,
-  KIMI_CODE_PLATFORM_ID,
   KIMI_CODE_PROVIDER_NAME,
   KimiOAuthToolkit,
   kimiCodeBaseUrl,
   kimiRegionLoginHosts,
   OAuthError,
-  applyManagedKimiCodeConfig,
-  clearManagedKimiCodeConfig,
-  fetchManagedKimiCodeModels,
   isCompleteIdentity,
   resolveKimiCodeLoginAuth,
   resolveKimiCodeOAuthRef,
@@ -22,12 +18,18 @@ import {
   type DeviceAuthorization,
   type KimiRegion,
   type KimiTokenIdentity,
-  type ManagedKimiConfigShape,
   type ManagedWorkspace,
   type QuotaResetCard,
   type WorkspaceTarget,
 } from '@moonshot-ai/kimi-code-account';
-import { declaredProviderCredential } from '@moonshot-ai/kimi-code-account/provider-credential';
+import {
+  KIMI_CODE_PLATFORM_ID,
+  applyManagedKimiCodeConfig,
+  clearManagedKimiCodeConfig,
+  fetchManagedKimiCodeModels,
+  type ManagedKimiConfigShape,
+} from '#/features/providerCatalog/config/managedModels';
+import { declaredProviderCredential } from '#/features/providerCatalog/config/provider-credential';
 import type {
   OAuthFlowSnapshot,
   OAuthFlowStart,

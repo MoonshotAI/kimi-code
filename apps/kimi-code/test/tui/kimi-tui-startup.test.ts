@@ -15,7 +15,7 @@ import {
   type WorktreeListing,
   type WorktreeRemovalCheck,
 } from '@moonshot-ai/kimi-code-sdk/lite';
-import { fetchOpenPlatformModels } from '@moonshot-ai/kimi-code-account';
+import { fetchOpenPlatformModels } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/open-platform';
 import {
   clientBannerDefinition,
   readResourceConfigShownState,
@@ -70,8 +70,8 @@ import { getBuiltInPalette } from '#/tui/theme';
 
 import { decodeOsc7577Writes } from '../helpers/osc7577';
 
-vi.mock('@moonshot-ai/kimi-code-account', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/kimi-code-account')>();
+vi.mock(import('@moonshot-ai/agent-core-v2/features/providerCatalog/config/open-platform'), async (importOriginal) => {
+  const actual = await importOriginal();
   return { ...actual, fetchOpenPlatformModels: vi.fn() };
 });
 vi.mock('#/tui/commands/prompts', async (importOriginal) => {

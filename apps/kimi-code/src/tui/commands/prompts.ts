@@ -11,11 +11,11 @@ import { pathToFileURL } from 'node:url';
 
 import { TuiDomScreen } from '@moonshot-ai/pi-tui';
 import { Span } from '@moonshot-ai/pi-tui/dom';
-import { capabilitiesForModel } from '@moonshot-ai/kimi-code-account';
-import type {
-  ManagedKimiCodeModelInfo,
-  OpenPlatformDefinition,
-} from '@moonshot-ai/kimi-code-account';
+import {
+  capabilitiesForModel,
+  type OpenPlatformDefinition,
+} from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/open-platform';
+import type { ManagedKimiCodeModelInfo } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/managedModels';
 
 import { ApiKeyInputDialogComponent, type ApiKeyInputResult } from '../components/dialogs/api-key-input-dialog';
 import {

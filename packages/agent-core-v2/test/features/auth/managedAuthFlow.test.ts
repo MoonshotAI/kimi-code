@@ -3,18 +3,20 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
-  applyManagedKimiCodeConfig,
   KIMI_CODE_PROVIDER_NAME,
   KimiOAuthToolkit,
   resolveKimiCodeOAuthKey,
   resolveKimiTokenStorageName,
   type KimiOAuthToolkitOptions,
-  type ManagedKimiConfigAdapter,
-  type ManagedKimiConfigShape,
   type TokenInfo,
   type TokenStorage,
   type WorkspaceTarget,
 } from '@moonshot-ai/kimi-code-account';
+import {
+  applyManagedKimiCodeConfig,
+  type ManagedKimiConfigAdapter,
+  type ManagedKimiConfigShape,
+} from '#/features/providerCatalog/config/managedModels';
 import { createKimiServices, type AccountReply, type KimiServicesOptions } from '@moonshot-ai/testkit/services';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 

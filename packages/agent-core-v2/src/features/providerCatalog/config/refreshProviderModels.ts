@@ -1,4 +1,10 @@
 import {
+  KIMI_CODE_PROVIDER_NAME,
+  resolveKimiCodeRuntimeAuth,
+  type ManagedKimiOAuthRef,
+  isManagedKimiCodeBaseUrl,
+} from '@moonshot-ai/kimi-code-account';
+import {
   applyCustomRegistryProvider,
   declaredUpgradeTarget,
   fetchCustomRegistry,
@@ -10,11 +16,6 @@ import {
   resolveProviderRegistryApiKey,
 } from './custom-registry';
 import {
-  KIMI_CODE_PROVIDER_NAME,
-  resolveKimiCodeRuntimeAuth,
-  type ManagedKimiOAuthRef,
-} from './managed-kimi-code';
-import {
   applyManagedApiKeyProviderModels,
   applyManagedKimiCodeConfig,
   fetchManagedKimiCodeModels,
@@ -22,7 +23,6 @@ import {
   type ManagedKimiConfigShape,
   type ManagedKimiModelAlias,
 } from './managedModels';
-import { isManagedKimiCodeBaseUrl } from './managed-usage';
 import {
   applyOpenPlatformConfig,
   fetchOpenPlatformModels,
@@ -36,7 +36,7 @@ import {
   credentialConflictMessage,
   nonEmptyString,
 } from './provider-credential';
-import { isRecord } from './utils';
+import { isPlainObject as isRecord } from '#/app/config/configPure';
 
 export interface RefreshProviderHost {
   getConfig(): Promise<ManagedKimiConfigShape>;

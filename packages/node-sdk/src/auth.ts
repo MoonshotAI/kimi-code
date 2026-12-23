@@ -9,8 +9,6 @@ import {
 import { ManagedAuthFlow } from '@moonshot-ai/agent-core-v2/features/auth/managedAuthFlow';
 import { timeoutOutcome } from '@moonshot-ai/agent-core-v2/_base/utils/promise';
 import {
-  applyManagedKimiCodeConfig,
-  applyManagedKimiCodeLogoutConfig,
   describeManagedOAuthFailure,
   DeviceCodeExpiredError,
   DeviceCodeTimeoutError,
@@ -31,13 +29,17 @@ import {
   type KimiRegion,
   type KimiTokenIdentity,
   type ManagedAccountProfile,
-  type ManagedKimiConfigAdapter,
   type ManagedAccountProfileResult,
-  type ManagedKimiConfigShape,
   type ManagedWorkspacesResult,
   type OAuthRefreshOutcome,
   type WorkspaceTarget,
 } from '@moonshot-ai/kimi-code-account';
+import {
+  applyManagedKimiCodeConfig,
+  applyManagedKimiCodeLogoutConfig,
+  type ManagedKimiConfigAdapter,
+  type ManagedKimiConfigShape,
+} from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/managedModels';
 
 import { mapOAuthTokenError } from '#/oauth-error';
 import type { TelemetryClient } from '#/telemetry';

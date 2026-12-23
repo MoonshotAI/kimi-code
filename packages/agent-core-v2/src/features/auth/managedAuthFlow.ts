@@ -5,17 +5,19 @@ import {
   type KimiOAuthWorkspaceOptions,
   type KimiOAuthWorkspaceSwitchResult,
   type WorkspaceTarget,
-  ManagedKimiCodeModelsAuthError,
   OAuthUnauthorizedError,
-  provisionManagedKimiCodeConfig,
   type KimiOAuthLoginOptions,
   type KimiOAuthLoginResult,
   type KimiOAuthToolkit,
   type LoginGrant,
+} from '@moonshot-ai/kimi-code-account';
+import {
+  ManagedKimiCodeModelsAuthError,
+  provisionManagedKimiCodeConfig,
   type ManagedKimiCodeProvisionResult,
   type ManagedKimiConfigAdapter,
   type ManagedKimiConfigShape,
-} from '@moonshot-ai/kimi-code-account';
+} from '#/features/providerCatalog/config/managedModels';
 
 export class ManagedAuthFlow {
   constructor(

@@ -4,7 +4,7 @@ import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/pro
 import { PROVIDER_REGISTRIES_SECTION } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/configSection';
 import { IKosongConfigService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/kosongConfig';
 import { secondaryModelConfigSavedProperties } from '@moonshot-ai/agent-core-v2/features/subagent/session/secondaryModelTelemetry';
-import { declaredProviderCredential } from '@moonshot-ai/kimi-code-account/provider-credential';
+import { declaredProviderCredential } from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/provider-credential';
 
 import { errEnvelope, okEnvelope } from '../envelope';
 import { requestLog } from '../lib/requestLog';

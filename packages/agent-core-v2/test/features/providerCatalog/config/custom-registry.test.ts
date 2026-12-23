@@ -16,7 +16,7 @@ import {
   type CustomRegistryRequest,
   type CustomRegistryTarget,
   type ManagedKimiConfigShape,
-} from '../src/custom-registry';
+} from '#/features/providerCatalog/config/custom-registry';
 
 function makeKokubResponseBody(): Record<string, CustomRegistryProviderEntry> {
   return {

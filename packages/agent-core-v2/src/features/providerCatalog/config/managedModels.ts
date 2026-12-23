@@ -1,15 +1,15 @@
-import { readApiErrorDetails } from './api-error';
-import { OAuthUnauthorizedError } from './errors';
-import { parseKimiCodeCustomHeaders } from './identity';
 import {
+  readApiErrorDetails,
+  OAuthUnauthorizedError,
+  parseKimiCodeCustomHeaders,
   KIMI_CODE_PROVIDER_NAME,
   managedOAuthRef,
   resolveKimiCodeBaseUrl,
   resolveKimiCodeOAuthRef,
   type ManagedKimiOAuthRef,
-} from './managed-kimi-code';
+} from '@moonshot-ai/kimi-code-account';
 import { MANAGED_KIMI_MODEL_FIELDS, mergeRefreshedModelAlias } from './model-alias-merge';
-import { isRecord } from './utils';
+import { isPlainObject as isRecord } from '#/app/config/configPure';
 
 export const KIMI_CODE_PLATFORM_ID = 'kimi-code';
 

@@ -2,12 +2,10 @@ import { serviceError, startKimiServices, type KimiServices } from '@moonshot-ai
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
-  applyManagedKimiCodeConfig,
   fetchChatTitle,
   fetchCompleteFeedbackUpload,
   fetchCreateFeedbackUploadUrl,
   fetchManagedAccountProfile,
-  fetchManagedKimiCodeModels,
   fetchManagedUsage,
   fetchManagedUserInfo,
   fetchSubmitFeedback,
@@ -17,9 +15,13 @@ import {
   pollDeviceToken,
   refreshAccessToken,
   requestDeviceAuthorization,
-  type ManagedKimiConfigShape,
   type OAuthFlowConfig,
 } from '@moonshot-ai/kimi-code-account';
+import {
+  applyManagedKimiCodeConfig,
+  fetchManagedKimiCodeModels,
+  type ManagedKimiConfigShape,
+} from '#/features/providerCatalog/config/managedModels';
 
 const ACCESS_TOKEN = 'contract-token';
 
