@@ -1,5 +1,5 @@
-import fs, { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import fs, { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
+import os, { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -351,5 +351,146 @@ describe('SessionLockService', () => {
       onSpy.mockRestore();
       offSpy.mockRestore();
     }
+  });
+});
+
+describe('SessionLockService handoff and safe release primitives', () => {
+  let homeDir: string;
+  let serviceA: SessionLockService;
+  let serviceB: SessionLockService;
+
+  beforeEach(() => {
+    mocks.execFileSync.mockReturnValue('S\n');
+    homeDir = mkdtempSync(join(tmpdir(), 'session-lock-ho-'));
+    serviceA = new SessionLockService(bootstrapStub(homeDir, 'client_a'), noopLogger);
+    serviceB = new SessionLockService(bootstrapStub(homeDir, 'client_b'), noopLogger);
+  });
+
+  afterEach(() => {
+    serviceA.dispose();
+    serviceB.dispose();
+    rmSync(homeDir, { recursive: true, force: true });
+    vi.restoreAllMocks();
+  });
+
+  function handoffPath(sessionId = SID): string {
+    return `${lockPath(homeDir, sessionId)}.handoff`;
+  }
+
+  function writeHandoff(overrides: Record<string, unknown> = {}): void {
+    mkdirSync(join(homeDir, 'locks', 'sessions'), { recursive: true });
+    writeFileSync(
+      handoffPath(),
+      JSON.stringify({
+        targetPid: process.ppid,
+        targetStartedAt: Date.now(),
+        hostname: os.hostname(),
+        requestId: 'req-1',
+        expiresAt: Date.now() + 30_000,
+        ...overrides,
+      }),
+      { mode: 0o600 },
+    );
+  }
+
+  it('peekHolder returns a live external holder without acquiring or deleting the lock', () => {
+    expect(serviceA.peekHolder(SID)).toBeUndefined();
+    serviceB.hold(SID);
+    const peeked = serviceA.peekHolder(SID);
+    expect(peeked?.pid).toBe(process.pid);
+    expect(peeked?.clientIdentity).toBe('client_b');
+    expect(serviceA.held(SID)).toBe(false);
+    expect(existsSync(lockPath(homeDir, SID))).toBe(true);
+    serviceB.release(SID);
+    expect(serviceA.peekHolder(SID)).toBeUndefined();
+  });
+
+  it('peekHolder ignores a lock whose owner pid is dead', () => {
+    mkdirSync(join(homeDir, 'locks', 'sessions'), { recursive: true });
+    writeFileSync(
+      lockPath(homeDir, SID),
+      JSON.stringify({
+        version: 1,
+        token: 'dead-token',
+        pid: 99_999_999,
+        hostname: os.hostname(),
+        startedAt: Date.now(),
+        clientIdentity: 'ghost',
+      }),
+    );
+    expect(serviceA.peekHolder(SID)).toBeUndefined();
+  });
+
+  it('releaseForHandoff unpublishes even when leases remain and old lease release cannot remove a later holder lock', () => {
+    serviceA.hold(SID);
+    const lease = serviceA.lease(SID);
+    const secondLease = serviceA.lease(SID);
+    expect(serviceA.held(SID)).toBe(true);
+
+    expect(serviceA.releaseForHandoff(SID)).toBe(true);
+    expect(existsSync(lockPath(homeDir, SID))).toBe(false);
+    expect(serviceA.held(SID)).toBe(false);
+
+    serviceB.hold(SID);
+    const bToken = readLockFile(homeDir, SID).token;
+    lease.release();
+    secondLease.release();
+    expect(readLockFile(homeDir, SID).token).toBe(bToken);
+    serviceB.release(SID);
+  });
+
+  it('claim rejects non-target claimants while a live target handoff is active and lets the target pid claim', () => {
+    writeHandoff();
+    expect(() => serviceA.hold(SID)).toThrowError(expect.objectContaining({ code: 'session.occupied' }));
+    expect(existsSync(lockPath(homeDir, SID))).toBe(false);
+
+    writeHandoff({ targetPid: process.pid });
+    expect(() => serviceA.hold(SID)).not.toThrow();
+    serviceA.release(SID);
+  });
+
+  it('claim ignores expired or dead-target handoffs and cleans them up', () => {
+    writeHandoff({ expiresAt: Date.now() - 1_000 });
+    expect(() => serviceA.hold(SID)).not.toThrow();
+    expect(existsSync(handoffPath())).toBe(false);
+    serviceA.release(SID);
+
+    writeHandoff({ targetPid: 99_999_999 });
+    expect(() => serviceB.hold(SID)).not.toThrow();
+    expect(existsSync(handoffPath())).toBe(false);
+    serviceB.release(SID);
+  });
+
+  it('claim rechecks handoff after publishing and withdraws a lock that lost a handoff race', () => {
+    serviceA.hold('warmup');
+    serviceA.release('warmup');
+    const originalLink = fs.linkSync.bind(fs);
+    const linkSpy = vi.spyOn(fs, 'linkSync').mockImplementation((src, dest) => {
+      originalLink(src, dest);
+      writeHandoff();
+    });
+    try {
+      expect(() => serviceA.hold(SID)).toThrowError(expect.objectContaining({ code: 'session.occupied' }));
+      expect(existsSync(lockPath(homeDir, SID))).toBe(false);
+    } finally {
+      linkSpy.mockRestore();
+    }
+  });
+
+  it('sessionOccupiedError strips token and liveness from public holder details', () => {
+    serviceB.hold(SID);
+    let caught: unknown;
+    try {
+      serviceA.hold(SID);
+    } catch (error) {
+      caught = error;
+    }
+    const holder = (caught as { details?: { holder?: Record<string, unknown> } }).details?.holder;
+    expect(holder).toBeDefined();
+    expect(holder).not.toHaveProperty('token');
+    expect(holder).not.toHaveProperty('liveness');
+    expect(holder).toMatchObject({ pid: process.pid, clientIdentity: 'client_b' });
+    expect(holder?.['clientDisplayName']).toBeUndefined();
+    serviceB.release(SID);
   });
 });

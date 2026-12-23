@@ -27,6 +27,8 @@ import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStor
 import { InMemoryStorageService } from '#/persistence/backends/memory/inMemoryStorageService';
 import { InMemorySessionLockService } from '#/persistence/backends/memory/sessionLockService';
 import { ISessionLockService } from '#/persistence/interface/sessionLock';
+import { ISessionAdmission } from '#/app/sessionAdmission/sessionAdmission';
+import { SessionAdmissionService } from '#/app/sessionAdmission/sessionAdmissionService';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import { IProjectService, type Project } from '#/app/project/project';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
@@ -100,6 +102,7 @@ describe('SessionMetadata', () => {
     ix.stub(ISessionIndexMirror, mirror);
     const locks = new InMemorySessionLockService();
     ix.stub(ISessionLockService, locks);
+    ix.stub(ISessionAdmission, new SessionAdmissionService());
     ix.set(ISessionStateService, new SyncDescriptor(SessionStateService));
     ix.set(IFileSystemStorageService, new SyncDescriptor(InMemoryStorageService));
     ix.set(IAtomicDocumentStore, new SyncDescriptor(JsonAtomicDocumentStore));

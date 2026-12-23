@@ -7,6 +7,7 @@ export interface ISessionRunGate {
   begin(): void;
   acquire(): SessionLockLease;
   tryAcquire(): SessionLockLease | undefined;
+  inFlightCount(): number;
 }
 
 export const ISessionRunGate: ServiceIdentifier<ISessionRunGate> =
