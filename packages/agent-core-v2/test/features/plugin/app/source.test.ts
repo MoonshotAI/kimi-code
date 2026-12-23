@@ -11,6 +11,7 @@ import {
   resolveInstallSource,
 } from '#/features/plugin/app/source';
 import { normalizePluginSubpath } from '#/features/plugin/app/subpath';
+import { ErrorCodes } from '#/errors';
 
 describe('resolveInstallSource', () => {
   it('resolves absolute local paths and zip urls', () => {
@@ -158,6 +159,61 @@ describe('resolveInstallSource', () => {
     ]) {
       expect(() => resolveInstallSource(badSource)).toThrow();
     }
+  });
+});
+
+describe('what a user is told about a plugin source that cannot be installed', () => {
+  it.each([
+    { source: '   ', message: 'Plugin source cannot be empty' },
+    { source: 'plugins/demo', message: 'Plugin root must be an absolute path (got "plugins/demo")' },
+    { source: 'ssh://git@[broken/acme/plugins.git', message: 'Invalid Git repository URL "ssh://git@[broken/acme/plugins.git"' },
+    { source: 'ssh://git@git.example.com/', message: 'Invalid Git repository URL "ssh://git@git.example.com/"' },
+    { source: 'git@git.example.com:-acme/plugins.git', message: 'Invalid SCP Git URL "git@git.example.com:-acme/plugins.git"' },
+    { source: 'https://[broken/plugin.zip', message: 'Invalid plugin URL "https://[broken/plugin.zip"' },
+    { source: 'https://-git.example.com/plugin.zip', message: 'Invalid plugin URL "https://-git.example.com/plugin.zip"' },
+    { source: 'https://git.example.com/.git', message: 'Invalid Git repository URL "https://git.example.com/.git"' },
+    { source: 'https://git.example.com/#main', message: 'Invalid Git repository URL "https://git.example.com/#main"' },
+    {
+      source: 'https://git.example.com/-/tree/main',
+      message: 'Invalid Git tree URL "https://git.example.com/-/tree/main"',
+    },
+    {
+      source: 'https://git.example.com/acme/plugins/-/tree/main#v2',
+      message: 'Invalid Git tree URL "https://git.example.com/acme/plugins/-/tree/main#v2"',
+    },
+    {
+      source: 'https://git.example.com/acme/plugins/-/tree/',
+      message: 'Git tree URL "https://git.example.com/acme/plugins/-/tree/" must include a branch, tag, or commit ref',
+    },
+    {
+      source: 'https://github.com/acme/plugins/tree',
+      message: 'GitHub tree URL "https://github.com/acme/plugins/tree" must include a ref',
+    },
+    {
+      source: 'https://github.com/acme/plugins/tree/main#v2:packages/board',
+      message: 'GitHub URL "https://github.com/acme/plugins/tree/main#v2:packages/board" cannot combine a "/tree" path with a "#v2:packages/board" fragment',
+    },
+    {
+      source: 'https://git.example.com/acme\\plugins.git',
+      message: 'Invalid path separator in "https://git.example.com/acme\\plugins.git"',
+    },
+    {
+      source: 'https://github.com/acme/plugins/tree/100%25%',
+      message: 'Malformed percent-encoding in "https://github.com/acme/plugins/tree/100%25%"',
+    },
+    {
+      source: 'https://git.example.com/acme/plugins.git#v1..v2',
+      message: 'Invalid Git ref "v1..v2" in plugin source "https://git.example.com/acme/plugins.git#v1..v2"',
+    },
+  ])('refuses $source', ({ source, message }) => {
+    expect(() => resolveInstallSource(source)).toThrow(
+      expect.objectContaining({ code: ErrorCodes.VALIDATION_FAILED, message }),
+    );
+  });
+
+  it('treats other pages of a GitHub repository as a plain download address', () => {
+    const page = 'https://github.com/acme/plugins/releases/download/v1.0.0/board.zip';
+    expect(resolveInstallSource(page)).toEqual({ kind: 'zip-url', path: page });
   });
 });
 

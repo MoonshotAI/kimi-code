@@ -1,9 +1,9 @@
-import type { ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
+import type { ComposerDocumentSnapshot } from '../../editor/model';
 
 import type { Ref } from 'vue';
-import type { ChatTurn, FilePreviewRequest } from '@moonshot-ai/app-core/client';
-import type { useFilePreview, usePanelTabs } from '@moonshot-ai/app-client/composables';
-import type { PanelTab } from '@moonshot-ai/app-client/composables';
+import type { ChatTurn, FilePreviewRequest } from '../../core/client';
+import type { useFilePreview, usePanelTabs } from '../../client/composables';
+import type { PanelTab } from '../../client/composables';
 import type {
   AgentTabPayload,
   BtwTabPayload,
@@ -11,12 +11,12 @@ import type {
   DiffTabPayload,
   FileTabPayload,
   TurnDiffTabPayload,
-} from '@moonshot-ai/app-client/panel';
-import type { PromptAttachment, SideChatTurnError } from '@moonshot-ai/app-client/client';
+} from '../../client/panel';
+import type { PromptAttachment, SideChatTurnError } from '../../client/client';
 import type { OpenMediaRequest } from '../../types';
-import { isWindowsPath, normalizeRelativePath, pathRelativeTo, resolveLocalPath } from '@moonshot-ai/app-core/lib';
-import { useWorkspaceTrust, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
-import { filesStore } from '@moonshot-ai/app-client/stores';
+import { isWindowsPath, normalizeRelativePath, pathRelativeTo, resolveLocalPath } from '../../core/lib';
+import { useWorkspaceTrust, useWorkspaceViews } from '../../client/composables';
+import { filesStore } from '../../client/stores';
 import { focusAfterTabClose } from './tabCloseFocus';
 
 export interface PanelAdapterClient {

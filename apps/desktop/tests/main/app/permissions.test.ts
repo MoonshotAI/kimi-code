@@ -68,11 +68,16 @@ describe('installPermissionHandler', () => {
     handler(foreign, 'local-fonts', (granted) => expect(granted).toBe(false), MAIN);
   });
 
-  it('denies subframe requests from an untrusted requesting URL', () => {
+  it('denies all subframe requests even when the requesting URL is a trusted origin', () => {
     const handler = captureHandler();
     const subframe = { isMainFrame: false, requestingUrl: 'https://example.com/frame' };
     handler(TRUSTED, 'local-fonts', (granted) => expect(granted).toBe(false), subframe);
     const trustedSubframe = { isMainFrame: false, requestingUrl: 'app://renderer/index.html' };
-    handler(TRUSTED, 'local-fonts', (granted) => expect(granted).toBe(true), trustedSubframe);
+    handler(TRUSTED, 'local-fonts', (granted) => expect(granted).toBe(false), trustedSubframe);
+    const loopbackSubframe = {
+      isMainFrame: false,
+      requestingUrl: 'http://127.0.0.1:54321/api/v1/plugin-assets/tok/_runtime/host.html',
+    };
+    handler(TRUSTED, 'clipboard-sanitized-write', (granted) => expect(granted).toBe(false), loopbackSubframe);
   });
 });

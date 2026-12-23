@@ -1,6 +1,6 @@
-import { bash, call, edit, read, type ModelRequest } from '@moonshot-ai/testkit/model';
+import { bash, edit, read, type ModelRequest } from '@moonshot-ai/testkit/model';
 
-import { expect, KIMI, PROTOCOLS, scenario, solidPng } from '../../support/scenario';
+import { expect, KIMI, PROTOCOLS, RESPONSES, scenario, solidPng } from '../../support/scenario';
 
 const SIGN = solidPng(16, 12, [200, 30, 30, 255]);
 
@@ -8,7 +8,7 @@ function toolImages(request: ModelRequest | undefined): number {
   return (request?.view.messages ?? []).filter((message) => message.role === 'tool').flatMap((message) => message.parts).filter((part) => part.type === 'image' && (part.url.startsWith('ms://') || part.url.includes(Buffer.from(SIGN).toString('base64')))).length;
 }
 
-for (const { name, provider, calls, answer, carries } of [KIMI, ...PROTOCOLS]) {
+for (const { name, provider, calls, answer, carries } of [KIMI, ...PROTOCOLS, RESPONSES]) {
   scenario(
     `reads an image and a file, edits the file and goes on with tools after a restart, on a model with the ${name} protocol`,
     {
@@ -19,7 +19,7 @@ for (const { name, provider, calls, answer, carries } of [KIMI, ...PROTOCOLS]) {
     async ({ product, model, workspace }) => {
       const command = "printf 'checked\\n' > status.txt";
       model.script(
-        calls('look', call('ReadMediaFile', { path: 'sign.png' }), read('notes.txt')),
+        calls('look', read('sign.png'), read('notes.txt')),
         calls('change', edit({ path: 'notes.txt', old_string: 'closed', new_string: 'open' })),
         answer('first', 'The gate is open now.'),
         calls('record', bash(command)),

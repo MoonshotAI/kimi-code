@@ -40,7 +40,7 @@ import { ToolOutputAccumulator } from '#/tool/output-accumulator';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { literalRulePattern, matchesGlobRuleSubject } from '#/tool/rule-match';
 import { renderPrompt } from '#/_base/utils/render-prompt';
-import { sliceOnCodePointBoundary } from '#/_base/text/code-points';
+import { sliceOnCodePointBoundary } from '@moonshot-ai/core/utils/code-points';
 import { isAbortError, userCancellationReason } from '#/_base/utils/abort';
 import bashDescriptionTemplate from './bash.md?raw';
 import {

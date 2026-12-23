@@ -1,41 +1,41 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useKimiWebClient } from '@moonshot-ai/app-client/client';
+import { useKimiWebClient } from '../../client/client';
 import type { AppSession } from '../../api/types';
 import { serverEndpointLabel } from '../../api/config';
-import { useDialogFocus } from '@moonshot-ai/app-components';
-import { useConfirmDialog, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
+import { useDialogFocus } from '../../features';
+import { useConfirmDialog, useWorkspaceViews } from '../../client/composables';
 import LanguageSwitcher from './LanguageSwitcher.vue';
-import { BrowserTabTitleSetting, FontSettingsPage, FontSettingsRow, GlobalAgentsMdSetting, useSettingsSubpage } from '@moonshot-ai/app-components';
-import type { FontTarget } from '@moonshot-ai/app-core/composables';
+import { BrowserTabTitleSetting, FontSettingsPage, FontSettingsRow, GlobalAgentsMdSetting, useSettingsSubpage } from '../../features';
+import type { FontTarget } from '../../core/composables';
 import ShortcutsPanel from './ShortcutsPanel.vue';
 import type { ShortcutActionId } from '../../../shared/action-ids';
-import { ProvidersPanel, HostsPanel, WorktreesPanel } from '@moonshot-ai/app-components';
+import { ProvidersPanel, HostsPanel, WorktreesPanel } from '../../features';
 import { canOpenInNative, listNativeOpenInApps, openInAppIcon, openTextFileInNative } from '../../lib/nativeOpenIn';
 import { canPickWorkspaceDirectory, pickNativeFile } from '../../lib/nativeWorkspacePicker';
-import { saveDefaultOpenInTarget, useDefaultOpenInTarget } from '@moonshot-ai/app-components';
+import { saveDefaultOpenInTarget, useDefaultOpenInTarget } from '../../features';
 import { canSetDockIconChoice, useDockIconChoice, type DockIconChoice } from '../../lib/dockIconChoice';
 import {
   groupModelsByProvider,
   logWarn,
   nativePath,
   workspaceRootKey,
-} from '@moonshot-ai/app-core/lib';
+} from '../../core/lib';
 import { track } from '../../lib/track';
 import DockIconPicker from './DockIconPicker.vue';
 import BrowserSettingsTab from '../browser/BrowserSettingsTab.vue';
-import { copyTextToClipboard, hasDesktopBridge, isLinuxDesktop, isMacosDesktop, isRcLocation, prefersNativeTitleBar, providerDisplayName } from '@moonshot-ai/app-core/lib';
-import { useContextInspector, useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core/composables';
-import { configStore, hostsStore, workspacesStore, modelsStore } from '@moonshot-ai/app-client/stores';
-import { runningSendModeOptions, useActivityRunFolding, useInlineSlashTrigger, usePasteImageAutoMention, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client';
+import { copyTextToClipboard, hasDesktopBridge, isLinuxDesktop, isMacosDesktop, isRcLocation, prefersNativeTitleBar, providerDisplayName } from '../../core/lib';
+import { useContextInspector, useSessionMentions, useSidebarTabs } from '../../core/composables';
+import { configStore, hostsStore, workspacesStore, modelsStore } from '../../client/stores';
+import { runningSendModeOptions, useActivityRunFolding, useInlineSlashTrigger, usePasteImageAutoMention, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '../../client';
 import { useVibrancy } from '../../composables/useVibrancy';
 import { usePreventSystemSleep } from '../../composables/usePreventSystemSleep';
 import { useTerminalScreenReader } from '../../composables/useTerminalScreenReader';
 import { isSleepPreventionMode } from '../../../shared/prevent-sleep';
-import { debugModeLockSource, downloadTraceLog, isDebugModeEnabled, setDebugModeEnabled } from '@moonshot-ai/app-client/trace';
-import { useAccount, useDebugContextOverlay, useUpdateStatus, type UpdateCheckResult } from '@moonshot-ai/app-client/composables';
-import type { ColorScheme, FontScale } from '@moonshot-ai/app-client/client';
+import { debugModeLockSource, downloadTraceLog, isDebugModeEnabled, setDebugModeEnabled } from '../../client/lib/trace';
+import { useAccount, useDebugContextOverlay, usePlugins, useUpdateStatus, type UpdateCheckResult } from '../../client/composables';
+import type { ColorScheme, FontScale } from '../../client/client';
 import type {
   AppConfig,
   AppConfigPatch,
@@ -48,8 +48,8 @@ import PlanUsageCard from './PlanUsageCard.vue';
 import QuotaResetCardsSection from './QuotaResetCardsSection.vue';
 import QuotaResetHistoryPage from './QuotaResetHistoryPage.vue';
 import { useQuotaResetCards } from '../../composables/useQuotaResetCards';
-import { PlanUpgradeCard, SecondaryModelSettings } from '@moonshot-ai/app-components';
-import { Avatar, Badge, Button, Dialog, Icon, IconButton, SegmentedControl, Select, Switch, Tooltip } from '@moonshot-ai/app-ui';
+import { PlanUpgradeCard, SecondaryModelSettings } from '../../features';
+import { Avatar, Badge, Button, Dialog, Icon, IconButton, SegmentedControl, Select, Switch, Tooltip } from '../../ui';
 import type { BrowserSettingsSection } from '../../../shared/browser-data';
 import {
   visibleSettingsTabs,
@@ -157,6 +157,13 @@ const towerToggleEnabled = computed(
 const towerLockedByEnv = computed(() => towerFeature.value?.source === 'env');
 const towerLocked = computed(() => towerLockedByEnv.value || labProfilePending.value);
 
+const uiPluginsFeature = computed(() => findExperimentalFeature('ui_plugins'));
+const uiPluginsToggleEnabled = computed(
+  () => uiPluginsFeature.value?.enabled ?? configStore().experimentalFlags['ui_plugins'] === true,
+);
+const uiPluginsLockedByEnv = computed(() => uiPluginsFeature.value?.source === 'env');
+const uiPluginsLocked = computed(() => uiPluginsLockedByEnv.value || labProfilePending.value);
+
 const autoReviewFeature = computed(() => findExperimentalFeature('auto_review'));
 const autoReviewToggleEnabled = computed(
   () => autoReviewFeature.value?.enabled ?? configStore().experimentalFlags['auto_review'] === true,
@@ -212,6 +219,13 @@ async function onSidebarTabsChange(on: boolean): Promise<void> {
 async function onTowerChange(on: boolean): Promise<void> {
   if (await configStore().setExperimentalFlag('tower', on)) {
     track('settings_changed', { key: 'tower', value: on ? 'on' : 'off', source_panel: 'settings' });
+  }
+}
+
+async function onUiPluginsChange(on: boolean): Promise<void> {
+  if (await configStore().setExperimentalFlag('ui_plugins', on)) {
+    track('settings_changed', { key: 'ui-plugins', value: on ? 'on' : 'off', source_panel: 'settings' });
+    void usePlugins().refresh(true);
   }
 }
 
@@ -1558,6 +1572,22 @@ defineExpose({ confirmDiscard });
             </label>
             <label class="row">
               <span class="rlabel">
+                {{ t('settings.lab.uiPlugins') }}
+                <span class="hint">{{ t('settings.lab.uiPluginsHint') }}</span>
+                <span v-if="uiPluginsLockedByEnv && uiPluginsFeature" class="hint">
+                  {{ t('settings.lab.lockedByEnv', { env: uiPluginsFeature.env }) }}
+                </span>
+              </span>
+              <Switch
+                :model-value="uiPluginsToggleEnabled"
+                :disabled="uiPluginsLocked"
+                :label="t('settings.lab.uiPlugins')"
+                data-testid="settings-lab-ui-plugins-switch"
+                @update:model-value="onUiPluginsChange"
+              />
+            </label>
+            <label class="row">
+              <span class="rlabel">
                 {{ t('settings.lab.autoReview') }}
                 <span class="hint">{{ t('settings.lab.autoReviewHint') }}</span>
                 <span v-if="autoReviewLockedByEnv && autoReviewFeature" class="hint">
@@ -1669,7 +1699,7 @@ defineExpose({ confirmDiscard });
   </Dialog>
 </template>
 
-<style scoped src="@moonshot-ai/app-components/settings-common.css"></style>
+<style scoped src="../../features/settings/settings-common.css"></style>
 
 <style scoped>
 .settings-group > .row.debug-context-row {

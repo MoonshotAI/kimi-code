@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { browserTabMenuItems } from '../../src/renderer/lib/browserTabMenu';
-import zh from '../../../../packages/app-i18n/src/locales/zh/browser';
-import en from '../../../../packages/app-i18n/src/locales/en/browser';
+import zh from '../../src/renderer/i18n/locales/zh/browser';
+import en from '../../src/renderer/i18n/locales/en/browser';
 
 it.each([{ lang: 'zh', locale: zh }, { lang: 'en', locale: en }])('provides the requested actions in order with icons and $lang labels', ({ locale }) => {
   const t = (key: string) => key.split('.').slice(1).reduce((value: any, part) => value[part], locale) as string;

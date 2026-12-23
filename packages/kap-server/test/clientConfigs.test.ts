@@ -167,6 +167,17 @@ describe('fetchClientConfig', () => {
     });
   });
 
+  it('turns effort descriptions and confirmations off when the cloud sends something else than settings', async () => {
+    for (const reply of ['soon', null, 7]) {
+      const service = createKimiServices();
+      service.clientConfig(EFFORT_SWITCH_CONFIG_NAME, reply);
+      expect(await fetchClientConfig(EFFORT_SWITCH_CONFIG_NAME, service.baseUrl, service.fetch)).toEqual({
+        descriptions: { enable: false, items: {} },
+        confirm: { enable: false, rules: [] },
+      });
+    }
+  });
+
   it('returns undefined when the fetch throws', async () => {
     const fetchImpl = vi.fn(async () => {
       throw new Error('network down');

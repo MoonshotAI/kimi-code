@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useConfirmDialog, usePanelTabDrag } from '@moonshot-ai/app-client/composables';
-import { panelCloseTargets } from '@moonshot-ai/app-client/panel';
-import { PanelContextMenu } from '@moonshot-ai/app-components';
-import { nativePath } from '@moonshot-ai/app-core/lib';
+import { useConfirmDialog, usePanelTabDrag } from '../../client/composables';
+import { panelCloseTargets } from '../../client/panel';
+import { PanelContextMenu } from '../../features';
+import { nativePath } from '../../core/lib';
 import { createTerminalCloseGuard } from '../../lib/terminalCloseGuard';
-import { Icon, IconButton, Tooltip } from '@moonshot-ai/app-ui';
-import type { SelectionActionPayload } from '@moonshot-ai/app-client/lib';
+import { Icon, IconButton, Tooltip } from '../../ui';
+import type { SelectionActionPayload } from '../../client/lib';
 import { useTerminalArea } from '../../composables/terminalStartup';
 import { useNativeTerminal, type NativeTerminalTab } from '../../composables/useNativeTerminal';
 import { bottomPanelDropTargets, rightPanelDropTargets, useTabBarDropTarget } from '../../lib/terminalTabDropTarget';

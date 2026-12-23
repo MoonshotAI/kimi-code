@@ -1,8 +1,8 @@
 import { edit, read, reply, say } from '@moonshot-ai/testkit/model';
 
-import { expect, PROTOCOLS, scenario } from '../../support/scenario';
+import { expect, PROTOCOLS, RESPONSES, scenario } from '../../support/scenario';
 
-for (const { name, provider, calls, answer, carries } of PROTOCOLS) {
+for (const { name, provider, calls, answer, carries } of [...PROTOCOLS, RESPONSES]) {
   scenario(
     `carries a conversation with tools from a model with the ${name} protocol to a Kimi model and back`,
     { provider, workspace: { 'route.txt': 'gate 4\n', 'plan.txt': 'leave at noon\n' }, config: { defaultPermissionMode: 'auto' } },
