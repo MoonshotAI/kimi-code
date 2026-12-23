@@ -1,5 +1,6 @@
 
 import { anyMenuOpen, isSyntheticPointerMove } from '../../ui';
+import { registerTooltipSurface } from '../../core/composables/tooltipStack';
 import { mountTooltipSurface } from './tooltipSurface';
 
 export const CODE_TIP_ATTR = 'data-md-tip';
@@ -14,6 +15,7 @@ let visible = false;
 let showTimer: number | undefined;
 let anchor: HTMLElement | null = null;
 let hoverOwner: HTMLElement | null = null;
+let releaseTooltipSurface: (() => void) | null = null;
 
 const STYLE_TEXT = `
 .${BUBBLE_CLASS} {
@@ -87,6 +89,7 @@ function show(el: HTMLElement): void {
     bubble.classList.add(VISIBLE_CLASS);
     position();
     visible = true;
+    releaseTooltipSurface ??= registerTooltipSurface();
   }, SHOW_DELAY());
 }
 
@@ -95,6 +98,8 @@ function hide(): void {
   showTimer = undefined;
   anchor = null;
   hoverOwner = null;
+  releaseTooltipSurface?.();
+  releaseTooltipSurface = null;
   if (!bubble) return;
   bubble.classList.remove(VISIBLE_CLASS);
   bubble.setAttribute('aria-hidden', 'true');

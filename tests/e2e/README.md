@@ -8,7 +8,7 @@
 
 - **标题就是行为。** `scenario()` 的第一个参数用英文写一个用户行为，文件名是它的缩写。
 - **本体里的断言只是一部分。** 收尾时还有几项每个场景都查、不写在本体里的检查：工作区快照（没声明的磁盘改动算失败）、`model.verify()`（剧本用完、没有多出的请求）、缓存账本（请求要延续前一个，见 [`scenarios/cache/README.md`](scenarios/cache/README.md)）、产品空闲且能正常退出、Web 的画面过程（见[下文](#画面过程检查)）、退出后它拉起的进程都退出了（重启前的关闭也查）、除了假模型不连别的地址。驱动的动作本身也带检查，例如 Desktop 和 Web 的 `steer()` 会查输入框附近的像素间距（见 [`scenarios/layout/README.md`](scenarios/layout/README.md)）。
-- **哪些面不跑写在代码里。** `except`、`onlyOn`、`exceptVariants`、`exceptPlatforms` 都带理由，README 只在理由属于「现状」时提一句。
+- **哪些面不跑写在代码里。** `except`、`onlyOn`、`exceptVariants`、`exceptPlatforms` 都带理由，README 只在理由属于「现状」时提一句。只在 TUI 新全屏渲染器上成立的场景列在 `playwright.config.ts` 的 `NEW_RENDERER_ONLY`，其他 TUI 工程不跑。
 
 ## 会话归属、外部服务和剪贴板
 
@@ -17,6 +17,8 @@
 Desktop 连接独立服务和导入 CLI 会话都需要 CLI 构建产物。令牌场景还需要 Chromium，先通过本机 Web 界面创建项目，再让 Desktop 从独立的空目录连接。CI 的 Desktop 分片和夜间复跑任务会准备这些依赖。
 
 带 `clipboard` 或 `windowsClipboard` 的操作会使用系统剪贴板，只在 GitHub 托管的临时机器上运行。本地和自托管机器跳过这些用例，避免读写个人剪贴板。窗口内的复制粘贴在同一台机器上串行执行。Windows 终端在独立的作业里粘贴夹具图片，退出后清空该剪贴板。成功粘贴 PNG 后，收尾检查按本次请求中的引用读取实际上传的图片，解码后核对尺寸和像素，不依赖文件名或编码后的 PNG 字节是否相同。
+
+终端里用鼠标拖选，产品默认会马上复制，覆盖本机的系统剪贴板。这类用例带 `copyOnSelect: false`，产品改为只在按 Ctrl+C 时复制；没有这个选项，`selectInComposer` 拒绝拖动鼠标。驱动按 Ctrl+C 之前先取消选中，所以本机也能跑。
 
 ## 失败时先看哪一步
 
@@ -82,6 +84,7 @@ Desktop 连接独立服务和导入 CLI 会话都需要 CLI 构建产物。令�
 | [`browser/`](scenarios/browser/README.md) | 用户接管后 agent 的下一步被拒绝，工作区外文件上传须经用户批准，拒绝时页面收不到文件 |
 | [`cache/`](scenarios/cache/README.md) | 用户操作之后，请求仍然延续 prompt 缓存前缀 |
 | [`changes/`](scenarios/changes/README.md) | 回复下的改动卡片和 Changes 视图列出的文件、每个文件的改动行和磁盘上一致，重启、撤销、提交之后跟着变 |
+| [`composer/`](scenarios/composer/README.md) | 在终端输入框里选中、删除、粘贴、写长草稿，光标在看得见的地方，发出去的就是改完的那段话 |
 | [`config/`](scenarios/config/README.md) | 用户配置在四个面上都生效，写错时不挡会话、看得到哪里错 |
 | [`conversation/`](scenarios/conversation/README.md) | 重启、压缩、撤销之后对话接得上，模型收到的上下文对 |
 | [`errors/`](scenarios/errors/README.md) | 模型服务出错时重试或明确失败，失败后能接着用 |

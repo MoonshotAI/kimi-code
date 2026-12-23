@@ -92,6 +92,34 @@ export type AppClientKind = 'desktop' | 'desktop/rc' | 'cli' | 'cli/web' | 'cli/
 
 export type AppVisibilityClientKind = 'desktop' | 'cli' | 'vscode' | 'acp';
 
+export interface AppSessionLockHolder {
+  pid: number;
+  hostname: string;
+  clientIdentity: string;
+  clientDisplayName?: string;
+  startedAt: number;
+}
+
+export interface AppSessionAccess {
+  writable: boolean;
+  holder?: AppSessionLockHolder;
+}
+
+export interface AppTakeoverBackgroundTask {
+  taskId: string;
+  toolName?: string;
+  description?: string;
+  startedAt?: number;
+}
+
+export interface AppTakeoverSessionResponse {
+  takenOver: boolean;
+  status: 'accepted' | 'already_writable' | 'declined' | 'timeout' | 'cancelled';
+  reason?: 'busy' | 'background_tasks' | 'compacting' | 'awaiting_interaction' | 'flush_failed' | 'quiescence_timeout';
+  backgroundTasks?: AppTakeoverBackgroundTask[];
+  holder?: AppSessionLockHolder;
+}
+
 export interface AppSession {
   id: string;
   title: string;
@@ -115,6 +143,7 @@ export interface AppSession {
   worktree?: AppSessionWorktree;
   clientKind?: AppClientKind;
   visibility?: readonly AppVisibilityClientKind[];
+  sessionAccess?: AppSessionAccess;
 }
 
 export interface AppWorktreeBase {
@@ -926,6 +955,13 @@ export type AppEvent =
       session?: AppSession;
     }
   | { type: 'sessionMetaUpdated'; sessionId: string; title?: string; lastPrompt?: string }
+  | {
+      type: 'sessionAccessChanged';
+      sessionId: string;
+      writable: boolean;
+      reason?: 'takeover' | 'released' | 'acquired';
+      holder?: AppSessionLockHolder;
+    }
   | { type: 'approvalRequested'; sessionId: string; approval: AppApprovalRequest }
   | { type: 'questionRequested'; sessionId: string; question: AppQuestionRequest }
   | { type: 'interactionEnded'; sessionId: string; interactionId: string; kind: 'approval' | 'question'; outcome: InteractionOutcome; feedback?: string; selectedLabel?: string }
@@ -2045,7 +2081,10 @@ export interface KimiWebApi {
   archiveSession(sessionId: string): Promise<{ archived: true }>;
   restoreSession(sessionId: string): Promise<AppSession>;
   reloadSession(sessionId: string): Promise<AppSession>;
-  takeoverSessionLock(sessionId: string): Promise<void>;
+  takeoverSessionLock(
+    sessionId: string,
+    options?: { mode?: 'graceful' | 'kill_background' | 'cancel' },
+  ): Promise<AppTakeoverSessionResponse>;
   deleteSession(sessionId: string, input?: DeleteSessionInput): Promise<DeleteSessionResult>;
   sessionWorktreeAction(sessionId: string, action: SessionWorktreeAction, input?: SessionWorktreeRetryInput): Promise<AppSession>;
   archiveSessions(ids: string[]): Promise<BatchSessionResponse>;

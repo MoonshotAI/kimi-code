@@ -520,6 +520,8 @@ export {
   type WorktreeOrigin,
 } from '#/features/worktree/app/worktreeTelemetry';
 export * from '#/app/sessionAdmission/sessionAdmission';
+export * from '#/app/sessionTakeover/sessionTakeover';
+export * from '#/app/sessionTakeover/sessionTakeoverService';
 export * from '#/app/sessionPresence/sessionPresence';
 export * from '#/app/bashParser/bashParser';
 export * from '#/project/projectFs/internal/errors';
@@ -735,7 +737,6 @@ export * from '#/agent/toolExecutor/toolExecutor';
 export * from '#/agent/toolExecutor/toolExecutorService';
 export * from '#/agent/toolExecutor/toolResultPipeline';
 export * from '#/agent/toolExecutor/toolResultPipelineService';
-export * from '#/agent/toolResultTruncation/toolResultTruncation';
 export { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 export { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 export { AgentToolContribution } from '#/agent/toolRegistry/toolContribution';

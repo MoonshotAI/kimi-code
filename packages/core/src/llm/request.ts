@@ -164,6 +164,7 @@ export interface LlmRequestAttributes {
   readonly step?: number;
   readonly modelAlias?: string;
   readonly providerType?: string;
+  readonly providerName?: string;
   readonly logFields?: Readonly<Record<string, unknown>>;
   readonly promptCacheProbe?: 'compaction';
 }
