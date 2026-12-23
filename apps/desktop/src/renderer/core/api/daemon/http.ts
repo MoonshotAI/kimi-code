@@ -9,6 +9,7 @@ import { BackgroundRequestQueue } from './backgroundRequests';
 
 const REQUEST_TIMEOUT_MS = 30_000;
 const EXPORT_TIMEOUT_MS = 5 * 60_000;
+const UPLOAD_RESPONSE_TIMEOUT_MS = 5 * 60_000;
 export const FORK_TIMEOUT_MS = 5 * 60_000;
 const ULID_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 const BODY_PREVIEW_LIMIT = 500;
@@ -43,7 +44,14 @@ interface FormRequestOptions {
   onUploadProgress?: (loaded: number, total: number) => void;
   signal?: AbortSignal;
   timeoutMs?: number;
+  timeoutWhenStalled?: boolean;
   sensitive?: boolean;
+}
+
+interface StallTimeout {
+  readonly signal: AbortSignal;
+  readonly progress: () => void;
+  readonly done: () => void;
 }
 
 function appendQuery(params: URLSearchParams, query: RestQuery): void {
@@ -66,6 +74,61 @@ function timeoutSignal(timeoutMs = REQUEST_TIMEOUT_MS): AbortSignal | undefined 
   } catch {
     return undefined;
   }
+}
+
+function stallSignal(caller?: AbortSignal): StallTimeout {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const done = (): void => {
+    clearTimeout(timer);
+  };
+  const progress = (): void => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      controller.abort(new DOMException('No data received in time', 'TimeoutError'));
+    }, REQUEST_TIMEOUT_MS);
+  };
+  progress();
+  return {
+    signal: caller === undefined ? controller.signal : AbortSignal.any([controller.signal, caller]),
+    progress,
+    done,
+  };
+}
+
+function trackBody(response: Response, transfer: StallTimeout): Response {
+  if (response.body === null) {
+    transfer.done();
+    return response;
+  }
+  transfer.progress();
+  const source = response.body.getReader();
+  const body = new ReadableStream<Uint8Array<ArrayBuffer>>({
+    async pull(controller) {
+      try {
+        const { done, value } = await source.read();
+        if (done) {
+          transfer.done();
+          controller.close();
+          return;
+        }
+        transfer.progress();
+        controller.enqueue(value);
+      } catch (error) {
+        transfer.done();
+        controller.error(error);
+      }
+    },
+    cancel(reason) {
+      transfer.done();
+      return source.cancel(reason);
+    },
+  }, { highWaterMark: 0 });
+  return new Response(body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers,
+  });
 }
 
 function combinedSignal(timeoutMs: number, caller: AbortSignal): AbortSignal | undefined {
@@ -215,15 +278,17 @@ export class DaemonHttpClient {
     }
     const startedAt = Date.now();
     this.tracer.restRequest?.({ method: 'GET', path, url, requestId, headers: traceRequestHeaders(headers) });
+    const transfer = stallSignal(opts?.signal);
     let response: Response;
     try {
-      response = await fetch(url, {
+      response = trackBody(await fetch(url, {
         method: 'GET',
         headers,
         cache: opts?.cache,
-        signal: opts?.signal ? combinedSignal(REQUEST_TIMEOUT_MS, opts.signal) : timeoutSignal(),
-      });
+        signal: transfer.signal,
+      }), transfer);
     } catch (err) {
+      transfer.done();
       this.tracer.restFailure?.({
         method: 'GET',
         path,
@@ -715,16 +780,33 @@ export class DaemonHttpClient {
     const headers: Record<string, string> = { 'X-Request-Id': requestId };
     this.addClientHeaders(headers);
     const startedAt = Date.now();
-    const { signal, onUploadProgress, timeoutMs = REQUEST_TIMEOUT_MS } = opts;
+    const { signal, onUploadProgress, timeoutWhenStalled = false, timeoutMs = REQUEST_TIMEOUT_MS } = opts;
     this.tracer.restRequest?.({ method: 'POST', path, url, requestId, headers: traceRequestHeaders(headers), body: opts.sensitive ? undefined : describeFormData(formData) });
     return new Promise<T>((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       const abort = (): void => xhr.abort();
-      const cleanup = (): void => signal?.removeEventListener('abort', abort);
+      let stallTimer: ReturnType<typeof setTimeout> | undefined;
+      const cleanup = (): void => {
+        clearTimeout(stallTimer);
+        signal?.removeEventListener('abort', abort);
+      };
+      const restartStallTimer = (limitMs: number): void => {
+        if (!timeoutWhenStalled) return;
+        clearTimeout(stallTimer);
+        stallTimer = setTimeout(() => {
+          xhr.onabort = null;
+          xhr.abort();
+          rejectTimedOut();
+        }, limitMs);
+      };
       xhr.open('POST', url);
-      xhr.timeout = timeoutMs;
+      if (!timeoutWhenStalled) xhr.timeout = timeoutMs;
       for (const [name, value] of Object.entries(headers)) xhr.setRequestHeader(name, value);
+      xhr.upload.onload = () => {
+        restartStallTimer(UPLOAD_RESPONSE_TIMEOUT_MS);
+      };
       xhr.upload.onprogress = (event) => {
+        restartStallTimer(timeoutMs);
         if (event.lengthComputable) onUploadProgress?.(event.loaded, event.total);
       };
       xhr.onerror = () => {
@@ -743,7 +825,7 @@ export class DaemonHttpClient {
           durationMs: Date.now() - startedAt,
         }));
       };
-      xhr.ontimeout = () => {
+      const rejectTimedOut = (): void => {
         cleanup();
         this.tracer.restFailure?.({ method: 'POST', path, requestId, phase: 'fetch', durationMs: Date.now() - startedAt, error: 'timeout' });
         reject(new DaemonNetworkError({
@@ -759,6 +841,7 @@ export class DaemonHttpClient {
           durationMs: Date.now() - startedAt,
         }));
       };
+      xhr.ontimeout = rejectTimedOut;
       xhr.onload = () => {
         cleanup();
         let envelope: WireEnvelope<T>;
@@ -832,6 +915,7 @@ export class DaemonHttpClient {
         rejectAborted();
         return;
       }
+      restartStallTimer(timeoutMs);
       xhr.send(formData);
     });
   }
