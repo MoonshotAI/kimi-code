@@ -296,7 +296,7 @@ const mergeTurnPatterns: readonly Pattern<NativeMessage>[] = [
   dropEmptyMessages,
   mergeConsecutiveUsers({
     isUser: (message) => message.role === 'user',
-    isToolResultOnly,
+    canMerge: (last, next) => !(!isToolResultOnly(last) && isToolResultOnly(next)),
     merge: (last, next) => ({
       ...last,
       content: [...messageContent(last), ...messageContent(next)],

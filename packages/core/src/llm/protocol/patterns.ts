@@ -5,7 +5,7 @@ import type { Pattern } from './pattern';
 
 export interface MergeUsersPolicy<T> {
   readonly isUser: (message: T) => boolean;
-  readonly isToolResultOnly: (message: T) => boolean;
+  readonly canMerge: (last: T, next: T) => boolean;
   readonly merge: (last: T, next: T) => T;
 }
 
@@ -19,8 +19,7 @@ export function mergeConsecutiveUsers<T>(policy: MergeUsersPolicy<T>): Pattern<T
       let end = index + 1;
       while (end < items.length) {
         const next = items[end] as T;
-        if (!policy.isUser(next)) break;
-        if (!policy.isToolResultOnly(acc) && policy.isToolResultOnly(next)) break;
+        if (!policy.isUser(next) || !policy.canMerge(acc, next)) break;
         acc = policy.merge(acc, next);
         end += 1;
       }
