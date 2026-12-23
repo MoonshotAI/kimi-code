@@ -1,11 +1,24 @@
 import type { TUI } from '@moonshot-ai/pi-tui';
 import { Container, Spacer, Text } from '@moonshot-ai/pi-tui';
+import {
+  Box,
+  DOM_ELEMENT,
+  Span,
+  themeColor,
+  type DomComponent,
+} from '@moonshot-ai/pi-tui/dom';
 
 import { STATUS_BULLET } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
+import type { PointerLook } from '#/tui/theme/theme';
 
 import type { ToolCallComponent, ToolCallReadSnapshot } from './tool-call';
-import { TruncatedHeaderLine, type HeaderContent } from './truncated-header-line';
+import { buildTreeBranchRow, createToolCardFrame } from './tool-renderers/types';
+import {
+  bindPointerLook,
+  TruncatedHeaderLine,
+  type HeaderContent,
+} from './truncated-header-line';
 
 const THROTTLE_MS = 200;
 const dimHeaderStyle = (text: string): string => currentTheme.dim(text);
@@ -15,10 +28,14 @@ interface ReadEntry {
   readonly tc: ToolCallComponent;
 }
 
-export class ReadGroupComponent extends Container {
+export class ReadGroupComponent extends Container implements DomComponent {
   private readonly entries: ReadEntry[] = [];
   private readonly headerText: TruncatedHeaderLine;
   private readonly bodyContainer: Container;
+  private domElement: Box | undefined;
+  private domBodyBox: Box | undefined;
+  private layoutWidth = 76;
+  private headerLook: PointerLook | undefined;
   private throttleTimer: ReturnType<typeof setTimeout> | null = null;
   private lastFlushPhases = new Map<string, ToolCallReadSnapshot['phase']>();
   private _invalidating = false;
@@ -109,6 +126,7 @@ export class ReadGroupComponent extends Container {
       else totalLines += snap.lines;
     }
     this.headerText.setText(this.buildHeader(snapshots.length, pending, failed, totalLines));
+    this.headerText.setPointerLook(this.hasHiddenContent() ? this.headerLook : undefined);
 
     this.bodyContainer.clear();
     if (this.expanded) {
@@ -120,15 +138,72 @@ export class ReadGroupComponent extends Container {
         this.bodyContainer.addChild(new Text(this.buildBodyLine(snap, isLast), 0, 0));
       });
     }
-
     this.lastFlushPhases.clear();
     this.entries.forEach((entry, i) => {
       const snap = snapshots[i];
       if (snap !== undefined) this.lastFlushPhases.set(entry.toolCallId, snap.phase);
     });
 
+    this.syncDomBody(snapshots);
     this.invalidate();
     this.ui?.requestRender();
+  }
+
+  setLayoutWidth(width: number): void {
+    const next = Math.max(1, width);
+    if (next === this.layoutWidth) return;
+    this.layoutWidth = next;
+    this.headerText.setLayoutWidth(next);
+  }
+
+  [DOM_ELEMENT](): Box {
+    if (this.domElement === undefined) {
+      const { root, headerRow, bodyBox } = createToolCardFrame(this.headerText[DOM_ELEMENT]());
+      bindPointerLook(headerRow, (look) => {
+        this.headerLook = look;
+        this.headerText.setPointerLook(this.hasHiddenContent() ? look : undefined);
+      });
+      this.domElement = root;
+      this.domBodyBox = bodyBox;
+      this.syncDomBody(this.entries.map((e) => e.tc.getReadSnapshot()));
+    }
+    return this.domElement;
+  }
+
+  private syncDomBody(snapshots: readonly ToolCallReadSnapshot[]): void {
+    const bodyBox = this.domBodyBox;
+    if (bodyBox === undefined) return;
+    if (!this.expanded) {
+      bodyBox.hidden = true;
+      bodyBox.replaceChildren();
+      return;
+    }
+    bodyBox.hidden = false;
+    const visibleSnapshots = snapshots.filter(
+      (snap) => snap.filePath !== undefined && snap.filePath.length > 0,
+    );
+    bodyBox.replaceChildren(
+      ...visibleSnapshots.map((snap, idx) =>
+        this.buildBodyRowElement(snap, idx === visibleSnapshots.length - 1),
+      ),
+    );
+  }
+
+  private buildBodyRowElement(snap: ToolCallReadSnapshot, isLast: boolean): Box {
+    const pathSpan = new Span(snap.filePath ?? '');
+    pathSpan.style.color = themeColor('text');
+    const tailSpan = new Span();
+    if (snap.phase === 'pending') {
+      tailSpan.textContent = ' · reading…';
+      tailSpan.style.dim = true;
+    } else if (snap.phase === 'failed') {
+      tailSpan.textContent = ' · failed';
+      tailSpan.style.color = themeColor('error');
+    } else {
+      tailSpan.textContent = ` · ${String(snap.lines)} ${snap.lines === 1 ? 'line' : 'lines'}`;
+      tailSpan.style.dim = true;
+    }
+    return buildTreeBranchRow(isLast ? '└─ ' : '├─ ', 3, [pathSpan, tailSpan]);
   }
 
   private buildHeader(
@@ -140,19 +215,30 @@ export class ReadGroupComponent extends Container {
     if (pending > 0) {
       const bullet = currentTheme.fg('text', STATUS_BULLET);
       const label = currentTheme.boldFg('primary', `Reading ${String(total)} files…`);
-      return `${bullet}${label}`;
+      return {
+        marker: bullet,
+        head: label,
+        flex: { text: '', keep: 'head' },
+        tail: '',
+      };
     }
 
     if (failed === total) {
       const bullet = currentTheme.fg('error', '✗ ');
       const label = currentTheme.boldFg('error', `Read ${String(total)} files`);
-      return `${bullet}${label}${currentTheme.fg('error', ' · failed')}`;
+      return {
+        marker: bullet,
+        head: `${label}${currentTheme.fg('error', ' · failed')}`,
+        flex: { text: '', keep: 'head' },
+        tail: '',
+      };
     }
 
     const bullet = currentTheme.fg('success', STATUS_BULLET);
     const label = currentTheme.boldFg('primary', `Read ${String(total)} files`);
     return {
-      head: `${bullet}${label}`,
+      marker: bullet,
+      head: label,
       flex: {
         text: ` · ${String(totalLines)} ${totalLines === 1 ? 'line' : 'lines'}`,
         style: dimHeaderStyle,

@@ -42,7 +42,7 @@ interface Walk {
 }
 
 export function summarizeContract(openapi: unknown, asyncapi: unknown): ContractSummary {
-  const roots = [...openApiRoots(inlineSchemaRefs(asRecord(openapi))), ...asyncApiRoots(asRecord(asyncapi))];
+  const roots = [...openApiRoots(inlineSchemaRefs(asRecord(openapi))), ...asyncApiRoots(inlineSchemaRefs(asRecord(asyncapi)))];
   const shapeUses = new Map<string, number>();
   for (const root of roots) countShapes(root.schema, shapeUses);
   const walk: Walk = { fields: new Map(), lines: [], shapeUses, shapes: new Map() };
@@ -238,8 +238,8 @@ export function canonical(value: unknown, memberNames = false): string {
 
 export function contractDigest(openapi: unknown, asyncapi: unknown): string {
   const rest = inlineSchemaRefs(asRecord(openapi));
-  const ws = asRecord(asyncapi);
-  const contract = { paths: rest['paths'], components: rest['components'], operations: ws['operations'], messages: ws['components'] };
+  const ws = inlineSchemaRefs(asRecord(asyncapi));
+  const contract = { paths: rest['paths'], components: rest['components'], operations: ws['operations'], messages: withoutEmptySchemas(asRecord(ws['components'])) };
   return createHash('sha256').update(canonical(contract)).digest('hex');
 }
 
@@ -263,9 +263,15 @@ export function inlineSchemaRefs(document: Schema): Schema {
     }
     return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, inline(item)]));
   };
-  const paths = inline(document['paths']);
+  const outside = Object.fromEntries(Object.entries(document).filter(([key]) => key !== 'components').map(([key, value]) => [key, inline(value)]));
+  const siblings = Object.fromEntries(Object.entries(components).filter(([key]) => key !== 'schemas').map(([key, value]) => [key, inline(value)]));
   const rest = Object.fromEntries(Object.entries(schemas).filter(([name]) => !inlined.has(name)));
-  return { ...document, paths, components: { ...components, schemas: rest } };
+  return { ...outside, components: { ...siblings, schemas: rest } };
+}
+
+function withoutEmptySchemas(components: Schema): Schema {
+  const { schemas, ...rest } = components;
+  return Object.keys(asRecord(schemas)).length === 0 ? rest : components;
 }
 
 function asRecord(value: unknown): Schema {

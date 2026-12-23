@@ -9,11 +9,13 @@ import {
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { capabilitiesForModel } from '@moonshot-ai/kimi-code-oauth';
+import { TuiDomScreen } from '@moonshot-ai/pi-tui';
+import { Span } from '@moonshot-ai/pi-tui/dom';
+import { capabilitiesForModel } from '@moonshot-ai/kimi-code-account';
 import type {
   ManagedKimiCodeModelInfo,
   OpenPlatformDefinition,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 
 import { ApiKeyInputDialogComponent, type ApiKeyInputResult } from '../components/dialogs/api-key-input-dialog';
 import {
@@ -21,7 +23,9 @@ import {
   PreviewChoicePickerComponent,
   type ChoiceOption,
 } from '../components/dialogs/choice-picker';
+import { blankRow, indented, singleLine, span } from '../components/dialogs/dialog-elements';
 import { FeedbackInputDialogComponent, type FeedbackInputDialogResult } from '../components/dialogs/feedback-input-dialog';
+import { ModelPickerDialog } from '../components/dialogs/model-picker-dialog';
 import { ModelSelectorComponent } from '../components/dialogs/model-selector';
 import { PlatformSelectorComponent } from '../components/dialogs/platform-selector';
 import { DOCK_MODEL_SELECTOR_ROWS, DOCK_PREVIEW_ROWS } from '../constant/rendering';
@@ -71,13 +75,21 @@ export function promptLogoutProviderSelection(
 
 export interface FeedbackPromptResult {
   readonly value: string;
+  readonly contact?: string;
 }
 
 export function promptFeedbackInput(host: SlashCommandHost): Promise<FeedbackPromptResult | undefined> {
   return new Promise((resolve) => {
     const dialog = new FeedbackInputDialogComponent(host.state.ui, (result: FeedbackInputDialogResult) => {
       host.restoreEditor();
-      resolve(result.kind === 'ok' ? { value: result.value } : undefined);
+      resolve(
+        result.kind === 'ok'
+          ? {
+              value: result.value,
+              ...(result.contact === undefined ? {} : { contact: result.contact }),
+            }
+          : undefined,
+      );
     });
     host.mountEditorReplacement(dialog);
   });
@@ -157,6 +169,68 @@ export function promptFeedbackAttachment(
             ...(scroll > 0 ? ['  ← previous page'] : []),
             '',
             '  session.zip also includes the application log, which may mention other sessions.',
+          ];
+        },
+        elements: () => {
+          if (session === undefined) {
+            return [
+              indented(
+                2,
+                singleLine('Session file list unavailable. session.zip is still uploaded on submit.'),
+              ),
+            ];
+          }
+          if (session.files.length === 0) {
+            return [
+              indented(2, singleLine('No session files yet.')),
+              blankRow(),
+              indented(
+                2,
+                singleLine(
+                  'session.zip also includes the application log, which may mention other sessions.',
+                ),
+              ),
+            ];
+          }
+          const shown = session.files.slice(scroll, scroll + 5);
+          const last = scroll + shown.length;
+          return [
+            indented(
+              2,
+              singleLine(
+                `${String(session.files.length)} session files · showing ${String(scroll + 1)}–${String(last)}`,
+              ),
+            ),
+            ...shown.map((entry) => {
+              const absolute = join(session.sessionDir, entry);
+              const link = new Span(absolute);
+              link.href = pathToFileURL(absolute).href;
+              const row = singleLine('');
+              row.append(link);
+              return indented(2, row);
+            }),
+            ...(last < session.files.length
+              ? [
+                  (() => {
+                    const more = singleLine('');
+                    more.append(
+                      `${String(session.files.length - last)} more files`,
+                      span(' · → next page', { userSelect: 'none' }),
+                    );
+                    return indented(2, more);
+                  })(),
+                ]
+              : []),
+            ...(scroll > 0
+              ? [indented(2, singleLine('← previous page', { userSelect: 'none' }))]
+              : []),
+            blankRow(),
+            indented(
+              2,
+              singleLine(
+                'session.zip also includes the application log, which may mention other sessions.',
+              ),
+            ),
           ];
         },
         invalidate: () => {},
@@ -312,10 +386,27 @@ export function runModelSelector(
   host: SlashCommandHost,
   modelDict: Record<string, ModelAlias>,
 ): Promise<{ alias: string; thinking: ThinkingEffort } | undefined> {
+  const firstAlias = Object.keys(modelDict)[0] ?? '';
+  const caps = modelDict[firstAlias]?.capabilities ?? [];
+  const initialThinking = caps.includes('always_thinking') || caps.includes('thinking');
+  const ui = host.state.ui;
+  if (ui instanceof TuiDomScreen) {
+    return new Promise((resolve) => {
+      new ModelPickerDialog(ui, host.state, {
+        models: modelDict,
+        providers: host.state.appState.availableProviders,
+        currentValue: firstAlias,
+        currentThinkingEffort: initialThinking ? 'on' : 'off',
+        onSelect: ({ alias, thinking }) => {
+          resolve({ alias, thinking });
+        },
+        onCancel: () => {
+          resolve(undefined);
+        },
+      }).open();
+    });
+  }
   return new Promise((resolve) => {
-    const firstAlias = Object.keys(modelDict)[0] ?? '';
-    const caps = modelDict[firstAlias]?.capabilities ?? [];
-    const initialThinking = caps.includes('always_thinking') || caps.includes('thinking');
     const selector = new ModelSelectorComponent({
       models: modelDict,
       currentValue: firstAlias,

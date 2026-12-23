@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+
+import { parse } from 'yaml';
 
 import {
   classList,
@@ -25,6 +27,25 @@ const ROOT = '/repo';
 const SCRIPT = join(import.meta.dirname, 'e2e-code-coverage.mjs');
 const SOURCE_FILE = 'packages/core/src/a.ts';
 const byNumber = (left, right) => left - right;
+
+await test('splits TUI coverage across runners, samples each variant once and accounts for every shard in the report', () => {
+  const { jobs } = parse(readFileSync(new URL('../.github/workflows/e2e.yml', import.meta.url), 'utf8'));
+  const matrix = jobs['code-coverage'].strategy.matrix.include;
+  const tui = matrix.filter((job) => job.projects === '--project=tui');
+  assert.ok(tui.length > 1, 'the full TUI run and all variants exhaust a single runner’s time budget');
+  const parts = tui.flatMap(({ first, last, of }) => {
+    assert.equal(of, tui[0].of);
+    return Array.from({ length: last - first + 1 }, (_, i) => first + i);
+  });
+  assert.deepEqual(parts.toSorted(byNumber), Array.from({ length: tui[0].of }, (_, i) => i + 1));
+  assert.deepEqual(tui.flatMap((job) => job.variants?.split(' ') ?? []).toSorted(), ['tui-dom', 'tui-kitty', 'tui-regular']);
+
+  assert.deepEqual(matrix.filter(job => job.projects === '--project=acp').map(job => job.variants), ['acp-bare']);
+  const report = jobs['code-coverage-report'].steps.find((step) => step.run?.includes('--jobs'));
+  const ids = matrix.map((job) => job.id);
+  assert.equal(new Set(ids).size, ids.length);
+  assert.deepEqual(/--jobs (\S+)/.exec(report.run)[1].split(',').toSorted(), ids.toSorted());
+});
 
 function covered(data, file) {
   const entry = data.files.get(file);
@@ -208,14 +229,14 @@ const UNIT_SUMMARY = {
   [`${ROOT}/packages/core/src/f.ts`]: unitFile([3, 2], [2, 0]),
   [`${ROOT}/packages/core/src/g.ts`]: unitFile([2, 2], [0, 0]),
   [`${ROOT}/packages/core/src/types.ts`]: unitFile([0, 0], [0, 0]),
-  [`${ROOT}/packages/app-ui/src/button.ts`]: unitFile([3, 0], [1, 0]),
+  [`${ROOT}/apps/desktop/src/renderer/core/button.ts`]: unitFile([3, 0], [1, 0]),
   [`${ROOT}/packages/testkit/src/model.ts`]: unitFile([3, 3], [1, 1]),
 };
 
 const JOBS = () => [
   {
     name: 'tui',
-    data: jobData({ 'packages/core/src/a.ts': true, 'packages/core/src/b.ts': true, 'packages/core/src/e.ts': true, 'packages/core/src/f.ts': false, 'packages/app-ui/src/button.ts': true }),
+    data: jobData({ 'packages/core/src/a.ts': true, 'packages/core/src/b.ts': true, 'packages/core/src/e.ts': true, 'packages/core/src/f.ts': false, 'apps/desktop/src/renderer/core/button.ts': true }),
   },
   { name: 'acp', data: jobData({ 'packages/core/src/b.ts': true }) },
 ];
@@ -231,7 +252,7 @@ function classCount(report, kind) {
 await test('sorts every product file by whether E2E and the unit tests called a function in it, and leaves out what E2E does not collect', () => {
   const report = codeCoverageReport({ jobs: JOBS(), unitSummary: UNIT_SUMMARY, root: ROOT, commit: 'abc' });
   assert.deepEqual(classes(report), {
-    'packages/app-ui/src/button.ts': 'not_collected',
+    'apps/desktop/src/renderer/core/button.ts': 'not_collected',
     'packages/core/src/a.ts': 'both',
     'packages/core/src/b.ts': 'e2e_only',
     'packages/core/src/c.ts': 'unit_only',
@@ -275,7 +296,7 @@ await test('writes the classes per package and the files nothing executed', () =
   assert.match(markdown, /E2E 和单测都执行到 1 个；只有 E2E 执行到 2 个；只有单测执行到 2 个；都没执行到 2 个。/);
   assert.match(markdown, /1 个文件只按单测算/);
   assert.match(markdown, /\| `packages\/core` \| 1 \| 2 \| 2 \| 2 \|/);
-  assert.doesNotMatch(markdown, /packages\/app-ui` \|/);
+  assert.doesNotMatch(markdown, /packages\/app-core` \|/);
   assert.match(markdown, /都没执行到的文件：\n\n- `packages\/core\/src\/d\.ts`\n- `packages\/core\/src\/f\.ts`/);
 });
 

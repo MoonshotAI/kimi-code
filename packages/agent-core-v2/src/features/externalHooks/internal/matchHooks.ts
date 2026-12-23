@@ -169,6 +169,131 @@ export function hookExecutionError(hook: HookDef, result: HookResult): string | 
   return undefined;
 }
 
+export const MAX_HOOK_MATCHER_LENGTH = 256;
+
+export function isSafeLinearHookMatcher(pattern: string): boolean {
+  if (pattern.length === 0) return true;
+  if (pattern.length > MAX_HOOK_MATCHER_LENGTH) return false;
+  if (pattern.includes('\0')) return false;
+
+  const groupStack: Array<{ hasInnerQuantifier: boolean; hasAlternation: boolean }> = [];
+  let inCharClass = false;
+  let lastWasQuantifier = false;
+
+  for (let i = 0; i < pattern.length; i += 1) {
+    const ch = pattern[i]!;
+    if (ch === '\\') {
+      const next = pattern[i + 1];
+      if (next === undefined) return false;
+      if (!inCharClass && ((next >= '1' && next <= '9') || next === 'k')) {
+        return false;
+      }
+      i += 1;
+      lastWasQuantifier = false;
+      continue;
+    }
+
+    if (inCharClass) {
+      if (ch === ']') {
+        inCharClass = false;
+      }
+      continue;
+    }
+
+    if (ch === '[') {
+      inCharClass = true;
+      lastWasQuantifier = false;
+      continue;
+    }
+
+    if (ch === '(') {
+      if (pattern[i + 1] === '?') {
+        const look = pattern[i + 2];
+        if (look === '=' || look === '!' || look === '<') {
+          return false;
+        }
+      }
+      groupStack.push({ hasInnerQuantifier: false, hasAlternation: false });
+      lastWasQuantifier = false;
+      continue;
+    }
+
+    if (ch === '|') {
+      const top = groupStack[groupStack.length - 1];
+      if (top !== undefined) {
+        top.hasAlternation = true;
+      }
+      lastWasQuantifier = false;
+      continue;
+    }
+
+    if (ch === ')') {
+      const closed = groupStack.pop();
+      if (closed === undefined) return false;
+      const next = pattern[i + 1];
+      const nextIsQuantifier = next === '*' || next === '+' || next === '?' || next === '{';
+      if (nextIsQuantifier && closed.hasInnerQuantifier) {
+        return false;
+      }
+      if ((next === '*' || next === '+' || next === '{') && closed.hasAlternation) {
+        return false;
+      }
+      if (closed.hasInnerQuantifier) {
+        const parent = groupStack[groupStack.length - 1];
+        if (parent !== undefined) {
+          parent.hasInnerQuantifier = true;
+        }
+      }
+      lastWasQuantifier = false;
+      continue;
+    }
+
+    if (ch === '*' || ch === '+' || ch === '?' || ch === '{') {
+      const isGroupPrefixQuestion = ch === '?' && i > 0 && pattern[i - 1] === '(';
+      if (!isGroupPrefixQuestion) {
+        if (lastWasQuantifier && ch !== '?') {
+          return false;
+        }
+        for (const frame of groupStack) {
+          frame.hasInnerQuantifier = true;
+        }
+        lastWasQuantifier = ch !== '?';
+        if (ch === '{') {
+          const closeBrace = pattern.indexOf('}', i + 1);
+          if (closeBrace === -1) return false;
+          const rangeText = pattern.slice(i + 1, closeBrace);
+          if (!/^\d{1,3}(?:,\d{0,3})?$/.test(rangeText)) return false;
+          i = closeBrace;
+        }
+        continue;
+      }
+    }
+
+    lastWasQuantifier = false;
+  }
+
+  if (inCharClass || groupStack.length > 0) return false;
+
+  try {
+    new RegExp(pattern);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function matchesHookPattern(pattern: string, value: string): boolean {
+  return matches(pattern, value);
+}
+
+export function extractMatcherValueText(value: HookMatcherValue | undefined): string {
+  return matcherValueText(value);
+}
+
+export function formatHookInputData(input: Record<string, unknown>): Record<string, unknown> {
+  return toHookInputData(input);
+}
+
 function matches(pattern: string, value: string): boolean {
   if (pattern.length === 0) return true;
   try {

@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 
 import { join } from 'pathe';
 
-import type { KimiHostIdentity } from '@moonshot-ai/kimi-code-oauth';
+import type { KimiHostIdentity } from '@moonshot-ai/kimi-code-account';
 
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import type { ScopeSeed } from '#/_base/di/scope';
@@ -17,7 +17,7 @@ export interface HostArgs {
   readonly skillDirs?: readonly string[];
   readonly requestHeaders: Readonly<Record<string, string>>;
   readonly displayName?: string;
-  readonly replyStyleGuide?: string;
+  readonly replyRendering?: string;
   readonly nonInteractive?: boolean;
   readonly uiCapabilities?: readonly HostUiCapability[];
   readonly surface?: ExperimentalSurface;
@@ -30,7 +30,7 @@ export interface HostArgsInput {
   readonly skillDirs?: readonly string[];
   readonly requestHeaders?: Readonly<Record<string, string>>;
   readonly displayName?: string;
-  readonly replyStyleGuide?: string;
+  readonly replyRendering?: string;
   readonly nonInteractive?: boolean;
   readonly uiCapabilities?: readonly HostUiCapability[];
   readonly surface?: ExperimentalSurface;
@@ -68,7 +68,7 @@ export function resolveHostArgs(
     skillDirs: input?.skillDirs,
     requestHeaders: input?.requestHeaders ?? {},
     displayName: input?.displayName,
-    replyStyleGuide: input?.replyStyleGuide,
+    replyRendering: input?.replyRendering,
     nonInteractive: input?.nonInteractive,
     uiCapabilities: input?.uiCapabilities,
     surface,

@@ -6,7 +6,11 @@ import { Readable, type Writable } from 'node:stream';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ensureRgPath, type RgProbe } from '#/os/backends/node-local/tools/rgLocator';
-import { PathSecurityError, type PathClass } from '#/tool/path-access';
+import { type PathClass } from '#/tool/path-access';
+import {
+  runNativeTool,
+  type NativeToolRunResult,
+} from '../../../../tools/fixtures/execute-tool';
 import { noopTelemetryService } from '#/app/telemetry/telemetry';
 import type { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { stubWorkspaceContext } from '../../../../session/workspaceContext/stub-workspace-context';
@@ -27,7 +31,6 @@ import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
 import { probeHostEnvironmentFromNode } from '#/_base/execEnv/environmentProbe';
 import type { ITelemetryService, TelemetryProperties } from '#/app/telemetry/telemetry';
-import type { ExecutableToolContext, ExecutableToolResult, ToolExecution } from '#/tool/toolContract';
 
 vi.mock('#/os/backends/node-local/tools/rgLocator', () => ({
   ensureRgPath: vi.fn(async (): Promise<{ path: string; source: string }> => ({
@@ -179,34 +182,11 @@ function telemetryStub(
   };
 }
 
-function isPromiseLike(value: ToolExecution | Promise<ToolExecution>): value is Promise<ToolExecution> {
-  return typeof (value as Promise<ToolExecution>).then === 'function';
+async function execute(tool: GlobTool, args: GlobInput): Promise<NativeToolRunResult> {
+  return runNativeTool(tool, { turnId: 0, toolCallId: 'call_glob', args, signal });
 }
 
-async function execute(tool: GlobTool, args: GlobInput): Promise<ExecutableToolResult> {
-  let execution: ToolExecution;
-  try {
-    const resolved = tool.resolveExecution(args);
-    execution = isPromiseLike(resolved) ? await resolved : resolved;
-  } catch (error) {
-    const output =
-      error instanceof PathSecurityError
-        ? error.message
-        : `Tool "${tool.name}" failed to resolve execution: ${
-            error instanceof Error ? error.message : String(error)
-          }`;
-    return { isError: true, output };
-  }
-  if (execution.isError === true) return execution;
-  const ctx: ExecutableToolContext = {
-    turnId: 0,
-    toolCallId: 'call_glob',
-    signal,
-  };
-  return execution.execute(ctx);
-}
-
-function toolContentString(result: ExecutableToolResult): string {
+function toolContentString(result: NativeToolRunResult): string {
   const c = result.output;
   if (typeof c !== 'string') {
     throw new TypeError(`expected string content, got ${typeof c}`);
@@ -300,6 +280,39 @@ describe('GlobTool', () => {
     expect(result.output).toBe('src/old.ts');
     withCwd.toHaveBeenCalledWith('C:/WORKSPACE');
   });
+
+  it.each([
+    ['C:\\workspace\\src\\*.ts', '/src/*.ts'],
+    ['c:/WORKSPACE/src/**/*.ts', '/src/**/*.ts'],
+    ['/c/workspace/src/*.ts', '/src/*.ts'],
+    ['.\\src\\*.ts', '/src/*.ts'],
+    ['C:\\other\\*.ts', 'C:\\other\\*.ts'],
+    ['/src/*.ts', '/src/*.ts'],
+  ])('anchors the windows pattern %s to the search root', async (pattern, expected) => {
+    const exec = execReturning('');
+    const { tool } = makeTool(stubWorkspaceContext('C:\\workspace'), { pathClass: 'win32', exec });
+
+    await execute(tool, { pattern });
+
+    const args = execArgs(exec);
+    expect(args.filter((_, index) => args[index - 1] === '--glob')).toContain(expected);
+  });
+
+  it.each(['secrets/**', './secrets/**', '/workspace/secrets/**'])(
+    'applies rules written relative to the search root to %s',
+    async (pattern) => {
+      const { tool } = makeTool(workspace);
+
+      const preparation = await tool.prepare({ args: { pattern } } as Parameters<GlobTool['prepare']>[0]);
+
+      if (preparation.type !== 'execute') throw new Error('expected an executable preparation');
+      const { matchesRule } = preparation.prepared;
+      expect(matchesRule?.('secrets/**')).toBe(true);
+      expect(matchesRule?.('!secrets/**')).toBe(false);
+      expect(matchesRule?.(pattern)).toBe(true);
+      expect(matchesRule?.('src/**')).toBe(false);
+    },
+  );
 
   it('walks pure-wildcard patterns and gives a continuation for the default page', async () => {
     const stdout =
@@ -1054,6 +1067,53 @@ describe('GlobTool integration (real ripgrep)', () => {
     const result = await execute(tool, { pattern: '\\{a,b\\}.ts', path: tmpDir! });
 
     expect(result.output).toContain('{a,b}.ts');
+  });
+
+  it('matches patterns that start with ./ or the absolute search root like their relative form', async () => {
+    const order = ['top.ts', 'src/a.ts', 'src/deep/b.ts', 'nested/src/c.ts'];
+    for (const [index, file] of order.entries()) {
+      await touch(file, new Date(1_700_000_000_000 - index * 1000));
+    }
+    const root = tmpDir!.replaceAll('\\', '/');
+    const srcRoot = `${root}/src`;
+    const cases: ReadonlyArray<{ pattern: string; path?: string; expected: readonly string[] }> = [
+      { pattern: './src/*.ts', expected: ['src/a.ts'] },
+      { pattern: '././/src/*.ts', expected: ['src/a.ts'] },
+      { pattern: './src/**/*.ts', expected: ['src/a.ts', 'src/deep/b.ts'] },
+      { pattern: './*.ts', expected: ['top.ts'] },
+      { pattern: './**/*.ts', expected: order },
+      { pattern: `${root}/src/**/*.ts`, expected: ['src/a.ts', 'src/deep/b.ts'] },
+      { pattern: `${root}/*.ts`, expected: ['top.ts'] },
+      { pattern: `${root}/{src,nested}/**`, expected: order.slice(1) },
+      { pattern: `${srcRoot}/*.ts`, path: srcRoot, expected: ['a.ts'] },
+      { pattern: '/src/*.ts', expected: ['src/a.ts'] },
+      { pattern: '*.ts', expected: order },
+      { pattern: `${root}-sibling/*.ts`, expected: [] },
+    ];
+    for (const { pattern, path: searchPath, expected } of cases) {
+      const result = await execute(tool, { pattern, path: searchPath });
+      expect(toolContentString(result), pattern).toBe(expected.length === 0 ? 'No matches found' : expected.join('\n'));
+    }
+  });
+
+  it('reads a pattern that repeats the absolute root as absolute even when a subdirectory has the same path', async () => {
+    const root = tmpDir!.replaceAll('\\', '/');
+    const nested = root.replace(/^[A-Za-z]:/, '').slice(1);
+    await touch('top.ts', new Date(1_700_000_000_000));
+    await touch(`${nested}/inner.ts`, new Date(1_700_000_000_000));
+
+    const result = await execute(tool, { pattern: `${root}/*.ts` });
+
+    expect(toolContentString(result)).toBe('top.ts');
+  });
+
+  it('treats glob characters in the search root literally when the pattern repeats it', async () => {
+    await touch('app[1]/src/a.ts', new Date(1_700_000_000_000));
+    const root = `${tmpDir!.replaceAll('\\', '/')}/app[1]`;
+
+    const result = await execute(tool, { pattern: `${root}/src/*.ts`, path: root });
+
+    expect(toolContentString(result)).toBe('src/a.ts');
   });
 
   it('returns absolute paths when the search root is outside the workspace', async () => {

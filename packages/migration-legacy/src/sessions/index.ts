@@ -1,4 +1,4 @@
-import { readFile, readdir, stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { OldKimiJsonSchema } from '../kimi-cli-schema.js';
@@ -7,7 +7,12 @@ import { sourceKimiJson, sourceSessionsDir } from '../paths.js';
 import type { SessionsSummary } from '../types.js';
 import { classifyLegacySession } from './classify.js';
 import { migrateOneSession } from './migrate-one.js';
-import { listBucketSessions, readMergedSessionState, type LegacySessionRef } from './source.js';
+import {
+  listBucketSessions,
+  listSessionBuckets,
+  readMergedSessionState,
+  type LegacySessionRef,
+} from './source.js';
 import { oldMd5BucketName } from './workdir-bucket.js';
 
 export interface SessionsStepInput {
@@ -50,7 +55,7 @@ export async function migrateSessionsStep(
   const sessionsDir = sourceSessionsDir(input.sourceHome);
   let bucketDirs: string[];
   try {
-    bucketDirs = await readdir(sessionsDir);
+    bucketDirs = await listSessionBuckets(sessionsDir);
   } catch (error) {
     if (isMissingError(error)) return emptySummary();
     return {

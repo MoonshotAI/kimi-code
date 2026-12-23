@@ -1,16 +1,17 @@
 <script setup lang="ts">
 import { computed, inject, nextTick } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { track } from '@moonshot-ai/app-client/contracts';
-import { panelApiKey } from '@moonshot-ai/app-client/panel';
-import { workspacesStore } from '@moonshot-ai/app-client/stores';
-import { Icon, IconButton } from '@moonshot-ai/app-ui';
+import { track } from '../../client/contracts';
+import { panelApiKey } from '../../client/panel';
+import { useWorkspaceViews } from '../../client/composables';
+import { Icon, IconButton } from '../../ui';
 import { useNativeTerminal } from '../../composables/useNativeTerminal';
 import { shortcutTooltip } from '../../composables/useShortcuts';
 
 const { t } = useI18n();
 
 const terminalStore = useNativeTerminal();
+const { activePanelRoot } = useWorkspaceViews();
 
 const terminalToggleLabel = computed(() =>
   terminalStore.open.value ? t('terminal.close') : t('terminal.open'),
@@ -19,7 +20,7 @@ const terminalToggleLabel = computed(() =>
 const terminalTooltip = computed(() => shortcutTooltip(terminalToggleLabel.value, 'toggleTerminal'));
 
 function toggleTerminalPanel(): void {
-  terminalStore.toggle(workspacesStore().activePanelRoot);
+  terminalStore.toggle(activePanelRoot.value);
 }
 
 const panelApi = inject(panelApiKey, undefined);

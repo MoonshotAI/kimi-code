@@ -76,10 +76,7 @@ describe('business system prompt session snapshot lifecycle', () => {
   function startApp(captureForNewSession: () => Promise<string | undefined>) {
     const businessSystemPrompt: IBusinessSystemPromptService = {
       _serviceBrand: undefined,
-      startupReady: Promise.resolve(),
       captureForNewSession: vi.fn(captureForNewSession),
-      refreshInBackground: vi.fn(),
-      clear: vi.fn(),
     };
     const seeds: ScopeSeed = [
       [IBusinessSystemPromptService, businessSystemPrompt],

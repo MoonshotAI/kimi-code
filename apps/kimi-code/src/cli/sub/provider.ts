@@ -100,7 +100,7 @@ export async function handleProviderAdd(
   }
   for (const [id, envName] of Object.entries(result.credentialEnv)) {
     deps.stdout.write(
-      `provider "${id}" declares credential env var "${envName}" — set api_key_env in config.toml to use it\n`,
+      `provider "${id}" declares credential env var "${envName}" — set api_key_env under [provider_registries] in config.toml to use it\n`,
     );
   }
 }
@@ -151,7 +151,7 @@ export async function handleProviderList(
   for (const id of providerIds) {
     const provider = config.providers[id]!;
     const aliases = modelsByProvider.get(id) ?? [];
-    const sourceLabel = providerSourceLabel(provider);
+    const sourceLabel = providerSourceLabel(provider, config.providerRegistries);
     deps.stdout.write(
       `${id}  type=${provider.type}  models=${String(aliases.length)}  source=${sourceLabel}\n`,
     );
@@ -508,12 +508,12 @@ function resolveApiKey(flag: string | undefined, env: NodeJS.ProcessEnv): string
   return undefined;
 }
 
-function providerSourceLabel(provider: KimiConfig['providers'][string]): string {
-  const source = provider.source;
-  if (source !== undefined) {
-    if (source['kind'] === 'apiJson' && typeof source['url'] === 'string') {
-      return `apiJson(${source['url']})`;
-    }
+function providerSourceLabel(
+  provider: KimiConfig['providers'][string],
+  registries: KimiConfig['providerRegistries'],
+): string {
+  if (provider.registry !== undefined) {
+    return `apiJson(${registries?.[provider.registry]?.url ?? provider.registry})`;
   }
   if (provider.oauth !== undefined) return 'oauth';
   return 'inline';

@@ -4,6 +4,8 @@ export interface IAgentAgentsMdReminderService {
   readonly _serviceBrand: undefined;
 
   seedInjected(paths: readonly string[], cwd: string): void;
+
+  settled(): Promise<void>;
 }
 
 export const IAgentAgentsMdReminderService: ServiceIdentifier<IAgentAgentsMdReminderService> =

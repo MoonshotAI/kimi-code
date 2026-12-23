@@ -42,7 +42,11 @@ const results: BrowserRunResult[] = [
 ];
 
 describe('formatBrowserToolResult', () => {
-  it.each(results.map(result => [result.operation, result] as const))('encodes %s as TOON without undefined fields', (_operation, result) => {
+  const outputCases = results.map(result => {
+    const variant = result.elements ? `${result.elements.elements.length} elements` : result.ok ? 'success' : 'error';
+    return { result, variant };
+  });
+  it.each(outputCases)('encodes $result.operation ($variant) as TOON without undefined fields', ({ result }) => {
     const text = formatBrowserToolResult(result);
     expect(text.trimStart().startsWith('{')).toBe(false);
     const { elements: snapshot, ...rest } = result;

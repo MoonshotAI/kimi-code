@@ -1,9 +1,9 @@
 import { blockedErrorMessage, IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { matchPermissionRule } from '#/agent/permissionRules/matchesRule';
 import type { PermissionRuleDecision } from '#/agent/permissionRules/permissionRules';
-import type { ResolvedToolExecutionHookContext } from '#/agent/toolExecutor/toolHooks';
 import type {
   PermissionPolicy,
+  PermissionPolicyContext,
   PermissionPolicyResult,
 } from '#/agent/permissionPolicy/types';
 
@@ -14,7 +14,7 @@ export class ManagedRulePermissionPolicyService implements PermissionPolicy {
 
   constructor(@IManagedPolicyService private readonly managedPolicy: IManagedPolicyService) {}
 
-  evaluate(context: ResolvedToolExecutionHookContext): PermissionPolicyResult | undefined {
+  evaluate(context: PermissionPolicyContext): PermissionPolicyResult | undefined {
     const rules = this.managedPolicy?.managedRules ?? [];
     if (rules.length === 0) return undefined;
     for (const decision of DECISION_ORDER) {
@@ -30,7 +30,7 @@ export class ManagedRulePermissionPolicyService implements PermissionPolicy {
           const detail = rule.reason ?? `tool "${context.toolCall.name}" is denied by managed rule`;
           return { kind: 'deny', message: blockedErrorMessage(detail) };
         }
-        if (decision === 'ask') return { kind: 'ask' };
+        if (decision === 'ask') return { kind: 'ask', reviewable: 'never' };
         return { kind: 'approve', reason: { managed_rule: true } };
       }
     }

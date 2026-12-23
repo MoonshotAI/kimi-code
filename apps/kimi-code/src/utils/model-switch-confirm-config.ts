@@ -18,6 +18,7 @@ export interface ModelSwitchRule {
   from: string | string[];
   to: string | string[];
   session_type: ModelSwitchSessionType;
+  model_id?: string | string[];
   hint?: ModelSwitchLocalizedString;
   warning?: ModelSwitchLocalizedString;
 }
@@ -43,6 +44,7 @@ const modelSwitchRuleSchema = z.object({
   from: modelIdListSchema,
   to: modelIdListSchema,
   session_type: z.enum(['old', 'new', 'all']),
+  model_id: modelIdListSchema.optional(),
   hint: localizedStringSchema.optional(),
   warning: localizedStringSchema.optional(),
 });
@@ -131,6 +133,7 @@ export function matchModelSwitchRule(
   fromModelId: string,
   toModelId: string,
   sessionType: 'old' | 'new',
+  modelId?: string,
 ): ModelSwitchRule | undefined {
   if (config === undefined || !config.enable) return undefined;
   const hit = (ids: string | string[], id: string): boolean =>
@@ -138,6 +141,7 @@ export function matchModelSwitchRule(
   return config.rules.find(
     (rule) =>
       (rule.session_type === 'all' || rule.session_type === sessionType) &&
+      (rule.model_id === undefined || (modelId !== undefined && hit(rule.model_id, modelId))) &&
       hit(rule.from, fromModelId) &&
       hit(rule.to, toModelId),
   );

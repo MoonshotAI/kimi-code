@@ -6,7 +6,10 @@ import {
   truncateToWidth,
   visibleWidth,
   type Focusable,
+  type TuiMouseEvent,
+  type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
+import { Box, Span, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
 import chalk from 'chalk';
 
 import { SELECT_POINTER } from '#/tui/constant/symbols';
@@ -16,8 +19,22 @@ import type {
   UpcomingGoal,
 } from '#/tui/goal-queue-store';
 import { currentTheme } from '#/tui/theme';
+import { focusOnUnfocusedMouse } from '#/tui/utils/mouse-hit-test';
 import { printableChar } from '#/tui/utils/printable-key';
 import { SearchableList } from '#/tui/utils/searchable-list';
+
+import {
+  blankRow,
+  ElementDialog,
+  indented,
+  PointerPressTracker,
+  pointerSpan,
+  ruledFrame,
+  showChoice,
+  showText,
+  singleLine,
+  span,
+} from './dialog-elements';
 
 const MAX_GOAL_OBJECTIVE_LENGTH = 4000;
 const MAX_EDIT_INPUT_LINES = 8;
@@ -57,14 +74,35 @@ export interface GoalQueueEditDialogOptions {
   readonly onDone: (result: GoalQueueEditResult) => void;
 }
 
-export class GoalQueueManagerComponent extends Container implements Focusable {
-  focused = false;
+interface GoalRow {
+  readonly goal: UpcomingGoal;
+  readonly element: Box;
+  readonly pointer: Span;
+  readonly text: Span;
+  readonly state: TextBlock;
+}
 
+interface ManagerElements {
+  readonly root: Box;
+  readonly hint: TextBlock;
+  readonly rows: Box;
+  readonly more: Box;
+  readonly moreNote: TextBlock;
+  shown: GoalRow[] | undefined;
+  firstRow: number;
+}
+
+const NO_UPCOMING_GOALS = 'No upcoming goals.';
+const MOVING_STATE = '  selected';
+
+export class GoalQueueManagerComponent extends ElementDialog<ManagerElements> {
   private readonly opts: GoalQueueManagerOptions;
   private goals: readonly UpcomingGoal[];
   private list: SearchableList<UpcomingGoal>;
   private movingGoalId: string | undefined;
   private busy = false;
+  private readonly shownAt = Date.now();
+  private readonly press = new PointerPressTracker();
 
   constructor(opts: GoalQueueManagerOptions) {
     super();
@@ -73,7 +111,12 @@ export class GoalQueueManagerComponent extends Container implements Focusable {
     this.list = this.createList(opts.selectedGoalId);
   }
 
-  handleInput(data: string): void {
+  handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (this.elements?.root.isConnected !== true) return undefined;
+    return this.focused ? undefined : focusOnUnfocusedMouse(event);
+  }
+
+  protected applyInput(data: string): void {
     if (this.busy) return;
     if (matchesKey(data, Key.escape)) {
       this.opts.onCancel();
@@ -83,7 +126,7 @@ export class GoalQueueManagerComponent extends Container implements Focusable {
     const selected = this.selectedGoal();
     const decoded = printableChar(data);
     if (matchesKey(data, Key.space) || decoded === ' ') {
-      this.movingGoalId = this.movingGoalId === selected?.id ? undefined : selected?.id;
+      this.toggleMoving();
       return;
     }
 
@@ -111,20 +154,17 @@ export class GoalQueueManagerComponent extends Container implements Focusable {
     if (this.list.handleKey(data)) return;
   }
 
-  override render(width: number): string[] {
+  render(width: number): string[] {
     const view = this.list.view();
-    const hint = this.movingGoalId === undefined
-      ? '↑↓ navigate · Space select · E edit · D delete · Esc cancel'
-      : '↑↓ reorder · Space done · E edit · D delete · Esc cancel';
     const lines: string[] = [
       currentTheme.fg('primary', '─'.repeat(width)),
       currentTheme.boldFg('primary', ' Upcoming goals'),
-      currentTheme.fg('textMuted', ` ${hint}`),
+      currentTheme.fg('textMuted', ` ${this.hint()}`),
       '',
     ];
 
     if (this.goals.length === 0) {
-      lines.push(currentTheme.fg('textMuted', '  No upcoming goals.'));
+      lines.push(currentTheme.fg('textMuted', `  ${NO_UPCOMING_GOALS}`));
     } else {
       for (let i = view.page.start; i < view.page.end; i++) {
         const goal = view.items[i];
@@ -149,7 +189,7 @@ export class GoalQueueManagerComponent extends Container implements Focusable {
     const pointer = selected ? SELECT_POINTER : ' ';
     const prefix = currentTheme.fg(selected ? 'primary' : 'textDim', `  ${pointer} `);
     const labelPrefix = `${String(index + 1)}. `;
-    const stateLabel = moving ? '  selected' : '';
+    const stateLabel = moving ? MOVING_STATE : '';
     const labelWidth = visibleWidth(labelPrefix);
     const stateWidth = visibleWidth(stateLabel);
     const objectiveWidth = Math.max(1, width - 5 - labelWidth - stateWidth);
@@ -164,6 +204,91 @@ export class GoalQueueManagerComponent extends Container implements Focusable {
     let line = prefix + textStyle(labelPrefix + objective);
     if (moving) line += currentTheme.fg('success', stateLabel);
     return line;
+  }
+
+  private hint(): string {
+    return this.movingGoalId === undefined
+      ? '↑↓ navigate · Space select · E edit · D delete · Esc cancel'
+      : '↑↓ reorder · Space done · E edit · D delete · Esc cancel';
+  }
+
+  private toggleMoving(): void {
+    const selected = this.selectedGoal();
+    this.movingGoalId = this.movingGoalId === selected?.id ? undefined : selected?.id;
+  }
+
+  protected createElements(): ManagerElements {
+    const hint = singleLine('', { color: themeColor('textMuted') });
+    const moreNote = singleLine('', { color: themeColor('textMuted') });
+    const more = new Box();
+    more.append(blankRow(), indented(1, moreNote));
+    const elements: ManagerElements = {
+      root: ruledFrame(),
+      hint,
+      rows: new Box(),
+      more,
+      moreNote,
+      shown: undefined,
+      firstRow: 0,
+    };
+    this.press.watch(elements.root);
+    elements.root.append(
+      indented(1, singleLine('Upcoming goals', { color: themeColor('primary'), bold: true })),
+      indented(1, hint),
+      blankRow(),
+      elements.rows,
+      more,
+      blankRow(),
+    );
+    return elements;
+  }
+
+  protected syncElements(elements: ManagerElements): void {
+    const view = this.list.view();
+    const shown = view.items.slice(view.page.start, view.page.end);
+    showText(elements.hint, this.hint());
+    if (
+      elements.shown === undefined ||
+      elements.firstRow !== view.page.start ||
+      elements.shown.length !== shown.length ||
+      elements.shown.some((row, offset) => row.goal !== shown[offset])
+    ) {
+      const rows = shown.map((goal, offset) => {
+        const index = view.page.start + offset;
+        const row = goalRow(goal, index);
+        this.press.bind(row.element, {
+          active: () => this.focused && !this.busy,
+          selectOnHover: () => this.movingGoalId === undefined,
+          shownAt: this.shownAt,
+          select: () => {
+            if (this.list.view().selectedIndex !== index) {
+              this.list.moveTo(index);
+              this.updateElements();
+            }
+          },
+          activate: () => {
+            if (this.list.view().selectedIndex !== index) this.list.moveTo(index);
+            this.toggleMoving();
+            this.updateElements();
+          },
+        });
+        return row;
+      });
+      elements.firstRow = view.page.start;
+      elements.shown = rows;
+      elements.rows.replaceChildren(
+        ...(this.goals.length === 0
+          ? [indented(2, singleLine(NO_UPCOMING_GOALS, { color: themeColor('textMuted') }))]
+          : rows.map((row) => row.element)),
+      );
+    }
+    elements.shown.forEach(({ goal, pointer, text, state }, offset) => {
+      showChoice(pointer, text, view.page.start + offset === view.selectedIndex);
+      state.hidden = goal.id !== this.movingGoalId;
+    });
+    const below = view.items.length - view.page.end;
+    elements.more.hidden = this.goals.length === 0 || below <= 0;
+    showText(elements.moreNote, `▼ ${String(below)} more`);
   }
 
   private selectedGoal(): UpcomingGoal | undefined {
@@ -185,6 +310,7 @@ export class GoalQueueManagerComponent extends Container implements Focusable {
     } finally {
       this.busy = false;
       this.invalidate();
+      this.updateElements();
     }
   }
 
@@ -198,6 +324,19 @@ export class GoalQueueManagerComponent extends Container implements Focusable {
       searchable: false,
     });
   }
+}
+
+function goalRow(goal: UpcomingGoal, index: number): GoalRow {
+  const pointer = pointerSpan();
+  const text = new Span();
+  text.append(span(`${String(index + 1)}. `, { userSelect: 'none' }), formatListObjective(goal.objective));
+  const label = singleLine('');
+  label.append(pointer, text);
+  const state = singleLine(MOVING_STATE, { color: themeColor('success'), flexShrink: 0, userSelect: 'none' });
+  const element = new Box();
+  Object.assign(element.style, { flexDirection: 'row', paddingRight: 1 });
+  element.append(label, state);
+  return { goal, element, pointer, text, state };
 }
 
 export class GoalQueueEditDialogComponent extends Container implements Focusable {

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { isManagedKimiCodeBaseUrl } from '@moonshot-ai/kimi-code-oauth';
+import { isManagedKimiCodeBaseUrl } from '@moonshot-ai/kimi-code-account';
 
 import { ILogService, type LogContext } from '#/_base/log/log';
 import { isAbortError } from '#/_base/utils/abort';

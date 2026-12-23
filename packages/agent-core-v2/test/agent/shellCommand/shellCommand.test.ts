@@ -3,11 +3,14 @@ import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import type { ContextMessage } from '#/agent/contextMemory/types';
+import { SyncDescriptor } from '#/_base/di/descriptors';
+import { Service } from '#/_base/di/service';
 import {
   IAgentLoopService,
   IAgentShellCommandService,
   IAgentToolExecutorService,
   IAgentToolRegistryService,
+  IAgentToolResultPipelineService,
   IEventBus,
 } from '#/index';
 
@@ -19,6 +22,7 @@ import {
   useTestkitModel,
   type TestAgentContext,
 } from '../../harness';
+import { stubNativeTool } from '../../tools/fixtures/execute-tool';
 
 const textOf = (message: ContextMessage): string =>
   message.content.map((part) => (part.type === 'text' ? part.text : '')).join('');
@@ -95,22 +99,36 @@ describe('AgentShellCommandService', () => {
   });
 
   it('preserves streamed stdout and surfaces the error when the tool result is replaced after execution', async () => {
-    await setup('partial output\n', 0);
-    ctx.get(IAgentToolExecutorService).registerHook({
-      afterExecute: () => ({
-        toolCallId: 'shell-command',
-        content: [{ type: 'text', text: 'Tool "Bash" output failed: disk full' }],
-        outcome: {
-          type: 'failed',
-          error: {
-            outcome: 'failed',
-            type: 'output',
-            phase: 'execute',
-            reason: 'Tool "Bash" output failed: disk full',
+    class FailingResultPipeline extends Service implements IAgentToolResultPipelineService {
+      declare readonly _serviceBrand: undefined;
+      registerResultReplacement() {
+        return { dispose: () => {} };
+      }
+      constructor(@IAgentToolExecutorService toolExecutor: IAgentToolExecutorService) {
+        super();
+        this._register(toolExecutor.registerResultSettler(() => ({
+          toolCallId: 'shell-command',
+          content: [{ type: 'text', text: 'Tool "Bash" output failed: disk full' }],
+          outcome: {
+            type: 'failed',
+            error: {
+              outcome: 'failed',
+              type: 'output',
+              phase: 'execute',
+              reason: 'Tool "Bash" output failed: disk full',
+            },
           },
-        },
-      }),
-    });
+        })));
+      }
+    }
+    ctx = createTestAgent(
+      { model: model() },
+      execEnvServices({ processRunner: createCommandRunner('partial output\n', 0) }),
+      agentService(IAgentToolResultPipelineService, new SyncDescriptor(FailingResultPipeline)),
+    );
+    await ctx.restorePersisted();
+    context = ctx.get(IAgentLoopService);
+    shell = ctx.get(IAgentShellCommandService);
 
     const result = await shell.run({ command: 'cat partial.txt' });
 
@@ -188,24 +206,16 @@ describe('AgentShellCommandService', () => {
   });
 
   it('carries the foreground task id on shell events for mid-attach consumers', async () => {
-    const fakeBash = {
+    const fakeBash = stubNativeTool({
       name: 'Bash',
       description: 'run',
       parameters: { type: 'object', properties: {} },
-      resolveExecution: async () => ({
-        isError: false as const,
-        description: 'run',
-        approvalRule: 'Bash',
-        execute: async (ctx: {
-          onForegroundTaskStart?: (taskId: string) => void;
-          onUpdate?: (update: { kind: string; text: string }) => void;
-        }) => {
-          ctx.onForegroundTaskStart?.('task-9');
-          ctx.onUpdate?.({ kind: 'stdout', text: 'hi' });
-          return { isError: false, output: 'hi' };
-        },
-      }),
-    };
+      prepared: { description: 'run', approvalRule: 'Bash' },
+      execute: (ctx) => {
+        ctx.write('hi');
+        return { isError: false, output: 'hi' };
+      },
+    });
     const registry = {
       _serviceBrand: undefined,
       register: () => ({ dispose: () => {} }),

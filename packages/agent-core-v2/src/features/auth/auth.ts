@@ -1,4 +1,4 @@
-import { apiKeyEnvMissingMessage } from '@moonshot-ai/kimi-code-oauth/provider-credential';
+import { apiKeyEnvMissingMessage } from '@moonshot-ai/kimi-code-account/provider-credential';
 import type {
   AuthManagedUsageResult,
   AuthManagedUserInfoResult,
@@ -6,17 +6,24 @@ import type {
   KimiOAuthLoginOptions,
   KimiOAuthLoginResult,
   KimiOAuthLogoutResult,
+  KimiOAuthQuotaResetCardsListOptions,
+  KimiOAuthQuotaResetCardsOptions,
   KimiOAuthTokenRef,
   KimiOAuthWorkspaceOptions,
   KimiOAuthWorkspaceSwitchResult,
   KimiRegion,
+  KimiTokenIdentity,
   ManagedAccountProfileResult,
+  ManagedQuotaResetCardEligibilityResult,
+  ManagedQuotaResetCardsResult,
+  ManagedQuotaResetCardUseResult,
   ManagedWorkspacesResult,
   WorkspaceTarget,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import type { Event } from '#/_base/event';
 import { Error2 } from '#/_base/errors/errors';
+import type { TelemetryIdentity } from '#/app/telemetry/context';
 
 import { CONFIG_INVALID_ERROR_CODE } from '#/features/providerCatalog/catalog/errors';
 import type { OAuthRef } from '#/features/providerCatalog/catalog/provider/provider';
@@ -28,10 +35,23 @@ import type {
   OAuthLoginCancelResponse,
   OAuthLogoutResponse,
   OAuthManagedWorkspacesResult,
+  OAuthQuotaResetCardEligibilityResult,
+  OAuthQuotaResetCardsResult,
+  OAuthQuotaResetCardUseResult,
   OAuthWorkspaceSwitchResponse,
   OAuthWorkspaceTarget,
   RefreshOAuthProviderModelsResponse,
 } from './oauthProtocol';
+
+export interface OAuthQuotaResetCardsOptions {
+  readonly provider?: string;
+  readonly language?: string;
+}
+
+export interface OAuthQuotaResetCardsListOptions extends OAuthQuotaResetCardsOptions {
+  readonly pageSize?: number;
+  readonly pageToken?: string;
+}
 
 export interface AuthStatus {
   readonly loggedIn: boolean;
@@ -67,8 +87,20 @@ export interface IOAuthService {
     target: OAuthWorkspaceTarget,
     provider?: string,
   ): Promise<OAuthWorkspaceSwitchResponse>;
+  listQuotaResetCards(
+    options?: OAuthQuotaResetCardsListOptions,
+  ): Promise<OAuthQuotaResetCardsResult>;
+  getQuotaResetCardEligibility(
+    cardId: string,
+    options?: OAuthQuotaResetCardsOptions,
+  ): Promise<OAuthQuotaResetCardEligibilityResult>;
+  useQuotaResetCard(
+    cardId: string,
+    options?: OAuthQuotaResetCardsOptions,
+  ): Promise<OAuthQuotaResetCardUseResult>;
   resolveTokenProvider(provider: string, oauthRef?: OAuthRef): BearerTokenProvider | undefined;
   getCachedAccessToken(provider: string, oauthRef?: OAuthRef): Promise<string | undefined>;
+  getTelemetryIdentity(provider?: string, waitForResolution?: boolean): Promise<TelemetryIdentity | null>;
   getRegion(): KimiRegion;
   getRegionAsync(): Promise<KimiRegion>;
 }
@@ -85,6 +117,14 @@ export interface IOAuthToolkit {
     providerName?: string,
     oauthRef?: KimiOAuthTokenRef,
   ): Promise<string | undefined>;
+  getCachedIdentity(
+    providerName?: string,
+    oauthRef?: KimiOAuthTokenRef,
+  ): Promise<KimiTokenIdentity | null>;
+  ensureIdentity(
+    providerName?: string,
+    options?: KimiOAuthWorkspaceOptions,
+  ): Promise<KimiTokenIdentity | null>;
   tokenProvider(providerName?: string, oauthRef?: KimiOAuthTokenRef): BearerTokenProvider;
   getManagedUsage(
     providerName?: string,
@@ -107,6 +147,20 @@ export interface IOAuthToolkit {
     providerName?: string,
     options?: KimiOAuthWorkspaceOptions,
   ): Promise<KimiOAuthWorkspaceSwitchResult>;
+  listQuotaResetCards(
+    providerName?: string,
+    options?: KimiOAuthQuotaResetCardsListOptions,
+  ): Promise<ManagedQuotaResetCardsResult>;
+  getQuotaResetCardEligibility(
+    cardId: string,
+    providerName?: string,
+    options?: KimiOAuthQuotaResetCardsOptions,
+  ): Promise<ManagedQuotaResetCardEligibilityResult>;
+  useQuotaResetCard(
+    cardId: string,
+    providerName?: string,
+    options?: KimiOAuthQuotaResetCardsOptions,
+  ): Promise<ManagedQuotaResetCardUseResult>;
 }
 
 export const IOAuthToolkit: ServiceIdentifier<IOAuthToolkit> =

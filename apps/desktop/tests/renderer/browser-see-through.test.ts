@@ -9,8 +9,8 @@ vi.mock('vue-i18n', async () => {
   const { ref } = await import('vue');
   return { useI18n: () => ({ t: (key: string) => key, locale: ref('en') }) };
 });
-vi.mock('@moonshot-ai/app-components', () => ({ useComposerBrowserReferenceHost: () => null }));
-vi.mock('@moonshot-ai/app-client/composables', () => ({ useConfirmDialog: () => ({ confirm: async () => {} }) }));
+vi.mock('../../src/renderer/features', () => ({ useComposerBrowserReferenceHost: () => null }));
+vi.mock('../../src/renderer/client/composables', () => ({ useConfirmDialog: () => ({ confirm: async () => {} }) }));
 vi.mock('../../src/renderer/lib/browserPermissions', async () => {
   const { ref } = await import('vue');
   return { browserPermissionRequests: ref([]), useBrowserPermissionDialog: () => () => {} };

@@ -5,6 +5,31 @@ import { itReplays } from './suite';
 
 const FOUND: readonly { readonly finding: string; readonly sequence: SavedSequence }[] = [
   {
+    finding: 'compaction after steering and undo locates the first tool result despite a later call ID sharing its prefix',
+    sequence: {
+      config: { provider: 'kimi', images: false, thinking: true, smallWindow: true, toolLoading: true, hooks: false },
+      commands: [
+        {
+          type: 'InterruptedPromptCommand',
+          fields: {
+            plan: {
+              toolSteps: [
+                ['text+noNote', 'mcp', 'denied'],
+                ['text+noNote', 'timed:text+noNote', 'background', 'exit plan mode'],
+                ['timed:text+noNote', 'question', 'denied'],
+              ],
+              thinking: false,
+              answers: [],
+            },
+            hold: { interruption: 'steer', step: 1, partial: false },
+          },
+        },
+        { type: 'UndoCommand', fields: {} },
+        { type: 'CompactCommand', fields: { rejected: false } },
+      ],
+    },
+  },
+  {
     finding: 'automatic compaction keeps the cached prefix through a settled tool exchange while the steered tail waits',
     sequence: {
       config: { provider: 'kimi', images: false, thinking: false, smallWindow: true, toolLoading: true, hooks: true },
@@ -334,6 +359,64 @@ const FOUND: readonly { readonly finding: string; readonly sequence: SavedSequen
       config: { provider: 'kimi', images: false, thinking: false, smallWindow: false, toolLoading: false, hooks: true },
       commands: [
         { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [['text+noNote']], thinking: false, answers: [] }, hold: { interruption: 'fork', step: 1, partial: false } } },
+      ],
+    },
+  },
+  {
+    finding: 'compaction includes the repeated reply to a background task notification after a steer',
+    sequence: {
+      config: { provider: 'anthropic', images: true, thinking: true, smallWindow: false, toolLoading: false, hooks: false },
+      commands: [
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [['background']], thinking: false, answers: [] }, kind: 'prompt' } },
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, hold: { interruption: 'steer', step: 0, partial: false } } },
+        { type: 'BackgroundTaskCommand', fields: {} },
+        { type: 'CompactCommand', fields: { rejected: false } },
+      ],
+    },
+  },
+  {
+    finding: 'compaction after a fork keeps all parallel tool results before a stopped prompt',
+    sequence: {
+      config: { provider: 'google-genai', images: true, thinking: false, smallWindow: false, toolLoading: true, hooks: false },
+      commands: [
+        { type: 'PlanModeCommand', fields: {} },
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [['text+noNote', 'mcp'], ['text+noNote', 'exit plan mode', 'mcp']], thinking: false, answers: ['approve', 'approve', 'approve', 'approve', 'reject'] }, hold: { interruption: 'fork', step: 0, partial: false } } },
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, hold: { interruption: 'stop', step: 0, partial: false } } },
+        { type: 'CompactCommand', fields: { rejected: false } },
+      ],
+    },
+  },
+  {
+    finding: 'automatic compaction keeps the tool results before a plan reminder during a steer',
+    sequence: {
+      config: { provider: 'google-genai', images: true, thinking: true, smallWindow: true, toolLoading: true, hooks: true },
+      commands: [
+        { type: 'PlanModeCommand', fields: {} },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: [] }, kind: 'skill' } },
+        { type: 'InterruptedPromptCommand', fields: { plan: { toolSteps: [['large'], ['large'], ['text+noNote']], thinking: false, answers: [] }, hold: { interruption: 'steer', step: 3, partial: false } } },
+      ],
+    },
+  },
+  {
+    finding: 'compaction after two background tasks includes the latest of two identical replies',
+    sequence: {
+      config: { provider: 'openai_responses', images: false, thinking: true, smallWindow: false, toolLoading: false, hooks: false },
+      commands: [
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [['background', 'text+noNote'], ['background', 'mcp']], thinking: false, answers: [] }, kind: 'prompt' } },
+        { type: 'BackgroundTaskCommand', fields: {} },
+        { type: 'BackgroundTaskCommand', fields: {} },
+        { type: 'CompactCommand', fields: { rejected: false } },
+      ],
+    },
+  },
+  {
+    finding: 'an approval requested after its turn was stopped does not use up the answer of the next prompt',
+    sequence: {
+      config: { provider: 'anthropic', images: false, thinking: false, smallWindow: false, toolLoading: false, hooks: false },
+      commands: [
+        { type: 'PlanModeCommand', fields: {} },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [['mcp', 'mcp', 'mcp']], thinking: false, answers: ['stop', 'stop'] }, kind: 'prompt' } },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: ['stop'] }, kind: 'prompt' } },
       ],
     },
   },
