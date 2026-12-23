@@ -497,7 +497,7 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
     const measured = resized(room, sample);
     room = measured.room;
     report('resized', measured.found);
-    if (undone > 0 || stopped > 0) running = undefined;
+    if (undone > 0 || stopped > 0 || sample.working.startsWith('Retrying')) running = undefined;
     const reply = runningReply(running, sample);
     running = reply.running;
     report('reply-gone', reply.found);
