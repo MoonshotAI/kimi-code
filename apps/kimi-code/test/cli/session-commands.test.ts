@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 
 import { createKimiHarness } from '@moonshot-ai/kimi-code-sdk';
-import { kimiCliEnv, TIMEOUTS, type TestHome } from '@moonshot-ai/testkit/fixtures';
+import { kimiCliEnv, slashPathOf, TIMEOUTS, type TestHome } from '@moonshot-ai/testkit/fixtures';
 import { homeFixtures, type HomeFixtures } from '@moonshot-ai/testkit/vitest';
 import { Command } from 'commander';
 import { afterEach, beforeEach, expect, test as base, vi } from 'vitest';
@@ -59,7 +59,7 @@ async function run(args: readonly string[], answer?: string) {
   registerForkCommand(program);
   registerExportCommand(program);
   registerImportSessionsCommand(program);
-  const error = await program.parseAsync(['node', 'kimi', ...args]).then(() => undefined, (reason: Error) => reason.message);
+  const error = await program.parseAsync(['node', 'kimi', ...args]).then(() => undefined, (reason: unknown) => (reason instanceof Error ? reason.message : reason));
   stdin.destroy();
   return { ...text, error };
 }
@@ -97,7 +97,7 @@ test('kimi export asks about the latest session here and writes the archive only
   expect(declined.stderr).toContain(`Export previous session "Fix the parser (${id})"? [Y/n] `);
   await expect(stat(archive)).rejects.toThrow('ENOENT');
 
-  expect(await run(['export', '-o', archive], 'YES')).toMatchObject({ error: undefined, stdout: `${archive}\n` });
+  expect(await run(['export', '-o', archive], 'YES')).toMatchObject({ error: undefined, stdout: `${slashPathOf(archive)}\n` });
   expect((await stat(archive)).size).toBeGreaterThan(0);
 });
 

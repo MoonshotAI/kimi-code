@@ -1,3 +1,5 @@
+import { join } from 'node:path';
+
 import { AnimationFrameScheduler } from '@moonshot-ai/pi-tui';
 import chalk from 'chalk';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -76,7 +78,7 @@ describe.each(SURFACES)('a folded group of steps on the %s screen', (surface) =>
       '│   Interrupted by user',
       '├ Bash npm run lint -- --max-warnings 0 · failed',
       '│   exit 1',
-      '├ Read src/a.ts',
+      `├ Read ${join('src', 'a.ts')}`,
       '│     1   x',
       '└ List tasks',
       '    no tasks',
@@ -110,7 +112,7 @@ describe.each(SURFACES)('a folded group of steps on the %s screen', (surface) =>
       '│      --max-warnings 0',
       '│      · failed',
       '│   exit 1',
-      '├ Read src/a.ts',
+      `├ Read ${join('src', 'a.ts')}`,
       '│     1   x',
       '└ List tasks',
       '    no tasks',

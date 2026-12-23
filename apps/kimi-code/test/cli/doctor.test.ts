@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 import { EVENT2_REGISTRY } from '@moonshot-ai/agent-core-v2/app/event/event2';
+import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { Command } from 'commander';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -218,7 +219,7 @@ max_context_size = "large"
     await expect(program.parseAsync(['node', 'kimi', 'doctor'])).rejects.toThrow('exit 1');
 
     expect(exitCodes).toEqual([1]);
-    expect(stdout.concat(stderr).join('')).toContain(`OK config.toml  ${join(dir, 'config.toml')}`);
+    expect(stdout.concat(stderr).join('')).toContain(`OK config.toml  ${slashPathOf(join(dir, 'config.toml'))}`);
     expect(stderr.join('')).toContain(join(dir, 'tui.toml'));
   });
 
