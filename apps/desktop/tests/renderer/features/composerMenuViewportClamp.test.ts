@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { createApp, h, nextTick, ref, type App } from 'vue';
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppModel } from '../../../src/renderer/core/api';
 import type { ConversationStatus } from '../../../src/renderer/core/client/types';
 import type { ModelSelectMenuAction } from '../../../src/renderer/core/modelSelectMenu';
@@ -118,6 +118,7 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
 
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing';
+import '../../../src/renderer/features/composer/Composer.vue';
 
 let app: App | undefined;
 let host: HTMLDivElement;
@@ -159,10 +160,6 @@ function mockRect(el: Element, rect: Partial<DOMRect>): void {
     }),
   });
 }
-
-beforeAll(async () => {
-  await import('../../../src/renderer/features/composer/Composer.vue');
-});
 
 beforeEach(() => {
   HTMLElement.prototype.scrollIntoView = vi.fn();

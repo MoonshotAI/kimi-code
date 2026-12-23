@@ -75,6 +75,7 @@ Desktop 连接独立服务和导入 CLI 会话都需要 CLI 构建产物。令�
 | [`model/`](scenarios/model/README.md) | 切换的模型和思考强度进了请求 |
 | [`plugins/`](scenarios/plugins/README.md) | 从插件市场装的插件，它的技能在之后的新会话里给到模型，关掉、卸载之后不再给 |
 | [`plan/`](scenarios/plan/README.md) | 批准、修改、拒绝计划和选方案的结果跟用户的选择一致，计划模式该关就关、该留就留 |
+| [`providers/`](scenarios/providers/README.md) | 换成 Anthropic 或 Google 协议的模型后，带工具的对话、重启、压缩和中途换模型照常进行，发出的请求都被服务接受 |
 | [`question/`](scenarios/question/README.md) | 模型提问时用户的回答原样交给模型 |
 | [`sessions/`](scenarios/sessions/README.md) | 对一个会话的操作不影响其他会话 |
 | [`shell-mode/`](scenarios/shell-mode/README.md) | TUI 里用 `!` 运行的命令在工作区里执行，命令和输出随下一条消息到达模型，重启后还在 |
