@@ -3,6 +3,7 @@ import {
   KIMI_REGION_PROFILES,
   OAuthUnauthorizedError,
   resolveKimiCodeRuntimeAuth,
+  workspaceKindOf,
 } from '@moonshot-ai/kimi-code-account';
 import { z } from 'zod';
 
@@ -238,16 +239,10 @@ async function isBusinessWorkspace(
   toolkit: IOAuthToolkit,
   auth: ManagedKimiCodeAuth,
 ): Promise<boolean> {
-  const cached = await toolkit
-    .getCachedIdentity(KIMI_CODE_PROVIDER_NAME, auth.oauthRef)
-    .catch(() => null);
-  if (cached === null) return false;
-  if (cached.businessId !== undefined) return cached.businessId.length > 0;
-  if (cached.userId === undefined) return false;
-  const resolved = await toolkit
+  const identity = await toolkit
     .ensureIdentity(KIMI_CODE_PROVIDER_NAME, { oauthRef: auth.oauthRef, baseUrl: auth.baseUrl })
     .catch(() => null);
-  return resolved?.businessId !== undefined && resolved.businessId.length > 0;
+  return workspaceKindOf(identity) === 'business';
 }
 
 async function fetchClientConfig<T>(
