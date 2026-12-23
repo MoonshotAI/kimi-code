@@ -8,7 +8,7 @@
 
 - Polish custom provider settings: delete individually with restore, and sync API key changes.
 - Polish the mobile web UI and interactions for remote control.
-- Configure multiple candidate models, thinking effort, and rules in Settings > Subagents.
+- Polish subagent model rules and interactions in Settings > Agents & Sessions.
 - Install custom plugins from Git repositories or monorepo subdirectories.
 
 ### Bug Fixes
