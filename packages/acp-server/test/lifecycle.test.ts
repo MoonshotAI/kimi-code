@@ -504,6 +504,27 @@ describe('acp-server session lifecycle', () => {
     30_000,
   );
 
+  it.each(['session/load', 'session/resume'])(
+    '%s refuses a session that belongs to another directory and leaves it closed',
+    async (method) => {
+      const c = await boot();
+      const elsewhere = join(homeDir!, 'elsewhere');
+      await mkdir(elsewhere, { recursive: true });
+      const { sessionId } = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as { sessionId: string };
+      await c.send('session/close', { sessionId });
+
+      await expect(c.send(method, { sessionId, cwd: elsewhere, mcpServers: [] })).rejects.toThrow(
+        /-32602.*belongs to/,
+      );
+      await expect(
+        c.send('session/prompt', { sessionId, prompt: [{ type: 'text', text: 'hi' }] }),
+      ).rejects.toThrow(/Unknown sessionId/);
+
+      await c.send(method, { sessionId, cwd: `${homeDir!}/`, mcpServers: [] });
+    },
+    30_000,
+  );
+
   it(
     'session/new forwards additionalDirectories to the engine workspace dirs',
     async () => {

@@ -1,3 +1,5 @@
+import { realpath } from 'node:fs/promises';
+
 import {
   agent,
   type AgentApp,
@@ -41,7 +43,6 @@ import type {
   AgentHandle,
   Klient,
   SessionHandle,
-  SessionRestoreOptions,
   SessionSummary,
 } from '@moonshot-ai/klient';
 import { ErrorCodes, isError2, type IEventBus, type ISessionMediaStore, type VisibilityClientKind } from '@moonshot-ai/agent-core-v2';
@@ -219,11 +220,7 @@ export class AcpServer {
 
   async loadSession(params: LoadSessionRequest): Promise<LoadSessionResponse> {
     await this.ensureAuthed();
-    const acpSession = await this.resumeAcpSession(
-      params.sessionId,
-      acpMcpServersToConfigRecord(params.mcpServers),
-      params.additionalDirectories,
-    );
+    const acpSession = await this.resumeAcpSession(params);
     const summary = await this.klient.global.sessions.get(params.sessionId);
     await acpSession.replayHistory(summary?.cwd ?? params.cwd);
     this.scheduleAvailableCommandsUpdate(acpSession);
@@ -232,11 +229,7 @@ export class AcpServer {
 
   async resumeSession(params: ResumeSessionRequest): Promise<ResumeSessionResponse> {
     await this.ensureAuthed();
-    const acpSession = await this.resumeAcpSession(
-      params.sessionId,
-      acpMcpServersToConfigRecord(params.mcpServers),
-      params.additionalDirectories,
-    );
+    const acpSession = await this.resumeAcpSession(params);
     this.scheduleAvailableCommandsUpdate(acpSession);
     return { configOptions: await acpSession.configOptions(), modes: acpSession.modeState() };
   }
@@ -414,12 +407,13 @@ export class AcpServer {
     return {};
   }
 
-  private async resumeAcpSession(
-    sessionId: string,
-    mcpServers?: SessionRestoreOptions['mcpServers'],
-    additionalDirs?: SessionRestoreOptions['additionalDirs'],
-  ): Promise<AcpSession> {
-    const restored = await this.klient.session(sessionId).restore({ mcpServers, additionalDirs });
+  private async resumeAcpSession(params: LoadSessionRequest | ResumeSessionRequest): Promise<AcpSession> {
+    const { sessionId } = params;
+    await this.assertSessionDirectory(sessionId, params.cwd);
+    const restored = await this.klient.session(sessionId).restore({
+      mcpServers: acpMcpServersToConfigRecord(params.mcpServers),
+      additionalDirs: params.additionalDirectories,
+    });
     if (!restored) {
       throw RequestError.invalidParams({ sessionId }, `Unknown sessionId: ${sessionId}`);
     }
@@ -427,6 +421,16 @@ export class AcpServer {
     this.sessions.get(sessionId)?.dispose();
     this.sessions.set(sessionId, acpSession);
     return acpSession;
+  }
+
+  private async assertSessionDirectory(sessionId: string, cwd: string): Promise<void> {
+    const sessionCwd = (await this.klient.global.sessions.get(sessionId))?.cwd;
+    if (sessionCwd === undefined || sameDir(sessionCwd, cwd)) return;
+    if (sameDir(await realpathOrSelf(sessionCwd), await realpathOrSelf(cwd))) return;
+    throw RequestError.invalidParams(
+      { sessionId, cwd, sessionCwd },
+      `Session ${sessionId} belongs to ${sessionCwd}, not ${cwd}. Load it with cwd set to ${sessionCwd}.`,
+    );
   }
 
   private async wireSession(sessionId: string): Promise<AcpSession> {
@@ -570,6 +574,14 @@ export function createAcpAgentApp(getServer: () => AcpServer | Promise<AcpServer
     .onRequest(SESSION_STEERING_METHOD, parseSessionSteeringParams, async (ctx) =>
       (await getServer()).steer(ctx.params),
     );
+}
+
+async function realpathOrSelf(path: string): Promise<string> {
+  try {
+    return await realpath(path);
+  } catch {
+    return path;
+  }
 }
 
 export function filterSessionSummariesByCwd(
