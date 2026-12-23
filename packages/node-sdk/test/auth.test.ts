@@ -732,8 +732,65 @@ describe('the signed-in account', () => {
       await rm(homeDir, { recursive: true, force: true });
     });
     const addresses = () => fetched.mock.calls.map(([input]) => (input instanceof Request ? input.url : String(input)));
-    return { services, addresses, facade: new KimiAuthFacade({ homeDir, configPath, identity: TEST_IDENTITY }) };
+    return { homeDir, configPath, services, addresses, facade: new KimiAuthFacade({ homeDir, configPath, identity: TEST_IDENTITY }) };
   }
+
+  it('renews a refused session and keeps the caller and device identity on both model requests', async () => {
+    const { homeDir, configPath, facade, services } = await openAccount({ signedIn: true });
+    await expect(facade.getManagedUsage()).resolves.toMatchObject({ kind: 'ok' });
+    const firstAccess = services.accessToken;
+    const start = services.requests().length;
+    services.accountReply('models', { status: 401, body: { error: { message: 'Session expired' } } });
+
+    const login = await facade.login();
+
+    expect(login.defaultModel).toBe(`kimi-code/${services.modelName}`);
+    expect(parseToml(await readFile(configPath, 'utf8'))).toMatchObject({ default_model: login.defaultModel });
+    const requests = services.requests().slice(start);
+    expect(requests.map(({ endpoint }) => endpoint)).toEqual(['models', 'refresh', 'models']);
+    expect(services.requests('models').map(({ accessToken }) => accessToken)).toEqual([firstAccess, services.accessToken]);
+    const deviceId = (await readFile(join(homeDir, 'device_id'), 'utf8')).trim();
+    for (const { headers } of requests) {
+      expect(headers).toMatchObject({
+        'user-agent': `${TEST_IDENTITY.productName}/${TEST_IDENTITY.version}`,
+        'x-msh-platform': TEST_IDENTITY.platform,
+        'x-msh-version': TEST_IDENTITY.version,
+        'x-msh-device-id': deviceId,
+        'x-msh-device-name': expect.stringMatching(/\S/),
+        'x-msh-device-model': expect.stringMatching(/\S/),
+        'x-msh-os-version': expect.stringMatching(/\S/),
+      });
+    }
+    services.verify();
+  });
+
+  it('keeps the newer configuration when another client changes workspace during model discovery', async () => {
+    const { homeDir, configPath, services, facade } = await openAccount({ signedIn: true });
+    const oauthKey = resolveKimiCodeOAuthKey({ baseUrl: services.baseUrl });
+    const slot = resolveKimiTokenStorageName({ providerName: KIMI_CODE_PROVIDER_NAME, oauthKey });
+    const storage = new FileTokenStorage(join(homeDir, 'credentials'));
+    services.accountReply('workspace-switch', {
+      status: 200,
+      body: { access_token: services.accessToken, refresh_token: 'switched-refresh', expires_in: 3600, token_type: 'Bearer' },
+    });
+    const gate = services.holdNext('models');
+    const switching = facade.switchWorkspace({ kind: 'business', businessId: 'workspace-a' });
+    try {
+      await gate.reached();
+      const current = await storage.load(slot);
+      if (current === undefined) throw new Error('Expected the switched credentials');
+      await storage.save(slot, { ...current, accessToken: 'workspace-b-access', refreshToken: 'workspace-b-refresh' });
+      const config = await readFile(configPath, 'utf8');
+      await writeFile(configPath, `default_model = "kimi-code/workspace-b-model"\n${config}`, 'utf8');
+    } finally {
+      gate.release();
+    }
+
+    await expect(switching).resolves.toMatchObject({ ok: true });
+    await expect(facade.getCachedAccessToken()).resolves.toBe('workspace-b-access');
+    expect(parseToml(await readFile(configPath, 'utf8'))).toMatchObject({ default_model: 'kimi-code/workspace-b-model' });
+    services.verify();
+  });
 
   it('answers usage, user info, workspaces and profile from the endpoint in config.toml with a renewed token', async () => {
     const { addresses, facade, services } = await openAccount({ signedIn: true });
