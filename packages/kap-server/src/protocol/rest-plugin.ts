@@ -387,6 +387,7 @@ export const pluginCustomMarketplaceEntrySchema = z.object({
   version: z.string().optional(),
   icon_url: z.string().optional(),
   homepage: z.string().optional(),
+  share_url: z.string().optional(),
   sha256sum: z.string().optional(),
   install_source: z.string(),
 });
