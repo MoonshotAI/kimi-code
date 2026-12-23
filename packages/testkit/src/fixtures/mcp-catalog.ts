@@ -14,6 +14,7 @@ export type FakeMcpText =
 
 export interface FakeMcpReply {
   readonly text?: FakeMcpText;
+  readonly content?: CallToolResult['content'];
   readonly structuredContent?: Readonly<Record<string, unknown>>;
   readonly meta?: Readonly<Record<string, unknown>>;
   readonly isError?: boolean;
@@ -91,7 +92,7 @@ function pageStart(cursor: string | undefined): number {
 function resultOf(tool: FakeMcpTool, args: Readonly<Record<string, unknown>>, mcp: McpServer): CallToolResult {
   const reply: FakeMcpReply = typeof tool.reply === 'object' ? tool.reply : { text: tool.reply ?? `${tool.name} done` };
   return {
-    ...(reply.text === undefined ? {} : { content: [{ type: 'text', text: textOf(reply.text, args, mcp) }] }),
+    ...(reply.text === undefined && reply.content === undefined ? {} : { content: [...(reply.text === undefined ? [] : [{ type: 'text', text: textOf(reply.text, args, mcp) }]), ...(reply.content ?? [])] }),
     ...(reply.structuredContent === undefined ? {} : { structuredContent: { ...reply.structuredContent } }),
     ...(reply.meta === undefined ? {} : { _meta: { ...reply.meta } }),
     ...(reply.isError === true ? { isError: true } : {}),

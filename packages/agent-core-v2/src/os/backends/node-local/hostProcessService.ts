@@ -1,4 +1,5 @@
-import { spawn as nodeSpawn, spawnSync, type ChildProcess, type SpawnOptions } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { spawn as nodeSpawn, spawnSync, type ChildProcess, type SpawnOptions, type SpawnSyncOptions } from 'node:child_process';
 import { mkdir, open, stat } from 'node:fs/promises';
 import { dirname, isAbsolute } from 'node:path';
 import { Readable, type Writable } from 'node:stream';
@@ -20,8 +21,75 @@ const TASKKILL_TIMEOUT_MS = 5_000;
 const WINDOWS_BINARY_EXTENSION = /\.(?:com|exe)$/i;
 const WINDOWS_POSIX_SHELL = /(?:^|[\\/])(?:ba)?sh(?:\.exe)?$/i;
 
+const SHELL_ID_ENV = 'KIMI_CODE_SHELL_ID';
+
+// `taskkill /T` alone cannot stop a Git Bash command. It ends the running program before the shell,
+// which then starts the next part of the command, and it misses the MSYS programs the shell started:
+// their Windows parent is already gone. So the MSYS processes carrying the shell's id are ended from
+// the top down, each shell confirmed gone before its children. Prints the Windows ids it ended.
+const STOP_SHELL_SCRIPT = `
+taskkill=$SYSTEMROOT/System32/taskkill.exe
+ended=
+for pass in 1 2 3 4 5; do
+  members= parents=
+  for dir in /proc/[0-9]*; do
+    while IFS= read -r -d '' entry; do
+      [ "$entry" = "$1" ] || continue
+      pid=\${dir#/proc/} parent=
+      read -r parent < "$dir/ppid"
+      read -r winpid < "$dir/winpid" && echo "$winpid"
+      members="$members $pid" parents="$parents $parent"
+      eval "parent_$pid=\\$parent"
+      break
+    done < "$dir/environ"
+  done
+  [ -n "$members" ] || break
+  ended=1 level= leaves= trees=
+  for pid in $members; do
+    eval "parent=\\$parent_$pid"
+    case "$members " in *" $parent "*) ;; *) level="$level $pid" ;; esac
+  done
+  while [ -n "$level" ]; do
+    shells= next=
+    for pid in $level; do
+      case "$parents " in *" $pid "*) shells="$shells $pid" ;; *) leaves="$leaves $pid" ;; esac
+    done
+    for pid in $members; do
+      eval "parent=\\$parent_$pid"
+      case "$level " in *" $parent "*) next="$next $pid" ;; esac
+    done
+    if [ -n "$shells" ]; then
+      kill -KILL $shells
+      limit=$((SECONDS + 3))
+      while kill -0 $shells && [ $SECONDS -lt $limit ]; do :; done
+    fi
+    level=$next
+  done
+  for pid in $leaves; do
+    winpid=
+    read -r winpid < "/proc/$pid/winpid" && trees="$trees /PID $winpid"
+  done
+  [ -z "$trees" ] || "$taskkill" /T /F $trees
+  [ -z "$leaves" ] || kill -KILL $leaves
+done
+[ -n "$ended" ] || exec "$taskkill" /T /F /PID "$2"
+exit 0`;
+
+interface WindowsShell {
+  readonly path: string;
+  readonly id: string;
+}
+
+function stopShellCommand(shell: WindowsShell, pid: number): { args: string[]; env: NodeJS.ProcessEnv } {
+  return {
+    args: ['-c', STOP_SHELL_SCRIPT, 'stop', `${SHELL_ID_ENV}=${shell.id}`, String(pid)],
+    // Keep MSYS from rewriting `/T` into a path, and the user's startup file from running.
+    env: { ...process.env, MSYS2_ARG_CONV_EXCL: '*', MSYS_NO_PATHCONV: '1', BASH_ENV: '' },
+  };
+}
+
 // MSYS creates a forked child suspended and resumes it from the parent. A child that
-// taskkill's snapshot missed stays suspended for good once that parent is gone.
+// was not visible yet when its parent ended stays suspended for good.
 function orphanSweepArgs(killedPids: readonly number[], startedAtMs: number): string[] {
   const script = [
     `$killed = @(${killedPids.join(',')})`,
@@ -33,8 +101,8 @@ function orphanSweepArgs(killedPids: readonly number[], startedAtMs: number): st
   return ['-NoProfile', '-NonInteractive', '-Command', script];
 }
 
-function killedPidsFrom(taskkillOutput: string, rootPid: number): number[] {
-  const pids = new Set((taskkillOutput.match(/\d+/g) ?? []).map(Number));
+function killedPidsFrom(output: string, rootPid: number): number[] {
+  const pids = new Set((output.match(/\d+/g) ?? []).map(Number));
   // The root's parent is this process, and its other children must survive.
   pids.delete(process.pid);
   pids.add(rootPid);
@@ -74,7 +142,7 @@ function buildEnv(overrides: Record<string, string> | undefined): Record<string,
 function waitForSpawn(
   child: ChildProcess,
   mergeStderr: boolean,
-  sweepOrphans: boolean,
+  shell: WindowsShell | undefined,
   outputFile?: string,
 ): Promise<IHostProcess> {
   return new Promise((resolve, reject) => {
@@ -99,7 +167,7 @@ function waitForSpawn(
     const onSpawn = (): void => {
       try {
         if (streamError !== undefined) throw streamError;
-        const proc = new HostProcess(child, mergeStderr, outputFile, sweepOrphans);
+        const proc = new HostProcess(child, mergeStderr, outputFile, shell);
         child.off('error', onError);
         for (const release of releaseStreams) release();
         resolve(proc);
@@ -135,34 +203,39 @@ function spawnFailedError(
   );
 }
 
-async function runBounded(command: string, args: readonly string[], onOutput?: (chunk: string) => void): Promise<void> {
+async function runBounded(
+  command: string,
+  args: readonly string[],
+  onOutput?: (chunk: string) => void,
+  env?: NodeJS.ProcessEnv,
+): Promise<number | null> {
   const child = nodeSpawn(command, args, {
     stdio: onOutput === undefined ? 'ignore' : ['ignore', 'pipe', 'ignore'],
     windowsHide: true,
+    env,
   });
   if (onOutput !== undefined) child.stdout?.on('data', (data: Buffer) => onOutput(data.toString()));
   let timeout: ReturnType<typeof setTimeout> | undefined;
-  const exited = await Promise.race([
-    new Promise<true>((resolve) => {
-      const done = (): void => {
-        resolve(true);
-      };
-      child.once('error', done);
-      child.once('close', done);
+  const exitCode = await Promise.race([
+    new Promise<number | null>((resolve) => {
+      child.once('error', () => {
+        resolve(null);
+      });
+      child.once('close', resolve);
     }),
-    new Promise<false>((resolve) => {
+    new Promise<undefined>((resolve) => {
       timeout = setTimeout(() => {
-        resolve(false);
+        resolve(undefined);
       }, TASKKILL_TIMEOUT_MS);
       timeout.unref?.();
     }),
   ]);
   clearTimeout(timeout);
-  if (!exited) {
-    child.stdout?.destroy();
-    child.unref();
-    child.kill();
-  }
+  if (exitCode !== undefined) return exitCode;
+  child.stdout?.destroy();
+  child.unref();
+  child.kill();
+  return null;
 }
 
 function signalReaches(pid: number, signal: NodeJS.Signals | 0): boolean {
@@ -193,7 +266,7 @@ class HostProcess implements IHostProcess {
     child: ChildProcess,
     mergeStderr: boolean,
     outputFile?: string,
-    private readonly _sweepOrphans = false,
+    private readonly _shell?: WindowsShell,
   ) {
     if (child.stdin === null || (outputFile === undefined && child.stdout === null)) {
       throw new HostProcessError(
@@ -245,15 +318,20 @@ class HostProcess implements IHostProcess {
 
     if (isWindows) {
       if (this._exitCode !== null) return;
-      let output = '';
-      await runBounded(
-        'taskkill',
-        ['/T', '/F', '/PID', String(this.pid)],
-        this._sweepOrphans ? (chunk) => (output += chunk) : undefined,
-      );
-      if (this._sweepOrphans) {
-        await runBounded('powershell.exe', orphanSweepArgs(killedPidsFrom(output, this.pid), this._startedAtMs));
+      const taskkillArgs = ['/T', '/F', '/PID', String(this.pid)];
+      if (this._shell === undefined) {
+        await runBounded('taskkill', taskkillArgs);
+        return;
       }
+      let output = '';
+      const onOutput = (chunk: string): void => {
+        output += chunk;
+      };
+      const { args, env } = stopShellCommand(this._shell, this.pid);
+      if ((await runBounded(this._shell.path, args, onOutput, env)) !== 0) {
+        await runBounded('taskkill', taskkillArgs, onOutput);
+      }
+      await runBounded('powershell.exe', orphanSweepArgs(killedPidsFrom(output, this.pid), this._startedAtMs));
       return;
     }
 
@@ -283,19 +361,21 @@ class HostProcess implements IHostProcess {
   forceKillSync(): void {
     if (this.pid <= 0 || this._exitCode !== null) return;
     if (isWindows) {
-      const killed = spawnSync('taskkill', ['/T', '/F', '/PID', String(this.pid)], {
-        stdio: this._sweepOrphans ? ['ignore', 'pipe', 'ignore'] : 'ignore',
-        windowsHide: true,
-        timeout: TASKKILL_TIMEOUT_MS,
-      });
-      if (this._sweepOrphans) {
-        const pids = killedPidsFrom(String(killed.stdout ?? ''), this.pid);
-        spawnSync('powershell.exe', orphanSweepArgs(pids, this._startedAtMs), {
-          stdio: 'ignore',
-          windowsHide: true,
-          timeout: TASKKILL_TIMEOUT_MS,
-        });
+      const taskkillArgs = ['/T', '/F', '/PID', String(this.pid)];
+      const options: SpawnSyncOptions = { windowsHide: true, timeout: TASKKILL_TIMEOUT_MS };
+      if (this._shell === undefined) {
+        spawnSync('taskkill', taskkillArgs, { ...options, stdio: 'ignore' });
+        return;
       }
+      const captured: SpawnSyncOptions = { ...options, stdio: ['ignore', 'pipe', 'ignore'] };
+      const { args, env } = stopShellCommand(this._shell, this.pid);
+      const stopped = spawnSync(this._shell.path, args, { ...captured, env });
+      let output = String(stopped.stdout ?? '');
+      if (stopped.status !== 0) output += String(spawnSync('taskkill', taskkillArgs, captured).stdout ?? '');
+      spawnSync('powershell.exe', orphanSweepArgs(killedPidsFrom(output, this.pid), this._startedAtMs), {
+        ...options,
+        stdio: 'ignore',
+      });
       return;
     }
     try {
@@ -363,20 +443,21 @@ export class HostProcessService implements IHostProcessService {
       }
     }
     const spawnImpl = usesCrossSpawn(command, options) ? spawn : nodeSpawn;
-    const sweepOrphans = isWindows && WINDOWS_POSIX_SHELL.test(command);
+    const shell = isWindows && WINDOWS_POSIX_SHELL.test(command) ? { path: command, id: randomUUID() } : undefined;
+    const spawnOptions = shell === undefined ? options : { ...options, env: { ...options.env, [SHELL_ID_ENV]: shell.id } };
     let child: ChildProcess;
     try {
       if (options.outputFile === undefined) {
-        child = spawnImpl(command, [...args], buildSpawnOptions(options));
-        return await waitForSpawn(child, options.mergeStderr ?? false, sweepOrphans);
+        child = spawnImpl(command, [...args], buildSpawnOptions(spawnOptions));
+        return await waitForSpawn(child, options.mergeStderr ?? false, shell);
       }
       const directory = dirname(options.outputFile);
       await mkdir(directory, { recursive: true, mode: 0o700 });
       const fileHandle = await open(options.outputFile, 'w', 0o600);
       let spawned: Promise<IHostProcess>;
       try {
-        child = spawnImpl(command, [...args], buildSpawnOptions(options, fileHandle.fd));
-        spawned = waitForSpawn(child, options.mergeStderr ?? false, sweepOrphans, options.outputFile);
+        child = spawnImpl(command, [...args], buildSpawnOptions(spawnOptions, fileHandle.fd));
+        spawned = waitForSpawn(child, options.mergeStderr ?? false, shell, options.outputFile);
         void spawned.catch(() => {});
       } finally {
         await fileHandle.close();
