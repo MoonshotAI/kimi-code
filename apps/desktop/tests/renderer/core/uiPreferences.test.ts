@@ -11,6 +11,7 @@ beforeEach(() => {
 });
 
 import {
+  compactUiPreferenceOps,
   legacyUiPreferenceValues,
   loadCliSessionImportNoticeDismissed,
   loadOnboarded,
@@ -21,6 +22,7 @@ import {
   loadRunningSendSteerTipSeen,
   loadSidebarViewMode,
   loadWorkspaceRecencyFloor,
+  MAX_UI_PREFERENCE_OPS_PER_BATCH,
   saveCliSessionImportNoticeDismissed,
   saveOnboarded,
   savePinnedSessions,
@@ -141,6 +143,59 @@ describe('UI preference writes', () => {
     expect(uiPreferences.takeQueued()).toEqual([
       { op: 'set', key: UI_PREFERENCE_KEYS.onboardingCompleted, value: false },
     ]);
+  });
+
+  it('folds redundant incremental edits and full overwrites on the same preference key', () => {
+    const floor = UI_PREFERENCE_KEYS.sidebarWorkspaceRecencyFloor;
+    expect(
+      compactUiPreferenceOps([
+        { op: 'add', key: PINNED, value: 'a' },
+        { op: 'add', key: PINNED, value: 'b' },
+        { op: 'add', key: PINNED, value: 'a' },
+        { op: 'remove', key: PINNED, value: 'b' },
+        { op: 'set_field', key: floor, field: 'ws1', value: 10 },
+        { op: 'set_field', key: floor, field: 'ws1', value: 20 },
+        { op: 'set_field', key: floor, field: 'ws2', value: 5 },
+        { op: 'unset_field', key: floor, field: 'ws2' },
+      ]),
+    ).toEqual([
+      { op: 'add', key: PINNED, value: 'a' },
+      { op: 'remove', key: PINNED, value: 'b' },
+      { op: 'set_field', key: floor, field: 'ws1', value: 20 },
+      { op: 'unset_field', key: floor, field: 'ws2' },
+    ]);
+
+    expect(
+      compactUiPreferenceOps([
+        { op: 'add', key: PINNED, value: 'old' },
+        { op: 'set', key: PINNED, value: ['b', 'a'] },
+        { op: 'add', key: PINNED, value: 'c' },
+        { op: 'remove', key: PINNED, value: 'b' },
+      ]),
+    ).toEqual([{ op: 'set', key: PINNED, value: ['a', 'c'] }]);
+  });
+
+  it('takes queued operations in bounded 200-item slices and preserves remaining items in the outbox', () => {
+    const initial = Array.from({ length: 205 }, (_, i) => `s-${i}`);
+    serverMode({ [PINNED]: initial });
+    for (let i = 0; i < initial.length; i++) {
+      savePinnedSessions(initial.slice(i + 1));
+    }
+
+    const firstBatch = uiPreferences.takeQueued();
+    expect(firstBatch).toHaveLength(MAX_UI_PREFERENCE_OPS_PER_BATCH);
+    expect(uiPreferences.hasQueued()).toBe(true);
+
+    uiPreferences.settle(firstBatch, { revision: 2, changed: { [PINNED]: initial.slice(200) } });
+    const outboxAfterFirst = JSON.parse(memStorage.get(`kimi-web.ui-preferences-outbox:${SERVER}`) ?? '[]') as unknown[];
+    expect(outboxAfterFirst).toHaveLength(5);
+    expect(loadPinnedSessions()).toEqual([]);
+
+    const secondBatch = uiPreferences.takeQueued();
+    expect(secondBatch).toHaveLength(5);
+    expect(uiPreferences.hasQueued()).toBe(false);
+    uiPreferences.settle(secondBatch, { revision: 3, changed: { [PINNED]: [] } });
+    expect(memStorage.has(`kimi-web.ui-preferences-outbox:${SERVER}`)).toBe(false);
   });
 });
 
