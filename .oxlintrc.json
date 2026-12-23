@@ -314,7 +314,9 @@
         "**/*.spec.ts",
         "**/*.spec.tsx",
         "**/test/**/*.ts",
-        "**/test/**/*.tsx"
+        "**/test/**/*.tsx",
+        "apps/desktop/tests/renderer/features/**/*.ts",
+        "apps/desktop/tests/renderer/features/**/*.tsx"
       ],
       "plugins": ["vitest"],
       "rules": {
