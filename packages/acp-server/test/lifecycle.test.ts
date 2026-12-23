@@ -1,10 +1,12 @@
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import {
   createDecorator,
+  IBootstrapService,
   IOAuthToolkit,
+  ISessionMetadata,
   IAgentEnvironmentBindingService,
   ISessionContext,
   ISessionWorkdir,
@@ -14,17 +16,17 @@ import {
   ISessionManager,
   ISessionMcpHandle,
   IProjectInstanceManager,
+  ITelemetryService,
   SyncDescriptor,
 } from '@moonshot-ai/agent-core-v2';
-import { createFakeModel, say, type FakeModel } from '@moonshot-ai/testkit/model';
+import { createFakeModel, fakeModelConfig, say, type FakeModel } from '@moonshot-ai/testkit/model';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { SessionSummary } from '@moonshot-ai/klient';
-import { createGitWorktree, fakeMcpServer, slashPathOf } from '@moonshot-ai/testkit/fixtures';
+import { createGitWorktree, fakeMcpServer, removeDirectory, slashPathOf, writeKimiConfig } from '@moonshot-ai/testkit/fixtures';
 
 import { filterSessionSummariesByCwd } from '../src/server';
 import { createTestClient, type TestClient } from './_helpers/acpClient';
-import { writeFakeModelConfig } from './_helpers/fakeModelConfig';
 
 const STDIO_MCP_SERVER = fakeMcpServer('mock', { tools: [{ name: 'echo', description: 'Echoes input text', inputSchema: { properties: { text: { type: 'string' } }, required: ['text'] }, reply: { text: { argument: 'text' } } }] });
 
@@ -63,8 +65,9 @@ describe('acp-server session lifecycle', () => {
   let client: TestClient | undefined;
   let model: FakeModel | undefined;
 
-  afterEach(async () => {
+  afterEach(async (context) => {
     if (client !== undefined) {
+      await context.expect.soft(client.waitForLoadCommands()).resolves.toBeUndefined();
       await client.close();
       client = undefined;
     }
@@ -78,7 +81,7 @@ describe('acp-server session lifecycle', () => {
       }
     }
     if (homeDir !== undefined) {
-      await rm(homeDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      await removeDirectory(homeDir);
       homeDir = undefined;
     }
   });
@@ -163,6 +166,55 @@ describe('acp-server session lifecycle', () => {
       };
       expect(listed.sessions.some((s) => s.sessionId === created.sessionId)).toBe(true);
     },
+
+  );
+
+  it(
+    'session/list hides non-ACP tagged sessions while session/resume can still open them',
+    async () => {
+      const c = await boot();
+      const acpSession = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as {
+        sessionId: string;
+      };
+      const manager = c.server.core.accessor.get(ISessionManager);
+      const cliHandle = await manager.create({ workDir: homeDir!, clientKind: 'cli' });
+      const cliSessionId = cliHandle.accessor.get(ISessionContext).sessionId;
+      await manager.close(cliSessionId);
+
+      const listed = (await c.send('session/list', {})) as {
+        sessions: { sessionId: string }[];
+      };
+      expect(listed.sessions.map((s) => s.sessionId)).toEqual([acpSession.sessionId]);
+
+      await c.send('session/resume', {
+        sessionId: cliSessionId,
+        cwd: homeDir,
+        mcpServers: [],
+      });
+      expect(manager.get(cliSessionId)).toBeDefined();
+    },
+    30_000,
+  );
+
+  it(
+    'session/new records acp clientKind on the project and session while keeping the CLI platform header',
+    async () => {
+      const c = await boot();
+      const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as {
+        sessionId: string;
+      };
+      const core = c.server.core.accessor;
+      expect(core.get(IBootstrapService).clientIdentity.platform).toBe('kimi_code_cli');
+
+      const handle = core.get(ISessionManager).get(created.sessionId);
+      expect(handle).toBeDefined();
+      const meta = await handle!.accessor.get(ISessionMetadata).read();
+      expect(meta).toMatchObject({ clientKind: 'acp', visibility: ['acp'] });
+
+      const workspaceId = handle!.accessor.get(ISessionContext).workspaceId;
+      const project = await core.get(IProjectService).get(workspaceId);
+      expect(project).toMatchObject({ clientKind: 'acp', visibility: ['acp'] });
+    },
     30_000,
   );
 
@@ -232,7 +284,7 @@ describe('acp-server session lifecycle', () => {
       homeDir = await mkdtemp(join(tmpdir(), 'acp-fork-'));
       model = createFakeModel();
       await model.listen();
-      await writeFakeModelConfig(homeDir, { baseUrl: model.origin });
+      await writeKimiConfig(homeDir, fakeModelConfig(model, { type: 'openai' }));
       client = await createTestClient({ homeDir });
       const c = client;
       await c.send('initialize', { protocolVersion: 1, clientCapabilities: {} });
@@ -248,11 +300,20 @@ describe('acp-server session lifecycle', () => {
       })) as { stopReason: string };
       expect(sourceTurn.stopReason).toBe('end_turn');
 
+      const started: Record<string, unknown>[] = [];
+      const telemetrySub = c.server.core.accessor.get(ITelemetryService).addAppender({
+        track: (record) => {
+          if (record.event === 'session_started') started.push({ ...record.properties });
+        },
+      });
       const forked = (await c.send('session/fork', {
         sessionId: created.sessionId,
         cwd: homeDir,
         mcpServers: [],
       })) as { sessionId: string; configOptions?: unknown[]; modes?: unknown };
+      expect(started).toEqual([
+        expect.objectContaining({ sessionId: forked.sessionId, resumed: false, source: 'fork' }),
+      ]);
       expect(forked.sessionId).toMatch(/^session_/);
       expect(forked.sessionId).not.toBe(created.sessionId);
       const forkedHandle = c.server.core.accessor.get(ISessionManager).get(forked.sessionId)!;
@@ -311,11 +372,20 @@ describe('acp-server session lifecycle', () => {
       records[bindingIndex]!.environmentId = `acp:${created.sessionId}`;
       await writeFile(join(homeDir!, wirePath), `${records.map((record) => JSON.stringify(record)).join('\n')}\n`);
 
+      started.length = 0;
       const legacyForked = (await c.send('session/fork', {
         sessionId: created.sessionId,
         cwd: homeDir,
         mcpServers: [],
       })) as { sessionId: string };
+      expect(started).toEqual([
+        expect.objectContaining({
+          sessionId: legacyForked.sessionId,
+          resumed: false,
+          source: 'fork',
+        }),
+      ]);
+      telemetrySub.dispose();
       const legacyHandle = c.server.core.accessor.get(ISessionManager).get(legacyForked.sessionId)!;
       const legacyMain = await ensureMainAgent(legacyHandle);
       expect(legacyHandle.accessor.get(IAgentLifecycleService).handleOf(legacyMain.agentId)!
@@ -463,6 +533,53 @@ describe('acp-server session lifecycle', () => {
   );
 
   it(
+    'session/load and session/resume forward additionalDirectories to the engine workspace dirs',
+    async () => {
+      const c = await boot();
+      const loadDir = join(homeDir!, 'load-root');
+      const resumeDir = join(homeDir!, 'resume-root');
+      await mkdir(loadDir, { recursive: true });
+      await mkdir(resumeDir, { recursive: true });
+
+      const created = (await c.send('session/new', {
+        cwd: homeDir,
+        mcpServers: [],
+      })) as { sessionId: string };
+      await c.send('session/close', { sessionId: created.sessionId });
+      await c.send('session/load', {
+        sessionId: created.sessionId,
+        cwd: homeDir,
+        mcpServers: [],
+        additionalDirectories: [loadDir],
+      });
+
+      const readDirs = async (): Promise<string[]> => {
+        const lease = await c.server.core.accessor
+          .get(IProjectInstanceManager)
+          .acquire({ cwd: homeDir! });
+        try {
+          const dirs = lease.instance.program.dirs;
+          await dirs.ready;
+          return dirs.additionalDirs.map((d) => slashPathOf(d));
+        } finally {
+          lease.dispose();
+        }
+      };
+      expect(await readDirs()).toContain(slashPathOf(loadDir));
+
+      await c.send('session/close', { sessionId: created.sessionId });
+      await c.send('session/resume', {
+        sessionId: created.sessionId,
+        cwd: homeDir,
+        mcpServers: [],
+        additionalDirectories: [resumeDir],
+      });
+      expect(await readDirs()).toContain(slashPathOf(resumeDir));
+    },
+    30_000,
+  );
+
+  it(
     'a title change pushes session_info_update',
     async () => {
       const c = await boot();
@@ -526,7 +643,10 @@ describe('acp-server session lifecycle', () => {
     'apiKey-only config passes the auth gate without any OAuth provider',
     async () => {
       homeDir = await mkdtemp(join(tmpdir(), 'acp-apikey-gate-'));
-      await writeFakeModelConfig(homeDir);
+      await writeKimiConfig(
+        homeDir,
+        fakeModelConfig({ origin: 'http://localhost', baseUrl: 'http://localhost/v1' }, { type: 'openai' }),
+      );
       client = await createTestClient({ homeDir, disableAuth: false });
       const c = client;
       await c.send('initialize', { protocolVersion: 1, clientCapabilities: {} });
@@ -618,8 +738,8 @@ describe('acp-server session lifecycle', () => {
         );
 
       expect(workdirs).toEqual([undefined, slashPathOf(worktree)]);
-      expect(await listed(main)).toEqual([[atMain, main]]);
-      expect(await listed(worktree)).toEqual([[inWorktree, worktree]]);
+      expect(await listed(main)).toEqual([[atMain, slashPathOf(main)]]);
+      expect(await listed(worktree)).toEqual([[inWorktree, slashPathOf(worktree)]]);
     },
     30_000,
   );
@@ -628,7 +748,7 @@ describe('acp-server session lifecycle', () => {
 describe('filterSessionSummariesByCwd', () => {
   const summary = (id: string, cwd?: string): SessionSummary => ({
     id,
-    workspaceId: `ws-${id}`,
+    projectId: `ws-${id}`,
     cwd,
     createdAt: 1,
     updatedAt: 1,

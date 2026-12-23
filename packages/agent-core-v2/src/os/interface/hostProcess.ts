@@ -12,6 +12,7 @@ export interface HostProcessOptions {
   readonly windowsHide?: boolean;
   readonly mergeStderr?: boolean;
   readonly timeout?: number;
+  readonly outputFile?: string;
 }
 
 export interface IHostProcess {
@@ -22,10 +23,18 @@ export interface IHostProcess {
   readonly stdin: Writable;
   readonly stdout: Readable;
   readonly stderr: Readable;
+  readonly outputFile?: string;
   wait(): Promise<number>;
   kill(signal?: NodeJS.Signals): Promise<void>;
   forceKillSync?(): void;
   isProcessGroupAlive?(): boolean;
+  /**
+   * Signals the processes this one left in its group after exiting; `0` only checks for them.
+   * Returns false once none are left.
+   */
+  signalLeftovers?(signal: NodeJS.Signals | 0): boolean;
+  /** Stops the running process from keeping this one alive. */
+  unref?(): void;
   dispose(): void | Promise<void>;
 }
 

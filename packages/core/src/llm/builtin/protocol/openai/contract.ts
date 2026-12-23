@@ -4,12 +4,14 @@ export type OpenAIContentPart = {
   image_url?: { url: string; id?: string | null } | undefined;
   audio_url?: { url: string; id?: string | null } | undefined;
   video_url?: { url: string; id?: string | null } | undefined;
+  [extension: string]: unknown;
 };
 
 export type OpenAIWireToolCall = {
   id: string;
   type: 'function';
   function: { name: string; arguments: string };
+  [extension: string]: unknown;
 };
 
 export type OpenAIWireMessage =
@@ -25,20 +27,24 @@ export type OpenAIRawUsage = {
   prompt_tokens?: number;
   completion_tokens?: number;
   cached_tokens?: number;
-  prompt_tokens_details?: { cached_tokens?: number } | null;
+  prompt_tokens_details?: { cached_tokens?: number; cache_write_tokens?: number } | null;
 };
 
 export type OpenAIRawStreamToolCallDelta = {
   index?: number | string;
   id?: string;
+  type?: string;
   function?: { name?: string; arguments?: string } | null;
+  extras?: Record<string, unknown> | null;
+  [extension: string]: unknown;
 };
 
 export type OpenAIRawChunk = {
   id?: string;
   choices?: {
     delta?: {
-      content?: string | null;
+      role?: string;
+      content?: string | (OpenAIContentPart | null)[] | null;
       reasoning_content?: string | null;
       tool_calls?: OpenAIRawStreamToolCallDelta[];
     };

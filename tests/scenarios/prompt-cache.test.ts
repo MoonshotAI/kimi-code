@@ -45,12 +45,11 @@ const PROFILES: readonly Profile[] = [
         KIMI_CODE_EXPERIMENTAL_NOTIFY_USER: '1',
         KIMI_CODE_EXPERIMENTAL_SESSION_MENTIONS: '1',
         KIMI_CODE_EXPERIMENTAL_SIDEBAR_MULTI_TAB: '1',
-        KIMI_CODE_EXPERIMENTAL_WAIT_FOR: '1',
         KIMI_CODE_EXPERIMENTAL_TOWER: '1',
       },
     },
     roleMetadata: true,
-    takesEffect: (first) => expect(first.tools).toEqual(expect.arrayContaining(['NotifyUser', 'WaitFor'])),
+    takesEffect: (first) => expect(first.tools).toEqual(expect.arrayContaining(['NotifyUser', 'TaskOutput'])),
   },
   {
     name: 'progressive tool loading',
@@ -218,7 +217,14 @@ const CHANGES: readonly Change[] = [
     name: 'turning tower mode on',
     options: { env: { KIMI_CODE_EXPERIMENTAL_TOWER: '1' } },
     apply: agentConfig({ tower_mode: true }),
-    takesEffect: (_applied, next) => expect(next.remindersSinceReply.join('\n')).toMatch(/<tools_added>[\s\S]*TowerInit/),
+    takesEffect: (_applied, next, first) => {
+      expect(next.remindersSinceReply.join('\n')).toContain('Tower mode is active');
+      expect(next.remindersSinceReply.join('\n')).not.toContain('<tools_added>');
+      expect(next.view.tools.map((tool) => tool.name)).toContain('TowerExec');
+      expect(next.view.tools.map((tool) => tool.name)).toEqual(
+        first.view.tools.map((tool) => tool.name),
+      );
+    },
   },
   {
     name: 'switching to manual approvals',
@@ -226,15 +232,18 @@ const CHANGES: readonly Change[] = [
     takesEffect: (applied) => expect(applied).toMatchObject({ agent: { permission_mode: 'manual' } }),
   },
   {
-    name: 'turning an experimental feature off and reloading the session',
+    name: 'turning a next-session experimental feature off and reloading the session',
     prepare: async (kap) => {
-      await kap.rest.post('/api/v1/config', { experimental: { cli: { wait_for: true } } });
+      await kap.rest.post('/api/v1/config', { experimental: { cli: { notify_user: true } } });
     },
     apply: async (kap, sessionId) => {
-      await kap.rest.post('/api/v1/config', { experimental: { cli: { wait_for: false } } });
+      await kap.rest.post('/api/v1/config', { experimental: { cli: { notify_user: false } } });
       return kap.rest.post(`/api/v1/sessions/${sessionId}:reload`);
     },
-    takesEffect: (_applied, next) => expect(next.remindersSinceReply.join('\n')).toMatch(/<tools_removed>\s*WaitFor\s*<\/tools_removed>/),
+    takesEffect: (_applied, next, first) => {
+      expect(first.view.tools.map((tool) => tool.name)).toContain('NotifyUser');
+      expect(next.view.tools.map((tool) => tool.name)).toEqual(first.view.tools.map((tool) => tool.name));
+    },
   },
   {
     name: 'enabling a plugin',

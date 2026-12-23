@@ -154,6 +154,8 @@ export interface WorktreeCreationOptions {
 }
 
 export class WorktreeCreation {
+  includedFilesCount: number | undefined;
+
   private constructor(
     private readonly options: WorktreeCreationOptions,
     readonly target: WorktreeTarget,
@@ -341,7 +343,8 @@ export class WorktreeCreation {
     setStep(progress, 'include', { state: 'running', output: undefined });
     let failure: string | undefined;
     try {
-      await copy({ sourceRoot: this.options.repoRoot, worktreePath: this.target.path }, { signal });
+      const copied = await copy({ sourceRoot: this.options.repoRoot, worktreePath: this.target.path }, { signal });
+      this.includedFilesCount = copied.length;
     } catch (error) {
       failure = error instanceof Error ? error.message : String(error);
     }

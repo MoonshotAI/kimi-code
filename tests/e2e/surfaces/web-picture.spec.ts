@@ -1,0 +1,200 @@
+import { expect, test, type Page } from '@playwright/test';
+
+import { PageObserver } from './page-observer';
+import { pictureProblems, type PictureEvent } from './page-rules';
+import type { PageSample, SampledArea, SampledRow, SampledText } from './page-sampler';
+
+const written = (...texts: readonly string[]): readonly SampledText[] => texts.map((text, element) => ({ element, slot: '', text, opacity: 1 }));
+function row(position: number, kind: string, top: number, height: number, more: Partial<SampledRow> = {}): SampledRow {
+  return { key: `row-${position}`, position, kind, turn: `turn-${position}`, text: `text ${position}`, top, bottom: top + height, own: height, content: true, texts: written(`text ${position}`), ...more };
+}
+
+let clock = 0;
+function frame(more: Partial<PageSample> = {}): PageSample {
+  clock += 16;
+  return {
+    document: 1, at: clock, settled: true, placed: true, restless: false, path: '/sessions/a', composer: '', composerTop: 700, covered: false, conversation: true,
+    width: 900, height: 800, inputs: 0, scrollTop: 0, scrollRange: 0, size: more.rows?.at(-1)?.position ?? 0,
+    working: '', waiting: '', queued: [], wheeled: 0, searches: 0, sends: 0, rows: [], areas: [], ...more,
+  };
+}
+
+const faded = (texts: readonly SampledText[], opacity: number): readonly SampledText[] => texts.map((item) => ({ ...item, opacity }));
+const area = (name: string, texts: readonly SampledText[], acts = 0): SampledArea => ({ name, acts, left: 0, top: 0, width: 270, texts });
+const sessions = (...titles: readonly string[]): readonly SampledText[] => [...written('Kimi Code'), ...titles.map((text, index) => ({ element: 100 + index, slot: `session-${index}`, text, opacity: 1 }))];
+
+const asked = [row(1, 'user', 0, 80), row(2, 'assistant', 80, 200)];
+const followed = [...asked, row(3, 'user', 280, 80)];
+
+const steady: Record<string, readonly PictureEvent[]> = {
+  'a sent message that enters with the working label': [frame({ rows: asked, composer: 'next' }), frame({ rows: followed, working: 'Requesting…' })],
+  'a message sent into a running turn that waits in the queue': [frame({ rows: asked, composer: 'next' }), frame({ rows: asked, working: 'Working…', queued: ['next'] })],
+  'the first message of a new conversation': [frame({ path: '/', composer: 'first' }), frame({ waiting: 'Starting conversation…', path: '/' }), frame({ working: 'Requesting…' }), frame({ rows: [row(1, 'user', 0, 80)], working: 'Requesting…' })],
+  'another conversation that is still loading': [frame({ rows: asked }), frame({ path: '/sessions/b', waiting: 'Loading…' }), frame({ path: '/sessions/b', rows: asked })],
+  'a page the user reloaded': [frame({ rows: followed }), frame({ document: 2 }), frame({ document: 2, rows: followed })],
+  'a message the user took back': [frame({ rows: followed }), { withdrawn: 'undo' }, frame({ rows: asked, composer: 'next' })],
+  'an unanswered message the user stopped, and the next one': [frame({ rows: [row(1, 'user', 0, 80)], working: 'Requesting…' }), { withdrawn: 'undo' }, frame(), frame({ composer: 'next' }), frame({ rows: [row(1, 'user', 0, 80, { text: 'next' })], working: 'Requesting…' })],
+  'a message that could not be sent and is back in the input': [frame({ rows: followed, working: 'Requesting…' }), frame({ rows: asked, composer: 'text 3' })],
+  'the only message, back in the input': [frame({ rows: [row(1, 'user', 0, 80)], working: 'Requesting…' }), frame({ composer: 'text 1' })],
+  'a steer that takes the place of an empty reply': [frame({ rows: [row(1, 'user', 0, 80), row(2, 'assistant', 80, 30, { texts: [] }), row(3, 'user', 110, 80, { text: 'steer' })], working: 'Working…' }), frame({ rows: [row(1, 'user', 0, 80), row(2, 'user', 80, 80, { text: 'steer' })], working: 'Requesting…' })],
+  'a notice that comes and goes under a user message': [frame({ rows: [row(1, 'user', 0, 200)] }), frame({ rows: [row(1, 'user', 0, 290, { own: 200 })] }), frame({ rows: [row(1, 'user', 0, 200)] })],
+  'steps that fold when compaction ends inside a turn': [frame({ rows: asked, waiting: 'Compacting context…' }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 226)], working: 'Requesting…' }), frame({ rows: asked, working: 'Requesting…' })],
+  'a conversation behind a dialog': [frame({ rows: asked }), frame({ rows: asked.map((item) => ({ ...item, content: false })), covered: true })],
+  'a frame that changed again before it was read': [frame({ rows: asked }), frame({ size: 2, settled: false, placed: false }), frame({ rows: asked })],
+  'history that moves up for a new message': [frame({ rows: asked }), frame({ rows: [row(1, 'user', -60, 80), row(2, 'assistant', 20, 200), row(3, 'user', 220, 80)], scrollTop: 60, scrollRange: 60 })],
+  'steps that fold when the turn ends': [frame({ rows: asked, working: 'Working…', scrollTop: 90, scrollRange: 90 }), frame({ rows: [row(1, 'user', 50, 80), row(2, 'assistant', 130, 150)], scrollTop: 40, scrollRange: 40 })],
+  'history that follows an input that got shorter': [frame({ rows: asked, composerTop: 600 }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 100, bottom: item.bottom + 100 })) })],
+  'history the user scrolled': [frame({ rows: asked }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 100, bottom: item.bottom + 100 })), inputs: 1, scrollTop: 0, scrollRange: 100 })],
+  'an input the user cleared': [frame({ rows: asked, composer: 'next' }), frame({ rows: asked })],
+  'an unanswered message the user stopped in a long conversation': [frame({ rows: followed, working: 'Requesting…' }), { withdrawn: 'stop' }, frame({ rows: asked })],
+  'a live step whose label changes and changes back': [frame({ rows: [asked[0]!, row(2, 'assistant', 80, 100, { texts: written('Reading…', 'a.txt') })], working: 'Working…' }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 100, { texts: written('Read', 'a.txt') })], working: 'Working…' }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 130, { texts: written('Reading…', 'a.txt', 'Read') })], working: 'Working…' })],
+  'steps that close a moment after the user closed them': [frame({ rows: [asked[0]!, row(2, 'assistant', 80, 100, { texts: written('Read', 'a.txt', 'Run') })], working: 'Working…', areas: [area('conversation', [], 1)], at: clock + 5000 }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 100, { texts: written('Read', 'a.txt', 'Run') })], working: 'Working…', areas: [area('conversation', [], 2)], at: clock + 5016 }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 20, { texts: written('Ran') })], working: 'Working…', areas: [area('conversation', [], 2)], at: clock + 5100 }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 20, { texts: written('Ran') })], working: 'Working…', areas: [area('conversation', [], 2)], at: clock + 7000 })],
+  'a message that takes a moment to reach the queue of a running turn': [frame({ rows: asked, working: 'Working…', composer: 'next' }), frame({ rows: asked, working: 'Working…', sends: 1 }), frame({ rows: asked, working: 'Working…', sends: 1, queued: ['next'] })],
+  'two approval cards in a row that share their buttons': [frame({ areas: [area('dock', written('Run command?', 'rm a', 'Reject'))] }), frame({ areas: [area('dock', [])] }), frame({ areas: [area('dock', written('Run command?', 'rm b', 'Reject'))] })],
+  'the known return of a new title to New session': [frame({ path: '/sessions/session-0', areas: [area('sidebar', sessions('Fix the bug')), area('header', written('workspace', 'Fix the bug'))] }), frame({ path: '/sessions/session-0', areas: [area('sidebar', sessions('New session')), area('header', written('workspace'))] }), frame({ path: '/sessions/session-0', areas: [area('sidebar', sessions('Fix the bug')), area('header', written('workspace', 'Fix the bug'))] })],
+  'steps that are drawn again while they fold at the end of a turn': [frame({ rows: [asked[0]!, row(2, 'assistant', 80, 140, { texts: written('Todo', 'Two steps left.') })], working: 'Working…' }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 140, { texts: written('Two steps left.') })] }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 96, { texts: written('Todo', 'Two steps left.') })] }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 90, { texts: written('Two steps left.') })] })],
+  'steps that fold a moment before the turn ends': [frame({ rows: [asked[0]!, row(2, 'assistant', 80, 100, { texts: written('Read', 'a.txt', 'Run') })], working: 'Working…', at: clock + 5000 }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 20, { texts: written('Ran') })], working: 'Working…', at: clock + 5016 }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 20, { texts: written('Ran') })], at: clock + 5600 })],
+  'a reply seen halfway through folding, then as high again in the next turn': [frame({ rows: [asked[0]!, row(2, 'assistant', 80, 140)], working: 'Working…' }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 96)] }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 90)] }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 96)], working: 'Working…' })],
+  'steps that fold while a running turn asks nothing': [frame({ rows: [asked[0]!, row(2, 'assistant', 80, 100, { texts: written('Read', 'a.txt', 'Run') })], working: 'Working…' }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 20, { texts: written('Ran') })], working: 'Working…', at: clock + 1000 }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 20, { texts: written('Ran') })], working: 'Working…', at: clock + 2000 })],
+  'a message that changes places with the reply before it': [frame({ rows: [asked[0]!, row(2, 'user', 80, 80, { text: 'next', texts: written('next') })], working: 'Working…' }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 30, { texts: [] }), row(3, 'user', 110, 80, { text: 'next', texts: written('next') })], working: 'Working…' }), frame({ rows: [asked[0]!, row(2, 'user', 80, 80, { text: 'next', texts: written('next') })], working: 'Working…' })],
+  'the same words sent again while the first are off the screen': [frame({ rows: [asked[0]!, row(2, 'user', 80, 80, { text: 'next', texts: written('next', 'Unread') })], size: 4, working: 'Working…', sends: 1 }), frame({ rows: [asked[0]!, row(2, 'user', 80, 80, { text: 'next', texts: written('next') })], size: 4, working: 'Working…', sends: 1 }), frame({ rows: [row(5, 'user', 80, 80, { text: 'next', texts: written('next', 'Unread') })], size: 5, working: 'Working…', sends: 2 })],
+  'the same words twice on the screen, only the later unread': [frame({ rows: [row(2, 'user', 80, 80, { text: 'next', texts: written('next') }), row(3, 'user', 170, 80, { text: 'next', texts: written('next', 'Unread') })], working: 'Working…' }), frame({ rows: [row(2, 'user', 80, 80, { text: 'next', texts: written('next') }), row(3, 'user', 170, 80, { text: 'next', texts: written('next', 'Unread') })], working: 'Working…' }), frame({ rows: [row(3, 'user', 0, 80, { text: 'next', texts: written('next', 'Unread') })], size: 3, working: 'Working…' })],
+  'a wheel turned twice whose second event arrives a frame late': [frame({ rows: asked.map((item) => ({ ...item, top: item.top + 0, bottom: item.bottom + 0 })), scrollTop: 500, scrollRange: 500, wheeled: 0, inputs: 0, areas: [area('conversation', [], 0)] }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 40, bottom: item.bottom + 40 })), scrollTop: 460, scrollRange: 500, wheeled: -40, inputs: 1, areas: [area('conversation', [], 1)] }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 100, bottom: item.bottom + 100 })), scrollTop: 400, scrollRange: 500, wheeled: -40, inputs: 1, areas: [area('conversation', [], 1)] }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 120, bottom: item.bottom + 120 })), scrollTop: 380, scrollRange: 500, wheeled: -120, inputs: 2, areas: [area('conversation', [], 2)] })],
+  'steps that are drawn again just after a turn ends below them': [frame({ rows: [asked[0]!, row(2, 'assistant', 80, 100, { texts: written('Read', 'a.txt') })], working: 'Working…', at: clock + 0 }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 100, { texts: written('Ran') }), row(3, 'assistant', 180, 60)], working: '', at: clock + 100 }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 100, { texts: written('Read', 'a.txt') }), row(3, 'assistant', 180, 60)], working: '', at: clock + 200 })],
+  'older messages in a frame whose messages moved again before it was read': [frame({ rows: [row(16, 'assistant', 0, 600)], size: 16, scrollTop: 7000, scrollRange: 7000 }), frame({ rows: [row(14, 'assistant', 0, 600)], size: 17, scrollTop: 7000, scrollRange: 9000, settled: false, placed: false }), frame({ rows: [row(16, 'assistant', 0, 600)], size: 16, scrollTop: 7000, scrollRange: 7000 })],
+  'a wheel turned far whose event arrives after a frame that changed elsewhere': [frame({ rows: [row(16, 'assistant', 0, 600)], size: 16, scrollTop: 7000, scrollRange: 7000 }), frame({ rows: [row(3, 'assistant', 0, 600)], size: 16, scrollTop: 1000, scrollRange: 7000, settled: false }), frame({ rows: [row(3, 'assistant', 0, 600)], size: 16, scrollTop: 1000, scrollRange: 7000, wheeled: -6000, inputs: 1, areas: [area('conversation', [], 1)] })],
+  'a steered message pushed down by a long answer that enters above it': [frame({ rows: [row(2, 'assistant', 0, 40), row(3, 'user', 40, 80), row(4, 'user', 120, 80, { key: 'steered', text: 'steer', texts: written('steer') })], working: 'Working…' }), frame({ rows: [row(4, 'assistant', -1000, 1400, { key: 'answer' }), row(5, 'user', 400, 80, { key: 'steered', text: 'steer', texts: written('steer') })], working: 'Working…', scrollTop: 1000, scrollRange: 1000 })],
+  'a jump to the latest message right after a wheel turn': [frame({ rows: asked.map((item) => ({ ...item, top: item.top + 400, bottom: item.bottom + 400 })), scrollTop: 100, scrollRange: 500, wheeled: 0, inputs: 0, areas: [area('conversation', [], 0), area('dock', [], 0)] }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 360, bottom: item.bottom + 360 })), scrollTop: 140, scrollRange: 500, wheeled: 40, inputs: 1, areas: [area('conversation', [], 1), area('dock', [], 0)] }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 200, bottom: item.bottom + 200 })), scrollTop: 300, scrollRange: 500, wheeled: 40, inputs: 1, areas: [area('conversation', [], 1), area('dock', [], 1)] }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 0, bottom: item.bottom + 0 })), scrollTop: 500, scrollRange: 500, wheeled: 40, inputs: 1, areas: [area('conversation', [], 1), area('dock', [], 1)] })],
+  'a search that brings an earlier place into view': [frame({ rows: asked, scrollTop: 500, scrollRange: 500 }), frame({ rows: asked, scrollTop: 500, scrollRange: 500, searches: 4 }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 300, bottom: item.bottom + 300 })), scrollTop: 200, scrollRange: 500, searches: 4, at: clock + 900 })],
+  'an approval card that fades in again when the panel over it is put back': [frame({ areas: [area('dock', faded(written('Run command?', 'rm a'), 1))], at: clock + 5000 }), frame({ covered: true, conversation: false, areas: [area('panel', written('notes.md'))], at: clock + 5100 }), frame({ areas: [area('dock', [])], at: clock + 5200 }), frame({ areas: [area('dock', faded(written('Run command?', 'rm a'), 0.5))], at: clock + 5216 }), frame({ areas: [area('dock', faded(written('Run command?', 'rm a'), 1))], at: clock + 5232 })],
+  'a title that changes once': [frame({ areas: [area('sidebar', sessions('Fix the bug'))] }), frame({ areas: [area('sidebar', sessions('Bug fix'))] })],
+  'a menu the user opens twice': [frame({ areas: [area('popup', written('Rename'), 1)] }), frame({ areas: [] }), frame({ areas: [area('popup', written('Rename'), 2)] })],
+  'a session the user archived': [frame({ areas: [area('sidebar', sessions('One', 'Two'), 1)] }), frame({ areas: [area('sidebar', sessions('One'), 2)] })],
+  'a fork that shows the messages of its source': [frame({ rows: asked }), frame({ path: '/sessions/b', rows: asked }), frame({ path: '/sessions/b', rows: followed })],
+  'a user who scrolls up and reads': [frame({ rows: asked, scrollTop: 500, scrollRange: 500 }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 40, bottom: item.bottom + 40 })), scrollTop: 460, scrollRange: 500, wheeled: -40, inputs: 1, areas: [area('conversation', [], 1)] })],
+  'a scroll that is painted before its wheel event arrives': [frame({ rows: asked, scrollTop: 500, scrollRange: 500 }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 40, bottom: item.bottom + 40 })), scrollTop: 460, scrollRange: 500 }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 40, bottom: item.bottom + 40 })), scrollTop: 460, scrollRange: 500, wheeled: -40, inputs: 1, areas: [area('conversation', [], 1)] })],
+  'a step the user opened and closed': [frame({ rows: asked }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 400)], inputs: 1 }), frame({ rows: asked, inputs: 2 })],
+};
+
+for (const [name, events] of Object.entries(steady)) {
+  test(`the picture rules accept ${name}`, () => {
+    expect(pictureProblems(events)).toEqual([]);
+  });
+}
+
+const broken: Record<string, readonly [rule: string, events: readonly PictureEvent[]]> = {
+  'a conversation that is empty for one frame': ['blank', [frame({ rows: asked }), frame({ size: 2 }), frame({ rows: asked })]],
+  'messages that are there but show nothing': ['blank', [frame({ rows: asked }), frame({ rows: asked.map((item) => ({ ...item, content: false })) })]],
+  'a message that leaves after one frame': ['message-gone', [frame({ rows: asked }), frame({ rows: followed }), frame({ rows: asked }), frame({ rows: followed })]],
+  'a second message lost after the user took one back': ['message-gone', [frame({ rows: followed }), { withdrawn: 'undo' }, frame({ rows: asked }), frame({ rows: followed }), frame({ rows: asked })]],
+  'work that starts before the message is shown': ['message-nowhere', [frame({ rows: asked, composer: 'next' }), frame({ rows: asked, working: 'Requesting…', sends: 1 }), frame({ rows: followed, sends: 1, working: 'Requesting…' })]],
+  'history pushed down while the user reads the end': ['jump', [frame({ rows: asked }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 19, bottom: item.bottom + 19 })) })]],
+  'older messages in place of the latest ones': ['jump', [frame({ rows: [row(8, 'assistant', 0, 700)] }), frame({ rows: [row(3, 'user', 0, 80)], size: 8 })]],
+  'a finished reply that opens and closes by itself': ['flicker', [frame({ rows: asked }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 400)], working: 'Working…' }), frame({ rows: asked, working: 'Working…' })]],
+  'the first message of a new conversation that never arrives': ['message-nowhere', [frame({ path: '/', composer: 'first' }), frame({ path: '/', waiting: 'Starting conversation…', sends: 1 }), frame({ sends: 1 }), frame({ sends: 1, at: clock + 1100 })]],
+  'another conversation that stays empty without a word': ['blank', [frame({ path: '/sessions/b' }), frame({ path: '/sessions/b', rows: asked, at: clock + 3000 })]],
+  'a finished reply that is gone for one frame': ['reply-gone', [frame({ rows: asked }), frame({ rows: [asked[0]!] }), frame({ rows: asked })]],
+  'a reply that leaves in the frame its turn ends': ['reply-gone', [frame({ rows: asked, working: 'Working…' }), frame({ rows: [asked[0]!] })]],
+  'an answer that comes after the page went idle': ['reply-gone', [frame({ rows: [asked[0]!], working: 'Working…' }), frame({ rows: [asked[0]!] }), frame({ rows: asked, at: clock + 1000 })]],
+  'a finished reply that loses its text but keeps its height': ['reply-gone', [frame({ rows: [asked[0]!, row(2, 'assistant', 80, 200, { texts: written('Done.') })] }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 200, { texts: [] })] })]],
+  'an answered turn that leaves after the user stopped it': ['message-gone', [frame({ rows: [...followed, row(4, 'assistant', 360, 100)], working: 'Working…' }), { withdrawn: 'stop' }, frame({ rows: asked })]],
+  'a user message whose place is taken by the reply': ['message-gone', [frame({ rows: followed, working: 'Requesting…' }), frame({ rows: [...asked, row(3, 'assistant', 280, 80)], working: 'Working…' })]],
+  'a message that leaves while the input holds a similar text': ['message-gone', [frame({ rows: followed }), frame({ rows: asked, composer: 'text' })]],
+  'a user message that grows and shrinks by itself': ['flicker', [frame({ rows: asked }), frame({ rows: [row(1, 'user', 0, 240), row(2, 'assistant', 240, 200)] }), frame({ rows: asked })]],
+  'history that jumps down in the frame the reply grows': ['jump', [frame({ rows: asked, working: 'Working…' }), frame({ rows: [row(1, 'user', 300, 80), row(2, 'assistant', 380, 220)], working: 'Working…' })]],
+  'history that moves while the user reads it': ['jump', [frame({ rows: asked, scrollTop: 100, scrollRange: 500 }), frame({ rows: asked, scrollTop: 100, scrollRange: 510, at: clock + 5000 }), frame({ rows: asked.map((item) => ({ ...item, top: item.top - 90, bottom: item.bottom - 90 })), scrollTop: 190, scrollRange: 510, at: clock + 5016 })]],
+  'older messages in a frame where only something else changed before it was read': ['jump', [frame({ rows: [row(16, 'assistant', 0, 600)], size: 16, scrollTop: 7000, scrollRange: 7000 }), frame({ rows: [row(14, 'assistant', 0, 600)], size: 17, scrollTop: 7000, scrollRange: 9000, settled: false }), frame({ rows: [row(16, 'assistant', 0, 600)], size: 16, scrollTop: 7000, scrollRange: 7000 })]],
+  'the end pushed down by earlier messages that load above it': ['jump', [frame({ rows: [row(1, 'user', 0, 80, { key: 'a' }), row(2, 'assistant', 80, 200, { key: 'b' })] }), frame({ rows: [row(5, 'user', 200, 80, { key: 'a' }), row(6, 'assistant', 280, 200, { key: 'b' })] })]],
+  'history that jumps long after the last search': ['jump', [frame({ rows: asked, scrollTop: 500, scrollRange: 500 }), frame({ rows: asked, scrollTop: 500, scrollRange: 500, searches: 4 }), frame({ rows: asked, scrollTop: 500, scrollRange: 500, searches: 4, at: clock + 5000 }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 300, bottom: item.bottom + 300 })), scrollTop: 200, scrollRange: 500, searches: 4, at: clock + 5016 })]],
+  'a wheel turned twice that goes twice as far each time': ['jump', [frame({ rows: asked.map((item) => ({ ...item, top: item.top + 0, bottom: item.bottom + 0 })), scrollTop: 500, scrollRange: 500, wheeled: 0, inputs: 0, areas: [area('conversation', [], 0)] }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 80, bottom: item.bottom + 80 })), scrollTop: 420, scrollRange: 500, wheeled: -40, inputs: 1, areas: [area('conversation', [], 1)] }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 160, bottom: item.bottom + 160 })), scrollTop: 340, scrollRange: 500, wheeled: -80, inputs: 2, areas: [area('conversation', [], 2)] })]],
+  'a scroll that goes twice as far as the wheel': ['jump', [frame({ rows: asked, scrollTop: 500, scrollRange: 500 }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 80, bottom: item.bottom + 80 })), scrollTop: 420, scrollRange: 500, wheeled: -40, inputs: 1, areas: [area('conversation', [], 1)] })]],
+  'live steps that close and open again while the user acts elsewhere': ['flash', [frame({ rows: [asked[0]!, row(2, 'assistant', 80, 100, { texts: written('Read', 'a.txt') })], working: 'Working…' }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 20, { texts: written('Read 1 file') })], working: 'Working…' }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 130, { texts: written('Read', 'a.txt') })], working: 'Working…', areas: [area('dock', [], 1)] })]],
+  'steps of a running turn that stay hidden while it waits': ['lost', [frame({ rows: [asked[0]!, row(2, 'assistant', 80, 100, { texts: written('Read', 'a.txt', 'Run') })], working: 'Working…', composer: undefined, areas: [area('dock', written('Run command?'))] }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 20, { texts: written('Work details') })], working: 'Working…', composer: undefined, areas: [area('dock', written('Run command?'))], at: clock + 1000 }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 60, { texts: written('Work details') })], working: 'Working…', composer: undefined, areas: [area('dock', written('Run command?'))], at: clock + 1700 })]],
+  'a message that never reaches the queue of a running turn': ['message-nowhere', [frame({ rows: asked, working: 'Working…', composer: 'next' }), frame({ rows: asked, working: 'Working…', sends: 1 }), frame({ rows: asked, working: 'Working…', sends: 1, at: clock + 5100 })]],
+  'an approval card that leaves and comes back unchanged': ['flash', [frame({ areas: [area('dock', written('Run command?', 'rm a'))], at: clock + 5000 }), frame({ areas: [area('dock', [])], at: clock + 5016 }), frame({ areas: [area('dock', written('Run command?', 'rm a'))], at: clock + 5032 })]],
+  'a title that changes back to one that only showed while the page was still changing': ['flash', [frame({ areas: [area('sidebar', sessions('New session'))] }), frame({ settled: false, areas: [area('sidebar', sessions('Fix the bug'))] }), frame({ areas: [area('sidebar', sessions('Bug fix'))] }), frame({ areas: [area('sidebar', sessions('Fix the bug'))] })]],
+  'a title that changes back': ['flash', [frame({ areas: [area('sidebar', sessions('Fix the bug'))] }), frame({ areas: [area('sidebar', sessions('Bug fix'))] }), frame({ areas: [area('sidebar', sessions('Fix the bug'))] })]],
+  'a panel that dims and comes back': ['dim', [frame({ areas: [area('info', written('Tokens'))] }), frame({ areas: [area('info', faded(written('Tokens'), 0.5))] }), frame({ areas: [area('info', written('Tokens'))] })]],
+  'a session that leaves the list by itself': ['lost', [frame({ areas: [area('sidebar', sessions('One', 'Two'))] }), frame({ areas: [area('sidebar', sessions('One', 'Two'))], working: 'Working…', at: clock + 9000 }), frame({ areas: [area('sidebar', sessions('One'))], working: 'Working…', at: clock + 9016 })]],
+  'another conversation that first shows the messages of the last one': ['wrong-conversation', [frame({ rows: asked }), frame({ path: '/sessions/b', rows: asked }), frame({ path: '/sessions/b', rows: [row(1, 'user', 0, 80, { key: 'other', text: 'other' })] })]],
+  'a message lost after the user stopped an earlier one that stayed': ['message-gone', [frame({ rows: asked }), { withdrawn: 'undo' }, frame({ rows: followed }), frame({ rows: asked })]],
+};
+
+for (const [name, [rule, events]] of Object.entries(broken)) {
+  test(`the picture rules report ${name}`, () => {
+    expect(pictureProblems(events).map((problem) => problem.rule)).toEqual([rule]);
+  });
+}
+
+const CONVERSATION = `
+  <body style="margin:0">
+    <div class="chat-scroll" style="height:400px;overflow:auto"><div class="transcript-list">
+      <div role="listitem" aria-posinset="1" aria-setsize="2" data-row-key="a"><div data-row-kind="user"><p class="u-bub" data-turn-id="a">Plan the trip.</p></div></div>
+      <div role="listitem" aria-posinset="2" aria-setsize="2" data-row-key="b"><div data-row-kind="assistant"><p data-turn-id="b">The plan is ready.</p></div></div>
+    </div></div>
+    <div role="combobox" aria-label="Message input" contenteditable="true"></div>
+    <button>Go</button>
+    <output></output>
+    <script>
+      const list = document.querySelector('.transcript-list');
+      const inFrames = (...steps) => {
+        const next = () => { steps.shift()(); if (steps.length > 0) requestAnimationFrame(next); else requestAnimationFrame(() => requestAnimationFrame(() => { document.querySelector('output').textContent = 'done'; })); };
+        document.querySelector('button').onclick = () => requestAnimationFrame(next);
+      };
+      STEPS
+    </script>
+  </body>`;
+
+async function watch(page: Page, steps: string): Promise<readonly string[]> {
+  const observer = await PageObserver.attach(page.context());
+  await page.goto(`data:text/html,${encodeURIComponent(CONVERSATION.replace('STEPS', steps))}`);
+  await expect.poll(() => observer.describe()).toContain('Plan the trip.');
+  await page.getByRole('button', { name: 'Go' }).click();
+  await expect(page.locator('output')).toHaveText('done');
+  return observer.problems();
+}
+
+test('the page observer sees a conversation that is hidden for a single frame', async ({ page }) => {
+  const problems = await watch(page, "inFrames(() => { list.style.visibility = 'hidden'; }, () => { list.style.visibility = ''; });");
+  expect(problems).toHaveLength(1);
+  expect(problems[0]).toContain('(blank)');
+  expect(problems[0]).toContain('without content');
+});
+
+const EXPAND = "const app = document.querySelector('.app'); inFrames(() => { app.className = 'app panel-expanded'; }, () => {}, () => { app.className = 'app'; });";
+
+test('the page observer accepts a panel that is expanded over the conversation', async ({ page }) => {
+  expect(await watch(page, `document.body.insertAdjacentHTML('beforeend', '<div class="app"><aside class="global-preview">notes.md</aside></div>'); new MutationObserver(() => { document.querySelector('.chat-scroll').style.display = app.matches('.panel-expanded') ? 'none' : ''; }).observe(document.querySelector('.app'), { attributes: true }); ${EXPAND}`)).toEqual([]);
+});
+
+test('the page observer sees a conversation that leaves while no panel is there to cover it', async ({ page }) => {
+  const problems = await watch(page, `document.body.insertAdjacentHTML('beforeend', '<div class="app"></div>'); new MutationObserver(() => { document.querySelector('.chat-scroll').style.display = app.matches('.panel-expanded') ? 'none' : ''; }).observe(document.querySelector('.app'), { attributes: true }); ${EXPAND}`);
+  expect(problems.join('\n')).toContain('(blank)');
+});
+
+test('the page observer sees a conversation that fades out without any change to the page', async ({ page }) => {
+  const problems = await watch(page, "inFrames(() => { list.animate([{ opacity: 1 }, { opacity: 0, offset: 0.2 }, { opacity: 0, offset: 0.8 }, { opacity: 1 }], { duration: 300 }); }, ...Array.from({ length: 30 }, () => () => {}));");
+  expect(problems.join('\n')).toContain('(blank)');
+});
+
+test('the page observer sees text outside the conversation that leaves and comes back', async ({ page }) => {
+  const problems = await watch(page, "const title = document.createElement('header'); title.className = 'chat-header'; title.textContent = 'Trip plan'; document.body.prepend(title); inFrames(() => {}, () => { title.textContent = 'New session'; }, () => { title.textContent = 'Trip plan'; });");
+  expect(problems).toHaveLength(1);
+  expect(problems[0]).toContain('(flash)');
+  expect(problems[0]).toContain('Trip plan');
+});
+
+test('the page observer ignores a change that is undone before it is painted', async ({ page }) => {
+  expect(await watch(page, "inFrames(() => { list.style.visibility = 'hidden'; list.getBoundingClientRect(); list.style.visibility = ''; });")).toEqual([]);
+});
+
+test('the page observer ignores a reply that only grows', async ({ page }) => {
+  expect(await watch(page, "const reply = list.querySelector('[data-turn-id=b]'); inFrames(...Array.from({ length: 20 }, () => () => { reply.append(' More text for the reply that keeps coming in.'); }));")).toEqual([]);
+});
+
+test('the page observer sees two layouts that keep replacing each other', async ({ page }) => {
+  const observer = await PageObserver.attach(page.context());
+  const wrap = "const bubble = list.querySelector('.u-bub'); new ResizeObserver(() => { bubble.style.width = bubble.style.width === '80px' ? '200px' : '80px'; }).observe(bubble);";
+  await page.goto(`data:text/html,${encodeURIComponent(CONVERSATION.replace('STEPS', wrap))}`);
+  await expect.poll(() => observer.problems().join('\n')).toContain('(restless)');
+});

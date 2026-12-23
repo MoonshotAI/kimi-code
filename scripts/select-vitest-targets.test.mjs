@@ -12,9 +12,9 @@ const manifests = {
   'packages/server': { name: '@x/server', dependencies: { '@x/engine': 'workspace:^' } },
   'packages/kap-server': { name: '@x/kap-server' },
   'packages/agent-core-v2': { name: '@x/agent-core-v2' },
-  'packages/app-core': { name: '@x/app-core' },
+  'packages/ui': { name: '@x/ui' },
   'apps/cli': { name: 'cli', devDependencies: { '@x/server': 'workspace:^', react: '^19' } },
-  'apps/desktop': { name: 'desktop', peerDependencies: { '@x/app-core': 'workspace:*' } },
+  'apps/desktop': { name: 'desktop', peerDependencies: { '@x/ui': 'workspace:*' } },
   'tests/scenarios': { name: '@x/scenarios', devDependencies: { '@x/server': 'workspace:^' } },
   docs: { name: 'docs' },
 };
@@ -35,10 +35,10 @@ await test('reads every workspace pattern of this repository', () => {
 await test('runs a changed package and every package that depends on it, through all dependency fields', () => {
   assert.deepEqual(select(['packages/engine/src/a.ts']), {
     mode: 'some',
-    targets: ['apps/cli/', 'packages/app-core/test/shortcutKeySources.test.ts', 'packages/engine/', 'packages/server/', 'tests/scenarios/'],
+    targets: ['apps/cli/', 'apps/desktop/tests/renderer/core/shortcutKeySources.test.ts', 'packages/engine/', 'packages/server/', 'tests/scenarios/'],
     reason: '1 changed file(s)',
   });
-  assert.deepEqual(select(['packages/app-core/src/a.ts']).targets, ['apps/desktop/', 'packages/app-core/']);
+  assert.deepEqual(select(['packages/ui/src/a.ts']).targets, ['apps/desktop/', 'packages/ui/']);
 });
 
 await test('runs only the leaf package when nothing depends on it', () => {
@@ -59,8 +59,8 @@ await test('runs every test for a file outside the packages that is not known to
 });
 
 await test('runs nothing for files that no vitest test reads', () => {
-  const selection = select(['.changeset/a.md', '.github/workflows/e2e.yml', 'scripts/release.mjs', 'AGENTS.md', 'tests/protected.yaml', 'skills/use-kimi-code/SKILL.md', 'release-notes/2.0.0/en.md']);
-  assert.deepEqual(selection, { mode: 'none', targets: [], reason: '7 changed file(s)' });
+  const selection = select(['.changeset/a.md', '.github/workflows/e2e.yml', 'scripts/release.mjs', 'scripts/icon-tools/brand/Original Logo.svg', 'AGENTS.md', 'tests/protected.yaml', 'skills/use-kimi-code/SKILL.md', 'contributing/skills/write-tui/DESIGN.md', 'release-notes/2.0.0/en.md']);
+  assert.deepEqual(selection, { mode: 'none', targets: [], reason: '9 changed file(s)' });
 });
 
 await test('runs nothing for a package without dependents and without tests', () => {
@@ -68,16 +68,15 @@ await test('runs nothing for a package without dependents and without tests', ()
 });
 
 await test('adds the tests that read files of another package without depending on it', () => {
-  assert.deepEqual(select(['tests/scenarios/recordings/first-turn/trace.json']).targets, ['packages/app-core/test/replay/', 'tests/scenarios/']);
+  assert.deepEqual(select(['tests/scenarios/recordings/first-turn/trace.json']).targets, ['apps/desktop/tests/renderer/core/replay/', 'tests/scenarios/']);
   assert.deepEqual(select(['tests/scenarios/capabilities/conversation.json']).targets, ['packages/acp-server/test/kap-parity.test.ts', 'tests/scenarios/']);
   assert.ok(select(['packages/agent-core-v2/docs/wire-manifest.d.ts']).targets.includes('apps/vis/web/test/renderers.test.ts'));
   assert.ok(select(['packages/kap-server/src/a.ts']).targets.includes('packages/agent-core-v2/test/environment/architectureBoundaries.test.ts'));
-  assert.ok(select(['apps/desktop/src/renderer/a.vue']).targets.includes('packages/app-core/test/shortcutKeySources.test.ts'));
+  assert.ok(select(['packages/kap-server/src/a.ts']).targets.includes('apps/desktop/tests/renderer/core/shortcutKeySources.test.ts'));
 });
 
 await test('drops a test file already covered by its selected package', () => {
-  const targets = select(['packages/app-core/src/a.ts']).targets;
-  assert.deepEqual(targets, ['apps/desktop/', 'packages/app-core/']);
+  assert.deepEqual(select(['apps/desktop/src/renderer/a.vue']).targets, ['apps/desktop/']);
 });
 
 await test('points every undeclared read at a test path that exists', () => {

@@ -4,14 +4,13 @@ import { join } from 'node:path';
 import { Writable } from 'node:stream';
 
 import { pino, type Logger } from 'pino';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { type RunningServer, startServer } from '../src/start';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 
 const createdDirs: string[] = [];
 const running: RunningServer[] = [];
-let prevPassword: string | undefined;
 
 async function tmpHome(): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), 'kimi-v2-host-exposure-'));
@@ -30,10 +29,6 @@ function capturingLogger(): { logger: Logger; lines: string[] } {
   return { logger: pino({ level: 'info' }, dest), lines };
 }
 
-beforeEach(() => {
-  prevPassword = process.env['KIMI_CODE_PASSWORD'];
-});
-
 afterEach(async () => {
   for (const r of running.splice(0)) {
     try {
@@ -43,11 +38,6 @@ afterEach(async () => {
   }
   for (const dir of createdDirs.splice(0)) {
     await rm(dir, { recursive: true, force: true });
-  }
-  if (prevPassword === undefined) {
-    delete process.env['KIMI_CODE_PASSWORD'];
-  } else {
-    process.env['KIMI_CODE_PASSWORD'] = prevPassword;
   }
 });
 
@@ -60,7 +50,7 @@ describe('public-bind gate', () => {
   });
 
   it('boots 0.0.0.0 token-only and logs the token-only warning', async () => {
-    delete process.env['KIMI_CODE_PASSWORD'];
+    vi.stubEnv('KIMI_CODE_PASSWORD', undefined);
     const home = await tmpHome();
     const { logger, lines } = capturingLogger();
     const server = await startServer({
@@ -84,7 +74,7 @@ describe('public-bind gate', () => {
 
 describe('real password path (verifyPassword)', () => {
   async function bootPublic(): Promise<RunningServer> {
-    process.env['KIMI_CODE_PASSWORD'] = 'test-pw';
+    vi.stubEnv('KIMI_CODE_PASSWORD', 'test-pw');
     const home = await tmpHome();
     const server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,

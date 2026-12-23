@@ -26,7 +26,8 @@ import {
 import { FakeEnvironment } from '@moonshot-ai/agent-core-v2/environment/fakeEnvironment';
 import { HostFileSystem } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostFsService';
 import { HostProcessService } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostProcessService';
-import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
+import { removeDirectory, slashPathOf } from '@moonshot-ai/testkit/fixtures';
+import { holdTimeout } from '@moonshot-ai/testkit/vitest/timers';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Session } from '../src/protocol/session';
@@ -70,7 +71,7 @@ const WS_MISSING = 'wm_00000000-0000-0000-0000-000000000000';
 const SUMMARIES: SessionSummary[] = [
   {
     id: 's1',
-    workspaceId: WS_A,
+    projectId: WS_A,
     cwd: '/repo/a',
     title: 'Alpha',
     lastPrompt: 'do alpha',
@@ -80,7 +81,7 @@ const SUMMARIES: SessionSummary[] = [
   },
   {
     id: 's2',
-    workspaceId: WS_A,
+    projectId: WS_A,
     cwd: '/repo/a',
     title: undefined,
     lastPrompt: 'do beta',
@@ -90,7 +91,7 @@ const SUMMARIES: SessionSummary[] = [
   },
   {
     id: 's3',
-    workspaceId: WS_B,
+    projectId: WS_B,
     cwd: '/repo/b',
     title: 'Gamma',
     lastPrompt: undefined,
@@ -100,7 +101,7 @@ const SUMMARIES: SessionSummary[] = [
   },
   {
     id: 's4',
-    workspaceId: WS_B,
+    projectId: WS_B,
     cwd: '/not/a/repo',
     title: 'Old',
     lastPrompt: 'archived one',
@@ -111,7 +112,7 @@ const SUMMARIES: SessionSummary[] = [
   },
   {
     id: 's-orphan',
-    workspaceId: WS_MISSING,
+    projectId: WS_MISSING,
     cwd: '/repo/missing',
     title: 'Orphan',
     lastPrompt: 'orphaned one',
@@ -128,15 +129,16 @@ function stubSessionIndex(summaries: SessionSummary[]): ISessionIndex {
     status: () => ({ state: 'ready', generation: 1, degradedCount: 0 }),
     listRecent: async (query) => {
       let items = summaries;
-      if (query.workspaceIds !== undefined) {
-        const ids = new Set(query.workspaceIds);
-        items = items.filter((summary) => ids.has(summary.workspaceId));
+      if (query.projectIds !== undefined) {
+        const ids = new Set(query.projectIds);
+        items = items.filter((summary) => ids.has(summary.projectId));
       }
       if (query.includeArchived !== true) {
         items = items.filter((summary) => !summary.archived);
       }
       return { items, nextCursor: undefined };
     },
+    listByDirectory: async () => ({ groups: [], total: 0 }),
     get: async (id) => summaries.find((summary) => summary.id === id),
     count: async () => summaries.length,
     remove: async () => {},
@@ -189,19 +191,25 @@ const workspaceStub: IProjectService = {
   setPrimary: async () => {
     throw new Error('not used in these tests');
   },
+  addVisibleClients: async () => {
+    throw new Error('not used in these tests');
+  },
   readProjectConfigDirs: async () => [],
   delete: async () => {},
 };
 
 const gitState = {
   calls: [] as string[],
+  methods: [] as string[],
   responses: new Map<string, { branch: string; pullRequest: FsPullRequest | null }>(),
+  hold: undefined as Promise<void> | undefined,
 };
 
 const gitStub: IGitService = {
   _serviceBrand: undefined,
   status: async (cwd: string): Promise<FsGitStatusResponse> => {
     gitState.calls.push(cwd);
+    gitState.methods.push('status');
     const preset = gitState.responses.get(cwd);
     if (preset === undefined) {
       throw new Error2(ErrorCodes.FS_GIT_UNAVAILABLE, `git unavailable at ${cwd}: not a repo`);
@@ -217,7 +225,14 @@ const gitStub: IGitService = {
     };
   },
   pullRequest: async (cwd: string) => gitState.responses.get(cwd)?.pullRequest ?? null,
+  currentBranch: async (cwd: string) => {
+    gitState.calls.push(cwd);
+    gitState.methods.push('currentBranch');
+    await gitState.hold;
+    return gitState.responses.get(cwd)?.branch ?? null;
+  },
   pullRequestLookup: async (cwd: string) => {
+    gitState.methods.push('pullRequestLookup');
     const pullRequest = gitState.responses.get(cwd)?.pullRequest ?? null;
     return { pullRequest, status: pullRequest === null ? ('none' as const) : ('found' as const) };
   },
@@ -249,7 +264,9 @@ describe('server /api/v1/sessions list', () => {
 
   beforeEach(() => {
     gitState.calls = [];
+    gitState.methods = [];
     gitState.responses = new Map();
+    gitState.hold = undefined;
   });
 
   async function bootSeeded(summaries: SessionSummary[] = SUMMARIES): Promise<void> {
@@ -275,7 +292,7 @@ describe('server /api/v1/sessions list', () => {
     }
     if (home !== undefined) {
       await new Promise((resolve) => setTimeout(resolve, 25));
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 } as never);
+      await removeDirectory(home);
       home = undefined;
     }
   });
@@ -662,6 +679,29 @@ describe('server /api/v1/sessions list', () => {
     expect(body.code).toBe(40922);
   });
 
+  it('answers a page after a deleted session with an empty page', async () => {
+    expect(await getData('?after_id=session_gone')).toMatchObject({ items: [], has_more: false });
+    expect(await getData('?before_id=session_gone')).toMatchObject({ items: [], has_more: false });
+  });
+
+  it('asks for a restart when a page_token has the wrong shape', async () => {
+    const { f } = JSON.parse(Buffer.from((await getData('?page_size=2')).next_page_token!, 'base64url').toString('utf8')) as { f: string };
+    for (const token of [{ v: 1, f }, { v: 1, f, k: ['1', 's1'] }, { v: 1, f, k: [1] }, { v: 0, f, k: [1, 's1'] }]) {
+      const encoded = Buffer.from(JSON.stringify(token)).toString('base64url');
+      expect(await getError(`?page_size=2&page_token=${encoded}`)).toMatchObject({
+        code: 40922,
+        msg: 'page_token is malformed or from an incompatible version; discard it and restart from the first page',
+      });
+    }
+  });
+
+  it('refuses to list only archived sessions and all sessions at once', async () => {
+    expect(await getError('?archived_only=true&include_archive=true')).toMatchObject({
+      code: 40001,
+      msg: expect.stringContaining('archived_only and include_archive are mutually exclusive'),
+    });
+  });
+
   it('rejects an unknown include domain (40001)', async () => {
     const body = await getError('?include=git,metrics');
     expect(body.code).toBe(40001);
@@ -686,16 +726,58 @@ describe('server /api/v1/sessions list', () => {
     expect(byId.get('s3')?.git).toEqual({ branch: 'fix/x' });
 
     expect(gitState.calls.toSorted()).toEqual(['/repo/a', '/repo/b']);
+    expect(gitState.methods.toSorted()).toEqual([
+      'currentBranch',
+      'currentBranch',
+      'pullRequestLookup',
+      'pullRequestLookup',
+    ]);
 
     await getData('?include=git');
     expect(gitState.calls.toSorted()).toEqual(['/repo/a', '/repo/b']);
+  });
+
+  it('starts the git lookups of every local working directory together so a slow one does not hold back the rest', async () => {
+    const extraCwds = Array.from({ length: 6 }, (_, index) => `/repo/many-${index}`);
+    const extra: SessionSummary[] = extraCwds.map((cwd, index) => {
+      gitState.responses.set(cwd, { branch: 'main', pullRequest: null });
+      return {
+        id: `many-${index}`,
+        projectId: WS_A,
+        cwd,
+        environmentCwd: cwd,
+        lastPrompt: `task ${index}`,
+        createdAt: 7_000 + index,
+        updatedAt: 7_000 + index,
+        archived: false,
+      };
+    });
+    await (server as RunningServer).close();
+    await bootSeeded([...SUMMARIES, ...extra]);
+    let release: () => void = () => {};
+    gitState.hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    const pending = getData('?include=git');
+    try {
+      await vi.waitFor(() =>
+        expect(gitState.calls.toSorted()).toEqual(['/repo/a', '/repo/b', ...extraCwds].toSorted()),
+      );
+    } finally {
+      release();
+    }
+    const page = await pending;
+
+    const byId = new Map(page.items.map((item) => [item.id, item as Session]));
+    expect(extra.map((summary) => byId.get(summary.id)?.git?.branch)).toEqual(extra.map(() => 'main'));
   });
 
   it('routes session git by environment even when local and remote cwds collide', async () => {
     const remoteRepo = await mkdtemp(join(tmpdir(), 'kimi-v1-session-git-remote-'));
     const remoteSummary: SessionSummary = {
       id: 'remote-git',
-      workspaceId: WS_A,
+      projectId: WS_A,
       cwd: '/repo/remote-local',
       environmentId: 'dev-box',
       environmentCwd: remoteRepo,
@@ -705,7 +787,7 @@ describe('server /api/v1/sessions list', () => {
     };
     const localShadow: SessionSummary = {
       id: 'local-shadow',
-      workspaceId: WS_A,
+      projectId: WS_A,
       cwd: remoteRepo,
       environmentCwd: remoteRepo,
       createdAt: 5_500,
@@ -752,7 +834,7 @@ describe('server /api/v1/sessions list', () => {
     const remoteRepo = await mkdtemp(join(tmpdir(), 'kimi-v1-session-git-pending-'));
     const remoteSummary: SessionSummary = {
       id: 'remote-pending',
-      workspaceId: WS_A,
+      projectId: WS_A,
       cwd: '/repo/remote-local',
       environmentId: 'dev-box',
       environmentCwd: remoteRepo,
@@ -797,12 +879,14 @@ describe('server /api/v1/sessions list', () => {
   }, 15000);
 
   it('times out a stalled remote git lookup without starting a second one', async () => {
+    const remoteRepo = await mkdtemp(join(tmpdir(), 'kimi-v1-session-git-stalled-'));
+    execFileSync('git', ['init'], { cwd: remoteRepo, stdio: ['ignore', 'pipe', 'pipe'] });
     const remoteSummary: SessionSummary = {
       id: 'remote-stalled',
-      workspaceId: WS_A,
+      projectId: WS_A,
       cwd: '/repo/remote-local',
       environmentId: 'dev-box',
-      environmentCwd: '/remote/stalled',
+      environmentCwd: remoteRepo,
       createdAt: 6_000,
       updatedAt: 6_000,
       archived: false,
@@ -832,7 +916,17 @@ describe('server /api/v1/sessions list', () => {
     );
     try {
       for (let attempt = 0; attempt < 2; attempt += 1) {
-        const page = await getData('?include=git');
+        const lookupDeadline = holdTimeout(3_000);
+        const pending = getData('?include=git');
+        expect(
+          await Promise.race([
+            lookupDeadline.scheduled.then(() => 'deadline scheduled' as const),
+            pending.then(() => 'answered' as const),
+          ]),
+        ).toBe('deadline scheduled');
+        await vi.waitFor(() => expect(spawns).toBe(1));
+        lookupDeadline.fire();
+        const page = await pending;
         expect(
           (page.items.find((item) => item.id === 'remote-stalled') as Session | undefined)?.git,
         ).toEqual({});
@@ -841,6 +935,7 @@ describe('server /api/v1/sessions list', () => {
     } finally {
       release?.();
       await registration.remove();
+      await rm(remoteRepo, { recursive: true, force: true });
     }
   }, 20000);
 
@@ -1035,7 +1130,7 @@ describe('server /api/v1/sessions list', () => {
       ...SUMMARIES,
       {
         id: 's5',
-        workspaceId: legacyAlias,
+        projectId: legacyAlias,
         title: 'Legacy bucket without persisted cwd',
         lastPrompt: 'legacy one',
         createdAt: 6_000,
@@ -1120,7 +1215,7 @@ describe('server /api/v1/sessions batch archive/restore', () => {
     }
     if (home !== undefined) {
       await new Promise((resolve) => setTimeout(resolve, 25));
-      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 } as never);
+      await removeDirectory(home);
       home = undefined;
     }
   });
@@ -1164,8 +1259,8 @@ describe('server /api/v1/sessions batch archive/restore', () => {
     return (await res.json()) as BatchEnvelopeWire;
   }
 
-  async function readStateJson(workspaceId: string, id: string): Promise<Record<string, unknown>> {
-    const dir = sessionDirOf(home as string, `sessions/${workspaceId}`, id);
+  async function readStateJson(projectId: string, id: string): Promise<Record<string, unknown>> {
+    const dir = sessionDirOf(home as string, `sessions/${projectId}`, id);
     return JSON.parse(await readFile(join(dir, 'state.json'), 'utf-8')) as Record<string, unknown>;
   }
 

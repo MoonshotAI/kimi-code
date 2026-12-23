@@ -1,5 +1,4 @@
-import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,11 +11,23 @@ import {
   KimiOAuthToolkit,
   OAuthUnauthorizedError,
   resolveKimiCodeOAuthRef,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
+import { removeDirectory, startHttpFixture, zipArchive } from '@moonshot-ai/testkit/fixtures';
+import { say, startFakeModel } from '@moonshot-ai/testkit/model';
+import {
+  createGitHubSource,
+  serviceError,
+  startKimiServices,
+  type KimiEndpoint,
+  type KimiServices,
+  type PublishedPluginArchive,
+  type ServiceRequest,
+} from '@moonshot-ai/testkit/services';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
 
 import { type RunningServer, startServer } from '../src/start';
+import { isVisibleMarketplaceCapability } from '../src/routes/plugins';
 import { authHeaders, bearerToken } from './helpers/auth';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
 
@@ -27,8 +38,6 @@ interface Envelope<T> {
   request_id: string;
 }
 
-const CATALOG_URL = 'http://marketplace.test/marketplace.json';
-const DEFAULT_CATALOG_URL = 'http://marketplace.test/coding/v1/plugins/marketplace';
 const GLOBAL_CATALOG_URL = `${KIMI_REGION_PROFILES.global.baseUrl}/plugins/marketplace`;
 
 function fetchInputUrl(input: Parameters<typeof fetch>[0]): string {
@@ -61,7 +70,23 @@ function catalogEntry(overrides: Record<string, unknown> = {}): Record<string, u
   };
 }
 
-function createCatalog(): { plugins: Array<Record<string, unknown>> } {
+interface Catalog {
+  plugins: Array<Record<string, unknown>>;
+}
+
+interface DemoArtifact {
+  readonly id?: string;
+  readonly version?: string;
+  readonly withCapabilities?: boolean;
+  readonly host?: KimiServices;
+  readonly requireToken?: boolean;
+}
+
+interface DemoArchive extends PublishedPluginArchive {
+  readonly bytes: Uint8Array;
+}
+
+function createCatalog(): Catalog {
   return {
     plugins: [
       catalogEntry({
@@ -128,15 +153,20 @@ describe('server-v2 /api/v1 plugins', () => {
   let home: string | undefined;
   let base: string;
   let custom = false;
+  let services: KimiServices;
+  let cdn: KimiServices;
+  let catalogUrl: string;
   let catalog = createCatalog();
-  let artifact: { source: string; buffer: Buffer; requireAuth: boolean } | undefined;
-  let artifactAuthorizations: Array<string | undefined> = [];
-  let artifactRequestHeaders: Headers[] = [];
-  let catalogRequestHeaders: Headers[] = [];
+  let artifact: DemoArchive | undefined;
+  const requestMarks = new Map<KimiServices, number>();
+  const problemMarks = new Map<KimiServices, number>();
   const createdDirs: string[] = [];
 
   beforeAll(async () => {
     home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-plugins-'));
+    services = await startKimiServices();
+    cdn = await startKimiServices();
+    catalogUrl = `${services.baseUrl}/plugins/marketplace`;
     await bootDefault();
   });
 
@@ -147,41 +177,20 @@ describe('server-v2 /api/v1 plugins', () => {
       port: 0,
       homeDir: home!,
       logLevel: 'silent',
-      pluginMarketplaceUrl: CATALOG_URL,
+      pluginMarketplaceUrl: catalogUrl,
     });
     base = `http://127.0.0.1:${server.port}`;
     custom = false;
   }
 
   beforeEach(async () => {
-    catalog = createCatalog();
     artifact = undefined;
-    artifactAuthorizations = [];
-    artifactRequestHeaders = [];
-    catalogRequestHeaders = [];
+    serveCatalog(createCatalog());
+    for (const host of [services, cdn]) {
+      requestMarks.set(host, host.requests().length);
+      problemMarks.set(host, host.problems().length);
+    }
     await rm(join(home!, 'plugins', 'cache', 'archives'), { recursive: true, force: true });
-    const realFetch = globalThis.fetch;
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: string | URL, init?: RequestInit) => {
-        const url = String(input);
-        if (url === CATALOG_URL || url === DEFAULT_CATALOG_URL || url === GLOBAL_CATALOG_URL) {
-          catalogRequestHeaders.push(new Headers(init?.headers));
-          return new Response(JSON.stringify(catalog), { status: 200 });
-        }
-        if (artifact !== undefined && url === artifact.source) {
-          const headers = new Headers(init?.headers);
-          artifactRequestHeaders.push(headers);
-          const authorization = headers.get('Authorization') ?? undefined;
-          artifactAuthorizations.push(authorization);
-          if (artifact.requireAuth && authorization !== 'Bearer managed-token') {
-            return new Response(null, { status: 401 });
-          }
-          return new Response(artifact.buffer, { status: 200 });
-        }
-        return realFetch(url as never, init);
-      }),
-    );
   });
 
   afterEach(async () => {
@@ -196,6 +205,10 @@ describe('server-v2 /api/v1 plugins', () => {
     for (const dir of createdDirs.splice(0)) {
       await rm(dir, { recursive: true, force: true });
     }
+    for (const host of [services, cdn]) {
+      const problems = host.problems().slice(problemMarks.get(host) ?? 0);
+      if (problems.length > 0) throw new Error(`The fake marketplace saw: ${problems.join('; ')}`);
+    }
   });
 
   afterAll(async () => {
@@ -203,8 +216,10 @@ describe('server-v2 /api/v1 plugins', () => {
       await server.close();
       server = undefined;
     }
+    await services.close();
+    await cdn.close();
     if (home !== undefined) {
-      await rm(home, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 } as never);
+      await removeDirectory(home);
       home = undefined;
     }
   });
@@ -222,9 +237,32 @@ describe('server-v2 /api/v1 plugins', () => {
     return { status: res.status, body: (await res.json()) as Envelope<T> };
   }
 
+  function serveCatalog(next: Catalog): void {
+    catalog = next;
+    services.pluginMarketplace(next);
+  }
+
+  function requestsDuringTest(host: KimiServices, endpoint: KimiEndpoint): readonly ServiceRequest[] {
+    const mark = requestMarks.get(host) ?? 0;
+    return host.requests(endpoint).filter((request) => request.index >= mark);
+  }
+
+  function catalogRequests(): readonly ServiceRequest[] {
+    return requestsDuringTest(services, 'plugin-marketplace');
+  }
+
+  function archiveRequests(host: KimiServices = cdn): readonly ServiceRequest[] {
+    return requestsDuringTest(host, 'plugin-archive');
+  }
+
+  function headerOf(request: ServiceRequest | undefined, name: string): string | null {
+    if (request === undefined) throw new Error('Expected a recorded request');
+    return request.headers[name] ?? null;
+  }
+
   function artifactDigest(): string {
     if (artifact === undefined) throw new Error('No artifact configured');
-    return createHash('sha256').update(artifact.buffer).digest('hex');
+    return artifact.sha256;
   }
 
   async function makePluginDir(id: string, version: string, withCapabilities = false): Promise<string> {
@@ -296,90 +334,79 @@ describe('server-v2 /api/v1 plugins', () => {
     return dir;
   }
 
-  async function makeZip(
+  function makeZip(
     id: string,
     version: string,
     description = 'test plugin',
     withCapabilities = false,
-  ): Promise<Buffer> {
-    const dir = await mkdtemp(join(tmpdir(), `kimi-test-plugin-zip-${id}-`));
-    createdDirs.push(dir);
-    const source = join(dir, 'source');
-    await mkdir(source);
-    await writeFile(
-      join(source, 'kimi.plugin.json'),
-      JSON.stringify({
-        name: id,
-        version,
-        description,
-        interface: withCapabilities
-          ? {
-              defaultLocale: 'zh-CN',
-              locales: './locales/',
-              mcpOverrides: {
-                demo: {
-                  displayName: 'Demo MCP',
-                  description: 'Demo MCP description',
-                  iconUrl: 'https://example.com/demo-mcp.png',
-                },
+  ): Uint8Array {
+    const manifest = JSON.stringify({
+      name: id,
+      version,
+      description,
+      interface: withCapabilities
+        ? {
+            defaultLocale: 'zh-CN',
+            locales: './locales/',
+            mcpOverrides: {
+              demo: {
+                displayName: 'Demo MCP',
+                description: 'Demo MCP description',
+                iconUrl: 'https://example.com/demo-mcp.png',
               },
-              skillOverrides: {
-                'demo-skill': {
-                  displayName: 'Demo Skill',
-                  description: 'Demo skill override',
-                },
+            },
+            skillOverrides: {
+              'demo-skill': {
+                displayName: 'Demo Skill',
+                description: 'Demo skill override',
               },
-            }
-          : undefined,
-        skills: withCapabilities ? ['./skills'] : undefined,
-        mcpServers: withCapabilities
-          ? { demo: { transport: 'stdio', command: 'node', args: ['server.js'] } }
-          : undefined,
+            },
+          }
+        : undefined,
+      skills: withCapabilities ? ['./skills'] : undefined,
+      mcpServers: withCapabilities
+        ? { demo: { transport: 'stdio', command: 'node', args: ['server.js'] } }
+        : undefined,
+    });
+    if (!withCapabilities) return zipArchive({ 'kimi.plugin.json': manifest });
+    return zipArchive({
+      'kimi.plugin.json': manifest,
+      'locales/en-US.json': JSON.stringify({
+        mcpOverrides: {
+          demo: {
+            displayName: 'English MCP',
+            description: 'English MCP description',
+          },
+        },
+        skillOverrides: {
+          'demo-skill': {
+            displayName: 'English Skill',
+            description: 'English skill description',
+          },
+        },
       }),
-    );
-    if (withCapabilities) {
-      await mkdir(join(source, 'locales'), { recursive: true });
-      await writeFile(
-        join(source, 'locales', 'en-US.json'),
-        JSON.stringify({
-          mcpOverrides: {
-            demo: {
-              displayName: 'English MCP',
-              description: 'English MCP description',
-            },
-          },
-          skillOverrides: {
-            'demo-skill': {
-              displayName: 'English Skill',
-              description: 'English skill description',
-            },
-          },
-        }),
-        'utf8',
-      );
-      await mkdir(join(source, 'skills', 'demo-skill'), { recursive: true });
-      await writeFile(
-        join(source, 'skills', 'demo-skill', 'SKILL.md'),
-        '---\nname: demo-skill\ndescription: Demo skill\n---\n\nBody',
-        'utf8',
-      );
-    }
-    const zipPath = join(dir, 'plugin.zip');
-    execFileSync('zip', ['-qr', zipPath, '.'], { cwd: source });
-    return readFile(zipPath);
+      'skills/demo-skill/SKILL.md': '---\nname: demo-skill\ndescription: Demo skill\n---\n\nBody',
+    });
   }
 
-  async function useDemoArtifact(
+  function publishArchive(host: KimiServices, name: string, bytes: Uint8Array, requireToken = false): DemoArchive {
+    return { ...host.pluginArchive(name, bytes, { requireToken }), bytes };
+  }
+
+  function useDemoArtifact({
     id = 'demo-plugin',
     version = '2.0.0',
     withCapabilities = false,
-  ): Promise<Buffer> {
-    const buffer = await makeZip(id, version, 'test plugin', withCapabilities);
+    host = cdn,
+    requireToken = false,
+  }: DemoArtifact = {}): DemoArchive {
+    const archive = publishArchive(host, `${id}-${version}.zip`, makeZip(id, version, 'test plugin', withCapabilities), requireToken);
     const entry = catalog.plugins[0]!;
     entry['version'] = version;
-    entry['sha256sum'] = createHash('sha256').update(buffer).digest('hex');
-    artifact = { source: entry['source'] as string, buffer, requireAuth: false };
-    return buffer;
+    entry['source'] = archive.url;
+    entry['sha256sum'] = archive.sha256;
+    artifact = archive;
+    return archive;
   }
 
   it('installs, lists, disables, enables, and removes a custom plugin', async () => {
@@ -420,6 +447,38 @@ describe('server-v2 /api/v1 plugins', () => {
     expect((await call('POST', '/api/v1/plugins/demo-plugin:enable')).body.code).toBe(0);
     expect((await call('POST', '/api/v1/plugins/demo-plugin:remove')).body.code).toBe(0);
     expect((await call<{ plugins: unknown[] }>('GET', '/api/v1/plugins')).body.data.plugins).toEqual([]);
+  });
+
+  it('exposes error diagnostics in the plugin list when an installed plugin manifest breaks', async () => {
+    const source = await makePluginDir('demo-plugin', '1.0.0');
+    expect((await call('POST', '/api/v1/plugins', { source })).body.code).toBe(0);
+
+    const installedManifest = join(home!, 'plugins', 'managed', 'demo-plugin', 'kimi.plugin.json');
+    const originalManifest = await readFile(installedManifest, 'utf8');
+    await writeFile(installedManifest, '{ invalid json', 'utf8');
+    expect((await call('POST', '/api/v1/plugins:reload')).body.code).toBe(0);
+
+    const list = await call<{
+      plugins: Array<{
+        id: string;
+        state: string;
+        has_errors: boolean;
+        diagnostics?: Array<{ severity: string; message: string }>;
+      }>;
+    }>('GET', '/api/v1/plugins');
+    const broken = list.body.data.plugins.find((plugin) => plugin.id === 'demo-plugin');
+    expect(broken).toMatchObject({ state: 'error', has_errors: true });
+    expect(broken?.diagnostics?.[0]?.severity).toBe('error');
+    expect(broken?.diagnostics?.[0]?.message).toContain('Failed to parse');
+    const detail = await call<{ diagnostics: unknown }>('GET', '/api/v1/plugins/demo-plugin');
+    expect(detail.body.data.diagnostics).toEqual(broken?.diagnostics);
+
+    await writeFile(installedManifest, originalManifest, 'utf8');
+    expect((await call('POST', '/api/v1/plugins:reload')).body.code).toBe(0);
+    const recovered = await call<{ plugins: Array<{ id: string; state: string }> }>('GET', '/api/v1/plugins');
+    expect(recovered.body.data.plugins.find((plugin) => plugin.id === 'demo-plugin')?.state).toBe('ok');
+
+    expect((await call('POST', '/api/v1/plugins/demo-plugin:remove')).body.code).toBe(0);
   });
 
   it('returns installed and marketplace capability details without installing', async () => {
@@ -464,7 +523,7 @@ describe('server-v2 /api/v1 plugins', () => {
     });
     await call('POST', '/api/v1/plugins/demo-plugin:remove');
 
-    await useDemoArtifact('demo-plugin', '2.0.0', true);
+    useDemoArtifact({ withCapabilities: true });
     const preview = await call<CapabilityDetails>('POST', '/api/v1/plugins/preview', {
       marketplace_id: 'demo-plugin',
       expected_version: '2.0.0',
@@ -541,7 +600,7 @@ describe('server-v2 /api/v1 plugins', () => {
     const types: string[] = [];
     try {
       await new Promise<void>((resolve, reject) => {
-        ws.once('message', () => resolve());
+        ws.once('open', () => resolve());
         ws.once('error', reject);
       });
       ws.on('message', (data: Buffer) => {
@@ -549,7 +608,7 @@ describe('server-v2 /api/v1 plugins', () => {
         if (frame.type !== undefined) types.push(frame.type);
       });
       const source = await makePluginDir('demo-plugin', '1.0.0');
-      await call('POST', '/api/v1/plugins', { source });
+      await call('POST', '/api/v1/plugins', { source, overwrite: true });
       await vi.waitFor(() => expect(types).toContain('invalidated'));
       await call('POST', '/api/v1/plugins/demo-plugin:remove');
       await vi.waitFor(() => {
@@ -573,7 +632,7 @@ describe('server-v2 /api/v1 plugins', () => {
   it('isolates marketplace and shared installs by server client and reconciles catalog changes', async () => {
     catalog.plugins[0]!['clients'] = ['desktop'];
     catalog.plugins.push(catalogEntry({ id: 'cli-only', clients: ['cli'] }));
-    await useDemoArtifact('demo-plugin', '2.0.0');
+    useDemoArtifact();
 
     const defaultMarketplace = await call<{ entries: Array<{ id: string }> }>(
       'GET',
@@ -595,7 +654,7 @@ describe('server-v2 /api/v1 plugins', () => {
       port: 0,
       homeDir: home!,
       logLevel: 'silent',
-      pluginMarketplaceUrl: CATALOG_URL,
+      pluginMarketplaceUrl: catalogUrl,
     });
     base = `http://127.0.0.1:${server.port}`;
     custom = true;
@@ -678,7 +737,7 @@ describe('server-v2 /api/v1 plugins', () => {
     });
     expect(before.body.data.entries[1]?.distribution?.weight).toBe(1);
     expect(before.body.data.entries.find((entry) => entry.id === 'relative-plugin')?.source).toBe(
-      'http://marketplace.test/plugins/relative.zip',
+      new URL('./plugins/relative.zip', catalogUrl).href,
     );
     expect(before.body.data.entries.find((entry) => entry.id === 'meta-plugin')).toMatchObject({
       short_description: 'Short description',
@@ -693,7 +752,7 @@ describe('server-v2 /api/v1 plugins', () => {
     });
     expect(before.body.data.entries.find((entry) => entry.id === 'kimi-browser-extension')?.capability_id).toBeUndefined();
 
-    await useDemoArtifact('demo-plugin', '1.0.0');
+    useDemoArtifact({ version: '1.0.0' });
     await call('POST', '/api/v1/plugins', {
       marketplace_id: 'demo-plugin',
       expected_version: '1.0.0',
@@ -750,14 +809,14 @@ describe('server-v2 /api/v1 plugins', () => {
   });
 
   it('rejects invalid new-protocol catalogs', async () => {
-    catalog = { plugins: [{ id: 'bad', displayName: 'Bad', source: '   ' }] };
+    serveCatalog({ plugins: [{ id: 'bad', displayName: 'Bad', source: '   ' }] });
     const missing = await call('GET', '/api/v1/plugins/marketplace');
     expect(missing.body.code).toBe(50001);
     expect(missing.body.msg).toContain('unavailable');
 
-    catalog = {
+    serveCatalog({
       plugins: [catalogEntry({ distribution: { category: 'curated' } })],
-    };
+    });
     const category = await call('GET', '/api/v1/plugins/marketplace');
     expect(category.body.code).toBe(50001);
     expect(category.body.msg).toContain('distribution.category');
@@ -765,7 +824,7 @@ describe('server-v2 /api/v1 plugins', () => {
 
   it('treats the explicitly marked dev catalog as the default capability catalog', async () => {
     await server?.close();
-    vi.stubEnv('KIMI_CODE_PLUGIN_MARKETPLACE_URL', CATALOG_URL);
+    vi.stubEnv('KIMI_CODE_PLUGIN_MARKETPLACE_URL', catalogUrl);
     vi.stubEnv('KIMI_CODE_PLUGIN_MARKETPLACE_FROM_DEV_SERVER', '1');
     server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,
@@ -813,7 +872,7 @@ describe('server-v2 /api/v1 plugins', () => {
 
   it('maps the canonical WebBridge entry and projects legacy installed state', async () => {
     await server?.close();
-    vi.stubEnv('KIMI_CODE_PLUGIN_MARKETPLACE_URL', CATALOG_URL);
+    vi.stubEnv('KIMI_CODE_PLUGIN_MARKETPLACE_URL', catalogUrl);
     vi.stubEnv('KIMI_CODE_PLUGIN_MARKETPLACE_FROM_DEV_SERVER', '1');
     server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,
@@ -891,7 +950,7 @@ describe('server-v2 /api/v1 plugins', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: string | URL, init?: RequestInit) => {
-        if (String(input) === CATALOG_URL) throw new Error('network down');
+        if (String(input) === catalogUrl) throw new Error('network down');
         return currentFetch(input as never, init);
       }),
     );
@@ -974,7 +1033,7 @@ describe('server-v2 /api/v1 plugins', () => {
 
   it('installs a minimal local-directory marketplace entry', async () => {
     const source = await makePluginDir('local-plugin', '1.0.0');
-    catalog = { plugins: [{ id: 'local-plugin', source }] };
+    serveCatalog({ plugins: [{ id: 'local-plugin', source }] });
 
     const installed = await call<{ id: string; origin: string; source: string }>(
       'POST',
@@ -993,7 +1052,7 @@ describe('server-v2 /api/v1 plugins', () => {
 
   it('rejects an expected version when the raw catalog omits its version', async () => {
     const source = await makePluginDir('local-plugin', '1.0.0');
-    catalog = { plugins: [{ id: 'local-plugin', source }] };
+    serveCatalog({ plugins: [{ id: 'local-plugin', source }] });
 
     const installed = await call('POST', '/api/v1/plugins', {
       marketplace_id: 'local-plugin',
@@ -1006,28 +1065,20 @@ describe('server-v2 /api/v1 plugins', () => {
   });
 
   it('installs a GitHub marketplace entry without requiring an archive digest', async () => {
-    const buffer = await makeZip('github-plugin', '1.0.0');
+    const buffer = makeZip('github-plugin', '1.0.0');
     const sha = '1111111111111111111111111111111111111111';
-    catalog = {
+    serveCatalog({
       plugins: [{ id: 'github-plugin', source: 'https://github.com/example/repo/tree/v1' }],
-    };
+    });
+    const github = createGitHubSource({ repository: 'example/repo', ref: 'v1', commits: [sha], archive: buffer });
     const currentFetch = globalThis.fetch;
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: string | URL, init?: RequestInit) => {
-        const url = String(input);
-        if (url === CATALOG_URL) return new Response(JSON.stringify(catalog), { status: 200 });
-        if (url === 'https://github.com/example/repo/commits/v1.atom') {
-          return new Response(`<entry><id>tag:github.com,2008:Grit::Commit/${sha}</id></entry>`, {
-            status: 200,
-          });
-        }
-        if (url === `https://codeload.github.com/example/repo/zip/${sha}`) {
-          return new Response(buffer, { status: 200 });
-        }
-        return currentFetch(input as never, init);
-      }),
-    );
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
+      const url = fetchInputUrl(input);
+      if (url.startsWith('https://github.com/') || url.startsWith('https://codeload.github.com/')) {
+        return github.fetch(input, init);
+      }
+      return currentFetch(input, init);
+    }));
 
     const installed = await call<{ id: string; origin: string; source: string }>(
       'POST',
@@ -1035,6 +1086,8 @@ describe('server-v2 /api/v1 plugins', () => {
       { marketplace_id: 'github-plugin' },
     );
 
+    github.verify();
+    expect(github.downloads).toEqual([`/example/repo/zip/${sha}`]);
     expect(installed.body.code).toBe(0);
     expect(installed.body.data).toMatchObject({
       id: 'github-plugin',
@@ -1045,7 +1098,7 @@ describe('server-v2 /api/v1 plugins', () => {
   });
 
   it('requires the displayed digest when installing a digest-bearing ZIP', async () => {
-    await useDemoArtifact();
+    useDemoArtifact();
 
     const result = await call('POST', '/api/v1/plugins', {
       marketplace_id: 'demo-plugin',
@@ -1054,11 +1107,74 @@ describe('server-v2 /api/v1 plugins', () => {
 
     expect(result.body.code).toBe(40001);
     expect(result.body.msg).toContain('displayed SHA-256');
-    expect(artifactAuthorizations).toEqual([]);
+    expect(archiveRequests()).toEqual([]);
+  });
+
+  it('rejects a custom install with a duplicate plugin id unless overwrite is true', async () => {
+    const first = await makePluginDir('dup-plugin', '1.0.0');
+    const second = await makePluginDir('dup-plugin', '2.0.0');
+
+    const installed = await call<{ id: string; version?: string }>('POST', '/api/v1/plugins', { source: first });
+    expect(installed.body.code).toBe(0);
+
+    const conflict = await call<null>('POST', '/api/v1/plugins', { source: second });
+    expect(conflict.body.code).toBe(40947);
+    expect((conflict.body as { details?: unknown }).details).toEqual({
+      plugin_id: 'dup-plugin',
+      display_name: 'dup-plugin',
+      incoming_display_name: 'dup-plugin',
+      incoming_version: '2.0.0',
+    });
+
+    const overwritten = await call<{ id: string; version?: string }>('POST', '/api/v1/plugins', {
+      source: second,
+      overwrite: true,
+    });
+    expect(overwritten.body.code).toBe(0);
+    expect(overwritten.body.data).toMatchObject({ id: 'dup-plugin', version: '2.0.0' });
+    expect((await call('POST', '/api/v1/plugins/dup-plugin:remove')).body.code).toBe(0);
+  });
+
+  it('rejects a marketplace install over a same-id custom plugin unless overwrite is true', async () => {
+    const archive = useDemoArtifact();
+    const customSource = await makePluginDir('demo-plugin', '3.0.0');
+    expect((await call('POST', '/api/v1/plugins', { source: customSource, overwrite: true })).body.code).toBe(0);
+
+    const conflict = await call<null>('POST', '/api/v1/plugins', {
+      marketplace_id: 'demo-plugin',
+      expected_version: '2.0.0',
+      expected_sha256: artifactDigest(),
+    });
+    expect(conflict.body.code).toBe(40947);
+    expect((conflict.body as { details?: unknown }).details).toEqual({
+      plugin_id: 'demo-plugin',
+      display_name: 'demo-plugin',
+      incoming_display_name: 'demo-plugin',
+      incoming_version: '2.0.0',
+    });
+
+    const overwritten = await call<{ id: string; origin: string; version?: string; original_source?: string }>(
+      'POST',
+      '/api/v1/plugins',
+      {
+        marketplace_id: 'demo-plugin',
+        expected_version: '2.0.0',
+        expected_sha256: artifactDigest(),
+        overwrite: true,
+      },
+    );
+    expect(overwritten.body.code).toBe(0);
+    expect(overwritten.body.data).toMatchObject({
+      id: 'demo-plugin',
+      origin: 'marketplace',
+      version: '2.0.0',
+      original_source: archive.url,
+    });
+    await call('POST', '/api/v1/plugins/demo-plugin:remove');
   });
 
   it('installs a marketplace snapshot and converts origins across reinstalls', async () => {
-    await useDemoArtifact();
+    const archive = useDemoArtifact();
     const installed = await call<{
       id: string;
       origin: string;
@@ -1076,17 +1192,17 @@ describe('server-v2 /api/v1 plugins', () => {
       origin: 'marketplace',
       catalog_id: 'demo-plugin',
       installed_at: expect.any(String),
-      original_source: 'https://cdn.example.test/demo.zip',
+      original_source: archive.url,
     });
-    expect(artifactAuthorizations).toEqual([undefined]);
-    expect(catalogRequestHeaders[0]?.get('X-Msh-Device-Id')).toBeNull();
-    expect(artifactRequestHeaders[0]?.get('X-Msh-Device-Id')).toBeNull();
+    expect(archiveRequests().map((request) => request.authorization)).toEqual([undefined]);
+    expect(headerOf(catalogRequests()[0], 'x-msh-device-id')).toBeNull();
+    expect(headerOf(archiveRequests()[0], 'x-msh-device-id')).toBeNull();
 
     const customSource = await makePluginDir('demo-plugin', '3.0.0');
     const customInstall = await call<{ origin: string; catalog_id?: string; installed_at: string }>(
       'POST',
       '/api/v1/plugins',
-      { source: customSource },
+      { source: customSource, overwrite: true },
     );
     expect(customInstall.body.data).toMatchObject({
       origin: 'custom',
@@ -1097,7 +1213,12 @@ describe('server-v2 /api/v1 plugins', () => {
     const marketplaceAgain = await call<{ origin: string; installed_at: string }>(
       'POST',
       '/api/v1/plugins',
-      { marketplace_id: 'demo-plugin', expected_version: '2.0.0', expected_sha256: artifactDigest() },
+      {
+        marketplace_id: 'demo-plugin',
+        expected_version: '2.0.0',
+        expected_sha256: artifactDigest(),
+        overwrite: true,
+      },
     );
     expect(marketplaceAgain.body.data).toMatchObject({
       origin: 'marketplace',
@@ -1107,75 +1228,47 @@ describe('server-v2 /api/v1 plugins', () => {
   });
 
   it('uses a one-time marketplace source for both artifact download and SHA validation', async () => {
-    const catalogBUrl = 'https://catalog-b.example.test/marketplace.json';
-    const artifactA = 'https://cdn-a.example.test/demo.zip';
-    const artifactB = 'https://cdn-b.example.test/demo.zip';
-    const bufferA = await makeZip('demo-plugin', '2.0.0', 'from catalog A');
-    const bufferB = await makeZip('demo-plugin', '2.0.0', 'from catalog B');
-    catalog = {
-      plugins: [
-        catalogEntry({
-          source: artifactA,
-          sha256sum: createHash('sha256').update(bufferA).digest('hex'),
-        }),
-      ],
-    };
-    const catalogB = {
-      plugins: [
-        catalogEntry({
-          source: artifactB,
-          sha256sum: createHash('sha256').update(bufferB).digest('hex'),
-        }),
-      ],
-    };
-    const downloads: string[] = [];
-    const currentFetch = globalThis.fetch;
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: string | URL, init?: RequestInit) => {
-        const url = String(input);
-        if (url === catalogBUrl) {
-          return new Response(JSON.stringify(catalogB), { status: 200 });
-        }
-        if (url === artifactA || url === artifactB) {
-          downloads.push(url);
-          return new Response(url === artifactA ? bufferA : bufferB, { status: 200 });
-        }
-        return currentFetch(input as never, init);
-      }),
-    );
+    const catalogBUrl = `${cdn.baseUrl}/plugins/marketplace`;
+    const archiveA = publishArchive(cdn, 'demo-a.zip', makeZip('demo-plugin', '2.0.0', 'from catalog A'));
+    const archiveB = publishArchive(cdn, 'demo-b.zip', makeZip('demo-plugin', '2.0.0', 'from catalog B'));
+    serveCatalog({
+      plugins: [catalogEntry({ source: archiveA.url, sha256sum: archiveA.sha256 })],
+    });
+    cdn.pluginMarketplace({
+      plugins: [catalogEntry({ source: archiveB.url, sha256sum: archiveB.sha256 })],
+    });
     const plugins = server!.core.accessor.get(IPluginService);
 
     const installedB = await plugins.installPlugin({
       marketplaceId: 'demo-plugin',
       expectedVersion: '2.0.0',
-      expectedSha256: createHash('sha256').update(bufferB).digest('hex'),
+      expectedSha256: archiveB.sha256,
       marketplaceSource: catalogBUrl,
     });
 
-    expect(installedB.originalSource).toBe(artifactB);
+    expect(installedB.originalSource).toBe(archiveB.url);
     expect((await plugins.getPluginInfo({ id: 'demo-plugin' })).manifest?.description).toBe(
       'from catalog B',
     );
     const defaultView = await server!.core.accessor.get(IPluginMarketplaceService).listMarketplace();
-    expect(defaultView.source).toBe(CATALOG_URL);
-    expect(defaultView.plugins[0]?.source).toBe(artifactA);
+    expect(defaultView.source).toBe(catalogUrl);
+    expect(defaultView.plugins[0]?.source).toBe(archiveA.url);
 
     const installedA = await plugins.installPlugin({
       marketplaceId: 'demo-plugin',
       expectedVersion: '2.0.0',
-      expectedSha256: createHash('sha256').update(bufferA).digest('hex'),
+      expectedSha256: archiveA.sha256,
     });
-    expect(installedA.originalSource).toBe(artifactA);
+    expect(installedA.originalSource).toBe(archiveA.url);
     expect((await plugins.getPluginInfo({ id: 'demo-plugin' })).manifest?.description).toBe(
       'from catalog A',
     );
-    expect(downloads).toEqual([artifactB, artifactA]);
+    expect(archiveRequests().map((request) => `${cdn.origin}${request.path}`)).toEqual([archiveB.url, archiveA.url]);
     await plugins.removePlugin({ id: 'demo-plugin' });
   });
 
   it('returns catalogChanged before downloading when expectedVersion is stale', async () => {
-    await useDemoArtifact();
+    useDemoArtifact();
     const result = await call('POST', '/api/v1/plugins', {
       marketplace_id: 'demo-plugin',
       expected_version: '1.9.0',
@@ -1183,11 +1276,11 @@ describe('server-v2 /api/v1 plugins', () => {
     });
     expect(result.body.code).toBe(40934);
     expect(result.body.msg).toContain('refresh the catalog');
-    expect(artifactAuthorizations).toEqual([]);
+    expect(archiveRequests()).toEqual([]);
   });
 
   it('rejects changed catalogs, SHA and manifest ID mismatches without installing', async () => {
-    await useDemoArtifact();
+    useDemoArtifact();
     catalog.plugins[0]!['sha256sum'] = '0'.repeat(64);
     const changed = await call('POST', '/api/v1/plugins', {
       marketplace_id: 'demo-plugin',
@@ -1196,7 +1289,7 @@ describe('server-v2 /api/v1 plugins', () => {
     });
     expect(changed.body.code).toBe(40934);
     expect(changed.body.msg).toContain('refresh the catalog');
-    expect(artifactAuthorizations).toEqual([]);
+    expect(archiveRequests()).toEqual([]);
 
     const sha = await call('POST', '/api/v1/plugins', {
       marketplace_id: 'demo-plugin',
@@ -1206,7 +1299,7 @@ describe('server-v2 /api/v1 plugins', () => {
     expect(sha.body.code).toBe(40001);
     expect(sha.body.msg).toContain('SHA-256 mismatch');
 
-    await useDemoArtifact('actual-id');
+    useDemoArtifact({ id: 'actual-id' });
     const manifest = await call('POST', '/api/v1/plugins', {
       marketplace_id: 'demo-plugin',
       expected_version: '2.0.0',
@@ -1221,7 +1314,7 @@ describe('server-v2 /api/v1 plugins', () => {
   it('keeps capability rows for managed base URL overrides', async () => {
     await server?.close();
     vi.stubEnv('KIMI_CODE_PLUGIN_MARKETPLACE_URL', undefined);
-    vi.stubEnv('KIMI_CODE_BASE_URL', 'http://marketplace.test/coding/v1');
+    vi.stubEnv('KIMI_CODE_BASE_URL', services.baseUrl);
     vi.spyOn(KimiOAuthToolkit.prototype, 'tokenProvider').mockReturnValue({
       getAccessToken: async () => 'managed-token',
     });
@@ -1248,7 +1341,7 @@ describe('server-v2 /api/v1 plugins', () => {
     await server?.close();
     catalog.plugins[0]!['version'] = undefined;
     vi.stubEnv('KIMI_CODE_PLUGIN_MARKETPLACE_URL', undefined);
-    vi.stubEnv('KIMI_CODE_BASE_URL', 'http://marketplace.test/coding/v1');
+    vi.stubEnv('KIMI_CODE_BASE_URL', services.baseUrl);
     vi.spyOn(KimiOAuthToolkit.prototype, 'tokenProvider').mockReturnValue({
       getAccessToken: async () => 'managed-token',
     });
@@ -1270,11 +1363,9 @@ describe('server-v2 /api/v1 plugins', () => {
 
   it('derives the default catalog and retries protected artifacts with managed OAuth', async () => {
     await server?.close();
-    catalog.plugins[0]!['source'] = 'http://marketplace.test/artifacts/demo.zip';
-    await useDemoArtifact();
-    artifact!.requireAuth = true;
+    useDemoArtifact({ host: services, requireToken: true });
     vi.stubEnv('KIMI_CODE_PLUGIN_MARKETPLACE_URL', undefined);
-    vi.stubEnv('KIMI_CODE_BASE_URL', 'http://marketplace.test/coding/v1/');
+    vi.stubEnv('KIMI_CODE_BASE_URL', `${services.baseUrl}/`);
     vi.spyOn(KimiOAuthToolkit.prototype, 'tokenProvider').mockReturnValue({
       getAccessToken: async () => 'managed-token',
     });
@@ -1290,15 +1381,11 @@ describe('server-v2 /api/v1 plugins', () => {
 
     const catalogResponse = await call('GET', '/api/v1/plugins/marketplace');
     expect(catalogResponse.body.code).toBe(0);
-    const catalogInit = vi.mocked(globalThis.fetch).mock.calls.find(
-      ([input]) =>
-        (typeof input === 'string' ? input : input instanceof URL ? input.href : input.url) ===
-        DEFAULT_CATALOG_URL,
-    )?.[1];
-    const catalogAuthorization = new Headers(catalogInit?.headers).get('Authorization');
+    expect(catalogRequests().map((request) => request.path)).toEqual(['/coding/v1/plugins/marketplace']);
+    const catalogAuthorization = catalogRequests()[0]?.authorization;
     expect(catalogAuthorization).toBe('Bearer managed-token');
     expect(catalogAuthorization).not.toBe(`Bearer ${bearerToken(server!)}`);
-    expect(catalogRequestHeaders[0]?.get('X-Msh-Device-Id')).toEqual(expect.any(String));
+    expect(headerOf(catalogRequests()[0], 'x-msh-device-id')).toEqual(expect.any(String));
 
     const installed = await call<{ origin: string }>('POST', '/api/v1/plugins', {
       marketplace_id: 'demo-plugin',
@@ -1307,8 +1394,11 @@ describe('server-v2 /api/v1 plugins', () => {
     });
     expect(installed.body.code).toBe(0);
     expect(installed.body.data.origin).toBe('marketplace');
-    expect(artifactAuthorizations).toEqual([undefined, 'Bearer managed-token']);
-    expect(artifactRequestHeaders.map((headers) => headers.get('X-Msh-Device-Id'))).toEqual([
+    expect(archiveRequests(services).map((request) => request.authorization)).toEqual([
+      undefined,
+      'Bearer managed-token',
+    ]);
+    expect(archiveRequests(services).map((request) => request.headers['x-msh-device-id'])).toEqual([
       expect.any(String),
       expect.any(String),
     ]);
@@ -1317,34 +1407,34 @@ describe('server-v2 /api/v1 plugins', () => {
 
   it('strips managed credentials and device identity on cross-origin redirects', async () => {
     await server?.close();
-    catalog.plugins[0]!['source'] = 'http://marketplace.test/artifacts/demo.zip';
-    await useDemoArtifact();
+    const archive = useDemoArtifact({ host: services });
     vi.stubEnv('KIMI_CODE_PLUGIN_MARKETPLACE_URL', undefined);
-    vi.stubEnv('KIMI_CODE_BASE_URL', 'http://marketplace.test/coding/v1/');
+    vi.stubEnv('KIMI_CODE_BASE_URL', `${services.baseUrl}/`);
     vi.spyOn(KimiOAuthToolkit.prototype, 'tokenProvider').mockReturnValue({
       getAccessToken: async () => 'managed-token',
     });
     const currentFetch = globalThis.fetch;
-    const catalogRedirect = 'https://cdn.example.test/catalog.json';
+    const catalogRedirect = cdn.baseUrl + '/plugins/marketplace';
+    cdn.pluginMarketplace(catalog);
     const artifactRedirect = 'https://cdn.example.test/demo.zip';
     const redirectedRequests: Array<{ url: string; headers: Headers }> = [];
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: string | URL, init?: RequestInit) => {
         const url = String(input);
-        if (url === DEFAULT_CATALOG_URL) {
+        if (url === catalogUrl) {
           return new Response(null, { status: 302, headers: { location: catalogRedirect } });
         }
         if (url === catalogRedirect) {
           redirectedRequests.push({ url, headers: new Headers(init?.headers) });
-          return new Response(JSON.stringify(catalog), { status: 200 });
+          return cdn.fetch(input, init);
         }
-        if (artifact !== undefined && url === artifact.source) {
+        if (url === archive.url) {
           return new Response(null, { status: 302, headers: { location: artifactRedirect } });
         }
         if (url === artifactRedirect) {
           redirectedRequests.push({ url, headers: new Headers(init?.headers) });
-          return new Response(artifact!.buffer, { status: 200 });
+          return new Response(Buffer.from(archive.bytes), { status: 200 });
         }
         return currentFetch(input as never, init);
       }),
@@ -1381,24 +1471,23 @@ describe('server-v2 /api/v1 plugins', () => {
 
   it('sanitizes cross-origin redirects after an authenticated artifact retry', async () => {
     await server?.close();
-    catalog.plugins[0]!['source'] = 'http://marketplace.test/artifacts/demo.zip';
-    await useDemoArtifact();
-    artifact!.requireAuth = true;
+    const archive = useDemoArtifact({ host: services });
     vi.stubEnv('KIMI_CODE_PLUGIN_MARKETPLACE_URL', undefined);
-    vi.stubEnv('KIMI_CODE_BASE_URL', 'http://marketplace.test/coding/v1/');
+    vi.stubEnv('KIMI_CODE_BASE_URL', `${services.baseUrl}/`);
     vi.spyOn(KimiOAuthToolkit.prototype, 'tokenProvider').mockReturnValue({
       getAccessToken: async () => 'managed-token',
     });
     const currentFetch = globalThis.fetch;
     const artifactRedirect = 'https://cdn.example.test/authorized-demo.zip';
     const redirectedHeaders: Headers[] = [];
+    const archiveAuthorizations: Array<string | undefined> = [];
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: string | URL, init?: RequestInit) => {
         const url = String(input);
-        if (artifact !== undefined && url === artifact.source) {
+        if (url === archive.url) {
           const authorization = new Headers(init?.headers).get('Authorization') ?? undefined;
-          artifactAuthorizations.push(authorization);
+          archiveAuthorizations.push(authorization);
           if (authorization !== 'Bearer managed-token') {
             return new Response(null, { status: 401 });
           }
@@ -1406,7 +1495,7 @@ describe('server-v2 /api/v1 plugins', () => {
         }
         if (url === artifactRedirect) {
           redirectedHeaders.push(new Headers(init?.headers));
-          return new Response(artifact!.buffer, { status: 200 });
+          return new Response(Buffer.from(archive.bytes), { status: 200 });
         }
         return currentFetch(input as never, init);
       }),
@@ -1428,7 +1517,7 @@ describe('server-v2 /api/v1 plugins', () => {
     });
 
     expect(installed.body.code).toBe(0);
-    expect(artifactAuthorizations).toEqual([undefined, 'Bearer managed-token']);
+    expect(archiveAuthorizations).toEqual([undefined, 'Bearer managed-token']);
     expect(redirectedHeaders).toHaveLength(1);
     for (const headers of redirectedHeaders) {
       expect(headers.get('Authorization')).toBeNull();
@@ -1441,10 +1530,9 @@ describe('server-v2 /api/v1 plugins', () => {
 
   it('does not send managed OAuth to a third-party artifact host after a 401', async () => {
     await server?.close();
-    await useDemoArtifact();
-    artifact!.requireAuth = true;
+    useDemoArtifact({ requireToken: true });
     vi.stubEnv('KIMI_CODE_PLUGIN_MARKETPLACE_URL', undefined);
-    vi.stubEnv('KIMI_CODE_BASE_URL', 'http://marketplace.test/coding/v1');
+    vi.stubEnv('KIMI_CODE_BASE_URL', services.baseUrl);
     vi.spyOn(KimiOAuthToolkit.prototype, 'tokenProvider').mockReturnValue({
       getAccessToken: async () => 'managed-token',
     });
@@ -1466,25 +1554,25 @@ describe('server-v2 /api/v1 plugins', () => {
 
     expect(installed.body.code).toBe(40001);
     expect(installed.body.msg).toContain('HTTP 401');
-    expect(artifactAuthorizations).toEqual([undefined]);
-    expect(artifactRequestHeaders[0]?.get('X-Msh-Device-Id')).toBeNull();
+    expect(archiveRequests().map((request) => request.authorization)).toEqual([undefined]);
+    expect(headerOf(archiveRequests()[0], 'x-msh-device-id')).toBeNull();
   });
 
   it('does not retry managed OAuth when a codegw artifact redirects to a third-party origin', async () => {
     await server?.close();
-    catalog.plugins[0]!['source'] = 'http://marketplace.test/artifacts/demo.zip';
-    await useDemoArtifact();
+    const archive = useDemoArtifact({ host: services });
     vi.stubEnv('KIMI_CODE_PLUGIN_MARKETPLACE_URL', undefined);
-    vi.stubEnv('KIMI_CODE_BASE_URL', 'http://marketplace.test/coding/v1');
+    vi.stubEnv('KIMI_CODE_BASE_URL', services.baseUrl);
     vi.spyOn(KimiOAuthToolkit.prototype, 'tokenProvider').mockReturnValue({
       getAccessToken: async () => 'managed-token',
     });
     const currentFetch = globalThis.fetch;
+    const archiveAuthorizations: Array<string | undefined> = [];
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: string | URL, init?: RequestInit) => {
-        if (String(input) === artifact!.source) {
-          artifactAuthorizations.push(new Headers(init?.headers).get('Authorization') ?? undefined);
+        if (String(input) === archive.url) {
+          archiveAuthorizations.push(new Headers(init?.headers).get('Authorization') ?? undefined);
           const response = new Response(null, { status: 401 });
           Object.defineProperty(response, 'url', {
             value: 'https://cdn.example.test/redirected-demo.zip',
@@ -1512,7 +1600,7 @@ describe('server-v2 /api/v1 plugins', () => {
 
     expect(installed.body.code).toBe(40001);
     expect(installed.body.msg).toContain('HTTP 401');
-    expect(artifactAuthorizations).toEqual([undefined]);
+    expect(archiveAuthorizations).toEqual([undefined]);
   });
 
   it('uses the global region profile and matching OAuth ref for a fresh global home', async () => {
@@ -1528,6 +1616,14 @@ describe('server-v2 /api/v1 plugins', () => {
     const tokenProvider = vi.spyOn(KimiOAuthToolkit.prototype, 'tokenProvider').mockReturnValue({
       getAccessToken: async () => 'managed-token',
     });
+    const currentFetch = globalThis.fetch;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        if (fetchInputUrl(input) === GLOBAL_CATALOG_URL) return services.fetch(input, init);
+        return currentFetch(input, init);
+      }),
+    );
     server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,
       host: '127.0.0.1',
@@ -1544,6 +1640,7 @@ describe('server-v2 /api/v1 plugins', () => {
     expect(
       vi.mocked(globalThis.fetch).mock.calls.some(([input]) => fetchInputUrl(input) === GLOBAL_CATALOG_URL),
     ).toBe(true);
+    expect(catalogRequests().map((request) => request.authorization)).toEqual(['Bearer managed-token']);
     expect(tokenProvider).toHaveBeenCalledWith(
       KIMI_CODE_PROVIDER_NAME,
       resolveKimiCodeOAuthRef({ baseUrl: KIMI_REGION_PROFILES.global.baseUrl }),
@@ -1591,9 +1688,7 @@ describe('server-v2 /api/v1 plugins', () => {
       'fetch',
       vi.fn(async (input: string | URL, init?: RequestInit) => {
         const url = String(input);
-        if (url === providerCatalogUrl || url === envCatalogUrl) {
-          return new Response(JSON.stringify(catalog), { status: 200 });
-        }
+        if (url === providerCatalogUrl || url === envCatalogUrl) return services.fetch(input, init);
         return currentFetch(input as never, init);
       }),
     );
@@ -1643,7 +1738,7 @@ describe('server-v2 /api/v1 plugins', () => {
     const emptyHome = await mkdtemp(join(tmpdir(), 'kimi-empty-plugin-home-'));
     createdDirs.push(emptyHome);
     vi.stubEnv('KIMI_CODE_PLUGIN_MARKETPLACE_URL', undefined);
-    vi.stubEnv('KIMI_CODE_BASE_URL', 'http://marketplace.test/coding/v1');
+    vi.stubEnv('KIMI_CODE_BASE_URL', services.baseUrl);
     server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,
       host: '127.0.0.1',
@@ -1658,18 +1753,13 @@ describe('server-v2 /api/v1 plugins', () => {
 
     expect(result.body.code).toBe(0);
     expect(result.body.data.entries.length).toBeGreaterThan(0);
-    const catalogInit = vi.mocked(globalThis.fetch).mock.calls.find(
-      ([input]) =>
-        (typeof input === 'string' ? input : input instanceof URL ? input.href : input.url) ===
-        DEFAULT_CATALOG_URL,
-    )?.[1];
-    expect(new Headers(catalogInit?.headers).get('Authorization')).toBeNull();
+    expect(catalogRequests().map((request) => request.authorization)).toEqual([undefined]);
   });
 
   it('does not hide rejected managed credentials as anonymous catalog access', async () => {
     await server?.close();
     vi.stubEnv('KIMI_CODE_PLUGIN_MARKETPLACE_URL', undefined);
-    vi.stubEnv('KIMI_CODE_BASE_URL', 'http://marketplace.test/coding/v1');
+    vi.stubEnv('KIMI_CODE_BASE_URL', services.baseUrl);
     const failure = new OAuthUnauthorizedError(
       'Stored token for "kimi-code" was rejected; re-login required.',
     );
@@ -1692,30 +1782,17 @@ describe('server-v2 /api/v1 plugins', () => {
 
     expect(result.body.code).toBe(50001);
     expect(result.body.msg).toContain('re-login required');
-    expect(
-      vi.mocked(globalThis.fetch).mock.calls.filter(
-        ([input]) =>
-          (typeof input === 'string' ? input : input instanceof URL ? input.href : input.url) ===
-          DEFAULT_CATALOG_URL,
-      ),
-    ).toEqual([]);
+    expect(catalogRequests()).toEqual([]);
   });
 
   it('does not retry a real catalog HTTP 401 anonymously', async () => {
     await server?.close();
     vi.stubEnv('KIMI_CODE_PLUGIN_MARKETPLACE_URL', undefined);
-    vi.stubEnv('KIMI_CODE_BASE_URL', 'http://marketplace.test/coding/v1');
+    vi.stubEnv('KIMI_CODE_BASE_URL', services.baseUrl);
     vi.spyOn(KimiOAuthToolkit.prototype, 'tokenProvider').mockReturnValue({
       getAccessToken: async () => 'managed-token',
     });
-    const currentFetch = globalThis.fetch;
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: string | URL, init?: RequestInit) => {
-        if (String(input) === DEFAULT_CATALOG_URL) return new Response(null, { status: 401 });
-        return currentFetch(input as never, init);
-      }),
-    );
+    services.pluginMarketplace(serviceError(401, 'unauthorized'));
     server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,
       host: '127.0.0.1',
@@ -1730,19 +1807,13 @@ describe('server-v2 /api/v1 plugins', () => {
 
     expect(result.body.code).toBe(50001);
     expect(result.body.msg).toContain('HTTP 401');
-    expect(
-      vi.mocked(globalThis.fetch).mock.calls.filter(
-        ([input]) =>
-          (typeof input === 'string' ? input : input instanceof URL ? input.href : input.url) ===
-          DEFAULT_CATALOG_URL,
-      ),
-    ).toHaveLength(1);
+    expect(catalogRequests()).toHaveLength(1);
   });
 
   it('does not fall back to the source checkout when the default catalog fails', async () => {
     await server?.close();
     vi.stubEnv('KIMI_CODE_PLUGIN_MARKETPLACE_URL', undefined);
-    vi.stubEnv('KIMI_CODE_BASE_URL', 'http://marketplace.test/coding/v1');
+    vi.stubEnv('KIMI_CODE_BASE_URL', services.baseUrl);
     vi.spyOn(KimiOAuthToolkit.prototype, 'tokenProvider').mockReturnValue({
       getAccessToken: async () => 'managed-token',
     });
@@ -1750,7 +1821,7 @@ describe('server-v2 /api/v1 plugins', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: string | URL, init?: RequestInit) => {
-        if (String(input) === DEFAULT_CATALOG_URL) throw new Error('offline');
+        if (String(input) === catalogUrl) throw new Error('offline');
         return currentFetch(input as never, init);
       }),
     );
@@ -1803,5 +1874,337 @@ describe('server-v2 /api/v1 plugins', () => {
       }),
     ]);
     await call('POST', '/api/v1/plugins/legacy-plugin:remove');
+  });
+
+  it('installs a GitLab monorepo subdirectory plugin over /api/v1/plugins and offers its skill in a real session turn', async () => {
+    const repoRoot = await mkdtemp(join(tmpdir(), 'kap-git-subdir-'));
+    const bareRepo = join(repoRoot, 'acme', 'team', 'plugins.git');
+    const workRepo = join(repoRoot, 'work');
+    const workDir = join(repoRoot, 'session-workspace');
+    await mkdir(bareRepo, { recursive: true });
+    await mkdir(join(workRepo, 'packages', 'acme-git-plugin', 'skills', 'board-v2-skill'), {
+      recursive: true,
+    });
+    await mkdir(workDir, { recursive: true });
+
+    const gitEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
+    execFileSync('git', ['init', '--bare', '--initial-branch=main'], { cwd: bareRepo, env: gitEnv });
+    execFileSync('git', ['init', '-b', 'feat/board/v2'], { cwd: workRepo, env: gitEnv });
+    execFileSync('git', ['remote', 'add', 'origin', bareRepo], { cwd: workRepo, env: gitEnv });
+    await writeFile(
+      join(workRepo, 'packages', 'acme-git-plugin', 'kimi.plugin.json'),
+      JSON.stringify({
+        name: 'acme-git-plugin',
+        version: '1.3.0',
+        description: 'Git subdir plugin',
+        skills: ['./skills'],
+      }),
+      'utf8',
+    );
+    await writeFile(
+      join(workRepo, 'packages', 'acme-git-plugin', 'skills', 'board-v2-skill', 'SKILL.md'),
+      '---\nname: board-v2-skill\ndescription: UniqueGitLabMonorepoSubdirSkill\n---\n\nSkill body.',
+      'utf8',
+    );
+    execFileSync('git', ['add', '.'], { cwd: workRepo, env: gitEnv });
+    execFileSync(
+      'git',
+      ['-c', 'user.name=Bot', '-c', 'user.email=bot@example.com', '-c', 'commit.gpgsign=false', 'commit', '-m', 'init'],
+      { cwd: workRepo, env: gitEnv },
+    );
+    execFileSync('git', ['push', 'origin', 'feat/board/v2'], { cwd: workRepo, env: gitEnv });
+
+    const gitExecPath = execFileSync('git', ['--exec-path'], { encoding: 'utf8' }).trim();
+    const backendBin = join(gitExecPath, 'git-http-backend');
+    const gitHttp = await startHttpFixture((req, res) => {
+      const parsed = new URL(req.url ?? '/', 'http://127.0.0.1');
+      const child = spawn(backendBin, [], {
+        env: {
+          ...process.env,
+          GIT_PROJECT_ROOT: repoRoot,
+          GIT_HTTP_EXPORT_ALL: '1',
+          PATH_INFO: decodeURIComponent(parsed.pathname),
+          QUERY_STRING: parsed.search.slice(1),
+          REQUEST_METHOD: req.method ?? 'GET',
+          CONTENT_TYPE: req.headers['content-type'] ?? '',
+          CONTENT_LENGTH: req.headers['content-length'] ?? '',
+          REMOTE_ADDR: '127.0.0.1',
+        },
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      req.pipe(child.stdin);
+      const chunks: Buffer[] = [];
+      child.stdout.on('data', (chunk: Buffer) => chunks.push(chunk));
+      child.on('close', () => {
+        const output = Buffer.concat(chunks);
+        const crlf = output.indexOf('\r\n\r\n');
+        const lf = output.indexOf('\n\n');
+        const useCrlf = crlf !== -1 && (lf === -1 || crlf < lf);
+        const sep = useCrlf ? crlf : lf;
+        const sepLen = useCrlf ? 4 : 2;
+        const headers: Record<string, string> = {};
+        let statusCode = 200;
+        for (const line of output.subarray(0, sep).toString('utf8').split(/\r?\n/)) {
+          const colon = line.indexOf(':');
+          if (colon === -1) continue;
+          const key = line.slice(0, colon).trim();
+          const value = line.slice(colon + 1).trim();
+          if (key.toLowerCase() === 'status') statusCode = Number.parseInt(value, 10) || 200;
+          else headers[key] = value;
+        }
+        res.writeHead(statusCode, headers);
+        res.end(output.subarray(sep + sepLen));
+      });
+    });
+
+    const model = await startFakeModel();
+    model.script(say('Plugin skill received.'));
+    const sessionHome = await mkdtemp(join(tmpdir(), 'kap-git-session-home-'));
+    await writeFile(
+      join(sessionHome, 'config.toml'),
+      [
+        'default_model = "testkit"',
+        '[providers.testkit]',
+        'type = "kimi"',
+        `base_url = "${model.baseUrl}"`,
+        'api_key = "sk-testkit"',
+        '[models.testkit]',
+        'provider = "testkit"',
+        'model = "testkit-model"',
+        'max_context_size = 262144',
+      ].join('\n'),
+      'utf8',
+    );
+    const sessionServer = await startServer({
+      hostIdentity: TEST_HOST_IDENTITY,
+      host: '127.0.0.1',
+      port: 0,
+      homeDir: sessionHome,
+      logLevel: 'silent',
+    });
+    const sessionBase = `http://127.0.0.1:${sessionServer.port}`;
+    const sessionHeaders = {
+      ...authHeaders(sessionServer),
+      'content-type': 'application/json',
+    };
+
+    const gitlabSource = `${gitHttp.origin}/acme/team/plugins/-/tree/feat/board/v2/packages/acme-git-plugin`;
+    try {
+      const installResp = (await fetch(`${sessionBase}/api/v1/plugins`, {
+        method: 'POST',
+        headers: sessionHeaders,
+        body: JSON.stringify({ source: gitlabSource }),
+      }).then((r) => r.json())) as Envelope<{
+        id: string;
+        version?: string;
+        source: string;
+        origin: string;
+        skill_count: number;
+      }>;
+      expect(installResp.code).toBe(0);
+      expect(installResp.data).toMatchObject({
+        id: 'acme-git-plugin',
+        version: '1.3.0',
+        source: 'git',
+        origin: 'custom',
+        skill_count: 1,
+      });
+
+      const createdSession = (await fetch(`${sessionBase}/api/v1/sessions`, {
+        method: 'POST',
+        headers: sessionHeaders,
+        body: JSON.stringify({ cwd: workDir }),
+      }).then((r) => r.json())) as Envelope<{ id: string }>;
+      expect(createdSession.code).toBe(0);
+      const sessionId = createdSession.data.id;
+      expect(sessionId).toBeDefined();
+
+      const promptResp = (await fetch(
+        `${sessionBase}/api/v1/sessions/${sessionId}/prompts/p1`,
+        {
+          method: 'PUT',
+          headers: sessionHeaders,
+          body: JSON.stringify({ content: [{ type: 'text', text: 'hello' }] }),
+        },
+      ).then((r) => r.json())) as Envelope<unknown>;
+      expect(promptResp.code).toBe(0);
+
+      await fetch(`${sessionBase}/api/v1/sessions/${sessionId}:wait?timeout_ms=15000`, {
+        method: 'POST',
+        headers: sessionHeaders,
+        body: JSON.stringify({}),
+      });
+
+      const llmRequests = model.requests('main');
+      expect(llmRequests).toHaveLength(1);
+      const requestDump = JSON.stringify(llmRequests[0]);
+      expect(requestDump).toContain('acme-git-plugin:board-v2-skill');
+      expect(requestDump).toContain('UniqueGitLabMonorepoSubdirSkill');
+      model.verify();
+    } finally {
+      await sessionServer.close();
+      await model.close();
+      await gitHttp.close();
+      await rm(sessionHome, { recursive: true, force: true });
+      await rm(repoRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('merges approved plugin-declared custom marketplaces without letting a failing source break the catalog', async () => {
+    const teamCatalog = await startKimiServices();
+    const downCatalog = await startKimiServices();
+    teamCatalog.pluginMarketplace({
+      plugins: [
+        {
+          name: 'acme-notes',
+          displayName: 'Acme Notes',
+          locale: { 'zh-CN': { displayName: 'Acme 笔记' } },
+          description: 'Team notes',
+          version: '1.2.0',
+          zipUrl: './packages/acme-notes-1.2.0.zip',
+          iconUrl: 'javascript:alert(1)',
+        },
+        { id: 'acme-git', source: 'git@git.example.com:team/acme-git.git#main' },
+        { id: 'evil-local', source: '/tmp/evil-plugin' },
+        { id: 'evil-file', zipUrl: 'file:///tmp/evil.zip' },
+        { id: 'evil-unc', source: '\\\\attacker\\share\\plugin' },
+        { id: 'evil-creds', source: 'https://user:secret@plugins.example.com/x.zip' },
+        { id: '../escape', source: 'https://plugins.example.com/x.zip' },
+      ],
+    });
+    downCatalog.pluginMarketplace(serviceError(503));
+    const teamCatalogUrl = `${teamCatalog.baseUrl}/plugins/marketplace`;
+    const catalogFetches = () =>
+      teamCatalog.requests('plugin-marketplace').length + downCatalog.requests('plugin-marketplace').length;
+    const pluginDir = await mkdtemp(join(tmpdir(), 'kimi-test-plugin-acme-catalog-'));
+    createdDirs.push(pluginDir);
+    await writeFile(
+      join(pluginDir, 'kimi.plugin.json'),
+      JSON.stringify({
+        name: 'acme-catalog',
+        version: '1.0.0',
+        marketplaces: [
+          { id: 'acme-internal', title: 'Acme Internal', url: teamCatalogUrl },
+          { id: 'acme-down', title: 'Acme Down', url: `${downCatalog.baseUrl}/plugins/marketplace` },
+        ],
+        permissions: { scopes: ['plugins:manage'] },
+      }),
+    );
+    const listCustom = async (query = '') => {
+      const result = await call<{
+        entries: Array<{ id: string }>;
+        custom_marketplaces?: Array<{
+          id: string;
+          plugin_id: string;
+          title: string;
+          error?: string;
+          entries: Array<{ id: string; display_name: string; install_source: string; icon_url?: string }>;
+        }>;
+      }>('GET', `/api/v1/plugins/marketplace${query}`);
+      expect(result.body.code).toBe(0);
+      expect(result.body.data.entries.some((entry) => entry.id === 'demo-plugin')).toBe(true);
+      return result.body.data.custom_marketplaces;
+    };
+    const putGovernance = async (body: Record<string, unknown>) => {
+      const res = await fetch(`${base}/api/v1/plugins/acme-catalog/governance`, {
+        method: 'PUT',
+        headers: authHeaders(server as RunningServer, { 'content-type': 'application/json' }),
+        body: JSON.stringify(body),
+      });
+      expect(res.status).toBe(200);
+    };
+
+    try {
+      expect(
+        (
+          await call('POST', '/api/v1/config', { experimental: { cli: { ui_plugins: true } } })
+        ).body.code,
+      ).toBe(0);
+      expect((await call('POST', '/api/v1/plugins', { source: pluginDir })).body.code).toBe(0);
+      expect(await listCustom()).toBeUndefined();
+      expect(catalogFetches()).toBe(0);
+
+      await putGovernance({ approve_permissions: true });
+      const approved = await listCustom('?locale=zh-CN');
+      expect(approved?.map((m) => [m.id, m.plugin_id, m.title])).toEqual([
+        ['acme-internal', 'acme-catalog', 'Acme Internal'],
+        ['acme-down', 'acme-catalog', 'Acme Down'],
+      ]);
+      expect(approved?.[0]?.error).toBeUndefined();
+      expect(approved?.[0]?.entries).toEqual([
+        {
+          id: 'acme-notes',
+          display_name: 'Acme 笔记',
+          short_description: 'Team notes',
+          long_description: 'Team notes',
+          version: '1.2.0',
+          install_source: new URL('./packages/acme-notes-1.2.0.zip', teamCatalogUrl).href,
+        },
+        {
+          id: 'acme-git',
+          display_name: 'acme-git',
+          install_source: 'git@git.example.com:team/acme-git.git#main',
+        },
+      ]);
+      expect(approved?.[1]).toMatchObject({ entries: [], error: 'HTTP 503' });
+
+      const fetchesAfterApproval = catalogFetches();
+      expect(fetchesAfterApproval).toBe(2);
+      await putGovernance({ disabled_capabilities: ['marketplaces'] });
+      expect(await listCustom()).toBeUndefined();
+      await putGovernance({ disabled_capabilities: [] });
+
+      expect((await call('POST', '/api/v1/plugins/acme-catalog:disable')).body.code).toBe(0);
+      expect(await listCustom()).toBeUndefined();
+      expect(catalogFetches()).toBe(fetchesAfterApproval);
+
+      expect((await call('POST', '/api/v1/plugins/acme-catalog:enable')).body.code).toBe(0);
+      services.pluginMarketplace(serviceError(503));
+      const publicCatalogRequestsBefore = catalogRequests().length;
+      const standalone = await call<{
+        custom_marketplaces: Array<{ id: string; plugin_id: string; title: string; error?: string }>;
+      }>('GET', '/api/v1/plugins/custom-marketplaces?locale=zh-CN');
+      expect(standalone.body.code).toBe(0);
+      expect(catalogRequests().length).toBe(publicCatalogRequestsBefore);
+      expect(standalone.body.data.custom_marketplaces.map((m) => [m.id, m.plugin_id, m.title])).toEqual([
+        ['acme-internal', 'acme-catalog', 'Acme Internal'],
+        ['acme-down', 'acme-catalog', 'Acme Down'],
+      ]);
+    } finally {
+      await call('POST', '/api/v1/plugins/acme-catalog:remove');
+      await call('POST', '/api/v1/config', { experimental: { cli: { ui_plugins: false } } });
+      await teamCatalog.close();
+      await downCatalog.close();
+    }
+  });
+});
+
+describe('isVisibleMarketplaceCapability', () => {
+  const descriptor = (
+    overrides: Partial<Parameters<typeof isVisibleMarketplaceCapability>[0]>,
+  ): Parameters<typeof isVisibleMarketplaceCapability>[0] => ({
+    id: 'kimi-cu',
+    pluginId: 'kimi-cu',
+    displayName: 'Kimi Computer Use',
+    description: 'macOS GUI automation',
+    supported: true,
+    ...overrides,
+  });
+
+  it('lists supported capabilities and macOS CU below the minimum version, but hides other unsupported platforms', () => {
+    expect(isVisibleMarketplaceCapability(descriptor({}), 'kimi-cu', 'kimi-cu')).toBe(true);
+    expect(
+      isVisibleMarketplaceCapability(
+        descriptor({ supported: false, unsupportedReason: { code: 'macos-version', minVersion: '14.0' } }),
+        'kimi-cu',
+        'kimi-cu',
+      ),
+    ).toBe(true);
+    for (const unsupportedReason of [{ code: 'macos' }, { code: 'windows-x64' }, { code: 'platform' }] as const) {
+      expect(
+        isVisibleMarketplaceCapability(descriptor({ supported: false, unsupportedReason }), 'kimi-cu', 'kimi-cu'),
+      ).toBe(false);
+    }
+    expect(isVisibleMarketplaceCapability(descriptor({}), 'kimi-cu', 'kimi-cu-win')).toBe(false);
   });
 });

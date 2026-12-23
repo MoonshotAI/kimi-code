@@ -1,4 +1,5 @@
 vi.mock('../../../src/main/browser/browser-overlay', () => ({ attachBrowserOverlayWindow: vi.fn() }));
+vi.mock('../../../src/main/browser/browser-toast', () => ({ attachBrowserToastWindow: vi.fn() }));
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 
 import {
@@ -90,16 +91,19 @@ const mocks = vi.hoisted(() => ({
   isLinuxNativeTitleBar: vi.fn(() => false),
   attachBrowserWindow: vi.fn(),
   attachBrowserOverlayWindow: vi.fn(),
+  attachBrowserToastWindow: vi.fn(),
   logInfo: vi.fn(),
   logStartup: vi.fn(),
   startupListeners: [] as Array<(entry: { step: string }) => void>,
   nativeThemeOn: vi.fn(),
   attachWindowDiagnostics: vi.fn(),
   attachWhiteScreenWatchdog: vi.fn(),
+  appOn: vi.fn(),
   markCleanExit: vi.fn(),
   windows: [] as unknown[],
   focusedWebContents: null as unknown,
   browserOccluded: false,
+  browserOcclusionCapturingFocus: false,
   windowFocused: false,
   contentBounds: { x: 0, y: 0, width: 1280, height: 832 },
 }));
@@ -150,6 +154,7 @@ vi.mock('electron', () => {
     loadURL = vi.fn(async (_url: string) => undefined);
     navigationHistory = { clear: vi.fn() };
     reload = vi.fn();
+    forcefullyCrashRenderer = vi.fn();
     executeJavaScript(): Promise<unknown> {
       return Promise.resolve(1);
     }
@@ -231,7 +236,7 @@ vi.mock('electron', () => {
       getPath: () => '/tmp/kimi-window-test',
       getAppPath: () => '/tmp/kimi-window-test/app',
       getVersion: () => '1.0.1',
-      on: vi.fn(),
+      on: mocks.appOn,
     },
     BaseWindow: FakeBaseWindow,
     BrowserWindow: { fromWebContents: vi.fn(() => null) },
@@ -276,10 +281,17 @@ vi.mock('../../../src/main/app/ui-state', () => ({
   isLinuxNativeTitleBar: mocks.isLinuxNativeTitleBar,
 }));
 vi.mock('../../../src/main/diagnostics/track', () => ({ trackDesktopEvent: mocks.trackDesktopEvent, trySendDesktopEvent: vi.fn() }));
-vi.mock('../../../src/main/browser/browser-view', () => ({ attachBrowserWindow: mocks.attachBrowserWindow, isBrowserOccluded: () => mocks.browserOccluded }));
+vi.mock('../../../src/main/browser/browser-view', () => ({
+  attachBrowserWindow: mocks.attachBrowserWindow,
+  isBrowserOccluded: () => mocks.browserOccluded,
+  isBrowserOcclusionCapturingFocus: () => mocks.browserOcclusionCapturingFocus,
+}));
 vi.mock('../../../src/main/shell/terminal-menu-focus', () => ({ setTerminalMenuFocus: vi.fn(), getTerminalMenuFocus: vi.fn(() => false) }));
 vi.mock('../../../src/main/browser/browser-overlay', () => ({
   attachBrowserOverlayWindow: mocks.attachBrowserOverlayWindow,
+}));
+vi.mock('../../../src/main/browser/browser-toast', () => ({
+  attachBrowserToastWindow: mocks.attachBrowserToastWindow,
 }));
 
 describe('isAppRendererUrl', () => {
@@ -1009,6 +1021,112 @@ describe('window lifecycle telemetry', () => {
     });
     expect(() => sendToRenderer(IPC.quitConfirmCancel, 1)).not.toThrow();
   });
+
+  it('tracks renderer unresponsiveness until it responds, navigates or crashes', async () => {
+    const { showMainWindow, isRendererUnresponsive, onRendererUnresponsive } = await import('../../../src/main/window/main-window');
+    showMainWindow();
+    const win = lastWindow() as unknown as { webContents: { emit(event: string, ...args: unknown[]): void } };
+    const onHang = vi.fn();
+    const off = onRendererUnresponsive(onHang);
+
+    expect(isRendererUnresponsive()).toBe(false);
+    win.webContents.emit('unresponsive');
+    win.webContents.emit('unresponsive');
+    expect(isRendererUnresponsive()).toBe(true);
+    expect(onHang).toHaveBeenCalledOnce();
+
+    win.webContents.emit('responsive');
+    expect(isRendererUnresponsive()).toBe(false);
+
+    win.webContents.emit('unresponsive');
+    expect(onHang).toHaveBeenCalledTimes(2);
+    win.webContents.emit('did-start-navigation', { url: 'app://renderer/index.html', isMainFrame: true, isSameDocument: false });
+    expect(isRendererUnresponsive()).toBe(false);
+
+    win.webContents.emit('unresponsive');
+    win.webContents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: -1 });
+    expect(isRendererUnresponsive()).toBe(false);
+    off();
+  });
+
+  it('still notifies unresponsive listeners after before-quit starts waiting for confirmation', async () => {
+    const { showMainWindow, isRendererUnresponsive, isMarkedQuitting, onRendererUnresponsive } = await import('../../../src/main/window/main-window');
+    showMainWindow();
+    const win = lastWindow() as unknown as { webContents: { emit(event: string, ...args: unknown[]): void } };
+    const beforeQuit = mocks.appOn.mock.calls.find(([event]) => event === 'before-quit')?.[1] as (() => void) | undefined;
+    expect(beforeQuit).toBeTypeOf('function');
+    beforeQuit!();
+    expect(isMarkedQuitting()).toBe(true);
+
+    const onHang = vi.fn();
+    const off = onRendererUnresponsive(onHang);
+    win.webContents.emit('unresponsive');
+    expect(isRendererUnresponsive()).toBe(true);
+    expect(onHang).toHaveBeenCalledOnce();
+    off();
+  });
+
+  it('shows and reloads the main window on manual reload even while the renderer is hung', async () => {
+    const { showMainWindow, reloadMainWindow, isRendererUnresponsive } = await import('../../../src/main/window/main-window');
+    showMainWindow();
+    const win = lastWindow() as unknown as {
+      show: ReturnType<typeof vi.fn>;
+      focus: ReturnType<typeof vi.fn>;
+      webContents: { emit(event: string, ...args: unknown[]): void; reload: ReturnType<typeof vi.fn> };
+    };
+    win.webContents.emit('unresponsive');
+    expect(isRendererUnresponsive()).toBe(true);
+    win.show.mockClear();
+    win.webContents.reload.mockClear();
+
+    reloadMainWindow();
+    expect(win.show).toHaveBeenCalledOnce();
+    expect(win.webContents.reload).toHaveBeenCalledOnce();
+  });
+
+  it('replaces a hung renderer process on manual reload without scheduling a duplicate crash recovery reload', async () => {
+    const { showMainWindow, reloadMainWindow, isRendererUnresponsive } = await import('../../../src/main/window/main-window');
+    showMainWindow();
+    const win = lastWindow() as unknown as {
+      webContents: {
+        emit(event: string, ...args: unknown[]): void;
+        reload: ReturnType<typeof vi.fn>;
+        forcefullyCrashRenderer: ReturnType<typeof vi.fn>;
+      };
+    };
+    vi.useFakeTimers();
+    try {
+      reloadMainWindow();
+      expect(win.webContents.forcefullyCrashRenderer).not.toHaveBeenCalled();
+      expect(win.webContents.reload).toHaveBeenCalledTimes(1);
+
+      win.webContents.emit('unresponsive');
+      expect(isRendererUnresponsive()).toBe(true);
+      win.webContents.forcefullyCrashRenderer.mockImplementation(() => {
+        win.webContents.emit('render-process-gone', {}, { reason: 'killed', exitCode: 1 });
+      });
+      win.webContents.reload.mockClear();
+
+      reloadMainWindow();
+      expect(win.webContents.forcefullyCrashRenderer).toHaveBeenCalledOnce();
+      expect(win.webContents.reload).toHaveBeenCalledTimes(1);
+      expect(win.webContents.forcefullyCrashRenderer.mock.invocationCallOrder[0]).toBeLessThan(
+        win.webContents.reload.mock.invocationCallOrder[0]!,
+      );
+
+      vi.advanceTimersByTime(5_000);
+      expect(win.webContents.reload).toHaveBeenCalledTimes(1);
+
+      win.webContents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: -1 });
+      vi.advanceTimersByTime(5_000);
+      expect(win.webContents.reload).toHaveBeenCalledTimes(2);
+      win.webContents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: -1 });
+      vi.advanceTimersByTime(5_000);
+      expect(win.webContents.reload).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('fullscreen state sync', () => {
@@ -1241,6 +1359,7 @@ describe('main window host view', () => {
     mocks.windows.length = 0;
     mocks.focusedWebContents = null;
     mocks.browserOccluded = false;
+    mocks.browserOcclusionCapturingFocus = false;
     mocks.windowFocused = false;
     mocks.contentBounds = { x: 0, y: 0, width: 1280, height: 832 };
     Object.defineProperty(process, 'resourcesPath', { value: '/tmp/kimi-window-test/resources', configurable: true });
@@ -1351,6 +1470,10 @@ describe('main window host view', () => {
     win.emit('focus');
     expect(win.hostView.webContents.focus).toHaveBeenCalledTimes(1);
     mocks.browserOccluded = true;
+    mocks.browserOcclusionCapturingFocus = false;
+    win.emit('focus');
+    expect(win.hostView.webContents.focus).toHaveBeenCalledTimes(1);
+    mocks.browserOcclusionCapturingFocus = true;
     win.emit('focus');
     expect(win.hostView.webContents.focus).toHaveBeenCalledTimes(2);
   });

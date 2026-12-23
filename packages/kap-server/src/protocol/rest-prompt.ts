@@ -1,15 +1,15 @@
 import { z } from 'zod';
 
-import { isoDateTimeSchema } from '@moonshot-ai/agent-core-v2/_base/utils/isoDateTime';
+import { isoDateTimeSchema } from './primitives';
 import { messageContentSchema } from './message';
 import { creationOnlyProfileSchema } from './session';
 import {
   promptPermissionModeSchema,
   promptThinkingSchema,
-} from '@moonshot-ai/agent-core-v2/app/sessionLegacy/sessionProtocol';
+} from './session-profile';
 
 export { promptPermissionModeSchema, promptThinkingSchema };
-export type { PromptPermissionMode, PromptThinking } from '@moonshot-ai/agent-core-v2/app/sessionLegacy/sessionProtocol';
+export type { PromptPermissionMode, PromptThinking } from './session-profile';
 
 export const promptSkillActivationSchema = z.object({
   name: z.string().min(1),
@@ -18,7 +18,9 @@ export const promptSkillActivationSchema = z.object({
 });
 export type PromptSkillActivation = z.infer<typeof promptSkillActivationSchema>;
 
-export const promptSubmissionSchema = z.object({
+export const promptIdSchema = z.string().min(1).max(128).regex(/^[A-Za-z0-9_-]+$/);
+
+const promptSubmissionFields = {
   content: z.array(messageContentSchema).min(1),
   metadata: z.record(z.string(), z.unknown()).optional(),
   agent_id: z.string().min(1).optional(),
@@ -31,10 +33,26 @@ export const promptSubmissionSchema = z.object({
   goal_objective: z.string().optional().meta({ deprecated: true }),
   goal_control: z.enum(['pause', 'resume', 'cancel']).optional().meta({ deprecated: true }),
   disabled_tools: z.array(z.string()).optional(),
-  prompt_id: z.string().min(1).optional(),
   skills: z.array(promptSkillActivationSchema).min(1).optional(),
+};
+
+export const promptSubmissionSchema = z.object({
+  ...promptSubmissionFields,
+  delivery: z.enum(['queue', 'steer']).optional(),
 });
 export type PromptSubmission = z.infer<typeof promptSubmissionSchema>;
+
+export const legacyPromptSubmissionSchema = z.object({
+  ...promptSubmissionFields,
+  prompt_id: z.string().min(1).optional(),
+});
+export type LegacyPromptSubmission = z.infer<typeof legacyPromptSubmissionSchema>;
+
+export const steerSubmissionSchema = z.object({
+  ...promptSubmissionFields,
+  prompt_id: z.string().min(1).optional(),
+});
+export type SteerSubmission = z.infer<typeof steerSubmissionSchema>;
 
 export const promptStatusSchema = z.enum(['running', 'queued', 'blocked', 'failed']);
 export type PromptStatus = z.infer<typeof promptStatusSchema>;
@@ -55,8 +73,18 @@ export const promptListResponseSchema = z.object({
 });
 export type PromptListResponse = z.infer<typeof promptListResponseSchema>;
 
-export const promptSubmitResultSchema = promptItemSchema;
+export const promptSubmitResultSchema = promptItemSchema.extend({
+  status: z.literal('queued').optional(),
+  accepted_as: z.enum(['turn', 'steer', 'queue']).optional(),
+  submitted: z.boolean(),
+  aborted: z.literal(true).optional(),
+});
 export type PromptSubmitResult = z.infer<typeof promptSubmitResultSchema>;
+
+export const queueMoveRequestSchema = z.object({
+  before_prompt_id: z.string().min(1).optional(),
+});
+export type QueueMoveRequest = z.infer<typeof queueMoveRequestSchema>;
 
 export const promptSteerRequestSchema = z.object({
   prompt_ids: z.array(z.string().min(1)).min(1),

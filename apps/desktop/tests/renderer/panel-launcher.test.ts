@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { panelLauncherItems, panelLauncherShortcutKeys } from '../../src/renderer/lib/panelLauncher';
+import { isRightPanelAction, panelLauncherItems, panelLauncherShortcutKeys } from '../../src/renderer/lib/panelLauncher';
 import {
   resetAllShortcutBindings,
   setShortcutBinding,
 } from '../../src/renderer/composables/useShortcuts';
-import { setTraceEnabled } from '@moonshot-ai/app-client/trace';
-import { formatShortcutText } from '@moonshot-ai/app-core/lib';
+import { setDebugModeEnabled } from '../../src/renderer/client/lib/trace';
+import { formatShortcutText } from '../../src/renderer/core/lib';
 
 function stubPlatform(platform: string): void {
   vi.stubGlobal('navigator', { platform });
@@ -13,7 +13,6 @@ function stubPlatform(platform: string): void {
 
 afterEach(() => {
   resetAllShortcutBindings();
-  vi.unstubAllGlobals();
 });
 
 const t = (key: string) => key;
@@ -89,13 +88,24 @@ describe('panelLauncherItems', () => {
 
   it('lists the inspector last only while debug mode is on', () => {
     vi.stubGlobal('kimiDesktop', {});
-    setTraceEnabled(true);
+    setDebugModeEnabled(true);
     try {
       const items = panelLauncherItems(allOpen, t);
       expect(items.at(-1)).toMatchObject({ type: 'inspector', label: 'panel.tabs.inspector', disabled: false, keys: [] });
     } finally {
-      setTraceEnabled(false);
+      setDebugModeEnabled(false);
     }
     expect(panelLauncherItems(allOpen, t).map((item) => item.type)).not.toContain('inspector');
+  });
+});
+
+describe('isRightPanelAction', () => {
+  it('matches every action that opens or toggles the right panel and leaves other actions alone', () => {
+    for (const id of ['toggleRightPanel', 'toggleFilesPanel', 'openDiffTab', 'toggleSideChat', 'newTerminalTab'] as const) {
+      expect(isRightPanelAction(id), id).toBe(true);
+    }
+    for (const id of ['toggleSidebar', 'toggleTerminal', 'newSession', 'openSettings', 'closeSessionView'] as const) {
+      expect(isRightPanelAction(id), id).toBe(false);
+    }
   });
 });

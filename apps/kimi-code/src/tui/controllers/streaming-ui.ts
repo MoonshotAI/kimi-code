@@ -10,6 +10,7 @@ import { ToolCallComponent } from '../components/messages/tool-call';
 import { STREAMING_UI_FLUSH_MS, UNNAMED_TOOL_CALL_NAME } from '../constant/streaming';
 import { hasDispose } from '../utils/component-capabilities';
 import { appendStreamingArgsPreview, parseStreamingArgs } from '../utils/event-payload';
+import { isDetachableForegroundToolCall } from '../utils/foreground-task';
 import { notifyTerminalOnce } from '../utils/terminal-notification';
 import {
   getTranscriptComponentEntry,
@@ -68,7 +69,9 @@ export class StreamingUIController {
   private _activeThinkingComponent: ThinkingComponent | undefined = undefined;
   private _activeCompaction: { instruction: string | undefined } | undefined = undefined;
   private _activeToolCalls = new Map<string, ToolCallBlockData>();
-  private _runningWaitForCalls = new Set<string>();
+  private _runningTaskOutputWaitCalls = new Set<string>();
+  private _foregroundTaskStarts = new Map<string, number>();
+  private _foregroundTaskEnded = new Set<string>();
   private _streamingToolCallArguments = new Map<
     string,
     { name?: string; argumentsText: string; startedAtMs: number }
@@ -106,6 +109,10 @@ export class StreamingUIController {
 
   hasActiveTurn(): boolean {
     return this._currentTurnId !== undefined;
+  }
+
+  hasHeldContinuation(): boolean {
+    return this.heldContinuation !== undefined;
   }
 
   appendThinkingDelta(delta: string): void {
@@ -149,15 +156,116 @@ export class StreamingUIController {
     return this._activeToolCalls.has(id);
   }
 
-  markWaitForRunning(toolCallId: string): boolean {
-    if (this._activeToolCalls.get(toolCallId)?.name !== 'WaitFor') return false;
-    if (this._runningWaitForCalls.has(toolCallId)) return false;
-    this._runningWaitForCalls.add(toolCallId);
+  markTaskOutputWaitRunning(toolCallId: string): boolean {
+    const call = this._activeToolCalls.get(toolCallId);
+    if (call === undefined) return false;
+    if (call.name !== 'WaitFor' && (call.name !== 'TaskOutput' || (call.args['timeout'] ?? 0) === 0)) {
+      return false;
+    }
+    if (this._runningTaskOutputWaitCalls.has(toolCallId)) return false;
+    this._runningTaskOutputWaitCalls.add(toolCallId);
     return true;
   }
 
-  isWaitForRunning(): boolean {
-    return this._runningWaitForCalls.size > 0;
+  isTaskOutputWaitRunning(): boolean {
+    return this._runningTaskOutputWaitCalls.size > 0;
+  }
+
+  markForegroundTaskRunning(toolCallId: string, startedAtMs: number = Date.now()): boolean {
+    const toolCall = this.toolCallViewFor(toolCallId);
+    if (toolCall !== undefined && !isDetachableForegroundToolCall(toolCall)) return false;
+    const existing = this._foregroundTaskStarts.get(toolCallId);
+    const tc = this.findToolComponent(toolCallId);
+    if (existing !== undefined) {
+      if (tc !== undefined && tc.foregroundTaskStartedAtMs === undefined) {
+        tc.markForegroundTaskRunning(existing);
+        return true;
+      }
+      return false;
+    }
+    this._foregroundTaskStarts.set(toolCallId, startedAtMs);
+    this._foregroundTaskEnded.delete(toolCallId);
+    if (tc !== undefined && tc.foregroundTaskStartedAtMs === undefined) {
+      tc.markForegroundTaskRunning(startedAtMs);
+    }
+    return true;
+  }
+
+  clearForegroundTaskRunning(toolCallId: string): boolean {
+    const removed = this._foregroundTaskStarts.delete(toolCallId);
+    const active = this._activeToolCalls.get(toolCallId);
+    const pending = this._pendingToolComponents.get(toolCallId);
+    if (active === undefined && pending === undefined && !removed) return false;
+
+    const toolCall = active ?? pending?.toolCallView;
+    if (removed || (toolCall !== undefined && isDetachableForegroundToolCall(toolCall))) {
+      this._foregroundTaskEnded.add(toolCallId);
+    }
+    const tc = pending ?? (removed ? this.findToolComponent(toolCallId) : undefined);
+    const hadComponentState = tc?.foregroundTaskStartedAtMs !== undefined;
+    tc?.clearForegroundTaskRunning();
+    return removed || hadComponentState;
+  }
+
+  startingForegroundTaskKind(): 'Bash' | 'Agent' | undefined {
+    let agentStarting = false;
+    for (const [toolCallId, toolCall] of this._activeToolCalls) {
+      if (!isDetachableForegroundToolCall(toolCall)) continue;
+      if (toolCall.streamingArguments !== undefined) continue;
+      if (toolCall.result !== undefined || this._foregroundTaskEnded.has(toolCallId)) continue;
+      const tc = this._pendingToolComponents.get(toolCallId);
+      if (tc?.toolResultView !== undefined) continue;
+      if (tc?.foregroundTaskStartedAtMs !== undefined) continue;
+      if (this._foregroundTaskStarts.has(toolCallId)) continue;
+      if (toolCall.name === 'Bash') return 'Bash';
+      agentStarting = true;
+    }
+    return agentStarting ? 'Agent' : undefined;
+  }
+
+  private toolCallViewFor(toolCallId: string): ToolCallBlockData | undefined {
+    return this._activeToolCalls.get(toolCallId) ?? this.findToolComponent(toolCallId)?.toolCallView;
+  }
+
+  private findToolComponent(toolCallId: string): ToolCallComponent | undefined {
+    const pending = this._pendingToolComponents.get(toolCallId);
+    if (pending !== undefined) return pending;
+    for (const child of this.host.state.transcriptContainer.children) {
+      if (child instanceof ToolCallComponent) {
+        if (child.toolCallView.id === toolCallId) return child;
+      } else if (child instanceof AgentGroupComponent) {
+        for (const tc of child.getToolComponents()) {
+          if (tc.toolCallView.id === toolCallId) return tc;
+        }
+      }
+    }
+    return undefined;
+  }
+
+  private syncForegroundToolCall(toolCall: ToolCallBlockData): void {
+    if (isDetachableForegroundToolCall(toolCall)) return;
+    if (this.clearForegroundTaskRunning(toolCall.id)) {
+      this.host.updateActivityPaneForTranscriptGrouping();
+    }
+  }
+
+  private clearAllForegroundTaskState(): boolean {
+    let changed = false;
+    const trackedIds = new Set([...this._foregroundTaskStarts.keys(), ...this._foregroundTaskEnded]);
+    for (const component of this._pendingToolComponents.values()) {
+      if (component.foregroundTaskStartedAtMs !== undefined) changed = true;
+      component.clearForegroundTaskRunning();
+    }
+    for (const id of trackedIds) {
+      const component = this.findToolComponent(id);
+      if (component === undefined) continue;
+      if (component.foregroundTaskStartedAtMs !== undefined) changed = true;
+      component.clearForegroundTaskRunning();
+    }
+    if (this._foregroundTaskStarts.size > 0) changed = true;
+    this._foregroundTaskStarts.clear();
+    this._foregroundTaskEnded.clear();
+    return changed;
   }
 
   setActiveToolCall(id: string, toolCall: ToolCallBlockData): void {
@@ -166,6 +274,8 @@ export class StreamingUIController {
 
   removeActiveToolCall(id: string): void {
     this._activeToolCalls.delete(id);
+    this._foregroundTaskStarts.delete(id);
+    this._foregroundTaskEnded.delete(id);
   }
 
   getToolComponent(id: string): ToolCallComponent | undefined {
@@ -194,7 +304,10 @@ export class StreamingUIController {
     const component = this._pendingToolComponents.get(toolCallId);
     this._pendingToolComponents.delete(toolCallId);
     this._activeToolCalls.delete(toolCallId);
+    this._foregroundTaskStarts.delete(toolCallId);
+    this._foregroundTaskEnded.delete(toolCallId);
     if (component === undefined) return;
+    component.dispose();
     this.host.state.transcriptContainer.removeChild(component);
     this.host.state.ui.requestRender();
   }
@@ -256,6 +369,9 @@ export class StreamingUIController {
       if (tc.getSubagentAgentId() !== agentId) return false;
       const phase = tc.getSubagentSnapshot().phase;
       if (phase !== 'running' && phase !== 'queued' && phase !== 'spawning') return false;
+      const toolCallId = tc.toolCallView.id;
+      this._foregroundTaskStarts.delete(toolCallId);
+      this._foregroundTaskEnded.add(toolCallId);
       tc.markBackgrounded();
       return true;
     };
@@ -289,6 +405,7 @@ export class StreamingUIController {
         this.onToolCallStart(toolCall);
       }
     }
+    this.syncForegroundToolCall(toolCall);
     return existing === undefined;
   }
 
@@ -324,8 +441,10 @@ export class StreamingUIController {
       this.onToolCallEnd(toolCallId, result);
     }
     this._activeToolCalls.delete(toolCallId);
-    this._runningWaitForCalls.delete(toolCallId);
+    this._runningTaskOutputWaitCalls.delete(toolCallId);
     this._streamingToolCallArguments.delete(toolCallId);
+    this._foregroundTaskStarts.delete(toolCallId);
+    this._foregroundTaskEnded.delete(toolCallId);
     return matchedCall;
   }
 
@@ -341,6 +460,7 @@ export class StreamingUIController {
       if (component !== undefined) {
         component.updateToolCall(toolCall);
       }
+      this.clearForegroundTaskRunning(toolCall.id);
       count += 1;
     }
     this._streamingToolCallArguments.clear();
@@ -348,6 +468,7 @@ export class StreamingUIController {
   }
 
   cleanupAfterReplay(completedToolCallIds: Set<string>): void {
+    const clearedForeground = this.clearAllForegroundTaskState();
     this._activeToolCalls.clear();
     for (const toolCallId of completedToolCallIds) {
       this._pendingToolComponents.delete(toolCallId);
@@ -358,6 +479,7 @@ export class StreamingUIController {
     this._currentStep = 0;
     this._streamingToolCallArguments.clear();
     this.pendingToolCallFlushIds.clear();
+    if (clearedForeground) this.host.updateActivityPaneForTranscriptGrouping();
     this.host.state.ui.requestRender();
   }
 
@@ -516,7 +638,10 @@ export class StreamingUIController {
 
   resetToolCallState(): void {
     this._activeToolCalls.clear();
-    this._runningWaitForCalls.clear();
+    this._runningTaskOutputWaitCalls.clear();
+    if (this.clearAllForegroundTaskState()) {
+      this.host.updateActivityPaneForTranscriptGrouping();
+    }
   }
 
   finalizeLiveTextBuffers(nextMode: LivePaneState['mode'] = 'idle'): void {
@@ -524,31 +649,35 @@ export class StreamingUIController {
     this.finalizeAssistantStream();
   }
 
-  finalizeTurn(sendQueued: (item: QueuedMessage) => void): void {
-    this.finalizeRequest(sendQueued, this.host.state.appState.loopLifecycleEvents === true);
+  finalizeTurn(): void {
+    if (this.completeRequest('waiting') === undefined) return;
+    this.host.setAppState({ streamingPhase: 'waiting' });
   }
 
-  finalizeTurnlessRequest(sendQueued: (item: QueuedMessage) => void): void {
-    this.finalizeRequest(sendQueued, false);
-  }
-
-  private finalizeRequest(sendQueued: (item: QueuedMessage) => void, awaitLoopEnd: boolean): void {
+  private completeRequest(nextMode: 'waiting' | 'idle'): string | undefined {
     this.timeline.turnEnded();
     const { state } = this.host;
     if (state.appState.streamingPhase === 'idle') {
       this._currentTurnId = undefined;
-      return;
+      return undefined;
     }
     this.host.deferUserMessages = false;
     const completedTurnKey =
       this._currentTurnId ?? `local:${String(state.appState.streamingStartTime)}`;
     this.lastCompletedTurnKey = completedTurnKey;
-    this.finalizeLiveTextBuffers(awaitLoopEnd ? 'waiting' : 'idle');
+    this.finalizeLiveTextBuffers(nextMode);
     this.host.mergeCompletedTurnAssistants();
     this.resetToolCallState();
     this._currentTurnId = undefined;
+    return completedTurnKey;
+  }
 
-    if (awaitLoopEnd) {
+  finalizeTurnlessRequest(sendQueued: (item: QueuedMessage) => void): void {
+    const completedTurnKey = this.completeRequest('idle');
+    if (completedTurnKey === undefined) return;
+    const { state } = this.host;
+    if (state.scheduledCompaction !== undefined) {
+      this.heldContinuation = 'none';
       this.host.setAppState({ streamingPhase: 'waiting' });
       return;
     }
@@ -584,19 +713,23 @@ export class StreamingUIController {
     turnId: number,
   ): void {
     const { state } = this.host;
-    if (state.appState.loopLifecycleEvents !== true) return;
     if (this.endedTurnId !== undefined && turnId <= this.endedTurnId) return;
     this.endedTurnId = turnId;
-    if (state.appState.isCompacting) {
+    if (state.appState.isCompacting || state.scheduledCompaction !== undefined) {
       this.heldContinuation = continuation;
       return;
     }
     this.settleContinuation(sendQueued, continuation);
   }
 
+  settlePromptWithoutTurn(sendQueued: (item: QueuedMessage) => void): void {
+    this.finalizeTurn();
+    this.settleContinuation(sendQueued, 'none');
+  }
+
   resumeContinuation(sendQueued: (item: QueuedMessage) => void): void {
     const { state } = this.host;
-    if (state.appState.loopLifecycleEvents !== true) return;
+    if (state.appState.isCompacting || state.scheduledCompaction !== undefined) return;
     const held = this.heldContinuation;
     this.heldContinuation = undefined;
     if (state.queuedMessageDispatchPending) return;
@@ -645,7 +778,7 @@ export class StreamingUIController {
     this.host.resetLivePane();
     setTimeout(() => {
       state.queuedMessageDispatchPending = false;
-      if (state.appState.isCompacting) {
+      if (state.appState.isCompacting || state.scheduledCompaction !== undefined) {
         state.queuedMessages.unshift(next);
         this.host.setAppState({ streamingPhase: 'waiting' });
         this.host.updateQueueDisplay();
@@ -737,6 +870,8 @@ export class StreamingUIController {
     if (state.transcriptContainer.toolOutputExpanded) tc.setExpanded(true);
     markTranscriptComponentTurnId(tc, toolCall.turnId ?? this._currentTurnId);
     this._pendingToolComponents.set(toolCall.id, tc);
+    const foregroundStartedAtMs = this._foregroundTaskStarts.get(toolCall.id);
+    if (foregroundStartedAtMs !== undefined) tc.markForegroundTaskRunning(foregroundStartedAtMs);
 
     if (toolCall.name !== 'Agent') this._pendingAgentGroup = null;
     if (toolCall.name !== 'Read') this._pendingReadGroup = null;
@@ -767,6 +902,8 @@ export class StreamingUIController {
     const { state } = this.host;
     const matchedCall = this._activeToolCalls.get(toolCallId);
     const tc = this._pendingToolComponents.get(toolCallId);
+    this._foregroundTaskStarts.delete(toolCallId);
+    this._foregroundTaskEnded.delete(toolCallId);
     if (tc) {
       tc.setResult(result, elapsedSince(tc.startedAtMs, state.appState.isReplaying));
       this._pendingToolComponents.delete(toolCallId);
@@ -850,6 +987,7 @@ export class StreamingUIController {
     } else if (toolCall.name !== 'Agent' && toolCall.name !== 'AgentSwarm') {
       this.onToolCallStart(toolCall);
     }
+    this.syncForegroundToolCall(toolCall);
   }
 
   private tryAttachAgentToolCall(toolCall: ToolCallBlockData, tc: ToolCallComponent): boolean {

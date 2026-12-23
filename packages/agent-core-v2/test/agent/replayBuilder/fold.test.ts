@@ -648,6 +648,21 @@ describe('foldWireRecords turn endings', () => {
     ]);
   });
 
+  it('replays the end of a blocked turn that carried prompts and skips one that carried none', () => {
+    const folded = fold([
+      appendMessage(userMessage('first', { kind: 'user' }), 1),
+      turnEnded(0, 'completed', 2),
+      { type: 'turn.ended', turnId: 1, reason: 'blocked', promptIds: [], time: 3 },
+      { type: 'turn.ended', turnId: 2, reason: 'blocked', promptIds: ['p3'], time: 4 },
+    ]);
+
+    expect(folded.replay.filter((record) => record.type === 'turn_ended')).toEqual([
+      { type: 'turn_ended', turnId: 0, reason: 'completed', time: 2 },
+      { type: 'turn_ended', turnId: 2, reason: 'blocked', time: 4 },
+    ]);
+    expect(folded.replay.filter((record) => record.type === 'message')).toHaveLength(1);
+  });
+
   it('keeps the end of a turn after the result of a tool call the turn left open', () => {
     const toolCall = (time: number) =>
       loopEvent({ type: 'tool.call', stepUuid: 's1', toolCallId: 'tc1', name: 'Shell', args: {} }, time);

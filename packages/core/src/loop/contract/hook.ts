@@ -18,7 +18,7 @@ export interface TurnStartingEvent {
 
 export interface MessageAppendingEvent {
   readonly turnId: number;
-  readonly step: number;
+  readonly step?: number;
   readonly item: QueuedItem;
 }
 
@@ -57,11 +57,14 @@ export type StepStartingDecision = { readonly blocked?: Cause };
 
 export type ToolBatchStartingDecision = { readonly blocked: Cause; readonly result?: HookToolResult };
 
-export type StepStoppingVerdict = { readonly type: 'continue' | 'done'; readonly cause: Cause };
+export type StepStoppingVerdict = {
+  readonly type: 'continue' | 'done';
+  readonly cause: Cause;
+};
 
 export type StepContinuingVerdict = { readonly type: 'done' | 'blocked'; readonly cause: Cause };
 
-type Hook<E, D> = (event: E, signal: AbortSignal) => Promise<void | D> | void | D;
+type Hook<E, D> = (event: Readonly<E>, signal: AbortSignal) => Promise<void | D> | void | D;
 
 export interface LoopHooks {
   readonly 'turn.starting': Hook<TurnStartingEvent, TurnStartingVerdict>;
@@ -71,5 +74,7 @@ export interface LoopHooks {
   readonly 'step.stopping': Hook<StepStoppingEvent, StepStoppingVerdict>;
   readonly 'step.continuing': Hook<StepContinuingEvent, StepContinuingVerdict>;
 }
+
+export type StepRecoveryHook = LoopHooks['step.stopping'];
 
 export type HookPoint = keyof LoopHooks;

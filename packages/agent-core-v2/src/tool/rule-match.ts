@@ -133,8 +133,8 @@ export function escapeRuleSubjectLiteral(subject: string): string {
   return subject.replace(GLOB_LITERAL_SPECIAL, '\\$&');
 }
 
-export function matchesGlobRuleSubject(ruleArgs: string, subject: string): boolean {
-  return matchRuleSubjects(ruleArgs, [subject], (pattern, value) => globMatch(value, pattern));
+export function matchesGlobRuleSubject(ruleArgs: string, ...subjects: readonly string[]): boolean {
+  return matchRuleSubjects(ruleArgs, subjects, (pattern, value) => globMatch(value, pattern));
 }
 
 export function matchesPathRuleSubject(

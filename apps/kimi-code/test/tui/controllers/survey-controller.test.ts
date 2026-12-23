@@ -4,9 +4,10 @@ import {
   SurveyPopupConfigFeed,
   type SurveyPopupPayload,
 } from '@moonshot-ai/kimi-code-product/session-rating/node';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { GutterContainer } from '#/tui/components/chrome/gutter-container';
+import { SurveyPanelComponent } from '#/tui/components/panes/survey-panel';
 import {
   SurveyController,
   type SurveyControllerDeps,
@@ -161,6 +162,7 @@ function createHarness(deps: HarnessOptions = {}): Harness {
     clearTimer: timers.clearTimer,
     terminalWidth: () => 120,
     terminalHeight: () => 24,
+    telemetryDisabled: () => false,
     ...restDeps,
   });
 
@@ -319,18 +321,9 @@ describe('SurveyController UI veto', () => {
 describe('SurveyController model route', () => {
   const MANAGED_BASE_URL = 'https://api.kimi.com/coding/v1';
   const GATEWAY_BASE_URL = 'https://gateway.example.com/coding/v1';
-  const savedBaseUrl = process.env['KIMI_CODE_BASE_URL'];
 
   beforeEach(() => {
-    delete process.env['KIMI_CODE_BASE_URL'];
-  });
-
-  afterEach(() => {
-    if (savedBaseUrl === undefined) {
-      delete process.env['KIMI_CODE_BASE_URL'];
-    } else {
-      process.env['KIMI_CODE_BASE_URL'] = savedBaseUrl;
-    }
+    vi.stubEnv('KIMI_CODE_BASE_URL', undefined);
   });
 
   function useModel(
@@ -788,6 +781,54 @@ describe('SurveyController interaction', () => {
     expect(harness.controller.handlePreInput(CSI_LEFT)).toBe(false);
     expect(harness.controller.handleSubmit('')).toBe(false);
     expect(harness.track).toHaveBeenCalledTimes(1);
+  });
+
+  it('rates and undoes from clicks on the panel behind the same guards as the keys', async () => {
+    const harness = createHarness();
+    await harness.flush();
+    harness.clock.mono += 600_000;
+    harness.runTurns(5);
+    await harness.elapse(2000);
+    harness.track.mockClear();
+    const panel = (): SurveyPanelComponent =>
+      harness.container.children.find((child) => child instanceof SurveyPanelComponent)!;
+
+    panel()['actions']?.choose(1);
+    expect(harness.renderSurvey()).toContain('How is Kimi doing this session? (optional)');
+
+    harness.clock.mono += 600;
+    panel()['actions']?.choose(1);
+    expect(harness.renderSurvey()).toContain('Feedback: Fine · [escape: undo]');
+    panel()['actions']?.choose(2);
+    expect(harness.renderSurvey()).toContain('Feedback: Fine · [escape: undo]');
+    panel()['actions']?.undo();
+    expect(harness.renderSurvey()).toContain('How is Kimi doing this session? (optional)');
+    await harness.elapse(3000);
+    expect(harness.track).not.toHaveBeenCalled();
+
+    panel()['actions']?.choose(3);
+    expect(harness.container.children).toHaveLength(0);
+    expect(harness.track).toHaveBeenCalledWith(
+      'feedback_survey',
+      expect.objectContaining({ event_type: 'responded', response: 'dismissed' }),
+    );
+  });
+
+  it('ignores clicks on the options once the terminal is too narrow or too short', async () => {
+    for (const shrink of [{ width: 13, height: 24 }, { width: 120, height: 7 }]) {
+      const size = { width: 120, height: 24 };
+      const harness = createHarness({ terminalWidth: () => size.width, terminalHeight: () => size.height });
+      await harness.flush();
+      await harness.appear();
+      Object.assign(size, shrink);
+      const panel = harness.container.children.find((child) => child instanceof SurveyPanelComponent)!;
+      panel['actions']?.choose(0);
+      expect(harness.renderSurvey()).toContain('How is Kimi doing');
+      expect(harness.renderSurvey()).not.toContain('Feedback:');
+      Object.assign(size, { width: 120, height: 24 });
+      panel['actions']?.choose(0);
+      expect(harness.renderSurvey()).toContain('Feedback: Bad · [escape: undo]');
+    }
   });
 
   it('clears the hover when the survey closes so a later appearance starts clean', async () => {

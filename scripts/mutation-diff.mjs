@@ -94,20 +94,35 @@ export function mutationTargets(changes, exists = path => existsSync(join(root, 
 }
 
 function packageOf(file, exists) {
+  let nearest;
   for (let dir = posix.dirname(file); dir !== '.'; dir = posix.dirname(dir)) {
-    if (exists(`${dir}/package.json`)) return dir;
+    if (!exists(`${dir}/package.json`)) continue;
+    if (VITEST_CONFIGS.some(name => exists(`${dir}/${name}`))) return dir;
+    nearest ??= dir;
   }
-  return undefined;
+  return nearest;
 }
 
-export function strykerConfig(target, reportBase, { vitestRunner, includeStatic = false }) {
+export function strykerConfig(target, reportBase, { vitestRunner, packageDir, includeStatic = false }) {
+  const runner = packageDir === 'packages/testkit'
+    ? {
+        plugins: [],
+        testRunner: 'command',
+        commandRunner: { command: 'pnpm exec vitest run --pool=forks --maxWorkers=1' },
+        concurrency: 1,
+        coverageAnalysis: 'off',
+        ignoreStatic: false,
+      }
+    : {
+        plugins: [vitestRunner],
+        testRunner: 'vitest',
+        vitest: { configFile: target.config, related: true },
+        coverageAnalysis: 'perTest',
+        ignoreStatic: !includeStatic,
+      };
   return {
-    plugins: [vitestRunner],
-    testRunner: 'vitest',
-    vitest: { configFile: target.config, related: true },
-    coverageAnalysis: 'perTest',
+    ...runner,
     inPlace: true,
-    ignoreStatic: !includeStatic,
     mutate: target.mutate,
     reporters: ['progress-append-only', 'json', 'html'],
     jsonReporter: { fileName: `${reportBase}.json` },
@@ -137,6 +152,9 @@ export function summarize({ base, results, skipped }) {
     '',
   ];
   const ran = results.filter(result => result.report !== undefined);
+  if (ran.some(result => result.packageDir === 'packages/testkit')) {
+    lines.push('For packages/testkit each mutant runs the full suite in isolated processes. This includes static mutations and gives no per-test coverage attribution.', '');
+  }
   if (ran.length > 0) {
     lines.push(`| Package | ${STATUS_COLUMNS.join(' | ')} |`, `|---|${STATUS_COLUMNS.map(() => '---').join('|')}|`);
     for (const result of ran) {
@@ -232,9 +250,18 @@ function runStryker({ checkout, marker, packageDir, configPath, logPath, deadlin
 }
 
 export function leakedProcesses(table, marker, rootPid) {
-  const marked = table.filter(entry => entry.command.includes(marker));
-  const markedPids = new Set(marked.map(entry => entry.pid));
-  return marked.filter(entry => entry.pid !== rootPid && !markedPids.has(entry.ppid)).map(entry => entry.pid);
+  const children = new Map();
+  for (const { pid, ppid } of table) {
+    if (!children.has(ppid)) children.set(ppid, []);
+    children.get(ppid).push(pid);
+  }
+  const live = new Set([rootPid]);
+  for (const pid of live) {
+    for (const child of children.get(pid) ?? []) live.add(child);
+  }
+  const detached = table.filter(entry => !live.has(entry.pid) && entry.command.includes(marker));
+  const detachedPids = new Set(detached.map(entry => entry.pid));
+  return detached.filter(entry => !detachedPids.has(entry.ppid)).map(entry => entry.pid);
 }
 
 export function parseProcessTable(text) {
@@ -358,7 +385,7 @@ async function main() {
           continue;
         }
         const reportBase = join(reportsDir, packageDir.replaceAll('/', '-'));
-        writeFileSync(`${reportBase}.stryker.json`, JSON.stringify(strykerConfig(target, reportBase, { vitestRunner, includeStatic: values['include-static'] }), null, 2));
+        writeFileSync(`${reportBase}.stryker.json`, JSON.stringify(strykerConfig(target, reportBase, { vitestRunner, packageDir, includeStatic: values['include-static'] }), null, 2));
         const logPath = `${reportBase}.log`;
         const { code, outOfTime } = await runStryker({ checkout, marker, packageDir, configPath: `${reportBase}.stryker.json`, logPath, deadline });
         results.push(runResult(packageDir, {

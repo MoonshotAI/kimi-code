@@ -1,6 +1,7 @@
 import { gt, prerelease, valid } from 'semver';
 
 import {
+  ENV_UPDATE_CHANNELS,
   type ChannelSelection,
   type InstallSource,
   type UpdateChannel,
@@ -12,21 +13,25 @@ export const UPDATE_CHANNEL_ENV = 'KIMI_CODE_UPDATE_CHANNEL';
 
 export function updateChannelForVersion(version: string): UpdateChannel {
   if (valid(version) !== null && prerelease(version)?.[0] === 'canary') return 'canary';
-  return 'stable';
+  return 'latest';
 }
 
 export function resolveUpdateChannel(
   currentVersion: string,
   installSource: InstallSource,
   env: Readonly<Record<string, string | undefined>> = process.env,
+  configuredChannel?: UpdateChannel,
 ): ChannelSelection {
-  if (installSource === 'homebrew') return { channel: 'stable', origin: 'homebrew' };
+  if (configuredChannel !== undefined) {
+    return { channel: configuredChannel, origin: 'config' };
+  }
+  if (installSource === 'homebrew') return { channel: 'latest', origin: 'homebrew' };
   const installed = updateChannelForVersion(currentVersion);
   const raw = (env[UPDATE_CHANNEL_ENV] ?? '').trim();
   if (raw === '') return { channel: installed, origin: 'default' };
   const normalized = raw.toLowerCase();
-  if (normalized === 'stable' || normalized === 'canary') {
-    return { channel: normalized, origin: 'env' };
+  if ((ENV_UPDATE_CHANNELS as readonly string[]).includes(normalized)) {
+    return { channel: normalized as 'latest' | 'canary', origin: 'env' };
   }
   return { channel: installed, origin: 'invalid', raw };
 }
@@ -35,7 +40,7 @@ export function formatUpdateChannelWarning(selection: ChannelSelection): string 
   if (selection.origin !== 'invalid') return null;
   return (
     `warning: ignoring ${UPDATE_CHANNEL_ENV}=${JSON.stringify(selection.raw)}; ` +
-    `expected "stable" or "canary". Using ${selection.channel}.\n`
+    `expected "latest" or "canary". Using ${selection.channel}.\n`
   );
 }
 
@@ -47,6 +52,12 @@ export function decideUpdate(
     return { kind: 'none' };
   }
   const target = { channel: pointer.channel, version: pointer.latest };
+  if (pointer.channel === 'stable') {
+    if (prerelease(pointer.latest) !== null || !gt(pointer.latest, currentVersion)) {
+      return { kind: 'none' };
+    }
+    return { kind: 'upgrade', target };
+  }
   const sourceChannel = updateChannelForVersion(currentVersion);
   if (sourceChannel !== pointer.channel) {
     return { kind: 'switch-channel', sourceChannel, target };

@@ -1,20 +1,30 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, watch } from 'vue';
+import { computed, onUnmounted, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Dialog } from '@moonshot-ai/app-ui';
-import { Markdown } from '@moonshot-ai/app-markdown';
-import { useUpdateStatus } from '@moonshot-ai/app-client/composables';
-import { createForcedUpgradeController } from '../lib/forcedUpgrade';
+import { Button, Dialog } from '../ui';
+import { formatDuration } from '../core/lib';
+import { Markdown } from '../markdown';
+import { useUpdateStatus } from '../client/composables';
+import { configStore } from '../client/stores';
+import { createForcedUpgradeController, resolveForcedUpgradeChannel } from '../lib/forcedUpgrade';
 import { getKimiWebApi } from '../api';
 
 const emit = defineEmits<{ 'update:visible': [value: boolean] }>();
 const { t, locale } = useI18n();
 const update = useUpdateStatus();
+const config = configStore();
 const currentVersion = typeof __KIMI_CLIENT_VERSION__ === 'string' ? __KIMI_CLIENT_VERSION__ : '';
+const ready = computed(() => config.config !== null);
+const channel = computed(() => resolveForcedUpgradeChannel(
+  currentVersion,
+  config.config?.updateChannel,
+));
 const controller = createForcedUpgradeController({
   currentVersion,
   supported: !import.meta.env.DEV && currentVersion !== '' && !currentVersion.includes('-preview.') && update.canCheck,
+  ready,
   status: update.status,
+  channel,
   fetchPolicy: () => getKimiWebApi().getClientConfig('client_upgrade_policy', { background: false }),
   check: update.check,
   download: update.download,
@@ -28,7 +38,8 @@ const {
   targetVersion,
   remainingSeconds,
   errorMessage,
-  start,
+  evaluate,
+  prompt,
   skip,
   upgrade,
   retry,
@@ -51,11 +62,11 @@ const errorText = computed(() => {
   return errorMessage.value || t('sidebar.forcedUpgradeFailed');
 });
 const skipText = computed(() => remainingSeconds.value > 0
-  ? t('sidebar.forcedUpgradeSkipIn', { seconds: remainingSeconds.value })
+  ? t('sidebar.forcedUpgradeSkipIn', { duration: formatDuration(remainingSeconds.value * 1000, locale.value, { secondsDisplay: 'always' }) })
   : t('sidebar.updateSkip'));
 
 watch(visible, (value) => emit('update:visible', value), { immediate: true });
-onMounted(() => { void start(); });
+defineExpose({ evaluate, prompt });
 onUnmounted(dispose);
 </script>
 

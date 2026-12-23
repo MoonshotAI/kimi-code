@@ -4,6 +4,7 @@ import { app, Menu, nativeImage, Tray } from 'electron';
 import type { MenuItemConstructorOptions } from 'electron';
 
 import { setRuntimeLocale, trackDesktopEvent } from '../diagnostics/track';
+import { getPrPreviewRuntimeContext } from '../release/pr-preview-runtime';
 import { setTaskbarAttention } from './taskbar';
 
 export interface TrayIconEnv {
@@ -25,10 +26,13 @@ export function trayIconPath(env: TrayIconEnv): string {
 
 export interface TrayActions {
   showMainWindow(): void;
+  newChat(): void;
   openSession(sessionId: string): void;
+  reloadWindow(): void;
   exportDiagnostics(locale: TrayLocale): void;
   openLogsFolder(): void;
   quit(): void;
+  forceQuit(): void;
 }
 
 export interface TrayAttentionItem {
@@ -39,16 +43,25 @@ export interface TrayAttentionItem {
   questions: number;
 }
 
+export interface TrayRecentSessionItem {
+  sessionId: string;
+  title: string;
+  workspaceName: string;
+  updatedAt: string;
+}
+
 export interface TrayAttention {
   unread: number;
   approvals: number;
   questions: number;
   items: TrayAttentionItem[];
+  recentItems: TrayRecentSessionItem[];
 }
 
-const ZERO_ATTENTION: TrayAttention = { unread: 0, approvals: 0, questions: 0, items: [] };
+const ZERO_ATTENTION: TrayAttention = { unread: 0, approvals: 0, questions: 0, items: [], recentItems: [] };
 
 const MAX_MENU_ITEMS = 8;
+const MAX_RECENT_MENU_ITEMS = 5;
 const MAX_ITEMS = 50;
 
 function asCount(value: unknown): number | null {
@@ -91,6 +104,33 @@ function asTrayAttentionItem(value: unknown): TrayAttentionItem | null {
   };
 }
 
+function asTrayRecentSessionItem(value: unknown): TrayRecentSessionItem | null {
+  if (typeof value !== 'object' || value === null) {
+    return null;
+  }
+  const candidate = value as {
+    sessionId?: unknown;
+    title?: unknown;
+    workspaceName?: unknown;
+    updatedAt?: unknown;
+  };
+  if (
+    typeof candidate.sessionId !== 'string' ||
+    candidate.sessionId === '' ||
+    typeof candidate.title !== 'string' ||
+    typeof candidate.workspaceName !== 'string' ||
+    typeof candidate.updatedAt !== 'string'
+  ) {
+    return null;
+  }
+  return {
+    sessionId: candidate.sessionId,
+    title: candidate.title,
+    workspaceName: candidate.workspaceName,
+    updatedAt: candidate.updatedAt,
+  };
+}
+
 export function asTrayAttention(value: unknown): TrayAttention | null {
   if (typeof value !== 'object' || value === null) {
     return null;
@@ -100,11 +140,18 @@ export function asTrayAttention(value: unknown): TrayAttention | null {
     approvals?: unknown;
     questions?: unknown;
     items?: unknown;
+    recentItems?: unknown;
   };
   const unread = asCount(candidate.unread);
   const approvals = asCount(candidate.approvals);
   const questions = asCount(candidate.questions);
-  if (unread === null || approvals === null || questions === null || !Array.isArray(candidate.items)) {
+  if (
+    unread === null ||
+    approvals === null ||
+    questions === null ||
+    !Array.isArray(candidate.items) ||
+    !Array.isArray(candidate.recentItems)
+  ) {
     return null;
   }
   const items: TrayAttentionItem[] = [];
@@ -115,7 +162,15 @@ export function asTrayAttention(value: unknown): TrayAttention | null {
     }
     items.push(item);
   }
-  return { unread, approvals, questions, items };
+  const recentItems: TrayRecentSessionItem[] = [];
+  for (const raw of candidate.recentItems.slice(0, MAX_ITEMS)) {
+    const item = asTrayRecentSessionItem(raw);
+    if (item === null) {
+      return null;
+    }
+    recentItems.push(item);
+  }
+  return { unread, approvals, questions, items, recentItems };
 }
 
 export function trayAttentionTitle(attention: TrayAttention): string {
@@ -132,45 +187,60 @@ export type TrayLocale = 'en' | 'zh';
 
 interface TrayStrings {
   pending: string;
+  recent: string;
+  newChat: string;
   openApp: string;
+  reloadWindow: string;
   exportDiagnostics: string;
   openLogsFolder: string;
   quit: string;
+  forceQuit: string;
   unnamedSession: string;
   moreOverflow: (rest: number) => string;
   unreadPart: (n: number) => string;
   approvalsPart: (n: number) => string;
   questionsPart: (n: number) => string;
+  itemUnreadSuffix: string;
   itemApprovalsSuffix: (n: number) => string;
   itemQuestionsSuffix: (n: number) => string;
 }
 
 const TRAY_STRINGS: Record<TrayLocale, TrayStrings> = {
   zh: {
-    pending: '待处理',
+    pending: '未读 / 待处理',
+    recent: '最近会话',
+    newChat: '新建会话',
     openApp: '打开 Kimi Code',
+    reloadWindow: '重新加载界面',
     exportDiagnostics: '导出诊断信息…',
     openLogsFolder: '打开日志文件夹',
     quit: '退出',
+    forceQuit: '强制退出',
     unnamedSession: '未命名会话',
     moreOverflow: (rest) => `还有 ${rest} 条待处理…`,
     unreadPart: (n) => `${n} 条未读`,
     approvalsPart: (n) => `${n} 个待批准`,
     questionsPart: (n) => `${n} 个待回答`,
+    itemUnreadSuffix: '未读',
     itemApprovalsSuffix: (n) => `${n} 待批准`,
     itemQuestionsSuffix: (n) => `${n} 待回答`,
   },
   en: {
-    pending: 'Pending',
+    pending: 'Unread / Pending',
+    recent: 'Recent Sessions',
+    newChat: 'New Session',
     openApp: 'Open Kimi Code',
+    reloadWindow: 'Reload Window',
     exportDiagnostics: 'Export Diagnostics…',
     openLogsFolder: 'Open Logs Folder',
     quit: 'Quit',
+    forceQuit: 'Force Quit',
     unnamedSession: 'Untitled session',
     moreOverflow: (rest) => `${rest} more…`,
     unreadPart: (n) => `${n} unread`,
     approvalsPart: (n) => `${n} to approve`,
     questionsPart: (n) => `${n} to answer`,
+    itemUnreadSuffix: 'Unread',
     itemApprovalsSuffix: (n) => `${n} to approve`,
     itemQuestionsSuffix: (n) => `${n} to answer`,
   },
@@ -190,10 +260,6 @@ function effectiveTrayLocale(): TrayLocale {
   return trayLocale ?? osTrayLocale();
 }
 
-export function trayOpenLabel(locale: TrayLocale): string {
-  return TRAY_STRINGS[locale].openApp;
-}
-
 export function trayAttentionSummary(attention: TrayAttention, locale: TrayLocale): string {
   const strings = TRAY_STRINGS[locale];
   const parts: string[] = [];
@@ -203,18 +269,33 @@ export function trayAttentionSummary(attention: TrayAttention, locale: TrayLocal
   return parts.join(' · ');
 }
 
+function clipMenuText(value: string, max: number): string {
+  const collapsed = value.replace(/\s+/g, ' ').trim();
+  return collapsed.length > max ? `${collapsed.slice(0, max)}…` : collapsed;
+}
+
 export function trayAttentionItemLabel(item: TrayAttentionItem, locale: TrayLocale): string {
   const strings = TRAY_STRINGS[locale];
-  const title = item.title.replace(/\s+/g, ' ').trim();
-  const clipped =
-    title === '' ? strings.unnamedSession : title.length > 32 ? `${title.slice(0, 32)}…` : title;
+  const clipped = clipMenuText(item.title, 32) || strings.unnamedSession;
   const parts: string[] = [];
+  if (item.unread) parts.push(strings.itemUnreadSuffix);
   if (item.approvals > 0) parts.push(strings.itemApprovalsSuffix(item.approvals));
   if (item.questions > 0) parts.push(strings.itemQuestionsSuffix(item.questions));
   return parts.length > 0 ? `${clipped} · ${parts.join(' · ')}` : clipped;
 }
 
-function buildTrayMenu(actions: TrayActions, attention: TrayAttention, locale: TrayLocale): Menu {
+export function trayRecentItemLabel(item: TrayRecentSessionItem, locale: TrayLocale): string {
+  const strings = TRAY_STRINGS[locale];
+  const title = clipMenuText(item.title, 32) || strings.unnamedSession;
+  const workspace = clipMenuText(item.workspaceName, 16);
+  return workspace === '' ? title : `${title} · ${workspace}`;
+}
+
+function buildSessionMenuTemplate(
+  actions: TrayActions,
+  attention: TrayAttention,
+  locale: TrayLocale,
+): MenuItemConstructorOptions[] {
   const strings = TRAY_STRINGS[locale];
   const pendingCount = attention.unread + attention.approvals + attention.questions;
   const template: MenuItemConstructorOptions[] = [];
@@ -239,19 +320,59 @@ function buildTrayMenu(actions: TrayActions, attention: TrayAttention, locale: T
         },
       });
     }
-    template.push({ type: 'separator' });
   } else {
     const summary = trayAttentionSummary(attention, locale);
     if (summary !== '') {
-      template.push({ label: summary, enabled: false }, { type: 'separator' });
+      template.push({ label: summary, enabled: false });
     }
   }
+  if (attention.recentItems.length > 0) {
+    if (template.length > 0) {
+      template.push({ type: 'separator' });
+    }
+    template.push({ label: strings.recent, enabled: false });
+    for (const item of attention.recentItems.slice(0, MAX_RECENT_MENU_ITEMS)) {
+      template.push({
+        label: trayRecentItemLabel(item, locale),
+        click: () => {
+          trackDesktopEvent('tray_action', { action: 'open-session', pending_count: pendingCount });
+          actions.openSession(item.sessionId);
+        },
+      });
+    }
+  }
+  if (template.length > 0) {
+    template.push({ type: 'separator' });
+  }
   template.push(
+    {
+      label: strings.newChat,
+      click: () => {
+        trackDesktopEvent('tray_action', { action: 'new-chat', pending_count: pendingCount });
+        actions.newChat();
+      },
+    },
     {
       label: strings.openApp,
       click: () => {
         trackDesktopEvent('tray_action', { action: 'show-window', pending_count: pendingCount });
         actions.showMainWindow();
+      },
+    },
+  );
+  return template;
+}
+
+function buildTrayMenu(actions: TrayActions, attention: TrayAttention, locale: TrayLocale): Menu {
+  const strings = TRAY_STRINGS[locale];
+  const pendingCount = attention.unread + attention.approvals + attention.questions;
+  const template: MenuItemConstructorOptions[] = [
+    ...buildSessionMenuTemplate(actions, attention, locale),
+    {
+      label: strings.reloadWindow,
+      click: () => {
+        trackDesktopEvent('tray_action', { action: 'reload-window', pending_count: pendingCount });
+        actions.reloadWindow();
       },
     },
     { type: 'separator' },
@@ -277,8 +398,19 @@ function buildTrayMenu(actions: TrayActions, attention: TrayAttention, locale: T
         actions.quit();
       },
     },
-  );
+    {
+      label: strings.forceQuit,
+      click: () => {
+        trackDesktopEvent('tray_action', { action: 'force-quit', pending_count: pendingCount });
+        actions.forceQuit();
+      },
+    },
+  ];
   return Menu.buildFromTemplate(template);
+}
+
+function buildDockMenu(actions: TrayActions, attention: TrayAttention, locale: TrayLocale): Menu {
+  return Menu.buildFromTemplate(buildSessionMenuTemplate(actions, attention, locale));
 }
 
 let tray: Tray | null = null;
@@ -332,6 +464,9 @@ function renderTray(): void {
   const summary = trayAttentionSummary(lastAttention, locale);
   tray.setToolTip(summary === '' ? 'Kimi Code' : `Kimi Code — ${summary}`);
   tray.setContextMenu(buildTrayMenu(trayActions, lastAttention, locale));
+  if (process.platform === 'darwin' && app.dock !== undefined && getPrPreviewRuntimeContext() === null) {
+    app.dock.setMenu(buildDockMenu(trayActions, lastAttention, locale));
+  }
 }
 
 export function setTrayAttention(attention: TrayAttention): void {

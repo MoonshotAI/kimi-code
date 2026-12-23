@@ -17,8 +17,10 @@ const execFileAsync = promisify(execFile);
 const packageScript = resolve(appRoot, 'scripts/native/package.mjs');
 const manifestScript = resolve(appRoot, 'scripts/native/produce-manifest.mjs');
 const artifactsDir = resolve(appRoot, 'dist-native/artifacts');
-const target = 'test-zip-artifact';
-const executableName = process.platform === 'win32' ? 'kimi.exe' : 'kimi';
+const onWindows = process.platform === 'win32';
+const target = onWindows ? 'win32-test-zip-artifact' : 'test-zip-artifact';
+const executableName = onWindows ? 'kimi.exe' : 'kimi';
+const bareBinaryName = onWindows ? `kimi-code-${target}.exe` : `kimi-code-${target}`;
 const fakeBinary = resolve(appRoot, 'dist-native/bin', target, executableName);
 
 function sha256(bytes: Buffer | string): string {
@@ -162,7 +164,7 @@ describe('native release artifacts', () => {
       tag: '@moonshot-ai/kimi-code@0.5.0',
       platforms: {
         [target]: {
-          filename: `kimi-code-${target}`,
+          filename: bareBinaryName,
           checksum: sha256(Buffer.from(binaryContent)),
           compressed: { filename: `kimi-code-${target}.zst`, checksum: sha256(zstBytes) },
         },

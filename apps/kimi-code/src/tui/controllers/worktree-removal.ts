@@ -8,6 +8,21 @@ import {
 
 type RemovalHarness = Pick<KimiHarness, 'inspectWorktreeRemoval' | 'removeWorktree'>;
 
+export function removalRiskTelemetry(
+  removal: WorktreeRemoval,
+  deleteBranch: boolean,
+): {
+  readonly has_uncommitted: boolean;
+  readonly unpushed_commits_bucket: '0' | '1-5' | '6-20' | '20+';
+} {
+  const uniqueCommits = deleteBranch ? removal.commitsLostWithBranch : removal.commitsLostWithWorktree;
+  return {
+    has_uncommitted: removal.uncommittedFiles > 0,
+    unpushed_commits_bucket:
+      uniqueCommits <= 0 ? '0' : uniqueCommits <= 5 ? '1-5' : uniqueCommits <= 20 ? '6-20' : '20+',
+  };
+}
+
 export async function inspectWorktreeRemoval(
   harness: RemovalHarness,
   input: {

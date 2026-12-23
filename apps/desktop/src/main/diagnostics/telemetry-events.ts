@@ -153,7 +153,7 @@ export interface MenuActionEvent {
 }
 
 export interface TrayActionEvent {
-  action: 'open-session' | 'show-window' | 'quit' | 'export-diagnostics' | 'open-logs-folder';
+  action: 'open-session' | 'new-chat' | 'show-window' | 'reload-window' | 'quit' | 'force-quit' | 'export-diagnostics' | 'open-logs-folder';
   pending_count?: number;
 }
 
@@ -264,6 +264,11 @@ export interface DesktopEventPayloads {
   action_invoked: ActionInvokedEvent;
   update_prompt_shown: UpdatePromptShownEvent;
   update_prompt_action: UpdatePromptActionEvent;
+  cli_session_import_notice_shown: Record<string, never>;
+  cli_session_import_notice_action: RendererEventPayloads['cli_session_import_notice_action'];
+  cli_session_import_dialog_opened: RendererEventPayloads['cli_session_import_dialog_opened'];
+  cli_session_import_completed: RendererEventPayloads['cli_session_import_completed'];
+  desktop_announcement: RendererEventPayloads['desktop_announcement'];
   forced_upgrade_prompt_shown: RendererEventPayloads['forced_upgrade_prompt_shown'];
   forced_upgrade_action: RendererEventPayloads['forced_upgrade_action'];
   forced_upgrade_state_changed: RendererEventPayloads['forced_upgrade_state_changed'];
@@ -291,6 +296,11 @@ export interface DesktopEventPayloads {
   session_reload_result: SessionReloadResultEvent;
   session_emoji_changed: SessionEmojiChangedEvent;
   session_created: SessionCreatedEvent;
+  worktree_remove_finished: RendererEventPayloads['worktree_remove_finished'];
+  worktree_entry_selected: RendererEventPayloads['worktree_entry_selected'];
+  worktree_entry_selector_opened: RendererEventPayloads['worktree_entry_selector_opened'];
+  worktree_manage_viewed: RendererEventPayloads['worktree_manage_viewed'];
+  worktree_artifact_opened: RendererEventPayloads['worktree_artifact_opened'];
   attachment_added: AttachmentAddedEvent;
   ui_element_toggled: UiElementToggledEvent;
   notification_shown: NotificationKindEvent;
@@ -322,6 +332,19 @@ export interface DesktopEventPayloads {
   webbridge_connect_result: RendererEventPayloads['webbridge_connect_result'];
   cu_permission_click: RendererEventPayloads['cu_permission_click'];
   cu_permission_result: RendererEventPayloads['cu_permission_result'];
+  extension_manage_viewed: RendererEventPayloads['extension_manage_viewed'];
+  extension_manage_tab_switched: RendererEventPayloads['extension_manage_tab_switched'];
+  extension_manage_scope_filtered: RendererEventPayloads['extension_manage_scope_filtered'];
+  extension_manage_detail_viewed: RendererEventPayloads['extension_manage_detail_viewed'];
+  plugin_install_gate_view: RendererEventPayloads['plugin_install_gate_view'];
+  plugin_install_gate_click: RendererEventPayloads['plugin_install_gate_click'];
+  plugin_install_finished: RendererEventPayloads['plugin_install_finished'];
+  plugin_update_finished: RendererEventPayloads['plugin_update_finished'];
+  extension_manage_custom_add_view: RendererEventPayloads['extension_manage_custom_add_view'];
+  extension_manage_custom_add_submit: RendererEventPayloads['extension_manage_custom_add_submit'];
+  extension_manage_custom_add_finished: RendererEventPayloads['extension_manage_custom_add_finished'];
+  extension_manage_oauth_finished: RendererEventPayloads['extension_manage_oauth_finished'];
+  extension_manage_item_action: RendererEventPayloads['extension_manage_item_action'];
   feedback_submit_result: RendererEventPayloads['feedback_submit_result'];
   feedback_attachment_upload: RendererEventPayloads['feedback_attachment_upload'];
   global_feedback_dialog: RendererEventPayloads['global_feedback_dialog'];

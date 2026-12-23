@@ -20,6 +20,7 @@ import type {
   CapabilityInstallOptions,
   CapabilityStatus,
   CompactOptions,
+  CompactResult,
   CreateGoalInput,
   EditGoalObjectiveInput,
   GetCronTasksResult,
@@ -40,6 +41,7 @@ import type {
   ReloadSummary,
   ResumedSessionState,
   ResumedSessionSummary,
+  ResumeGoalInput,
   SessionPlan,
   SessionStatus,
   SessionSummary,
@@ -307,9 +309,11 @@ export class Session {
     return this.rpc.cancelPromptPrediction({ sessionId: this.id, predictionId, reason });
   }
 
-  async cancel(): Promise<void> {
+  async cancel(options?: { readonly promptId?: string }): Promise<void> {
     this.ensureOpen();
-    await this.rpc.cancel({ sessionId: this.id });
+    await this.rpc.cancel(
+      options?.promptId === undefined ? { sessionId: this.id } : { sessionId: this.id, promptId: options.promptId },
+    );
   }
 
   async setModel(model: string): Promise<void> {
@@ -457,12 +461,13 @@ export class Session {
     await this.rpc.clearPlan({ sessionId: this.id });
   }
 
-  async compact(options: CompactOptions = {}): Promise<void> {
+  async compact(options: CompactOptions = {}): Promise<CompactResult> {
     this.ensureOpen();
     const instruction = normalizeOptionalString(options.instruction);
-    await this.rpc.compact({
+    return this.rpc.compact({
       sessionId: this.id,
       ...(instruction !== undefined ? { instruction } : {}),
+      ...(options.promptId !== undefined ? { promptId: options.promptId } : {}),
     });
   }
 
@@ -664,9 +669,9 @@ export class Session {
     return this.rpc.pauseGoal({ sessionId: this.id });
   }
 
-  async resumeGoal(): Promise<GoalSnapshot> {
+  async resumeGoal(input: ResumeGoalInput = {}): Promise<GoalSnapshot> {
     this.ensureOpen();
-    return this.rpc.resumeGoal({ sessionId: this.id });
+    return this.rpc.resumeGoal({ sessionId: this.id, ...input });
   }
 
   async cancelGoal(): Promise<GoalSnapshot> {
@@ -786,8 +791,8 @@ export class Session {
   async activateSkill(
     name: string,
     args?: string,
-    options?: { readonly path?: string },
-  ): Promise<void> {
+    options?: { readonly path?: string; readonly promptId?: string },
+  ): Promise<PromptSubmissionResult> {
     this.ensureOpen();
     const skillName = normalizeRequiredString(
       name,
@@ -795,11 +800,12 @@ export class Session {
       ErrorCodes.SKILL_NAME_EMPTY,
     );
     const skillArgs = normalizeOptionalString(args);
-    await this.rpc.activateSkill({
+    return this.rpc.activateSkill({
       sessionId: this.id,
       name: skillName,
       path: options?.path,
       ...(skillArgs !== undefined ? { args: skillArgs } : {}),
+      ...(options?.promptId !== undefined ? { promptId: options.promptId } : {}),
     });
   }
 

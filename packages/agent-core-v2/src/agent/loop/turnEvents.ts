@@ -1,10 +1,6 @@
-/* oxlint-disable typescript-eslint/no-unsafe-declaration-merging -- Event2 class+payload-interface declaration merging is the sanctioned event-declaration idiom. */
-import { z } from 'zod';
-
 import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { annotateBundledSkillParts, isSkillActivationPart } from '@moonshot-ai/core/llm/origin';
 import { parseDaemonFileUrl } from '#/agent/media/mediaRef';
-import { AgentEvent2, registerEvent2Class } from '#/app/event/event2';
 import type { FinishReason } from '@moonshot-ai/core/llm/response';
 import type { ContentPart, MediaPart, TextPart } from '@moonshot-ai/core/llm/message';
 import { mediaFileIdOf, mediaUrlOf } from '@moonshot-ai/core/llm/protocol/kit/media';
@@ -40,12 +36,6 @@ export interface TurnStartedPayload {
   readonly prompt?: string;
   readonly promptAttachments?: readonly TurnPromptAttachment[];
 }
-
-export class TurnStarted extends AgentEvent2<TurnStartedPayload> {
-  static override readonly type = 'turn.started';
-  static override readonly observable = true;
-}
-export interface TurnStarted extends TurnStartedPayload {}
 
 export function turnPromptText(
   input: readonly ContentPart[],
@@ -102,12 +92,6 @@ export interface TurnStepStartedPayload {
   readonly stepId?: string;
 }
 
-export class TurnStepStarted extends AgentEvent2<TurnStepStartedPayload> {
-  static override readonly type = 'turn.step.started';
-  static override readonly observable = true;
-}
-export interface TurnStepStarted extends TurnStepStartedPayload {}
-
 export interface TurnStepCompletedPayload {
   readonly agentId: string;
   readonly turnId: number;
@@ -126,12 +110,6 @@ export interface TurnStepCompletedPayload {
   readonly rawFinishReason?: string;
 }
 
-export class TurnStepCompleted extends AgentEvent2<TurnStepCompletedPayload> {
-  static override readonly type = 'turn.step.completed';
-  static override readonly observable = true;
-}
-export interface TurnStepCompleted extends TurnStepCompletedPayload {}
-
 export interface TurnStepInterruptedPayload {
   readonly agentId: string;
   readonly turnId: number;
@@ -140,23 +118,6 @@ export interface TurnStepInterruptedPayload {
   readonly reason: string;
   readonly message?: string;
 }
-
-const turnStepInterruptedSchema = z.object({
-  agentId: z.string(),
-  turnId: z.number(),
-  step: z.number(),
-  stepId: z.string().optional(),
-  reason: z.string(),
-  message: z.string().optional(),
-});
-
-export class TurnStepInterrupted extends AgentEvent2<TurnStepInterruptedPayload> {
-  static override readonly type = 'turn.step.interrupted';
-  static override readonly durable = false;
-  static override readonly observable = true;
-  static override readonly schema = turnStepInterruptedSchema;
-}
-export interface TurnStepInterrupted extends TurnStepInterruptedPayload {}
 
 export interface TurnStepRetryingPayload {
   readonly agentId: string;
@@ -172,40 +133,12 @@ export interface TurnStepRetryingPayload {
   readonly statusCode?: number;
 }
 
-const turnStepRetryingSchema = z.object({
-  agentId: z.string(),
-  turnId: z.number(),
-  step: z.number(),
-  stepId: z.string().optional(),
-  failedAttempt: z.number(),
-  nextAttempt: z.number(),
-  maxAttempts: z.number(),
-  delayMs: z.number(),
-  errorName: z.string(),
-  errorMessage: z.string(),
-  statusCode: z.number().optional(),
-});
-
-export class TurnStepRetrying extends AgentEvent2<TurnStepRetryingPayload> {
-  static override readonly type = 'turn.step.retrying';
-  static override readonly durable = false;
-  static override readonly observable = true;
-  static override readonly schema = turnStepRetryingSchema;
-}
-export interface TurnStepRetrying extends TurnStepRetryingPayload {}
-
 export interface AssistantDeltaPayload {
   readonly agentId: string;
   readonly turnId: number;
   readonly delta: string;
   readonly block?: number;
 }
-
-export class AssistantDelta extends AgentEvent2<AssistantDeltaPayload> {
-  static override readonly type = 'assistant.delta';
-  static override readonly observable = true;
-}
-export interface AssistantDelta extends AssistantDeltaPayload {}
 
 export interface ThinkingDeltaPayload {
   readonly agentId: string;
@@ -214,24 +147,12 @@ export interface ThinkingDeltaPayload {
   readonly block?: number;
 }
 
-export class ThinkingDelta extends AgentEvent2<ThinkingDeltaPayload> {
-  static override readonly type = 'thinking.delta';
-  static override readonly observable = true;
-}
-export interface ThinkingDelta extends ThinkingDeltaPayload {}
-
 export interface TurnStepStreamResetPayload {
   readonly agentId: string;
   readonly turnId: number;
   readonly step: number;
   readonly stepId: string;
 }
-
-export class TurnStepStreamReset extends AgentEvent2<TurnStepStreamResetPayload> {
-  static override readonly type = 'turn.step.stream_reset';
-  static override readonly observable = true;
-}
-export interface TurnStepStreamReset extends TurnStepStreamResetPayload {}
 
 export interface ToolCallDeltaPayload {
   readonly agentId: string;
@@ -240,15 +161,6 @@ export interface ToolCallDeltaPayload {
   readonly name?: string;
   readonly argumentsPart?: string;
 }
-
-export class ToolCallDelta extends AgentEvent2<ToolCallDeltaPayload> {
-  static override readonly type = 'tool.call.delta';
-  static override readonly observable = true;
-}
-export interface ToolCallDelta extends ToolCallDeltaPayload {}
-
-registerEvent2Class(TurnStepInterrupted);
-registerEvent2Class(TurnStepRetrying);
 
 export interface TurnStartedEvent extends Omit<TurnStartedPayload, 'agentId'> {
   readonly type: 'turn.started';

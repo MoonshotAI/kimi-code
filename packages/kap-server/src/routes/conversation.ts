@@ -50,39 +50,63 @@ const detailsSchema = z.array(z.object({ path: z.string(), message: z.string() }
 
 const DEFAULT_PAGE_TURNS = 50;
 
+interface TurnsPageRequest {
+  readonly id: string;
+  readonly params: z.infer<typeof agentParamsSchema>;
+  readonly query: z.infer<typeof turnsQuerySchema>;
+}
+
 export function registerConversationRoutes(
   app: ConversationRouteHost,
   core: Scope,
   conversations: ConversationService,
 ): void {
+  const turnsOptions = {
+    method: 'GET',
+    params: agentParamsSchema,
+    querystring: turnsQuerySchema,
+    success: { data: conversationTurnsPageSchema },
+    errors: {
+      [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
+      [ErrorCode.SESSION_NOT_FOUND]: {},
+      ...sessionConflictErrors,
+    },
+    tags: ['sessions'],
+  };
+  const sendTurnsPage = async (req: TurnsPageRequest, reply: { send(payload: unknown): unknown }, debugContext: boolean) => {
+    const { session_id, agent_id } = req.params;
+    const size = req.query.page_size ?? DEFAULT_PAGE_TURNS;
+    try {
+      const feed = await conversations.feed(session_id, agent_id);
+      const page = debugContext
+        ? await feed.page(req.query.before_ordinal, size, { debugContext: true })
+        : await feed.page(req.query.before_ordinal, size);
+      reply.send(okEnvelope(page, req.id));
+    } catch (error) {
+      sendMappedError(reply, req, error);
+    }
+  };
   const turnsRoute = defineRoute(
     {
-      method: 'GET',
+      ...turnsOptions,
       path: '/sessions/{session_id}/agents/{agent_id}/turns',
-      params: agentParamsSchema,
-      querystring: turnsQuerySchema,
-      success: { data: conversationTurnsPageSchema },
-      errors: {
-        [ErrorCode.VALIDATION_FAILED]: { detailsSchema },
-        [ErrorCode.SESSION_NOT_FOUND]: {},
-        ...sessionConflictErrors,
-      },
       description:
         'One page of an agent\'s turns, oldest first: the latest page, or the turns whose ordinal is below before_ordinal. A page stays within 1 MiB, so it can hold fewer than page_size turns',
-      tags: ['sessions'],
     },
-    async (req, reply) => {
-      const { session_id, agent_id } = req.params;
-      try {
-        const feed = await conversations.feed(session_id, agent_id);
-        const page = await feed.page(req.query.before_ordinal, req.query.page_size ?? DEFAULT_PAGE_TURNS);
-        reply.send(okEnvelope(page, req.id));
-      } catch (error) {
-        sendMappedError(reply, req, error);
-      }
-    },
+    (req, reply) => sendTurnsPage(req, reply, false),
   );
   app.get(turnsRoute.path, turnsRoute.options, turnsRoute.handler as Parameters<ConversationRouteHost['get']>[2]);
+
+  const debugTurnsRoute = defineRoute(
+    {
+      ...turnsOptions,
+      path: '/sessions/{session_id}/agents/{agent_id}/debug-turns',
+      description: 'The same page with the model context the chat leaves out, for the first-party debug view',
+      hide: true,
+    },
+    (req, reply) => sendTurnsPage(req, reply, true),
+  );
+  app.get(debugTurnsRoute.path, debugTurnsRoute.options, debugTurnsRoute.handler as Parameters<ConversationRouteHost['get']>[2]);
 
   const agentActionRoute = defineRoute(
     {

@@ -13,12 +13,13 @@ export const BUDGET = 10 * 60 * 1000;
 const GRACE = 60 * 1000;
 const E2E_DIR = resolve(import.meta.dirname, '../tests/e2e');
 const REPRODUCED = new Set(['failed', 'timedOut']);
+const RECORDS_REPORTER = './support/run-records.ts';
 
 function escaped(text) {
   return text.replaceAll(/[.*+?^${}()|[\]\\/]/g, String.raw`\$&`);
 }
 
-function pathPattern(path, separator) {
+export function pathPattern(path, separator = String.raw`[\\/]`) {
   return path.split('/').map(escaped).join(separator);
 }
 
@@ -29,12 +30,12 @@ export function titleGrep({ projectName, file, title }) {
 export function playwrightArgs({ failure, repeats, timeout, output }) {
   return [
     'test',
-    `${pathPattern(failure.file, String.raw`[\\/]`)}$`,
+    `${pathPattern(failure.file)}$`,
     `--project=${failure.projectName}`,
     `--grep=${titleGrep(failure)}`,
     `--repeat-each=${repeats}`,
     `--global-timeout=${timeout}`,
-    '--reporter=list,json',
+    `--reporter=${RECORDS_REPORTER},list,json`,
     `--output=${output}`,
   ];
 }
@@ -66,13 +67,14 @@ function rerunCase(failure, { repeats, timeout, runCase }) {
 }
 
 export function rerunFailures({ results, runCase, save, now = Date.now, repeats = REPEATS, most = MOST, budget = BUDGET }) {
-  const chosen = Math.min(most, results.failures.length);
+  const isScenario = index => results.failures[index].file?.startsWith('scenarios/') === true;
+  const chosen = [...results.failures.keys()].toSorted((a, b) => isScenario(b) - isScenario(a)).slice(0, most);
   const deadline = now() + budget;
-  const failures = results.failures.map((failure, index) => (index < chosen ? { ...failure, rerun: { failed: 0, passed: 0, unfinished: repeats } } : failure));
+  const failures = results.failures.map((failure, index) => (chosen.includes(index) ? { ...failure, rerun: { failed: 0, passed: 0, unfinished: repeats } } : failure));
   const current = { ...results, rerun: { repeats, most }, failures };
   save(current);
-  for (let index = 0; index < chosen; index += 1) {
-    const timeout = Math.floor((deadline - now()) / (chosen - index));
+  for (const [turn, index] of chosen.entries()) {
+    const timeout = Math.floor((deadline - now()) / (chosen.length - turn));
     if (timeout <= 0) break;
     failures[index].rerun = rerunCase(failures[index], { repeats, timeout, runCase });
     save(current);
@@ -88,7 +90,7 @@ function playwrightRun({ failure, repeats, timeout }) {
     cwd: E2E_DIR,
     stdio: 'inherit',
     timeout: timeout + GRACE,
-    env: { ...process.env, PLAYWRIGHT_JSON_OUTPUT_FILE: report },
+    env: { ...process.env, PLAYWRIGHT_JSON_OUTPUT_FILE: report, E2E_RERUN: '1' },
   });
   if (child.error !== undefined) throw child.error;
   if (!existsSync(report)) throw new Error(`Playwright ended with ${child.status ?? child.signal} without writing its JSON report`);
@@ -119,7 +121,7 @@ function main() {
   }
   const save = current => writeFileSync(path, `${JSON.stringify(current, null, 2)}\n`);
   const rerun = rerunFailures({ results, runCase: playwrightRun, save });
-  console.log(`Reran the first ${Math.min(MOST, results.failures.length)} failed cases up to ${REPEATS} times each on this commit:`);
+  console.log(`Reran ${Math.min(MOST, results.failures.length)} failed cases, scenarios first, up to ${REPEATS} times each on this commit:`);
   for (const failure of rerun.failures) console.log(`- ${outcomeLine(failure)}`);
 }
 

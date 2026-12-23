@@ -1,6 +1,8 @@
 /// <reference types="vite/client" />
+/// <reference lib="es2025.intl" />
 
 import '@moonshot-ai/vite-preset/icons';
+import 'unplugin-icons/types/vue';
 import '@moonshot-ai/vite-preset/worker';
 
 declare global {
@@ -9,8 +11,6 @@ declare global {
   const __KIMI_DEV_BACKENDS__: { default: string; multi: string };
 
   const __KIMI_CLIENT_VERSION__: string;
-
-  const __KIMI_CORE_REF__: string;
 
   const __KIMI_CODE_DESKTOP__: boolean;
 

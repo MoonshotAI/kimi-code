@@ -10,8 +10,8 @@ scenario('retries a request the model service could not serve for now, and compl
   await product.waitIdle();
 
   const requests = model.requests('main');
-  expect(requests.map((request) => request.state)).toEqual(['failed', 'finished']);
-  expect(requests[1]?.userTextsSinceReply).toEqual(requests[0]?.userTextsSinceReply);
-  expect(requests[1]?.userTextsSinceReply).toEqual([prompt]);
+  expect(requests.map((request) => request.state), '模型返回 503 后自动重试并完成').toEqual(['failed', 'finished']);
+  expect(requests[1]?.userTextsSinceReply, '自动重试时用户消息保持不变').toEqual(requests[0]?.userTextsSinceReply);
+  expect(requests[1]?.userTextsSinceReply, '自动重试只带着原问题，不添加新消息').toEqual([prompt]);
   await product.expectReply('The project is on track.');
 });

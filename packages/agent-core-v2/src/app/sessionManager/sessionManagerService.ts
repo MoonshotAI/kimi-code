@@ -6,8 +6,7 @@ import { normalizeRemoteCwd } from '#/environment/environmentDefaults';
 import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { Emitter, type Event, type IWaitUntil } from '#/_base/event';
-import { ScopeActivation, registerScopedService, type ISessionScopeHandle } from '#/_base/di/scope';
-import { LifecycleScope } from '#/app/scopes';
+import { type ISessionScopeHandle } from '#/_base/di/scope';
 import { Error2, ErrorCodes, isError2, SessionErrors, unwrapErrorCause } from '#/errors';
 import { ISessionIndex, type SessionSummary } from '#/app/sessionIndex/sessionIndex';
 import { IAgentCronService } from '#/features/cron/cronService';
@@ -17,6 +16,7 @@ import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle'
 import { ISessionActivityView } from '#/session/sessionActivity/sessionActivity';
 import { workDirToPin } from '#/session/workspaceContext/workspaceRoots';
 import { locateCheckout } from '#/app/git/workTree';
+import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { normalizeDir, sameDir, toAbsoluteDir } from '#/_base/utils/workdir-slug';
 import {
   type CreateChildSessionOptions,
@@ -83,6 +83,7 @@ export class SessionManager implements ISessionManager {
     @IEnvironmentService private readonly environments: IEnvironmentService,
     @IHostFileSystem private readonly hostFs: IHostFileSystem,
     @ISessionLockService private readonly sessionLocks: ISessionLockService,
+    @ITelemetryService private readonly telemetry: ITelemetryService,
   ) {}
 
   async resolveCreationEnvironment(options: CreateManagedSessionOptions) {
@@ -131,6 +132,9 @@ export class SessionManager implements ISessionManager {
         const targetLease = await this.acquireMoveTarget(entry.workspaceId, options.workDir);
         try {
           if (targetLease.instance.id !== entry.workspaceId) {
+            this.telemetry
+              .withContext({ session_id: options.sessionId })
+              .track2('worktree_resume_relocated', { outcome: 'rejected_cross_project' });
             throw new Error2(
               ErrorCodes.REQUEST_INVALID,
               `Directory "${options.workDir}" belongs to a different project`,
@@ -185,6 +189,7 @@ export class SessionManager implements ISessionManager {
     if (workDir !== undefined && !remote) await this.assertUsableWorkDir(workDir);
     const lease = await this.projects.acquire(
       options.workspaceId === undefined ? { cwd: workDir } : { workspaceId: options.workspaceId },
+      options.clientKind,
     );
     try {
       if (!remote) {
@@ -577,9 +582,7 @@ export class SessionManager implements ISessionManager {
     if (summary === undefined) return undefined;
     await this.environments.ready;
     return unlessProjectGone(
-      this.controllerForWorkspace({ workspaceId: summary.workspaceId, reviveFrom: summary.cwd }),
+      this.controllerForWorkspace({ workspaceId: summary.projectId, reviveFrom: summary.cwd }),
     );
   }
 }
-
-registerScopedService(LifecycleScope.App, ISessionManager, SessionManager, ScopeActivation.OnScopeCreated, 'sessionManager');

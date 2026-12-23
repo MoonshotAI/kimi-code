@@ -1,9 +1,10 @@
 import { createMediaDegradeRecovery } from '@moonshot-ai/core/llm/builtin/policy/media-degrade';
-import type { Message, ToolMessage, UserMessage } from '@moonshot-ai/core/llm/message';
+import { isMediaPart, type Message, type ToolMessage, type UserMessage } from '@moonshot-ai/core/llm/message';
 import type { PolicyRegistry } from '@moonshot-ai/core/llm/policy/registry';
 import type { LlmErrorMessage } from '@moonshot-ai/core/llm/response';
 import { IAgentMediaResolverService } from '#/agent/media/mediaResolver';
 import { buildMediaPathTag, matchMediaPathTags, type MediaPathTag } from '#/agent/media/mediaRef';
+import { READ_TOOL_NAME } from '#/agent/tools/os/read/read';
 import { READ_MEDIA_FILE_TOOL_NAME } from '#/agent/tools/read-media-file/read-media-file';
 
 function mediaTagOf(message: ToolMessage): MediaPathTag | undefined {
@@ -13,9 +14,9 @@ function mediaTagOf(message: ToolMessage): MediaPathTag | undefined {
   return matchMediaPathTags(text).find((entry) => entry.kind === 'image' || entry.kind === 'video');
 }
 
-function omittedReadMediaResult(tag: MediaPathTag): UserMessage {
+function omittedReadMediaResult(toolName: string, tag: MediaPathTag): UserMessage {
   const hint =
-    `[${tag.kind} omitted: a ReadMediaFile tool result was hidden because the current model does not support ${tag.kind} input; ` +
+    `[${tag.kind} omitted: a ${toolName} tool result was hidden because the current model does not support ${tag.kind} input; ` +
     `use a model with ${tag.kind} input capability to view it]`;
   return {
     role: 'user',
@@ -23,29 +24,41 @@ function omittedReadMediaResult(tag: MediaPathTag): UserMessage {
   };
 }
 
-function hideReadMediaFile(messages: readonly Message[]): readonly Message[] {
-  const readMediaCallIds = new Set<string>();
+function hideReadMediaResults(messages: readonly Message[]): readonly Message[] {
+  const callNames = new Map<string, string>();
   for (const message of messages) {
     if (message.role !== 'assistant') continue;
     for (const call of message.toolCalls) {
-      if (call.name === READ_MEDIA_FILE_TOOL_NAME) readMediaCallIds.add(call.id);
+      if (call.name === READ_MEDIA_FILE_TOOL_NAME || call.name === READ_TOOL_NAME) {
+        callNames.set(call.id, call.name);
+      }
     }
   }
-  if (readMediaCallIds.size === 0) return messages;
+  if (callNames.size === 0) return messages;
+  const hiddenCallIds = new Set<string>();
   const mediaTags = new Map<string, MediaPathTag>();
-  for (const message of messages) {
-    if (message.role !== 'tool' || !readMediaCallIds.has(message.toolCallId)) continue;
-    const tag = mediaTagOf(message);
-    if (tag !== undefined) mediaTags.set(message.toolCallId, tag);
+  for (const [id, name] of callNames) {
+    if (name === READ_MEDIA_FILE_TOOL_NAME) hiddenCallIds.add(id);
   }
+  for (const message of messages) {
+    if (message.role !== 'tool') continue;
+    const toolName = callNames.get(message.toolCallId);
+    if (toolName === undefined) continue;
+    const tag = mediaTagOf(message);
+    if (tag !== undefined && (toolName === READ_MEDIA_FILE_TOOL_NAME || message.content.some(isMediaPart))) {
+      hiddenCallIds.add(message.toolCallId);
+      mediaTags.set(message.toolCallId, tag);
+    }
+  }
+  if (hiddenCallIds.size === 0) return messages;
   return messages.flatMap((message): Message | Message[] => {
     if (message.role === 'tool') {
-      if (!readMediaCallIds.has(message.toolCallId)) return message;
+      if (!hiddenCallIds.has(message.toolCallId)) return message;
       const tag = mediaTags.get(message.toolCallId);
-      return tag === undefined ? [] : omittedReadMediaResult(tag);
+      return tag === undefined ? [] : omittedReadMediaResult(callNames.get(message.toolCallId)!, tag);
     }
     if (message.role !== 'assistant') return message;
-    const toolCalls = message.toolCalls.filter((call) => call.name !== READ_MEDIA_FILE_TOOL_NAME);
+    const toolCalls = message.toolCalls.filter((call) => !hiddenCallIds.has(call.id));
     if (toolCalls.length === message.toolCalls.length) return message;
     if (toolCalls.length > 0 || message.content.length > 0) return { ...message, toolCalls };
     return [];
@@ -61,7 +74,6 @@ export function registerAgentMediaTools(policy: PolicyRegistry): () => void {
       if (capability?.image_in === true || capability?.video_in === true) {
         return current;
       }
-      const messages = hideReadMediaFile(current.content.messages);
       return {
         ...current,
         profile:
@@ -71,7 +83,7 @@ export function registerAgentMediaTools(policy: PolicyRegistry): () => void {
                 ...current.profile,
                 tools: current.profile.tools?.filter((tool) => tool.name !== READ_MEDIA_FILE_TOOL_NAME),
               },
-        content: { ...current.content, messages },
+        content: { ...current.content, messages: hideReadMediaResults(current.content.messages) },
       };
     },
   });

@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 
-import { log, type Logger } from '@moonshot-ai/kimi-code-sdk';
+import { log, type Logger } from '@moonshot-ai/kimi-code-sdk/lite';
 import type { TelemetryProperties } from '@moonshot-ai/kimi-telemetry';
 
 import {
@@ -15,6 +15,7 @@ import { resolveCommandPath } from '#/utils/process/resolve-command';
 import { readUpdateCache } from './cache';
 import { tryAcquireUpdateInstallLock } from './install-lock';
 import { emptyUpdateInstallState, readUpdateInstallState, writeUpdateInstallState } from './install-state';
+import { checkNpmUpdateTarget, verifyNpmUpdate } from './npm-install';
 import {
   CHANGELOG_URL,
   promptForInstallChoice,
@@ -57,6 +58,7 @@ export interface RunUpdatePreflightOptions {
   readonly isTTY?: boolean;
   readonly track?: (event: string, properties?: TelemetryProperties) => void;
   readonly logger?: UpdateLogger;
+  readonly configuredChannel?: UpdateChannel;
 }
 
 const AUTO_INSTALL_FAILURE_PROMPT_THRESHOLD = 2;
@@ -77,12 +79,15 @@ export function installCommandFor(
   source: InstallSource,
   version: string,
   platform: NodeJS.Platform,
-  channel: UpdateChannel = 'stable',
+  channel: UpdateChannel = 'latest',
 ): string {
   if (source === 'native' && channel === 'canary') {
     return platform === 'win32'
       ? `$env:KIMI_CODE_UPDATE_CHANNEL='canary'; ${CLI_COMMAND_NAME} update --yes`
       : `KIMI_CODE_UPDATE_CHANNEL=canary ${CLI_COMMAND_NAME} update --yes`;
+  }
+  if (source === 'native' && channel === 'stable') {
+    return `${CLI_COMMAND_NAME} update --yes`;
   }
   switch (source) {
     case 'npm-global':
@@ -129,8 +134,11 @@ export function spawnForSource(
   platform: NodeJS.Platform,
 ): SpawnCommand {
   switch (source) {
-    case 'npm-global':
-      return { cmd: withCmdSuffix('npm', platform), args: ['install', '-g', `${NPM_PACKAGE_NAME}@${version}`] };
+    case 'npm-global': {
+      const args = ['install', '-g', `${NPM_PACKAGE_NAME}@${version}`];
+      if (platform !== 'win32') args.push('--ignore-scripts');
+      return { cmd: withCmdSuffix('npm', platform), args };
+    }
     case 'pnpm-global':
       return { cmd: withCmdSuffix('pnpm', platform), args: ['add', '-g', `${NPM_PACKAGE_NAME}@${version}`] };
     case 'yarn-global':
@@ -165,7 +173,7 @@ function resolveInstallSpawn(
   const { cmd, args } = spawnForSource(source, plan.target.version, platform);
   if (source === 'native') {
     const nativeArgs = [...args];
-    if (plan.target.channel === 'canary') nativeArgs.push('--channel', 'canary');
+    if (plan.target.channel !== 'latest') nativeArgs.push('--channel', plan.target.channel);
     if (options?.manual === true) nativeArgs.push('--manual');
     if (plan.kind === 'switch-channel') nativeArgs.push('--switch-channel');
     return { resolvedCmd: cmd, args: nativeArgs, shell: false };
@@ -567,6 +575,17 @@ async function promptInstall(
   return promptForInstallChoice(options);
 }
 
+export class NpmActivationError extends Error {
+  constructor(readonly hint: string, message = 'npm finished but the new kimi command is not ready.') {
+    super(message);
+  }
+}
+
+export function installFailureMessage(version: string, error: unknown): string {
+  if (error instanceof NpmActivationError) return `${error.message}\n${error.hint}`;
+  return `failed to install ${NPM_PACKAGE_NAME}@${version}: ${formatErrorMessage(error)}`;
+}
+
 export async function installUpdate(
   source: InstallSource,
   plan: ActionableUpdatePlan,
@@ -577,6 +596,13 @@ export async function installUpdate(
     throw new Error(
       `${spawnForSource(source, plan.target.version, platform).cmd} was not found in PATH; cannot install the update`,
     );
+  }
+  if (source === 'npm-global' && platform !== 'win32') {
+    try {
+      await checkNpmUpdateTarget(spawnTarget.resolvedCmd);
+    } catch (error) {
+      throw new NpmActivationError(formatErrorMessage(error), 'Could not verify the npm command before updating.');
+    }
   }
   await new Promise<void>((resolve, reject) => {
     const child = spawn(spawnTarget.resolvedCmd, [...spawnTarget.args], {
@@ -593,6 +619,13 @@ export async function installUpdate(
       reject(new Error(`update install exited with ${detail}`));
     });
   });
+  if (source === 'npm-global' && platform !== 'win32') {
+    try {
+      verifyNpmUpdate(plan.target.version);
+    } catch (error) {
+      throw new NpmActivationError(formatErrorMessage(error));
+    }
+  }
 }
 
 async function startBackgroundInstall(
@@ -698,6 +731,15 @@ async function startBackgroundInstall(
       finish(false);
       return;
     }
+    if (source === 'npm-global' && platform !== 'win32') {
+      try {
+        await checkNpmUpdateTarget(spawnTarget.resolvedCmd);
+      } catch (error) {
+        logUpdateWarn(logger, 'could not verify the npm command before updating', { error: formatErrorMessage(error) });
+        finish(false);
+        return;
+      }
+    }
     const child = spawn(spawnTarget.resolvedCmd, [...spawnTarget.args], {
       detached: true,
       stdio: 'ignore',
@@ -705,7 +747,16 @@ async function startBackgroundInstall(
       windowsHide: platform === 'win32' ? true : undefined,
     });
     child.once('error', () => { finish(false); });
-    child.once('exit', (code) => { finish(code === 0); });
+    child.once('exit', (code) => {
+      if (settled || code !== 0) return finish(false);
+      try {
+        if (source === 'npm-global' && platform !== 'win32') verifyNpmUpdate(target.version);
+        finish(true);
+      } catch (error) {
+        logUpdateWarn(logger, 'could not verify the npm update', { error: formatErrorMessage(error) });
+        finish(false);
+      }
+    });
     child.unref();
   } finally {
     await lock.release().catch(() => {});
@@ -769,7 +820,7 @@ export async function runUpdatePreflight(
     const isInteractive = options.isTTY ?? (process.stdin.isTTY && process.stdout.isTTY);
     const deviceId = resolveUpdateDeviceId();
     const sourceHint = await detectInstallSource({ allowGlobalPrefix: false }).catch(() => null);
-    const selection = resolveUpdateChannel(currentVersion, sourceHint ?? 'unsupported');
+    const selection = resolveUpdateChannel(currentVersion, sourceHint ?? 'unsupported', process.env, options.configuredChannel);
     const channelWarning = formatUpdateChannelWarning(selection);
     if (channelWarning !== null) stderr.write(channelWarning);
     const check: UpdateCheckContext = {
@@ -808,7 +859,11 @@ export async function runUpdatePreflight(
     );
 
     if (decision.plan.kind === 'none') {
-      if (!isInteractive || selection.channel === updateChannelForVersion(currentVersion)) {
+      if (
+        !isInteractive ||
+        selection.channel === 'stable' ||
+        selection.channel === updateChannelForVersion(currentVersion)
+      ) {
         refreshAndMaybeInstallInBackground(
           currentVersion,
           deviceId,
@@ -909,10 +964,7 @@ export async function runUpdatePreflight(
       stdout.write(renderInstallSuccessMessage(plan));
       return 'exit';
     } catch (error) {
-      stderr.write(
-        `warning: failed to install ${NPM_PACKAGE_NAME}@${plan.target.version}: ` +
-          `${formatErrorMessage(error)}\n`,
-      );
+      stderr.write(`warning: ${installFailureMessage(plan.target.version, error)}\n`);
       return 'continue';
     }
   } catch {

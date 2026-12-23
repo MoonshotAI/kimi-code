@@ -866,16 +866,12 @@ describe('EditorKeyboardController survey wiring', () => {
   it('displaces the survey when the external editor opens', () => {
     vi.stubEnv('VISUAL', '');
     vi.stubEnv('EDITOR', '');
-    try {
-      const { editor, survey } = createHarness();
-      const onOpenExternalEditor = editor['onOpenExternalEditor'] as unknown as () => void;
+    const { editor, survey } = createHarness();
+    const onOpenExternalEditor = editor['onOpenExternalEditor'] as unknown as () => void;
 
-      onOpenExternalEditor();
+    onOpenExternalEditor();
 
-      expect(survey.notifyDisplaced).toHaveBeenCalled();
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    expect(survey.notifyDisplaced).toHaveBeenCalled();
   });
 });
 

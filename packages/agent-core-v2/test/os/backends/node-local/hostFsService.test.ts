@@ -1,5 +1,6 @@
-import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { join as nativeJoin } from 'node:path';
 import { join } from 'pathe';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -54,6 +55,23 @@ describe('HostFileSystem streamed writes', () => {
   });
 });
 
+describe.skipIf(process.platform === 'win32')('HostFileSystem file permissions', () => {
+  it.each([
+    ['writeText', (path: string) => fs.writeText(path, 'new')],
+    ['writeBytes', (path: string) => fs.writeBytes(path, new Uint8Array([110, 101, 119]))],
+    ['appendText', (path: string) => fs.appendText(path, 'new')],
+  ])('%s keeps an executable file executable', async (_, write) => {
+    const path = join(dir, 'run.sh');
+    await writeFile(path, 'old');
+    await chmod(path, 0o755);
+
+    await write(path);
+
+    await expect(fs.readText(path)).resolves.toContain('new');
+    expect((await stat(path)).mode & 0o777).toBe(0o755);
+  });
+});
+
 describe('HostFileSystem walk', () => {
   async function collect(
     walk: (visit: HostWalkVisitor) => Promise<{ readonly truncated: boolean }>,
@@ -91,14 +109,14 @@ describe('HostFileSystem walk', () => {
         { name: 'node_modules', isFile: false, isDirectory: true },
         { name: 'src', isFile: false, isDirectory: true },
       ]],
-      ['/root/src', [{ name: 'app.ts', isFile: true, isDirectory: false }]],
+      [nativeJoin('/root', 'src'), [{ name: 'app.ts', isFile: true, isDirectory: false }]],
     ]);
     const readdir = vi.fn(async (path: string) => tree.get(path) ?? []);
 
     const { entries } = await collect((visit) => walkDirectoryTree({ readdir }, '/root', { ignore: ['node_modules/'] }, visit));
 
     expect(entries.map((entry) => entry.path)).toEqual(['src', 'src/app.ts']);
-    expect(readdir.mock.calls.map(([path]) => path)).toEqual(['/root', '/root/src']);
+    expect(readdir.mock.calls.map(([path]) => path)).toEqual(['/root', nativeJoin('/root', 'src')]);
   });
 
   it('skips unreadable directories', async () => {

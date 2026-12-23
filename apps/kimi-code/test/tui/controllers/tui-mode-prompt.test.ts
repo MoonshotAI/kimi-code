@@ -39,7 +39,6 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
-  vi.unstubAllEnvs();
   rmSync(home, { recursive: true, force: true });
 });
 

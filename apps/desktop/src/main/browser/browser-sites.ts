@@ -13,7 +13,7 @@ import { resolveBrowserSoundMuted, type BrowserSiteSound } from '../../shared/br
 
 export const BROWSER_PARTITION = 'persist:kimi-browser';
 let records: Map<string, BrowserSiteRecord> | null = null;
-const pending = new Map<string, { request: BrowserPermissionRequest; key: string; settled: Promise<void>; finish: (decision?: BrowserPermissionDecision['decision']) => void; callbacks: Array<(allowed: boolean) => void> }>();
+const pending = new Map<string, { request: BrowserPermissionRequest; key: string; finish: (decision?: BrowserPermissionDecision['decision']) => void; callbacks: Array<(allowed: boolean) => void> }>();
 const protectedContents = new WeakSet<WebContents>();
 let permissionHost: () => MainWindow | null = () => null;
 const answerListeners = new Set<(browserId: string) => void>();
@@ -29,21 +29,6 @@ function notifyUserAnswer(browserId: string): void {
 
 export function getBrowserPermissionRequests(): BrowserPermissionRequest[] {
   return [...pending.values()].map(entry => ({ ...entry.request, permissions: [...entry.request.permissions] }));
-}
-
-export async function waitForBrowserPermissionRequests(browserId: string, signal?: AbortSignal): Promise<void> {
-  while (true) {
-    if (signal?.aborted) throw new Error('Browser permission wait aborted');
-    const requests = [...pending.values()].filter(entry => entry.request.browserId === browserId);
-    if (requests.length === 0) return;
-    let abort: (() => void) | undefined;
-    try {
-      await Promise.race([
-        Promise.all(requests.map(entry => entry.settled)),
-        new Promise<never>((_resolve, reject) => { abort = () => reject(new Error('Browser permission wait aborted')); signal?.addEventListener('abort', abort, { once: true }); }),
-      ]);
-    } finally { if (abort) signal?.removeEventListener('abort', abort); }
-  }
 }
 
 function publishPermissionRequests(): void {
@@ -125,6 +110,10 @@ function requestedPermissions(permission: string, media: readonly string[] = [])
   return mapped === undefined ? [] : [mapped];
 }
 
+function isFileUrl(value: string): boolean {
+  try { return new URL(value).protocol === 'file:'; } catch { return false; }
+}
+
 function noteDeniedPermission(browserId: string | undefined, permission: string, externalURL: string | undefined, origin: string): void {
   if (permission === 'media' || permission === 'display-capture') {
     pushAgentBrowserNotice(browserId, 'The page asked to capture the screen or a window. Screen sharing is not supported in the built-in browser, so the request was denied.', { kind: 'screen-capture', origin });
@@ -148,6 +137,7 @@ export function configureBrowserSitePermissions(browserSession: Session, host: (
     const mediaTypes = 'mediaTypes' in details ? details.mediaTypes : undefined;
     const requested = requestedPermissions(permission, mediaTypes ?? []);
     if (requested.length === 0 && !contents.isDestroyed() && (permission !== 'media' || mediaTypes?.length === 0)) noteDeniedPermission(browserIdFor(contents), permission, 'externalURL' in details ? details.externalURL : undefined, origin ?? '');
+    if (permission === 'clipboard-sanitized-write' && details.isMainFrame && !contents.isDestroyed() && isFileUrl(details.requestingUrl) && isFileUrl(contents.getURL())) { callback(true); return; }
     if (origin === null || requested.length === 0 || contents.isDestroyed()) { callback(false); return; }
     const policy = siteRecord(origin).permissions;
     if (requested.some((key) => policy[key] === 'block')) { callback(false); return; }
@@ -167,8 +157,6 @@ export function configureBrowserSitePermissions(browserSession: Session, host: (
     if (pending.size >= 64) { callback(false); return; }
     const requestId = `permission-${randomUUID()}`;
     const callbacks = [callback];
-    let settle!: () => void;
-    const settled = new Promise<void>(resolve => { settle = resolve; });
     const cancel = () => finish();
     const navigate = (event: { isSameDocument?: boolean; isMainFrame?: boolean }) => { if (!event.isSameDocument && (!details.isMainFrame || event.isMainFrame !== false)) finish(); };
     const finish = (decision?: BrowserPermissionDecision['decision']) => {
@@ -184,10 +172,9 @@ export function configureBrowserSitePermissions(browserSession: Session, host: (
         } catch (error) { log.warn(`[kimi-desktop] permission decision could not be saved: ${String(error)}`); }
       }
       publishPermissionRequests();
-      settle();
       for (const cb of callbacks) cb(allowed);
     };
-    pending.set(requestId, { key, settled, callbacks, finish, request: { requestId, browserId, origin, permissions: requested } });
+    pending.set(requestId, { key, callbacks, finish, request: { requestId, browserId, origin, permissions: requested } });
     contents.once('destroyed', cancel);
     contents.once('render-process-gone', cancel);
     contents.on('did-start-navigation', navigate);

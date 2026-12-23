@@ -215,6 +215,28 @@ describe('sessions across hosts', () => {
     expect(requests.filter((path) => path.startsWith('/api/v1/sessions'))).toEqual([]);
   });
 
+  it('forwards the caller client kind to remote workspace and session queries', async () => {
+    const seenHeaders: Array<Record<string, unknown>> = [];
+    const session: HostSession = {
+      request: async (req: HostHttpRequest) => {
+        seenHeaders.push(req.headers);
+        const { pathname, query } = parseQuery(req.path);
+        const data = pathname === '/api/v1/workspaces' ? { items: projects } : serve(remote, query);
+        return { status: 200, headers: {}, body: Buffer.from(JSON.stringify({ code: 0, msg: 'success', data })) };
+      },
+      openWebSocket: () => { throw new Error('unexpected websocket'); },
+    };
+    const outcome = await listSessionsAcrossHosts(
+      { hosts: 'include', page_size: 5 } as ListSessionsQuery,
+      sourcesOf([{ id: 'dev', session }]),
+      localList(local),
+      'desktop',
+    );
+    expect(outcome.ok).toBe(true);
+    expect(seenHeaders).toHaveLength(2);
+    expect(seenHeaders.every((h) => h['x-kimi-caller-client-kind'] === 'desktop')).toBe(true);
+  });
+
   it('forwards the text query to the local listing and every host', async () => {
     const requests: string[] = [];
     const localQueries: Array<Omit<ListSessionsQuery, 'hosts'>> = [];
@@ -243,6 +265,31 @@ describe('sessions across hosts', () => {
 
     expect(ids(page)).toHaveLength(8);
     expect(page).toMatchObject({ unavailable_hosts: ['broken', 'off'] });
+  });
+
+  it('names a host whose session list is not an answer from Kimi and still lists the rest', async () => {
+    const confused = { ...session, request: async (req: HostHttpRequest) =>
+      req.path.startsWith('/api/v1/workspaces')
+        ? session.request(req)
+        : { status: 502, headers: {}, body: Buffer.from('<html>Bad Gateway</html>') } };
+
+    const page = await list({ page_size: 50 }, sourcesOf([{ id: 'confused', session: confused }, { id: 'dev', session }]), local);
+
+    expect(ids(page)).toEqual(['l1', 'r1', 'l2', 'r2', 'r3', 'r4', 'l3', 'l4']);
+    expect(page).toMatchObject({ unavailable_hosts: ['confused'] });
+  });
+
+  it('lists every session of a host that needs several pages, and says why the local list was refused', async () => {
+    const many = Array.from({ length: 130 }, (_, index) => ({ id: `m${String(index)}`, workspace: 'wm_dev', updated: 1000 + index }));
+    const busy = sourcesOf([{ id: 'dev', session: fakeHost(projects, many) }]);
+
+    const all = await listAllSessionsAcrossHosts({} as ListSessionsQuery, busy, localList(local));
+
+    expect(all).toMatchObject({ ok: true, data: { total: 134, has_more: false, unavailable_hosts: [] } });
+    expect(ids((all as { data: unknown }).data)).toEqual([...many.map(({ id }) => id).toReversed(), 'l1', 'l2', 'l3', 'l4']);
+
+    const refusal = { ok: false as const, code: ErrorCode.VALIDATION_FAILED, message: 'sort is not supported' };
+    expect(await listAllSessionsAcrossHosts({} as ListSessionsQuery, busy, async () => refusal)).toEqual(refusal);
   });
 
   it('orders project groups from every host by their latest session', async () => {
@@ -521,6 +568,16 @@ describe('v1 sessions across hosts', () => {
       expect((await call('/api/v1/sessions/session_missing?hosts=include')).code).toBe(50005);
       list.mockReturnValue([dev]);
       expect((await call('/api/v1/sessions/session_missing?hosts=include')).code).toBe(40401);
+      const failing: HostSession = {
+        ...sessionHost([], [], []),
+        request: async () => ({ status: 500, headers: {}, body: Buffer.from(JSON.stringify({ code: ErrorCode.INTERNAL_ERROR, msg: 'disk full' })) }),
+      };
+      list.mockReturnValue([dev, { id: 'sick', entry: { host: 'sick' }, bridge: { session: failing } as never }]);
+      expect(await call('/api/v1/sessions/session_missing?hosts=include')).toMatchObject({
+        code: 50005,
+        msg: 'session session_missing may be on an unavailable host: sick',
+      });
+      expect(await call(`/api/v1/sessions/${remoteId}?hosts=include`)).toMatchObject({ code: 0, data: { id: remoteId, host_id: 'dev' } });
     } finally {
       list.mockRestore();
       await server.close();

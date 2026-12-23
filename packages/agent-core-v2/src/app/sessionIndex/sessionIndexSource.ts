@@ -1,6 +1,7 @@
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { normalizeSessionDirs, sessionWorkDir } from '#/session/workspaceContext/workspaceRoots';
+import { parseClientKind, parseVisibility, visibilityMask, type ClientKind, type VisibilityClientKind } from '#/app/clientKind/clientKind';
 
 import { CHILD_SESSION_KIND, CHILD_SESSION_KIND_KEY, type SessionSummary } from './sessionIndex';
 import { SESSION_INDEX_DIRTY_DIR } from './sessionIndexDirtyJournal';
@@ -11,10 +12,10 @@ const META_KEY = 'state.json';
 export const SESSION_INDEX_SCAN_CACHE_DIR = '.index-cache';
 
 const SCAN_CACHE_KEY = 'scan.json';
-const SCAN_CACHE_VERSION = 2;
+const SCAN_CACHE_VERSION = 4;
 
 export interface SessionScanCacheEntry {
-  readonly ws: string;
+  readonly projectId: string;
   readonly meta: string;
   readonly mtimeMs: number;
   readonly size: number;
@@ -42,7 +43,7 @@ function isScanCacheEntryShape(value: unknown): value is SessionScanCacheEntry {
   const entry = value as Record<string, unknown>;
   const summary = entry['summary'];
   return (
-    typeof entry['ws'] === 'string' &&
+    typeof entry['projectId'] === 'string' &&
     typeof entry['meta'] === 'string' &&
     typeof entry['mtimeMs'] === 'number' &&
     Number.isFinite(entry['mtimeMs']) &&
@@ -52,7 +53,7 @@ function isScanCacheEntryShape(value: unknown): value is SessionScanCacheEntry {
     summary !== null &&
     typeof summary === 'object' &&
     typeof (summary as Record<string, unknown>)['id'] === 'string' &&
-    typeof (summary as Record<string, unknown>)['workspaceId'] === 'string' &&
+    typeof (summary as Record<string, unknown>)['projectId'] === 'string' &&
     typeof (summary as Record<string, unknown>)['createdAt'] === 'number' &&
     typeof (summary as Record<string, unknown>)['updatedAt'] === 'number' &&
     typeof (summary as Record<string, unknown>)['archived'] === 'boolean'
@@ -105,14 +106,14 @@ export async function writeSessionScanCache(
 export async function statSessionStateFile(
   storage: IFileSystemStorageService,
   sessionsScope: string,
-  workspaceId: string,
+  projectId: string,
   sessionId: string,
 ): Promise<SessionStateFileStat | undefined> {
   for (const meta of [META_KEY, `${META_SCOPE}/${META_KEY}`]) {
     const scope =
       meta === META_KEY
-        ? `${sessionsScope}/${workspaceId}/${sessionId}`
-        : `${sessionsScope}/${workspaceId}/${sessionId}/${META_SCOPE}`;
+        ? `${sessionsScope}/${projectId}/${sessionId}`
+        : `${sessionsScope}/${projectId}/${sessionId}/${META_SCOPE}`;
     try {
       const [mtimeMs, size] = await Promise.all([
         storage.mtime(scope, META_KEY),
@@ -155,7 +156,7 @@ export function recoverCwd(meta: Record<string, unknown>): string | undefined {
 
 export function buildSessionSummary(fields: {
   id: string;
-  workspaceId: string;
+  projectId: string;
   cwd?: string;
   environmentId?: string;
   environmentCwd?: string;
@@ -167,10 +168,12 @@ export function buildSessionSummary(fields: {
   archivedAt?: number;
   custom?: Record<string, unknown>;
   lastTurnReason?: 'completed' | 'cancelled' | 'failed';
+  clientKind?: ClientKind;
+  visibility?: readonly VisibilityClientKind[];
 }): SessionSummary {
   return {
     id: fields.id,
-    workspaceId: fields.workspaceId,
+    projectId: fields.projectId,
     cwd: fields.cwd,
     environmentId: fields.environmentId,
     environmentCwd: fields.environmentCwd,
@@ -182,6 +185,8 @@ export function buildSessionSummary(fields: {
     archivedAt: fields.archivedAt,
     custom: fields.custom,
     lastTurnReason: fields.lastTurnReason,
+    clientKind: fields.clientKind,
+    visibility: fields.visibility,
   };
 }
 
@@ -200,7 +205,7 @@ export function summaryMatchesChildOf(
 export function summaryEquals(a: SessionSummary, b: SessionSummary): boolean {
   return (
     a.id === b.id &&
-    a.workspaceId === b.workspaceId &&
+    a.projectId === b.projectId &&
     a.cwd === b.cwd &&
     a.environmentId === b.environmentId &&
     a.environmentCwd === b.environmentCwd &&
@@ -211,8 +216,17 @@ export function summaryEquals(a: SessionSummary, b: SessionSummary): boolean {
     a.archived === b.archived &&
     a.archivedAt === b.archivedAt &&
     a.lastTurnReason === b.lastTurnReason &&
+    a.clientKind === b.clientKind &&
+    visibilityEquals(a.visibility, b.visibility) &&
     JSON.stringify(a.custom) === JSON.stringify(b.custom)
   );
+}
+
+function visibilityEquals(
+  a: readonly VisibilityClientKind[] | undefined,
+  b: readonly VisibilityClientKind[] | undefined,
+): boolean {
+  return visibilityMask(a) === visibilityMask(b);
 }
 
 export async function listProjectIds(
@@ -231,10 +245,10 @@ export async function listProjectIds(
 export async function listSessionIds(
   storage: IFileSystemStorageService,
   sessionsScope: string,
-  workspaceId: string,
+  projectId: string,
 ): Promise<readonly string[]> {
   try {
-    return await storage.list(`${sessionsScope}/${workspaceId}`);
+    return await storage.list(`${sessionsScope}/${projectId}`);
   } catch {
     return [];
   }
@@ -243,11 +257,11 @@ export async function listSessionIds(
 export async function readSessionSummary(
   docs: IAtomicDocumentStore,
   sessionsScope: string,
-  workspaceId: string,
+  projectId: string,
   sessionId: string,
   primaryDir?: string,
 ): Promise<SessionSummary | undefined> {
-  const base = `${sessionsScope}/${workspaceId}/${sessionId}`;
+  const base = `${sessionsScope}/${projectId}/${sessionId}`;
   const meta = (await readMeta(docs, base)) ?? (await readMeta(docs, `${base}/${META_SCOPE}`));
   if (meta === undefined) return undefined;
   const rawCustom = meta['custom'];
@@ -263,7 +277,7 @@ export async function readSessionSummary(
   });
   return buildSessionSummary({
     id: sessionId,
-    workspaceId,
+    projectId,
     cwd: sessionWorkDir(placement, primaryDir),
     environmentId,
     environmentCwd: placement.environmentCwd,
@@ -275,6 +289,8 @@ export async function readSessionSummary(
     archivedAt: meta['archivedAt'] === undefined ? undefined : parseTime(meta['archivedAt']),
     custom,
     lastTurnReason: parseTurnOutcome(meta['lastTurnReason']),
+    clientKind: parseClientKind(meta['clientKind']),
+    visibility: parseVisibility(meta['visibility']),
   });
 }
 
@@ -305,4 +321,94 @@ export async function mapBounded<T, R>(
   });
   await Promise.all(workers);
   return out;
+}
+
+export class SessionScanCache {
+  private readonly entries = new Map<string, SessionScanCacheEntry>();
+  private readonly inflight = new Map<string, Promise<SessionSummary | undefined>>();
+  private warmPromise: Promise<void> | undefined;
+
+  constructor(
+    private readonly storage: IFileSystemStorageService,
+    private readonly docs: IAtomicDocumentStore,
+    private readonly sessionsScope: string,
+  ) {}
+
+  invalidate(sessionId?: string): void {
+    if (sessionId === undefined) {
+      this.entries.clear();
+      this.inflight.clear();
+      return;
+    }
+    this.entries.delete(sessionId);
+    this.inflight.delete(sessionId);
+  }
+
+  async resolve(
+    projectId: string,
+    sessionId: string,
+    primaryDir: string | undefined,
+  ): Promise<SessionSummary | undefined> {
+    this.warmPromise ??= readSessionScanCache(this.storage, this.sessionsScope).then((persisted) => {
+      for (const [id, entry] of persisted) {
+        if (!this.entries.has(id)) this.entries.set(id, entry);
+      }
+    });
+    await this.warmPromise;
+    const stat = await statSessionStateFile(this.storage, this.sessionsScope, projectId, sessionId);
+    if (stat === undefined) {
+      this.entries.delete(sessionId);
+      return undefined;
+    }
+    const cached = this.entries.get(sessionId);
+    if (
+      cached !== undefined &&
+      cached.projectId === projectId &&
+      cached.meta === stat.meta &&
+      cached.mtimeMs === stat.mtimeMs &&
+      cached.size === stat.size &&
+      cached.primaryDir === primaryDir
+    ) {
+      return normalizeSessionDirs(cached.summary);
+    }
+    const pending = this.inflight.get(sessionId);
+    if (pending !== undefined) return pending;
+    const read = readSessionSummary(
+      this.docs,
+      this.sessionsScope,
+      projectId,
+      sessionId,
+      primaryDir,
+    )
+      .then((summary) => {
+        if (summary === undefined) {
+          this.entries.delete(sessionId);
+          return undefined;
+        }
+        this.entries.set(sessionId, {
+          projectId,
+          meta: stat.meta,
+          mtimeMs: stat.mtimeMs,
+          size: stat.size,
+          primaryDir,
+          summary,
+        });
+        return summary;
+      })
+      .finally(() => {
+        this.inflight.delete(sessionId);
+      });
+    this.inflight.set(sessionId, read);
+    return read;
+  }
+
+  prune(validIds: ReadonlySet<string>): void {
+    for (const id of this.entries.keys()) {
+      if (!validIds.has(id)) this.entries.delete(id);
+    }
+  }
+
+  persist(): Promise<void> {
+    return writeSessionScanCache(this.storage, this.sessionsScope, this.entries);
+  }
 }

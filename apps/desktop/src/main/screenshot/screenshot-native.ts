@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { app, screen, type BrowserWindow } from 'electron';
 import type { DisplayLike, RegionRect } from './controller';
 import { log } from '../diagnostics/log';
+import { resolvePrPreviewNativeResource } from '../release/pr-preview-runtime';
 
 let native: { configure: (handle: Buffer) => string; configurePin: (handle: Buffer) => void } | undefined;
 interface NativeScreenshotFrame { displayId: string; png: Buffer; width: number; height: number }
@@ -15,6 +16,8 @@ export interface WindowsOverlayPlacement {
 }
 
 function nativeDirectory(): string {
+  const previewDir = resolvePrPreviewNativeResource('screenshot-window-list');
+  if (previewDir !== null) return previewDir;
   return app.isPackaged
     ? join(process.resourcesPath, 'screenshot-window-list')
     : join(app.getAppPath(), 'native', 'screenshot-window-list', 'dist');

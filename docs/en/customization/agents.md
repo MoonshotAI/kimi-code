@@ -155,7 +155,7 @@ kimi -p --agent reviewer "Review the changes on this branch"
 
 The bound agent is the session's identity: it is fixed at the session's first bind and cannot be switched later. In the TUI the flags bind only the startup session; a session created later in the same process (for example via `/new`) starts with the default agent.
 
-For main-agent customization, reference `${base_prompt}` in the body so the environment, workspace-instruction, Skill, and plugin injections already present in the effective default prompt stay in effect. When you want to replace the default prompt but keep only plugin-contributed instructions, use `${plugin_sections}` instead. A body without `${base_prompt}` or `${plugin_sections}` owns the entire prompt and excludes plugin instructions, which fits self-contained sub-agents.
+For main-agent customization, reference `${base_prompt}` in the body so the environment, workspace-instruction, Skill, and plugin injections already present in the effective default prompt stay in effect, along with any cloud instructions for a signed-in Kimi Code model. When you want to replace the default prompt but keep only plugin-contributed instructions, use `${plugin_sections}` instead. A body without `${base_prompt}` or `${plugin_sections}` owns the entire prompt and excludes plugin instructions, which fits self-contained sub-agents.
 
 ### Overriding the main agent's system prompt with SYSTEM.md
 
@@ -181,7 +181,7 @@ Like the body of a regular agent file, SYSTEM.md is rendered as a template each 
 | `${shell}` | Shell name and path, for example `bash (\`/bin/bash\`)` |
 | `${now}` | Current time (ISO format) |
 | `${additional_dirs_info}` | Additional directories added to the workspace; empty when there are none |
-| `${base_prompt}` | The default system prompt. Inside `SYSTEM.md` itself this is the built-in default; inside an agent file it is the effective default (the built-in default, or your `SYSTEM.md` override when present) |
+| `${base_prompt}` | The default system prompt. Inside `SYSTEM.md` itself this is the built-in default; inside an agent file it is the effective default (the built-in default, or your `SYSTEM.md` override when present). For the main agent on a signed-in Kimi Code model, the built-in default starts with the cloud instructions for that model when there are any (see `cloud_instructions` in [Configuration files](../configuration/config-files.md#top-level-fields)) |
 | `${plugin_sections}` | A complete Plugin Instructions block contributed by enabled plugins; empty when no enabled plugin contributes instructions |
 
 Unknown variables stay verbatim, a bare `$` is never special, and a variable with no context value renders as an empty string. Four pre-composed blocks (`${windows_notes}`, `${additional_dirs_section}`, `${skills_section}`, and `${plugin_sections}`) render the matching built-in prompt section, or an empty string when it does not apply. The built-in default prompt already includes `${plugin_sections}`, so do not add it again when `${base_prompt}` already expands to that prompt. The variables are enough to rebuild the skeleton of the built-in prompt, for example:
@@ -197,6 +197,8 @@ ${plugin_sections}
 ```
 
 ## Instruction Files
+
+Administrators of a business workspace can publish organization-level system instructions. After you sign in to that workspace, Kimi Code freezes the currently available version when creating a new session and applies the same version to the main agent and its sub-agents. Resumed sessions keep the version captured when they were created. Organization instructions take priority over personal and project instructions and require no local configuration.
 
 Global Kimi-specific instructions can live at `$KIMI_CODE_HOME/AGENTS.md` (default: `~/.kimi-code/AGENTS.md`). When you relocate the data root with `KIMI_CODE_HOME`, this global instruction file moves with it. Generic cross-tool instructions can still live under `~/.agents/AGENTS.md` in the real OS home, and project-level instructions remain under the project tree, for example `.kimi-code/AGENTS.md` or `AGENTS.md`.
 

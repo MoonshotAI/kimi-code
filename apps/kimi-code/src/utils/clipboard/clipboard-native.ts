@@ -11,6 +11,7 @@ export interface ClipboardModule {
   setText?(text: string): Promise<void>;
   hasImage(): boolean;
   getImageBinary(): Promise<Array<number>>;
+  getBitmap?(): Promise<Uint8Array | null | undefined>;
 }
 
 const nodeRequire = createRequire(import.meta.url);
@@ -20,7 +21,7 @@ const isNativeBundle =
 const hasDisplay =
   process.platform !== 'linux' || Boolean(process.env['DISPLAY'] ?? process.env['WAYLAND_DISPLAY']);
 
-const clipboard: ClipboardModule | null = (() => {
+const native: ClipboardModule | null = (() => {
   if (process.env['TERMUX_VERSION'] !== undefined || !hasDisplay) return null;
   try {
     const bundledClipboard = loadNativePackage<ClipboardModule>('@mariozechner/clipboard');
@@ -36,4 +37,12 @@ const clipboard: ClipboardModule | null = (() => {
   }
 })();
 
-export { clipboard };
+export const clipboard: ClipboardModule | null = native && process.platform === 'win32'
+  ? {
+      ...native,
+      async getBitmap() {
+        const { getNativeClipboard } = await import('@moonshot-ai/pi-tui');
+        return getNativeClipboard()?.getImage();
+      },
+    }
+  : native;

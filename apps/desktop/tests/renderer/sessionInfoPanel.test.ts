@@ -3,33 +3,43 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, h, nextTick, reactive, type App } from 'vue';
-import { useContextInspector } from '@moonshot-ai/app-core/composables';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
-import { getIcon, type IconName } from '@moonshot-ai/app-ui/icons';
-import { panelApiKey, type PanelApi } from '@moonshot-ai/app-client/panel';
-import type { SessionContextInfoState, SessionFolderInfoRow } from '@moonshot-ai/app-client/stores';
-import { appSession, sessionWorktree } from '@moonshot-ai/app-client/testing';
-import type { AppSession, AppSessionWorktree, AppWorktreeSetup, GitStatusEntry } from '@moonshot-ai/app-core/api';
-import type { SessionWorktreeDisplay } from '@moonshot-ai/app-components/support';
+import { useContextInspector } from '../../src/renderer/core/composables';
+import { createKimiI18n } from '../../src/renderer/i18n';
+import { Icon, IconResolverKey } from '../../src/renderer/ui';
+import { getIcon, type IconName } from '../../src/renderer/ui/icons/icons';
+import { noopProductTracker, setProductTracker } from '../../src/renderer/client/contracts';
+import type { SessionContextInfoState, SessionFolderInfoRow } from '../../src/renderer/client/stores';
+import { appSession, sessionWorktree } from '../../src/renderer/client/testing';
+import type { AppSession, AppSessionWorktree, AppWorktreeSetup, GitStatusEntry } from '../../src/renderer/core/api';
+import type { SessionWorktreeDisplay } from '../../src/renderer/features/support';
 
 import SessionInfoContext from '../../src/renderer/components/chat/SessionInfoContext.vue';
 import SessionInfoFolder from '../../src/renderer/components/chat/SessionInfoFolder.vue';
 import SessionInfoPanel from '../../src/renderer/components/chat/SessionInfoPanel.vue';
-import { ActivityNotice } from '@moonshot-ai/app-components';
-import { resolveCompactPhase } from '@moonshot-ai/app-components/support';
+import { ActivityNotice } from '../../src/renderer/features';
+import {
+  ContextComposition,
+  resolveCompactPhase,
+  resolveContextUsageParts,
+  resolveContextWindowCapacity,
+} from '../../src/renderer/features/support';
 import sessionInfoFolderSource from '../../src/renderer/components/chat/SessionInfoFolder.vue?raw';
 import sessionInfoPanelSource from '../../src/renderer/components/chat/SessionInfoPanel.vue?raw';
 import sessionInfoTabsSource from '../../src/renderer/components/chat/SessionInfoTabs.vue?raw';
 import conversationPaneSource from '../../src/renderer/components/chat/ConversationPane.vue?raw';
 import appSource from '../../src/renderer/App.vue?raw';
 import chatHeaderSource from '../../src/renderer/components/chat/ChatHeader.vue?raw';
-import chatPaneSource from '../../../../packages/app-components/src/chat/ChatPane.vue?raw';
-import turnFoldSource from '../../../../packages/app-components/src/chat/TurnFold.vue?raw';
-import pullRequestStateSource from '../../../../packages/app-components/src/worktree/SessionPullRequestState.vue?raw';
+import chatDockSource from '../../src/renderer/components/chat/ChatDock.vue?raw';
+import chatPaneSource from '../../src/renderer/features/chat/ChatPane.vue?raw';
+import turnFoldSource from '../../src/renderer/features/chat/TurnFold.vue?raw';
+import pullRequestStateSource from '../../src/renderer/features/worktree/SessionPullRequestState.vue?raw';
 
 const sessionInfoHeadingSource = readFileSync(
   resolve(__dirname, '../../src/renderer/components/chat/session-info-heading.css'),
+  'utf8',
+);
+const markdownWideTableStyle = readFileSync(
+  resolve(__dirname, '../../src/renderer/features/chat/markdown-wide-table.css'),
   'utf8',
 );
 
@@ -44,7 +54,6 @@ const store = vi.hoisted(() => ({
   unobserveContext: vi.fn(),
   refresh: vi.fn(),
   refreshing: vi.fn(),
-  refreshError: vi.fn(),
 }));
 
 const sessionState = vi.hoisted(() => ({
@@ -54,15 +63,19 @@ const sessionState = vi.hoisted(() => ({
   workspaceIdForSession: (session: { workspaceId?: string }) => session.workspaceId ?? '',
 }));
 
-vi.mock('@moonshot-ai/app-client/stores', () => ({
+vi.mock('../../src/renderer/client/stores', () => ({
   sessionsStore: () => sessionState,
   workspacesStore: () => sessionState,
 }));
 
-vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@moonshot-ai/app-client/composables')>()),
-  useSessionInfo: () => store,
-}));
+vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
+  const { toRef } = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../src/renderer/client/composables')>()),
+    useSessionInfo: () => store,
+    useWorkspaceViews: () => ({ mergedWorkspaces: toRef(() => sessionState.mergedWorkspaces) }),
+  };
+});
 
 let app: App | undefined;
 let host: HTMLDivElement | undefined;
@@ -77,7 +90,6 @@ beforeEach(() => {
   store.unobserve.mockReset();
   store.refresh.mockReset();
   store.refreshing.mockReset().mockReturnValue(false);
-  store.refreshError.mockReset().mockReturnValue(null);
   sessionState.sessions = [];
   sessionState.fsHome = null;
   store.unobserveContext.mockReset();
@@ -204,8 +216,51 @@ describe('SessionInfoFolder', () => {
 
     host.querySelector<HTMLButtonElement>('.sif-diff-button')!.click();
     expect(openDiff).toHaveBeenCalledExactlyOnceWith('/repo/a');
-    host.querySelector<HTMLButtonElement>('.sif-pr')!.click();
-    expect(openPr).toHaveBeenCalledExactlyOnceWith('https://github.com/acme/repo/pull/1287');
+    const trackMock = vi.fn();
+    setProductTracker({ track: trackMock });
+    try {
+      host.querySelector<HTMLButtonElement>('.sif-pr')!.click();
+      expect(openPr).toHaveBeenCalledExactlyOnceWith('https://github.com/acme/repo/pull/1287');
+      expect(trackMock).toHaveBeenCalledExactlyOnceWith('session_menu_action', { action: 'openPr' });
+    } finally {
+      setProductTracker(noopProductTracker);
+    }
+  });
+
+  it('tracks worktree diff and PR clicks from the info panel without emitting overlapping menu events', async () => {
+    const trackMock = vi.fn();
+    setProductTracker({ track: trackMock });
+    try {
+      await mountFolder({ row: readyRow(), worktree: worktree() });
+
+      host!.querySelector<HTMLButtonElement>('.sif-diff-button')!.click();
+      host!.querySelector<HTMLButtonElement>('.sif-pr')!.click();
+
+      expect(trackMock.mock.calls).toEqual([
+        ['worktree_artifact_opened', { target: 'changes', source: 'info_panel', outcome: 'ok' }],
+        ['worktree_artifact_opened', { target: 'pr', source: 'info_panel', outcome: 'ok' }],
+      ]);
+      expect(JSON.stringify(trackMock.mock.calls)).not.toContain('github.com');
+      expect(JSON.stringify(trackMock.mock.calls)).not.toContain('feat/session-info');
+    } finally {
+      setProductTracker(noopProductTracker);
+    }
+  });
+
+  it('tracks diff and PR clicks on an additional folder of a worktree session as ordinary actions', async () => {
+    await mountFolder({ row: { ...readyRow(), path: '/repo/b', primary: false }, worktree: worktree() });
+    host!.querySelector<HTMLButtonElement>('.sif-heading')!.click();
+    await nextTick();
+    const trackMock = vi.fn();
+    setProductTracker({ track: trackMock });
+    try {
+      host!.querySelector<HTMLButtonElement>('.sif-diff-button')!.click();
+      host!.querySelector<HTMLButtonElement>('.sif-pr')!.click();
+
+      expect(trackMock.mock.calls).toEqual([['session_menu_action', { action: 'openPr' }]]);
+    } finally {
+      setProductTracker(noopProductTracker);
+    }
   });
 
   it('shows the rows in the specified order for a worktree main directory', async () => {
@@ -262,23 +317,19 @@ describe('SessionInfoFolder', () => {
       unobserve = vi.fn();
       disconnect = vi.fn();
     });
-    try {
-      mount(SessionInfoFolder, { row: readyRow() });
-      await nextTick();
-      const branch = host!.querySelector<HTMLElement>('.sif-branch')!;
-      expect(branch.getAttribute('title')).toBeNull();
-      expect(host!.querySelector('.sif-branch-line .ui-tip')).toBeNull();
+    mount(SessionInfoFolder, { row: readyRow() });
+    await nextTick();
+    const branch = host!.querySelector<HTMLElement>('.sif-branch')!;
+    expect(branch.getAttribute('title')).toBeNull();
+    expect(host!.querySelector('.sif-branch-line .ui-tip')).toBeNull();
 
-      Object.defineProperties(branch, {
-        scrollWidth: { value: 240, configurable: true },
-        clientWidth: { value: 100, configurable: true },
-      });
-      callback([], {} as ResizeObserver);
-      await nextTick();
-      expect(host!.querySelector('.sif-branch-line .ui-tip')).not.toBeNull();
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    Object.defineProperties(branch, {
+      scrollWidth: { value: 240, configurable: true },
+      clientWidth: { value: 100, configurable: true },
+    });
+    callback([], {} as ResizeObserver);
+    await nextTick();
+    expect(host!.querySelector('.sif-branch-line .ui-tip')).not.toBeNull();
   });
 
   it('rechecks the branch tooltip when the branch text changes', async () => {
@@ -372,8 +423,23 @@ describe('SessionInfoFolder', () => {
     await mountFolder({ row: readyRow(), worktree: worktree({ base: { ref: 'main', remote: false } }) });
 
     const created = host!.querySelector('.sif-created')!;
-    expect(created.textContent).toBe('基于 main 创建');
+    expect(created.textContent).toBe('工作树-基于 main 创建');
     expect(created.querySelector('[data-worktree-icon]')?.getAttribute('data-worktree-icon')).toBe('git-fork');
+  });
+
+  it.each([
+    { name: 'ready worktree', row: readyRow(), display: worktree() },
+    { name: 'missing worktree', row: readyRow(), display: worktree({ missing: true }) },
+  ])('uses the cloud-free branch icon for the branch row of a $name', async ({ row, display }) => {
+    await mountFolder({ row, worktree: display });
+    const branchIcon = host!.querySelector('.sif-branch-line svg')?.innerHTML;
+
+    app!.unmount();
+    host!.remove();
+    const reference = mount(Icon, { name: 'worktree-branch', size: 'md' }).querySelector('svg')?.innerHTML;
+
+    expect(branchIcon).toBeDefined();
+    expect(branchIcon).toBe(reference);
   });
 
   it.each([
@@ -590,6 +656,32 @@ describe('SessionInfoPanel', () => {
     expect(moreStyle).toContain('color: var(--color-text-faint)');
   });
 
+  it('keeps the changes label muted like the other rows while preserving diff colors', () => {
+    const lineStyle = sessionInfoFolderSource.match(/^\.sif-line\s*\{([^}]*)\}/m)?.[1];
+    const changesStyle = sessionInfoFolderSource.match(/^\.sif-changes\s*\{([^}]*)\}/m)?.[1];
+    const addStyle = sessionInfoFolderSource.match(/^\.sif-add\s*\{([^}]*)\}/m)?.[1];
+    const delStyle = sessionInfoFolderSource.match(/^\.sif-del\s*\{([^}]*)\}/m)?.[1];
+
+    expect(lineStyle).toContain('color: var(--color-text-muted)');
+    expect(changesStyle).toBeDefined();
+    expect(changesStyle).not.toMatch(/color:\s*var\(--color-text\)/);
+    expect(addStyle).toContain('color: var(--color-diff-add-fg)');
+    expect(delStyle).toContain('color: var(--color-diff-del-fg)');
+  });
+
+  it('uses the UI font for branch, PR number and counts while keeping diff numbers tabular', () => {
+    const branchStyle = sessionInfoFolderSource.match(/^\.sif-branch\s*\{([^}]*)\}/m)?.[1];
+    const prNumberStyle = sessionInfoFolderSource.match(/^\.sif-pr-number\s*\{([^}]*)\}/m)?.[1];
+    const syncStyle = sessionInfoFolderSource.match(/^\.sif-sync\s*\{([^}]*)\}/m)?.[1];
+    const diffStyle = sessionInfoFolderSource.match(/^\.sif-diff\s*\{([^}]*)\}/m)?.[1];
+
+    expect(branchStyle).toContain('font-family: var(--font-ui)');
+    expect(prNumberStyle).toContain('font-family: var(--font-ui)');
+    expect(syncStyle).toContain('font-family: var(--font-ui)');
+    expect(diffStyle).toContain('font-family: var(--font-ui)');
+    expect(diffStyle).toContain('font-variant-numeric: tabular-nums');
+  });
+
   it('keeps the PR status beside its number with smaller text', () => {
     const stateStyle = pullRequestStateSource.match(/\.spr-state\s*\{([^}]*)\}/)?.[1];
 
@@ -651,44 +743,12 @@ describe('SessionInfoPanel', () => {
     sessionState.sessions = [worktreeSession()];
     const el = await mountPanel([readyRow(), { ...readyRow(), path: '/project', primary: false }]);
 
-    expect(el.querySelector('[data-folder="/repo/a"] .sif-created')?.textContent).toBe('基于 origin/main 创建');
+    expect(el.querySelector('[data-folder="/repo/a"] .sif-created')?.textContent).toBe('工作树-基于 origin/main 创建');
     expect(el.querySelector('[data-folder="/repo/a"] [data-worktree-icon="git-fork-cloud"]')).not.toBeNull();
     el.querySelector<HTMLButtonElement>('[data-folder="/project"] .sif-heading')!.click();
     await nextTick();
     expect(el.querySelector('[data-folder="/project"] .sif-created')).toBeNull();
     expect(el.querySelector('[data-folder="/project"] .sif-primary')).toBeNull();
-  });
-
-  it('refreshes every directory from the main directory title row', async () => {
-    const el = await mountPanel([readyRow(), { ...readyRow(), path: '/repo/b', primary: false }]);
-
-    expect(el.querySelectorAll('.si-refresh')).toHaveLength(1);
-    const button = el.querySelector<HTMLButtonElement>('[data-folder="/repo/a"] .sif-head .si-refresh')!;
-    expect(button.classList.contains('spinning')).toBe(false);
-    button.click();
-    expect(store.refresh).toHaveBeenCalledExactlyOnceWith('s1');
-  });
-
-  it('rotates the icon and reports busy while refreshing', async () => {
-    store.refreshing.mockReturnValue(true);
-    const el = await mountPanel();
-
-    expect(el.querySelector('.si-refresh')?.classList.contains('spinning')).toBe(true);
-    expect(el.querySelector('.si-refresh')?.getAttribute('aria-busy')).toBe('true');
-  });
-
-  it('replaces the refresh button with a warning that explains a failed refresh', async () => {
-    store.refreshError.mockReturnValue({ output: 'git status timed out' });
-    const el = await mountPanel();
-
-    expect(el.querySelector('.si-refresh')).toBeNull();
-    expect(el.querySelector('.sif-branch')?.textContent).toBe('feat/session-info');
-    const element = await openPopover('.si-refresh-error');
-    expect(element.querySelector('.sip-title')?.textContent).toBe('状态未更新');
-    expect(element.querySelector('.sip-body')?.textContent).toBe('刷新超时，以下为上次更新的数据。');
-    expect(element.querySelector('.sip-output')?.textContent).toBe('git status timed out');
-    element.querySelector<HTMLButtonElement>('.sip-retry')!.click();
-    expect(store.refresh).toHaveBeenCalledExactlyOnceWith('s1');
   });
 
   it('leaves only Browser under Open In when the worktree is missing', async () => {
@@ -735,10 +795,9 @@ describe('SessionInfoPanel', () => {
     expect(store.refresh).not.toHaveBeenCalled();
   });
 
-  it('renders context composition, toggles collapse, and forwards compact and detail actions', async () => {
+  it('renders context composition, toggles collapse, and offers compact as the only context action', async () => {
     useContextInspector().setContextInspectorEnabled(true);
     const compact = vi.fn();
-    const openContext = vi.fn();
     store.rows.mockReturnValue([readyRow()]);
     store.foldersForSession.mockReturnValue([{ path: '/repo/a', primary: true }]);
     store.contextState.mockReturnValue({
@@ -765,7 +824,6 @@ describe('SessionInfoPanel', () => {
     });
     app.use(createKimiI18n({ locale: 'zh' }));
     app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
-    app.provide(panelApiKey, { openContext } as unknown as PanelApi);
     app.mount(host);
     await nextTick();
 
@@ -773,9 +831,8 @@ describe('SessionInfoPanel', () => {
     const section = host.querySelector<HTMLElement>('.si-context')!;
     expect(section).not.toBeNull();
     expect(section.querySelector('.sic-title')?.textContent).toBe('上下文');
-    expect(section.querySelector('.sic-usage')).toBeNull();
-    expect(section.querySelector('.ctx-usage-headline')?.textContent).toBe('62% 已用');
-    expect(section.querySelector('.ctx-usage-total')?.textContent).toBe('625k / 1M');
+    expect(section.querySelector('.sic-usage')?.textContent).toBe('已用 62% · 共 1M');
+    expect(section.querySelector('.ctx-usage')).toBeNull();
     const segWidths = Array.from(section.querySelectorAll<HTMLElement>('.ctx-composition-seg'))
       .map((seg) => Number.parseFloat(seg.style.width));
     expect(segWidths).toHaveLength(3);
@@ -786,6 +843,12 @@ describe('SessionInfoPanel', () => {
     expect(rowText('.ctx-role-name')).toEqual(['系统提示词', '工具定义', '用户消息']);
     expect(rowText('.ctx-role-tokens')).toEqual(['~125k', '~188k', '~313k']);
     expect(rowText('.ctx-role-share')).toEqual(['12.2%', '18.3%', '30.5%']);
+    expect(rowText('.ctx-capacity-name')).toEqual(['可用空间', '自动压缩缓冲']);
+    expect(rowText('.ctx-capacity-tokens')).toEqual(['~245k', '~154k']);
+    expect(rowText('.ctx-capacity-share')).toEqual(['24.0%', '15.0%']);
+    const bufferSeg = section.querySelector<HTMLElement>('.ctx-composition-buffer');
+    expect(bufferSeg).not.toBeNull();
+    expect(Number.parseFloat(bufferSeg!.style.width)).toBeCloseTo((157286 / 1048576) * 100, 3);
 
     vi.useFakeTimers();
     try {
@@ -797,19 +860,17 @@ describe('SessionInfoPanel', () => {
       vi.useRealTimers();
     }
 
-    const actionButtons = section.querySelectorAll<HTMLButtonElement>('.ctx-summary-btn');
-    expect(actionButtons).toHaveLength(2);
+    const actionButtons = section.querySelectorAll<HTMLButtonElement>('.ctx-summary-actions button');
+    expect([...actionButtons].map((button) => button.textContent?.trim())).toEqual(['压缩上下文']);
     actionButtons[0]!.click();
-    actionButtons[1]!.click();
     expect(compact).toHaveBeenCalledOnce();
-    expect(openContext).toHaveBeenCalledOnce();
 
     const heading = section.querySelector<HTMLButtonElement>('.sic-heading')!;
     heading.click();
     await nextTick();
     expect(heading.getAttribute('aria-expanded')).toBe('false');
     expect(section.querySelector('.ctx-summary')).toBeNull();
-    expect(section.querySelector('.sic-usage')?.textContent).toBe('已用 625k · 剩余 399k');
+    expect(section.querySelector('.sic-usage')?.textContent).toBe('已用 62% · 共 1M');
 
     app.unmount();
     expect(store.unobserveContext).toHaveBeenCalledWith('s1');
@@ -877,7 +938,36 @@ describe('SessionInfoPanel', () => {
     expect(store.unobserveContext).toHaveBeenCalledWith('s1');
   });
 
-  it('keeps showing the last summary with a notice after a refresh fails', async () => {
+  it('shows skeleton placeholders and disables compact while initial context summary is loading', async () => {
+    const compact = vi.fn();
+    host = document.createElement('div');
+    document.body.append(host);
+    app = createApp(SessionInfoContext, {
+      canCompact: true,
+      ctxUsed: 76_400,
+      ctxMax: 262_144,
+      state: { status: 'loading' },
+      onCompact: compact,
+    });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
+    app.mount(host);
+    await nextTick();
+
+    const loadingEl = host.querySelector('.ctx-summary-loading');
+    expect(loadingEl).not.toBeNull();
+    expect(loadingEl?.getAttribute('role')).toBe('status');
+    expect(loadingEl?.querySelectorAll('.ui-skeleton').length).toBeGreaterThanOrEqual(4);
+    expect(host.querySelector('.ui-spinner')).toBeNull();
+
+    const buttons = host.querySelectorAll<HTMLButtonElement>('.ctx-summary-btn');
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0]!.disabled).toBe(true);
+    buttons[0]!.click();
+    expect(compact).not.toHaveBeenCalled();
+  });
+
+  it('keeps showing the last summary without a stale notice after a refresh fails', async () => {
     mount(SessionInfoContext, {
       canCompact: true,
       state: {
@@ -894,28 +984,8 @@ describe('SessionInfoPanel', () => {
     });
     await nextTick();
     expect(host!.querySelectorAll('.ctx-role-row')).toHaveLength(1);
-    expect(host!.querySelector('.ctx-summary-stale')?.textContent?.trim()).toBe('刷新失败，显示的是上次读取的数据');
+    expect(host!.querySelector('.ctx-summary-stale')).toBeNull();
     expect(host!.querySelector('.ctx-summary-error')).toBeNull();
-  });
-
-  it('hides the view-details button when openContext is not provided', async () => {
-    mount(SessionInfoContext, {
-      canCompact: true,
-      state: {
-        status: 'ready',
-        value: {
-          session_id: 's1',
-          agent_id: 'main',
-          captured_at: 1000,
-          tokens: { used: 1000, max: 10000 },
-          groups: [{ role: 'user', count: 1, tokens: 1000 }],
-        },
-      },
-    });
-    await nextTick();
-    const buttons = host!.querySelectorAll<HTMLButtonElement>('.ctx-summary-btn');
-    expect(buttons).toHaveLength(1);
-    expect(buttons[0]!.textContent).toContain('压缩上下文');
   });
 
   it('shows token counts without window shares when the context limit is unknown', async () => {
@@ -935,10 +1005,12 @@ describe('SessionInfoPanel', () => {
       },
     });
     await nextTick();
-    expect(host!.querySelector('.ctx-usage-headline')?.textContent).toBe('已用 2.9k');
-    expect(host!.querySelector('.ctx-usage-total')).toBeNull();
+    expect(host!.querySelector('.sic-usage')?.textContent).toBe('已用 2.9k');
+    expect(host!.querySelector('.ctx-usage')).toBeNull();
     expect([...host!.querySelectorAll('.ctx-role-tokens')].map((el) => el.textContent)).toEqual(['~1000', '~2k']);
     expect(host!.querySelector('.ctx-role-share')).toBeNull();
+    expect(host!.querySelector('.ctx-capacity-list')).toBeNull();
+    expect(host!.querySelector('.ctx-composition-buffer')).toBeNull();
     const widths = [...host!.querySelectorAll<HTMLElement>('.ctx-composition-seg')]
       .map((seg) => Number.parseFloat(seg.style.width));
     expect(widths[0]).toBeCloseTo(100 / 3, 5);
@@ -948,6 +1020,7 @@ describe('SessionInfoPanel', () => {
   it('keeps compact clickable while a turn is running and reflects queued and compacting phases', async () => {
     useContextInspector().setContextInspectorEnabled(true);
     const compact = vi.fn();
+    const cancelCompact = vi.fn();
     store.rows.mockReturnValue([readyRow()]);
     store.foldersForSession.mockReturnValue([{ path: '/repo/a', primary: true }]);
     store.contextState.mockReturnValue({
@@ -969,7 +1042,7 @@ describe('SessionInfoPanel', () => {
     });
     host = document.createElement('div');
     document.body.append(host);
-    app = createApp({ render: () => h(SessionInfoPanel, { ...props, onCompact: compact }) });
+    app = createApp({ render: () => h(SessionInfoPanel, { ...props, onCompact: compact, onCancelCompact: cancelCompact }) });
     app.use(createKimiI18n({ locale: 'zh' }));
     app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
     app.mount(host);
@@ -981,12 +1054,15 @@ describe('SessionInfoPanel', () => {
     btn().click();
     expect(compact).toHaveBeenCalledOnce();
 
-    props.compactPhase = resolveCompactPhase(null, [{ kind: 'compact' }]);
+    props.compactPhase = resolveCompactPhase(null, { promptId: 'p_compact' });
     await nextTick();
-    expect(btn().disabled).toBe(true);
+    expect(btn().disabled).toBe(false);
     expect(btn().textContent?.trim()).toBe('等待压缩');
+    btn().click();
+    expect(cancelCompact).toHaveBeenCalledOnce();
+    expect(compact).toHaveBeenCalledOnce();
 
-    props.compactPhase = resolveCompactPhase({ status: 'running' }, [{ kind: 'compact' }]);
+    props.compactPhase = resolveCompactPhase({ status: 'running' }, { promptId: 'p_compact' });
     await nextTick();
     expect(btn().disabled).toBe(true);
     expect(btn().getAttribute('aria-busy')).toBe('true');
@@ -1001,6 +1077,76 @@ describe('SessionInfoPanel', () => {
     await nextTick();
     expect(btn().disabled).toBe(true);
   });
+
+  it('computes free space and autocompact buffer across reserved size, custom trigger ratio, and over-threshold usage', async () => {
+    const cap256k = resolveContextWindowCapacity(
+      {
+        session_id: 's1',
+        agent_id: 'main',
+        captured_at: 1000,
+        tokens: { used: 100000, max: 262144 },
+        groups: [{ role: 'user', count: 1, tokens: 100000 }],
+      },
+      undefined,
+      undefined,
+    );
+    expect(cap256k).toEqual({
+      used: 100000,
+      max: 262144,
+      freeSpace: 112144,
+      autoCompactBuffer: 50000,
+    });
+
+    const capCustom = resolveContextWindowCapacity(
+      {
+        session_id: 's1',
+        agent_id: 'main',
+        captured_at: 1000,
+        tokens: { used: 200000, max: 1000000 },
+        groups: [{ role: 'user', count: 1, tokens: 200000 }],
+      },
+      undefined,
+      undefined,
+      { compaction_trigger_ratio: 0.8, reserved_context_size: 40000 },
+    );
+    expect(capCustom).toEqual({
+      used: 200000,
+      max: 1000000,
+      freeSpace: 600000,
+      autoCompactBuffer: 200000,
+    });
+    expect(
+      resolveContextUsageParts(
+        {
+          session_id: 's1',
+          agent_id: 'main',
+          captured_at: 1000,
+          tokens: { used: 200000, max: 1000000 },
+          groups: [{ role: 'user', count: 1, tokens: 200000 }],
+        },
+        undefined,
+        undefined,
+        { compaction_trigger_ratio: 0.8, reserved_context_size: 40000 },
+        { used: (n) => `used ${n}`, usedShare: (pct) => `used ${pct}`, total: (n) => ` of ${n}` },
+      ),
+    ).toEqual({ used: 'used 20%', detail: ' of 977k' });
+
+    const overThresholdEl = mount(ContextComposition, {
+      snapshot: {
+        session_id: 's1',
+        agent_id: 'main',
+        captured_at: 1000,
+        tokens: { used: 920000, max: 1000000 },
+        groups: [{ role: 'user', count: 10, tokens: 920000 }],
+      },
+    });
+    await nextTick();
+    expect(overThresholdEl.querySelector('.ctx-composition-free')).toBeNull();
+    expect(overThresholdEl.querySelector('.ctx-composition-buffer.is-fill')).not.toBeNull();
+    expect(
+      [...overThresholdEl.querySelectorAll('.ctx-capacity-tokens')].map((el) => el.textContent),
+    ).toEqual(['0', '~146k']);
+  });
 });
 
 describe('ActivityNotice compaction timer', () => {
@@ -1013,11 +1159,27 @@ describe('ActivityNotice compaction timer', () => {
 
       await vi.advanceTimersByTimeAsync(1000);
       await nextTick();
-      expect(host!.querySelector('.activity-notice')?.textContent).toBe('1秒');
+      expect(host!.querySelector('.activity-notice')?.textContent).toBe('1 秒');
 
       await vi.advanceTimersByTimeAsync(2000);
       await nextTick();
-      expect(host!.querySelector('.activity-notice')?.textContent).toBe('3秒');
+      expect(host!.querySelector('.activity-notice')?.textContent).toBe('3 秒');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('counts from the provided start time immediately on mount', async () => {
+    vi.useFakeTimers();
+    try {
+      const startedAt = Date.now() - 12_000;
+      mount(ActivityNotice, { startedAt });
+      await nextTick();
+      expect(host!.querySelector('.activity-notice')?.textContent).toBe('12 秒');
+
+      await vi.advanceTimersByTimeAsync(1000);
+      await nextTick();
+      expect(host!.querySelector('.activity-notice')?.textContent).toBe('13 秒');
     } finally {
       vi.useRealTimers();
     }
@@ -1025,28 +1187,42 @@ describe('ActivityNotice compaction timer', () => {
 });
 
 describe('Wide table session info layout', () => {
-  it('yields session info and disables its toggle while a table is expanded', () => {
+  it('leaves session info under user control while a table is expanded', () => {
     const source = conversationPaneSource;
-    expect(source).toContain('isWideTableLayoutActive(tocHiddenByWideTable.value, conversationHostWidth.value)');
-    expect(source).toContain('sessionInfoVisible.value && !wideTableActive.value');
-    expect(source).toContain('v-if="sessionInfoPanelVisible"');
-    expect(source).toContain(':session-info-enabled="sessionInfoPanelVisible"');
-    expect(source).toContain(':session-info-disabled="wideTableActive"');
-    expect(source).toContain(':table-expanded="wideTableActive"');
+    expect(source).toContain('v-if="sessionInfoVisible"');
+    expect(source).toContain(':session-info-enabled="sessionInfoVisible"');
+    expect(source).not.toContain('wideTableActive');
+    expect(source).not.toContain('session-info-disabled');
+    expect(chatHeaderSource).not.toContain('sessionInfoDisabled');
   });
 
-  it('exposes the temporary session info state', () => {
-    const source = chatHeaderSource;
-    expect(source).toContain(':disabled="sessionInfoDisabled"');
-    expect(source).toContain("props.sessionInfoDisabled) return t('header.sessionInfoWideTable')");
+  it('sizes expanded tables against the transcript column instead of the whole conversation', () => {
+    const source = conversationPaneSource;
+    expect(source).toMatch(/\.panes\.is-transcript \{\s*container-type: inline-size;/);
+    expect(source).toContain("'is-transcript': !isEmptyDraft");
+  });
+
+  it('keeps the conversation directory in place while a table is expanded', () => {
+    expect(conversationPaneSource).not.toContain('table-expanded');
+    expect(conversationPaneSource).not.toContain('useWideTableToc');
+  });
+
+  it('reserves a symmetric gutter beside the transcript and the composer for the conversation outline', () => {
+    expect(conversationPaneSource).toContain('--transcript-gutter: 36px;');
+    expect(conversationPaneSource).toMatch(/\.con:not\(\.mobile\) \.panes\.is-transcript \{\s*padding-inline: var\(--transcript-gutter\);/);
+    expect(chatDockSource).toContain('--dock-inline-left: calc(16px + var(--transcript-gutter, 0px));');
+    expect(chatDockSource).toContain('--dock-inline-right: calc(16px + var(--transcript-gutter, 0px));');
+    expect(chatDockSource).toContain('max-width: calc(var(--read-max) + var(--panes-scrollbar-width, 0px) + 2 * var(--transcript-gutter, 0px));');
   });
 
   it.each([
     { name: 'ChatPane', source: chatPaneSource },
     { name: 'TurnFold', source: turnFoldSource },
   ])('keeps the expanded minimum width within its maximum in $name', ({ source }) => {
-    expect(source).toContain('min-width: min(100%, var(--md-table-wide-width));');
+    expect(source).toContain('<style scoped src="./markdown-wide-table.css"></style>');
     expect(source).not.toContain('--chat-table-inline-reserve');
+    expect(markdownWideTableStyle).toContain('min-width: min(100%, var(--md-table-wide-width));');
+    expect(markdownWideTableStyle).not.toContain('--chat-table-inline-reserve');
   });
 
   it('lets expanded tables and their actions escape the open fold clip boundary', () => {

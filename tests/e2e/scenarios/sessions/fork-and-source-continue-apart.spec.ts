@@ -23,13 +23,13 @@ scenario('keeps a forked session and its source apart: each continues from the s
   await product.expectReply('The train is booked.');
 
   const [, inFork, inSource] = model.requests('main');
-  expect(mentions(inFork?.texts('user') ?? [], 'Plan the trip.')).toBe(true);
-  expect(inFork?.texts('assistant')).toContain('The plan is ready.');
-  expect(mentions(inFork?.texts('user') ?? [], 'Book the train.')).toBe(false);
-  expect(mentions(inSource?.texts('user') ?? [], 'Plan the trip.')).toBe(true);
-  expect(inSource?.texts('assistant')).toContain('The plan is ready.');
-  expect(mentions(inSource?.texts('user') ?? [], 'Book the hotel.')).toBe(false);
-  expect(inSource?.texts('assistant')).not.toContain('The hotel is booked.');
+  expect(mentions(inFork?.texts('user') ?? [], 'Plan the trip.'), '分叉会话保留分叉前的用户消息').toBe(true);
+  expect(inFork?.texts('assistant'), '分叉会话保留分叉前的模型回复').toContain('The plan is ready.');
+  expect(mentions(inFork?.texts('user') ?? [], 'Book the train.'), '分叉会话不包含原会话之后的订车消息').toBe(false);
+  expect(mentions(inSource?.texts('user') ?? [], 'Plan the trip.'), '原会话仍保留分叉前的用户消息').toBe(true);
+  expect(inSource?.texts('assistant'), '原会话仍保留分叉前的模型回复').toContain('The plan is ready.');
+  expect(mentions(inSource?.texts('user') ?? [], 'Book the hotel.'), '原会话不混入分叉会话的订房消息').toBe(false);
+  expect(inSource?.texts('assistant'), '原会话不混入分叉会话的订房回复').not.toContain('The hotel is booked.');
 
   await product.waitIdle();
   await product.restart();

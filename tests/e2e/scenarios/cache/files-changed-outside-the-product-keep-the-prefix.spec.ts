@@ -21,12 +21,12 @@ scenario(
     await product.expectReply('The notes now say draft two.');
 
     const requests = model.requests('main');
-    expect(requests).toHaveLength(4);
-    expect(requests[3]?.texts('tool').join('\n')).toContain('draft two');
-    expect(requests.map((request) => request.view.system)).toEqual(requests.map(() => requests[0]?.view.system));
+    expect(requests, '前提：外部改文件前后两轮读取共四次主通道请求').toHaveLength(4);
+    expect(requests[3]?.texts('tool').join('\n'), '外部改文件后，模型读到 notes.txt 的新内容').toContain('draft two');
+    expect(requests.map((request) => request.view.system), '外部修改和新增文件都不改系统提示词').toEqual(requests.map(() => requests[0]?.view.system));
     const main = model.promptCache().filter((entry) => entry.role === 'main');
-    expect(main.slice(1).map((entry) => entry.baseline)).toEqual(main.slice(0, -1).map((entry) => entry.request));
-    expect(main.every((entry) => entry.break === undefined)).toBe(true);
+    expect(main.slice(1).map((entry) => entry.baseline), '外部改文件后，主通道逐次接续缓存前缀').toEqual(main.slice(0, -1).map((entry) => entry.request));
+    expect(main.every((entry) => entry.break === undefined), '外部修改和新增文件都没有打断提示词缓存').toBe(true);
     await workspace.expectFile('notes.txt', 'draft two\n');
     await workspace.expectFile('todo.txt', 'ship it\n');
   },

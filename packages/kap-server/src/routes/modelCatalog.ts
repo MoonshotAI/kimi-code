@@ -9,26 +9,36 @@ import {
   type ModelRecord,
   type ModelsSection,
   type ProviderConfig,
+  type ProviderRegistriesSection,
   type ProvidersSection,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
-import { reconcileProviderCredentialUpdate } from '@moonshot-ai/kimi-code-oauth/provider-credential';
-import { setDefaultModelResponseSchema } from '@moonshot-ai/agent-core-v2/provider-catalog/model/catalog';
-import { refreshProviderModelsResponseSchema } from '@moonshot-ai/agent-core-v2/app/kosongConfig/discovery';
+import { syncProviderRegistryCredential } from '@moonshot-ai/kimi-code-account';
+import {
+  apiKeyEnvMissingMessage,
+  declaredProviderCredential,
+  nonEmptyString,
+  reconcileProviderCredentialUpdate,
+} from '@moonshot-ai/kimi-code-account/provider-credential';
+import type { FetchProviderModelsResult } from '@moonshot-ai/kimi-code-product/provider-models';
 import {
   DEFAULT_MODEL_SECTION,
   DEFAULT_PROVIDER_SECTION,
   MODELS_SECTION,
+  PROVIDER_REGISTRIES_SECTION,
   PROVIDERS_SECTION,
-} from '@moonshot-ai/agent-core-v2/app/kosongConfig/configSection';
+} from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/configSection';
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
-import { defineRoute } from '../middleware/defineRoute';
+import { defineRoute, type DeleteRouteHost, type GetRouteHost, type PostRouteHost, type PutRouteHost } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import {
   createProviderRequestSchema,
   createProviderResponseSchema,
+  fetchProviderModelsRequestSchema,
+  fetchProviderModelsResponseSchema,
+  type FetchProviderModelsResponse,
   getCatalogProviderResponseSchema,
   getProviderResponseSchema,
   importCatalogProviderResponseSchema,
@@ -37,49 +47,22 @@ import {
   listModelsResponseSchema,
   listProvidersResponseSchema,
   providerCollectionActionBodySchema,
+  refreshProviderModelsResponseSchema,
   replaceProviderRequestSchema,
   replaceProviderResponseSchema,
+  setDefaultModelResponseSchema,
   type ProviderCollectionActionBody,
 } from '../protocol/rest-modelCatalog';
+import {
+  fetchCustomProviderModels,
+  InvalidModelsBaseUrlError,
+} from '../services/providerModelsFetch';
 import { enqueueProviderWrite } from '../services/providerWrites';
 import { type ActionTable, runAction } from './action-dispatch';
 import { parseActionSuffix } from './action-suffix';
-import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/provider-catalog/providerCatalogService';
+import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 
-interface ModelCatalogRouteHost {
-  get(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> },
-    handler: (
-      req: { id: string; params: unknown },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-  post(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> },
-    handler: (
-      req: { id: string; body: unknown; params: unknown },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-  put(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> },
-    handler: (
-      req: { id: string; body: unknown; params: unknown },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-  delete(
-    path: string,
-    options: { preHandler: unknown[]; schema?: Record<string, unknown> },
-    handler: (
-      req: { id: string; params: unknown },
-      reply: { send(payload: unknown): unknown },
-    ) => Promise<void> | void,
-  ): unknown;
-}
+type ModelCatalogRouteHost = GetRouteHost & PostRouteHost & PutRouteHost & DeleteRouteHost;
 
 interface StatusReply {
   code(status: number): StatusReply;
@@ -88,6 +71,10 @@ interface StatusReply {
 
 const providerIdParamSchema = z.object({
   provider_id: z.string().min(1),
+});
+
+const providerRegistryIdParamSchema = z.object({
+  registry_id: z.string().min(1),
 });
 
 const modelActionTailParamSchema = z.object({
@@ -116,6 +103,41 @@ async function loadConfig(core: Scope): Promise<IConfigService> {
   await config.ready;
   await core.accessor.get(IKosongConfigService).ready;
   return config;
+}
+
+interface WritableProvider {
+  readonly config: IConfigService;
+  readonly providers: ProvidersSection;
+  readonly target: NonNullable<ProvidersSection[string]>;
+}
+
+function withWritableProvider(
+  core: Scope,
+  providerId: string,
+  reply: { send(payload: unknown): unknown },
+  requestId: string,
+  write: (provider: WritableProvider) => Promise<void>,
+): Promise<void> {
+  return enqueueProviderWrite(async () => {
+    const config = await loadConfig(core);
+    const providers = config.inspect<ProvidersSection>(PROVIDERS_SECTION).userValue ?? {};
+    const target = providers[providerId];
+    if (target === undefined) {
+      reply.send(errEnvelope(ErrorCode.PROVIDER_NOT_FOUND, `provider ${providerId} does not exist`, requestId));
+      return;
+    }
+    if (target.oauth !== undefined) {
+      reply.send(
+        errEnvelope(
+          ErrorCode.PROVIDER_OAUTH_MANAGED,
+          `provider ${providerId} is managed by OAuth login; use POST /oauth/logout instead`,
+          requestId,
+        ),
+      );
+      return;
+    }
+    await write({ config, providers, target });
+  });
 }
 
 async function loadDiscovery(core: Scope): Promise<IProviderDiscoveryService> {
@@ -295,6 +317,7 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
           if (entry.max_output_size !== undefined) alias.maxOutputSize = entry.max_output_size;
           if (entry.support_efforts !== undefined)
             alias.supportEfforts = [...entry.support_efforts];
+          if (entry.off_effort !== undefined) alias.offEffort = entry.off_effort;
           if (entry.adaptive_thinking !== undefined)
             alias.adaptiveThinking = entry.adaptive_thinking;
           aliases[`${id}/${entry.model}`] = alias;
@@ -334,34 +357,21 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
         [ErrorCode.PROVIDER_ALREADY_EXISTS]: {},
       },
       description:
-        'Replace a provider in one save (type + base_url + model list). `display_name` is tri-state: omitted keeps the stored name, "" clears it so clients show the key, any other value replaces it; clients rename a provider by changing this name. `new_id` is deprecated: it renames the provider key itself, and the providers key, its model aliases, default_provider and a default_model pointing at an old alias all migrate; sessions and other references to the old aliases are not migrated. `api_key` is tri-state: omitted keeps the stored key, "" clears it, any other value replaces it. `api_key_env` (name of an environment variable to read the key from instead of storing it) is likewise tri-state and mutually exclusive with `api_key` — setting one clears the other, submitting both fails validation. The provider\'s models are rebuilt from `models`: without `new_id`, a model already configured keeps its alias key and a new one gets `<provider>/<model>`; with `new_id`, every alias becomes `<new_id>/<model>`. For a model already configured, a `display_name` that differs from its stored name is saved as a user override, so provider model refreshes keep it; an omitted `display_name` clears both. Aliases no longer listed disappear from config.toml, other providers\' aliases are untouched, and a rebuild that would reuse another provider\'s alias key or give two models the same key fails validation. Beyond the `new_id` migration, the global default pointers are never modified. Answers 200 with `{provider}`. OAuth-managed providers are rejected: log out via /oauth/logout instead.',
+        'Replace a provider in one save (type + base_url + model list). `display_name` is tri-state: omitted keeps the stored name, "" clears it so clients show the key, any other value replaces it; clients rename a provider by changing this name. `new_id` is deprecated: it renames the provider key itself, and the providers key, its model aliases, default_provider and a default_model pointing at an old alias all migrate; sessions and other references to the old aliases are not migrated. `api_key` is tri-state: omitted keeps the stored key, "" clears it, any other value replaces it. `api_key_env` (name of an environment variable to read the key from instead of storing it) is likewise tri-state and mutually exclusive with `api_key` — setting one clears the other, submitting both fails validation. The provider\'s models are rebuilt from `models`: without `new_id`, a model already configured keeps its alias key and a new one gets `<provider>/<model>`; with `new_id`, every alias becomes `<new_id>/<model>`. For a model already configured, a `display_name` that differs from its stored name is saved as a user override, so provider model refreshes keep it; an omitted `display_name` clears both. Aliases no longer listed disappear from config.toml, other providers\' aliases are untouched, and a rebuild that would reuse another provider\'s alias key or give two models the same key fails validation. Beyond the `new_id` migration, the global default pointers are never modified. Answers 200 with `{provider}`. OAuth-managed providers are rejected: log out via /oauth/logout instead. A provider that belongs to a provider registry (imported from an api.json registry) is partly owned by that registry: `api_key` / `api_key_env` update the registry credential, which every provider of the registry shares; `display_name` and `default_model` apply as usual; `type`, `base_url`, `new_id` and the set of model ids must match the stored values or the call fails validation, and per-model fields are left to the registry.',
       tags: ['providers'],
       operationId: 'replaceProvider',
     },
     async (req, reply) => {
-      await enqueueProviderWrite(async () => {
-        const config = await loadConfig(core);
-        const { provider_id } = req.params;
-        const providers = config.inspect<ProvidersSection>(PROVIDERS_SECTION).userValue ?? {};
-        const target = providers[provider_id];
-        if (target === undefined) {
-          reply.send(
-            errEnvelope(
-              ErrorCode.PROVIDER_NOT_FOUND,
-              `provider ${provider_id} does not exist`,
-              req.id,
-            ),
-          );
-          return;
-        }
-        if (target.oauth !== undefined) {
-          reply.send(
-            errEnvelope(
-              ErrorCode.PROVIDER_OAUTH_MANAGED,
-              `provider ${provider_id} is managed by OAuth login; use POST /oauth/logout instead`,
-              req.id,
-            ),
-          );
+      const { provider_id } = req.params;
+      await withWritableProvider(core, provider_id, reply, req.id, async ({ config, providers, target }) => {
+        if (target.registry !== undefined) {
+          const error = await replaceRegistryProvider(config, providers, provider_id, target, req.body);
+          if (error !== undefined) {
+            reply.send(errEnvelope(ErrorCode.VALIDATION_FAILED, error, req.id));
+            return;
+          }
+          const saved = await core.accessor.get(IProviderCatalogService).getProvider(provider_id);
+          reply.send(okEnvelope({ provider: saved }, req.id));
           return;
         }
 
@@ -469,6 +479,7 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
           alias.maxOutputSize = entry.max_output_size !== undefined ? entry.max_output_size : undefined;
           alias.supportEfforts =
             entry.support_efforts !== undefined ? [...entry.support_efforts] : undefined;
+          if (entry.off_effort !== undefined) alias.offEffort = entry.off_effort;
           alias.adaptiveThinking =
             entry.adaptive_thinking !== undefined ? entry.adaptive_thinking : undefined;
           nextModels[aliasIdFor(entry.model)] = alias;
@@ -526,7 +537,7 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
         [ErrorCode.CATALOG_UNAVAILABLE]: {},
       },
       description:
-        'Provider collection actions. Use `:refresh` for all providers or `:refresh_oauth` for OAuth-backed providers only. Use `:import_catalog` to import a models.dev directory entry as a configured provider (201): the wire protocol and endpoint come from the catalog resolution (`base_url` overrides it; required when the entry resolves to needs-base-url), all catalogued models are written as aliases, and importing an id that already exists is a refresh — the provider entry and its aliases are rewritten from the catalog (OAuth-managed providers are rejected instead). `id` overrides the catalog id as the local provider id. `display_name` is tri-state: omitted keeps the name an existing provider already has, "" clears it, any other value sets it. Use `:import_registry` to import a models.dev-shaped private registry (api.json `url` + optional Bearer `api_key`, 201): every listed provider is written with a `source` blob so scheduled refreshes rediscover it, and re-importing the same URL removes providers that disappeared upstream (the URL is the stable registry identity). For both imports the global default_provider/default_model pointers are never modified — except that a default_model is seeded from the first imported model when none is configured at all (fresh setup).',
+        'Provider collection actions. Use `:refresh` for all providers or `:refresh_oauth` for OAuth-backed providers only. Use `:import_catalog` to import a models.dev directory entry as a configured provider (201): the wire protocol and endpoint come from the catalog resolution (`base_url` overrides it; required when the entry resolves to needs-base-url), all catalogued models are written as aliases, and importing an id that already exists is a refresh — the provider entry and its aliases are rewritten from the catalog (OAuth-managed providers are rejected instead). `id` overrides the catalog id as the local provider id. `display_name` is tri-state: omitted keeps the name an existing provider already has, "" clears it, any other value sets it. Use `:import_registry` to import a models.dev-shaped private registry (api.json `url` + optional Bearer `api_key`, 201): the URL and key are stored once under `[provider_registries.<id>]` and every listed provider is written with `registry = "<id>"`, so scheduled refreshes rediscover them and all of them read that one key; re-importing the same URL reuses the registry, replaces its key when `api_key` is sent (keeping the stored credential otherwise), and removes providers that disappeared upstream (the URL is the stable registry identity). For both imports the global default_provider/default_model pointers are never modified — except that a default_model is seeded from the first imported model when none is configured at all (fresh setup).',
       tags: ['providers'],
       operationId: 'providerCollectionAction',
     },
@@ -548,6 +559,109 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
     refreshProvidersRoute.path,
     refreshProvidersRoute.options,
     refreshProvidersRoute.handler as Parameters<ModelCatalogRouteHost['post']>[2],
+  );
+
+  const fetchProviderModelsRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/providers::fetch_models',
+      body: fetchProviderModelsRequestSchema,
+      success: { data: fetchProviderModelsResponseSchema },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: {},
+        [ErrorCode.PROVIDER_OAUTH_MANAGED]: {},
+        [ErrorCode.PROVIDER_NOT_FOUND]: {},
+      },
+      description:
+        'Fetch the model list of a custom OpenAI/Anthropic-compatible provider from the server host. Used by Web clients so browser CORS, Content Security Policy, mixed-content, and client-vs-server network location do not block discovery. Credentials come from `api_key`, or from the saved `provider_id` (`api_key` / `api_key_env` and `custom_headers`) when `api_key` is omitted or blank. Tries `/v1/models` and compatibility-suffix fallbacks with a bounded timeout and a 2 MiB response limit; upstream and network failures are returned as a structured result whose `detail` never echoes the API key.',
+      tags: ['providers'],
+      operationId: 'fetchProviderModels',
+    },
+    async (req, reply) => {
+      const {
+        type,
+        base_url: baseUrl,
+        provider_id: providerId,
+        headers,
+        timeout_ms: timeoutMs,
+      } = req.body;
+      let apiKey = req.body.api_key;
+      let storedHeaders: Record<string, string> | undefined;
+      if (providerId !== undefined) {
+        const config = await loadConfig(core);
+        const stored = config.inspect<ProvidersSection>(PROVIDERS_SECTION).userValue?.[providerId];
+        if (stored === undefined) {
+          reply.send(
+            errEnvelope(ErrorCode.PROVIDER_NOT_FOUND, `provider ${providerId} does not exist`, req.id),
+          );
+          return;
+        }
+        if (stored.oauth !== undefined) {
+          reply.send(
+            errEnvelope(
+              ErrorCode.PROVIDER_OAUTH_MANAGED,
+              `provider ${providerId} is managed by OAuth login; use POST /oauth/logout instead`,
+              req.id,
+            ),
+          );
+          return;
+        }
+        storedHeaders = stored.customHeaders;
+        if (nonEmptyString(apiKey) === undefined) {
+          const registry =
+            stored.registry === undefined
+              ? undefined
+              : config.inspect<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION).userValue?.[
+                  stored.registry
+                ];
+          const declared = declaredProviderCredential(stored, providerId, registry);
+          if (declared.kind === 'conflict') {
+            reply.send(errEnvelope(ErrorCode.VALIDATION_FAILED, declared.message, req.id));
+            return;
+          }
+          if (declared.kind === 'inline') {
+            apiKey = declared.apiKey;
+          } else if (declared.kind === 'env') {
+            const fromEnv = nonEmptyString(process.env[declared.apiKeyEnv]);
+            if (fromEnv === undefined) {
+              reply.send(
+                okEnvelope(
+                  {
+                    ok: false,
+                    kind: 'auth',
+                    detail: apiKeyEnvMissingMessage(providerId, declared.apiKeyEnv),
+                  },
+                  req.id,
+                ),
+              );
+              return;
+            }
+            apiKey = fromEnv;
+          }
+        }
+      }
+      try {
+        const result = await fetchCustomProviderModels({
+          type,
+          baseUrl,
+          ...(apiKey !== undefined ? { apiKey } : {}),
+          headers: { ...storedHeaders, ...headers },
+          ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+        });
+        reply.send(okEnvelope(toFetchModelsWire(result), req.id));
+      } catch (error) {
+        if (error instanceof InvalidModelsBaseUrlError) {
+          reply.send(errEnvelope(ErrorCode.VALIDATION_FAILED, error.message, req.id));
+          return;
+        }
+        throw error;
+      }
+    },
+  );
+  app.post(
+    fetchProviderModelsRoute.path,
+    fetchProviderModelsRoute.options,
+    fetchProviderModelsRoute.handler as Parameters<ModelCatalogRouteHost['post']>[2],
   );
 
   const refreshProviderRoute = defineRoute(
@@ -605,7 +719,7 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
         [ErrorCode.PROVIDER_NOT_FOUND]: {},
       },
       description:
-        'Get a configured provider by ID. Unlike the list route, the response reveals the stored `api_key` when one is set, so local clients can prefill an edit form.',
+        'Get a configured provider by ID. Unlike the list route, the response reveals the stored `api_key` when one is set, so local clients can prefill an edit form. For a provider that belongs to a provider registry this is the registry key.',
       tags: ['providers'],
     },
     async (req, reply) => {
@@ -614,7 +728,12 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
         const provider = await (await loadCatalog(core)).getProvider(provider_id);
         const config = await loadConfig(core);
         const stored = config.inspect<ProvidersSection>(PROVIDERS_SECTION).userValue?.[provider_id];
-        const apiKey = stored?.apiKey;
+        const apiKey =
+          stored?.registry === undefined
+            ? stored?.apiKey
+            : config.inspect<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION).userValue?.[
+                stored.registry
+              ]?.apiKey;
         reply.send(
           okEnvelope(
             apiKey !== undefined && apiKey !== '' ? { ...provider, api_key: apiKey } : provider,
@@ -647,44 +766,47 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
         204: { description: 'Provider deleted.' },
       },
       description:
-        'Delete a provider and all of its model aliases (204, no body). The global default_provider/default_model pointers are left untouched — they are the user\'s settings, not this endpoint\'s to garbage-collect. OAuth-managed providers are rejected: log out via /oauth/logout instead.',
+        'Delete a provider and all of its model aliases (204, no body). The global default_provider/default_model pointers are left untouched — they are the user\'s settings, not this endpoint\'s to garbage-collect. OAuth-managed providers are rejected: log out via /oauth/logout instead. Deleting a provider that belongs to a provider registry records its id in the registry\'s `exclude` list so refreshes do not bring it back (re-importing the registry URL clears the list); deleting the last provider of a registry removes the registry too.',
       tags: ['providers'],
       operationId: 'deleteProvider',
     },
     async (req, reply) => {
-      await enqueueProviderWrite(async () => {
-        const config = await loadConfig(core);
-        const { provider_id } = req.params;
-        const providers = config.inspect<ProvidersSection>(PROVIDERS_SECTION).userValue ?? {};
-        const target = providers[provider_id];
-        if (target === undefined) {
-          reply.send(
-            errEnvelope(
-              ErrorCode.PROVIDER_NOT_FOUND,
-              `provider ${provider_id} does not exist`,
-              req.id,
-            ),
-          );
-          return;
-        }
-        if (target.oauth !== undefined) {
-          reply.send(
-            errEnvelope(
-              ErrorCode.PROVIDER_OAUTH_MANAGED,
-              `provider ${provider_id} is managed by OAuth login; use POST /oauth/logout instead`,
-              req.id,
-            ),
-          );
-          return;
-        }
+      const { provider_id } = req.params;
+      await withWritableProvider(core, provider_id, reply, req.id, async ({ config, providers, target }) => {
 
         const models = config.inspect<ModelsSection>(MODELS_SECTION).userValue ?? {};
         const restProviders = { ...providers };
         delete restProviders[provider_id];
-        await config.replace(PROVIDERS_SECTION, restProviders);
         const restModels = Object.fromEntries(
           Object.entries(models).filter(([, record]) => record.provider !== provider_id),
         );
+        const registryId = target.registry;
+        const registries =
+          config.inspect<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION).userValue ?? {};
+        const registry = registryId === undefined ? undefined : registries[registryId];
+        if (registryId !== undefined && registry !== undefined) {
+          const nextRegistries = { ...registries };
+          const lastOfRegistry = !Object.values(restProviders).some(
+            (provider) => provider.registry === registryId,
+          );
+          if (lastOfRegistry) {
+            delete nextRegistries[registryId];
+          } else {
+            const excluded = registry.exclude ?? [];
+            nextRegistries[registryId] = {
+              ...registry,
+              exclude: excluded.includes(provider_id) ? excluded : [...excluded, provider_id],
+            };
+          }
+          await config.replaceSections({
+            [PROVIDERS_SECTION]: restProviders,
+            [PROVIDER_REGISTRIES_SECTION]: nextRegistries,
+            [MODELS_SECTION]: restModels,
+          });
+          (reply as unknown as StatusReply).code(204).send();
+          return;
+        }
+        await config.replace(PROVIDERS_SECTION, restProviders);
         if (Object.keys(restModels).length !== Object.keys(models).length) {
           await config.replace(MODELS_SECTION, restModels);
         }
@@ -696,6 +818,67 @@ export function registerModelCatalogRoutes(app: ModelCatalogRouteHost, core: Sco
     deleteProviderRoute.path,
     deleteProviderRoute.options,
     deleteProviderRoute.handler as Parameters<ModelCatalogRouteHost['delete']>[2],
+  );
+
+  const deleteProviderRegistryRoute = defineRoute(
+    {
+      method: 'DELETE',
+      path: '/provider_registries/{registry_id}',
+      params: providerRegistryIdParamSchema,
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: {},
+        [ErrorCode.PROVIDER_NOT_FOUND]: {},
+      },
+      rawResponse: {
+        204: { description: 'Provider registry deleted.' },
+      },
+      description:
+        'Delete a provider registry (an imported api.json source, `registry_id` as in `provider.registry.id`) together with every provider that belongs to it and their model aliases (204, no body). Like provider deletion, the global default_provider/default_model pointers are left untouched.',
+      tags: ['providers'],
+      operationId: 'deleteProviderRegistry',
+    },
+    async (req, reply) => {
+      await enqueueProviderWrite(async () => {
+        const config = await loadConfig(core);
+        const { registry_id } = req.params;
+        const registries =
+          config.inspect<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION).userValue ?? {};
+        if (registries[registry_id] === undefined) {
+          reply.send(
+            errEnvelope(
+              ErrorCode.PROVIDER_NOT_FOUND,
+              `provider registry ${registry_id} does not exist`,
+              req.id,
+            ),
+          );
+          return;
+        }
+        const providers = config.inspect<ProvidersSection>(PROVIDERS_SECTION).userValue ?? {};
+        const removed = new Set(
+          Object.entries(providers)
+            .filter(([, provider]) => provider.registry === registry_id)
+            .map(([providerId]) => providerId),
+        );
+        const models = config.inspect<ModelsSection>(MODELS_SECTION).userValue ?? {};
+        const nextRegistries = { ...registries };
+        delete nextRegistries[registry_id];
+        await config.replaceSections({
+          [PROVIDERS_SECTION]: Object.fromEntries(
+            Object.entries(providers).filter(([providerId]) => !removed.has(providerId)),
+          ),
+          [PROVIDER_REGISTRIES_SECTION]: nextRegistries,
+          [MODELS_SECTION]: Object.fromEntries(
+            Object.entries(models).filter(([, record]) => !removed.has(record.provider ?? '')),
+          ),
+        });
+        (reply as unknown as StatusReply).code(204).send();
+      });
+    },
+  );
+  app.delete(
+    deleteProviderRegistryRoute.path,
+    deleteProviderRegistryRoute.options,
+    deleteProviderRegistryRoute.handler as Parameters<ModelCatalogRouteHost['delete']>[2],
   );
 
   const listCatalogProvidersRoute = defineRoute(
@@ -910,6 +1093,30 @@ async function importRegistryProviderAction(ctx: ProviderCollectionActionCtx): P
   await enqueueProviderWrite(() => handleImportRegistry(ctx.req, ctx.reply, ctx.core));
 }
 
+function toFetchModelsWire(result: FetchProviderModelsResult): FetchProviderModelsResponse {
+  if (result.ok) {
+    return {
+      ok: true,
+      models: result.models.map((model) => ({
+        id: model.id,
+        ...(model.ownedBy !== undefined ? { owned_by: model.ownedBy } : {}),
+      })),
+    };
+  }
+  const kind =
+    result.kind === 'notFound'
+      ? 'not_found'
+      : result.kind === 'tooLarge'
+        ? 'too_large'
+        : result.kind;
+  return {
+    ok: false,
+    kind,
+    ...(result.status !== undefined ? { status: result.status } : {}),
+    ...(result.detail !== undefined ? { detail: result.detail } : {}),
+  };
+}
+
 function modelDisplayNameFields(
   previous: ModelRecord | undefined,
   displayName: string | undefined,
@@ -923,4 +1130,67 @@ function modelDisplayNameFields(
     displayName: displayName === undefined ? undefined : previous.displayName,
     overrides: Object.values(overrides).some((value) => value !== undefined) ? overrides : undefined,
   };
+}
+
+async function replaceRegistryProvider(
+  config: IConfigService,
+  providers: ProvidersSection,
+  providerId: string,
+  target: ProviderConfig,
+  body: z.infer<typeof replaceProviderRequestSchema>,
+): Promise<string | undefined> {
+  const registryId = target.registry as string;
+  const registries =
+    config.inspect<ProviderRegistriesSection>(PROVIDER_REGISTRIES_SECTION).userValue ?? {};
+  const registry = registries[registryId];
+  if (registry === undefined) {
+    return `provider ${providerId} references provider registry "${registryId}", which is not configured`;
+  }
+  const models = config.inspect<ModelsSection>(MODELS_SECTION).userValue ?? {};
+  const owned = Object.entries(models).filter(([, record]) => record.provider === providerId);
+  const storedModelIds = owned.map(([, record]) => record.model ?? '').toSorted();
+  const submittedModelIds = body.models.map((entry) => entry.model).toSorted();
+  const registryOwnedField =
+    body.new_id !== undefined && body.new_id !== providerId
+      ? 'new_id'
+      : body.type !== target.type
+        ? 'type'
+        : trimTrailingSlashes(body.base_url) !== trimTrailingSlashes(target.baseUrl)
+          ? 'base_url'
+          : JSON.stringify(storedModelIds) !== JSON.stringify(submittedModelIds)
+            ? 'models'
+            : undefined;
+  if (registryOwnedField !== undefined) {
+    return `provider ${providerId} is managed by provider registry "${registryId}"; ${registryOwnedField} comes from the registry and cannot be changed here`;
+  }
+  const credential = reconcileProviderCredentialUpdate(
+    registry,
+    { apiKey: body.api_key, apiKeyEnv: body.api_key_env },
+    registryId,
+  );
+  if (!credential.ok) return credential.message;
+
+  const provider: ProviderConfig = { ...target };
+  if (body.display_name !== undefined) {
+    provider.displayName = body.display_name === '' ? undefined : body.display_name;
+  }
+  provider.defaultModel =
+    body.default_model === undefined
+      ? undefined
+      : (owned.find(([, record]) => record.model === body.default_model)?.[0] ??
+        `${providerId}/${body.default_model}`);
+  const nextRegistry = { ...registry, apiKey: credential.apiKey, apiKeyEnv: credential.apiKeyEnv };
+  await config.replaceSections({
+    [PROVIDERS_SECTION]: syncProviderRegistryCredential(
+      { ...providers, [providerId]: provider },
+      registryId,
+      nextRegistry,
+    ),
+    [PROVIDER_REGISTRIES_SECTION]: { ...registries, [registryId]: nextRegistry },
+  });
+  return undefined;
+}
+
+function trimTrailingSlashes(value: string | undefined): string | undefined {
+  return value?.replace(/\/+$/, '');
 }

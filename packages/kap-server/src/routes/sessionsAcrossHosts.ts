@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 
+import type { ClientKind } from '@moonshot-ai/agent-core-v2';
 import { z } from 'zod';
 
 import { ErrorCode } from '../protocol/error-codes';
@@ -102,6 +103,7 @@ async function collectSources(
   hosts: HostSources,
   local: (query: Query) => Promise<SessionsListOutcome>,
   unavailable: string[],
+  clientKind?: ClientKind,
 ): Promise<{ sources: Source[]; hostIds: string[] }> {
   const filter = query.workspace_id === undefined ? undefined : new Set([query.workspace_id].flat());
   const configured = hosts.sources();
@@ -113,7 +115,7 @@ async function collectSources(
     }
     let projectIds: string[];
     try {
-      projectIds = (await hostProjects<{ id: string; kind: string }>(session)).map((project) => project.id);
+      projectIds = (await hostProjects<{ id: string; kind: string }>(session, clientKind)).map((project) => project.id);
     } catch (error) {
       if (error instanceof HostSourceError && error.code !== undefined) throw error;
       unavailable.push(host.id);
@@ -125,7 +127,7 @@ async function collectSources(
       key: host.id,
       hostId: host.id,
       workspaceIds: allowed,
-      fetch: (next) => hostGet<Page>(session, '/api/v1/sessions', next),
+      fetch: (next) => hostGet<Page>(session, '/api/v1/sessions', next, undefined, clientKind),
     };
   }));
   return {
@@ -281,6 +283,7 @@ export async function listSessionsAcrossHosts(
   query: ListSessionsQuery,
   hosts: HostSources,
   local: (query: Query) => Promise<SessionsListOutcome>,
+  clientKind?: ClientKind,
 ): Promise<SessionsListOutcome> {
   const { hosts: _hosts, ...base } = query;
   if (base.archived_only === true) base.archived = 'true';
@@ -288,7 +291,7 @@ export async function listSessionsAcrossHosts(
   if (base.exclude_empty === true) base.has_prompt = true;
   const context = contextFor(base);
   try {
-    const { sources, hostIds } = await collectSources(base, hosts, local, context.unavailable);
+    const { sources, hostIds } = await collectSources(base, hosts, local, context.unavailable, clientKind);
     let data: Page;
     if (context.query.page === undefined || context.query.page === 1) {
       data = await mergePage(context, sources, hostIds);
@@ -315,10 +318,11 @@ export async function listAllSessionsAcrossHosts(
   query: Query,
   hosts: HostSources,
   local: (query: Query) => Promise<SessionsListOutcome>,
+  clientKind?: ClientKind,
 ): Promise<SessionsListOutcome> {
   const context = contextFor({ ...query, fields: undefined });
   try {
-    const { sources } = await collectSources(context.query, hosts, local, context.unavailable);
+    const { sources } = await collectSources(context.query, hosts, local, context.unavailable, clientKind);
     const items: Session[] = [];
     for (const source of sources) {
       let buffer = await load(source, context);

@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, inject, onBeforeUnmount, ref, useId } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { IconButton } from '@moonshot-ai/app-ui';
+import { IconButton } from '../../ui';
 import { DesktopFeedbackKey, type TurnFeedbackTarget } from '../../composables/useDesktopFeedback';
 import TurnFeedbackPopover from './TurnFeedbackPopover.vue';
 
 const props = defineProps<{ target: TurnFeedbackTarget | undefined }>();
 const { t } = useI18n();
-const feedback = inject(DesktopFeedbackKey);
+const feedback = inject(DesktopFeedbackKey, undefined);
 const downButton = ref<InstanceType<typeof IconButton>>();
 const popoverId = useId();
 const state = computed(() => feedback?.state(props.target));

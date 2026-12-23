@@ -2,7 +2,7 @@ import { createSSRApp, defineComponent, h } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('@moonshot-ai/app-markdown', async () => {
+vi.mock('../../src/renderer/markdown', async () => {
   const vue = await import('vue');
   return {
     Markdown: vue.defineComponent({ name: 'Markdown', setup: () => () => vue.h('div') }),
@@ -20,12 +20,12 @@ vi.mock('vue-i18n', async (importActual) => {
   };
 });
 
-import { ToolCall } from '@moonshot-ai/app-components';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
-import { ResolveSwarmMembersKey } from '@moonshot-ai/app-client/contracts';
-import type { ToolCall as ToolCallData } from '@moonshot-ai/app-core/client/types';
-import type { SwarmMember } from '@moonshot-ai/app-core/client';
-import type { AppSubagentPhase } from '@moonshot-ai/app-core/api';
+import { ToolCall } from '../../src/renderer/features';
+import { IconResolverKey } from '../../src/renderer/ui';
+import { ResolveSwarmMembersKey } from '../../src/renderer/client/contracts';
+import type { ToolCall as ToolCallData } from '../../src/renderer/core/client/types';
+import type { SwarmMember } from '../../src/renderer/core/client';
+import type { AppSubagentPhase } from '../../src/renderer/core/api';
 
 function swarmTool(arg: object, over: Partial<ToolCallData> = {}): ToolCallData {
   return {

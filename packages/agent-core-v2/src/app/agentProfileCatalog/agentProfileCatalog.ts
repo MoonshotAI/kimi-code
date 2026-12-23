@@ -20,11 +20,10 @@ export interface AgentProfileContext {
   readonly skills?: string;
   readonly skillActive?: boolean;
   readonly pluginSections?: string;
+  readonly organizationInstructions?: string;
   readonly productName?: string;
-  readonly replyStyleGuide?: string;
-  readonly notifyUserActive?: boolean;
-  readonly todoListActive?: boolean;
-  readonly planModeAvailable?: boolean;
+  readonly replyRendering?: string;
+  readonly builtinInstructions?: string;
   readonly [key: string]: unknown;
 }
 
@@ -35,6 +34,7 @@ export interface EnvironmentDisclosureSnapshot {
 export interface SystemPromptRenderResult {
   readonly text: string;
   readonly environment: EnvironmentDisclosureSnapshot;
+  readonly builtinInstructionsApplied?: boolean;
 }
 
 export interface AgentProfile {

@@ -2,9 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ChatTurn, ToolCall, TurnBlock } from '../../src/renderer/types';
 import {
   assistantRenderBlocks,
-  formatDuration,
   formatTokens,
-  rendersToolCard,
   renderBlockKey,
   flattenAssistantFold,
   splitAssistantFold,
@@ -16,7 +14,7 @@ import {
   turnTocTitle,
   turnVisibleFinalText,
   turnWorkMs,
-} from '@moonshot-ai/app-components/support';
+} from '../../src/renderer/features/support';
 
 function tool(id: string, over: Partial<ToolCall> = {}): ToolCall {
   return { id, name: 'read', arg: `· ${id}.ts`, status: 'ok', ...over };
@@ -65,23 +63,6 @@ describe('formatTokens', () => {
   });
 });
 
-describe('formatDuration', () => {
-  it('floors to whole seconds, hides sub-second spans, and drops trailing zero units', () => {
-    expect(formatDuration(0)).toBe('');
-    expect(formatDuration(999)).toBe('');
-    expect(formatDuration(1000)).toBe('1s');
-    expect(formatDuration(14_000)).toBe('14s');
-    expect(formatDuration(59_999)).toBe('59s');
-    expect(formatDuration(60_000)).toBe('1m');
-    expect(formatDuration(90_500)).toBe('1m30s');
-    expect(formatDuration(297_000)).toBe('4m57s');
-    expect(formatDuration(359_676)).toBe('5m59s');
-    expect(formatDuration(3_600_000)).toBe('1h');
-    expect(formatDuration(3_899_999)).toBe('1h4m');
-    expect(formatDuration(3_900_000)).toBe('1h5m');
-  });
-});
-
 describe('turnBlocks', () => {
   it('returns the ordered blocks as-is when present', () => {
     const blocks: TurnBlock[] = [{ kind: 'text', text: 'hi' }];
@@ -102,19 +83,6 @@ describe('turnBlocks', () => {
       { kind: 'text', text: 'answer' },
       { kind: 'tool', tool: tool('a') },
     ]);
-  });
-});
-
-describe('rendersToolCard', () => {
-  it('hides the card only for a successful tool that carries inline media', () => {
-    expect(rendersToolCard(toolBlock('a'))).toBe(true);
-    expect(rendersToolCard(toolBlock('r', { status: 'running' }))).toBe(true);
-    expect(
-      rendersToolCard(toolBlock('m', { status: 'ok', media: { kind: 'image', url: 'x' } })),
-    ).toBe(false);
-    expect(
-      rendersToolCard(toolBlock('e', { status: 'error', media: { kind: 'image', url: 'x' } })),
-    ).toBe(true);
   });
 });
 
@@ -240,38 +208,21 @@ describe('assistantRenderBlocks', () => {
     expect(rendered.map((b) => b.kind)).toEqual(['tool', 'text', 'tool']);
   });
 
-  it('breaks the run when a media tool (no card) interrupts it', () => {
+  it.each(['ReadMediaFile', 'mcp__images__generate_image'])('keeps a %s image inside the run as an ordinary tool', (name) => {
+    const image = toolBlock('m', { status: 'ok', name, media: { kind: 'image', url: 'x' } });
     const rendered = assistantRenderBlocks(
-      assistantTurn([
-        toolBlock('a'),
-        toolBlock('b'),
-        toolBlock('c', { status: 'ok', media: { kind: 'image', url: 'x' } }),
-      ]),
+      assistantTurn([toolBlock('a'), image, { kind: 'text', text: 'Here it is.\n\n![Cat](/work/cat.png)' }]),
     );
-    expect(rendered.map((b) => b.kind)).toEqual(['activity-run', 'tool']);
-    if (rendered[0]?.kind === 'activity-run') {
-      expect(rendered[0].items.map((it) => it.sourceIndex)).toEqual([0, 1]);
-    }
+    expect(rendered).toMatchObject([
+      { kind: 'activity-run', items: [{ tool: { id: 'a' } }, { tool: image.tool }] },
+      { kind: 'text' },
+    ]);
   });
 
   it('keeps a browser screenshot inside the run as a working step', () => {
     const screenshot = toolBlock('c', { status: 'ok', name: 'mcp__desktop_browser__run', media: { kind: 'image', url: 'x' } });
-    expect(rendersToolCard(screenshot)).toBe(true);
     const rendered = assistantRenderBlocks(assistantTurn([toolBlock('a'), screenshot, toolBlock('b')]));
     expect(rendered.map((b) => b.kind)).toEqual(['activity-run']);
-  });
-
-  it('preserves thinking/text order with their source indexes', () => {
-    const rendered = assistantRenderBlocks(
-      assistantTurn([
-        { kind: 'thinking', thinking: 'plan' },
-        { kind: 'text', text: 'answer' },
-      ]),
-    );
-    expect(rendered).toEqual([
-      { kind: 'thinking', thinking: 'plan', sourceIndex: 0 },
-      { kind: 'text', text: 'answer', sourceIndex: 1 },
-    ]);
   });
 
   it('keeps a mid-run notification before later tools', () => {
@@ -444,7 +395,7 @@ describe('splitAssistantFold', () => {
         toolBlock('a'),
         toolBlock('b'),
         { kind: 'text', text: 'final' },
-        toolBlock('m', { status: 'ok', media: { kind: 'image', url: 'x' } }),
+        toolBlock('m', { status: 'ok', name: 'ReadMediaFile', media: { kind: 'image', url: 'x' } }),
       ]),
     );
     expect(folded.map((b) => b.kind)).toEqual(['activity-run']);
@@ -459,31 +410,16 @@ describe('splitAssistantFold', () => {
     expect(visible).toEqual([]);
   });
 
-  it('keeps a media-only final output visible (inline media is the turn output)', () => {
-    const { folded, visible } = splitAssistantFold(
-      assistantTurn([
-        toolBlock('a'),
-        toolBlock('m', { status: 'ok', media: { kind: 'image', url: 'x' } }),
-      ]),
-    );
-    expect(folded.map((b) => b.kind)).toEqual(['tool']);
-    expect(visible.map((b) => b.kind)).toEqual(['tool']);
-    expect(visible[0]).toMatchObject({ tool: { id: 'm' } });
-  });
-
-  it('keeps every media output visible when a no-text turn produces several', () => {
-    const { folded, visible } = splitAssistantFold(
-      assistantTurn([
-        { kind: 'thinking', thinking: 'plan' },
-        toolBlock('m1', { status: 'ok', media: { kind: 'image', url: 'x' } }),
-        toolBlock('m2', { status: 'ok', media: { kind: 'image', url: 'y' } }),
-      ]),
-    );
-    expect(folded.map((b) => b.kind)).toEqual(['thinking']);
-    expect(visible.map((b) => b.kind)).toEqual(['tool', 'tool']);
-    expect(visible[0]).toMatchObject({ tool: { id: 'm1' } });
-    expect(visible[1]).toMatchObject({ tool: { id: 'm2' } });
-  });
+  it.each(['ReadMediaFile', 'mcp__plugin-kimi-cu_mac__get_app_state'])(
+    'folds a no-text turn wholesale even when %s returned an image',
+    (name) => {
+      const { folded, visible } = splitAssistantFold(
+        assistantTurn([toolBlock('a'), toolBlock('m', { status: 'ok', name, media: { kind: 'image', url: 'x' } })]),
+      );
+      expect(folded.map((b) => b.kind)).toEqual(['activity-run']);
+      expect(visible).toEqual([]);
+    },
+  );
 
   it('still folds wholesale when a no-text turn ends with a failed media tool', () => {
     const { folded, visible } = splitAssistantFold(

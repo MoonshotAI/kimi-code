@@ -1,7 +1,5 @@
 import { type IDisposable } from '#/_base/di/lifecycle';
 import { Service } from '#/_base/di/service';
-import { LifecycleScope } from '#/app/scopes';
-import { ScopeActivation, registerScopedService } from '#/_base/di/scope';
 import { Emitter, type Event } from '#/_base/event';
 
 import { IEventService } from './event';
@@ -25,11 +23,3 @@ export class EventService extends Service implements IEventService {
     return this.emitter.event(handler);
   }
 }
-
-registerScopedService(
-  LifecycleScope.App,
-  IEventService,
-  EventService,
-  ScopeActivation.OnScopeCreated,
-  'event',
-);

@@ -40,6 +40,7 @@ const configFieldsSchema = z.object({
   experimental: experimentalConfigSchema.optional(),
   telemetry: z.boolean().optional(),
   disable_feedback_survey: z.boolean().optional(),
+  update_channel: z.enum(['latest', 'canary', 'stable']).optional(),
 });
 
 export const configWarningItemSchema = z.object({

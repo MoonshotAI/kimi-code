@@ -1,32 +1,34 @@
 <script setup lang="ts">
-import type { ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
+import type { ComposerDocumentSnapshot } from '../../editor/model';
 import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import type { ApprovalBlock, TaskItem, TodoView, TurnAttachment, UIQuestion } from '../../types';
 import type { GlobalShortcutFailureReason } from '../../../shared/global-shortcut';
 import type { QuestionResponse, SessionPlan } from '../../api/types';
-import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { useAppearance } from '@moonshot-ai/app-core/composables';
-import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
-import { Composer, type ComposerEmits } from '@moonshot-ai/app-components';
-import { GoalPanel } from '@moonshot-ai/app-components';
-import { PlanPanel } from '@moonshot-ai/app-components';
-import { QuestionCard } from '@moonshot-ai/app-components';
-import { CreateDecisionCard, useCreateCardActions } from '@moonshot-ai/app-components';
+import { useKimiWebClient } from '../../client/client';
+import { useAppearance } from '../../core/composables';
+import type { AttachmentEntry } from '../../editor/features/attachment';
+import { Composer, type ComposerEmits } from '../../features';
+import { GoalPanel } from '../../features';
+import { PlanPanel } from '../../features';
+import { QuestionCard } from '../../features';
+import { CreateDecisionCard, useCreateCardActions } from '../../features';
 import ApprovalCard from './ApprovalCard.vue';
-import { TasksPane } from '@moonshot-ai/app-components';
-import { SubagentGrid } from '@moonshot-ai/app-components';
-import { TodoCard } from '@moonshot-ai/app-components';
-import { WorkPill } from '@moonshot-ai/app-components';
-import { WorkPanelHead } from '@moonshot-ai/app-components';
-import { Icon, IconButton, installImeCompositionLatch, isImeKeyEvent, StatusDot } from '@moonshot-ai/app-ui';
-import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
-import { panelApiKey } from '@moonshot-ai/app-client/panel';
-import { createDockMetricsPublisher, dockTasksPillPriority, LIVE_PILL_PRIORITY, planDockPillCollapse, publishDockHeightPx } from '@moonshot-ai/app-client/lib';
-import type { DockPillKey } from '@moonshot-ai/app-client/lib';
-import type { SlashCommand } from '@moonshot-ai/app-core/lib';
-import { formatDuration } from '@moonshot-ai/app-components';
-import { useAppDialogs } from '@moonshot-ai/app-client/composables';
+import { TasksPane } from '../../features';
+import { SubagentGrid } from '../../features';
+import { TodoCard } from '../../features';
+import { WorkPill } from '../../features';
+import { WorkPanelHead } from '../../features';
+import { Icon, IconButton, isImeKeyEvent, StatusDot } from '../../ui';
+import { useApprovalActions, useConfirmDialog, useTaskActions } from '../../client/composables';
+import { tasksStore } from '../../client/stores';
+import { panelApiKey } from '../../client/panel';
+import { createDockMetricsPublisher, dockTasksPillPriority, LIVE_PILL_PRIORITY, planDockPillCollapse, publishDockHeightPx } from '../../client/lib';
+import type { DockPillKey } from '../../client/lib';
+import type { SlashCommand } from '../../core/lib';
+import { formatDuration } from '../../features';
+import { useAppDialogs } from '../../client/composables';
 
 const props = defineProps<{
   interruptArmed?: boolean;
@@ -64,12 +66,15 @@ const emit = defineEmits<ComposerEmits & {
   'close-dock-panel': [];
 }>();
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const { confirm, isConfirmOpen } = useConfirmDialog();
 const { fontScale } = useAppearance();
 
 const client = useKimiWebClient();
 const { anyOverlayOpen } = useAppDialogs();
+const { dismissQuestion } = useApprovalActions();
+const { cancelTask } = useTaskActions();
+const { pendingTaskCancellations } = storeToRefs(tasksStore());
 const goal = client.goal;
 const goalEditing = ref(false);
 watch(() => props.dockPanel, (panel) => {
@@ -78,9 +83,10 @@ watch(() => props.dockPanel, (panel) => {
 const planMode = client.planMode;
 const planArmed = client.planArmed;
 
-const panelApi = inject(panelApiKey);
+const panelApi = inject(panelApiKey, undefined);
 const focusComposer = computed(
   () =>
+    !props.mobile &&
     panelApi?.isExpanded() === true &&
     panelApi.activeTabType() !== 'btw' &&
     !panelApi.activeTabPurePreview(),
@@ -102,13 +108,7 @@ const goalStatusLabel = computed(() => {
 });
 
 const goalWallClockLabel = computed(() =>
-  goal.value
-    ? formatDuration(goal.value.wallClockMs, {
-        h: t('status.timeUnitHour'),
-        m: t('status.timeUnitMinute'),
-        s: t('status.timeUnitSecond'),
-      })
-    : '',
+  goal.value ? formatDuration(goal.value.wallClockMs, locale.value) : '',
 );
 
 async function onGoalCancel(): Promise<void> {
@@ -157,11 +157,13 @@ function openLatestPlan(): void {
 
 const composerRef = ref<{
   loadForEdit: (value: string, snapshot?: ComposerDocumentSnapshot) => boolean;
+  rememberInHistory?: (text: string, snapshot?: ComposerDocumentSnapshot) => void;
   insertQuote: (quote: string, comment?: string, source?: string) => void;
   insertPathMention: (path: string, kind: 'file' | 'folder') => void;
   insertScreenshotAnnotation: (file: File, comment: string) => void;
   addFiles: (files: File[]) => void;
   loadAttachmentsForEdit: (atts: TurnAttachment[]) => void;
+  fillDraft?: (value: string, mode?: 'replace' | 'append') => boolean | void;
   restoreDraftEntries: (entries: AttachmentEntry[]) => void;
   focus: () => void;
   clearAfterDispatch: (expectedSnapshot?: ComposerDocumentSnapshot) => void;
@@ -194,6 +196,16 @@ function loadForEdit(value: string, snapshot?: ComposerDocumentSnapshot): boolea
   if (!composerRef.value) return false;
   composerRef.value.loadForEdit(value, snapshot);
   return true;
+}
+
+function fillDraft(value: string, mode: 'replace' | 'append' = 'replace'): boolean {
+  if (!composerRef.value?.fillDraft) return false;
+  composerRef.value.fillDraft(value, mode);
+  return true;
+}
+
+function rememberInHistory(text: string, snapshot?: ComposerDocumentSnapshot): void {
+  composerRef.value?.rememberInHistory?.(text, snapshot);
 }
 
 function insertQuote(quote: string, comment?: string, source?: string): boolean {
@@ -402,7 +414,6 @@ function onDockResize(): void {
 }
 
 onMounted(() => {
-  installImeCompositionLatch();
   document.fonts?.ready.then(resetPillCollapse);
   if (typeof ResizeObserver !== 'function' || !dockRef.value) return;
   dockResizeObserver = new ResizeObserver(onDockResize);
@@ -421,7 +432,7 @@ onUnmounted(() => {
   workBodyResizeObserver = null;
 });
 
-defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathMention, addFiles, hasInsertableComposer, loadAttachmentsForEdit, restoreDraftEntries, focus, openModelMenu: (targetSid?: string) => composerRef.value?.openModelMenu?.(targetSid), anyPopupOpen, isEmpty, clearAfterDispatch });
+defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScreenshotAnnotation, insertPathMention, addFiles, hasInsertableComposer, loadAttachmentsForEdit, restoreDraftEntries, focus, openModelMenu: (targetSid?: string) => composerRef.value?.openModelMenu?.(targetSid), anyPopupOpen, isEmpty, clearAfterDispatch });
 </script>
 
 <template>
@@ -557,14 +568,14 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
           <TasksPane
             v-if="dockPanel === 'bash'"
             :tasks="bashTasks"
-            :cancelling-task-ids="client.pendingTaskCancellations"
-            @cancel="client.cancelTask($event)"
+            :cancelling-task-ids="pendingTaskCancellations"
+            @cancel="cancelTask($event)"
           />
           <SubagentGrid
             v-else-if="dockPanel === 'subagent'"
             :tasks="subagentTasks"
-            :cancelling-task-ids="client.pendingTaskCancellations"
-            @cancel="client.cancelTask($event)"
+            :cancelling-task-ids="pendingTaskCancellations"
+            @cancel="cancelTask($event)"
           />
           <TodoCard
             v-else-if="dockPanel === 'todos'"
@@ -667,7 +678,7 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
           :question="pendingQuestion"
           :busy-kind="questionBusyKind"
           @answer="(qid, resp) => emit('answer', qid, resp)"
-          @dismiss="client.dismissQuestion($event)"
+          @dismiss="dismissQuestion($event)"
         />
       </KeepAlive>
       <KeepAlive :max="1">
@@ -734,7 +745,13 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
   z-index: var(--z-sticky);
 }
 .chat-dock.has-popup { z-index: var(--z-dropdown); }
-.chat-dock.align-center { margin-left: auto; margin-right: auto; }
+.chat-dock.align-center {
+  --dock-inline-left: calc(16px + var(--transcript-gutter, 0px));
+  --dock-inline-right: calc(16px + var(--transcript-gutter, 0px));
+  max-width: calc(var(--read-max) + var(--panes-scrollbar-width, 0px) + 2 * var(--transcript-gutter, 0px));
+  margin-left: auto;
+  margin-right: auto;
+}
 .chat-dock.align-left { margin-left: 0; margin-right: auto; }
 .chat-dock.align-mobile { max-width: none; }
 

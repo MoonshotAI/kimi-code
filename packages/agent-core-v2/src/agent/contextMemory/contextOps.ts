@@ -6,7 +6,7 @@ import {
   type ContextCompactionShapeInput,
 } from './compactionHandoff';
 import type { ContextApplyCompactionPayload } from './contextEvents';
-import { resetFold } from './loopEventFold';
+import { foldBeforeCompaction, resetFold } from './loopEventFold';
 import type { ContextMessage } from './types';
 
 interface UnknownRecord {
@@ -19,7 +19,8 @@ export function applyContextCompactionRecord(
   state: readonly ContextMessage[],
   record: ContextCompactionRecord,
 ): ContextMessage[] {
-  const result = buildContextCompactionShape(state, readContextCompactionShapeInput(record));
+  const input = readContextCompactionShapeInput(record);
+  const result = buildContextCompactionShape(foldBeforeCompaction(state), input);
   return resetFold([...result.messages]) as ContextMessage[];
 }
 
@@ -35,11 +36,14 @@ export function readContextCompactionShapeInput(
     compactedCount: readContextCompactedCount(fields),
     tokensBefore: readOptionalNumber(fields, 'tokensBefore') ?? 0,
     tokensAfter: readOptionalNumber(fields, 'tokensAfter'),
-    summaryOutputTokens: readOptionalNumber(fields, 'summaryOutputTokens'),
+    anchorInputTokens: readOptionalNumber(fields, 'anchorInputTokens'),
     keptUserMessageCount,
     keptHeadUserMessageCount: readOptionalNumber(fields, 'keptHeadUserMessageCount'),
     droppedCount: readOptionalNumber(fields, 'droppedCount'),
     legacyTail: readOptionalBoolean(fields, 'legacyTail') ?? keptUserMessageCount === undefined,
+    postCompactionBudget: readOptionalNumber(fields, 'postCompactionBudget'),
+    protectedTailStart: readOptionalNumber(fields, 'protectedTailStart'),
+    retentionStrategy: readOptionalString(fields, 'retentionStrategy'),
   };
 }
 

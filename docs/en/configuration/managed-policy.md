@@ -58,7 +58,7 @@ Built-in defaults → user config.toml → section env bindings → environment 
 
 ### What can be configured
 
-`config.toml` and `config.d/*.toml` in the managed root can override every configuration section in the user `config.toml`. The 32 registered configuration sections go through strict schema validation, and an invalid field type or value blocks startup:
+`config.toml` and `config.d/*.toml` in the managed root can override every configuration section in the user `config.toml`. The 33 registered configuration sections go through strict schema validation, and an invalid field type or value blocks startup:
 
 | Category | Sections / top-level fields | Purpose |
 | --- | --- | --- |
@@ -68,7 +68,7 @@ Built-in defaults → user config.toml → section env bindings → environment 
 | Loop and background tasks | `[loop_control]`, `[task]`, `[background]`, `[subagent]`, `[swarm]`, `[cron]` | Steps per turn, retry and compaction thresholds, background task retention and timeouts, subagent / swarm timeouts, and scheduled task switches |
 | MCP and external services | `[mcp]`, `[services]`, `[environments]` | Global MCP timeouts and lazy-loading defaults, built-in search / fetch endpoints, and remote environment declarations |
 | Tools and media | `[read]`, `[image]`, `[token_counting]` | `Read` character budgets, image compression and read budgets, and context token counting strategies |
-| System and identity | `telemetry`, `auto_session_title`, `disable_feedback_survey`, `[identity]`, `[database]`, `[watch]` | Telemetry, automatic session titles, rating prompts, Agent identity name and slug, session index, and the global file-watch switch |
+| System and identity | `telemetry`, `auto_session_title`, `disable_feedback_survey`, `update_channel`, `[identity]`, `[database]`, `[watch]` | Telemetry, automatic session titles, rating prompts, update channel, Agent identity name and slug, session index, and the global file-watch switch |
 
 See [Config files](./config-files.md) for the fields of each section.
 
@@ -84,6 +84,26 @@ Most managed fields override configuration reads. Two fields also lock live sess
 | --- | --- |
 | `default_model = "<alias>"` | Blocks CLI `-m` / `--model`, TUI `/model`, in-session model switching, subagent model selection, and disallowed models when resuming an older session |
 | `default_permission_mode = "manual" \| "auto" \| "yolo"` | Blocks CLI `--yolo` / `--auto`, TUI permission mode switching, and permission inheritance or changes from subagent, Tower, and goal modes |
+
+### Managed update channel (`update_channel`)
+
+Administrators can set `update_channel` in managed `config.toml` or `config.d/*.toml` to control which update channel devices follow:
+
+```toml
+update_channel = "stable"
+```
+
+| Value | Behavior |
+| --- | --- |
+| `"latest"` | Follows the latest channel |
+| `"canary"` | Follows the Canary channel |
+| `"stable"` | Follows the managed stable channel, which receives verified releases after an observation period and updates less frequently |
+
+- **Highest priority**: a managed value overrides user `config.toml` and the CLI `KIMI_CODE_UPDATE_CHANNEL` environment variable (the environment variable itself accepts only `"latest"` and `"canary"`).
+- **No automatic downgrade**: after a device enters the `"stable"` channel, if its installed version is newer than or equal to the stable pointer, the client waits until the stable channel publishes a newer version instead of downgrading automatically.
+- **Unpublished pointer**: if the `"stable"` channel pointer has not been published yet (HTTP 404), clients treat it as no available update instead of reporting a check error or falling back to `"latest"`.
+- **Scope**: the CLI (startup update checks, background installs, `kimi upgrade`) and Desktop (update checks on packaged latest builds and the forced-upgrade dialog) both read the merged value through the standard configuration interfaces. Desktop Canary and Preview builds keep their build-defined behavior.
+- **Forced upgrades**: the cloud `client_upgrade_policy` can configure `channels.stable.cli_min_version` / `channels.stable.desktop_min_version` separately for the stable channel. When unset, stable devices do not fall back to the global minimum version and are not forced to upgrade.
 
 ### Managed hooks (`[[hooks]]`)
 

@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, inject } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon } from '@moonshot-ai/app-ui';
+import { Icon } from '../../ui';
 import { DesktopFeedbackKey, type TurnFeedbackTarget } from '../../composables/useDesktopFeedback';
 
 const props = defineProps<{ target: TurnFeedbackTarget | undefined }>();
-const feedback = inject(DesktopFeedbackKey);
+const feedback = inject(DesktopFeedbackKey, undefined);
 const { t } = useI18n();
 const status = computed(() => {
   const saved = feedback?.state(props.target);

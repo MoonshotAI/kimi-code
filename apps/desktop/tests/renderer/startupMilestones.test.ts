@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { nextTick, ref } from 'vue';
 
 const markRendererRunning = vi.hoisted(() => vi.fn());
@@ -12,10 +12,6 @@ beforeEach(() => {
   report.mockClear();
   markRendererRunning.mockClear();
   vi.stubGlobal('window', { kimiDesktop: { reportStartupMilestone: report } });
-});
-
-afterEach(() => {
-  vi.unstubAllGlobals();
 });
 
 describe('watchStartupMilestones', () => {

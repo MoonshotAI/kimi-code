@@ -4,6 +4,25 @@ import { z } from 'zod';
 import { ACTION_INVOKED_IDS, SHORTCUT_ACTION_IDS } from './action-ids';
 
 const shortStringSchema = z.string().min(1).max(64);
+const extensionPluginFailureReasonSchema = z.enum([
+  'unauthorized',
+  'network_error',
+  'not_found',
+  'invalid_source',
+  'invalid_package',
+  'unsupported_platform',
+  'catalog_changed',
+  'other',
+]);
+const extensionMcpFailureReasonSchema = z.enum([
+  'invalid_config',
+  'auth_failed',
+  'network_or_timeout',
+  'protocol_error',
+  'other',
+]);
+const extensionSourceTypeSchema = z.enum(['http_url', 'github', 'local_path', 'http', 'sse', 'stdio']);
+const extensionErrorCodeSchema = z.number().int().nonnegative();
 
 const clampedCountSchema = z.number().int().nonnegative().transform((value) => Math.min(value, 1_000_000));
 const clampedPerfMsSchema = z.number().int().nonnegative().transform((value) => Math.min(value, 86_400_000));
@@ -21,7 +40,7 @@ const forcedUpgradeProperties = {
   current_version: shortStringSchema,
   minimum_version: shortStringSchema,
   target_version: optionalCappedStringSchema,
-  channel: z.enum(['stable', 'canary']),
+  channel: z.enum(['latest', 'canary', 'stable']),
 };
 
 const feedbackClientErrorProperties = {
@@ -45,6 +64,21 @@ const shortcutBindingChangedPropertiesSchema = z.discriminatedUnion('op', [
 
 const fontModeSchema = z.enum(['same', 'system', 'kimi', 'custom']);
 
+const worktreeAvailabilitySchema = z.enum(['available', 'loading', 'not_git_repo', 'remote_host', 'check_failed']);
+
+const worktreeUnavailableReasonSchema = z.enum([
+  'loading',
+  'remote_host',
+  'not_git_repo',
+  'repo_subdirectory',
+  'invalid_git_metadata',
+  'empty_repo',
+  'git_unavailable',
+  'git_check_failed',
+  'repo_check_failed',
+  'request_failed',
+]);
+
 const settingsChangedPropertiesSchema = z.discriminatedUnion('key', [
   z.object({ key: z.literal('language'), value: z.enum(['en', 'zh']), ...settingsSourcePanel }),
   z.object({ key: z.literal('theme'), value: z.enum(['system', 'light', 'dark']), ...settingsSourcePanel }),
@@ -62,7 +96,8 @@ const settingsChangedPropertiesSchema = z.discriminatedUnion('key', [
   z.object({ key: z.literal('notify-user'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
   z.object({ key: z.literal('prompt-prediction'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
   z.object({ key: z.literal('tower'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
-  z.object({ key: z.literal('wait-for'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
+  z.object({ key: z.literal('auto-review'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
+  z.object({ key: z.literal('ui-plugins'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
   z.object({ key: z.literal('native-title-bar'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
   z.object({ key: z.literal('update-auto-download'), value: z.enum(['on', 'off']), ...settingsSourcePanel }),
   z.object({ key: z.literal('browser-autoplay'), value: z.enum(['allow', 'block']), ...settingsSourcePanel }),
@@ -101,7 +136,7 @@ export const rendererTrackEventSchema = z.discriminatedUnion('event', [
     event: z.literal('update_prompt_shown'),
     properties: z.object({
       version: optionalCappedStringSchema,
-      channel: z.enum(['stable', 'canary']).optional().catch(undefined),
+      channel: z.enum(['latest', 'canary', 'stable']).optional().catch(undefined),
     }),
   }),
   z.object({
@@ -109,7 +144,41 @@ export const rendererTrackEventSchema = z.discriminatedUnion('event', [
     properties: z.object({
       action: z.enum(['skip', 'download', 'restart', 'retry', 'open-installer']),
       version: optionalCappedStringSchema,
-      channel: z.enum(['stable', 'canary']).optional().catch(undefined),
+      channel: z.enum(['latest', 'canary', 'stable']).optional().catch(undefined),
+    }),
+  }),
+  z.object({
+    event: z.literal('cli_session_import_notice_shown'),
+    properties: z.object({}),
+  }),
+  z.object({
+    event: z.literal('cli_session_import_notice_action'),
+    properties: z.object({
+      action: z.enum(['acknowledge', 'dismiss']),
+    }),
+  }),
+  z.object({
+    event: z.literal('cli_session_import_dialog_opened'),
+    properties: z.object({
+      source: z.enum(['sidebar_menu']),
+      candidate_count_bucket: z.enum(['0', '1-3', '4-10', '11-30', '31+']),
+    }),
+  }),
+  z.object({
+    event: z.literal('cli_session_import_completed'),
+    properties: z.object({
+      selected_count_bucket: z.enum(['0', '1-3', '4-10', '11-30', '31+']),
+      succeeded_count_bucket: z.enum(['0', '1-3', '4-10', '11-30', '31+']),
+      failed_count_bucket: z.enum(['0', '1-3', '4-10', '11-30', '31+']),
+    }),
+  }),
+  z.object({
+    event: z.literal('desktop_announcement'),
+    properties: z.object({
+      action: z.enum(['shown', 'click', 'close']),
+      announcement_id: z.string().min(1).max(128),
+      button_action: optionalCappedStringSchema,
+      close_method: z.enum(['button', 'dismiss']).optional().catch(undefined),
     }),
   }),
   z.object({
@@ -288,6 +357,59 @@ export const rendererTrackEventSchema = z.discriminatedUnion('event', [
         'mention',
         'deep_link',
       ]),
+      is_worktree: optionalBooleanSchema,
+      worktree_origin: z.enum(['product', 'external']).optional().catch(undefined),
+    }),
+  }),
+  z.object({
+    event: z.literal('worktree_remove_finished'),
+    properties: z.object({
+      trigger: z.enum(['manage_panel', 'delete_session', 'cli_exit', 'cli_panel']),
+      outcome: z.enum(['removed', 'kept', 'kept_in_use', 'failed', 'cancelled']),
+      batch_count: clampedCountSchema,
+      delete_branch: z.boolean(),
+      duration_ms: clampedPerfMsSchema,
+      worktree_origin: z.enum(['product', 'external']).optional().catch(undefined),
+      has_uncommitted: optionalBooleanSchema,
+      unpushed_commits_bucket: z.enum(['0', '1-5', '6-20', '20+']).optional().catch(undefined),
+      failure_reason: z.enum(['in_use', 'session_busy', 'unknown']).optional().catch(undefined),
+      error_code: z.number().int().optional().catch(undefined),
+    }),
+  }),
+  z.object({
+    event: z.literal('worktree_entry_selected'),
+    properties: z.object({
+      source: z.enum(['new_session_picker', 'cli_flag', 'slash_command']),
+      available: z.boolean(),
+      availability: worktreeAvailabilitySchema.optional().catch(undefined),
+      unavailable_reason: worktreeUnavailableReasonSchema.optional().catch(undefined),
+    }),
+  }),
+  z.object({
+    event: z.literal('worktree_entry_selector_opened'),
+    properties: z.object({
+      current_environment: z.enum(['local', 'worktree']),
+      worktree_available: z.boolean(),
+      availability: worktreeAvailabilitySchema,
+      unavailable_reason: worktreeUnavailableReasonSchema.optional().catch(undefined),
+      has_cached_check: optionalBooleanSchema,
+    }),
+  }),
+  z.object({
+    event: z.literal('worktree_manage_viewed'),
+    properties: z.object({
+      project_count: clampedCountSchema,
+      worktree_count: clampedCountSchema,
+      total_size_bucket: z.enum(['<100mb', '100mb-1gb', '1-5gb', '5gb+']),
+      disk_reminder_shown: z.boolean(),
+    }),
+  }),
+  z.object({
+    event: z.literal('worktree_artifact_opened'),
+    properties: z.object({
+      target: z.enum(['changes', 'pr']),
+      source: z.enum(['info_panel', 'session_row']),
+      outcome: z.enum(['ok', 'error']),
     }),
   }),
   z.object({
@@ -458,7 +580,7 @@ export const rendererTrackEventSchema = z.discriminatedUnion('event', [
     event: z.literal('webbridge_guide_show'),
     properties: z.object({
       plugin_id: z.literal('kimi-webbridge'),
-      entry: z.enum(['install', 'detail']),
+      entry: z.enum(['install', 'detail', 'status_badge']),
     }),
   }),
   z.object({
@@ -481,7 +603,7 @@ export const rendererTrackEventSchema = z.discriminatedUnion('event', [
     event: z.literal('cu_permission_click'),
     properties: z.object({
       plugin_id: z.literal('kimi-cu'),
-      entry: z.enum(['install', 'detail']),
+      entry: z.enum(['install', 'detail', 'status_badge']),
     }),
   }),
   z.object({
@@ -491,6 +613,115 @@ export const rendererTrackEventSchema = z.discriminatedUnion('event', [
       accessibility_granted: z.boolean(),
       screen_granted: z.boolean(),
       result: z.enum(['granted', 'partial', 'cancelled']),
+    }),
+  }),
+  z.object({
+    event: z.literal('extension_manage_viewed'),
+    properties: z.object({
+      source: z.enum(['sidebar', 'settings']),
+    }),
+  }),
+  z.object({
+    event: z.literal('extension_manage_tab_switched'),
+    properties: z.object({
+      level: z.enum(['primary', 'secondary']),
+      target_tab: z.enum(['market', 'installed', 'plugin', 'skill', 'mcp']),
+    }),
+  }),
+  z.object({
+    event: z.literal('extension_manage_scope_filtered'),
+    properties: z.object({
+      tab: z.enum(['skill', 'mcp']),
+      scope: z.enum(['global', 'project']),
+    }),
+  }),
+  z.object({
+    event: z.literal('extension_manage_detail_viewed'),
+    properties: z.object({
+      object_type: z.enum(['plugin', 'skill']),
+      target_id: shortStringSchema,
+      origin: z.enum(['marketplace', 'custom', 'builtin']),
+      source: z.enum(['market', 'installed']),
+    }),
+  }),
+  z.object({
+    event: z.literal('plugin_install_gate_view'),
+    properties: z.object({
+      plugin_id: shortStringSchema,
+      gate_type: z.enum(['login_required', 'quota_ok', 'upgrade_required']),
+    }),
+  }),
+  z.object({
+    event: z.literal('plugin_install_gate_click'),
+    properties: z.object({
+      plugin_id: shortStringSchema,
+      gate_type: z.enum(['login_required', 'quota_ok', 'upgrade_required']),
+      action: z.enum(['login', 'upgrade', 'install', 'cancel']),
+    }),
+  }),
+  z.object({
+    event: z.literal('plugin_install_finished'),
+    properties: z.object({
+      plugin_id: shortStringSchema,
+      channel: z.enum(['official', 'featured']),
+      outcome: z.enum(['ok', 'error']),
+      failure_reason: extensionPluginFailureReasonSchema.optional(),
+      error_code: extensionErrorCodeSchema.optional(),
+    }),
+  }),
+  z.object({
+    event: z.literal('plugin_update_finished'),
+    properties: z.object({
+      plugin_id: shortStringSchema,
+      origin: z.enum(['marketplace', 'custom']),
+      outcome: z.enum(['ok', 'error']),
+      failure_reason: extensionPluginFailureReasonSchema.optional(),
+      error_code: extensionErrorCodeSchema.optional(),
+    }),
+  }),
+  z.object({
+    event: z.literal('extension_manage_custom_add_view'),
+    properties: z.object({
+      object_type: z.enum(['plugin', 'mcp']),
+      entry: z.enum(['plus_menu', 'top_button', 'empty_state']),
+    }),
+  }),
+  z.object({
+    event: z.literal('extension_manage_custom_add_submit'),
+    properties: z.object({
+      object_type: z.enum(['plugin', 'mcp']),
+      source_type: extensionSourceTypeSchema,
+    }),
+  }),
+  z.object({
+    event: z.literal('extension_manage_custom_add_finished'),
+    properties: z.object({
+      object_type: z.enum(['plugin', 'mcp']),
+      source_type: extensionSourceTypeSchema,
+      outcome: z.enum(['ok', 'error', 'cancelled']),
+      failure_reason: z.union([extensionPluginFailureReasonSchema, extensionMcpFailureReasonSchema]).optional(),
+      error_code: extensionErrorCodeSchema.optional(),
+    }),
+  }),
+  z.object({
+    event: z.literal('extension_manage_oauth_finished'),
+    properties: z.object({
+      object_type: z.enum(['plugin', 'mcp']),
+      entry: z.enum(['status_badge', 'detail_button']),
+      target_id: shortStringSchema,
+      origin: z.enum(['marketplace', 'custom']),
+      outcome: z.enum(['ok', 'error', 'cancelled']),
+      failure_reason: z.enum(['timeout', 'denied', 'exchange_failed', 'other']).optional(),
+    }),
+  }),
+  z.object({
+    event: z.literal('extension_manage_item_action'),
+    properties: z.object({
+      object_type: z.enum(['plugin', 'skill', 'mcp']),
+      target_id: shortStringSchema,
+      origin: z.enum(['custom', 'marketplace', 'plugin', 'builtin']),
+      action: z.literal('remove'),
+      outcome: z.enum(['ok', 'error']),
     }),
   }),
   z.object({

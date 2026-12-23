@@ -1,11 +1,11 @@
-import type { HostUiCapability, ContentPart } from '@moonshot-ai/agent-core-v2';
+import type { HostUiCapability, ContentPart, ClientKind } from '@moonshot-ai/agent-core-v2';
 import type {
   ExportSessionManifest,
   ShellEnvironment,
-} from '@moonshot-ai/agent-core-v2/app/sessionExport/sessionExport';
+} from '@moonshot-ai/agent-core-v2/features/sessionExport/sessionExport';
 import type { EnvironmentStatus as SessionEnvironmentStatus } from '@moonshot-ai/agent-core-v2/environment/environment';
 import type { RemoteEnvironmentEntry } from '@moonshot-ai/agent-core-v2/remote/declaration/remoteEnvironmentDeclaration';
-import type { KimiHostIdentity, OAuthRefreshOutcome } from '@moonshot-ai/kimi-code-oauth';
+import type { KimiHostIdentity, OAuthRefreshOutcome } from '@moonshot-ai/kimi-code-account';
 
 import type { ResumeSessionResult } from '#/replay';
 import type { PermissionMode } from '#/permission';
@@ -33,6 +33,7 @@ export interface AgentEnvironmentBinding {
 }
 
 export type { EnvironmentStatus as SessionEnvironmentStatus } from '@moonshot-ai/agent-core-v2/environment/environment';
+export type { ClientKind, VisibilityClientKind } from '@moonshot-ai/agent-core-v2';
 
 export type SessionEnvironmentType = 'local' | 'ssh' | 'docker' | 'command';
 
@@ -84,6 +85,7 @@ export type {
   McpTestResult,
 } from '#/mcp';
 export type {
+  AutoReviewConfig,
   BackgroundConfig,
   ConfigDiagnostics,
   EnvironmentsConfig,
@@ -113,6 +115,7 @@ export type {
   GoalStatus,
   GoalToolResult,
 } from '@moonshot-ai/agent-core-v2/features/goal/types';
+export type { ResumeGoalInput } from '@moonshot-ai/agent-core-v2/features/goal/goal';
 export type {
   PluginCommandDef,
   PluginGithubMetadata,
@@ -123,7 +126,7 @@ export type {
   PluginSource,
   PluginSummary,
   ReloadSummary,
-} from '@moonshot-ai/agent-core-v2/app/plugin/types';
+} from '@moonshot-ai/agent-core-v2/features/plugin/app/types';
 export type {
   MarketplaceLocation,
   MarketplaceUpdateStatus,
@@ -137,14 +140,14 @@ export type {
   PluginMarketplacePlatform,
   PluginMarketplaceTier,
   ReadPluginMarketplaceOptions,
-} from '@moonshot-ai/agent-core-v2/app/plugin/marketplace';
-export type { InstallPluginInput } from '@moonshot-ai/agent-core-v2/app/plugin/plugin';
+} from '@moonshot-ai/agent-core-v2/features/plugin/app/marketplace';
+export type { InstallPluginInput } from '@moonshot-ai/agent-core-v2/features/plugin/app/plugin';
 export type { SkillSummary } from '@moonshot-ai/agent-core-v2/features/skill/catalog/types';
 export type { ToolInfo } from '#/tool';
 export type {
   ExportSessionManifest,
   ShellEnvironment,
-} from '@moonshot-ai/agent-core-v2/app/sessionExport/sessionExport';
+} from '@moonshot-ai/agent-core-v2/features/sessionExport/sessionExport';
 
 export interface CronTaskSnapshot {
   readonly id: string;
@@ -245,6 +248,8 @@ export interface SuggestFilesInput {
   readonly followGitignore?: boolean;
   /** Complete against this live session's working directory, on the environment the session runs on. */
   readonly sessionId?: string;
+  /** Extra roots searched alongside the workspace's configured additional dirs when no session is given. */
+  readonly additionalDirs?: readonly string[];
 }
 
 export interface SuggestFilesItem {
@@ -258,6 +263,14 @@ export interface SuggestFilesItem {
 export interface SuggestFilesResult {
   readonly items: readonly SuggestFilesItem[];
   readonly truncated: boolean;
+}
+
+export interface SuggestFilesStreamInput extends SuggestFilesInput {
+  readonly signal?: AbortSignal;
+}
+
+export interface SuggestFilesStreamEvent extends SuggestFilesResult {
+  readonly phase: 'preview' | 'final';
 }
 
 /** Git query against a workspace root, or a live session's working directory. */
@@ -317,7 +330,6 @@ export interface PromptSubmissionResult {
   readonly promptId: string;
   readonly createdAt: string;
   readonly state: 'running' | 'queued' | 'blocked';
-  readonly turnId?: number;
   readonly steered: boolean;
 }
 
@@ -336,6 +348,7 @@ export interface KimiHarnessOptions {
    * offer the dependent tool.
    */
   readonly uiCapabilities?: readonly HostUiCapability[];
+  readonly clientKind?: ClientKind;
   readonly telemetry?: TelemetryClient | undefined;
   readonly onOAuthRefresh?: ((outcome: OAuthRefreshOutcome) => void) | undefined;
   /**
@@ -519,6 +532,12 @@ export interface TestMcpServerOptions {
 
 export interface CompactOptions {
   readonly instruction?: string | undefined;
+  readonly promptId?: string;
+}
+
+export interface CompactResult {
+  readonly promptId: string;
+  readonly acceptedAs: 'compact' | 'queue';
 }
 
 export interface ReloadSessionOptions {

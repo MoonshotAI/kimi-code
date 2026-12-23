@@ -18,3 +18,7 @@ export const stringDeltaSchema = z.object({
   removed: z.array(z.string()),
   changed: z.array(z.string()),
 });
+
+export const clientKindSchema = z.enum(['desktop', 'desktop/rc', 'cli', 'cli/web', 'cli/rc', 'vscode', 'acp']);
+
+export const visibilityClientKindSchema = z.enum(['desktop', 'cli', 'vscode', 'acp']);

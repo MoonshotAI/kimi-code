@@ -5,21 +5,22 @@ import FeedbackIcon from '~icons/kimi/feedback';
 import UserMenuWorkspaceItem from './UserMenuWorkspaceItem.vue';
 import type { ManagedQuotaResult, ManagedWorkspace } from '../api/types';
 import { showWorkspaceSwitchFailureToast } from '../lib/workspaceSwitchToast';
-import { toast, useKimiWebClient, type ColorScheme } from '@moonshot-ai/app-client/client';
-import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
-import { availableLocales, setLocale, type LocaleCode } from '../i18n';
+import { toast, useKimiWebClient, type ColorScheme } from '../client/client';
+import { useConfirmDialog } from '../client/composables';
+import { availableLocales, setLocale, type LocaleCode } from '../locale';
 import { resolvedBindingKeys } from '../composables/useShortcuts';
 import {
   formatQuotaLabel,
   formatResetAt,
   isRcLocation,
+  managedWorkspaceDisplayName,
   quotaUsageRows,
   resolveSubmenuPlacement,
   shouldShowUpgrade,
   usagePercent,
-} from '@moonshot-ai/app-core/lib';
-import { track } from '@moonshot-ai/app-client/contracts';
-import { openUpgrade } from '@moonshot-ai/app-core/lib';
+} from '../core/lib';
+import { track } from '../client/contracts';
+import { openUpgrade } from '../core/lib';
 import {
   Avatar,
   Badge,
@@ -32,7 +33,7 @@ import {
   MenuSearch,
   ScrollArea,
   Spinner,
-} from '@moonshot-ai/app-ui';
+} from '../ui';
 
 const INLINE_WORKSPACE_LIMIT = 3;
 
@@ -103,7 +104,9 @@ const workspaceSearchRef = ref<InstanceType<typeof MenuSearch> | null>(null);
 const filteredOverflowWorkspaces = computed<readonly ManagedWorkspace[]>(() => {
   const q = workspaceQuery.value.trim().toLowerCase();
   if (!q) return overflowWorkspaces.value;
-  return overflowWorkspaces.value.filter((entry) => entry.name.toLowerCase().includes(q));
+  return overflowWorkspaces.value.filter((entry) =>
+    managedWorkspaceDisplayName(entry, t).toLowerCase().includes(q),
+  );
 });
 
 function workspaceInitial(name: string): string {
@@ -120,12 +123,13 @@ function workspaceSubtitle(ws: ManagedWorkspace): string {
 }
 
 function workspaceTooltip(ws: ManagedWorkspace): string {
+  const name = managedWorkspaceDisplayName(ws, t);
   const kindText =
     ws.kind === 'personal' ? t('account.personalWorkspace') : t('account.businessWorkspace');
   if (ws.kind === 'business' && ws.disabled) {
-    return `${ws.name} · ${t('account.workspaceDisabledTitle')} (${t('account.workspaceDisabledHint')})`;
+    return `${name} · ${t('account.workspaceDisabledTitle')} (${t('account.workspaceDisabledHint')})`;
   }
-  return `${ws.name} · ${kindText}`;
+  return `${name} · ${kindText}`;
 }
 
 async function onSelectWorkspace(ws: ManagedWorkspace): Promise<void> {
@@ -145,7 +149,7 @@ async function onSelectWorkspace(ws: ManagedWorkspace): Promise<void> {
     toast({
       variant: 'success',
       position: 'bottom-right',
-      title: t('account.switchSuccessToast', { name: ws.name }),
+      title: t('account.switchSuccessToast', { name: managedWorkspaceDisplayName(ws, t) }),
     });
     if (outcome.warning) {
       client.notify({ severity: 'warning', title: outcome.warning });
@@ -431,8 +435,8 @@ watch(overflowWorkspaces, (items) => {
   }
 });
 
-watch([signedIn, client.businessMembershipRevokedOpen], ([nextSignedIn, revokedOpen]) => {
-  if (menuOpen.value && (!nextSignedIn || revokedOpen)) {
+watch(client.businessMembershipRevokedOpen, (revokedOpen) => {
+  if (menuOpen.value && revokedOpen) {
     closeMenu();
   }
 });
@@ -460,7 +464,7 @@ const usageErrorMessage = computed(() =>
 );
 
 function resetHint(resetAt: string | undefined): string {
-  return resetAt === undefined ? '' : formatResetAt(resetAt, t);
+  return resetAt === undefined ? '' : formatResetAt(resetAt, t, locale.value);
 }
 
 function onUpgrade(): void {
@@ -527,7 +531,7 @@ async function onLogout(): Promise<void> {
               :key="ws.key"
               :workspace="ws"
               :avatar-src="userInfo?.avatar"
-              :initial="workspaceInitial(ws.name)"
+              :initial="workspaceInitial(managedWorkspaceDisplayName(ws, t))"
               :subtitle="workspaceSubtitle(ws)"
               :tooltip="workspaceTooltip(ws)"
               :disabled="ws.disabled || isSwitchingWorkspace"
@@ -542,7 +546,7 @@ async function onLogout(): Promise<void> {
           </div>
           <div v-if="workspacesError && !workspacesLoading" class="user-menu-ws-inline-state user-menu-ws-inline-state--error">
             <span>{{ t('account.loadWorkspacesFailed') }}</span>
-            <Button variant="ghost" size="sm" :disabled="isSwitchingWorkspace" @click="void client.reloadManagedWorkspaces()">
+            <Button variant="secondary" size="xs" :disabled="isSwitchingWorkspace" @click="void client.reloadManagedWorkspaces()">
               {{ t('account.retryWorkspaces') }}
             </Button>
           </div>
@@ -686,13 +690,13 @@ async function onLogout(): Promise<void> {
             <div v-else-if="workspacesError && overflowWorkspaces.length === 0" class="user-menu-ws-panel-state">
               <Icon name="warning" size="md" />
               <span>{{ t('account.loadWorkspacesFailed') }}</span>
-              <Button variant="secondary" size="sm" :disabled="isSwitchingWorkspace" @click="void client.reloadManagedWorkspaces()">
+              <Button variant="secondary" size="xs" :disabled="isSwitchingWorkspace" @click="void client.reloadManagedWorkspaces()">
                 {{ t('account.retryWorkspaces') }}
               </Button>
             </div>
             <div v-else-if="filteredOverflowWorkspaces.length === 0" class="user-menu-ws-panel-state">
               <span>{{ t('account.noMatchingWorkspaces') }}</span>
-              <Button variant="secondary" size="sm" @click="clearWorkspaceSearch">
+              <Button variant="secondary" @click="clearWorkspaceSearch">
                 {{ t('account.clearSearch') }}
               </Button>
             </div>
@@ -703,7 +707,7 @@ async function onLogout(): Promise<void> {
                 role="button"
                 :workspace="ws"
                 :avatar-src="userInfo?.avatar"
-                :initial="workspaceInitial(ws.name)"
+                :initial="workspaceInitial(managedWorkspaceDisplayName(ws, t))"
                 :subtitle="workspaceSubtitle(ws)"
                 :tooltip="workspaceTooltip(ws)"
                 :disabled="ws.disabled || isSwitchingWorkspace"
@@ -720,7 +724,7 @@ async function onLogout(): Promise<void> {
             </div>
             <div v-else-if="usageResult?.kind !== 'ok'" class="user-menu-usage-state">
               <span class="user-menu-usage-error">{{ usageErrorMessage }}</span>
-              <Button variant="ghost" size="sm" @click="void loadUsage()">{{ t('settings.planUsage.retry') }}</Button>
+              <Button variant="secondary" size="xs" @click="void loadUsage()">{{ t('settings.planUsage.retry') }}</Button>
             </div>
             <span v-else-if="usageRows.length === 0" class="user-menu-usage-state user-menu-usage-empty">
               {{ t('settings.planUsage.empty') }}
@@ -915,4 +919,4 @@ html.macos-desktop.vibrancy .user-menu-trigger :deep(.ui-avatar) {
 }
 </style>
 
-<style scoped src="@moonshot-ai/app-components/sidebar-row-button.css"></style>
+<style scoped src="../features/sidebar/sidebar-row-button.css"></style>

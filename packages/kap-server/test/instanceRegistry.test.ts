@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
@@ -23,8 +24,8 @@ beforeEach(() => {
   instancesDir = join(tmpDir, 'instances');
 });
 
-afterEach(() => {
-  rmSync(tmpDir, { recursive: true, force: true });
+afterEach(async () => {
+  await removeDirectory(tmpDir);
 });
 
 interface DiskInstance {
@@ -166,6 +167,17 @@ describe('createInstanceRegistry — listLive', () => {
     expect(existsSync(join(instancesDir, 'dead.json'))).toBe(false);
   });
 
+  it('ignores files and folders that do not describe a server and leaves them in place', async () => {
+    const registry = createInstanceRegistry({ instancesDir });
+    writeInstance('live', { pid: process.pid });
+    writeFileSync(join(instancesDir, 'other.json'), JSON.stringify({ pid: DEAD_PID }));
+    mkdirSync(join(instancesDir, 'folder.json'));
+
+    expect((await registry.listLive()).map((instance) => instance.serverId)).toEqual(['live']);
+    expect(existsSync(join(instancesDir, 'other.json'))).toBe(true);
+    expect(existsSync(join(instancesDir, 'folder.json'))).toBe(true);
+  });
+
   it('returns an empty array when the directory is missing', async () => {
     const registry = createInstanceRegistry({ instancesDir });
     await expect(registry.listLive()).resolves.toEqual([]);
@@ -263,7 +275,7 @@ describe('startServer — instance registry wiring', () => {
       await servers.pop()!.close();
     }
     if (home !== undefined) {
-      rmSync(home, { recursive: true, force: true });
+      await removeDirectory(home);
       home = undefined;
     }
   });

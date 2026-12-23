@@ -18,10 +18,10 @@ scenario('keeps the card of a finished command, with its status and output, afte
   await product.expectTool({ name: 'Bash', target: passing, status: 'done', output: '42' });
   await product.expectTool({ name: 'Bash', target: failing, status: 'failed', output: '42' });
   await product.expectReply('One command passed and one failed.');
-  expect(model.requests('main')).toHaveLength(3);
+  expect(model.requests('main'), '重启后只恢复命令卡片，不重新请求模型').toHaveLength(3);
 
   await product.send('Which check failed?');
   await product.waitIdle();
   await product.expectReply('The second check still fails.');
-  expect(model.requests('main')).toHaveLength(4);
+  expect(model.requests('main'), '重启后追问只增加一次模型请求').toHaveLength(4);
 });

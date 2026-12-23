@@ -1,4 +1,4 @@
-import { log, type Logger } from '@moonshot-ai/kimi-code-sdk';
+import { log, type Logger } from '@moonshot-ai/kimi-code-sdk/lite';
 import { track as trackTelemetry, type TelemetryProperties } from '@moonshot-ai/kimi-telemetry';
 
 import { INTERACTIVE_UPDATE_CHECK_TIMEOUT_MS } from '#/constant/app';
@@ -9,6 +9,7 @@ import { detectInstallSource } from '#/cli/update/source';
 import {
   canAutoInstall,
   installCommandFor,
+  installFailureMessage,
   installUpdate as installUpdateForeground,
   renderInstallSuccessMessage,
   renderManualUpdateMessage,
@@ -55,6 +56,7 @@ export interface UpgradeDeps {
   readonly yes: boolean;
   readonly track: UpgradeTrack;
   readonly logger: UpgradeLogger;
+  readonly configuredChannel?: UpdateChannel;
 }
 
 export async function handleUpgrade(
@@ -63,7 +65,7 @@ export async function handleUpgrade(
 ): Promise<number> {
   const deps = createDefaultUpgradeDeps(overrides);
   const sourceHint = await deps.detectInstallSource({ allowGlobalPrefix: false }).catch(() => null);
-  const selection = resolveUpdateChannel(currentVersion, sourceHint ?? 'unsupported', deps.env);
+  const selection = resolveUpdateChannel(currentVersion, sourceHint ?? 'unsupported', deps.env, deps.configuredChannel);
   const channelWarning = formatUpdateChannelWarning(selection);
   if (channelWarning !== null) deps.stderr.write(channelWarning);
 
@@ -152,10 +154,7 @@ export async function handleUpgrade(
       reason: formatErrorMessage(error),
     });
     logUpgradeWarn(deps.logger, 'manual upgrade install failed', { ...logBase, error });
-    deps.stderr.write(
-      `warning: failed to install @moonshot-ai/kimi-code@${target.version}: ` +
-        `${formatErrorMessage(error)}\n`,
-    );
+    deps.stderr.write(`warning: ${installFailureMessage(target.version, error)}\n`);
     return 1;
   }
 }
@@ -176,6 +175,7 @@ function createDefaultUpgradeDeps(overrides: Partial<UpgradeDeps>): UpgradeDeps 
     yes: overrides.yes ?? false,
     track: overrides.track ?? trackTelemetry,
     logger: overrides.logger ?? log,
+    configuredChannel: overrides.configuredChannel,
   };
 }
 

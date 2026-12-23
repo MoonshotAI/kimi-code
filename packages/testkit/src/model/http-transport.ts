@@ -1,4 +1,4 @@
-import { createServer, validateHeaderName, validateHeaderValue, type IncomingMessage, type ServerResponse } from 'node:http';
+import { createServer, validateHeaderName, validateHeaderValue, type IncomingMessage, type RequestListener, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
 import { TestkitError } from '#/errors';
@@ -11,9 +11,13 @@ export interface HttpEndpoint {
 }
 
 export async function serveHttp(handler: RequestHandler): Promise<HttpEndpoint> {
-  const server = createServer((request, response) => {
+  return startHttpFixture((request, response) => {
     void dispatch(handler, request, response);
   });
+}
+
+export async function startHttpFixture(listener: RequestListener): Promise<HttpEndpoint> {
+  const server = createServer(listener);
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', () => {
@@ -48,7 +52,7 @@ async function dispatch(handler: RequestHandler, request: IncomingMessage, respo
   }
 }
 
-function readBody(request: IncomingMessage): Promise<Buffer> {
+export function readBody(request: IncomingMessage): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     request.on('data', (chunk: Buffer) => chunks.push(chunk));
@@ -57,7 +61,7 @@ function readBody(request: IncomingMessage): Promise<Buffer> {
   });
 }
 
-function headersOf(request: IncomingMessage): Record<string, string> {
+export function headersOf(request: IncomingMessage): Record<string, string> {
   const headers: Record<string, string> = {};
   for (const [name, value] of Object.entries(request.headers)) {
     if (value === undefined) continue;

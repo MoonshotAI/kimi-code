@@ -28,9 +28,9 @@ function cellsOf(line) {
 
 export function readCaseTable(text) {
   const lines = section(text, CASES_HEADING);
-  if (lines === undefined) return { problems: [`has no "${CASES_HEADING}" section`], rows: [] };
+  if (lines === undefined) return { problems: [`has no "${CASES_HEADING}" section`], rows: [], columns: [] };
   const table = lines.filter((line) => line.trim().startsWith('|'));
-  if (table.length < 2) return { problems: [`the "${CASES_HEADING}" section has no table`], rows: [] };
+  if (table.length < 2) return { problems: [`the "${CASES_HEADING}" section has no table`], rows: [], columns: [] };
   const header = cellsOf(table[0]);
   const problems = [];
   if (header[0] !== REQUIRED_COLUMNS[0]) problems.push(`the first column of the case table must be "${REQUIRED_COLUMNS[0]}", got "${header[0]}"`);
@@ -50,7 +50,7 @@ export function readCaseTable(text) {
     if (row.cells.length !== header.length || row.cells.some((cell) => cell === '')) problems.push(`${row.name}: every column needs a value`);
     else if (source !== -1 && !PULL_REQUEST.test(row.cells[source])) problems.push(`${row.name}: 来源 must name the GitHub pull request or issue (#number) the scenario came from`);
   }
-  return { problems, rows };
+  return { problems, rows, columns: header };
 }
 
 export function directoryProblems(directory, specs, readme) {

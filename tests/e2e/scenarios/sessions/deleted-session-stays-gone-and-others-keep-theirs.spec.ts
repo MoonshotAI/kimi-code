@@ -23,7 +23,7 @@ scenario('deletes one session without touching the others, and the deleted one s
   await product.send('Alpha follow-up');
   await product.expectReply('Alpha again.');
   const followUp = model.requests('main')[3];
-  expect(followUp?.texts('assistant')).toEqual(['Alpha reply.']);
+  expect(followUp?.texts('assistant'), '删除别的会话后只保留当前会话的回复历史').toEqual(['Alpha reply.']);
 
   await product.waitIdle();
   await product.restart();

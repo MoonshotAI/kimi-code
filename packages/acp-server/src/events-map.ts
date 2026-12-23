@@ -31,11 +31,13 @@ import type { AcpStopReason } from './types';
 export function assistantDeltaToSessionUpdate(
   sessionId: string,
   event: AssistantDeltaEvent,
+  messageId?: string,
 ): SessionNotification {
   return {
     sessionId,
     update: {
       sessionUpdate: 'agent_message_chunk',
+      ...(messageId !== undefined ? { messageId } : {}),
       content: { type: 'text', text: event.delta },
     },
   };
@@ -352,11 +354,13 @@ export function liveToolOutputToSessionUpdate(
 export function thinkingDeltaToSessionUpdate(
   sessionId: string,
   event: ThinkingDeltaEvent,
+  messageId?: string,
 ): SessionNotification {
   return {
     sessionId,
     update: {
       sessionUpdate: 'agent_thought_chunk',
+      ...(messageId !== undefined ? { messageId } : {}),
       content: { type: 'text', text: event.delta },
     },
   };
@@ -382,10 +386,9 @@ export function toolResultToSessionUpdate(
 
 export function todoListToSessionUpdate(
   sessionId: string,
-  turnId: number,
+  _turnId: number,
   items: ReadonlyArray<{ title: string; status: string }>,
 ): SessionNotification | null {
-  void turnId;
   if (items.length === 0) return null;
   const entries: PlanEntry[] = items.map((item) => ({
     content: item.title,

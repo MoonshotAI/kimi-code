@@ -1199,32 +1199,28 @@ describe('createActor scheduler coverage', () => {
       microtasks.push(task);
     });
 
-    try {
-      type Ev = { readonly type: 'ping' };
-      const actor = createActor<'idle', Ev>({ initial: 'idle' });
-      const failure = new Error('listener-tail-failure');
-      actor.subscribe(() => {
-        throw failure;
-      });
-      let procRef: ProcessControl<'idle', Ev> | undefined;
+    type Ev = { readonly type: 'ping' };
+    const actor = createActor<'idle', Ev>({ initial: 'idle' });
+    const failure = new Error('listener-tail-failure');
+    actor.subscribe(() => {
+      throw failure;
+    });
+    let procRef: ProcessControl<'idle', Ev> | undefined;
 
-      const handle = actor.act((ctrl) =>
-        ctrl.spawn(async (proc) => {
-          procRef = proc;
-          proc.emit({ type: 'ping' });
-        }),
-      );
-      expect(microtasks).toHaveLength(1);
+    const handle = actor.act((ctrl) =>
+      ctrl.spawn(async (proc) => {
+        procRef = proc;
+        proc.emit({ type: 'ping' });
+      }),
+    );
+    expect(microtasks).toHaveLength(1);
 
-      procRef!.checkpoint();
-      procRef!.emit({ type: 'ping' });
-      const flush = microtasks.shift()!;
-      expect(() => flush()).toThrow(failure);
+    procRef!.checkpoint();
+    procRef!.emit({ type: 'ping' });
+    const flush = microtasks.shift()!;
+    expect(() => flush()).toThrow(failure);
 
-      await handle.done;
-      await actor.close();
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    await handle.done;
+    await actor.close();
   });
 });

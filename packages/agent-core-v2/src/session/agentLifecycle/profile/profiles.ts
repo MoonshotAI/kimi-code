@@ -5,6 +5,7 @@ import {
   skillActiveFor,
   TASK_AGENT_ROLE_PREFIX,
 } from '#/app/agentProfileCatalog/profile-shared';
+import { TOWER_MAIN_EXECUTION_TOOL_NAMES } from '#/features/tower/tower';
 
 import EXPLORE_ROLE from './explore-overlay.md?raw';
 
@@ -18,7 +19,6 @@ const AGENT_TOOLS = [
   'TaskList',
   'TaskOutput',
   'TaskStop',
-  'WaitFor',
   'CronCreate',
   'CronList',
   'CronDelete',
@@ -36,18 +36,7 @@ const AGENT_TOOLS = [
   'GetGoal',
   'SetGoalBudget',
   'UpdateGoal',
-  'TowerInit',
-  'TowerPlan',
-  'TowerSpawn',
-  'TowerMerge',
-  'TowerRebase',
-  'TowerTeardown',
-  'TowerSend',
-  'TowerInbox',
-  'TowerFinding',
-  'TowerReview',
-  'TowerMission',
-  'TowerStatus',
+  ...TOWER_MAIN_EXECUTION_TOOL_NAMES,
   'mcp__*',
 ] as const;
 
@@ -67,7 +56,6 @@ const CODER_TOOLS = [
   'TaskOutput',
   'TaskStop',
   'TodoList',
-  'WaitFor',
   'WebSearch',
   'FetchURL',
   'Write',
@@ -99,7 +87,10 @@ registerAgentProfile({
   tools: AGENT_TOOLS,
   subagents: ['coder', 'explore', 'plan'],
   renderSystemPrompt: (context) =>
-    renderSystemPromptResult('', context, { skillActive: skillActiveFor(AGENT_TOOLS) }),
+    renderSystemPromptResult('', context, {
+      skillActive: skillActiveFor(AGENT_TOOLS),
+      builtinInstructions: context.builtinInstructions,
+    }),
 });
 
 registerAgentProfile({

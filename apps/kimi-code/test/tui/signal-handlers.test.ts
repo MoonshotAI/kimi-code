@@ -85,7 +85,7 @@ function captureHandlers(driver: SignalDriver): CapturedHandlers {
   const prependSpy = vi.spyOn(process, 'prependListener');
   (prependSpy as unknown as { mockImplementation: (fn: unknown) => unknown }).mockImplementation(
     (event: string | symbol, listener: (...args: unknown[]) => void): NodeJS.Process => {
-      if (event === 'SIGTERM' || event === 'SIGHUP' || event === 'SIGCONT') {
+      if (event === 'SIGTERM' || event === 'SIGINT' || event === 'SIGHUP' || event === 'SIGCONT') {
         signalHandlers.set(event, listener);
       }
       return process;
@@ -155,11 +155,12 @@ describe('KimiTUI signal handlers', () => {
     expect(exitSpy).toHaveBeenCalledWith(129);
   });
 
-  it('registers SIGTERM, SIGHUP, and SIGCONT on POSIX, only SIGTERM on Windows', () => {
+  it('registers SIGTERM, SIGINT, SIGHUP, and SIGCONT on POSIX, only SIGTERM and SIGINT on Windows', () => {
     Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true });
     const posix = makeDriver();
     const posixCaptured = captureHandlers(posix.driver);
     expect(posixCaptured.signalHandlers.has('SIGTERM')).toBe(true);
+    expect(posixCaptured.signalHandlers.has('SIGINT')).toBe(true);
     expect(posixCaptured.signalHandlers.has('SIGHUP')).toBe(true);
     expect(posixCaptured.signalHandlers.has('SIGCONT')).toBe(true);
     posixCaptured.restore();
@@ -169,6 +170,7 @@ describe('KimiTUI signal handlers', () => {
     const win = makeDriver();
     const winCaptured = captureHandlers(win.driver);
     expect(winCaptured.signalHandlers.has('SIGTERM')).toBe(true);
+    expect(winCaptured.signalHandlers.has('SIGINT')).toBe(true);
     expect(winCaptured.signalHandlers.has('SIGHUP')).toBe(false);
     expect(winCaptured.signalHandlers.has('SIGCONT')).toBe(false);
     winCaptured.restore();
@@ -236,6 +238,154 @@ describe('KimiTUI signal handlers', () => {
     stopSpy.mockRestore();
     captured.restore();
     driver.unregisterSignalHandlers();
+  });
+
+  it('SIGINT from outside the terminal routes through stop(130) and exits 130', async () => {
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true });
+    const { driver, tui } = makeDriver();
+    const stopSpy = vi.spyOn(tui, 'stop').mockResolvedValue(undefined);
+    const captured = captureHandlers(driver);
+
+    captured.signalHandlers.get('SIGINT')?.();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(stopSpy).toHaveBeenCalledWith(130);
+    expect(exitSpy).toHaveBeenCalledWith(130);
+
+    stopSpy.mockRestore();
+    captured.restore();
+    driver.unregisterSignalHandlers();
+  });
+
+  it('leaves SIGINT to the external editor while it runs', () => {
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true });
+    const { driver, tui } = makeDriver();
+    const stopSpy = vi.spyOn(tui, 'stop').mockResolvedValue(undefined);
+    driver.state.externalEditorRunning = true;
+    const captured = captureHandlers(driver);
+
+    captured.signalHandlers.get('SIGINT')?.();
+
+    expect(stopSpy).not.toHaveBeenCalled();
+    expect(exitSpy).not.toHaveBeenCalled();
+
+    stopSpy.mockRestore();
+    captured.restore();
+    driver.unregisterSignalHandlers();
+  });
+
+  describe('while stop() is still closing the harness', () => {
+    let finishClose: () => void;
+    let closeHarness: ReturnType<typeof vi.fn>;
+    let tui: KimiTUI;
+    let driver: SignalDriver;
+    const listenerCounts = () => ({
+      SIGTERM: process.listenerCount('SIGTERM'),
+      SIGINT: process.listenerCount('SIGINT'),
+      SIGHUP: process.listenerCount('SIGHUP'),
+    });
+    let before: ReturnType<typeof listenerCounts>;
+
+    beforeEach(() => {
+      Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true });
+      before = listenerCounts();
+      const closed = new Promise<void>((resolve) => {
+        finishClose = resolve;
+      });
+      closeHarness = vi.fn(() => closed);
+      const harness = { ...makeHarness(), close: closeHarness };
+      tui = new KimiTUI(harness as never, makeStartupInput());
+      driver = tui as unknown as SignalDriver;
+      vi.spyOn(driver.state.terminal, 'write').mockImplementation(() => {});
+      vi.spyOn(driver.state.terminal, 'drainInput').mockResolvedValue(undefined);
+      vi.spyOn(driver.state.ui, 'stop').mockImplementation(() => {});
+      vi.spyOn(driver.state.ui, 'requestRender').mockImplementation(() => {});
+      driver.registerSignalHandlers();
+    });
+
+    afterEach(() => {
+      finishClose();
+      driver.unregisterSignalHandlers();
+    });
+
+    const ownHandler = (signal: NodeJS.Signals) => process.listeners(signal)[0] as (signal: NodeJS.Signals) => void;
+
+    it('keeps its handlers so a SIGHUP exits 129 at once instead of taking the default action', async () => {
+      const stopping = tui.stop();
+      await vi.waitFor(() => {
+        expect(closeHarness).toHaveBeenCalledOnce();
+      });
+      expect(exitSpy).not.toHaveBeenCalled();
+
+      expect(listenerCounts()).toEqual({ SIGTERM: before.SIGTERM + 1, SIGINT: before.SIGINT + 1, SIGHUP: before.SIGHUP + 1 });
+      ownHandler('SIGHUP')('SIGHUP');
+      expect(exitSpy).toHaveBeenCalledWith(129);
+
+      finishClose();
+      await stopping;
+      expect(listenerCounts()).toEqual(before);
+    });
+
+    it('exits 130 at once on a second SIGINT', async () => {
+      ownHandler('SIGINT')('SIGINT');
+      await vi.waitFor(() => {
+        expect(closeHarness).toHaveBeenCalledOnce();
+      });
+      expect(exitSpy).not.toHaveBeenCalled();
+
+      ownHandler('SIGINT')('SIGINT');
+      expect(exitSpy).toHaveBeenCalledExactlyOnceWith(130);
+
+      finishClose();
+      await vi.waitFor(() => {
+        expect(exitSpy).toHaveBeenCalledTimes(2);
+      });
+    });
+
+    it('exits 143 at once on a second SIGTERM', async () => {
+      ownHandler('SIGTERM')('SIGTERM');
+      expect(exitSpy).not.toHaveBeenCalled();
+
+      ownHandler('SIGTERM')('SIGTERM');
+      expect(exitSpy).toHaveBeenCalledExactlyOnceWith(143);
+
+      finishClose();
+      await vi.waitFor(() => {
+        expect(exitSpy).toHaveBeenCalledTimes(2);
+      });
+    });
+
+    it('hands the signals back before a forced quit with Ctrl+C runs the exit hook', async () => {
+      const inputListeners: Array<(data: string) => unknown> = [];
+      vi.spyOn(driver.state.ui, 'addInputListener').mockImplementation((listener) => {
+        inputListeners.push(listener);
+        return () => {};
+      });
+      let countsAtExit: ReturnType<typeof listenerCounts> | undefined;
+      tui.onExit = vi.fn(async () => {
+        countsAtExit = listenerCounts();
+      });
+      const stopping = tui.stop();
+      await vi.waitFor(() => {
+        expect(closeHarness).toHaveBeenCalledOnce();
+      });
+
+      inputListeners.at(-1)?.('\u0003');
+
+      expect(tui.onExit).toHaveBeenCalledWith(130);
+      expect(countsAtExit).toEqual(before);
+      finishClose();
+      await stopping;
+    });
+
+    it('drops its handlers once stop() finishes', async () => {
+      const stopping = tui.stop();
+      finishClose();
+      await stopping;
+
+      expect(listenerCounts()).toEqual(before);
+    });
   });
 
   it('SIGTERM stops without asking about the Kimi worktree it runs in', async () => {

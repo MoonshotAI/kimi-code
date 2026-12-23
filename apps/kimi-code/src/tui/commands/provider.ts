@@ -11,7 +11,9 @@ import {
   type ModelAlias,
   type RefreshProviderModelsResponse,
   type ThinkingEffort,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
+
+import { TuiDomScreen } from '@moonshot-ai/pi-tui';
 
 import { createKimiCodeUserAgent } from '#/cli/host-identity';
 import { fetchCatalogOrBuiltIn } from '#/utils/catalog-fetch';
@@ -22,6 +24,7 @@ import {
   type CustomRegistryImportResult,
   type CustomRegistryImportValue,
 } from '../components/dialogs/custom-registry-import';
+import { ModelPickerDialog } from '../components/dialogs/model-picker-dialog';
 import {
   ProviderManagerComponent,
   type ProviderManagerOptions,
@@ -367,7 +370,7 @@ export async function setDefaultModel(
   const refreshed = await host.authFlow.refreshConfigAfterLogin(effort);
   const gateOwnsSwitch = refreshed === 'gated';
   let engineTrackedSwitch = refreshed === 'gated' ? true : refreshed;
-  if (!gateOwnsSwitch && thinking.effort === undefined && effort !== 'off' && effort !== 'on') {
+  if (!gateOwnsSwitch && thinking.effort !== effort && effort !== 'off' && effort !== 'on') {
     engineTrackedSwitch =
       (await host.authFlow.activateModelAfterLogin(alias, effort)) || engineTrackedSwitch;
   }
@@ -444,6 +447,23 @@ function mountProviderDefaultModelSelector(
   selectedValue: string | undefined,
   initialTabId: string | undefined,
 ): void {
+  if (host.state.ui instanceof TuiDomScreen) {
+    new ModelPickerDialog(host.state.ui, host.state, {
+      models,
+      providers,
+      currentValue: host.state.appState.model,
+      selectedValue,
+      currentThinkingEffort: host.state.appState.thinkingEffort,
+      initialTabId,
+      onSelect: ({ alias, thinking }) => {
+        void setDefaultModel(host, alias, thinking).catch((error: unknown) => {
+          host.showError(`Set default model failed: ${formatErrorMessage(error)}`);
+        });
+      },
+      onCancel: () => {},
+    }).open();
+    return;
+  }
   const selector = new TabbedModelSelectorComponent({
     models,
     providers,

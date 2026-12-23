@@ -97,6 +97,32 @@ describe('WorkspaceSelectorComponent', () => {
     expect(out).not.toContain('6321ed0b');
   });
 
+  it('renders "Not set" for unnamed business workspaces and matches the fallback in search', () => {
+    const current = sampleWorkspaces[1]!;
+    if (current.kind !== 'business') throw new Error('Expected business fixture');
+    const unnamed: ManagedWorkspace = {
+      ...current,
+      key: 'business:biz_unnamed',
+      target: { kind: 'business', businessId: 'biz_unnamed' },
+      businessId: 'biz_unnamed',
+      name: '   ',
+      current: false,
+    };
+    const selector = new WorkspaceSelectorComponent({
+      workspaces: [sampleWorkspaces[0]!, unnamed],
+      onSelect: vi.fn(),
+      onCancel: vi.fn(),
+    });
+
+    expect(renderPlain(selector)).toMatch(/Not set\s+Business workspace/);
+
+    for (const ch of 'Not set') selector.handleInput(ch);
+    const filtered = renderPlain(selector);
+    expect(filtered).toContain('1 / 2');
+    expect(filtered).toMatch(/❯ Not set\s+Business workspace/);
+    expect(filtered).not.toContain('Alice');
+  });
+
   it('blocks selecting a disabled business workspace and shows an inline warning', () => {
     const onSelect = vi.fn();
     const selector = new WorkspaceSelectorComponent({

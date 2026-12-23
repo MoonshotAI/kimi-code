@@ -1,16 +1,18 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, h, nextTick, type App } from 'vue';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import type { AppModel } from '@moonshot-ai/app-core/api';
+import { createKimiI18n } from '../../src/renderer/i18n';
+import { IconResolverKey } from '../../src/renderer/ui';
+import type { AppModel } from '../../src/renderer/core/api';
+import BrowserOverlayMenu from '../../src/renderer/components/browser-overlay/BrowserOverlayMenu.vue';
 import type { BrowserOverlayConfig, BrowserOverlayShown } from '../../src/shared/browser-overlay';
 
 const modelMenuProps: { hostFrame?: { x: number; y: number; viewportWidth: number; viewportHeight: number } }[] = [];
 
-vi.mock('@moonshot-ai/app-components', async () => {
+vi.mock('../../src/renderer/features', async () => {
   const { ref } = await import('vue');
   return {
-    ModelQuickMenu: defineComponent({
+    ModelSelectMenu: defineComponent({
       props: ['hostFrame'],
       setup(props, { expose }) {
         const el = ref<HTMLElement>();
@@ -60,12 +62,16 @@ describe('browser overlay model menu anchoring', () => {
   let emitConfig: (config: BrowserOverlayConfig) => void;
   let emitShown: (payload: BrowserOverlayShown) => void;
   const rendered = vi.fn();
+  const onResize = new Map<Element, () => void>();
 
   beforeEach(() => {
+    modelMenuProps.length = 0;
+    onResize.clear();
     vi.stubGlobal('ResizeObserver', class {
-      observe(): void {}
-      unobserve(): void {}
-      disconnect(): void {}
+      constructor(private readonly notify: () => void) {}
+      observe(target: Element): void { onResize.set(target, this.notify); }
+      unobserve(target: Element): void { onResize.delete(target); }
+      disconnect(): void { onResize.clear(); }
     });
     vi.stubGlobal('matchMedia', (query: string) => ({
       matches: false,
@@ -95,13 +101,10 @@ describe('browser overlay model menu anchoring', () => {
     host?.remove();
     host = undefined;
     delete (window as { kimiBrowserOverlay?: unknown }).kimiBrowserOverlay;
-    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
-  it('anchors the model menu by its bottom inset and refreshes hostFrame from live layout before the next shown IPC', async () => {
-    const { IconResolverKey } = await import('@moonshot-ai/app-ui');
-    const { default: BrowserOverlayMenu } = await import('../../src/renderer/components/browser-overlay/BrowserOverlayMenu.vue');
+  async function mountModelMenu(): Promise<HTMLElement> {
     host = document.createElement('div');
     document.body.append(host);
     app = createApp(BrowserOverlayMenu);
@@ -111,7 +114,40 @@ describe('browser overlay model menu anchoring', () => {
 
     emitConfig(menuConfig([models[0]!]));
     await nextTick();
-    const menu = host.querySelector<HTMLElement>('.browser-overlay-model-menu')!;
+    return host.querySelector<HTMLElement>('.browser-overlay-model-menu')!;
+  }
+
+  it('keeps the provider submenu anchored when the overlay grows after the first menu measurement', async () => {
+    const menu = await mountModelMenu();
+    const stage = menu.closest('main')!;
+    let height = 1;
+    Object.defineProperties(menu, {
+      offsetLeft: { value: 256 },
+      offsetTop: { get: () => height - 332 - menu.offsetHeight },
+      offsetWidth: { value: 240 },
+      offsetHeight: { value: 243 },
+    });
+    emitShown({
+      requestId: 1,
+      placement: 'top-end',
+      menuOffset: { x: 256, y: 246 },
+      menuBottom: 332,
+      menuFrame: { x: 872, y: 246, viewportWidth: 1440, viewportHeight: 900 },
+    });
+    await nextTick();
+    onResize.get(menu)!();
+    await nextTick();
+    rendered.mockClear();
+
+    height = 821;
+    onResize.get(stage)?.();
+    await nextTick();
+    expect(modelMenuProps[0]?.hostFrame?.y).toBe(246);
+    expect(rendered).not.toHaveBeenCalled();
+  });
+
+  it('anchors the model menu by its bottom inset and refreshes hostFrame from live layout before the next shown IPC', async () => {
+    const menu = await mountModelMenu();
     let offsetTop = 278;
     let offsetHeight = 474;
     Object.defineProperties(menu, {

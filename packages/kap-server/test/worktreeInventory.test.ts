@@ -1,15 +1,18 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { chmod, mkdir, rm, writeFile } from 'node:fs/promises';
+import { hostname } from 'node:os';
 import { join } from 'node:path';
 
-import { ISessionManager, IWorktreeService } from '@moonshot-ai/agent-core-v2';
+import { IProjectService, ISessionIndex, ISessionManager, IWorktreeService, SESSION_PRESENCE_DIR } from '@moonshot-ai/agent-core-v2';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
-import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
+import { gitOutput, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 
 import { ErrorCode } from '../src/protocol/error-codes';
 import type { Session } from '../src/protocol/session';
-import { commit, git } from './helpers/gitRepo';
-import { useWorktreeServer, withResolvers } from './helpers/worktreeServer';
+import { authedFetch } from './helpers/auth';
+import { useWorktreeServer, withResolvers, type Envelope } from './helpers/worktreeServer';
 
 interface WorktreeWire {
   path: string;
@@ -40,7 +43,7 @@ describe('server-v2 worktree inventory', () => {
   }
 
   async function listedAt(path: string): Promise<WorktreeWire | undefined> {
-    return (await listWorktrees()).items.find((item) => item.path === path);
+    return (await listWorktrees()).items.find((item) => item.path === slashPathOf(path));
   }
 
   function deleteSession(id: string, body?: { remove_worktree?: boolean; delete_branch?: boolean }) {
@@ -48,7 +51,7 @@ describe('server-v2 worktree inventory', () => {
   }
 
   function worktreeCount(root: string): number {
-    return git(root, 'worktree', 'list', '--porcelain').match(/^worktree /gm)?.length ?? 0;
+    return gitOutput(root, 'worktree', 'list', '--porcelain').match(/^worktree /gm)?.length ?? 0;
   }
 
   it('lists product and external worktrees with their sessions and sizes', async () => {
@@ -56,26 +59,26 @@ describe('server-v2 worktree inventory', () => {
     const session = await settledWorktree(workspaceId);
     const path = session.worktree!.path!;
     const external = join(fixture.scratch, 'inventory-external');
-    git(root, 'worktree', 'add', '-q', '-b', 'manual', external);
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'manual', external);
     const fork = await post<Session>(`/sessions/${session.id}:fork`, { title: 'forked' });
     expect(fork.data.cwd).toBe(slashPathOf(path));
     expect(fork.data.worktree?.path).toBe(path);
     await post(`/sessions/${fork.data.id}:archive`);
 
     const listed = await listWorktrees('?refresh=sizes');
-    const mine = listed.items.filter((item) => item.repo_root === root);
+    const mine = listed.items.filter((item) => item.repo_root === slashPathOf(root));
 
     expect(mine.map((item) => [item.path, item.origin])).toEqual(
       [
-        [external, 'external'],
-        [path, 'product'],
+        [slashPathOf(external), 'external'],
+        [slashPathOf(path), 'product'],
       ].toSorted(([a], [b]) => a!.localeCompare(b!)),
     );
-    expect(listed.items.some((item) => item.path === root)).toBe(false);
-    const product = mine.find((item) => item.path === path)!;
+    expect(listed.items.some((item) => item.path === slashPathOf(root))).toBe(false);
+    const product = mine.find((item) => item.path === slashPathOf(path))!;
     expect(product).toMatchObject({
       name: session.worktree!.branch!.slice('kimi/'.length),
-      repo_root: root,
+      repo_root: slashPathOf(root),
       workspace_id: workspaceId,
       workspace_name: 'inventory',
       branch: session.worktree!.branch,
@@ -85,7 +88,7 @@ describe('server-v2 worktree inventory', () => {
       { id: session.id, title: '', archived: false, busy: false },
       { id: fork.data.id, title: 'forked', archived: true, busy: false },
     ]);
-    expect(mine.find((item) => item.path === external)).toMatchObject({
+    expect(mine.find((item) => item.path === slashPathOf(external))).toMatchObject({
       name: 'inventory-external',
       branch: 'manual',
       workspace_id: workspaceId,
@@ -96,7 +99,7 @@ describe('server-v2 worktree inventory', () => {
     );
     expect((await listedAt(path))?.size_bytes).toBe(product.size_bytes);
 
-    git(path, 'branch', '-m', 'renamed-by-agent');
+    gitOutput(path, 'branch', '-m', 'renamed-by-agent');
     const realNow = Date.now.bind(Date);
     const clock = vi.spyOn(Date, 'now').mockImplementation(() => realNow() + 2_001);
     onTestFinished(() => {
@@ -105,6 +108,115 @@ describe('server-v2 worktree inventory', () => {
     expect((await get<Session>(`/sessions/${session.id}`)).data.worktree?.branch).toBe('renamed-by-agent');
     await expect.poll(async () => (await stored(session.id))?.branch).toBe('renamed-by-agent');
     expect((await listedAt(path))?.branch).toBe('renamed-by-agent');
+  });
+
+  it('filters hidden projects and sessions from list and inspect by caller client kind', async () => {
+    const { workspaceId } = await project('visibility');
+    const visible = await settledWorktree(workspaceId);
+    const path = visible.worktree!.path!;
+    const hidden = await fixture.server.core.accessor.get(ISessionManager).create({
+      workspaceId,
+      workDir: path,
+      clientKind: 'cli',
+    });
+    const cliRoot = await createRepo('visibility-cli-only');
+    await fixture.server.core.accessor.get(IProjectService).create({ root: cliRoot, clientKind: 'cli' });
+    gitOutput(cliRoot, 'worktree', 'add', '-q', '-b', 'cli-manual', join(fixture.scratch, 'visibility-cli-wt'));
+
+    const base = `http://127.0.0.1:${fixture.server.port}`;
+    const desktopHeaders = { 'x-kimi-caller-client-kind': 'desktop' };
+    const listed = (await (
+      await authedFetch(fixture.server, base, '/api/v1/worktrees', { headers: desktopHeaders })
+    ).json()) as Envelope<{ items: WorktreeWire[] }>;
+    expect(listed.code).toBe(0);
+    expect(listed.data.items.some((item) => item.repo_root === slashPathOf(cliRoot))).toBe(false);
+    expect(listed.data.items.find((item) => item.path === slashPathOf(path))?.sessions.map((s) => s.id)).toEqual([
+      visible.id,
+    ]);
+
+    const inspected = (await (
+      await authedFetch(fixture.server, base, '/api/v1/worktrees:inspect', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...desktopHeaders },
+        body: JSON.stringify({ paths: [path] }),
+      })
+    ).json()) as Envelope<{ items: { path: string; sessions: { id: string }[] }[] }>;
+    expect(inspected.code).toBe(0);
+    expect(inspected.data.items[0]?.sessions.map((s) => s.id)).toEqual([visible.id]);
+
+    const all = await listWorktrees();
+    expect(all.items.some((item) => item.repo_root === slashPathOf(cliRoot))).toBe(true);
+    expect(all.items.find((item) => item.path === slashPathOf(path))?.sessions.map((s) => s.id).toSorted()).toEqual(
+      [visible.id, hidden.id].toSorted(),
+    );
+  });
+
+  it('attributes worktrees to the project of their sessions and sessionless ones to the directory', async () => {
+    const root = await createRepo('attribution');
+    const projects = fixture.server.core.accessor.get(IProjectService);
+    const managed = await projects.create({ root, name: 'Managed Project', clientKind: 'desktop' });
+    const implicit = await projects.resolveImplicit(root, 'desktop');
+
+    const managedSession = await settledWorktree(managed.id);
+    const managedPath = managedSession.worktree!.path!;
+
+    const implicitPath = join(fixture.scratch, 'attribution-implicit');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'implicit-wt', implicitPath);
+    const implicitSession = await fixture.server.core.accessor.get(ISessionManager).create({
+      workspaceId: implicit.id,
+      workDir: implicitPath,
+      clientKind: 'desktop',
+    });
+
+    const sharedPath = join(fixture.scratch, 'attribution-shared');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'shared-wt', sharedPath);
+    await fixture.server.core.accessor.get(ISessionManager).create({
+      workspaceId: implicit.id,
+      workDir: sharedPath,
+      clientKind: 'desktop',
+    });
+    const archivedManaged = await fixture.server.core.accessor.get(ISessionManager).create({
+      workspaceId: managed.id,
+      workDir: sharedPath,
+      clientKind: 'desktop',
+    });
+    await post(`/sessions/${archivedManaged.id}:archive`);
+
+    const externalPath = join(fixture.scratch, 'attribution-external');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'external-wt', externalPath);
+
+    const managedOnlyRoot = await createRepo('attribution-managed-only');
+    const managedOnly = await projects.create({ root: managedOnlyRoot, name: 'Only Managed', clientKind: 'desktop' });
+    const managedOnlyExternal = join(fixture.scratch, 'attribution-managed-only-external');
+    gitOutput(managedOnlyRoot, 'worktree', 'add', '-q', '-b', 'external-wt', managedOnlyExternal);
+
+    const listed = await listWorktrees();
+    const byPath = new Map(listed.items.map((item) => [item.path, item]));
+
+    expect(byPath.get(slashPathOf(managedPath))).toMatchObject({
+      workspace_id: managed.id,
+      workspace_name: 'Managed Project',
+    });
+    expect(byPath.get(slashPathOf(implicitPath))).toMatchObject({
+      workspace_id: implicit.id,
+      workspace_name: implicit.name,
+      sessions: [{ id: implicitSession.id, title: '', archived: false, busy: false }],
+    });
+    expect(byPath.get(slashPathOf(sharedPath))).toMatchObject({
+      workspace_id: managed.id,
+      workspace_name: 'Managed Project',
+    });
+    expect(byPath.get(slashPathOf(externalPath))).toMatchObject({
+      workspace_id: implicit.id,
+      workspace_name: implicit.name,
+      sessions: [],
+    });
+    expect(byPath.get(slashPathOf(managedOnlyExternal))).toMatchObject({
+      repo_root: slashPathOf(managedOnlyRoot),
+      workspace_id: managedOnly.id,
+      workspace_name: 'Only Managed',
+      sessions: [],
+    });
   });
 
   it('reports what removing a worktree would lose', async () => {
@@ -117,8 +229,8 @@ describe('server-v2 worktree inventory', () => {
     await writeFile(join(path, 'new-dir', 'a.txt'), 'a\n');
     await writeFile(join(path, 'new-dir', 'b.txt'), 'b\n');
     await writeFile(join(path, 'committed.txt'), 'c\n');
-    git(path, 'add', 'committed.txt');
-    commit(path, 'local only');
+    gitOutput(path, 'add', 'committed.txt');
+    gitOutput(path, 'commit', '-q', '-m', 'local only');
     const nowhere = join(fixture.scratch, 'nowhere');
 
     const inspected = await post<{
@@ -169,7 +281,7 @@ describe('server-v2 worktree inventory', () => {
     expect(removed.code).toBe(0);
     expect(removed.data).toEqual({ removed: true, branch_deleted: true });
     expect(existsSync(path)).toBe(false);
-    expect(git(root, 'branch', '--list', branch)).toBe('');
+    expect(gitOutput(root, 'branch', '--list', branch)).toBe('');
     expect(worktreeCount(root)).toBe(1);
     expect(await listedAt(path)).toBeUndefined();
     const after = await get<Session>(`/sessions/${session.id}`);
@@ -204,11 +316,84 @@ describe('server-v2 worktree inventory', () => {
     const removal = post('/worktrees:remove', { path });
     await started.promise;
     const prompt = await post(`/sessions/${session.id}/prompts`, { content: [{ type: 'text', text: 'hello' }] });
+    const second = await post('/worktrees:remove', { path });
     held.resolve();
 
+    expect(second).toMatchObject({
+      code: ErrorCode.WORKTREE_REMOVE_FAILED,
+      details: { reason: 'session_busy', output: 'this worktree is already being removed' },
+    });
+    expect(spy).toHaveBeenCalledOnce();
     expect(prompt.code).toBe(ErrorCode.SESSION_BUSY);
     expect(prompt.msg).toContain('is being removed');
     expect((await removal).code).toBe(0);
+    expect(existsSync(path)).toBe(false);
+  });
+
+  it('counts commits two worktrees share as lost only when both would be removed', async () => {
+    const { root } = await project('inspect-together');
+    const [first, second] = ['together-a', 'together-b'].map((name) => join(fixture.scratch, name)) as [string, string];
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'together-a', first);
+    await writeFile(join(first, 'shared.txt'), 'shared\n');
+    gitOutput(first, 'add', '.');
+    gitOutput(first, 'commit', '-q', '-m', 'shared work');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'together-b', second, 'together-a');
+    const unpushed = async (paths: string[]) => {
+      const inspected = await post<{ items: { path: string; unpushed_commits: number }[] }>('/worktrees:inspect', { paths });
+      return inspected.data.items.map((item) => [item.path, item.unpushed_commits]);
+    };
+
+    expect(await unpushed([first])).toEqual([[first, 0]]);
+    expect(await unpushed([first, second])).toEqual([[first, 1], [second, 1]]);
+  });
+
+  it('names a worktree git cannot read without hiding what the others would lose', async () => {
+    const { root } = await project('inspect-broken');
+    const [healthy, broken] = ['inspect-healthy', 'inspect-unreadable'].map((name) => join(fixture.scratch, name)) as [string, string];
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'inspect-healthy', healthy);
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'inspect-unreadable', broken);
+    await writeFile(join(healthy, 'new.txt'), 'x\n');
+    await rm(join(broken, '.git'));
+    await writeFile(join(broken, '.git'), 'gitdir: nowhere\n');
+
+    const inspected = await post('/worktrees:inspect', { paths: [broken, healthy] });
+
+    expect(inspected.data).toEqual({
+      items: [{ path: healthy, branch: 'inspect-healthy', uncommitted_files: 1, unpushed_commits: 0, sessions: [] }],
+      errors: { [broken]: { code: ErrorCode.FS_GIT_UNAVAILABLE, msg: expect.stringContaining(`of ${slashPathOf(broken)}.`) } },
+    });
+  });
+
+  it('keeps a worktree whose session is open in another window or in the CLI', async () => {
+    const { workspaceId } = await project('open-elsewhere');
+    const session = await settledWorktree(workspaceId);
+    const { path } = session.worktree as { path: string };
+    const summary = (await fixture.server.core.accessor.get(ISessionIndex).get(session.id))!;
+    const markers = join(fixture.home, 'sessions', summary.projectId, session.id, SESSION_PRESENCE_DIR);
+    const elsewhere = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+    const exited = once(elsewhere, 'exit');
+    onTestFinished(() => {
+      elsewhere.kill('SIGKILL');
+    });
+    await once(elsewhere, 'spawn');
+    expect(existsSync(markers)).toBe(true);
+    await writeFile(
+      join(markers, `${elsewhere.pid}-elsewhere.json`),
+      JSON.stringify({ version: 1, pid: elsewhere.pid, hostname: hostname(), startedAt: Date.now() }),
+    );
+
+    const inspected = await post<{ items: { sessions: object[] }[] }>('/worktrees:inspect', { paths: [path] });
+    expect(inspected.data.items[0]!.sessions).toEqual([{ id: session.id, title: '', archived: false, busy: true }]);
+    const refused = await post('/worktrees:remove', { path });
+    expect(refused).toMatchObject({
+      code: ErrorCode.WORKTREE_REMOVE_FAILED,
+      details: { reason: 'session_busy', output: 'a session that uses this worktree is open in another window or in the CLI' },
+    });
+    expect(existsSync(path)).toBe(true);
+
+    elsewhere.kill('SIGKILL');
+    await exited;
+    expect((await post('/worktrees:remove', { path })).code).toBe(0);
     expect(existsSync(path)).toBe(false);
   });
 
@@ -225,7 +410,7 @@ describe('server-v2 worktree inventory', () => {
     const removed = await post<{ removed: boolean; branch_deleted: boolean }>('/worktrees:remove', { path });
 
     expect(removed.data).toEqual({ removed: true, branch_deleted: false });
-    expect(git(root, 'branch', '--list', branch)).toContain(branch);
+    expect(gitOutput(root, 'branch', '--list', branch)).toContain(branch);
     expect(worktreeCount(root)).toBe(1);
   });
 
@@ -261,7 +446,7 @@ describe('server-v2 worktree inventory', () => {
     });
     expect(kept.data).toEqual({ deleted: true, worktree: { outcome: 'kept_in_use', other_sessions: 1 } });
     expect(existsSync(path)).toBe(true);
-    expect(git(root, 'branch', '--list', branch)).toContain(branch);
+    expect(gitOutput(root, 'branch', '--list', branch)).toContain(branch);
 
     const removed = await deleteSession(second.data.id, {
       remove_worktree: true,
@@ -269,7 +454,7 @@ describe('server-v2 worktree inventory', () => {
     });
     expect(removed.data).toEqual({ deleted: true, worktree: { outcome: 'removed', branch_deleted: true } });
     expect(existsSync(path)).toBe(false);
-    expect(git(root, 'branch', '--list', branch)).toBe('');
+    expect(gitOutput(root, 'branch', '--list', branch)).toBe('');
 
     const third = await settledWorktree(workspaceId);
     await rm(third.worktree!.path!, { recursive: true, force: true });
@@ -326,7 +511,7 @@ describe('server-v2 worktree inventory', () => {
     const path = session.worktree!.path!;
     const unregistered = await createRepo('lookup-unregistered');
     const manual = join(fixture.scratch, 'lookup-manual');
-    git(unregistered, 'worktree', 'add', '-q', '--detach', manual);
+    gitOutput(unregistered, 'worktree', 'add', '-q', '--detach', manual);
 
     const product = await post<Lookup>('/worktrees:lookup', { path });
     expect(product.data.worktree).toMatchObject({

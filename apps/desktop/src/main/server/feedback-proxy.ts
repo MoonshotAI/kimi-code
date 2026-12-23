@@ -39,10 +39,6 @@ export function proxyChainFromPacResult(pac: string): readonly (string | undefin
   return chain;
 }
 
-export function proxyUrlFromPacResult(pac: string): string | undefined {
-  return proxyChainFromPacResult(pac)[0];
-}
-
 export function createDesktopFeedbackProxyResolver(
   resolveProxy: (url: string) => Promise<string> = (url) => session.defaultSession.resolveProxy(url),
 ): (url: string) => Promise<ReturnType<typeof createPacProxyDispatcher>> {

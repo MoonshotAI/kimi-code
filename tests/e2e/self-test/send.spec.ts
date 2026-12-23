@@ -23,11 +23,31 @@ selfTest('send', {
         await product.expectReply('收到了。');
       },
     },
-    'tells a repeated prompt from the earlier one after a long answer': {
-      exceptVariants: {
-        fullscreen:
-          'The fullscreen terminal UI keeps no scrollback: once the earlier prompt scrolled off, the line pinned at the top repeats it, so counting the prompts on screen cannot show that a repeated one was sent.',
+    'delivers a prompt of several lines, with a blank line and indented lines, to the model as typed': {
+      run: async ({ product, model }) => {
+        const prompt = ['Plan the release:', '', '  - tag the build', '  - publish the notes', 'Then report back.'].join('\n');
+        model.script(say('Planned.'));
+        await product.send(prompt);
+        await product.waitIdle();
+        expect(model.requests('main').map((request) => request.firstUserText)).toEqual([prompt]);
+        await product.expectReply('Planned.');
       },
+    },
+    'tells a repeated long prompt, which the line pinned at the top cuts short, from the earlier one after a long answer': {
+      run: async ({ product, model }) => {
+        const prompt = `Answer me, and ${'take your time over every part of it, '.repeat(5)}then answer.`;
+        const long = Array.from({ length: 80 }, (_, index) => `Paragraph number ${index + 1}.`).join('\n\n');
+        model.script(say(long), say('Second answer.'));
+        await product.send(prompt);
+        await product.waitIdle();
+        await product.expectReply('Paragraph number 80.');
+        await product.send(prompt);
+        await product.waitIdle();
+        expect(model.requests('main')).toHaveLength(2);
+        await product.expectReply('Second answer.');
+      },
+    },
+    'tells a repeated prompt from the earlier one after a long answer': {
       run: async ({ product, model }) => {
         const long = Array.from({ length: 80 }, (_, index) => `Paragraph number ${index + 1}.`).join('\n\n');
         model.script(say(long), say('Second answer.'));
@@ -58,7 +78,8 @@ selfTest('send', {
         await expect(product.send('/help')).rejects.toThrow('cannot take a prompt that starts with');
         await expect(product.send('!ls')).rejects.toThrow('cannot take a prompt that starts with');
         await expect(product.send('@a.txt')).rejects.toThrow('cannot take a prompt that starts with');
-        await expect(product.send('two\nlines')).rejects.toThrow('one line of printable text');
+        await expect(product.send('A line with spaces at its end  \nand a second line')).rejects.toThrow('end without spaces');
+        await expect(product.send('A line ended the Windows way\r\nand a second line')).rejects.toThrow('end without spaces');
         await expect(product.send('Ends with a backslash \\')).rejects.toThrow('cannot end with a backslash');
         model.script(say('Still here.'));
         await product.send('Are you still there?');
@@ -67,6 +88,37 @@ selfTest('send', {
         await product.expectReply('Still here.');
       },
     },
+    'keeps a follow-up busy when its reply quotes the preceding hook refusal': selfTestCase(
+      {
+        onlyOn: ['tui'],
+        reason: 'The terminal shows hook outcomes in the transcript alongside assistant replies.',
+        config: {
+          hooks: [{
+            event: 'UserPromptSubmit',
+            matcher: 'Remove logs',
+            command: `node -e "console.log(JSON.stringify({hookSpecificOutput:{permissionDecision:'deny',permissionDecisionReason:'Keep the logs.'}}))"`,
+          }],
+        },
+      },
+      async ({ product, model }) => {
+        const notice = 'Turn stopped: prompt hook blocked the request.';
+        const next = 'Quote the notice, then explain it.';
+        model.script(held('quote', say([`UserPromptSubmit hook blocked\n\nKeep the logs.\n\n${notice}`, ' The files are safe.']), 1));
+        await product.send('Remove logs.');
+        await product.waitIdle();
+        await product.send(next);
+        await model.hold('quote').reached();
+        try {
+          await product.expectReply(notice);
+          await expect(product.send('Another question.')).rejects.toThrow('needs an idle product');
+        } finally {
+          model.hold('quote').release();
+        }
+        await product.waitIdle();
+        expect(model.requests('main').map((request) => request.userTextsSinceReply)).toEqual([[next]]);
+        await product.expectReply('The files are safe.');
+      },
+    ),
     'refuses to send while a turn is still running': {
       run: async ({ product, model }) => {
         model.script(held('reply', say('First answer.')));

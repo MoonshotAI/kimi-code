@@ -1,0 +1,25 @@
+import { z } from 'zod';
+
+import { renderPrompt } from '#/_base/utils/render-prompt';
+import { MAX_MEDIA_MEGABYTES } from '#/agent/tools/read-media-file/read-media-file';
+import { toInputJsonSchema } from '#/tool/input-schema';
+import { ReadInputSchema } from './read';
+import readMergedDescriptionTemplate from './read-merged.md?raw';
+
+const MergedReadInputSchema = ReadInputSchema.extend({
+  path: z
+    .string()
+    .describe(
+      'Path to a text, image, or video file, or a kimi-file:// attachment reference in the current session. Relative filesystem paths resolve against the working directory; a path outside the working directory must be absolute. Directories are not supported; use `ls` via Bash for a known directory, or Glob for pattern search.',
+    ),
+});
+
+export const MERGED_READ_PARAMETERS: Record<string, unknown> = toInputJsonSchema(MergedReadInputSchema);
+
+export function mergedReadDescription(limits: { defaultMaxChars: number; maxChars: number }): string {
+  return renderPrompt(readMergedDescriptionTemplate, {
+    DEFAULT_MAX_CHARS: limits.defaultMaxChars,
+    MAX_CHARS: limits.maxChars,
+    MAX_MEDIA_MEGABYTES,
+  });
+}

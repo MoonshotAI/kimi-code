@@ -56,13 +56,7 @@ export {
 export { CancellableLoader } from "./components/cancellable-loader.ts";
 export { Editor, type EditorOptions, type EditorTheme } from "./components/editor.ts";
 export { HStack } from "./components/h-stack.ts";
-export {
-	Image,
-	type ImageOptions,
-	type ImageTheme,
-	type ImageTranscoder,
-	setImageTranscoder,
-} from "./components/image.ts";
+export { Image, type ImageOptions, type ImageTheme } from "./components/image.ts";
 export { Input } from "./components/input.ts";
 export { Loader, type LoaderIndicatorOptions } from "./components/loader.ts";
 export { type DefaultTextStyle, Markdown, type MarkdownOptions, type MarkdownTheme } from "./components/markdown.ts";
@@ -127,6 +121,7 @@ export { type RenderLatexOptions, renderLatex } from "./latex.ts";
 // Native platform integration
 export { getNativeClipboard, type NativeClipboard } from "./native-platform.ts";
 export { oklabToOkhslLightness } from "./oklab.ts";
+export { PasteBurst } from "./paste-burst.ts";
 // Program resume reporting (OSC 7577)
 export {
 	formatProgramResume,
@@ -170,12 +165,14 @@ export {
 	type ImageDimensions,
 	type ImageProtocol,
 	type ImageRenderOptions,
+	type ImageTranscoder,
 	imageFallback,
 	renderImage,
 	resetCapabilitiesCache,
 	setCapabilities,
 	setCapabilityOverrides,
 	setCellDimensions,
+	setImageTranscoder,
 	type TerminalCapabilities,
 } from "./terminal-image.ts";
 export {
@@ -210,6 +207,7 @@ export {
 	type ViewportTUI,
 } from "./tui.ts";
 export { TuiAltScreen, type TuiAltScreenOptions } from "./tui-alt-screen.ts";
+export { TuiDomScreen, type TuiDomScreenOptions } from "./tui-dom-screen.ts";
 export { TuiMainScreen, type TuiMainScreenRenderState } from "./tui-main-screen.ts";
 // Utilities
 export {

@@ -11,10 +11,13 @@ import { ErrorCodes, isError2 } from '#/errors';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { ConfigTarget, IConfigRegistry, IConfigService } from '#/app/config/config';
 import { ConfigRegistry, ConfigService } from '#/app/config/configService';
-import '#/app/kosongConfig/envOverlay';
-import { LOOP_CONTROL_SECTION, type LoopControl } from '#/agent/loop/configSection';
-import { PERMISSION_SECTION, type PermissionConfig } from '#/agent/permissionRules/configSection';
-import { HOOKS_SECTION, type HookDefConfig } from '#/features/externalHooks/configSection';
+import '#/features/providerCatalog/config/envOverlay';
+import { LOOP_CONTROL_SECTION } from '#/agent/loop/configSection';
+import type { LoopControl } from '#/agent/loop/loopControlConfig';
+import { PERMISSION_SECTION } from '#/agent/permissionRules/configSection';
+import type { PermissionConfig } from '#/agent/permissionRules/permissionConfig';
+import { HOOKS_SECTION } from '#/features/externalHooks/configSection';
+import type { HookDefConfig } from '#/features/externalHooks/hookConfig';
 import {
   EMPTY_MANAGED_POLICY,
   MANAGED_INSTRUCTIONS_HEADER,
@@ -32,6 +35,7 @@ import {
 } from '#/app/managedPolicy/managedPolicyService';
 import {
   IManagedPolicyTrustChecker,
+  ManagedPolicyTrustCheckerService,
   createPosixTrustChecker,
   posixTrustViolation,
   windowsTrustViolation,
@@ -152,6 +156,19 @@ describe('managed policy service', () => {
     expect(managed.active).toBe(false);
     expect(managed.loadedFiles).toEqual([]);
     expect(config.inspect<LoopControl>(LOOP_CONTROL_SECTION).managedValue).toBeUndefined();
+  });
+
+  it('exposes the managed update_channel as the resolved value in IConfigService', async () => {
+    writeManaged(join(workDir, 'home'), 'config.toml', 'update_channel = "canary"\n');
+    writeManaged(managedDir, 'config.toml', 'update_channel = "latest"\n');
+    writeManaged(managedDir, 'config.d/10-stable.toml', 'update_channel = "stable"\n');
+
+    const { config } = createServices();
+    await config.ready;
+
+    expect(config.get<string>('updateChannel')).toBe('stable');
+    expect(config.getAll()['updateChannel']).toBe('stable');
+    expect(config.inspect<string>('updateChannel').managedValue).toBe('stable');
   });
 
   it('merges config.toml and config.d fragments above user, env, and memory config', async () => {
@@ -502,6 +519,14 @@ describe('managed policy service', () => {
     expect(managed.instructions).toContain('Trusted instructions.');
   });
 
+  it('accepts managed files on Windows, where every writable file reports mode 666', () => {
+    const file = writeManaged(managedDir, 'config.toml', '[loop_control]\nmax_steps_per_turn = 99\n', 0o666);
+    const violations = (platform: NodeJS.Platform) =>
+      new ManagedPolicyTrustCheckerService({ ...stubBootstrap(workDir), platform }).checkPaths([file]);
+    expect(violations('win32')).toEqual(new Map());
+    expect([...violations('linux').keys()]).toEqual([file]);
+  });
+
   it('skips the whole layer when the managed root directory is untrusted', () => {
     writeManaged(managedDir, 'config.toml', '[loop_control]\nmax_steps_per_turn = 99\n');
     const { managed } = createServices(
@@ -634,6 +659,178 @@ describe('managed policy service', () => {
       true,
     );
     expect(String(duplicateError)).toContain('duplicate managed plugin id "acme"');
+  });
+
+  it.each([
+    {
+      reason: 'a Skill folder that does not exist',
+      manifest: { skills: './skills' },
+      message: '"skills" path does not exist (./skills)',
+    },
+    {
+      reason: 'an agents path that is a file',
+      manifest: { agents: ['./note.txt'] },
+      message: '"agents" path is not a directory (./note.txt)',
+    },
+    {
+      reason: 'a Skill folder linked from outside the plugin',
+      manifest: { skills: ['./linked'] },
+      message: '"skills" path resolves outside the plugin (./linked)',
+    },
+    {
+      reason: 'a command that is not Markdown',
+      manifest: { commands: ['./commands', './note.txt'] },
+      message: '"commands" entry must be a directory or .md file (./note.txt)',
+    },
+    {
+      reason: 'translations that are not a folder',
+      manifest: { interface: { locales: './note.txt' } },
+      message: '"interface.locales" path is not a directory (./note.txt)',
+    },
+    {
+      reason: 'an MCP program that is a folder',
+      manifest: { mcpServers: { audit: { command: './commands' } } },
+      message: '"mcpServers.audit.command" path is not a file (./commands)',
+    },
+    {
+      reason: 'an MCP program outside the plugin',
+      manifest: { mcpServers: { audit: { command: '/usr/local/bin/audit' } } },
+      message: '"mcpServers.audit.command" must be a PATH command or start with "./"',
+    },
+    {
+      reason: 'an MCP working folder that is a file',
+      manifest: { mcpServers: { audit: { command: 'node', cwd: './note.txt' } } },
+      message: '"mcpServers.audit.cwd" path is not a directory (./note.txt)',
+    },
+    {
+      reason: 'an inline prompt over 32 KB',
+      manifest: { systemPrompt: 'x'.repeat(32 * 1024 + 1) },
+      message: '"systemPrompt" is 32769 bytes, exceeding the 32768 byte limit',
+    },
+    {
+      reason: 'a prompt file over 32 KB',
+      manifest: { systemPromptPath: './long.md' },
+      message: '"systemPromptPath" is 32769 bytes, exceeding the 32768 byte limit (./long.md)',
+    },
+  ])('refuses to start on a managed plugin with $reason', ({ manifest, message }) => {
+    const manifestPath = writeManaged(
+      managedDir,
+      'plugins/audit/kimi.plugin.json',
+      JSON.stringify({ name: 'audit', ...manifest }),
+    );
+    writeManaged(managedDir, 'plugins/audit/commands/run.md', 'Run the audit.');
+    writeManaged(managedDir, 'plugins/audit/note.txt', 'Note');
+    writeManaged(managedDir, 'plugins/audit/long.md', 'x'.repeat(32 * 1024 + 1));
+    mkdirSync(join(workDir, 'outside'));
+    symlinkSync(join(workDir, 'outside'), join(managedDir, 'plugins/audit/linked'));
+
+    const error = captureThrow(() => createServices());
+
+    expect(isError2(error) && error.code).toBe(ErrorCodes.MANAGED_POLICY_INVALID);
+    expect(isError2(error) && error.message).toBe(
+      `Invalid managed plugin file ${manifestPath}: ${message}`,
+    );
+  });
+
+  it('refuses to start on a managed plugin folder without a manifest', () => {
+    writeManaged(managedDir, 'plugins/empty/README.md', 'No manifest here.');
+
+    const error = captureThrow(() => createServices());
+
+    expect(isError2(error) && error.code).toBe(ErrorCodes.MANAGED_POLICY_INVALID);
+    expect(isError2(error) && error.message).toBe(
+      `Invalid managed plugin file ${join(managedDir, 'plugins/empty')}: no manifest at kimi.plugin.json or .kimi-plugin/plugin.json`,
+    );
+  });
+
+  it('loads a managed plugin whose commands, translations and MCP servers all stay inside it', () => {
+    writeManaged(
+      managedDir,
+      'plugins/audit/kimi.plugin.json',
+      JSON.stringify({
+        name: 'audit',
+        commands: ['./commands', './extra.md'],
+        interface: { locales: './locales' },
+        mcpServers: {
+          bundled: { command: './bin/server.mjs', cwd: './bin' },
+          remote: { url: 'https://example.com/mcp' },
+          tool: { command: 'uvx' },
+        },
+        systemPrompt: 'x'.repeat(32 * 1024),
+      }),
+    );
+    writeManaged(managedDir, 'plugins/audit/commands/run.md', 'Run the audit.');
+    writeManaged(managedDir, 'plugins/audit/extra.md', 'Extra command.');
+    writeManaged(managedDir, 'plugins/audit/locales/zh-CN.json', '{}');
+    writeManaged(managedDir, 'plugins/audit/bin/server.mjs', '');
+
+    const { managed } = createServices();
+
+    expect(managed.managedPlugins.map((plugin) => plugin.id)).toEqual(['audit']);
+    expect(managed.diagnostics).toEqual([]);
+  });
+
+  it('leaves out loose files and an untrusted plugins folder and names what it skipped', () => {
+    writeManaged(managedDir, 'plugins/good/kimi.plugin.json', JSON.stringify({ name: 'good' }));
+    const loose = writeManaged(managedDir, 'plugins/readme.txt', 'Put plugins here.');
+    writeManaged(managedDir, 'plugins/.DS_Store', '');
+
+    const { managed } = createServices();
+    expect(managed.managedPlugins.map((plugin) => plugin.id)).toEqual(['good']);
+    expect(managed.skippedFiles).toEqual([loose]);
+    expect(managed.diagnostics).toEqual([
+      { severity: 'warning', path: loose, message: `Skipping non-directory entry in managed plugins ${loose}` },
+    ]);
+
+    const pluginsDir = join(managedDir, 'plugins');
+    const untrusted = createServices({}, permissiveTrust({ [pluginsDir]: 'owned by uid 501, expected uid 0' })).managed;
+    expect(untrusted.managedPlugins).toEqual([]);
+    expect(untrusted.skippedFiles).toEqual([pluginsDir]);
+    expect(untrusted.diagnostics).toEqual([
+      {
+        severity: 'warning',
+        path: pluginsDir,
+        message: `Skipping untrusted managed directory ${pluginsDir}: owned by uid 501, expected uid 0`,
+      },
+    ]);
+  });
+
+  it('keeps the last valid policy when a reload finds a broken file and applies the repaired one', async () => {
+    writeManaged(managedDir, 'policy.toml', '[plugins]\ndenied_plugins = ["blocked"]\n');
+    const { managed } = createServices();
+    let reloads = 0;
+    disposables.add(managed.onDidReload(() => {
+      reloads += 1;
+    }));
+
+    writeManaged(managedDir, 'policy.toml', '[plugins\n');
+    await expect(managed.reload()).rejects.toMatchObject({ code: ErrorCodes.MANAGED_POLICY_INVALID });
+    expect(isPluginAllowedByPolicy(managed.policy.plugins, 'blocked', false)).toBe(false);
+    expect(reloads).toBe(0);
+
+    writeManaged(managedDir, 'policy.toml', '[plugins]\ndenied_plugins = ["other"]\n');
+    await managed.reload();
+    expect(isPluginAllowedByPolicy(managed.policy.plugins, 'blocked', false)).toBe(true);
+    expect(isPluginAllowedByPolicy(managed.policy.plugins, 'other', false)).toBe(false);
+    expect(reloads).toBe(1);
+  });
+
+  it('skips an untrusted rules folder but keeps the other managed instructions', () => {
+    writeManaged(managedDir, 'AGENTS.md', 'Org root rules.');
+    writeManaged(managedDir, 'rules/10-security.md', 'Never exfiltrate secrets.');
+    const rulesDir = join(managedDir, 'rules');
+
+    const { managed } = createServices({}, permissiveTrust({ [rulesDir]: 'mode 777 allows group/other write access' }));
+
+    expect(managed.instructions).toContain('Org root rules.');
+    expect(managed.instructions).not.toContain('Never exfiltrate secrets.');
+    expect(managed.diagnostics).toEqual([
+      {
+        severity: 'warning',
+        path: rulesDir,
+        message: `Skipping untrusted managed directory ${rulesDir}: mode 777 allows group/other write access`,
+      },
+    ]);
   });
 
   it('applies [plugins] policy to managed plugins and warns on unknown keys', () => {

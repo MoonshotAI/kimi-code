@@ -1,5 +1,4 @@
 import { Feature } from '#/features/feature';
-import { registerFeature } from '#/features/featureRegistry';
 
 import './configSection';
 import { IAgentPlanService } from './plan';
@@ -22,5 +21,3 @@ export class PlanFeature extends Feature {
     });
   }
 }
-
-registerFeature(PlanFeature);

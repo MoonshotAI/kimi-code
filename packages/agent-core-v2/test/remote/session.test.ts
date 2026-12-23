@@ -1,12 +1,16 @@
+import { once } from 'node:events';
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createConnection, createServer, type AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createRequire } from 'node:module';
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { isSshAskpassEnvironment, runSshAskpass, SSH_ASKPASS_PORT_ENV, SSH_ASKPASS_TOKEN_ENV } from '#/remote/askpass';
 import { ConnectionClosedError } from '#/remote/protocol/errors';
 import { RemoteSession } from '#/remote/client/remoteSession';
+import { createSshAskpass, type SshAskpass } from '#/remote/client/sshAskpass';
 import { TEST_VERSION } from './helpers/loopback';
 
 const require = createRequire(import.meta.url);
@@ -170,12 +174,157 @@ exec "$TEST_NODE" "$TEST_TSX" "$TEST_SERVER"
       expect(args).not.toContain('BatchMode=yes');
     } finally {
       await session?.dispose();
-      vi.unstubAllEnvs();
       await rm(binDir, { recursive: true, force: true });
     }
   });
 });
 
+
+describe('RemoteSession launchers that never become an executor', () => {
+  it('names the missing program when docker is not installed', async () => {
+    vi.stubEnv('PATH', join(tmpdir(), 'no-such-bin'));
+    await expect(RemoteSession.connect({ environmentId: 'example', launcher: { type: 'docker', container: 'web' } }))
+      .rejects.toMatchObject({
+        name: 'HandshakeError',
+        kind: 'executor-exit',
+        message: 'executor process exited before the handshake completed (code null, signal null): spawn docker ENOENT',
+      });
+  });
+
+  it.each([
+    ['repeats what the launcher printed', `process.stderr.write('waiting for approval\\n');`, 'initialize timed out after 700ms; executor stderr: waiting for approval'],
+    ['says only that time ran out when it printed nothing', '', 'initialize timed out after 700ms'],
+  ])('%s when the executor stays silent', async (_label, script, message) => {
+    await expect(RemoteSession.connect({
+      environmentId: 'example',
+      launcher: { type: 'command', program: process.execPath, args: ['-e', `${script} process.stdin.on('end', () => process.exit(0)).resume();`, 'exec-server'] },
+      initializeTimeoutMs: 700,
+    })).rejects.toMatchObject({ name: 'HandshakeError', kind: 'timeout', message });
+  });
+});
+
+describe('SSH askpass program', () => {
+  let printed: string;
+
+  beforeEach(() => {
+    printed = '';
+    vi.spyOn(process.stdout, 'write').mockImplementation(((chunk: string, done?: () => void) => {
+      printed += chunk;
+      done?.();
+      return true;
+    }) as typeof process.stdout.write);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  async function answeringServer(answer: string): Promise<{ readonly port: number; readonly requests: string[]; close(): Promise<void> }> {
+    const requests: string[] = [];
+    const server = createServer((socket) => {
+      socket.on('error', () => {});
+      socket.once('data', (chunk) => {
+        requests.push(chunk.toString('utf8'));
+        socket.end(answer);
+      });
+    });
+    await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+    return {
+      port: (server.address() as AddressInfo).port,
+      requests,
+      close: () => new Promise((resolve) => { server.close(() => { resolve(); }); }),
+    };
+  }
+
+  async function ask(port: number, request: string): Promise<string> {
+    const socket = createConnection({ host: '127.0.0.1', port });
+    let answer = '';
+    socket.on('data', (chunk) => { answer += chunk.toString('utf8'); });
+    socket.on('error', () => {});
+    socket.write(request);
+    await once(socket, 'close');
+    return answer;
+  }
+
+  it('prints the password ssh asked for and nothing to anyone without the token', async () => {
+    const askpass = await createSshAskpass({ password: 'päss "word"', command: ['/bin/kimi', 'ssh-askpass'] });
+    const wrapper = askpass.env['SSH_ASKPASS']!;
+    try {
+      expect(isSshAskpassEnvironment(askpass.env)).toBe(true);
+      expect(askpass.env['SSH_ASKPASS_REQUIRE']).toBe('force');
+      await expect(runSshAskpass(askpass.env)).resolves.toBe(0);
+      expect(printed).toBe('päss "word"\n');
+
+      printed = '';
+      await expect(runSshAskpass({ ...askpass.env, [SSH_ASKPASS_TOKEN_ENV]: 'guess' })).resolves.toBe(1);
+      const port = Number(askpass.env[SSH_ASKPASS_PORT_ENV]);
+      const answers = await Promise.all([
+        ask(port, `${JSON.stringify({ token: 'guess' })}\n`),
+        ask(port, `${JSON.stringify({})}\n`),
+        ask(port, 'password please\n'),
+        ask(port, 'x'.repeat(5_000)),
+      ]);
+      expect(answers).toEqual(['', '', '', '']);
+      expect(printed).toBe('');
+    } finally {
+      await askpass.close();
+    }
+    await expect(runSshAskpass(askpass.env)).resolves.toBe(1);
+    expect(printed).toBe('');
+    await expect(readFile(wrapper)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it.each([
+    ['text that is not JSON', 'sesame\n'],
+    ['a password that is not text', '{"value":42}\n'],
+    ['nothing at all', ''],
+    ['an endless answer', `{"value":"${'x'.repeat(70 * 1024)}"}\n`],
+  ])('fails without printing when the listener answers with %s', async (_label, answer) => {
+    const server = await answeringServer(answer);
+    try {
+      await expect(runSshAskpass({ [SSH_ASKPASS_PORT_ENV]: String(server.port), [SSH_ASKPASS_TOKEN_ENV]: 'token' })).resolves.toBe(1);
+      expect(server.requests).toEqual(['{"token":"token"}\n']);
+      expect(printed).toBe('');
+    } finally {
+      await server.close();
+    }
+  });
+
+  it.each([
+    [{}, false],
+    [{ [SSH_ASKPASS_PORT_ENV]: '1234' }, false],
+    [{ [SSH_ASKPASS_TOKEN_ENV]: 'token' }, false],
+    [{ [SSH_ASKPASS_PORT_ENV]: 'http', [SSH_ASKPASS_TOKEN_ENV]: 'token' }, true],
+    [{ [SSH_ASKPASS_PORT_ENV]: '0', [SSH_ASKPASS_TOKEN_ENV]: 'token' }, true],
+    [{ [SSH_ASKPASS_PORT_ENV]: '65536', [SSH_ASKPASS_TOKEN_ENV]: 'token' }, true],
+    [{ [SSH_ASKPASS_PORT_ENV]: '1234', [SSH_ASKPASS_TOKEN_ENV]: '' }, true],
+  ])('gives up without printing for the environment %j', async (env, startsAsAskpass) => {
+    expect(isSshAskpassEnvironment(env)).toBe(startsAsAskpass);
+    await expect(runSshAskpass(env)).resolves.toBe(1);
+    expect(printed).toBe('');
+  });
+});
+
+describe('SSH askpass helper', () => {
+  async function createAskpassOnWindows(command: readonly [string, ...string[]]): Promise<SshAskpass> {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+    try {
+      return await createSshAskpass({ password: 'example-password', command });
+    } finally {
+      Object.defineProperty(process, 'platform', platform);
+    }
+  }
+
+  it('points SSH_ASKPASS at the executable itself on Windows instead of writing a POSIX wrapper', async () => {
+    const askpass = await createAskpassOnWindows(['C:\\tools\\kimi.exe', 'ssh-askpass']);
+    try {
+      expect(askpass.env['SSH_ASKPASS']).toBe('C:\\tools\\kimi.exe');
+    } finally {
+      await askpass.close();
+    }
+  });
+});
 
 describe.skipIf(process.platform === 'win32')('SSH platform detection before executor launch', () => {
   let binDir: string;
@@ -213,7 +362,6 @@ if (mode === 'timeout') {
   });
 
   afterEach(async () => {
-    vi.unstubAllEnvs();
     await rm(binDir, { recursive: true, force: true });
   });
 

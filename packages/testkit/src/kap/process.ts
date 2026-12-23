@@ -3,6 +3,7 @@ import { kimiCliCommand, kimiCliEnv, kimiServiceStubs } from '#/fixtures/cli';
 import type { TestHome } from '#/fixtures/home';
 import type { FetchStub } from '#/fixtures/network';
 import { TestProcess, type NodeCommand, type ProcessExit } from '#/fixtures/process';
+import { childProcessTree, stopLeftoverProcesses, type ProcessEntry } from '#/fixtures/process-tree';
 import { TIMEOUTS } from '#/fixtures/timeouts';
 import { KapClient } from '#/kap/client';
 import type { KapFrame } from '#/kap/frames';
@@ -15,7 +16,13 @@ export interface StartKapProcessOptions {
   readonly onFrame?: (frame: KapFrame) => void;
 }
 
+export interface CloseKapProcessOptions {
+  readonly keepsRunning?: readonly number[];
+}
+
 export type KapStopMode = 'close' | 'crash';
+
+const LEFTOVER_AFTER_KILL_MS = 1_000;
 
 interface ReadyLine {
   readonly origin: string;
@@ -51,8 +58,8 @@ export class KapProcess extends KapClient {
     return this.running.child.describe();
   }
 
-  close(): Promise<void> {
-    this.running.stopping ??= this.stop('close');
+  close(options: CloseKapProcessOptions = {}): Promise<void> {
+    this.running.stopping ??= this.stop('close', options.keepsRunning);
     return this.running.stopping;
   }
 
@@ -73,20 +80,28 @@ export class KapProcess extends KapClient {
     Object.assign(this.running, { child, ready, stopping: undefined });
   }
 
-  private async stop(mode: KapStopMode): Promise<void> {
+  private async stop(mode: KapStopMode, keepsRunning: readonly number[] = []): Promise<void> {
     const child = this.running.child;
     const exitedEarly = child.exited;
+    let started: readonly ProcessEntry[] = [];
     try {
+      if (mode === 'close' && !exitedEarly) {
+        started = (await childProcessTree(child.pid)).filter((entry) => !staysOpen(entry, child.pid, keepsRunning));
+      }
       const exit = mode === 'crash' ? await child.forceKill() : await this.shutdown(child);
       await this.closeSockets();
       const blocked = await child.networkViolations();
       if (blocked.length > 0) throw new TestkitError(`The KAP server tried to reach non-loopback addresses: ${blocked.join(', ')}`);
       const expected = mode === 'crash' ? killedByTest(exit) : exit.code === 0;
       if (exitedEarly || !expected) throw new TestkitError(`The KAP server ended unexpectedly while the test asked it to ${mode}`);
+      const left = await stopLeftoverProcesses(started);
+      if (left !== undefined) throw new TestkitError(`The KAP server exited but left processes it had started still running: ${left}`);
     } catch (cause) {
       await child.forceKill();
       await this.closeSockets();
-      throw new TestkitError(`Could not ${mode} the KAP server\n${child.describe()}`, { cause });
+      const left = await stopLeftoverProcesses(started, { timeoutMs: LEFTOVER_AFTER_KILL_MS }).catch((error: unknown) => `they could not be listed (${String(error)})`);
+      const running = left === undefined ? '' : `\nProcesses it had started were still running after it was killed: ${left}`;
+      throw new TestkitError(`Could not ${mode} the KAP server\n${child.describe()}${running}`, { cause });
     }
   }
 
@@ -125,6 +140,11 @@ async function launch(options: StartKapProcessOptions, port: string): Promise<{ 
     await child.forceKill();
     throw new TestkitError(`The KAP server failed to start\n${child.describe()}`, { cause });
   }
+}
+
+function staysOpen(entry: ProcessEntry, server: number | undefined, keepsRunning: readonly number[]): boolean {
+  const consoleSharedWithKeptCommands = keepsRunning.length > 0 && process.platform === 'win32' && entry.parent === server && /\\conhost\.exe\b/i.test(entry.command);
+  return consoleSharedWithKeptCommands || keepsRunning.includes(entry.group ?? entry.pid);
 }
 
 function killedByTest(exit: ProcessExit): boolean {

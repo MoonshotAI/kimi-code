@@ -38,6 +38,10 @@ async function exitedPid(): Promise<number> {
 }
 
 describe('processStampAlive', () => {
+  it.runIf(process.platform === 'win32')('keeps a live Windows owner with an empty liveness token', () => {
+    expect(processStampAlive({ pid: process.pid, startedAt: Date.now(), liveness: '' })).toBe(true);
+  });
+
   it('keeps an owner that recorded the lock after its process started', async () => {
     const pid = await startLiveChild();
 

@@ -1,23 +1,25 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, h, nextTick, type App } from 'vue';
-import { STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
-import { resetClientApi, resetKimiClientDeps } from '@moonshot-ai/app-client/client';
+import { STORAGE_KEYS } from '../../src/renderer/core/lib';
+import { resetClientApi, resetKimiClientDeps } from '../../src/renderer/client/client';
+import { createFakeKimiWebApi } from '../../src/renderer/client/testing';
 
-vi.mock('@moonshot-ai/app-markdown', () => ({
+vi.mock('../../src/renderer/markdown', () => ({
   Markdown: defineComponent({ render: () => h('div') }),
   HistoryImageCacheKey: Symbol('HistoryImageCache'),
   createHistoryImageCache: () => ({}),
 }));
 
 let app: App | null = null;
+let stopClient: () => void = () => {};
 
 afterEach(() => {
+  stopClient();
   app?.unmount();
   app = null;
   document.body.innerHTML = '';
   localStorage.clear();
-  vi.unstubAllGlobals();
   resetClientApi();
   resetKimiClientDeps();
 });
@@ -32,16 +34,17 @@ describe('BrowserTabTitleSetting placement and interactions', () => {
       onUpdateStatus: () => () => {},
       getUpdateStatus: async () => ({ state: 'idle' }),
     });
-    const { IconResolverKey } = await import('@moonshot-ai/app-ui');
-    const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
-    const { initClientApi, setKimiClientDeps } = await import('@moonshot-ai/app-client/client');
-    const { clientPinia } = await import('@moonshot-ai/app-client/stores');
-    const { default: i18n } = await import('../../src/renderer/i18n');
+    const { IconResolverKey } = await import('../../src/renderer/ui');
+    const { KimiI18nKey } = await import('../../src/renderer/i18n');
+    const { initClientApi, setKimiClientDeps, startKimiClient } = await import('../../src/renderer/client/client');
+    const { clientPinia } = await import('../../src/renderer/client/stores');
+    const { default: i18n } = await import('../../src/renderer/locale');
     const { default: SettingsDialog } = await import(
       '../../src/renderer/components/settings/SettingsDialog.vue'
     );
-    initClientApi({} as never);
+    initClientApi(createFakeKimiWebApi());
     setKimiClientDeps({ t: (key: string) => key } as never);
+    stopClient = startKimiClient();
 
     const host = document.createElement('div');
     document.body.append(host);
@@ -67,17 +70,18 @@ describe('BrowserTabTitleSetting placement and interactions', () => {
 
   it('renders under General -> Appearance in browser pages and updates preview + localStorage on toggle/reorder', async () => {
     vi.stubGlobal('kimiDesktop', undefined);
-    const { IconResolverKey } = await import('@moonshot-ai/app-ui');
-    const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
-    const { initClientApi, setKimiClientDeps } = await import('@moonshot-ai/app-client/client');
-    const { useBrowserTabTitle } = await import('@moonshot-ai/app-client/composables');
-    const { clientPinia } = await import('@moonshot-ai/app-client/stores');
-    const { default: i18n } = await import('../../src/renderer/i18n');
+    const { IconResolverKey } = await import('../../src/renderer/ui');
+    const { KimiI18nKey } = await import('../../src/renderer/i18n');
+    const { initClientApi, setKimiClientDeps, startKimiClient } = await import('../../src/renderer/client/client');
+    const { useBrowserTabTitle } = await import('../../src/renderer/client/composables');
+    const { clientPinia } = await import('../../src/renderer/client/stores');
+    const { default: i18n } = await import('../../src/renderer/locale');
     const { default: SettingsDialog } = await import(
       '../../src/renderer/components/settings/SettingsDialog.vue'
     );
-    initClientApi({} as never);
+    initClientApi(createFakeKimiWebApi());
     setKimiClientDeps({ t: (key: string) => key } as never);
+    stopClient = startKimiClient();
     useBrowserTabTitle().reloadBrowserTabTitle();
 
     const host = document.createElement('div');

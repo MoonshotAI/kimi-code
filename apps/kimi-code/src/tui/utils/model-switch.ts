@@ -3,7 +3,7 @@ import {
   type KimiConfig,
   type ModelAlias,
   type ThinkingEffort,
-} from '@moonshot-ai/kimi-code-sdk';
+} from '@moonshot-ai/kimi-code-sdk/lite';
 
 import type { SlashCommandHost } from '../commands/dispatch';
 import { defaultThinkingEffortFor, modelDisplayName } from '../components/dialogs/model-selector';
@@ -141,12 +141,7 @@ export async function performModelSwitch(
   let persisted = false;
   if (saveDefault) {
     try {
-      persisted = await persistModelSelection(
-        host,
-        effectiveAlias,
-        effectiveEffort,
-        effectiveEffortChanged || persist === 'model-and-effort',
-      );
+      persisted = await persistModelSelection(host, effectiveAlias, effectiveEffort);
     } catch (error) {
       const msg = formatErrorMessage(error);
       host.showError(`Switched to ${displayName}, but failed to save default: ${msg}`);
@@ -179,25 +174,23 @@ async function persistModelSelection(
   host: SlashCommandHost,
   alias: string,
   effort: ThinkingEffort,
-  persistEffort: boolean,
 ): Promise<boolean> {
   const config = await host.harness.getConfig({ reload: true });
   const model = host.state.appState.availableModels[alias];
-  const full = thinkingEffortToConfig(
+  const thinking = thinkingEffortToConfig(
     effort,
     model === undefined ? undefined : effectiveModelForHost(host, model),
   );
-  const patch = persistEffort ? full : { enabled: full.enabled };
   if (
     config.defaultModel === alias &&
-    config.thinking?.enabled === patch.enabled &&
-    (!persistEffort || config.thinking?.effort === patch.effort)
+    config.thinking?.enabled === thinking.enabled &&
+    (thinking.effort === undefined || config.thinking?.effort === thinking.effort)
   ) {
     return false;
   }
   await host.harness.setConfig({
     defaultModel: alias,
-    thinking: patch,
+    thinking,
   });
   return true;
 }
