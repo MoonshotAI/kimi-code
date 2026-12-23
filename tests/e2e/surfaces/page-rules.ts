@@ -128,6 +128,10 @@ function movedByItself(before: PageSample, after: PageSample): string | undefine
   return Math.abs(least) > JUMP ? `the user was reading earlier messages, and they moved by ${least} px by themselves` : undefined;
 }
 
+function wheelsLater(events: readonly PictureEvent[], index: number, sample: PageSample, direction: number): boolean {
+  return events.slice(index + 1).some((later) => !('withdrawn' in later) && later.document === sample.document && later.at - sample.at < LATE_MS && (later.wheeled - sample.wheeled) * direction > 0);
+}
+
 function overscrolled(from: PageSample, sample: PageSample): string | undefined {
   const wheeled = sample.wheeled - from.wheeled;
   if (wheeled === 0 || sample.size !== from.size) return undefined;
@@ -329,7 +333,7 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
       }
     }
     const before = state.last;
-    if (!sample.settled && sample.placed && !sample.covered && state.following && before !== undefined && before.inputs === sample.inputs && before.wheeled === sample.wheeled && allActs(before) === allActs(sample)) report('jump', jumped(before, sample));
+    if (!sample.settled && sample.placed && !sample.covered && state.following && before !== undefined && before.inputs === sample.inputs && before.wheeled === sample.wheeled && allActs(before) === allActs(sample) && !wheelsLater(events, index, sample, sample.scrollTop - before.scrollTop)) report('jump', jumped(before, sample));
     if (!sample.settled || sample.covered) continue;
 
     const shown = sample.rows.some((row) => row.content);
@@ -447,7 +451,7 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
     if (last !== undefined && last.wheeled !== sample.wheeled) current.wheel = { from: current.wheel?.from ?? last, at: sample.at };
     if (current.wheel !== undefined && last !== undefined) {
       const beyond = sameArea(last, sample) ? overscrolled(current.wheel.from, sample) : undefined;
-      const more = beyond !== undefined && events.slice(index + 1).some((later) => !('withdrawn' in later) && later.document === sample.document && later.at - sample.at < LATE_MS && (later.wheeled - sample.wheeled) * (sample.wheeled - current.wheel!.from.wheeled) > 0);
+      const more = beyond !== undefined && wheelsLater(events, index, sample, sample.wheeled - current.wheel.from.wheeled);
       if (!more) report('jump', beyond);
       if ((beyond !== undefined && !more) || !sameArea(last, sample)) current.wheel = undefined;
     }
