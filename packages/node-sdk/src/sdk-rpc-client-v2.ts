@@ -1824,10 +1824,11 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       environmentCwd: input.environmentCwd,
       mainAgentBinding:
         (input.environmentId !== undefined && input.environmentId !== 'local') ||
+        input.agentProfile !== undefined ||
         input.model !== undefined ||
         input.thinking !== undefined
           ? {
-              profile: DEFAULT_AGENT_PROFILE_NAME,
+              profile: input.agentProfile ?? DEFAULT_AGENT_PROFILE_NAME,
               model: input.model,
               thinking: input.thinking,
             }
@@ -2327,6 +2328,8 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
         });
       }
       return result;
+    } catch (error) {
+      throw isError2(error) && isKimiErrorCode(error.code) ? restateEngineError(error) : error;
     } finally {
       lease.release();
     }

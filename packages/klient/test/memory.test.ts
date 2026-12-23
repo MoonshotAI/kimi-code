@@ -27,6 +27,7 @@ defineKlientConformance('memory', async () => {
     app,
     call: dispatcher.call,
     stream: dispatcher.stream,
+    listen: dispatcher.listen,
     cleanup: async () => {
       await klient.close();
       app.dispose();
