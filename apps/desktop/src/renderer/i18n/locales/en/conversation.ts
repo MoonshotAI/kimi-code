@@ -37,6 +37,8 @@ export default {
   undo: 'Undo',
   undoTooltip: 'Undo message',
   undoConfirm: 'This removes this message and all later messages from the conversation context, and puts this message’s text back into the composer. File and code changes are not affected.',
+  undoConfirmOverwriteDraft: 'You have an unsent draft in the composer. Continuing will replace it with this message (your draft will be saved to input history and can be recalled with ↑).',
+  undoOverwriteAction: 'Undo and replace draft',
   undone: 'Undone — the message is back in the composer',
   forkFromHere: 'Fork from here',
   turnInterrupted: 'Manually stopped',

@@ -1407,6 +1407,13 @@ onMounted(restoreAfterFirst);
 watch(firstPrompts, restoreAfterFirst, { flush: 'post' });
 watch(firstPrompt, restoreAfterFirst, { flush: 'post' });
 
+function getUnsentDraft(): { text: string; snapshot?: ComposerDocumentSnapshot } | null {
+  if (isEmpty()) return null;
+  return {
+    text: text.value,
+    snapshot: editor?.getSnapshot() ?? loadRestorableDraftSnapshot(scopeId.value) ?? undefined,
+  };
+}
 function rememberInHistory(text: string, snapshot?: ComposerDocumentSnapshot): void {
   history.push(text, snapshot);
 }
@@ -1419,7 +1426,7 @@ function fillDraft(value: string, mode: 'replace' | 'append' = 'replace'): void 
   loadForEdit(next);
 }
 
-defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScreenshotAnnotation, insertPathMention, addFiles, loadAttachmentsForEdit, restoreDraftEntries, focus, openModelMenu: (targetSid?: string) => { toolbar.value?.openModelMenu(targetSid); }, closeOverlays, anyPopupOpen, isEmpty, clearAfterDispatch });
+defineExpose({ loadForEdit, fillDraft, getUnsentDraft, rememberInHistory, insertQuote, insertScreenshotAnnotation, insertPathMention, addFiles, loadAttachmentsForEdit, restoreDraftEntries, focus, openModelMenu: (targetSid?: string) => { toolbar.value?.openModelMenu(targetSid); }, closeOverlays, anyPopupOpen, isEmpty, clearAfterDispatch });
 
 function onAddFiles(): void {
   if (isMobile.value && document.activeElement instanceof HTMLElement) {
