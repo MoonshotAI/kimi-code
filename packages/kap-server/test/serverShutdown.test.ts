@@ -1,3 +1,7 @@
+import { IFileSystemStorageService } from '@moonshot-ai/agent-core-v2';
+import { ISessionLockService } from '@moonshot-ai/agent-core-v2/persistence/interface/sessionLock';
+import { AGENT_WIRE_RECORD_KEY } from '@moonshot-ai/agent-core-v2/wire/record';
+import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { held, say } from '@moonshot-ai/testkit/model';
 import { kapFixtures, type KapFixtures } from '@moonshot-ai/testkit/vitest';
 import { expect, test as base, vi } from 'vitest';
@@ -49,4 +53,34 @@ test('stops at once when asked without a condition, even while a turn is running
     expect(await listLiveServerInstances(kap.home.dataDir)).toEqual([]);
   });
   await expect(kap.session(session.id)).rejects.toThrow('fetch failed');
+});
+
+test('leaves a session writable for the next server in the same process when it closes in the middle of saving a turn', async ({ kap, model }) => {
+  model.lane('main').script(say('First reply.'), say('Second reply.'));
+  const session = await kap.createSession();
+  const { accessor } = kap.server.core;
+  const storage = accessor.get(IFileSystemStorageService);
+  const locks = accessor.get(ISessionLockService);
+  const append = storage.append.bind(storage);
+  const saving = deferred();
+  const disk = deferred();
+  vi.spyOn(storage, 'append').mockImplementation(async (scope, key, data, options) => {
+    if (key === AGENT_WIRE_RECORD_KEY) {
+      saving.resolve();
+      await disk.promise;
+    }
+    await append(scope, key, data, options);
+  });
+  await kap.prompt(session.id, 'First question.');
+  await saving.promise;
+
+  const restarted = kap.restart();
+  await vi.waitFor(() => {
+    expect(locks.held(session.id)).toBe(false);
+  });
+  disk.resolve();
+  await restarted;
+
+  await kap.prompt(session.id, 'Second question.');
+  expect((await kap.waitIdle(session.id)).last_turn_outcome).toBe('completed');
 });
