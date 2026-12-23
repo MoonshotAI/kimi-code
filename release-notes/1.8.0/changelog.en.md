@@ -1,18 +1,18 @@
 ### Features
 
 - Add quota reset cards in Settings > Account to view, redeem, and check history.
-- Turn pasted links into editable titled cards with site icons in the composer.
-- Configure per-model output limits, thinking effort, and multimodal input via model settings.
+- Turn pasted links into site-icon title cards with editable text and URL.
+- Click the gear next to a model to configure output tokens, thinking, and multimodal input.
 
 ### Polish
 
-- Experimental: Enable tool approval review in Settings > Lab to review tool calls.
-- Configure candidate models, effort levels, and selection rules under Settings > Subagents.
-- Install custom plugins from Git repository URLs or monorepo subdirectories.
-- Show the goal, skill, or subagent task on approval cards.
+- Polish custom provider settings: delete individually with restore, and sync API key changes.
+- Polish the mobile web UI and interactions for remote control.
+- Configure multiple candidate models, thinking effort, and rules in Settings > Subagents.
+- Install custom plugins from Git repositories or monorepo subdirectories.
 
 ### Bug Fixes
 
-- Fix lost latest instructions when reopening or forking compacted sessions after interrupted tool calls.
-- Fix withdrawn messages still reaching the model right after being sent.
+- Fix losing the latest instruction after reopening or forking a session interrupted during compaction.
+- Fix retracted messages sent immediately being sent to the model anyway.
 - Make various refinements and fix known issues.
