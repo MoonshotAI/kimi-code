@@ -10,7 +10,7 @@ import {
   OPEN_PLATFORMS,
   OpenPlatformApiError,
   type ManagedKimiConfigShape,
-} from '../src/open-platform';
+} from '#/features/providerCatalog/config/open-platform';
 
 function makeModelsResponse(): Response {
   return new Response(
@@ -139,7 +139,7 @@ describe('filterModelsByPrefix', () => {
   });
 
   it('returns all models when allowedPrefixes is absent', () => {
-    const platform: import('../src/open-platform').OpenPlatformDefinition = {
+    const platform: import('#/features/providerCatalog/config/open-platform').OpenPlatformDefinition = {
       id: 'custom',
       name: 'Custom',
       baseUrl: 'https://example.com/v1',

@@ -1,4 +1,10 @@
 import {
+  KIMI_CODE_PROVIDER_NAME,
+  resolveKimiCodeRuntimeAuth,
+  type ManagedKimiOAuthRef,
+  isManagedKimiCodeBaseUrl,
+} from '@moonshot-ai/kimi-code-account';
+import {
   applyCustomRegistryProvider,
   declaredUpgradeTarget,
   fetchCustomRegistry,
@@ -10,19 +16,12 @@ import {
   resolveProviderRegistryApiKey,
 } from './custom-registry';
 import {
-  KIMI_CODE_PROVIDER_NAME,
-  resolveKimiCodeRuntimeAuth,
-  type ManagedKimiOAuthRef,
-} from './managed-kimi-code';
-import {
   applyManagedApiKeyProviderModels,
-  applyManagedKimiCodeConfig,
   fetchManagedKimiCodeModels,
   KIMI_CODE_PLATFORM_ID,
   type ManagedKimiConfigShape,
   type ManagedKimiModelAlias,
 } from './managedModels';
-import { isManagedKimiCodeBaseUrl } from './managed-usage';
 import {
   applyOpenPlatformConfig,
   fetchOpenPlatformModels,
@@ -36,7 +35,21 @@ import {
   credentialConflictMessage,
   nonEmptyString,
 } from './provider-credential';
-import { isRecord } from './utils';
+import { isPlainObject as isRecord } from '#/app/config/configPure';
+
+import {
+  clampDanglingDefault,
+  collectModelIdsForAliases,
+  countModelChanges,
+  providerAliasKeys,
+  providerConfigEqual,
+  providerModelsEqual,
+  providerRefreshAliasKeys,
+  readModel,
+  reconcileManagedModels,
+  reconcileProviderAliases,
+  restoreDefaultSelection,
+} from './modelSelection';
 
 export interface RefreshProviderHost {
   getConfig(): Promise<ManagedKimiConfigShape>;
@@ -118,174 +131,6 @@ function readProvider(
   return provider as ProviderView;
 }
 
-function readModel(
-  config: ManagedKimiConfigShape,
-  alias: string,
-): ManagedKimiModelAlias | undefined {
-  const model = config.models?.[alias];
-  if (model === undefined) return undefined;
-  return model as ManagedKimiModelAlias;
-}
-
-function collectModelIdsForAliases(
-  config: ManagedKimiConfigShape,
-  aliasKeys: ReadonlySet<string>,
-): Set<string> {
-  const ids = new Set<string>();
-  for (const aliasKey of aliasKeys) {
-    const alias = readModel(config, aliasKey);
-    if (alias !== undefined && alias.model.length > 0) {
-      ids.add(alias.model);
-    }
-  }
-  return ids;
-}
-
-function providerAliasKeys(config: ManagedKimiConfigShape, providerId: string): Set<string> {
-  const keys = new Set<string>();
-  for (const [alias, raw] of Object.entries(config.models ?? {})) {
-    if ((raw as ManagedKimiModelAlias).provider === providerId) keys.add(alias);
-  }
-  return keys;
-}
-
-function generatedProviderAliasKeys(
-  config: ManagedKimiConfigShape,
-  providerId: string,
-  aliasPrefix: string,
-): Set<string> {
-  const keys = new Set<string>();
-  for (const [alias, raw] of Object.entries(config.models ?? {})) {
-    const model = raw as ManagedKimiModelAlias;
-    if (model.provider === providerId && alias.startsWith(aliasPrefix)) {
-      keys.add(alias);
-    }
-  }
-  return keys;
-}
-
-function computeChanges(oldIds: Set<string>, newIds: Set<string>): { added: number; removed: number } {
-  let added = 0;
-  for (const id of newIds) {
-    if (!oldIds.has(id)) added++;
-  }
-  let removed = 0;
-  for (const id of oldIds) {
-    if (!newIds.has(id)) removed++;
-  }
-  return { added, removed };
-}
-
-interface ProviderModelSnapshot {
-  readonly alias: string;
-  readonly model: ManagedKimiModelAlias;
-}
-
-function sortKeysDeep(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(sortKeysDeep);
-  if (!isRecord(value)) return value;
-  return Object.fromEntries(
-    Object.keys(value)
-      .toSorted()
-      .map((key) => [key, sortKeysDeep(value[key])]),
-  );
-}
-
-function providerModelSnapshot(
-  config: ManagedKimiConfigShape,
-  providerId: string,
-  aliasKeys: ReadonlySet<string>,
-): string {
-  const snapshots: ProviderModelSnapshot[] = [];
-  for (const alias of aliasKeys) {
-    const model = readModel(config, alias);
-    if (model === undefined || model.provider !== providerId) continue;
-    snapshots.push({
-      alias,
-      model: {
-        ...model,
-        capabilities: model.capabilities === undefined ? undefined : model.capabilities.toSorted(),
-      },
-    });
-  }
-  snapshots.sort((a, b) => a.alias.localeCompare(b.alias));
-  return JSON.stringify(sortKeysDeep({ defaultModel: config.defaultModel ?? null, models: snapshots }));
-}
-
-function providerModelsEqual(
-  config: ManagedKimiConfigShape,
-  nextConfig: ManagedKimiConfigShape,
-  providerId: string,
-  aliasKeys: ReadonlySet<string>,
-): boolean {
-  return (
-    providerModelSnapshot(config, providerId, aliasKeys) ===
-    providerModelSnapshot(nextConfig, providerId, aliasKeys)
-  );
-}
-
-function providerConfigSnapshot(config: ManagedKimiConfigShape, providerId: string): string {
-  return JSON.stringify(sortKeysDeep(config.providers[providerId] ?? null));
-}
-
-function providerConfigEqual(
-  config: ManagedKimiConfigShape,
-  nextConfig: ManagedKimiConfigShape,
-  providerId: string,
-): boolean {
-  return providerConfigSnapshot(config, providerId) === providerConfigSnapshot(nextConfig, providerId);
-}
-
-function providerRefreshAliasKeys(
-  config: ManagedKimiConfigShape,
-  nextConfig: ManagedKimiConfigShape,
-  providerId: string,
-  aliasPrefix: string,
-): Set<string> {
-  const keys = generatedProviderAliasKeys(config, providerId, aliasPrefix);
-  for (const key of providerAliasKeys(nextConfig, providerId)) keys.add(key);
-  return keys;
-}
-
-function preserveUserProviderAliases(
-  config: ManagedKimiConfigShape,
-  providerId: string,
-  refreshedAliasKeys: ReadonlySet<string>,
-): Record<string, ManagedKimiModelAlias> {
-  const preserved: Record<string, ManagedKimiModelAlias> = {};
-  for (const [alias, raw] of Object.entries(config.models ?? {})) {
-    const model = raw as ManagedKimiModelAlias;
-    if (model.provider !== providerId || refreshedAliasKeys.has(alias)) continue;
-    preserved[alias] = structuredClone(model);
-  }
-  return preserved;
-}
-
-function restoreProviderAliases(
-  config: ManagedKimiConfigShape,
-  aliases: Record<string, ManagedKimiModelAlias>,
-): void {
-  if (Object.keys(aliases).length === 0) return;
-  config.models = {
-    ...config.models,
-    ...aliases,
-  };
-}
-
-function restoreDefaultSelection(
-  config: ManagedKimiConfigShape,
-  defaultModel: string | undefined,
-  defaultEnabled: boolean | undefined,
-): void {
-  if (defaultModel === undefined || readModel(config, defaultModel) === undefined) return;
-  config.defaultModel = defaultModel;
-  const capabilities = readModel(config, defaultModel)?.capabilities ?? [];
-  const enabled = capabilities.includes('always_thinking') ? true : defaultEnabled;
-  if (enabled !== undefined) {
-    config.thinking = { ...config.thinking, enabled };
-  }
-}
-
 async function rebaseSelectionAfterFetch(
   host: RefreshProviderHost,
   config: ManagedKimiConfigShape,
@@ -307,13 +152,6 @@ function followRetiredDefault(
   }
   restoreDefaultSelection(next, to, previous.thinking?.enabled);
   return { from, to, fromModel };
-}
-
-function clampDanglingDefault(config: ManagedKimiConfigShape): void {
-  if (config.defaultModel !== undefined && readModel(config, config.defaultModel) === undefined) {
-    config.defaultModel = undefined;
-    config.thinking = undefined;
-  }
 }
 
 function clearDefaultThinkingWhenDefaultRemoved(
@@ -359,6 +197,30 @@ export async function refreshProviderModels(
 
   let config = await host.getConfig();
 
+  async function persistProvider(
+    providerId: string,
+    providerName: string,
+    next: ManagedKimiConfigShape,
+    refreshedAliasKeys: ReadonlySet<string>,
+    selection?: Pick<ManagedKimiConfigShape, 'defaultProvider'>,
+  ): Promise<void> {
+    clearDefaultThinkingWhenDefaultRemoved(next, config.defaultModel);
+    if (providerModelsEqual(config, next, providerId, refreshedAliasKeys, 'sorted')) {
+      unchanged.push(providerId);
+      return;
+    }
+    const { added, removed } = countModelChanges(config, next, refreshedAliasKeys);
+    await host.removeProvider(providerId);
+    config = await host.setConfig({
+      providers: next.providers,
+      models: next.models,
+      defaultModel: next.defaultModel,
+      thinking: next.thinking,
+      ...selection,
+    });
+    changed.push({ providerId, providerName, added, removed });
+  }
+
   const managedProvider = readProvider(config, KIMI_CODE_PROVIDER_NAME);
   const managedWanted = targetId === undefined || targetId === KIMI_CODE_PROVIDER_NAME;
   if (
@@ -383,49 +245,8 @@ export async function refreshProviderModels(
       });
       if (models.length > 0) {
         config = await rebaseSelectionAfterFetch(host, config);
-        const next = structuredClone(config);
-        applyManagedKimiCodeConfig(next, {
-          models,
-          baseUrl: auth.baseUrl,
-          oauthKey: auth.oauthRef.key,
-          oauthHost: auth.oauthRef.oauthHost,
-          preserveDefaultModel: true,
-        });
-        const refreshedAliasKeys = providerRefreshAliasKeys(
-          config,
-          next,
-          KIMI_CODE_PROVIDER_NAME,
-          `${KIMI_CODE_PLATFORM_ID}/`,
-        );
-        restoreProviderAliases(
-          next,
-          preserveUserProviderAliases(config, KIMI_CODE_PROVIDER_NAME, refreshedAliasKeys),
-        );
-        restoreDefaultSelection(next, config.defaultModel, config.thinking?.enabled);
-        clampDanglingDefault(next);
-        clearDefaultThinkingWhenDefaultRemoved(next, config.defaultModel);
-
-        if (providerModelsEqual(config, next, KIMI_CODE_PROVIDER_NAME, refreshedAliasKeys)) {
-          unchanged.push(KIMI_CODE_PROVIDER_NAME);
-        } else {
-          const { added, removed } = computeChanges(
-            collectModelIdsForAliases(config, refreshedAliasKeys),
-            collectModelIdsForAliases(next, refreshedAliasKeys),
-          );
-          await host.removeProvider(KIMI_CODE_PROVIDER_NAME);
-          config = await host.setConfig({
-            providers: next.providers,
-            models: next.models,
-            defaultModel: next.defaultModel,
-            thinking: next.thinking,
-          });
-          changed.push({
-            providerId: KIMI_CODE_PROVIDER_NAME,
-            providerName: 'Kimi Code',
-            added,
-            removed,
-          });
-        }
+        const { next, refreshedAliasKeys } = reconcileManagedModels(config, models, auth);
+        await persistProvider(KIMI_CODE_PROVIDER_NAME, 'Kimi Code', next, refreshedAliasKeys);
       }
     } catch (error) {
       failed.push({
@@ -472,38 +293,10 @@ export async function refreshProviderModels(
         thinking: false,
         credential: declared.kind === 'env' ? { apiKeyEnv: declared.apiKeyEnv } : { apiKey },
       });
-      const refreshedAliasKeys = providerRefreshAliasKeys(
-        config,
-        next,
-        providerId,
-        `${providerId}/`,
-      );
-      restoreProviderAliases(next, preserveUserProviderAliases(config, providerId, refreshedAliasKeys));
+      const refreshedAliasKeys = reconcileProviderAliases(config, next, providerId, `${providerId}/`);
       restoreDefaultSelection(next, config.defaultModel, config.thinking?.enabled);
       clampDanglingDefault(next);
-      clearDefaultThinkingWhenDefaultRemoved(next, config.defaultModel);
-
-      if (providerModelsEqual(config, next, providerId, refreshedAliasKeys)) {
-        unchanged.push(providerId);
-      } else {
-        const { added, removed } = computeChanges(
-          collectModelIdsForAliases(config, refreshedAliasKeys),
-          collectModelIdsForAliases(next, refreshedAliasKeys),
-        );
-        await host.removeProvider(providerId);
-        config = await host.setConfig({
-          providers: next.providers,
-          models: next.models,
-          defaultModel: next.defaultModel,
-          thinking: next.thinking,
-        });
-        changed.push({
-          providerId,
-          providerName: platform.name,
-          added,
-          removed,
-        });
-      }
+      await persistProvider(providerId, platform.name, next, refreshedAliasKeys);
     } catch (error) {
       failed.push({
         provider: providerId,
@@ -544,37 +337,12 @@ export async function refreshProviderModels(
         providerId === KIMI_CODE_PROVIDER_NAME ? `${KIMI_CODE_PLATFORM_ID}/` : `${providerId}/`;
       const next = structuredClone(config);
       applyManagedApiKeyProviderModels(next, providerId, models, aliasPrefix);
-      const refreshedAliasKeys = providerRefreshAliasKeys(config, next, providerId, aliasPrefix);
-      restoreProviderAliases(
-        next,
-        preserveUserProviderAliases(config, providerId, refreshedAliasKeys),
-      );
+      const refreshedAliasKeys = reconcileProviderAliases(config, next, providerId, aliasPrefix);
       restoreDefaultSelection(next, config.defaultModel, config.thinking?.enabled);
       clampDanglingDefault(next);
-      clearDefaultThinkingWhenDefaultRemoved(next, config.defaultModel);
-
-      if (providerModelsEqual(config, next, providerId, refreshedAliasKeys)) {
-        unchanged.push(providerId);
-      } else {
-        const { added, removed } = computeChanges(
-          collectModelIdsForAliases(config, refreshedAliasKeys),
-          collectModelIdsForAliases(next, refreshedAliasKeys),
-        );
-        await host.removeProvider(providerId);
-        config = await host.setConfig({
-          providers: next.providers,
-          models: next.models,
-          defaultModel: next.defaultModel,
-          thinking: next.thinking,
-          defaultProvider: next['defaultProvider'],
-        });
-        changed.push({
-          providerId,
-          providerName: providerId,
-          added,
-          removed,
-        });
-      }
+      await persistProvider(providerId, providerId, next, refreshedAliasKeys, {
+        defaultProvider: next['defaultProvider'],
+      });
     } catch (error) {
       failed.push({
         provider: providerId,
@@ -672,26 +440,18 @@ export async function refreshProviderModels(
           });
           continue;
         }
-        const refreshedAliasKeys = providerRefreshAliasKeys(config, next, providerId, `${providerId}/`);
-        if (existed) {
-          restoreProviderAliases(next, preserveUserProviderAliases(config, providerId, refreshedAliasKeys));
-        }
+        const refreshedAliasKeys = existed
+          ? reconcileProviderAliases(config, next, providerId, `${providerId}/`)
+          : providerRefreshAliasKeys(config, next, providerId, `${providerId}/`);
 
-        if (
-          existed &&
-          providerModelsEqual(config, next, providerId, refreshedAliasKeys) &&
-          providerConfigEqual(config, next, providerId)
-        ) {
+        if (existed && providerModelsEqual(config, next, providerId, refreshedAliasKeys, 'sorted')) {
           unchanged.push(providerId);
-        } else if (existed && providerModelsEqual(config, next, providerId, refreshedAliasKeys)) {
-          unchanged.push(providerId);
-          providersToRemoveBeforeSet.add(providerId);
-          hasUnreportedConfigChange = true;
+          if (!providerConfigEqual(config, next, providerId)) {
+            providersToRemoveBeforeSet.add(providerId);
+            hasUnreportedConfigChange = true;
+          }
         } else {
-          const { added, removed } = computeChanges(
-            collectModelIdsForAliases(config, refreshedAliasKeys),
-            collectModelIdsForAliases(next, refreshedAliasKeys),
-          );
+          const { added, removed } = countModelChanges(config, next, refreshedAliasKeys);
           changedProviders.push({
             providerId,
             providerName: entry.name || providerId,

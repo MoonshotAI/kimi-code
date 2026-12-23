@@ -114,17 +114,6 @@ export {
   resolveKimiCodeOAuthRef,
   resolveKimiCodeRuntimeAuth,
 } from './managed-kimi-code';
-export {
-  applyManagedApiKeyProviderModels,
-  applyManagedKimiCodeLogoutConfig,
-  applyManagedKimiCodeConfig,
-  clearManagedKimiCodeConfig,
-  fetchManagedKimiCodeModels,
-  KIMI_CODE_PLATFORM_ID,
-  ManagedKimiCodeModelsAuthError,
-  provisionManagedKimiCodeConfig,
-  toManagedModelAlias,
-} from './managedModels';
 export type {
   ManagedKimiEnv,
   ManagedKimiLoginAuth,
@@ -132,17 +121,6 @@ export type {
   ManagedKimiOAuthRefInput,
   ManagedKimiRuntimeAuth,
 } from './managed-kimi-code';
-export type {
-  FetchManagedKimiCodeModelsOptions,
-  ManagedKimiCodeApplyResult,
-  ManagedKimiCodeCleanupResult,
-  ManagedKimiCodeProtocol,
-  ManagedKimiCodeModelInfo,
-  ManagedKimiCodeProvisionResult,
-  ManagedKimiConfigAdapter,
-  ManagedKimiConfigShape,
-  ProvisionManagedKimiCodeConfigOptions,
-} from './managedModels';
 
 export {
   fetchManagedUserInfo,
@@ -217,68 +195,6 @@ export type {
 } from './managed-feedback-upload';
 
 export {
-  applyOpenPlatformConfig,
-  capabilitiesForModel,
-  fetchOpenPlatformModels,
-  filterModelsByPrefix,
-  getOpenPlatformById,
-  isOpenPlatformId,
-  OPEN_PLATFORMS,
-  OpenPlatformApiError,
-} from './open-platform';
-export type {
-  ApplyOpenPlatformResult,
-  OpenPlatformDefinition,
-} from './open-platform';
-
-export {
-  allocateProviderRegistryId,
-  applyCustomRegistryEntries,
-  applyCustomRegistryProvider,
-  capabilitiesFromCustomEntry,
-  credentialEnvHints,
-  CustomRegistryApiError,
-  CUSTOM_REGISTRY_DEFAULT_CAPABILITIES,
-  CUSTOM_REGISTRY_DEFAULT_MAX_CONTEXT,
-  customRegistryReplacementKeys,
-  fetchCustomRegistry,
-  findProviderRegistryId,
-  isReservedProviderId,
-  providerRegistryEnvMissingMessage,
-  providerRegistryIdOf,
-  removeCustomRegistryEntries,
-  removeCustomRegistryProvider,
-  resolveProviderRegistryApiKey,
-  syncProviderRegistryCredential,
-  withProviderRegistryCredential,
-} from './custom-registry';
-export type {
-  CustomRegistryModelEntry,
-  CustomRegistryProviderEntry,
-  CustomRegistryProviderType,
-  CustomRegistryRemoval,
-  CustomRegistryReplacementKeys,
-  CustomRegistryRequest,
-  CustomRegistryTarget,
-  FetchCustomRegistryOptions,
-  ManagedKimiProviderRegistry,
-} from './custom-registry';
-
-export {
-  apiKeyEnvMissingMessage,
-  credentialConflictMessage,
-  declaredProviderCredential,
-  reconcileProviderCredentialUpdate,
-} from './provider-credential';
-export type {
-  DeclaredProviderCredential,
-  ProviderCredentialReconciliation,
-  ProviderCredentialUpdate,
-  ProviderCredentialView,
-  ProviderRegistryCredentialView,
-} from './provider-credential';
-
-export {
   activeBusinessWorkspaceName,
   buildManagedAccountProfile,
   fetchManagedAccountProfile,
@@ -337,6 +253,7 @@ export type {
   BearerTokenProvider,
   KimiOAuthLoginOptions,
   KimiOAuthLoginResult,
+  LoginGrant,
   KimiOAuthLogoutResult,
   KimiOAuthQuotaResetCardsListOptions,
   KimiOAuthQuotaResetCardsOptions,
@@ -344,16 +261,8 @@ export type {
   KimiOAuthToolkitOptions,
   KimiOAuthWorkspaceOptions,
   KimiOAuthWorkspaceSwitchResult,
+  WorkspaceGrant,
 } from './toolkit';
-
-export { refreshProviderModels } from './refreshProviderModels';
-export type {
-  ProviderChange,
-  RefreshProviderHost,
-  RefreshProviderOptions,
-  RefreshProviderScope,
-  RefreshResult,
-} from './refreshProviderModels';
 
 export type { OAuthTokenTransactionOptions } from './oauth-token-transaction';
 export { OAuthTokenTransaction } from './oauth-token-transaction';

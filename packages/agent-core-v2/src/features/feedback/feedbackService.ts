@@ -6,7 +6,6 @@ import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 
 import {
-  apiKeyEnvMissingMessage,
   fetchCompleteFeedbackUpload,
   fetchCreateFeedbackUploadUrl,
   fetchSubmitFeedback,
@@ -15,6 +14,7 @@ import {
   resolveKimiCodeRuntimeAuth,
   type SubmitFeedbackBody,
 } from '@moonshot-ai/kimi-code-account';
+import { apiKeyEnvMissingMessage } from '#/features/providerCatalog/config/provider-credential';
 import { ILogService } from '#/_base/log/log';
 import { IOAuthService } from '#/features/auth/auth';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
