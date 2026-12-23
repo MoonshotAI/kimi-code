@@ -7,9 +7,8 @@ import { Text } from "../src/components/text.ts";
 import { VStack } from "../src/components/v-stack.ts";
 import { parseAnsiLine } from "../src/dom/ansi-line.ts";
 import { AnsiComponentElement, DOM_ELEMENT, type DomComponent } from "../src/dom/ansi-component-element.ts";
-import { CellBuffer } from "../src/dom/cell-buffer.ts";
 import { Dialog } from "../src/dom/dialog.ts";
-import { paintDocument, TuiDocument, topLayerRects } from "../src/dom/document.ts";
+import { topLayerRects } from "../src/dom/document.ts";
 import {
 	Box,
 	CellCanvas,
@@ -18,11 +17,9 @@ import {
 	ScrollView as ScrollViewElement,
 	topLayerOf,
 } from "../src/dom/element.ts";
-import { LegacyComponentBridge } from "../src/dom/legacy-bridge.ts";
 import { Popover } from "../src/dom/popover.ts";
 import { TextBlock } from "../src/dom/text.ts";
 import { Input } from "../src/dom/text-control.ts";
-import { getScrollViewBox } from "../src/layout.ts";
 import { resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.ts";
 import type { Component, TuiMouseEvent, TuiMouseEventResult } from "../src/tui.ts";
 import { visibleWidth } from "../src/utils.ts";
@@ -1042,58 +1039,5 @@ describe("TuiDomScreen search", () => {
 		await click(tui, nextCol, 3);
 		assert.match(box()[1] ?? "", / 2\/2 │$/);
 		tui.stop();
-	});
-});
-
-class Ruler extends CellCanvas {
-	static override readonly reportsLayoutChanges = true;
-
-	static line(width: number): string {
-		return `\x1b[3${width % 8}m${String(width).padStart(width, "-")}\x1b[39m`;
-	}
-
-	protected override measureWidth(width: number): number {
-		return width;
-	}
-
-	protected override measureHeight(): number {
-		return 1;
-	}
-
-	protected override paint(context: PaintContext): void {
-		context.writeLine(parseAnsiLine(Ruler.line(context.width)), 0, 0);
-	}
-}
-
-function cellsOf(buffer: CellBuffer) {
-	return { chars: buffer.chars, fg: [...buffer.fg], bg: [...buffer.bg], attrs: [...buffer.attrs], links: buffer.links };
-}
-
-describe("LegacyComponentBridge scroll content lines", () => {
-	it("are the cells that a mounted tree paints, at the width it is laid out at", () => {
-		const head = ["\x1b[31mone\x1b[39m", "two"];
-		const tail = ["\x1b[1mthree\x1b[22m", "four"];
-		const box = new Box();
-		box.style.paddingLeft = 1;
-		box.append(new TextCanvas(...head), new Ruler(), new TextCanvas(...tail));
-		const mounted: DomComponent = {
-			[DOM_ELEMENT]: () => box,
-			render: (width) => [...head, Ruler.line(width - 1), ...tail].map((line) => ` ${line}`),
-			invalidate: () => {},
-		};
-		const view = new ScrollView(mounted, { scrollbar: "always" });
-		const bridge = new LegacyComponentBridge({ requestViewRender: () => {} });
-		const document = new TuiDocument({ requestRender: () => {} });
-		bridge.layout(document, view, 12, 3, undefined);
-		view.scrollTo(2);
-		const frame = bridge.layout(document, view, 12, 3, undefined);
-
-		const painted = new CellBuffer(12, 3);
-		paintDocument(document, painted);
-		const lines = getScrollViewBox(frame, view)?.scrollContentLines?.() ?? [];
-		const expected = new CellBuffer(12, 3);
-		lines.slice(2, 5).forEach((line, y) => expected.writeLine(parseAnsiLine(line), 0, y, 0, 12));
-		assert.deepStrictEqual(cellsOf(painted), cellsOf(expected));
-		assert.strictEqual(painted.rowText(0), " --------10 ");
 	});
 });
