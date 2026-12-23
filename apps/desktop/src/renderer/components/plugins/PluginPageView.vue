@@ -2,7 +2,6 @@
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Icon, IconButton } from '@moonshot-ai/app-ui';
-import { ICONS, type IconName } from '@moonshot-ai/app-ui/icons';
 import { PluginQuickActionsMenu } from '@moonshot-ai/app-components';
 import { usePlugins } from '@moonshot-ai/app-client/composables';
 import {
@@ -11,6 +10,7 @@ import {
   useUiPlugins,
   type UiPluginPageEntry,
 } from '@moonshot-ai/app-client/plugins';
+import { resolvePluginIcon, useFailedIconUrls } from '../../composables/usePluginIcons';
 
 const emit = defineEmits<{
   close: [];
@@ -28,7 +28,7 @@ const {
 
 const hostSlotEl = ref<HTMLElement | null>(null);
 const pluginQuickMenuRef = ref<InstanceType<typeof PluginQuickActionsMenu> | null>(null);
-const failedPluginPageIcons = ref<Record<string, string>>({});
+const { hasValidIconUrl, markIconUrlFailed } = useFailedIconUrls();
 const activePage = computed<UiPluginPageEntry | null>(
   () => pages.value.find((entry) => entry.key === activePluginPageKey.value) ?? null,
 );
@@ -58,26 +58,6 @@ const crashMessage = computed<string | null>(() => {
   if (!pid || activePage.value?.needsPermissionApproval) return null;
   return pluginCrashErrors[pid] ?? null;
 });
-
-function resolveIcon(raw: string | undefined, iconName?: IconName): IconName {
-  if (iconName && iconName in ICONS && Object.hasOwn(ICONS, iconName)) return iconName;
-  if (raw && raw in ICONS && Object.hasOwn(ICONS, raw)) return raw as IconName;
-  return 'plugin';
-}
-
-function hasValidPluginPageIconUrl(
-  page: UiPluginPageEntry | null,
-): page is UiPluginPageEntry & { iconUrl: string } {
-  return Boolean(page?.iconUrl && failedPluginPageIcons.value[page.key] !== page.iconUrl);
-}
-
-function onPluginPageIconError(page: UiPluginPageEntry | null): void {
-  if (!page?.iconUrl) return;
-  failedPluginPageIcons.value = {
-    ...failedPluginPageIcons.value,
-    [page.key]: page.iconUrl,
-  };
-}
 
 async function onApprovePermissions(): Promise<void> {
   const pid = activePage.value?.pluginId;
@@ -140,14 +120,14 @@ defineExpose({ hostSlotEl, activePage });
     <header class="ppv-head">
       <div class="ppv-title-wrap" @contextmenu.prevent.stop="onTitleContextMenu">
         <img
-          v-if="hasValidPluginPageIconUrl(activePage)"
+          v-if="activePage && hasValidIconUrl(activePage.key, activePage.iconUrl)"
           class="ppv-custom-icon"
           :src="activePage.iconUrl"
           alt=""
           data-testid="plugin-page-custom-icon"
-          @error="onPluginPageIconError(activePage)"
+          @error="markIconUrlFailed(activePage.key, activePage.iconUrl)"
         >
-        <Icon v-else :name="resolveIcon(activePage?.icon, activePage?.iconName)" size="md" />
+        <Icon v-else :name="resolvePluginIcon(activePage?.icon, activePage?.iconName)" size="md" />
         <h2 class="ppv-title">{{ activePage?.title }}</h2>
       </div>
       <div class="ppv-actions">

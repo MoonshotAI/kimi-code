@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon, Menu, MenuItem, menuNavigationIndex } from '@moonshot-ai/app-ui';
+import { Icon, Menu, MenuItem } from '@moonshot-ai/app-ui';
 import {
   openAllPluginsManager,
   openPluginSettings,
@@ -131,12 +131,6 @@ const showRemoveItem = computed(
   () => !isManaged.value && installedPlugin.value !== undefined,
 );
 
-function enabledItems(): HTMLElement[] {
-  return [
-    ...(menuRef.value?.el?.querySelectorAll<HTMLElement>('.ui-menu-item:not(:disabled)') ?? []),
-  ];
-}
-
 function closeMenu(options?: { refocus?: boolean }): void {
   anchored.close();
   activeAnchorKey.value = null;
@@ -164,7 +158,7 @@ async function toggleAnchored(
   returnFocus = event.currentTarget instanceof HTMLElement ? event.currentTarget : undefined;
   await anchored.showAnchored(event, options?.align ?? 'right');
   if (anchored.open.value) {
-    enabledItems()[0]?.focus();
+    anchored.focusFirstItem();
   }
 }
 
@@ -183,7 +177,7 @@ async function openContextMenu(
   returnFocus = event.currentTarget instanceof HTMLElement ? event.currentTarget : undefined;
   await anchored.openAt(event.clientX, event.clientY);
   if (anchored.open.value) {
-    enabledItems()[0]?.focus();
+    anchored.focusFirstItem();
   }
 }
 
@@ -192,23 +186,7 @@ function isOpenForKey(key: string): boolean {
 }
 
 function onMenuKeydown(event: KeyboardEvent): void {
-  if (event.isComposing) return;
-  if (event.key === 'Escape') {
-    event.preventDefault();
-    event.stopPropagation();
-    closeMenu({ refocus: true });
-    return;
-  }
-  const items = enabledItems();
-  const next = menuNavigationIndex(
-    event.key,
-    event.shiftKey,
-    items.indexOf(document.activeElement as HTMLElement),
-    items.length,
-  );
-  if (next === null) return;
-  event.preventDefault();
-  items[next]?.focus();
+  anchored.onMenuKeydown(event, () => closeMenu({ refocus: true }));
 }
 
 async function onApprovePermissions(): Promise<void> {

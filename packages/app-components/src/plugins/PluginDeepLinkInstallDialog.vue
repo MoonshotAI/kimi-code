@@ -8,6 +8,7 @@ import { isAllowedRemotePluginInstallSource, isPluginVersionAhead } from '@moons
 import ItemIcon from './ItemIcon.vue';
 import { pluginErrorMessage } from './pluginErrorMessage';
 import { buildPluginHumanSummaryItems, type PluginHumanSummaryItem } from './pluginUiPermissions';
+import './pluginsDialog.css';
 
 const DEEP_LINK_INSTALL_ROW_ID = '__deep-link-install__';
 
@@ -157,7 +158,7 @@ async function confirm(): Promise<void> {
     :open="true"
     :aria-label="t('settings.plugins.deepLinkInstallTitle')"
     size="sm"
-    panel-class="plugin-deep-link-install-dialog"
+    panel-class="plugins-dialog plugin-deep-link-install-dialog"
     :close-on-overlay="!installing"
     :close-on-esc="!installing"
     :hide-close="installing"
@@ -509,42 +510,8 @@ async function confirm(): Promise<void> {
 </style>
 
 <style>
-.ui-dialog.plugin-deep-link-install-dialog {
-  width: min(420px, calc(100vw - 32px));
-  border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-xl);
-}
-
 .plugin-deep-link-install-dialog .ui-dialog__head {
   align-items: flex-start;
   gap: 10px;
-  padding: 20px 20px 12px;
-}
-
-.plugin-deep-link-install-dialog .ui-dialog__close {
-  margin-top: 0;
-}
-
-.plugin-deep-link-install-dialog .ui-dialog__body {
-  padding: 0 20px;
-}
-
-.plugin-deep-link-install-dialog .ui-dialog__foot {
-  gap: var(--space-2);
-  padding: 16px 20px 16px;
-}
-
-.plugin-deep-link-install-dialog .ui-dialog__foot .ui-button {
-  height: 32px;
-  padding: 0 14px;
-  border-radius: var(--radius-button);
-  font-size: var(--text-sm);
-}
-
-@media (max-width: 640px) {
-  .ui-dialog.plugin-deep-link-install-dialog {
-    width: 100%;
-    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
-  }
 }
 </style>

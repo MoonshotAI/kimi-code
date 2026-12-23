@@ -321,6 +321,21 @@ export interface UiPluginRuntimePermissionRequest {
   resolve: (granted: boolean, options?: { trustLocalProcess?: boolean }) => void;
 }
 
+interface PluginInstallConfirmationTarget {
+  targetPluginId: string;
+  targetDisplayName: string;
+  targetVersion?: string;
+  previousVersion?: string;
+  iconUrl?: string;
+  kind: 'plugin-install' | 'plugin-upgrade';
+  permissions: AppPluginUiPermissions;
+  ui?: AppPluginUiManifest;
+  trustLevel?: AppPluginTrustLevel;
+  requireLocalProcessConfirm: boolean;
+  overwriteLocalChanges?: boolean;
+  extraSummaryItems?: UiPluginRuntimePermissionSummaryItem[];
+}
+
 export interface UiPluginHostDelegates {
   fillDraft?: (input: { text: string; mode: 'replace' | 'append' }) => void | Promise<void>;
   sendPrompt?: (input: { text: string; sessionId?: string }) => Promise<{ status: string }>;
@@ -331,22 +346,9 @@ export interface UiPluginHostDelegates {
   openPluginDetails?: (pluginId: string) => void | Promise<void>;
   openExternal?: (url: string) => Promise<void>;
   pickFile?: (input: { accept?: string }) => Promise<UiPluginPickedFilePayload | null>;
-  confirmPluginInstall?: (input: {
-    requesterPluginId: string;
-    requesterDisplayName: string;
-    targetPluginId: string;
-    targetDisplayName: string;
-    targetVersion?: string;
-    previousVersion?: string;
-    iconUrl?: string;
-    kind: 'plugin-install' | 'plugin-upgrade';
-    permissions: AppPluginUiPermissions;
-    ui?: AppPluginUiManifest;
-    trustLevel?: AppPluginTrustLevel;
-    requireLocalProcessConfirm: boolean;
-    overwriteLocalChanges?: boolean;
-    extraSummaryItems?: UiPluginRuntimePermissionSummaryItem[];
-  }) => Promise<{ approved: boolean; trustLocalProcess?: boolean }>;
+  confirmPluginInstall?: (
+    input: PluginInstallConfirmationTarget & { requesterPluginId: string; requesterDisplayName: string },
+  ) => Promise<{ approved: boolean; trustLocalProcess?: boolean }>;
 }
 
 interface RegisteredToolInternal {
@@ -2028,20 +2030,7 @@ function emitPluginsListChanged(): void {
 
 async function promptPluginInstallConfirmation(
   requester: PluginSandboxInstance,
-  input: {
-    targetPluginId: string;
-    targetDisplayName: string;
-    targetVersion?: string;
-    previousVersion?: string;
-    iconUrl?: string;
-    kind: 'plugin-install' | 'plugin-upgrade';
-    permissions: AppPluginUiPermissions;
-    ui?: AppPluginUiManifest;
-    trustLevel?: AppPluginTrustLevel;
-    requireLocalProcessConfirm: boolean;
-    overwriteLocalChanges?: boolean;
-    extraSummaryItems?: UiPluginRuntimePermissionSummaryItem[];
-  },
+  input: PluginInstallConfirmationTarget,
 ): Promise<{ approved: boolean; trustLocalProcess: boolean }> {
   if (delegates.confirmPluginInstall) {
     const decision = await delegates.confirmPluginInstall({
@@ -2192,6 +2181,31 @@ function buildViewFrameConfig(
   };
 }
 
+function deferPortClose(port: PluginMessagePortLike): () => void {
+  const hadOwnClose = Object.prototype.hasOwnProperty.call(port, 'close');
+  const origClose = Reflect.get(port, 'close') as (() => void) | undefined;
+  let closeRequested = false;
+  port.close = () => {
+    closeRequested = true;
+  };
+  return () => {
+    if (hadOwnClose && origClose !== undefined) {
+      port.close = origClose;
+    } else {
+      delete port.close;
+    }
+    if (closeRequested && typeof origClose === 'function') {
+      void Promise.resolve()
+        .then(() => Promise.resolve())
+        .then(() => {
+          try {
+            origClose.call(port);
+          } catch {}
+        });
+    }
+  };
+}
+
 function makePageEntry(
   instance: PluginSandboxInstance,
   input: {
@@ -2240,29 +2254,10 @@ function makePanelEntry(
     hasMount: boolean;
   },
 ): UiPluginPanelEntry {
-  const resolvedIcon = resolvePluginContributionIcon({
-    pluginId: instance.pluginId,
-    rawIcon: input.icon,
-    fallbackPluginIcon: instance.pluginIcon ?? instance.manifest.icon,
-    assetToken: instance.assetToken,
-    bootNonce: instance.bootNonce,
-    effectivePermissions: instance.effectivePermissions,
-  });
   return {
-    key: `${instance.pluginId}:${input.id}`,
-    pluginId: instance.pluginId,
-    id: input.id,
-    title: input.title,
-    ...(input.icon !== undefined ? { rawIcon: input.icon } : {}),
-    icon: resolvedIcon.icon,
-    iconName: resolvedIcon.iconName,
-    ...(resolvedIcon.iconUrl !== undefined ? { iconUrl: resolvedIcon.iconUrl } : {}),
+    ...makePageEntry(instance, input),
     expandable: input.expandable !== false,
     keepAlive: input.keepAlive === true,
-    url: input.url,
-    html: input.html,
-    hasMount: input.hasMount,
-    ...buildViewFrameConfig(instance, input.url),
   };
 }
 
@@ -2807,29 +2802,11 @@ async function handleRpcRequest(
       return null;
     }
     case 'runtime.reload': {
-      const hadOwnClose = Object.prototype.hasOwnProperty.call(binding.port, 'close');
-      const origClose = Reflect.get(binding.port, 'close') as (() => void) | undefined;
-      let closeRequested = false;
-      binding.port.close = () => {
-        closeRequested = true;
-      };
+      const restorePortClose = deferPortClose(binding.port);
       try {
         await reloadPluginSandbox(instance.pluginId);
       } finally {
-        if (hadOwnClose && origClose !== undefined) {
-          binding.port.close = origClose;
-        } else {
-          delete binding.port.close;
-        }
-        if (closeRequested && typeof origClose === 'function') {
-          void Promise.resolve()
-            .then(() => Promise.resolve())
-            .then(() => {
-              try {
-                origClose.call(binding.port);
-              } catch {}
-            });
-        }
+        restorePortClose();
       }
       return { ok: true };
     }
@@ -3938,32 +3915,14 @@ async function handleRpcRequest(
           } catch {}
         }
       } else if (isSelfReload) {
-        const hadOwnClose = Object.prototype.hasOwnProperty.call(binding.port, 'close');
-        const origClose = Reflect.get(binding.port, 'close') as (() => void) | undefined;
-        let closeRequested = false;
-        binding.port.close = () => {
-          closeRequested = true;
-        };
+        const restorePortClose = deferPortClose(binding.port);
         try {
           registerUiPluginMetadata(nextSummary, {
             eagerBoot: true,
             preserveOpenViews: true,
           });
         } finally {
-          if (hadOwnClose && origClose !== undefined) {
-            binding.port.close = origClose;
-          } else {
-            delete binding.port.close;
-          }
-          if (closeRequested && typeof origClose === 'function') {
-            void Promise.resolve()
-              .then(() => Promise.resolve())
-              .then(() => {
-                try {
-                  origClose.call(binding.port);
-                } catch {}
-              });
-          }
+          restorePortClose();
         }
       } else {
         registerUiPluginMetadata(nextSummary, {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, ref } from 'vue';
+import { computed, inject } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Favicon, Icon } from '@moonshot-ai/app-ui';
 import { ICONS, type IconName } from '@moonshot-ai/app-ui/icons';
@@ -7,6 +7,7 @@ import { panelApiKey, panelRegistry, type PanelLauncherType } from '@moonshot-ai
 import type { PanelTab } from '@moonshot-ai/app-client/composables';
 import { useUiPlugins, type UiPluginPanelEntry } from '@moonshot-ai/app-client/plugins';
 import type { PanelLauncherItem } from '../../lib/panelLauncher';
+import { resolvePluginIcon, useFailedIconUrls } from '../../composables/usePluginIcons';
 
 const props = withDefaults(defineProps<{
   tabs: PanelTab[];
@@ -30,13 +31,7 @@ const availableItems = computed(() => props.available.filter(item =>
   props.browserOnly ? item.type === 'browser' : item.type !== 'diff' && item.type !== 'inspector',
 ));
 const availablePluginPanels = computed(() => (props.browserOnly ? [] : pluginPanels.value));
-const failedIcons = ref<Record<string, string>>({});
-
-function resolvePluginIcon(raw: string | undefined, iconName?: IconName): IconName {
-  if (iconName && iconName in ICONS && Object.hasOwn(ICONS, iconName)) return iconName;
-  if (raw && raw in ICONS && Object.hasOwn(ICONS, raw)) return raw as IconName;
-  return 'plugin';
-}
+const { hasValidIconUrl, markIconUrlFailed } = useFailedIconUrls();
 
 function resolveOpenedTabIcon(tab: PanelTab): IconName {
   const presIcon = tab.presentation?.icon;
@@ -44,18 +39,6 @@ function resolveOpenedTabIcon(tab: PanelTab): IconName {
     return presIcon as IconName;
   }
   return panelRegistry[tab.type].icon as IconName;
-}
-
-function hasValidIconUrl(key: string, iconUrl: string | undefined): iconUrl is string {
-  return Boolean(iconUrl && failedIcons.value[key] !== iconUrl);
-}
-
-function markIconFailed(key: string, iconUrl: string | undefined): void {
-  if (!iconUrl) return;
-  failedIcons.value = {
-    ...failedIcons.value,
-    [key]: iconUrl,
-  };
 }
 
 function openPlugin(entry: UiPluginPanelEntry): void {
@@ -86,7 +69,7 @@ function openPlugin(entry: UiPluginPanelEntry): void {
           class="sit-custom-icon"
           :src="tab.presentation!.favicon!"
           draggable="false"
-          @error="markIconFailed(`tab:${tab.id}`, tab.presentation?.favicon)"
+          @error="markIconUrlFailed(`tab:${tab.id}`, tab.presentation?.favicon)"
         />
         <Icon v-else :name="resolveOpenedTabIcon(tab)" size="md" />
         <span class="sit-name">{{ tab.presentation?.title ?? tab.title }}</span>
@@ -127,7 +110,7 @@ function openPlugin(entry: UiPluginPanelEntry): void {
           class="sit-custom-icon"
           :src="pluginPanel.iconUrl"
           draggable="false"
-          @error="markIconFailed(`avail:${pluginPanel.key}`, pluginPanel.iconUrl)"
+          @error="markIconUrlFailed(`avail:${pluginPanel.key}`, pluginPanel.iconUrl)"
         />
         <Icon v-else :name="resolvePluginIcon(pluginPanel.icon, pluginPanel.iconName)" size="md" />
         <span class="sit-name">{{ pluginPanel.title }}</span>

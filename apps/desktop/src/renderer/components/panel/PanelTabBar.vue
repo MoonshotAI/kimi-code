@@ -28,6 +28,7 @@ import { browserTabMenuItems, isBrowserTabAction, type BrowserTabAction } from '
 import { focusAfterTabClose, focusClosedPanelToggle } from './tabCloseFocus';
 import { panelTabContextItems, usePanelTabContextMenu } from '../../lib/panelTabContextMenu';
 import { useNativeTerminal } from '../../composables/useNativeTerminal';
+import { resolvePluginIcon, useFailedIconUrls } from '../../composables/usePluginIcons';
 import { bottomPanelDropTargets, rightPanelDropTargets, useTabBarDropTarget } from '../../lib/terminalTabDropTarget';
 
 const props = defineProps<{
@@ -317,25 +318,7 @@ const addBtnRef = ref<InstanceType<typeof IconButton> | null>(null);
 const addMenuRef = ref<InstanceType<typeof Menu> | null>(null);
 
 const { panels: pluginPanels } = useUiPlugins();
-const failedAddMenuPluginIcons = ref<Record<string, string>>({});
-
-function resolvePluginIcon(raw: string | undefined, iconName?: IconName): IconName {
-  if (iconName && iconName in ICONS && Object.hasOwn(ICONS, iconName)) return iconName;
-  if (raw && raw in ICONS && Object.hasOwn(ICONS, raw)) return raw as IconName;
-  return 'plugin';
-}
-
-function hasValidAddMenuPluginIconUrl(entry: UiPluginPanelEntry): boolean {
-  return Boolean(entry.iconUrl && failedAddMenuPluginIcons.value[entry.key] !== entry.iconUrl);
-}
-
-function onAddMenuPluginIconError(entry: UiPluginPanelEntry): void {
-  if (!entry.iconUrl) return;
-  failedAddMenuPluginIcons.value = {
-    ...failedAddMenuPluginIcons.value,
-    [entry.key]: entry.iconUrl,
-  };
-}
+const { hasValidIconUrl, markIconUrlFailed } = useFailedIconUrls();
 
 function pickAddPlugin(entry: UiPluginPanelEntry): void {
   closeAddMenu({ refocus: true });
@@ -709,11 +692,11 @@ const addMenuItems = computed(() =>
         @click="pickAddPlugin(entry)"
       >
         <Favicon
-          v-if="hasValidAddMenuPluginIconUrl(entry)"
+          v-if="hasValidIconUrl(entry.key, entry.iconUrl)"
           class="ptb-menu-custom-icon"
-          :src="entry.iconUrl!"
+          :src="entry.iconUrl"
           draggable="false"
-          @error="onAddMenuPluginIconError(entry)"
+          @error="markIconUrlFailed(entry.key, entry.iconUrl)"
         />
         <Icon v-else :name="resolvePluginIcon(entry.icon, entry.iconName)" />
         {{ entry.title }}

@@ -14,6 +14,7 @@ import {
   type PluginHumanSummaryItem,
   type PluginUiSlotDescriptors,
 } from './pluginUiPermissions';
+import './pluginsDialog.css';
 
 type ExtraSummaryItemInput = Omit<PluginHumanSummaryItem, 'icon'> & {
   icon?: IconName;
@@ -99,7 +100,7 @@ function onConfirm(): void {
     :open="true"
     :aria-label="t('settings.plugins.permissionConfirmTitle')"
     size="sm"
-    panel-class="plugin-permission-dialog"
+    panel-class="plugins-dialog plugin-permission-dialog"
     :close-on-overlay="!loading"
     :close-on-esc="!loading"
     :hide-close="loading"
@@ -306,42 +307,8 @@ function onConfirm(): void {
 </style>
 
 <style>
-.ui-dialog.plugin-permission-dialog {
-  width: min(420px, calc(100vw - 32px));
-  border-radius: var(--radius-xl);
-  box-shadow: var(--shadow-xl);
-}
-
 .plugin-permission-dialog .ui-dialog__head {
   align-items: center;
   gap: var(--space-2-5);
-  padding: 20px 20px 12px;
-}
-
-.plugin-permission-dialog .ui-dialog__close {
-  margin-top: 0;
-}
-
-.plugin-permission-dialog .ui-dialog__body {
-  padding: 0 20px;
-}
-
-.plugin-permission-dialog .ui-dialog__foot {
-  gap: var(--space-2);
-  padding: 16px 20px 16px;
-}
-
-.plugin-permission-dialog .ui-dialog__foot .ui-button {
-  height: 32px;
-  padding: 0 14px;
-  border-radius: var(--radius-button);
-  font-size: var(--text-sm);
-}
-
-@media (max-width: 640px) {
-  .ui-dialog.plugin-permission-dialog {
-    width: 100%;
-    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
-  }
 }
 </style>

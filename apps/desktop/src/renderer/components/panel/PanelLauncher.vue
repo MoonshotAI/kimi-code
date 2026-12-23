@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Favicon, Icon, Kbd, MenuItem } from '@moonshot-ai/app-ui';
-import { ICONS, type IconName } from '@moonshot-ai/app-ui/icons';
 import type { PanelLauncherType } from '@moonshot-ai/app-client/panel';
 import { useIsMobile } from '@moonshot-ai/app-client/composables';
 import { useUiPlugins, type UiPluginPanelEntry } from '@moonshot-ai/app-client/plugins';
 import { panelLauncherItems } from '../../lib/panelLauncher';
+import { resolvePluginIcon, useFailedIconUrls } from '../../composables/usePluginIcons';
 
 const props = defineProps<{
   canOpenDiff: boolean;
@@ -24,25 +24,7 @@ const emit = defineEmits<{
 const { t } = useI18n();
 const isMobile = useIsMobile();
 const { panels: pluginPanels } = useUiPlugins();
-const failedIconUrls = ref<Record<string, string>>({});
-
-function resolvePluginIcon(raw: string | undefined, iconName?: IconName): IconName {
-  if (iconName && iconName in ICONS && Object.hasOwn(ICONS, iconName)) return iconName;
-  if (raw && raw in ICONS && Object.hasOwn(ICONS, raw)) return raw as IconName;
-  return 'plugin';
-}
-
-function hasValidIconUrl(key: string, iconUrl: string | undefined): iconUrl is string {
-  return Boolean(iconUrl && failedIconUrls.value[key] !== iconUrl);
-}
-
-function markIconUrlFailed(key: string, iconUrl: string | undefined): void {
-  if (!iconUrl) return;
-  failedIconUrls.value = {
-    ...failedIconUrls.value,
-    [key]: iconUrl,
-  };
-}
+const { hasValidIconUrl, markIconUrlFailed } = useFailedIconUrls();
 
 const items = computed(() =>
   panelLauncherItems(

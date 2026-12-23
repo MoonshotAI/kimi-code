@@ -26,6 +26,7 @@ import { PluginQuickActionsMenu, RcDeviceSwitcher, SessionListPanel, useAnchored
 import { hasCustomTitleBar, hasDesktopBridge, isLinuxDesktop, isMacosDesktop } from '@moonshot-ai/app-core/lib';
 import type { WorkspaceView } from '../types';
 import { useVibrancy } from '../composables/useVibrancy';
+import { resolvePluginIcon, useFailedIconUrls } from '../composables/usePluginIcons';
 import { useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core/composables';
 import { resolvedBindingKeys, shortcutTooltip } from '../composables/useShortcuts';
 import { canOpenDirectoryInNative, openDirectoryInNative } from '../lib/nativeOpenIn';
@@ -36,7 +37,6 @@ import { sessionViewsStore, sessionsStore, workspacesStore } from '@moonshot-ai/
 import { track } from '@moonshot-ai/app-client/contracts';
 import type { SessionCreatedSource } from '../../shared/track-events';
 import { Icon, IconButton, Kbd, Menu, MenuItem, Pill, SegmentedControl } from '@moonshot-ai/app-ui';
-import { ICONS, type IconName } from '@moonshot-ai/app-ui/icons';
 
 const { t } = useI18n();
 
@@ -102,26 +102,8 @@ const sessionViews = sessionViewsStore();
 const workspaces = workspacesStore();
 const sessionStore = sessionsStore();
 const { pages: pluginPages, activePluginPageKey, openPluginPage, closePluginPage } = useUiPlugins();
-const failedPluginPageIcons = ref<Record<string, string>>({});
+const { hasValidIconUrl, markIconUrlFailed } = useFailedIconUrls();
 const pluginQuickMenuRef = ref<InstanceType<typeof PluginQuickActionsMenu> | null>(null);
-
-function resolvePluginPageIcon(icon: string | undefined, iconName?: IconName): IconName {
-  if (iconName && iconName in ICONS && Object.hasOwn(ICONS, iconName)) return iconName;
-  if (icon && icon in ICONS && Object.hasOwn(ICONS, icon)) return icon as IconName;
-  return 'plugin';
-}
-
-function hasValidPluginPageIconUrl(page: UiPluginPageEntry): boolean {
-  return Boolean(page.iconUrl && failedPluginPageIcons.value[page.key] !== page.iconUrl);
-}
-
-function onPluginPageIconError(page: UiPluginPageEntry): void {
-  if (!page.iconUrl) return;
-  failedPluginPageIcons.value = {
-    ...failedPluginPageIcons.value,
-    [page.key]: page.iconUrl,
-  };
-}
 
 function onSelectPluginPage(page: UiPluginPageEntry): void {
   openPluginPage(page.key);
@@ -508,13 +490,13 @@ function onLogoClick(): void {
             @click.stop="onSelectPluginPage(page)"
           >
             <img
-              v-if="hasValidPluginPageIconUrl(page)"
+              v-if="hasValidIconUrl(page.key, page.iconUrl)"
               class="sb-plugin-custom-icon"
               :src="page.iconUrl"
               alt=""
-              @error="onPluginPageIconError(page)"
+              @error="markIconUrlFailed(page.key, page.iconUrl)"
             >
-            <Icon v-else :name="resolvePluginPageIcon(page.icon, page.iconName)" size="md" />
+            <Icon v-else :name="resolvePluginIcon(page.icon, page.iconName)" size="md" />
             <span>{{ page.title }}</span>
           </button>
           <IconButton

@@ -2,6 +2,7 @@
 import { computed, watch, type ComputedRef, type Ref } from 'vue';
 import { useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 import { nativePath } from '@moonshot-ai/app-core/lib';
+import type { LaunchActionPayload } from '../../shared/launch-action';
 
 export interface JumpListWorkspaceEntry {
   name: string;
@@ -10,13 +11,7 @@ export interface JumpListWorkspaceEntry {
 
 const MAX_ENTRIES = 9;
 
-export type LaunchActionPayload =
-  | { action: 'new-chat' }
-  | { action: 'open-workspace'; root: string; newChat?: boolean }
-  | { action: 'open-session'; sessionId: string }
-  | { action: 'pr-preview'; pr: number }
-  | { action: 'plugin-deep-link'; url: string }
-  | { action: 'plugin-install'; source?: string; catalogId?: string };
+export type { LaunchActionPayload };
 
 interface JumpListBridge {
   setJumpList?: (workspaces: JumpListWorkspaceEntry[]) => void;
