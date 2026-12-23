@@ -13,12 +13,13 @@ outline: 2
 - 实验性：新增工具审批复核，在「必要时询问」和「完全自动」模式下由独立模型审核 Bash 和 MCP 工具调用，可在 `/lab` 开启。
 - `kimi -p` 新增 `--stdin` 和 `--file <path>` 参数，支持从标准输入或 UTF-8 文件读取提示词。
 - `/plugins install` 支持从 Git 仓库地址或 GitHub、GitLab 仓库子目录安装插件。
-- 支持为子智能体配置多个候选模型与选择规则，可用 `/secondary-model` 指定模型或跟随当前会话。
+
 - `kimi acp` 支持在回合运行期间接收并插入后续消息。
 - 实验性：在 `/lab` 开启 New fullscreen renderer（Beta），提供弹窗式模型与状态面板并改进鼠标交互、图片预览与划词复制。
 
 ### 优化
 
+- 优化子智能体模型配置规则和交互，可用 `/secondary-model`。
 - 后台 Bash 任务不再默认 10 分钟超时，仅在显式配置时才限制运行时长。
 - 显式 `allow` 权限规则与本次会话批准先于内置危险命令保护和工具审批复核执行。
 - `config.toml` 支持通过 `[model_overrides] stream = false` 开启非流式模型请求。
