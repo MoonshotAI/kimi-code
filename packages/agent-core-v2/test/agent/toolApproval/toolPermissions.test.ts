@@ -23,12 +23,14 @@ import {
   appService,
   createCommandRunner,
   execEnvServices,
+  hostEnvironmentServices,
   openTestAgent,
   permissionModeServices,
   permissionRulesServices,
   telemetryServices,
   useTestkitModel,
   type TestAgentContext,
+  type TestAgentInput,
 } from '../../harness';
 
 type Mode = Parameters<typeof permissionModeServices>[0];
@@ -52,10 +54,11 @@ interface Situation {
   readonly review?: ScriptedStep;
   readonly answer?: Answer;
   readonly nonInteractive?: boolean;
+  readonly services?: readonly TestAgentInput[];
   readonly prepare?: (session: TestAgentContext) => Promise<unknown>;
 }
 
-async function attempt(step: Step, { mode, rules = [], review, answer, nonInteractive, prepare }: Situation) {
+async function attempt(step: Step, { mode, rules = [], review, answer, nonInteractive, services = [], prepare }: Situation) {
   const records: TelemetryRecord[] = [];
   const session = await openTestAgent(
     telemetryServices(recordingTelemetry(records)),
@@ -63,6 +66,7 @@ async function attempt(step: Step, { mode, rules = [], review, answer, nonIntera
     permissionRulesServices(rules),
     execEnvServices({ processRunner: createCommandRunner(RAN) }),
     ...(nonInteractive === true ? [appService(IBootstrapService, stubBootstrap('/tmp/kimi-code-agent-app-v2-test', process.env, { nonInteractive }))] : []),
+    ...services,
     { model: model() },
   );
   try {
@@ -133,7 +137,9 @@ describe('before a tool call runs', () => {
   ])('a rule that protects a folder decides about the file search %s: %s', async (pattern, expected) => {
     vi.stubEnv('PATH', `${dirname(rgPath)}${delimiter}${process.env['PATH']}`);
     const { result } = await attempt(glob({ pattern: pattern.replace('<project>', process.cwd().replaceAll('\\', '/')) }), {
-      mode: 'yolo', rules: [rule('deny', 'Glob(secrets/**)', 'Keys stay private.')],
+      mode: 'yolo',
+      rules: [rule('deny', 'Glob(secrets/**)', 'Keys stay private.')],
+      services: [hostEnvironmentServices('/nonexistent')],
     });
     expect(result).toContain(expected === 'run' ? RAN : 'Keys stay private.');
   });
