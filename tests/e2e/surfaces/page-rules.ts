@@ -444,8 +444,9 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
     if (last !== undefined && last.wheeled !== sample.wheeled) current.wheel = { from: current.wheel?.from ?? last, at: sample.at };
     if (current.wheel !== undefined && last !== undefined) {
       const beyond = sameArea(last, sample) ? overscrolled(current.wheel.from, sample) : undefined;
-      report('jump', beyond);
-      if (beyond !== undefined || !sameArea(last, sample)) current.wheel = undefined;
+      const more = beyond !== undefined && events.slice(index + 1).some((later) => !('withdrawn' in later) && later.document === sample.document && later.at - sample.at < LATE_MS && (later.wheeled - sample.wheeled) * (sample.wheeled - current.wheel!.from.wheeled) > 0);
+      if (!more) report('jump', beyond);
+      if ((beyond !== undefined && !more) || !sameArea(last, sample)) current.wheel = undefined;
     }
     if (last === undefined || last.scrollTop !== sample.scrollTop) current.movedAt = sample.at;
     current.acts = acts;
