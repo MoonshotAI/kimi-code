@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { nextTick } from 'vue';
 import type { AppPluginUiPermissions, KimiWebApi } from '../../../src/renderer/core/api';
 import { usePlugins } from '../../../src/renderer/client/composables/plugins/usePlugins';
 import {
@@ -29,6 +30,7 @@ import {
   installedPlugins,
   loadPluginFrame,
   resetPluginBench,
+  serverPluginsOn,
   uiPluginsOn,
   type PluginConnection,
 } from './uiPluginBench';
@@ -80,6 +82,7 @@ describe('what a plugin adds disappears when it takes it back', () => {
     expect(ui.activePluginPageKey.value).toBe('second:home');
     expect(ui.keptAlivePanelKeys.value).toEqual(['second:side']);
     expect(closed).toEqual([['first', 'side']]);
+    expect(diagnosticsOf('first')).toEqual([]);
     await expect(first.ui.openPage('home')).rejects.toThrow('Plugin page "home" is not registered');
     await expect(first.ui.openPanel('side')).rejects.toThrow('Plugin panel "side" is not registered');
 
@@ -255,7 +258,7 @@ describe('a registration the host refuses', () => {
     const { ctx } = await connectPlugin({ id: 'board', permissions: EXTENDS });
     register(ctx);
     await eventually(() => expect(diagnosticsOf('board').map((entry) => entry.message)).toContain(message));
-    expect(diagnosticsOf('board')).toContainEqual({ kind, method, message });
+    expect(diagnosticsOf('board')).toEqual([{ kind, method, message }]);
     expect(useUiPlugins().pages.value).toEqual([]);
     expect(useUiPlugins().slashCommands.value).toEqual([]);
     expect(useUiPlugins().mentionSources.value).toEqual([]);
@@ -359,7 +362,8 @@ describe('the agent uses a plugin tool', () => {
       present: () => ({ label: 'ignored', summary: ' 2 found ' }),
       execute: () => 1,
     });
-    ctx.tools.register({ name: 'blank', description: '', title: () => '', execute: () => 1 });
+    const blank = vi.fn(() => '');
+    ctx.tools.register({ name: 'blank', description: '', title: blank, execute: () => 1 });
     ctx.tools.register({
       name: 'broken',
       description: '',
@@ -391,6 +395,7 @@ describe('the agent uses a plugin tool', () => {
     expect(untitled()).toEqual([]);
     await ctx.permissions.contains({});
     expect(diagnosticsOf('my.board')).toEqual(failed);
+    expect(blank).toHaveBeenCalledOnce();
   });
 
   it('answers a hook with what the plugin decided and lets the agent go on when it cannot', async () => {
@@ -537,6 +542,24 @@ describe('a plugin draws its pages and panels', () => {
     await eventually(() => expect(root.innerHTML).toBe('chart'));
   });
 
+  it('draws a page that failed once its plugin adds the next view', async () => {
+    const { ctx, root } = await connectPlugin({ id: 'board' });
+    const mount = vi.fn((el: { innerHTML: string }) => {
+      el.innerHTML = 'chart';
+    });
+    mount.mockImplementationOnce(() => {
+      throw new Error('data not loaded yet');
+    });
+    ctx.ui.registerPage({ id: 'home', title: 'Home', mount });
+    await eventually(() => expect(useUiPlugins().pages.value).toHaveLength(1));
+    show('page', 'home');
+    await eventually(() => expect(useUiPlugins().pluginCrashErrors['board']).toBe('data not loaded yet'));
+    expect(root.innerHTML).toBe('');
+
+    ctx.ui.registerPanel({ id: 'side', title: 'Side', html: '<p>Side</p>' });
+    await eventually(() => expect(root.innerHTML).toBe('chart'));
+  });
+
   it('gives an expanded session card a frame of its own and refuses an impostor', async () => {
     const { request } = await connectPlugin({
       id: 'board',
@@ -627,6 +650,19 @@ describe('a plugin that is still starting', () => {
     expect(links).toHaveLength(2);
   });
 
+  it('is started by the link that was opened for it', async () => {
+    await installPlugin({ id: 'board' });
+    await installPlugin({ id: 'other' });
+    expect(useUiPlugins().hostFrames.value).toEqual([]);
+    expect(dispatchPluginDeepLink('kimi-code://plugins/board/oauth?code=1')).toBe(true);
+    const { ctx, post } = await loadPluginFrame('board');
+    expect(useUiPlugins().hostFrames.value.map(({ pluginId }) => pluginId)).toEqual(['board']);
+    const links: unknown[] = [];
+    ctx.onDeepLink((link: { path: string }) => links.push(link.path));
+    post({ type: 'kimi.plugin.activated', pluginId: 'board' });
+    await eventually(() => expect(links).toEqual(['/oauth']));
+  });
+
   it('shows why it failed to start, and the notice goes away when it recovers', async () => {
     await installPlugin({ id: 'board' });
     const started = ensurePluginSandboxBooted('board');
@@ -709,6 +745,57 @@ describe('the user turns plugins off', () => {
 
     uiPluginsOn.value = true;
     await eventually(() => expect(keys(ui.pages.value)).toEqual(['board:home']));
+  });
+
+  it('leaves the page of a plugin as soon as the feature is switched off in settings', async () => {
+    const ui = useUiPlugins();
+    await connectPlugin({ id: 'board', manifest });
+    openPluginPage('board:home');
+    expect(ui.hostFrames.value).toHaveLength(1);
+    uiPluginsOn.value = false;
+    await eventually(() => expect(ui.pages.value).toEqual([]));
+    expect(ui.activePluginPageKey.value).toBeNull();
+    expect(ui.hostFrames.value).toEqual([]);
+  });
+
+  it('takes away every plugin when the server says that plugins are off', async () => {
+    const ui = useUiPlugins();
+    await installPlugin({ id: 'board', manifest });
+    await installPlugin({ id: 'other', manifest });
+    openPluginPage('board:home');
+    expect(keys(ui.panels.value)).toEqual(['board:side', 'other:side']);
+    serverPluginsOn.value = false;
+    await usePlugins().refreshInstalledOnly();
+    expect(ui.pages.value).toEqual([]);
+    expect(ui.panels.value).toEqual([]);
+    expect(ui.activePluginPageKey.value).toBeNull();
+  });
+
+  it('leaves a plugin page opened from a link once the server says that plugins are off', async () => {
+    type PluginList = Awaited<ReturnType<KimiWebApi['listPluginsState']>>;
+    let answer = (_list: PluginList) => {};
+    const listPluginsState = vi.fn(() => new Promise<PluginList>((resolve) => (answer = resolve)));
+    bench({ listPluginsState });
+    const ui = useUiPlugins();
+    openPluginPage('board:home', { fromRoute: true });
+    workspacesStore().storedActiveWorkspaceId = 'ws-beta';
+    await eventually(() => expect(listPluginsState).toHaveBeenCalled());
+    await nextTick();
+    expect(ui.activePluginPageKey.value).toBe('board:home');
+    answer({ plugins: [], uiPluginsEnabled: false, hostVersion: '1.5.0' });
+    await eventually(() => expect(ui.activePluginPageKey.value).toBeNull());
+  });
+
+  it('tells a plugin that manages plugins when the same version is installed again', async () => {
+    bench({ installPlugin: async () => installedPlugins[0]! });
+    await installPlugin({ id: 'board' });
+    const { ctx } = await connectPlugin({ id: 'store', permissions: { scopes: ['plugins:manage'] } });
+    const changed = vi.fn();
+    ctx.plugins.onChange(changed);
+    await ctx.permissions.contains({});
+    expect(changed).not.toHaveBeenCalled();
+    await usePlugins().installSource('/plugins/board', { overwrite: true });
+    await eventually(() => expect(changed).toHaveBeenCalledOnce());
   });
 
   it('shows a plugin only in the projects it was enabled for', async () => {

@@ -387,6 +387,19 @@ describe('adding a well-known model service', () => {
     ]);
   });
 
+  it('takes the name from the directory when it arrives late and the user typed none', async () => {
+    let arrive = (_items: AppCatalogProvider[]) => {};
+    listCatalogProviders.mockReturnValue(new Promise((resolve) => (arrive = resolve)));
+    await open();
+    await click(msg('providers.addProvider'));
+    await click(msg('providers.presets.minimaxIntl.name'));
+    expect(field('providers.fieldId').value).toBe(msg('providers.presets.minimaxIntl.name'));
+    arrive([catalogEntry('minimax-coding-plan', 'MiniMax Token Plan (minimax.io)')]);
+    await settle(8);
+    expect(field('providers.fieldId').value).toBe('MiniMax Token Plan (minimax.io)');
+    getByText(host, 'MiniMax Token Plan');
+  });
+
   it('leaves the form alone when the directory arrives after the user typed an address', async () => {
     let arrive = (_items: AppCatalogProvider[]) => {};
     listCatalogProviders.mockReturnValue(new Promise((resolve) => (arrive = resolve)));
@@ -567,6 +580,11 @@ describe('importing from the directory', () => {
     await settle();
     await click(msg('providers.catalog.importAction'));
     getByText(host, msg('providers.error.apiKeyRequired'));
+    row('Kimi For Coding kimi').click();
+    await settle();
+    expect(queryByText(host, msg('providers.error.apiKeyRequired'))).toBeNull();
+    await click(msg('providers.catalog.importAction'));
+    getByText(host, msg('providers.error.apiKeyRequired'));
     await click(msg('providers.catalog.backToList'));
     expect(queryByRole(host, 'button', { name: msg('providers.catalog.importAction') })).toBeNull();
     row('Acme AI').click();
@@ -728,6 +746,24 @@ describe('changing a saved model service', () => {
     ]);
     expect(modelIds()).toEqual(['z1', 'z2']);
   });
+});
+
+it('asks for no models when the user leaves the service before its key arrived', async () => {
+  providers = [saved('zeta')];
+  let arrive = (_key: AppProvider & { apiKey: string }): void => {};
+  const getProvider = vi.fn<KimiWebApi['getProvider']>().mockRejectedValueOnce(new Error('busy'));
+  await open({ getProvider });
+  row('zeta').click();
+  await settle();
+  getProvider.mockReturnValueOnce(new Promise((resolve) => { arrive = resolve; }));
+  await click(msg('providers.fetchModels.button'));
+  expect(getProvider.mock.calls.map(([id]) => id)).toEqual(['zeta', 'zeta']);
+  await click(msg('settings.plugins.back'));
+  row('zeta');
+  arrive({ ...saved('zeta'), apiKey: 'key-of-zeta' });
+  await settle(8);
+  expect(fetchProviderModels).not.toHaveBeenCalled();
+  expect(notices()).toEqual([]);
 });
 
 describe('the Kimi subscription', () => {

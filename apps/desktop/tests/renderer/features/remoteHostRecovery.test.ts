@@ -104,6 +104,23 @@ it('keeps a host on and says so when turning it off could not be saved', async (
   expect(api.connectHost).not.toHaveBeenCalled();
 });
 
+it('does not connect to a host when turning it on could not be saved', async () => {
+  saved = saved.map((host) => (host.id === 'gpu' ? { ...host, enabled: false } : host));
+  await open();
+  api.putHost.mockRejectedValueOnce(new Error('write failed'));
+  switchOf('gpu').click();
+  await settle(8);
+  expect(textOf(screen.getByRole('alert'))).toBe(msg('settings.hosts.saveFailed'));
+  expect(switchOf('gpu').getAttribute('aria-checked')).toBe('false');
+  expect(api.connectHost).not.toHaveBeenCalled();
+
+  switchOf('gpu').click();
+  await settle(8);
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(switchOf('gpu').getAttribute('aria-checked')).toBe('true');
+  expect(api.connectHost.mock.calls).toEqual([['gpu']]);
+});
+
 it('keeps a host that could not be deleted and removes only that one on the next try', async () => {
   await open();
   const removeGpu = async () => {

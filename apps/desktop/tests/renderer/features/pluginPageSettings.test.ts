@@ -79,6 +79,7 @@ const api = {
   updatePluginSettings: vi.fn<KimiWebApi['updatePluginSettings']>(),
   installPlugin: vi.fn<KimiWebApi['installPlugin']>(),
   previewPlugin: vi.fn<KimiWebApi['previewPlugin']>(),
+  removePlugin: vi.fn<KimiWebApi['removePlugin']>(),
 };
 
 beforeEach(() => {
@@ -318,6 +319,25 @@ describe('choosing the plugin to add', () => {
     expect(api.installPlugin).not.toHaveBeenCalled();
   });
 
+  it('frames the form only while a folder is held over it', async () => {
+    render(AddPluginDialog, { open: true }, { plugins: [clientPinia] });
+    await settle();
+    const framed = () => source().closest('form')!.classList.contains('pp-custom-form--drag');
+    const hold = async (type: 'dragover' | 'dragleave') => {
+      source().dispatchEvent(new Event(type, { bubbles: true, cancelable: true }));
+      await settle();
+    };
+    expect(framed()).toBe(false);
+    await hold('dragover');
+    expect(framed()).toBe(true);
+    await hold('dragleave');
+    expect(framed()).toBe(false);
+    await hold('dragover');
+    await drop(dropped('notes', '/plugins/notes', true));
+    expect(framed()).toBe(false);
+    expect(source().value).toBe('/plugins/notes');
+  });
+
   it('shows why the install failed until the address changes', async () => {
     let refuse = (_error: Error): void => {};
     api.installPlugin.mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject; }));
@@ -371,5 +391,79 @@ describe('choosing the plugin to add', () => {
     await settle(8);
     expect(api.installPlugin.mock.calls).toEqual([['/plugins/notes']]);
     expect(onInstalled).toHaveBeenCalledExactlyOnceWith('Plugin notes');
+  });
+
+  describe('while plugins may have pages of their own', () => {
+    const lastDialog = () => screen.getAllByRole('dialog').at(-1)!;
+    const runsOnComputer = msg('settings.plugins.localProcessWarningTitle');
+    const waiting = (id: string, over: Partial<AppPluginSummary> = {}) =>
+      plugin(id, { uiGovernance: governance({ pluginId: id, hasPendingPermissions: true, pendingPermissions: { sandbox: ['downloads'] } }), ...over });
+    const onInstalled = vi.fn();
+    const add = async (address: string) => {
+      typeInto(source(), address);
+      await settle();
+      await press(msg('settings.plugins.install'));
+    };
+
+    beforeEach(async () => {
+      api.listPluginsState.mockImplementation(async () => ({ plugins: installed, uiPluginsEnabled: true }));
+      api.installPlugin.mockImplementation(async (input) => {
+        const id = (typeof input === 'string' ? input : 'source' in input ? input.source : '').split('/').at(-1)!;
+        const added = waiting(id);
+        installed = [...installed.filter((item) => item.id !== id), added];
+        return added;
+      });
+      api.removePlugin.mockImplementation(async (id) => {
+        installed = installed.filter((item) => item.id !== id);
+        return { ok: true };
+      });
+      render(AddPluginDialog, { open: true, onInstalled }, { plugins: [clientPinia] });
+      await settle();
+    });
+
+    it('removes a new plugin again when the user refuses its permissions, but keeps one that was there before', async () => {
+      installed = [plugin('board')];
+      api.previewPlugin.mockResolvedValue({ skills: [], mcpServers: [] });
+      await usePlugins().refresh(true);
+      await add('/plugins/notes');
+      expect(textOf(lastDialog())).toContain('Plugin notes');
+      expect(onInstalled).not.toHaveBeenCalled();
+      getByRole(lastDialog(), 'button', { name: msg('common.cancel') }).click();
+      await settle(8);
+      expect(api.removePlugin.mock.calls).toEqual([['notes']]);
+      expect(usePlugins().state.installed.map(({ id }) => id)).toEqual(['board']);
+      expect(onInstalled).not.toHaveBeenCalled();
+      expect(source().value).toBe('/plugins/notes');
+
+      await add('/plugins/board');
+      expect(textOf(lastDialog())).toContain('Plugin board');
+      getByRole(lastDialog(), 'button', { name: msg('common.cancel') }).click();
+      await settle(8);
+      expect(api.removePlugin).toHaveBeenCalledOnce();
+      expect(usePlugins().state.installed.map(({ id }) => id)).toEqual(['board']);
+      expect(onInstalled).toHaveBeenCalledExactlyOnceWith('Plugin board');
+    });
+
+    it.each<[string, Partial<AppPluginCapabilities>]>([
+      ['the plugin', { trustLevel: 'local-process' }],
+      ['its pages', { ui: { trustLevel: 'local-process' } as AppPluginCapabilities['ui'] }],
+    ])('replaces a changed plugin that runs programs only after the user trusts it when %s asks for that', async (_who, asks) => {
+      installed = [plugin('board', { locallyModified: true, uiGovernance: governance() })];
+      await usePlugins().refresh(true);
+      api.previewPlugin.mockResolvedValue({
+        skills: [], mcpServers: [], target: { id: 'board', displayName: 'New board', version: '1.0.0', hookCount: 0 }, ...asks,
+      });
+      await add('/plugins/board');
+      expect(textOf(lastDialog())).toContain(runsOnComputer);
+      const agree = () => getByRole(lastDialog(), 'button', { name: msg('settings.plugins.permissionConfirmAction') });
+      expect(agree().matches(':disabled')).toBe(true);
+      getByRole(lastDialog(), 'checkbox').click();
+      await settle();
+      agree().click();
+      await settle(8);
+      expect(api.installPlugin.mock.calls).toEqual([
+        [{ source: '/plugins/board', grantPermissions: true, trustLocalProcess: true }, { overwrite: true }],
+      ]);
+    });
   });
 });

@@ -123,9 +123,15 @@ it('closes the question first and settings second with Escape', async () => {
   await settle(8);
   expect(confirmation()).toBeUndefined();
   expect(onClose).not.toHaveBeenCalled();
+  const behind = vi.fn();
+  window.addEventListener('keydown', behind);
+  press(document.body, 'x');
+  expect(behind).toHaveBeenCalledOnce();
   press(document.body, 'Escape');
+  window.removeEventListener('keydown', behind);
   await settle(8);
   expect(onClose).toHaveBeenCalledOnce();
+  expect(behind).toHaveBeenCalledOnce();
   expect(desktop.setLinuxNativeTitleBar).not.toHaveBeenCalled();
 });
 

@@ -38,6 +38,7 @@ const desktop = vi.hoisted(() => {
     setUpdateAutoDownload: vi.fn(async () => {}),
     getRuntimeEnvironmentState: vi.fn(),
     saveRuntimeEnvironment: vi.fn(),
+    track: vi.fn(),
   };
   Object.assign(window, { kimiDesktop: bridge });
   return bridge;
@@ -176,6 +177,10 @@ describe('keeping the computer awake', () => {
     expect(desktop.setPreventLidSleep.mock.calls).toEqual([[true], [true]]);
     expect(isOn('settings.preventLidSleep')).toBe(true);
     screen.getByText(msg('settings.preventLidSleepDesc'));
+    expect(desktop.track.mock.calls.filter(([event]) => event === 'settings_changed')).toEqual([
+      ['settings_changed', { key: 'prevent-system-sleep', value: 'prevent-app-suspension', source_panel: 'settings' }],
+      ['settings_changed', { key: 'prevent-lid-sleep', value: 'on', source_panel: 'settings' }],
+    ]);
   });
 
   it('puts the lid setting back when something else changed the power settings', async () => {
@@ -545,6 +550,11 @@ describe('switching to a test environment', () => {
     await reveal(10);
     expect(editor().value).toBe('{"KIMI');
     expect(enable().disabled).toBe(false);
+    press(editor(), 'Escape');
+    await vi.waitFor(() => expect(document.querySelector('textarea')).toBeNull());
+    await reveal(10);
+    expect(editor().value).toBe('{"KIMI');
+    expect(textOf(screen.getByRole('alert'))).toBe(msg('settings.runtimeEnvironmentLoadFailed', { error: 'Unexpected end' }));
     desktop.saveRuntimeEnvironment.mockResolvedValueOnce({ status: 'cancelled' });
     editor().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }));
     await settle(8);

@@ -163,17 +163,20 @@ export function pluginSummary(id: string, over: Partial<AppPluginSummary> = {}):
 
 export const installedPlugins: AppPluginSummary[] = [];
 export const uiPluginsOn = ref(true);
+export const serverPluginsOn = ref(true);
 
 export function resetPluginBench(scripted: Partial<KimiWebApi> = {}): PluginConnection {
   __resetUiPluginHostForTests();
   __resetPluginsForTests();
   installedPlugins.length = 0;
+  Object.assign(usePlugins().state, { installed: [], loaded: false });
   uiPluginsOn.value = true;
+  serverPluginsOn.value = true;
   initClientApi(
     createFakeKimiWebApi({
       listPluginsState: async () => ({
         plugins: [...installedPlugins],
-        uiPluginsEnabled: uiPluginsOn.value,
+        uiPluginsEnabled: uiPluginsOn.value && serverPluginsOn.value,
         hostVersion: '1.5.0',
       }),
       ...scripted,

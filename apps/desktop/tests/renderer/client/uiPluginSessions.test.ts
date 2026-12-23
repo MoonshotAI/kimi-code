@@ -286,14 +286,14 @@ describe('a plugin sends a prompt while no session is open', () => {
     selectSession.mockClear();
   });
 
-  async function send(rows: AppSession[], scripted: Record<string, unknown> = {}) {
+  async function send(rows: AppSession[], scripted: Record<string, unknown> = {}, prompt: unknown = 'Plan the sprint') {
     bench(scripted);
     configureUiPluginHostDelegates({ sendPrompt, selectSession });
     sessionsStore().sessions = rows;
     sessionsStore().activeSessionId = '';
     sessionShellStore().mainView = 'sessionAdmin';
     const ctx = await plugin('session:write');
-    return ctx.session.sendPrompt('Plan the sprint');
+    return ctx.session.sendPrompt(prompt);
   }
 
   it('continues the latest session of the current project', async () => {
@@ -307,6 +307,20 @@ describe('a plugin sends a prompt while no session is open', () => {
     expect(selectSession.mock.calls).toEqual([['latest']]);
     expect(sendPrompt.mock.calls).toEqual([[{ text: 'Plan the sprint', sessionId: 'latest' }]]);
     expect(sessionShellStore().mainView).toBe('chat');
+  });
+
+  it('keeps the user on the current page when it sends in the background', async () => {
+    const submitPrompt = vi.fn(async (_id: string, _prompt: { content: unknown }) => ({ status: 'queued' }));
+    const rows = [sessionRow('latest'), sessionRow('elsewhere', { workspaceId: 'ws-beta', cwd: '/work/beta' })];
+    const quietly = { text: 'Plan the sprint', background: true };
+    await expect(send(rows, { submitPrompt }, quietly)).resolves.toMatchObject({ status: 'queued', sessionId: 'latest' });
+    expect(submitPrompt.mock.calls.map(([id, { content }]) => [id, content])).toEqual([
+      ['latest', [{ type: 'text', text: 'Plan the sprint' }]],
+    ]);
+    expect(sessionShellStore().mainView).toBe('sessionAdmin');
+    expect(sessionsStore().activeSessionId).toBe('latest');
+    expect(selectSession).not.toHaveBeenCalled();
+    expect(sendPrompt).not.toHaveBeenCalled();
   });
 
   it('looks on the server when none is loaded', async () => {
@@ -528,6 +542,21 @@ describe('a plugin reads the current project', () => {
     ]);
   });
 
+  it('reads the branch of an open session that is not in the sidebar', async () => {
+    const getSession = vi.fn(async () => sessionRow('away', { worktree: worktreeAt('/work/wt', 'feat/board') }));
+    const getGitStatus = vi.fn(async () => status('release'));
+    bench({ getSession, getGitStatus });
+    sessionsStore().activeSessionId = 'away';
+    const ctx = await plugin('workspace:read');
+    await expect(ctx.workspace.getCurrent()).resolves.toEqual({ ...current, git: { branch: 'feat/board' } });
+    expect(getGitStatus).not.toHaveBeenCalled();
+    getSession.mockRejectedValue(new Error('gone'));
+    await expect(ctx.workspace.getCurrent()).resolves.toEqual({ ...current, git: { branch: 'release' } });
+    expect(getGitStatus.mock.calls).toEqual([
+      ['away', { root: '/work/alpha', includeUntracked: false }, { background: true }],
+    ]);
+  });
+
   it.each([
     [
       'the folder is not a repository',
@@ -547,6 +576,7 @@ describe('a plugin reads the current project', () => {
     sessionsStore().activeSessionId = activeSessionId;
     const ctx = await plugin('workspace:read');
     await expect(ctx.workspace.getCurrent()).resolves.toEqual(current);
+    expect(filesStore().gitStatusForRoot('here', '/work/alpha')).toBeUndefined();
   });
 
   it('keeps other projects behind their own approval', async () => {
