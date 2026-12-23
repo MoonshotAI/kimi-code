@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Emitter } from '@moonshot-ai/agent-core-v2/_base/event';
+import type { ProcessTree } from '@moonshot-ai/agent-core-v2/os/interface/processTree';
 
 import type { EngineAddress } from '../../../src/engine/host-bridge';
 import type { EngineTelemetryOptions } from '../../../src/engine/telemetry';
@@ -22,6 +23,7 @@ class FakeEngine implements UtilityEngine {
     return { shutdown: this.telemetryShutdown };
   });
   readonly killTrackedProcessesSync = vi.fn();
+  readonly killTrackedProcesses = vi.fn(async () => {});
   readonly close = vi.fn(async () => {});
   readonly recoverHosts = vi.fn();
 
@@ -30,7 +32,7 @@ class FakeEngine implements UtilityEngine {
   imageMaxEdgePx = async (): Promise<number> => 1568;
   sessionCount = async (): Promise<number> => 0;
   eventLoopDelay = async () => ({ p99Ms: 3, maxMs: 9 });
-  trackedProcessIds = (): readonly number[] => [];
+  trackedProcesses = (): readonly ProcessTree[] => [];
   onDidChangeTrackedProcesses = () => ({ dispose: () => {} });
   onDidExit = (listener: (exit: UtilityEngineExit) => void) => this.exits.event(listener);
 
@@ -91,7 +93,7 @@ describe('startSupervisedEngine', () => {
     first.crash('oom', 134);
 
     await expect(restarted).resolves.toEqual({ host: '127.0.0.1', port: first.port, deviceId: 'device-1' });
-    expect(first.killTrackedProcessesSync).toHaveBeenCalledOnce();
+    expect(first.killTrackedProcesses).toHaveBeenCalledOnce();
     expect(harness.start).toHaveBeenLastCalledWith({ port: first.port, keptBrowserSessions: ['session-kept'] });
     expect(harness.reportExit).toHaveBeenCalledWith({ reason: 'oom', exit_code: 134, uptime_ms: 30_000, restart_count: 0, will_restart: true });
     expect(engine.port).toBe(first.port);
