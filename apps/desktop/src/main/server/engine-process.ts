@@ -81,6 +81,9 @@ export async function startUtilityEngine(options: UtilityEngineOptions): Promise
   });
   child.stderr?.pipe(process.stderr, { end: false });
   forwardLines(child.stderr, (line) => log.warn(line));
+  child.on('error', (type, location) => {
+    log.error(`[kimi-desktop] engine process error: type=${type} location=${location}`);
+  });
   const exited = new Promise<number>((resolve) => child.once('exit', resolve));
   const onGone = (_event: Electron.Event, details: Electron.Details): void => {
     if (details.type !== 'Utility' || details.name !== ENGINE_SERVICE_NAME) return;
