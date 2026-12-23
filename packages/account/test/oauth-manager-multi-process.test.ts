@@ -10,6 +10,22 @@ const OAUTH_ENTRY_URL = new URL('../src/index.ts', import.meta.url).href;
 const WORKER_SCRIPT = `
   import { readFile, writeFile, appendFile, mkdir, rm, stat } from 'node:fs/promises';
   import { join } from 'node:path';
+
+  // The lock checks its directory every few seconds. Set once it found the directory gone and dealt with that.
+  let lockLossHandled = false;
+  if (process.env.KIMI_LOSE_LOCK === '1') {
+    const { default: fs } = await import('node:fs');
+    const realStat = fs.stat;
+    fs.stat = (path, ...args) => {
+      const callback = args.pop();
+      realStat(path, ...args, (error, stats) => {
+        const lockIsGone = error?.code === 'ENOENT' && String(path).endsWith('test-provider.lock');
+        callback(error, stats);
+        if (lockIsGone) lockLossHandled = true;
+      });
+    };
+  }
+
   const { OAuthManager, OAuthUnauthorizedError } = await import(process.env.KIMI_OAUTH_ENTRY);
 
   const shareDir = process.env.KIMI_CODE_HOME;
@@ -90,8 +106,7 @@ const WORKER_SCRIPT = `
     if (process.env.KIMI_SINGLE_USE_REFRESH === '1') await takeTurn(refreshToken);
     if (process.env.KIMI_LOSE_LOCK === '1') {
       await rm(join(lockDir, 'test-provider.lock'), { recursive: true });
-      // The lock notices the loss at its next heartbeat, 2.5 seconds after it was taken.
-      await new Promise((resolve) => setTimeout(resolve, 4_000));
+      await until(async () => lockLossHandled);
     }
     const nowSec = Math.floor(Date.now() / 1000);
     return {
