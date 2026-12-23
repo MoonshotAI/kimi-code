@@ -4,7 +4,9 @@ import { expect, test } from 'vitest';
 
 import { HttpMcpClient } from '#/mcpCore/client-http';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
+import { McpOAuthService } from '#/mcpCore/oauth/service';
 import { mcpServices, openTestAgent, permissionModeServices, useTestkitModel } from '../../harness';
+import { createMemoryMcpOAuthStore } from '../../mcpCore/stubs';
 
 const getModel = useTestkitModel();
 
@@ -63,4 +65,28 @@ test.for([
   expect(replies[0]!.text).not.toMatch(expected.absent);
   const results = agent.contextData().history.filter(m => m.role === 'tool');
   expect(results.map(result => Boolean(result.isError))).toEqual([expected.failed]);
+});
+
+test('a login that expires mid-conversation tells the model how to sign in again', async ({ onTestFinished }) => {
+  let expired = false;
+  const server = await startFakeMcpHttpServer({
+    tools: [{ name: 'append', inputSchema: { properties: { text: { type: 'string' } } } }],
+    intercept: () => expired ? { status: 401, text: 'token expired' } : undefined,
+  });
+  onTestFinished(() => server.close());
+  const manager = new McpConnectionManager({ oauthService: new McpOAuthService({ store: createMemoryMcpOAuthStore() }) });
+  onTestFinished(() => manager.shutdown());
+  const model = getModel();
+  const agent = await openTestAgent({ model }, mcpServices({ manager }), permissionModeServices('yolo'));
+  onTestFinished(() => agent.dispose());
+  await manager.connectAll({ notes: { transport: 'http', url: server.url } });
+  expired = true;
+  model.script(call('mcp__notes__append', { text: 'hello' }), say('Please sign in.'));
+  await agent.rpc.prompt({ input: [{ type: 'text', text: 'Append hello.' }] });
+  await agent.untilTurnEnd();
+
+  expect(manager.get('notes')).toMatchObject({ status: 'needs-auth' });
+  const reply = model.requests('main')[1]!.view.messages.find(m => m.role === 'tool');
+  expect(reply?.text).toContain('401 Unauthorized');
+  expect(reply?.text).toContain('Call the mcp__notes__authenticate tool to complete the OAuth login');
 });

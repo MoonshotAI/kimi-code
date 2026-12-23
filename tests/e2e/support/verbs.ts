@@ -72,6 +72,12 @@ const ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY = {
   web: 'These are the keys and window switches of a terminal; the page is driven with its own controls.',
   acp: 'The editor owns the input box and the window, so no key reaches the agent.',
 };
+const ONLY_THE_TERMINAL_UI_LISTS_MODES = {
+  desktop: 'Desktop shows each mode in its own composer control, not in one status line.',
+  web: 'The web UI shows each mode in its own composer control, not in one status line.',
+  acp: 'The editor draws its own mode picker from the modes ACP reports.',
+} as const;
+
 const ONLY_THE_TERMINAL_UI_INITS = {
   acp: 'kimi acp does not publish /init among its commands, so an editor that sends it gets "Unknown ACP command".',
   desktop: 'The Desktop slash menu has no /init, and KAP has no request that generates AGENTS.md.',
@@ -410,6 +416,7 @@ export const VERBS = {
   runShell: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_HAS_SHELL_MODE, checksInterface: false },
   expectShellOutput: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_HAS_SHELL_MODE, checksInterface: true },
   setPlanMode: { on: SURFACES, checksInterface: false },
+  expectModes: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_LISTS_MODES, checksInterface: true },
   btw: { on: ['tui', 'desktop', 'web'], absentBecause: NO_SIDE_QUESTION_OVER_ACP, checksInterface: false },
   startGoal: { on: ['tui', 'desktop', 'web'], absentBecause: NO_GOAL_OVER_ACP, checksInterface: false },
   controlGoal: { on: ['tui', 'desktop', 'web'], absentBecause: NO_GOAL_OVER_ACP, checksInterface: false },
@@ -683,6 +690,8 @@ export type PlanModeState = 'on' | 'off';
 
 export type SwarmModeState = 'on' | 'off';
 
+export type SessionMode = Exclude<PermissionMode, 'manual'> | 'plan' | 'swarm';
+
 export type SwarmMemberStatus = 'running' | 'finished';
 export type GoalAction = 'pause' | 'resume' | 'cancel';
 export type GoalState = 'active' | 'paused' | 'blocked' | 'none';
@@ -910,6 +919,7 @@ interface VerbSignatures {
   closeTerminal(answer?: TerminalCloseAnswer): Promise<void>;
   quoteTerminalOutput(line: string, text: string): Promise<void>;
   setPlanMode(state: PlanModeState): Promise<void>;
+  expectModes(modes: readonly SessionMode[]): Promise<void>;
   btw(question: string, reply: string): Promise<void>;
   startGoal(objective: string): Promise<void>;
   controlGoal(action: GoalAction): Promise<void>;

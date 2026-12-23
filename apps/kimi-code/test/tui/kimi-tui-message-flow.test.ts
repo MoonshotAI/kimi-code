@@ -1698,7 +1698,7 @@ describe('KimiTUI message flow', () => {
       .fn(async (_input: unknown) => {})
       .mockRejectedValueOnce(occupied)
       .mockRejectedValueOnce(occupied);
-    const takeOverLock = vi.fn(async () => {});
+    const takeOverLock = vi.fn(async () => ({ status: 'accepted' as const, sessionId: 's-test' }));
     const session = makeSession({ prompt, takeOverLock });
     const { driver } = await makeDriver(session);
     type Picker = { handleInput(data: string): void; render(width: number): readonly string[] };
@@ -1715,8 +1715,8 @@ describe('KimiTUI message flow', () => {
     await vi.waitFor(() => {
       expect(stripSgr(picker().render(80).join(' '))).toContain('Session still in use');
     });
-    expect(stripSgr(picker().render(120).join(' '))).toContain(
-      'If another Kimi Code process is still running, taking over may mix up the history.',
+    expect(stripSgr(picker().render(120).join(' ')).replaceAll(/\s+/g, ' ')).toContain(
+      'will save and release the session',
     );
     if (takeOver) picker().handleInput('\u001B[B');
     picker().handleInput('\r');
@@ -3395,6 +3395,33 @@ command = "vim"
     const transcript = stripSgr(renderTranscript(driver));
     expect(transcript).toContain('hello before reload');
     expect(transcript).toContain('Session reloaded.');
+  });
+
+  it('runs a skill and a custom command that were added before /reload', async () => {
+    vi.stubEnv('KIMI_CODE_HOME', await makeTempHome());
+    const skills: object[] = [];
+    const commands: object[] = [];
+    const activated: unknown[] = [];
+    const session = makeSession({
+      listSkills: vi.fn(async () => skills),
+      listPluginCommands: vi.fn(async () => commands),
+      promptWithSkills: vi.fn(async (_text: string, used: object[]) => { activated.push(...used); }),
+      activatePluginCommand: vi.fn(async (...call: unknown[]) => { activated.push(call); }),
+    });
+    const { driver } = await makeDriver(session);
+    skills.push({ name: 'packing', description: 'Packs', path: '/skills/packing/SKILL.md', source: 'user' });
+    commands.push({ pluginId: 'trip', name: 'route', description: 'Plans a route', body: '', path: '/plugins/trip/route.md' });
+
+    driver.handleUserInput('/reload');
+    await vi.waitFor(() => {
+      expect(stripSgr(renderTranscript(driver))).toContain('Session reloaded.');
+    });
+    driver.handleUserInput('/trip:route by rail');
+    await vi.waitFor(() => { expect(activated).toEqual([['trip', 'route', 'by rail']]); });
+    driver.state.appState.streamingPhase = 'idle';
+    driver.handleUserInput('/skill:packing for two days');
+
+    await vi.waitFor(() => { expect(activated).toContainEqual(expect.objectContaining({ name: 'packing', args: 'for two days' })); });
   });
 
   it('prints the sign-up page and GitHub Issues links when not signed in', async () => {
@@ -12697,6 +12724,35 @@ max_context_size = 262144
     expect(stripSgr(renderTranscript(driver))).toContain('LLM not set');
   });
 
+  it('says why a custom command failed and is ready for the next message', async () => {
+    const activatePluginCommand = vi.fn(async () => {
+      throw new Error('command file is missing');
+    });
+    const session = makeSession({ activatePluginCommand });
+    const { driver } = await makeDriver(session);
+    driver.pluginCommandMap.set('trip:route', 'trip');
+
+    driver.handleUserInput('/trip:route by rail');
+
+    await vi.waitFor(() => {
+      expect(stripSgr(renderTranscript(driver))).toContain('Command "trip:route" failed: command file is missing');
+    });
+    expect(activatePluginCommand).toHaveBeenCalledWith('trip', 'route', 'by rail');
+    expect(driver.state.appState.streamingPhase).toBe('idle');
+  });
+
+  it('says that /model does not know a name instead of opening the list', async () => {
+    const { driver } = await makeDriver();
+
+    driver.handleUserInput('/model k9');
+
+    await vi.waitFor(() => {
+      expect(stripSgr(renderTranscript(driver))).toContain('Unknown model alias: k9');
+    });
+    expect(driver.state.editorReplacementMounted).toBe(false);
+    expect(driver.state.appState.model).toBe('k2');
+  });
+
   it('blocks prompts, inline skills, and plugin commands when the session model is not configured', async () => {
     const activatePluginCommand = vi.fn(async () => {});
     const session = makeSession({ activatePluginCommand });
@@ -15409,7 +15465,9 @@ max_context_size = 262144
       await vi.waitFor(() => {
         expect(driver.state.editorContainer.children[0]).toBeInstanceOf(TabbedModelSelectorComponent);
       });
-      (driver.state.editorContainer.children[0] as TabbedModelSelectorComponent).handleInput(`${ESC}s`);
+      const picker = driver.state.editorContainer.children[0] as TabbedModelSelectorComponent;
+      expect(stripSgr(picker.render(120).join('\n'))).toContain('Switching models invalidates the existing prompt cache');
+      picker.handleInput(`${ESC}s`);
 
       await vi.waitFor(() => {
         expect(driver.state.editorContainer.children[0]).toBeInstanceOf(ModelSwitchConfirmDialogComponent);
