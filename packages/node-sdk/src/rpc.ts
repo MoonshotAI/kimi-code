@@ -64,6 +64,7 @@ import type {
   PluginSummary,
   ReloadSummary,
   CompactOptions,
+  CompactResult,
   SessionPlan,
   SessionStatus,
   SessionTodoItem,
@@ -72,6 +73,7 @@ import type {
   PromptSkillActivation,
   PromptSubmissionResult,
   RenameSessionInput,
+  ResumeGoalInput,
   ResumeSessionInput,
   ResumedSessionSummary,
   RefreshProviderModelsOptions,
@@ -88,6 +90,8 @@ import type {
   GitStatusSummary,
   SuggestFilesInput,
   SuggestFilesResult,
+  SuggestFilesStreamEvent,
+  SuggestFilesStreamInput,
   Unsubscribe,
   UploadFileOptions,
   WorkspaceTrustInfo,
@@ -176,6 +180,7 @@ export interface ActivateSkillRpcInput extends SessionIdRpcInput {
   readonly name: string;
   readonly path?: string;
   readonly args?: string | undefined;
+  readonly promptId?: string;
 }
 
 export interface ActivatePluginCommandRpcInput extends SessionIdRpcInput {
@@ -470,7 +475,7 @@ export abstract class SDKRpcClientBase {
 
   abstract clearPlan(input: SessionIdRpcInput): Promise<void>;
 
-  abstract compact(input: SessionIdRpcInput & CompactOptions): Promise<void>;
+  abstract compact(input: SessionIdRpcInput & CompactOptions): Promise<CompactResult>;
 
   abstract cancelCompaction(input: SessionIdRpcInput): Promise<void>;
 
@@ -496,6 +501,15 @@ export abstract class SDKRpcClientBase {
     workDir: string,
     input: SuggestFilesInput,
   ): Promise<SuggestFilesResult | undefined>;
+
+  async *suggestFilesStream(
+    workDir: string,
+    input: SuggestFilesStreamInput,
+  ): AsyncGenerator<SuggestFilesStreamEvent> {
+    const result = await this.suggestFiles(workDir, input);
+    if (result === undefined || input.signal?.aborted) return;
+    yield { phase: 'final', ...result };
+  }
 
   abstract getGitStatus(workDir: string, input: GitQueryInput): Promise<GitStatusSummary | null>;
 
@@ -567,7 +581,7 @@ export abstract class SDKRpcClientBase {
 
   abstract pauseGoal(input: SessionIdRpcInput): Promise<GoalSnapshot>;
 
-  abstract resumeGoal(input: SessionIdRpcInput): Promise<GoalSnapshot>;
+  abstract resumeGoal(input: SessionIdRpcInput & ResumeGoalInput): Promise<GoalSnapshot>;
 
   abstract cancelGoal(input: SessionIdRpcInput): Promise<GoalSnapshot>;
 
@@ -604,7 +618,7 @@ export abstract class SDKRpcClientBase {
 
   abstract getPluginInfo(id: string): Promise<PluginInfo>;
 
-  abstract activateSkill(input: ActivateSkillRpcInput): Promise<void>;
+  abstract activateSkill(input: ActivateSkillRpcInput): Promise<PromptSubmissionResult>;
 
   abstract activatePluginCommand(input: ActivatePluginCommandRpcInput): Promise<void>;
 

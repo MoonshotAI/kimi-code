@@ -11,7 +11,7 @@ const mocks = vi.hoisted(() => ({
   onSelect: undefined as ((itemId: string) => void) | undefined,
 }));
 
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }));
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key, locale: ref('en') }) }));
 
 vi.mock('../../src/renderer/lib/nativeBrowser', () => ({
   getNativeBrowserBridge: () => ({

@@ -486,7 +486,7 @@ await test('formatReport groups findings by rule and says why the rule exists an
   assert.match(report, /Why: Drivers must not cover for the product\./);
   assert.match(report, /Why: This masks flakiness\./);
   assert.match(report, /Why: This weakens the shared UI assertions\./);
-  assert.match(report, /scripts\/checks\/e2e-boundary\.json with a reason and reviewed by CODEOWNERS/);
+  assert.match(report, /scripts\/checks\/e2e-boundary\.json with a reason and reviewed by a maintainer/);
   assert.deepEqual(formatReport([]), []);
 });
 

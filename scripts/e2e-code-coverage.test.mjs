@@ -32,14 +32,15 @@ await test('splits TUI coverage across runners, samples each variant once and ac
   const { jobs } = parse(readFileSync(new URL('../.github/workflows/e2e.yml', import.meta.url), 'utf8'));
   const matrix = jobs['code-coverage'].strategy.matrix.include;
   const tui = matrix.filter((job) => job.projects === '--project=tui');
-  assert.ok(tui.length > 1, 'the full TUI run and both variants exhaust a single runner’s time budget');
+  assert.ok(tui.length > 1, 'the full TUI run and all variants exhaust a single runner’s time budget');
   const parts = tui.flatMap(({ first, last, of }) => {
     assert.equal(of, tui[0].of);
     return Array.from({ length: last - first + 1 }, (_, i) => first + i);
   });
   assert.deepEqual(parts.toSorted(byNumber), Array.from({ length: tui[0].of }, (_, i) => i + 1));
-  assert.deepEqual(tui.flatMap((job) => job.variants?.split(' ') ?? []).toSorted(), ['tui-kitty', 'tui-regular']);
+  assert.deepEqual(tui.flatMap((job) => job.variants?.split(' ') ?? []).toSorted(), ['tui-dom', 'tui-kitty', 'tui-regular']);
 
+  assert.deepEqual(matrix.filter(job => job.projects === '--project=acp').map(job => job.variants), ['acp-bare']);
   const report = jobs['code-coverage-report'].steps.find((step) => step.run?.includes('--jobs'));
   const ids = matrix.map((job) => job.id);
   assert.equal(new Set(ids).size, ids.length);

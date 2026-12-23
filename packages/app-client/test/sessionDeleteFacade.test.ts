@@ -46,7 +46,8 @@ async function freshFacade(options?: { deps?: Partial<KimiClientDeps>; lifecycle
   initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
   setFreshKimiClientDeps({ t: (key) => key, ...options?.deps });
   setFreshSessionLifecycleHandlers(options?.lifecycle ?? null);
-  const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+  const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+  startKimiClient();
   const { sessionsStore } = await import('../src/stores/sessions');
   const { worktreesStore } = await import('../src/stores/worktrees');
   const { useConfirmDialog } = await import('../src/composables/useConfirmDialog');

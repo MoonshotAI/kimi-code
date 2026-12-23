@@ -1,4 +1,4 @@
-declare module '~icons/*?raw' {
+declare module '*?raw' {
   const svg: string;
   export default svg;
 }

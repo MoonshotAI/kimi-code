@@ -114,6 +114,20 @@ describe('replies', () => {
     model.verify();
   });
 
+  it('reports streamed units in request order only after reaching the transport', async () => {
+    const seen: number[][] = [];
+    const model = fakeModel({ onStreamUnit(request, unit) { seen.push([request.index, unit]); } });
+    model.script(say(['one', 'two']), held('pause', say(['three', 'four']), 1));
+    await collect(clientOf(model));
+    const reading = collect(clientOf(model));
+    await model.hold('pause').reached();
+    expect(seen).toEqual([[0, 0], [0, 1], [1, 0]]);
+    model.hold('pause').release();
+    expect(contentOf(await reading)).toBe('threefour');
+    expect(seen).toEqual([[0, 0], [0, 1], [1, 0], [1, 1]]);
+    model.verify();
+  });
+
   it('streams text chunks with a stop finish reason and usage', async () => {
     const model = fakeModel();
     model.script(withUsage({ input: 7, output: 3, cacheRead: 5 }, say(['Hel', 'lo'])));
@@ -579,23 +593,23 @@ describe('requests', () => {
   it('checks every request for malformed message sequences', async () => {
     const model = fakeModel();
     model.script(say('ok'));
-    await collect(clientOf(model), [
+    await expect(collect(clientOf(model), [
       { role: 'user', content: 'run it' },
       { role: 'assistant', content: '', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'Bash', arguments: '{}' } }] },
       { role: 'user', content: 'too early' },
-    ]);
+    ])).rejects.toMatchObject({ status: 400, message: expect.stringContaining('did not have response messages: c1') });
     expect(() => model.verify()).toThrow(/messages\[2\] \(user\) arrives before the results of tool calls c1/);
   });
 
   it.each(['system', 'developer'] as const)('reports an intervening %s message before a tool result', async (role) => {
     const model = fakeModel();
     model.script(say('ok'));
-    await collect(clientOf(model), [
+    await expect(collect(clientOf(model), [
       { role: 'user', content: 'run' },
       { role: 'assistant', tool_calls: [{ id: 'c1', type: 'function', function: { name: 'Bash', arguments: '{}' } }] },
       { role, content: 'An instruction.' },
       { role: 'tool', tool_call_id: 'c1', content: 'done' },
-    ]);
+    ])).rejects.toMatchObject({ status: 400 });
     expect(() => model.verify()).toThrow(/messages\[2\] \(system\) arrives before the results of tool calls c1/);
     expect(model.request(0).view.system).toBe('An instruction.');
     expect(model.request(0).view.messages.map((message) => message.role)).toEqual(['user', 'assistant', 'tool']);
@@ -721,6 +735,14 @@ describe('closing and unsendable responses', () => {
       signal,
     });
   }
+
+  it('writes tool arguments with spaces on request and leaves raw arguments alone', async () => {
+    const model = fakeModel({ spacedArguments: true });
+    model.script(batch(call('Bash', { command: 'a\n  b', paths: ['x', 'y'] }, { invalid: true }), call('Bash', {}, { rawArguments: '{"command":"ls"}' })));
+    const response = await postChat(model.fetch, chatUrl);
+    const body = (await response.json()) as { choices: { message: { tool_calls: { function: { arguments: string } }[] } }[] };
+    expect(body.choices[0]?.message.tool_calls.map((toolCall) => toolCall.function.arguments)).toEqual(['{ "command": "a\\n  b", "paths": [ "x", "y" ] }', '{"command":"ls"}']);
+  });
 
   it('passes the fetch cancellation reason to a pending scripted reply', async () => {
     const model = fakeModel();

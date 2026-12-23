@@ -181,7 +181,7 @@ describe('SessionOutcomeMirror (Session scope)', () => {
   const started = (turnId = 1, target = lifecycle) =>
     emit({ type: 'step.started', turnId, step: 1, stepId: `step-${turnId}-1` }, target);
   const ended = (outcome: TurnOutcome, turnId = 1, target = lifecycle) =>
-    emit({ type: 'turn.ended', turnId, outcome }, target);
+    emit({ type: 'turn.ended', promptIds: [], turnId, outcome }, target);
 
   it('persists completed/failed/user-cancelled, never programmatic aborts', async () => {
     lifecycle.addMain();
@@ -217,7 +217,7 @@ describe('SessionOutcomeMirror (Session scope)', () => {
     await tick();
     started(1);
     ended({ type: 'done', cause: STEERED }, 1);
-    emit({ type: 'turn.started', turnId: 2, trigger: 'notify', promptOnly: true });
+    emit({ type: 'turn.started', promptIds: [], turnId: 2, trigger: 'notify', promptOnly: true });
     ended({ type: 'done', cause: { by: 'loop', reason: 'prompt_only' } }, 2);
     expect(writes).toEqual(['completed', undefined, 'completed']);
   });
@@ -227,7 +227,7 @@ describe('SessionOutcomeMirror (Session scope)', () => {
     await tick();
     started(1);
     ended({ type: 'done' }, 1);
-    emit({ type: 'turn.started', turnId: 2, trigger: 'normal' });
+    emit({ type: 'turn.started', promptIds: [], turnId: 2, trigger: 'normal' });
     ended({ type: 'blocked', at: 'turn.starting', cause: { by: 'prompt', reason: 'blocked' } }, 2);
     expect(writes).toEqual(['completed']);
   });
@@ -301,7 +301,7 @@ describe('SessionOutcomeMirror (Session scope)', () => {
     await tick();
     expect(writes).toEqual(['failed']);
     expect(touches).toEqual([false]);
-    emit({ type: 'turn.started', turnId: 4, trigger: 'normal' });
+    emit({ type: 'turn.started', promptIds: [], turnId: 4, trigger: 'normal' });
     ended({ type: 'blocked', at: 'turn.starting', cause: { by: 'prompt', reason: 'blocked' } }, 4);
     expect(writes).toEqual(['failed']);
   });

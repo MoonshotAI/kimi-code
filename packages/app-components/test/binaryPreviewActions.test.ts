@@ -42,7 +42,7 @@ function mount(file: FileData | null, openWithDefaultApp?: (path: string) => Pro
 
 describe('binary document preview actions', () => {
   it('opens an Office document with the system default app using the complete path', async () => {
-    const path = '/Users/moonshot/Downloads/kimi code desktop/自研代码变更说明-KimiCode-侧边栏和session首页.docx';
+    const path = '/Users/example/Downloads/test documents/测试文档.docx';
     const openWithDefaultApp = vi.fn(async () => true);
     const el = mount(binaryFile(path), openWithDefaultApp);
     const button = [...el.querySelectorAll<HTMLButtonElement>('button')].find((candidate) => candidate.textContent?.includes('Open in default app'));
@@ -105,5 +105,27 @@ describe('unsupported image preview', () => {
     file.value = { ...imageFile('/work/next.png'), mime: 'image/png' };
     await nextTick();
     expect(host.querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,AAAA');
+  });
+});
+
+describe('FilePreview mobile word wrap default', () => {
+  const originalUA = window.navigator.userAgent;
+  afterEach(() => {
+    Object.defineProperty(window.navigator, 'userAgent', { configurable: true, value: originalUA });
+  });
+
+  it('wraps source lines by default on phones and allows turning wrap off', async () => {
+    Object.defineProperty(window.navigator, 'userAgent', {
+      configurable: true,
+      value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+    });
+    const file: FileData = { path: '/work/sample.ts', content: 'const value = "some long text";\n', encoding: 'utf-8', mime: 'text/plain', isBinary: false, size: 28 };
+    const el = mount(file);
+    await nextTick();
+
+    expect(el.querySelector('.fp-code .hl-code')?.classList.contains('wrap')).toBe(true);
+    el.querySelector<HTMLButtonElement>('button[aria-label="Disable word wrap"]')!.click();
+    await nextTick();
+    expect(el.querySelector('.fp-code .hl-code')?.classList.contains('wrap')).toBe(false);
   });
 });

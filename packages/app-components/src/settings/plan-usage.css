@@ -23,3 +23,14 @@
   font-size: var(--text-xs);
   color: var(--color-text-faint);
 }
+.pu-state {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+.pu-error-text {
+  flex: 1;
+  min-width: 0;
+}
+.pu-empty {
+  color: var(--color-text-faint);
+}

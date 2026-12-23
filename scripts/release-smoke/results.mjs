@@ -28,7 +28,7 @@ export function run(command, args, options = {}) {
   const output = `${result.stdout ?? ''}${result.stderr ?? ''}`;
   if (result.error !== undefined) return { ok: false, output, note: `${command} could not start: ${result.error.message}` };
   if (result.status !== 0) return { ok: false, output, note: `${command} ${args.join(' ')} exited with ${result.status ?? result.signal}\n${outputTail(output)}` };
-  return { ok: true, output, note: '' };
+  return { ok: true, output, stdout: result.stdout, note: '' };
 }
 
 export function resultsOf({ project, platform, artifact, errors, checks }) {

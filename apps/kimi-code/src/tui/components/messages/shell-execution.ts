@@ -1,15 +1,16 @@
 import type { Component } from '@moonshot-ai/pi-tui';
 import { Container, Text } from '@moonshot-ai/pi-tui';
+import { Box, DOM_ELEMENT, Span, TextBlock, themeColor, type Element } from '@moonshot-ai/pi-tui/dom';
 
 import { currentTheme } from '#/tui/theme';
 import type { ToolCallBlockData, ToolResultBlockData } from '#/tui/types';
 import { isRenderCacheEnabled } from '#/tui/utils/render-cache';
 import { sanitizeShellOutput } from '#/tui/utils/shell-output';
 
-import type { ResultRenderer } from './tool-renderers/types';
-import { isSpilledToolOutput, PREVIEW_LINES } from './tool-renderers/types';
 import { outcomeRows } from './tool-renderers/outcome';
 import { TruncatedOutputComponent } from './tool-renderers/truncated';
+import type { CloneableDomComponent, ResultRenderer } from './tool-renderers/types';
+import { isSpilledToolOutput, PREVIEW_LINES } from './tool-renderers/types';
 
 export interface ShellExecutionOptions {
   readonly command?: string;
@@ -20,13 +21,19 @@ export interface ShellExecutionOptions {
   readonly expandHint?: boolean;
 }
 
-export class ShellExecutionComponent extends Container {
+export class ShellExecutionComponent extends Container implements CloneableDomComponent {
+  private readonly options: ShellExecutionOptions;
+  private outputComponent: TruncatedOutputComponent | undefined;
+  private domElement: Box | undefined;
+  private cardLayoutWidth = 76;
+  private detailLayoutWidth = 76;
   private renderCache:
     | { width: number; lines: string[]; childRefs: Component[]; childLines: (readonly string[])[] }
     | undefined;
 
   constructor(options: ShellExecutionOptions) {
     super();
+    this.options = options;
 
     if (options.showCommand === true) {
       this.addCommandPreview(options.command ?? '', options.commandPreviewLines);
@@ -40,6 +47,80 @@ export class ShellExecutionComponent extends Container {
   override invalidate(): void {
     this.renderCache = undefined;
     super.invalidate();
+    if (this.domElement !== undefined) {
+      this.populateDomBox(this.domElement, false);
+    }
+  }
+
+  [DOM_ELEMENT](): Box {
+    if (this.domElement === undefined) {
+      this.domElement = new Box();
+      this.populateDomBox(this.domElement, false);
+    }
+    return this.domElement;
+  }
+
+  createDomElement(): Box {
+    const box = new Box();
+    this.populateDomBox(box, true);
+    return box;
+  }
+
+  setLayoutWidth(width: number): void {
+    const next = Math.max(1, width);
+    if (next === this.cardLayoutWidth) return;
+    this.cardLayoutWidth = next;
+    this.outputComponent?.setLayoutWidth(next);
+  }
+
+  setDetailLayoutWidth(width: number): void {
+    const next = Math.max(1, width);
+    if (next === this.detailLayoutWidth) return;
+    this.detailLayoutWidth = next;
+    this.outputComponent?.setDetailLayoutWidth(next);
+  }
+
+  private populateDomBox(box: Box, cloneOutput: boolean): void {
+    const children: Element[] = [];
+    if (this.options.showCommand === true) {
+      const commandBox = this.buildCommandPreviewElement(
+        this.options.command ?? '',
+        this.options.commandPreviewLines,
+      );
+      if (commandBox !== undefined) children.push(commandBox);
+    }
+    if (this.outputComponent !== undefined) {
+      children.push(
+        cloneOutput ? this.outputComponent.createDomElement() : this.outputComponent[DOM_ELEMENT](),
+      );
+    }
+    box.replaceChildren(...children);
+  }
+
+  private buildCommandPreviewElement(
+    command: string,
+    previewLines: number | undefined,
+  ): Box | undefined {
+    if (command.length === 0) return undefined;
+    const allLines = command.split('\n');
+    const lines = previewLines === undefined ? allLines : allLines.slice(0, previewLines);
+    const box = new Box();
+    Object.assign(box.style, { paddingLeft: 2, paddingRight: 2 });
+    const block = new TextBlock();
+    for (const [index, line] of lines.entries()) {
+      if (index > 0) block.append('\n');
+      const prefix = new Span(index === 0 ? '$ ' : '  ');
+      prefix.style.userSelect = 'none';
+      if (index === 0) prefix.style.color = themeColor('shellMode');
+      block.append(prefix);
+      if (line.length > 0) {
+        const text = new Span(line);
+        text.style.dim = true;
+        block.append(text);
+      }
+    }
+    box.append(block);
+    return box;
   }
 
   override render(width: number): string[] {
@@ -80,21 +161,23 @@ export class ShellExecutionComponent extends Container {
     expandHint: boolean,
   ): void {
     if (!result.output) return;
-    this.addChild(
-      new TruncatedOutputComponent(sanitizeShellOutput(result.output), {
-        expanded,
-        isError: result.is_error ?? false,
-        maxLines: PREVIEW_LINES,
-        expandHint,
-        color: 'textMuted',
-      }),
-    );
+    const output = new TruncatedOutputComponent(sanitizeShellOutput(result.output), {
+      expanded,
+      isError: result.is_error ?? false,
+      maxLines: PREVIEW_LINES,
+      expandHint,
+      color: 'textMuted',
+    });
+    this.outputComponent = output;
+    this.addChild(output);
   }
 
   wasTruncated(): boolean {
-    return this.children.some(
-      (child) => child instanceof TruncatedOutputComponent && child.wasTruncated(),
-    );
+    return this.outputComponent?.wasTruncated() ?? false;
+  }
+
+  wasTruncatedAt(width: number): boolean {
+    return this.outputComponent?.wasTruncatedAt(width) ?? false;
   }
 }
 

@@ -6,6 +6,8 @@ import { IAgentToolDedupeService } from '#/agent/toolDedupe/toolDedupe';
 import { AgentToolDedupeService } from '#/agent/toolDedupe/toolDedupeService';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { AgentToolExecutorService } from '#/agent/toolExecutor/toolExecutorService';
+import { IAgentToolResultPipelineService } from '#/agent/toolExecutor/toolResultPipeline';
+import { AgentToolResultPipelineService } from '#/agent/toolExecutor/toolResultPipelineService';
 import { BuiltinToolAssemblyService, IBuiltinToolAssemblyService } from '#/agent/toolRegistry/builtinToolAssemblyService';
 import type { AgentToolContribution } from '#/agent/toolRegistry/toolContribution';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
@@ -30,12 +32,13 @@ export function toolRuntimeModule(tools: readonly AgentToolContribution[]): Comp
     agent: (add) => {
       add(IAgentToolDedupeService, AgentToolDedupeService, ScopeActivation.OnScopeCreated, 'toolDedupe');
       add(IAgentToolExecutorService, AgentToolExecutorService, ScopeActivation.OnScopeCreated, 'toolExecutor');
+      add(IAgentToolResultPipelineService, AgentToolResultPipelineService, ScopeActivation.OnScopeCreated, 'toolResultPipeline');
       add(IAgentToolResultTruncationService, ToolResultTruncationService, ScopeActivation.OnScopeCreated, 'toolResultTruncation');
       add(IAgentToolActivationService, AgentToolActivationService, ScopeActivation.OnScopeCreated, 'toolActivation');
       add(IAgentToolRegistryService, AgentToolRegistryService, ScopeActivation.OnScopeCreated, 'toolRegistry');
       add(IAgentUserToolService, AgentUserToolService, ScopeActivation.OnScopeCreated, 'userTool');
       for (const { id, ctor, options } of tools) {
-        add(id, ctor, ScopeActivation.OnDemand, options.domain ?? 'unknown');
+        add(id, ctor, ScopeActivation.OnScopeCreated, options.domain ?? 'unknown');
       }
     },
   };

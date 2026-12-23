@@ -15,6 +15,11 @@ export type {
   FetchProviderModelsInput,
   FetchProviderModelsResult,
 } from '@moonshot-ai/kimi-code-product/provider-models';
+export type {
+  DesktopAnnouncement,
+  DesktopAnnouncementButton,
+  DesktopAnnouncementText,
+} from '@moonshot-ai/kimi-code-product/resource-configs';
 
 export interface AppUiPreferences {
   readonly revision: number;
@@ -672,8 +677,12 @@ export interface AppMessage {
 
 export type ThinkingLevel = 'off' | 'on' | (string & {});
 
+export type PromptDelivery = 'queue' | 'steer';
+export type PromptAcceptance = 'turn' | 'steer' | 'queue';
+
 export interface PromptSubmission {
-  promptId?: string;
+  promptId: string;
+  delivery?: PromptDelivery;
   content: AppMessageContent[];
   metadata?: Record<string, unknown>;
   agentId?: string;
@@ -691,7 +700,18 @@ export interface PromptSubmitResult {
   promptId: string;
   userMessageId: string;
   origin?: unknown;
-  status?: 'running' | 'queued' | 'failed';
+  status?: 'queued';
+  submitted?: boolean;
+  aborted?: true;
+  acceptedAs?: PromptAcceptance;
+}
+
+export interface AppQueuedInput {
+  promptId: string;
+  content: AppMessageContent[];
+  skills?: AppSkillRef[];
+  clientMetadata?: Record<string, unknown>;
+  createdAt: string;
 }
 
 export type ApprovalDecision = 'approved' | 'rejected' | 'cancelled';
@@ -710,6 +730,12 @@ export interface ApprovalResponse {
   selectedLabel?: string;
 }
 
+export interface ApprovalReviewDetail {
+  outcome: 'escalated' | 'failed';
+  risk?: 'low' | 'medium' | 'high';
+  reason: string;
+}
+
 export interface AppApprovalRequest {
   approvalId: string;
   sessionId: string;
@@ -719,6 +745,7 @@ export interface AppApprovalRequest {
   toolName: string;
   action: string;
   display: unknown;
+  approvalDetail?: ApprovalReviewDetail;
 }
 
 export interface QuestionOption {
@@ -824,10 +851,16 @@ export type AppSessionRatingReport =
   | { op: 'shown' | 'abandon'; appearanceId: string }
   | { op: 'respond'; appearanceId: string; response: AppSessionRatingResponse | 'dismissed' };
 
+export interface PendingCompaction {
+  promptId: string;
+  instruction?: string;
+}
+
 export interface AppAgentState {
   status: 'idle' | 'running' | 'ended';
   compacting: boolean;
   compactingStartedAt?: number;
+  pendingCompaction?: PendingCompaction;
   model?: string;
   thinking?: string;
   permissionMode?: 'manual' | 'yolo' | 'auto';
@@ -922,6 +955,22 @@ export interface TurnFileHistoryContent {
 
 export type FsKind = 'file' | 'directory' | 'symlink';
 
+export interface SuggestFilesResult {
+  items: Array<{
+    path: string;
+    name: string;
+    kind: FsKind;
+    score: number;
+    matchPositions: number[];
+  }>;
+  truncated: boolean;
+}
+
+export interface SuggestFilesOptions {
+  signal?: AbortSignal;
+  onPreview?: (result: SuggestFilesResult) => void;
+}
+
 export interface FsEntry {
   path: string;
   name: string;
@@ -991,6 +1040,12 @@ export interface KimiEventHandlers {
   onAgentUsage?(sessionId: string, agentId: string, usage: AppAgentUsage): void;
   onAgentGoal?(sessionId: string, agentId: string, goal: AppGoal | null): void;
   onAgentTodos?(sessionId: string, agentId: string, todos: readonly AppTodoItem[]): void;
+  onAgentQueue?(
+    sessionId: string,
+    agentId: string,
+    inputs: readonly AppQueuedInput[],
+    canceledPromptIds?: readonly string[],
+  ): void;
   onTaskOutput?(sessionId: string, agentId: string, taskId: string, offset: number, text: string): void;
   onTaskOutputFailed?(sessionId: string, agentId: string, taskId: string): void;
 }
@@ -1038,6 +1093,13 @@ export interface AppProvider {
   hasApiKey: boolean;
   status: 'connected' | 'error' | 'unconfigured';
   models?: string[];
+  registry?: AppProviderRegistryRef;
+}
+
+export interface AppProviderRegistryRef {
+  id: string;
+  url: string;
+  excluded: string[];
 }
 
 export interface AppProviderDetail extends AppProvider {
@@ -1065,6 +1127,7 @@ export interface AddProviderModelInput {
   protocol?: ProviderModelProtocol;
   maxOutputSize?: number;
   supportEfforts?: string[];
+  offEffort?: string;
   adaptiveThinking?: boolean;
 }
 
@@ -1101,6 +1164,9 @@ export interface AppCatalogModel {
   maxContextSize: number;
   capabilities?: string[];
   reasoning: boolean;
+  maxOutputSize?: number;
+  supportEfforts?: string[];
+  offEffort?: string;
 }
 
 export interface AppCatalogProvider {
@@ -1199,6 +1265,20 @@ export interface AppProviderCopyResult {
   providers: string[];
 }
 
+export interface SecondaryModelEntryObject {
+  description?: string;
+  effort?: string;
+}
+
+export type SecondaryModelEntry = string | SecondaryModelEntryObject;
+
+export interface SecondaryModelConfigPatch {
+  models?: Record<string, SecondaryModelEntry | null> | null;
+  followMain?: boolean | null;
+  providers?: string[] | null;
+  rule?: string | null;
+}
+
 export type ExperimentalProfile = 'cli' | 'desktop';
 
 export interface AppExperimentalConfig {
@@ -1211,12 +1291,17 @@ export interface AppConfig {
   defaultProvider?: string;
   defaultModel?: string;
   secondaryModel?: {
-    model?: string;
-    defaultModel?: string;
-    models?: Record<string, string>;
+    models?: Record<string, SecondaryModelEntry>;
     force?: boolean;
-    defaultEffort?: string;
+    followMain?: boolean;
+    providers?: string[];
+    rule?: string;
   } | null;
+  autoReview?: {
+    model?: string;
+    effort?: string;
+    timeoutMs?: number;
+  };
   models?: Record<string, unknown>;
   thinking?: { enabled?: boolean; effort?: string };
   planMode?: boolean;
@@ -1239,6 +1324,10 @@ export interface AppConfig {
   warnings?: readonly { domain?: string; message: string }[];
 }
 
+export type AppConfigPatch = Omit<Partial<AppConfig>, 'secondaryModel'> & {
+  secondaryModel?: SecondaryModelConfigPatch | null;
+};
+
 export interface EditableTextFile {
   path: string;
   content: string;
@@ -1251,6 +1340,55 @@ export interface AppSkill {
   path: string;
   source: string;
   workspaceDir?: string;
+}
+
+export type AppSkillEntrySource = 'custom' | 'plugin' | 'builtin';
+
+export type AppSkillEntryScope = 'global' | 'project';
+
+export interface AppSkillOverride {
+  source: AppSkillEntrySource;
+  scope?: AppSkillEntryScope;
+  projectId?: string;
+  plugin?: { id: string; name: string };
+}
+
+export interface AppSkillEntry {
+  name: string;
+  description: string;
+  source: AppSkillEntrySource;
+  scope: AppSkillEntryScope;
+  path?: string;
+  projectId?: string;
+  projectDir?: string;
+  plugin?: { id: string; name: string };
+  enabled: boolean;
+  toggleable: boolean;
+  type?: string;
+  overriddenBy?: AppSkillOverride;
+}
+
+export interface AppSkillEntriesQuery {
+  sources?: readonly AppSkillEntrySource[];
+  scopes?: readonly AppSkillEntryScope[];
+  projectId?: string;
+}
+
+export type AppSkillFileTarget =
+  | { path: string; builtin?: never }
+  | { builtin: string; path?: never };
+
+export interface AppSkillFileEntry {
+  path: string;
+  kind: 'file' | 'directory';
+}
+
+export interface AppSkillFileContent {
+  path: string;
+  content: string;
+  encoding: 'utf-8' | 'base64';
+  isBinary: boolean;
+  size: number;
 }
 
 export type AppCapabilityId = 'kimi-cu' | 'kimi-webbridge';
@@ -1277,21 +1415,33 @@ export interface AppCapabilityInstallOptions {
   stopRunningProcesses?: boolean;
 }
 
+export type AppCapabilityUnsupportedReason =
+  | { code: 'macos' }
+  | { code: 'macos-version'; minVersion: string }
+  | { code: 'windows-x64' }
+  | { code: 'platform' };
+
 export interface AppCapabilityStatus {
   id: string;
   pluginId?: string;
   displayName: string;
   description: string;
   supported: boolean;
+  unsupportedReason?: AppCapabilityUnsupportedReason;
   state: AppCapabilityReadiness;
   version?: string;
   steps: AppCapabilityStep[];
   install: AppCapabilityInstallProgress;
 }
 
-export type AppPluginSource = 'local-path' | 'zip-url' | 'github';
+export type AppPluginSource = 'local-path' | 'zip-url' | 'github' | 'git';
 
 export type AppPluginOrigin = 'marketplace' | 'custom' | 'unknown';
+
+export interface AppPluginDiagnostic {
+  severity: 'error' | 'warn' | 'info';
+  message: string;
+}
 
 export interface AppPluginSummary {
   id: string;
@@ -1308,6 +1458,7 @@ export interface AppPluginSummary {
   hookCount: number;
   commandCount: number;
   hasErrors: boolean;
+  diagnostics?: readonly AppPluginDiagnostic[];
   managed?: boolean;
   source: AppPluginSource;
   originalSource?: string;
@@ -1359,6 +1510,87 @@ export interface AppMcpAuthStatus {
 export type AppMcpServerLocator =
   | { source: 'global'; name: string }
   | { source: 'plugin'; pluginId: string; serverName: string };
+
+export type AppMcpEntrySource = 'custom' | 'plugin' | 'managed';
+
+export type AppMcpEntryScope = 'global' | 'project';
+
+export type AppMcpEntryTransport = 'stdio' | 'http' | 'sse';
+
+export type AppMcpEntryConfig = Readonly<Record<string, unknown>>;
+
+export interface AppMcpOverride {
+  source: 'managed';
+}
+
+export interface AppMcpEntry {
+  name: string;
+  source: AppMcpEntrySource;
+  scope: AppMcpEntryScope;
+  configPath?: string;
+  projectId?: string;
+  projectDir?: string;
+  plugin?: { id: string; name: string };
+  description?: string;
+  transport: AppMcpEntryTransport;
+  summary: string;
+  enabled: boolean;
+  editable: boolean;
+  managed: boolean;
+  overriddenBy?: AppMcpOverride;
+}
+
+export interface AppMcpEntriesQuery {
+  sources?: readonly AppMcpEntrySource[];
+  scopes?: readonly AppMcpEntryScope[];
+  projectId?: string;
+}
+
+export type AppMcpEditTarget =
+  | { scope: 'global' }
+  | { scope: 'project'; projectId: string };
+
+export interface AppMcpEntryContent {
+  name: string;
+  scope: AppMcpEntryScope;
+  configPath: string;
+  entry: AppMcpEntryConfig;
+}
+
+export type AppMcpParseErrorCode =
+  | 'invalid-json'
+  | 'empty'
+  | 'missing-name'
+  | 'missing-field'
+  | 'unknown-type'
+  | 'unsupported-type'
+  | 'invalid-value';
+
+export interface AppMcpParsedServer {
+  name: string;
+  transport: AppMcpEntryTransport;
+  entry: AppMcpEntryConfig;
+}
+
+export interface AppMcpParseError {
+  server?: string;
+  code: AppMcpParseErrorCode;
+  field?: string;
+  message: string;
+}
+
+export interface AppMcpParseResult {
+  servers: AppMcpParsedServer[];
+  errors: AppMcpParseError[];
+}
+
+export interface AppMcpServerConflict {
+  name: string;
+  source: AppMcpEntrySource;
+  scope: AppMcpEntryScope;
+  configPath?: string;
+  projectId?: string;
+}
 
 export type AppMcpAuthBeginResult =
   | { status: 'authorization-required'; flowId: string; authorizationUrl: string }
@@ -1419,6 +1651,7 @@ export type CreateFeedbackInput =
     source: 'user_menu' | 'sidebar' | 'command' | 'menu';
     category: 'bug' | 'suggestion' | 'other';
     content: string;
+    contact?: string;
     session_id?: string;
     client?: 'desktop' | 'web';
     upload_session?: boolean;
@@ -1427,7 +1660,7 @@ export type CreateFeedbackInput =
   | { kind: 'turn'; session_id: string; turn_id: string; reply_id: string; rating: 'up' | 'down'; client?: 'desktop' | 'web' };
 
 export type UpdateFeedbackInput =
-  | { kind: 'details'; reasons: string[]; content?: string; upload_session?: boolean }
+  | { kind: 'details'; reasons: string[]; content?: string; contact?: string; upload_session?: boolean }
   | { kind: 'cancel' };
 
 export interface FeedbackAttachmentInput {
@@ -1556,12 +1789,13 @@ export interface KimiWebApi {
     options?: { desktop?: boolean },
   ): Promise<{ blob: Blob; fileName: string }>;
   submitPrompt(sessionId: string, input: PromptSubmission): Promise<PromptSubmitResult>;
-  steerPrompt(sessionId: string, input: PromptSubmission): Promise<PromptSubmitResult>;
   steerPrompts(sessionId: string, promptIds: string[]): Promise<{ steered: boolean; promptIds: string[] }>;
   abortPrompt(sessionId: string, promptId: string): Promise<{ aborted: boolean }>;
+  abortQueuedPrompt(sessionId: string, agentId: string, promptId: string): Promise<{ aborted: boolean }>;
+  moveQueuedPrompt(sessionId: string, agentId: string, promptId: string, beforePromptId?: string): Promise<void>;
   cancelSession(sessionId: string, options?: { agentId?: string; includeBackground?: boolean }): Promise<{ cancelled: boolean }>;
   continueSession(sessionId: string): Promise<{ continued: true }>;
-  compactSession(sessionId: string, instruction?: string): Promise<void>;
+  compactSession(sessionId: string, instruction?: string): Promise<{ acceptedAs: 'compact' | 'queue'; promptId: string }>;
   undoSession(sessionId: string, turnId: string, agentId?: string): Promise<readonly string[]>;
   generateSessionTitle(
     sessionId: string,
@@ -1577,6 +1811,11 @@ export interface KimiWebApi {
   dismissQuestion(sessionId: string, questionId: string): Promise<InteractionRespondResult>;
   listSkills(sessionId: string, options?: ReadRequestOptions): Promise<AppSkill[]>;
   listSkillsForWorkspace(workspaceId: string, options?: ReadRequestOptions): Promise<AppSkill[]>;
+  listSkillEntries(query?: AppSkillEntriesQuery, options?: ReadRequestOptions): Promise<AppSkillEntry[]>;
+  setSkillEntryEnabled(path: string, enabled: boolean): Promise<AppSkillEntry>;
+  deleteSkillEntry(path: string): Promise<{ ok: true }>;
+  listSkillFiles(target: AppSkillFileTarget): Promise<AppSkillFileEntry[]>;
+  readSkillFile(target: AppSkillFileTarget, file: string): Promise<AppSkillFileContent>;
   activateSkill(sessionId: string, skillName: string, args?: string, attachments?: AppSkillAttachment[], options?: AppSkillActivationOptions): Promise<{ activated: true; skillName: string }>;
   listCapabilities(): Promise<AppCapabilityStatus[]>;
   getCapability(capabilityId: string): Promise<AppCapabilityStatus>;
@@ -1586,21 +1825,36 @@ export interface KimiWebApi {
   getPluginInfo(pluginId: string, locale?: string): Promise<AppPluginCapabilities>;
   previewPlugin(input: { marketplaceId: string; expectedVersion?: string; expectedSha256?: string; locale?: string }): Promise<AppPluginCapabilities>;
   listPluginMarketplace(): Promise<AppPluginMarketplaceEntry[]>;
-  installPlugin(input: string | { marketplaceId: string; expectedVersion?: string; expectedSha256?: string }): Promise<AppPluginSummary>;
+  installPlugin(
+    input: string | { marketplaceId: string; expectedVersion?: string; expectedSha256?: string },
+    options?: { overwrite?: boolean },
+  ): Promise<AppPluginSummary>;
   setPluginEnabled(pluginId: string, enabled: boolean): Promise<{ ok: true }>;
   removePlugin(pluginId: string): Promise<{ ok: true }>;
+  reloadPlugins(): Promise<{ ok: true }>;
   getMcpAuthStatuses(options?: { cwd?: string }): Promise<AppMcpAuthStatus[]>;
   inspectMcpAuthStatuses(locators: AppMcpServerLocator[], options?: { cwd?: string }): Promise<AppMcpAuthStatus[]>;
   beginMcpAuth(locator: AppMcpServerLocator, options?: { cwd?: string }): Promise<AppMcpAuthBeginResult>;
   completeMcpAuth(input: { flowId: string; timeoutMs?: number; signal?: AbortSignal }): Promise<null>;
   cancelMcpAuth(flowId: string): Promise<null>;
   resetMcpAuth(locator: AppMcpServerLocator, options?: { cwd?: string }): Promise<null>;
+  listMcpEntries(query?: AppMcpEntriesQuery, options?: ReadRequestOptions): Promise<AppMcpEntry[]>;
+  readMcpEntry(target: AppMcpEditTarget, name: string): Promise<AppMcpEntryContent>;
+  parseMcpEntries(text: string, options?: ReadRequestOptions): Promise<AppMcpParseResult>;
+  saveMcpEntries(
+    target: AppMcpEditTarget,
+    mode: 'create' | 'update',
+    servers: readonly { name: string; entry: AppMcpEntryConfig }[],
+    options?: { overwrite?: boolean },
+  ): Promise<AppMcpEntry[]>;
+  setMcpEntryEnabled(target: AppMcpEditTarget, name: string, enabled: boolean): Promise<AppMcpEntry>;
+  deleteMcpEntry(target: AppMcpEditTarget, name: string): Promise<{ ok: true }>;
   listDirectory(sessionId: string, input: { path?: string; depth?: number; includeGitStatus?: boolean; showHidden?: boolean; allowIgnoredGlobs?: string[]; allowExternalSymlinks?: boolean }): Promise<{ items: FsEntry[]; childrenByPath?: Record<string, FsEntry[]>; truncated: boolean }>;
   listWorkspaceDirectory(workspace: string, input: { path?: string; depth?: number; showHidden?: boolean; allowIgnoredGlobs?: string[]; allowExternalSymlinks?: boolean }): Promise<{ items: FsEntry[]; childrenByPath?: Record<string, FsEntry[]>; truncated: boolean }>;
   readFile(sessionId: string, input: { path: string; offset?: number; length?: number; allowExternalSymlinks?: boolean }): Promise<{ path: string; content: string; encoding: 'utf-8' | 'base64'; size: number; truncated: boolean; etag: string; mime: string; languageId?: string; lineCount?: number; isBinary: boolean }>;
-  searchFiles(workspace: string, input: { query: string; limit?: number }, opts?: { signal?: AbortSignal }): Promise<{ items: Array<{ path: string; name: string; kind: FsKind; score: number; matchPositions: number[] }>; truncated: boolean }>;
-  suggestFiles(workspace: string, input: { query: string; limit?: number; showHidden?: boolean }, opts?: { signal?: AbortSignal }): Promise<{ items: Array<{ path: string; name: string; kind: FsKind; score: number; matchPositions: number[] }>; truncated: boolean }>;
-  suggestFilesAtRoots(roots: readonly string[], input: { query: string; limit?: number; showHidden?: boolean }, opts?: { signal?: AbortSignal }): Promise<{ items: Array<{ path: string; name: string; kind: FsKind; score: number; matchPositions: number[] }>; truncated: boolean }>;
+  searchFiles(workspace: string, input: { query: string; limit?: number }, opts?: { signal?: AbortSignal }): Promise<SuggestFilesResult>;
+  suggestFiles(workspace: string, input: { query: string; limit?: number; showHidden?: boolean }, opts?: SuggestFilesOptions): Promise<SuggestFilesResult>;
+  suggestFilesAtRoots(roots: readonly string[], input: { query: string; limit?: number; showHidden?: boolean }, opts?: SuggestFilesOptions): Promise<SuggestFilesResult>;
   grepFiles(sessionId: string, input: { pattern: string; regex?: boolean; caseSensitive?: boolean }): Promise<{ files: Array<{ path: string; matches: Array<{ line: number; col: number; text: string; before: string[]; after: string[] }> }>; filesScanned: number; truncated: boolean; elapsedMs: number }>;
   getGitStatus(sessionId: string, input?: GitStatusQuery, options?: ReadRequestOptions): Promise<GitStatusEntry>;
   getPullRequest(sessionId: string, input?: { root?: string }, options?: ReadRequestOptions): Promise<PullRequestResult>;
@@ -1650,6 +1904,7 @@ export interface KimiWebApi {
   addProvider(input: AddProviderInput): Promise<AppProvider>;
   updateProvider(id: string, input: UpdateProviderInput): Promise<UpdateProviderResult>;
   deleteProvider(id: string): Promise<DeleteProviderResult>;
+  deleteProviderRegistry(id: string): Promise<void>;
   refreshProvider(id: string): Promise<ProviderRefreshResult>;
   refreshAllProviders(): Promise<ProviderRefreshResult>;
   refreshOAuthProviderModels(): Promise<ProviderRefreshResult>;
@@ -1669,7 +1924,7 @@ export interface KimiWebApi {
   downloadHostFile(path: string, opts?: { prefixBytes?: number; maxBytes?: number }): Promise<Blob>;
 
   getConfig(): Promise<AppConfig>;
-  setConfig(patch: Partial<AppConfig>): Promise<AppConfig>;
+  setConfig(patch: AppConfigPatch): Promise<AppConfig>;
   readHostTextFile(path: string): Promise<EditableTextFile>;
   writeHostTextFile(path: string, content: string, revision: string | null): Promise<{ revision: string }>;
 
@@ -1687,9 +1942,25 @@ export interface KimiWebApi {
   getUserInfo(): Promise<ManagedUserInfoResult>;
   listManagedWorkspaces(): Promise<ManagedWorkspacesResult>;
   switchManagedWorkspace(target: ManagedWorkspaceTarget): Promise<ManagedWorkspaceSwitchResult>;
+  listQuotaResetCards(query?: QuotaResetCardsQuery): Promise<QuotaResetCardsResult>;
+  getQuotaResetCardEligibility(
+    cardId: string,
+    options?: QuotaResetCardActionOptions,
+  ): Promise<QuotaResetCardEligibilityResult>;
+  useQuotaResetCard(
+    cardId: string,
+    options?: QuotaResetCardActionOptions,
+  ): Promise<QuotaResetCardUseResult>;
   getOAuthRegion(): Promise<OAuthRegion | null>;
   getClientConfig(name: string, options?: ReadRequestOptions): Promise<unknown>;
+  getResourceConfigItem(
+    name: string,
+    clientVersion: string,
+    options?: ReadRequestOptions,
+  ): Promise<AppResourceConfigItem | null>;
+  markResourceConfigItemShown(name: string, id: string): Promise<void>;
   getUiPreferences(): Promise<AppUiPreferences>;
+  getUrlMetadata(url: string): Promise<UrlMetadataResult>;
   patchUiPreferences(
     ops: readonly UiPreferenceOperation[],
     clientId: string,
@@ -1709,6 +1980,12 @@ export interface KimiWebApi {
     itemId: string,
     agentId?: string,
   ): Promise<SessionContextItemDetail>;
+}
+
+export interface UrlMetadataResult {
+  url: string;
+  title: string | null;
+  siteName: string | null;
 }
 
 export type OAuthRegion = 'mainland-cn' | 'global';
@@ -1758,6 +2035,11 @@ export interface BoosterWallet {
 export type ManagedQuotaResult =
   | { kind: 'ok'; quota: ManagedQuota }
   | { kind: 'error'; message: string; status?: number; errorCode?: string };
+
+export interface AppResourceConfigItem {
+  id: string;
+  content: Record<string, unknown>;
+}
 
 export interface ManagedUserInfo {
   userId: string;
@@ -1823,6 +2105,78 @@ export type ManagedWorkspaceSwitchResult =
       readonly warning?: string;
     }
   | { readonly kind: 'error'; readonly message: string; readonly status?: number; readonly errorCode?: string };
+
+export type QuotaResetCardStatus = 'available' | 'used' | 'expired';
+
+export interface QuotaResetCard {
+  readonly id: string;
+  readonly cardName: string;
+  readonly status: QuotaResetCardStatus;
+  readonly expiredAt: string;
+  readonly usedAt?: string;
+}
+
+export type QuotaResetIneligibleReason =
+  | 'none'
+  | 'not_paid_member'
+  | 'no_quota_used'
+  | 'card_expired'
+  | 'card_used'
+  | 'processing'
+  | 'unspecified';
+
+export interface QuotaResetCardsQuery {
+  readonly pageSize?: number;
+  readonly pageToken?: string;
+  readonly language?: string;
+}
+
+export interface QuotaResetCardActionOptions {
+  readonly language?: string;
+}
+
+export type QuotaResetCardsResult =
+  | {
+      readonly kind: 'ok';
+      readonly availableCards: readonly QuotaResetCard[];
+      readonly historyCards: readonly QuotaResetCard[];
+      readonly nextPageToken?: string;
+    }
+  | {
+      readonly kind: 'error';
+      readonly message: string;
+      readonly status?: number;
+      readonly errorCode?: string;
+    };
+
+export type QuotaResetCardEligibilityResult =
+  | {
+      readonly kind: 'ok';
+      readonly usable: boolean;
+      readonly reason: QuotaResetIneligibleReason;
+      readonly isLegacyPlan: boolean;
+      readonly resetCode5h: boolean;
+      readonly resetCode7d: boolean;
+    }
+  | {
+      readonly kind: 'error';
+      readonly message: string;
+      readonly status?: number;
+      readonly errorCode?: string;
+    };
+
+export type QuotaResetCardUseResult =
+  | {
+      readonly kind: 'ok';
+      readonly card: QuotaResetCard;
+      readonly quotaRefreshed: boolean;
+    }
+  | {
+      readonly kind: 'error';
+      readonly message: string;
+      readonly status?: number;
+      readonly errorCode?: string;
+    };
 
 export const BUSINESS_WORKSPACE_DISABLED_ERROR_CODE = 'business_workspace_disabled';
 

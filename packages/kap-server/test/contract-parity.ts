@@ -40,6 +40,10 @@ import type {
   OAuthLogoutResponse,
   OAuthManagedWorkspace,
   OAuthManagedWorkspacesResult,
+  OAuthQuotaResetCard,
+  OAuthQuotaResetCardEligibilityResult,
+  OAuthQuotaResetCardsResult,
+  OAuthQuotaResetCardUseResult,
   OAuthRegionResult,
   OAuthWorkspaceSwitchResponse,
   OAuthWorkspaceTarget,
@@ -95,6 +99,10 @@ import type {
   oauthLogoutResponseSchema,
   oauthManagedWorkspaceSchema,
   oauthManagedWorkspacesResultSchema,
+  oauthQuotaResetCardEligibilityResultSchema,
+  oauthQuotaResetCardSchema,
+  oauthQuotaResetCardsResultSchema,
+  oauthQuotaResetCardUseResultSchema,
   oauthRegionResultSchema,
   oauthWorkspaceSwitchResponseSchema,
   oauthWorkspaceTargetSchema,
@@ -158,6 +166,10 @@ export const _oauthTarget: AssertWire<typeof oauthWorkspaceTargetSchema, OAuthWo
 export const _oauthWorkspace: AssertWire<typeof oauthManagedWorkspaceSchema, OAuthManagedWorkspace> = true;
 export const _oauthWorkspaces: AssertWire<typeof oauthManagedWorkspacesResultSchema, OAuthManagedWorkspacesResult> = true;
 export const _oauthSwitch: AssertWire<typeof oauthWorkspaceSwitchResponseSchema, OAuthWorkspaceSwitchResponse> = true;
+export const _oauthQuotaResetCard: AssertWire<typeof oauthQuotaResetCardSchema, OAuthQuotaResetCard> = true;
+export const _oauthQuotaResetCards: AssertWire<typeof oauthQuotaResetCardsResultSchema, OAuthQuotaResetCardsResult> = true;
+export const _oauthQuotaResetEligibility: AssertWire<typeof oauthQuotaResetCardEligibilityResultSchema, OAuthQuotaResetCardEligibilityResult> = true;
+export const _oauthQuotaResetUse: AssertWire<typeof oauthQuotaResetCardUseResultSchema, OAuthQuotaResetCardUseResult> = true;
 
 export const _fsBrowse: AssertWire<typeof fsBrowseResponseSchema, FsBrowseResponse> = true;
 export const _fsHome: AssertWire<typeof fsHomeResponseSchema, FsHomeResponse> = true;

@@ -5,6 +5,7 @@ import {
   DEFAULT_MODEL_SECTION,
   DEFAULT_PROVIDER_SECTION,
   MODELS_SECTION,
+  PROVIDER_REGISTRIES_SECTION,
   PROVIDERS_SECTION,
 } from '#/features/providerCatalog/config/configSection';
 import { type ModelRecord } from '#/features/providerCatalog/catalog/model/model';
@@ -248,6 +249,29 @@ describe('KosongConfigService config → kosong sync', () => {
       await config.replace(DEFAULT_PROVIDER_SECTION, 'openai');
       await flush();
       expect(providers.getDefaultProviderId()).toBe('openai');
+    } finally {
+      bridge.dispose();
+    }
+  });
+
+  it('loads provider registries at startup and on every section write', async () => {
+    const { config, providers, bridge } = await createBridge({
+      ...seededSections,
+      providerRegistries: { corp: { url: 'https://corp.example.test/api.json', apiKey: 'sk-old' } },
+    });
+    try {
+      expect(providers.getProviderRegistry('corp')).toEqual({
+        url: 'https://corp.example.test/api.json',
+        apiKey: 'sk-old',
+      });
+
+      await config.replace(PROVIDER_REGISTRIES_SECTION, {
+        corp: { url: 'https://corp.example.test/api.json', apiKey: 'sk-new' },
+      });
+      expect(providers.getProviderRegistry('corp')?.apiKey).toBe('sk-new');
+
+      await config.replace(PROVIDER_REGISTRIES_SECTION, {});
+      expect(providers.getProviderRegistry('corp')).toBeUndefined();
     } finally {
       bridge.dispose();
     }

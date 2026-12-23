@@ -1,11 +1,10 @@
 import { describe, it, expect, vi, afterEach, beforeEach, onTestFinished } from 'vitest';
-import { createServer } from 'node:http';
-import type { AddressInfo, Socket } from 'node:net';
 import { text } from 'node:stream/consumers';
 import { InstantiationService } from '@moonshot-ai/agent-core-v2/_base/di/instantiationService';
 import { ServiceCollection } from '@moonshot-ai/agent-core-v2/_base/di/serviceCollection';
 import { IHostEnvironment } from '@moonshot-ai/agent-core-v2/os/interface/hostEnvironment';
 import { IHostProcessService } from '@moonshot-ai/agent-core-v2/os/interface/hostProcess';
+import { startHttpFixture } from '@moonshot-ai/testkit/fixtures';
 import { startHttpProxy } from '@moonshot-ai/testkit/services';
 
 const {
@@ -174,7 +173,7 @@ describe('startDesktopServer', () => {
       version: '1.2.3',
       platform: 'kimi_code_desktop',
       displayName: 'Kimi Code',
-      replyStyleGuide: expect.stringContaining('desktop app'),
+      replyRendering: expect.stringContaining('desktop app'),
     });
     const bashSelections = process.platform === 'win32' ? [['C:\\Git\\bin\\bash.exe']] : [];
     expect(vi.mocked(logWindowsBashSelection).mock.calls).toEqual(bashSelections);
@@ -196,22 +195,12 @@ describe('startDesktopServer', () => {
   });
 
   it('uses the Electron system proxy resolver for feedback only when no env proxy is installed', async () => {
-    const sockets = new Set<Socket>();
-    const track = (socket: Socket) => {
-      sockets.add(socket);
-      socket.once('close', () => sockets.delete(socket));
-    };
-    onTestFinished(() => {
-      for (const socket of sockets) socket.destroy();
-    });
-    const target = createServer((req, res) => {
+    const target = await startHttpFixture((req, res) => {
       res.setHeader('connection', 'close');
       res.end(`proxied:${req.url ?? ''}`);
     });
-    target.on('connection', track);
-    await new Promise<void>((resolve) => { target.listen(0, '127.0.0.1', () => resolve()); });
-    onTestFinished(async () => { await new Promise<void>((resolve) => { target.close(() => resolve()); }); });
-    const targetPort = (target.address() as AddressInfo).port;
+    onTestFinished(() => target.close());
+    const targetPort = Number(new URL(target.origin).port);
 
     const proxy = await startHttpProxy();
     onTestFinished(() => proxy.close());

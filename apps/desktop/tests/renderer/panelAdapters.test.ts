@@ -8,6 +8,13 @@ import { noopProductTracker, setProductTracker } from '@moonshot-ai/app-client/c
 import { createFakeKimiWebApi, appSession, sessionWorktree } from '@moonshot-ai/app-client/testing';
 import { panelTabProps, type PanelAdapterCtx } from '../../src/renderer/components/panel/panelAdapters';
 
+const fileDiffs = vi.hoisted(() => ({ loadFileDiff: vi.fn() }));
+
+vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/composables')>();
+  return { ...actual, useFileDiffs: () => ({ ...actual.useFileDiffs(), loadFileDiff: fileDiffs.loadFileDiff }) };
+});
+
 interface TreeProps {
   roots: readonly string[];
   root: string;
@@ -32,10 +39,8 @@ function openSession(id: string): void {
 }
 
 function storeBackedClient() {
-  const { activeWorkspaceId } = useWorkspaceViews();
   return {
     activeSessionId: computed(() => sessionsStore().activeSessionId ?? null),
-    activeWorkspaceId,
     status: computed(() => ({
       cwd: sessionsStore().sessions.find((item) => item.id === sessionsStore().activeSessionId)?.cwd ?? '',
     })),
@@ -98,6 +103,7 @@ beforeEach(() => {
   sessionsStore().setSessions([makeSession('s1', 'wm_1', '/a'), makeSession('s2', 'wm_2', '/x')]);
   openSession('s1');
   filesStore().fileTreeRootByWorkspace = {};
+  filesStore().selectedDiffPath = null;
   setProductTracker(noopProductTracker);
 });
 
@@ -157,12 +163,6 @@ describe('desktop file preview panel adapter workspace roots', () => {
         ...storeBackedClient(),
         changes: ref([]),
         gitInfo: ref(null),
-        fileDiff: ref([]),
-        fileDiffTexts: ref(null),
-        fileDiffEmptyFile: ref(false),
-        selectedDiffPath: ref(null),
-        fileDiffLoading: ref(false),
-        fileDiffRefreshing: ref(false),
       },
       diffStale: ref(false),
     } as unknown as PanelAdapterCtx;
@@ -192,6 +192,7 @@ describe('diff panel adapter workspace roots', () => {
     const adapter = panelTabProps;
     const status = { branch: 'feature', ahead: 2, behind: 1, entries: { 'src/a.ts': 'modified' }, additions: 3, deletions: 1, pullRequest: null };
     filesStore().gitStatusBySessionRoot = { s1: { '/b': status } };
+    filesStore().selectedDiffPath = 'src/a.ts';
     const tab = { id: 'diff-1', type: 'diff', payload: { root: '/b' } } as PanelTab;
     const panel = {
       detailDiffMode: ref('list'),
@@ -204,16 +205,6 @@ describe('diff panel adapter workspace roots', () => {
       ...storeBackedClient(),
       changes: ref([]),
       gitInfo: ref(null),
-      fileDiff: ref([]),
-      fileDiffTexts: ref(null),
-      fileDiffEmptyFile: ref(false),
-      selectedDiffPath: ref('src/a.ts'),
-      fileDiffLoading: ref(false),
-      fileDiffLoadedSeq: ref(0),
-      fileDiffLoadStartedSeq: ref(0),
-      fileDiffRefreshing: ref(false),
-      loadFileDiff: vi.fn(),
-      clearFileDiff: vi.fn(),
     };
     const ctx = {
       panel,
@@ -246,7 +237,7 @@ describe('diff panel adapter workspace roots', () => {
     props.onOpenFile('src/a.ts');
     expect(panel.openDiffDetail).toHaveBeenCalledExactlyOnceWith('/a');
     expect(panel.selectDiffFile).toHaveBeenCalledExactlyOnceWith('src/a.ts', '/b');
-    expect(client.loadFileDiff).toHaveBeenCalledExactlyOnceWith('src/a.ts', { preserveCurrent: true, root: '/b' });
+    expect(fileDiffs.loadFileDiff).toHaveBeenCalledExactlyOnceWith('src/a.ts', { preserveCurrent: true, root: '/b' });
     expect(panel.openFilePreview).toHaveBeenCalledExactlyOnceWith({ path: '/b/src/a.ts' });
   });
 });

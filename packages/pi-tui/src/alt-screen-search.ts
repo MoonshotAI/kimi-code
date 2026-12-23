@@ -6,7 +6,7 @@ import { getGraphemeSegmenter, stripTerminalSequences, truncateToWidth, visibleW
 
 const segmenter = getGraphemeSegmenter();
 
-interface SearchSourceSpan {
+export interface SearchSourceSpan {
 	textStart: number;
 	textEnd: number;
 	row: number;
@@ -15,7 +15,7 @@ interface SearchSourceSpan {
 	linearColumns: boolean;
 }
 
-interface SearchCorpus {
+export interface SearchCorpus {
 	text: string;
 	spans: SearchSourceSpan[];
 }
@@ -32,81 +32,92 @@ export interface AltScreenSearchMatch {
 
 const PRINTABLE_ASCII = /^[\x20-\x7e]*$/;
 
-function buildSearchCorpus(lines: readonly string[]): SearchCorpus {
-	const chunks: string[] = [];
-	const spans: SearchSourceSpan[] = [];
-	let textLength = 0;
-	let pendingSeparator = false;
+/**
+ * Joins the text a search looks in. Each run of text keeps the cells it came from. Whitespace between two runs becomes
+ * one space, so a query can match across it. A barrier, such as a border between two runs, becomes a line break, which
+ * no normalized query contains, so no match crosses it.
+ */
+export class SearchCorpusBuilder {
+	private readonly chunks: string[] = [];
+	private readonly spans: SearchSourceSpan[] = [];
+	private length = 0;
+	private pending = "";
 
-	const appendSeparator = (): void => {
-		if (!pendingSeparator) return;
-		chunks.push(" ");
-		textLength += 1;
-		pendingSeparator = false;
-	};
-
-	for (let row = 0; row < lines.length; row++) {
-		const line = stripTerminalSequences(lines[row] ?? "");
-		let column = 0;
-
-		// Rendered transcripts are overwhelmingly ASCII. Index complete non-space
-		// runs at once instead of segmenting and allocating one mapping per cell.
-		if (PRINTABLE_ASCII.test(line)) {
-			let index = 0;
-			while (index < line.length) {
-				if (line.charCodeAt(index) === 0x20) {
-					if (textLength > 0) pendingSeparator = true;
-					column += 1;
-					index += 1;
-					continue;
-				}
-				let end = index + 1;
-				while (end < line.length && line.charCodeAt(end) !== 0x20) end += 1;
-				appendSeparator();
-				const text = line.slice(index, end);
-				chunks.push(text);
-				spans.push({
-					textStart: textLength,
-					textEnd: textLength + text.length,
-					row,
-					startCol: column,
-					endCol: column + text.length,
-					linearColumns: true,
-				});
-				textLength += text.length;
-				column += text.length;
-				index = end;
-			}
-		} else {
-			for (const grapheme of segmenter.segment(line)) {
-				const text = grapheme.segment;
-				const width = visibleWidth(text);
-				if (/^\s+$/u.test(text)) {
-					if (textLength > 0) pendingSeparator = true;
-					column += width;
-					continue;
-				}
-				appendSeparator();
-				chunks.push(text);
-				spans.push({
-					textStart: textLength,
-					textEnd: textLength + text.length,
-					row,
-					startCol: column,
-					endCol: column + width,
-					linearColumns: false,
-				});
-				textLength += text.length;
-				column += width;
-			}
-		}
-		if (textLength > 0) pendingSeparator = true;
+	space(): void {
+		if (this.length > 0 && this.pending === "") this.pending = " ";
 	}
 
-	return { text: chunks.join(""), spans };
+	barrier(): void {
+		if (this.length > 0) this.pending = "\n";
+	}
+
+	text(text: string, row: number, startCol: number, endCol: number, linearColumns: boolean): void {
+		if (this.pending !== "") {
+			this.chunks.push(this.pending);
+			this.length += 1;
+			this.pending = "";
+		}
+		this.chunks.push(text);
+		this.spans.push({ textStart: this.length, textEnd: this.length + text.length, row, startCol, endCol, linearColumns });
+		this.length += text.length;
+	}
+
+	build(): SearchCorpus {
+		return { text: this.chunks.join(""), spans: this.spans };
+	}
 }
 
-function normalizeQuery(query: string): string {
+export interface SearchLineScan {
+	/** Whitespace `width` columns wide at `column`. */
+	space(column: number, width: number): void;
+	/** A run of text from `startCol` to `endCol`, with one column per UTF-16 unit when `linearColumns` is true. */
+	text(text: string, startCol: number, endCol: number, linearColumns: boolean): void;
+}
+
+/** Reads a line without escape codes into runs of text and the whitespace between them. */
+export function scanSearchLine(line: string, scan: SearchLineScan): void {
+	let column = 0;
+	// Rendered transcripts are overwhelmingly ASCII. Index complete non-space
+	// runs at once instead of segmenting and allocating one mapping per cell.
+	if (PRINTABLE_ASCII.test(line)) {
+		let index = 0;
+		while (index < line.length) {
+			if (line.charCodeAt(index) === 0x20) {
+				scan.space(column, 1);
+				column += 1;
+				index += 1;
+				continue;
+			}
+			let end = index + 1;
+			while (end < line.length && line.charCodeAt(end) !== 0x20) end += 1;
+			scan.text(line.slice(index, end), column, column + end - index, true);
+			column += end - index;
+			index = end;
+		}
+		return;
+	}
+	for (const grapheme of segmenter.segment(line)) {
+		const text = grapheme.segment;
+		const width = visibleWidth(text);
+		if (/^\s+$/u.test(text)) scan.space(column, width);
+		else scan.text(text, column, column + width, false);
+		column += width;
+	}
+}
+
+function buildSearchCorpus(lines: readonly string[]): SearchCorpus {
+	const corpus = new SearchCorpusBuilder();
+	for (let row = 0; row < lines.length; row++) {
+		scanSearchLine(stripTerminalSequences(lines[row] ?? ""), {
+			space: () => corpus.space(),
+			text: (text, startCol, endCol, linearColumns) => corpus.text(text, row, startCol, endCol, linearColumns),
+		});
+		corpus.space();
+	}
+	return corpus.build();
+}
+
+export function normalizeQuery(query: string): string {
 	return query.replace(/\s+/gu, " ").trim();
 }
 
@@ -114,7 +125,15 @@ function escapeRegExp(text: string): string {
 	return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function findSearchCorpusMatches(corpus: SearchCorpus, normalizedQuery: string): AltScreenSearchMatch[] {
+/**
+ * Finds the query in the corpus. `inSpan`, when given, learns each run of text a match takes, as the index of the span
+ * and the part of the corpus text it takes from it.
+ */
+export function findSearchCorpusMatches(
+	corpus: SearchCorpus,
+	normalizedQuery: string,
+	inSpan?: (match: number, span: number, start: number, end: number) => void,
+): AltScreenSearchMatch[] {
 	if (!normalizedQuery) return [];
 	const expression = new RegExp(escapeRegExp(normalizedQuery), "giu");
 	const matches: AltScreenSearchMatch[] = [];
@@ -130,6 +149,7 @@ function findSearchCorpusMatches(corpus: SearchCorpus, normalizedQuery: string):
 			const span = corpus.spans[index]!;
 			if (span.textStart >= end) break;
 			if (span.textEnd <= start) continue;
+			inSpan?.(matches.length, index, Math.max(start, span.textStart), Math.min(end, span.textEnd));
 			const startCol = span.linearColumns
 				? span.startCol + Math.max(start, span.textStart) - span.textStart
 				: span.startCol;
@@ -213,6 +233,17 @@ function formatSearchNavigationLabel(direction: -1 | 1, key: KeyId | undefined):
 	return `${direction < 0 ? "↑" : "↓"} ${formatKey(key)}`;
 }
 
+/** What the search box shows at a width; see AltScreenSearchComponent.layoutBox(). */
+export interface AltScreenSearchBoxLayout {
+	/** The columns inside the border. */
+	readonly innerWidth: number;
+	readonly inputWidth: number;
+	/** The result to show after the query, such as "2/5" or "No matches"; empty for none. */
+	readonly result: string;
+	/** The labels of the navigation buttons, or undefined when they do not fit. */
+	readonly navigation: { readonly previous: string; readonly separator: string; readonly next: string } | undefined;
+}
+
 export class AltScreenSearchComponent implements Component, Focusable {
 	private readonly input = new Input({
 		prompt: " ",
@@ -230,6 +261,8 @@ export class AltScreenSearchComponent implements Component, Focusable {
 	private inputAreaWidth = 0;
 	private hoveredNavigationDirection: -1 | 1 | undefined;
 	private _focused = false;
+	/** False when the host draws the box itself and shows the component only to give it the keyboard focus. */
+	rendersBox = true;
 
 	constructor(
 		onQueryChange: (query: string) => void,
@@ -295,54 +328,75 @@ export class AltScreenSearchComponent implements Component, Focusable {
 		this.input.invalidate();
 	}
 
-	render(width: number): string[] {
-		const safeWidth = Math.max(1, width);
-		const innerWidth = Math.max(0, safeWidth - 2);
-		const keybindings = getKeybindings();
+	/**
+	 * What the box shows at `width`, its border included: the result after the query, the width left for the query,
+	 * and the labels of the navigation buttons, which stand on the bottom border when they fit.
+	 */
+	layoutBox(width: number): AltScreenSearchBoxLayout {
+		const innerWidth = Math.max(0, Math.max(1, width) - 2);
 		const query = this.input.getValue();
 		const result = !query.trim()
 			? ""
 			: this.resultCount === 0
 				? "No matches"
 				: `${this.resultIndex + 1}/${this.resultCount}`;
-		const resultSpace = Math.max(0, innerWidth - 3);
-		const visibleResult = truncateToWidth(result, resultSpace, "");
-		const resultText = visibleResult ? `\x1b[2m ${visibleResult} \x1b[22m` : "";
-		const inputWidth = Math.max(0, innerWidth - visibleWidth(resultText));
+		const visibleResult = truncateToWidth(result, Math.max(0, innerWidth - 3), "");
+		const inputWidth = Math.max(0, innerWidth - (visibleResult ? visibleWidth(visibleResult) + 2 : 0));
 		this.inputAreaWidth = inputWidth;
-		const inputLine = truncateToWidth(this.input.render(Math.max(1, inputWidth))[0] ?? "", inputWidth, "");
+
+		const keybindings = getKeybindings();
+		let previous = formatSearchNavigationLabel(-1, keybindings.getKeys("tui.altScreen.searchPrevious")[0]);
+		let next = formatSearchNavigationLabel(1, keybindings.getKeys("tui.altScreen.searchNext")[0]);
+		let separator = " · ";
+		// One column of rule at each end, and a space at each side of the buttons.
+		const controlsSpace = Math.max(0, innerWidth - 3);
+		if (visibleWidth(previous) + visibleWidth(separator) + visibleWidth(next) > controlsSpace) {
+			previous = "↑";
+			next = "↓";
+			separator = " ";
+		}
+		const fits = visibleWidth(previous) + visibleWidth(separator) + visibleWidth(next) <= controlsSpace;
+		return {
+			innerWidth,
+			inputWidth,
+			result: visibleResult,
+			navigation: fits ? { previous, separator, next } : undefined,
+		};
+	}
+
+	/** The query input at `width`, on one line. */
+	renderInput(width: number): string {
+		return truncateToWidth(this.input.render(Math.max(1, width))[0] ?? "", width, "");
+	}
+
+	/** Renders the box at a width, or no lines when the host draws the box itself. */
+	render(width: number): string[] {
+		if (!this.rendersBox) return [];
+		const safeWidth = Math.max(1, width);
+		const { innerWidth, inputWidth, result, navigation } = this.layoutBox(width);
+		const resultText = result ? `\x1b[2m ${result} \x1b[22m` : "";
+		const inputLine = this.renderInput(inputWidth);
 		const inputPadding = " ".repeat(Math.max(0, inputWidth - visibleWidth(inputLine)));
 		const content = `${inputLine}${inputPadding}${resultText}`;
 
-		let previousButton = formatSearchNavigationLabel(-1, keybindings.getKeys("tui.altScreen.searchPrevious")[0]);
-		let nextButton = formatSearchNavigationLabel(1, keybindings.getKeys("tui.altScreen.searchNext")[0]);
-		let separator = " · ";
-		const outerGapWidth = 1;
-		const availableControlsWidth = Math.max(0, innerWidth - outerGapWidth * 2 - 1);
-		let controlsWidth = visibleWidth(previousButton) + visibleWidth(separator) + visibleWidth(nextButton);
-		if (controlsWidth > availableControlsWidth) {
-			previousButton = "↑";
-			nextButton = "↓";
-			separator = " ";
-			controlsWidth = visibleWidth(previousButton) + visibleWidth(separator) + visibleWidth(nextButton);
-		}
-		const showButtons = controlsWidth <= availableControlsWidth;
-		const renderedButtons = showButtons
+		const previousButton = navigation?.previous ?? "";
+		const nextButton = navigation?.next ?? "";
+		const separator = navigation?.separator ?? "";
+		const controlsWidth = visibleWidth(previousButton) + visibleWidth(separator) + visibleWidth(nextButton);
+		const renderedButtons = navigation
 			? this.navigationButtonStyle(previousButton, this.hoveredNavigationDirection === -1) +
 				separator +
 				this.navigationButtonStyle(nextButton, this.hoveredNavigationDirection === 1)
 			: "";
-		const outerGapsWidth = showButtons ? outerGapWidth * 2 : 0;
+		const outerGapWidth = 1;
+		const outerGapsWidth = navigation ? outerGapWidth * 2 : 0;
 		const rightRuleWidth = renderedButtons && innerWidth > controlsWidth + outerGapsWidth ? 1 : 0;
-		const leftRuleWidth = Math.max(
-			0,
-			innerWidth - (showButtons ? controlsWidth : 0) - outerGapsWidth - rightRuleWidth,
-		);
+		const leftRuleWidth = Math.max(0, innerWidth - controlsWidth - outerGapsWidth - rightRuleWidth);
 		const previousStart = 1 + leftRuleWidth + outerGapWidth;
-		this.previousButtonStart = showButtons ? previousStart : -1;
-		this.previousButtonEnd = showButtons ? previousStart + visibleWidth(previousButton) : -1;
-		this.nextButtonStart = showButtons ? this.previousButtonEnd + visibleWidth(separator) : -1;
-		this.nextButtonEnd = showButtons ? this.nextButtonStart + visibleWidth(nextButton) : -1;
+		this.previousButtonStart = navigation ? previousStart : -1;
+		this.previousButtonEnd = navigation ? previousStart + visibleWidth(previousButton) : -1;
+		this.nextButtonStart = navigation ? this.previousButtonEnd + visibleWidth(separator) : -1;
+		this.nextButtonEnd = navigation ? this.nextButtonStart + visibleWidth(nextButton) : -1;
 
 		if (safeWidth === 1) return ["┌", "│", "└"];
 		return [

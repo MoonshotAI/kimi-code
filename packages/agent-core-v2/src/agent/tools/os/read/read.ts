@@ -1,7 +1,8 @@
 import { z } from 'zod';
 
 import { createDecorator } from '#/_base/di/instantiation';
-import { type AgentTool } from '#/tool/toolContract';
+import { type NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
+import type { ReadPrepared } from './readTool';
 
 export const READ_TOOL_NAME = 'Read';
 
@@ -49,5 +50,5 @@ export const ReadOutputSchema = z.object({
 export type ReadInput = z.infer<typeof ReadInputSchema>;
 export type ReadOutput = z.infer<typeof ReadOutputSchema>;
 
-export interface IReadTool extends AgentTool<ReadInput> { readonly _serviceBrand: undefined }
+export interface IReadTool extends NativeAgentTool<ReadInput, ReadPrepared> { readonly _serviceBrand: undefined }
 export const IReadTool = createDecorator<IReadTool>('readTool');

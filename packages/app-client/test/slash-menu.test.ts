@@ -787,9 +787,9 @@ describe('useSlashMenu — inline skills', () => {
   });
 
   it.each([
-    ['/', '/clear'],
+    ['/', '/new'],
     ['/rev', '/reload'],
-    ['、', '/clear'],
+    ['、', '/new'],
     ['、rev', '/reload'],
   ])('keeps leading %s opening builtin commands and skills when inline slash is disabled', (draft, expectedBuiltin) => {
     const { slash } = setupInline(draft, { inlineSlashEnabled: ref(false) });

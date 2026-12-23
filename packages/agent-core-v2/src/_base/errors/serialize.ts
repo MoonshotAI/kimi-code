@@ -1,3 +1,5 @@
+import { STATUS_CODES } from 'node:http';
+
 import {
   llmErrorName as coreLlmErrorName,
   llmStatusErrorMessage,
@@ -58,7 +60,7 @@ export function toErrorPayload(error: unknown): ErrorPayload {
 }
 
 function toErrorPayloadAtDepth(error: unknown, depth: number): ErrorPayload {
-  const payload = toShallowErrorPayload(error);
+  const payload = withStatusMessage(toShallowErrorPayload(error));
   if (depth >= MAX_CAUSE_DEPTH) {
     return payload;
   }
@@ -67,6 +69,12 @@ function toErrorPayloadAtDepth(error: unknown, depth: number): ErrorPayload {
     return payload;
   }
   return { ...payload, cause: toErrorPayloadAtDepth(cause, depth + 1) };
+}
+
+function withStatusMessage(payload: ErrorPayload): ErrorPayload {
+  const statusCode = payload.details?.['statusCode'];
+  if (typeof statusCode !== 'number' || payload.message.trim().length > 0) return payload;
+  return { ...payload, message: `HTTP ${statusCode} ${STATUS_CODES[statusCode] ?? ''}`.trimEnd() };
 }
 
 function toShallowErrorPayload(error: unknown): ErrorPayload {
