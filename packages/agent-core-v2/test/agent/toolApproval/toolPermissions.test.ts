@@ -144,6 +144,15 @@ describe('before a tool call runs', () => {
     expect(result).toContain(expected === 'run' ? RAN : 'Keys stay private.');
   });
 
+  it.each(['secrets\\**', 'secrets\\keys/*'])('a rule that protects a folder refuses the file search %s on Windows', async (pattern) => {
+    const { result } = await attempt(glob({ pattern }), {
+      mode: 'yolo',
+      rules: [rule('deny', 'Glob(secrets/**)', 'Keys stay private.')],
+      services: [hostEnvironmentServices('/nonexistent', 'win32')],
+    });
+    expect(result).toContain('Keys stay private.');
+  });
+
   it('the user is asked, and the call runs once approved', async () => {
     const { ran, asked, decisions } = await attempt(bash(DANGEROUS_COMMAND), { mode: 'yolo', answer: { decision: 'approved' } });
     expect(asked).toMatchObject({ toolName: 'Bash', display: { kind: 'command', command: DANGEROUS_COMMAND } });
