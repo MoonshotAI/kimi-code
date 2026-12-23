@@ -1,6 +1,6 @@
 import { effectScope } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { DesktopAnnouncement } from '@moonshot-ai/app-core/api';
+import type { DesktopAnnouncement } from '../../src/renderer/core/api';
 import { useDesktopAnnouncement, type DesktopAnnouncementDeps } from '../../src/renderer/composables/useDesktopAnnouncement';
 import { announcementText, visibleAnnouncementButtons } from '../../src/renderer/lib/desktopAnnouncement';
 import { rendererTrackEventSchema } from '../../src/shared/track-events';

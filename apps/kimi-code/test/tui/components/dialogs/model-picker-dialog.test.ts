@@ -1,5 +1,6 @@
 import type { ModelAlias } from '@moonshot-ai/kimi-code-sdk/lite';
 import { Text, TuiAltScreen, TuiDomScreen, TuiMainScreen, visibleWidth, type Terminal } from '@moonshot-ai/pi-tui';
+import { Input } from '@moonshot-ai/pi-tui/dom';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import chalk from 'chalk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -499,6 +500,98 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
     state.ui.stop();
   });
 
+  it('remembers selected model independently per provider tab across Tab cycling and manual row navigation', async () => {
+    const { state, dom, vt } = await startDomHost({ width: 100, height: 28 });
+    const onSelect = vi.fn();
+    const dialog = new ModelPickerDialog(dom, state, {
+      models: {
+        'alpha/a-1': makeModel('Alpha One', 'alpha'),
+        'alpha/a-2': makeModel('Alpha Two', 'alpha'),
+        'beta/b-1': makeModel('Beta One', 'beta'),
+        'beta/b-2': makeModel('Beta Two', 'beta'),
+      },
+      providers: {
+        alpha: { displayName: 'Provider A' },
+        beta: { displayName: 'Provider B' },
+      },
+      currentValue: 'beta/b-2',
+      currentThinkingEffort: 'on',
+      onSelect,
+      onCancel: vi.fn(),
+    });
+    dialog.open();
+
+    await settle(vt, (s) => s.some((r) => r.includes('▪ Beta Two')));
+
+    vt.sendInput('\t');
+    await settle(
+      vt,
+      (s) => s.some((r) => r.includes('▪ Alpha One')) && !s.some((r) => r.includes('Beta Two')),
+    );
+
+    vt.sendInput('\t');
+    let screen = await settle(
+      vt,
+      (s) => s.some((r) => r.includes('▪ Beta Two')) && !s.some((r) => r.includes('Alpha One')),
+    );
+    expect(screen.some((r) => r.includes('▪ Beta One'))).toBe(false);
+
+    vt.sendInput('\t');
+    screen = await settle(
+      vt,
+      (s) => s.some((r) => r.includes('▪ Beta Two')) && s.some((r) => r.includes('Alpha One')),
+    );
+    expect(screen.some((r) => r.includes('▪ Alpha One'))).toBe(false);
+
+    vt.sendInput('\t');
+    await settle(
+      vt,
+      (s) => s.some((r) => r.includes('▪ Alpha One')) && !s.some((r) => r.includes('Beta Two')),
+    );
+    vt.sendInput(SHIFT_TAB);
+    await settle(
+      vt,
+      (s) => s.some((r) => r.includes('▪ Beta Two')) && s.some((r) => r.includes('Alpha One')),
+    );
+
+    vt.sendInput('\t');
+    await settle(
+      vt,
+      (s) => s.some((r) => r.includes('▪ Alpha One')) && !s.some((r) => r.includes('Beta Two')),
+    );
+    vt.sendInput(DOWN);
+    await settle(vt, (s) => s.some((r) => r.includes('▪ Alpha Two')));
+
+    vt.sendInput('\t');
+    await settle(
+      vt,
+      (s) => s.some((r) => r.includes('▪ Beta Two')) && !s.some((r) => r.includes('Alpha Two')),
+    );
+
+    vt.sendInput('\t');
+    screen = await settle(
+      vt,
+      (s) => s.some((r) => r.includes('▪ Beta Two')) && s.some((r) => r.includes('Alpha Two')),
+    );
+
+    const providerATab = findOnScreen(screen, ' Provider A ');
+    clickAt(vt, providerATab.x + 2, providerATab.y);
+    screen = await settle(
+      vt,
+      (s) => s.some((r) => r.includes('▪ Alpha Two')) && !s.some((r) => r.includes('Beta Two')),
+    );
+    expect(screen.some((r) => r.includes('▪ Alpha One'))).toBe(false);
+
+    vt.sendInput('\r');
+    await settle(vt, (s) => !s.some((r) => r.includes('Apply ↵')));
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith({
+      alias: 'alpha/a-2',
+      thinking: 'on',
+    });
+
+    state.ui.stop();
+  });
+
   it('keeps selection locked across hover, supports click-to-lock + effort pill + Session only / Apply, and double-click commit', async () => {
     const { state, dom, vt } = await startDomHost({ width: 120, height: 36 });
     const { models, providers } = buildTenProviderCatalog();
@@ -746,6 +839,102 @@ describe('ModelPickerDialog on TuiDomScreen', () => {
     vt.sendInput(LEFT);
     const updated = await settle(vt, (s) => s.some((r) => r.includes('Balanced depth for everyday code')));
     expect(updated.join('\n')).toContain('Balanced depth for everyday code');
+
+    state.ui.stop();
+  });
+
+  it('uses a native DOM Input for search with paste normalization, undo/redo, and 3-step selection/query/dialog Escape', async () => {
+    const { state, dom, vt } = await startDomHost({ width: 110, height: 32 });
+    const { models, providers } = buildTenProviderCatalog();
+    const onCancel = vi.fn();
+
+    const dialog = new ModelPickerDialog(dom, state, {
+      models,
+      providers,
+      currentValue: 'managed:kimi-code/kimi-k2.5',
+      currentThinkingEffort: 'high',
+      onSelect: vi.fn(),
+      onCancel,
+    });
+    dialog.open();
+    await settle(vt, (s) => s.some((r) => r.includes('Search models')));
+
+    vt.sendInput(' ');
+    await vt.waitForRender();
+    expect(rows(vt).some((r) => r.includes('Search models'))).toBe(true);
+
+    vt.sendInput(`${ESC}[200~  claude\n${ESC}[201~`);
+    await settle(vt, (s) => s.some((r) => r.includes('▪ claude-opus-4-6')));
+
+    vt.sendInput(`${ESC}z`);
+    await settle(vt, (s) => s.some((r) => r.includes('Search models')));
+
+    vt.sendInput(`${ESC}Z`);
+    await settle(vt, (s) => s.some((r) => r.includes('▪ claude-opus-4-6')));
+
+    vt.sendInput(`${ESC}[97;9u`);
+    await vt.waitForRender();
+
+    vt.sendInput(ESC);
+    await vt.waitForRender();
+    expect(rows(vt).some((r) => r.includes('▪ claude-opus-4-6'))).toBe(true);
+    expect(onCancel).not.toHaveBeenCalled();
+
+    vt.sendInput(ESC);
+    await settle(vt, (s) => s.some((r) => r.includes('Search models')));
+    expect(onCancel).not.toHaveBeenCalled();
+
+    vt.sendInput(ESC);
+    await settle(vt, (s) => !s.some((r) => r.includes('Apply ↵')));
+    expect(onCancel).toHaveBeenCalledOnce();
+    expect(state.ui.getFocusedComponent()).toBe(state.editor);
+
+    state.ui.stop();
+  });
+
+  it('keeps search Input focus and advances hardware IME cursor by 4 columns after clicking title or blank description rows', async () => {
+    const { state, dom, vt } = await startDomHost({ width: 110, height: 32 });
+    const { models, providers } = buildTenProviderCatalog();
+
+    const dialog = new ModelPickerDialog(dom, state, {
+      models,
+      providers,
+      currentValue: 'managed:kimi-code/kimi-k2.5',
+      currentThinkingEffort: 'high',
+      warning: 'Short cache warning',
+      onSelect: vi.fn(),
+      onCancel: vi.fn(),
+    });
+    dialog.open();
+    const initial = await settle(vt, (s) => s.some((r) => r.includes('Search models')));
+    const box = locateDialogBox(initial);
+    const leftRail = 4;
+    const dialogRows = initial.slice(box.top, box.bottom + 1).map((r) => r.slice(box.left, box.left + box.width));
+    const searchRowY = box.top + dialogRows.findIndex((r) => r.includes('Search models'));
+    expect(vt.getCursorPosition()).toEqual({ x: box.left + leftRail, y: searchRowY });
+
+    const titlePos = findOnScreen(initial, 'Select a model');
+    const warningPos = findOnScreen(initial, 'Short cache warning');
+    clickAt(vt, titlePos.x + 2, titlePos.y);
+    clickAt(vt, warningPos.x + 4, warningPos.y);
+    clickAt(vt, warningPos.x + 4, warningPos.y + 1);
+    vt.sendInput('你好');
+    await settle(vt, (s) => s.some((r) => r.includes('你好')));
+    expect(dom.document.activeElement).toBeInstanceOf(Input);
+    expect((dom.document.activeElement as Input).value).toBe('你好');
+    expect(vt.getCursorPosition()).toEqual({ x: box.left + leftRail + 4, y: searchRowY });
+
+    vt.sendInput(ESC);
+    await settle(vt, (s) => s.some((r) => r.includes('Search models')));
+    dom.document.activeElement?.blur();
+    expect(dom.document.activeElement).toBeNull();
+
+    clickAt(vt, titlePos.x + 2, titlePos.y);
+    vt.sendInput('你好');
+    await settle(vt, (s) => s.some((r) => r.includes('你好')));
+    expect(dom.document.activeElement).toBeInstanceOf(Input);
+    expect((dom.document.activeElement as Input).value).toBe('你好');
+    expect(vt.getCursorPosition()).toEqual({ x: box.left + leftRail + 4, y: searchRowY });
 
     state.ui.stop();
   });

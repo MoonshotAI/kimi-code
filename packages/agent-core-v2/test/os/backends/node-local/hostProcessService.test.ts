@@ -404,6 +404,20 @@ describe('HostProcessService on Windows', () => {
     }
   });
 
+  it('keeps commands attached by default on Windows so their console programs open no window', async () => {
+    const { HostProcessService: WindowsHostProcessService } = await import(
+      '#/os/backends/node-local/hostProcessService'
+    );
+    const proc = await new WindowsHostProcessService().spawn('fake-tool');
+    try {
+      expect(crossSpawnCalls.map((call) => call.options)).toEqual([
+        expect.objectContaining({ detached: false, windowsHide: true }),
+      ]);
+    } finally {
+      await proc.dispose();
+    }
+  });
+
   it('falls back to taskkill when the shell cannot stop itself, and sweeps orphans without counting this process as killed', async () => {
     const { HostProcessService: WindowsHostProcessService } = await import(
       '#/os/backends/node-local/hostProcessService'

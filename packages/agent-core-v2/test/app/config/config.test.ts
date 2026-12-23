@@ -3995,6 +3995,25 @@ describe('ConfigService persistence guards', () => {
     disposables.dispose();
   });
 
+  it('points at the line and column of a syntax error, on startup and after a failed save', async () => {
+    const { config, disposables, storage } = await createGuardedConfig('[thinking]\nenabled = true\n\n[providers.acme]\ntype = openai\n');
+    const syntaxErrors = () => config.diagnostics().filter((item) => item.severity === 'error').map((item) => item.message);
+    const expected = (line: number, column: number) =>
+      expect.stringMatching(new RegExp(`^Failed to parse .*config\\.toml: Invalid TOML document: .+ \\(line ${line}, column ${column}\\)$`));
+
+    expect(syntaxErrors()).toEqual([expected(5, 8)]);
+
+    await overwrite(storage, '[thinking]\nenabled = true\n');
+    await config.reload();
+    expect(syntaxErrors()).toEqual([]);
+
+    await overwrite(storage, '[thinking]\nenabled = yes\n');
+    await expectPersistBlocked(config.set(THINKING_SECTION, { enabled: false }));
+    expect(syntaxErrors()).toEqual([expected(2, 11)]);
+
+    disposables.dispose();
+  });
+
   it('keeps last-known-good values when a reload hits a broken file, and recovers after the file is fixed', async () => {
     const { config, disposables, storage } = await createGuardedConfig(
       '[providers.acme]\ntype = "openai"\napi_key = "sk-acme"\n',
@@ -4138,6 +4157,35 @@ describe('ConfigService persistence guards', () => {
 
     expect(config.inspect(THINKING_SECTION).userValue).toEqual({ enabled: true });
     expect(await stored(storage)).toBe('[thinking]\nenabled = false\n');
+
+    disposables.dispose();
+  });
+
+  it('refuses to save over a file that broke after startup, reports it, and saves again once it is fixed and reloaded', async () => {
+    const { config, disposables, storage } = await createGuardedConfig('[thinking]\nenabled = true\n');
+    const announced: string[] = [];
+    disposables.add(config.onDidChangeDiagnostics(() => announced.push('changed')));
+    const broken = '[thinking]\nenabled = \n';
+    await overwrite(storage, broken);
+
+    await expect(config.set(THINKING_SECTION, { enabled: false })).rejects.toMatchObject({
+      code: ErrorCodes.CONFIG_PERSIST_BLOCKED,
+      message: expect.stringMatching(/config\.toml could not be read; fix the file and reload before writing\.$/),
+    });
+
+    expect(await stored(storage)).toBe(broken);
+    expect(config.get<ThinkingConfig>(THINKING_SECTION)).toEqual({ enabled: true });
+    expect(announced).toEqual(['changed']);
+    expect(config.diagnostics()).toEqual([
+      { severity: 'error', message: expect.stringContaining('config.toml') },
+    ]);
+    await overwrite(storage, '[thinking]\nenabled = true\n');
+    await expectPersistBlocked(config.set(THINKING_SECTION, { enabled: false }));
+
+    await config.reload();
+    await config.set(THINKING_SECTION, { enabled: false });
+    expect(await stored(storage)).toBe('[thinking]\nenabled = false\n');
+    expect(config.diagnostics()).toEqual([]);
 
     disposables.dispose();
   });

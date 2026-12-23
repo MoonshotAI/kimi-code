@@ -1,11 +1,11 @@
 import { computed, ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppSession, AppWorkspace } from '@moonshot-ai/app-core/api';
-import { useWorkspaceViews, type PanelTab } from '@moonshot-ai/app-client/composables';
-import { resetKimiClientDeps, setKimiClientDeps, initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
-import { filesStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
-import { noopProductTracker, setProductTracker } from '@moonshot-ai/app-client/contracts';
-import { createFakeKimiWebApi, appSession, sessionWorktree } from '@moonshot-ai/app-client/testing';
+import type { AppSession, AppWorkspace } from '../../src/renderer/core/api';
+import { useWorkspaceViews, type PanelTab } from '../../src/renderer/client/composables';
+import { resetKimiClientDeps, setKimiClientDeps, initClientApi, resetClientApi } from '../../src/renderer/client/client';
+import { filesStore, sessionsStore, workspacesStore } from '../../src/renderer/client/stores';
+import { noopProductTracker, setProductTracker } from '../../src/renderer/client/contracts';
+import { createFakeKimiWebApi, appSession, sessionWorktree } from '../../src/renderer/client/testing';
 import { panelTabProps, type PanelAdapterCtx } from '../../src/renderer/components/panel/panelAdapters';
 
 interface TreeProps {

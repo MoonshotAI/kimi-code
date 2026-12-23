@@ -2,14 +2,14 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { computed, nextTick, ref } from 'vue';
 
-import { DaemonApiError, type AppSession } from '@moonshot-ai/app-core/api';
-import { filesStore, promptStore, sessionListStore, sessionShellStore, sessionsStore, warningsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { DaemonApiError, type AppSession } from '../../src/renderer/core/api';
+import { filesStore, promptStore, sessionListStore, sessionShellStore, sessionsStore, warningsStore, workspacesStore } from '../../src/renderer/client/stores';
 import {
   resetKimiClientDeps,
   setKimiClientDeps, initClientApi, resetClientApi, getClientApi,
-} from '@moonshot-ai/app-client/client';
-import { checkOperationFailures, createFakeKimiWebApi, createWorkspaceRig } from '@moonshot-ai/app-client/testing';
-import { useExtensionsNavigation, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
+} from '../../src/renderer/client/client';
+import { checkOperationFailures, createFakeKimiWebApi, createWorkspaceRig } from '../../src/renderer/client/testing';
+import { useExtensionsNavigation, useWorkspaceViews } from '../../src/renderer/client/composables';
 
 
 beforeEach(() => {

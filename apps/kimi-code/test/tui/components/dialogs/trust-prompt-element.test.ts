@@ -17,6 +17,7 @@ import {
   pointer,
   settle,
   showOnDomHost,
+  wheel,
   type Screen,
   type Step,
 } from '../../../helpers/element-parity';
@@ -166,6 +167,17 @@ describe('TrustPromptComponent on the new host', () => {
   it('pages the sources as the lines did', async () => {
     rows = 20;
     await expectSameAsLines(MANY, [key(RIGHT), key(RIGHT), key(LEFT), key(PAGE_DOWN), key(DOWN)]);
+  });
+
+  it('keeps the page and its number together under the wheel, as the lines did', async () => {
+    rows = 20;
+    await expectSameAsLines(MANY, [
+      wheel(projectRoot, true),
+      wheel(projectRoot, true),
+      key(RIGHT),
+      wheel('source-9', false),
+      wheel('←→ page', true),
+    ]);
   });
 
   it('pages again after a resize, as the lines did', async () => {
