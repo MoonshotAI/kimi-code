@@ -2155,6 +2155,19 @@ describe('server-v2 /api/v1 plugins', () => {
       expect((await call('POST', '/api/v1/plugins/acme-catalog:disable')).body.code).toBe(0);
       expect(await listCustom()).toBeUndefined();
       expect(catalogFetches()).toBe(fetchesAfterApproval);
+
+      expect((await call('POST', '/api/v1/plugins/acme-catalog:enable')).body.code).toBe(0);
+      services.pluginMarketplace(serviceError(503));
+      const publicCatalogRequestsBefore = catalogRequests().length;
+      const standalone = await call<{
+        custom_marketplaces: Array<{ id: string; plugin_id: string; title: string; error?: string }>;
+      }>('GET', '/api/v1/plugins/custom-marketplaces?locale=zh-CN');
+      expect(standalone.body.code).toBe(0);
+      expect(catalogRequests().length).toBe(publicCatalogRequestsBefore);
+      expect(standalone.body.data.custom_marketplaces.map((m) => [m.id, m.plugin_id, m.title])).toEqual([
+        ['acme-internal', 'acme-catalog', 'Acme Internal'],
+        ['acme-down', 'acme-catalog', 'Acme Down'],
+      ]);
     } finally {
       await call('POST', '/api/v1/plugins/acme-catalog:remove');
       await call('POST', '/api/v1/config', { experimental: { cli: { ui_plugins: false } } });

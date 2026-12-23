@@ -402,6 +402,13 @@ export const pluginCustomMarketplaceSchema = z.object({
 });
 export type PluginCustomMarketplaceWire = z.infer<typeof pluginCustomMarketplaceSchema>;
 
+export const pluginCustomMarketplacesResponseSchema = z.object({
+  custom_marketplaces: z.array(pluginCustomMarketplaceSchema),
+});
+export type PluginCustomMarketplacesResponse = z.infer<
+  typeof pluginCustomMarketplacesResponseSchema
+>;
+
 export const pluginMarketplaceResponseSchema = z.object({
   entries: z.array(pluginMarketplaceEntrySchema),
   custom_marketplaces: z.array(pluginCustomMarketplaceSchema).optional(),

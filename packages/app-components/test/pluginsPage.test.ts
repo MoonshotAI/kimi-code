@@ -457,7 +457,7 @@ describe('ExtensionsView', () => {
     expect(detailsToggle?.disabled).toBe(true);
   });
 
-  it('adds marketplace category pills for plugin-provided marketplaces and filters by source', async () => {
+  it('promotes plugin-provided marketplaces to top-level tabs with independent search, breadcrumb return, error state, and fallback', async () => {
     rowData.push(
       row('vercel', { catalogEntry: entry('vercel', 'Vercel'), displayName: 'Vercel' }),
       row('superpowers', {
@@ -467,83 +467,165 @@ describe('ExtensionsView', () => {
       }),
     );
     await mountPanel();
+    expect(
+      [...host.querySelectorAll<HTMLButtonElement>('.ext-page-tab')].map((tab) => tab.textContent?.trim()),
+    ).toEqual(['Marketplace', 'Installed']);
     expect(host.querySelector('.ext-subbar')).toBeNull();
     app?.unmount();
 
     customGroupData.push(
       {
-        key: 'custom:acme-catalog:acme-internal',
-        id: 'acme-internal',
-        pluginId: 'acme-catalog',
-        title: 'Acme Internal',
+        key: 'custom:team-catalog-source:team-catalog',
+        id: 'team-catalog',
+        pluginId: 'team-catalog-source',
+        title: 'Team Catalog',
         rows: [
-          row('acme-notes', {
-            installId: 'custom:acme-catalog:acme-internal:acme-notes',
-            displayName: 'Acme Notes',
+          row('sprint-board', {
+            installId: 'custom:team-catalog-source:team-catalog:sprint-board',
+            displayName: 'Sprint Board',
+            shortDescription: 'Track sprint tasks',
             official: false,
-            customMarketplaceId: 'acme-internal',
-            customMarketplaceTitle: 'Acme Internal',
-            customInstallSource: 'https://plugins.example.com/acme-notes-1.2.0.zip',
+            customMarketplaceId: 'team-catalog',
+            customMarketplaceTitle: 'Team Catalog',
+            customInstallSource: 'https://plugins.example.com/sprint-board-1.2.0.zip',
             customVersion: '1.2.0',
+          }),
+          row('release-checklist', {
+            installId: 'custom:team-catalog-source:team-catalog:release-checklist',
+            displayName: 'Release Checklist',
+            shortDescription: 'Verify release gates',
+            official: false,
+            customMarketplaceId: 'team-catalog',
+            customMarketplaceTitle: 'Team Catalog',
+            customInstallSource: 'https://plugins.example.com/release-checklist-2.0.0.zip',
+            customVersion: '2.0.0',
           }),
         ],
       },
       {
-        key: 'custom:acme-catalog:acme-down',
-        id: 'acme-down',
-        pluginId: 'acme-catalog',
-        title: 'Acme Down',
+        key: 'custom:team-catalog-source:staging-catalog',
+        id: 'staging-catalog',
+        pluginId: 'team-catalog-source',
+        title: 'Staging Catalog',
         error: 'HTTP 503',
         rows: [],
       },
     );
     await mountPanel();
-    const pills = [...host.querySelectorAll<HTMLButtonElement>('.ext-subbar .ext-kind-tab')];
-    expect(pills.map((pill) => pill.textContent?.trim())).toEqual([
-      'All',
-      'Acme Internal',
-      'Acme Down',
-      'Official',
-      'Curated',
-    ]);
-    expect(pills[0]?.getAttribute('aria-selected')).toBe('true');
-    const visibleSectionTitles = [...host.querySelectorAll<HTMLElement>('.pp-section')]
+
+    const topTabLabels = () =>
+      [...host.querySelectorAll<HTMLButtonElement>('.ext-page-tab')].map((tab) => tab.textContent?.trim());
+    expect(topTabLabels()).toEqual(['Marketplace', 'Team Catalog', 'Staging Catalog', 'Installed']);
+    expect(host.querySelector('.ext-subbar')).toBeNull();
+    const publicSectionTitles = [...host.querySelectorAll<HTMLElement>('.pp-section')]
       .filter((section) => section.style.display !== 'none')
       .map((section) => section.querySelector('.ext-group-title')?.textContent?.trim());
-    expect(visibleSectionTitles).toEqual([
-      'Acme Internal',
-      'Official',
-      'Curated',
-    ]);
-    expect(host.querySelectorAll('.ext-item')).toHaveLength(3);
+    expect(publicSectionTitles).toEqual(['Official', 'Curated']);
+    expect(host.querySelectorAll('.ext-item')).toHaveLength(2);
 
-    pills[1]!.click();
+    const search = () => host.querySelector<HTMLInputElement>('.ext-search input')!;
+    await viewAllResults(search(), 'vercel');
+    expect([...host.querySelectorAll('.ext-item__name')].map((el) => el.textContent)).toEqual(['Vercel']);
+
+    clickButton('Team Catalog');
     await settle();
-    expect([...host.querySelectorAll('.ext-item')].map((item) => item.textContent)).toEqual([
-      expect.stringContaining('Acme Notes'),
+    expect(host.querySelector('.ext-subbar')).toBeNull();
+    expect(host.querySelector('.ext-add-btn')).not.toBeNull();
+    expect(search().value).toBe('');
+    expect(host.querySelector('.pp-plain-list--grid')).not.toBeNull();
+    expect(host.querySelector('.ext-group-title')).toBeNull();
+    expect([...host.querySelectorAll('.ext-item__name')].map((el) => el.textContent)).toEqual([
+      'Sprint Board',
+      'Release Checklist',
     ]);
 
-    pills[2]!.click();
+    await setInput(search(), 'sprint');
+    await settle();
+    expect(host.querySelector('.ext-search__suggestion-title')?.textContent).toBe('Sprint Board');
+    expect(host.querySelector('.ext-search__suggestion-subtitle')?.textContent).toContain('Team Catalog');
+
+    await viewAllResults(search(), 'sprint');
+    expect(host.querySelector('.pp-view--results .pp-plain-list')).not.toBeNull();
+    expect([...host.querySelectorAll('.ext-item__name')].map((el) => el.textContent)).toEqual(['Sprint Board']);
+
+    clickButton('Marketplace');
+    await settle();
+    expect(search().value).toBe('vercel');
+    expect([...host.querySelectorAll('.ext-item__name')].map((el) => el.textContent)).toEqual(['Vercel']);
+
+    clickButton('Team Catalog');
+    await settle();
+    expect(search().value).toBe('sprint');
+    await submitSearch(search(), 'nonexistent');
+    expect(host.querySelectorAll('.ext-item')).toHaveLength(0);
+    expect(host.querySelector('.ext-search-empty__title')?.textContent).toBe('No matching plugins');
+
+    host.querySelector<HTMLButtonElement>('.ext-search__clear')!.click();
+    await settle();
+    const sprintRowButton = host.querySelector<HTMLButtonElement>('[data-plugin-row="sprint-board"]')!;
+    sprintRowButton.click();
+    await settle();
+    expect(host.querySelector('.plugin-details__header')?.textContent).toBe('Team Catalog / Sprint Board');
+    expect(plugins.loadPluginCapabilities).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'sprint-board' }),
+      'custom:team-catalog-source:team-catalog',
+    );
+    host.querySelector<HTMLButtonElement>('.plugin-details__header [aria-label="Back"]')!.click();
+    await settle();
+    expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('Team Catalog');
+    expect((document.activeElement as HTMLElement)?.dataset.pluginRow).toBe('sprint-board');
+
+    clickButton('Staging Catalog');
     await settle();
     expect(host.querySelectorAll('.ext-item')).toHaveLength(0);
     expect(host.querySelector('.ui-empty__title')?.textContent).toBe('This marketplace source is unreachable');
     expect(host.querySelector('.ui-empty__hint')?.textContent).toBe('HTTP 503');
+    host.querySelector<HTMLButtonElement>('[aria-label="Refresh"]')!.click();
+    await settle();
+    expect(plugins.refresh).toHaveBeenCalledWith(true);
 
-    pills[3]!.click();
+    customGroupData.splice(1, 1);
     await settle();
-    expect([...host.querySelectorAll('.ext-item')].map((item) => item.textContent)).toEqual([
-      expect.stringContaining('Vercel'),
-    ]);
+    expect(topTabLabels()).toEqual(['Marketplace', 'Team Catalog', 'Installed']);
+    expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('Marketplace');
+  });
 
-    pills[0]!.click();
+  it('renders a ready custom marketplace tab immediately while the public catalog is still loading or unavailable', async () => {
+    customGroupData.push({
+      key: 'custom:team-catalog-source:team-catalog',
+      id: 'team-catalog',
+      pluginId: 'team-catalog-source',
+      title: 'Team Catalog',
+      rows: [
+        row('sprint-board', {
+          installId: 'custom:team-catalog-source:team-catalog:sprint-board',
+          displayName: 'Sprint Board',
+          official: false,
+          customMarketplaceId: 'team-catalog',
+          customMarketplaceTitle: 'Team Catalog',
+          customInstallSource: 'https://plugins.example.com/sprint-board-1.0.0.zip',
+        }),
+      ],
+    });
+    await mountPanel();
+    plugins.state.loading = true;
+    plugins.state.catalogLoaded = false;
+    plugins.state.customMarketplacesLoaded = true;
+    plugins.state.customMarketplacesLoading = false;
     await settle();
-    const search = host.querySelector<HTMLInputElement>('.ext-search input')!;
-    await setInput(search, 'acme');
+
+    expect(host.querySelector('.ext-state')).not.toBeNull();
+    clickButton('Team Catalog');
     await settle();
-    expect(host.querySelector('.ext-search__suggestion-title')?.textContent).toBe('Acme Notes');
-    await submitSearch(search, 'acme');
+    expect(host.querySelector('.ext-state')).toBeNull();
+    expect([...host.querySelectorAll('.ext-item__name')].map((el) => el.textContent)).toEqual(['Sprint Board']);
+
+    plugins.state.loading = false;
+    plugins.state.catalogLoaded = true;
+    plugins.state.catalogError = 'public catalog offline';
     await settle();
-    expect(host.querySelector('.plugin-details__name')?.textContent).toBe('Acme Notes');
+    expect(host.querySelector('.ext-load-error')).toBeNull();
+    expect([...host.querySelectorAll('.ext-item__name')].map((el) => el.textContent)).toEqual(['Sprint Board']);
   });
 
   it('shows marketplace suggestions first and filters rows on Enter', async () => {

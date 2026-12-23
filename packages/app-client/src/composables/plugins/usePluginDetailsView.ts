@@ -42,7 +42,9 @@ export function usePluginDetailsView(options: {
   const officialBadge = computed(() => originLabel.value === t('settings.plugins.official'));
   const membershipPlugin = computed(() => isMembershipCreditPlugin(row.value));
   const installedVersion = computed(() => row.value.installedPlugin?.version);
-  const catalogVersion = computed(() => row.value.catalogEntry?.version ?? row.value.capability?.version);
+  const catalogVersion = computed(
+    () => row.value.catalogEntry?.version ?? row.value.capability?.version ?? row.value.customVersion,
+  );
   const broken = computed(() => row.value.installedPlugin?.state === 'error');
   const repairNeeded = computed(() => isCapabilityRepairNeeded(row.value));
   const updateVersionLabel = computed(() => {
@@ -91,6 +93,7 @@ export function usePluginDetailsView(options: {
       row.value.installedPlugin?.id ?? '',
       row.value.installedPlugin?.version ?? '',
       row.value.catalogEntry?.version ?? '',
+      row.value.customVersion ?? '',
       sourceView.value,
       locale.value,
     ].join(':'),
