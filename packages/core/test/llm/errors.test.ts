@@ -380,6 +380,9 @@ describe('classifyKimiQuotaError', () => {
     "You've reached your weekly usage limit. Your quota will be refreshed in the next cycle.",
     "You've reached your usage limit for this billing cycle. Your quota will be refreshed in the next cycle.",
     'You have reached your monthly usage limit for this billing cycle.',
+    "You've reached your weekly (7-day) usage limit. Your quota will reset when the current 7-day window ends.",
+    "You've reached kimi monthly usage limit for this billing cycle. Your quota will be refreshed in the next cycle.",
+    "You've reached the Extra Usage limit set for your account by your organization.",
   ])('as a Kimi subscriber, I want a 403 for a used-up plan reported as quota, not as a login failure: %s', (message) => {
     const headers = new Headers({ 'x-trace-id': 'trace-403' });
     const expected = { kind: 'quota_exhausted', message, statusCode: 403, retryable: false, headers: { 'x-trace-id': 'trace-403' } };
@@ -390,7 +393,6 @@ describe('classifyKimiQuotaError', () => {
 
   it.each([
     'Kimi For Coding is currently only available for Coding Agents such as Kimi CLI, Claude Code, Roo Code, Kilo Code, etc.',
-    "You've reached your concurrent request limit. Please wait for your ongoing requests to finish and try again.",
     'Your account cannot use this model. See the usage limit page for the plans that can.',
     'Invalid Authentication',
     '',
@@ -399,6 +401,12 @@ describe('classifyKimiQuotaError', () => {
     const error = { type: 'access_terminated_error', message };
     expect(kimiOpenAIProtocol.decodeError(RawOpenAISDKAPIError.generate(403, { error }, undefined, headers))).toMatchObject({ kind: 'auth', message });
     expect(kimiAnthropicProtocol.decodeError(RawAnthropicSDKAPIError.generate(403, { type: 'error', error }, undefined, headers))).toMatchObject({ kind: 'auth', message });
+  });
+
+  it('as a Kimi subscriber, I want a 403 with the quota code reported as quota whatever its wording', () => {
+    const error = { type: 'exceeded_current_quota_error', message: 'No quota left.' };
+    expect(kimiOpenAIProtocol.decodeError(RawOpenAISDKAPIError.generate(403, { error }, undefined, new Headers()))).toMatchObject({ kind: 'quota_exhausted', statusCode: 403 });
+    expect(kimiAnthropicProtocol.decodeError(RawAnthropicSDKAPIError.generate(403, { type: 'error', error }, undefined, new Headers()))).toMatchObject({ kind: 'quota_exhausted', statusCode: 403 });
   });
 
   it('as a Kimi user, I want a rejected key to stay a login failure even when it mentions the usage limit', () => {

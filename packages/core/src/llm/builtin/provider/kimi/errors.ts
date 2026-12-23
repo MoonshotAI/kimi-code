@@ -2,7 +2,7 @@ import { headersToRecord, parseRetryAfterMs } from '#/llm/protocol/kit/http';
 import type { LlmRemoteErrorMessage } from '#/llm/response';
 
 const KIMI_QUOTA_EXHAUSTED_ERROR_CODES = new Set(['exceeded_current_quota_error']);
-const KIMI_USAGE_LIMIT_MESSAGE = /^you(?:['’]ve| have) reached your (?:[\w-]+ )*usage limit\b/i;
+const KIMI_USAGE_LIMIT_MESSAGE = /^you(?:['’]ve| have) reached (?:your|the|kimi) (?:\(?[\w-]+\)? )*usage limit\b/i;
 
 function readStringProp(value: object, key: string): string | undefined {
   const raw = (value as Record<string, unknown>)[key];
@@ -39,9 +39,8 @@ export function classifyKimiQuotaError(error: unknown): LlmRemoteErrorMessage | 
     nestedMessage ??
     (anthropicError === undefined ? '' : (readStringProp(anthropicError, 'message') ?? ''));
   const exhausted =
-    status === 403
-      ? KIMI_USAGE_LIMIT_MESSAGE.test(message)
-      : collectErrorCodes(error).some((code) => KIMI_QUOTA_EXHAUSTED_ERROR_CODES.has(code));
+    collectErrorCodes(error).some((code) => KIMI_QUOTA_EXHAUSTED_ERROR_CODES.has(code)) ||
+    (status === 403 && KIMI_USAGE_LIMIT_MESSAGE.test(message));
   if (!exhausted) return undefined;
 
   const requestId = readStringProp(error, 'requestID') ?? null;
