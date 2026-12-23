@@ -46,7 +46,8 @@ const SCREEN_GAP_ROWS = 1;
  * the main button that no pointerdown listener cancelled starts a selection, which stays in the dialog.
  *
  * showModal() focuses the first visible focusable descendant with autoFocus, or the first focusable descendant, or the
- * dialog itself, and close() restores the focus that was active before showModal().
+ * dialog itself, and close() restores the focus that was active before showModal(). So does taking the open dialog out
+ * of its document, where a browser leaves nothing focused.
  */
 export class Dialog extends Box {
 	declare readonly style: DialogStyle;

@@ -66,7 +66,7 @@ export interface PopoverEventMap<TSelf = Popover> extends ElementEventMap<TSelf>
 /**
  * A box shown over everything else, in the document's top layer, as a browser shows a popover: it takes no room in its
  * parent, and show() puts it above whatever is already shown there. It moves the focus only to an element in it with
- * autoFocus, and gives it back when it closes.
+ * autoFocus, and gives it back when it closes or, unlike in a browser, leaves its document.
  *
  * With an anchor, it goes on the `placement` side of it, as close as it can, and follows it on every frame. Where it
  * does not fit, it flips to the other alignment or the opposite side as Floating UI's flip() does. Along the side it

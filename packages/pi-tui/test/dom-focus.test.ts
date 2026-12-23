@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { CellBuffer } from "../src/dom/cell-buffer.ts";
 import { Dialog } from "../src/dom/dialog.ts";
 import { paintDocument, TuiDocument } from "../src/dom/document.ts";
-import { Box, dispatchEvent, ScrollView } from "../src/dom/element.ts";
+import { Box, dispatchEvent, type Element, ScrollView, topLayerOf } from "../src/dom/element.ts";
 import { TuiKeyboardEvent, TuiPasteEvent } from "../src/dom/events.ts";
 import { layoutDocument } from "../src/dom/layout.ts";
 import { DocumentPointer, type PointerInput } from "../src/dom/pointer.ts";
@@ -334,6 +334,76 @@ describe("DOM focus and events", () => {
 				outer.remove();
 			}
 		}
+	});
+
+	it("puts the focus in the same place when open Dialogs and Popovers leave the document as when they close first", () => {
+		const leave = (seed: number, closeFirst: boolean) => {
+			let state = seed;
+			const random = (below: number): number => {
+				state = (state * 1103515245 + 12345) & 0x7fffffff;
+				return (state >> 8) % below;
+			};
+			const { document, getLegacyFocus, setLegacyFocus } = createHarness();
+			const names = new Map<Element, string>();
+			const steps: string[] = [];
+			const addField = (parent: Box): Box => {
+				const field = focusableBox();
+				names.set(field, `field ${names.size}`);
+				parent.append(field);
+				return field;
+			};
+			const fields = [addField(document.root), addField(document.root)];
+			const holders: Box[] = [new Box(), new Box()];
+			document.root.append(...holders);
+			if (random(3) === 0) setLegacyFocus("editor");
+			else fields[random(2)]!.focus();
+
+			for (let count = 1 + random(4); count > 0; count--) {
+				const layer = random(2) ? new Dialog() : new Popover();
+				names.set(layer, `${layer.constructor.name} ${names.size}`);
+				const parent = holders[random(holders.length)]!;
+				parent.append(layer);
+				holders.push(layer);
+				if (random(5) > 0) {
+					fields.push(addField(layer), addField(layer));
+					fields.at(-2)!.autoFocus = random(3) > 0;
+				}
+				if (layer instanceof Dialog) layer.showModal();
+				else layer.show();
+				steps.push(`${names.get(layer)} in ${names.get(parent) ?? "the page"}`);
+				const field = fields[random(fields.length)]!;
+				const step = random(6);
+				if (step === 0) field.focus();
+				else if (step === 1) document.activeElement?.blur();
+				else if (step === 2 && fields.indexOf(field) > 1) field.remove();
+				else continue;
+				steps.push(`${["focus", "blur", "remove"][step]} ${names.get(field)}`);
+			}
+
+			const gone = holders[random(holders.length)]!;
+			steps.push(`gone: ${names.get(gone) ?? "a part of the page"}`);
+			if (closeFirst) {
+				for (const layer of topLayerOf(document.root).toReversed()) {
+					if (gone.contains(layer)) (layer as Dialog | Popover).close();
+				}
+			}
+			if (random(2)) gone.remove();
+			else {
+				const parent = gone.parent as Box;
+				parent.replaceChildren(...parent.children.filter((child) => child !== gone));
+			}
+			const active = document.activeElement;
+			return { focus: active ? names.get(active) : getLegacyFocus(), steps: steps.join(", ") };
+		};
+
+		let kept = 0;
+		for (let seed = 1; seed <= 2000; seed++) {
+			const closed = leave(seed, true);
+			const removed = leave(seed, false);
+			assert.strictEqual(removed.focus, closed.focus, `${removed.steps} (seed ${seed})`);
+			if (closed.focus !== null) kept++;
+		}
+		assert.ok(kept > 1000);
 	});
 
 	it("dispatches cancelable keydown and paste events along capture, target, and bubble phases", () => {

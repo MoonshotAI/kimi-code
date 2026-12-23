@@ -812,17 +812,41 @@ function restoreFocus(root: Element, saved: SavedFocus): void {
 	if (remainingModal) (findInitialFocus(remainingModal, false) ?? remainingModal).focus();
 }
 
-/** Takes the elements that are no longer in the document out of its top layer, after a removal from it. */
+/**
+ * Takes the elements that are no longer in the document out of its top layer, after a removal from it. The focus they
+ * had goes where closing them one by one from the top would put it. A browser leaves nothing focused then, but here
+ * what the user types next would be lost.
+ */
 export function leaveTopLayerIfRemoved(root: Element): void {
-	const stack = root[layoutSymbol].extras?.topLayer;
-	if (stack && stack.length > 0) {
-		for (const element of stack.slice()) {
-			if (rootOf(element) === root) continue;
-			takeOutOfTopLayer(root, element);
-			topLayerHooksOf(element).leaveTopLayer();
-		}
+	const { extras } = root[layoutSymbol];
+	const stack = extras?.topLayer;
+	const removed = stack?.filter((layer) => rootOf(layer) !== root).reverse();
+	if (!extras || !stack || !removed?.length) {
+		dropLostFocus(root);
+		return;
 	}
-	dropLostFocus(root);
+	const active = extras.activeElement;
+	const topModal = stack.findLast(
+		(layer) => topLayerHooksOf(layer).modal === true && (removed.includes(layer) || rendered(layer)),
+	);
+	let returned: SavedFocus | undefined;
+	for (const layer of removed) {
+		const hadFocus = returned
+			? returnsInto(layer, returned)
+			: layer.contains(active) || (active === null && layer === topModal);
+		const saved = takeOutOfTopLayer(root, layer);
+		topLayerHooksOf(layer).leaveTopLayer();
+		if (hadFocus) returned = saved;
+	}
+	if (returned) restoreFocus(root, returned);
+	else dropLostFocus(root);
+}
+
+/** Whether the focus that a layer above gave back went into `layer`: to what had it before, or to a modal over that. */
+function returnsInto(layer: Element, saved: SavedFocus): boolean {
+	const target = saved.kind === "element" ? saved.element : undefined;
+	if (target && canFocusElement(target)) return false;
+	return topLayerHooksOf(layer).modal === true || (target !== undefined && nearestTopLayerOf(target) === layer);
 }
 
 /** Takes the focus from an element that can no longer have it, once it is hidden or out of the document. */
