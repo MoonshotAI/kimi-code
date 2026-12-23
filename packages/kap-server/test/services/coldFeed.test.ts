@@ -1,5 +1,6 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { queryObjects } from 'node:v8';
 import { join } from 'node:path';
 
 import {
@@ -15,8 +16,10 @@ import type { WireRecord } from '@moonshot-ai/agent-core-v2/wire/record';
 import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { expect, it, onTestFinished, vi } from 'vitest';
 
+import type { ConversationItem } from '../../src/protocol/conversation';
 import { ConversationFeed, type FeedEvent } from '../../src/services/conversation/conversationFeed';
 import { ConversationWindow } from '../../src/services/conversation/conversationWindow';
+import { applyConversationRecord, createConversationState } from '../../src/services/conversation/conversationFold';
 import { TurnPageStore } from '../../src/services/conversation/turnPageStore';
 
 const agentId = 'main';
@@ -100,6 +103,28 @@ async function setup(budget?: number) {
 it('confirms the exact wire span only while the complete directory survives trimming', async () => {
   const { result, view, journal } = await setup();
   expect(result?.published).toEqual({ view, throughSeq: journal.length });
+});
+
+it('releases the original cold turns while their published pages stay readable', async () => {
+  const { store, journal, view } = await setup();
+  vi.mocked(ConversationWindow.seal).mockRestore();
+  class ColdItems extends Array<ConversationItem> {}
+  const wire = {
+    lineCount: () => journal.length, spanView: () => view,
+    stream() { throw new Error('unexpected replay'); },
+  } as unknown as IWireService;
+  async function publish() {
+    const state = createConversationState(agentId, undefined, true);
+    for (const record of journal) applyConversationRecord(state, record);
+    const first = state.turns[0]!;
+    state.turns[0] = { ...first, items: new ColdItems(...first.items) };
+    expect(queryObjects(ColdItems)).toBe(1);
+    return ConversationWindow.seal({ store, sessionId: 'detached' }, state, wire, undefined, () => true);
+  }
+  const published = await publish();
+  expect(published?.window.retained().sealed).toBe(20);
+  expect(queryObjects(ColdItems)).toBe(0);
+  expect((await published!.window.page(1, 1)).turns[0]!.ordinal).toBe(0);
 });
 
 it('withholds confirmation when trimming evicts the directory', async () => {

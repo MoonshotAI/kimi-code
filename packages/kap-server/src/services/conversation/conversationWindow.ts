@@ -81,6 +81,7 @@ export interface FeedStorage {
 }
 
 const HOT_TURNS = 20;
+const liveSourceIsCurrent = () => true;
 
 function version(file: string, fork: TurnPageSource['fork']) {
   return JSON.stringify(['window-2', WIRE_PROTOCOL_VERSION, file, fork]);
@@ -133,7 +134,7 @@ export class ConversationWindow {
     const { file, branch } = view.revision;
     const source: TurnPageSource = {
       local: true, sessionId, agentId: state.agentId, generation: file, branch, throughSeq, fork,
-      wireVersion: WIRE_PROTOCOL_VERSION, debug: true, isCurrent: () => true, stream: wire.stream.bind(wire),
+      wireVersion: WIRE_PROTOCOL_VERSION, debug: true, isCurrent: liveSourceIsCurrent, stream: wire.stream.bind(wire),
     };
     return store.serialize(async () => {
       if (!current()) return;
