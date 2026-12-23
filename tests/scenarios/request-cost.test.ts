@@ -15,8 +15,8 @@ const BASELINE = fileURLToPath(new URL('./request-cost.json', import.meta.url));
 const REFRESH_KIND = 'request-cost';
 const REFRESH_COMMAND = 'pnpm qa:refresh request-cost';
 const onWindows = process.platform === 'win32';
-// Windows requests also carry about 700 bytes of notes on Git Bash and path styles that the baseline lacks.
-const BYTE_TOLERANCE = onWindows ? 1_536 : 512;
+const WINDOWS_ONLY_NOTES_ALLOWANCE = 1_024;
+const BYTE_TOLERANCE = 512 + (onWindows ? WINDOWS_ONLY_NOTES_ALLOWANCE : 0);
 const BYTE_FIELDS = ['bytes', 'systemBytes', 'toolBytes', 'messageBytes'] as const;
 const COUNT_FIELDS = ['toolCount', 'messageCount'] as const;
 const NOTES = 'Notes from the release meeting.\nShip on Friday.\n';

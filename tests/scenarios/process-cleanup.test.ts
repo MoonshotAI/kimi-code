@@ -82,12 +82,13 @@ const WRITE_SYSTEM_PID = '(cat /proc/$$/winpid 2>/dev/null || echo $$) > server.
 const LEFTOVER_SERVER = `sh -c '${WRITE_SYSTEM_PID}; while true; do echo served >> requests.log; sleep 0.2; done' > server.log 2>&1 &`;
 const WAIT_FOR_NEXT_REQUEST = 'n=$(wc -l < requests.log); until [ "$(wc -l < requests.log)" -gt "$n" ]; do sleep 0.1; done; echo still up';
 
-// Only macOS and Linux end what a command started with &: Windows has no process group to find it by.
+const systemTracksLeftoversByProcessGroup = process.platform !== 'win32';
+
 test.for(([
   { ending: 'deleting the session', keepAlive: false },
   { ending: 'closing the server', keepAlive: false },
   { ending: 'closing the server', keepAlive: true },
-] as const).filter(({ keepAlive }) => keepAlive || process.platform !== 'win32'))('a server started with & stays up between turns, and after $ending with keep_alive_on_exit=$keepAlive', { timeout: 3 * TIMEOUTS.server }, async ({ ending, keepAlive }, { model }) => {
+] as const).filter(({ keepAlive }) => keepAlive || systemTracksLeftoversByProcessGroup))('a server started with & stays up between turns, and after $ending with keep_alive_on_exit=$keepAlive', { timeout: 3 * TIMEOUTS.server }, async ({ ending, keepAlive }, { model }) => {
   await model.listen();
   const home = await createTestHome('leftover-processes');
   const pidFile = join(home.workspace, 'server.pid');

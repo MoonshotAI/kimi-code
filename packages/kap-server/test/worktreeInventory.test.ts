@@ -50,20 +50,19 @@ describe('server-v2 worktree inventory', () => {
     return post<Deletion>(`/sessions/${id}:delete`, body);
   }
 
-  /** Windows refuses to delete a folder that is some process's working directory; elsewhere the mode decides. */
   async function keepUndeletable(folder: string): Promise<void> {
     if (process.platform !== 'win32') {
       await chmod(folder, 0o500);
       onTestFinished(() => chmod(folder, 0o700).catch(() => undefined));
       return;
     }
-    const holder = spawn(process.execPath, ['-e', 'setInterval(() => {}, 60_000)'], { cwd: folder, stdio: 'ignore' });
-    const exited = once(holder, 'exit');
+    const processWorkingInFolder = spawn(process.execPath, ['-e', 'setInterval(() => {}, 60_000)'], { cwd: folder, stdio: 'ignore' });
+    const exited = once(processWorkingInFolder, 'exit');
     onTestFinished(async () => {
-      holder.kill();
+      processWorkingInFolder.kill();
       await exited;
     });
-    await once(holder, 'spawn');
+    await once(processWorkingInFolder, 'spawn');
   }
 
   function worktreeCount(root: string): number {
