@@ -11,10 +11,10 @@ kimi acp
 要为每个新会话指定 Agent 或 Skills 目录，把全局选项写在 `acp` 前面：
 
 ```sh
-kimi --agent-file ./reviewer.md --skills-dir ./team-skills acp
+kimi --agent-file ~/agents/reviewer.md --skills-dir ~/team-skills acp
 ```
 
-`--agent` 和 `--agent-file` 只对 `session/new` 创建的会话生效；加载、恢复和 fork 的会话沿用创建时的 Agent。Agent 文件读不到或内容无效时，命令会输出错误并以退出码 `1` 退出。
+相对路径以编辑器启动 `kimi` 时所在的目录为准，建议写绝对路径。`--agent` 和 `--agent-file` 只对 `session/new` 创建的会话生效；加载、恢复和 fork 的会话沿用创建时的 Agent。Agent 文件读不到或内容无效时，命令会输出错误并以退出码 `1` 退出。
 
 客户端关闭 stdin 时命令退出。收到 `SIGINT`、`SIGTERM` 或 `SIGHUP` 时，命令会关闭会话以及它拉起的 MCP 服务和命令，然后以 `128` 加信号编号的退出码退出（例如 `SIGTERM` 为 `143`），最多等 8 秒。再收到一次信号会立即退出，这些进程同样会被结束。
 

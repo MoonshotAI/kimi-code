@@ -11,10 +11,10 @@ Once started, the command prints no banner and immediately waits for the ACP cli
 To choose the agent or the Skills directories for every new session, put the global options before `acp`:
 
 ```sh
-kimi --agent-file ./reviewer.md --skills-dir ./team-skills acp
+kimi --agent-file ~/agents/reviewer.md --skills-dir ~/team-skills acp
 ```
 
-`--agent` and `--agent-file` apply to sessions created with `session/new`; loaded, resumed and forked sessions keep the agent they were created with. If the agent file cannot be read or is invalid, the command prints the error and exits with code `1`.
+Relative paths resolve against the directory the editor starts `kimi` in, so prefer absolute paths. `--agent` and `--agent-file` apply to sessions created with `session/new`; loaded, resumed and forked sessions keep the agent they were created with. If the agent file cannot be read or is invalid, the command prints the error and exits with code `1`.
 
 The command exits when the client closes stdin. On `SIGINT`, `SIGTERM` or `SIGHUP` it closes its sessions and the MCP servers and commands it started, then exits with code `128` plus the signal number, for example `143` for `SIGTERM`, within 8 seconds. A second signal exits at once, still stopping those processes.
 
