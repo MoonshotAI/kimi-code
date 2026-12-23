@@ -70,6 +70,7 @@ export class FakeDownload extends EventEmitter {
 export class FakeContents extends EventEmitter {
   static refuseRestore = '';
   static refuseLoad = '';
+  static restoring: Promise<void> | null = null;
   id = ++contentsSequence;
   session = new FakeSession();
   mainFrame = {};
@@ -105,6 +106,7 @@ export class FakeContents extends EventEmitter {
     goBack: () => { queueMicrotask(() => { this.travel(this.index - 1); }); },
     goForward: () => { queueMicrotask(() => { this.travel(this.index + 1); }); },
     restore: async ({ entries, index }: { entries: HistoryEntry[]; index: number }) => {
+      if (FakeContents.restoring !== null) await FakeContents.restoring;
       if (entries.some(entry => entry.url === FakeContents.refuseRestore)) throw new Error(`Cannot open ${FakeContents.refuseRestore}`);
       this.entries = entries.map(entry => ({ ...entry }));
       this.travel(index);

@@ -56,3 +56,9 @@ it('does not claim that something is gone when the page is too large to look thr
   expect(look('hidden', { role: 'button', name: 'Pay' })).toMatchObject({ matched: false, evidence: { count: 0, scanTruncated: true } });
   expect(look('visible', { role: 'button', name: 'Pay' }).matched).toBe(false);
 });
+
+it('tells the agent that nothing matching is shown, with no name to go by', () => {
+  document.body.innerHTML = '<button data-collapsed>Pay</button><button>Help</button>';
+  expect(look('hidden', { role: 'button', name: 'Pay' })).toEqual({ matched: true, evidence: { kind: 'element', value: '', count: 1, scanTruncated: false } });
+  expect(look('visible', { role: 'button', name: 'Refund' })).toEqual({ matched: false, evidence: { kind: 'element', value: '', count: 0, scanTruncated: false } });
+});

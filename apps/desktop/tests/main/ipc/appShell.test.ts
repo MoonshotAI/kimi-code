@@ -1,6 +1,6 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('electron', async () => (await import('../helpers/electronApp')).electron);
@@ -16,8 +16,10 @@ import { registerWindowShellIpc } from '../../../src/main/ipc/handlers/windowShe
 import { IPC } from '../../../src/main/ipc/ipc-channels';
 import '../../../src/main/ipc/preload';
 import type { KimiDesktopApi } from '../../../src/main/ipc/preload';
+import { cancelScreenshotCapture, captureScreenshot } from '../../../src/main/screenshot/controller';
 import { createTray, destroyTray, type TrayActions } from '../../../src/main/shell/tray';
 import { setMainWindow, type MainWindow } from '../../../src/main/window/window-registry';
+import type { ScreenshotGuidance } from '../../../src/shared/screenshot-guidance';
 import { desktop, electron, FakeContents, FakeMenu, FakeTray, FakeWindow, type MenuEntry } from '../helpers/electronApp';
 
 let page: KimiDesktopApi;
@@ -33,6 +35,7 @@ beforeAll(() => {
 });
 afterAll(() => { rmSync(userData, { recursive: true, force: true }); });
 beforeEach(() => {
+  rmSync(join(userData, 'ui-state.json'), { force: true });
   win = new FakeWindow();
   setMainWindow(win as unknown as MainWindow);
   desktop.usePage(win.webContents);
@@ -90,6 +93,23 @@ describe('choosing the app language', () => {
     expect(electron.app.setJumpList).toHaveBeenCalledTimes(2);
   });
 
+  it('explains a missing screen permission in that language', async () => {
+    runOn('darwin');
+    electron.systemPreferences.getMediaAccessStatus.mockReturnValue('denied');
+    const guides: Array<ScreenshotGuidance | null> = [];
+    const stop = page.onScreenshotGuidance(guide => { guides.push(guide); });
+    for (const locale of ['zh', 'en'] as const) {
+      page.setLocale(locale);
+      const taken = captureScreenshot();
+      await vi.waitFor(() => { expect(guides.at(-1)).toMatchObject({ kind: 'permission', locale }); });
+      cancelScreenshotCapture();
+      expect(await taken).toEqual({ status: 'cancelled' });
+      expect(guides.at(-1)).toBeNull();
+    }
+    stop();
+    electron.systemPreferences.getMediaAccessStatus.mockReturnValue('granted');
+  });
+
   it('shows no text menu for an empty selection or for a page that is not part of the app', () => {
     const shown = FakeMenu.popups.length;
     page.showSelectionContextMenu('   ');
@@ -120,6 +140,19 @@ describe('the tray', () => {
     page.setTrayAttention({ unread: 0, approvals: 0, questions: 0, items: [], recentItems: [] });
     expect([FakeTray.current!.title, FakeTray.current!.tip, electron.app.dock.setBadge.mock.lastCall]).toEqual(['', 'Kimi Code', ['']]);
   });
+
+  it('is gone after the app is told to quit, and a late count does not bring it back', () => {
+    runOn('win32');
+    const { actions } = tray();
+    FakeTray.current!.emit('click');
+    FakeTray.current!.emit('double-click');
+    expect(actions.showMainWindow).toHaveBeenCalledTimes(2);
+    destroyTray();
+    expect(FakeTray.current).toBeNull();
+    page.setTrayAttention({ unread: 2, approvals: 0, questions: 0, items: [], recentItems: [] });
+    page.setLocale('zh');
+    expect(FakeTray.current).toBeNull();
+  });
 });
 
 describe('the Windows taskbar button', () => {
@@ -135,6 +168,32 @@ describe('the Windows taskbar button', () => {
     page.setTrayAttention(waiting(0));
     expect(win.setOverlayIcon.mock.lastCall).toEqual([null, '']);
     expect(win.flashFrame.mock.lastCall).toEqual([false]);
+  });
+
+  it('shows its own picture for each number, and none, with one note in the log, when a picture cannot be made', async () => {
+    runOn('win32');
+    vi.resetModules();
+    const windows = await import('../../../src/main/window/window-registry');
+    const { setTaskbarAttention } = await import('../../../src/main/shell/taskbar');
+    windows.setMainWindow(win as unknown as MainWindow);
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const draw = vi.spyOn(electron.nativeImage, 'createFromBitmap');
+    const badge = (total: number) => {
+      setTaskbarAttention(total, `${total} waiting`);
+      const [icon, description] = win.setOverlayIcon.mock.lastCall as [{ bytes: Buffer } | null, string];
+      return { picture: icon?.bytes.toString('base64') ?? null, description };
+    };
+    const [three, four, many, more] = [badge(3), badge(4), badge(100), badge(250)];
+    expect([three.description, four.description, more.description]).toEqual(['3 waiting', '4 waiting', '250 waiting']);
+    expect(new Set([three.picture, four.picture, many.picture]).size).toBe(3);
+    expect(three.picture).not.toBeNull();
+    expect([badge(3).picture, more.picture]).toEqual([three.picture, many.picture]);
+    draw.mockImplementationOnce(() => { throw new Error('out of memory'); });
+    expect(badge(5)).toEqual({ picture: null, description: '' });
+    draw.mockImplementationOnce(() => electron.nativeImage.createFromBuffer(Buffer.alloc(0)));
+    expect(badge(6)).toEqual({ picture: null, description: '' });
+    expect(badge(4)).toEqual(four);
+    expect(warned.mock.calls).toEqual([['[taskbar] badge image creation failed, overlay icon disabled']]);
   });
 });
 
@@ -198,10 +257,33 @@ describe('the menu bar', () => {
     expect(box.message.endsWith(trace)).toBe(true);
     expect(applicationMenu().item('Performance Trace')).toBeDefined();
 
+    win.shown = false;
     electron.contentTracing.startRecording.mockRejectedValueOnce(new Error('tracing is off'));
     applicationMenu().choose('Performance Trace');
     await vi.waitFor(() => { expect(electron.dialog.showMessageBox).toHaveBeenCalledTimes(2); });
     expect((electron.dialog.showMessageBox.mock.lastCall![1] as { message: string }).message).toMatch(/^Performance trace failed: .*tracing is off$/);
+    expect(win.shown).toBe(true);
+  });
+
+  it('brings a hidden window back to ask where a trace goes, and suggests the downloads folder', async () => {
+    const [recorded, target] = [join(userData, 'temporary.pftrace'), join(userData, 'chosen.pftrace')];
+    writeFileSync(recorded, 'trace');
+    page.setMenuShortcuts({});
+    applicationMenu().choose('Performance Trace');
+    await vi.waitFor(() => { expect(applicationMenu().item('Stop Performance Trace')).toBeDefined(); });
+    win.shown = false;
+    const visible: boolean[] = [];
+    electron.contentTracing.stopRecording.mockResolvedValueOnce(recorded);
+    electron.dialog.showSaveDialog.mockImplementationOnce(async () => { visible.push(win.shown); return { canceled: false, filePath: target }; });
+    applicationMenu().choose('Stop Performance Trace');
+    await vi.waitFor(() => { expect(existsSync(recorded)).toBe(false); });
+    expect(visible).toEqual([true]);
+    const [owner, { defaultPath }] = electron.dialog.showSaveDialog.mock.lastCall as [unknown, { defaultPath: string }];
+    expect(owner).toBe(win);
+    expect([dirname(defaultPath), defaultPath]).toEqual([userData, expect.stringMatching(/kimi-code-trace-\d{8}-\d{6}\.pftrace$/)]);
+    expect(readFileSync(target, 'utf8')).toBe('trace');
+    await vi.waitFor(() => { expect(applicationMenu().item('Performance Trace')).toBeDefined(); });
+    expect(electron.dialog.showMessageBox).not.toHaveBeenCalled();
   });
 });
 
@@ -225,6 +307,11 @@ describe('the menus in the Windows title bar', () => {
     expect(await page.popupWindowsMenu({ id: 'help', x: 60, y: 20 })).toEqual({ opened: false });
     expect(await second).toEqual({ opened: true });
     expect(help.open).toBe(false);
+
+    const third = page.popupWindowsMenu({ id: 'help', x: 60, y: 20 });
+    await vi.waitFor(() => { expect(help.open).toBe(true); });
+    help.closePopup();
+    expect(await third).toEqual({ opened: true });
   });
 
   it.each<[string, unknown]>([
@@ -273,8 +360,18 @@ describe('windows', () => {
     expect(await page.getVibrancy()).toBe(false);
   });
 
+  it('keeps the solid window background on Windows, where nothing shows through', () => {
+    runOn('win32');
+    page.setVibrancy(true);
+    expect([win.setVibrancy.mock.calls, win.setBackgroundColor.mock.calls]).toEqual([[], []]);
+    page.setVibrancy(false);
+  });
+
   it('keeps the chosen Dock icon and the finished introduction for the next start', () => {
     runOn('darwin');
+    page.setDockIconChoice('light');
+    expect(getDockIconChoice()).toBe('light');
+    electron.app.dock.setIcon.mockClear();
     page.setDockIconChoice('dark');
     page.setDockIconChoice('blue' as never);
     const icons = electron.app.dock.setIcon.mock.calls.map(([icon]) => (icon as { bytes: Buffer }).bytes.toString());

@@ -1,15 +1,31 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const restart = vi.hoisted(() => ({ blocked: vi.fn(async () => false) }));
+const updates = vi.hoisted(() => ({ offered: '', downloaded: vi.fn(), listeners: new Map<string, Set<(payload: unknown) => void>>() }));
 vi.mock('electron', async () => (await import('../helpers/electronApp')).electron);
 vi.mock('../../../src/main/diagnostics/log', () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
   redactUrlForLog: (url: string) => url,
   uptimeMs: () => 0,
 }));
+vi.mock('electron-updater', () => {
+  const tell = (event: string, payload: unknown) => { for (const listener of Array.from(updates.listeners.get(event) ?? [])) listener(payload); };
+  const autoUpdater = {
+    autoDownload: false,
+    isUpdateSupported: () => true,
+    on: (event: string, listener: (payload: unknown) => void) => { updates.listeners.set(event, (updates.listeners.get(event) ?? new Set()).add(listener)); },
+    off: (event: string, listener: (payload: unknown) => void) => { updates.listeners.get(event)?.delete(listener); },
+    downloadUpdate: async () => { updates.downloaded(updates.offered); tell('update-downloaded', { version: updates.offered }); },
+    checkForUpdates: async () => {
+      tell('update-available', { version: updates.offered });
+      if (autoUpdater.autoDownload) await autoUpdater.downloadUpdate();
+    },
+  };
+  return { autoUpdater };
+});
 vi.mock('../../../src/main/app/quit-confirm', async original => ({ ...(await original<object>()), shouldBlockRelaunch: restart.blocked }));
 
 import { applyRuntimeEnvironmentOverrides, runtimeEnvironmentFilePath } from '../../../src/main/app/runtime-environment';
@@ -17,6 +33,7 @@ import { registerReleaseIpc } from '../../../src/main/ipc/handlers/releaseIpc';
 import { IPC } from '../../../src/main/ipc/ipc-channels';
 import '../../../src/main/ipc/preload';
 import type { KimiDesktopApi } from '../../../src/main/ipc/preload';
+import { initAutoUpdater } from '../../../src/main/release/updater';
 import { setMainWindow, type MainWindow } from '../../../src/main/window/window-registry';
 import { RUNTIME_ENVIRONMENT_KEYS } from '../../../src/shared/runtime-environment';
 import { desktop, electron, FakeContents, FakeWindow } from '../helpers/electronApp';
@@ -103,6 +120,30 @@ describe('the environment of a test build', () => {
     expect((await page.getRuntimeEnvironmentState()).loadError).toBeUndefined();
   });
 
+  it('says why it could not be saved, and does not restart', async () => {
+    mkdirSync(runtimeEnvironmentFilePath());
+    const result = await page.saveRuntimeEnvironment({ enabled: true, rawJson: '{"KIMI_CODE_BASE_URL":"https://api.example"}' });
+    expect(result).toEqual({ status: 'error', error: expect.not.stringContaining('invalid runtime-environment-save response') as string });
+    expect(electron.app.relaunch).not.toHaveBeenCalled();
+    expect(electron.app.exit).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, unknown]>([
+    ['nothing', null], ['a switch that is not a switch', { available: true, enabled: 'yes', appliedEnabled: false, overrides: {}, appliedOverrides: {} }],
+    ['no values', { available: true, enabled: true, appliedEnabled: true, overrides: null, appliedOverrides: {} }], ['a value in use that is not text', { available: true, enabled: true, appliedEnabled: true, overrides: {}, appliedOverrides: { KIMI_CODE_HOME: 5 } }],
+    ['a variable it does not manage', { available: true, enabled: true, appliedEnabled: true, overrides: { PATH: '/evil' }, appliedOverrides: {} }],
+  ])('is shown as not available when the answer cannot be read: %s', async (_name, broken) => {
+    vi.spyOn(electron.ipcRenderer, 'invoke').mockResolvedValueOnce(broken);
+    expect(await page.getRuntimeEnvironmentState()).toEqual({ available: false, enabled: false, overrides: {}, appliedEnabled: false, appliedOverrides: {} });
+  });
+
+  it.each<[string, unknown]>([
+    ['nothing', null], ['no result', {}], ['a failure without a reason', { status: 'error' }], ['saved without what was saved', { status: 'saved', state: null }], ['a problem it does not know', { status: 'invalid', code: 'moon-phase', message: 'No' }],
+  ])('is not reported as saved when the answer cannot be read: %s', async (_name, broken) => {
+    vi.spyOn(electron.ipcRenderer, 'invoke').mockResolvedValueOnce(broken);
+    expect(await page.saveRuntimeEnvironment({ enabled: true, rawJson: '{}' })).toEqual({ status: 'error', error: 'invalid runtime-environment-save response' });
+  });
+
   it('is out of reach in the released app and for other pages', async () => {
     const stranger = new FakeContents();
     const save = { enabled: true, rawJson: '{"KIMI_CODE_BASE_URL":"https://evil.example"}' };
@@ -138,6 +179,29 @@ describe('settings the app keeps itself', () => {
     stop();
     win.webContents.send(IPC.remoteControlRestoreFinished);
     expect(finished).toHaveBeenCalledTimes(1);
+  });
+
+  it('downloads the next update by itself once the user turned that on, and waits for a click after it is off again', async () => {
+    initAutoUpdater({ confirmRestart: async () => ({ proceed: false, continueSessionIds: [] }), prepareSessionContinue: () => {} });
+    const seen: string[] = [];
+    const stop = page.onUpdateStatus(status => { seen.push(`${status.version} ${status.state}`); });
+    const check = async (version: string) => {
+      updates.offered = version;
+      expect(await page.checkForUpdates()).toEqual({ outcome: 'available', version });
+    };
+    await check('1.41.0-canary.1');
+    expect([seen.at(-1), updates.downloaded.mock.calls]).toEqual(['1.41.0-canary.1 available', []]);
+    await page.setUpdateAutoDownload(true);
+    await check('1.42.0-canary.1');
+    await vi.waitFor(() => { expect(seen.at(-1)).toBe('1.42.0-canary.1 downloaded'); });
+    expect(updates.downloaded.mock.calls).toEqual([['1.42.0-canary.1']]);
+    await page.setUpdateAutoDownload(false);
+    await check('1.43.0-canary.1');
+    expect([seen.at(-1), updates.downloaded.mock.calls]).toEqual(['1.43.0-canary.1 available', [['1.42.0-canary.1']]]);
+    await page.downloadUpdate();
+    await vi.waitFor(() => { expect(seen.at(-1)).toBe('1.43.0-canary.1 downloaded'); });
+    expect(updates.downloaded).toHaveBeenCalledTimes(2);
+    stop();
   });
 
   it('knows whether it is a test build', async () => {

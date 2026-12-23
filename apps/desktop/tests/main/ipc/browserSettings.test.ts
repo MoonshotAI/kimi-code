@@ -72,6 +72,14 @@ describe('a page asks for a permission', () => {
     expect(shown).toHaveLength(answered);
     chat.contents.close();
     expect(await later).toBe(false);
+
+    for (const permission of ['camera', 'microphone'] as const) await page.browserSetSitePermission('https://chat.example', permission, 'ask');
+    await page.browserSetSitePermission('https://maps.example', 'location', 'ask');
+    const again = browser.ask(maps.contents, 'geolocation', { requestingUrl: 'https://maps.example/' });
+    const [asked] = await page.browserGetPermissionRequests();
+    expect(asked).toMatchObject({ origin: 'https://maps.example', permissions: ['location'] });
+    await page.browserResolvePermissionRequest({ requestId: asked!.requestId, decision: 'allow-once' });
+    expect(await again).toBe(true);
   });
 
   it('allows a request for this time only and asks again on the next one', async () => {
@@ -258,5 +266,21 @@ describe('questions asked by a page', () => {
     void runDialog(editor.contents, 'alert', 'Saved');
     expect(shown).toHaveLength(answered);
     expect(await page.browserGetPageDialogs()).toMatchObject([{ kind: 'alert', message: 'Saved' }]);
+  });
+
+  it('withdraws the questions of a page that crashed and keeps those of other pages', async () => {
+    const shown: BrowserPageDialog[][] = [];
+    const stop = page.onBrowserPageDialogs(dialogs => { shown.push(dialogs); });
+    const broken = await openPage(page, 'https://broken.example/');
+    const healthy = await openPage(page, 'https://healthy.example/');
+    void runDialog(broken.contents, 'confirm', 'Leave the call?');
+    void runDialog(healthy.contents, 'confirm', 'Keep this?');
+    expect(shown.at(-1)).toHaveLength(2);
+    broken.contents.emit('render-process-gone', {}, { reason: 'crashed' });
+    const kept = [expect.objectContaining({ browserId: healthy.tab, message: 'Keep this?' })];
+    expect(shown.at(-1)).toEqual(kept);
+    expect(await page.browserGetPageDialogs()).toEqual(kept);
+    expect(await page.getBrowserState(broken.tab)).toMatchObject({ loading: false, error: 'The page process stopped unexpectedly.' });
+    stop();
   });
 });

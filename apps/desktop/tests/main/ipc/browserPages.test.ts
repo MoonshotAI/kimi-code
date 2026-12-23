@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('electron', async () => (await import('../helpers/electronApp')).electron);
@@ -8,9 +9,9 @@ vi.mock('../../../src/main/diagnostics/log', () => ({
   redactUrlForLog: (url: string) => url,
 }));
 
-import { isBrowserOcclusionCapturingFocus } from '../../../src/main/browser/browser-view';
+import { isBrowserOcclusionCapturingFocus, openBrowserLocalFile, setLocalPagesPolicy } from '../../../src/main/browser/browser-view';
 import type { KimiDesktopApi } from '../../../src/main/ipc/preload';
-import { BROWSER_STATE_URL_MAX } from '../../../src/shared/browser';
+import { BROWSER_STATE_URL_MAX, type BrowserState } from '../../../src/shared/browser';
 import type { BrowserAnnotationContextRequest } from '../../../src/shared/browser-annotation';
 import { contextMenu, newTabId, openInNewWindow, openMainWindow, openPage, pageShowing, startBrowserDesktop, startDownload, viewOf } from '../helpers/browserDesktop';
 import { desktop, electron, FakeContents, FakeWindow, type FakeSession } from '../helpers/electronApp';
@@ -27,11 +28,20 @@ beforeAll(() => {
 afterAll(() => { rmSync(userData, { recursive: true, force: true }); });
 beforeEach(() => { win = openMainWindow(); });
 afterEach(() => {
+  FakeContents.refuseRestore = '';
+  FakeContents.restoring = null;
+  vi.useRealTimers();
   win.destroy();
   vi.clearAllMocks();
 });
 
 function navigationEvent() { return { preventDefault: vi.fn() }; }
+
+function watchStates(): { of: (tab: string) => BrowserState[]; stop: () => void } {
+  const seen: Array<[string, BrowserState]> = [];
+  const stop = page.onBrowserState((tab, state) => { seen.push([tab, state]); });
+  return { of: tab => seen.filter(([id]) => id === tab).map(([, state]) => state), stop };
+}
 
 function failNextLoad(contents: FakeContents, url: string, description: string): void {
   contents.loadURL.mockImplementationOnce(async () => {
@@ -78,6 +88,53 @@ describe('leaving a page', () => {
     expect(next.webContents.navigationHistory.canGoBack()).toBe(true);
   });
 
+  it('keeps the page when a link through a site with its own autoplay choice ends in another app', async () => {
+    const { contents } = await openPage(page, 'https://invite.example/');
+    const popup = await openInNewWindow(contents, 'https://invite.example/window');
+    await page.browserSetSiteAutoplay('https://hop.example', 'allow');
+    vi.useFakeTimers({ toFake: ['setImmediate'] });
+    for (const source of [contents, popup.webContents]) {
+      const opened = source.url;
+      source.emit('did-start-navigation', { url: 'https://hop.example/go', isMainFrame: true, isSameDocument: false }, 'https://hop.example/go', false, true);
+      source.emit('will-redirect', navigationEvent(), 'mailto:team@invite.example', false, true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect([source.destroyed, source.url]).toEqual([false, opened]);
+    }
+    expect(popup.destroyed).toBe(false);
+  });
+
+  it('does not stop the answer to a sent form when it leads to a site with its own autoplay choice', async () => {
+    const { contents } = await openPage(page, 'https://order.example/');
+    const popup = await openInNewWindow(contents, 'https://order.example/window');
+    await page.browserSetSiteAutoplay('https://receipt.example', 'allow');
+    vi.useFakeTimers({ toFake: ['setImmediate'] });
+    for (const source of [contents, popup.webContents]) {
+      source.answerCommand = method => method === 'Page.getFrameTree' ? { frameTree: { frame: { id: 'main' } } } : {};
+      const asked = source.commands.filter(command => command.method === 'Page.getFrameTree').length;
+      source.emit('did-start-navigation', { url: source.url, isMainFrame: true, isSameDocument: false }, source.url, false, true);
+      if (source === popup.webContents) await vi.waitFor(() => { expect(source.commands.filter(command => command.method === 'Page.getFrameTree').length).toBeGreaterThan(asked); });
+      await vi.advanceTimersByTimeAsync(0);
+      source.debugger.emit('message', {}, 'Network.requestWillBeSent', { type: 'Document', frameId: 'main', request: { url: 'https://order.example/send', method: 'POST', headers: {} } });
+      const answer = navigationEvent();
+      source.emit('will-redirect', answer, 'https://receipt.example/42', false, true);
+      expect(answer.preventDefault).not.toHaveBeenCalled();
+      expect(source.destroyed).toBe(false);
+    }
+  });
+
+  it('opens a local page again on reload after it could not be read', async () => {
+    setLocalPagesPolicy(async () => true);
+    const { tab, contents } = await openPage(page, 'https://before.example/');
+    const address = pathToFileURL(join(userData, 'report.html')).href;
+    failNextLoad(contents, address, 'ERR_FILE_NOT_FOUND');
+    await openBrowserLocalFile(tab, address).catch(() => undefined);
+    expect(await page.getBrowserState(tab)).toMatchObject({ url: address, loading: false, error: 'ERR_FILE_NOT_FOUND' });
+    await page.browserReload(tab);
+    await vi.waitFor(async () => { expect(await page.getBrowserState(tab)).toMatchObject({ url: address, title: `Title of ${address}`, loading: false }); });
+    expect((await page.getBrowserState(tab)).error).toBeUndefined();
+    setLocalPagesPolicy(async () => false);
+  });
+
   it('shows a failed page with its reason and loads the same address again on reload', async () => {
     const { tab, contents } = await openPage(page, 'https://status.example/');
     failNextLoad(contents, 'https://down.example/report', 'ERR_NAME_NOT_RESOLVED');
@@ -115,7 +172,40 @@ describe('tabs', () => {
     expect(viewOf(pageShowing('https://first.example/')).visible).toBe(true);
   });
 
+  it('duplicates a released tab with its address and title, and opens the page when the copy is shown', async () => {
+    const states = watchStates();
+    const source = await openPage(page, 'https://released.example/');
+    await openPage(page, 'https://front.example/');
+    page.browserSuspend(source.tab);
+    expect(source.contents.destroyed).toBe(true);
+    const copy = newTabId();
+    const shown = { url: 'https://released.example/', title: 'Title of https://released.example/', loading: false };
+    expect(await page.browserClone(source.tab, copy)).toMatchObject(shown);
+    expect(states.of(copy)).toEqual([expect.objectContaining(shown)]);
+    await page.getBrowserState(copy);
+    await vi.waitFor(() => { expect(pageShowing('https://released.example/')).not.toBe(source.contents); });
+    states.stop();
+  });
+
+  it('hears nothing more from a copy that was closed while its page was still opening', async () => {
+    const states = watchStates();
+    const source = await openPage(page, 'https://slow-copy.example/');
+    let open = () => {};
+    FakeContents.restoring = new Promise((resolve) => { open = resolve; });
+    FakeContents.refuseRestore = 'https://slow-copy.example/';
+    const [copy, kept] = [newTabId(), newTabId()];
+    for (const tab of [copy, kept]) expect(await page.browserClone(source.tab, tab)).toMatchObject({ url: 'https://slow-copy.example/', loading: true });
+    page.browserClose(copy);
+    expect(await page.getBrowserState(source.tab)).toMatchObject({ url: 'https://slow-copy.example/', loading: false });
+    const before = states.of(copy).length;
+    open();
+    await vi.waitFor(() => { expect(states.of(kept).at(-1)).toMatchObject({ loading: false, error: 'Cannot open https://slow-copy.example/' }); });
+    expect(states.of(copy)).toHaveLength(before);
+    states.stop();
+  });
+
   it('duplicates an empty tab, and shows why a duplicated page could not load', async () => {
+    const states = watchStates();
     const empty = newTabId();
     const copy = newTabId();
     await page.getBrowserState(empty);
@@ -126,7 +216,9 @@ describe('tabs', () => {
     source.contents.entries[0] = { url: 'https://gone.example/', title: 'Gone' };
     FakeContents.refuseRestore = 'https://gone.example/';
     expect(await page.browserClone(source.tab, target)).toMatchObject({ url: 'https://doc.example/' });
-    await vi.waitFor(async () => { expect(await page.getBrowserState(target)).toMatchObject({ loading: false, error: 'Cannot open https://gone.example/' }); });
+    await vi.waitFor(() => { expect(states.of(target).at(-1)).toMatchObject({ url: 'https://doc.example/', loading: false, error: 'Cannot open https://gone.example/' }); });
+    states.stop();
+    expect(await page.getBrowserState(target)).toMatchObject({ loading: false, error: 'Cannot open https://gone.example/' });
     expect((await page.getBrowserState(source.tab)).error).toBeUndefined();
     FakeContents.refuseRestore = '';
     await expect(page.browserClone('missing-tab', newTabId())).rejects.toThrow('Source browser tab no longer exists');
@@ -224,6 +316,7 @@ describe('page context menu', () => {
 
 describe('downloads', () => {
   it('starts an interrupted download again from its address and refuses one that is not interrupted', async () => {
+    await page.browserClearDownloads();
     mkdirSync(join(userData, 'Downloads'), { recursive: true });
     const { contents } = await openPage(page, 'https://files.example/');
     startDownload(contents, 'done.csv').finish('completed');
@@ -236,9 +329,13 @@ describe('downloads', () => {
     expect(browser.downloadURL).not.toHaveBeenCalled();
     expect(await page.browserOpenDownload(broken.id, 'retry')).toBe(true);
     expect(browser.downloadURL.mock.calls).toEqual([['https://files.example/broken.csv']]);
+
+    startDownload(null, 'broken.csv').finish('completed');
+    expect((await page.browserGetDownloads()).filter(item => item.filename.startsWith('broken'))).toMatchObject([{ id: broken.id, state: 'completed', savePath: broken.savePath }]);
   });
 
   it('saves a background download in Downloads, offers to move it, and lists the new place', async () => {
+    await page.browserClearDownloads();
     await page.browserUpdatePreferences({ askWhereToSave: true });
     const { contents } = await openPage(page, 'https://files.example/list');
     await openPage(page, 'https://other-tab.example/');
@@ -250,14 +347,20 @@ describe('downloads', () => {
     const [notice] = await page.browserGetPageDialogs();
     expect(notice).toMatchObject({ kind: 'download', message: 'report.csv', files: [saved] });
     item.finish('completed');
+    const listed: Array<string | undefined> = [];
+    const stop = page.onBrowserDownloads(items => { listed.push(items.find(entry => entry.filename === basename(saved))?.savePath); });
+    page.browserWatchDownloads(true);
     electron.dialog.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: target });
     expect(await page.browserAnswerPageDialog({ dialogId: notice!.dialogId, accept: true })).toBe(true);
     expect(electron.dialog.showSaveDialog).toHaveBeenCalledWith(win, expect.objectContaining({ defaultPath: saved }));
     await vi.waitFor(() => { expect(existsSync(target)).toBe(true); });
     expect([readFileSync(target, 'utf8'), existsSync(saved)]).toEqual(['a,b,c', false]);
-    await vi.waitFor(async () => {
-      expect((await page.browserGetDownloads()).find(entry => entry.filename === basename(saved))?.savePath).toBe(target);
-    });
+    await vi.waitFor(() => { expect(listed.at(-1)).toBe(target); });
+    page.browserWatchDownloads(false);
+    stop();
+    const kept = JSON.parse(readFileSync(join(userData, 'ui-state.json'), 'utf8')) as { browserDownloads: Array<{ filename: string; savePath?: string }> };
+    expect(kept.browserDownloads.find(entry => entry.filename === basename(saved))?.savePath).toBe(target);
+    expect((await page.browserGetDownloads()).find(entry => entry.filename === basename(saved))?.savePath).toBe(target);
 
     const second = startDownload(contents, 'second.csv');
     second.finish('completed');
@@ -265,5 +368,14 @@ describe('downloads', () => {
     const [again] = await page.browserGetPageDialogs();
     await page.browserAnswerPageDialog({ dialogId: again!.dialogId, accept: true });
     expect([existsSync(second.savePath), existsSync(join(userData, 'kept', 'never.csv'))]).toEqual([true, false]);
+    expect(electron.dialog.showSaveDialog).toHaveBeenLastCalledWith(win, expect.objectContaining({ defaultPath: join(userData, 'kept', basename(second.savePath)) }));
+
+    const third = startDownload(contents, 'third.csv');
+    third.finish('completed');
+    const back = join(userData, 'Downloads', 'third-renamed.csv');
+    electron.dialog.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: back });
+    const [last] = await page.browserGetPageDialogs();
+    await page.browserAnswerPageDialog({ dialogId: last!.dialogId, accept: true });
+    await vi.waitFor(() => { expect([existsSync(back), existsSync(third.savePath)]).toEqual([true, false]); });
   });
 });

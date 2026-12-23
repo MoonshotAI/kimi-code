@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -8,14 +8,15 @@ vi.mock('../../../src/main/diagnostics/log', () => ({
   redactUrlForLog: (url: string) => url,
 }));
 
+import { saveBrowserDownloadsAccess } from '../../../src/main/app/ui-state';
 import { browserAgentControl, browserSubagentControl } from '../../../src/main/browser/browser-agent-control';
 import { runBrowserAutomation } from '../../../src/main/browser/browser-automation';
 import type { KimiDesktopApi } from '../../../src/main/ipc/preload';
 import { BROWSER_AUTOMATION_PROTOCOL, type BrowserRunRequest, type BrowserRunResult } from '../../../src/shared/browser-automation';
 import type { BrowserUiState } from '../../../src/shared/browser-automation-ui';
 import { BROWSER_CONTROL_ACTIVITIES, type BrowserControlConfig } from '../../../src/shared/browser-control';
-import { openMainWindow, openPage, pageShowing, startBrowserDesktop, startDownload } from '../helpers/browserDesktop';
-import { desktop, FakeContents, type FakeWindow } from '../helpers/electronApp';
+import { newTabId, openInNewWindow, openMainWindow, openPage, pageShowing, startBrowserDesktop, startDownload } from '../helpers/browserDesktop';
+import { desktop, electron, FakeContents, type FakeWindow } from '../helpers/electronApp';
 
 type Operation = BrowserRunRequest extends infer Request ? Request extends BrowserRunRequest ? Omit<Request, 'protocol'> : never : never;
 
@@ -35,6 +36,8 @@ beforeEach(() => {
   });
 });
 afterEach(() => {
+  FakeContents.refuseRestore = '';
+  FakeContents.restoring = null;
   stopPanel();
   win.destroy();
   vi.useRealTimers();
@@ -62,6 +65,21 @@ async function agentTab(url: string): Promise<{ tab: string; contents: FakeConte
 
 function input(contents: FakeContents): Array<Record<string, unknown>> {
   return contents.commands.filter(command => command.method.startsWith('Input.')).map(command => ({ ...command.params }));
+}
+
+function watchCover(): FakeContents {
+  const cover = pageShowing('app://renderer/browser-control.html');
+  desktop.sendAs(cover, 'kimi:browser-control-ready');
+  return cover;
+}
+
+function fileInput(contents: FakeContents, accept: string): void {
+  const url = new URL(contents.url).origin;
+  contents.answerCommand = (method) => {
+    if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'main', url: `${url}/`, securityOrigin: url } } };
+    if (method === 'DOM.resolveNode') return { object: { objectId: 'input-1' } };
+    return method === 'Runtime.callFunctionOn' ? { result: { value: { accept, directory: false } } } : {};
+  };
 }
 
 describe('the agent uses a page by its screenshot', () => {
@@ -186,6 +204,108 @@ describe('the agent uses a page by its elements', () => {
   });
 });
 
+describe('what the user sees over the page while the agent works', () => {
+  it('names each kind of action while it runs, and nothing once it is done', async () => {
+    const { tab, contents } = await agentTab('https://watched.example/');
+    const cover = watchCover();
+    const shown = () => cover.messages('kimi:browser-control-activity').map(([message]) => message as { browserId: string; activity: string | null });
+    const element = { tabId: 'work', snapshotId: 'elements-1', ref: 'e1' } as const;
+    const snapshotId = (await run({ operation: 'page.visual.snapshot', tabId: 'work' })).visual!.snapshotId;
+    const at = { tabId: 'work', snapshotId, x: 200, y: 100 } as const;
+    contents.runScript = (code) => {
+      if (code.includes('guardRef')) return { outcome: 'no_target', nearby: [], elementsSnapshotId: 'elements-1', radius: 48, coordinateSpace: 'image', truncated: false, needsVisualConfirmation: true, message: '' };
+      if (code.includes('collectBrowserText')) return { blocks: [], scanTruncated: false, title: 'Watched', url: 'https://watched.example/' };
+      if (code.includes('__kimiBrowserElementState')) return { ok: true, point: { x: 25, y: 40 } };
+      return code.includes('visualViewport?.width') ? { cssWidth: 640, cssHeight: 360, scrollX: 0, scrollY: 0, deviceScaleFactor: 1 } : null;
+    };
+    const steps: Array<[string, Operation]> = [
+      ['capturing', { operation: 'page.visual.snapshot', tabId: 'work' }],
+      ['capturing', { operation: 'page.visual.crop', tabId: 'work', snapshotId, region: { x: 0, y: 0, width: 20, height: 20 } }],
+      ['clicking', { operation: 'page.visual.click_if_interactive', ...at }],
+      ['clicking', { operation: 'page.visual.click', ...at }],
+      ['hovering', { operation: 'page.visual.hover', ...at }],
+      ['scrolling', { operation: 'page.visual.scroll', ...at, deltaX: 0, deltaY: 40 }],
+      ['dragging', { operation: 'page.visual.drag', tabId: 'work', snapshotId, from: { x: 0, y: 0 }, to: { x: 20, y: 20 } }],
+      ['typing', { operation: 'page.visual.type_text', tabId: 'work', text: 'hi' }],
+      ['pressing', { operation: 'page.visual.press_key', tabId: 'work', keys: ['Enter'] }],
+      ['reading', { operation: 'page.text.snapshot', tabId: 'work' }],
+      ['hovering', { operation: 'page.element.hover', ...element }],
+      ['typing', { operation: 'page.element.fill', ...element, text: 'Ada' }],
+      ['waiting', { operation: 'tab.wait_for_load', tabId: 'work', state: 'complete' }],
+      ['answering', { operation: 'page.dialog.get', tabId: 'work' }],
+      ['navigating', { operation: 'tab.navigate', tabId: 'work', url: 'https://watched.example/two' }],
+      ['navigating', { operation: 'tab.go_back', tabId: 'work' }],
+      ['navigating', { operation: 'tab.go_forward', tabId: 'work' }],
+      ['navigating', { operation: 'tab.reload', tabId: 'work' }],
+    ];
+    for (const [activity, operation] of steps) {
+      await vi.waitFor(() => { expect(shown().at(-1)?.activity).toBeNull(); });
+      const before = shown().length;
+      expect(await run(operation)).toMatchObject({ ok: true, operation: operation.operation });
+      expect([operation.operation, shown().slice(before).find(message => message.activity !== null)]).toEqual([operation.operation, expect.objectContaining({ browserId: tab, activity })]);
+    }
+    await vi.waitFor(() => { expect(shown().at(-1)).toMatchObject({ browserId: tab, activity: null }); });
+  });
+});
+
+describe('a page the agent works in tries to leave the browser', () => {
+  it.each(['will-navigate', 'will-redirect'])('keeps the page and tells the agent and the user which address was refused (%s)', async (event) => {
+    const { contents } = await agentTab(`https://${event}.example/`);
+    const cover = watchCover();
+    const popup = await openInNewWindow(contents, `https://${event}.example/form`);
+    for (const [source, address] of [[contents, 'mailto:tab@acme.example'], [popup.webContents, 'mailto:window@acme.example']] as const) {
+      source.emit(event, { preventDefault: vi.fn() }, address, false, true);
+      const refused = expect.objectContaining({ kind: 'external-app', outcome: 'blocked', origin: `https://${event}.example`, message: address }) as unknown;
+      const result = await run({ operation: 'browser.get_state' });
+      expect(result.handledDialogs).toEqual([refused]);
+      expect(result.notices).toEqual([expect.stringContaining(`The page tried to open "${address}"`)]);
+      expect((cover.messages('kimi:browser-control-dialogs').at(-1)![0] as { records: unknown[] }).records).toContainEqual(refused);
+    }
+    expect((await run({ operation: 'browser.get_state' })).handledDialogs).toBeUndefined();
+    expect([contents.destroyed, popup.destroyed]).toEqual([false, false]);
+  });
+});
+
+describe('a page the agent works in asks for a file', () => {
+  it('asks the agent instead of opening the file picker, and attaches the file it names', async () => {
+    const folder = join(userData, 'Downloads');
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, 'list.csv'), 'a,b');
+    const { contents } = await agentTab('https://upload.example/');
+    fileInput(contents, '.csv, text/plain');
+    contents.debugger.emit('message', {}, 'Page.fileChooserOpened', { frameId: 'main', mode: 'selectSingle', backendNodeId: 7 });
+    let dialogId = '';
+    await vi.waitFor(async () => {
+      const asked = await run({ operation: 'page.dialog.get', tabId: 'work' });
+      expect(asked.pendingDialogs).toMatchObject([{ kind: 'file', origin: 'https://upload.example', accept: ['.csv', 'text/plain'], multiple: false, answerer: 'agent' }]);
+      dialogId = asked.pendingDialogs![0]!.dialogId;
+    });
+    expect(await run({ operation: 'page.dialog.respond', tabId: 'work', dialogId, accept: true, files: [join(folder, 'list.csv')] })).toMatchObject({ ok: true, dialog: { kind: 'file', outcome: 'accepted' } });
+    expect(contents.commands.filter(command => command.method === 'DOM.setFileInputFiles')).toEqual([
+      { method: 'DOM.setFileInputFiles', params: { files: [expect.stringMatching(/list\.csv$/)], backendNodeId: 7 } },
+    ]);
+    expect(electron.dialog.showOpenDialog).not.toHaveBeenCalled();
+  });
+
+  it('does not ask any more when the page crashed before the question was ready', async () => {
+    const { contents } = await agentTab('https://crashing.example/');
+    fileInput(contents, '.csv');
+    const answer = contents.answerCommand;
+    let describe = () => {};
+    const reading = new Promise<void>((resolve) => { describe = resolve; });
+    contents.answerCommand = async (method, params) => {
+      if (method === 'DOM.resolveNode') await reading;
+      return answer(method, params);
+    };
+    contents.debugger.emit('message', {}, 'Page.fileChooserOpened', { frameId: 'main', mode: 'selectSingle', backendNodeId: 7 });
+    await vi.waitFor(() => { expect(contents.commands.map(command => command.method)).toContain('DOM.resolveNode'); });
+    contents.emit('render-process-gone', {}, { reason: 'crashed' });
+    describe();
+    await vi.waitFor(() => { expect(contents.commands.some(command => String(command.params?.['functionDeclaration']).includes('new Event("cancel"'))).toBe(true); });
+    expect(await page.browserGetPageDialogs()).toEqual([]);
+  });
+});
+
 describe('files the agent downloads', () => {
   it('go to the downloads folder without asking, and only the user is asked where to save', async () => {
     mkdirSync(join(userData, 'Downloads'), { recursive: true });
@@ -200,6 +320,36 @@ describe('files the agent downloads', () => {
     expect((await page.browserGetData()).agentDownloads).toMatchObject({ custom: false, access: 'granted', path: join(userData, 'Downloads') });
     const own = await openPage(page, 'https://mine.example/');
     expect(startDownload(own.contents, 'mine.csv').asked).toBe(true);
+    await page.browserUpdatePreferences({ askWhereToSave: false });
+  });
+
+  it('go to the folder of the app when the system denied the downloads folder, until access is checked again', async () => {
+    const home = join(userData, 'home');
+    vi.stubEnv('KIMI_CODE_HOME', home);
+    const { contents } = await agentTab('https://denied.example/');
+    saveBrowserDownloadsAccess('denied');
+    const item = startDownload(contents, 'plan.csv');
+    item.finish('completed');
+    const folder = join(home, 'browser', 'downloads');
+    expect(readFileSync(join(folder, 'plan.csv'), 'utf8')).toBe('a,b,c');
+    expect((await page.browserGetData()).agentDownloads).toEqual({ path: folder, custom: false, fallback: true, access: 'denied' });
+    expect((await page.browserCheckDownloadsAccess()).agentDownloads).toMatchObject({ path: join(userData, 'Downloads'), access: 'granted' });
+    vi.unstubAllEnvs();
+  });
+
+  it('are the user\'s after the user answered the page, until the agent acts in it again', async () => {
+    mkdirSync(join(userData, 'Downloads'), { recursive: true });
+    const { contents } = await agentTab('https://shared.example/');
+    await page.browserUpdatePreferences({ askWhereToSave: true });
+    const allowed = desktop.partition('persist:kimi-browser').ask(contents, 'geolocation', { requestingUrl: 'https://shared.example/' });
+    const [request] = await page.browserGetPermissionRequests();
+    await page.browserResolvePermissionRequest({ requestId: request!.requestId, decision: 'allow-once' });
+    expect(await allowed).toBe(true);
+    expect(startDownload(contents, 'answered.csv').asked).toBe(true);
+    expect(await run({ operation: 'page.text.snapshot', tabId: 'work' })).toMatchObject({ operation: 'page.text.snapshot' });
+    expect(startDownload(contents, 'read.csv').asked).toBe(true);
+    expect(await run({ operation: 'tab.stop_loading', tabId: 'work' })).toMatchObject({ ok: true });
+    expect(startDownload(contents, 'acted.csv').asked).toBe(false);
     await page.browserUpdatePreferences({ askWhereToSave: false });
   });
 });
@@ -249,6 +399,21 @@ describe('the agent moves between pages', () => {
     expect(await run({ operation: 'tab.wait_for_load', tabId: 'work', state: 'complete' })).toMatchObject({ ok: true, tab: { url: 'https://slow.example/' } });
   });
 
+  it('hears at once that a copied tab could not open its page', async () => {
+    const { tab, contents } = await agentTab('https://copied.example/');
+    contents.entries[0] = { url: 'https://copied-gone.example/', title: 'Gone' };
+    FakeContents.refuseRestore = 'https://copied-gone.example/';
+    let open = () => {};
+    FakeContents.restoring = new Promise((resolve) => { open = resolve; });
+    const copy = newTabId();
+    await page.browserClone(tab, copy);
+    panel = { ...panel, tabs: [{ tabId: 'work', browserId: copy }] };
+    page.browserSetControls(controls(copy, `session-${tab}`));
+    const waiting = run({ operation: 'tab.wait_for_load', tabId: 'work', state: 'complete', timeoutMs: 1_000 });
+    setImmediate(open);
+    expect(await waiting).toMatchObject({ ok: false, error: { code: 'NAVIGATION_FAILED', message: 'Cannot open https://copied-gone.example/' } });
+  });
+
   it('refuses input in a tab that has no page yet', async () => {
     const { tab } = await agentTab('https://first.example/');
     panel = { ...panel, tabs: [{ tabId: 'work', browserId: 'empty-tab' }, { tabId: 'other', browserId: tab }] };
@@ -278,6 +443,7 @@ describe('the app behind the agent', () => {
     expect([browserAgentControl.enabled(), browserSubagentControl.enabled()]).toEqual([true, false]);
     await page.browserUpdatePreferences({ agentControl: false });
     await page.browserUpdatePreferences({ agentControl: false, subagentControl: true });
+    await page.browserUpdatePreferences({ subagentControl: true });
     expect([browserAgentControl.enabled(), browserSubagentControl.enabled()]).toEqual([false, true]);
     expect([agent, subagent]).toEqual([[false], [true]]);
     for (const stop of stops) stop();

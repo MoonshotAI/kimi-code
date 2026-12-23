@@ -21,7 +21,7 @@ import { registerSystemTerminalIpc } from '../../../src/main/ipc/handlers/system
 import { IPC } from '../../../src/main/ipc/ipc-channels';
 import '../../../src/main/ipc/preload';
 import type { KimiDesktopApi } from '../../../src/main/ipc/preload';
-import { bumpTerminalGeneration, killAllTerminals, waitForTerminalExits } from '../../../src/main/terminal/manager';
+import { bumpTerminalGeneration, createTerminalManager, killAllTerminals, waitForTerminalExits } from '../../../src/main/terminal/manager';
 import { setMainWindow, type MainWindow } from '../../../src/main/window/window-registry';
 import { desktop, electron, FakeContents, FakeWindow } from '../helpers/electronApp';
 
@@ -109,6 +109,24 @@ describe('a terminal in the app', () => {
     for (const stop of stops) stop();
   });
 
+  it('opens in the home folder at a normal size when the app names no folder', async () => {
+    expect(await page.createNativeTerminal()).toMatchObject({ shell: 'fish', cwd: homedir() });
+    for (const nothing of [undefined, null]) expect(await desktop.invokeAs(win.webContents, IPC.terminalCreate, nothing)).toMatchObject({ shell: 'fish', cwd: homedir() });
+    expect(shells.map(shell => [shell.options.cwd, shell.options.cols, shell.options.rows])).toEqual(Array.from({ length: 3 }, () => [homedir(), 80, 24]));
+  });
+
+  it('starts the installed terminal program the first time and again for the next terminal', async () => {
+    const printed: string[] = [];
+    const manager = createTerminalManager({ platform: 'linux', env: { SHELL: '/bin/zsh' }, homeDir: folder, pushOutput: (id, text) => { printed.push(`${id} ${text}`); } });
+    const [first, second] = [await manager.create(), await manager.create()];
+    expect(shells.map(shell => [shell.file, shell.options.cwd])).toEqual([['/bin/zsh', folder], ['/bin/zsh', folder]]);
+    manager.write(second.id, 'pwd\r');
+    shells[0]!.print('ready');
+    expect([shells[0]!.typed, shells[1]!.typed, printed]).toEqual([[], ['pwd\r'], [`${first.id} ready`]]);
+    manager.killAll();
+    expect(shells.map(shell => shell.killed)).toEqual([true, true]);
+  });
+
   it('opens a remote folder over SSH with the chosen key', async () => {
     const remote = await page.createNativeTerminal({ cwd: "/srv/it's here", ssh: { host: 'dev@box', identityFile: '/keys/id' } });
     expect(remote).toMatchObject({ shell: 'ssh', cwd: "/srv/it's here" });
@@ -131,6 +149,14 @@ describe('a terminal in the app', () => {
     processes.read.mockClear();
     expect(await page.inspectNativeTerminals!(['closed-long-ago'])).toMatchObject([{ state: 'exited' }]);
     expect(processes.read).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, unknown]>([
+    ['nothing', null], ['a state that does not exist', [{ id: 'one', state: 'asleep', binary: 'fish', cwd: '/', processes: [] }]], ['a program without a number', [{ id: 'one', state: 'busy', binary: 'vim', cwd: '/', processes: [{ binary: 'vim' }] }]], ['a hole in the list of programs', [{ id: 'one', state: 'busy', binary: 'vim', cwd: '/', processes: [null] }]],
+  ])('reports a list of programs it cannot read: %s', async (_name, broken) => {
+    const invoke = vi.spyOn(electron.ipcRenderer, 'invoke').mockResolvedValueOnce(broken);
+    await expect(page.inspectNativeTerminals!(['one'])).rejects.toThrow('Invalid terminal activity response');
+    invoke.mockRestore();
   });
 
   it('does not leave a shell behind when the page reloads while one is starting', async () => {
@@ -161,7 +187,7 @@ describe('a page that must not have a terminal', () => {
 
   it.each<[string, string, unknown]>([
     ['typing without a terminal', IPC.terminalInput, { id: '', data: 'rm' }], ['typing that is not text', IPC.terminalInput, { id: 'open', data: 5 }], ['an empty message', IPC.terminalInput, null],
-    ['a size that is not a number', IPC.terminalResize, { id: 'open', cols: '80', rows: 24 }], ['half a size', IPC.terminalResize, { id: 'open', cols: 80 }], ['a size for nothing', IPC.terminalResize, { id: '', cols: 80, rows: 24 }], ['a list as size', IPC.terminalResize, []],
+    ['a size that is not a number', IPC.terminalResize, { id: 'open', cols: '80', rows: 24 }], ['half a size', IPC.terminalResize, { id: 'open', cols: 80 }], ['a size for nothing', IPC.terminalResize, { id: '', cols: 80, rows: 24 }], ['a list as size', IPC.terminalResize, []], ['a size without a message', IPC.terminalResize, null],
     ['closing nothing', IPC.terminalClose, { id: '' }], ['closing without a message', IPC.terminalClose, null],
   ])('changes nothing with %s', async (_name, channel, payload) => {
     const open = await page.createNativeTerminal({ cwd: folder });
