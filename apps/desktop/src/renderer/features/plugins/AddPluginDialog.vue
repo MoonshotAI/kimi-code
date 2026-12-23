@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Dialog, Input } from '../../ui';
 import {
-  beginForegroundPluginInstallFlow,
   canPickLocalPluginDirectory,
   CUSTOM_INSTALL_ROW_ID,
   pickLocalPluginDirectory,
+  useForegroundPluginInstallFlow,
   usePlugins,
   buildPluginOverwriteComparison,
   classifyPluginFailure,
@@ -93,27 +93,11 @@ const failure = computed(() =>
   describeCustomPluginInstallError(state.rowErrors[CUSTOM_INSTALL_ROW_ID], source.value, t),
 );
 
-let releaseForegroundFlow: (() => void) | null = null;
-
-function setForegroundFlowActive(active: boolean): void {
-  if (active) {
-    if (releaseForegroundFlow === null && typeof beginForegroundPluginInstallFlow === 'function') {
-      releaseForegroundFlow = beginForegroundPluginInstallFlow();
-    }
-    return;
-  }
-  releaseForegroundFlow?.();
-  releaseForegroundFlow = null;
-}
-
-onBeforeUnmount(() => {
-  setForegroundFlowActive(false);
-});
+useForegroundPluginInstallFlow?.(() => props.open);
 
 watch(
   () => props.open,
   (open) => {
-    setForegroundFlowActive(open);
     if (open) {
       settled = false;
       return;

@@ -1,10 +1,10 @@
-import { computed, onBeforeUnmount, reactive, ref, watch, type ComputedRef, type Ref } from 'vue';
+import { computed, onBeforeUnmount, reactive, ref, type ComputedRef, type Ref } from 'vue';
 import { useKimiI18n } from '../../../i18n';
 import {
-  beginForegroundPluginInstallFlow,
   canReinstallBrokenPlugin,
   isCapabilityRepairNeeded,
   isMembershipCreditPlugin,
+  useForegroundPluginInstallFlow,
   type PluginInstallConflict,
   type PluginViewModel,
   type useCodeMembership,
@@ -239,20 +239,7 @@ export function usePluginInstallFlow(options: {
     resolveStopProcesses = undefined;
   }
 
-  let releaseForegroundFlow: (() => void) | null = null;
-
-  function setForegroundFlowActive(active: boolean): void {
-    if (active) {
-      if (releaseForegroundFlow === null && typeof beginForegroundPluginInstallFlow === 'function') {
-        releaseForegroundFlow = beginForegroundPluginInstallFlow();
-      }
-      return;
-    }
-    releaseForegroundFlow?.();
-    releaseForegroundFlow = null;
-  }
-
-  watch(
+  useForegroundPluginInstallFlow?.(
     () =>
       creditConfirmOpen.value ||
       creditProbePending.value ||
@@ -260,15 +247,10 @@ export function usePluginInstallFlow(options: {
       permissionProbePending.value ||
       permissionDialog.open ||
       pendingOverwrite.value !== null,
-    (active) => {
-      setForegroundFlowActive(active);
-    },
-    { immediate: true },
   );
 
   onBeforeUnmount(() => {
     disposed = true;
-    setForegroundFlowActive(false);
     finishStopProcessesConfirmation(false);
   });
 

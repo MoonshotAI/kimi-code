@@ -1,7 +1,16 @@
 import { getClientApi } from '../../client/api';
 import { authStore } from '../../stores/auth';
 import { openLoginDialog } from '../useAppDialogs';
-import { computed, reactive, toValue, type ComputedRef, type MaybeRefOrGetter, type Ref } from 'vue';
+import {
+  computed,
+  onBeforeUnmount,
+  reactive,
+  toValue,
+  watch,
+  type ComputedRef,
+  type MaybeRefOrGetter,
+  type Ref,
+} from 'vue';
 import {
   clearPluginsInstalledListFocus,
   requestPluginDetailsFocus,
@@ -230,6 +239,22 @@ export function beginForegroundPluginInstallFlow(): () => void {
     released = true;
     activeForegroundInstallFlows = Math.max(0, activeForegroundInstallFlows - 1);
   };
+}
+
+export function useForegroundPluginInstallFlow(active: MaybeRefOrGetter<boolean>): void {
+  let release: (() => void) | null = null;
+  const sync = (isActive: boolean): void => {
+    if (isActive) {
+      release ??= beginForegroundPluginInstallFlow();
+      return;
+    }
+    release?.();
+    release = null;
+  };
+  watch(() => toValue(active), sync, { immediate: true });
+  onBeforeUnmount(() => {
+    sync(false);
+  });
 }
 
 export function isForegroundPluginInstallFlowActive(): boolean {

@@ -543,7 +543,7 @@ export class DaemonEventSocket {
     }
     if (
       rawType === 'event.plugin.changed' ||
-      (rawType === 'invalidated' && record['kind'] === 'plugins')
+      (rawType === 'invalidated' && (rawFrame as { readonly kind?: unknown }).kind === 'plugins')
     ) {
       this.pluginBridgeHandlers?.onPluginsChanged?.();
     }
