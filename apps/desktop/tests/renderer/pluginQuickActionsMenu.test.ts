@@ -66,6 +66,7 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
       remove: fakes.remove,
       busyKey: (id: string, action: string) => `${id}:${action}`,
     }),
+    useSidebarSessionLists: () => ({ flatSessions: computed(() => []), doneSessions: computed(() => []) }),
   };
 });
 
@@ -100,17 +101,20 @@ vi.mock('../../src/renderer/client/plugins', async (importOriginal) => {
   };
 });
 
+vi.mock('../../src/renderer/client/stores', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../src/renderer/client/stores')>()),
+    sessionListStore: () => vue.reactive({ loadAllSessions: vi.fn(), ensureDoneSessions: vi.fn() }),
+  };
+});
 vi.mock('../../src/renderer/client/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/renderer/client/client')>();
   return {
     ...actual,
     useKimiWebClient: () => ({
-      flatSessions: computed(() => []),
-      doneSessions: computed(() => []),
       backend: ref('default'),
       mainView: ref('chat'),
-      loadAllSessions: vi.fn(),
-      ensureDoneSessions: vi.fn(),
       notify: vi.fn(),
     }),
   };

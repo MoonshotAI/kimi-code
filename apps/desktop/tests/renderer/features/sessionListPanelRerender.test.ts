@@ -26,6 +26,8 @@ const fakes = vi.hoisted(() => ({
     workspaces: Array<{ id: string }>;
   },
   client: null as unknown as Record<string, unknown>,
+  lists: null as unknown as Record<string, unknown>,
+  listStore: null as unknown as Record<string, unknown>,
   pinned: null as unknown as Record<string, ReturnType<typeof vi.fn>>,
   cliImport: {
     desktopApp: false,
@@ -35,6 +37,7 @@ const fakes = vi.hoisted(() => ({
 }));
 
 vi.mock('../../../src/renderer/client/stores', () => ({
+  sessionListStore: () => fakes.listStore,
   sessionViewsStore: () => fakes.views,
   sessionsStore: () => fakes.sessions,
   workspacesStore: () => fakes.workspaces,
@@ -56,6 +59,16 @@ vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
       pendingBySession: computed(() => fakes.views.pendingBySession),
     }),
     usePinnedOrdering: () => fakes.pinned,
+    useSidebarSessionLists: () => fakes.lists,
+    useFlatSessions: () => ({ ensureFlatSessions: vi.fn() }),
+    useSessionActions: () => ({ forkSession: vi.fn(), reloadSession: vi.fn() }),
+    useSessionToasts: () => ({
+      archiveSessionWithToast: vi.fn(),
+      deleteSessionWithToast: vi.fn(),
+      restoreSessionWithToast: vi.fn(),
+      exportSessionWithToast: vi.fn(),
+    }),
+    useSessionAdmin: () => ({ openSessionAdmin: vi.fn() }),
   };
 });
 vi.mock('../../../src/renderer/client/client', () => ({
@@ -160,16 +173,22 @@ beforeEach(() => {
     pinnedWorkspaceIds: [],
     workspaces: Array.from({ length: GROUPS }, (_, i) => ({ id: `ws-${i}` })),
   });
-  fakes.client = {
-    flatSessions: ref([]),
-    flatSessionsHasMore: ref(false),
-    flatSessionsLoadingMore: ref(false),
+  fakes.client = { initialized: ref(false) };
+  fakes.lists = {
+    sidebarFlatSessions: ref([]),
+    sidebarFlatSessionsHasMore: ref(false),
     doneSessions: ref([]),
     doneSessionsHasMore: ref(false),
+    ensureSidebarFlatSessions: vi.fn(),
+    loadMoreSidebarFlatSessions: vi.fn(),
+    loadMoreDoneSessions: vi.fn(),
+  };
+  fakes.listStore = {
+    flatSessionsLoadingMore: ref(false),
     doneSessionsLoadingMore: ref(false),
-    initialized: ref(false),
-    ensureFlatSessions: vi.fn(),
+    loadMoreSessions: vi.fn(),
     ensureDoneSessions: vi.fn(),
+    renameSession: vi.fn(),
   };
   fakes.pinned = {
     pinSession: vi.fn(),
@@ -337,9 +356,9 @@ describe('SessionListPanel re-render scope', () => {
     app?.unmount();
     saveSidebarViewMode(mode);
     saveCollapsedWorkspaces(['ws-1']);
-    fakes.client.sidebarFlatSessions = ref([session(1, 0)]);
-    fakes.client.sidebarFlatSessionsHasMore = ref(true);
-    fakes.client.loadMoreSidebarFlatSessions = vi.fn();
+    fakes.lists.sidebarFlatSessions = ref([session(1, 0)]);
+    fakes.lists.sidebarFlatSessionsHasMore = ref(true);
+    fakes.lists.loadMoreSidebarFlatSessions = vi.fn();
     vi.stubGlobal('matchMedia', () => ({ matches: false }));
     const scroll = vi.fn();
     Element.prototype.scrollIntoView = scroll;
@@ -363,7 +382,7 @@ describe('SessionListPanel re-render scope', () => {
 
     expect(loadSidebarViewMode()).toBe(mode);
     expect(loadCollapsedWorkspaces()).toEqual(mode === 'flat' ? ['ws-1'] : []);
-    expect(fakes.client.loadMoreSidebarFlatSessions).not.toHaveBeenCalled();
+    expect(fakes.lists.loadMoreSidebarFlatSessions).not.toHaveBeenCalled();
     expect(scroll.mock.contexts).toEqual([row]);
     expect(row?.classList.contains('se-locate-flash')).toBe(true);
   });
@@ -374,7 +393,7 @@ describe('SessionListPanel re-render scope', () => {
 
     expect(loadSidebarViewMode()).toBe('flat');
     expect(loadCollapsedWorkspaces()).toEqual(['ws-1']);
-    expect(fakes.client.loadMoreSidebarFlatSessions).not.toHaveBeenCalled();
+    expect(fakes.lists.loadMoreSidebarFlatSessions).not.toHaveBeenCalled();
     expect(rowOf(target)).toBeNull();
     expect(scroll).not.toHaveBeenCalled();
   });
@@ -403,7 +422,11 @@ describe('SessionListPanel re-render scope', () => {
     fakes.views.unpinnedWorkspaceGroups = [other];
     fakes.views.pinnedWorkspaceGroups = [pinned];
     fakes.workspaces.pinnedWorkspaceIds = ['ws-0'];
-    fakes.client.flatSessions = ref([session(0, 0), session(1, 0)]);
+    app?.unmount();
+    fakes.lists.flatSessions = ref([session(0, 0), session(1, 0)]);
+    fakes.lists.sidebarFlatSessions = ref([session(1, 0)]);
+    app = installTestPlugins(createApp(SessionListPanel, { statusTab: 'open' }));
+    app.mount(host);
     await nextTick();
 
     host.querySelector<HTMLButtonElement>('.side-section-view')!.click();

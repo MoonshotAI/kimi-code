@@ -16,7 +16,7 @@ import ConversationPane from '../../src/renderer/components/chat/ConversationPan
 import { panelTabProps, type PanelAdapterCtx } from '../../src/renderer/components/panel/panelAdapters';
 
 const mocks = vi.hoisted(() => ({
-  client: null as unknown,
+  client: {} as Record<string, unknown>,
   terminalToggle: null as unknown as ReturnType<typeof vi.fn>,
 }));
 
@@ -60,6 +60,8 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => ({
     rejectTrust: vi.fn(),
     gateSubmitForTrust: () => true,
   }),
+  useSidebarSessionLists: () => ({ recentSessionsForWorkspace: mocks.client.recentSessionsForWorkspace }),
+  useSessionViews: () => ({ activeSessionArchived: mocks.client.activeSessionArchived }),
 }));
 vi.mock('../../src/renderer/ui', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/renderer/ui')>()),

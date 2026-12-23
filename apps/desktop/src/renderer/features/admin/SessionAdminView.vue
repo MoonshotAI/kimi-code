@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { Button, Icon, IconButton, Tooltip } from '../../ui';
 import { isMacosDesktop } from '../../core/lib';
 import { useKimiWebClient } from '../../client/client';
-import { useWorkspaceViews } from '../../client/composables';
+import { useWorkspaceViews, useSessionRoute, useSessionAdmin } from '../../client/composables';
 import type { SessionAdminBatchDirection, SessionAdminStatusFilter } from '../../client/client';
 import FilterSelect from './FilterSelect.vue';
 import MultiSelectMenu from './MultiSelectMenu.vue';
@@ -13,6 +13,8 @@ import SessionAdminPagination from './SessionAdminPagination.vue';
 
 const { t } = useI18n();
 const client = useKimiWebClient();
+const { closeSessionAdmin } = useSessionRoute();
+const { state: adminState, applyFilters, setPage, setPageSize } = useSessionAdmin();
 const { workspacesView } = useWorkspaceViews();
 
 defineProps<{
@@ -24,11 +26,11 @@ const emit = defineEmits<{
   restoreSessions: [ids: string[]];
 }>();
 
-const items = computed(() => client.sessionAdminItems.value);
-const total = computed(() => client.sessionAdminTotal.value);
-const loading = computed(() => client.sessionAdminLoading.value);
-const page = computed(() => client.sessionAdminPage.value);
-const pageSize = computed(() => client.sessionAdminPageSize.value);
+const items = computed(() => adminState.items);
+const total = computed(() => adminState.total);
+const loading = computed(() => adminState.loading);
+const page = computed(() => adminState.page);
+const pageSize = computed(() => adminState.pageSize);
 const workspaces = computed(() =>
   workspacesView.value.map((w) => ({ id: w.id, name: w.name })),
 );
@@ -60,7 +62,7 @@ const draftStatus = ref<SessionAdminStatusFilter>('all');
 const draftTimePreset = ref<TimePreset>('all');
 
 function seedDraft(): void {
-  const applied = client.sessionAdminFilters.value;
+  const applied = adminState.filters;
   draftWorkspaces.value = [...applied.workspaceIds];
   draftStatus.value = applied.status;
   draftTimePreset.value =
@@ -75,7 +77,7 @@ watch(
 );
 
 function applyQuery(): void {
-  client.applySessionAdminFilters({
+  applyFilters({
     workspaceIds: [...draftWorkspaces.value],
     status: draftStatus.value,
     updatedFrom: '',
@@ -87,7 +89,7 @@ function resetQuery(): void {
   draftWorkspaces.value = [];
   draftStatus.value = 'all';
   draftTimePreset.value = 'all';
-  client.applySessionAdminFilters({
+  applyFilters({
     workspaceIds: [],
     status: 'all',
     updatedFrom: '',
@@ -132,7 +134,7 @@ const timeOptions = computed(() => [
           class="sa-back"
           size="sm"
           :label="t('admin.back')"
-          @click="client.closeSessionAdmin()"
+          @click="closeSessionAdmin()"
         >
           <Icon name="chevron-left" />
         </IconButton>
@@ -188,8 +190,8 @@ const timeOptions = computed(() => [
           :page="page"
           :page-size="pageSize"
           :total="total"
-          @update:page="client.setSessionAdminPage($event)"
-          @update:page-size="client.setSessionAdminPageSize($event)"
+          @update:page="setPage($event)"
+          @update:page-size="setPageSize($event)"
         />
       </div>
     </div>

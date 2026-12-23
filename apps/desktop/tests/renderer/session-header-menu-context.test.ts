@@ -4,9 +4,10 @@ import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { copyTextToClipboard } from '../../src/renderer/core/lib';
 import ChatHeader from '../../src/renderer/components/chat/ChatHeader.vue';
 import type { BrowserOverlayMenuRegistration } from '../../src/renderer/lib/browserOverlayMenu';
-const mocks = vi.hoisted(() => ({ client: null as unknown, archive: vi.fn(), reload: vi.fn(), registration: null as BrowserOverlayMenuRegistration | null, sessionLinks: true }));
+const mocks = vi.hoisted(() => ({ client: null as unknown, archive: vi.fn(), reload: vi.fn(), fork: vi.fn(), exportSession: vi.fn(), registration: null as BrowserOverlayMenuRegistration | null, sessionLinks: true }));
 vi.mock('vue-i18n',()=>({useI18n:()=>({t:(k:string)=>k})}));
 const overlayOpen = ref(false);
+const sessionArchived = ref(false);
 const showOverlay = vi.fn<(labels: string[]) => void>();
 vi.mock('../../src/renderer/lib/browserOverlayMenu', () => ({
   registerBrowserOverlayMenu(registration: BrowserOverlayMenuRegistration) {
@@ -26,7 +27,8 @@ vi.mock('../../src/renderer/core/composables',()=>({useSidebarTabs:()=>({sidebar
 vi.mock('../../src/renderer/features',()=>({OpenInMenu:{}}));
 vi.mock('../../src/renderer/client/contracts',()=>({track(){}}));
 vi.mock('../../src/renderer/client/client',()=>({useKimiWebClient:()=>mocks.client}));
-vi.mock('../../src/renderer/client/composables',()=>({useWorkspaceViews:()=>({visibleWorkspace:ref(null),activePanelRoot:ref(''),isLocalWorkspace:ref(true)}),useSessionViews:()=>({activeSessionTitle:ref('A'),activeSessionPinned:ref(false)})}));
+vi.mock('../../src/renderer/client/composables',()=>({useWorkspaceViews:()=>({visibleWorkspace:ref(null),activePanelRoot:ref(''),isLocalWorkspace:ref(true)}),useSessionViews:()=>({activeSessionTitle:ref('A'),activeSessionPinned:ref(false),activeSessionArchived:sessionArchived}),useSessionActions:()=>({forkSession:mocks.fork,reloadSession:mocks.reload}),useSessionToasts:()=>({archiveSessionWithToast:mocks.archive,restoreSessionWithToast:vi.fn(),exportSessionWithToast:mocks.exportSession})}));
+vi.mock('../../src/renderer/client/stores',()=>({sessionListStore:()=>({renameSession:vi.fn()})}));
 vi.mock('../../src/renderer/client/panel',()=>({panelApiKey:Symbol()}));
 vi.mock('../../src/renderer/composables/useNativeTerminal',()=>({useNativeTerminal:()=>({})}));
 vi.mock('../../src/renderer/ui',()=>({Icon:{},IconButton:{},isImeKeyEvent:()=>false,Menu:{},MenuItem:{},Tooltip:{}}));
@@ -48,13 +50,14 @@ const renderer = createRenderer<HostNode, HostNode>({
   setScopeId: () => {},
 });
 afterEach(() => {
+  sessionArchived.value = false;
   vi.clearAllMocks();
   vi.unstubAllGlobals();
 });
 
 
 it('rejects old session menu actions after switching and reopening another context', async () => {
-  const client = { activeSessionId: ref('A'), activeSessionArchived: ref(false), activeSessionEnvironment: ref('local'), status: ref({}), gitInfo: ref(null), gitDiffStats: ref(null), activePullRequest: ref(null), archiveSessionWithToast: mocks.archive };
+  const client = { activeSessionId: ref('A'), activeSessionEnvironment: ref('local'), status: ref({}), gitInfo: ref(null), gitDiffStats: ref(null), activePullRequest: ref(null) };
   mocks.client = client;
   vi.stubGlobal('document', { removeEventListener() {} });
   vi.stubGlobal('window', { removeEventListener() {} });
@@ -87,13 +90,10 @@ it('rejects old session menu actions after switching and reopening another conte
 
 function mountHeader() {
   const emit = vi.fn();
-  const fork = vi.fn();
-  const exportSession = vi.fn();
   const client = {
-    activeSessionId: ref('A'), activeSessionArchived: ref(false),
+    activeSessionId: ref('A'),
     activeSessionEnvironment: ref('local'), status: ref({}), gitInfo: ref(null), gitDiffStats: ref(null),
-    activePullRequest: ref(null), archiveSessionWithToast: mocks.archive, reloadSession: mocks.reload,
-    forkSession: fork, exportSessionWithToast: exportSession,
+    activePullRequest: ref(null),
   };
   mocks.client = client;
   vi.stubGlobal('document', { addEventListener() {}, removeEventListener() {} });
@@ -104,7 +104,7 @@ function mountHeader() {
   }));
   app.provide(ssrContextKey, {});
   app.mount({ children: [], props: {} });
-  return { app, emit, fork, exportSession, menu: mocks.registration!, activeSessionId: client.activeSessionId };
+  return { app, emit, fork: mocks.fork, exportSession: mocks.exportSession, menu: mocks.registration!, activeSessionId: client.activeSessionId };
 }
 
 function actionId(menu: BrowserOverlayMenuRegistration, label: string) {
@@ -286,7 +286,7 @@ it('reloads the session from the menu and hides the item when archived', async (
   expect(id).toBeDefined();
   menu.onSelect(id!);
   expect(mocks.reload).toHaveBeenCalledExactlyOnceWith('A');
-  (mocks.client as { activeSessionArchived: { value: boolean } }).activeSessionArchived.value = true;
+  sessionArchived.value = true;
   await nextTick();
   expect(reloadId()).toBeUndefined();
   app.unmount();

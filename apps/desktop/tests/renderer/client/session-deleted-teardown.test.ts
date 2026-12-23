@@ -148,6 +148,7 @@ describe('useKimiWebClient — remote sessionDeleted teardown', () => {
       const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
       startKimiClient();
       const client = useKimiWebClient();
+      const hooks = await import('../../../src/renderer/client/composables');
       await client.load();
       expect(handlers).toBeDefined();
 
@@ -236,12 +237,12 @@ describe('useKimiWebClient — remote sessionDeleted teardown', () => {
       sessionRuntimeStore().noteLastTurnReasonChange(survivorId);
 
       sessionListStore().doneSessions = [{ ...session, archived: true }];
-      client.sessionAdminItems.value.push(listedOf(session));
-      client.sessionAdminSelectedIds.value.add(sessionId);
+      hooks.useSessionAdmin().state.items.push(listedOf(session));
+      hooks.useSessionAdmin().state.selectedIds.add(sessionId);
       handlers!.onEvent({ type: 'sessionDeleted', sessionId }, { sessionId });
       expect(sessionListStore().doneSessions).toEqual([]);
-      expect(client.sessionAdminItems.value).toEqual([]);
-      expect(client.sessionAdminSelectedIds.value.has(sessionId)).toBe(false);
+      expect(hooks.useSessionAdmin().state.items).toEqual([]);
+      expect(hooks.useSessionAdmin().state.selectedIds.has(sessionId)).toBe(false);
 
       expect(approvalsStore().approvalsBySession[sessionId]).toBeUndefined();
       expect(approvalsStore().questionsBySession[sessionId]).toBeUndefined();
@@ -262,7 +263,7 @@ describe('useKimiWebClient — remote sessionDeleted teardown', () => {
       expect(sessionRuntimeStore().peekRuntime(survivorId)).toBeDefined();
       expect(sessionRuntimeStore().lastTurnReasonChangeBySession[survivorId]).toBe(1);
 
-      expect(client.sessions.value.some((s) => s.id === sessionId)).toBe(false);
+      expect(hooks.useSessionViews().sessions.value.some((s) => s.id === sessionId)).toBe(false);
       expect(unsubscribeConversationMock).toHaveBeenCalledWith(sessionId, ['agent-btw-1']);
       expect(client.sideChatVisible.value).toBe(false);
       expect(client.sideChatTurns.value).toEqual([]);

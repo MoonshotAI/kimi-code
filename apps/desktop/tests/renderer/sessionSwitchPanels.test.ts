@@ -18,7 +18,7 @@ interface QueueActions {
 }
 
 const mocks = vi.hoisted(() => ({
-  client: null as unknown,
+  client: {} as Record<string, unknown>,
   queueActions: null as QueueActions | null,
   composer: {} as Record<string, unknown>,
   agentMounts: 0,
@@ -121,6 +121,9 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => ({
     rejectTrust: vi.fn(),
     gateSubmitForTrust: () => true,
   }),
+  useSessionActions: () => ({ forkSession: mocks.client.forkSession }),
+  useSidebarSessionLists: () => ({ recentSessionsForWorkspace: mocks.client.recentSessionsForWorkspace }),
+  useSessionViews: () => ({ activeSessionArchived: mocks.client.activeSessionArchived }),
 }));
 
 import ConversationPane from '../../src/renderer/components/chat/ConversationPane.vue';

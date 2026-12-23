@@ -61,6 +61,8 @@ async function freshFacade(options?: { deps?: Partial<KimiClientDeps>; lifecycle
   });
   return {
     client: useKimiWebClient(),
+    stores: await import('../../../src/renderer/client/stores'),
+    hooks: await import('../../../src/renderer/client/composables'),
     sessions: sessionsStore(),
     worktrees: worktreesStore(),
     confirmDialog: useConfirmDialog(),
@@ -87,7 +89,7 @@ async function openDeleteDialog(
   sessions: AppSession[] = [session('s1', { worktree: worktree('ready') })],
 ) {
   facade.sessions.setSessions(sessions);
-  const pending = facade.client.deleteSessionWithToast('s1');
+  const pending = facade.hooks.useSessionToasts().deleteSessionWithToast('s1');
   await waitFor(() => expect(facade.dialogs.deleteDialog.value).not.toBeNull());
   return { ...facade, pending };
 }
@@ -179,9 +181,9 @@ describe('deleting a worktree session', () => {
   });
 
   it('uses the worktree passed by the archived sessions page', async () => {
-    const { client, dialogs } = await freshFacade();
+    const { hooks, dialogs } = await freshFacade();
 
-    const pending = client.deleteSessionWithToast('s9', { title: 'Archived one', worktree: worktree('ready') });
+    const pending = hooks.useSessionToasts().deleteSessionWithToast('s9', { title: 'Archived one', worktree: worktree('ready') });
     await waitFor(() => expect(dialogs.deleteDialog.value).not.toBeNull());
     expect(dialogs.deleteDialog.value).toMatchObject({ kind: 'session', title: 'Archived one' });
     dialogs.confirmDeletion();
@@ -196,10 +198,10 @@ describe('sessions that keep the plain dialog', () => {
     ['a local session', undefined],
     ['a session whose worktree directory is flagged missing', worktree('ready', { missing: true })],
   ])('asks the plain question for %s and leaves the directory alone', async (_name, attached) => {
-    const { client, sessions, dialogs, confirmDialog } = await freshFacade();
+    const { hooks, sessions, dialogs, confirmDialog } = await freshFacade();
     sessions.setSessions([session('s1', attached === undefined ? {} : { worktree: attached })]);
 
-    const pending = client.deleteSessionWithToast('s1');
+    const pending = hooks.useSessionToasts().deleteSessionWithToast('s1');
     await waitFor(() => expect(confirmDialog.current.value).not.toBeNull());
 
     expect(dialogs.deleteDialog.value).toBeNull();
@@ -216,10 +218,10 @@ describe('sessions that keep the plain dialog', () => {
       items: [],
       errors: { '/wt/a': { code: 40423, msg: 'not found' } },
     }));
-    const { client, sessions, dialogs, confirmDialog } = await freshFacade();
+    const { hooks, sessions, dialogs, confirmDialog } = await freshFacade();
     sessions.setSessions([session('s1', { worktree: worktree('ready') })]);
 
-    const pending = client.deleteSessionWithToast('s1');
+    const pending = hooks.useSessionToasts().deleteSessionWithToast('s1');
     await waitFor(() => expect(confirmDialog.current.value).not.toBeNull());
 
     expect(dialogs.deleteDialog.value).toBeNull();
@@ -235,17 +237,17 @@ describe('session deletion hook', () => {
     const destroyed = vi.fn();
     const deleted = vi.fn();
     clientApiMock.archiveSession = vi.fn().mockResolvedValue(undefined);
-    const { client, sessions, confirmDialog } = await freshFacade({
+    const { hooks, sessions, confirmDialog } = await freshFacade({
       lifecycle: { onSessionDestroyed: destroyed, onSessionDeleted: deleted },
     });
     sessions.setSessions([session('s1'), session('s2'), session('s3')]);
 
-    await client.archiveSessionWithToast('s2');
+    await hooks.useSessionToasts().archiveSessionWithToast('s2');
     expect(clientApiMock.archiveSession).toHaveBeenCalledWith('s2');
     expect(destroyed).toHaveBeenCalledWith('s2');
     expect(deleted).not.toHaveBeenCalled();
 
-    const pending = client.deleteSessionWithToast('s1');
+    const pending = hooks.useSessionToasts().deleteSessionWithToast('s1');
     await confirmDialog.runAction();
     await pending;
     expect(deleted.mock.calls).toEqual([['s1']]);
@@ -254,10 +256,10 @@ describe('session deletion hook', () => {
 
 describe('deleteSessionWithToast', () => {
   it('aborts without calling the API when the confirm dialog is cancelled', async () => {
-    const { client, sessions, confirmDialog, toasts } = await freshFacade();
+    const { hooks, sessions, confirmDialog, toasts } = await freshFacade();
     sessions.setSessions([session('s1'), session('s2')]);
 
-    const pending = client.deleteSessionWithToast('s1');
+    const pending = hooks.useSessionToasts().deleteSessionWithToast('s1');
     expect(confirmDialog.current.value?.variant).toBe('danger');
     confirmDialog.settle(false);
     await pending;
@@ -268,10 +270,10 @@ describe('deleteSessionWithToast', () => {
   });
 
   it('deletes and shows the toast when the confirm dialog is accepted', async () => {
-    const { client, sessions, confirmDialog, toasts } = await freshFacade();
+    const { hooks, sessions, confirmDialog, toasts } = await freshFacade();
     sessions.setSessions([session('s1'), session('s2')]);
 
-    const pending = client.deleteSessionWithToast('s1');
+    const pending = hooks.useSessionToasts().deleteSessionWithToast('s1');
     await confirmDialog.runAction();
     await pending;
 
@@ -282,11 +284,11 @@ describe('deleteSessionWithToast', () => {
 
   it('keeps the session and omits the success toast after a failed request', async () => {
     clientApiMock.deleteSession = vi.fn().mockRejectedValue(new Error('delete failed'));
-    const { client, sessions, confirmDialog, toasts } = await freshFacade();
+    const { hooks, sessions, confirmDialog, toasts } = await freshFacade();
     sessions.setSessions([session('s1')]);
     sessions.setActiveSessionId('s1');
 
-    const pending = client.deleteSessionWithToast('s1');
+    const pending = hooks.useSessionToasts().deleteSessionWithToast('s1');
     await confirmDialog.runAction();
     await pending;
 
@@ -298,10 +300,10 @@ describe('deleteSessionWithToast', () => {
   it('keeps confirmation busy and sends only once while deletion is pending', async () => {
     let finish!: (value: { deleted: true }) => void;
     clientApiMock.deleteSession = vi.fn(() => new Promise(resolve => { finish = resolve; }));
-    const { client, sessions, confirmDialog } = await freshFacade();
+    const { hooks, sessions, confirmDialog } = await freshFacade();
     sessions.setSessions([session('s1')]);
 
-    const pending = client.deleteSessionWithToast('s1');
+    const pending = hooks.useSessionToasts().deleteSessionWithToast('s1');
     const action = confirmDialog.runAction();
     expect(confirmDialog.busy.value).toBe(true);
     await confirmDialog.runAction();
@@ -322,7 +324,7 @@ describe('deleteSessionWithToast', () => {
       setItem: (key: string, value: string) => stored.set(key, value),
       removeItem: (key: string) => stored.delete(key),
     });
-    const { client, sessions, confirmDialog } = await freshFacade();
+    const { hooks, sessions, confirmDialog } = await freshFacade();
     const { useComposerDraft } = await import('../../../src/renderer/client/composables/useComposerDraft');
     const { persistComposerDraftSnapshot } = await import('../../../src/renderer/client/lib/composerDraftLifecycle');
     const { nextTick, effectScope } = await import('vue');
@@ -334,7 +336,7 @@ describe('deleteSessionWithToast', () => {
       stored.set('kimi-web.draft-atts.s1', '[]');
       stored.set('kimi-web.draft.s2', 'other draft');
       const draft = scope.run(() => useComposerDraft({ sessionId: () => sessions.activeSessionId }))!;
-      const pending = client.deleteSessionWithToast('s1');
+      const pending = hooks.useSessionToasts().deleteSessionWithToast('s1');
       await confirmDialog.runAction();
       await pending;
       await nextTick();
@@ -354,11 +356,11 @@ describe('deleteSessionWithToast', () => {
   });
 
   it('moves to the next session when the deleted session was active', async () => {
-    const { client, sessions, confirmDialog } = await freshFacade();
+    const { hooks, sessions, confirmDialog } = await freshFacade();
     sessions.setSessions([session('s1'), session('s2')]);
     sessions.setActiveSessionId('s1');
 
-    const pending = client.deleteSessionWithToast('s1');
+    const pending = hooks.useSessionToasts().deleteSessionWithToast('s1');
     await confirmDialog.runAction();
     await pending;
 
@@ -366,11 +368,11 @@ describe('deleteSessionWithToast', () => {
   });
 
   it('clears to the draft state when the deleted active session was the last one', async () => {
-    const { client, sessions, confirmDialog } = await freshFacade();
+    const { hooks, sessions, confirmDialog } = await freshFacade();
     sessions.setSessions([session('s1')]);
     sessions.setActiveSessionId('s1');
 
-    const pending = client.deleteSessionWithToast('s1');
+    const pending = hooks.useSessionToasts().deleteSessionWithToast('s1');
     await confirmDialog.runAction();
     await pending;
 
@@ -379,31 +381,31 @@ describe('deleteSessionWithToast', () => {
   });
 
   it('tombstones an archived session deleted from the archived settings page', async () => {
-    const { client, confirmDialog } = await freshFacade();
+    const { stores, hooks, confirmDialog } = await freshFacade();
     const { sessionListStore } = await import('../../../src/renderer/client/stores/sessionList');
     sessionListStore().doneSessions = [{ ...session('s9'), archived: true }] as never;
 
-    const pending = client.deleteSessionWithToast('s9');
+    const pending = hooks.useSessionToasts().deleteSessionWithToast('s9');
     await confirmDialog.runAction();
     await pending;
 
     expect(clientApiMock.deleteSession).toHaveBeenCalledWith('s9');
-    expect(client.isSessionDeleted('s9')).toBe(true);
+    expect(stores.sessionListStore().hasDeletedTombstone('s9')).toBe(true);
     expect(sessionListStore().doneSessions).toEqual([]);
   });
 
   it('prefers the caller-provided title over the raw id in the confirm message', async () => {
-    const { client, sessions, confirmDialog } = await freshFacade({
+    const { hooks, sessions, confirmDialog } = await freshFacade({
       deps: { t: (key, params) => `${key}:${typeof params?.title === 'string' ? params.title : ''}` },
     });
     sessions.setSessions([session('s1')]);
 
-    const pending = client.deleteSessionWithToast('sess/opaque-id', { title: 'Refactor auth flow' });
+    const pending = hooks.useSessionToasts().deleteSessionWithToast('sess/opaque-id', { title: 'Refactor auth flow' });
     expect(confirmDialog.current.value?.message).toBe('sidebar.deleteConfirmMessage:Refactor auth flow');
     await confirmDialog.runAction();
     await pending;
 
-    const fallback = client.deleteSessionWithToast('sess/another-id');
+    const fallback = hooks.useSessionToasts().deleteSessionWithToast('sess/another-id');
     expect(confirmDialog.current.value?.message).toBe('sidebar.deleteConfirmMessage:sess/another-id');
     confirmDialog.settle(false);
     await fallback;

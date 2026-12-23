@@ -1326,6 +1326,7 @@ describe('useKimiWebClient session work reconnect baseline', () => {
       const { notificationsStore } = await import('../../../src/renderer/client/stores/notifications');
       const notifySpy = vi.spyOn(notificationsStore(), 'maybeNotifyCompletion');
       const client = useKimiWebClient();
+      const stores = await import('../../../src/renderer/client/stores');
       await client.load();
       await client.selectSession(oldSession.id);
       await client.selectSession(freshSession.id);
@@ -1334,7 +1335,7 @@ describe('useKimiWebClient session work reconnect baseline', () => {
       handlers!.onAgentState?.(oldSession.id, 'main', agentState('idle'));
       await new Promise((resolve) => setTimeout(resolve, 50));
 
-      expect(client.unreadBySession.value[oldSession.id]).not.toBe(true);
+      expect(stores.sessionViewsStore().unreadBySession[oldSession.id]).not.toBe(true);
       expect(notifySpy).not.toHaveBeenCalled();
     } finally {
       connection.close();

@@ -41,7 +41,6 @@ vi.mock('../../src/renderer/client/client', () => ({
     activeTurnError: mockTurnError,
     activeTurnRetry: ref(null),
     activeTurnEnd: mockTurnEnd,
-    recentSessionsForWorkspace: () => [],
     activeSessionId: ref(undefined),
     activeSessionWorktree: ref(undefined),
     activeSessionEnvironment: mockEnvironment,
@@ -68,6 +67,7 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
       rejectTrust: vi.fn(),
       gateSubmitForTrust: () => true,
     }),
+    useSidebarSessionLists: () => ({ recentSessionsForWorkspace: () => [] }),
   };
 });
 

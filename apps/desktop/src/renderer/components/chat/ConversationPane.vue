@@ -45,7 +45,7 @@ import type { AttachmentEntry } from '../../editor/features/attachment';
 import { FetchTurnFileChangesKey, ModelDisplayKey, ResolveAgentModelKey, ResolveAgentTaskIdKey, ResolveAgentTaskStateKey, ResolveDetachableTaskKey, SubagentEffortKey } from '../../client/contracts';
 import { sessionObservationOptions, toast, turnFileChangesFetcher } from '../../client/client';
 import { track } from '../../lib/track';
-import { useApprovalActions, useComposerAutoFocus, useDebugContextOverlay, useEscInterrupt, useWorkspaceTrust, useWorkspaceViews } from '../../client/composables';
+import { useApprovalActions, useComposerAutoFocus, useDebugContextOverlay, useEscInterrupt, useWorkspaceTrust, useWorkspaceViews, useSidebarSessionLists, useSessionActions } from '../../client/composables';
 import { useKimiWebClient } from '../../client/client';
 import { sessionRuntimeStore } from '../../client/stores';
 import { useAppDialogs } from '../../client/composables';
@@ -128,6 +128,8 @@ const screenshotProps = computed(() => ({
 }));
 
 const client = useKimiWebClient();
+const { recentSessionsForWorkspace } = useSidebarSessionLists();
+const { forkSession } = useSessionActions();
 const { respondQuestion, respondApproval } = useApprovalActions();
 const { anyOverlayOpen } = useAppDialogs();
 const { debugModeEnabled, showDebugContext, toggleDebugContext } = useDebugContextOverlay();
@@ -165,7 +167,7 @@ const interruptible = computed(
 const turnError = computed(() => client.activeTurnError.value ?? null);
 const turnRetry = computed(() => client.activeTurnRetry.value ?? null);
 const turnEnd = client.activeTurnEnd;
-const recentSessions = computed(() => client.recentSessionsForWorkspace(activeWorkspaceId.value));
+const recentSessions = computed(() => recentSessionsForWorkspace(activeWorkspaceId.value));
 
 const {
   trustDenied,
@@ -791,7 +793,7 @@ function handleResumeTurn(): void {
 
 function handleForkTurn(payload: { turnIndex: number }): void {
   if (!props.sessionId) return;
-  void client.forkSession(props.sessionId, payload.turnIndex);
+  void forkSession(props.sessionId, payload.turnIndex);
 }
 
 const forkPending = computed(

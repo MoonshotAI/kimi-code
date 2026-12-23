@@ -127,14 +127,15 @@ describe('facade bridge (rawState accessors → store)', () => {
     startKimiClient();
     const { sessionsStore: freshSessionsStore } = await import('../../../src/renderer/client/stores/sessions');
     const client = useKimiWebClient();
+    const hooks = await import('../../../src/renderer/client/composables');
 
-    expect(client.sessions.value).toEqual([]);
+    expect(hooks.useSessionViews().sessions.value).toEqual([]);
     expect(client.activeSessionId.value).toBe('');
 
     freshSessionsStore().setSessions([makeSession('a', '2026-01-01T00:00:00.000Z')]);
     freshSessionsStore().setActiveSessionId('a');
 
-    expect(client.sessions.value.map((s) => s.id)).toEqual(['a']);
+    expect(hooks.useSessionViews().sessions.value.map((s) => s.id)).toEqual(['a']);
     expect(client.activeSessionId.value).toBe('a');
   });
 
@@ -142,17 +143,17 @@ describe('facade bridge (rawState accessors → store)', () => {
     vi.resetModules();
     const { initClientApi: initFreshClientApi } = await import('../../../src/renderer/client/client/api');
     initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
-    const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+    const { startKimiClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
     startKimiClient();
     const { sessionsStore: freshSessionsStore } = await import('../../../src/renderer/client/stores/sessions');
-    const client = useKimiWebClient();
+    const hooks = await import('../../../src/renderer/client/composables');
 
     freshSessionsStore().setSessions([
       { ...makeSession('archived', '2026-01-03T00:00:00.000Z'), archived: true },
       { ...makeSession('active', '2026-01-02T00:00:00.000Z'), archived: false },
     ]);
 
-    expect(client.sessions.value.map((s) => ({ id: s.id, updatedAt: s.updatedAt, archived: s.archived }))).toEqual([
+    expect(hooks.useSessionViews().sessions.value.map((s) => ({ id: s.id, updatedAt: s.updatedAt, archived: s.archived }))).toEqual([
       { id: 'archived', updatedAt: '2026-01-03T00:00:00.000Z', archived: true },
       { id: 'active', updatedAt: '2026-01-02T00:00:00.000Z', archived: false },
     ]);
@@ -162,17 +163,17 @@ describe('facade bridge (rawState accessors → store)', () => {
     vi.resetModules();
     const { initClientApi: initFreshClientApi } = await import('../../../src/renderer/client/client/api');
     initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
-    const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+    const { startKimiClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
     startKimiClient();
     const { sessionsStore: freshSessionsStore } = await import('../../../src/renderer/client/stores/sessions');
     const { usePinnedOrdering } = await import('../../../src/renderer/client/composables/usePinnedOrdering');
-    const client = useKimiWebClient();
+    const stores = await import('../../../src/renderer/client/stores');
     const { pinSession, togglePinSession } = usePinnedOrdering();
 
     clientApiMock.updateSession = vi.fn().mockResolvedValue({});
     freshSessionsStore().setSessions([makeSession('a', '2026-01-01T00:00:00.000Z')]);
 
-    await client.renameSession('a', 'new title');
+    await stores.sessionListStore().renameSession('a', 'new title');
     expect(freshSessionsStore().sessions[0]!.title).toBe('new title');
 
     pinSession('a');

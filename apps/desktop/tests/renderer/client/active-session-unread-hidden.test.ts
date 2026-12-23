@@ -165,30 +165,31 @@ describe('active session unread on turn end', () => {
       const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
       startKimiClient();
       const client = useKimiWebClient();
+      const stores = await import('../../../src/renderer/client/stores');
       await client.load();
       await client.selectSession(target.id);
       expect(client.activeSessionId.value).toBe(target.id);
 
       await runTurn('visible-turn', 1);
-      expect(client.unreadBySession.value[target.id]).not.toBe(true);
+      expect(stores.sessionViewsStore().unreadBySession[target.id]).not.toBe(true);
 
       setVisibility('hidden');
       await runTurn('hidden-turn', 2);
-      expect(client.unreadBySession.value[target.id]).toBe(true);
+      expect(stores.sessionViewsStore().unreadBySession[target.id]).toBe(true);
 
       setVisibility('visible');
       document.dispatchEvent(new Event('visibilitychange'));
-      expect(client.unreadBySession.value[target.id]).not.toBe(true);
+      expect(stores.sessionViewsStore().unreadBySession[target.id]).not.toBe(true);
 
       const { sessionViewsStore } = await import('../../../src/renderer/client/stores/sessionViews');
       sessionViewsStore().markManualUnread(target.id);
       setVisibility('hidden');
       setVisibility('visible');
       document.dispatchEvent(new Event('visibilitychange'));
-      expect(client.unreadBySession.value[target.id]).toBe(true);
+      expect(stores.sessionViewsStore().unreadBySession[target.id]).toBe(true);
 
       await client.selectSession(target.id);
-      expect(client.unreadBySession.value[target.id]).not.toBe(true);
+      expect(stores.sessionViewsStore().unreadBySession[target.id]).not.toBe(true);
     } finally {
       connection.close();
     }

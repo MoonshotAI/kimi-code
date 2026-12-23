@@ -2,7 +2,7 @@
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Icon, IconButton } from '../../ui';
-import { useConfirmDialog, useFileDiffs, useIsMobile, useIsWideMobile, usePlugins, useWarningActions, useWorkspaceViews } from '../../client/composables';
+import { useConfirmDialog, useFileDiffs, useIsMobile, useIsWideMobile, usePlugins, useWarningActions, useWorkspaceViews, useSessionActions } from '../../client/composables';
 import {
   isPluginPanelKeptAlive,
   reloadPluginSandbox,
@@ -69,6 +69,7 @@ const { pushOperationFailure } = useWarningActions();
 const isMobile = useIsMobile();
 const isWideMobile = useIsWideMobile();
 const client = useKimiWebClient();
+const { forkSession } = useSessionActions();
 const { activeWorkspaceId } = useWorkspaceViews();
 const { loadFileDiff } = useFileDiffs();
 const rootEl = ref<HTMLElement | null>(null);
@@ -333,7 +334,7 @@ async function runBrowserTabAction(tabId: string, action: BrowserTabAction): Pro
     const sessionId = client.activeSessionId.value;
     if (sessionId !== null) {
       props.panel.activateTab(tabId);
-      await client.forkSession(sessionId);
+      await forkSession(sessionId);
     }
     return;
   }

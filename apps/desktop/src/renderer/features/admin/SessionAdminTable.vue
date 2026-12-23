@@ -6,6 +6,8 @@ import { basename } from '../../core/lib';
 import type { AppSession } from '../../core/api';
 import type { WorkspaceView } from '../../core/client';
 import { useKimiWebClient, type SessionAdminBatchDirection } from '../../client/client';
+import { useSessionActions, useSessionAdmin } from '../../client/composables';
+import { sessionListStore } from '../../client/stores';
 import { formatAdminTime, formatAdminTimeCompact } from './formatAdminTime';
 import SessionAdminMenu, {
   type SessionAdminMenuAction,
@@ -27,6 +29,18 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 const client = useKimiWebClient();
+const { exportSession, forkSession } = useSessionActions();
+const { renameSession } = sessionListStore();
+const {
+  refresh,
+  state: adminState,
+  selectedIdsByArchived,
+  toggleSelection,
+  togglePageSelection: toggleAdminPageSelection,
+  setSelection,
+  clearSelection,
+  selectAllMatching,
+} = useSessionAdmin();
 
 const wsNameById = computed(() => new Map(props.workspaces.map((w) => [w.id, w.name])));
 
@@ -50,12 +64,12 @@ function completedTextCompact(s: AppSession): string | null {
   return formatAdminTimeCompact(Date.parse(s.archivedAt ?? s.updatedAt));
 }
 
-const selectedIds = computed(() => client.sessionAdminSelectedIds.value);
-const selectedCount = computed(() => client.sessionAdminSelectedCount.value);
-const openSelectedIds = computed(() => client.sessionAdminOpenSelectedIds.value);
-const doneSelectedIds = computed(() => client.sessionAdminDoneSelectedIds.value);
-const allMatching = computed(() => client.sessionAdminAllMatching.value);
-const materializingAll = computed(() => client.sessionAdminMaterializingAll.value);
+const selectedIds = computed(() => adminState.selectedIds);
+const selectedCount = computed(() => adminState.selectedIds.size);
+const openSelectedIds = computed(() => selectedIdsByArchived(false));
+const doneSelectedIds = computed(() => selectedIdsByArchived(true));
+const allMatching = computed(() => adminState.allMatching);
+const materializingAll = computed(() => adminState.materializingAll);
 const selectionCounts = computed(() => ({
   total: selectedCount.value,
   open: openSelectedIds.value.length,
@@ -75,7 +89,7 @@ const pagePartiallySelected = computed(
 );
 
 function togglePageSelection(): void {
-  client.toggleSessionAdminPageSelection(pageEntries.value);
+  toggleAdminPageSelection(pageEntries.value);
 }
 
 const renamingId = ref<string | null>(null);
@@ -97,8 +111,8 @@ async function commitRename(s: AppSession): Promise<void> {
   const value = renameValue.value.trim();
   renamingId.value = null;
   if (value === '' || value === titleOf(s)) return;
-  await client.renameSession(s.id, value);
-  await client.refreshSessionAdminSessions();
+  await renameSession(s.id, value);
+  await refresh();
 }
 
 function onRenameKeydown(e: KeyboardEvent, s: AppSession): void {
@@ -115,7 +129,7 @@ const adminMenuRef = ref<InstanceType<typeof SessionAdminMenu> | null>(null);
 function onRowContextMenu(s: AppSession, e: MouseEvent): void {
   e.preventDefault();
   if (!(selectedIds.value.has(s.id) && selectedIds.value.size > 1)) {
-    client.setSessionAdminSelection([{ id: s.id, archived: s.archived }]);
+    setSelection([{ id: s.id, archived: s.archived }]);
     menuMode.value = 'single';
     menuTarget.value = s;
   } else {
@@ -151,10 +165,10 @@ function onMenuAction(action: SessionAdminMenuAction): void {  if (menuMode.valu
       startRename(target);
       break;
     case 'fork':
-      void client.forkSession(target.id);
+      void forkSession(target.id);
       break;
     case 'export':
-      void client.exportSession(target.id);
+      void exportSession(target.id);
       break;
     case 'archive':
       emit('archiveSessions', [target.id]);
@@ -202,7 +216,7 @@ function onMenuAction(action: SessionAdminMenuAction): void {  if (menuMode.valu
                 v-if="allMatching"
                 class="sa-batch-link"
                 type="button"
-                @click="client.clearSessionAdminSelection()"
+                @click="clearSelection()"
               >
                 {{ t('admin.clearSelection') }}
               </button>
@@ -211,7 +225,7 @@ function onMenuAction(action: SessionAdminMenuAction): void {  if (menuMode.valu
                 class="sa-batch-link"
                 type="button"
                 :disabled="materializingAll"
-                @click="client.selectSessionAdminAllMatching()"
+                @click="selectAllMatching()"
               >
                 {{
                   materializingAll
@@ -258,7 +272,7 @@ function onMenuAction(action: SessionAdminMenuAction): void {  if (menuMode.valu
             <Checkbox
               :model-value="selectedIds.has(s.id)"
               :label="s.id"
-              @update:model-value="client.toggleSessionAdminSelection(s.id, s.archived)"
+              @update:model-value="toggleSelection(s.id, s.archived)"
             />
           </td>
           <td>

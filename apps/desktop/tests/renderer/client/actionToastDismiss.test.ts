@@ -46,7 +46,7 @@ async function freshFacade() {
   const { dismissToastByKey, onToast } = await import('../../../src/renderer/client/client/toast');
   const events: ToastEvent[] = [];
   const off = onToast((event) => events.push(event));
-  return { client: useKimiWebClient(), dismissToastByKey, events, off };
+  return { client: useKimiWebClient(), hooks: await import('../../../src/renderer/client/composables'), dismissToastByKey, events, off };
 }
 
 describe('action toast dismissal', () => {
@@ -57,9 +57,9 @@ describe('action toast dismissal', () => {
       failed: number;
     }) => void;
     clientApiMock.restoreSessions = vi.fn(() => new Promise((resolve) => { finishRestore = resolve; }));
-    const { client, dismissToastByKey, events, off } = await freshFacade();
+    const { hooks, dismissToastByKey, events, off } = await freshFacade();
 
-    client.showActionToast({
+    hooks.useSessionToasts().showActionToast({
       kind: 'adminBatch',
       plan: { direction: 'archive', ids: ['s1'], succeeded: 1, failed: 0 },
     });
@@ -76,9 +76,9 @@ describe('action toast dismissal', () => {
   it('does not show reopen undo feedback after its toast is dismissed', async () => {
     let finishArchive!: () => void;
     clientApiMock.archiveSession = vi.fn(() => new Promise<void>((resolve) => { finishArchive = resolve; }));
-    const { client, dismissToastByKey, events, off } = await freshFacade();
+    const { hooks, dismissToastByKey, events, off } = await freshFacade();
 
-    client.showActionToast({ kind: 'archive', id: 's1', reopen: true });
+    hooks.useSessionToasts().showActionToast({ kind: 'archive', id: 's1', reopen: true });
     const action = events.find((event) => event.type === 'show');
     const body = action!.options!.body as unknown as () => Array<{ props: { onClick: () => void } }>;
     body()[0]!.props.onClick();

@@ -11,6 +11,16 @@ const clientState = vi.hoisted(() => ({
   searchFiles: null as null | ((query: string) => Promise<unknown[]>),
 }));
 
+vi.mock('../../../src/renderer/client/composables/useSessionMentionSearch', async () => {
+  const vue = await import('vue');
+  return {
+    useSessionMentionSearch: () => ({
+      sessionMentionsAvailable: vue.ref(false),
+      sessionMentionCandidates: vue.ref([]),
+      searchSessionMentions: vi.fn(async () => []),
+    }),
+  };
+});
 vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const vue = await import('vue');
@@ -28,8 +38,6 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
       isStartingFirstPrompt: vue.ref(false),
       inFlight: vue.ref(false),
       queued: vue.ref([]),
-      sessionMentionCandidates: vue.ref([]),
-      searchSessionMentions: vi.fn(async () => []),
       uploadImage: vi.fn(),
       status: vue.ref({}),
       thinking: vue.ref('high'),

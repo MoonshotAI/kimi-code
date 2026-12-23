@@ -3,13 +3,14 @@ import { useI18n } from 'vue-i18n';
 import { Icon, Tooltip } from '../../ui';
 import type { Session } from '../../core/client/types';
 import { useKimiWebClient } from '../../client/client';
-import { useWorkspaceViews } from '../../client/composables';
+import { useWorkspaceViews, useSessionAdmin } from '../../client/composables';
 
 defineProps<{
   sessions: Session[];
 }>();
 
 const client = useKimiWebClient();
+const { openSessionAdmin: openWorkspaceSessionAdmin } = useSessionAdmin();
 const { activeWorkspaceId } = useWorkspaceViews();
 
 const { t } = useI18n();
@@ -19,7 +20,7 @@ function selectSession(id: string): void {
 }
 
 function openSessionAdmin(): void {
-  client.openSessionAdmin(activeWorkspaceId.value ?? undefined);
+  openWorkspaceSessionAdmin(activeWorkspaceId.value ?? undefined);
 }
 </script>
 

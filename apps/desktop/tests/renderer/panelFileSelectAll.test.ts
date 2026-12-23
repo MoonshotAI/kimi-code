@@ -21,7 +21,7 @@ import turnFailedCardSource from '../../src/renderer/features/chat/TurnFailedCar
 import workingIndicatorSource from '../../src/renderer/features/chat/WorkingIndicator.vue?raw';
 
 const mocks = vi.hoisted(() => ({
-  client: null as unknown,
+  client: {} as Record<string, unknown>,
 }));
 
 let apple = false;
@@ -82,6 +82,7 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => ({
     rejectTrust: vi.fn(),
     gateSubmitForTrust: () => true,
   }),
+  useSidebarSessionLists: () => ({ recentSessionsForWorkspace: mocks.client.recentSessionsForWorkspace }),
 }));
 
 interface ConversationPaneExposed {

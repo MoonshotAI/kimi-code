@@ -10,7 +10,8 @@ import { isMacosDesktop, sessionLinksSupported } from '../../core/lib';
 import { OpenInMenu } from '../../features';
 import { track } from '../../client/contracts';
 import { useKimiWebClient } from '../../client/client';
-import { useSessionViews, useWorkspaceViews } from '../../client/composables';
+import { useSessionViews, useWorkspaceViews, useSessionActions, useSessionToasts } from '../../client/composables';
+import { sessionListStore } from '../../client/stores';
 import { Icon, IconButton, isImeKeyEvent, Kbd, Menu, MenuItem, placeAnchoredMenu, Tooltip } from '../../ui';
 import { resolvedBindingKeys } from '../../composables/useShortcuts';
 import ViewToggles from './ViewToggles.vue';
@@ -21,6 +22,9 @@ const { sidebarTabs } = useSidebarTabs();
 const sessionLinkCopyable = sessionLinksSupported();
 
 const client = useKimiWebClient();
+const { forkSession: forkSessionById, reloadSession: reloadSessionById } = useSessionActions();
+const { renameSession } = sessionListStore();
+const { archiveSessionWithToast, restoreSessionWithToast, exportSessionWithToast } = useSessionToasts();
 
 const props = withDefaults(defineProps<{
   sessionInfoEnabled?: boolean;
@@ -43,8 +47,11 @@ const emit = defineEmits<{
 const sessionId = computed(() => client.activeSessionId.value);
 const { visibleWorkspace, activePanelRoot: panelRoot, isLocalWorkspace } = useWorkspaceViews();
 const workspaceName = computed(() => visibleWorkspace.value?.name);
-const { activeSessionTitle: sessionTitle, activeSessionPinned: pinned } = useSessionViews();
-const archived = client.activeSessionArchived;
+const {
+  activeSessionTitle: sessionTitle,
+  activeSessionPinned: pinned,
+  activeSessionArchived: archived,
+} = useSessionViews();
 const sessionInfoTooltip = computed(() =>
   props.sessionInfoEnabled ? t('header.hideSessionInfo') : t('header.showSessionInfo'),
 );
@@ -256,7 +263,7 @@ async function startRename(): Promise<void> {
 function commitRename(): void {
   const newTitle = renameValue.value.trim();
   if (newTitle && sessionId.value && newTitle !== sessionTitle.value.trim()) {
-    void client.renameSession(sessionId.value, newTitle);
+    void renameSession(sessionId.value, newTitle);
   }
   renaming.value = false;
 }
@@ -280,35 +287,35 @@ function forkSession(): void {
   if (!sessionId.value) return;
   track('session_menu_action', { action: 'fork' });
   closeMenu();
-  void client.forkSession(sessionId.value);
+  void forkSessionById(sessionId.value);
 }
 
 function exportSession(): void {
   if (!sessionId.value) return;
   track('session_menu_action', { action: 'export' });
   closeMenu();
-  void client.exportSessionWithToast(sessionId.value);
+  void exportSessionWithToast(sessionId.value);
 }
 
 function reloadSession(): void {
   if (!sessionId.value) return;
   track('session_menu_action', { action: 'reload' });
   closeMenu();
-  void client.reloadSession(sessionId.value);
+  void reloadSessionById(sessionId.value);
 }
 
 function startArchive(): void {
   if (!sessionId.value) return;
   track('session_menu_action', { action: 'archive' });
   closeMenu();
-  void client.archiveSessionWithToast(sessionId.value);
+  void archiveSessionWithToast(sessionId.value);
 }
 
 function startRestore(): void {
   if (!sessionId.value) return;
   track('session_menu_action', { action: 'restore' });
   closeMenu();
-  void client.restoreSessionWithToast(sessionId.value);
+  void restoreSessionWithToast(sessionId.value);
 }
 
 const isDev = import.meta.env.DEV;

@@ -152,6 +152,7 @@ describe('sessionRowRefresh on activity moments', () => {
     const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
     startKimiClient();
     const client = useKimiWebClient();
+    const hooks = await import('../../../src/renderer/client/composables');
     await client.load();
     await client.selectSession('s_1');
     handlersRef.handlers?.onEvent(
@@ -168,7 +169,7 @@ describe('sessionRowRefresh on activity moments', () => {
     await flush();
 
     expect(getSession).toHaveBeenCalledWith('s_1');
-    expect(client.sessions.value.map((s) => s.id)[0]).toBe('s_1');
+    expect(hooks.useSessionViews().sessions.value.map((s) => s.id)[0]).toBe('s_1');
   });
 
 
@@ -193,11 +194,12 @@ describe('sessionRowRefresh on activity moments', () => {
     const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
     startKimiClient();
     const client = useKimiWebClient();
+    const hooks = await import('../../../src/renderer/client/composables');
     await client.load();
     await client.selectSession('live-x');
     await flush();
     getSession.mockClear();
-    expect(client.sessions.value.map((s) => s.id)[0]).toBe('other');
+    expect(hooks.useSessionViews().sessions.value.map((s) => s.id)[0]).toBe('other');
 
     serverUpdatedAt = '2026-06-02T00:00:00.000Z';
     handlersRef.handlers?.onEvent(
@@ -216,7 +218,7 @@ describe('sessionRowRefresh on activity moments', () => {
       { sessionId: 'live-x' },
     );
     await vi.waitFor(() => expect(getSession).toHaveBeenCalledWith('live-x'));
-    await vi.waitFor(() => expect(client.sessions.value.map((s) => s.id)[0]).toBe('live-x'));
+    await vi.waitFor(() => expect(hooks.useSessionViews().sessions.value.map((s) => s.id)[0]).toBe('live-x'));
   });
 
   it('a new running turn re-pulls the row at turn start, not only at turn end', async () => {
@@ -240,11 +242,12 @@ describe('sessionRowRefresh on activity moments', () => {
     const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
     startKimiClient();
     const client = useKimiWebClient();
+    const hooks = await import('../../../src/renderer/client/composables');
     await client.load();
     await client.selectSession('live-start');
     await flush();
     getSession.mockClear();
-    expect(client.sessions.value.map((s) => s.id)[0]).toBe('other');
+    expect(hooks.useSessionViews().sessions.value.map((s) => s.id)[0]).toBe('other');
 
     serverUpdatedAt = '2026-06-02T00:00:00.000Z';
     handlersRef.handlers?.onConversation?.('live-start', 'main', { type: 'turns', turns: [], has_more: false });
@@ -254,7 +257,7 @@ describe('sessionRowRefresh on activity moments', () => {
     });
 
     await vi.waitFor(() => expect(getSession).toHaveBeenCalledWith('live-start'));
-    await vi.waitFor(() => expect(client.sessions.value.map((s) => s.id)[0]).toBe('live-start'));
+    await vi.waitFor(() => expect(hooks.useSessionViews().sessions.value.map((s) => s.id)[0]).toBe('live-start'));
   });
   it('keeps a title and last prompt that arrive while the turn-end re-pull is in flight', async () => {
     vi.resetModules();

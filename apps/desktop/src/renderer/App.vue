@@ -55,7 +55,7 @@ import MobileSettingsSheet from './components/mobile/MobileSettingsSheet.vue';
 import OnboardingWizard from './components/onboarding/OnboardingWizard.vue';
 import { GlobalLoading } from './features';
 import { getDeviceApi, useKimiWebClient, promptAttachmentToTurnAttachment, turnFileContentFetcher } from './client/client';
-import { approvalsStore, sessionShellStore, sessionViewsStore, workspacesStore, modelsStore, notificationsStore, authStore, sessionsStore, warningsStore, filesStore, permissionsStore, enableSessionRating, modelSwitchConfirmStore, effortSwitchStore, hostsStore, uiPreferencesStore } from './client/stores';
+import { approvalsStore, sessionShellStore, sessionViewsStore, workspacesStore, modelsStore, notificationsStore, authStore, sessionsStore, warningsStore, filesStore, permissionsStore, enableSessionRating, modelSwitchConfirmStore, effortSwitchStore, hostsStore, uiPreferencesStore, sessionListStore } from './client/stores';
 import { FetchTurnFileContentKey, InsertPathMentionKey, ModelDisplayKey, OpenWithDefaultAppKey, ResolveSwarmMembersKey, RevealInFolderKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey } from './client/contracts';
 import { OpenFileLinkKey, OpenHtmlFileInPanelKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenPluginLinkKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, ResolveImageKey } from './core/contracts';
 import {
@@ -69,7 +69,7 @@ import {
   useUiPlugins,
 } from './client/plugins';
 import { getKimiWebApi } from './api';
-import { useAccount, useConfirmDialog, useExtensionsNavigation, useSelectionQuoteBubble, useUpdateStatus } from './client/composables';
+import { useAccount, useConfirmDialog, useExtensionsNavigation, useSelectionQuoteBubble, useUpdateStatus, useSidebarSessionLists, useSessionToasts, useFlatSessions, useSessionActions } from './client/composables';
 import { runComposerMenuEdit } from './editor/runtime';
 import { startMentionTooltip } from './editor/transcript';
 import type { AttachmentEntry } from './editor/features/attachment';
@@ -174,6 +174,13 @@ let offAuthRequired: (() => void) | null = null;
 
 useMenuDragRegions();
 const client = useKimiWebClient();
+const { flatSessions, flatSessionsHasMore, loadMoreFlatSessions } = useSidebarSessionLists();
+const { flatSessionsLoadingMore } = storeToRefs(sessionListStore());
+const { renameSession, regenerateSessionTitle, loadMoreSessions } = sessionListStore();
+const { archiveSessionWithToast, deleteSessionWithToast, showActionToast, exportSessionWithToast } = useSessionToasts();
+const { ensureFlatSessions } = useFlatSessions();
+const { unreadBySession } = storeToRefs(sessionViewsStore());
+const { forkSession, reloadSession } = useSessionActions();
 const {
   activeWorkspaceId,
   visibleWorkspace,
@@ -272,6 +279,8 @@ const {
   attentionByWorkspace,
   activeLastTurnReason,
   activeSessionTitle,
+  sessions: allSessions,
+  activeSessionArchived,
 } = useSessionViews();
 const { togglePinSession, togglePinWorkspace } = usePinnedOrdering();
 const { models, activeModels } = storeToRefs(modelsStore());
@@ -303,21 +312,11 @@ const {
   serverVersion,
   colorScheme,
   fontScale,
-  flatSessions,
-  flatSessionsHasMore,
-  flatSessionsLoadingMore,
   setThinking,
   togglePlanMode,
   toggleGoalMode,
   toggleSwarmMode,
   setPermission,
-  renameSession,
-  regenerateSessionTitle,
-  archiveSessionWithToast,
-  deleteSessionWithToast,
-  loadMoreSessions,
-  ensureFlatSessions,
-  loadMoreFlatSessions,
   getUsage,
 } = client;
 const { openWorkspaceDraft, openNewSessionDraft, openMostRecentWorkspaceByRoot } = useWorkspaceNavigation();
@@ -416,16 +415,16 @@ function togglePinFromHeader(id: string): void {
 }
 
 function toggleSessionUnread(id: string): void {
-  if (client.unreadBySession.value[id]) sessionViewsStore().clearUnread(id);
+  if (unreadBySession.value[id]) sessionViewsStore().clearUnread(id);
   else sessionViewsStore().markManualUnread(id);
 }
 
   const activeDisplayStatus = computed<SessionDisplayStatus>(() => {
   const id = client.activeSessionId.value;
-  const session = client.sessions.value.find((s) => s.id === id);
+  const session = allSessions.value.find((s) => s.id === id);
   return sessionDisplayStatus({
     busy: session?.busy ?? false,
-    unread: client.unreadBySession.value[id ?? ''] ?? false,
+    unread: unreadBySession.value[id ?? ''] ?? false,
     questionCount: client.questions.value.length,
     approvalCount: client.pendingApprovals.value.length,
     pendingInteraction: session?.pendingInteraction,
@@ -781,7 +780,7 @@ function runShortcutAction(id: AppActionId, source: 'shortcut' | 'menu' | 'butto
       break;
     case 'archiveSession': {
       const sid = client.activeSessionId.value;
-      if (sid && !client.activeSessionArchived.value) void client.archiveSessionWithToast(sid);
+      if (sid && !activeSessionArchived.value) void archiveSessionWithToast(sid);
       break;
     }
     case 'toggleSideChat':
@@ -1027,7 +1026,7 @@ function browserAutomationUiState(sessionId: string, mainTurnNumber?: number): B
     ...(controller === undefined ? {} : { controlledController: controller }),
     turnId: execution.turnId,
     tabs: tabs.map(tab => ({ tabId: tab.id, browserId: (tab.payload as BrowserTabPayload).browserId })),
-    workspaceRoot: client.sessions.value.find(session => session.id === sessionId)?.cwd ?? null,
+    workspaceRoot: allSessions.value.find(session => session.id === sessionId)?.cwd ?? null,
     permissionMode: permissionsStore().forSession(sessionId) ?? 'manual',
   };
 }
@@ -2059,14 +2058,14 @@ function onAttachmentOpen(target: { url: string; fileId?: string; name: string; 
   if (fileId === undefined) return;
   void openFileAttachment(getKimiWebApi(), fileId, target.name, target.mediaType).then((result) => {
     if (result !== 'unsupported') return;
-    client.showActionToast({ kind: 'attachmentOpen', name: target.name || fileId });
+    showActionToast({ kind: 'attachmentOpen', name: target.name || fileId });
   });
 }
 
 const { sessionAdminBatchRunning, runSessionAdminBatch } = useSessionAdminBatch();
 
 async function confirmDeleteWorkspace(id: string): Promise<void> {
-  const sessionIds = client.sessions.value
+  const sessionIds = allSessions.value
     .filter((s) => workspaces.sessionBelongsToWorkspace(s, id))
     .map((s) => s.id);
   const confirmed = await confirm({
@@ -2197,7 +2196,7 @@ let lastConsumedScreenshotCaptureId: string | undefined;
 const pendingScreenshotInserts = ref<Array<{ file: File; comment: string; sessionId: string | undefined }>>([]);
 
 watch(
-  () => [client.activeSessionId.value, conversationPaneRef.value?.hasInsertableComposer() ?? false, client.sessions.value.map((session) => session.id).join('\n')] as const,
+  () => [client.activeSessionId.value, conversationPaneRef.value?.hasInsertableComposer() ?? false, allSessions.value.map((session) => session.id).join('\n')] as const,
   ([sid, ready, sessionIds]) => {
     if (pendingScreenshotInserts.value.length === 0) return;
     const known = new Set(sessionIds.split('\n').filter(Boolean));
@@ -2537,14 +2536,14 @@ async function handleCommand(payload: { cmd: string; attachments: PromptAttachme
       handleCreateSession();
       break;
     case '/fork':
-      void client.forkSession();
+      void forkSession();
       break;
     case '/reload':
       track('session_menu_action', { action: 'reload' });
-      void client.reloadSession();
+      void reloadSession();
       break;
     case '/export':
-      void client.exportSessionWithToast();
+      void exportSessionWithToast();
       break;
     case '/undo':
       void client.undo();
@@ -3009,7 +3008,7 @@ function openPr(url: string): void {
       :active-id="activeSessionId"
       :main-view="mainView"
       :attention-by-session="attentionBySession"
-      :unread-by-session="client.unreadBySession.value"
+      :unread-by-session="unreadBySession"
       :pinned-ids="pinnedSessionIds"
       :status="status"
       :session-title="activeSessionTitle"
@@ -3038,7 +3037,7 @@ function openPr(url: string): void {
       @toggle-pin="togglePinFromHeader($event)"
       @toggle-pin-workspace="togglePinWorkspace"
       @toggle-unread="toggleSessionUnread"
-      @fork="void client.forkSession()"
+      @fork="void forkSession()"
       @open-side-chat="toggleBtwPanel"
     />
 

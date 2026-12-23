@@ -33,7 +33,7 @@ import { useKimiConnection } from '../composables/useKimiConnection';
 import { useSessionActivity } from '../composables/useSessionActivity';
 import { useChatGate, useModelProvider } from '../composables/useModelProvider';
 import { useConversationStatus } from '../composables/useConversationStatus';
-import { useSessionRoute, useSessionSelection } from '../composables/useSessionSelection';
+import { useSessionSelection } from '../composables/useSessionSelection';
 import { useSideChat } from '../composables/useSideChat';
 import { useTaskViews } from '../composables/useTaskViews';
 import { usePromptPipeline } from '../composables/usePromptPipeline';
@@ -45,11 +45,7 @@ import { useMainAgentState } from '../composables/useMainAgentState';
 import { useWorkspaceFiles } from '../composables/useWorkspaceFiles';
 import { useWorkspaceLoader } from '../composables/useWorkspaceLoader';
 import { useWorkspaceViews } from '../composables/useWorkspaceViews';
-import { useFlatSessions } from '../composables/useFlatSessions';
 import { useWorkspaceRecency } from '../composables/useWorkspaceRecency';
-import { useSessionViews } from '../composables/useSessionViews';
-import { useSidebarSessionLists } from '../composables/useSidebarSessionLists';
-import { useSessionMentionSearch } from '../composables/useSessionMentionSearch';
 import { usePageEvents } from '../composables/usePageEvents';
 import { useOnboarding } from '../composables/useOnboarding';
 import { useDocumentBaseTitle } from '../composables/useDocumentBaseTitle';
@@ -62,7 +58,6 @@ import { useStoreHooks } from '../composables/useStoreHooks';
 import { usePermissionDefaults } from '../composables/usePermissionDefaults';
 import { sessionsStore } from '../stores/sessions';
 import { sessionListStore } from '../stores/sessionList';
-import { workspacesStore } from '../stores/workspaces';
 import { approvalsStore } from '../stores/approvals';
 import { modelsStore } from '../stores/models';
 import { modeStore } from '../stores/mode';
@@ -77,7 +72,7 @@ import { promptStore } from '../stores/prompt';
 import { connectionStore } from '../stores/connection';
 import { sessionRuntimeStore } from '../stores/sessionRuntime';
 import { sessionShellStore } from '../stores/sessionShell';
-import { formatTime, sessionViewsStore } from '../stores/sessionViews';
+import { sessionViewsStore } from '../stores/sessionViews';
 
 const MAIN_AGENT_ID = 'main';
 
@@ -105,7 +100,6 @@ import type {
   ConnectionState,
   PermissionMode,
   QueuedPromptView,
-  Session,
   TodoView,
   UIQuestion,
 } from '../../core/client/types';
@@ -171,9 +165,7 @@ const { observeSessionMoves, resolveImageUrl } = useWorkspaceFiles();
 const { observeUnseenWorkspaces } = useWorkspaceLoader();
 const { activeWorkspaceId } = useWorkspaceViews();
 const { observeWorkspaceRecency, observeWorkspaceOrder } = useWorkspaceRecency();
-const { isMainTurnActive } = useSessionViews();
 const { observeSessionWorktrees } = useSessionWorktreeSync();
-const { ensureFlatSessions } = useFlatSessions();
 
 const connectIssue = computed<ConnectIssue | null>(() => authStore().connectIssue);
 
@@ -235,24 +227,6 @@ function toUiQuestion(q: AppQuestionRequest): UIQuestion {
     })),
   };
 }
-
-const sessions = computed<Session[]>(() => {
-  const _trackedClock = sessionViewsStore().sessionTimeClock;
-  return sessionsStore().sessions
-    .toSorted((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
-    .map((s) => ({
-      id: s.id,
-      title: s.title,
-      time: formatTime(t, s.updatedAt),
-      busy: isMainTurnActive(s.id, s.mainTurnActive),
-      pendingInteraction: s.pendingInteraction,
-      lastTurnReason: s.lastTurnReason,
-      updatedAt: s.updatedAt,
-      archived: s.archived,
-      workspaceId: workspaceIdForSession(s),
-      cwd: s.cwd,
-    }));
-});
 
 const activeSessionId = computed<string>(() => sessionsStore().activeSessionId ?? '');
 
@@ -408,7 +382,6 @@ const queued = computed<QueuedPromptView[]>(() => {
   return [...local, ...mirrored];
 });
 
-
 const questions = computed<UIQuestion[]>(() => {
   const sid = sessionsStore().activeSessionId;
   if (!sid) return [];
@@ -446,19 +419,7 @@ const switchingWorkspaceKey = computed<string | null>(() => authStore().switchin
 const businessMembershipRevokedOpen = computed<boolean>(() => authStore().businessMembershipRevokedOpen);
 const config = computed<AppConfig | null>(() => configStore().config);
 
-const {
-  sessionMentionsAvailable,
-  sessionMentionCandidates,
-  searchSessionMentions,
-  sessionLinkTitle,
-  loadSessionLinkTitle,
-} = useSessionMentionSearch();
-
 const { observeActiveWorkspace } = useWorkspaceTrustState();
-
-function workspaceIdForSession(s: { workspaceId?: string; cwd: string }): string {
-  return workspacesStore().workspaceIdForSession(s);
-}
 
 const { observeDaemonPermissionDefault } = usePermissionDefaults();
 
@@ -468,32 +429,7 @@ observeWorkspaceOrder();
 
 observeActiveWorkspace();
 
-const unreadBySession = computed<Record<string, boolean>>(
-  () => sessionViewsStore().unreadBySession,
-);
-
-const {
-  recentSessionsForWorkspace,
-  flatSessions,
-  flatSessionsHasMore,
-  loadMoreFlatSessions,
-  sidebarFlatSessions,
-  sidebarFlatSessionsHasMore,
-  ensureSidebarFlatSessions,
-  loadMoreSidebarFlatSessions,
-  doneSessions,
-  doneSessionsHasMore,
-  loadMoreDoneSessions,
-} = useSidebarSessionLists();
-
-const activeSessionArchived = computed<boolean>(() => {
-  const id = sessionsStore().activeSessionId;
-  if (!id) return false;
-  return sessionsStore().sessions.find((s) => s.id === id)?.archived === true;
-});
-
 const { selectSession, openSessionLink } = useSessionSelection();
-const { openSessionAdmin, closeSessionAdmin } = useSessionRoute();
 
 const promptPipeline = usePromptPipeline();
 
@@ -515,18 +451,11 @@ const { installStoreHooks } = useStoreHooks();
 
 const { createGoal, controlGoal, editGoalObjective } = useGoalActions({ t, promptPipeline });
 
-const { observeSessionAdminSeeding, ...sessionAdmin } = useSessionAdmin();
+const { observeSessionAdminSeeding } = useSessionAdmin();
 
 observeSessionAdminSeeding();
 
-const {
-  showActionToast,
-  archiveSessionWithToast,
-  deleteSessionWithToast,
-  restoreSessionWithToast,
-  exportSessionWithToast,
-  observeActionToastDismiss,
-} = useSessionToasts();
+const { observeActionToastDismiss } = useSessionToasts();
 
 observeActionToastDismiss();
 
@@ -565,28 +494,11 @@ export function useKimiWebClient() {
   if (stopKimiClient === null) throw new Error('Call startKimiClient() before useKimiWebClient().');
 
   return {
-    sessions,
     activeSessionId,
 
-    sessionMentionsAvailable,
-    sessionMentionCandidates,
-    searchSessionMentions,
-    sessionLinkTitle,
-    loadSessionLinkTitle,
-    flatSessions,
-    flatSessionsHasMore,
-    flatSessionsLoadingMore: computed(() => sessionListStore().flatSessionsLoadingMore),
-    sidebarFlatSessions,
-    sidebarFlatSessionsHasMore,
-    doneSessions,
-    doneSessionsHasMore,
-    doneSessionsLoadingMore: computed(() => sessionListStore().doneSessionsLoadingMore),
-    activeSessionArchived,
-    recentSessionsForWorkspace,
     draftEntry: computed(() => promptStore().draftEntry),
     draftEntryNonce: computed(() => promptStore().draftEntryNonce),
     mainView: computed(() => sessionShellStore().mainView),
-    unreadBySession,
 
     turns,
     activeModelContext,
@@ -676,56 +588,12 @@ export function useKimiWebClient() {
     load,
     selectSession,
     openSessionLink,
-    openSessionAdmin: (workspaceId?: string) => {
-      if (workspaceId !== undefined) {
-        sessionAdmin.applyFilters({
-          workspaceIds: [workspaceId],
-          status: 'all',
-          updatedFrom: '',
-          updatedTo: '',
-        });
-      }
-      openSessionAdmin();
-    },
-    closeSessionAdmin,
 
-    sessionAdminItems: computed(() => sessionAdmin.state.items),
-    sessionAdminTotal: computed(() => sessionAdmin.state.total),
-    sessionAdminLoading: computed(() => sessionAdmin.state.loading),
-    sessionAdminFilters: computed(() => sessionAdmin.state.filters),
-    sessionAdminPage: computed(() => sessionAdmin.state.page),
-    sessionAdminPageSize: computed(() => sessionAdmin.state.pageSize),
-    refreshSessionAdminSessions: sessionAdmin.refresh,
-    applySessionAdminFilters: sessionAdmin.applyFilters,
-    setSessionAdminPage: sessionAdmin.setPage,
-    setSessionAdminPageSize: sessionAdmin.setPageSize,
-
-    sessionAdminSelectedIds: computed(() => sessionAdmin.state.selectedIds),
-    sessionAdminSelectedCount: computed(() => sessionAdmin.state.selectedIds.size),
-    sessionAdminOpenSelectedIds: computed(() => sessionAdmin.selectedIdsByArchived(false)),
-    sessionAdminDoneSelectedIds: computed(() => sessionAdmin.selectedIdsByArchived(true)),
-    toggleSessionAdminSelection: sessionAdmin.toggleSelection,
-    toggleSessionAdminPageSelection: sessionAdmin.togglePageSelection,
-    setSessionAdminSelection: sessionAdmin.setSelection,
-    clearSessionAdminSelection: sessionAdmin.clearSelection,
-    selectSessionAdminAllMatching: sessionAdmin.selectAllMatching,
-    sessionAdminAllMatching: computed(() => sessionAdmin.state.allMatching),
-    sessionAdminMaterializingAll: computed(() => sessionAdmin.state.materializingAll),
-    archiveSessions: sessionAdmin.archiveSessions,
-    restoreSessions: sessionAdmin.restoreSessions,
     loadOlderMessages: async (sessionId: string): Promise<void> => {
       const entry = mainConversationOf(sessionId);
       if (entry !== undefined) await mainConversations.loadOlder(entry);
     },
 
-    loadMoreSessions: sessionListStore().loadMoreSessions,
-    loadAllSessions: sessionListStore().loadAllSessions,
-    ensureFlatSessions,
-    ensureSidebarFlatSessions,
-    loadMoreFlatSessions,
-    loadMoreSidebarFlatSessions,
-    ensureDoneSessions: sessionListStore().ensureDoneSessions,
-    loadMoreDoneSessions,
     createPromptEnvelope: promptPipeline.createPromptEnvelope,
     startSessionAndSendPrompt: promptPipeline.startSessionAndSendPrompt,
     startSessionAndActivateSkill: promptPipeline.startSessionAndActivateSkill,
@@ -773,24 +641,11 @@ export function useKimiWebClient() {
     controlGoal,
     editGoalObjective,
     enqueue: promptPipeline.enqueue,
-    renameSession: sessionListStore().renameSession,
-    regenerateSessionTitle: sessionListStore().regenerateSessionTitle,
     archiveSession: sessionListStore().archiveSession,
-    exportSession: sessionActions.exportSession,
-    restoreSession: sessionListStore().restoreSession,
-    showActionToast,
-    archiveSessionWithToast,
-    deleteSessionWithToast,
-    restoreSessionWithToast,
-    exportSessionWithToast,
-    loadArchivedSessions: sessionListStore().loadArchivedSessions,
-    isSessionDeleted: sessionListStore().hasDeletedTombstone,
     compact: sessionActions.compact,
     pendingCompaction,
     cancelScheduledCompaction: promptPipeline.cancelScheduledCompaction,
-    forkSession: sessionActions.forkSession,
     undo: sessionActions.undo,
-    reloadSession: sessionActions.reloadSession,
 
     unqueue: promptPipeline.unqueue,
     reorderQueue: promptPipeline.reorderQueue,

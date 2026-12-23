@@ -8,6 +8,13 @@ const clientState = vi.hoisted(() => ({
   skills: null as null | Ref<AppSkill[]>,
 }));
 
+vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables')>()),
+    useSessionMentionSearch: () => ({ sessionMentionCandidates: vue.ref([]), searchSessionMentions: vi.fn(async () => []) }),
+  };
+});
 vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const vue = await import('vue');
@@ -37,8 +44,6 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
       recentModelIds: vue.ref([]),
       skills: clientState.skills!,
       skillsLoaded: vue.ref(true),
-      sessionMentionCandidates: vue.ref([]),
-      searchSessionMentions: vi.fn(async () => []),
       chatGateVerdict: vue.ref(null),
       experimentalFlags: vue.ref({}),
       promptPrediction: vue.ref(null),

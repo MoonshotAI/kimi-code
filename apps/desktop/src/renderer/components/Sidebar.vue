@@ -31,9 +31,9 @@ import { useSessionMentions, useSidebarTabs } from '../core/composables';
 import { resolvedBindingKeys, shortcutTooltip } from '../composables/useShortcuts';
 import { canOpenDirectoryInNative, openDirectoryInNative } from '../lib/nativeOpenIn';
 import { useKimiWebClient } from '../client/client';
-import { useExtensionsNavigation, useSessionViews, useWorkspaceViews } from '../client/composables';
+import { useExtensionsNavigation, useSessionViews, useWorkspaceViews, useSidebarSessionLists } from '../client/composables';
 import { useUiPlugins, type UiPluginPageEntry } from '../client/plugins';
-import { sessionViewsStore, sessionsStore, workspacesStore } from '../client/stores';
+import { sessionViewsStore, sessionsStore, workspacesStore, sessionListStore } from '../client/stores';
 import { track } from '../client/contracts';
 import type { SessionCreatedSource } from '../../shared/track-events';
 import { Icon, IconButton, Kbd, Menu, MenuItem, Pill, SegmentedControl } from '../ui';
@@ -98,6 +98,8 @@ const emit = defineEmits<{
 }>();
 
 const client = useKimiWebClient();
+const { flatSessions, doneSessions } = useSidebarSessionLists();
+const { loadAllSessions, ensureDoneSessions } = sessionListStore();
 const sessionViews = sessionViewsStore();
 const workspaces = workspacesStore();
 const sessionStore = sessionsStore();
@@ -133,8 +135,6 @@ const {
 const unreadBySession = computed(() => sessionViews.unreadBySession);
 const { activeWorkspaceId } = useWorkspaceViews();
 const activeId = computed(() => sessionStore.activeSessionId ?? '');
-const flatSessions = client.flatSessions;
-const doneSessions = client.doneSessions;
 const backend = client.backend;
 
 const panelRef = ref<InstanceType<typeof SessionListPanel> | null>(null);
@@ -146,7 +146,7 @@ const settingsTooltip = computed(() => shortcutTooltip(t('settings.title'), 'ope
 const collapseTooltip = computed(() => shortcutTooltip(t('sidebar.collapseSidebar'), 'toggleSidebar'));
 
 function openSearch(): void {
-  void client.loadAllSessions();
+  void loadAllSessions();
   showSearch.value = true;
 }
 
@@ -239,7 +239,7 @@ const statusTabOptions = computed(() => [
 function setStatusTab(tab: string): void {
   if (!sidebarTabs.value) return;
   statusTab.value = tab as 'open' | 'done' | 'workspaces';
-  if (tab === 'done') void client.ensureDoneSessions();
+  if (tab === 'done') void ensureDoneSessions();
 }
 
 function selectSibling(delta: 1 | -1): void {

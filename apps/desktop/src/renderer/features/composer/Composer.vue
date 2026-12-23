@@ -85,7 +85,7 @@ import {
   resolveEffortDescription,
   thinkingLevelForModelSwitch,
 } from '../../core/lib';
-import { openAgentSettings, openHostSettings, useInlineSlashTrigger, useInputHistory, useIsMobile, useRunningSendMode, useSlashMenu, useWorkspaceFiles, useWorkspaceViews } from '../../client/composables';
+import { openAgentSettings, openHostSettings, useInlineSlashTrigger, useInputHistory, useIsMobile, useRunningSendMode, useSlashMenu, useWorkspaceFiles, useWorkspaceViews, useSessionMentionSearch } from '../../client/composables';
 import { useMentionMenu, type MentionEntry } from '../../client/composables';
 import { useUiPlugins } from '../../client/plugins';
 import { useComposerDraft } from '../../client/composables';
@@ -188,6 +188,13 @@ const composerStatusNote = computed(() => props.sessionSubmitBlockedReason ?? pr
 const { t, locale } = useI18n();
 const providerCatalog = modelsStore();
 const client = useKimiWebClient();
+const {
+  sessionMentionsAvailable,
+  sessionMentionCandidates,
+  searchSessionMentions,
+  sessionLinkTitle,
+  loadSessionLinkTitle,
+} = useSessionMentionSearch();
 const { activeWorkspaceId, visibleWorkspace } = useWorkspaceViews();
 
 const sessionId = client.activeSessionId;
@@ -702,9 +709,9 @@ onMounted(() => {
     pastedTextMeta: (lineCount) => t('composer.pastedTextLines', { n: lineCount }, lineCount),
     resolveLinkTitle: resolveComposerLinkTitle,
     sessionLinks: {
-      enabled: () => client.sessionMentionsAvailable.value,
-      title: client.sessionLinkTitle,
-      loadTitle: client.loadSessionLinkTitle,
+      enabled: () => sessionMentionsAvailable.value,
+      title: sessionLinkTitle,
+      loadTitle: loadSessionLinkTitle,
     },
     recognizeSlashCommands: !isSideChat.value,
     slashCommands: highlightCommands.value,
@@ -1079,8 +1086,8 @@ const {
   editorRef,
   searchFiles: () => searchFiles,
   skills: () => skills.value,
-  sessions: () => client.sessionMentionCandidates.value,
-  searchSessions: client.searchSessionMentions,
+  sessions: () => sessionMentionCandidates.value,
+  searchSessions: searchSessionMentions,
   pluginSources: () => pluginMentionSources.value,
   searchPluginSource: searchPluginMentionSource,
   attachments: () => attachmentMentionCandidates.value,
