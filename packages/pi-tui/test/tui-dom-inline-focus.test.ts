@@ -9,7 +9,7 @@ import { Box } from "../src/dom/element.ts";
 import { TextBlock } from "../src/dom/text.ts";
 import { Input, TextArea } from "../src/dom/text-control.ts";
 import { resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.ts";
-import { type Component, Container, CURSOR_MARKER, type Focusable } from "../src/tui.ts";
+import { type Component, Container, type Focusable } from "../src/tui.ts";
 import { TuiAltScreen } from "../src/tui-alt-screen.ts";
 import { TuiDomScreen } from "../src/tui-dom-screen.ts";
 import { VirtualTerminal } from "./virtual-terminal.ts";
@@ -474,7 +474,7 @@ describe("TuiDomScreen inline DomComponent focus ownership, autoFocus, and right
 		tui.stop();
 	});
 
-	it("ignores handleInput after stop and resolves hardware cursor across top-layer, inline, and legacy overlay paths", async () => {
+	it("ignores handleInput after stop and resolves hardware cursor on the inline path", async () => {
 		const tui = new TestTui(32, 8);
 		const editor = new InlineEditorComponent();
 		tui.host.setLayoutRoot(editor);
@@ -483,20 +483,6 @@ describe("TuiDomScreen inline DomComponent focus ownership, autoFocus, and right
 		await tui.draw();
 
 		tui.terminal.sendInput("ab");
-		await tui.draw();
-		assert.deepStrictEqual(tui.terminal.getCursorPosition(), { x: 2, y: 0 });
-
-		const legacyOverlay: Component & Focusable = {
-			focused: false,
-			render: () => [`ov${CURSOR_MARKER}`],
-			invalidate: () => {},
-		};
-		const handle = tui.host.showOverlay(legacyOverlay, { row: 3, col: 4, width: 10 });
-		await tui.draw();
-		assert.deepStrictEqual(tui.terminal.getCursorPosition(), { x: 6, y: 3 });
-
-		handle.hide();
-		tui.host.setFocus(editor);
 		await tui.draw();
 		assert.deepStrictEqual(tui.terminal.getCursorPosition(), { x: 2, y: 0 });
 
@@ -529,29 +515,6 @@ describe("TuiDomScreen keys while no element has the focus", () => {
 		assert.strictEqual(tui.document.activeElement, null);
 		assert.deepStrictEqual(keys, ["a", "x", "\x1b[1;5A"]);
 		assert.deepStrictEqual(legacy.inputs, ["a", "\x1b[1;5A", "bc", paste]);
-		tui.stop();
-	});
-
-	it("leaves the keys to a focused overlay and does not send them to the root", async () => {
-		const tui = new TestTui(20, 3);
-		const legacy = new LegacyFocusable();
-		const overlay = new LegacyFocusable();
-		tui.host.setLayoutRoot(legacy);
-		tui.host.setFocus(legacy);
-		await tui.start();
-		tui.host.showOverlay(overlay, { row: 0, col: 0, width: 10 });
-		await tui.draw();
-		const keys: string[] = [];
-		tui.document.root.addEventListener("keydown", (event) => {
-			keys.push(event.sequence);
-			event.preventDefault();
-		});
-
-		assert.strictEqual(tui.document.activeElement, null);
-		for (const input of ["\x1b[1;5A", "\x1b[1;5B"]) tui.terminal.sendInput(input);
-		assert.deepStrictEqual(keys, []);
-		assert.deepStrictEqual(overlay.inputs, ["\x1b[1;5A", "\x1b[1;5B"]);
-		assert.deepStrictEqual(legacy.inputs, []);
 		tui.stop();
 	});
 

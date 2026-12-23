@@ -1,4 +1,4 @@
-import { Text, TuiDomScreen, type TuiAltScreen } from '@moonshot-ai/pi-tui';
+import { parseColor, Text, TuiDomScreen, type TuiAltScreen } from '@moonshot-ai/pi-tui';
 import { TextBlock } from '@moonshot-ai/pi-tui/dom';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import chalk from 'chalk';
@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Toast } from '#/tui/components/chrome/toast';
 import { CopyText, ReportDialog } from '#/tui/components/dialogs/report-dialog';
 import { currentTheme } from '#/tui/theme';
+import { contrastingTextColor } from '#/tui/theme/color-mix';
 import { documentTheme } from '#/tui/theme/dom-color';
 import { createInteractiveTui } from '#/tui/tui-renderer';
 
@@ -74,6 +75,12 @@ function toasts(host: TuiDomScreen): string[] {
     .map((toast) => toast.children.map((child) => (child instanceof TextBlock ? child.textContent : '')).join(''));
 }
 
+function rgb(color: string): number {
+  const parsed = parseColor(color);
+  if (parsed?.kind !== 'rgb') throw new Error(`${color} is not an RGB color`);
+  return (parsed.r << 16) | (parsed.g << 8) | parsed.b;
+}
+
 function selectFirstWord(vt: VirtualTerminal, row: number): void {
   vt.sendInput(`\u001B[<0;1;${row + 1}M`);
   vt.sendInput(`\u001B[<32;5;${row + 1}M`);
@@ -130,6 +137,33 @@ describe('copy toast', () => {
     expect(await step(3980)).toEqual([failure, ' Copied via terminal ', '']);
     expect(await step(20)).toEqual(['', '', '']);
     for (const side of sides) side.host.stop();
+  });
+
+  it('paints a toast in the primary color of the theme', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const side = fullscreen(true);
+    const host = domHost(side);
+    host.renderNow();
+    selectFirstWord(side.vt, 3);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(toasts(host)).toEqual([' Copied! ']);
+    host.renderNow();
+    const flushed = side.vt.flush();
+    await vi.advanceTimersByTimeAsync(1);
+    await flushed;
+    const toastCells = cells(side.vt)[0]!.slice(WIDTH - ' Copied! '.length);
+    const { palette } = currentTheme;
+    expect(toastCells.map((cell) => cell.chars).join('')).toBe(' Copied! ');
+    for (const cell of toastCells) {
+      expect({ inverse: cell.inverse, bgMode: cell.bgMode, bg: cell.bg, fgMode: cell.fgMode, fg: cell.fg }).toEqual({
+        inverse: false,
+        bgMode: 3,
+        bg: rgb(palette.primary),
+        fgMode: 3,
+        fg: rgb(contrastingTextColor(palette.primary)),
+      });
+    }
+    host.stop();
   });
 
   it('keeps a toast for a second after a copy, and for five seconds after a failed copy or one through the terminal', async () => {
