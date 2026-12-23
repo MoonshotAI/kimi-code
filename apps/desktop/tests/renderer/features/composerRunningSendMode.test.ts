@@ -21,6 +21,13 @@ vi.mock('../../../src/renderer/client/composables/useSessionMentionSearch', asyn
     }),
   };
 });
+vi.mock('../../../src/renderer/client/composables/useConversationStatus', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables/useConversationStatus')>()),
+    useConversationStatus: () => ({ status: vue.ref({}) }),
+  };
+});
 vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const vue = await import('vue');
@@ -39,7 +46,6 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
       inFlight: vue.ref(false),
       queued: vue.ref([]),
       uploadImage: vi.fn(),
-      status: vue.ref({}),
       thinking: vue.ref('high'),
       planMode: vue.ref(false),
       planArmed: vue.ref(false),
@@ -53,12 +59,10 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
       skills: vue.ref([]),
       skillsLoaded: vue.ref(true),
       chatGateVerdict: vue.ref(null),
-      experimentalFlags: vue.ref({}),
       promptPrediction: vue.ref(null),
       acceptPromptPrediction: vi.fn(() => null),
       handlePromptPredictionInput: vi.fn(),
       handlePromptPredictionSubmit: vi.fn(),
-      notify: vi.fn(),
       toggleGoalMode: vi.fn(),
       togglePlanMode: vi.fn(),
       toggleSwarmMode: vi.fn(),

@@ -34,6 +34,9 @@ function setApplePlatform(value: boolean): void {
   });
 }
 
+vi.mock('../../src/renderer/client/composables/useOnboarding', () => ({
+  useOnboarding: () => ({ onboarded: ref(true), setOnboarded: vi.fn() }),
+}));
 vi.mock('../../src/renderer/client/client', () => ({
   sessionObservationOptions: () => ({}),
   turnFileChangesFetcher: () => async () => [],
@@ -83,6 +86,11 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => ({
     gateSubmitForTrust: () => true,
   }),
   useSidebarSessionLists: () => ({ recentSessionsForWorkspace: mocks.client.recentSessionsForWorkspace }),
+  useConversationStatus: () => ({
+    changes: mocks.client.changes,
+    gitInfo: mocks.client.gitInfo,
+    status: mocks.client.status,
+  }),
 }));
 
 interface ConversationPaneExposed {
@@ -110,8 +118,6 @@ let pane: ConversationPaneExposed;
 function mountWorkspace(renderPanel?: () => ReturnType<typeof h>): void {
   const status = computed(() => ({ cwd: '/workspace' }));
   mocks.client = {
-    onboarded: ref(true),
-    dangerousBypassAuth: ref(false),
     turns: ref([{ id: 'turn-1' }]),
     pendingApprovals: ref([]),
     tasks: ref([]),

@@ -55,7 +55,7 @@ import MobileSettingsSheet from './components/mobile/MobileSettingsSheet.vue';
 import OnboardingWizard from './components/onboarding/OnboardingWizard.vue';
 import { GlobalLoading } from './features';
 import { getDeviceApi, useKimiWebClient, promptAttachmentToTurnAttachment, turnFileContentFetcher } from './client/client';
-import { approvalsStore, sessionShellStore, sessionViewsStore, workspacesStore, modelsStore, notificationsStore, authStore, sessionsStore, warningsStore, filesStore, permissionsStore, enableSessionRating, modelSwitchConfirmStore, effortSwitchStore, hostsStore, uiPreferencesStore, sessionListStore } from './client/stores';
+import { approvalsStore, sessionShellStore, sessionViewsStore, workspacesStore, modelsStore, notificationsStore, authStore, sessionsStore, warningsStore, filesStore, permissionsStore, enableSessionRating, modelSwitchConfirmStore, effortSwitchStore, hostsStore, uiPreferencesStore, sessionListStore, configStore } from './client/stores';
 import { FetchTurnFileContentKey, InsertPathMentionKey, ModelDisplayKey, OpenWithDefaultAppKey, ResolveSwarmMembersKey, RevealInFolderKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey } from './client/contracts';
 import { OpenFileLinkKey, OpenHtmlFileInPanelKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenPluginLinkKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, ResolveImageKey } from './core/contracts';
 import {
@@ -69,7 +69,7 @@ import {
   useUiPlugins,
 } from './client/plugins';
 import { getKimiWebApi } from './api';
-import { useAccount, useConfirmDialog, useExtensionsNavigation, useSelectionQuoteBubble, useUpdateStatus, useSidebarSessionLists, useSessionToasts, useFlatSessions, useSessionActions } from './client/composables';
+import { useAccount, useConfirmDialog, useExtensionsNavigation, useSelectionQuoteBubble, useUpdateStatus, useSidebarSessionLists, useSessionToasts, useFlatSessions, useSessionActions, useConversationStatus, useDocumentBaseTitle } from './client/composables';
 import { runComposerMenuEdit } from './editor/runtime';
 import { startMentionTooltip } from './editor/transcript';
 import type { AttachmentEntry } from './editor/features/attachment';
@@ -95,7 +95,7 @@ import { isPurePreviewFile, modelDisplayName, subagentEffortSuffix } from './cor
 import { stripSkillPrefix, skillCommandArgs } from './core/lib';
 import { isAllowedRemotePluginInstallSource, parsePluginInstallQuery, stripPluginInstallQuery } from './core/lib';
 import { TOWER_STATUS_PROMPT, TOWER_TEARDOWN_PROMPT } from './core/lib';
-import { useSessionMentions } from './core/composables';
+import { useSessionMentions, useAppearance } from './core/composables';
 import { sessionDisplayStatus, type SessionDisplayStatus } from './core/lib';
 import { Icon, IconButton, inAppMenuOpen, inAppTooltipOpen, StatusDot } from './ui';
 import { isBrowserHostFloatingOccluded, isBrowserHostModalOccluded } from './lib/browserHostOcclusion';
@@ -174,6 +174,12 @@ let offAuthRequired: (() => void) | null = null;
 
 useMenuDragRegions();
 const client = useKimiWebClient();
+const { status } = useConversationStatus();
+const { config, serverVersion, experimentalFlags } = storeToRefs(configStore());
+const { colorScheme, fontScale, setFontScale, setColorScheme } = useAppearance();
+const { documentBaseTitle } = useDocumentBaseTitle();
+const { updateConfig } = configStore();
+const { pushWarning } = warningsStore();
 const { flatSessions, flatSessionsHasMore, loadMoreFlatSessions } = useSidebarSessionLists();
 const { flatSessionsLoadingMore } = storeToRefs(sessionListStore());
 const { renameSession, regenerateSessionTitle, loadMoreSessions } = sessionListStore();
@@ -209,7 +215,7 @@ provide(ComposerNativeMenuHostKey, { register: registerBrowserOverlayMenu });
 const browserAnnotationHost = createBrowserAnnotationHost({
   context: () => JSON.stringify([client.activeSessionId.value, activeWorkspaceId.value]),
   t: (key, values) => t(key, values ?? {}),
-  notify: (message) => client.notify({ severity: 'warning', title: message }),
+  notify: (message) => pushWarning({ severity: 'warning', title: message }),
   revealBrowser: (browserId) => {
     const target = panel.panelTabs.value.find((tab) => tab.type === 'browser' && (tab.payload as BrowserTabPayload).browserId === browserId);
     if (target === undefined) return false;
@@ -244,7 +250,7 @@ provide(RevealInFolderKey, (path: string) => {
   if (canOpenInNative() && (isMacosDesktop || isWindowsDesktop)) {
     return openInNativeApp(isMacosDesktop ? 'finder' : 'explorer', path);
   }
-  const cwd = client.status.value.cwd;
+  const cwd = status.value.cwd;
   const rel = cwd ? pathRelativeTo(path, cwd) : null;
   if (rel !== null) return revealWorkspaceFile(rel);
   const absolute = path.startsWith('/') || path.startsWith('\\\\') || /^[a-zA-Z]:[\\/]/.test(path);
@@ -262,7 +268,7 @@ provide(ModelDisplayKey, (alias: string | undefined): string | undefined =>
   modelDisplayName(alias, client.models.value),
 );
 const { t, locale } = useI18n();
-onUnmounted(observeDesktopFailureToasts(client.notify, t));
+onUnmounted(observeDesktopFailureToasts(pushWarning, t));
 provide(FetchTurnFileContentKey, turnFileContentFetcher(() => client.activeSessionId.value || undefined));
 provide(SubagentEffortKey, (effort: string | undefined): string | undefined =>
   subagentEffortSuffix(effort),
@@ -294,7 +300,6 @@ const { pendingQuestionActions, pendingApprovalActions } = storeToRefs(approvals
 const { synced: uiPreferencesSynced } = storeToRefs(uiPreferencesStore());
 const {
   activeSessionId,
-  status,
   mainView,
   initialized,
   connectIssue,
@@ -308,10 +313,6 @@ const {
   working,
   queued,
   loadMoreMessagesError,
-  config,
-  serverVersion,
-  colorScheme,
-  fontScale,
   setThinking,
   togglePlanMode,
   toggleGoalMode,
@@ -432,7 +433,7 @@ function toggleSessionUnread(id: string): void {
   });
 });
 
-usePageTitle({ title: desktopBridge ? 'Kimi Code' : client.documentBaseTitle });
+usePageTitle({ title: desktopBridge ? 'Kimi Code' : documentBaseTitle });
 
 let appHeightRaf = 0;
 const writeAppViewportVars = createAppViewportVarsWriter(document.documentElement.style);
@@ -456,7 +457,7 @@ function refreshUpgradeRegion(): void {
 onMounted(() => {
   offAuthRequired = onAuthRequired(() => {
     authRequired.value = true;
-    client.clearDangerousBypassAuth();
+    configStore().dangerousBypassAuth = false;
   });
   void client.load();
   refreshUpgradeRegion();
@@ -489,7 +490,7 @@ onMounted(() => {
         void (async () => {
           const handled = await panelTabsRef.value?.browserShortcut(action);
           if (!handled && action === 'reload') window.location.reload();
-        })().catch((error: unknown) => client.notify({ severity: 'warning', title: error instanceof Error ? error.message : String(error) }));
+        })().catch((error: unknown) => pushWarning({ severity: 'warning', title: error instanceof Error ? error.message : String(error) }));
         return;
       }
       if (menuId === 'select-all') {
@@ -629,7 +630,7 @@ if (pluginDebugId !== null) {
     () =>
       [
         initialized.value,
-        client.experimentalFlags.value['ui_plugins'] === true,
+        experimentalFlags.value['ui_plugins'] === true,
         debugPluginsShelf.installed.some((item) => item.id === pluginDebugId && item.enabled),
       ] as const,
     ([ready, uiEnabled, targetInstalled]) => {
@@ -934,7 +935,7 @@ function onHistoryMouseButton(e: MouseEvent): void {
 
 const filePreview = useFilePreview({
   client: {
-    status: client.status,
+    status,
     getFileDownloadUrl,
     getFsHome: () => getFsHome(visibleWorkspace.value?.hostId),
     readHostFileContent,
@@ -1189,7 +1190,7 @@ function toggleBtwPanel(): void {
     return;
   }
   if (!client.activeSessionId.value) {
-    client.notify({ severity: 'warning', title: t('sideChat.requiresSession') });
+    pushWarning({ severity: 'warning', title: t('sideChat.requiresSession') });
     return;
   }
   const contextKey =
@@ -1239,7 +1240,7 @@ function toggleBtwPanel(): void {
 
 function openBtwFromPanel(): Promise<{ sessionId: string | null; agentId: string | null }> {
   if (!client.activeSessionId.value) {
-    client.notify({ severity: 'warning', title: t('sideChat.requiresSession') });
+    pushWarning({ severity: 'warning', title: t('sideChat.requiresSession') });
     return Promise.resolve({ sessionId: null, agentId: null });
   }
   return panel.openSideChatTab();
@@ -1313,7 +1314,7 @@ const localHtmlOpener = createLocalHtmlOpener({
 });
 
 function openFileTarget(request: FilePreviewRequest): void {
-  openFileOrLocalHtml(request, localHtmlOpener, client.status.value.cwd, (target) => panel.openFilePreview(target));
+  openFileOrLocalHtml(request, localHtmlOpener, status.value.cwd, (target) => panel.openFilePreview(target));
 }
 
 function openTermTab(): Promise<void> | void {
@@ -1518,7 +1519,7 @@ onMounted(() => {
   };
   media?.addEventListener('change', onThemeChange);
   const stopHost = startUiPluginHost({
-    enabled: () => client.experimentalFlags.value['ui_plugins'] === true,
+    enabled: () => experimentalFlags.value['ui_plugins'] === true,
     theme: () => resolvedPluginTheme.value,
     locale: () => locale.value,
     delegates: {
@@ -1653,7 +1654,7 @@ function onOpenMedia(payload: OpenMediaRequest): void {
 }
 
 provide(OpenMarkdownImageKey, ({ src, alt, originImg, path }) => {
-  const cwd = client.status.value.cwd;
+  const cwd = status.value.cwd;
   const localPath = path !== undefined && cwd ? resolveLocalPath(cwd, path) : path;
   onOpenMedia({
     media: { kind: 'image', url: src, name: alt, path: localPath !== undefined && isAbsoluteLocalPath(localPath) ? localPath : undefined },
@@ -2007,7 +2008,7 @@ async function openBrowserUrlFromSettings(url: string): Promise<void> {
   await panelTabsRef.value?.openBrowserUrl(url);
 }
 
-provide(OpenFileLinkKey, (target, open) => openFileOrLocalHtml(target, localHtmlOpener, client.status.value.cwd, open));
+provide(OpenFileLinkKey, (target, open) => openFileOrLocalHtml(target, localHtmlOpener, status.value.cwd, open));
 const openSessionFromMention = (sessionId: string): void => {
   void client.openSessionLink(sessionId, 'mention');
 };
@@ -2088,7 +2089,7 @@ async function confirmDeleteWorkspace(id: string): Promise<void> {
 async function handleUpdateConfig(patch: AppConfigPatch): Promise<void> {
   configSaving.value = true;
   try {
-    const saved = await client.updateConfig(patch);
+    const saved = await updateConfig(patch);
     if (saved) {
       await client.checkAuth();
     }
@@ -2203,7 +2204,7 @@ watch(
     const remaining: typeof pendingScreenshotInserts.value = [];
     for (const item of pendingScreenshotInserts.value) {
       if (item.sessionId !== undefined && !known.has(item.sessionId)) {
-        client.notify({ severity: 'warning', title: t('composer.screenshotSessionGone') });
+        pushWarning({ severity: 'warning', title: t('composer.screenshotSessionGone') });
         continue;
       }
       if (!ready || item.sessionId !== sid) {
@@ -2236,7 +2237,7 @@ function consumeScreenshotResult(result: ScreenshotCaptureBridgeResult, targetSe
       conversationPaneRef.value?.focusComposer();
     }
   } else if (result.status === 'error') {
-    client.notify({ severity: 'warning', title: t('composer.screenshotFailed') });
+    pushWarning({ severity: 'warning', title: t('composer.screenshotFailed') });
   }
 }
 
@@ -2390,7 +2391,7 @@ let sendGeneration = 0;
 // there is no client-side config fallback). Anything still attempted (typed
 // command, stale row) fails the enable write server-side and toasts the
 // daemon's own error.
-const towerEnabled = computed(() => client.experimentalFlags.value['tower'] === true);
+const towerEnabled = computed(() => experimentalFlags.value['tower'] === true);
 
 // Mobile settings sheet's tower toggle: the sheet hides the row while the
 // flag is off, so this only forwards.
@@ -2418,14 +2419,14 @@ async function handleCommand(payload: { cmd: string; attachments: PromptAttachme
       if (!preserveDraft) {
         conversationPaneRef.value?.loadComposerForEdit(restoreText ?? cmd, toEditableAttachments(attachments), restoreEntries, snapshot);
       }
-      client.notify({ severity: 'warning', title: t('commands.compact.requiresSession') });
+      pushWarning({ severity: 'warning', title: t('commands.compact.requiresSession') });
       return;
     }
     if (result === 'duplicate' || result === 'compacting') {
       if (!preserveDraft) {
         conversationPaneRef.value?.loadComposerForEdit(restoreText ?? cmd, toEditableAttachments(attachments), restoreEntries, snapshot);
       }
-      client.notify({
+      pushWarning({
         severity: 'warning',
         title: t(result === 'duplicate' ? 'commands.compactQueue.alreadyQueued' : 'commands.compactQueue.compacting'),
       });
@@ -2510,7 +2511,7 @@ async function handleCommand(payload: { cmd: string; attachments: PromptAttachme
   if (cmd === '/btw' || cmd.startsWith('/btw ')) {
     if (!client.activeSessionId.value) {
       conversationPaneRef.value?.loadComposerForEdit(restoreText ?? cmd, toEditableAttachments(attachments), restoreEntries, snapshot);
-      client.notify({ severity: 'warning', title: t('sideChat.requiresSession') });
+      pushWarning({ severity: 'warning', title: t('sideChat.requiresSession') });
       return;
     }
     const arg = cmd.slice('/btw'.length).trim();
@@ -2858,7 +2859,7 @@ function setColorSchemeFromSettings(
   scheme: ColorScheme,
   sourcePanel: 'settings' | 'mobile_settings' = 'settings',
 ): void {
-  client.setColorScheme(scheme);
+  setColorScheme(scheme);
   track('settings_changed', { key: 'theme', value: scheme, source_panel: sourcePanel });
 }
 
@@ -2866,7 +2867,7 @@ function setFontScaleFromSettings(
   scale: FontScale,
   sourcePanel: 'settings' | 'mobile_settings' = 'settings',
 ): void {
-  client.setFontScale(scale);
+  setFontScale(scale);
   track('settings_changed', { key: 'font-size', value: scale, source_panel: sourcePanel });
 }
 

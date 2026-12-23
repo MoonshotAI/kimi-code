@@ -4,7 +4,7 @@ import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { copyTextToClipboard } from '../../src/renderer/core/lib';
 import ChatHeader from '../../src/renderer/components/chat/ChatHeader.vue';
 import type { BrowserOverlayMenuRegistration } from '../../src/renderer/lib/browserOverlayMenu';
-const mocks = vi.hoisted(() => ({ client: null as unknown, archive: vi.fn(), reload: vi.fn(), fork: vi.fn(), exportSession: vi.fn(), registration: null as BrowserOverlayMenuRegistration | null, sessionLinks: true }));
+const mocks = vi.hoisted(() => ({ client: {} as Record<string, unknown>, archive: vi.fn(), reload: vi.fn(), fork: vi.fn(), exportSession: vi.fn(), registration: null as BrowserOverlayMenuRegistration | null, sessionLinks: true }));
 vi.mock('vue-i18n',()=>({useI18n:()=>({t:(k:string)=>k})}));
 const overlayOpen = ref(false);
 const sessionArchived = ref(false);
@@ -27,7 +27,7 @@ vi.mock('../../src/renderer/core/composables',()=>({useSidebarTabs:()=>({sidebar
 vi.mock('../../src/renderer/features',()=>({OpenInMenu:{}}));
 vi.mock('../../src/renderer/client/contracts',()=>({track(){}}));
 vi.mock('../../src/renderer/client/client',()=>({useKimiWebClient:()=>mocks.client}));
-vi.mock('../../src/renderer/client/composables',()=>({useWorkspaceViews:()=>({visibleWorkspace:ref(null),activePanelRoot:ref(''),isLocalWorkspace:ref(true)}),useSessionViews:()=>({activeSessionTitle:ref('A'),activeSessionPinned:ref(false),activeSessionArchived:sessionArchived}),useSessionActions:()=>({forkSession:mocks.fork,reloadSession:mocks.reload}),useSessionToasts:()=>({archiveSessionWithToast:mocks.archive,restoreSessionWithToast:vi.fn(),exportSessionWithToast:mocks.exportSession})}));
+vi.mock('../../src/renderer/client/composables',()=>({useWorkspaceViews:()=>({visibleWorkspace:ref(null),activePanelRoot:ref(''),isLocalWorkspace:ref(true)}),useSessionViews:()=>({activeSessionTitle:ref('A'),activeSessionPinned:ref(false),activeSessionArchived:sessionArchived}),useSessionActions:()=>({forkSession:mocks.fork,reloadSession:mocks.reload}),useSessionToasts:()=>({archiveSessionWithToast:mocks.archive,restoreSessionWithToast:vi.fn(),exportSessionWithToast:mocks.exportSession}), useConversationStatus: () => ({ gitInfo: mocks.client.gitInfo, status: mocks.client.status }) }));
 vi.mock('../../src/renderer/client/stores',()=>({sessionListStore:()=>({renameSession:vi.fn()})}));
 vi.mock('../../src/renderer/client/panel',()=>({panelApiKey:Symbol()}));
 vi.mock('../../src/renderer/composables/useNativeTerminal',()=>({useNativeTerminal:()=>({})}));

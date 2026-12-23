@@ -10,12 +10,16 @@ import { showOnlyWorkspace } from '../../../src/renderer/client/testing/workspac
 
 const onboardedSource = vi.hoisted(() => ({ read: (): boolean => true }));
 
-const client = vi.hoisted(() => ({
+const onboarding = vi.hoisted(() => ({
   onboarded: {
     get value(): boolean {
       return onboardedSource.read();
     },
   },
+  setOnboarded: vi.fn(),
+}));
+
+const client = vi.hoisted(() => ({
   activeSessionId: { value: '' as string },
   startSessionAndSendPrompt: vi.fn(),
   refreshAllProviders: vi.fn(),
@@ -33,6 +37,7 @@ const workspaceActions = vi.hoisted(() => ({ addWorkspaceByPath: vi.fn() }));
 
 vi.mock('../../../src/renderer/client/composables/useWorkspaceTrustState', () => ({ useWorkspaceTrustState: () => trustState }));
 vi.mock('../../../src/renderer/client/composables/useWorkspaceActions', () => ({ useWorkspaceActions: () => workspaceActions }));
+vi.mock('../../../src/renderer/client/composables/useOnboarding', () => ({ useOnboarding: () => onboarding }));
 vi.mock('../../../src/renderer/client/client', () => ({ useKimiWebClient: () => client }));
 vi.mock('../../../src/renderer/client/composables/useIsMobile', () => ({ useIsMobile: () => ref(false) }));
 

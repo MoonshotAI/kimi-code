@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { createComposerSnapshot, parseComposerSnapshot, textToDoc, type ComposerDocumentSnapshot } from '../../editor/model';
 import { computed, inject, nextTick, onMounted, onUnmounted, provide, ref, watch, type ComponentPublicInstance } from 'vue';
+import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import type { ChatTurn, ConversationStatus, OpenMediaRequest, QueuedPromptView, TaskItem, TurnAttachment, UIQuestion } from '../../types';
 import type { QuestionResponse } from '../../api/types';
 import { useSidebarTabs } from '../../core/composables';
 import { BottomSheet, ChatPane, JumpToBottomPill, TurnFailedCard } from '../../features';
 import { HostNotice, resolveCompactPhase, WorkspaceIcon } from '../../features/support';
-import { hostsStore } from '../../client/stores';
+import { hostsStore, configStore } from '../../client/stores';
 import { ErrorBoundary } from '../../features';
 import ChatHeader from './ChatHeader.vue';
 import ViewToggles from './ViewToggles.vue';
@@ -128,6 +129,7 @@ const screenshotProps = computed(() => ({
 }));
 
 const client = useKimiWebClient();
+const { config } = storeToRefs(configStore());
 const { recentSessionsForWorkspace } = useSidebarSessionLists();
 const { forkSession } = useSessionActions();
 const { respondQuestion, respondApproval } = useApprovalActions();
@@ -1198,7 +1200,7 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
         :mode="sessionInfoMode"
         :ctx-used="status.ctxUsed"
         :ctx-max="status.ctxMax"
-        :loop-control="client.config?.value?.loopControl"
+        :loop-control="config?.loopControl"
         :model-id="status.modelId"
         :running="client.activity.value !== 'idle'"
         :has-messages="turns.length > 0 || Boolean(working)"

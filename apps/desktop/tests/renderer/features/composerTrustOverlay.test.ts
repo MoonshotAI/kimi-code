@@ -2,6 +2,21 @@
 import { createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables')>()),
+    useConversationStatus: () => ({ status: vue.ref({ model: 'k2', permission: 'manual' }) }),
+  };
+});
+vi.mock('../../../src/renderer/client/stores', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/stores')>()),
+    configStore: () => vue.reactive({ experimentalFlags: vue.ref({}) }),
+    warningsStore: () => vue.reactive({ pushWarning: vi.fn() }),
+  };
+});
 vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const vue = await import('vue');
@@ -16,7 +31,6 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
       activeSessionEnvironment: vue.ref('local'),
       queued: vue.ref([]),
       uploadImage: vi.fn(),
-      status: vue.ref({ model: 'k2', permission: 'manual' }),
       thinking: vue.ref('high'),
       planMode: vue.ref(false),
       planArmed: vue.ref(false),
@@ -34,12 +48,10 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
       skills: vue.ref([]),
       skillsLoaded: vue.ref(true),
       chatGateVerdict: vue.ref('ok'),
-      experimentalFlags: vue.ref({}),
       promptPrediction: vue.ref(null),
       acceptPromptPrediction: vi.fn(() => null),
       handlePromptPredictionInput: vi.fn(),
       handlePromptPredictionSubmit: vi.fn(),
-      notify: vi.fn(),
       toggleGoalMode: vi.fn(),
       togglePlanMode: vi.fn(),
       toggleSwarmMode: vi.fn(),

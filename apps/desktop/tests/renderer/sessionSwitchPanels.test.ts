@@ -124,6 +124,7 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => ({
   useSessionActions: () => ({ forkSession: mocks.client.forkSession }),
   useSidebarSessionLists: () => ({ recentSessionsForWorkspace: mocks.client.recentSessionsForWorkspace }),
   useSessionViews: () => ({ activeSessionArchived: mocks.client.activeSessionArchived }),
+  useConversationStatus: () => ({ status: mocks.client.status }),
 }));
 
 import ConversationPane from '../../src/renderer/components/chat/ConversationPane.vue';

@@ -15,12 +15,13 @@ const mockTrustReadPending = ref(false);
 const mockTurnEnd = ref<{ outcome: string; end_reason?: string } | null>(null);
 const mockTurnError = ref<{ code?: string; message?: string; endReason?: string } | null>(null);
 
+vi.mock('../../src/renderer/client/composables/useOnboarding', () => ({
+  useOnboarding: () => ({ onboarded: ref(true), setOnboarded: vi.fn() }),
+}));
 vi.mock('../../src/renderer/client/client', () => ({
   sessionObservationOptions: () => ({}),
   turnFileChangesFetcher: () => async () => [],
   useKimiWebClient: () => ({
-    onboarded: ref(true),
-    dangerousBypassAuth: ref(false),
     turns: ref([]),
     pendingApprovals: ref([]),
     tasks: ref([]),
@@ -37,7 +38,6 @@ vi.mock('../../src/renderer/client/client', () => ({
     sessionPlans: ref([]),
     draftEntry: ref('newChat'),
     draftEntryNonce: ref(0),
-    status: ref({ cwd: '/work/local', modelId: 'k2', contextUsage: 0, tokenUsage: { input: 0, output: 0 } }),
     activeTurnError: mockTurnError,
     activeTurnRetry: ref(null),
     activeTurnEnd: mockTurnEnd,
@@ -68,6 +68,9 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
       gateSubmitForTrust: () => true,
     }),
     useSidebarSessionLists: () => ({ recentSessionsForWorkspace: () => [] }),
+    useConversationStatus: () => ({
+      status: ref({ cwd: '/work/local', modelId: 'k2', contextUsage: 0, tokenUsage: { input: 0, output: 0 } }),
+    }),
   };
 });
 

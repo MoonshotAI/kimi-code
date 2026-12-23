@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import type { FilePreviewRequest } from '../core/client';
 import { isAbsoluteLocalPath, safeGetString, safeSetString } from '../core/lib';
 import { useKimiWebClient } from '../client/client';
-import { useDeviceFs, useFileDiffs, useFilePreview, useWorkspaceFiles, useWorkspaceViews } from '../client/composables';
+import { useDeviceFs, useFileDiffs, useFilePreview, useWorkspaceFiles, useWorkspaceViews, useConversationStatus } from '../client/composables';
 import { filesStore, workspacesStore } from '../client/stores';
 import { EmptyState, Icon, IconButton, PanelHeader } from '../ui';
 import FilePreview from './FilePreview.vue';
@@ -18,6 +18,7 @@ import { useFileTreePosition } from './composables/useFileTreePosition';
 const { t } = useI18n();
 
 const client = useKimiWebClient();
+const { status } = useConversationStatus();
 const sessionId = computed(() => client.activeSessionId.value || null);
 const { activeWorkspaceId, activePanelRoots, mergedWorkspaces } = useWorkspaceViews();
 const workspace = computed(() => {
@@ -59,7 +60,7 @@ const { getFileDownloadUrl, readHostFileContent, readWorkspaceFileBlob, openWork
 const { readFileContent } = useFileDiffs();
 const { getFsHome } = useDeviceFs();
 const previewClient = {
-  status: computed(() => ({ ...client.status.value, cwd: cwd.value })),
+  status: computed(() => ({ ...status.value, cwd: cwd.value })),
   getFileDownloadUrl,
   getFsHome: () => getFsHome(workspace.value?.hostId),
   readHostFileContent,

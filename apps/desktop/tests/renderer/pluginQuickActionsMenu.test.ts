@@ -106,6 +106,8 @@ vi.mock('../../src/renderer/client/stores', async (importOriginal) => {
   return {
     ...(await importOriginal<typeof import('../../src/renderer/client/stores')>()),
     sessionListStore: () => vue.reactive({ loadAllSessions: vi.fn(), ensureDoneSessions: vi.fn() }),
+    configStore: () => vue.reactive({ backend: ref('default') }),
+    warningsStore: () => vue.reactive({ pushWarning: vi.fn() }),
   };
 });
 vi.mock('../../src/renderer/client/client', async (importOriginal) => {
@@ -113,9 +115,7 @@ vi.mock('../../src/renderer/client/client', async (importOriginal) => {
   return {
     ...actual,
     useKimiWebClient: () => ({
-      backend: ref('default'),
       mainView: ref('chat'),
-      notify: vi.fn(),
     }),
   };
 });

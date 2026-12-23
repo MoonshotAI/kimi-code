@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import type { AppProvider } from '../../core/api';
 import { MANAGED_KIMI_CODE_PROVIDER_ID } from '../../core/api';
 import { providerDisplayName, providerModelRows, providerRegistryHost } from '../../core/lib';
 import { useKimiWebClient } from '../../client/client';
+import { configStore } from '../../client/stores';
 import { Badge, Button, Icon, Spinner } from '../../ui';
 import AddProviderPage from './AddProviderPage.vue';
 import ManagedProviderView from './ManagedProviderView.vue';
@@ -23,6 +25,8 @@ type PanelView =
 
 const { t } = useI18n();
 const client = useKimiWebClient();
+const { config } = storeToRefs(configStore());
+const { loadConfig } = configStore();
 
 const loading = ref(true);
 const view = ref<PanelView>({ kind: 'list' });
@@ -44,7 +48,7 @@ const signedIn = computed(() => client.managedProviderStatus.value === 'authenti
 
 const managedModelCount = computed(() => {
   const p = managedProvider.value;
-  return p === undefined ? 0 : providerModelRows(p, client.config.value?.models).length;
+  return p === undefined ? 0 : providerModelRows(p, config.value?.models).length;
 });
 
 const editingProvider = computed(() => {
@@ -54,13 +58,13 @@ const editingProvider = computed(() => {
 });
 
 function modelCountFor(p: AppProvider): number {
-  return providerModelRows(p, client.config.value?.models).length;
+  return providerModelRows(p, config.value?.models).length;
 }
 
 onMounted(async () => {
   loading.value = true;
   try {
-    await Promise.all([client.loadProviders(), client.loadModels(), client.loadConfig()]);
+    await Promise.all([client.loadProviders(), client.loadModels(), loadConfig()]);
   } finally {
     loading.value = false;
   }

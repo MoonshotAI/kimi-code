@@ -14,7 +14,6 @@ vi.mock('../../src/renderer/client/client', async (importOriginal) => {
       activeSessionWorktree: ref(undefined),
       planMode: ref(false),
       planArmed: ref(false),
-      status: ref({ cwd: '/workspace' }),
       controlGoal: vi.fn(),
       togglePlanMode: vi.fn(),
     }),
@@ -27,6 +26,7 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
     ...actual,
     useConfirmDialog: () => ({ confirm: vi.fn(), isConfirmOpen: ref(false) }),
     useAppDialogs: () => ({ anyOverlayOpen: ref(false) }),
+    useConversationStatus: () => ({ status: ref({ cwd: '/workspace' }) }),
   };
 });
 

@@ -6,7 +6,7 @@ import type { ManagedUserInfo, ManagedWorkspace, ThinkingLevel } from '../../api
 import { showWorkspaceSwitchFailureToast } from '../../lib/workspaceSwitchToast';
 import type { ColorScheme, FontScale } from '../../client/client';
 import { toast, useKimiWebClient } from '../../client/client';
-import { effortSwitchStore } from '../../client/stores';
+import { effortSwitchStore, warningsStore } from '../../client/stores';
 import { runningSendModeOptions, useAccount, useActivityRunFolding, useBrowserTabTitle, useConfirmDialog, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '../../client/composables';
 import {
   isRcLocation,
@@ -42,6 +42,7 @@ function onRunningSendModeChange(mode: RunningSendMode): void {
 }
 
 const client = useKimiWebClient();
+const { pushWarning } = warningsStore();
 const effortSwitchConfirmPending = computed(() => effortSwitchStore().pending);
 
 const props = withDefaults(
@@ -286,7 +287,7 @@ async function onMobileSelectWorkspace(item: ManagedWorkspace): Promise<void> {
       title: t('account.switchSuccessToast', { name: managedWorkspaceDisplayName(item, t) }),
     });
     if (res.warning) {
-      client.notify({ severity: 'warning', title: res.warning });
+      pushWarning({ severity: 'warning', title: res.warning });
     }
     return;
   }

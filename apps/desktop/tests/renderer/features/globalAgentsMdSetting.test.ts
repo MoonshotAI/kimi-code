@@ -13,15 +13,17 @@ const fakes = vi.hoisted(() => ({
 
 vi.mock('../../../src/renderer/client/client', () => ({
   useKimiWebClient: () => ({
-    loadServerHome: async () => '/home/.kimi-code',
-    readHostTextFile: fakes.readHostTextFile,
-    writeHostTextFile: fakes.writeHostTextFile,
   }),
   toast: fakes.toast,
 }));
 
 vi.mock('../../../src/renderer/client/composables', () => ({
   useConfirmDialog: () => ({ confirm: fakes.confirm }),
+  useHostTextFiles: () => ({
+      loadServerHome: async () => '/home/.kimi-code',
+      readHostTextFile: fakes.readHostTextFile,
+      writeHostTextFile: fakes.writeHostTextFile,
+    }),
 }));
 
 import GlobalAgentsMdSetting from '../../../src/renderer/features/settings/GlobalAgentsMdSetting.vue';

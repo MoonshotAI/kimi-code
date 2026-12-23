@@ -19,6 +19,21 @@ const clientState = vi.hoisted(() => ({
   acceptPromptPrediction: vi.fn(),
 }));
 
+vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables')>()),
+    useConversationStatus: () => ({ status: vue.ref({}) }),
+  };
+});
+vi.mock('../../../src/renderer/client/stores', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/stores')>()),
+    configStore: () => vue.reactive({ experimentalFlags: vue.ref({ prompt_prediction: true }) }),
+    warningsStore: () => vue.reactive({ pushWarning: vi.fn() }),
+  };
+});
 vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const vue = await import('vue');
@@ -36,7 +51,6 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
       inFlight: vue.ref(false),
       queued: vue.ref([]),
       uploadImage: vi.fn(),
-      status: vue.ref({}),
       thinking: vue.ref('high'),
       planMode: vue.ref(false),
       planArmed: vue.ref(false),
@@ -50,13 +64,11 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
       skills: vue.ref([]),
       skillsLoaded: vue.ref(true),
       chatGateVerdict: vue.ref(null),
-      experimentalFlags: vue.ref({ prompt_prediction: true }),
       promptPrediction: clientState.promptPrediction,
       promptPredictionHasTurn: vue.ref(true),
       acceptPromptPrediction: clientState.acceptPromptPrediction,
       handlePromptPredictionInput: vi.fn(),
       handlePromptPredictionSubmit: vi.fn(),
-      notify: vi.fn(),
       toggleGoalMode: vi.fn(),
       togglePlanMode: vi.fn(),
       toggleSwarmMode: vi.fn(),

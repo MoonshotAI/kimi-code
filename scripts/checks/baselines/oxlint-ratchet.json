@@ -240,7 +240,6 @@
     "apps/desktop/src/renderer/client/stores/permissions.ts": 1,
     "apps/desktop/tests/renderer/client/workspace-state.test.ts": 1,
     "apps/desktop/src/renderer/features/SessionRow.vue": 1,
-    "apps/desktop/src/renderer/features/admin/useSessionAdminBatch.ts": 1,
     "apps/desktop/src/renderer/features/chat/ActivityRun.vue": 1,
     "apps/desktop/src/renderer/features/chat/ChatPane.vue": 3,
     "apps/desktop/src/renderer/features/chat/TurnFilesSummary.vue": 1,

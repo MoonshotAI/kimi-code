@@ -13,7 +13,6 @@ vi.mock('../../src/renderer/client/client', async (importOriginal) => {
     ...actual,
     useKimiWebClient: () => ({
       activeSessionId: ref('session-1'),
-      status: ref({ cwd: '/workspace' }),
       turns: ref([]),
       sideChatRunningOf: () => false,
       sideChatSendingOf: () => false,
@@ -39,6 +38,7 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
     ...actual,
     useConfirmDialog: () => ({ confirm: vi.fn(async () => true), isConfirmOpen: ref(false) }),
     useIsMobile: () => isMobile,
+    useConversationStatus: () => ({ status: ref({ cwd: '/workspace' }) }),
   };
 });
 

@@ -5,6 +5,7 @@ import BrowserReferenceDetails from '../composer/BrowserReferenceDetails.vue';
 import { useBrowserReferenceDetails } from '../composer/browserReferenceDetails';
 import { composerSnapshotFromMetadata, rebindComposerSnapshotMedia } from '../../client/lib';
 import { computed, inject, nextTick, onMounted, onUnmounted, provide, reactive, ref, watch, watchSyncEffect, type Component } from 'vue';
+import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import type { ChatTurn, ApprovalBlock, OpenMediaRequest, ToolMedia, QueuedPromptView, TurnAttachment, UIQuestion } from '../../core/client/types';
 import type { ModelContextSnapshot } from '../../core/conversation';
@@ -50,11 +51,12 @@ import { retryDelayLabel, retryRawReason, retryTooltipText, type ChatTurnRetry }
 import SelectionActionBubble from './SelectionActionBubble.vue';
 import TableSelectionContextMenu from './TableSelectionContextMenu.vue';
 import { Icon, IconButton, Spinner, Button, Tooltip } from '../../ui';
-import { useActivityRunFolding, useConfirmDialog, useDebugContextOverlay, useIsMobile, useTaskActions, useTurnFolding } from '../../client/composables';
+import { useActivityRunFolding, useConfirmDialog, useDebugContextOverlay, useIsMobile, useTaskActions, useTurnFolding, useWorkspaceFiles } from '../../client/composables';
 import { panelApiKey } from '../../client/panel';
 import { copyTextToClipboard, formatMessageTime, formatTokens, sessionWorktreeHoldsPrompts } from '../../core/lib';
 import { editRefillAttachments } from '../../client/lib';
 import { SELECTION_QUOTE_ENABLED, isContextClick, selectionHitByPointer, selectionOwnedByRoot, selectionQuoteAnchor, type SelectionActionPayload, type SelectionQuoteAnchor } from '../../client/lib';
+import { configStore, warningsStore } from '../../client/stores';
 import { parseAttachmentLinks, serializeMention, stripAttachmentLinks } from '../../editor/model';
 import { attachmentIconSvg, attachmentTargetFor, buildMessageCopyFlavor } from '../../editor/features/attachment';
 import { canUndoSkillActivation, canUndoSkillActivations, skillActivationEditText, skillActivationsBubbleText, skillActivationsEditText, skillSnapshotWithVariantPaths, skillActivationHasPill, startMentionSelectionSync, truncateMentionName } from '../../editor/features/mention';
@@ -95,6 +97,9 @@ const isMobile = useIsMobile();
 const queueSteerLabel = computed(() => t(isMobile.value ? 'composer.queueSteerMobile' : 'composer.queueSteer'));
 
 const client = useKimiWebClient();
+const { resolveImageUrl } = useWorkspaceFiles();
+const { experimentalFlags } = storeToRefs(configStore());
+const { pushWarning } = warningsStore();
 const { detachTask } = useTaskActions();
 const browserReferenceHost = useComposerBrowserReferenceHost();
 
@@ -586,7 +591,7 @@ provide(BrowserToolContextKey, computed(() => browserToolContexts(props.turns)))
 provide(CronToolContextKey, computed(() => cronToolContexts(props.turns)));
 provide(LatestNotifyToolCallIdKey, computed(() => latestNotifyToolCallId(props.turns)));
 const notifyUserEnabled = computed(
-  () => client.experimentalFlags.value['notify_user'] === true,
+  () => experimentalFlags.value['notify_user'] === true,
 );
 provide(NotifyUserEnabledKey, notifyUserEnabled);
 
@@ -822,7 +827,7 @@ function turnResolvers(turn: ChatTurn): TurnResolvers {
   const fn = createChatFilePathResolver(turn, cwd);
   const imageFn = (src: string): Promise<string> => {
     const resolved = fn(src);
-    return resolved !== null && !resolved.assumed ? client.resolveImageUrl(resolved.path) : client.resolveImageUrl(src);
+    return resolved !== null && !resolved.assumed ? resolveImageUrl(resolved.path) : resolveImageUrl(src);
   };
   const entry = { key, fn, imageFn };
   turnResolverCache.set(id, entry);
@@ -847,14 +852,14 @@ async function openTurnBrowserReference(turn: ChatTurn, id: string, anchor?: HTM
   const snapshot = turnSnapshot(turn);
   const reference = snapshot?.browserReferences?.find((entry) => entry.id === id);
   const capture = snapshot?.browserCaptures?.find((entry) => entry.id === reference?.captureId);
-  if (reference === undefined || capture === undefined) { client.notify({ severity: 'warning', title: t('browserReference.missing') }); return; }
+  if (reference === undefined || capture === undefined) { pushWarning({ severity: 'warning', title: t('browserReference.missing') }); return; }
   const thumbnail = snapshot?.attachments.find((entry) => entry.attId === capture.screenshot?.attachmentId)?.thumbnailUrl;
   if (browserReferenceHost === null) {
     await browserDetails.open({ reference, capture, thumbnail, readOnly: true });
     return;
   }
   const response = await browserReferenceHost.edit(reference, capture, thumbnail, true, undefined, browserReferenceAnchor(anchor));
-  if (response?.locate && !(await browserReferenceHost.locate(capture))) client.notify({ severity: 'warning', title: t('browserReference.stale') });
+  if (response?.locate && !(await browserReferenceHost.locate(capture))) pushWarning({ severity: 'warning', title: t('browserReference.stale') });
 }
 
 function queueMediaAttachments(item: QueuedPromptView): TurnAttachment[] {

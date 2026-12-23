@@ -58,6 +58,7 @@ vi.mock('../../../src/renderer/client/composables', async () => {
       fakes.previewOptions = options as { client: { getFsHome: (hostId?: string) => Promise<{ home: string; recentRoots: string[] }> } };
       return fakes.preview;
     },
+    useConversationStatus: () => ({ status: fakes.client.status }),
   };
 });
 vi.mock('../../../src/renderer/ui', () => ({

@@ -1,9 +1,11 @@
 import { computed, nextTick, ref, watch } from 'vue';
+import { storeToRefs } from 'pinia';
 import { useKimiWebClient } from '../client';
 import type { PromptEnvelope } from '../client';
 import { registerArchivedSettingsOpener, registerModelPickerOpener } from '../contracts';
 import { workspacesStore } from '../stores/workspaces';
 import { useIsMobile } from './useIsMobile';
+import { useOnboarding } from './useOnboarding';
 import { useWorkspaceActions } from './useWorkspaceActions';
 import { useWorkspaceTrustState } from './useWorkspaceTrustState';
 import { useWorkspaceViews } from './useWorkspaceViews';
@@ -11,6 +13,7 @@ import { registerWorktreeSettingsOpener } from './useWorktreeManageDialogs';
 import { openDialogCount } from '../../ui';
 import { resolveUpgradeRegion } from '../../core/lib';
 import type { AttachmentEntry } from '../../editor/features/attachment';
+import { configStore } from '../stores/config';
 import { hostsStore } from '../stores/hosts';
 import { uiPreferencesStore } from '../stores/uiPreferences';
 import {
@@ -181,6 +184,8 @@ export function openAllPluginsManager(): void {
 
 export function useAppDialogs(dialogDeps?: AppDialogsDeps) {
   const client = useKimiWebClient();
+  const { onboarded, setOnboarded } = useOnboarding();
+  const { dangerousBypassAuth } = storeToRefs(configStore());
   const { activeWorkspaceId } = useWorkspaceViews();
   const { activeWorkspaceTrust, ensureWorkspaceTrust } = useWorkspaceTrustState();
   const { addWorkspaceByPath } = useWorkspaceActions();
@@ -194,7 +199,7 @@ export function useAppDialogs(dialogDeps?: AppDialogsDeps) {
       (synced) => {
         if (!synced || decided) return;
         decided = true;
-        showOnboarding.value = client.onboarded?.value === false;
+        showOnboarding.value = onboarded.value === false;
       },
       { immediate: true },
     );
@@ -203,11 +208,11 @@ export function useAppDialogs(dialogDeps?: AppDialogsDeps) {
   if (dialogDeps !== undefined) deps = dialogDeps;
 
   const showServerAuth = computed(
-    () => client.dangerousBypassAuth?.value !== true && authRequired.value,
+    () => dangerousBypassAuth.value !== true && authRequired.value,
   );
 
   function completeOnboarding(): void {
-    client.setOnboarded(true);
+    setOnboarded(true);
     showOnboarding.value = false;
   }
 

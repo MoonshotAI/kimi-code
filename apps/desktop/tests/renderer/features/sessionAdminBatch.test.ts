@@ -17,6 +17,13 @@ vi.mock('../../../src/renderer/client/composables', () => ({
   useSessionToasts: () => toasts,
 }));
 
+vi.mock('../../../src/renderer/client/stores', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/stores')>()),
+    warningsStore: () => vue.reactive({ pushWarning: client.notify }),
+  };
+});
 vi.mock('../../../src/renderer/client/client', () => ({
   useKimiWebClient: () => client,
   planAdminBatchToast: (direction: 'archive' | 'restore', outcome: SessionAdminBatchOutcome) =>

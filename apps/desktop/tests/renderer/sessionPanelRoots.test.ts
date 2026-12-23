@@ -20,6 +20,9 @@ const mocks = vi.hoisted(() => ({
   terminalToggle: null as unknown as ReturnType<typeof vi.fn>,
 }));
 
+vi.mock('../../src/renderer/client/composables/useOnboarding', () => ({
+  useOnboarding: () => ({ onboarded: ref(true), setOnboarded: vi.fn() }),
+}));
 vi.mock('../../src/renderer/client/client', () => ({
   sessionObservationOptions: () => ({}),
   turnFileChangesFetcher: () => async () => [],
@@ -62,6 +65,11 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => ({
   }),
   useSidebarSessionLists: () => ({ recentSessionsForWorkspace: mocks.client.recentSessionsForWorkspace }),
   useSessionViews: () => ({ activeSessionArchived: mocks.client.activeSessionArchived }),
+  useConversationStatus: () => ({
+      changes: mocks.client.changes,
+      gitInfo: mocks.client.gitInfo,
+      status: mocks.client.status,
+    }),
 }));
 vi.mock('../../src/renderer/ui', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/renderer/ui')>()),
@@ -120,8 +128,6 @@ function mountEmptyConversation(): void {
     cwd: sessionsStore().sessions.find((item) => item.id === sessionsStore().activeSessionId)?.cwd ?? '',
   }) as ConversationStatus);
   mocks.client = {
-    onboarded: ref(true),
-    dangerousBypassAuth: ref(false),
     turns: ref([]),
     pendingApprovals: ref([]),
     tasks: ref([]),

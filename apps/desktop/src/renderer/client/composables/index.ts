@@ -46,6 +46,7 @@ export * from './useTerminalFonts';
 export * from './useApprovalActions';
 export * from './useDebugContextOverlay';
 export * from './useGoalActions';
+export * from './useHostTextFiles';
 export * from './useNewSessionEnvironment';
 export * from './useSessionInfo';
 export * from './useSessionMutations';

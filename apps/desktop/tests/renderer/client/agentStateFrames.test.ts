@@ -145,6 +145,7 @@ describe('agent state frames', () => {
     const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
     startKimiClient();
     const client = useKimiWebClient();
+    const hooks = await import('../../../src/renderer/client/composables');
     await client.load();
     await client.selectSession('s_1');
     await flush();
@@ -159,7 +160,7 @@ describe('agent state frames', () => {
       towerMode: false,
     });
     await vi.waitFor(() => expect(client.planMode.value).toBe(true));
-    expect(client.status.value.permission).toBe('yolo');
+    expect(hooks.useConversationStatus().status.value.permission).toBe('yolo');
 
     handlersRef.handlers?.onAgentState?.('s_1', 'main', {
       status: 'idle',
@@ -171,7 +172,7 @@ describe('agent state frames', () => {
       towerMode: false,
     });
     await vi.waitFor(() => expect(client.planMode.value).toBe(false));
-    expect(client.status.value.permission).toBe('manual');
+    expect(hooks.useConversationStatus().status.value.permission).toBe('manual');
   });
 
   it('applies agent and usage frames that arrived before the session row', async () => {
@@ -636,23 +637,24 @@ describe('agent state frames', () => {
     const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
     startKimiClient();
     const client = useKimiWebClient();
+    const hooks = await import('../../../src/renderer/client/composables');
     await client.load();
     await client.selectSession('s_1');
     await flush();
 
-    expect(client.status.value.ctxUsed).toBe(0);
+    expect(hooks.useConversationStatus().status.value.ctxUsed).toBe(0);
 
     handlersRef.handlers?.onAgentUsage?.('s_1', 'main', { contextTokens: 784000, contextLimit: 1000000 });
-    await vi.waitFor(() => expect(client.status.value.ctxUsed).toBe(784000));
-    expect(client.status.value.ctxMax).toBe(1000000);
+    await vi.waitFor(() => expect(hooks.useConversationStatus().status.value.ctxUsed).toBe(784000));
+    expect(hooks.useConversationStatus().status.value.ctxMax).toBe(1000000);
 
     handlersRef.handlers?.onAgentUsage?.('s_1', 'main', { contextTokens: 48800, contextLimit: 1000000 });
-    await vi.waitFor(() => expect(client.status.value.ctxUsed).toBe(48800));
-    expect(client.status.value.ctxMax).toBe(1000000);
+    await vi.waitFor(() => expect(hooks.useConversationStatus().status.value.ctxUsed).toBe(48800));
+    expect(hooks.useConversationStatus().status.value.ctxMax).toBe(1000000);
 
     handlersRef.handlers?.onAgentUsage?.('s_1', 'main', { contextTokens: 1200 });
-    await vi.waitFor(() => expect(client.status.value.ctxUsed).toBe(1200));
-    expect(client.status.value.ctxMax).toBe(0);
+    await vi.waitFor(() => expect(hooks.useConversationStatus().status.value.ctxUsed).toBe(1200));
+    expect(hooks.useConversationStatus().status.value.ctxMax).toBe(0);
   });
 
   it('leaves the usage untouched when only the agent state changes', async () => {
@@ -665,12 +667,13 @@ describe('agent state frames', () => {
     const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
     startKimiClient();
     const client = useKimiWebClient();
+    const hooks = await import('../../../src/renderer/client/composables');
     await client.load();
     await client.selectSession('s_1');
     await flush();
 
     handlersRef.handlers?.onAgentUsage?.('s_1', 'main', { contextTokens: 48000, contextLimit: 1000000 });
-    await vi.waitFor(() => expect(client.status.value.ctxUsed).toBe(48000));
+    await vi.waitFor(() => expect(hooks.useConversationStatus().status.value.ctxUsed).toBe(48000));
 
     handlersRef.handlers?.onAgentState?.('s_1', 'main', {
       status: 'idle',
@@ -680,6 +683,6 @@ describe('agent state frames', () => {
       towerMode: false,
     });
     await flush();
-    expect(client.status.value.ctxUsed).toBe(48000);
+    expect(hooks.useConversationStatus().status.value.ctxUsed).toBe(48000);
   });
 });

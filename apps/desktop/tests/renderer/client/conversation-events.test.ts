@@ -198,6 +198,8 @@ async function boot(
   startKimiClient();
   const { warningsStore } = await import('../../../src/renderer/client/stores/warnings');
   const client = useKimiWebClient();
+  const hooks = await import('../../../src/renderer/client/composables');
+  const stores = await import('../../../src/renderer/client/stores');
   await client.load();
   await client.selectSession('s1');
   if (opts.deferPages !== true) await vi.waitFor(() => expect(client.sessionLoading.value).toBe(false));
@@ -251,7 +253,7 @@ async function boot(
 
   const connected = (next: boolean) => handlers!.onConnectionChange(next);
 
-  return { api, client, connected, connection, submitPrompt, frame, header, startTurn, endTurn, agentStatus, event, queue, sentPromptId, warningsStore, turnEndReads };
+  return { api, client, hooks, stores, connected, connection, submitPrompt, frame, header, startTurn, endTurn, agentStatus, event, queue, sentPromptId, warningsStore, turnEndReads };
 }
 
 describe('conversation events in the client', () => {
@@ -1586,13 +1588,13 @@ describe('model availability notices', () => {
   it('keeps unavailable state after a failed profile write', async () => {
     const h = await boot();
     h.frame('s1', { type: 'notice', level: 'warning', code: 'model.not_configured', title: 'old-model' });
-    expect(h.client.status.value.model).toBe('—');
+    expect(h.hooks.useConversationStatus().status.value.model).toBe('—');
 
     clientApiMock['updateSession'] = vi.fn(async () => {
       throw new Error('offline');
     });
     await h.client.selectModel('stub');
-    expect(h.client.unavailableModelBySession.value['s1']).toBe('old-model');
+    expect(h.stores.sessionRuntimeStore().unavailableModelBySession['s1']).toBe('old-model');
   });
 
   it('clears unavailable state after a successful write or a valid agent state', async () => {
@@ -1601,12 +1603,12 @@ describe('model availability notices', () => {
     clientApiMock['updateSession'] = vi.fn(async () => ({ id: 's1' }));
     clientApiMock['setConfig'] = vi.fn(async (patch) => patch);
     await h.client.selectModel('stub');
-    expect(h.client.unavailableModelBySession.value['s1']).toBeUndefined();
+    expect(h.stores.sessionRuntimeStore().unavailableModelBySession['s1']).toBeUndefined();
 
     h.frame('s1', { type: 'notice', level: 'warning', code: 'model.not_configured', title: 'old-model' });
-    expect(h.client.status.value.model).toBe('—');
+    expect(h.hooks.useConversationStatus().status.value.model).toBe('—');
     h.agentStatus('s1', 'idle', { model: 'stub' });
-    expect(h.client.unavailableModelBySession.value['s1']).toBeUndefined();
+    expect(h.stores.sessionRuntimeStore().unavailableModelBySession['s1']).toBeUndefined();
   });
 });
 

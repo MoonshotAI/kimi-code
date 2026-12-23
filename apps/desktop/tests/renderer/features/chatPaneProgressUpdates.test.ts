@@ -15,15 +15,26 @@ vi.mock('../../../src/renderer/markdown', async () => {
   };
 });
 
+vi.mock('../../../src/renderer/client/stores', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/stores')>()),
+    configStore: () => vue.reactive({ experimentalFlags: vue.ref(state.flags) }),
+    warningsStore: () => vue.reactive({ pushWarning: vi.fn() }),
+  };
+});
+vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables')>()),
+    useWorkspaceFiles: () => ({ resolveImageUrl: (src: string) => src }),
+  };
+});
 vi.mock('../../../src/renderer/client/client', async () => {
   const vue = await import('vue');
   return {
     useKimiWebClient: () => ({
-      experimentalFlags: vue.ref(state.flags),
       activeSessionId: vue.ref(null),
-      resolveImageUrl: (src: string) => src,
       skills: vue.ref([]),
-      notify: vi.fn(),
       unqueue: vi.fn(),
       cancelScheduledCompaction: vi.fn(),
     }),

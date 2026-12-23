@@ -4,9 +4,9 @@ import { computed, inject } from 'vue';
 import { Icon, Link } from '../../../ui';
 import { Markdown } from '../../../markdown';
 import { panelApiKey } from '../../../client/panel';
-import { useKimiWebClient } from '../../../client/client';
 import type { SessionPlan } from '../../../core/api';
 import type {  } from '../../../core/client/types';
+import { useConversationStatus } from '../../../client/composables';
 import { createCwdAssumedResolver } from '../turnFilePathIndex';
 
 const props = defineProps<{
@@ -17,9 +17,8 @@ const props = defineProps<{
 const { t } = useI18n();
 
 const panelApi = inject(panelApiKey, undefined);
-
-const client = useKimiWebClient();
-const assumedFilePathResolver = computed(() => createCwdAssumedResolver(client.status.value.cwd));
+const { status } = useConversationStatus();
+const assumedFilePathResolver = computed(() => createCwdAssumedResolver(status.value.cwd));
 
 const pathOnlyPlan = computed(() =>
   props.plan && !props.plan.plan && props.plan.path ? props.plan.path : undefined,

@@ -47,6 +47,12 @@ function defaultModels(): AppModel[] {
   ];
 }
 
+vi.mock('../../../src/renderer/client/composables/useConversationStatus', async (importOriginal) => {
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables/useConversationStatus')>()),
+    useConversationStatus: () => ({ status: clientState.status! }),
+  };
+});
 vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const vue = await import('vue');
@@ -73,7 +79,6 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
       inFlight: vue.ref(false),
       queued: vue.ref([]),
       uploadImage: vi.fn(),
-      status: clientState.status!,
       thinking: clientState.thinking!,
       planMode: vue.ref(false),
       planArmed: vue.ref(false),
@@ -87,12 +92,10 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
       skills: vue.ref([]),
       skillsLoaded: vue.ref(true),
       chatGateVerdict: vue.ref('ok'),
-      experimentalFlags: vue.ref({}),
       promptPrediction: vue.ref(null),
       acceptPromptPrediction: vi.fn(() => null),
       handlePromptPredictionInput: vi.fn(),
       handlePromptPredictionSubmit: vi.fn(),
-      notify: vi.fn(),
       toggleGoalMode: vi.fn(),
       togglePlanMode: vi.fn(),
       toggleSwarmMode: vi.fn(),

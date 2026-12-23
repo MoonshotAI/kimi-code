@@ -68,6 +68,7 @@ import type { NativeMenuItem } from '../../core/nativeMenu';
 import { measureNaturalWidth, prepareWithSegments } from '@chenglou/pretext';
 import { v4 as randomUUID } from 'uuid';
 import { computed, h, nextTick, onMounted, onUnmounted, ref, shallowRef, useId, watch, watchEffect } from 'vue';
+import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import { MANAGED_KIMI_CODE_PROVIDER_ID, type AppModel, type ReadRequestOptions, type SessionContextSummary, type ThinkingLevel } from '../../core/api';
 import type { ModelSelectMenuAction, ModelSelectMenuPayload } from '../../core/modelSelectMenu';
@@ -85,13 +86,13 @@ import {
   resolveEffortDescription,
   thinkingLevelForModelSwitch,
 } from '../../core/lib';
-import { openAgentSettings, openHostSettings, useInlineSlashTrigger, useInputHistory, useIsMobile, useRunningSendMode, useSlashMenu, useWorkspaceFiles, useWorkspaceViews, useSessionMentionSearch } from '../../client/composables';
+import { openAgentSettings, openHostSettings, useInlineSlashTrigger, useInputHistory, useIsMobile, useRunningSendMode, useSlashMenu, useWorkspaceFiles, useWorkspaceViews, useSessionMentionSearch, useConversationStatus } from '../../client/composables';
 import { useMentionMenu, type MentionEntry } from '../../client/composables';
 import { useUiPlugins } from '../../client/plugins';
 import { useComposerDraft } from '../../client/composables';
 import { useAttachmentUpload, usePasteImageAutoMention } from '../../client/composables';
 import { useKimiWebClient } from '../../client/client';
-import { effortSwitchStore, hostsStore, sessionsStore, modelsStore } from '../../client/stores';
+import { effortSwitchStore, hostsStore, sessionsStore, modelsStore, configStore, warningsStore } from '../../client/stores';
 import {
   createComposerEditor,
   discardStashedEditorState,
@@ -188,6 +189,9 @@ const composerStatusNote = computed(() => props.sessionSubmitBlockedReason ?? pr
 const { t, locale } = useI18n();
 const providerCatalog = modelsStore();
 const client = useKimiWebClient();
+const { status } = useConversationStatus();
+const { config, experimentalFlags } = storeToRefs(configStore());
+const { pushWarning } = warningsStore();
 const {
   sessionMentionsAvailable,
   sessionMentionCandidates,
@@ -213,7 +217,6 @@ const compacting = computed(() => client.compaction?.value?.status === 'running'
 const compactPhase = computed(() => resolveCompactPhase(client.compaction?.value, client.pendingCompaction?.value));
 const { searchFiles } = useWorkspaceFiles();
 const uploadImage = client.uploadImage;
-const status = client.status;
 const thinking = client.thinking;
 const planMode = client.planMode;
 const planArmed = client.planArmed;
@@ -268,8 +271,8 @@ const browserDetails = useBrowserReferenceDetails(() => JSON.stringify([sessionI
 const browserReferences = ref<BrowserReference[]>([]);
 const browserCaptures = ref<BrowserCapture[]>([]);
 
-const towerEnabled = computed(() => client.experimentalFlags.value['tower'] === true);
-const uiPluginsEnabled = computed(() => client.experimentalFlags.value['ui_plugins'] === true);
+const towerEnabled = computed(() => experimentalFlags.value['tower'] === true);
+const uiPluginsEnabled = computed(() => experimentalFlags.value['ui_plugins'] === true);
 const builtinPluginDevCommands = computed<readonly SlashCommand[]>(() =>
   uiPluginsEnabled.value ? [{ name: '/plugin-dev', desc: 'commands.pluginDev.desc', noArgs: true }] : [],
 );
@@ -289,7 +292,7 @@ const activeAttachmentEntries = computed(() => {
 });
 
 const promptPredictionIdle = computed(() =>
-  client.experimentalFlags.value['prompt_prediction'] === true &&
+  experimentalFlags.value['prompt_prediction'] === true &&
   client.promptPredictionHasTurn?.value === true &&
   props.placeholderText === undefined &&
   !starting.value &&
@@ -641,7 +644,7 @@ async function showBrowserReference(id: string, anchor?: HTMLElement): Promise<v
   const reference = browserReferences.value.find((entry) => entry.id === id);
   const capture = browserCaptures.value.find((entry) => entry.id === reference?.captureId);
   if (reference === undefined || capture === undefined) {
-    client.notify({ severity: 'warning', title: t('browserReference.missing') });
+    pushWarning({ severity: 'warning', title: t('browserReference.missing') });
     return;
   }
   const originScope = attachmentScope();
@@ -655,7 +658,7 @@ async function showBrowserReference(id: string, anchor?: HTMLElement): Promise<v
   if (result === null || editor !== ed || originScope !== attachmentScope() || activeWorkspaceId.value !== originWorkspace) return;
   ed?.updateBrowserReference(id, result.comment, result.includeScreenshot);
   if (result.retryScreenshot && image !== undefined) await recoverBrowserScreenshot(image.attId, true);
-  if (result.locate && browserReferenceHost !== null && !(await browserReferenceHost.locate(capture))) client.notify({ severity: 'warning', title: t('browserReference.stale') });
+  if (result.locate && browserReferenceHost !== null && !(await browserReferenceHost.locate(capture))) pushWarning({ severity: 'warning', title: t('browserReference.stale') });
 }
 
 
@@ -1018,7 +1021,7 @@ const {
   emitCommand: (cmd) => {
     if (findPluginSlashCommand(cmd) !== undefined) {
       void runPluginSlashCommand(cmd).catch((error: unknown) => {
-        client.notify({
+        pushWarning({
           severity: 'warning',
           title: error instanceof Error ? error.message : String(error),
         });
@@ -1231,7 +1234,7 @@ function insertFolderPaths(paths: string[]): void {
   resetHistoryBrowse();
   if (!ed) return;
   if (visibleWorkspace.value?.hostId !== undefined) {
-    client.notify({ severity: 'warning', title: t('composer.localFolderOnRemote') });
+    pushWarning({ severity: 'warning', title: t('composer.localFolderOnRemote') });
     return;
   }
   let firstPos: number | undefined =
@@ -2019,7 +2022,7 @@ function executeInstantPluginCommandIfMatched(): boolean {
   resetAfterDispatch(preserveDispatchPolicy);
   restorePills();
   void runPluginSlashCommand(trimmed).catch((error: unknown) => {
-    client.notify({
+    pushWarning({
       severity: 'warning',
       title: error instanceof Error ? error.message : String(error),
     });
@@ -2076,7 +2079,7 @@ function handleSubmit(): void {
   const decision = currentSubmitDecision();
   if (decision.kind === 'noop' || isBlockedByProjectTrust(decision)) return;
   if (decision.kind === 'invalid-command') {
-    client.notify({ severity: 'warning', title: t('composer.noArgCommand', { cmd: decision.cmd }) });
+    pushWarning({ severity: 'warning', title: t('composer.noArgCommand', { cmd: decision.cmd }) });
     return;
   }
   if (isSessionBoundSubmit(decision) && !passSubmitGate()) return;
@@ -2655,7 +2658,7 @@ function ContextSummaryContent() {
     snapshot: ctxSnapshot.value,
     ctxUsed: status.value?.ctxUsed,
     ctxMax: status.value?.ctxMax,
-    loopControl: client.config?.value?.loopControl,
+    loopControl: config.value?.loopControl,
     loading: ctxLoading.value,
     error: ctxError.value,
     canCompact: canCompactContext.value,
@@ -2878,7 +2881,7 @@ const ctxCardUsage = computed(() =>
     ctxSnapshot.value,
     status.value?.ctxUsed,
     status.value?.ctxMax,
-    client.config?.value?.loopControl,
+    config.value?.loopControl,
     {
       used: (n) => t('inspector.usedAmount', { n }),
       usedShare: (pct) => t('inspector.usedShare', { pct }),

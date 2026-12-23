@@ -114,6 +114,7 @@ describe('useKimiWebClient worktree session', () => {
     const { useWorkspaceViews } = await import('../../../src/renderer/client/composables/useWorkspaceViews');
     const { activePanelRoot } = useWorkspaceViews();
     const client = useKimiWebClient();
+    const hooks = await import('../../../src/renderer/client/composables');
     await client.load();
     useNewSessionEnvironment().selectEnvironment('worktree');
     await useNewSessionEnvironment().ensureBranches('workspace-1');
@@ -137,7 +138,7 @@ describe('useKimiWebClient worktree session', () => {
 
     await vi.waitFor(() => expect(client.activeSessionEnvironment.value).toBe('worktree'));
     expect(activePanelRoot.value).toBe('/wt/a');
-    expect(client.status.value.cwd).toBe('/wt/a');
+    expect(hooks.useConversationStatus().status.value.cwd).toBe('/wt/a');
     expect(getGitStatus).toHaveBeenCalled();
     expect(promptStore().heldFirstPromptBySession[SID]).toBeUndefined();
     expect(client.turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text)).toEqual(['hello']);

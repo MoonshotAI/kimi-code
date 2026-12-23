@@ -5,6 +5,14 @@ import type { AppProvider } from '../../../src/renderer/core/api';
 
 const client = vi.hoisted(() => ({ current: undefined as unknown }));
 
+vi.mock('../../../src/renderer/client/stores', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/stores')>()),
+    configStore: () => vue.reactive({ loadConfig: client.current.loadConfig, config: client.current.config }),
+    warningsStore: () => vue.reactive({ pushWarning: client.current.notify }),
+  };
+});
 vi.mock('../../../src/renderer/client/client', () => ({
   useKimiWebClient: () => client.current,
 }));
@@ -15,6 +23,7 @@ vi.mock('../../../src/renderer/client/composables', async (importOriginal) => ({
     deleteProviderRegistry: (id: string) =>
       (client.current as { deleteProviderRegistry: (id: string) => Promise<boolean> }).deleteProviderRegistry(id),
   }),
+  useConversationStatus: () => ({ status: client.current.status }),
 }));
 
 import { useConfirmDialog } from '../../../src/renderer/client/composables';

@@ -31,10 +31,17 @@ const mockGetUsage = vi.fn().mockResolvedValue({ kind: 'ok', quota: { usages: {}
 const mockUpdateConfig = vi.fn().mockResolvedValue(undefined);
 const mockNotify = vi.fn();
 
+vi.mock('../../src/renderer/client/stores', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../src/renderer/client/stores')>()),
+    configStore: () => vue.reactive({ config: mockConfig, updateConfig: mockUpdateConfig }),
+    warningsStore: () => vue.reactive({ pushWarning: mockNotify }),
+  };
+});
 vi.mock('../../src/renderer/client/client', () => ({
   toast: (...args: unknown[]) => mockToast(...args),
   useKimiWebClient: () => ({
-    config: mockConfig,
     managedProviderStatus: mockManagedProviderStatus,
     managedUserInfo: mockManagedUserInfo,
     managedWorkspaces: mockManagedWorkspaces,
@@ -46,8 +53,6 @@ vi.mock('../../src/renderer/client/client', () => ({
     reloadManagedWorkspaces: mockReloadManagedWorkspaces,
     switchManagedWorkspace: mockSwitchManagedWorkspace,
     getUsage: mockGetUsage,
-    updateConfig: mockUpdateConfig,
-    notify: mockNotify,
   }),
 }));
 

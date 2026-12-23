@@ -7,6 +7,21 @@ const client = vi.hoisted(() => ({
   uploadImage: vi.fn<(file: Blob, name?: string) => Promise<{ fileId: string; mediaType: string } | null>>(),
 }));
 
+vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables')>()),
+    useConversationStatus: () => ({ status: vue.ref({}) }),
+  };
+});
+vi.mock('../../../src/renderer/client/stores', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/stores')>()),
+    configStore: () => vue.reactive({ experimentalFlags: vue.ref({}) }),
+    warningsStore: () => vue.reactive({ pushWarning: client.notify }),
+  };
+});
 vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const vue = await import('vue');
@@ -21,7 +36,6 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
       inFlight: vue.ref(false),
       queued: vue.ref([]),
       uploadImage: client.uploadImage,
-      status: vue.ref({}),
       thinking: vue.ref('high'),
       planMode: vue.ref(false),
       planArmed: vue.ref(false),
@@ -35,12 +49,10 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
       skills: vue.ref([]),
       skillsLoaded: vue.ref(true),
       chatGateVerdict: vue.ref(null),
-      experimentalFlags: vue.ref({}),
       promptPrediction: vue.ref(null),
       acceptPromptPrediction: vi.fn(() => null),
       handlePromptPredictionInput: vi.fn(),
       handlePromptPredictionSubmit: vi.fn(),
-      notify: client.notify,
       toggleGoalMode: vi.fn(),
       togglePlanMode: vi.fn(),
       toggleSwarmMode: vi.fn(),

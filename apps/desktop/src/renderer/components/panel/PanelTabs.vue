@@ -2,7 +2,7 @@
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Icon, IconButton } from '../../ui';
-import { useConfirmDialog, useFileDiffs, useIsMobile, useIsWideMobile, usePlugins, useWarningActions, useWorkspaceViews, useSessionActions } from '../../client/composables';
+import { useConfirmDialog, useFileDiffs, useIsMobile, useIsWideMobile, usePlugins, useWarningActions, useWorkspaceViews, useSessionActions, useConversationStatus } from '../../client/composables';
 import {
   isPluginPanelKeptAlive,
   reloadPluginSandbox,
@@ -69,6 +69,7 @@ const { pushOperationFailure } = useWarningActions();
 const isMobile = useIsMobile();
 const isWideMobile = useIsWideMobile();
 const client = useKimiWebClient();
+const { status, changes, gitInfo } = useConversationStatus();
 const { forkSession } = useSessionActions();
 const { activeWorkspaceId } = useWorkspaceViews();
 const { loadFileDiff } = useFileDiffs();
@@ -153,7 +154,7 @@ async function requestClose(action: PanelCloseAction, id?: string): Promise<void
   focusAfterTabClose();
 }
 
-const staleness = useFileStaleness({ turns: client.turns, sessionId: client.activeSessionId, cwd: computed(() => client.status.value.cwd) });
+const staleness = useFileStaleness({ turns: client.turns, sessionId: client.activeSessionId, cwd: computed(() => status.value.cwd) });
 
 const previewTracker = staleness.createTracker('preview', () => {
   const target = props.filePreview.previewTarget.value;
@@ -179,7 +180,7 @@ watch(
 const diffTracker = staleness.createTracker('diff', () => {
   const rel = filesStore().selectedDiffPath;
   if (!rel) return [];
-  const cwd = filesStore().selectedDiffRoot ?? client.status.value.cwd;
+  const cwd = filesStore().selectedDiffRoot ?? status.value.cwd;
   return [rel, cwd ? (/[/\\]$/.test(cwd) ? `${cwd}${rel}` : `${cwd}/${rel}`) : null];
 });
 let diffStartMarkers: ReadonlyMap<string, string> | undefined;
@@ -196,7 +197,19 @@ if (restoredDiffPath) void loadFileDiff(restoredDiffPath, { preserveCurrent: tru
 
 const adapterCtx: PanelAdapterCtx = {
   panel: props.panel,
-  client,
+  client: {
+    activeSessionId: client.activeSessionId,
+    status,
+    turns: client.turns,
+    changes,
+    gitInfo,
+    sideChatTurnsOf: client.sideChatTurnsOf,
+    sideChatSendingOf: client.sideChatSendingOf,
+    sideChatRunningOf: client.sideChatRunningOf,
+    sideChatTurnErrorOf: client.sideChatTurnErrorOf,
+    sendSideChatPromptOn: client.sendSideChatPromptOn,
+    cancelSideChatOn: client.cancelSideChatOn,
+  },
   filePreview: props.filePreview,
   previewStale: previewTracker.stale,
   diffStale: diffTracker.stale,

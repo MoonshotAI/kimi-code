@@ -32,7 +32,6 @@ import { useHostWorkspaceRefresh } from '../composables/useHostWorkspaceRefresh'
 import { useKimiConnection } from '../composables/useKimiConnection';
 import { useSessionActivity } from '../composables/useSessionActivity';
 import { useChatGate, useModelProvider } from '../composables/useModelProvider';
-import { useConversationStatus } from '../composables/useConversationStatus';
 import { useSessionSelection } from '../composables/useSessionSelection';
 import { useSideChat } from '../composables/useSideChat';
 import { useTaskViews } from '../composables/useTaskViews';
@@ -48,7 +47,6 @@ import { useWorkspaceViews } from '../composables/useWorkspaceViews';
 import { useWorkspaceRecency } from '../composables/useWorkspaceRecency';
 import { usePageEvents } from '../composables/usePageEvents';
 import { useOnboarding } from '../composables/useOnboarding';
-import { useDocumentBaseTitle } from '../composables/useDocumentBaseTitle';
 import { useSessionHost } from '../composables/useSessionHost';
 import { workspaceModeActions } from '../lib/workspaceModeActions';
 import { useSessionAdmin } from '../composables/useSessionAdmin';
@@ -61,25 +59,20 @@ import { sessionListStore } from '../stores/sessionList';
 import { approvalsStore } from '../stores/approvals';
 import { modelsStore } from '../stores/models';
 import { modeStore } from '../stores/mode';
-import { warningsStore } from '../stores/warnings';
 import { goalStore } from '../stores/goal';
-import { configStore } from '../stores/config';
 import { tasksStore } from '../stores/tasks';
 import { agentStatesStore } from '../stores/agentStates';
 import { authStore } from '../stores/auth';
 import { permissionsStore } from '../stores/permissions';
 import { promptStore } from '../stores/prompt';
-import { connectionStore } from '../stores/connection';
-import { sessionRuntimeStore } from '../stores/sessionRuntime';
 import { sessionShellStore } from '../stores/sessionShell';
 import { sessionViewsStore } from '../stores/sessionViews';
 
 const MAIN_AGENT_ID = 'main';
 
-const appearance = useAppearance();
+useAppearance();
 import type {
   AppCatalogProvider,
-  AppConfig,
   AppGoal,
   AppModel,
   AppProvider,
@@ -97,7 +90,6 @@ import { countSwarmMembers } from '../../core/client';
 import type {
   ActivationBadges,
   ApprovalBlock,
-  ConnectionState,
   PermissionMode,
   QueuedPromptView,
   TodoView,
@@ -158,10 +150,9 @@ const {
 } = useChatGate();
 
 const { listenToPageEvents } = usePageEvents();
-const { onboarded, setOnboarded, followOnboarding } = useOnboarding();
-const { documentBaseTitle } = useDocumentBaseTitle();
+const { followOnboarding } = useOnboarding();
 
-const { observeSessionMoves, resolveImageUrl } = useWorkspaceFiles();
+const { observeSessionMoves } = useWorkspaceFiles();
 const { observeUnseenWorkspaces } = useWorkspaceLoader();
 const { activeWorkspaceId } = useWorkspaceViews();
 const { observeWorkspaceRecency, observeWorkspaceOrder } = useWorkspaceRecency();
@@ -305,21 +296,10 @@ const pendingCompaction = computed(() => {
   return sid === undefined ? undefined : promptStore().pendingCompactionBySession[sid];
 });
 
-const connection = computed<ConnectionState>(() => connectionStore().connection);
-
-const loading = computed<boolean>(() => sessionShellStore().loading);
 const sessionLoading = computed<boolean>(() => sessionShellStore().sessionLoading);
 const loadingMoreMessages = computed<boolean>(() => activeMainConversation()?.loadingOlder ?? false);
 const hasMoreMessages = computed<boolean>(() => activeMainConversation()?.view.hasMore === true);
 const loadMoreMessagesError = computed<boolean>(() => activeMainConversation()?.loadOlderError ?? false);
-const serverVersion = computed<string>(() => configStore().serverVersion);
-const experimentalFlags = computed<Record<string, boolean>>(() => configStore().experimentalFlags);
-const backend = computed<'v1' | 'v2'>(() => configStore().backend);
-const dangerousBypassAuth = computed<boolean>(() => configStore().dangerousBypassAuth);
-
-function clearDangerousBypassAuth(): void {
-  configStore().dangerousBypassAuth = false;
-}
 
 const permission = computed<PermissionMode | undefined>(() => permissionsStore().forActive());
 const thinking = computed<ThinkingLevel | undefined>(() => modeStore().thinking);
@@ -403,8 +383,6 @@ const pendingApprovals = computed<
 });
 
 const modelProvider = useModelProvider();
-const { gitInfo, changes, status } = useConversationStatus();
-
 const presetCatalogProviders = computed<AppCatalogProvider[]>(() => modelsStore().catalogProviders);
 const presetCatalogState = computed(() => modelsStore().catalogState);
 const managedProviderStatus = computed<string | null>(() => authStore().managedProviderStatus);
@@ -417,7 +395,6 @@ const hasBusinessWorkspace = computed<boolean>(() => authStore().hasBusinessWork
 const recentWorkspaceKeys = computed<readonly string[]>(() => authStore().recentWorkspaceKeys);
 const switchingWorkspaceKey = computed<string | null>(() => authStore().switchingWorkspaceKey);
 const businessMembershipRevokedOpen = computed<boolean>(() => authStore().businessMembershipRevokedOpen);
-const config = computed<AppConfig | null>(() => configStore().config);
 
 const { observeActiveWorkspace } = useWorkspaceTrustState();
 
@@ -514,10 +491,6 @@ export function useKimiWebClient() {
     swarmMembersByToolCallId,
     activationBadges,
     compaction,
-    status,
-    unavailableModelBySession: computed(() => sessionRuntimeStore().unavailableModelBySession),
-    changes,
-    gitInfo,
     pendingApprovals,
 
     retainSessionExecution(sessionId: string): (() => void) & { ready: Promise<void> } {
@@ -532,18 +505,10 @@ export function useKimiWebClient() {
     },
     getSessionExecutionState: sessionExecutionState,
     awaitSessionExecutionState,
-    connection,
-    loading,
     sessionLoading,
     loadingMoreMessages,
     hasMoreMessages,
     loadMoreMessagesError,
-    serverVersion,
-    documentBaseTitle,
-    backend,
-    dangerousBypassAuth,
-    experimentalFlags,
-    clearDangerousBypassAuth,
     initialized,
     connectIssue,
     bootStage,
@@ -575,15 +540,6 @@ export function useKimiWebClient() {
     models: modelProvider.models,
     recentModelIds: modelProvider.recentModelIds,
     providers: modelProvider.providers,
-
-    fontScale: appearance.fontScale,
-    setFontScale: appearance.setFontScale,
-
-    colorScheme: appearance.colorScheme,
-    setColorScheme: appearance.setColorScheme,
-
-    onboarded,
-    setOnboarded,
 
     load,
     selectSession,
@@ -649,7 +605,6 @@ export function useKimiWebClient() {
 
     unqueue: promptPipeline.unqueue,
     reorderQueue: promptPipeline.reorderQueue,
-    resolveImageUrl,
 
     loadModels: modelProvider.loadModels,
     loadProviders: modelProvider.loadProviders,
@@ -687,15 +642,6 @@ export function useKimiWebClient() {
     ensureChatReady,
     sendFailureVerdict,
     dismissSendFailureVerdict,
-
-    notify: warningsStore().pushWarning,
-
-    config,
-    loadConfig: configStore().loadConfig,
-    updateConfig: configStore().updateConfig,
-    loadServerHome: async () => (await getClientApi().getMeta()).homeDir,
-    readHostTextFile: (path: string) => getClientApi().readHostTextFile(path),
-    writeHostTextFile: (path: string, content: string, revision: string | null) => getClientApi().writeHostTextFile(path, content, revision),
 
     checkAuth: () => authStore().checkAuth(),
     probeManagedMembership: () => authStore().probeMembership(),

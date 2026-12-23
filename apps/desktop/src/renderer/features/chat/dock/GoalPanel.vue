@@ -6,6 +6,7 @@ import { Button, Icon, isImeKeyEvent, Textarea } from '../../../ui';
 import { Markdown } from '../../../markdown';
 import { panelApiKey } from '../../../client/panel';
 import { useKimiWebClient } from '../../../client/client';
+import { useConversationStatus } from '../../../client/composables';
 import { useI18n } from 'vue-i18n';
 import { createCwdAssumedResolver } from '../turnFilePathIndex';
 
@@ -23,7 +24,8 @@ const { t } = useI18n();
 const panelApi = inject(panelApiKey, undefined);
 
 const client = useKimiWebClient();
-const assumedFilePathResolver = computed(() => createCwdAssumedResolver(client.status.value.cwd));
+const { status } = useConversationStatus();
+const assumedFilePathResolver = computed(() => createCwdAssumedResolver(status.value.cwd));
 
 const draft = ref('');
 const saving = ref(false);

@@ -17,13 +17,18 @@ import {
 } from '../../src/renderer/client/plugins';
 import { createFakeKimiWebApi, showOnlyWorkspace } from '../../src/renderer/client/testing';
 
+vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
+  return {
+    ...(await importOriginal<typeof import('../../src/renderer/client/composables')>()),
+    useConversationStatus: () => ({ status: ref({ cwd: '/workspace' }) }),
+  };
+});
 vi.mock('../../src/renderer/client/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/renderer/client/client')>();
   return {
     ...actual,
     useKimiWebClient: () => ({
       activeSessionId: ref('session-1'),
-      status: ref({ cwd: '/workspace' }),
       turns: ref([]),
       sideChatRunningOf: () => false,
       sideChatSendingOf: () => false,

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
+import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import { serverEndpointLabel } from '../api/config';
 import {
@@ -33,7 +34,7 @@ import { canOpenDirectoryInNative, openDirectoryInNative } from '../lib/nativeOp
 import { useKimiWebClient } from '../client/client';
 import { useExtensionsNavigation, useSessionViews, useWorkspaceViews, useSidebarSessionLists } from '../client/composables';
 import { useUiPlugins, type UiPluginPageEntry } from '../client/plugins';
-import { sessionViewsStore, sessionsStore, workspacesStore, sessionListStore } from '../client/stores';
+import { sessionViewsStore, sessionsStore, workspacesStore, sessionListStore, configStore, warningsStore } from '../client/stores';
 import { track } from '../client/contracts';
 import type { SessionCreatedSource } from '../../shared/track-events';
 import { Icon, IconButton, Kbd, Menu, MenuItem, Pill, SegmentedControl } from '../ui';
@@ -98,6 +99,8 @@ const emit = defineEmits<{
 }>();
 
 const client = useKimiWebClient();
+const { backend } = storeToRefs(configStore());
+const { pushWarning } = warningsStore();
 const { flatSessions, doneSessions } = useSidebarSessionLists();
 const { loadAllSessions, ensureDoneSessions } = sessionListStore();
 const sessionViews = sessionViewsStore();
@@ -135,7 +138,6 @@ const {
 const unreadBySession = computed(() => sessionViews.unreadBySession);
 const { activeWorkspaceId } = useWorkspaceViews();
 const activeId = computed(() => sessionStore.activeSessionId ?? '');
-const backend = client.backend;
 
 const panelRef = ref<InstanceType<typeof SessionListPanel> | null>(null);
 
@@ -272,7 +274,7 @@ const canOpenWorkspaceDirectory = computed(() => canOpenDirectoryInNative());
 
 async function onOpenWorkspaceDirectory(path: string): Promise<void> {
   const opened = await openDirectoryInNative(path);
-  if (!opened) client.notify({ severity: 'warning', title: t('sidebar.openDirectoryFailed') });
+  if (!opened) pushWarning({ severity: 'warning', title: t('sidebar.openDirectoryFailed') });
 }
 
 function revealPinnedSection(): void {

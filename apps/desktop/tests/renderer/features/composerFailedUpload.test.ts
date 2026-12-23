@@ -6,6 +6,20 @@ type Uploaded = { fileId: string; name: string; mediaType: string } | null;
 
 const client = vi.hoisted(() => ({ upload: vi.fn<() => Promise<Uploaded>>(), sessionId: '', sessions: 0 }));
 
+vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables')>()),
+    useConversationStatus: () => ({ status: vue.ref({}) }),
+  };
+});
+vi.mock('../../../src/renderer/client/stores', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/stores')>()),
+    configStore: () => vue.reactive({ experimentalFlags: vue.ref({}) }),
+  };
+});
 vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const { ref } = await import('vue');
@@ -23,10 +37,8 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
       activeSessionId: ref(client.sessionId),
       activeSessionEnvironment: ref('local'),
       activity: ref('idle'),
-      status: ref({}),
       thinking: ref('high'),
       skillsLoaded: ref(true),
-      experimentalFlags: ref({}),
       uploadImage: client.upload,
       acceptPromptPrediction: () => null,
       handlePromptPredictionInput: vi.fn(),

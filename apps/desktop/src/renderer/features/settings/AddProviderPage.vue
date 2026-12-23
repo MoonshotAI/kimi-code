@@ -17,6 +17,7 @@ import {
   type ModelRow,
 } from '../../core/lib';
 import { useKimiWebClient } from '../../client/client';
+import { warningsStore } from '../../client/stores';
 import { Badge, Banner, Button, Icon, IconButton, Input, Spinner } from '../../ui';
 import ProviderBrandIcon from './ProviderBrandIcon.vue';
 import ProviderForm from './ProviderForm.vue';
@@ -32,6 +33,7 @@ type Source = 'preset' | 'catalog' | 'registry' | 'manual';
 
 const { t, te } = useI18n();
 const client = useKimiWebClient();
+const { pushWarning } = warningsStore();
 
 const source = ref<Source>('preset');
 const presetKey = ref<string>(PROVIDER_PRESETS[0]?.key ?? '');
@@ -204,7 +206,7 @@ async function submitImport(): Promise<void> {
         showImportError(message);
         return;
       }
-      client.notify({ severity: 'success', title: t('providers.added') });
+      pushWarning({ severity: 'success', title: t('providers.added') });
       emit('added', id);
       return;
     }
@@ -236,7 +238,7 @@ async function submitImport(): Promise<void> {
         return;
       }
     }
-    client.notify({ severity: 'success', title: t('providers.added') });
+    pushWarning({ severity: 'success', title: t('providers.added') });
     emit('added', id);
   } finally {
     importing.value = false;
@@ -277,7 +279,7 @@ async function submitRegistry(): Promise<void> {
       showRegistryError(result);
       return;
     }
-    client.notify({
+    pushWarning({
       severity: 'success',
       title: t('providers.catalog.registryImported', { count: result.providers.length }),
     });

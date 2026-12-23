@@ -20,6 +20,8 @@ import {
   usagePercent,
 } from '../core/lib';
 import { track } from '../client/contracts';
+import { warningsStore } from '../client/stores';
+import { useAppearance } from '../core/composables';
 import { openUpgrade } from '../core/lib';
 import {
   Avatar,
@@ -45,6 +47,8 @@ const emit = defineEmits<{
 
 const { t, locale } = useI18n();
 const client = useKimiWebClient();
+const { colorScheme, setColorScheme } = useAppearance();
+const { pushWarning } = warningsStore();
 const { confirm } = useConfirmDialog();
 
 const signedIn = computed(() => client.managedProviderStatus.value === 'authenticated');
@@ -152,7 +156,7 @@ async function onSelectWorkspace(ws: ManagedWorkspace): Promise<void> {
       title: t('account.switchSuccessToast', { name: managedWorkspaceDisplayName(ws, t) }),
     });
     if (outcome.warning) {
-      client.notify({ severity: 'warning', title: outcome.warning });
+      pushWarning({ severity: 'warning', title: outcome.warning });
     }
     return;
   }
@@ -164,7 +168,6 @@ function clearWorkspaceSearch(): void {
   void nextTick(() => workspaceSearchRef.value?.focus());
 }
 
-const colorScheme = client.colorScheme;
 const themeLabel = computed(() => t(`theme.${colorScheme.value}`));
 const themeIcon = computed(() =>
   colorScheme.value === 'light' ? 'light-mode' : colorScheme.value === 'dark' ? 'dark-mode' : 'follow-system',
@@ -176,7 +179,7 @@ const themeOptions: readonly { value: ColorScheme; labelKey: string; icon: strin
 ];
 
 function chooseColorScheme(scheme: ColorScheme): void {
-  client.setColorScheme(scheme);
+  setColorScheme(scheme);
   track('settings_changed', { key: 'theme', value: scheme, source_panel: 'user_menu' });
 }
 
