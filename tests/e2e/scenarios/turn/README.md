@@ -25,6 +25,7 @@ ACP 上编辑器在一个回合里只能发一个 `session/prompt`，所以排�
 | `steer-reaches-the-running-turn` | 模型输出时插话：这次请求被中止，带着插话重发；命令运行时插话：不中止，插话排在工具结果后面随下一次请求送出 | #5373 | 契约：两种时机的处理方式。插话早到、晚到两种时序都合法，剧本两种都接受 |
 | `steer-twice-while-thinking` | 模型思考时连续插话两次，每条提示和最终回复都只出现一次，重启后也是 | #5423，迁自 P0 journey | 契约：恰好一次。被中止的思考不进上下文是现状 |
 | `steered-message-ends-a-wait-for-a-background-command` | 等后台命令（TaskOutput 带正数 `timeout`）时排队的消息先留在队列里；改成插话后结束等待，命令继续在后台跑，完成后再通知 | #5623 | 契约。`WaitFor` 已合并进 `TaskOutput`，默认常驻可用 |
+| `waiting-for-a-background-command-returns-its-output` | 等后台命令正常跑完，模型拿到它最后打印的内容再回答，不会又汇报一遍 | 延伸 #5623 的等待。这是最常见的等法，以前只有等到一半被打断的场景和驱动自测 | 契约：启动、等待、回答和追问各一次请求。ACP 排除：等到结束后产品另开一个回合来回答，编辑器看不到它从哪开始 |
 | `steer-tip-aligns-with-composer-under-work-pills` | 底部有后台任务的工作栏时，插话流程照常；插话提示和输入框对齐 | 修 bug #5707（插话提示和输入框对不齐） | 对齐由插话前后的 `expectComposerLayout()` 检查（插话前工作栏和输入框隔 4px；插话后宽度一致、上下 8px），像素值是现状，见 [`layout/README.md`](../layout/README.md) |
 | `background-subagent-notification-keeps-the-earlier-reply` | 后台子 agent 完成、产品自己开回合报告时，上一回合的回复不消失 | #5582；守 #3799、#3154（同一个问题修过两次） | 契约。ACP 排除：由下一条覆盖 |
 | `background-task-reply-reaches-acp-editor` | 两次提示之间，后台任务的回复和工具卡片也送到 ACP 编辑器 | 修 bug #5447 | 契约 |

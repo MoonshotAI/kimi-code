@@ -48,12 +48,12 @@ import {
   until,
 } from '@moonshot-ai/testkit/fixtures';
 import { fakeModelConfig, historyFeatures, startFakeModel, type BuiltInLaneName, type FakeModel, type FakeProviderOptions, type RequestFacts } from '@moonshot-ai/testkit/model';
-import { startKimiServices, type KimiServices } from '@moonshot-ai/testkit/services';
+import { startKimiServices, type KimiServices, type KimiServicesOptions } from '@moonshot-ai/testkit/services';
 import { expect, test as base, type TestInfo } from '@playwright/test';
 
 import { startAcp } from '../surfaces/acp';
 import { startDesktop } from '../surfaces/desktop';
-import { clockFileOf, userBinOf } from '../surfaces/environment';
+import { clockFileOf, cronClockFileOf, userBinOf } from '../surfaces/environment';
 import { hostedClipboard } from '../surfaces/clipboard';
 import { startTui } from '../surfaces/tui';
 import { startWeb, type DesktopServer } from '../surfaces/web';
@@ -117,7 +117,7 @@ export { feedbackArchive } from './feedback-archive';
 export { occupyImportedSession } from './imported-session';
 export { expect };
 export { expectCompactionChain, expectSummary, expectTrailingStub } from './compaction-cache';
-export { KIMI, PROTOCOLS, type ProtocolCase } from './protocols';
+export { KIMI, PROTOCOLS, RESPONSES, type ProtocolCase } from './protocols';
 export type { SecondTerminal };
 
 export { mp4Video, solidPng } from '@moonshot-ai/testkit/fixtures';
@@ -175,6 +175,7 @@ export interface ScenarioOptions {
   readonly configFile?: KimiConfigFileFormat;
   readonly mcp?: Readonly<Record<string, ScenarioMcpServer>>;
   readonly kimiAccount?: true | 'only';
+  readonly accountWeb?: Required<Pick<KimiServicesOptions, 'searchResults' | 'webPages'>>;
   readonly workspaceTrust?: SurfaceLaunch['workspaceTrust'];
   readonly args?: readonly string[];
   readonly terminalLagMs?: number;
@@ -724,6 +725,11 @@ function timeOf(time: string): string {
   return time;
 }
 
+async function setClock(home: TestHome, time: string): Promise<void> {
+  await writeFile(clockFileOf(home), timeOf(time));
+  await writeFile(cronClockFileOf(home), String(Date.parse(time)));
+}
+
 function problemOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -851,7 +857,7 @@ class ScenarioSession {
     this.gitWorkspace = options.git !== undefined;
     const model = await startFakeModel({ requirePromptCacheKey: true, checkFileReferences: true, spacedArguments: true, serviceStreams: true, roleOf: compactionRoleOf });
     this.model = model;
-    const kimi = options.kimiAccount === undefined ? undefined : await startKimiServices({ accessToken: SIGNED_IN_TOKEN, model });
+    const kimi = options.kimiAccount === undefined ? undefined : await startKimiServices({ accessToken: SIGNED_IN_TOKEN, model, ...options.accountWeb });
     this.kimi = kimi;
     this.kimiOnly = options.kimiAccount === 'only';
     const defaults = mergeKimiConfig(this.kimiOnly ? {} : fakeModelConfig(model, options.provider), kimi === undefined ? {} : NO_AUTO_TITLES);
@@ -859,7 +865,7 @@ class ScenarioSession {
     this.configuredModel = configuredModelOf(config);
     await writeKimiConfig(home.dataDir, config, options.configFile);
     await this.startMcpServers(home, options.mcp);
-    if (options.clock !== undefined) await writeFile(clockFileOf(home), timeOf(options.clock));
+    if (options.clock !== undefined) await setClock(home, options.clock);
     if (options.serverFolderTaken !== undefined) {
       const folder = serverFolderOf(home);
       await mkdir(dirname(folder), { recursive: true });
@@ -925,7 +931,7 @@ class ScenarioSession {
           CLOCK_TITLE(time),
           async () => {
             if (options.clock === undefined) throw new Error('clock() moves the clock of the machine; give the scenario a starting time with the clock option.');
-            await writeFile(clockFileOf(home), timeOf(time));
+            await setClock(home, time);
           },
           stepOptions({ action: 'clock', args: [time] }, callerLocation()),
         ),
@@ -1719,6 +1725,7 @@ class ScenarioSession {
           Object.fromEntries(Object.entries(options.mcp ?? {}).map(([name, server]) => [name, { ...server, tools: server.tools.map((tool) => tool.name) }])),
         ),
         kimiAccount: options.kimiAccount ?? null,
+        accountWeb: plainValue(options.accountWeb ?? null),
         workspaceTrust: options.workspaceTrust ?? null,
         args: options.args ?? null,
         kimiCliSession: options.kimiCliSession === undefined ? null : true,
@@ -1989,6 +1996,9 @@ function assertScenarioOptions(title: string, options: ScenarioOptions): void {
   }
   if (options.kimiAccount === 'only' && options.provider !== undefined) {
     throw new Error(`Scenario "${title}" makes the Kimi account the only provider, so the product has no configured provider; the account's model takes the place of provider.`);
+  }
+  if (options.accountWeb !== undefined && options.kimiAccount === undefined) {
+    throw new Error(`Scenario "${title}" declares accountWeb, the search results and pages of the Kimi account, without the kimiAccount option.`);
   }
   if (options.noRequestAfterRebuild?.trim() === '') {
     throw new Error(`Scenario "${title}" gives noRequestAfterRebuild without a reason.`);

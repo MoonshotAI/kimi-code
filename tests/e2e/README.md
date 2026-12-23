@@ -85,6 +85,7 @@ Desktop 连接独立服务和导入 CLI 会话都需要 CLI 构建产物。令�
 | [`terminal-panel/`](scenarios/terminal-panel/README.md) | Desktop 终端面板里的命令在工作区里跑，关掉还在跑程序的终端前先问，引用进消息的终端输出送到模型 |
 | [`terminal/`](scenarios/terminal/README.md) | TUI 退出后用户的终端正常 |
 | [`todos/`](scenarios/todos/README.md) | agent 记下的待办清单在各面上跟着更新，重启、撤销之后对得上，新会话里没有旧清单 |
+| [`tools/`](scenarios/tools/README.md) | 模型替用户上网查资料、定时提醒、临时加载工具：内容完整地交给模型，重启之后还在，删掉就不再触发 |
 | [`turn/`](scenarios/turn/README.md) | 回合进行中的停止、排队、插话，以及产品自己开的回合 |
 | [`workspace/`](scenarios/workspace/README.md) | 信任文件夹之后才读它的项目指令 |
 | [`worktrees/`](scenarios/worktrees/README.md) | 删除 worktree 之前说清会丢多少未提交的文件，取消时一个不丢，删掉之后主检出和两个会话都还在 |
