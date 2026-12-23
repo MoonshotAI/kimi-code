@@ -39,6 +39,7 @@ import { handleLoginCommand, handleLogoutCommand } from '#/tui/commands/auth';
 import { handleUndoCommand } from '#/tui/commands/undo';
 import { promptPlatformSelection, promptLogoutProviderSelection } from '#/tui/commands/prompts';
 import { setExperimentalFeatures } from '#/tui/commands/experimental-flags';
+import type { CustomEditor } from '#/tui/components/editor/custom-editor';
 import { ApiKeyInputDialogComponent } from '#/tui/components/dialogs/api-key-input-dialog';
 import { ChoicePickerComponent } from '#/tui/components/dialogs/choice-picker';
 import {
@@ -102,7 +103,7 @@ vi.mock('#/utils/tui-mode-prompt-state', () => ({
 const copyTextToClipboardMock = vi.mocked(copyTextToClipboard);
 
 interface StartupDriver {
-  state: TUIState;
+  state: TUIState & { editor: CustomEditor };
   init(): Promise<boolean>;
   handleLoginCommand(): Promise<void>;
   handleLogoutCommand(): Promise<void>;

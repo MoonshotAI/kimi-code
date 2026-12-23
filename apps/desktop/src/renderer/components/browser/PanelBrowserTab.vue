@@ -33,6 +33,7 @@ const props = defineProps<{
   browserId: string;
   active: boolean;
   occluded: boolean;
+  floatingOccluded?: boolean;
   expanded?: boolean;
 }>();
 const emit = defineEmits<{
@@ -61,6 +62,7 @@ const address = ref('');
 const addressFocused = ref(false);
 const localError = ref<string | null>(null);
 let occlusionSent = false;
+let preserveFocusSent = false;
 let pendingLowers = 0;
 let unmounted = false;
 const viewportEl = ref<HTMLElement | null>(null);
@@ -226,11 +228,17 @@ function reportBounds(): void {
   });
 }
 
-function setOccluded(occluded: boolean): void {
-  if (bridge === null || occlusionSent === occluded) return;
+function setOccluded(occluded: boolean, preserveFocus = false): void {
+  const normalizedPreserveFocus = occluded && preserveFocus;
+  if (bridge === null || (occlusionSent === occluded && preserveFocusSent === normalizedPreserveFocus)) return;
+  const wasOccluded = occlusionSent;
   occlusionSent = occluded;
-  const sent = bridge.browserSetOccluded(props.browserId, occluded).catch(() => {});
-  if (occluded) return;
+  preserveFocusSent = normalizedPreserveFocus;
+  const call = normalizedPreserveFocus
+    ? bridge.browserSetOccluded(props.browserId, true, true)
+    : bridge.browserSetOccluded(props.browserId, occluded);
+  const sent = call.catch(() => {});
+  if (occluded || !wasOccluded) return;
   pendingLowers++;
   void sent.then(() => {
     pendingLowers--;
@@ -241,13 +249,21 @@ function setOccluded(occluded: boolean): void {
 function syncVisibility(): void {
   if (bridge === null) return;
   const shown = pageShown();
+  const shouldOcclude = props.occluded || Boolean(props.floatingOccluded);
+  const shouldPreserveFocus = !props.occluded && Boolean(props.floatingOccluded);
   bridge.browserSetVisible(props.browserId, shown);
   const holePainted = hasBrowserSeeThrough(props.browserId);
-  if (!props.occluded) setOccluded(false);
+  if (!shouldOcclude) setOccluded(false);
+  else if (!shown && occlusionSent) setOccluded(true, shouldPreserveFocus);
   syncSeeThrough();
-  if (shown && props.occluded) {
-    if (holePainted || !hasBrowserSeeThrough(props.browserId)) setOccluded(true);
-    else requestAnimationFrame(() => requestAnimationFrame(() => { if (!unmounted && pageShown() && props.occluded) setOccluded(true); }));
+  if (shown && shouldOcclude) {
+    if (occlusionSent || holePainted || !hasBrowserSeeThrough(props.browserId)) setOccluded(true, shouldPreserveFocus);
+    else requestAnimationFrame(() => requestAnimationFrame(() => {
+      const stillOccluded = props.occluded || Boolean(props.floatingOccluded);
+      if (!unmounted && pageShown() && stillOccluded) {
+        setOccluded(true, !props.occluded && Boolean(props.floatingOccluded));
+      }
+    }));
   }
   if (shown) void nextTick(reportBounds);
 }
@@ -414,7 +430,7 @@ async function navigateTo(url: string): Promise<void> {
 defineExpose({ focusAddress, navigateTo, reload, syncBoundsNow });
 
 watch(
-  () => [props.active, props.occluded] as const,
+  () => [props.active, props.occluded, props.floatingOccluded] as const,
   () => syncVisibility(),
   { flush: 'post' },
 );

@@ -377,7 +377,6 @@ async function executeTool(
     return {
       ...(fields['brief'] === undefined ? {} : { brief: fields['brief'] }),
       ...(fields['spill'] === undefined ? {} : { spill: fields['spill'] }),
-      ...(fields['spillExempt'] === undefined ? {} : { spillExempt: fields['spillExempt'] }),
       ...(fields['truncated'] === undefined ? {} : { truncated: fields['truncated'] }),
       ...(final.stopTurn === undefined ? {} : { stopTurn: final.stopTurn }),
       ...(final.stopTurnReason === undefined ? {} : { stopTurnReason: final.stopTurnReason }),

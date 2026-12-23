@@ -57,6 +57,7 @@ const props = defineProps<{
   canOpenTerm: boolean;
   canOpenBrowser: boolean;
   browserOccluded: boolean;
+  browserFloatingOccluded?: boolean;
   onQuoteAction: (payload: SelectionActionPayload) => void;
 }>();
 const emit = defineEmits<{
@@ -720,6 +721,7 @@ watch(
           :browser-id="binding.browserId"
           :active="browserActive(binding.tabId)"
           :occluded="browserOccluded"
+          :floating-occluded="browserFloatingOccluded"
           :expanded="panel.panelExpanded.value"
           @toggle-expanded="panel.toggleExpanded()"
           @title-change="panel.updateBrowserTabTitle(binding.tabId, $event)"

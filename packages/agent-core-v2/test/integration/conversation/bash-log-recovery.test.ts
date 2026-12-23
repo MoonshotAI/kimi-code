@@ -150,7 +150,7 @@ test('a failed task log write falls back to a readable copy instead of publishin
     await agent.untilTurnEnd();
     const result = model.requests('main').at(-1)!.texts('tool').at(-1)!;
     const path = /^output_path: (.+)$/m.exec(result)?.[1];
-    expect(path).toMatch(/[/\\]tool-results[/\\]/);
+    expect(path).toMatch(/[/\\]tasks[/\\]bash-result-[^/\\]+[/\\]output\.log$/);
     expect(await readFile(path!, 'utf8')).toBe(log);
   } finally {
     await agent.dispose();

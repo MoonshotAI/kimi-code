@@ -31,6 +31,7 @@ import { checkReportedFailures, useKimiServices } from '@moonshot-ai/testkit/vit
 import chalk from 'chalk';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
+import type { CustomEditor } from '#/tui/components/editor/custom-editor';
 import { ApprovalPanelComponent } from '#/tui/components/dialogs/approval-panel';
 import {
   isExperimentalFlagEnabled,
@@ -167,7 +168,7 @@ async function stubModelSwitchConfirmRule(sessionType: 'old' | 'new'): Promise<(
 
 interface MessageDriver {
   showError: KimiTUI['showError'];
-  state: TUIState;
+  state: TUIState & { editor: CustomEditor };
   btwPanelController: KimiTUI['btwPanelController'];
   surveyController: SurveyController;
   streamingUI: StreamingUIController;
@@ -466,6 +467,7 @@ async function makeDriver(
   vi.spyOn(driver.state.ui, 'requestRender').mockImplementation(() => {});
   vi.spyOn(driver.state.terminal, 'setProgress').mockImplementation(() => {});
   driver.persistInputHistory = vi.fn(async () => {});
+  shownScreens.push(driver.state.ui);
   await driver.init();
   if (startupInput === undefined) {
     await driver.setSession(session);
@@ -604,6 +606,7 @@ function countOccurrences(haystack: string, needle: string): number {
 }
 
 const tempDirs: string[] = [];
+const shownScreens: TUIState['ui'][] = [];
 
 const childRecordEnvironmentKeys = [
   'TMUX',
@@ -641,6 +644,7 @@ function emitTurn(driver: MessageDriver, turnId: number, between?: () => void): 
 }
 
 afterEach(async () => {
+  for (const ui of shownScreens.splice(0)) ui.stop();
   resetCapabilitiesCache();
   resetModelSwitchConfirmConfigCache();
   resetEffortSwitchConfigCache();

@@ -76,6 +76,9 @@
     {"file": "cache/undo-breaks-only-the-history.spec.ts", "features": ["61", "123", "K128", "L01", "T34", "T65"]},
     {"file": "changes/changes-view-follows-the-working-tree.spec.ts", "features": ["86", "K117", "L02", "L03", "L06"]},
     {"file": "changes/turn-change-cards-follow-restart-and-undo.spec.ts", "features": ["38", "61", "85", "K032", "K038", "K039", "K046", "K128", "L02", "L03", "L06"]},
+    {"file": "composer/folded-paste-reaches-the-model-in-full.spec.ts", "features": ["T73", "T74"]},
+    {"file": "composer/long-draft-keeps-the-cursor-in-view.spec.ts", "features": ["T73"]},
+    {"file": "composer/mouse-selection-is-what-typing-and-deleting-change.spec.ts", "features": ["T73", "T75", "X09"]},
     {"file": "config/configured-tools-limit-the-first-turn.spec.ts", "features": ["G30"]},
     {"file": "config/disabled-project-skill-falls-back-to-extra-directory.spec.ts", "features": ["L16", "G10", "G34"]},
     {"file": "config/disabled-skill-name-blocks-all-copies.spec.ts", "features": ["G34"]},
@@ -161,6 +164,7 @@
     {"file": "files/mentioned-file-reaches-the-model.spec.ts", "features": ["23", "A12", "K138", "L01", "T48"]},
     {"file": "files/pasted-image-reaches-the-model.spec.ts", "features": ["T49"]},
     {"file": "files/search-results-lead-to-the-same-file-after-restart.spec.ts", "features": ["32", "38", "44", "A02", "A14", "A18", "K046", "K104", "L01", "L03", "L04", "L05"]},
+    {"file": "files/full-path-search-finds-files-and-keeps-deny-rules.spec.ts", "features": ["G20", "L05"]},
     {"file": "files/read-and-edit.spec.ts", "features": ["32", "44", "A13", "A14", "A18", "K104", "L01", "L03", "T56", "T57"]},
     {"file": "files/removed-attachment-is-not-sent.spec.ts", "features": ["21", "K077"]},
     {"file": "files/trusted-folder-read-edit-check-and-follow-up.spec.ts", "features": ["72", "32", "19", "T57", "T61", "C01", "G33", "K054", "K140", "K104", "K107", "L01", "L03", "L06"]},
@@ -323,6 +327,7 @@
     {"file": "config/mcp-server-started-by-a-command-on-the-path-answers.spec.ts", "features": ["G16"]},
     {"file": "sessions/session-in-use-by-a-terminal-sends-once-the-terminal-exits.spec.ts", "features": ["120"]},
     {"file": "config/mcp-server-that-needs-oauth-answers-once-the-user-authorizes-it.spec.ts", "features": ["44"]},
-    {"file": "plugins/plugin-app-that-needs-oauth-asks-on-install-and-offers-connect-after-a-restart.spec.ts", "features": ["17", "K015", "K083", "K085"]}
+    {"file": "plugins/plugin-app-that-needs-oauth-asks-on-install-and-offers-connect-after-a-restart.spec.ts", "features": ["17", "K015", "K083", "K085"]},
+    {"file": "sessions/session-with-retired-waitfor-and-old-bash-args-carries-on.spec.ts", "features": ["32", "44", "T16", "K104", "L01", "L03", "T56", "T57"]}
   ]
 }

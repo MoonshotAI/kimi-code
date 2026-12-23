@@ -5685,7 +5685,7 @@ describe('Agent tools', () => {
 
       const outputPath = renderedOutputPath(toolMessage);
       expect(outputPath).toContain(
-        slashPathOf(join(homeDir, 'sessions/test-workspace/test-session/agents/main/tool-results/Lookup-call_lookup-')),
+        slashPathOf(join(homeDir, 'sessions/test-workspace/test-session/agents/main/tasks/lookup-result-')),
       );
       expect(readFileSync(outputPath, 'utf8')).toBe(fullOutput);
     });
