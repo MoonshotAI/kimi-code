@@ -12,17 +12,20 @@ import {
 	AltScreenSearchComponent,
 	AltScreenSearchIndex,
 	type AltScreenSearchMatch,
+	type AltScreenSearchResult,
 	getAltScreenSearchMatchKey,
 } from "./alt-screen-search.ts";
 import { AltScreenFlashContainer } from "./components/alt-screen-flash.ts";
 import { ScrollView } from "./components/scroll-view.ts";
+import type { PointerRoute } from "./dom/pointer.ts";
 import { getKeybindings } from "./keybindings.ts";
-import { isKeyRelease } from "./keys.ts";
+import { isKeyRelease, matchesKey } from "./keys.ts";
 import {
 	getLayoutBoxesAt,
 	getScrollbarGeometry,
 	getScrollViewBox,
 	getScrollViewsAt,
+	type LayoutBox,
 	type LayoutFrame,
 	type LayoutRenderCache,
 	OSC133_ZONE_PREFIX,
@@ -51,7 +54,7 @@ import {
 	compositeTuiLine,
 	dispatchMouseEvent,
 	type LayoutEffect,
-	type OverlayHandle,
+	type OverlayBounds,
 	overlayViewportStart,
 	retargetMouseEvent,
 	SEGMENT_RESET,
@@ -74,7 +77,7 @@ import {
 	truncateToWidth,
 	visibleWidth,
 } from "./utils.ts";
-import { WheelScrollAccelerator, type WheelScrollLines } from "./wheel-scroll.ts";
+import { WheelAxisLock, WheelScrollAccelerator, type WheelScrollLines } from "./wheel-scroll.ts";
 
 const FOCUS_IN = "\x1b[I";
 const FOCUS_OUT = "\x1b[O";
@@ -85,6 +88,11 @@ export const MAX_CACHED_OFFSCREEN_KITTY_IMAGES = 16;
 const MAX_CACHED_OFFSCREEN_KITTY_TRANSMISSION_BYTES = 32 * 1024 * 1024;
 const MAX_CACHED_OFFSCREEN_KITTY_DECODED_BYTES = 64 * 1024 * 1024;
 const COPY_ERROR_FLASH_DURATION_MS = 5000;
+// Pre-1.22 Windows ConPTY (OpenConsole) flushes SetConsoleMode transitions on an
+// asynchronous RenderThread, which can swallow or overwrite mouse-tracking modes
+// written right after setRawMode(true). Re-asserting idempotently at 50ms and 200ms
+// covers both normal (~16ms frame) and loaded startup windows.
+const WINDOWS_MOUSE_TRACKING_REASSERT_DELAYS_MS = [50, 200] as const;
 
 interface CachedKittyImage {
 	transmissionGeneration: number;
@@ -129,10 +137,19 @@ interface SgrMouseEvent {
 }
 
 interface WheelEvent {
+	/** -1 up, or left for the sideways wheel, and 1 down, or right. */
 	direction: -1 | 1;
+	/** Whether the terminal reported the sideways wheel, button 66 or 67, rather than the wheel up and down. */
+	sideways: boolean;
 	x: number;
 	y: number;
 	button: number;
+}
+
+/** The wheel event of a report whose button has bit 64 set, and its two lowest bits 0 up, 1 down, 2 left or 3 right. */
+function decodeWheel(button: number, x: number, y: number): WheelEvent {
+	const direction = button & 3;
+	return { direction: direction === 0 || direction === 2 ? -1 : 1, sideways: direction >= 2, x, y, button };
 }
 
 interface ScrollbarDrag {
@@ -153,10 +170,66 @@ interface ScrollToEndIndicatorRect {
 
 type SearchSelectionMode = "query" | "retain" | "next" | "previous";
 
+/** Finds a query in the content of the primary scroll view, in its content rows and columns. */
+export interface SearchIndex {
+	/** Undefined when the scroll view has no content to search. */
+	search(scrollBox: LayoutBox, query: string): AltScreenSearchResult | undefined;
+}
+
+/**
+ * Keys of the methods through which TuiDomScreen searches and shows an open search its own way. The package does not
+ * export them, so the hosts it exports have no such methods for others to call or override.
+ */
+export const createSearchIndexSymbol = Symbol("pi-tui.createSearchIndex");
+export const openedSearchSymbol = Symbol("pi-tui.openedSearch");
+export const showSearchBoxSymbol = Symbol("pi-tui.showSearchBox");
+/** Keys of the methods through which TuiDomScreen scrolls its document sideways. The package does not export them. */
+export const canScrollSidewaysSymbol = Symbol("pi-tui.canScrollSideways");
+export const scrollSidewaysSymbol = Symbol("pi-tui.scrollSideways");
+/** Key of the method through which TuiDomScreen tells that a listener cancelled the click of a release. */
+export const clickCancelledSymbol = Symbol("pi-tui.clickCancelled");
+
+class ScrollContentSearchIndex implements SearchIndex {
+	private readonly lines = new AltScreenSearchIndex();
+
+	search(scrollBox: LayoutBox, query: string): AltScreenSearchResult | undefined {
+		const lines = scrollBox.scrollContentLines?.();
+		return lines && this.lines.search(lines, query);
+	}
+}
+
+/** The box an open search shows its query and result in. */
+export interface SearchBox {
+	/** Gives the box the keyboard focus and puts it on top. */
+	focus(): void;
+	isFocused(): boolean;
+	/** Closes the box, and gives the focus back to where it was if the box has it. */
+	hide(): void;
+	/** Where the box is on screen, when the host gives the pointer events over it to the search; undefined otherwise. */
+	getBounds(): OverlayBounds | undefined;
+	/** Syncs a programmatic query update into a host-managed search input. */
+	setQuery?(query: string): void;
+	/**
+	 * Shows what the search found after it ran in a layout pass, and returns whether the frame has to be laid out again
+	 * for that. A box that renders its lines with the frame, as an overlay does, has none.
+	 */
+	update?(): boolean;
+}
+
+/** What a press on the search box does, for a host that takes the presses on the box itself. */
+export interface SearchBoxActions {
+	/** Goes to the next match, or to the previous one for -1. */
+	navigate(direction: -1 | 1): void;
+	/** Ends the text selection, as a press on an overlay does. */
+	clearSelection(): void;
+	/** Pastes the clipboard as a press of the right button does elsewhere on the screen; returns whether it pasted. */
+	pasteOnRightClick(): boolean;
+}
+
 interface ActiveSearch {
 	component: AltScreenSearchComponent;
-	index: AltScreenSearchIndex;
-	overlay?: OverlayHandle;
+	index: SearchIndex;
+	box?: SearchBox;
 	query: string;
 	matches: AltScreenSearchMatch[];
 	selectedIndex: number;
@@ -373,6 +446,9 @@ export interface TuiAltScreenOptions {
 	/**
 	 * Logical lines moved for each mouse-wheel event (default: 1). `"auto"` accelerates fast wheel
 	 * spins on terminals that send one event per notch. Alt+wheel moves five times as far.
+	 * On TuiDomScreen, over a view that scrolls sideways, each event of the sideways wheel moves
+	 * as many columns, and each event of the wheel with Shift held, which scrolls sideways there,
+	 * twice as many.
 	 */
 	wheelScrollLines?: WheelScrollLines;
 	/** Capture mouse events for viewport scrolling and application-owned text selection. */
@@ -446,9 +522,12 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	};
 	private refocusMouseGuardUntil?: number;
 	private readonly wheelScroll: WheelScrollAccelerator;
+	private readonly mouseTrackingReassertTimers = new Set<NodeJS.Timeout>();
+	private readonly sidewaysWheelScroll: WheelScrollAccelerator;
+	private readonly wheelAxisLock = new WheelAxisLock();
 	private readonly refocusMouseGuardMs: number;
-	protected readonly searchMatchStyle: (text: string) => string;
-	protected readonly searchCurrentMatchStyle: (text: string) => string;
+	private readonly searchMatchStyle: (text: string) => string;
+	private readonly searchCurrentMatchStyle: (text: string) => string;
 	private readonly searchNavigationButtonStyle: (text: string, hovered: boolean) => string;
 	private readonly scrollToEndIndicator?: () => string;
 	private readonly openUrl?: (url: string) => void;
@@ -473,6 +552,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		this.implicitScrollView = new ScrollView(this.implicitDocument, { follow: "end", primary: true });
 		this.flashes = new AltScreenFlashContainer(() => this.requestRender());
 		this.wheelScroll = new WheelScrollAccelerator(options.wheelScrollLines ?? 1);
+		this.sidewaysWheelScroll = new WheelScrollAccelerator(options.wheelScrollLines ?? 1);
 		this.modes = new AltScreenModes(options.mouse ?? true);
 		this.refocusMouseGuardMs = Math.max(0, options.refocusMouseGuardMs ?? 0);
 		this.searchMatchStyle = options.searchMatchStyle ?? ((text) => `\x1b[4m${text}\x1b[24m`);
@@ -496,6 +576,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 
 	setWheelScrollLines(lines: WheelScrollLines): void {
 		this.wheelScroll.setLines(lines);
+		this.sidewaysWheelScroll.setLines(lines);
 	}
 
 	getCopyOnSelect(): boolean {
@@ -564,6 +645,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	}
 
 	protected override beforeTerminalStart(): void {
+		this.clearMouseTrackingReassertTimers();
 		this.resetTextSelection();
 		this.stopScrollbarHover();
 		this.stopScrollbarDrag();
@@ -582,7 +664,39 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		this.terminal.write(this.modes.enter());
 	}
 
+	protected override afterTerminalStart(): void {
+		super.afterTerminalStart();
+		this.clearMouseTrackingReassertTimers();
+		if (this.stopped || !this.modes.active) return;
+		const mouseSequence = this.modes.mouseTracking;
+		if (!mouseSequence) return;
+		this.terminal.write(mouseSequence);
+		this.scheduleWindowsMouseTrackingReassert();
+	}
+
+	private clearMouseTrackingReassertTimers(): void {
+		for (const timer of this.mouseTrackingReassertTimers) clearTimeout(timer);
+		this.mouseTrackingReassertTimers.clear();
+	}
+
+	private scheduleWindowsMouseTrackingReassert(): void {
+		this.clearMouseTrackingReassertTimers();
+		if (process.platform !== "win32") return;
+		for (const delayMs of WINDOWS_MOUSE_TRACKING_REASSERT_DELAYS_MS) {
+			let timer: NodeJS.Timeout | undefined;
+			timer = setTimeout(() => {
+				if (timer !== undefined) this.mouseTrackingReassertTimers.delete(timer);
+				if (this.stopped || !this.modes.active) return;
+				const mouseSequence = this.modes.mouseTracking;
+				if (mouseSequence) this.terminal.write(mouseSequence);
+			}, delayMs);
+			timer.unref?.();
+			this.mouseTrackingReassertTimers.add(timer);
+		}
+	}
+
 	protected override beforeTerminalStop(_options: TuiStopOptions): void {
+		this.clearMouseTrackingReassertTimers();
 		this.closeSearch();
 		this.stopSelectionAutoScroll();
 		this.textSelection.stopPressing();
@@ -597,6 +711,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	}
 
 	protected override afterTerminalStop(options: TuiStopOptions): void {
+		this.clearMouseTrackingReassertTimers();
 		const output = this.modes.leave(options.preserveScreen === true, this.terminal.columns, (width) =>
 			this.resolveFakeCursors(this.render(width)),
 		);
@@ -609,6 +724,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	}
 
 	protected override getExitRestorePrefix(): string {
+		this.clearMouseTrackingReassertTimers();
 		return this.modes.exitRestorePrefix(super.getExitRestorePrefix());
 	}
 
@@ -768,12 +884,14 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	}
 
 	openSearch(query?: string): void {
+		if (this.isTranscriptInert()) return;
 		const sanitized = query === undefined ? undefined : sanitizeSearchQuery(query);
 		const existing = this.activeSearch;
 		if (existing) {
-			existing.overlay?.focus();
+			existing.box?.focus();
 			if (sanitized !== undefined) {
 				existing.component.setQuery(sanitized);
+				existing.box?.setQuery?.(sanitized);
 				if (sanitized !== existing.query) {
 					existing.query = sanitized;
 					existing.component.setResult(-1, 0);
@@ -795,7 +913,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		}
 		const search: ActiveSearch = {
 			component,
-			index: new AltScreenSearchIndex(),
+			index: this[createSearchIndexSymbol](),
 			query: sanitized ?? "",
 			matches: [],
 			selectedIndex: -1,
@@ -803,13 +921,41 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 			selectionMode: "query",
 		};
 		this.activeSearch = search;
-		search.overlay = this.showOverlay(component, {
+		search.box = this[showSearchBoxSymbol](component, {
+			navigate: (direction) => this.navigateSearch(direction),
+			clearSelection: () => this.clearTextSelection(),
+			pasteOnRightClick: () => this.pasteOnRightClick(),
+		});
+		this.requestRender();
+	}
+
+	/**
+	 * @internal Shows the search box as an overlay at the top right of the screen, and focuses it. Presses on the overlay
+	 * go through the mouse handling of this host, so it leaves `actions` unused.
+	 */
+	[showSearchBoxSymbol](component: AltScreenSearchComponent, _actions: SearchBoxActions): SearchBox {
+		return this.showOverlay(component, {
 			anchor: "top-right",
 			width: "40%",
 			minWidth: 32,
 			margin: 1,
 		});
-		this.requestRender();
+	}
+
+	/** @internal Searches the rendered lines of the primary scroll view's content. */
+	[createSearchIndexSymbol](): SearchIndex {
+		return new ScrollContentSearchIndex();
+	}
+
+	/**
+	 * @internal The open search: the index that found its matches, the matches, and the index of the current one, -1 for
+	 * none. Undefined while no search is open.
+	 */
+	[openedSearchSymbol]():
+		| { readonly index: SearchIndex; readonly matches: readonly AltScreenSearchMatch[]; readonly current: number }
+		| undefined {
+		const search = this.activeSearch;
+		return search && { index: search.index, matches: search.matches, current: search.selectedIndex };
 	}
 
 	private toggleSearch(): void {
@@ -820,15 +966,15 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		this.openSearch();
 	}
 
-	private closeSearch(): void {
+	protected closeSearch(): void {
 		const search = this.activeSearch;
 		if (!search) return;
 		this.activeSearch = undefined;
-		search.overlay?.hide();
+		search.box?.hide();
 		this.requestRender();
 	}
 
-	private updateSearchQuery(query: string): void {
+	protected updateSearchQuery(query: string): void {
 		const search = this.activeSearch;
 		if (!search || query === search.query) return;
 		const selected = search.matches[search.selectedIndex];
@@ -848,7 +994,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 
 	private getSearchNavigationDirectionAt(x: number, y: number): -1 | 1 | undefined {
 		const search = this.activeSearch;
-		const bounds = search?.overlay?.getBounds();
+		const bounds = search?.box?.getBounds();
 		if (!search || !bounds) return undefined;
 		if (x < bounds.col || x >= bounds.col + bounds.width || y < bounds.row || y >= bounds.row + bounds.height) {
 			return undefined;
@@ -876,8 +1022,8 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		if (!search) return false;
 		const scrollView = layout.primaryScrollView ?? this.implicitScrollView;
 		const box = getScrollViewBox(layout, scrollView);
-		const lines = box?.scrollContentLines?.();
-		if (!lines || !search.query.trim()) {
+		const result = box && search.query.trim() ? search.index.search(box, search.query) : undefined;
+		if (!result) {
 			search.matches = [];
 			search.selectedIndex = -1;
 			search.selectedKey = undefined;
@@ -887,7 +1033,6 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		}
 
 		const shouldRevealSelection = options.revealSelection || search.selectionMode !== "retain";
-		const result = search.index.search(lines, search.query);
 		const matches = result.matches;
 		search.matches = matches;
 		if (!result.changed && search.selectionMode === "retain" && !shouldRevealSelection) return false;
@@ -947,10 +1092,19 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		this.flashes.flash(message, durationMs);
 	}
 
+	protected isTranscriptInert(): boolean {
+		return false;
+	}
+
+	protected handlesSearchCloseInKeyboardPipeline(): boolean {
+		return false;
+	}
+
 	/** Focused overlays and components that capture viewport input receive viewport keys instead of the transcript. */
-	private shouldDeferViewportInput(): boolean {
+	protected shouldDeferViewportInput(): boolean {
+		if (this.isTranscriptInert()) return true;
 		if (this.getFocusedComponent()?.capturesViewportInput) return true;
-		return this.isOverlayFocused() && this.activeSearch?.overlay?.isFocused() !== true;
+		return this.isOverlayFocused() && this.activeSearch?.box?.isFocused() !== true;
 	}
 
 	private clearComponentMouseGesture(): void {
@@ -986,12 +1140,13 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 
 		const wheelEvent = this.parseWheelEvent(data);
 		if (wheelEvent) {
+			if (this.takeWheel(wheelEvent)) return { consume: true };
 			const lines = this.wheelScroll.next(wheelEvent.direction, performance.now());
 			// SGR mouse button codes use bit 3 (value 8) for the Alt modifier.
 			const wheelDelta =
 				wheelEvent.direction * ((wheelEvent.button & 8) !== 0 ? lines * ALT_WHEEL_SCROLL_MULTIPLIER : lines);
 			const event = this.createMouseEvent("wheel", wheelEvent.button, wheelEvent.x, wheelEvent.y, { wheelDelta });
-			if (this.handleDocumentPointer(event, this.pointerGestureActive())) {
+			if (this.handleDocumentPointer(event, this.pointerGestureActive()) !== "host") {
 				this.stopScrollbarHover();
 				return { consume: true };
 			}
@@ -1020,11 +1175,15 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		// full-screen component mounted as the layout root), let navigation keys
 		// fall through to the focused component instead of consuming them.
 		const primaryScrollable = this.getPrimaryScrollView().canScroll;
-		if (keybindings.matches(data, "tui.altScreen.search") && (this.activeSearch || this.hasSearchableScrollView())) {
+		if (
+			!this.isTranscriptInert() &&
+			keybindings.matches(data, "tui.altScreen.search") &&
+			(this.activeSearch || this.hasSearchableScrollView())
+		) {
 			if (!isRelease) this.toggleSearch();
 			return { consume: true };
 		}
-		if (this.activeSearch?.overlay?.isFocused()) {
+		if (!this.isTranscriptInert() && this.activeSearch?.box?.isFocused()) {
 			if (keybindings.matches(data, "tui.altScreen.searchNext")) {
 				if (!isRelease) this.navigateSearch(1);
 				return { consume: true };
@@ -1033,7 +1192,10 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 				if (!isRelease) this.navigateSearch(-1);
 				return { consume: true };
 			}
-			if (keybindings.matches(data, "tui.altScreen.searchClose")) {
+			if (
+				keybindings.matches(data, "tui.altScreen.searchClose") &&
+				!(this.handlesSearchCloseInKeyboardPipeline() && matchesKey(data, "escape"))
+			) {
 				if (!isRelease) this.closeSearch();
 				return { consume: true };
 			}
@@ -1210,8 +1372,10 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 					: "drag"
 				: "press";
 		const event = this.createMouseEvent(type, raw.button, raw.x, raw.y);
-		if (this.handleDocumentPointer(event, this.pointerGestureActive())) {
+		const route = this.handleDocumentPointer(event, this.pointerGestureActive());
+		if (route !== "host") {
 			this.stopScrollbarHover();
+			if (route === "selection") this.handleSelectionMouseEvent(raw, false, true);
 			return;
 		}
 
@@ -1232,7 +1396,8 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 					!this.mousePressMoved &&
 					this.mousePressPoint !== undefined &&
 					raw.y === this.mousePressPoint.y &&
-					Math.abs(raw.x - this.mousePressPoint.x) <= 1
+					Math.abs(raw.x - this.mousePressPoint.x) <= 1 &&
+					!this[clickCancelledSymbol]()
 				) {
 					const clickX = this.mousePressPoint.x;
 					const clickY = this.mousePressPoint.y;
@@ -1282,28 +1447,41 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		if (sgr) {
 			const button = Number.parseInt(sgr[1]!, 10);
 			if ((button & 64) === 0) return undefined;
-			const direction = button & 3;
-			if (direction !== 0 && direction !== 1) return undefined;
-			return {
-				direction: direction === 0 ? -1 : 1,
-				x: Number.parseInt(sgr[2]!, 10) - 1,
-				y: Number.parseInt(sgr[3]!, 10) - 1,
-				button,
-			};
+			return decodeWheel(button, Number.parseInt(sgr[2]!, 10) - 1, Number.parseInt(sgr[3]!, 10) - 1);
 		}
 		if (data.length === 6 && data.startsWith("\x1b[M")) {
 			const button = data.charCodeAt(3) - 32;
 			if ((button & 64) === 0) return undefined;
-			const direction = button & 3;
-			if (direction !== 0 && direction !== 1) return undefined;
-			return {
-				direction: direction === 0 ? -1 : 1,
-				x: data.charCodeAt(4) - 33,
-				y: data.charCodeAt(5) - 33,
-				button,
-			};
+			return decodeWheel(button, data.charCodeAt(4) - 33, data.charCodeAt(5) - 33);
 		}
 		return undefined;
+	}
+
+	/**
+	 * Routes sideways wheel steps and Shift+wheel over sideways views before vertical scrolling, feeding edge-clamped
+	 * sideways steps through `WheelAxisLock` because terminals keep emitting trackpad drift against `scrollLeft` bounds.
+	 */
+	private takeWheel(wheel: WheelEvent): boolean {
+		const canScrollSideways = this[canScrollSidewaysSymbol];
+		const scrollSideways = this[scrollSidewaysSymbol];
+		if (!canScrollSideways || !scrollSideways) return wheel.sideways;
+		const hasSideways = canScrollSideways.call(this, wheel.x, wheel.y);
+		const shiftTurn = !wheel.sideways && (wheel.button & 4) !== 0 && hasSideways;
+		const now = performance.now();
+		if (!shiftTurn) {
+			const canMove = wheel.sideways
+				? hasSideways && canScrollSideways.call(this, wheel.x, wheel.y, wheel.direction)
+				: true;
+			if (!this.wheelAxisLock.accepts(wheel.sideways, now, hasSideways, canMove)) return true;
+			if (!wheel.sideways) return false;
+		}
+		// The sideways wheel reports a column of travel at a time, and the wheel up and down a row, which is about as tall
+		// as two columns are wide.
+		const columns = this.sidewaysWheelScroll.next(wheel.direction, now) * (wheel.sideways ? 1 : 2);
+		const deltaX = wheel.direction * ((wheel.button & 8) !== 0 ? columns * ALT_WHEEL_SCROLL_MULTIPLIER : columns);
+		const event = this.createMouseEvent("wheel", wheel.button, wheel.x, wheel.y);
+		if (scrollSideways.call(this, event, deltaX, this.pointerGestureActive()) !== "host") this.stopScrollbarHover();
+		return true;
 	}
 
 	private routeWheel(event: WheelEvent, delta: number): void {
@@ -1327,15 +1505,35 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	}
 
 	/**
-	 * Lets a host with a document of its own take a pointer event before the components do. Returns whether it took
-	 * it. `hostBusy` tells that a press, a drag or a selection of the components is going on.
+	 * Lets a host with a document of its own take a pointer event before the components do, and returns where the event
+	 * goes then. `hostBusy` tells that a press, a drag or a selection is going on.
 	 */
-	protected handleDocumentPointer(_event: TuiMouseEvent, _hostBusy: boolean): boolean {
-		return false;
+	protected handleDocumentPointer(_event: TuiMouseEvent, _hostBusy: boolean): PointerRoute {
+		return "host";
 	}
+
+	/**
+	 * @internal Whether the cell is over a view of the document that can scroll sideways, and still has room in
+	 * `direction` when given. Only TuiDomScreen has it.
+	 */
+	[canScrollSidewaysSymbol]?(x: number, y: number, direction?: -1 | 1): boolean;
+
+	/**
+	 * @internal Scrolls the document sideways by a turn of the wheel `deltaX` columns across, at the cell of `event`, and
+	 * returns where the event went. Only TuiDomScreen has it.
+	 */
+	[scrollSidewaysSymbol]?(event: TuiMouseEvent, deltaX: number, hostBusy: boolean): PointerRoute;
 
 	/** Called when the terminal loses focus, so the pointer is no longer over the screen. */
 	protected pointerLeftTerminal(): void {}
+
+	/**
+	 * @internal Whether a listener cancelled the click a host with a document of its own sent for the release being
+	 * handled, so the release opens no link and sends the components no click.
+	 */
+	[clickCancelledSymbol](): boolean {
+		return false;
+	}
 
 	private pointerGestureActive(): boolean {
 		return (
@@ -1350,8 +1548,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		const match = /^\x1b\[<(\d+);(\d+);(\d+)([Mm])$/.exec(data);
 		if (!match) return undefined;
 		const button = Number.parseInt(match[1]!, 10);
-		// Wheel reports have no release, so they must never start a press. Sideways ones reach this point and are
-		// dropped, as nothing scrolls sideways.
+		// Wheel reports have no release, so they must never start a press.
 		if ((button & 64) !== 0) return undefined;
 		return {
 			button,
@@ -1362,15 +1559,15 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 	}
 
 	private handleRightClickPaste(event: SgrMouseEvent): boolean {
-		if (
-			!this.onRightClickPaste ||
-			process.platform !== "win32" ||
-			terminalPastesOnRightClick() ||
-			event.release ||
-			event.button !== 2
-		) {
-			return false;
-		}
+		return !event.release && event.button === 2 && this.pasteOnRightClick();
+	}
+
+	/**
+	 * Pastes the clipboard into the focused component for a press of the right button without modifiers, on Windows,
+	 * in terminals that do not paste on a right click themselves. Returns whether it pasted.
+	 */
+	protected pasteOnRightClick(): boolean {
+		if (!this.onRightClickPaste || process.platform !== "win32" || terminalPastesOnRightClick()) return false;
 		try {
 			this.onRightClickPaste();
 		} catch {
@@ -1527,7 +1724,8 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		this.selectionDragPointer = undefined;
 	}
 
-	private handleSelectionMouseEvent(event: SgrMouseEvent, overOverlay: boolean): void {
+	/** `inDocument` tells that the document took the event, so a click goes to its elements and to no component. */
+	private handleSelectionMouseEvent(event: SgrMouseEvent, overOverlay: boolean, inDocument = false): void {
 		const button = event.button & 3;
 		if (button !== 0 && !(event.release && button === 3)) return;
 		const selection = this.textSelection;
@@ -1535,7 +1733,8 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 			const release = selection.releaseAt(event.x, event.y);
 			if (!release) return;
 			this.stopSelectionAutoScroll();
-			if (release.url && this.openUrl) {
+			const clicked = !this[clickCancelledSymbol]();
+			if (release.url && this.openUrl && clicked) {
 				selection.clear();
 				try {
 					this.openUrl(release.url);
@@ -1545,7 +1744,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 				this.requestRender();
 				return;
 			}
-			if (release.click) {
+			if (release.click && !inDocument && clicked) {
 				const clickEvent = this.createMouseEvent("click", event.button, event.x, event.y, {
 					clickCount: release.clickCount,
 				});
@@ -1580,7 +1779,7 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		return this.copyTextToClipboard(text);
 	}
 
-	private async copyTextToClipboard(text: string): Promise<boolean> {
+	protected async copyTextToClipboard(text: string): Promise<boolean> {
 		// Prefer an injected clipboard implementation (native clipboard + platform tools with a
 		// verified success path) when the host app provides one. A bare OSC 52 write can show
 		// "Copied!" while leaving the system clipboard untouched (e.g. macOS Terminal.app, tmux
@@ -1866,7 +2065,8 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 			layout: (pass) => {
 				const root = this.layoutRoot ?? this.implicitScrollView;
 				let layout = this.layoutFrame(root, width, height, passReusableOutput);
-				if (this.refreshSearch(layout, { retainIndex: pass > 0, revealSelection })) {
+				const scrolled = this.refreshSearch(layout, { retainIndex: pass > 0, revealSelection });
+				if (this.activeSearch?.box?.update?.() || scrolled) {
 					layout = this.layoutFrame(root, width, height, layout.renderCache);
 				}
 				if (pass > 0) this.textSelection.afterEffects(layout);

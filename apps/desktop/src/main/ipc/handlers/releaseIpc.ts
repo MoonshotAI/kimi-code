@@ -12,10 +12,13 @@ import { getCanaryInfo } from '../../release/canary';
 import { isCanaryChannelEnabled } from '../../release/release-channel';
 import {
   cancelPrPreviewDownload,
+  checkPrPreviewUpdate,
   dismissPrPreviewRollbackNotice,
   exitPrPreview,
   getPrPreviewState,
   startPrPreview,
+  startPrPreviewUpdateMonitor,
+  stopPrPreviewUpdateMonitor,
 } from '../../release/pr-preview';
 import { getPrPreviewRuntimeContext } from '../../release/pr-preview-runtime';
 import { shouldBlockRelaunch } from '../../app/quit-confirm';
@@ -45,6 +48,11 @@ export function registerReleaseIpc(): void {
   const previewRuntime = getPrPreviewRuntimeContext();
   if (previewRuntime !== null) {
     previewRuntime.requestExit = exitActivePrPreview;
+    startPrPreviewUpdateMonitor({
+      onStateChanged: (state) => sendToRenderer(IPC.prPreviewState, state),
+    });
+  } else {
+    stopPrPreviewUpdateMonitor();
   }
 
   ipcMain.handle(IPC.updateGetStatus, () => getUpdateStatus());
@@ -131,9 +139,24 @@ export function registerReleaseIpc(): void {
         hostVersion: app.getVersion(),
         active: null,
         lastRollback: null,
+        update: null,
       };
     }
     return getPrPreviewState();
+  });
+  ipcMain.handle(IPC.prPreviewCheckUpdate, (event) => {
+    if (!prPreviewAllowed(event)) {
+      return {
+        available: false,
+        hostVersion: app.getVersion(),
+        active: null,
+        lastRollback: null,
+        update: null,
+      };
+    }
+    return checkPrPreviewUpdate({
+      onStateChanged: (state) => sendToRenderer(IPC.prPreviewState, state),
+    });
   });
   ipcMain.handle(IPC.prPreviewStart, (event, input: unknown) => {
     if (!prPreviewAllowed(event)) return { status: 'unavailable' as const };
@@ -146,6 +169,7 @@ export function registerReleaseIpc(): void {
     }
     return startPrPreview(input, {
       onProgress: (progress) => sendToRenderer(IPC.prPreviewProgress, progress),
+      onStateChanged: (state) => sendToRenderer(IPC.prPreviewState, state),
       shouldBlockRelaunch: () => shouldBlockRelaunch(getMainWindow()),
     });
   });

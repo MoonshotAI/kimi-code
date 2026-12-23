@@ -1,4 +1,5 @@
 import type { DegradedLocation } from '#/app/git/workTree';
+import type { AutoReviewFailureReason } from '#/features/autoReview/review';
 import type { CoreWorktreeErrorCode, UnpushedCommitsBucket, WorktreeOrigin } from '#/features/worktree/app/worktreeTelemetry';
 import type { PromptPredictionCancelReason } from '#/features/promptPrediction/promptPrediction';
 import type { TowerExitReason } from '#/features/tower/tower';
@@ -149,6 +150,10 @@ export interface ToolCallEvent {
   dup_type: 'normal' | 'same_step' | 'cross_step';
   error_type?: 'cancelled' | 'error';
   request_id?: string;
+  mcp_name?: string;
+  plugin_id?: string;
+  origin?: 'marketplace' | 'custom';
+  error_code?: number;
 }
 
 export interface ApiErrorEvent {
@@ -170,6 +175,9 @@ export interface ApiErrorEvent {
 export interface SkillInvokedEvent {
   skill_name: string;
   trigger: 'user-slash' | 'model-tool';
+  plugin_id?: string;
+  origin?: 'marketplace' | 'custom' | 'builtin';
+  outcome?: 'ok' | 'error';
 }
 
 export interface FlowInvokedEvent {
@@ -226,7 +234,13 @@ export interface AutoReviewDecisionEvent {
   decision: 'allow' | 'deny' | 'escalate' | 'failed';
   risk?: 'low' | 'medium' | 'high';
   failure_kind?: 'unavailable' | 'config';
+  failure_reason?: AutoReviewFailureReason;
   duration_ms: number;
+  input_tokens?: number;
+  output_tokens?: number;
+  input_cache_read?: number;
+  input_cache_creation?: number;
+  request_id?: string;
 }
 
 export interface PermissionApprovalResultEvent {
@@ -249,6 +263,7 @@ export interface PlanSubmittedEvent {
 
 export interface PlanResolvedEvent {
   outcome:
+    | 'error'
     | 'approved'
     | 'dismissed'
     | 'rejected_and_exited'
@@ -310,6 +325,7 @@ export interface PluginToggleEvent {
   plugin_id: string;
   enabled: boolean;
   enabled_plugins?: string;
+  origin?: 'marketplace' | 'custom';
 }
 
 export interface PredictionRequestedEvent {
@@ -394,6 +410,14 @@ export interface BackgroundTaskCompletedEvent {
   status: 'running' | 'completed' | 'failed' | 'timed_out' | 'killed' | 'lost';
 }
 
+export interface TaskOutputCompletedEvent {
+  outcome: 'completed' | 'snapshot' | 'timed_out' | 'task_not_found' | 'aborted' | 'interrupted';
+  timeout_ms: number;
+  waited_ms: number;
+  has_task_id: boolean;
+  extra_completed_count: number;
+}
+
 export interface WaitForCompletedEvent {
   outcome: 'completed' | 'timed_out' | 'task_not_found' | 'aborted' | 'interrupted';
   timeout_ms: number;
@@ -402,8 +426,26 @@ export interface WaitForCompletedEvent {
   extra_completed_count: number;
 }
 
+export interface DeprecatedToolCalledEvent {
+  turn_id?: number;
+  tool_call_id: string;
+  tool_name: string;
+  request_id?: string;
+}
+
 export interface ModelSwitchEvent {
   model: string;
+}
+
+export interface ModelSystemPromptAppliedEvent {
+  model: string;
+  config_version?: number;
+}
+
+export interface ClientConfigRefreshEvent {
+  name: string;
+  outcome: 'success' | 'http_error' | 'timeout' | 'network_error' | 'invalid_schema';
+  duration_ms: number;
 }
 
 export interface ThinkingToggleEvent {
@@ -1091,6 +1133,10 @@ export const telemetryEventDefinitions = {
       error_type: 'Error category when the call failed',
       request_id:
         'Trace id of the LLM request that produced this tool call; absent for non-Kimi protocols',
+      mcp_name: 'MCP server name; only set for MCP tool calls',
+      plugin_id: 'Id or name of the plugin providing the MCP server; only set for plugin MCP tool calls',
+      origin: 'marketplace for plugin-bundled MCP servers, custom for custom-plugin or user-configured MCP servers; only set for MCP tool calls',
+      error_code: 'Numeric backend error code when the call failed with one',
     },
   }),
   api_error: defineAgentTelemetryEvent<ApiErrorEvent>({
@@ -1119,6 +1165,9 @@ export const telemetryEventDefinitions = {
     properties: {
       skill_name: 'Skill name',
       trigger: 'How the skill was triggered',
+      plugin_id: 'Id or name of the plugin providing the skill; absent for standalone skills',
+      origin: 'marketplace for marketplace plugin skills, custom for custom plugin or standalone custom skills, builtin for built-in skills',
+      outcome: 'Whether the skill activation succeeded',
     },
   }),
   flow_invoked: defineAgentTelemetryEvent<FlowInvokedEvent>({
@@ -1186,7 +1235,16 @@ export const telemetryEventDefinitions = {
       decision: 'Whether the reviewer allowed, denied, escalated, or failed to decide',
       risk: 'Reviewer risk classification; absent when review failed',
       failure_kind: 'Whether a failed review was unavailable (fell back to native policy) or a config/auth error',
+      failure_reason:
+        "Bounded cause of a failed review: an api_error error_type for reviewer request failures ('other' also covers failures before the request, such as a missing main model), 'deadline' when the review timeout fired, 'config' for invalid review configuration, 'invalid_response' when every attempt returned an unparseable decision, or 'tool_call' when the reviewer attempted a tool call",
       duration_ms: 'Total review time in milliseconds',
+      input_tokens:
+        'Provider-reported reviewer input tokens summed over all attempts (other + cache read + cache creation); absent when no attempt reported usage',
+      output_tokens: 'Provider-reported reviewer output tokens summed over all attempts; absent when no attempt reported usage',
+      input_cache_read: 'Provider-reported reviewer cache-read input tokens summed over all attempts; absent when not reported',
+      input_cache_creation:
+        'Provider-reported reviewer cache-creation input tokens summed over all attempts; absent when no attempt reported usage',
+      request_id: 'Provider request id of the last reviewer attempt that returned one; absent when no attempt returned a request id',
     },
   }),
   permission_approval_result: defineAgentTelemetryEvent<PermissionApprovalResultEvent>({
@@ -1305,6 +1363,7 @@ export const telemetryEventDefinitions = {
       enabled: 'Whether the plugin is enabled after the toggle',
       enabled_plugins:
         'Comma-separated sorted ids of enabled, loaded plugins after the toggle commits; empty string for a known empty set',
+      origin: 'marketplace for marketplace plugins, custom for custom plugins',
     },
   }),
   prediction_requested: defineAgentTelemetryEvent<PredictionRequestedEvent>({
@@ -1412,9 +1471,21 @@ export const telemetryEventDefinitions = {
       status: 'Terminal task status',
     },
   }),
+  task_output_completed: defineAgentTelemetryEvent<TaskOutputCompletedEvent>({
+    owner: 'kimi-code',
+    comment: 'A TaskOutput tool call returns.',
+    properties: {
+      outcome:
+        'How the call ended: non-blocking snapshot, the task finished, the wait timed out, the task id was unknown, or the wait was aborted',
+      timeout_ms: 'Timeout argument in milliseconds',
+      waited_ms: 'Actual wall-clock wait time in milliseconds',
+      has_task_id: 'Whether a specific task id was given',
+      extra_completed_count: 'Number of additional tasks that finished within the wait window',
+    },
+  }),
   wait_for_completed: defineAgentTelemetryEvent<WaitForCompletedEvent>({
     owner: 'kimi-code',
-    comment: 'A WaitFor tool call returns.',
+    comment: 'A legacy WaitFor tool call returns in a session created before WaitFor was retired.',
     properties: {
       outcome:
         'How the wait ended: the waited task finished, the wait timed out, the task id was unknown, or the wait was aborted',
@@ -1424,10 +1495,39 @@ export const telemetryEventDefinitions = {
       extra_completed_count: 'Number of additional tasks that finished within the wait window',
     },
   }),
+  deprecated_tool_called: defineAgentTelemetryEvent<DeprecatedToolCalledEvent>({
+    owner: 'kimi-code',
+    comment: 'A retired built-in tool starts executing in a restored legacy session.',
+    properties: {
+      turn_id: 'Per-agent turn index (main or subagent); pair with agent_id to locate a turn within a session',
+      tool_call_id: 'Provider-assigned tool call id',
+      tool_name: 'Retired tool name',
+      request_id: 'Trace id of the LLM request that produced the tool call; absent for non-Kimi protocols',
+    },
+  }),
   model_switch: defineAgentTelemetryEvent<ModelSwitchEvent>({
     owner: 'kimi-code',
     comment: 'The active model is bound or switched.',
     properties: { model: 'Model alias' },
+  }),
+  model_system_prompt_applied: defineAgentTelemetryEvent<ModelSystemPromptAppliedEvent>({
+    owner: 'kimi-code',
+    comment:
+      'The main agent system prompt uses cloud built-in instructions from the model_system_prompt client config at session bind.',
+    properties: {
+      model: 'Model alias',
+      config_version: 'version field of the model_system_prompt config; absent when the config omits it',
+    },
+  }),
+  client_config_refresh: defineTelemetryEvent<ClientConfigRefreshEvent>({
+    owner: 'kimi-code',
+    comment: 'A network fetch of a client config with the Kimi Code OAuth identity finished.',
+    properties: {
+      name: 'Client config name, such as business_system_prompt or model_system_prompt',
+      outcome:
+        'How the fetch ended: success, http_error for a non-OK status, timeout, network_error for other transport failures, or invalid_schema for an unusable payload',
+      duration_ms: 'Fetch duration in milliseconds',
+    },
   }),
   thinking_toggle: defineAgentTelemetryEvent<ThinkingToggleEvent>({
     owner: 'kimi-code',

@@ -29,6 +29,7 @@ import { ITelemetryService } from '#/app/telemetry/telemetry';
 import type { ToolCall } from '#human/message';
 import {
   type ApprovalRequest,
+  type ApprovalResult,
   type ApprovalResponse,
 } from '#/features/interaction/approval';
 import { INTERACTION_TAG_SESSION_ID } from '#/human/interaction/interaction';
@@ -153,8 +154,8 @@ describe('AgentToolApprovalService', () => {
   }
 
   function useBroker(
-    request: (approval: ApprovalRequest) => Promise<ApprovalResponse>,
-  ): ReturnType<typeof vi.fn<(approval: ApprovalRequest) => Promise<ApprovalResponse>>> {
+    request: (approval: ApprovalRequest) => Promise<ApprovalResult>,
+  ): ReturnType<typeof vi.fn<(approval: ApprovalRequest) => Promise<ApprovalResult>>> {
     const requestSpy = vi.fn(request);
     const seen = new Set<string>();
     disposables.add(
@@ -526,6 +527,26 @@ describe('AgentToolApprovalService', () => {
         });
       },
     );
+
+    it('reports an unavailable approval to hooks without recording a decision or consulting approval rules', async () => {
+      const events = subscribeApprovalEvents();
+      const failure = { decision: 'error', error: 'request_failed' } as const;
+      useBroker(async () => failure);
+      const resolveApproval = vi.fn(() => ({ kind: 'approve' } as const));
+      const result = await make().requestToolApproval(
+        makeContext('Write', {}, { approvalRule: 'Write' }),
+        { ...ask(), resolveApproval },
+        'fallback-ask',
+      );
+      expect(result).toMatchObject({ kind: 'deny', result: { isError: true, output: expect.stringContaining('approval failed') } });
+      expect(resolveApproval).not.toHaveBeenCalled();
+      expect(recorded).toEqual([]);
+      expect(events.resolved).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(failure));
+      expect(records).toContainEqual({
+        event: 'permission_approval_result',
+        properties: expect.objectContaining({ result: 'error', session_cache_written: false }),
+      });
+    });
 
     it('tracks approval transport errors before rethrowing', async () => {
       const events = subscribeApprovalEvents();

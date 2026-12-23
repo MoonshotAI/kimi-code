@@ -21,7 +21,6 @@ import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { EMPTY_MANAGED_POLICY, type IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { DEFAULT_MODEL_SECTION, THINKING_SECTION } from '#/features/providerCatalog/config/configSection';
 import { LifecycleScope } from '#/app/scopes';
-import { noopTelemetryService } from '#/app/telemetry/telemetry';
 import type { IOAuthService } from '#/features/auth/auth';
 import {
   AutoReviewAncestryRecorded,
@@ -39,15 +38,17 @@ import {
 import { AUTO_REVIEW_SECTION } from '#/features/autoReview/configSection';
 import {
   buildReviewMessages,
+  EDIT_OLD_STRING_MAX_CHARS,
   extractAuthorization,
+  REPLY_TO_MAX_CHARS,
   type ReviewCallDecision,
   type ReviewText,
 } from '#/features/autoReview/context';
 import {
   IAutoReviewService,
-  type AutoReviewOutcome,
   type ISessionAutoReviewService,
   type SessionReviewInput,
+  type SessionReviewResult,
 } from '#/features/autoReview/review';
 import { ancestrySnapshotOf, AutoReviewService } from '#/features/autoReview/reviewService';
 import { SessionAutoReviewService } from '#/features/autoReview/sessionReviewService';
@@ -63,12 +64,24 @@ import type { ISessionWorkdir } from '#/session/workdir/workdir';
 import type { IEventDispatcher } from '#/state/eventDispatcher';
 import type { Message, ToolCall } from '@moonshot-ai/core/llm/message';
 import type { ThinkingEffort } from '@moonshot-ai/core/llm/request';
+import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { ClientConfigClient } from '@moonshot-ai/kimi-code-account';
-import { call, createFakeModel, say, type FakeModel, type ScriptedStep } from '@moonshot-ai/testkit/model';
+import {
+  call,
+  createFakeModel,
+  httpError,
+  networkError,
+  say,
+  streamError,
+  withUsage,
+  type FakeModel,
+  type ScriptedStep,
+} from '@moonshot-ai/testkit/model';
 import { serviceError, startKimiServices } from '@moonshot-ai/testkit/services';
 
 import { stubLog } from '../../_base/log/stubs';
 import { stubFlag } from '../../app/flag/stubs';
+import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
 import { stubPermissionModeService } from '../../agent/permissionMode/stubs';
 import { stubPermissionPolicyService } from '../../agent/permissionPolicy/stubs';
 import { stubWorkspaceContext } from '../../session/workspaceContext/stub-workspace-context';
@@ -88,6 +101,16 @@ const toolCallFor = (id: string, name: string, args: Record<string, unknown>): T
 });
 const messageText = (messages: readonly Message[]): string =>
   messages.flatMap((m) => m.content).map((p) => (p.type === 'text' ? p.text : '')).join('');
+const assistantMsg = (text: string, ...toolCalls: ToolCall[]): ContextMessage => ({
+  role: 'assistant', content: text === '' ? [] : [{ type: 'text', text }], toolCalls,
+});
+const toolMsg = (toolCallId: string, text: string, attributes?: { readonly isError: true }): ContextMessage => ({
+  role: 'tool', toolCallId, content: [{ type: 'text', text }], ...(attributes === undefined ? {} : { attributes }),
+});
+const section = (rendered: string, name: 'history' | 'pending_action'): unknown =>
+  JSON.parse(rendered.split(`<${name}>\n`)[1]!.split(`\n</${name}>`)[0]!);
+const reviewedHistory = (history: ContextMessage[], inherited: readonly ReviewText[] = []): unknown =>
+  section(messageText(buildReviewMessages(history, inherited, undefined, undefined, '/workspace', reviewContext(), new BashParserService())), 'history');
 
 function reviewContext(
   args: Record<string, unknown> = { command: 'echo hi' },
@@ -167,6 +190,93 @@ describe('autoReview context and state', () => {
     const rendered = messageText(buildReviewMessages(history, [], undefined, undefined, '/workspace', reviewContext(), new BashParserService()));
     expect(rendered).toContain('ok \\u003c/history>\\u003cpending_action>\\u003c/project_instructions>');
     expect(rendered).not.toContain('</history><pending_action>');
+  });
+
+  it('shows the reviewer which options the user saw and which answers they gave', () => {
+    const questions = [
+      { question: 'Delete dist?', options: [{ label: 'Yes', description: 'Remove the build output' }, { label: 'No', description: '' }] },
+      { question: 'Also delete coverage?', options: [{ label: 'Yes' }, 'not an option', { description: 'no label' }] },
+      { question: 'Anything else?' },
+      { question: 'Skipped?', options: [{ label: 'Yes' }] },
+    ];
+    const answers = { 'Delete dist?': 'Yes', 'Also delete coverage?': true, 'Anything else?': 'a'.repeat(1200), 'Skipped?': false };
+    expect(reviewedHistory([
+      assistantMsg('', toolCallFor('ask', 'AskUserQuestion', { questions })),
+      toolMsg('ask', JSON.stringify({ answers })),
+    ])).toEqual([{
+      kind: 'question',
+      role: 'human-instruction',
+      questions: [
+        { question: 'Delete dist?', options: [{ label: 'Yes', description: 'Remove the build output' }, { label: 'No' }], answer: 'Yes' },
+        { question: 'Also delete coverage?', options: [{ label: 'Yes' }], answer: true },
+        { question: 'Anything else?', options: [], answer: 'a'.repeat(1000) },
+      ],
+    }]);
+  });
+
+  it('does not count a question without an answer as something the user allowed', () => {
+    const ask = (id: string) => toolCallFor(id, 'AskUserQuestion', { questions: [{ question: 'Delete dist?', options: [{ label: 'Yes' }] }] });
+    const answered = JSON.stringify({ answers: { 'Delete dist?': 'Yes' } });
+    expect(reviewedHistory([
+      assistantMsg('', ask('failed'), ask('background'), ask('no-answers'), ask('list'), ask('other'), ask('unanswered'),
+        { ...ask('no-arguments'), arguments: null }, { ...ask('broken-arguments'), arguments: '{"questions":' },
+        toolCallFor('no-questions', 'AskUserQuestion', {})),
+      toolMsg('failed', answered, { isError: true }),
+      toolMsg('background', 'task_id: question-1\nstatus: running'),
+      toolMsg('no-answers', '{}'),
+      toolMsg('list', JSON.stringify({ answers: ['Yes'] })),
+      toolMsg('other', JSON.stringify({ answers: { 'Delete src?': 'Yes' } })),
+      toolMsg('no-arguments', answered),
+      toolMsg('broken-arguments', answered),
+      toolMsg('no-questions', answered),
+    ])).toEqual([]);
+  });
+
+  it('shows the reviewer the message a short user reply answers, and only the end of a long one', () => {
+    const long = `${'x'.repeat(REPLY_TO_MAX_CHARS)}Shall I delete dist?`;
+    const instruction = (text: string, replyTo?: string) =>
+      ({ kind: 'instruction', role: 'human-instruction', ...(replyTo === undefined ? {} : { replyTo }), content: [{ type: 'text', text }] });
+    expect(reviewedHistory([
+      userMsg('Clean up.', { kind: 'user' }),
+      assistantMsg('  Shall I delete coverage?\n'),
+      userMsg('A reminder.', { kind: 'injection', variant: 'reminder' }),
+      userMsg('Yes.', { kind: 'user' }),
+      userMsg('And hurry.', { kind: 'user' }),
+      assistantMsg(long),
+      userMsg('Go ahead.', { kind: 'user' }),
+      assistantMsg('', toolCallFor('pending', 'Bash', { command: 'rm -rf dist' })),
+      userMsg('Wait.', { kind: 'user' }),
+    ], [human('Only remove generated files.')])).toEqual([
+      instruction('Only remove generated files.'),
+      instruction('Clean up.'),
+      instruction('Yes.', 'Shall I delete coverage?'),
+      instruction('And hurry.'),
+      instruction('Go ahead.', `…${long.slice(-REPLY_TO_MAX_CHARS)}`),
+      instruction('Wait.'),
+    ]);
+  });
+
+  it('shortens the replaced text of a large edit for the reviewer and says so, but keeps the new text', () => {
+    const old = 'o'.repeat(EDIT_OLD_STRING_MAX_CHARS + 1);
+    const edits = {
+      large: { path: 'src/a.ts', old_string: old, new_string: old },
+      small: { path: 'src/a.ts', old_string: old.slice(1), new_string: 'b' },
+    };
+    const calls = [
+      toolCallFor('large', 'Edit', edits.large),
+      toolCallFor('small', 'Edit', edits.small),
+      { ...toolCallFor('broken', 'Edit', {}), arguments: '{"path":' },
+      { ...toolCallFor('list', 'Edit', {}), arguments: '[]' },
+      { ...toolCallFor('none', 'Edit', {}), arguments: null },
+    ];
+    const reviewed = reviewedHistory([assistantMsg('', ...calls), ...calls.map(({ id }) => toolMsg(id, 'done'))]);
+    expect((reviewed as { id: string; arguments: string }[]).map((entry) => [entry.id, entry.arguments])).toEqual([
+      ['large', JSON.stringify({ ...edits.large, old_string: `${old.slice(1)}…`, old_string_truncated: true })],
+      ['small', JSON.stringify(edits.small)],
+      ['broken', '{"path":'],
+      ['list', '[]'],
+      ['none', ''],
+    ]);
   });
 
   it('ignores messages without origin, filters authorization sources, and omits non-text or hook parts', () => {
@@ -274,11 +384,13 @@ describe('SessionAutoReviewService', () => {
   let disposables: DisposableStore;
   let fakeModel: FakeModel;
   let requestedEfforts: Array<ThinkingEffort | undefined>;
+  let recordedUsages: Array<{ readonly model: string; readonly usage: TokenUsage | undefined }>;
 
   beforeEach(() => {
     disposables = new DisposableStore();
     fakeModel = createFakeModel({ checkCalls: false });
     requestedEfforts = [];
+    recordedUsages = [];
   });
 
   afterEach(async () => {
@@ -352,7 +464,11 @@ describe('SessionAutoReviewService', () => {
           return registry.createRequester(target, { ...params, endpoint: { ...params?.endpoint, fetch: fakeModel.fetch } }, execution);
         },
       } as unknown as IProviderCatalogService,
-      { record: async () => {} } as unknown as ISessionUsageService,
+      {
+        record: (async (_agent, model, usage) => {
+          recordedUsages.push({ model, usage });
+        }) satisfies ISessionUsageService['record'],
+      } as unknown as ISessionUsageService,
       { sessionId: 'session-1' } as ISessionContext,
       {
         ready: Promise.resolve(),
@@ -373,10 +489,13 @@ describe('SessionAutoReviewService', () => {
   ) {
     const resolved = await svc.resolveBinding(mainModelAlias, parentSignal);
     const binding = timeoutMs === undefined ? resolved : { ...resolved, timeoutMs };
+    const result = await svc.execute({ agentContext: mainAgentContext, turnId: 0, binding, signal: parentSignal, messages: [] });
     return {
       modelAlias: binding.modelAlias,
       timeoutMs: binding.timeoutMs,
-      outcome: await svc.execute({ agentContext: mainAgentContext, turnId: 0, binding, signal: parentSignal, messages: [] }),
+      outcome: result.outcome,
+      usage: result.usage,
+      requestId: result.requestId,
     };
   }
 
@@ -424,6 +543,29 @@ describe('SessionAutoReviewService', () => {
       .toThrow('[auto_review].effort "xhigh" is not supported by model "review-model"');
     await expect(execute(makeSessionService({ catalogModel, secondaryModel: { defaultModel: 'secondary-model' }, effort: 'xhigh' })))
       .rejects.toThrow('[auto_review].effort "xhigh" is not supported by model "main-model"');
+    expect(requestedEfforts).toEqual([]);
+  });
+
+  it.each([
+    {
+      model: 'always thinks',
+      thinking: { alwaysThinking: true, supportEfforts: ['low', 'high'] },
+      capability: { thinking: true },
+      effort: 'off',
+      reason: '[auto_review].effort "off" cannot disable thinking for model "review-model", which always reasons.',
+    },
+    {
+      model: 'cannot think',
+      thinking: undefined,
+      capability: { thinking: false },
+      effort: 'high',
+      reason: '[auto_review].effort "high" is set but model "review-model" does not support thinking.',
+    },
+  ])('names the setting to change when the review model $model', ({ thinking, capability, effort, reason }) => {
+    const base = effortModel(thinking ?? {});
+    const catalogModel = { ...base, spec: { ...base.spec, thinking, capability } } as Model;
+
+    expect(() => makeSessionService({ catalogModel, model: 'review-model', effort })).toThrow(reason);
     expect(requestedEfforts).toEqual([]);
   });
 
@@ -650,10 +792,124 @@ describe('SessionAutoReviewService', () => {
   });
 
   it('rejects a reviewer tool call', async () => {
-    const { outcome } = await execute(makeSessionService({
-      respond: () => call('Bash', { command: 'id' }),
+    const { outcome, usage } = await execute(makeSessionService({
+      respond: () => withUsage({ input: 30, output: 8, cacheRead: 12, cacheWrite: 0 }, call('Bash', { command: 'id' })),
     }));
-    expect(outcome).toMatchObject({ decision: 'failed' });
+    expect(outcome).toMatchObject({ decision: 'failed', failureReason: 'tool_call' });
+    expect(usage).toEqual({ inputOther: 30, output: 8, inputCacheRead: 12, inputCacheCreation: 0 });
+    expect(recordedUsages).toEqual([
+      { model: 'main-model', usage: { inputOther: 30, output: 8, inputCacheRead: 12, inputCacheCreation: 0 } },
+    ]);
+  });
+
+  it('sums usage across retried attempts and keeps the last request id', async () => {
+    const replies = [
+      withUsage({ input: 10, output: 2, cacheRead: 0, cacheWrite: 0 }, { ...say('not json'), headers: { 'request-id': 'req-invalid' } }),
+      withUsage(
+        { input: 100, output: 20, cacheRead: 400, cacheWrite: 5 },
+        { ...say('{"risk":"low","decision":"allow","reason":null}'), headers: { 'request-id': 'req-ok' } },
+      ),
+    ];
+    const { outcome, usage, requestId } = await execute(makeSessionService({ respond: () => replies.shift()! }));
+    expect(outcome).toEqual({ decision: 'allow', risk: 'low' });
+    expect(requestId).toBe('req-ok');
+    expect(usage).toEqual({ inputOther: 110, output: 22, inputCacheRead: 400, inputCacheCreation: 5 });
+    expect(recordedUsages).toEqual([
+      { model: 'main-model', usage: { inputOther: 10, output: 2, inputCacheRead: 0, inputCacheCreation: 0 } },
+      { model: 'main-model', usage: { inputOther: 100, output: 20, inputCacheRead: 400, inputCacheCreation: 5 } },
+    ]);
+  });
+
+  it('records partial stream usage and credential-recovery retry usage in both telemetry and session usage', async () => {
+    const midStreamReplies: ScriptedStep[] = [
+      streamError(
+        withUsage(
+          { input: 20, output: 5, cacheRead: 40, cacheWrite: 3 },
+          { ...say('{"risk":'), headers: { 'request-id': 'req-stream-fail' } },
+        ),
+        { status: 500 },
+      ),
+      httpError(400),
+    ];
+    const midStreamFailed = await execute(makeSessionService({
+      respond: () => midStreamReplies.shift()!,
+    }));
+    expect(midStreamFailed.outcome).toMatchObject({ decision: 'failed', failureReason: '4xx_client' });
+    expect(midStreamFailed.requestId).toBe('req-stream-fail');
+    expect(midStreamFailed.usage).toEqual({ inputOther: 20, output: 0, inputCacheRead: 40, inputCacheCreation: 3 });
+    expect(recordedUsages).toEqual([
+      { model: 'main-model', usage: expect.objectContaining({ inputOther: 20, output: 0, inputCacheRead: 40, inputCacheCreation: 3 }) },
+    ]);
+
+    recordedUsages = [];
+    let invalidated = 0;
+    const makeRecoverableModel = (canRecover: (error: unknown) => boolean): Model => ({
+      ...baseModel,
+      endpoint: {
+        ...baseModel.endpoint,
+        credentials: {
+          resolve: async () => ({ apiKey: invalidated === 0 ? 'expired-token' : 'refreshed-token' }),
+          canRecover,
+          invalidate: () => {
+            invalidated += 1;
+          },
+        },
+      },
+    });
+    const recoveredReplies: ScriptedStep[] = [
+      streamError(
+        withUsage(
+          { input: 15, output: 4, cacheRead: 30, cacheWrite: 2 },
+          { ...say('{"risk":'), headers: { 'request-id': 'req-expired' } },
+        ),
+        { status: 401 },
+      ),
+      withUsage(
+        { input: 100, output: 20, cacheRead: 400, cacheWrite: 5 },
+        { ...say('{"risk":"low","decision":"allow","reason":null}'), headers: { 'request-id': 'req-refreshed' } },
+      ),
+    ];
+    const recovered = await execute(makeSessionService({
+      catalogModel: makeRecoverableModel(() => invalidated === 0),
+      respond: () => recoveredReplies.shift()!,
+    }));
+    expect(invalidated).toBe(1);
+    expect(recovered.outcome).toEqual({ decision: 'allow', risk: 'low' });
+    expect(recovered.requestId).toBe('req-refreshed');
+    expect(recovered.usage).toEqual({ inputOther: 115, output: 20, inputCacheRead: 430, inputCacheCreation: 7 });
+    expect(recordedUsages).toEqual([
+      { model: 'main-model', usage: expect.objectContaining({ inputOther: 15, output: 0, inputCacheRead: 30, inputCacheCreation: 2 }) },
+      { model: 'main-model', usage: { inputOther: 100, output: 20, inputCacheRead: 400, inputCacheCreation: 5 } },
+    ]);
+
+    recordedUsages = [];
+    invalidated = 0;
+    const failedAfterRecovery: ScriptedStep[] = [
+      httpError(401, { headers: { 'request-id': 'req-401-before-network' } }),
+      networkError(),
+      networkError(),
+      networkError(),
+    ];
+    const lostNetwork = await execute(makeSessionService({
+      catalogModel: makeRecoverableModel((error) => (error as { readonly statusCode?: unknown })?.statusCode === 401),
+      respond: () => failedAfterRecovery.shift()!,
+    }));
+    expect(invalidated).toBe(1);
+    expect(lostNetwork.outcome).toMatchObject({ decision: 'failed', failureReason: 'network' });
+    expect(lostNetwork.requestId).toBe('req-401-before-network');
+    expect(lostNetwork.usage).toBeUndefined();
+    expect(recordedUsages).toEqual([]);
+  });
+
+  it.each([
+    ['an exhausted retryable server error', () => httpError(503, { headers: { 'request-id': 'req-503' }, retryAfterMs: 1 }), '5xx_server', 'req-503'],
+    ['a rate limit', () => httpError(429, { headers: { 'request-id': 'req-429' }, retryAfterMs: 1 }), 'rate_limit', 'req-429'],
+    ['an auth error', () => httpError(401, { headers: { 'request-id': 'req-401' } }), 'auth', 'req-401'],
+    ['repeated invalid decisions', () => say('not json'), 'invalid_response', undefined],
+  ] as const)('classifies %s as failure reason %s', async (_label, respond, failureReason, requestId) => {
+    const result = await execute(makeSessionService({ respond }));
+    expect(result.outcome).toMatchObject({ decision: 'failed', failureReason });
+    expect(result.requestId).toBe(requestId);
   });
 
   it('parses escalate decisions and rejects high-risk escalate responses', async () => {
@@ -683,6 +939,34 @@ describe('SessionAutoReviewService', () => {
     });
   });
 
+  it('names the setting when the configured review model does not exist', () => {
+    expect(() => makeSessionService({ model: 'missing-model', effort: 'low' }))
+      .toThrow('[auto_review].model "missing-model" could not be resolved: Unknown model: missing-model');
+  });
+
+  it('lets the user cancel a review that is still waiting for its turn, and serves the next one', async () => {
+    const releases: Array<() => void> = [];
+    const svc = makeSessionService({
+      respond: () => new Promise((resolve) => {
+        releases.push(() => resolve(allowStep()));
+      }),
+    });
+    const running = Array.from({ length: 4 }, () => execute(svc));
+    await vi.waitFor(() => { expect(releases).toHaveLength(4); });
+    const cancelled = new AbortController();
+    const waiting = execute(svc, cancelled.signal);
+    const next = execute(svc);
+    const stopped = expect(waiting).rejects.toThrow('stopped by the user');
+
+    cancelled.abort(new Error('stopped by the user'));
+    await stopped;
+    releases.shift()!();
+    await vi.waitFor(() => { expect(releases).toHaveLength(4); });
+    releases.splice(0).forEach((release) => release());
+
+    await expect(Promise.all([...running, next])).resolves.toHaveLength(5);
+  });
+
   it('starts the request timeout only after a concurrency slot is acquired', async () => {
     vi.useFakeTimers();
     try {
@@ -708,7 +992,7 @@ describe('SessionAutoReviewService', () => {
       vi.useRealTimers();
     }
   });
-  it('marks timed-out reviews as timedOut so unavailable warnings stay silent', async () => {
+  it('marks timed-out reviews with the deadline failure reason so unavailable warnings stay silent', async () => {
     vi.useFakeTimers();
     try {
       const svc = makeSessionService({
@@ -723,7 +1007,7 @@ describe('SessionAutoReviewService', () => {
       const pending = execute(svc, signal, 50);
       await vi.advanceTimersByTimeAsync(100);
       await expect(pending).resolves.toMatchObject({
-        outcome: { decision: 'failed', kind: 'unavailable', reason: 'Review timed out.', timedOut: true },
+        outcome: { decision: 'failed', kind: 'unavailable', failureReason: 'deadline', reason: 'Review timed out.' },
       });
     } finally {
       vi.useRealTimers();
@@ -741,11 +1025,14 @@ describe('AutoReviewService', () => {
   let ownCallDecisions: Record<string, ReviewCallDecision>;
   let sentInputs: SessionReviewInput[];
   let bindingResolutions: string[];
-  let runSessionReview: (input: SessionReviewInput) => Promise<AutoReviewOutcome>;
+  let telemetry: TelemetryRecord[];
+  let runSessionReview: (input: SessionReviewInput) => Promise<SessionReviewResult>;
   let resolveLoopModel: () => { readonly modelAlias: string };
+  let git: ISessionWorkdir['git'] | undefined;
 
   beforeEach(() => {
     disposables = new DisposableStore();
+    git = undefined;
     mainAuth = ['Only remove generated files.'];
     history = [
       userMsg('Delegate cleanup.', { kind: 'system_trigger', name: 'subagent' }),
@@ -758,7 +1045,8 @@ describe('AutoReviewService', () => {
     ownCallDecisions = { mkdir: { decision: 'approved' } };
     sentInputs = [];
     bindingResolutions = [];
-    runSessionReview = async () => ({ decision: 'allow', risk: 'low' });
+    telemetry = [];
+    runSessionReview = async () => ({ outcome: { decision: 'allow', risk: 'low' } });
     resolveLoopModel = () => ({ modelAlias: 'loop-model' });
   });
 
@@ -830,10 +1118,10 @@ describe('AutoReviewService', () => {
       },
       lifecycleStub({ main: reviewerStub([], mainAuth, { mkdir: { decision: 'approved' } }) }) as IAgentLifecycleService,
       {
-        current: undefined,
+        current: git === undefined ? undefined : { git },
         onDidChange: () => toDisposable(() => {}),
       } as LiveRef<ISessionWorkdir>,
-      noopTelemetryService,
+      recordingTelemetry(telemetry),
       dispatcher,
       stubLog(),
       new BashParserService(),
@@ -874,9 +1162,58 @@ describe('AutoReviewService', () => {
     expect(legacy.inheritedAuthorization()).toEqual([]);
   });
 
+  it.each([
+    { args: { command: 'git add -A' }, cwd: '/workspace' },
+    { args: { command: 'npm test && git commit -m done' }, cwd: '/workspace' },
+    { args: { command: 'rm -r dist', cwd: 'packages/app' }, cwd: '/workspace/packages/app' },
+    { args: { command: '/bin/rmdir dist', cwd: '' }, cwd: '/workspace' },
+    { args: { command: 'echo "unterminated' }, cwd: '/workspace' },
+    { args: { command: 'git log && ls' }, cwd: undefined },
+    { args: { command: 'npm test' }, cwd: undefined },
+    { args: { command: 'rm -r dist', cwd: '/elsewhere' }, cwd: undefined },
+  ])('tells the reviewer which files changed before a command that commits or removes files: $args', async ({ args, cwd }) => {
+    const entries = Object.fromEntries(Array.from({ length: 60 }, (_, index) => [`file-${index}.ts`, 'modified']));
+    const asked: unknown[] = [];
+    const statusAt = async (...input: unknown[]) => {
+      asked.push(input);
+      return { branch: 'main', entries };
+    };
+    git = { statusAt } as unknown as ISessionWorkdir['git'];
+    const main = await spawn({ agentId: 'main' });
+    await main.review(reviewContext(args), 'fallback-ask');
+    expect(asked).toEqual(cwd === undefined ? [] : [[cwd, { includePullRequest: false, includeStats: false }]]);
+    expect(section(messageText(sentInputs[0]!.messages), 'pending_action')).toEqual({
+      cwd: '/workspace',
+      name: 'Bash',
+      arguments: args,
+      ...(cwd === undefined ? {} : { gitStatus: { cwd, branch: 'main', clean: false, entries: Object.fromEntries(Object.entries(entries).slice(0, 50)) } }),
+    });
+  });
+
+  it('says that the work tree is clean, and reviews without its status when git cannot tell', async () => {
+    const statusAt = vi.fn()
+      .mockResolvedValueOnce({ branch: 'main', entries: {} })
+      .mockRejectedValueOnce(new Error('not a git repository'));
+    git = { statusAt } as unknown as ISessionWorkdir['git'];
+    const main = await spawn({ agentId: 'main' });
+    const args = { command: 'git push' };
+    await main.review(reviewContext(args), 'fallback-ask');
+    await main.review(reviewContext(args), 'fallback-ask');
+    expect(sentInputs.map(({ messages }) => section(messageText(messages), 'pending_action'))).toEqual([
+      { cwd: '/workspace', name: 'Bash', arguments: args, gitStatus: { cwd: '/workspace', branch: 'main', clean: true } },
+      { cwd: '/workspace', name: 'Bash', arguments: args },
+    ]);
+  });
+
+  it('passes on to the agents it starts what the user allowed here and above, but not what a parent agent wrote', async () => {
+    history = [...history, userMsg('Also remove coverage.', { kind: 'user' })];
+    const child = await spawn({ agentId: 'child-1' });
+    expect(child.humanAuthorization()).toEqual([human('Only remove generated files.'), human('Also remove coverage.')]);
+  });
+
   it('resolves the review binding from the loop model once per review', async () => {
     const main = await spawn({ agentId: 'main' });
-    runSessionReview = async () => ({ decision: 'allow', risk: 'low' });
+    runSessionReview = async () => ({ outcome: { decision: 'allow', risk: 'low' } });
 
     await expect(main.review(reviewContext(), 'fallback-ask')).resolves.toEqual({ decision: 'allow', risk: 'low' });
 
@@ -888,33 +1225,85 @@ describe('AutoReviewService', () => {
   it('returns a failed outcome instead of throwing when the loop has no bound model', async () => {
     resolveLoopModel = () => { throw new Error('Model not set'); };
     const main = await spawn({ agentId: 'main' });
-    await expect(main.review(reviewContext(), 'fallback-ask')).resolves.toEqual({ decision: 'failed', kind: 'unavailable', reason: 'Model not set' });
+    await expect(main.review(reviewContext(), 'fallback-ask')).resolves.toEqual({
+      decision: 'failed',
+      kind: 'unavailable',
+      failureReason: 'other',
+      reason: 'Model not set',
+    });
     expect(sentInputs).toHaveLength(0);
   });
 
-  it('warns once per unavailable streak and never warns on timeouts or config failures', async () => {
+  it('reports reviewer usage, request id, and failure reason in auto_review_decision telemetry', async () => {
     const main = await spawn({ agentId: 'main' });
-    runSessionReview = async () => ({ decision: 'failed', kind: 'unavailable', reason: 'Review timed out.', timedOut: true });
+    runSessionReview = async () => ({
+      outcome: { decision: 'allow', risk: 'low' },
+      usage: { inputOther: 100, output: 20, inputCacheRead: 400, inputCacheCreation: 5 },
+      requestId: 'req-allow',
+    });
+    await main.review(reviewContext(), 'fallback-ask');
+
+    runSessionReview = async () => ({
+      outcome: { decision: 'failed', kind: 'unavailable', failureReason: 'deadline', reason: 'Review timed out.' },
+    });
+    await main.review(reviewContext(), 'fallback-ask');
+
+    expect(telemetry.map((record) => record.properties)).toEqual([
+      {
+        turn_id: 0,
+        tool_call_id: 'call_review',
+        tool_name: 'Bash',
+        trigger_policy: 'fallback-ask',
+        model: 'reviewer-for:loop-model',
+        decision: 'allow',
+        risk: 'low',
+        duration_ms: expect.any(Number),
+        input_tokens: 505,
+        output_tokens: 20,
+        input_cache_read: 400,
+        input_cache_creation: 5,
+        request_id: 'req-allow',
+      },
+      {
+        turn_id: 0,
+        tool_call_id: 'call_review',
+        tool_name: 'Bash',
+        trigger_policy: 'fallback-ask',
+        model: 'reviewer-for:loop-model',
+        decision: 'failed',
+        failure_kind: 'unavailable',
+        failure_reason: 'deadline',
+        duration_ms: expect.any(Number),
+      },
+    ]);
+  });
+
+  it('warns once per unavailable streak and never warns on timeouts or config failures', async () => {
+    const timedOut = { outcome: { decision: 'failed', kind: 'unavailable', failureReason: 'deadline', reason: 'Review timed out.' } } as const;
+    const serverError = (reason: string) =>
+      ({ outcome: { decision: 'failed', kind: 'unavailable', failureReason: '5xx_server', reason } }) as const;
+    const main = await spawn({ agentId: 'main' });
+    runSessionReview = async () => timedOut;
     await main.review(reviewContext(), 'fallback-ask');
     expect(warnings).toHaveLength(0);
 
-    runSessionReview = async () => ({ decision: 'failed', kind: 'unavailable', reason: 'HTTP 503' });
+    runSessionReview = async () => serverError('HTTP 503');
     await main.review(reviewContext(), 'fallback-ask');
     await main.review(reviewContext(), 'fallback-ask');
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toMatchObject({ code: 'auto_review_unavailable', message: expect.stringContaining('HTTP 503') });
 
-    runSessionReview = async () => ({ decision: 'allow', risk: 'low' });
+    runSessionReview = async () => ({ outcome: { decision: 'allow', risk: 'low' } });
     await main.review(reviewContext(), 'fallback-ask');
-    runSessionReview = async () => ({ decision: 'failed', kind: 'unavailable', reason: 'Review timed out.', timedOut: true });
+    runSessionReview = async () => timedOut;
     await main.review(reviewContext(), 'fallback-ask');
     expect(warnings).toHaveLength(1);
 
-    runSessionReview = async () => ({ decision: 'failed', kind: 'unavailable', reason: 'HTTP 502' });
+    runSessionReview = async () => serverError('HTTP 502');
     await main.review(reviewContext(), 'fallback-ask');
     expect(warnings).toHaveLength(2);
 
-    runSessionReview = async () => ({ decision: 'failed', kind: 'config', reason: 'HTTP 401' });
+    runSessionReview = async () => ({ outcome: { decision: 'failed', kind: 'config', failureReason: 'auth', reason: 'HTTP 401' } });
     await main.review(reviewContext(), 'fallback-ask');
     expect(warnings).toHaveLength(2);
   });

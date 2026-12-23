@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, effectScope, h, nextTick, provide, shallowRef, watch, type App, type EffectScope } from 'vue';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { DaemonApiError } from '@moonshot-ai/app-core/api';
+import { createKimiI18n } from '../../src/renderer/i18n';
+import { DaemonApiError } from '../../src/renderer/core/api';
 
 import GlobalFeedbackDialog from '../../src/renderer/components/feedback/GlobalFeedbackDialog.vue';
 import appSource from '../../src/renderer/App.vue?raw';
@@ -22,8 +22,8 @@ const { api, getClientConfig, track } = vi.hoisted(() => ({
 }));
 vi.mock('../../src/renderer/api', () => ({ getKimiWebApi: () => api }));
 vi.mock('../../src/renderer/lib/track', () => ({ track }));
-vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/client')>();
+vi.mock('../../src/renderer/client/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/client/client')>();
   return {
     ...actual,
     getDeviceApi: (hostId?: string) => ({

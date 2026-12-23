@@ -8,6 +8,7 @@ import {
   formatApprovalReviewTitle,
   type SessionApprovalRequest as ApprovalRequest,
   type SessionApprovalResponse as ApprovalResponse,
+  type SessionApprovalResult as ApprovalResult,
 } from '@moonshot-ai/agent-core-v2';
 
 import { displayBlockToAcpContent } from './convert';
@@ -64,7 +65,7 @@ export function approvalRequestToPermissionOptions(
 export function permissionResponseToApprovalResponse(
   req: ApprovalRequest,
   response: RequestPermissionResponse,
-): ApprovalResponse {
+): ApprovalResult {
   if (response.outcome.outcome === 'cancelled') {
     return { decision: 'cancelled' };
   }
@@ -82,14 +83,14 @@ export function permissionResponseToApprovalResponse(
     case REJECT_OPTION_ID:
       return { decision: 'rejected' };
     default:
-      return { decision: 'rejected' };
+      return { decision: 'error', error: 'invalid_option' };
   }
 }
 
 function mapPlanReviewOptionId(
   display: Extract<ApprovalRequest['display'], { kind: 'plan_review' }>,
   optionId: string,
-): ApprovalResponse {
+): ApprovalResult {
   if (optionId === PLAN_APPROVE_OPTION_ID) {
     return { decision: 'approved' };
   }
@@ -106,12 +107,11 @@ function mapPlanReviewOptionId(
     if (opts !== undefined && Number.isInteger(i) && i >= 0 && i < opts.length) {
       return { decision: 'approved', selectedLabel: opts[i]!.label };
     }
-    return { decision: 'rejected' };
   }
-  return { decision: 'rejected' };
+  return { decision: 'error', error: 'invalid_option' };
 }
 
-export function buildPermissionToolCallUpdate(req: ApprovalRequest): ToolCallUpdate {
+export function buildPermissionToolCallUpdate(req: ApprovalRequest, subagentName?: string): ToolCallUpdate {
   const rawId = req.toolCallId ?? req.toolName;
   const toolCallId = req.turnId !== undefined ? acpToolCallId(req.turnId, rawId) : rawId;
   const { display } = req;
@@ -125,6 +125,9 @@ export function buildPermissionToolCallUpdate(req: ApprovalRequest): ToolCallUpd
     if (display.cwd !== undefined) {
       content.push({ type: 'content', content: { type: 'text', text: `Working directory\n${display.cwd}` } });
     }
+  }
+  if (subagentName !== undefined) {
+    content.push({ type: 'content', content: { type: 'text', text: `sub agent · ${subagentName}` } });
   }
   const review = req.approvalDetail;
   const prompt = review === undefined

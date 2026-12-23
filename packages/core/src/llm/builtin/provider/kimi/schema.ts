@@ -495,10 +495,20 @@ function normalizeSchemaNode(node: Record<string, unknown>, isRoot: boolean): vo
   normalizeOneOf(node);
   normalizeTypeAndUnions(node, isRoot);
   normalizeEnumAndConstTypes(node, isRoot);
+  replaceBooleanProperties(node);
   visitChildSchemas(node, (child) => {
     if (isRecord(child)) normalizeSchemaNode(child, false);
   });
   pruneUndefinedRequired(node);
+}
+
+function replaceBooleanProperties(node: Record<string, unknown>): void {
+  const properties = node['properties'];
+  if (!isRecord(properties)) return;
+  for (const [name, child] of Object.entries(properties)) {
+    if (child === true) properties[name] = {};
+    else if (child === false) delete properties[name];
+  }
 }
 
 function normalizeOneOf(node: Record<string, unknown>): void {

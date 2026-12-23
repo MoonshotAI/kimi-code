@@ -5,6 +5,7 @@
 import { performance } from "node:perf_hooks";
 import { type AnimationClock, AnimationFrameScheduler } from "./animation-frame.ts";
 import { isKeyRelease, matchesKey } from "./keys.ts";
+import { isKeyPressOrPaste } from "./stdin-buffer.ts";
 import type { Terminal } from "./terminal.ts";
 import {
 	parseOscColorResponse,
@@ -164,7 +165,7 @@ type PendingTerminalColorQuery = {
 	foreground?: RgbColor;
 	background?: RgbColor;
 	palette: Array<RgbColor | undefined>;
-	/** Targets that already replied, so duplicates do not count twice. */
+	/** Targets that already replied; another reply for one of them answers a later query. */
 	replied: Set<string>;
 	/**
 	 * Receives the result: the promise's resolve until the timeout, then `onLateReply`. Unset once the
@@ -598,6 +599,7 @@ export interface TUI extends Component {
 	children: Component[];
 	terminal: Terminal;
 	onDebug?: () => void;
+	recoverTerminalFocus?: () => void;
 	readonly fullRedraws: number;
 	addChild(component: Component): void;
 	removeChild(component: Component): void;
@@ -682,6 +684,7 @@ export abstract class TuiBase extends Container implements TUI {
 
 	/** Global callback for debug key (Shift+Ctrl+D). Called before input is forwarded to focused component. */
 	public onDebug?: () => void;
+	public recoverTerminalFocus?: () => void;
 	private suspendSignalHandler: (() => void) | undefined;
 	private readonly suspendSignalListener = (): void => this.suspendSignalHandler?.();
 	// From start() until stop(). Unlike `stopped`, false before the first start().
@@ -703,8 +706,9 @@ export abstract class TuiBase extends Container implements TUI {
 	protected fullRedrawCount = 0;
 	protected stopped = false;
 	/**
-	 * Color queries waiting for their DA1 reply, oldest first. Terminals answer in order, so color
-	 * replies belong to the oldest one. Queries stay here after a timeout to collect late replies.
+	 * Color queries waiting for their DA1 reply, oldest first. Terminals answer in order, so a color
+	 * reply belongs to the oldest query that does not have that color yet. Queries stay here after a
+	 * timeout to collect late replies.
 	 */
 	private pendingTerminalColorQueries: PendingTerminalColorQuery[] = [];
 	private terminalColorSchemeListeners = new Set<(scheme: TerminalColorScheme) => void>();
@@ -1264,7 +1268,11 @@ export abstract class TuiBase extends Container implements TUI {
 		process.nextTick(() => this.scheduleRender());
 	}
 
-	private requestImmediateRender(): void {
+	protected dispatchKeyboardInput(_data: string): boolean {
+		return false;
+	}
+
+	protected requestImmediateRender(): void {
 		this.contentChanged = true;
 		this.cancelRenderTimer();
 		this.renderRequested = true;
@@ -1316,6 +1324,8 @@ export abstract class TuiBase extends Container implements TUI {
 			return;
 		}
 
+		if (this.recoverTerminalFocus && isKeyPressOrPaste(data)) this.recoverTerminalFocus();
+
 		if (this.inputListeners.size > 0) {
 			let current = data;
 			for (const listener of this.inputListeners) {
@@ -1341,6 +1351,10 @@ export abstract class TuiBase extends Container implements TUI {
 		// Global debug key handler (Shift+Ctrl+D)
 		if (matchesKey(data, "shift+ctrl+d") && this.onDebug) {
 			this.onDebug();
+			return;
+		}
+
+		if (this.dispatchKeyboardInput(data)) {
 			return;
 		}
 
@@ -1387,13 +1401,14 @@ export abstract class TuiBase extends Container implements TUI {
 	}
 
 	private consumeTerminalColorResponse(data: string): boolean {
-		const query = this.pendingTerminalColorQueries[0];
-		if (!query) {
+		const queries = this.pendingTerminalColorQueries;
+		const oldest = queries[0];
+		if (!oldest) {
 			return false;
 		}
 		if (DEVICE_ATTRIBUTES_RESPONSE_PATTERN.test(data)) {
-			this.pendingTerminalColorQueries.shift();
-			this.completeTerminalColorQuery(query);
+			queries.shift();
+			this.completeTerminalColorQuery(oldest);
 			return true;
 		}
 
@@ -1403,10 +1418,16 @@ export abstract class TuiBase extends Container implements TUI {
 		}
 		const { target, rgb } = response;
 		const key = String(target);
-		if (!query.deliver || query.replied.has(key)) {
+		// Terminals answer in order, so a color that an earlier query already has answers a later one. A query whose
+		// DA1 reply never comes then cannot take the replies of the queries after it.
+		const query = queries.find((pending) => !pending.replied.has(key));
+		if (!query) {
 			return true;
 		}
 		query.replied.add(key);
+		if (!query.deliver) {
+			return true;
+		}
 		if (target === "foreground") {
 			query.foreground = rgb;
 		} else if (target === "background") {

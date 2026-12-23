@@ -24,7 +24,7 @@ import { IProjectTrustStore } from '#/project/projectTrust/projectTrustStore';
 
 import { readMcpJson, resolveMcpJsonPaths } from './configLoader';
 import { IMcpConfigStore } from './configStore';
-import { McpJsonFile, type McpJsonFileIo } from './mcpJsonFile';
+import { McpJsonFile, type McpJsonFileIo, type McpJsonSnapshot } from './mcpJsonFile';
 
 export type McpEntrySource = 'custom' | 'plugin' | 'managed';
 export type McpEntryScope = 'global' | 'project';
@@ -39,6 +39,10 @@ export type McpEditTarget =
   | { readonly scope: 'global' }
   | { readonly scope: 'project'; readonly project: McpConfigProject };
 
+export interface McpOverride {
+  readonly source: 'managed';
+}
+
 export interface McpEntry {
   readonly name: string;
   readonly source: McpEntrySource;
@@ -47,11 +51,13 @@ export interface McpEntry {
   readonly projectId?: string;
   readonly projectDir?: string;
   readonly plugin?: { readonly id: string; readonly name: string };
+  readonly description?: string;
   readonly transport: McpServerTransport;
   readonly summary: string;
   readonly enabled: boolean;
   readonly editable: boolean;
   readonly managed: boolean;
+  readonly overriddenBy?: McpOverride;
 }
 
 export type McpEntryConfig = Readonly<Record<string, unknown>>;
@@ -125,8 +131,10 @@ export interface IMcpConfigEditor {
     target: McpEditTarget,
     mode: 'create' | 'update',
     servers: readonly { readonly name: string; readonly entry: McpEntryConfig }[],
+    options?: { readonly overwrite?: boolean },
   ): Promise<readonly McpEntry[]>;
   setEnabled(target: McpEditTarget, name: string, enabled: boolean): Promise<McpEntry>;
+  remove(target: McpEditTarget, name: string): Promise<void>;
 }
 
 export const IMcpConfigEditor: ServiceIdentifier<IMcpConfigEditor> =
@@ -183,6 +191,13 @@ export class McpConfigEditor extends Disposable implements IMcpConfigEditor {
   private async collect(projects: readonly McpConfigProject[]): Promise<readonly McpEntry[]> {
     const policy = this.managedPolicy?.policy.mcp ?? {};
     const entries: McpEntry[] = [];
+    const managedEntries = Object.entries(this.managedPolicy?.mcpServers ?? {}).filter(
+      (pair): pair is [string, McpServerConfig] =>
+        isMcpServerConfig(pair[1]) && isMcpServerAllowedByPolicy(policy, pair[0], true),
+    );
+    const managedNames = new Set(managedEntries.map(([name]) => name));
+    const overrideOf = (name: string): { readonly overriddenBy?: McpOverride } =>
+      managedNames.has(name) ? { overriddenBy: { source: 'managed' } } : {};
 
     for (const server of await this.store.list()) {
       if (!isMcpServerAllowedByPolicy(policy, server.name, false)) continue;
@@ -194,6 +209,7 @@ export class McpConfigEditor extends Disposable implements IMcpConfigEditor {
           configPath: this.store.path,
           editable: true,
           managed: false,
+          ...overrideOf(name),
         }),
       );
     }
@@ -213,6 +229,7 @@ export class McpConfigEditor extends Disposable implements IMcpConfigEditor {
             projectDir: project.root,
             editable: true,
             managed: false,
+            ...overrideOf(name),
           }),
         );
       }
@@ -228,15 +245,14 @@ export class McpConfigEditor extends Disposable implements IMcpConfigEditor {
           source: 'plugin',
           scope: 'global',
           plugin: { id: server.pluginId, name: pluginNames.get(server.pluginId) ?? server.pluginId },
+          ...(server.description === undefined ? {} : { description: server.description }),
           editable: false,
           managed: server.managed === true,
         }),
       );
     }
 
-    for (const [name, entry] of Object.entries(this.managedPolicy?.mcpServers ?? {})) {
-      if (!isMcpServerConfig(entry)) continue;
-      if (!isMcpServerAllowedByPolicy(policy, name, true)) continue;
+    for (const [name, entry] of managedEntries) {
       entries.push(
         toEntry(name, entry, { source: 'managed', scope: 'global', editable: false, managed: true }),
       );
@@ -331,6 +347,7 @@ export class McpConfigEditor extends Disposable implements IMcpConfigEditor {
     target: McpEditTarget,
     mode: 'create' | 'update',
     servers: readonly { readonly name: string; readonly entry: McpEntryConfig }[],
+    options?: { readonly overwrite?: boolean },
   ): Promise<readonly McpEntry[]> {
     if (servers.length === 0) {
       throw new Error2(ErrorCodes.REQUEST_INVALID, 'At least one MCP server is required');
@@ -351,28 +368,20 @@ export class McpConfigEditor extends Disposable implements IMcpConfigEditor {
     if (target.scope === 'project') await this.assertTrusted(target.project);
 
     if (mode === 'create') {
-      const conflicts = await this.conflicts(names);
-      if (conflicts.length > 0) {
+      const overwrite = options?.overwrite === true;
+      const conflicts = await this.targetConflicts(target, names);
+      if (conflicts.length > 0 && !overwrite) {
         throw new Error2(
           ErrorCodes.MCP_SERVER_CONFLICT,
           `MCP server ${conflicts.map((conflict) => `"${conflict.name}"`).join(', ')} already exists`,
           { details: { conflicts } },
         );
       }
-      const file = target.scope === 'global' ? this.store.file : this.localFile(target.project);
-      await file.mutate(async () => {
-        const document = await file.read();
-        const existing = validated.find((server) => Object.hasOwn(document.rawServers, server.name));
-        if (existing !== undefined) {
-          throw new Error2(ErrorCodes.MCP_SERVER_CONFLICT, `MCP server "${existing.name}" already exists`, {
-            details: {
-              conflicts: [{ name: existing.name, source: 'custom', scope: target.scope, configPath: file.path }],
-            },
-          });
-        }
-        const added = Object.fromEntries(validated.map((server) => [server.name, server.entry]));
-        await file.write(document, { ...document.rawServers, ...added });
-      });
+      if (target.scope === 'global') {
+        await this.writeCreated(this.store.file, 'global', undefined, validated, overwrite);
+      } else {
+        await this.writeProjectCreated(target.project, validated, overwrite);
+      }
     } else {
       const [server] = validated as [{ name: string; entry: McpEntryConfig }];
       const file =
@@ -400,6 +409,28 @@ export class McpConfigEditor extends Disposable implements IMcpConfigEditor {
     await this.toggleIn(defining, name, enabled);
     if (enabled && defining !== local) await this.clearLocalDisable(local, name);
     return findEntry(await this.collect([target.project]), target, name);
+  }
+
+  async remove(target: McpEditTarget, name: string): Promise<void> {
+    this.assertAllowedByPolicy([name]);
+    if (target.scope === 'global') {
+      await this.removeFrom(this.store.file, name);
+      return;
+    }
+    await this.assertTrusted(target.project);
+    const local = this.localFile(target.project);
+    const defining = await this.definingFile(target.project, name);
+    await this.removeFrom(defining, name);
+    if (defining !== local) await this.clearLocalDisable(local, name);
+  }
+
+  private async removeFrom(file: McpJsonFile, name: string): Promise<void> {
+    await file.mutate(async () => {
+      const document = await file.read();
+      if (!isRecord(document.rawServers[name])) throw await this.missingServer(name);
+      const nextServers = Object.fromEntries(Object.entries(document.rawServers).filter(([key]) => key !== name));
+      await file.write(document, nextServers);
+    });
   }
 
   private async toggleIn(file: McpJsonFile, name: string, enabled: boolean): Promise<void> {
@@ -436,30 +467,110 @@ export class McpConfigEditor extends Disposable implements IMcpConfigEditor {
     );
   }
 
-  private async conflicts(names: readonly string[]): Promise<readonly McpServerConflict[]> {
-    const wanted = new Set(names);
+  private async targetConflicts(
+    target: McpEditTarget,
+    names: readonly string[],
+  ): Promise<readonly McpServerConflict[]> {
+    if (target.scope === 'global') {
+      const document = await this.store.file.read();
+      return names
+        .filter((name) => Object.hasOwn(document.rawServers, name))
+        .map((name) => ({ name, source: 'custom', scope: 'global', configPath: this.store.path }));
+    }
     const conflicts: McpServerConflict[] = [];
-    const known = new Set<string>();
-    const document = await this.store.file.read();
-    for (const name of Object.keys(document.rawServers)) {
-      if (wanted.has(name)) {
-        conflicts.push({ name, source: 'custom', scope: 'global', configPath: this.store.path });
+    for (const name of names) {
+      const file = await this.findDefiningFile(target.project, name);
+      if (file !== undefined) {
+        conflicts.push({ name, source: 'custom', scope: 'project', configPath: file.path, projectId: target.project.id });
       }
     }
-    for (const entry of await this.collect(await this.registeredProjects())) {
-      if (!wanted.has(entry.name) || (entry.source === 'custom' && entry.scope === 'global')) continue;
-      const key = `${entry.source}\0${entry.name}\0${entry.configPath ?? entry.plugin?.id ?? ''}`;
-      if (known.has(key)) continue;
-      known.add(key);
-      conflicts.push({
-        name: entry.name,
-        source: entry.source,
-        scope: entry.scope,
-        ...(entry.configPath === undefined ? {} : { configPath: entry.configPath }),
-        ...(entry.projectId === undefined ? {} : { projectId: entry.projectId }),
-      });
-    }
     return conflicts;
+  }
+
+  private async writeCreated(
+    file: McpJsonFile,
+    scope: McpEntryScope,
+    projectId: string | undefined,
+    servers: readonly { readonly name: string; readonly entry: McpEntryConfig }[],
+    overwrite: boolean,
+  ): Promise<void> {
+    await file.mutate(async () => {
+      const document = await file.read();
+      const existing = overwrite
+        ? undefined
+        : servers.find((server) => Object.hasOwn(document.rawServers, server.name));
+      if (existing !== undefined) {
+        throw createConflictError(existing.name, scope, file.path, projectId);
+      }
+      const added = Object.fromEntries(servers.map((server) => [server.name, server.entry]));
+      await file.write(document, { ...document.rawServers, ...added });
+    });
+  }
+
+  private async writeProjectCreated(
+    project: McpConfigProject,
+    servers: readonly { readonly name: string; readonly entry: McpEntryConfig }[],
+    overwrite: boolean,
+  ): Promise<void> {
+    const local = this.localFile(project);
+    const grouped = new Map<McpJsonFile, { name: string; entry: McpEntryConfig }[]>();
+    for (const server of servers) {
+      const file = (overwrite ? await this.findDefiningFile(project, server.name) : undefined) ?? local;
+      const batch = grouped.get(file);
+      if (batch === undefined) grouped.set(file, [server]);
+      else batch.push(server);
+    }
+    const files = [...grouped.keys()].toSorted((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    const commit = async (): Promise<void> => {
+      const staged: { file: McpJsonFile; snapshot: McpJsonSnapshot; nextServers: Record<string, unknown> }[] = [];
+      for (const file of files) {
+        const snapshot = await file.readSnapshot();
+        const batch = grouped.get(file) ?? [];
+        const existing = overwrite
+          ? undefined
+          : batch.find((server) => Object.hasOwn(snapshot.document.rawServers, server.name));
+        if (existing !== undefined) {
+          throw createConflictError(existing.name, 'project', file.path, project.id);
+        }
+        staged.push({
+          file,
+          snapshot,
+          nextServers: {
+            ...snapshot.document.rawServers,
+            ...Object.fromEntries(batch.map((server) => [server.name, server.entry])),
+          },
+        });
+      }
+      const written: typeof staged = [];
+      try {
+        for (const item of staged) {
+          await item.file.write(item.snapshot.document, item.nextServers);
+          written.push(item);
+        }
+      } catch (error) {
+        const rollbackFailures: string[] = [];
+        for (const item of written.toReversed()) {
+          try {
+            await item.file.restore(item.snapshot);
+          } catch (rollbackError) {
+            rollbackFailures.push(`${item.file.path}: ${describeError(rollbackError)}`);
+          }
+        }
+        if (rollbackFailures.length > 0) {
+          throw new Error2(
+            ErrorCodes.CONFIG_INVALID,
+            `Failed to save MCP servers (${describeError(error)}) and failed to roll back ${rollbackFailures.join('; ')}`,
+            { cause: error },
+          );
+        }
+        throw error;
+      }
+    };
+    const lockFrom = (index: number): Promise<void> => {
+      const file = files[index];
+      return file === undefined ? commit() : file.mutate(() => lockFrom(index + 1));
+    };
+    await lockFrom(0);
   }
 
   private async readProjectLayers(project: McpConfigProject): Promise<{
@@ -482,6 +593,12 @@ export class McpConfigEditor extends Disposable implements IMcpConfigEditor {
   }
 
   private async definingFile(project: McpConfigProject, name: string): Promise<McpJsonFile> {
+    const file = await this.findDefiningFile(project, name);
+    if (file !== undefined) return file;
+    throw await this.missingServer(name);
+  }
+
+  private async findDefiningFile(project: McpConfigProject, name: string): Promise<McpJsonFile | undefined> {
     const local = this.localFile(project);
     if (isFullEntry((await local.read()).rawServers[name])) return local;
     const paths = await resolveMcpJsonPaths({
@@ -491,7 +608,7 @@ export class McpConfigEditor extends Disposable implements IMcpConfigEditor {
     });
     const rootFile = this.file(paths.projectRoot);
     if (isFullEntry((await rootFile.read()).rawServers[name])) return rootFile;
-    throw await this.missingServer(name);
+    return undefined;
   }
 
   private localFile(project: McpConfigProject): McpJsonFile {
@@ -531,12 +648,14 @@ export class McpConfigEditor extends Disposable implements IMcpConfigEditor {
 }
 
 function hostFileIo(fs: IHostFileSystem, path: string): McpJsonFileIo {
+  const isNotFound = (error: unknown): boolean =>
+    error instanceof HostFsError && error.code === OsFsErrors.codes.OS_FS_NOT_FOUND;
   return {
     read: async () => {
       try {
         return await fs.readBytes(path);
       } catch (error) {
-        if (error instanceof HostFsError && error.code === OsFsErrors.codes.OS_FS_NOT_FOUND) {
+        if (isNotFound(error)) {
           return undefined;
         }
         throw error;
@@ -557,7 +676,35 @@ function hostFileIo(fs: IHostFileSystem, path: string): McpJsonFileIo {
         throw error;
       }
     },
+    remove: async () => {
+      try {
+        await fs.remove(path);
+      } catch (error) {
+        if (!isNotFound(error)) throw error;
+      }
+    },
   };
+}
+
+function createConflictError(
+  name: string,
+  scope: McpEntryScope,
+  configPath: string,
+  projectId: string | undefined,
+): Error2 {
+  return new Error2(ErrorCodes.MCP_SERVER_CONFLICT, `MCP server "${name}" already exists`, {
+    details: {
+      conflicts: [
+        {
+          name,
+          source: 'custom',
+          scope,
+          configPath,
+          ...(projectId === undefined ? {} : { projectId }),
+        },
+      ],
+    },
+  });
 }
 
 function mergeProjectLayers(layers: {

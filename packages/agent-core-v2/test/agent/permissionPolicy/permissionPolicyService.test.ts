@@ -335,6 +335,8 @@ describe('AgentPermissionPolicyService chain', () => {
     ['rm -r -f dir', 'rm -rf'],
     ['rm -R --force dir', 'rm -rf'],
     ['rm -rfv dir', 'rm -rf'],
+    ['rm -rf -- dir', 'rm -rf'],
+    ['rm -rf -- /tmp/build -dir', 'rm -rf'],
     ['sudo -u root rm --recursive --force dir', 'rm -rf'],
     ['echo ok && rm -rf dir', 'rm -rf'],
     ['env rm -rf dir', 'rm -rf'],
@@ -426,6 +428,39 @@ describe('AgentPermissionPolicyService chain', () => {
     },
   );
 
+  it.each([
+    '$CMD --force',
+    'init $LEVEL',
+    'systemctl $ACTION sshd',
+    'dd if=disk.img of=$TARGET',
+    'busybox $APPLET',
+    'rm $OPTIONS dir',
+  ])('says in manual mode that `%s` may be dangerous because part of it is only known when it runs', async (command) => {
+    mode = 'manual';
+
+    await expect(evaluate({ toolName: 'Bash', args: { command, timeout: 60 } })).resolves.toMatchObject({
+      policyName: 'dangerous-command-ask',
+      result: { kind: 'ask', reason: { unanalyzable_command: true } },
+    });
+  });
+
+  it.each([
+    'init 3',
+    'systemctl --version',
+    'systemctl restart sshd',
+    'dd if=disk.img of=copy.img',
+    'busybox --list',
+    'rm -- -dir',
+    'rm -rf -- /tmp/build',
+  ])('asks for `%s` in manual mode as for any other command', async (command) => {
+    mode = 'manual';
+
+    const evaluation = await evaluate({ toolName: 'Bash', args: { command, timeout: 60 } });
+
+    expect(evaluation?.policyName).not.toBe('dangerous-command-ask');
+    expect(evaluation?.result.kind).toBe('ask');
+  });
+
   it('approves a heredoc command containing a single quote in yolo mode', async () => {
     mode = 'yolo';
 
@@ -509,6 +544,30 @@ describe('AgentPermissionPolicyService chain', () => {
     'git worktree list --porcelain',
     'git --no-pager log -5',
     'cat <<\'EOF\'\nhello\nEOF',
+    'cat <<\'EOF\' > /dev/null\nhello\nEOF',
+    'command cd src',
+    'command cd',
+    'seq 1 10',
+    'seq -w 0 0.5 2',
+    'id root',
+    'groups root',
+    'echo "costs 5$"',
+    'LANG= ls',
+    'sed -n -e \'1,5p\' notes.txt',
+    'sed -n \'1,5p\' -- notes.txt',
+    'sed -n -- \'2p\' notes.txt',
+    'grep -m5 foo notes.txt',
+    'grep -efoo notes.txt',
+    'grep -nm 5 foo notes.txt',
+    'grep -nefoo notes.txt',
+    'grep --exclude-from=ignored.txt foo src',
+    'sort -k2 notes.txt',
+    'uniq -f 1 -s 2 -w 3 notes.txt',
+    'uniq --skip-fields 1 notes.txt',
+    'head -- notes.txt',
+    'base64 -- notes.txt',
+    'git log -- notes.txt',
+    'git blame -- src/main.ts',
   ])('approves safe read-only invocation `%s`', async (command) => {
     await expect(evaluate({
       toolName: 'Bash',
@@ -593,6 +652,27 @@ describe('AgentPermissionPolicyService chain', () => {
     'cat \'\'',
     'pwd \'\'',
     'sed -n \'\' notes.txt',
+    'cat notes\udc00.txt',
+    'cat <<\'EOF\' > out.txt\nhello\nEOF',
+    'LANG+=C ls',
+    'command cd src docs',
+    'command cd -',
+    'command cd ~root',
+    'seq',
+    'seq 1 2 3 4',
+    'seq 1 ten',
+    'id root daemon',
+    'id \'root daemon\'',
+    'hostname new-name',
+    'sed -n -e',
+    'grep -nm',
+    'grep -nm five foo notes.txt',
+    'grep -nX foo notes.txt',
+    'uniq notes.txt out.txt',
+    'uniq -f',
+    'uniq -f one notes.txt',
+    'uniq --skip-fields',
+    'base64 -- -o out.txt notes.txt',
   ])('keeps the existing approval result for `%s`', async (command) => {
     await expect(evaluate({
       toolName: 'Bash',
@@ -685,7 +765,7 @@ describe('AgentPermissionPolicyService chain', () => {
     });
     if (evaluation === undefined) throw new Error('expected evaluation');
 
-    const review = vi.fn<IAutoReviewService['review']>(async () => ({ decision: 'failed', kind: 'unavailable', reason: 'timeout' }));
+    const review = vi.fn<IAutoReviewService['review']>(async () => ({ decision: 'failed', kind: 'unavailable', failureReason: 'deadline', reason: 'timeout' }));
     const reviewer = createAutoReviewReviewer(ix.get(IFlagService), ix.get(IAgentPermissionModeService), service(), { review });
     expect(await reviewer(context, evaluation)).toBeUndefined();
     expect(review).toHaveBeenCalledWith(expect.anything(), 'dangerous-command-ask');
@@ -1176,6 +1256,24 @@ describe('AgentPermissionPolicyService git cwd write approval', () => {
     'diff --to-file=.env /dev/null',
     'cat --files0-from=.env',
     'cat .e"nv"',
+    'cat -- .env',
+    'command cat .env',
+    'command cd .git',
+    'cat <<\'EOF\' > /dev/null .env\nhello\nEOF',
+    'grep -m5 secret .env',
+    'grep -f.env notes.txt',
+    'grep -nf .env notes.txt',
+    'grep -nf.env notes.txt',
+    'grep --exclude-from .env foo notes.txt',
+    'rg -nf .env src',
+    'sort -k2 .env',
+    'uniq -f 1 .env',
+    'sed -n -e \'1,5p\' .env',
+    'sed -n \'1,5p\' -- .env',
+    'sed -n -- \'1,5p\' .env',
+    'base64 -- .env',
+    'git log -- .env',
+    'git blame -- .env',
   ])('does not approve expanded or option-embedded sensitive reads: %s', async (command) => {
     await expect(evaluate({
       toolName: 'Bash',

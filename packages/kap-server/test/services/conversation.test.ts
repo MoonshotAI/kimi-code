@@ -15,7 +15,7 @@ import { ContextAppendLoopEvent, ContextAppendMessage, ContextClear, ContextUndo
 import type { LoopRecordedEvent } from '@moonshot-ai/agent-core-v2/agent/contextMemory/loopEventFold';
 import { LlmToolsSnapshot } from '@moonshot-ai/agent-core-v2/agent/loop/llmRequestOps';
 import { TurnEnded, TurnPrompt } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
-import { ConfigUpdate, ProfileBind } from '@moonshot-ai/agent-core-v2/agent/profile/profileOps';
+import { ConfigUpdate, ProfileBind, WarningIssued } from '@moonshot-ai/agent-core-v2/agent/profile/profileOps';
 import { TaskStarted } from '@moonshot-ai/agent-core-v2/features/task/agent/taskOps';
 import type { AgentTaskInfo } from '@moonshot-ai/agent-core-v2/features/task/agent/types';
 import { AgentStateService } from '@moonshot-ai/agent-core-v2/agent/state/agentStateService';
@@ -674,6 +674,33 @@ describe('conversation fold', () => {
     expect(turns[2]?.items[0]).toMatchObject({ kind: 'compaction', trigger: 'auto', summary: 'legacy' });
   });
 
+  it.each([
+    { stored: 'as a message', summary: { role: 'user', content: [{ type: 'text', text: 'kept: the ' }, { type: 'think', think: 'draft' }, { type: 'text', text: 'migration' }] }, shown: 'kept: the migration' },
+    { stored: 'as text', summary: 'kept: the migration', shown: 'kept: the migration' },
+    { stored: 'as a message without content', summary: { role: 'user' }, contextSummary: 'kept elsewhere', shown: 'kept elsewhere' },
+    { stored: 'only as the text given to the model', summary: null, contextSummary: 'kept elsewhere', shown: 'kept elsewhere' },
+  ])('adds a summary that an older version stored $stored to the compaction that just completed', ({ summary, contextSummary, shown }) => {
+    const state = fold([
+      turnPrompt(0, 'p1'),
+      userMessage('p1', 'go'),
+      turnEnded(0, 'completed'),
+      record('full_compaction.begin', { source: 'manual' }),
+      record('full_compaction.complete', {}),
+      record('context.apply_compaction', { summary, contextSummary, compactedCount: 4, tokensBefore: 100, tokensAfter: 10 }),
+    ]);
+
+    expect(state.turns.map((turn) => shape(turn))).toEqual([['opener:go'], ['compaction']]);
+    expect(state.turns[1]?.items[0]).toMatchObject({
+      kind: 'compaction',
+      trigger: 'manual',
+      outcome: 'completed',
+      summary: shown,
+      compacted_count: 4,
+      tokens_before: 100,
+      tokens_after: 10,
+    });
+  });
+
   it('shows a failed compaction with its reason and keeps a later summary out of it', () => {
     const error = {
       code: 'compaction.failed',
@@ -998,6 +1025,23 @@ describe('conversation fold', () => {
 
     expect(shape(state.turns[0])).toEqual(['opener:read it', 'reasoning:hmm', 'assistant_message:reading', 'tool:Read_0:ended']);
     expect(state.turns[0]?.items[3]).toMatchObject({ input: { path: 'a.ts' }, outcome: 'failed', error: 'file body' });
+  });
+
+  it.each([
+    { stored: '{"path":"a.ts', shown: '{"path":"a.ts' },
+    { stored: null, shown: undefined },
+  ])('shows the arguments of a legacy tool call as the model wrote them when they are not JSON: $stored', ({ stored, shown }) => {
+    const state = fold([
+      turnPrompt(undefined, undefined),
+      userMessage('a', 'read it'),
+      record('context.append_message', {
+        message: { role: 'assistant', content: [], toolCalls: [{ type: 'function', id: 'Read_0', name: 'Read', arguments: stored }] },
+      }),
+    ]);
+
+    const call = state.turns[0]?.items[1];
+    expect(call).toMatchObject({ type: 'tool_call', item_id: 'Read_0', name: 'Read' });
+    expect(call).toHaveProperty('input', shown);
   });
 });
 
@@ -1422,6 +1466,83 @@ describe('conversation feed', () => {
     h.dispatcher.dispose();
   });
 
+  it('gives clients the media of a stored conversation itself instead of the reference it is stored as', async () => {
+    const stored = new Map([
+      ['blobref:image/png;photo', 'data:image/png;base64,cGhvdG8='],
+      ['blobref:video/mp4;clip', 'data:video/mp4;base64,Y2xpcA=='],
+      ['blobref:audio/mpeg;voice', 'data:audio/mpeg;base64,dm9pY2U='],
+    ]);
+    const reads: string[] = [];
+    const load = (container: { readonly url: string }) => {
+      reads.push(container.url);
+      const url = stored.get(container.url);
+      if (url === undefined) throw new Error('blob store is unavailable');
+      return { ...container, url };
+    };
+    const blobs = {
+      ...passThroughBlobs,
+      loadParts: async (parts: readonly ContentPart[]) => parts.map((part): ContentPart => {
+        if (part.type === 'image_url') return { ...part, imageUrl: load(part.imageUrl) };
+        if (part.type === 'video_url') return { ...part, videoUrl: load(part.videoUrl) };
+        return part.type === 'audio_url' ? { ...part, audioUrl: load(part.audioUrl) } : part;
+      }),
+    } as unknown as IAgentBlobService;
+    const h = feedHarness([
+      turnPrompt(0, 'p1'),
+      message('user', 'look at these', {
+        id: 'p1',
+        origin: { kind: 'user' },
+        content: [
+          { type: 'text', text: 'look at these' },
+          { type: 'image_url', imageUrl: { url: 'blobref:image/png;photo' } },
+          { type: 'video_url', videoUrl: { url: 'blobref:video/mp4;clip' } },
+          { type: 'image_url', imageUrl: { url: 'https://example.com/kept.png' } },
+        ],
+      }),
+      stepBegin(0, 1, 's1'),
+      toolCall(0, 1, 's1', 'call-1', 'mcp__example__record', {}),
+      toolResult('call-1', [
+        { type: 'audio_url', audioUrl: { url: 'blobref:audio/mpeg;voice' } },
+        { type: 'image_url', imageUrl: { url: 'blobref:image/png;photo' } },
+        { type: 'image_url', imageUrl: { url: 'blobref:image/png;unreadable' } },
+      ]),
+      turnEnded(0, 'completed'),
+    ], blobs);
+    await h.dispatcher.restore();
+    await h.feed.ready;
+
+    const [opener, tool] = (await h.feed.page(undefined, 20)).turns[0]!.items;
+    expect(opener).toMatchObject({
+      type: 'user_message',
+      text: 'look at these',
+      attachments: [
+        { kind: 'image', url: 'data:image/png;base64,cGhvdG8=', media_type: 'image/png' },
+        { kind: 'video', url: 'data:video/mp4;base64,Y2xpcA==', media_type: 'video/mp4' },
+        { kind: 'image', url: 'https://example.com/kept.png' },
+      ],
+    });
+    expect(tool).toMatchObject({
+      type: 'tool_call',
+      media: [
+        { kind: 'audio', url: 'data:audio/mpeg;base64,dm9pY2U=', media_type: 'audio/mpeg' },
+        { kind: 'image', url: 'data:image/png;base64,cGhvdG8=', media_type: 'image/png' },
+        { kind: 'image', url: 'blobref:image/png;unreadable' },
+      ],
+    });
+    expect(reads.toSorted()).toEqual(['blobref:audio/mpeg;voice', 'blobref:image/png;photo', 'blobref:image/png;unreadable', 'blobref:video/mp4;clip']);
+    h.dispatcher.dispose();
+  });
+
+  it('passes a warning of the agent on to its clients with its code', async () => {
+    const h = feedHarness([]);
+    await runningTurn(h);
+    h.bus.publish(new WarningIssued({ agentId: 'main', message: 'AGENTS.md is over the size limit', code: 'agents-md-oversized' }), h.agentContext);
+    expect(h.events).toEqual([
+      expect.objectContaining({ type: 'notice', level: 'warning', title: 'AGENTS.md is over the size limit', code: 'agents-md-oversized' }),
+    ]);
+    h.dispatcher.dispose();
+  });
+
   it('refuses to undo an unknown turn or a turn that does not open with user input', async () => {
     const h = feedHarness([
       prompt(0, 'p1').serialize(),
@@ -1600,7 +1721,7 @@ describe('conversation feed', () => {
     expect(h.events).toEqual([]);
 
     streamPart(h, { type: 'function', id: 'call-c', name: 'Bash', arguments: null, _streamIndex: 0 }, { step: 2 });
-    emitCore(h, { type: 'turn.ended', turnId: 0, outcome: { type: 'done' } });
+    emitCore(h, { type: 'turn.ended', promptIds: [], turnId: 0, outcome: { type: 'done' } });
     await h.dispatcher.dispatch(new TurnEnded({ agentId: 'main', turnId: 0, reason: 'completed' }));
     await flushed();
 
@@ -1762,6 +1883,101 @@ describe('conversation feed', () => {
       record('prompt.completed', { promptId: 'p2', reason: 'blocked' }),
     ]);
     expect(rejected.trailingRejectedPrompt).toBe(true);
+  });
+
+  it('shows a blocked turn without a prompt record as an ended blocked turn carrying the hook reason and its prompt ids', () => {
+    const state = fold([
+      turnPrompt(0, 'p1'),
+      userMessage('p1', 'work'),
+      turnEnded(0, 'completed'),
+      record('turn.ended', {
+        turnId: 1,
+        reason: 'blocked',
+        error: { code: 'prompt.blocked', message: 'no secrets allowed', name: 'Error2', retryable: false },
+        continuation: 'none',
+        promptIds: ['p2'],
+      }),
+      record('prompt.completed', { promptId: 'p2', reason: 'blocked' }),
+      turnPrompt(2, 'p3'),
+      userMessage('p3', 'next'),
+      turnEnded(2, 'completed'),
+    ]);
+
+    expect(state.turns.map((turn) => [turn.turn_number, turn.outcome, turn.end_reason])).toEqual([
+      [0, 'completed', undefined],
+      [1, 'failed', 'blocked'],
+      [2, 'completed', undefined],
+    ]);
+    expect(state.turns[1]).toMatchObject({
+      status: 'ended',
+      prompt_ids: ['p2'],
+      error: { code: 'prompt.blocked', message: 'no secrets allowed' },
+      continuation: 'none',
+      items: [],
+    });
+    expect(state.anchors).toHaveLength(2);
+  });
+
+  it('shows a prompt whose hook gate failed before its turn as an ended failed turn carrying the hook error and its prompt ids', () => {
+    const state = fold([
+      turnPrompt(0, 'p1'),
+      userMessage('p1', 'work'),
+      turnEnded(0, 'completed'),
+      record('turn.ended', {
+        turnId: 1,
+        reason: 'failed',
+        error: { code: 'internal', message: 'gate exploded', name: 'Error2', retryable: false },
+        continuation: 'none',
+        promptIds: ['p2'],
+      }),
+      record('prompt.completed', { promptId: 'p2', reason: 'failed' }),
+    ]);
+
+    expect(state.turns.map((turn) => [turn.turn_number, turn.outcome, turn.end_reason])).toEqual([
+      [0, 'completed', undefined],
+      [1, 'failed', 'error'],
+    ]);
+    expect(state.turns[1]).toMatchObject({
+      status: 'ended',
+      prompt_ids: ['p2'],
+      error: { message: 'gate exploded' },
+      items: [],
+    });
+    expect(state.trailingRejectedPrompt).toBe(true);
+    expect(state.anchors).toHaveLength(1);
+  });
+
+  it('keeps a blocked turn that carried no prompt out of the conversation', () => {
+    const state = fold([
+      turnPrompt(0, 'p1'),
+      userMessage('p1', 'work'),
+      turnEnded(0, 'completed'),
+      record('turn.ended', {
+        turnId: 1,
+        reason: 'blocked',
+        error: { code: 'prompt.blocked', message: 'no secrets allowed', name: 'Error2', retryable: false },
+        continuation: 'none',
+        promptIds: [],
+      }),
+    ]);
+
+    expect(state.turns).toHaveLength(1);
+    expect(state.turns[0]).toMatchObject({ outcome: 'completed' });
+    expect(state.trailingRejectedPrompt).toBe(false);
+  });
+
+  it('marks a trailing blocked turn as not continuable and undoes it together with the real turn before it', () => {
+    const state = fold([
+      turnPrompt(0, 'p1'),
+      userMessage('p1', 'work'),
+      turnEnded(0, 'completed'),
+      record('turn.ended', { turnId: 1, reason: 'blocked', promptIds: ['p2'] }),
+    ]);
+    expect(state.trailingRejectedPrompt).toBe(true);
+
+    undoConversationTurns(state, 1);
+    expect(state.turns).toEqual([]);
+    expect(state.trailingRejectedPrompt).toBe(false);
   });
 
   it('does not mark a failed injection-opened or injection-steered turn as a trailing rejected prompt', () => {

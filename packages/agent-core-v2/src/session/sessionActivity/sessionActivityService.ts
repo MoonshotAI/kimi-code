@@ -169,15 +169,15 @@ export class SessionActivityView extends Disposable implements ISessionActivityV
           return;
         }
         if (event.type === 'turn.started') {
-          if (event.promptOnly === true) {
-            this.markTurnStarted(handle.id, event.turnId);
-            return;
-          }
-          if (this.turnAlreadyEnding(handle.id, event.turnId)) return;
-          this.patchFold(handle.id, (fold) => ({ ...fold, ...this.readLoopWork(handle.id, true) }));
+          if (event.promptOnly !== true) return;
+          this.markTurnStarted(handle.id, event.turnId);
           return;
         }
-        if (event.type === 'step.started' || event.type === 'turn.resumed') {
+        if (event.type === 'step.started') {
+          this.markTurnStarted(handle.id, event.turnId);
+          return;
+        }
+        if (event.type === 'turn.resumed') {
           this.markTurnStarted(handle.id, event.turnId);
           return;
         }
@@ -237,13 +237,6 @@ export class SessionActivityView extends Disposable implements ISessionActivityV
       ...this.readLoopWork(agentId, true),
       lastTurnReason: agentId === MAIN_AGENT_ID ? undefined : fold.lastTurnReason,
     }));
-  }
-
-  private turnAlreadyEnding(agentId: string, turnId: number): boolean {
-    const handle = this.agents.handleOf(agentId);
-    if (handle === undefined) return false;
-    const turn = tryGet(handle, IAgentLoopService)?.snapshot().turn;
-    return turn?.turnId === turnId && turn.ending;
   }
 
   private syncLoopWork(agentId: string): void {

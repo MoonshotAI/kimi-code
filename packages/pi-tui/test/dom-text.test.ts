@@ -785,6 +785,24 @@ describe("Span bounds", () => {
 		document.root.append(block);
 		assert.deepStrictEqual(render(), ["", "  aaa bbb", "  ccc ddd", "  eee"]);
 		assert.deepStrictEqual(span.getBoundingClientRect(), { x: 2, y: 1, width: 7, height: 2 });
+		assert.deepStrictEqual(span.getClientRects(), [
+			{ x: 6, y: 1, width: 3, height: 1 },
+			{ x: 2, y: 2, width: 7, height: 1 },
+		]);
+		assert.deepStrictEqual(block.getClientRects(), [{ x: 2, y: 1, width: 10, height: 3 }]);
+	});
+
+	it("gives a span in the middle of a row one rect, and leaves out a row that it only crosses with a newline", () => {
+		const { document, render } = createDocument(12, 4);
+		const span = new Span("bc\n\nde");
+		const block = new TextBlock("a");
+		block.append(span, "f");
+		document.root.append(block);
+		assert.deepStrictEqual(render(), ["abc", "", "def", ""]);
+		assert.deepStrictEqual(span.getClientRects(), [
+			{ x: 1, y: 0, width: 2, height: 1 },
+			{ x: 0, y: 2, width: 2, height: 1 },
+		]);
 	});
 
 	it("counts both columns of a wide character, and moves with a scrolled view", () => {
@@ -811,17 +829,25 @@ describe("Span bounds", () => {
 		hidden.append(insideHidden);
 		const block = new TextBlock("text ");
 		block.append(empty, hidden);
-		assert.deepStrictEqual(hidden.getBoundingClientRect(), EMPTY);
+		const assertEmpty = (span: Span) => {
+			assert.deepStrictEqual(span.getBoundingClientRect(), EMPTY);
+			assert.deepStrictEqual(span.getClientRects(), []);
+		};
+		assertEmpty(hidden);
 		document.root.append(block);
 		render();
 		assert.deepStrictEqual(hidden.getBoundingClientRect(), { x: 5, y: 0, width: 13, height: 1 });
+		assert.deepStrictEqual(hidden.getClientRects(), [{ x: 5, y: 0, width: 13, height: 1 }]);
 		hidden.hidden = true;
 		render();
-		assert.deepStrictEqual(empty.getBoundingClientRect(), EMPTY);
-		assert.deepStrictEqual(hidden.getBoundingClientRect(), EMPTY);
-		assert.deepStrictEqual(insideHidden.getBoundingClientRect(), EMPTY);
+		for (const span of [empty, hidden, insideHidden]) assertEmpty(span);
+		hidden.hidden = false;
+		block.hidden = true;
+		assertEmpty(hidden);
+		block.hidden = false;
 		block.remove();
-		assert.deepStrictEqual(new Span("x").getBoundingClientRect(), EMPTY);
+		assertEmpty(hidden);
+		assertEmpty(new Span("x"));
 	});
 });
 

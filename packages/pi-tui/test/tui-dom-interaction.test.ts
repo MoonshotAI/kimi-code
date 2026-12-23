@@ -161,12 +161,15 @@ function cellsOf(side: Side, row: number): VirtualTerminalCell[] {
 }
 
 function cursorOf(side: Side): { position: { x: number; y: number } | undefined; visible: boolean } {
-	const frame = side.terminal.writes.at(-1) ?? "";
-	const match = /(\x1b\[\d+;\d+H)?\x1b\[\?25([hl])\x1b\[\?2026l$/.exec(frame);
-	return {
-		position: match?.[1] === undefined ? undefined : side.terminal.getCursorPosition(),
-		visible: match?.[2] === "h",
-	};
+	for (let index = side.terminal.writes.length - 1; index >= 0; index--) {
+		const match = /(\x1b\[\d+;\d+H)?\x1b\[\?25([hl])\x1b\[\?2026l$/.exec(side.terminal.writes[index] ?? "");
+		if (!match) continue;
+		return {
+			position: match[1] === undefined ? undefined : side.terminal.getCursorPosition(),
+			visible: match[2] === "h",
+		};
+	}
+	return { position: undefined, visible: false };
 }
 
 function observe(side: Side): Record<string, unknown> {
@@ -410,6 +413,95 @@ describe("TuiDomScreen interaction", () => {
 			await pair.step("open search with a query", (side) => side.tui.openSearch("status 3"));
 			await pair.input("close search again", KEYS.escape);
 		} finally {
+			pair.stop();
+		}
+	});
+
+	it("closes the search with the first Escape while text is selected, and only while it has the focus, as TuiAltScreen does", async () => {
+		const pair = new Pair();
+		const searching = () => [pair.alt, pair.dom].map((side) => screenOf(side).some((line) => line.includes("↓ Next")));
+		try {
+			await pair.step("first frame", () => {});
+			await pair.input("open search", KEYS.search);
+			await pair.input("type a query", "alpha");
+			await pair.input("select transcript text", press(2, 7), drag(5, 8), release(5, 8));
+			assert.strictEqual(pair.dom.tui.hasActiveSelection(), true);
+			await pair.input("close search over the selection", KEYS.escape);
+			assert.deepStrictEqual(searching(), [false, false]);
+			assert.strictEqual(pair.dom.tui.hasActiveSelection(), true);
+
+			await pair.input("open search again", KEYS.search);
+			for (const side of [pair.alt, pair.dom]) {
+				side.tui.setFocus(side.fixture.slider);
+				side.terminal.sendInput(KEYS.escape);
+				await side.terminal.waitForRender();
+			}
+			assert.deepStrictEqual(searching(), [true, true]);
+		} finally {
+			pair.stop();
+		}
+	});
+
+	it("takes the pointer over the search box as TuiAltScreen does", async () => {
+		const pair = new Pair();
+		const platform = Object.getOwnPropertyDescriptor(process, "platform");
+		const termProgram = process.env["TERM_PROGRAM"];
+		assert.ok(platform);
+		try {
+			await pair.step("first frame", () => {});
+			await pair.input("open search", KEYS.search);
+			await pair.input("type a query", "alpha");
+			const current = () => screenOf(pair.alt).join("\n").match(/ (\d+)\/8 /)?.[1];
+			const first = Number(current());
+			const next = locate(pair.alt, "↓ Next");
+			await pair.input("hover the next button", move(next.x, next.y));
+			await pair.input("press the next button", press(next.x, next.y), release(next.x, next.y));
+			assert.strictEqual(current(), String((first % 8) + 1));
+			const previous = locate(pair.alt, "↑ Previous");
+			await pair.input("press the previous button", press(previous.x + 2, previous.y));
+			await pair.input("release the previous button", release(previous.x + 2, previous.y));
+			assert.strictEqual(current(), String(first));
+			await pair.input("leave the buttons", move(3, 10));
+
+			const input = locate(pair.alt, "│ alpha");
+			await pair.input("click in the query", press(input.x + 4, input.y), release(input.x + 4, input.y));
+			await pair.input("type at the caret", "X");
+			assert.ok(screenOf(pair.alt).some((line) => line.includes("│ alXpha")));
+			for (const side of [pair.alt, pair.dom]) {
+				side.tui.setFocus(side.fixture.slider);
+				side.tui.renderNow();
+			}
+			await Promise.all([pair.alt.terminal.flush(), pair.dom.terminal.flush()]);
+			assert.deepStrictEqual(screenOf(pair.dom), screenOf(pair.alt));
+			assert.deepStrictEqual(observe(pair.dom), observe(pair.alt));
+			assert.strictEqual(observe(pair.dom).focus, "slider");
+			// Unlike legacy Input, native DOM Input hides its block cursor when unfocused.
+			assert.strictEqual(
+				cellsOf(pair.dom, input.y - 1).some((cell) => cell.inverse),
+				false,
+			);
+			await pair.input("click in the query again", press(input.x + 2, input.y), release(input.x + 2, input.y));
+			await pair.input("type at the new caret", "Y");
+			assert.ok(screenOf(pair.alt).some((line) => line.includes("│ YalXpha")));
+
+			await pair.input("select transcript text", press(2, 6), drag(5, 7), release(5, 7));
+			assert.strictEqual(pair.alt.tui.hasActiveSelection(), true);
+			await pair.input("press the border of the search box", press(input.x, input.y - 1), release(input.x, input.y - 1));
+			assert.strictEqual(pair.alt.tui.hasActiveSelection(), false);
+			const top = pair.alt.tui.viewportTop;
+			await pair.input("wheel over the search box", wheel("up", input.x + 6, input.y));
+			assert.strictEqual(pair.alt.tui.viewportTop, top - 3);
+
+			Object.defineProperty(process, "platform", { configurable: true, value: "win32" });
+			delete process.env["TERM_PROGRAM"];
+			await pair.input("right-click the search box", press(input.x + 6, input.y, 2), release(input.x + 6, input.y, 2));
+			assert.strictEqual(pair.alt.records.pastes, 1);
+			Object.defineProperty(process, "platform", platform);
+			await pair.input("close search", KEYS.escape);
+		} finally {
+			Object.defineProperty(process, "platform", platform);
+			if (termProgram === undefined) delete process.env["TERM_PROGRAM"];
+			else process.env["TERM_PROGRAM"] = termProgram;
 			pair.stop();
 		}
 	});

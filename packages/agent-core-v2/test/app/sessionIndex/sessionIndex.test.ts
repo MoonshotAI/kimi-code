@@ -52,6 +52,7 @@ import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStor
 import {
   InvalidGroupCursorError,
   IQueryStore,
+  QueryStoreVersionMismatchError,
   type Checkpoint,
   type ColumnPageQuery,
   type IQuery,
@@ -416,6 +417,40 @@ describe('FileSessionIndex (legacy)', () => {
     const unarchived = await store.listByDirectory({ ...query, includeArchived: false });
     expect(unarchived.total).toBe(1);
     expect(unarchived.groups.flatMap((g) => g.items.map((s) => s.id))).toEqual(['cli-active']);
+  });
+
+  it('pages through sessions updated at the same moment without losing or repeating one', async () => {
+    for (const id of ['a', 'b', 'c']) await seedSession(id, { createdAt: 1, updatedAt: 1 });
+    const store = build();
+    const seen: string[] = [];
+    let before: string | undefined;
+    do {
+      const page = await store.listRecent({ projectIds: [projectId], limit: 1, before });
+      seen.push(...page.items.map((s) => s.id));
+      before = page.nextCursor;
+    } while (before !== undefined && seen.length < 4);
+    expect(seen).toEqual(['c', 'b', 'a']);
+
+    const newer = await store.listRecent({ projectIds: [projectId], after: 'a' });
+    expect(newer.items.map((s) => s.id)).toEqual(['c', 'b']);
+  });
+
+  it('listByDirectory puts the directory used most recently first when its newest session is read last', async () => {
+    const cli = { lastPrompt: 'p', clientKind: 'cli', visibility: ['cli'] };
+    await seedSession('a1', { ...cli, cwd: '/repo/alpha', updatedAt: 10 }, 'project-1');
+    await seedSession('b1', { ...cli, cwd: '/repo/beta', updatedAt: 20 }, 'project-2');
+    await seedSession('a2', { ...cli, cwd: '/repo/alpha', updatedAt: 30 }, 'project-3');
+    class SortedStorage extends FileStorageService {
+      override async list(scope: string, prefix?: string): Promise<readonly string[]> {
+        return (await super.list(scope, prefix)).toSorted();
+      }
+    }
+    const store = build(new SortedStorage(homeDir));
+    const page = await store.listByDirectory({ includeArchived: true, clientKinds: ['cli'], target: 'desktop', limit: 10 });
+    expect(page.groups.map((g) => [g.key, g.items.map((s) => s.id)])).toEqual([
+      ['/repo/alpha', ['a2', 'a1']],
+      ['/repo/beta', ['b1']],
+    ]);
   });
 
   it('listByDirectory groups, searches, and paginates without the read model', async () => {
@@ -1346,6 +1381,16 @@ describe('FileSessionIndex (read model)', () => {
     const after = await store.listRecent({ projectIds: [projectId], limit: 20 });
     expect(after.items.map((s) => s.id)).toEqual(['pending-one', 'a']);
     expect(await store.count({ projectIds: [projectId] })).toBe(2);
+  });
+
+  it('get returns a session as last changed while the change is still queued', async () => {
+    await seedSession('a', { title: 'before', createdAt: 1, updatedAt: 2 });
+    const store = build();
+    await store.prepare();
+    expect((await store.get('a'))?.title).toBe('before');
+
+    mirror.record(summary('a', { title: 'after', updatedAt: 10 }));
+    expect(await store.get('a')).toMatchObject({ title: 'after', updatedAt: 10 });
   });
 
   it('resolves a keyset cursor that is still queued in the mirror', async () => {
@@ -2292,6 +2337,9 @@ describe('FileSessionIndex (read model)', () => {
     expect(page.items).toMatchObject([
       { id: 'remote', environmentId: 'dev-box', environmentCwd: '/remote/project' },
     ]);
+    expect(await queryStore.getCheckpoint(SESSION_INDEX_MANIFEST)).toMatchObject({
+      schemaVersion: SESSION_INDEX_SCHEMA_VERSION,
+    });
   });
 
   it('reports the directories of rows an older version indexed with Windows backslashes in forward-slash form', async () => {
@@ -2400,6 +2448,45 @@ describe('FileSessionIndex (read model)', () => {
     await third.reconcileNow();
     const republished = await third.listRecent({ projectIds: [projectId] });
     expect(republished.items.map((s) => s.id)).toEqual(['d', 'c', 'b', 'a']);
+  });
+
+  it('serves a session journaled as dirty from its state file while startup reconciliation is still running', async () => {
+    await seedSession('a', { title: 'a', createdAt: 1, updatedAt: 2 });
+    await seedSession('b', { title: 'b', createdAt: 2, updatedAt: 3 });
+    const first = build();
+    await first.prepare();
+    await disposeHost?.();
+    disposeHost = undefined;
+    await drainSessionIndexMirror();
+    await drainQueryStoreDisposals();
+
+    await seedSession('a', { title: 'a written before the crash', createdAt: 1, updatedAt: 4 });
+    await markSessionDirty(new FileStorageService(homeDir), 'sessions', 'a');
+
+    const second = build();
+    const projector = (second as unknown as {
+      projector: { reconcile(generation: number, trigger: string): Promise<unknown> };
+    }).projector;
+    const reconcile = projector.reconcile.bind(projector);
+    const entered = deferred();
+    const release = deferred();
+    projector.reconcile = async (generation, trigger) => {
+      entered.resolve();
+      await release.promise;
+      return reconcile(generation, trigger);
+    };
+    const preparing = second.prepare();
+    try {
+      await entered.promise;
+      expect(second.status()).toMatchObject({ state: 'ready', generation: 1 });
+      expect((await second.get('a'))?.title).toBe('a written before the crash');
+      expect((await second.get('b'))?.title).toBe('b');
+    } finally {
+      release.resolve();
+    }
+    await preparing;
+    expect((await second.get('a'))?.title).toBe('a written before the crash');
+    expect(await fsp.readdir(join(sessionsDir, '.index-dirty'))).toEqual([]);
   });
 
   let workspaceMtimeBump = 0;
@@ -2567,6 +2654,138 @@ describe('FileSessionIndex (read model)', () => {
     expect(await queryStore.getCheckpoint(SESSION_INDEX_MANIFEST)).toMatchObject({
       seq: 5,
       schemaVersion: SESSION_INDEX_SCHEMA_VERSION,
+    });
+  });
+
+  describe('when the published index changes under an open session list', () => {
+    const CHECKPOINT = "collection = '__checkpoint__' AND key = 'sessionIndex'";
+    const recent = async (store: FileSessionIndex) => (await store.listRecent({ projectIds: [projectId] })).items.map((s) => s.id);
+
+    beforeEach(async () => {
+      vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+      await seedSession('a', { title: 'a', createdAt: 1, updatedAt: 2 });
+      await seedSession('b', { title: 'b', createdAt: 2, updatedAt: 3 });
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    async function openWithUnindexedSession(): Promise<FileSessionIndex> {
+      const store = build();
+      expect(await store.prepare()).toEqual({ state: 'ready', generation: 1, degradedCount: 0 });
+      await seedSession('late', { title: 'late', createdAt: 3, updatedAt: 4 });
+      expect(await recent(store)).toEqual(['b', 'a']);
+      return store;
+    }
+
+    function fromAnotherProcess(sql: string, ...params: string[]): void {
+      const db = new DatabaseSync(join(homeDir, 'database', SESSION_INDEX_STORE_FILE));
+      try {
+        db.prepare(sql).run(...params);
+      } finally {
+        db.close();
+      }
+    }
+
+    const published = (schemaVersion: number) => JSON.stringify({ seq: 7, schemaVersion, sourceSessionCount: 2 });
+    const newer = { schemaVersion: SESSION_INDEX_SCHEMA_VERSION + 1, status: { state: 'degraded', reason: 'schema mismatch', generation: 1, degradedCount: 1 }, checkpoint: { seq: 7, schemaVersion: SESSION_INDEX_SCHEMA_VERSION + 1 } };
+    const older = { schemaVersion: SESSION_INDEX_SCHEMA_VERSION - 1, status: { state: 'ready', generation: 8, degradedCount: 1 }, checkpoint: { seq: 8, schemaVersion: SESSION_INDEX_SCHEMA_VERSION } };
+    const lost = { schemaVersion: undefined, status: { state: 'ready', generation: 1, degradedCount: 1 }, checkpoint: { seq: 1, schemaVersion: SESSION_INDEX_SCHEMA_VERSION } };
+
+    it.each([
+      { change: 'a newer version upgrades it', noticed: 'the next list', ...newer },
+      { change: 'a newer version upgrades it', noticed: 'the periodic check', ...newer },
+      { change: 'an older version replaces it', noticed: 'the next list', ...older },
+      { change: 'an older version replaces it', noticed: 'the periodic check', ...older },
+      { change: 'its checkpoint is lost', noticed: 'the next list', ...lost },
+      { change: 'its checkpoint is lost', noticed: 'the periodic check', ...lost },
+    ])('lists every session from its files after $change, noticed by $noticed', async ({ noticed, schemaVersion, status, checkpoint }) => {
+      const store = await openWithUnindexedSession();
+      if (schemaVersion === undefined) fromAnotherProcess(`DELETE FROM query_documents WHERE ${CHECKPOINT}`);
+      else fromAnotherProcess(`UPDATE query_documents SET value = ? WHERE ${CHECKPOINT}`, published(schemaVersion));
+
+      const settled = () => vi.waitFor(() => {
+        expect(store.status()).toEqual(status);
+      });
+      if (noticed === 'the periodic check') {
+        await vi.advanceTimersByTimeAsync(60_000);
+        await settled();
+      }
+      expect(await recent(store)).toEqual(['late', 'b', 'a']);
+      await settled();
+
+      expect(await recent(store)).toEqual(['late', 'b', 'a']);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(store.status()).toEqual(status);
+      expect(await queryStore.getCheckpoint(SESSION_INDEX_MANIFEST)).toMatchObject(checkpoint);
+    });
+
+    const unreadable = Object.assign(new Error('disk I/O error'), { code: 'ERR_SQLITE_ERROR', errcode: 10 });
+
+    it.each([
+      { read: 'its checkpoint', method: 'getCheckpoint', back: 'a list half a minute later', wait: 30_000 },
+      { read: 'its rows', method: 'count', back: 'a list half a minute later', wait: 30_000 },
+      { read: 'its rows', method: 'count', back: 'the periodic check', wait: 60_000 },
+    ] as const)('counts sessions from their files while $read cannot be read and returns to the index with $back', async ({ method, wait }) => {
+      const store = await openWithUnindexedSession();
+      const read = vi.spyOn(queryStore, method).mockRejectedValue(unreadable);
+
+      expect(await store.count({ projectIds: [projectId] })).toBe(3);
+      expect(store.status()).toEqual({ state: 'degraded', reason: 'read model read failed', generation: 1, degradedCount: 1 });
+
+      read.mockRestore();
+      await vi.advanceTimersByTimeAsync(wait);
+      if (wait === 30_000) await recent(store);
+      await vi.waitFor(() => {
+        expect(store.status()).toEqual({ state: 'ready', generation: 1, degradedCount: 1 });
+      });
+      expect(await recent(store)).toEqual(['late', 'b', 'a']);
+    });
+
+    it.each([
+      { read: 'its checkpoint for a list', method: 'getCheckpoint', wait: 0 },
+      { read: 'its rows for a list', method: 'count', wait: 0 },
+      { read: 'its checkpoint for the periodic check', method: 'getCheckpoint', wait: 60_000 },
+    ] as const)('stops using an index file whose format turns out to be newer while reading $read', async ({ method, wait }) => {
+      const store = await openWithUnindexedSession();
+      vi.spyOn(queryStore, method).mockRejectedValueOnce(new QueryStoreVersionMismatchError(99));
+
+      await vi.advanceTimersByTimeAsync(wait);
+      expect(await store.count({ projectIds: [projectId] })).toBe(3);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(store.status()).toEqual({ state: 'degraded', reason: 'schema mismatch', generation: 1, degradedCount: 1 });
+      expect(await recent(store)).toEqual(['late', 'b', 'a']);
+    });
+
+    it('builds the index once when two processes open the list at the same time', async () => {
+      const first = build();
+      const closeFirst = disposeHost!;
+      const second = build();
+      try {
+        const ready = { state: 'ready', generation: 1, degradedCount: 0 };
+        expect(await Promise.all([first.prepare(), second.prepare()])).toEqual([ready, ready]);
+        expect([await recent(first), await recent(second)]).toEqual([['b', 'a'], ['b', 'a']]);
+        expect(await queryStore.getCheckpoint(SESSION_INDEX_MANIFEST)).toMatchObject({ seq: 1, sourceSessionCount: 2 });
+      } finally {
+        await closeFirst();
+      }
+    });
+
+    it('starts from the session files and leaves the index alone when its file format is newer', async () => {
+      const first = build();
+      await first.prepare();
+      await disposeHost?.();
+      disposeHost = undefined;
+      await drainQueryStoreDisposals();
+      fromAnotherProcess('PRAGMA user_version = 99');
+
+      const store = build();
+      expect(await store.prepare()).toEqual({ state: 'degraded', reason: 'schema mismatch', degradedCount: 1 });
+      await seedSession('late', { title: 'late', createdAt: 3, updatedAt: 4 });
+      expect(await recent(store)).toEqual(['late', 'b', 'a']);
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(store.status()).toEqual({ state: 'degraded', reason: 'schema mismatch', degradedCount: 1 });
     });
   });
 

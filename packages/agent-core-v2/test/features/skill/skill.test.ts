@@ -1,6 +1,5 @@
-import { held, say } from '@moonshot-ai/testkit/model';
+import { held, say, skill } from '@moonshot-ai/testkit/model';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { basename } from 'pathe';
 
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
@@ -40,6 +39,35 @@ function catalogWithCommit(): InMemorySkillCatalog {
   return skills;
 }
 
+describe('model calls to skills disabled by name', () => {
+  const model = useTestkitModel();
+  const project = stubSkill('dispatch', { source: 'project', dir: '/project/.kimi-code/skills/dispatch', content: 'Choose the river crossing.' });
+  const shared = stubSkill('dispatch', { source: 'extra', dir: '/project/team/dispatch', content: 'Choose the mountain pass.' });
+  const note = stubSkill('dispatch-note', { dir: '/project/team/dispatch-note', content: 'Add the yellow label.' });
+
+  it.each([
+    { target: 'by name', input: 'dispatch' },
+    { target: 'by project path', input: { skill: 'dispatch', path: project.path } },
+    { target: 'by extra directory path', input: { skill: 'dispatch', path: shared.path } },
+  ])('rejects a call $target without exposing either copy', async ({ input }) => {
+    const catalog = new InMemorySkillCatalog(new SkillDisablePolicy({ config: [{ name: 'DisPatch', enabled: false }] }));
+    catalog.applyContribution({ skills: [project, note], variants: [project, shared, note] });
+    const ctx = await openTestAgent(skillServices(catalog), { model: model() });
+    try {
+      model().script(skill(input), skill('dispatch-note'), say('Done.'));
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Check the route and prepare the slip.' }] });
+      await ctx.untilTurnEnd();
+      const requests = model().requests('main');
+      expect(requests).toHaveLength(3);
+      expect(requests[1]?.texts('tool').at(-1)).toContain('Skill "dispatch" is disabled');
+      expect(requests[1]?.userTextsSinceReply.join('\n')).not.toMatch(/river crossing|mountain pass/);
+      expect(requests[2]?.userTextsSinceReply.join('\n')).toContain(note.content);
+    } finally {
+      await ctx.dispose();
+    }
+  });
+});
+
 describe('AgentSkillService', () => {
   const model = useTestkitModel();
   let ctx: TestAgentContext;
@@ -53,7 +81,7 @@ describe('AgentSkillService', () => {
     model().script(say('done'));
 
     const launched = await ctx.get(IAgentSkillService).activate({ name: 'commit' });
-    expect(launched.turn_id).toBe(0);
+    expect(launched.prompt_id).toBeTruthy();
     await ctx.untilTurnEnd();
 
     const activation = ctx.context.history().find((m) => m.origin?.kind === 'skill_activation');
@@ -299,9 +327,11 @@ describe('SkillTool', () => {
     const outputPath = /^output_path: (.+)$/m.exec(reminderText)?.[1];
     expect(outputPath).toBeDefined();
     if (outputPath === undefined) throw new Error('expected a spill output path');
+    const taskId = /\/tasks\/(skill-result-[0-9a-z]{8})\/output\.log$/.exec(outputPath)?.[1];
+    expect(taskId).toBeDefined();
     const storage = ctx.get(IFileSystemStorageService);
-    const scope = ctx.get(IAgentScopeContext).scope('tool-results');
-    const saved = await storage.read(scope, basename(outputPath));
+    const scope = `${ctx.get(IAgentScopeContext).scope()}/tasks/${taskId ?? ''}`;
+    const saved = await storage.read(scope, 'output.log');
     expect(saved).toBeDefined();
     if (saved === undefined) throw new Error('expected saved skill content');
     expect(new TextDecoder().decode(saved)).toBe(renderedSkillContent);
@@ -338,13 +368,13 @@ describe('AgentSkillService busy delivery (harness)', () => {
     const busyPromise = ctx.get(IAgentSkillService).activate({ name: 'tower', args: 'mission-1' });
     firstTurn.release();
     const busyResult = await busyPromise;
-    expect(busyResult.turn_id).toBe(1);
+    expect(busyResult.prompt_id).toBeTruthy();
 
     await promptPromise;
     await ctx.get(IAgentLoopService).settled();
 
     const idleResult = await ctx.get(IAgentSkillService).activate({ name: 'tower', args: 'mission-2' });
-    expect(idleResult.turn_id).toBe(2);
+    expect(idleResult.prompt_id).toBeTruthy();
     await ctx.get(IAgentLoopService).settled();
     expect(model().requests()).toHaveLength(3);
 

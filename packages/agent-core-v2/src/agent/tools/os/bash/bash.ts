@@ -1,8 +1,15 @@
 import { z } from 'zod';
 
 import { createDecorator } from '#/_base/di/instantiation';
+import { isUserCancellation, userCancellationReason } from '#/_base/utils/abort';
 import { type NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
 import type { BashPrepared } from './bashTool';
+
+export const BASH_INTERRUPTED_BY_USER = 'Interrupted by user';
+
+export function isBashUserCancellation(reason: unknown): boolean {
+  return isUserCancellation(reason) || reason === userCancellationReason().message;
+}
 
 export const DEFAULT_TIMEOUT_S = 60;
 export const MAX_TIMEOUT_S = 5 * 60;

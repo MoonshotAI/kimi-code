@@ -85,6 +85,7 @@ export function stubToolExecutorEvents(): ToolExecutorEventStubs {
     registerArgumentRewriter: (hook: AgentToolArgsRewriteHook) => registerImplementer('validating', hook),
     registerPermitting: (hook: AgentToolPermitHook) => registerImplementer('permitting', hook),
     registerResultSettler: (hook: AgentToolResultSettleHook) => registerImplementer('afterExecute', hook),
+    registerRetiredTool: () => toDisposable(() => {}),
     handlers: () => [],
     handler: () => undefined,
     handlerForCall: () => undefined,

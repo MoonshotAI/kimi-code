@@ -1,33 +1,43 @@
+import type { PairingFault } from '#/model/acceptance/pairing';
 import type { ReplyStep, ToolCallSpec, ViewMessage, ViewTool } from '#/model/types';
 
+export interface MessageFinding {
+  readonly problem: string;
+  readonly fault?: PairingFault;
+}
+
 export function messageProblems(messages: readonly ViewMessage[]): string[] {
-  const problems: string[] = [];
+  return messageFindings(messages).map(({ problem }) => problem);
+}
+
+export function messageFindings(messages: readonly ViewMessage[]): MessageFinding[] {
+  const problems: MessageFinding[] = [];
   const pendingCalls = new Set<string>();
   messages.forEach((message, index) => {
     const where = `messages[${index}] (${message.role})`;
     if (message.role === 'user' && message.text.trim() === '' && message.parts.every((part) => part.type === 'text')) {
-      problems.push(`${where} is empty`);
+      problems.push({ problem: `${where} is empty` });
     }
     if (message.role === 'assistant' && message.text.trim() === '' && message.calls.length === 0 && (message.reasoning ?? '') === '') {
-      problems.push(`${where} has neither text nor tool calls`);
+      problems.push({ problem: `${where} has neither text nor tool calls` });
     }
     const previous = messages[index - 1];
     if (previous !== undefined && message.role === 'user' && previous.role === 'user' && previous.text === message.text && message.text !== '') {
-      problems.push(`${where} duplicates the previous user message`);
+      problems.push({ problem: `${where} duplicates the previous user message` });
     }
     if (message.role === 'tool') {
       if (message.callId === undefined || !pendingCalls.delete(message.callId)) {
-        problems.push(`${where} answers unknown tool call ${String(message.callId)}`);
+        problems.push({ problem: `${where} answers unknown tool call ${String(message.callId)}`, fault: { kind: 'unknown-call', ids: [String(message.callId)] } });
       }
     } else if (pendingCalls.size > 0) {
-      problems.push(`${where} arrives before the results of tool calls ${[...pendingCalls].join(', ')}`);
+      problems.push({ problem: `${where} arrives before the results of tool calls ${[...pendingCalls].join(', ')}`, fault: { kind: 'missing-result', ids: [...pendingCalls] } });
     }
     for (const toolCall of message.calls) {
-      if (pendingCalls.has(toolCall.id)) problems.push(`${where} repeats pending tool call ID ${toolCall.id}`);
+      if (pendingCalls.has(toolCall.id)) problems.push({ problem: `${where} repeats pending tool call ID ${toolCall.id}` });
       pendingCalls.add(toolCall.id);
     }
   });
-  for (const id of pendingCalls) problems.push(`tool call ${id} has no result`);
+  for (const id of pendingCalls) problems.push({ problem: `tool call ${id} has no result`, fault: { kind: 'missing-result', ids: [id] } });
   return problems;
 }
 

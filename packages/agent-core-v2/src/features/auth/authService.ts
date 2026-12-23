@@ -23,6 +23,7 @@ import {
   type KimiRegion,
   type ManagedKimiConfigShape,
   type ManagedWorkspace,
+  type QuotaResetCard,
   type WorkspaceTarget,
 } from '@moonshot-ai/kimi-code-account';
 import { declaredProviderCredential } from '@moonshot-ai/kimi-code-account/provider-credential';
@@ -35,6 +36,10 @@ import type {
   OAuthLogoutResponse,
   OAuthManagedWorkspace,
   OAuthManagedWorkspacesResult,
+  OAuthQuotaResetCard,
+  OAuthQuotaResetCardEligibilityResult,
+  OAuthQuotaResetCardsResult,
+  OAuthQuotaResetCardUseResult,
   OAuthWorkspaceSwitchResponse,
   OAuthWorkspaceTarget,
   RefreshOAuthProviderModelsResponse,
@@ -90,6 +95,8 @@ import {
   IOAuthToolkit,
   type OAuthIdentityChange,
   type OAuthLoginOptions,
+  type OAuthQuotaResetCardsListOptions,
+  type OAuthQuotaResetCardsOptions,
 } from './auth';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
@@ -398,6 +405,88 @@ export class OAuthService extends Disposable implements IOAuthService {
     return {
       kind: 'ok',
       workspaces: result.workspaces.map((entry) => toProtocolManagedWorkspace(entry)),
+    };
+  }
+
+  async listQuotaResetCards(
+    options: OAuthQuotaResetCardsListOptions = {},
+  ): Promise<OAuthQuotaResetCardsResult> {
+    const provider = options.provider ?? KIMI_CODE_PROVIDER_NAME;
+    const configured = this.providerService.getProviderConfig(provider);
+    const auth = resolveKimiCodeRuntimeAuth({
+      configuredBaseUrl: configured?.baseUrl,
+      configuredOAuthRef: configured?.oauth,
+    });
+    const result = await this.toolkit.listQuotaResetCards(provider, {
+      oauthRef: auth.oauthRef,
+      baseUrl: auth.baseUrl,
+      language: options.language,
+      pageSize: options.pageSize,
+      pageToken: options.pageToken,
+    });
+    if (result.kind === 'error') {
+      return toProtocolQuotaResetError(result);
+    }
+    return {
+      kind: 'ok',
+      available_cards: result.page.availableCards.map(toProtocolQuotaResetCard),
+      history_cards: result.page.historyCards.map(toProtocolQuotaResetCard),
+      ...(result.page.nextPageToken !== undefined
+        ? { next_page_token: result.page.nextPageToken }
+        : {}),
+    };
+  }
+
+  async getQuotaResetCardEligibility(
+    cardId: string,
+    options: OAuthQuotaResetCardsOptions = {},
+  ): Promise<OAuthQuotaResetCardEligibilityResult> {
+    const provider = options.provider ?? KIMI_CODE_PROVIDER_NAME;
+    const configured = this.providerService.getProviderConfig(provider);
+    const auth = resolveKimiCodeRuntimeAuth({
+      configuredBaseUrl: configured?.baseUrl,
+      configuredOAuthRef: configured?.oauth,
+    });
+    const result = await this.toolkit.getQuotaResetCardEligibility(cardId, provider, {
+      oauthRef: auth.oauthRef,
+      baseUrl: auth.baseUrl,
+      language: options.language,
+    });
+    if (result.kind === 'error') {
+      return toProtocolQuotaResetError(result);
+    }
+    return {
+      kind: 'ok',
+      usable: result.eligibility.usable,
+      reason: result.eligibility.reason,
+      is_legacy_plan: result.eligibility.isLegacyPlan,
+      reset_code_5h: result.eligibility.resetCode5h,
+      reset_code_7d: result.eligibility.resetCode7d,
+    };
+  }
+
+  async useQuotaResetCard(
+    cardId: string,
+    options: OAuthQuotaResetCardsOptions = {},
+  ): Promise<OAuthQuotaResetCardUseResult> {
+    const provider = options.provider ?? KIMI_CODE_PROVIDER_NAME;
+    const configured = this.providerService.getProviderConfig(provider);
+    const auth = resolveKimiCodeRuntimeAuth({
+      configuredBaseUrl: configured?.baseUrl,
+      configuredOAuthRef: configured?.oauth,
+    });
+    const result = await this.toolkit.useQuotaResetCard(cardId, provider, {
+      oauthRef: auth.oauthRef,
+      baseUrl: auth.baseUrl,
+      language: options.language,
+    });
+    if (result.kind === 'error') {
+      return toProtocolQuotaResetError(result);
+    }
+    return {
+      kind: 'ok',
+      card: toProtocolQuotaResetCard(result.result.card),
+      quota_refreshed: result.result.quotaRefreshed,
     };
   }
 
@@ -876,6 +965,34 @@ function toProtocolManagedWorkspace(entry: ManagedWorkspace): OAuthManagedWorksp
     switchable: entry.switchable,
     ...(entry.nickname !== undefined ? { nickname: entry.nickname } : {}),
     roles: [...entry.roles],
+  };
+}
+
+function toProtocolQuotaResetCard(card: QuotaResetCard): OAuthQuotaResetCard {
+  return {
+    id: card.id,
+    card_name: card.cardName,
+    status: card.status,
+    expired_at: card.expiredAt,
+    ...(card.usedAt !== undefined ? { used_at: card.usedAt } : {}),
+  };
+}
+
+function toProtocolQuotaResetError(result: {
+  readonly message: string;
+  readonly status?: number;
+  readonly errorCode?: string;
+}): {
+  readonly kind: 'error';
+  readonly message: string;
+  readonly status?: number;
+  readonly error_code?: string;
+} {
+  return {
+    kind: 'error',
+    message: result.message,
+    ...(result.status !== undefined ? { status: result.status } : {}),
+    ...(result.errorCode !== undefined ? { error_code: result.errorCode } : {}),
   };
 }
 

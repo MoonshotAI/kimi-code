@@ -1234,7 +1234,7 @@ describe('EventDispatcherService', () => {
     await scoped.restore();
 
     loopJournal.append({
-      type: 'turn.started',
+      type: 'turn.started', promptIds: [],
       turnId: 0,
       trigger: 'normal',
       message: { role: 'user', content: [{ type: 'text', text: 'hi' }] },

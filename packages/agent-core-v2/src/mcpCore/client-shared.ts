@@ -5,6 +5,7 @@ import {
   McpError,
   ToolListChangedNotificationSchema,
 } from '@modelcontextprotocol/sdk/types.js';
+import { $ZodError } from 'zod/v4/core';
 
 import type { MCPClient, MCPToolDefinition, MCPToolResult } from './types';
 
@@ -68,15 +69,15 @@ export function isMcpConnectionClosedError(error: unknown): boolean {
 }
 
 export function isMcpTransportFailure(error: unknown): boolean {
-  if (!(error instanceof Error)) return false;
+  if (!(error instanceof Error) || error instanceof McpToolOutcomeUnknownError) return false;
   if (isMcpConnectionClosedError(error)) return true;
-  return !(error instanceof McpError);
+  return !(error instanceof McpError) && !isMcpMalformedResultError(error);
 }
 
 export const MCP_LIVENESS_PROBE_TIMEOUT_MS = 5_000;
 
 export function isMcpMalformedResultError(error: unknown): boolean {
-  return error instanceof Error && error.name === 'ZodError';
+  return error instanceof $ZodError;
 }
 
 export async function probeMcpLiveness(client: MCPClient, signal: AbortSignal): Promise<boolean> {
@@ -112,12 +113,44 @@ interface SdkListedTool {
   readonly inputSchema: Record<string, unknown>;
 }
 
-export function toMcpToolDefinition(tool: SdkListedTool): MCPToolDefinition {
+function toMcpToolDefinition(tool: SdkListedTool): MCPToolDefinition {
   return {
     name: tool.name,
     description: tool.description ?? '',
     inputSchema: tool.inputSchema,
   };
+}
+
+export async function listMcpTools(
+  client: Pick<Client, 'listTools'>,
+  timeoutMs: number | undefined,
+): Promise<MCPToolDefinition[]> {
+  const startedAt = Date.now();
+  const tools: MCPToolDefinition[] = [];
+  const followed = new Set<string>();
+  let cursor: string | undefined;
+  let remainingMs = timeoutMs;
+  for (;;) {
+    const page = await client.listTools(
+      cursor === undefined ? undefined : { cursor },
+      buildRequestOptions(remainingMs, undefined),
+    );
+    const listedEarlier = new Set(tools.map((tool) => tool.name));
+    tools.push(
+      ...page.tools.filter((tool) => !listedEarlier.has(tool.name)).map(toMcpToolDefinition),
+    );
+    cursor = page.nextCursor;
+    if (cursor === undefined || cursor === '' || followed.has(cursor)) return tools;
+    followed.add(cursor);
+    if (timeoutMs !== undefined) remainingMs = Math.max(0, startedAt + timeoutMs - Date.now());
+  }
+}
+
+export class McpToolOutcomeUnknownError extends Error {
+  constructor(cause: Error) {
+    super(cause.message, { cause });
+    this.name = 'McpToolOutcomeUnknownError';
+  }
 }
 
 export function toMcpToolResult(result: unknown): MCPToolResult {

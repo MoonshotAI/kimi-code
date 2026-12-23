@@ -16,7 +16,7 @@ import { USER_PROMPT_ORIGIN, type PromptOrigin } from '#/agent/contextMemory/typ
 import type { IEventBus } from '#/app/event/eventBus';
 import { ErrorCodes, Error2, fromErrorPayload, isCodedError, isError2, toKimiErrorPayload } from '#/errors';
 
-import { CoreLoopEvent, coreTurnStart, turnOutcomeResult } from './coreLoopEvent';
+import { CoreLoopEvent, coreTurnStart, isTurnStartingBlocked, turnOutcomeReason, turnStartingBlockedError } from './coreLoopEvent';
 import { isMaxStepsExceededError, type LoopSnapshot } from './loop';
 import {
   turnPromptAttachments,
@@ -50,7 +50,6 @@ export type ProjectedTurnEvent =
 
 export interface LegacyTurnEventProjectorOptions {
   readonly agentId: string;
-  readonly fallbackMessage?: () => UserMessage | undefined;
   readonly isTurnEnding?: () => boolean;
   readonly snapshot?: () => LoopSnapshot | undefined;
   readonly onEvent: (event: ProjectedTurnEvent) => void;
@@ -73,8 +72,12 @@ export function subscribeLegacyTurnEvents(
 ): IDisposable {
   const { agentId } = options;
   let activeTurnId: number | undefined;
+  let pendingTurnId: number | undefined;
   let turnMessage: UserMessage | undefined;
   let turnTrigger: TurnTrigger | undefined;
+  let turnOrigin: PromptOrigin | undefined;
+  let turnPromptId: string | undefined;
+  let promptOnlyPending = false;
   const stepIds = new Map<number, string>();
   let current: StepStreamState | undefined;
   let retryPending = false;
@@ -119,10 +122,16 @@ export function subscribeLegacyTurnEvents(
     });
   };
 
-  const emitStart = (envelope: CoreLoopEvent, turnId: number, message?: UserMessage): void => {
+  const emitStart = (
+    envelope: CoreLoopEvent,
+    turnId: number,
+    message?: UserMessage,
+    origin?: PromptOrigin,
+    promptId?: string,
+  ): void => {
     activeTurnId = turnId;
     lastStep = undefined;
-    const started = coreTurnStart(turnId, message);
+    const started = coreTurnStart(turnId, message, origin, promptId);
     const promptAttachments = message === undefined
       ? undefined
       : turnPromptAttachments(message.content, started.origin);
@@ -166,24 +175,34 @@ export function subscribeLegacyTurnEvents(
     const { event } = envelope;
     switch (event.type) {
       case 'turn.started': {
+        pendingTurnId = event.turnId;
         turnMessage = event.message;
         turnTrigger = event.trigger;
-        if (event.promptOnly !== true || activeTurnId === event.turnId) return;
-        emitPrompt(envelope, event.turnId, event.trigger, event.message);
-        emitStart(envelope, event.turnId, event.message);
+        turnOrigin = event.origin as PromptOrigin | undefined;
+        turnPromptId = event.promptId;
+        promptOnlyPending = event.promptOnly === true;
         return;
       }
       case 'turn.resumed': {
+        pendingTurnId = event.turnId;
+        turnMessage = event.message;
+        turnTrigger = event.trigger;
+        promptOnlyPending = false;
         if (activeTurnId === event.turnId) return;
-        emitStart(envelope, event.turnId, options.fallbackMessage?.());
+        emitStart(envelope, event.turnId, event.message);
         return;
       }
       case 'message.appended': {
         if (
           (event.source === 'normal' || event.source === 'notify') &&
-          event.message.role === 'user'
+          event.message?.role === 'user'
         ) {
           turnMessage = event.message;
+          if (activeTurnId !== undefined || !promptOnlyPending) return;
+          promptOnlyPending = false;
+          const trigger = turnTrigger ?? (event.source === 'notify' ? 'notify' : 'normal');
+          emitPrompt(envelope, event.turnId, trigger, turnMessage);
+          emitStart(envelope, event.turnId, turnMessage);
           return;
         }
         if (event.source !== 'llm' || activeTurnId !== event.turnId || current === undefined) return;
@@ -206,8 +225,7 @@ export function subscribeLegacyTurnEvents(
         if (activeTurnId === undefined) {
           const trigger = turnTrigger ?? 'continue';
           emitPrompt(envelope, event.turnId, trigger, trigger === 'continue' ? undefined : turnMessage);
-          const message = trigger === 'continue' ? options.fallbackMessage?.() : turnMessage;
-          emitStart(envelope, event.turnId, message);
+          emitStart(envelope, event.turnId, turnMessage);
         }
         if (activeTurnId !== event.turnId) return;
         stepIds.set(event.step, event.stepId);
@@ -373,12 +391,27 @@ export function subscribeLegacyTurnEvents(
         return;
       }
       case 'turn.ended': {
-        turnMessage = undefined;
-        turnTrigger = undefined;
+        if (promptOnlyPending && pendingTurnId === event.turnId && activeTurnId === undefined) {
+          promptOnlyPending = false;
+          const trigger = turnTrigger ?? 'normal';
+          emitPrompt(envelope, event.turnId, trigger, trigger === 'continue' ? undefined : turnMessage);
+          emitStart(envelope, event.turnId, turnMessage);
+        }
+        if (pendingTurnId === event.turnId && activeTurnId === undefined && isTurnStartingBlocked(event.outcome)) {
+          emitStart(envelope, event.turnId, undefined, turnOrigin, turnPromptId);
+        }
+        if (pendingTurnId === event.turnId) {
+          pendingTurnId = undefined;
+          turnMessage = undefined;
+          turnTrigger = undefined;
+          turnOrigin = undefined;
+          turnPromptId = undefined;
+          promptOnlyPending = false;
+        }
+        if (activeTurnId !== event.turnId) return;
         retryPending = false;
         current = undefined;
         stepIds.clear();
-        if (activeTurnId !== event.turnId) return;
         activeTurnId = undefined;
         const step = lastStep;
         lastStep = undefined;
@@ -472,10 +505,15 @@ function fallbackTurnEnded(
       continuation: event.continuation,
     };
   }
-  const { reason, error } = turnOutcomeResult(outcome);
+  const reason = turnOutcomeReason(outcome);
+  const error = outcome.type === 'failed'
+    ? toKimiErrorPayload(outcome.error ?? new Error('Turn failed'))
+    : isTurnStartingBlocked(outcome)
+      ? toKimiErrorPayload(turnStartingBlockedError(outcome.cause))
+      : undefined;
   const interruptReason = outcome.type === 'aborted'
     ? turnInterruptReason({ type: 'cancelled', steps: 0, reason: outcome.reason })
-    : reason === 'failed'
+    : outcome.type === 'failed'
       ? turnInterruptReason({
           type: 'failed',
           steps: 0,

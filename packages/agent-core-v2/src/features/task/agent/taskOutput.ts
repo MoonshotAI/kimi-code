@@ -36,6 +36,7 @@ export interface IAgentTaskOutputService extends ToolOutputStore {
   readonly _serviceBrand: undefined;
   taskOutputPhysicalPath(taskId: string): string;
   appendTaskOutput(taskId: string, chunk: string): Promise<void>;
+  writeTaskOutput(taskId: string, text: string): Promise<string>;
   readTaskOutputSnapshot(taskId: string, maxPreviewBytes: number): ReturnType<AgentTaskPersistence['readTaskOutputSnapshot']>;
   readTaskOutputTail(taskId: string, maxBytes: number): Promise<AgentTaskOutputTail | undefined>;
   followTaskOutput?(taskId: string, startOffset: number | (() => number | undefined), listener: (chunk: string, offset: number) => void): () => void;
@@ -85,6 +86,10 @@ export class AgentTaskOutputService implements IAgentTaskOutputService {
 
   appendTaskOutput(taskId: string, chunk: string): Promise<void> {
     return this.persistence.appendTaskOutput(taskId, chunk);
+  }
+
+  writeTaskOutput(taskId: string, text: string): Promise<string> {
+    return this.persistence.writeTaskOutput(taskId, text);
   }
 
   readTaskOutputSnapshot(taskId: string, maxPreviewBytes: number): ReturnType<AgentTaskPersistence['readTaskOutputSnapshot']> {
@@ -231,6 +236,16 @@ function agentTaskNotificationChildren(
   if (output === undefined) return undefined;
   if (inlinesQuestionAnswer(info, output)) {
     return output.preview.length === 0 ? undefined : [renderAnswerBlock(output.preview)];
+  }
+  if (info.kind === 'process' && info.outputMayGrow) {
+    const blocks = ['Output captured at stop. The process may still be writing to the log.'];
+    if (output.preview.length > 0) {
+      blocks.push(`<output-preview bytes="${String(output.previewBytes)}">\n${escapeXml(output.preview)}\n</output-preview>`);
+    }
+    if (output.fullOutputAvailable && output.outputPath !== undefined) {
+      blocks.push(renderOutputFileBlock(output.outputPath, output.outputSizeBytes));
+    }
+    return blocks;
   }
   if (output.preview.length > 0 && !output.truncated && output.previewBytes <= INLINE_OUTPUT_BYTES) {
     return [renderInlineOutputBlock(output)];

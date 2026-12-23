@@ -9,10 +9,8 @@ import { expect, test as base, vi } from 'vitest';
 import { ISessionEventBus } from '#/app/event/eventBus';
 import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import { ToolResultEvent, ToolUpdated } from '#/agent/toolExecutor/toolExecutorEvents';
-import { HostEnvironmentService } from '#/os/backends/node-local/hostEnvironmentService';
-import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 
-import { appService, createTestAgent, permissionModeServices, type AgentTestContext } from '../../harness/agent';
+import { createTestAgent, permissionModeServices, realHostServices, type AgentTestContext } from '../../harness/agent';
 import { testkitAgentFixtures, type TestkitAgentFixtures } from '../../harness/testkit';
 
 interface DirectOutputFixtures extends TestkitAgentFixtures {
@@ -23,10 +21,8 @@ const test = base.extend<DirectOutputFixtures>({
   ...testkitAgentFixtures(),
   agent: async ({ model }, use) => {
     const workDir = mkdtempSync(join(tmpdir(), 'bash-direct-output-'));
-    const host = new HostEnvironmentService();
-    await host.ready;
     const agent = Object.assign(
-      createTestAgent({ cwd: workDir, model }, permissionModeServices('yolo'), appService(IHostEnvironment, host)),
+      createTestAgent({ cwd: workDir, model }, permissionModeServices('yolo'), await realHostServices()),
       { workDir },
     );
     try {
@@ -109,7 +105,7 @@ test('streams foreground Bash output with contiguous offsets while the child wri
   }
 });
 
-test.skipIf(process.platform === 'win32')('keeps a background command alive past 16 MiB of output and reads its log from disk', async ({ agent, model }) => {
+test('keeps a background command alive past 16 MiB of output and reads its log from disk', async ({ agent, model }) => {
   const probeFile = join(agent.workDir, 'bg.json');
   const script =
     'const fs=require("node:fs");' +
@@ -160,7 +156,7 @@ test.skipIf(process.platform === 'win32')('keeps a background command alive past
   }
 });
 
-test.skipIf(process.platform === 'win32')('moves a timed-out foreground command to the background without pipe errors', async ({ agent, model }) => {
+test('moves a timed-out foreground command to the background without pipe errors', async ({ agent, model }) => {
   const probeFile = join(agent.workDir, 'detach.json');
   const script =
     'const fs=require("node:fs");' +

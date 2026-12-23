@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
+import { createGitHubSource, startKimiServices } from '@moonshot-ai/testkit/services';
 import { zipDirectory } from '@moonshot-ai/testkit/fixtures';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { isError2 } from '#/errors';
 import type {
@@ -110,49 +110,24 @@ async function zipDir(sourceRoot: string): Promise<Buffer> {
 }
 
 async function serveOnce(buffer: Buffer): Promise<string> {
-  const server = createServer((_, res) => {
-    res.writeHead(200, { 'Content-Type': 'application/zip' });
-    res.end(buffer);
-    server.close();
+  const services = await startKimiServices();
+  onTestFinished(async () => {
+    await services.close();
+    services.verify();
+    expect(services.requests('plugin-archive')).toHaveLength(1);
   });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const address = server.address();
-  if (address === null || typeof address === 'string') throw new Error('bad server address');
-  return `http://127.0.0.1:${address.port}/plugin.zip`;
+  return services.pluginArchive('plugin.zip', buffer).url;
 }
 
-interface MockGithubFetchOptions {
-  releaseTag?: string;
-  tarball: Buffer;
-  onReleaseLookup?: () => void;
-}
-
-function mockGithubFetch(options: MockGithubFetchOptions): void {
-  const commitSha = '1111111111111111111111111111111111111111';
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-      if (/^https:\/\/github\.com\/[^/]+\/[^/]+\/releases\/latest$/.test(url)) {
-        options.onReleaseLookup?.();
-        if (options.releaseTag === undefined) {
-          return new Response(null, { status: 404 });
-        }
-        const tagUrl = url.replace(/\/releases\/latest$/, `/releases/tag/${options.releaseTag}`);
-        return new Response(null, { status: 302, headers: { location: tagUrl } });
-      }
-      if (/^https:\/\/github\.com\/[^/]+\/[^/]+\/commits\/.+\.atom$/.test(url)) {
-        return new Response(
-          `<entry><id>tag:github.com,2008:Grit::Commit/${commitSha}</id></entry>`,
-        );
-      }
-      if (url.startsWith('https://codeload.github.com/')) {
-        if (init?.method === 'HEAD') return new Response(null, { status: 200 });
-        return new Response(options.tarball, { status: 200 });
-      }
-      throw new Error(`mockGithubFetch: unexpected url ${url}`);
-    }) as typeof fetch,
-  );
+function github(repository: string, archive: Buffer, releaseTag?: string) {
+  const source = createGitHubSource({
+    repository, archive,
+    commits: ['1'.repeat(40)],
+    ...(releaseTag === undefined ? {} : { releaseTag }),
+  });
+  vi.stubGlobal('fetch', vi.fn(source.fetch));
+  onTestFinished(() => source.verify());
+  return source;
 }
 
 describe('PluginManager consumption plane', () => {
@@ -363,7 +338,7 @@ describe('PluginManager consumption plane', () => {
     await writeFile(path.join(sourceRoot, 'README.md'), 'no manifest here', 'utf8');
     const isolated = await isolatedTmpdir();
     const source = 'https://github.com/example/no-manifest-plugin';
-    mockGithubFetch({ releaseTag: 'v1.0.0', tarball: await zipDir(sourceRoot) });
+    github('example/no-manifest-plugin', await zipDir(sourceRoot), 'v1.0.0');
     const manager = new PluginManager({ kimiHomeDir: home });
     await manager.load();
 
@@ -385,7 +360,7 @@ describe('PluginManager consumption plane', () => {
     await writeFile(path.join(sourceRoot, 'README.md'), 'no manifest here', 'utf8');
     const isolated = await isolatedTmpdir();
     const source = 'https://github.com/example/no-manifest-plugin';
-    mockGithubFetch({ releaseTag: 'v1.0.0', tarball: await zipDir(sourceRoot) });
+    github('example/no-manifest-plugin', await zipDir(sourceRoot), 'v1.0.0');
     const manager = new PluginManager({ kimiHomeDir: home });
     await manager.load();
 
@@ -745,29 +720,14 @@ describe('PluginManager consumption plane', () => {
     const zipBuffer = await zipDir(sourceRoot);
     const commitSha = '1111111111111111111111111111111111111111';
 
-    let codeloadPath = '';
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: Parameters<typeof fetch>[0]) => {
-        const url =
-          typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-        if (url.endsWith('/commits/v5.1.0.atom')) {
-          return new Response(
-            `<entry><id>tag:github.com,2008:Grit::Commit/${commitSha}</id></entry>`,
-          );
-        }
-        if (url.startsWith('https://codeload.github.com/')) {
-          codeloadPath = new URL(url).pathname;
-          return new Response(zipBuffer, { status: 200 });
-        }
-        throw new Error(`unexpected url ${url}`);
-      }) as typeof fetch,
-    );
+    const source = createGitHubSource({ repository: 'obra/superpowers', ref: 'v5.1.0', commits: [commitSha], archive: zipBuffer });
+    vi.stubGlobal('fetch', vi.fn(source.fetch));
+    onTestFinished(() => source.verify());
 
     const manager = new PluginManager({ kimiHomeDir: home });
     await manager.load();
     const record = await manager.install('https://github.com/obra/superpowers/tree/v5.1.0');
-    expect(codeloadPath).toBe(`/obra/superpowers/zip/${commitSha}`);
+    expect(source.downloads).toEqual([`/obra/superpowers/zip/${commitSha}`]);
     expect(record.github?.ref).toEqual({ kind: 'branch', value: 'v5.1.0' });
     expect(record.github?.installedSha).toBe(commitSha);
     await rm(sourceRoot, { recursive: true, force: true });
@@ -784,29 +744,14 @@ describe('PluginManager consumption plane', () => {
     const zipBuffer = await zipDir(sourceRoot);
     const commitSha = '1111111111111111111111111111111111111111';
 
-    let codeloadPath = '';
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: Parameters<typeof fetch>[0]) => {
-        const url =
-          typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-        if (url.endsWith('/commits/v5.1.0.atom')) {
-          return new Response(
-            `<entry><id>tag:github.com,2008:Grit::Commit/${commitSha}</id></entry>`,
-          );
-        }
-        if (url.startsWith('https://codeload.github.com/')) {
-          codeloadPath = new URL(url).pathname;
-          return new Response(zipBuffer, { status: 200 });
-        }
-        throw new Error(`unexpected url ${url}`);
-      }) as typeof fetch,
-    );
+    const source = createGitHubSource({ repository: 'obra/superpowers', ref: 'v5.1.0', commits: [commitSha], archive: zipBuffer });
+    vi.stubGlobal('fetch', vi.fn(source.fetch));
+    onTestFinished(() => source.verify());
 
     const manager = new PluginManager({ kimiHomeDir: home });
     await manager.load();
     const record = await manager.install('https://github.com/obra/superpowers/releases/tag/v5.1.0');
-    expect(codeloadPath).toBe(`/obra/superpowers/zip/${commitSha}`);
+    expect(source.downloads).toEqual([`/obra/superpowers/zip/${commitSha}`]);
     expect(record.github?.ref).toEqual({ kind: 'tag', value: 'v5.1.0' });
     expect(record.github?.installedSha).toBe(commitSha);
     await rm(sourceRoot, { recursive: true, force: true });
@@ -822,13 +767,12 @@ describe('PluginManager consumption plane', () => {
     );
     const zipBuffer = await zipDir(sourceRoot);
 
-    let releaseLookups = 0;
-    mockGithubFetch({ tarball: zipBuffer, onReleaseLookup: () => releaseLookups++ });
+    const source = github('wbxl2000/superpowers', zipBuffer);
 
     const manager = new PluginManager({ kimiHomeDir: home });
     await manager.load();
     const record = await manager.install('https://github.com/wbxl2000/superpowers/tree/main');
-    expect(releaseLookups).toBe(0);
+    expect(source.releaseLookups).toBe(0);
     expect(record.source).toBe('github');
     expect(record.github?.ref).toEqual({ kind: 'branch', value: 'main' });
     await rm(sourceRoot, { recursive: true, force: true });
@@ -868,7 +812,7 @@ describe('PluginManager consumption plane', () => {
       JSON.stringify({ name: 'superpowers', version: '5.1.0' }),
       'utf8',
     );
-    mockGithubFetch({ releaseTag: 'v5.1.0', tarball: await zipDir(ghSource) });
+    github('wbxl2000/superpowers', await zipDir(ghSource), 'v5.1.0');
 
     const updated = await manager.install('https://github.com/wbxl2000/superpowers');
     expect(updated.source).toBe('github');

@@ -2,8 +2,7 @@ import { stubManagedPolicyService } from '../../../../app/managedPolicy/stubs';
 import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { mkdtempSync } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { createServer as createHttpServer, type Server as HttpServer } from 'node:http';
-import type { AddressInfo as HttpAddress } from 'node:net';
+import { startFakeMcpHttpServer, startMcpIssuer } from '@moonshot-ai/testkit/fixtures';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
 
@@ -201,81 +200,21 @@ describe('McpManagementService', () => {
     url: string;
     requestCount: () => number;
   }> {
-    let requests = 0;
-    const httpServer: HttpServer = createHttpServer((_req, res) => {
-      requests += 1;
-      res.writeHead(404).end();
-    });
-    await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
-    httpServers.push({
-      close: () =>
-        new Promise<void>((resolve, reject) => {
-          httpServer.close((err) => (err === undefined || err === null ? resolve() : reject(err)));
-        }),
-    });
-    const port = (httpServer.address() as HttpAddress).port;
-    return {
-      url: `http://127.0.0.1:${port}/mcp`,
-      requestCount: () => requests,
-    };
+    const server = await startFakeMcpHttpServer({ tools: [], intercept: () => ({ status: 404 }) });
+    httpServers.push(server);
+    return { url: server.url, requestCount: () => server.requests.length };
   }
 
   async function startGatedServer(): Promise<{ origin: string; url: string }> {
-    const httpServer: HttpServer = createHttpServer((req, res) => {
-      if (req.method === 'POST' && req.url === '/token') {
-        res.writeHead(400, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ error: 'invalid_grant' }));
-        return;
-      }
-      res.writeHead(401, {
-        'content-type': 'application/json',
-        'www-authenticate': 'Bearer realm="mcp"',
-      });
-      res.end(JSON.stringify({ error: 'unauthorized' }));
-    });
-    await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
-    httpServers.push({
-      close: () =>
-        new Promise<void>((resolve, reject) => {
-          httpServer.close((err) => (err === undefined || err === null ? resolve() : reject(err)));
-        }),
-    });
-    const port = (httpServer.address() as HttpAddress).port;
-    return { origin: `http://127.0.0.1:${port}`, url: `http://127.0.0.1:${port}/mcp` };
+    const server = await startMcpIssuer({ registration: false, refresh: 'invalid_grant', challenge: true });
+    httpServers.push(server);
+    return { origin: server.url, url: `${server.url}/mcp` };
   }
 
   async function startInteractiveAuthServer(): Promise<{ origin: string }> {
-    const httpServer: HttpServer = createHttpServer((req, res) => {
-      if (req.method !== 'POST' || (req.url !== '/register' && req.url !== '/token')) {
-        res.writeHead(404).end();
-        return;
-      }
-      let body = '';
-      req.on('data', (chunk: Buffer) => {
-        body += chunk.toString('utf-8');
-      });
-      req.on('end', () => {
-        if (req.url === '/register') {
-          const metadata = JSON.parse(body) as Record<string, unknown>;
-          res.writeHead(201, { 'content-type': 'application/json' });
-          res.end(JSON.stringify({ ...metadata, client_id: 'test-client' }));
-          return;
-        }
-        res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(
-          JSON.stringify({ access_token: 'fresh-token', token_type: 'Bearer', expires_in: 3600 }),
-        );
-      });
-    });
-    await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
-    httpServers.push({
-      close: () =>
-        new Promise<void>((resolve, reject) => {
-          httpServer.close((err) => (err === undefined || err === null ? resolve() : reject(err)));
-        }),
-    });
-    const port = (httpServer.address() as HttpAddress).port;
-    return { origin: `http://127.0.0.1:${port}` };
+    const server = await startMcpIssuer({ clientId: 'test-client' });
+    httpServers.push(server);
+    return { origin: server.url };
   }
 
   async function seedDiscovery(name: string, url: string, authServerOrigin: string): Promise<void> {
@@ -385,6 +324,17 @@ describe('McpManagementService', () => {
       await management.removeServer('alpha');
 
       expect((await oauth.tokenState('alpha', url)).hasTokens).toBe(false);
+    });
+
+    it('keeps the sign-in when a server is edited without changing its address', async () => {
+      const url = 'https://mcp.example.test/mcp';
+      await management.addServer({ name: 'alpha', transport: 'http', url });
+      await seedTokens('alpha', url, { access_token: 'token' });
+
+      await management.updateServer({ name: 'alpha', transport: 'http', url, enabled: false });
+
+      await expect(store.get('alpha')).resolves.toMatchObject({ url, enabled: false });
+      expect((await oauth.tokenState('alpha', url)).hasTokens).toBe(true);
     });
 
     it('retains a removed global server OAuth identity while another configuration uses it', async () => {
@@ -787,6 +737,18 @@ describe('McpManagementService', () => {
       ).resolves.toEqual({ status: 'connected', toolCount: 4 });
     }, 20000);
 
+    it('probeServer reports a server that wants a sign-in and one that does not answer', async () => {
+      const gated = await startGatedServer();
+
+      await expect(
+        management.probeServer({ name: 'gated', transport: 'http', url: gated.url }),
+      ).resolves.toMatchObject({ status: 'needs-auth' });
+      await expect(
+        management.probeServer({ name: 'down', transport: 'http', url: 'http://127.0.0.1:1/mcp' }),
+      ).resolves.toEqual({ status: 'failed', error: expect.stringMatching(/\S/) });
+      await expect(store.list()).resolves.toEqual([]);
+    });
+
     it('probeServer stops a hanging probe and its process when the signal aborts', async () => {
       const dir = mkdtempSync(join(tmpdir(), 'kimi-mcp-management-abort-'));
       tempDirs.push(dir);
@@ -1041,6 +1003,23 @@ describe('McpManagementService', () => {
         { name: 'detected', authStatus: 'oauth-required' },
       ]);
     }, 20000);
+
+    it('falls back to the stored sign-in when a server cannot be reached to verify it', async () => {
+      const url = 'http://127.0.0.1:1/mcp';
+      for (const name of ['signed-in', 'signed-out']) {
+        await management.addServer({ name, transport: 'http', url, auth: 'oauth' });
+      }
+      await seedTokens('signed-in', url, { access_token: 'token', expires_in: 3600 });
+
+      await expect(management.listAuthStatuses({ verify: true })).resolves.toEqual([
+        { name: 'signed-in', authStatus: 'oauth-authorized' },
+        { name: 'signed-out', authStatus: 'oauth-required' },
+      ]);
+      await expect(management.inspectServers()).resolves.toEqual([
+        expect.objectContaining({ runtimeName: 'signed-in', authStatus: 'unavailable', error: expect.stringMatching(/\S/) }),
+        expect.objectContaining({ runtimeName: 'signed-out', authStatus: 'unavailable', error: expect.stringMatching(/\S/) }),
+      ]);
+    });
 
     it('verify settles a stored-but-rejected grant as oauth-expired through a real probe', async () => {
       const gated = await startGatedServer();

@@ -40,9 +40,8 @@
  *   included.
  * - `setModel` / `setPermission` / `setPlanMode` / `getPlan` / `clearPlan` /
  *   `getContext` / `getUsage` / `listCommands` / `runCommand` →
- *   the `klient.session(id).agent(id)` facade; `cancel` → the same facade
- *   plus `ISessionInitService.cancelInit` (v1's cascade to the session-level
- *   /init run); `setThinking` / `compact` /
+ *   the `klient.session(id).agent(id)` facade; `cancel` → the same facade;
+ *   `setThinking` / `compact` /
  *   `cancelCompaction` / `undoHistory` / `clearContext` / `importContext` →
  *   agent-scope services through the live
  *   session handle (no facade exists); `getStatus` → the same six-slice
@@ -61,10 +60,11 @@
  * - `prompt` / `steer` / `runShellCommand` / `cancelShellCommand` → the
  *   `klient.session(id).agent(id)` facade; `activatePluginCommand` →
  *   `IAgentPluginCommandService` through the agent scope; `activateSkill` →
- *   the main agent's `IAgentSkillService` (the engine settles
- *   `{turn_id}` and applies v1's main-only metadata update itself);
+ *   the klient `agent.activateSkill` facade returning the submission receipt
+ *   (admission only, without waiting for turn start);
  *   `generateAgentsMd` →
- *   `ISessionInitService` through the session scope; `getSessionWarnings` →
+ *   `ISessionInitService` through the session scope (submits the /init
+ *   prompt to the main agent); `getSessionWarnings` →
  *   rebuilt over the profile's cached AGENTS.md warning plus the engine's
  *   `prepareSystemPromptContext` (no v2 aggregate service exists).
  * - `createGoal` / `editGoalObjective` / `getGoal` / `pauseGoal` / `resumeGoal` / `cancelGoal` →
@@ -152,6 +152,8 @@ import { ProjectFsService } from '@moonshot-ai/agent-core-v2/project/projectFs/f
 import { ILogService } from '@moonshot-ai/agent-core-v2/_base/log/log';
 import { IAppendLogStore } from '@moonshot-ai/agent-core-v2/persistence/interface/appendLogStore';
 import { ISessionLockService } from '@moonshot-ai/agent-core-v2/persistence/interface/sessionLock';
+import { ISessionRunGate } from '@moonshot-ai/agent-core-v2/session/sessionActivity/sessionRunGate';
+import { IWireService } from '@moonshot-ai/agent-core-v2/wire/wire';
 import {
   bootstrap,
   DEFAULT_AGENT_PROFILE_NAME,
@@ -176,7 +178,6 @@ import {
   IAgentPermissionModeService,
   IAgentPermissionRulesService,
   IAgentPluginCommandService,
-  IAgentSkillService,
   IAgentSwarmService,
   IAgentTaskService,
   ISessionTokenCountingService,
@@ -456,14 +457,12 @@ interface LeasedWorkdir {
 }
 
 function promptSubmissionResult(result: {
-  readonly turn_id?: number;
   readonly prompt_id: string;
   readonly created_at: string;
   readonly state: 'running' | 'queued' | 'blocked';
   readonly steered?: boolean;
 }): PromptSubmissionResult {
   return {
-    turnId: result.turn_id,
     promptId: result.prompt_id,
     createdAt: result.created_at,
     state: result.state,
@@ -1541,7 +1540,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     let warning: string | undefined;
     // v1 resumes the main agent eagerly; materializing here cold-restores its
     // wire into the scope (create-or-get) and applies the default binding.
-    const main = await this.materializeMainAgent(handle, undefined, (message) => {
+    const main = await this.materializeMainAgent(handle, (message) => {
       warning = message;
     });
     try {
@@ -1823,29 +1822,21 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       additionalDirs: input.additionalDirs,
       environmentId: input.environmentId,
       environmentCwd: input.environmentCwd,
-      mainAgentBinding: input.environmentId === undefined || input.environmentId === 'local'
-        ? undefined
-        : {
-            profile: DEFAULT_AGENT_PROFILE_NAME,
-            model: input.model,
-            thinking: input.thinking,
-          },
+      mainAgentBinding:
+        (input.environmentId !== undefined && input.environmentId !== 'local') ||
+        input.model !== undefined ||
+        input.thinking !== undefined
+          ? {
+              profile: DEFAULT_AGENT_PROFILE_NAME,
+              model: input.model,
+              thinking: input.thinking,
+            }
+          : undefined,
     });
     this.wireSession(handle);
-    if (
-      input.model !== undefined ||
-      input.thinking !== undefined ||
-      input.permission !== undefined
-    ) {
-      const agent = await this.materializeMainAgent(
-        handle,
-        input.environmentId === undefined || input.environmentId === 'local'
-          ? { model: input.model, thinking: input.thinking }
-          : undefined,
-      );
-      if (input.permission !== undefined) {
-        agent.accessor.get(IAgentPermissionModeService).setMode(input.permission);
-      }
+    if (input.permission !== undefined) {
+      const agent = await this.materializeMainAgent(handle);
+      agent.accessor.get(IAgentPermissionModeService).setMode(input.permission);
     }
     if (input.metadata !== undefined) {
       await this.klient.session(handle.id).update({ custom: { ...input.metadata } });
@@ -2237,17 +2228,14 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   }
 
   /**
-   * The session's materialized main agent with v1's eager default binding
-   * applied: a freshly created agent whose profile is still unbound gets the
-   * default profile + configured default model (the same bind kap-server's
-   * prompt route performs on first use). A home with no configured model
-   * leaves the agent unbound instead of failing — v1's model-less session
-   * reads (`model: undefined`, `'off'` thinking, zero capabilities) map onto
-   * the unbound state exactly.
+   * The session's materialized main agent. AgentLifecycleService binds the
+   * default profile during creation when a model is configured; this retries
+   * the default bind only when the agent was created in a model-less home and
+   * is still unbound. v1's model-less session reads (`model: undefined`,
+   * `'off'` thinking, zero capabilities) map onto the unbound state exactly.
    */
   private async materializeMainAgent(
     session: ISessionScopeHandle,
-    binding?: { readonly model?: string; readonly thinking?: string },
     onWarning?: (message: string) => void,
   ): Promise<IAgentScopeHandle> {
     await this.modelReady;
@@ -2256,49 +2244,52 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     if (agent === undefined) {
       throw new KimiError(ErrorCodes.AGENT_NOT_FOUND, 'Main agent was not found');
     }
-    const profile = agent.accessor.get(IAgentLoopService);
     const loop = agent.accessor.get(IAgentLoopService);
-    const data = profile.data();
-    if (binding !== undefined || data.profileName === undefined) {
-      try {
-        await loop.bindProfile({
-          profile: DEFAULT_AGENT_PROFILE_NAME,
-          model: binding?.model,
-          thinking: binding?.thinking,
-        });
-      } catch (error) {
+    const data = loop.data();
+    if (data.profileName !== undefined) return agent;
+    try {
+      await loop.bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME });
+    } catch (error) {
+      if (error instanceof ProfileError && error.code === ProfileErrors.codes.MODEL_NOT_CONFIGURED) {
+        return agent;
+      }
+      if (isError2(error)) {
+        const model = error.details?.['model'];
         if (
-          binding === undefined &&
-          error instanceof ProfileError &&
-          error.code === ProfileErrors.codes.MODEL_NOT_CONFIGURED
+          (error.code === ErrorCodes.CONFIG_INVALID || error.code === ProfileErrors.codes.MODEL_CONFIG_INVALID) &&
+          typeof model === 'string' &&
+          error.message === `Model "${model}" is not configured in config.toml.`
         ) {
+          onWarning?.(
+            `Default model "${model}" is not configured. The previous session model "${data.modelAlias}" was preserved. ` +
+            'Use /model or restart with -m to select an available model.',
+          );
           return agent;
         }
-        if (binding === undefined && isError2(error)) {
-          const model = error.details?.['model'];
-          if (
-            (error.code === ErrorCodes.CONFIG_INVALID || error.code === ProfileErrors.codes.MODEL_CONFIG_INVALID) &&
-            typeof model === 'string' &&
-            error.message === `Model "${model}" is not configured in config.toml.`
-          ) {
-            onWarning?.(
-              `Default model "${model}" is not configured. The previous session model "${data.modelAlias}" was preserved. ` +
-              'Use /model or restart with -m to select an available model.',
-            );
-            return agent;
-          }
-        }
-        throw error;
       }
+      throw error;
     }
     return agent;
   }
 
   /** The target agent's live scope handle (see the section header). */
-  private async agentScope(sessionId: string): Promise<IAgentScopeHandle> {
+  private async agentScope(sessionId: string, access?: 'inspect'): Promise<IAgentScopeHandle> {
     const session = this.requireLiveSession(sessionId);
     const agentId = this.interactiveAgentId;
-    if (agentId === MAIN_AGENT_ID) return this.materializeMainAgent(session);
+    if (agentId === MAIN_AGENT_ID) {
+      const initializing = access === 'inspect' &&
+        session.accessor.get(IAgentLifecycleService).handleOf(agentId) === undefined;
+      const agent = await this.materializeMainAgent(session);
+      if (initializing) {
+        const locks = this.engineAccessor.get(ISessionLockService);
+        const activity = session.accessor.get(ISessionActivityView);
+        if (locks.held(sessionId) && !activity.state().busy) {
+          await agent.accessor.get(IEventDispatcher).flush();
+          if (this.liveSession(sessionId) === session && !activity.state().busy) locks.release(sessionId);
+        }
+      }
+      return agent;
+    }
     const agent = await getOrRestoreAgent(session, agentId);
     if (agent === undefined) {
       throw new KimiError(ErrorCodes.AGENT_NOT_FOUND, `Agent "${agentId}" was not found`);
@@ -2312,9 +2303,39 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * the facade call crosses the channel (the channel's own materialization
    * leaves the profile unbound).
    */
-  private async agentFacade(sessionId: string): Promise<AgentHandle> {
-    await this.agentScope(sessionId);
+  private async agentFacade(sessionId: string, access?: 'inspect'): Promise<AgentHandle> {
+    await this.agentScope(sessionId, access);
     return this.klient.session(sessionId).agent(this.interactiveAgentId);
+  }
+
+  private async withAgentWrite<T>(
+    sessionId: string,
+    write: (agent: IAgentScopeHandle) => T | Promise<T>,
+  ): Promise<T> {
+    const { agent, lease } = await this.withStaleReload(sessionId, async () => {
+      const agent = await this.agentScope(sessionId);
+      const gate = this.requireLiveSession(sessionId).accessor.get(ISessionRunGate);
+      return { agent, lease: gate.acquire() };
+    });
+    try {
+      const result = await write(agent);
+      const wire = agent.accessor.get(IWireService);
+      await wire.flush();
+      if (wire.readOnly || wire.externallyModified() || !this.engineAccessor.get(ISessionLockService).held(sessionId)) {
+        throw new KimiError(ErrorCodes.SESSION_STALE, 'The session changed while saving. Reload and check the result.', {
+          details: { sessionId },
+        });
+      }
+      return result;
+    } finally {
+      lease.release();
+    }
+  }
+
+  private writeAgentFacade<T>(sessionId: string, write: (agent: AgentHandle) => Promise<T>): Promise<T> {
+    return this.withAgentWrite(sessionId, (agent) =>
+      write(this.klient.session(sessionId).agent(agent.id)),
+    );
   }
 
   /**
@@ -2323,8 +2344,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * with `config.invalid` (only the trailing message wording differs).
    */
   override async setModel(input: SetSessionModelRpcInput): Promise<SetSessionModelRpcResult> {
-    const agent = await this.agentFacade(input.sessionId);
-    return agent.setModel(input.model);
+    return this.writeAgentFacade(input.sessionId, (agent) => agent.setModel(input.model));
   }
 
   /**
@@ -2335,42 +2355,42 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * engines; anything else normalizes through the same resolution.
    */
   override async setThinking(input: SetSessionThinkingRpcInput): Promise<void> {
-    const agent = await this.agentScope(input.sessionId);
-    agent.accessor.get(IAgentLoopService).setThinking(input.effort);
+    return this.withAgentWrite(input.sessionId, (agent) =>
+      agent.accessor.get(IAgentLoopService).setThinking(input.effort),
+    );
   }
 
   override async setPermission(input: SetSessionPermissionRpcInput): Promise<void> {
-    const agent = await this.agentFacade(input.sessionId);
-    return agent.setPermission(input.mode);
+    return this.writeAgentFacade(input.sessionId, (agent) => agent.setPermission(input.mode));
   }
 
   /** v1 maps the toggle onto two RPCs (`enterPlan` / `cancelPlan`); so does v2. */
   override async setPlanMode(input: SetSessionPlanModeRpcInput): Promise<void> {
-    const agent = await this.agentFacade(input.sessionId);
-    if (!input.enabled) return agent.cancelPlan();
-    return agent.enterPlan();
+    return this.writeAgentFacade(input.sessionId, (agent) =>
+      input.enabled ? agent.enterPlan() : agent.cancelPlan(),
+    );
   }
 
   override async getPlan(input: SessionIdRpcInput): Promise<SessionPlan> {
-    const agent = await this.agentFacade(input.sessionId);
+    const agent = await this.agentFacade(input.sessionId, 'inspect');
     return agent.getPlan();
   }
 
   override async clearPlan(input: SessionIdRpcInput): Promise<void> {
-    const agent = await this.agentFacade(input.sessionId);
-    return agent.clearPlan();
+    return this.writeAgentFacade(input.sessionId, (agent) => agent.clearPlan());
   }
 
   /** Facade (`agentCommandService.list`) — the v2-only contributed-command seam. */
   override async listCommands(input: SessionIdRpcInput): Promise<readonly AgentCommandInfo[]> {
-    const agent = await this.agentFacade(input.sessionId);
+    const agent = await this.agentFacade(input.sessionId, 'inspect');
     return agent.listCommands();
   }
 
   /** Facade (`agentCommandService.run`) — runs the contribution engine-side. */
   override async runCommand(input: RunCommandRpcInput): Promise<void> {
-    const agent = await this.agentFacade(input.sessionId);
-    return agent.runCommand({ name: input.name, args: input.args });
+    return this.writeAgentFacade(input.sessionId, (agent) =>
+      agent.runCommand({ name: input.name, args: input.args }),
+    );
   }
 
   override async resolveSessionEnvironment(options: Pick<CreateSessionOptions, 'workDir' | 'environmentId' | 'environmentCwd'>): Promise<AgentEnvironmentBinding> {
@@ -2384,7 +2404,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   }
 
   override async getEnvironment(input: SessionIdRpcInput): Promise<AgentEnvironmentBinding> {
-    const agent = await this.agentFacade(input.sessionId);
+    const agent = await this.agentFacade(input.sessionId, 'inspect');
     return agent.getEnvironment();
   }
 
@@ -2393,7 +2413,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * with the resolved declaration (type).
    */
   override async getEnvironmentState(input: SessionIdRpcInput): Promise<SessionEnvironmentState> {
-    const agent = await this.agentScope(input.sessionId);
+    const agent = await this.agentScope(input.sessionId, 'inspect');
     const { binding, environment } = snapshotAgentEnvironmentBinding(
       agent.accessor.get(IAgentEnvironmentBindingService),
       agent.accessor.get(IAgentEnvironmentService),
@@ -2434,12 +2454,12 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * in the parity KNOWN_DIFFS.
    */
   override async getContext(input: SessionIdRpcInput): Promise<AgentContextData> {
-    const agent = await this.agentFacade(input.sessionId);
+    const agent = await this.agentFacade(input.sessionId, 'inspect');
     return agent.getContext() as Promise<AgentContextData>;
   }
 
   override async getUsage(input: SessionIdRpcInput): Promise<SessionUsage> {
-    const agent = await this.agentFacade(input.sessionId);
+    const agent = await this.agentFacade(input.sessionId, 'inspect');
     return agent.getUsage();
   }
 
@@ -2452,7 +2472,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * facade's context/plan/usage, and the permission-mode and swarm services.
    */
   override async getStatus(input: SessionIdRpcInput): Promise<SessionStatus> {
-    const agent = await this.agentScope(input.sessionId);
+    const agent = await this.agentScope(input.sessionId, 'inspect');
     const facade = this.klient.session(input.sessionId).agent(this.interactiveAgentId);
     const [context, plan, usage] = await Promise.all([
       facade.getContext(),
@@ -2481,22 +2501,14 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   }
 
   /**
-   * Facade (`agentLoopService.cancelFromUser`) plus the session-level init
-   * run: v1's cancel cascades from the agent's turn to every foreground
-   * subagent run of the session, and /init is the one session-level run v2
-   * keeps off the agent turn lane — its abort controller lives in
-   * `ISessionInitService` (a silent no-op when no init is running). With a
-   * `promptId` only that prompt is cancelled: its turn when it is running,
-   * otherwise the prompt itself before its turn starts; /init is left alone.
+   * Facade (`agentLoopService.cancelFromUser`). With a `promptId` only that
+   * prompt is cancelled: its turn when it is running, otherwise the prompt
+   * itself before its turn starts.
    */
   override async cancel(input: CancelRpcInput): Promise<void> {
-    const session = this.requireLiveSession(input.sessionId);
-    if (input.promptId !== undefined) {
-      const agent = await this.agentFacade(input.sessionId);
-      return agent.cancel({ promptId: input.promptId });
-    }
-    session.accessor.get(ISessionInitService).cancelInit();
+    this.requireLiveSession(input.sessionId);
     const agent = await this.agentFacade(input.sessionId);
+    if (input.promptId !== undefined) return agent.cancel({ promptId: input.promptId });
     return agent.cancel();
   }
 
@@ -2561,20 +2573,36 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   /**
    * Through the agent scope (`IAgentLoopService.replaceHistory`) — no klient
    * facade exists. v1's `context.clear` has no busy check and does not touch
-   * queued or running prompts; the Loop clear matches that exactly
+   * queued or running prompts. The Loop only rewrites history at a quiescent
+   * boundary, so a clear issued during a turn holds new turns back, waits for
+   * the running turn to end, clears, and then lets queued prompts proceed
    * (the prompt service's own `clear` would additionally abort prompts).
    */
   override async clearContext(input: SessionIdRpcInput): Promise<void> {
-    const agent = await this.agentScope(input.sessionId);
+    return this.withAgentWrite(input.sessionId, (agent) => this.clearAgentContext(agent));
+  }
+
+  private async clearAgentContext(agent: IAgentScopeHandle): Promise<void> {
     const loop = agent.accessor.get(IAgentLoopService);
-    if (loop.history().length === 0) return;
-    const accepted = loop.replaceHistory([], 'clear', () => {
-      void agent.accessor.get(IEventDispatcher).dispatch(new ContextClear({ agentId: agentContextOf(agent).agentId }));
-      void agent.accessor.get(IEventDispatcher).dispatch(
-        new AgentStatusUpdated({ agentId: agentContextOf(agent).agentId, contextTokens: 0 }),
-      );
+    const agentId = agentContextOf(agent).agentId;
+    const dispatcher = agent.accessor.get(IEventDispatcher);
+    const clear = (): boolean => loop.history().length === 0 || loop.replaceHistory([], 'clear', () => {
+      void dispatcher.dispatch(new ContextClear({ agentId }));
+      void dispatcher.dispatch(new AgentStatusUpdated({ agentId, contextTokens: 0 }));
     });
-    if (!accepted) throw new KimiError(ErrorCodes.INTERNAL, 'Loop rejected cleared history');
+    if (clear()) return;
+    const gate = loop.acquireGate();
+    if (gate === undefined) throw new KimiError(ErrorCodes.INTERNAL, 'Loop rejected cleared history');
+    try {
+      await loop.loop.waitForIdle();
+      if (loop.loop.state.status === 'interrupted') {
+        loop.loop.abort();
+        await loop.loop.waitForIdle();
+      }
+      if (!clear()) throw new KimiError(ErrorCodes.INTERNAL, 'Loop rejected cleared history');
+    } finally {
+      gate.dispose();
+    }
   }
 
   /**
@@ -2587,7 +2615,10 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * `getContext().tokenCount` diverges (pinned in the parity KNOWN_DIFFS).
    */
   override async importContext(input: ImportContextRpcInput): Promise<void> {
-    const agent = await this.agentScope(input.sessionId);
+    return this.withAgentWrite(input.sessionId, (agent) => this.importAgentContext(agent, input));
+  }
+
+  private async importAgentContext(agent: IAgentScopeHandle, input: ImportContextRpcInput): Promise<void> {
     if (
       agent.accessor.get(IAgentLoopService).snapshot().state === 'running' ||
       agent.accessor.get(IAgentFullCompactionService).compacting !== null
@@ -2617,10 +2648,11 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   }
 
   /**
-   * Facade (`agentLoopService.submit`). The launch result (`{turn_id}`, or
-   * `undefined` when the prompt queued behind a running turn) is dropped —
-   * v1's RPC returns void. The pre-provider surface matches v1: title/lastPrompt
-   * follow the prompt once the engine consumes it, and a model-less turn fails
+   * Facade (`agentLoopService.submit`) — resolves once the prompt is admitted
+   * to the core mailbox, without waiting for prompt hooks or first-step
+   * activation. v1's RPC returns void, so the submission receipt is dropped and
+   * `turnId` arrives later on `turn.started` events. title/lastPrompt follow
+   * the prompt once the engine consumes it, and a model-less turn fails
    * asynchronously exactly like v1's. One enqueue-semantics gap vs v1, pinned
    * in the migration tracker: v1 drops a prompt submitted while a turn is
    * active (error event only) where v2 queues it FIFO.
@@ -2639,7 +2671,9 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * Facade (`agentSkillService.promptWithSkills`) — bundled skill submission:
    * the engine renders every skill activation into the prompt's own user
    * message, so the bundle launches as one turn and undoes as a single
-   * anchor. v2-only: the base class rejects this method on the v1 engine.
+   * anchor. Resolves with the submission receipt on admission; `turnId` arrives
+   * on later events. v2-only: the base class rejects this method on the v1
+   * engine.
    */
   override async promptWithSkills(input: SessionPromptWithSkillsRpcInput): Promise<PromptSubmissionResult> {
     return this.withStaleReload(input.sessionId, async () => {
@@ -2683,8 +2717,9 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     command: string;
     commandId?: string;
   }): Promise<{ stdout: string; stderr: string; isError?: boolean; backgrounded?: boolean }> {
-    const agent = await this.agentFacade(input.sessionId);
-    return agent.runShellCommand({ command: input.command, commandId: input.commandId });
+    return this.writeAgentFacade(input.sessionId, (agent) =>
+      agent.runShellCommand({ command: input.command, commandId: input.commandId }),
+    );
   }
 
   /** Facade (`agentShellCommandService.cancel`) — an unknown id is a silent no-op on both engines. */
@@ -2697,20 +2732,26 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   }
 
   /**
-   * Through the target agent's `IAgentSkillService` — the direct call
-   * keeps v1's semantics: validate first (`skill.not_found` /
-   * `skill.type_unsupported` reject synchronously), then render the skill
-   * prompt and launch a turn with it. The engine updates title/lastPrompt for
-   * the MAIN agent only, matching v1's session layer. Busy-turn behavior now
-   * matches v1 too: the activation steers into the running turn at the next
-   * step boundary (v1's `SkillManager.recordActivation` steer; v2 queues a
-   * fresh prompt turn only when idle).
+   * Through the klient facade (`agentSkillService.activate`): validate first
+   * (`skill.not_found` / `skill.type_unsupported` reject before admission),
+   * then render the skill prompt and enqueue it, resolving with the submission
+   * receipt; `turnId` arrives on later `turn.started` events. The engine
+   * updates title/lastPrompt for the MAIN agent only, once the prompt is
+   * consumed. Busy-turn behavior matches v1: the activation steers into the
+   * running turn at the next step boundary (v2 queues a fresh prompt turn only
+   * when idle).
    */
-  override async activateSkill(input: ActivateSkillRpcInput): Promise<void> {
-    const agent = await this.agentScope(input.sessionId);
-    await agent.accessor
-      .get(IAgentSkillService)
-      .activate({ name: input.name, path: input.path, args: input.args });
+  override async activateSkill(input: ActivateSkillRpcInput): Promise<PromptSubmissionResult> {
+    return this.withStaleReload(input.sessionId, async () => {
+      const agent = await this.agentFacade(input.sessionId);
+      const result = await agent.activateSkill({
+        name: input.name,
+        path: input.path,
+        args: input.args,
+        promptId: input.promptId,
+      });
+      return promptSubmissionResult(result);
+    });
   }
 
   /**
@@ -2734,20 +2775,17 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   }
 
   /**
-   * Through the session scope (`ISessionInitService.generateAgentsMd`, the
-   * engine's port of v1's `Session.generateAgentsMd`) — a session-level
-   * operation pinned to the main agent on both engines, so
-   * `interactiveAgentId` does not apply; the main agent is materialized first
-   * (v1 creates it eagerly at createSession). The success path is a real
-   * subagent LLM round (`/init` brief), so parity covers only the model-less
-   * rejection: both engines fail with `session.init_failed`, with different
-   * messages (v1 wraps the provider-resolution failure, v2 preflights the
-   * missing binding) — pinned in the parity tests.
+   * Through the session scope (`ISessionInitService.generateAgentsMd`) — a
+   * session-level operation pinned to the main agent, so `interactiveAgentId`
+   * does not apply; the main agent is materialized first. It returns once the
+   * `/init` prompt is submitted to the main agent; the turn that writes
+   * AGENTS.md follows on the event stream. A main agent without a model
+   * binding fails with `session.init_failed`.
    */
   override async generateAgentsMd(input: SessionIdRpcInput): Promise<void> {
     const session = this.requireLiveSession(input.sessionId);
     await this.materializeMainAgent(session);
-    await session.accessor.get(ISessionInitService).generateAgentsMd();
+    session.accessor.get(ISessionInitService).generateAgentsMd();
   }
 
   /**
@@ -2761,7 +2799,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * `warning`) mirrors v1's assembly.
    */
   override async getSessionWarnings(input: SessionIdRpcInput) {
-    const agent = await this.agentScope(input.sessionId);
+    const agent = await this.agentScope(input.sessionId, 'inspect');
     const loop = agent.accessor.get(IAgentLoopService);
     let warning = loop.getAgentsMdWarning();
     if (warning === undefined) {
@@ -2840,13 +2878,11 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * replaced wholesale; `swarm()` below recomposes it over this override.
    */
   override async setSwarmMode(input: SetSessionSwarmModeRpcInput): Promise<void> {
-    const agent = await this.agentScope(input.sessionId);
-    const swarm = agent.accessor.get(IAgentSwarmService);
-    if (input.enabled) {
-      swarm.enter(input.trigger);
-    } else {
-      swarm.exit();
-    }
+    return this.withAgentWrite(input.sessionId, (agent) => {
+      const swarm = agent.accessor.get(IAgentSwarmService);
+      if (input.enabled) swarm.enter(input.trigger);
+      else swarm.exit();
+    });
   }
 
   /** v1's `swarm()` composition: enter with the one-shot `task` trigger, then prompt. */
@@ -2857,9 +2893,9 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
 
   /** Through the agent scope (`IAgentTowerService.enter` / `.exit`) — no klient facade exists. */
   override async setTowerMode(input: SetSessionTowerModeRpcInput): Promise<void> {
-    const agent = await this.agentScope(input.sessionId);
-    const tower = agent.accessor.get(IAgentTowerService);
-    if (input.enabled) {
+    return this.withAgentWrite(input.sessionId, async (agent) => {
+      const tower = agent.accessor.get(IAgentTowerService);
+      if (!input.enabled) return tower.exit();
       const result = await tower.enter(input.base);
       if (!result.entered) {
         throw new V2Error2(
@@ -2867,9 +2903,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
           towerEnterFailureMessage(result),
         );
       }
-    } else {
-      await tower.exit();
-    }
+    });
   }
 
   /** Reads the shared tower status summary; the main agent's tower service is authoritative. */
@@ -2892,39 +2926,38 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * (tracked in the migration tracker).
    */
   override async createGoal(input: SessionIdRpcInput & CreateGoalInput): Promise<GoalSnapshot> {
-    const agent = await this.agentScope(input.sessionId);
-    return agent.accessor
-      .get(IAgentGoalService)
-      .createGoal({ objective: input.objective, replace: input.replace });
+    return this.withAgentWrite(input.sessionId, (agent) =>
+      agent.accessor.get(IAgentGoalService).createGoal({ objective: input.objective, replace: input.replace }),
+    );
   }
 
   override async getGoal(input: SessionIdRpcInput): Promise<GoalToolResult> {
-    const agent = await this.agentScope(input.sessionId);
+    const agent = await this.agentScope(input.sessionId, 'inspect');
     return agent.accessor.get(IAgentGoalService).getGoal();
   }
 
   override async editGoalObjective(input: SessionIdRpcInput & EditGoalObjectiveInput): Promise<GoalSnapshot> {
-    const agent = await this.agentScope(input.sessionId);
-    return agent.accessor.get(IAgentGoalService).editGoalObjective({ objective: input.objective });
+    return this.withAgentWrite(input.sessionId, (agent) =>
+      agent.accessor.get(IAgentGoalService).editGoalObjective({ objective: input.objective }),
+    );
   }
 
   override async pauseGoal(input: SessionIdRpcInput): Promise<GoalSnapshot> {
-    const agent = await this.agentScope(input.sessionId);
-    return agent.accessor.get(IAgentGoalService).pauseGoal();
+    return this.withAgentWrite(input.sessionId, (agent) => agent.accessor.get(IAgentGoalService).pauseGoal());
   }
 
   override async resumeGoal(input: SessionIdRpcInput & ResumeGoalInput): Promise<GoalSnapshot> {
-    const agent = await this.agentScope(input.sessionId);
-    return agent.accessor.get(IAgentGoalService).resumeGoal({
-      reason: input.reason,
-      continueIfPaused: input.continueIfPaused,
-      continueIfBlocked: input.continueIfBlocked,
-    });
+    return this.withAgentWrite(input.sessionId, (agent) =>
+      agent.accessor.get(IAgentGoalService).resumeGoal({
+        reason: input.reason,
+        continueIfPaused: input.continueIfPaused,
+        continueIfBlocked: input.continueIfBlocked,
+      }),
+    );
   }
 
   override async cancelGoal(input: SessionIdRpcInput): Promise<GoalSnapshot> {
-    const agent = await this.agentScope(input.sessionId);
-    return agent.accessor.get(IAgentGoalService).cancelGoal();
+    return this.withAgentWrite(input.sessionId, (agent) => agent.accessor.get(IAgentGoalService).cancelGoal());
   }
 
   /**

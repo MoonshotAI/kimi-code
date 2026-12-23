@@ -21,6 +21,8 @@ import { createReminderStub } from '../reminder/stubs';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { TurnEnded } from '#/agent/loop/turnOps';
+import type { KimiErrorPayload } from '#/_base/errors/serialize';
 import { PromptSubmitted } from '#/agent/prompt/promptEvents';
 import { isUserCancellation, userCancellationReason } from '#/_base/utils/abort';
 import { runWillBeginStepHooks, stubLoopWithHooks, type StubLoop } from '../../agent/loop/stubs';
@@ -55,6 +57,7 @@ import { SubagentStarted } from '#/features/subagent/session/mirrorAgentRun';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import { IEventBus, ISessionEventBus } from '#/app/event/eventBus';
+import { IEventDispatcher } from '#/state/eventDispatcher';
 import { EventBusService } from '#/app/event/eventBusService';
 import { IBashParserService } from '#/app/bashParser/bashParser';
 import { BashParserService } from '#/app/bashParser/bashParserService';
@@ -154,6 +157,10 @@ const SORTED_TOWER_MODE_TOOLS: readonly string[] = [...TOWER_MODE_TOOLS].toSorte
 
 function publishAsMain(ix: TestInstantiationService, event: Parameters<IEventBus['publish']>[0]): void {
   ix.get(IEventBus).publish(event, mainAgentContext);
+}
+
+function dispatchTowerTurnEnded(ix: TestInstantiationService, turnId: number): Promise<void> {
+  return ix.get(IEventDispatcher).dispatch(new TurnEnded({ agentId: 'main', turnId, reason: 'completed' }));
 }
 
 function toolCall(name: string, id: string): ToolCall {
@@ -3205,7 +3212,7 @@ describe('AgentTowerService', () => {
           new CoreLoopEvent({
             agentId: 'main',
             event: {
-              type: 'turn.started',
+              type: 'turn.started', promptIds: [],
               turnId: turn.id,
               trigger: 'notify',
               message: {
@@ -3227,7 +3234,7 @@ describe('AgentTowerService', () => {
           ix,
           new CoreLoopEvent({
             agentId: 'main',
-            event: { type: 'turn.ended', turnId: turn.id, outcome: { type: 'done' } },
+            event: { type: 'turn.ended', promptIds: [], turnId: turn.id, outcome: { type: 'done' } },
           }),
         );
       }
@@ -3302,7 +3309,7 @@ describe('AgentTowerService', () => {
           publishAsMain(ix, new CoreLoopEvent({
             agentId: 'main',
             event: {
-              type: 'turn.started',
+              type: 'turn.started', promptIds: [],
               turnId: 100 + index,
               trigger: 'notify',
               message: { role: 'user', content: [{ type: 'text', text: 'wake' }], attributes: { origin: wakeOrigin } },
@@ -3315,7 +3322,7 @@ describe('AgentTowerService', () => {
           tower.noteProgress();
           publishAsMain(ix, new CoreLoopEvent({
             agentId: 'main',
-            event: { type: 'turn.ended', turnId: 100 + index, outcome: { type: 'done' } },
+            event: { type: 'turn.ended', promptIds: [], turnId: 100 + index, outcome: { type: 'done' } },
           }));
         }
 
@@ -3357,7 +3364,7 @@ describe('AgentTowerService', () => {
           publishAsMain(ix, new CoreLoopEvent({
             agentId: 'main',
             event: {
-              type: 'turn.started',
+              type: 'turn.started', promptIds: [],
               turnId: 200 + index,
               trigger: 'notify',
               message: { role: 'user', content: [{ type: 'text', text: 'wake' }], attributes: { origin: wakeOrigin } },
@@ -3369,7 +3376,7 @@ describe('AgentTowerService', () => {
           }));
           publishAsMain(ix, new CoreLoopEvent({
             agentId: 'main',
-            event: { type: 'turn.ended', turnId: 200 + index, outcome: { type: 'done' } },
+            event: { type: 'turn.ended', promptIds: [], turnId: 200 + index, outcome: { type: 'done' } },
           }));
         }
 
@@ -3429,19 +3436,32 @@ describe('AgentTowerService', () => {
       }
     }
 
+    function dispatchFailedTowerTurn(turnId: number, payload: Record<string, unknown>): void {
+      void ix.get(IEventDispatcher).dispatch(
+        new TurnEnded({
+          agentId: 'main',
+          turnId,
+          reason: 'failed',
+          error: payload as unknown as KimiErrorPayload,
+        }),
+      );
+    }
+
     function failWakeTurn(turnId: number, error: Record<string, unknown>): void {
+      const payload = { requestId: `req-${String(turnId)}`, retryAfterMs: null, headers: null, retryable: true, ...error };
       publishCoreTurnStarted(turnId, wakeOrigin);
       publishAsMain(ix, new CoreLoopEvent({
         agentId: 'main',
         event: {
-          type: 'turn.ended',
+          type: 'turn.ended', promptIds: [],
           turnId,
           outcome: {
             type: 'failed',
-            error: { requestId: `req-${String(turnId)}`, retryAfterMs: null, headers: null, retryable: true, ...error },
+            error: payload,
           },
         },
       }));
+      dispatchFailedTowerTurn(turnId, payload);
     }
 
     async function expectWakeAfter(
@@ -3615,11 +3635,12 @@ describe('AgentTowerService', () => {
         publishAsMain(ix, new CoreLoopEvent({
           agentId: 'main',
           event: {
-            type: 'turn.ended',
+            type: 'turn.ended', promptIds: [],
             turnId: 904,
             outcome: { type: 'failed', error: { kind: 'overloaded', message: '529 Overloaded', statusCode: 529 } },
           },
         }));
+        dispatchFailedTowerTurn(904, { kind: 'overloaded', message: '529 Overloaded', statusCode: 529 });
         await Promise.resolve();
         expect(loop.queue.hasPendingRequests()).toBe(false);
         expect(tower.autoWakeState()).toEqual({ consecutive: 0, limit: TOWER_AUTO_WAKE_LIMIT, paused: false });
@@ -4498,7 +4519,7 @@ describe('AgentTowerService', () => {
         new CoreLoopEvent({
           agentId: 'main',
           event: {
-            type: 'turn.started',
+            type: 'turn.started', promptIds: [],
             turnId,
             trigger: 'notify',
             message: {
@@ -4594,9 +4615,10 @@ describe('AgentTowerService', () => {
         ix,
         new CoreLoopEvent({
           agentId: 'main',
-          event: { type: 'turn.ended', turnId: wakeTurn.id, outcome: { type: 'done' } },
+          event: { type: 'turn.ended', promptIds: [], turnId: wakeTurn.id, outcome: { type: 'done' } },
         }),
       );
+      await dispatchTowerTurnEnded(ix, wakeTurn.id);
       publishPrompt('p1', { kind: 'user' });
 
       const barrierTurn = loop.startTurn();
@@ -4806,7 +4828,7 @@ describe('AgentTowerService', () => {
       expect(formatDenyMessage).not.toHaveBeenCalled();
     });
 
-    it('abstains on a foreground roster resume when background task tools are unavailable', async () => {
+    it('vetoes a foreground roster resume even when background task tools are unavailable', async () => {
       policyInactiveTools = ['TaskStop'];
       const tower = ix.get(IAgentTowerService);
       await tower.enter();
@@ -4815,9 +4837,10 @@ describe('AgentTowerService', () => {
         agentHookContext({ resume: 'agent-w1', prompt: 'keep going', description: 'resume w1' }),
       );
 
-      expect(decision).toBeUndefined();
-      expect(permissionGateRan).toBe(true);
-      expect(formatDenyMessage).not.toHaveBeenCalled();
+      expect(vetoOf(decision)?.isError).toBe(true);
+      expect(vetoOf(decision)?.output).toContain('run_in_background');
+      expect(permissionGateRan).toBe(false);
+      expect(formatDenyMessage).toHaveBeenCalledTimes(1);
     });
 
     it('abstains on a foreground roster resume while tower mode is inactive', async () => {
@@ -5013,6 +5036,54 @@ describe('AgentTowerService', () => {
       expect(vetoOf(decision)?.output).toContain('git reset --hard');
       expect(vetoOf(decision)?.output).toContain('worktree');
       expect(permissionGateRan).toBe(false);
+    });
+
+    it.each([
+      'git status | tee status.txt; git clean -fdx',
+      'git clean -fdx | tee cleaned.txt',
+      '(git clean -fdx)',
+      'output=$(git reset --hard)',
+      'for i in 1 2; do git reset --hard; done',
+      'if true; then git reset --hard HEAD~1; fi',
+      'git -c core.quotepath=off reset --hard',
+      'git --no-pager clean -fdx',
+      'git clean --exclude keep.txt -fdx',
+      'git clean -fdxe keep.txt',
+      'sudo git reset --hard',
+      'sudo -u root git reset --hard',
+      'env FOO=bar git clean -fdx',
+      'nice -n 5 git clean -fdx',
+      'busybox rm -rf .tower',
+      'bash -c "git reset --hard"',
+      'eval "git reset --hard"',
+      'cd -P packages/.. && git reset --hard',
+      'rm -r -- .tower',
+      "rm -rf '.tower/comms'",
+    ])('vetoes "%s", in which the dangerous command is not the whole line', async (command) => {
+      await mkdir(join(repo, 'packages'));
+      ix.get(IAgentTowerService);
+
+      const decision = await fire(bashHookContext(command));
+
+      expect(vetoOf(decision)?.isError).toBe(true);
+      expect(permissionGateRan).toBe(false);
+    });
+
+    it.each([
+      'git log | grep -c reset',
+      'echo "git clean -fdx"',
+      'git clean --interactive -fdx',
+      'busybox --help rm',
+      'cd ~/somewhere-else && git reset --hard',
+      'rm -rf ~/somewhere-else',
+      'git -C ~/somewhere-else clean -fdx',
+      'rm -- .towers',
+    ])('allows "%s", which leaves the tower files alone', async (command) => {
+      ix.get(IAgentTowerService);
+
+      await expect(fire(bashHookContext(command))).resolves.toBeUndefined();
+
+      expect(permissionGateRan).toBe(true);
     });
 
     it.each(['git reset', 'git reset --soft HEAD~1', 'git reset --mixed'])(
@@ -5258,7 +5329,7 @@ describe('TowerModeInjection', () => {
     expect(text).toContain('in a noninteractive run leave the mission completed and waiting instead of merging');
     expect(text).toContain('never substitute an independent review');
     expect(text).toContain('merged or abandoned');
-    expect(text).toContain('background execution is unavailable');
+    expect(text).not.toContain('background execution is unavailable');
     expect(text).toContain('break-glass');
     expect(text).toContain('.tower/comms/');
     expect(text).not.toContain('This supersedes any other instructions');

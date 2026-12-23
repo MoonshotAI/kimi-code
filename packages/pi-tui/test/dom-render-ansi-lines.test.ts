@@ -348,6 +348,19 @@ describe("renderElementToAnsiLines", () => {
 		]);
 	});
 
+	it("clips lines of a legacy component inside a view scrolled sideways", () => {
+		const replaced = new AnsiComponentElement(componentOf("0123456789", "012好56789", "abc"));
+		Object.assign(replaced.style, { width: 10, flexShrink: 0 });
+		const view = new ScrollView();
+		Object.assign(view.style, { overflowX: "auto", scrollbarWidth: "none" });
+		view.append(replaced);
+		const document = new TuiDocument({ requestRender: () => {} });
+		document.root.append(view);
+		layoutDocument(document, 6, 4);
+		view.scrollLeft = 4;
+		assert.deepStrictEqual(renderElementToAnsiLines(view, 6), ["456789", " 56789", ""]);
+	});
+
 	it("lets go of the element once nothing else holds it", async () => {
 		setFlagsFromString("--expose-gc");
 		const gc = runInNewContext("gc") as (options: { execution: "async" }) => Promise<void>;
