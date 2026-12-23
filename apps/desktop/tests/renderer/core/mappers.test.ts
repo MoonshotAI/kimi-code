@@ -1,7 +1,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import {
+import { toAppSession, wireEventSessionId,
   toAppAgentState,
   toAppConfig,
   toAppEvent,
@@ -125,6 +125,59 @@ describe('toAppEvent session', () => {
     })).toEqual({
       type: 'hostsChanged',
       hosts: [{ id: 'dev', host: 'dev@example.test', status: 'ready' }],
+    });
+  });
+});
+
+describe('session access and access_changed mappings', () => {
+  it('maps event.session.access_changed to camelCase AppEvent and resolves wireEventSessionId', () => {
+    const wire = {
+      type: 'event.session.access_changed',
+      event_created_at: '2026-12-23T00:00:00.000Z',
+      session_id: 'sess_take',
+      writable: false,
+      reason: 'takeover',
+      holder: {
+        pid: 4321,
+        hostname: 'host',
+        client_identity: 'kimi_code_cli',
+        client_display_name: 'Kimi Code CLI',
+        started_at: 123,
+      },
+    } as never;
+    expect(toAppEvent(wire)).toEqual({
+      type: 'sessionAccessChanged',
+      sessionId: 'sess_take',
+      writable: false,
+      reason: 'takeover',
+      holder: {
+        pid: 4321,
+        hostname: 'host',
+        clientIdentity: 'kimi_code_cli',
+        clientDisplayName: 'Kimi Code CLI',
+        startedAt: 123,
+      },
+    });
+    expect(wireEventSessionId(wire)).toBe('sess_take');
+  });
+
+  it('maps wire session_access onto AppSession.sessionAccess', () => {
+    const app = toAppSession({
+      id: 'sess_a',
+      workspace_id: 'ws_1',
+      cwd: '/work/a',
+      title: 't',
+      created_at: '2026-12-23T00:00:00.000Z',
+      updated_at: '2026-12-23T00:00:00.000Z',
+      activity: 'idle',
+      session_access: {
+        writable: false,
+        holder: { pid: 1, hostname: 'h', client_identity: 'kimi_code_desktop', started_at: 5 },
+      },
+    } as never);
+    expect(app.sessionAccess).toEqual({
+      writable: false,
+      holder: { pid: 1, hostname: 'h', clientIdentity: 'kimi_code_desktop', startedAt: 5 },
     });
   });
 });

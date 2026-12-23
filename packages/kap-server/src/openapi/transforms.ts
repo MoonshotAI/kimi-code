@@ -49,6 +49,7 @@ import {
   sessionCancelResponseSchema,
   sessionContinueResponseSchema,
   startBtwSessionResponseSchema,
+  takeoverSessionBodySchema,
   takeoverSessionResponseSchema,
   undoSessionRequestSchema,
   undoSessionResponseSchema,
@@ -141,7 +142,7 @@ const sessionActionDocs: Readonly<
   archive: { response: archiveSessionResponseSchema },
   delete: { response: deleteSessionResponseSchema, body: deleteSessionRequestSchema },
   reload: { response: getSessionResponseSchema },
-  takeover: { response: takeoverSessionResponseSchema },
+  takeover: { response: takeoverSessionResponseSchema, body: takeoverSessionBodySchema },
 };
 
 export function transformOpenApiDocument(

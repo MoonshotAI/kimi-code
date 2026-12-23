@@ -1,4 +1,4 @@
-import { changedLinesOf, PERMISSION_MODE_NAMES, waitOutcome, wantedChanges, wantedOutput, type Actions, type ApprovalExpectation, type ComposerKey, type FileChange, type GitFileStatus, type GoalAction, type GoalState, type SessionBadge, type SwarmMemberStatus, type WaitOutcome, type TaskStatus, type TodoStatus, type ToolExpectation, type ToolStatus, type Verb } from './verbs';
+import { changedLinesOf, PERMISSION_MODE_NAMES, waitOutcome, wantedChanges, wantedOutput, type Actions, type ApprovalExpectation, type ComposerKey, type FileChange, type GitFileStatus, type GoalAction, type GoalState, type SessionBadge, type SessionMode, type SwarmMemberStatus, type WaitOutcome, type TaskStatus, type TodoStatus, type ToolExpectation, type ToolStatus, type Verb } from './verbs';
 
 const LONGEST_QUOTE = 60;
 
@@ -16,6 +16,13 @@ const SESSION_BADGE_WORDS: { readonly [B in SessionBadge]: string } = { unread: 
 const COMPOSER_KEY_WORDS: { readonly [K in ComposerKey]: string } = { left: '左键', right: '右键', up: '上键', down: '下键', backspace: '退格键' };
 
 const GOAL_ACTION_STEPS: { readonly [A in GoalAction]: string } = { pause: '用户暂停目标', resume: '用户恢复目标', cancel: '用户取消目标并确认' };
+
+const MODE_WORDS: { readonly [M in SessionMode]: string } = {
+  auto: quote(PERMISSION_MODE_NAMES.auto),
+  yolo: quote(PERMISSION_MODE_NAMES.yolo),
+  plan: '计划模式',
+  swarm: 'Swarm',
+};
 
 const GOAL_STATE_STEPS: { readonly [S in GoalState]: string } = {
   active: '检查目标在进行中',
@@ -248,6 +255,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   copyFromLinkedPage: (link, button, copied) => `用户点开回复里的本地页面链接${quote(link)}，在页面上按「${button}」，剪贴板里是${quote(copied)}`,
   deleteSiteData: () => '用户在地址栏的站点信息里删除这个站点的数据',
   setPlanMode: (state) => (state === 'on' ? '用户打开计划模式' : '用户关掉计划模式'),
+  expectModes: (modes) => (modes.length === 0 ? '检查底栏没有显示任何模式' : `检查底栏显示的模式依次是${modes.map((mode) => MODE_WORDS[mode]).join('、')}`),
   btw: (question, reply) => `用户用 /btw 问旁路问题${quote(question)}，看到旁路回答${quote(reply)}后回到主对话`,
   startGoal: (objective) => `用户开始一个目标${quote(objective)}`,
   controlGoal: (action) => GOAL_ACTION_STEPS[action],

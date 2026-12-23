@@ -1,6 +1,6 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DaemonKimiWebApi } from '../../../src/renderer/core/api/daemon/client';
-import { DaemonApiError, DaemonNetworkError } from '../../../src/renderer/core/api/errors';
+import { DaemonApiError, DaemonNetworkError, isDaemonTimeoutError } from '../../../src/renderer/core/api/errors';
 
 const identity = {
   clientId: 'web_t',
@@ -18,7 +18,10 @@ function makeApi() {
 
 class FakeXhr {
   static instances: FakeXhr[] = [];
-  upload = { onprogress: null as ((event: { lengthComputable: boolean; loaded: number; total: number }) => void) | null };
+  upload = {
+    onprogress: null as ((event: { lengthComputable: boolean; loaded: number; total: number }) => void) | null,
+    onload: null as (() => void) | null,
+  };
   onload: (() => void) | null = null;
   onerror: (() => void) | null = null;
   ontimeout: (() => void) | null = null;
@@ -225,4 +228,131 @@ describe('bounded media previews', () => {
   await expect(makeApi().uploadFile({ file: new Blob(['video']), onProgress: () => {}, signal: controller.signal }))
     .rejects.toMatchObject({ name: 'AbortError' });
   expect(FakeXhr.instances[0]?.sent).toBe(false);
+});
+
+describe('transfers over a slow connection', () => {
+  const MB = 1_000_000;
+  const META = { code: 0, msg: '', data: { id: 'f_1', name: 'a.mov', media_type: 'video/quicktime', size: 100 }, request_id: 'req_t' };
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  class ManualXhr extends FakeXhr {
+    override send(): void {
+      this.sent = true;
+    }
+    advance(loaded: number, total = 100): void {
+      this.upload.onprogress?.({ lengthComputable: true, loaded, total });
+    }
+    respond(): void {
+      this.responseText = JSON.stringify(META);
+      this.onload?.();
+    }
+  }
+
+  async function pass(ms: number, xhr?: ManualXhr): Promise<void> {
+    await vi.advanceTimersByTimeAsync(ms);
+    if (xhr !== undefined && xhr.timeout > 0 && xhr.timeout <= Date.now()) xhr.ontimeout?.();
+  }
+
+  function startUpload(signal?: AbortSignal) {
+    vi.useFakeTimers({ now: 0 });
+    FakeXhr.instances = [];
+    vi.stubGlobal('XMLHttpRequest', ManualXhr);
+    const upload = makeApi().uploadFile({ file: new Blob(['x']), name: 'a.mov', onProgress: () => {}, signal });
+    void upload.catch(() => undefined);
+    return { upload, xhr: FakeXhr.instances[0] as ManualXhr };
+  }
+
+  it('attaches a file whose upload takes minutes', async () => {
+    const { upload, xhr } = startUpload();
+    for (let loaded = 10; loaded <= 100; loaded += 10) {
+      await pass(20_000, xhr);
+      xhr.advance(loaded * MB, 100 * MB);
+    }
+    xhr.upload.onload?.();
+    await pass(60_000, xhr);
+    xhr.respond();
+
+    await expect(upload).resolves.toMatchObject({ id: 'f_1' });
+  });
+
+  it.each([
+    { stall: 'before any byte is sent', size: 50 * MB, loaded: 0, limit: 30_000 },
+    { stall: 'partway through', size: 50 * MB, loaded: 20 * MB, limit: 30_000 },
+    { stall: 'after the last byte of a screenshot', size: 0.2 * MB, loaded: 0.2 * MB, limit: 40_000 },
+    { stall: 'after the last byte of a video', size: 50 * MB, loaded: 50 * MB, limit: 300_000 },
+  ])('gives up on an upload that stops $stall', async ({ size, loaded, limit }) => {
+    const { upload, xhr } = startUpload();
+    if (loaded > 0) xhr.advance(loaded, size);
+    if (loaded === size) xhr.upload.onload?.();
+    await pass(limit - 1, xhr);
+    expect(xhr.aborted).toBe(false);
+    await pass(1, xhr);
+
+    const error: unknown = await upload.catch((reason: unknown) => reason);
+    expect(error).toMatchObject({ message: 'Timeout calling POST /files', timeoutMs: limit });
+    expect(isDaemonTimeoutError(error)).toBe(true);
+    expect(xhr.aborted).toBe(true);
+  });
+
+  function startDownload(signal?: AbortSignal) {
+    vi.useFakeTimers();
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      const controller = new AbortController();
+      setTimeout(() => { controller.abort(new DOMException('timed out', 'TimeoutError')); }, ms);
+      return controller.signal;
+    });
+    let body!: ReadableStreamDefaultController<Uint8Array>;
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          body = controller;
+        },
+      });
+      init.signal!.addEventListener('abort', () => body.error(init.signal!.reason));
+      return new Response(stream, { headers: { 'content-type': 'video/quicktime' } });
+    }));
+    const download = makeApi().getFileBlob('f_1', { signal });
+    void download.catch(() => undefined);
+    return { download, send: () => body.enqueue(new Uint8Array(10)), finish: () => body.close() };
+  }
+
+  it('downloads a file that takes minutes to arrive', async () => {
+    const { download, send, finish } = startDownload();
+    for (let chunk = 0; chunk < 10; chunk += 1) {
+      await pass(20_000);
+      send();
+    }
+    await pass(20_000);
+    finish();
+
+    const blob = await download;
+    expect(blob.size).toBe(100);
+    expect(blob.type).toBe('video/quicktime');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('gives up on a download that stops partway', async () => {
+    const { download, send } = startDownload();
+    await pass(20_000);
+    send();
+    await pass(30_000);
+
+    const error: unknown = await download.catch((reason: unknown) => reason);
+    expect(isDaemonTimeoutError(error)).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('reports a download the user stopped partway as stopped', async () => {
+    const controller = new AbortController();
+    const { download, send } = startDownload(controller.signal);
+    send();
+    await pass(0);
+    controller.abort();
+
+    await expect(download).rejects.toMatchObject({ name: 'AbortError' });
+  });
 });

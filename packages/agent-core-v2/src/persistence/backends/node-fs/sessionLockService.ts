@@ -8,8 +8,10 @@ import { parseBooleanEnv } from '#/_base/utils/env';
 import { currentProcessLiveness, processStampAlive } from '#/_base/utils/processLiveness';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import {
+  SESSION_LOCK_HANDOFF_SUFFIX,
   SessionLockHolds,
   sessionOccupiedError,
+  type SessionLockHandoff,
   type SessionLockHolder,
 } from '#/persistence/interface/sessionLock';
 
@@ -97,22 +99,41 @@ export class SessionLockService extends SessionLockHolds {
     }
   }
 
-  protected evict(sessionId: string): void {
-    const lockPath = this.lockPath(sessionId);
-    const holder = this.readHolder(lockPath);
-    if (holder === undefined) return;
-    this.log.warn('taking over session lock', { sessionId, holder });
+  override peekHolder(sessionId: string): SessionLockHolder | undefined {
+    if (this.disabled) return undefined;
     try {
-      fs.unlinkSync(lockPath);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      const holder = this.readHolder(this.lockPath(sessionId));
+      if (holder === undefined || !this.alive(holder)) return undefined;
+      if (holder.hostname !== '' && holder.hostname !== this.hostname) return undefined;
+      return holder;
+    } catch {
+      return undefined;
+    }
+  }
+
+  protected override isTokenOnDisk(sessionId: string, token: string): boolean {
+    try {
+      return this.readHolder(this.lockPath(sessionId))?.token === token;
+    } catch {
+      return true;
     }
   }
 
   private claim(lockPath: string, token: string): ClaimOutcome {
     this.ensureLockDir();
     for (let attempt = 0; attempt < 2; attempt++) {
-      if (this.tryPublish(lockPath, this.payload(token))) return { claimed: true };
+      const handoff = this.effectiveHandoff(lockPath);
+      if (handoff !== undefined && handoff.targetPid !== process.pid) {
+        return { claimed: false, holder: this.readHolder(lockPath) };
+      }
+      if (this.tryPublish(lockPath, this.payload(token))) {
+        const after = this.effectiveHandoff(lockPath);
+        if (after !== undefined && after.targetPid !== process.pid) {
+          this.unlinkIfToken(lockPath, token);
+          return { claimed: false, holder: this.readHolder(lockPath) };
+        }
+        return { claimed: true };
+      }
       const current = this.readHolder(lockPath);
       if (
         current !== undefined &&
@@ -124,6 +145,72 @@ export class SessionLockService extends SessionLockHolds {
       this.reclaim(lockPath, token);
     }
     return { claimed: false, holder: this.readHolder(lockPath) };
+  }
+
+  private effectiveHandoff(lockPath: string): SessionLockHandoff | undefined {
+    const filePath = `${lockPath}${SESSION_LOCK_HANDOFF_SUFFIX}`;
+    let raw: string;
+    try {
+      raw = fs.readFileSync(filePath, 'utf8');
+    } catch {
+      return undefined;
+    }
+    let parsed: Partial<SessionLockHandoff>;
+    try {
+      parsed = JSON.parse(raw) as Partial<SessionLockHandoff>;
+    } catch {
+      return undefined;
+    }
+    if (
+      typeof parsed.targetPid !== 'number' ||
+      typeof parsed.requestId !== 'string' ||
+      typeof parsed.expiresAt !== 'number'
+    ) {
+      return undefined;
+    }
+    const handoff: SessionLockHandoff = {
+      targetPid: parsed.targetPid,
+      requestId: parsed.requestId,
+      expiresAt: parsed.expiresAt,
+      ...(typeof parsed.targetStartedAt === 'number' ? { targetStartedAt: parsed.targetStartedAt } : {}),
+      ...(typeof parsed.targetLiveness === 'string' ? { targetLiveness: parsed.targetLiveness } : {}),
+      ...(typeof parsed.hostname === 'string' ? { hostname: parsed.hostname } : {}),
+    };
+    if (Date.now() >= handoff.expiresAt || !this.handoffTargetAlive(handoff)) {
+      this.unlinkHandoffIfSame(filePath, handoff.requestId);
+      return undefined;
+    }
+    return handoff;
+  }
+
+  private handoffTargetAlive(handoff: SessionLockHandoff): boolean {
+    return processStampAlive(
+      {
+        pid: handoff.targetPid,
+        startedAt: handoff.targetStartedAt ?? Date.now(),
+        ...(handoff.targetLiveness === undefined ? {} : { liveness: handoff.targetLiveness }),
+        ...(handoff.hostname === undefined ? {} : { hostname: handoff.hostname }),
+      },
+      this.hostname,
+    );
+  }
+
+  private unlinkHandoffIfSame(filePath: string, requestId: string): void {
+    try {
+      const current = JSON.parse(fs.readFileSync(filePath, 'utf8')) as { requestId?: unknown };
+      if (current.requestId !== requestId) return;
+    } catch {
+      return;
+    }
+    this.unlinkSilent(filePath);
+  }
+
+  private unlinkIfToken(lockPath: string, token: string): void {
+    try {
+      if (this.readHolder(lockPath)?.token === token) this.unlinkSilent(lockPath);
+    } catch {
+      return;
+    }
   }
 
   private watchExit(): void {

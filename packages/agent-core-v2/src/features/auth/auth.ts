@@ -23,7 +23,6 @@ import type {
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import type { Event } from '#/_base/event';
 import { Error2 } from '#/_base/errors/errors';
-import type { TelemetryIdentity } from '#/app/telemetry/context';
 
 import { CONFIG_INVALID_ERROR_CODE } from '#/features/providerCatalog/catalog/errors';
 import type { OAuthRef } from '#/features/providerCatalog/catalog/provider/provider';
@@ -100,7 +99,7 @@ export interface IOAuthService {
   ): Promise<OAuthQuotaResetCardUseResult>;
   resolveTokenProvider(provider: string, oauthRef?: OAuthRef): BearerTokenProvider | undefined;
   getCachedAccessToken(provider: string, oauthRef?: OAuthRef): Promise<string | undefined>;
-  getTelemetryIdentity(provider?: string, waitForResolution?: boolean): Promise<TelemetryIdentity | null>;
+  resolveIdentity(provider?: string, waitForResolution?: boolean): Promise<KimiTokenIdentity | null>;
   getRegion(): KimiRegion;
   getRegionAsync(): Promise<KimiRegion>;
 }

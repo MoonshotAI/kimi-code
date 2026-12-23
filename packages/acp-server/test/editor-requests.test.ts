@@ -139,7 +139,11 @@ test('stops the command in the editor terminal when the user cancels', { timeout
 test('/tasks lists the sub agent that works in the background', { timeout: 30_000 }, async ({ openEditor, model }) => {
   const { openSession } = await openEditor({ config: { defaultPermissionMode: 'yolo' } });
   const session = await openSession();
-  model.script(agent({ description: 'Survey the packages', prompt: 'Look around.', run_in_background: true }), say('Started.'));
+  model.script(
+    agent({ description: 'Survey the packages', prompt: 'Look around.', run_in_background: true }),
+    say('Started.'),
+    say('Survey finished.'),
+  );
   model.route('survey', (request) => request.texts('user').some((text) => text.includes('Look around.'))).script(held('survey', say('Surveyed.')));
   await session.prompt('Survey in the background.');
   await model.hold('survey').reached();
@@ -147,6 +151,6 @@ test('/tasks lists the sub agent that works in the background', { timeout: 30_00
   await session.prompt('/tasks');
 
   expect(session.shownTexts().at(-1)).toMatch(/^Background tasks \(1\):\n- \S+: Survey the packages \(running\)$/);
-  session.cancel();
   model.hold('survey').release();
+  await vi.waitFor(() => expect(session.shownTexts().join('')).toContain('Survey finished.'), { timeout: 10_000 });
 });

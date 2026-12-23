@@ -900,6 +900,29 @@ describe('KimiTUI resume message replay', () => {
     expect(driver.sessionEventHandler.backgroundTaskTranscriptedTerminal.has('bash-bg1')).toBe(true);
   });
 
+  it('shows the modes, running tasks and added folders of a resumed conversation', async () => {
+    const driver = await makeDriver(makeSession([]));
+    const resumed = makeSession([], {
+      permission: { mode: 'auto', rules: [] },
+      plan: { id: 'plan-1', path: '/plans/plan-1.md', content: '' },
+      swarmMode: true,
+      background: [
+        backgroundTask('agent-bg1', 'Review long-running work'),
+        backgroundTask('bash-bg1', 'Build package'),
+        backgroundTask('bash-bg2', 'Install packages', 'completed'),
+      ],
+    });
+    Object.assign(resumed, { summary: { title: null, additionalDirs: ['/tmp/shared'] } });
+
+    await driver.switchToSession(resumed, 'Resumed session (ses-replay).');
+
+    const footer = stripAnsi(driver.state.footer.render(120).join('\n'));
+    expect(footer).toContain('Never Ask plan swarm');
+    expect(footer).toContain('[1 task running]');
+    expect(footer).toContain('[1 agent running]');
+    expect(driver.state.appState.additionalDirs).toEqual(['/tmp/shared']);
+  });
+
   it('matches completed resumed background agents by agent id when task id differs', async () => {
     const driver = await replayIntoDriver([], {
       background: [
@@ -1737,6 +1760,24 @@ describe('KimiTUI resume message replay', () => {
     expect(transcript).toContain('Ask When Needed mode: OFF');
     expect(transcript).toContain('Approved for session: run command');
     expect(transcript).toContain('Plan mode: OFF');
+  });
+
+  it.each([
+    [{ decision: 'rejected', feedback: 'keep the old files' }, 'Rejected: delete files — "keep the old files"'],
+    [{ decision: 'cancelled' }, 'Cancelled: delete files'],
+  ] as const)('shows an operation the user did not allow as %o', async (result, shown) => {
+    const driver = await replayIntoDriver([
+      {
+        time: REPLAY_TIME,
+        type: 'approval_result',
+        record: { turnId: 0, toolCallId: 'call_bash', action: 'delete files', toolName: 'Bash', result },
+      },
+    ]);
+
+    const transcript = stripAnsi(driver.state.transcriptContainer.render(120).join('\n'));
+
+    expect(transcript).toContain(shown);
+    expect(transcript).not.toContain('Approved');
   });
 
   it('keeps only the final approved plan card after rejected plan reviews', async () => {
