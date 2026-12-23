@@ -84,6 +84,8 @@ import { ModelSelectorComponent } from '#/tui/components/dialogs/model-selector'
 import { ModelSwitchConfirmDialogComponent } from '#/tui/components/dialogs/model-switch-confirm-dialog';
 import { TabbedModelSelectorComponent } from '#/tui/components/dialogs/tabbed-model-selector';
 import { PermissionSelectorComponent } from '#/tui/components/dialogs/permission-selector';
+import { ProviderManagerComponent } from '#/tui/components/dialogs/provider-manager';
+import { SettingsSelectorComponent } from '#/tui/components/dialogs/settings-selector';
 import { UndoSelectorComponent } from '#/tui/components/dialogs/undo-selector';
 import {
   PluginInstallTrustConfirmComponent,
@@ -2789,6 +2791,9 @@ describe('KimiTUI message flow', () => {
 
     driver.handleUserInput('/settings');
 
+    await vi.waitFor(() => {
+      expect(driver.state.editorContainer.children[0]).toBeInstanceOf(SettingsSelectorComponent);
+    });
     expect(harness.createSession).not.toHaveBeenCalled();
     expect(driver.state.appState.sessionId).toBe('');
   });
@@ -14350,6 +14355,62 @@ max_context_size = 262144
       expect(output).toContain('Context window');
       expect(output).toContain('25%');
     });
+  });
+
+  it('opens the provider manager on /provider', async () => {
+    const { driver } = await makeDriver();
+
+    driver.handleUserInput('/provider');
+
+    await vi.waitFor(() => {
+      expect(driver.state.editorContainer.children[0]).toBeInstanceOf(ProviderManagerComponent);
+    });
+  });
+
+  it('renders /usage with the tokens of the session and how full the context window is', async () => {
+    const session = makeSession({
+      getStatus: vi.fn(async () => ({
+        model: 'k2',
+        thinkingEffort: 'high',
+        permission: 'auto',
+        planMode: false,
+        contextTokens: 25,
+        maxContextTokens: 100,
+        contextUsage: 0.25,
+      })),
+      getUsage: vi.fn(async () => ({
+        byModel: { k2: { inputOther: 1200, inputCacheRead: 300, inputCacheCreation: 0, output: 450 } },
+      })),
+    });
+    const { driver } = await makeDriver(session);
+
+    driver.handleUserInput('/usage');
+
+    await vi.waitFor(() => {
+      const output = stripSgr(renderTranscript(driver));
+      expect(output).toContain(' Usage ');
+      expect(output).toMatch(/k2\s+input 1\.5k\s+output 450/);
+      expect(output).toContain('Context window');
+      expect(output).toContain('25%');
+    });
+  });
+
+  it('leaves the terminal on /web and hands the session over to a new server', async () => {
+    const { driver } = await makeDriver();
+    const leaving = driver as unknown as {
+      stopUiForExit(): void;
+      onExit?: (exitCode?: number) => Promise<void>;
+      exitForegroundTask?: (exitCode: number) => Promise<void>;
+    };
+    vi.spyOn(leaving, 'stopUiForExit').mockImplementation(() => {});
+    leaving.onExit = vi.fn(async () => {});
+
+    driver.handleUserInput('/web');
+
+    await vi.waitFor(() => {
+      expect(leaving.onExit).toHaveBeenCalledOnce();
+    });
+    expect(leaving.exitForegroundTask).toBeTypeOf('function');
   });
 
   it('renders /status with the remote session working directory', async () => {
