@@ -246,9 +246,9 @@ export function renderRuntimeToolChangeReminder(
   if (unavailable.length > 0) {
     sections.push(
       `<tools_unavailable>\n${unavailable.join('\n')}\n</tools_unavailable>\n\n` +
-        'The tools listed as unavailable were added after this session started. They are not part ' +
-        'of this request, so do not call them. If the task needs one of them, tell the user that ' +
-        'it can be used in a new session.',
+        'The tools listed as unavailable were added after this session started. Their definitions ' +
+        'are not part of this request, so do not call them yourself. A new session, or a subagent ' +
+        'started from now on, may have them.',
     );
   }
   if (removed.length > 0) sections.push(`<tools_removed>\n${removed.join('\n')}\n</tools_removed>`);
