@@ -10,7 +10,15 @@ import type {
   ToolCallLocation,
 } from '@agentclientprotocol/sdk';
 import { RequestError } from '@agentclientprotocol/sdk';
-import { onCoreLoopEvent, toKimiErrorPayload, turnOutcomeReason, type ContextMessage, type IEventBus, type ISessionMediaStore } from '@moonshot-ai/agent-core-v2';
+import {
+  onCoreLoopEvent,
+  toKimiErrorPayload,
+  turnOutcomeReason,
+  type ContextMessage,
+  type IAgentGoalService,
+  type IEventBus,
+  type ISessionMediaStore,
+} from '@moonshot-ai/agent-core-v2';
 import type { TurnEndedPayload } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import type { LoopEmitted } from '@moonshot-ai/core/loop/index';
 import { toCoreMessage } from '@moonshot-ai/agent-core-v2/human/message';
@@ -94,6 +102,11 @@ function isAgentStartedOrigin(origin: unknown): boolean {
   return typeof origin.kind === 'string' && AGENT_STARTED_ORIGIN_KINDS.has(origin.kind);
 }
 
+function isGoalContinuationOrigin(origin: unknown): boolean {
+  if (typeof origin !== 'object' || origin === null || !('kind' in origin) || !('name' in origin)) return false;
+  return origin.kind === 'system_trigger' && origin.name === 'goal_continuation';
+}
+
 export function mapPromptLaunchError(error: unknown, sessionId: string): RequestError {
   const code = (error as { readonly code?: unknown } | null | undefined)?.code;
   const message = error instanceof Error ? error.message : String(error);
@@ -174,7 +187,12 @@ export class AcpSession {
   private modeChangesInFlight = 0;
   private skills: readonly SkillSummary[] = [];
   private driver: TurnDriver | undefined;
+  private launchingTurn: boolean | undefined;
+  private pendingAutonomousInterrupt: Promise<void> | undefined;
   private readonly agentStartedTurnIds = new Set<number>();
+  private goalContinuationTurnIds: Set<number> | undefined;
+  private cancellingAgentTurnIds: Set<number> | undefined;
+  private cancellingTurnWaiters: Set<() => void> | undefined;
   private readonly pendingPromptAborts = new Set<{ aborted: boolean }>();
   private readonly subscriptions: IDisposable[] = [];
   private readonly streamAttempts = new Map<string, number>();
@@ -201,6 +219,7 @@ export class AcpSession {
       | ReadonlyArray<AvailableCommand>
       | HostSlashCommandsSnapshot = [],
     private readonly notices = false,
+    private readonly resolveGoalService?: (sessionId: string) => IAgentGoalService | undefined,
   ) {
     this.klient = klient;
     this.session = klient.session(sessionId);
@@ -232,7 +251,12 @@ export class AcpSession {
           this.attachSteeredTurn(driver, turnId, promptId);
           return;
         }
-        if (isAgentStartedOrigin(origin)) this.agentStartedTurnIds.add(turnId);
+        if (isAgentStartedOrigin(origin)) {
+          this.agentStartedTurnIds.add(turnId);
+          if (isGoalContinuationOrigin(origin)) {
+            (this.goalContinuationTurnIds ??= new Set()).add(turnId);
+          }
+        }
       }),
       events.on('turn.step.retrying', (event) => {
         this.dispatchTurnEvent(event.turnId, () => {
@@ -389,12 +413,19 @@ export class AcpSession {
   }
 
   dispose(): void {
-    this.cancel();
     const driver = this.driver;
-    if (driver !== undefined) {
+    if (driver !== undefined && !driver.settled) {
+      this.cancel();
       this.settleDriver(driver, () => {
         driver.resolve({ stopReason: 'cancelled' });
       });
+    } else {
+      for (const pending of this.pendingPromptAborts) {
+        pending.aborted = true;
+      }
+      for (const notify of this.cancellingTurnWaiters ?? []) {
+        notify();
+      }
     }
     this.interactionBridge.dispose();
     this.liveOutput.dispose();
@@ -577,10 +608,20 @@ export class AcpSession {
   }
 
   private driveSkillActivation(skillName: string, args: string): Promise<PromptResponse> {
-    this.assertNoActiveTurn();
-    const promptId = randomUUID();
-    return this.driveLaunch(promptId, () =>
-      this.agent.activateSkill({ name: skillName, ...(args.length > 0 ? { args } : {}), promptId }),
+    this.assertCanStartClientTurn();
+    const needsInterrupt = this.hasActiveGoal();
+    const hasCancellingTurn = (this.cancellingAgentTurnIds?.size ?? 0) > 0;
+    const launch = (): Promise<PromptResponse> => {
+      const promptId = randomUUID();
+      return this.driveLaunch(promptId, () =>
+        this.agent.activateSkill({ name: skillName, ...(args.length > 0 ? { args } : {}), promptId }),
+      );
+    };
+    if (!needsInterrupt && this.pendingAutonomousInterrupt === undefined && !hasCancellingTurn) {
+      return launch();
+    }
+    return this.settleAutonomousHandoff(needsInterrupt, this.resolveGoalService !== undefined).then((handoff) =>
+      handoff === 'cancelled' ? { stopReason: 'cancelled' } : launch(),
     );
   }
 
@@ -627,8 +668,51 @@ export class AcpSession {
     return buildAcpSkillSlashCommands(this.skills).commandMap;
   }
 
-  private assertNoActiveTurn(): void {
-    if (this.agentStartedTurnIds.size > 0 || (this.driver !== undefined && !this.driver.settled)) {
+  private clearAgentStartedTurn(turnId: number): boolean {
+    const removed = this.agentStartedTurnIds.delete(turnId);
+    this.goalContinuationTurnIds?.delete(turnId);
+    if (this.cancellingAgentTurnIds?.delete(turnId) === true && this.cancellingAgentTurnIds.size === 0) {
+      for (const notify of this.cancellingTurnWaiters ?? []) {
+        notify();
+      }
+    }
+    return removed;
+  }
+
+  private hasActiveGoal(): boolean {
+    return (
+      (this.goalContinuationTurnIds?.size ?? 0) > 0 ||
+      this.resolveGoalService?.(this.sessionId)?.getGoal().goal?.status === 'active'
+    );
+  }
+
+  private hasBlockingAgentTurn(): boolean {
+    for (const turnId of this.agentStartedTurnIds) {
+      if (
+        this.goalContinuationTurnIds?.has(turnId) !== true &&
+        this.cancellingAgentTurnIds?.has(turnId) !== true
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private hasUncancelledAgentTurn(): boolean {
+    for (const turnId of this.agentStartedTurnIds) {
+      if (this.cancellingAgentTurnIds?.has(turnId) !== true) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private assertCanStartClientTurn(): void {
+    if (
+      this.launchingTurn === true ||
+      (this.driver !== undefined && !this.driver.settled) ||
+      this.hasBlockingAgentTurn()
+    ) {
       throw RequestError.invalidRequest(
         { code: TURN_AGENT_BUSY_CODE },
         'another turn is already in progress',
@@ -636,12 +720,115 @@ export class AcpSession {
     }
   }
 
-  private driveTurn(input: readonly ContentPart[]): Promise<PromptResponse> {
-    this.assertNoActiveTurn();
-    const promptId = randomUUID();
-    return this.driveLaunch(promptId, () =>
-      this.agent.prompt({ input, promptId, rejectIfBusy: true }),
+  private triggerAutonomousInterrupt(): Promise<void> {
+    const turnIds = [...this.agentStartedTurnIds];
+    if (turnIds.length > 0) {
+      const cancelling = (this.cancellingAgentTurnIds ??= new Set());
+      for (const turnId of turnIds) {
+        cancelling.add(turnId);
+      }
+    }
+    const run = (this.pendingAutonomousInterrupt ?? Promise.resolve()).then(() =>
+      this.interruptAutonomousWork(turnIds),
     );
+    const tracked = run.finally(() => {
+      if (this.pendingAutonomousInterrupt === tracked) {
+        this.pendingAutonomousInterrupt = undefined;
+      }
+    });
+    this.pendingAutonomousInterrupt = tracked;
+    return tracked;
+  }
+
+  private async interruptAutonomousWork(initialTurnIds: readonly number[]): Promise<void> {
+    const turnIds = new Set<number>([...initialTurnIds, ...this.agentStartedTurnIds]);
+    if (turnIds.size > 0) {
+      const cancelling = (this.cancellingAgentTurnIds ??= new Set());
+      for (const turnId of turnIds) {
+        cancelling.add(turnId);
+      }
+    }
+    await Promise.all(
+      [...turnIds].map((turnId) =>
+        this.agent.cancel({ turnId }).catch((error: unknown) => {
+          log.warn('acp: cancel failed', {
+            sessionId: this.sessionId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }),
+      ),
+    );
+    const goalService = this.resolveGoalService?.(this.sessionId);
+    if (goalService?.getGoal().goal?.status === 'active') {
+      try {
+        await goalService.pauseOnInterrupt({ reason: 'Paused after interruption' });
+      } catch (error) {
+        log.warn('acp: goal pause on interrupt failed', {
+          sessionId: this.sessionId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+  }
+
+  private waitForCancellingAgentTurns(pending: { readonly aborted: boolean }): Promise<void> {
+    if (pending.aborted || (this.cancellingAgentTurnIds?.size ?? 0) === 0) {
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => {
+      const waiters = (this.cancellingTurnWaiters ??= new Set());
+      const check = (): void => {
+        if (!pending.aborted && (this.cancellingAgentTurnIds?.size ?? 0) > 0) return;
+        waiters.delete(check);
+        resolve();
+      };
+      waiters.add(check);
+      check();
+    });
+  }
+
+  private async settleAutonomousHandoff(
+    needsInterrupt: boolean,
+    waitForTurnDrain: boolean,
+  ): Promise<'queued' | 'cancelled'> {
+    const pending = { aborted: false };
+    this.pendingPromptAborts.add(pending);
+    this.launchingTurn = true;
+    try {
+      if (needsInterrupt) {
+        await this.triggerAutonomousInterrupt();
+      } else if (this.pendingAutonomousInterrupt !== undefined) {
+        await this.pendingAutonomousInterrupt;
+      }
+      if (!pending.aborted && waitForTurnDrain && (this.cancellingAgentTurnIds?.size ?? 0) > 0) {
+        await this.waitForCancellingAgentTurns(pending);
+      }
+    } finally {
+      this.pendingPromptAborts.delete(pending);
+      this.launchingTurn = undefined;
+    }
+    if (pending.aborted) return 'cancelled';
+    this.assertCanStartClientTurn();
+    return 'queued';
+  }
+
+  private driveTurn(input: readonly ContentPart[]): Promise<PromptResponse> {
+    this.assertCanStartClientTurn();
+    const needsInterrupt = this.hasActiveGoal();
+    const hasCancellingTurn = (this.cancellingAgentTurnIds?.size ?? 0) > 0;
+    if (!needsInterrupt && this.pendingAutonomousInterrupt === undefined && !hasCancellingTurn) {
+      const promptId = randomUUID();
+      return this.driveLaunch(promptId, () =>
+        this.agent.prompt({ input, promptId, rejectIfBusy: true }),
+      );
+    }
+    return this.settleAutonomousHandoff(needsInterrupt, false).then((handoff) => {
+      if (handoff === 'cancelled') return { stopReason: 'cancelled' };
+      const promptId = randomUUID();
+      return this.driveLaunch(promptId, () =>
+        this.agent.prompt({ input, promptId }),
+      );
+    });
   }
 
   private driveLaunch(promptId: string, launch: () => Promise<unknown>): Promise<PromptResponse> {
@@ -687,7 +874,7 @@ export class AcpSession {
 
   private handleCoreTurnEnded(event: Extract<LoopEmitted, { type: 'turn.ended' }>, committed: TurnEndedPayload | undefined): void {
     if (committed !== undefined) return;
-    this.agentStartedTurnIds.delete(event.turnId);
+    this.clearAgentStartedTurn(event.turnId);
     const driver = this.driver;
     if (driver === undefined || driver.settled) return;
     const ids = coreEventPromptIds(event);
@@ -725,7 +912,7 @@ export class AcpSession {
 
   private assignDriverTurn(driver: TurnDriver, turnId: number): void {
     driver.pendingSteeredTurnIds.delete(turnId);
-    this.agentStartedTurnIds.delete(turnId);
+    this.clearAgentStartedTurn(turnId);
     driver.awaitingSteer = false;
     driver.deferredEnd = undefined;
     driver.turnId = turnId;
@@ -1002,7 +1189,7 @@ export class AcpSession {
   private onTurnEnded(event: AgentEventPayloads['turn.ended']): void {
     this.terminalsAwaitingCall.length = 0;
     this.driver?.pendingSteeredTurnIds.delete(event.turnId);
-    if (this.agentStartedTurnIds.delete(event.turnId)) {
+    if (this.clearAgentStartedTurn(event.turnId)) {
       void this.emitUsageUpdate();
       return;
     }
@@ -1107,8 +1294,16 @@ export class AcpSession {
     for (const pending of this.pendingPromptAborts) {
       pending.aborted = true;
     }
+    for (const notify of this.cancellingTurnWaiters ?? []) {
+      notify();
+    }
     const driver = this.driver;
-    if (driver === undefined || driver.settled) return;
+    if (driver === undefined || driver.settled) {
+      if (this.agentStartedTurnIds.size > 0 || this.hasActiveGoal()) {
+        void this.triggerAutonomousInterrupt();
+      }
+      return;
+    }
     driver.cancelRequested = true;
     for (const promptId of driver.steeredPromptIds) {
       void this.agent.cancel({ promptId }).catch(() => {});
@@ -1116,7 +1311,7 @@ export class AcpSession {
     const turnIds = new Set<number>(driver.pendingSteeredTurnIds);
     if (driver.turnId !== undefined) turnIds.add(driver.turnId);
     if (turnIds.size === 0) {
-      if (this.agentStartedTurnIds.size > 0 && !driver.awaitingSteer) return;
+      if (this.hasUncancelledAgentTurn() && !driver.awaitingSteer) return;
       void this.agent.cancel({ promptId: driver.promptId }).catch((error) => {
         log.warn('acp: cancel by promptId failed', {
           sessionId: this.sessionId,
