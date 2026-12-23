@@ -79,22 +79,54 @@ export function useOptimisticPrompts() {
     });
   }
 
-  function noteAgentRunning(sid: string): void {
+  function noteAgentRunStarted(sid: string): void {
+    const opener = openerPromptId(mainTurnsOf(sid).findLast((turn) => turn.status === 'running'));
     const queued = new Set((promptStore().queueBySession[sid] ?? []).map((input) => input.promptId));
-    for (const message of promptStore().optimisticMessagesBySession[sid] ?? []) {
+    const next = unechoedOptimisticMessages(sid).find((message) => {
       const promptId = promptIdOf(message);
-      if (promptId === undefined || queued.has(promptId) || isAwaitingServerQueue(message) || hasSeenAgentRun(message)) continue;
+      return promptId !== undefined && !queued.has(promptId) && !isAwaitingServerQueue(message);
+    });
+    if (next === undefined || opener !== undefined) return;
+    promptStore().patchOptimisticMessage(sid, next.id, { 'kimiWeb.agentRan': true });
+  }
+
+  function noteDequeuedPromptsRunning(sid: string): void {
+    for (const message of promptStore().optimisticMessagesBySession[sid] ?? []) {
+      if (message.metadata?.['kimiWeb.dequeued'] !== true || hasSeenAgentRun(message)) continue;
       promptStore().patchOptimisticMessage(sid, message.id, { 'kimiWeb.agentRan': true });
+    }
+  }
+
+  function noteAgentRunRecorded(sid: string, openerId: string | undefined): void {
+    const messages = promptStore().optimisticMessagesBySession[sid] ?? [];
+    const recorded = messages.findIndex((message) => promptIdOf(message) === openerId);
+    for (const [index, message] of messages.entries()) {
+      const ran = index < recorded ? true : undefined;
+      if (index === recorded || message.metadata?.['kimiWeb.agentRan'] === ran) continue;
+      promptStore().patchOptimisticMessage(sid, message.id, { 'kimiWeb.agentRan': ran });
     }
   }
 
   function noteAgentUpdatesMissed(): void {
     for (const [sid, messages] of Object.entries(promptStore().optimisticMessagesBySession)) {
       for (const message of messages) {
-        if (promptIdOf(message) === undefined || hasSeenAgentRun(message)) continue;
-        promptStore().patchOptimisticMessage(sid, message.id, { 'kimiWeb.agentRan': true });
+        promptStore().patchOptimisticMessage(sid, message.id, { 'kimiWeb.updatesMissed': true, 'kimiWeb.agentRan': undefined });
       }
     }
+  }
+
+  function settleMissedPrompts(sid: string): void {
+    const missed = unechoedOptimisticMessages(sid).filter((message) => message.metadata?.['kimiWeb.updatesMissed'] === true);
+    if (missed.length === 0) return;
+    const inFlight = promptStore().inFlightBySession[sid] === true;
+    const busy = mainTurnRunning(sid) || mainCompacting(sid) || promptStore().pendingCompactionBySession[sid] !== undefined;
+    for (const message of missed) {
+      promptStore().patchOptimisticMessage(sid, message.id, {
+        'kimiWeb.updatesMissed': undefined,
+        ...(inFlight || busy ? {} : { 'kimiWeb.agentRan': true }),
+      });
+    }
+    pruneSettledOptimisticPrompts(sid);
   }
 
   function pruneSettledOptimisticPrompts(sid: string): void {
@@ -145,8 +177,11 @@ export function useOptimisticPrompts() {
     unechoedOptimisticMessages,
     pruneEchoedPrompts,
     pendingTranscriptOptimisticMessages,
-    noteAgentRunning,
+    noteAgentRunStarted,
+    noteDequeuedPromptsRunning,
+    noteAgentRunRecorded,
     noteAgentUpdatesMissed,
+    settleMissedPrompts,
     pruneSettledOptimisticPrompts,
     keepQueuedOptimisticPrompts,
     mainPromptIdToAbort,

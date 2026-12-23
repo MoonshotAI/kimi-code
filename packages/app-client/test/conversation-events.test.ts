@@ -803,6 +803,125 @@ describe('conversation events in the client', () => {
     expect(userTexts()).toEqual(['build', 'hello']);
   });
 
+  it('keeps a message sent just before the connection drops on screen until the conversation comes back', async () => {
+    const h = await boot();
+    const userTexts = () => h.client.turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text);
+    h.connected(true);
+    await expect(h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'hello' }))).resolves.toBe('ok');
+    h.agentStatus('s1', 'running');
+    h.connected(false);
+    h.connected(true);
+    h.agentStatus('s1', 'idle');
+    expect(userTexts()).toEqual(['hello']);
+
+    h.frame('s1', { type: 'turns', turns: [h.header(0, 'completed', 't0', { items: [opener(h.sentPromptId(0), 'hello')] })], has_more: false });
+    expect(userTexts()).toEqual(['hello']);
+    expect(h.client.working.value).toBe(false);
+  });
+
+  it('keeps later messages on screen while notices about the ones before them still arrive', async () => {
+    const h = await boot();
+    const userTexts = () => h.client.turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text);
+    for (const text of ['one', 'two', 'three']) {
+      await expect(h.client.sendPrompt(h.client.createPromptEnvelope({ text }))).resolves.toBe('ok');
+    }
+    expect(userTexts()).toEqual(['one', 'two', 'three']);
+    for (const [ordinal, id] of ['one', 'two', 'three'].entries()) {
+      h.startTurn('s1', ordinal, h.sentPromptId(ordinal), id);
+      h.endTurn('s1', ordinal);
+      expect(userTexts()).toEqual(['one', 'two', 'three']);
+    }
+    await vi.waitFor(() => expect(h.client.working.value).toBe(false));
+  });
+
+  it('keeps the later message on screen when the one before it ends without being recorded', async () => {
+    const h = await boot();
+    const userTexts = () => h.client.turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text);
+    for (const text of ['one', 'two']) {
+      await expect(h.client.sendPrompt(h.client.createPromptEnvelope({ text }))).resolves.toBe('ok');
+    }
+    expect(userTexts()).toEqual(['one', 'two']);
+    h.agentStatus('s1', 'running');
+    h.agentStatus('s1', 'idle');
+    expect(userTexts()).toEqual(['two']);
+    h.agentStatus('s1', 'running');
+    h.agentStatus('s1', 'idle');
+    expect(userTexts()).toEqual([]);
+    expect(h.client.working.value).toBe(false);
+  });
+
+  it('drops a sent message whose end never arrived once the message after it has been answered', async () => {
+    const h = await boot();
+    for (const text of ['lost', 'next']) {
+      await expect(h.client.sendPrompt(h.client.createPromptEnvelope({ text }))).resolves.toBe('ok');
+    }
+    h.startTurn('s1', 0, h.sentPromptId(1), 'next');
+    h.endTurn('s1', 0);
+    expect(h.client.turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text)).toEqual(['next']);
+    await vi.waitFor(() => expect(h.client.working.value).toBe(false));
+  });
+
+  it('keeps a sent message on screen while a message from another tab runs before it', async () => {
+    const h = await boot();
+    const userTexts = () => h.client.turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text);
+    await expect(h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'mine' }))).resolves.toBe('ok');
+    h.startTurn('s1', 0, 'other-tab', 'theirs');
+    h.agentStatus('s1', 'running', { planMode: true });
+    h.endTurn('s1', 0);
+    expect(userTexts()).toEqual(['theirs', 'mine']);
+    h.startTurn('s1', 1, h.sentPromptId(0), 'mine');
+    h.endTurn('s1', 1);
+    expect(userTexts()).toEqual(['theirs', 'mine']);
+    await vi.waitFor(() => expect(h.client.working.value).toBe(false));
+  });
+
+  it('drops a sent message still running when the connection came back once it ends without being recorded', async () => {
+    const h = await boot();
+    h.connected(true);
+    await expect(h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'hello' }))).resolves.toBe('ok');
+    h.connected(false);
+    h.connected(true);
+    h.agentStatus('s1', 'running');
+    h.frame('s1', { type: 'turns', turns: [], has_more: false });
+    expect(h.client.turns.value).toHaveLength(1);
+    h.agentStatus('s1', 'idle');
+    expect(h.client.turns.value).toEqual([]);
+    expect(h.client.working.value).toBe(false);
+  });
+
+  it('keeps a message on screen when the connection drops before the server accepts it', async () => {
+    const h = await boot();
+    const accepted = Promise.withResolvers<void>();
+    h.connected(true);
+    h.submitPrompt.mockImplementationOnce(async (_sid, input) => {
+      await accepted.promise;
+      return { promptId: input.promptId!, userMessageId: input.promptId!, status: 'running', acceptedAs: 'turn' };
+    });
+    const sending = h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'hello' }));
+    await vi.waitFor(() => expect(h.submitPrompt).toHaveBeenCalledTimes(1));
+    h.connected(false);
+    h.connected(true);
+    h.frame('s1', { type: 'turns', turns: [], has_more: false });
+    accepted.resolve();
+    await expect(sending).resolves.toBe('ok');
+    h.agentStatus('s1', 'idle');
+    expect(h.client.turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text)).toEqual(['hello']);
+  });
+
+  it('keeps a queued message on screen after it leaves the queue when only an earlier run has ended', async () => {
+    const h = await boot();
+    h.submitPrompt.mockImplementationOnce(async (_sid, input) => ({
+      promptId: input.promptId!, userMessageId: input.promptId!, status: 'queued', acceptedAs: 'queue',
+    }));
+    await expect(h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'hello' }))).resolves.toBe('queued');
+    h.queue('s1', [{ promptId: h.sentPromptId(0), content: [{ type: 'text', text: 'hello' }], createdAt: AT }]);
+    h.agentStatus('s1', 'running');
+    h.agentStatus('s1', 'idle');
+    h.queue('s1', []);
+    LATE_IDLE['session work'](h);
+    expect(h.client.turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text)).toEqual(['hello']);
+  });
+
   it('drops a sent message the agent dealt with while the connection was down', async () => {
     const h = await boot();
     h.connected(true);
@@ -810,6 +929,7 @@ describe('conversation events in the client', () => {
     h.connected(false);
     h.connected(true);
     h.agentStatus('s1', 'idle');
+    h.frame('s1', { type: 'turns', turns: [], has_more: false });
     expect(h.client.turns.value).toEqual([]);
     expect(h.client.working.value).toBe(false);
   });

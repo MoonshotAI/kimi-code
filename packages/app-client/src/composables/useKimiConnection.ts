@@ -20,7 +20,7 @@ const MAIN_AGENT_ID = 'main';
 function createKimiConnection() {
   const { failConversations } = useConversations();
   const { applyMainAgentState, applyMainAgentUsage } = useMainAgentState();
-  const { noteAgentRunning, pruneSettledOptimisticPrompts } = useOptimisticPrompts();
+  const { noteAgentRunStarted, noteDequeuedPromptsRunning, pruneSettledOptimisticPrompts } = useOptimisticPrompts();
   const { observeMainCompaction } = useMainTurnLifecycle();
   const { showDebugContext } = useDebugContextOverlay();
 
@@ -72,7 +72,7 @@ function createKimiConnection() {
           promptStore().settleContinueTurnStart(sessionId);
           applyMainAgentState(sessionId, applied);
           observeMainCompaction(sessionId);
-          if (state.status === 'running') noteAgentRunning(sessionId);
+          if (state.status === 'running') noteAgentRunStarted(sessionId);
           if (state.status === 'idle') {
             pruneSettledOptimisticPrompts(sessionId);
             const { resumeQueueIfIdle } = usePromptPipeline();
@@ -92,7 +92,7 @@ function createKimiConnection() {
         onAgentQueue: (sessionId, agentId, inputs, canceledPromptIds) => {
           if (agentId !== MAIN_AGENT_ID) return;
           promptStore().setQueue(sessionId, inputs, canceledPromptIds);
-          if (agentStatesStore().stateOf(sessionId, MAIN_AGENT_ID)?.status === 'running') noteAgentRunning(sessionId);
+          if (agentStatesStore().stateOf(sessionId, MAIN_AGENT_ID)?.status === 'running') noteDequeuedPromptsRunning(sessionId);
         },
         onTaskOutput: taskOutputStream.receive,
         onTaskOutputFailed: taskOutputStream.fail,
