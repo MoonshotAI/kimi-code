@@ -379,6 +379,52 @@ describe('KimiTUI signal handlers', () => {
       await stopping;
     });
 
+    it('keeps swallowing dead-terminal write errors while the exit hook flushes', async () => {
+      const eio = Object.assign(new Error('write EIO'), { code: 'EIO' });
+      const epipe = Object.assign(new Error('write EPIPE'), { code: 'EPIPE' });
+      tui.onExit = vi.fn(async () => {
+        await Promise.resolve();
+        process.stdout.emit('error', eio);
+        process.stderr.emit('error', epipe);
+      });
+
+      const stopping = tui.stop();
+      finishClose();
+
+      await expect(stopping).resolves.toBeUndefined();
+      expect(tui.onExit).toHaveBeenCalledOnce();
+      expect(exitSpy).not.toHaveBeenCalled();
+    });
+
+    it('keeps swallowing dead-terminal write errors after a forced quit hands off to the exit hook', async () => {
+      const inputListeners: Array<(data: string) => unknown> = [];
+      vi.spyOn(driver.state.ui, 'addInputListener').mockImplementation((listener) => {
+        inputListeners.push(listener);
+        return () => {};
+      });
+      const eio = Object.assign(new Error('write EIO'), { code: 'EIO' });
+      let exitHook: Promise<void> | undefined;
+      tui.onExit = vi.fn((code?: number) => {
+        exitHook = (async () => {
+          await Promise.resolve();
+          process.stdout.emit('error', eio);
+        })();
+        return code === 130 ? exitHook : Promise.resolve();
+      });
+      const stopping = tui.stop();
+      await vi.waitFor(() => {
+        expect(closeHarness).toHaveBeenCalledOnce();
+      });
+
+      inputListeners.at(-1)?.('\u0003');
+
+      expect(tui.onExit).toHaveBeenCalledWith(130);
+      await expect(exitHook).resolves.toBeUndefined();
+      expect(exitSpy).not.toHaveBeenCalled();
+      finishClose();
+      await stopping;
+    });
+
     it('drops its handlers once stop() finishes', async () => {
       const stopping = tui.stop();
       finishClose();
