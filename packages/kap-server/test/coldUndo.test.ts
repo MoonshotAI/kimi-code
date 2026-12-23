@@ -40,6 +40,9 @@ it('retracts only the late tool result in a surviving cold turn for normal and d
         role: 'user', origin, content: [{ type: 'text', text: `question ${turnId}` }],
       } }));
       if (turnId === 1) {
+        await dispatcher.dispatch(new ContextAppendMessage({ agentId, message: {
+          role: 'user', origin: { kind: 'injection', variant: 'plan_mode' }, content: [{ type: 'text', text: 'reminder' }],
+        } }));
         await dispatcher.dispatch(new ContextAppendLoopEvent({ agentId, event: {
           type: 'tool.call', turnId: '1', step: 1, stepUuid: 's1', toolCallId: 'call', name: 'Read', args: {},
         } }));

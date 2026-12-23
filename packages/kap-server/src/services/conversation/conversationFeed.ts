@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import {
   CompactionCancelled,
   Error2,
@@ -91,6 +93,17 @@ interface FlushTarget {
   readonly owner: boolean;
 }
 
+type ColdItem = Pick<DebugConversationItem, 'item_id' | 'type'> & {
+  digest: string;
+  debug?: ConversationItem['debug'];
+};
+
+type ColdTurn = ConversationTurnHeader & { items: ColdItem[] };
+
+function itemDigest(item: DebugConversationItem): string {
+  return createHash('sha256').update(canonicalJson({ ...item, debug: undefined })!).digest('base64');
+}
+
 interface LiveItem {
   readonly turnId: string;
   readonly stepId: string;
@@ -120,6 +133,7 @@ export class ConversationFeed implements IDisposable {
   private sent: readonly ConversationTurn[] = [];
   private sentDebug: readonly DebugConversationTurn[] = [];
   private sentSnapshot: ModelContextSnapshot = {};
+  private readonly sentCold = new Map<string, ColdTurn>();
   private debugView: { readonly state: ConversationState; readonly turns: readonly DebugConversationTurn[] } | undefined;
   private readonly debugTurnCache = new WeakMap<ConversationTurn, { readonly entries: readonly ModelContextEntry[] | undefined; readonly turn: DebugConversationTurn }>();
   private started = false;
@@ -161,6 +175,16 @@ export class ConversationFeed implements IDisposable {
       if (!current() || !result) return;
       this.flushPending();
       if (!current()) return;
+      for (const turn of this.sentDebug) {
+        if (!result.window.hasCold(turn.turn_id)) continue;
+        this.sentCold.set(turn.turn_id, {
+          ...headerOf(turn),
+          items: turn.items.map(item => ({
+            item_id: item.item_id, type: item.type, digest: itemDigest(item),
+            debug: item.type === 'model_context' ? undefined : item.debug,
+          })),
+        });
+      }
       this.window = result.window;
       this.sealedState = this.state = result.hot;
       this.sent = this.state.turns;
@@ -401,6 +425,7 @@ export class ConversationFeed implements IDisposable {
       if (record) applyConversationRecord(state, record);
     }
     const restored = settleOrphanTurns(state, this.runningWork());
+    this.sentCold.clear();
     this.sent = restored.turns;
     this.sentDebug = this.debugTurnsOf(restored);
     this.window?.invalidate();
@@ -426,6 +451,7 @@ export class ConversationFeed implements IDisposable {
     }
     this.state = settleOrphanTurns(kept ?? replayed, this.runningWork());
     if (this.started) this.flush(previous);
+    if (previous) this.sentCold.clear();
     this.firstReplay?.(ok);
     this.firstReplay = undefined;
   }
@@ -488,8 +514,7 @@ export class ConversationFeed implements IDisposable {
     }
     const previousById = new Map(previous.map((turn) => [turn.turn_id, turn]));
     for (const turn of next) {
-      if (history?.hasCold(turn.turn_id)) continue;
-      const before = previousById.get(turn.turn_id);
+      const before = previousById.get(turn.turn_id) ?? (history && this.sentCold.get(turn.turn_id));
       if (before !== turn) this.emitTurnChanges(before, turn, target);
     }
   }
@@ -510,7 +535,7 @@ export class ConversationFeed implements IDisposable {
     return turns;
   }
 
-  private emitTurnChanges(before: DebugConversationTurn | undefined, turn: DebugConversationTurn, target: FlushTarget): void {
+  private emitTurnChanges(before: DebugConversationTurn | ColdTurn | undefined, turn: DebugConversationTurn, target: FlushTarget): void {
     const header = headerOf(turn);
     const previous = before === undefined ? undefined : headerOf(before);
     if (previous === undefined || (previous.status === 'ended' && header.status === 'running')) {
@@ -533,8 +558,11 @@ export class ConversationFeed implements IDisposable {
     }
   }
 
-  private emitItemChanges(before: DebugConversationTurn | undefined, turn: DebugConversationTurn, target: FlushTarget): void {
-    const previous = new Map<string, DebugConversationItem>(before?.items.map((item) => [item.item_id, item]));
+  private emitItemChanges(before: DebugConversationTurn | ColdTurn | undefined, turn: DebugConversationTurn, target: FlushTarget): void {
+    const previous = new Map<string, DebugConversationItem | ColdItem>();
+    for (const item of before?.items ?? []) {
+      if (!target.owner || item.type !== 'model_context') previous.set(item.item_id, item);
+    }
     const kept = new Set(turn.items.map((item) => item.item_id));
     for (const itemId of previous.keys()) {
       if (!kept.has(itemId)) target.send({ type: 'item.removed', turn_id: turn.turn_id, item_id: itemId });
@@ -543,7 +571,17 @@ export class ConversationFeed implements IDisposable {
       const old = previous.get(item.item_id);
       if (old === item) continue;
       if (item.type === 'model_context') {
-        if (old === undefined) target.send({ type: 'item.ended', turn_id: turn.turn_id, item });
+        if (!old || ('digest' in old && old.digest !== itemDigest(item))) {
+          target.send({ type: 'item.ended', turn_id: turn.turn_id, item });
+        }
+        continue;
+      }
+      if (old && 'digest' in old) {
+        if (old.digest !== itemDigest(item)) {
+          this.emitItemChange(turn.turn_id, undefined, item, target.send);
+        } else if (!sameJson(old.debug, item.debug)) {
+          target.send({ type: 'item.updated', turn_id: turn.turn_id, item_id: item.item_id, set: { debug: item.debug } });
+        }
         continue;
       }
       const live = target.live.get(item.item_id);
@@ -803,7 +841,7 @@ function isModelContextEvent(event: FeedEvent): event is ModelContextEvent {
   return event.type === 'model_context.snapshot' || (event.type === 'item.ended' && event.item.type === 'model_context');
 }
 
-function headerOf(turn: DebugConversationTurn): ConversationTurnHeader {
+function headerOf(turn: DebugConversationTurn | ColdTurn): ConversationTurnHeader {
   const { items: _items, ...header } = turn;
   return header;
 }
