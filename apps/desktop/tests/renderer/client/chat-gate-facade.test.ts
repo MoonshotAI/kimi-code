@@ -54,7 +54,7 @@ async function freshFacade() {
   vi.resetModules();
   const { initClientApi: initFreshClientApi } = await import('../../../src/renderer/client/client/api');
   initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
-  const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+  const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
   startKimiClient();
   const { authStore } = await import('../../../src/renderer/client/stores/auth');
   const { modelsStore } = await import('../../../src/renderer/client/stores/models');
@@ -62,7 +62,6 @@ async function freshFacade() {
   const { warningsStore } = await import('../../../src/renderer/client/stores/warnings');
   const { DaemonApiError, DaemonNetworkError } = await import('../../../src/renderer/core/api');
   return {
-    client: useKimiWebClient(),
     hooks: await import('../../../src/renderer/client/composables'),
     auth: authStore(),
     models: modelsStore(),
@@ -693,10 +692,10 @@ describe('load — global event socket', () => {
     stubEventConnection();
     mockLoadEndpoints();
 
-    await f.client.load();
+    await f.hooks.useWorkspaceBoot().load();
     expect(clientApiMock.connectEvents).toHaveBeenCalledTimes(1);
 
-    await f.client.load();
+    await f.hooks.useWorkspaceBoot().load();
     expect(clientApiMock.connectEvents).toHaveBeenCalledTimes(1);
   });
 });
@@ -1192,12 +1191,12 @@ describe('send-failure → verdict channel (§2.2)', () => {
 
 describe('the just-opened cold session model window', () => {
   it('suppresses the premature pick-model pill until the first agent frame arrives', async () => {
-    const { client, hooks, models, sessions } = await freshFacade();
+    const { hooks, models, sessions } = await freshFacade();
     stubEventConnection();
     models.setModels([MODEL]);
     sessions.setSessions([session('s1', '')]);
 
-    void client.selectSession('s1');
+    void hooks.useSessionSelection().selectSession('s1');
     await vi.waitFor(() => expect(eventHandlers).toBeDefined());
     expect(hooks.useChatGate().chatGateVerdict.value).toBe('ok');
 
@@ -1206,13 +1205,13 @@ describe('the just-opened cold session model window', () => {
   });
 
   it('ensureChatReady waits for the first agent frame before judging the resolution chain', async () => {
-    const { client, hooks, models, sessions } = await freshFacade();
+    const { hooks, models, sessions } = await freshFacade();
     stubEventConnection();
     clientApiMock.getAuth = vi.fn();
     models.setModels([MODEL]);
     sessions.setSessions([session('s1', '')]);
 
-    void client.selectSession('s1');
+    void hooks.useSessionSelection().selectSession('s1');
     await vi.waitFor(() => expect(eventHandlers).toBeDefined());
     let settled = false;
     const gate = hooks.useChatGate().ensureChatReady().then((v) => {
@@ -1228,13 +1227,13 @@ describe('the just-opened cold session model window', () => {
   });
 
   it('a draft-screen model pick does not leak into an existing session without a model', async () => {
-    const { client, hooks, models, sessions } = await freshFacade();
+    const { hooks, models, sessions } = await freshFacade();
     stubEventConnection();
     models.setModels([MODEL]);
     models.setDraftModel('openai/gpt-4o');
     sessions.setSessions([session('s1', '')]);
 
-    void client.selectSession('s1');
+    void hooks.useSessionSelection().selectSession('s1');
     await vi.waitFor(() => expect(eventHandlers).toBeDefined());
     emitMainAgentState('s1');
     await vi.waitFor(() => expect(hooks.useChatGate().chatGateVerdict.value).toBe('pick-model'));
@@ -1308,7 +1307,7 @@ describe('the just-opened cold session model window', () => {
     stubEventConnection();
     f.models.setModels([MODEL]);
     f.sessions.setSessions([session('s1', ''), session('s2', '')]);
-    void f.client.selectSession('s1');
+    void f.hooks.useSessionSelection().selectSession('s1');
     await vi.waitFor(() => expect(eventHandlers).toBeDefined());
     clientApiMock.getConfig = vi.fn(async () => ({ providers: {}, defaultModel: null }));
     clientApiMock.getAuth = vi.fn(async () => ({ modelsReady: true, providersCount: 1, managedProvider: null }));

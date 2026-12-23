@@ -108,18 +108,9 @@ vi.mock('../../src/renderer/client/stores', async (importOriginal) => {
     sessionListStore: () => vue.reactive({ loadAllSessions: vi.fn(), ensureDoneSessions: vi.fn() }),
     configStore: () => vue.reactive({ backend: ref('default') }),
     warningsStore: () => vue.reactive({ pushWarning: vi.fn() }),
+    sessionShellStore: () => vue.reactive({ mainView: vue.ref('chat') }),
   };
 });
-vi.mock('../../src/renderer/client/client', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../src/renderer/client/client')>();
-  return {
-    ...actual,
-    useKimiWebClient: () => ({
-      mainView: ref('chat'),
-    }),
-  };
-});
-
 vi.mock('../../src/renderer/composables/useShortcuts', () => ({
   resolvedBindingKeys: () => [],
   shortcutTooltip: (text: string) => ({ text, keys: [] }),

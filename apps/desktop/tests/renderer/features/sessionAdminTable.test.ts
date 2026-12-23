@@ -3,11 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { reactive } from 'vue';
 
 const client = vi.hoisted(() => ({ current: undefined as unknown }));
-vi.mock('../../../src/renderer/client/client', () => ({ useKimiWebClient: () => client.current }));
 const hooks = vi.hoisted(() => ({ admin: undefined as unknown, actions: undefined as unknown, list: undefined as unknown }));
 vi.mock('../../../src/renderer/client/composables', () => ({
   useSessionAdmin: () => hooks.admin,
   useSessionActions: () => hooks.actions,
+  useSessionSelection: () => ({ selectSession: client.current.selectSession }),
 }));
 vi.mock('../../../src/renderer/client/stores', () => ({ sessionListStore: () => hooks.list }));
 

@@ -25,8 +25,8 @@ import {
   type WorkspaceSortMode,
 } from '../../core/lib';
 import { useSidebarTabs, useAppearance } from '../../core/composables';
-import { SESSIONS_EXPAND_BATCH, useKimiWebClient } from '../../client/client';
-import { usePinnedOrdering, useSessionViews, useWorkspaceNavigation, useWorkspaceViews, useSidebarSessionLists, useFlatSessions, useSessionActions, useSessionToasts, useSessionAdmin } from '../../client/composables';
+import { SESSIONS_EXPAND_BATCH } from '../../client/client';
+import { usePinnedOrdering, useSessionViews, useWorkspaceNavigation, useWorkspaceViews, useSidebarSessionLists, useFlatSessions, useSessionActions, useSessionToasts, useSessionAdmin, useWorkspaceBoot } from '../../client/composables';
 import { cliSessionImportStore, hostsStore, sessionViewsStore, sessionsStore, workspacesStore, sessionListStore } from '../../client/stores';
 import WorkspaceIcon from '../WorkspaceIcon.vue';
 import { track } from '../../client/contracts';
@@ -71,8 +71,7 @@ const emit = defineEmits<{
   openWorkspaceDirectory: [path: string];
   'update:statusTab': [tab: 'open' | 'done' | 'workspaces'];
 }>();
-
-const client = useKimiWebClient();
+const { initialized } = useWorkspaceBoot();
 const {
   flatSessionsLoadingMore: flatLoadingMore,
   doneSessionsLoadingMore: doneLoadingMore,
@@ -131,7 +130,6 @@ const unreadBySession = computed(() => sessionViews.unreadBySession);
 const { activeWorkspaceId } = useWorkspaceViews();
 const workspaceSortMode = computed(() => workspaces.workspaceSortMode);
 const activeId = computed(() => sessionStore.activeSessionId ?? '');
-const initialized = client.initialized;
 
 const {
   workspace: hoverWorkspace,

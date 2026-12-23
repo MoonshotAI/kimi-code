@@ -30,7 +30,6 @@ import BrowserSources from './tool-calls/browser/BrowserSources.vue';
 import NotificationCard from './NotificationCard.vue';
 import { createHistoryImageCache, HistoryImageCacheKey, Markdown, tableSelectionContextText } from '../../markdown';
 import { FetchTurnFileChangesKey, LatestNotifyToolCallIdKey, NotifyUserEnabledKey, SelectionContextMenuKey, SessionRatingKey } from '../../client/contracts';
-import { useKimiWebClient } from '../../client/client';
 import { useTurnFileStats } from './useTurnFileStats';
 import { editedFileCount } from '../lib/fileStaleness';
 import type { TurnFileChange } from '../../core/client/types';
@@ -51,7 +50,7 @@ import { retryDelayLabel, retryRawReason, retryTooltipText, type ChatTurnRetry }
 import SelectionActionBubble from './SelectionActionBubble.vue';
 import TableSelectionContextMenu from './TableSelectionContextMenu.vue';
 import { Icon, IconButton, Spinner, Button, Tooltip } from '../../ui';
-import { useActivityRunFolding, useConfirmDialog, useDebugContextOverlay, useIsMobile, useTaskActions, useTurnFolding, useWorkspaceFiles, useActiveSkills, usePromptPipeline } from '../../client/composables';
+import { useActivityRunFolding, useConfirmDialog, useDebugContextOverlay, useIsMobile, useTaskActions, useTurnFolding, useWorkspaceFiles, useActiveSkills, usePromptPipeline, useActiveSession } from '../../client/composables';
 import { panelApiKey } from '../../client/panel';
 import { copyTextToClipboard, formatMessageTime, formatTokens, sessionWorktreeHoldsPrompts } from '../../core/lib';
 import { editRefillAttachments } from '../../client/lib';
@@ -95,8 +94,7 @@ const pastedTextMeta = (lineCount: number): string => t('composer.pastedTextLine
 
 const isMobile = useIsMobile();
 const queueSteerLabel = computed(() => t(isMobile.value ? 'composer.queueSteerMobile' : 'composer.queueSteer'));
-
-const client = useKimiWebClient();
+const { activeSessionId } = useActiveSession();
 const { cancelScheduledCompaction, unqueue } = usePromptPipeline();
 const { skills } = useActiveSkills();
 const { resolveImageUrl } = useWorkspaceFiles();
@@ -754,7 +752,7 @@ function onTableSelectionQuote(markdown: string): void {
 const draggedId = ref<string | null>(null);
 const dragOver = ref<{ index: number; position: 'before' | 'after' } | null>(null);
 
-const browserDetails = useBrowserReferenceDetails(() => JSON.stringify([client.activeSessionId.value, props.cwd, props.turns[0]?.sessionId]));
+const browserDetails = useBrowserReferenceDetails(() => JSON.stringify([activeSessionId.value, props.cwd, props.turns[0]?.sessionId]));
 const turnSnapshotCache = new WeakMap<ChatTurn, ComposerDocumentSnapshot | null>();
 const queueSnapshotCache = new WeakMap<QueuedPromptView, ComposerDocumentSnapshot | null>();
 

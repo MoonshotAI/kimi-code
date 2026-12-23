@@ -222,7 +222,7 @@ describe('usePinnedOrdering — facade lifecycle integration', () => {
     const { setKimiClientDeps: setFreshKimiClientDeps } = await import('../../../src/renderer/client/client/deps');
     initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
     setFreshKimiClientDeps({ t: (key) => key });
-    const { startKimiClient, connectEventsIfNeeded } = await import('../../../src/renderer/client/client/useKimiWebClient');
+    const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
     startKimiClient();
     const { loadPinnedOrder: loadFreshPinnedOrder, loadPinnedWorkspaces: loadFreshPinnedWorkspaces } = await import('../../../src/renderer/core/lib');
     const { usePinnedOrdering: useFreshPinnedOrdering } = await import('../../../src/renderer/client/composables/usePinnedOrdering');
@@ -230,8 +230,10 @@ describe('usePinnedOrdering — facade lifecycle integration', () => {
     const { workspacesStore: freshWorkspacesStore } = await import('../../../src/renderer/client/stores/workspaces');
     const { pinnedOrderStore: freshPinnedOrderStore } = await import('../../../src/renderer/client/stores/pinnedOrder');
     const { useWorkspaceLifecycle } = await import('../../../src/renderer/client/composables/useWorkspaceLifecycle');
+    const { useKimiConnection } = await import('../../../src/renderer/client/composables/useKimiConnection');
     const { sessionListStore } = await import('../../../src/renderer/client/stores/sessionList');
     const { deleteWorkspace } = useWorkspaceLifecycle();
+    const { connectEventsIfNeeded } = useKimiConnection();
     const { archiveSession } = sessionListStore();
     const { pinSession, pinWorkspace } = useFreshPinnedOrdering();
     freshSessionsStore().setPinnedSessionIds([]);

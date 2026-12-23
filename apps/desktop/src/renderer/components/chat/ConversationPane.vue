@@ -8,7 +8,7 @@ import type { QuestionResponse } from '../../api/types';
 import { useSidebarTabs } from '../../core/composables';
 import { BottomSheet, ChatPane, JumpToBottomPill, TurnFailedCard } from '../../features';
 import { HostNotice, resolveCompactPhase, WorkspaceIcon } from '../../features/support';
-import { hostsStore, configStore, sessionShellStore } from '../../client/stores';
+import { hostsStore, configStore, sessionShellStore, promptStore } from '../../client/stores';
 import { ErrorBoundary } from '../../features';
 import ChatHeader from './ChatHeader.vue';
 import ViewToggles from './ViewToggles.vue';
@@ -47,7 +47,6 @@ import { FetchTurnFileChangesKey, ModelDisplayKey, ResolveAgentModelKey, Resolve
 import { sessionObservationOptions, toast, turnFileChangesFetcher } from '../../client/client';
 import { track } from '../../lib/track';
 import { useApprovalActions, useComposerAutoFocus, useDebugContextOverlay, useEscInterrupt, useWorkspaceTrust, useWorkspaceViews, useSidebarSessionLists, useSessionActions, usePromptPipeline, useCompactionStatus, useMainTranscript, useTaskViews, useConversationViews, usePendingInteractions, useSessionActivity, useActiveSession } from '../../client/composables';
-import { useKimiWebClient } from '../../client/client';
 import { sessionRuntimeStore } from '../../client/stores';
 import { useAppDialogs } from '../../client/composables';
 import { restoreSendDraftAtOrigin, seedEntriesForTurnAttachments, type SelectionActionPayload } from '../../client/lib';
@@ -127,8 +126,7 @@ const screenshotProps = computed(() => ({
   screenshotShortcutFailureReason: osGlobalFailures.captureScreenshot,
   onConfigureScreenshotShortcut: configureScreenshotShortcut,
 }));
-
-const client = useKimiWebClient();
+const { draftEntry, draftEntryNonce } = storeToRefs(promptStore());
 const { turns, activeModelContext: modelContext } = useMainTranscript();
 const { tasks } = useTaskViews();
 const {
@@ -148,7 +146,7 @@ const {
   activeTurnEnd: turnEnd,
   isStartingFirstPrompt: starting,
 } = useSessionActivity();
-const { activeSessionWorktree: sessionWorktree, activeSessionEnvironment } = useActiveSession();
+const { activeSessionWorktree: sessionWorktree, activeSessionEnvironment, activeSessionId: currentSessionId } = useActiveSession();
 const { sessionLoading } = storeToRefs(sessionShellStore());
 const { cancelScheduledCompaction, unqueue, reorderQueue } = usePromptPipeline();
 const { compaction, pendingCompaction } = useCompactionStatus();
@@ -166,7 +164,6 @@ const {
   visibleWorkspace,
   activePanelRoots: panelRoots,
 } = useWorkspaceViews();
-const draftEntry = client.draftEntry;
 const workspaceName = computed(() => visibleWorkspace.value?.name);
 const activeHostId = computed(() => visibleWorkspace.value?.hostId);
 const hostBlocked = computed(() => hostsStore().blocked(activeHostId.value));
@@ -331,7 +328,7 @@ safeRemove(STORAGE_KEYS.contentAlign);
 const chatPaneRef = ref<InstanceType<typeof ChatPane> | null>(null);
 const emptyComposerRef = ref<ComposerHandle | null>(null);
 const mascotRef = ref<InstanceType<typeof KimiMascotPeek> | null>(null);
-watch(client.draftEntryNonce, () => {
+watch(draftEntryNonce, () => {
   void nextTick(() => mascotRef.value?.playEntrance());
 });
 const dockedComposerRef = ref<ComposerHandle | null>(null);
@@ -721,12 +718,12 @@ function handleEditMessage(payload: {
 
 async function handleEditQueued(promptId: string): Promise<void> {
   const item = props.queued?.find((entry) => entry.id === promptId);
-  const originSid = client.activeSessionId.value ?? undefined;
+  const originSid = currentSessionId.value ?? undefined;
   const wasEmpty = isComposerEmpty();
   if (item === undefined || item.editable === false || !(await unqueue(item.id))) return;
   const text = item.editText ?? item.text;
   const snapshot = parseComposerSnapshot(item.snapshot) ?? undefined;
-  if ((client.activeSessionId.value ?? undefined) === originSid) {
+  if ((currentSessionId.value ?? undefined) === originSid) {
     if (wasEmpty && !isComposerEmpty()) {
       const entries = seedEntriesForTurnAttachments(item.attachments ?? []);
       const remembered = snapshot ?? createComposerSnapshot(textToDoc(text, { reviveMentions: true }), entries, entries.map((entry) => entry.attId));
@@ -741,7 +738,7 @@ async function handleEditQueued(promptId: string): Promise<void> {
     snapshot,
     restoreEntries: snapshot === undefined ? seedEntriesForTurnAttachments(item.attachments ?? []) : undefined,
   }, {
-    activeSessionId: () => client.activeSessionId.value ?? undefined,
+    activeSessionId: () => currentSessionId.value ?? undefined,
     composer: () => null,
   });
 }

@@ -37,18 +37,16 @@ vi.mock('../../../src/renderer/client/stores', async (importOriginal) => {
   };
 });
 vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
+  const vue = await import('vue');
   return {
     ...(await importOriginal<typeof import('../../../src/renderer/client/composables')>()),
     useWorkspaceFiles: () => ({ resolveImageUrl: (src: string) => src }),
     usePromptPipeline: () => ({ unqueue: vi.fn() }),
+    useActiveSession: () => ({ activeSessionId: vue.ref(null) }),
   };
 });
 vi.mock('../../../src/renderer/client/client', async () => {
-  const vue = await import('vue');
   return {
-    useKimiWebClient: () => ({
-      activeSessionId: vue.ref(null),
-    }),
     getClientApi: () => ({}),
   };
 });

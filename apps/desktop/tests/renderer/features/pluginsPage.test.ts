@@ -40,6 +40,7 @@ vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/renderer/client/composables')>();
   return {
     ...actual,
+    useKimiConnection: () => ({ connectEventsIfNeeded: vi.fn() }),
     usePlugins: (options?: { locale?: MaybeRefOrGetter<string> }) => {
       const locale = toValue(options?.locale) || 'en';
       if (!locale.startsWith('zh')) return fakes.current;
@@ -91,14 +92,6 @@ vi.mock('../../../src/renderer/core/lib', async (importOriginal) => {
     },
     openUpgrade: (section?: 'pricing') => fakes.openUpgrade(section),
     copyTextToClipboard: (text: string) => fakes.copyText(text),
-  };
-});
-
-vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../../src/renderer/client/client')>();
-  return {
-    ...actual,
-    connectEventsIfNeeded: vi.fn(),
   };
 });
 

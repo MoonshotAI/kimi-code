@@ -25,7 +25,7 @@ vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
       isStartingFirstPrompt: vue.ref(false),
       inFlight: vue.ref(false),
     }),
-    useActiveSession: () => ({ activeSessionEnvironment: vue.ref('local') }),
+    useActiveSession: () => ({ activeSessionEnvironment: vue.ref('local'), activeSessionId: vue.ref<string | null>(null) }),
     useConversationViews: () => ({ goal: vue.ref(null), activationBadges: vue.ref([]) }),
   };
 });
@@ -48,21 +48,6 @@ vi.mock('../../../src/renderer/client/stores', async (importOriginal) => {
       toggleTowerMode: vi.fn(),
     }),
     permissionsStore: () => vue.reactive({ setPermission: vi.fn() }),
-  };
-});
-vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  const vue = await import('vue');
-  return {
-    ...actual,
-    useKimiWebClient: () => ({
-      activeSessionId: vue.ref<string | null>(null),
-      planModeAvailable: vue.ref(true),
-      swarmModeAvailable: vue.ref(true),
-      towerModeAvailable: vue.ref(true),
-      goalModeAvailable: vue.ref(true),
-      starredModelIds: vue.ref([]),
-    }),
   };
 });
 

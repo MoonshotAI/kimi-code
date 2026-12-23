@@ -9,7 +9,6 @@ import { useSidebarTabs } from '../../core/composables';
 import { isMacosDesktop, sessionLinksSupported } from '../../core/lib';
 import { OpenInMenu } from '../../features';
 import { track } from '../../client/contracts';
-import { useKimiWebClient } from '../../client/client';
 import { useSessionViews, useWorkspaceViews, useSessionActions, useSessionToasts, useActiveSession } from '../../client/composables';
 import { sessionListStore } from '../../client/stores';
 import { Icon, IconButton, isImeKeyEvent, Kbd, Menu, MenuItem, placeAnchoredMenu, Tooltip } from '../../ui';
@@ -20,9 +19,7 @@ const { t } = useI18n();
 
 const { sidebarTabs } = useSidebarTabs();
 const sessionLinkCopyable = sessionLinksSupported();
-
-const client = useKimiWebClient();
-const { activeSessionEnvironment } = useActiveSession();
+const { activeSessionEnvironment, activeSessionId } = useActiveSession();
 const { forkSession: forkSessionById, reloadSession: reloadSessionById } = useSessionActions();
 const { renameSession } = sessionListStore();
 const { archiveSessionWithToast, restoreSessionWithToast, exportSessionWithToast } = useSessionToasts();
@@ -45,7 +42,7 @@ const emit = defineEmits<{
   toggleDebugContext: [];
 }>();
 
-const sessionId = computed(() => client.activeSessionId.value);
+const sessionId = computed(() => activeSessionId.value);
 const { visibleWorkspace, activePanelRoot: panelRoot, isLocalWorkspace } = useWorkspaceViews();
 const workspaceName = computed(() => visibleWorkspace.value?.name);
 const {

@@ -28,12 +28,12 @@ vi.mock('../../src/renderer/client/stores', async (importOriginal) => {
   return {
     ...(await importOriginal<typeof import('../../src/renderer/client/stores')>()),
     sessionShellStore: () => vue.reactive({ sessionLoading: mocks.client.sessionLoading }),
+    promptStore: () => vue.reactive({ draftEntryNonce: mocks.client.draftEntryNonce, draftEntry: mocks.client.draftEntry }),
   };
 });
 vi.mock('../../src/renderer/client/client', () => ({
   sessionObservationOptions: () => ({}),
   turnFileChangesFetcher: () => async () => [],
-  useKimiWebClient: () => mocks.client,
 }));
 vi.mock('../../src/renderer/lib/browserOverlayMenu', () => ({
   registerBrowserOverlayMenu: () => ({ available: false, open: ref(false), close() {}, refresh() {}, toggle() {} }),
@@ -96,7 +96,7 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => ({
       activeTurnError: mocks.client.activeTurnError,
     }),
   useTaskViews: () => ({ tasks: mocks.client.tasks }),
-  useActiveSession: () => ({ activeSessionEnvironment: mocks.client.activeSessionEnvironment }),
+  useActiveSession: () => ({ activeSessionEnvironment: mocks.client.activeSessionEnvironment, activeSessionId: mocks.client.activeSessionId }),
 }));
 vi.mock('../../src/renderer/ui', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/renderer/ui')>()),

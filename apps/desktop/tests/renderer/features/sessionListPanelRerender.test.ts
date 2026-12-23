@@ -70,11 +70,12 @@ vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
     }),
     useSessionAdmin: () => ({ openSessionAdmin: vi.fn() }),
     usePendingInteractions: () => ({ questions: fakes.client.questions }),
+    useWorkspaceBoot: () => ({ initialized: fakes.client.initialized }),
+    useActiveSession: () => ({ activeSessionId: fakes.client.activeSessionId }),
   };
 });
 vi.mock('../../../src/renderer/client/client', () => ({
   SESSIONS_EXPAND_BATCH: 20,
-  useKimiWebClient: () => fakes.client,
 }));
 
 import SessionListPanel from '../../../src/renderer/features/sidebar/SessionListPanel.vue';

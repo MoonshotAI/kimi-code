@@ -72,7 +72,7 @@ const initialSnapshot: AppSessionSnapshot = {
   pendingQuestions: [],
 };
 
-describe('useKimiWebClient — remote sessionDeleted teardown', () => {
+describe('Kimi client — remote sessionDeleted teardown', () => {
   it('cleans session state and lists after a sessionDeleted event', async () => {
     vi.resetModules();
     const { initClientApi: initFreshClientApi } = await import('../../../src/renderer/client/client/api');
@@ -145,11 +145,10 @@ describe('useKimiWebClient — remote sessionDeleted teardown', () => {
     Object.assign(clientApiMock, api);
 
     try {
-      const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+      const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
       startKimiClient();
-      const client = useKimiWebClient();
       const hooks = await import('../../../src/renderer/client/composables');
-      await client.load();
+      await hooks.useWorkspaceBoot().load();
       expect(handlers).toBeDefined();
 
       await hooks.useSideChat().openSideChat();

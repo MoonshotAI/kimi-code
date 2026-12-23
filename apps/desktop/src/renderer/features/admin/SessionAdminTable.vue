@@ -5,8 +5,8 @@ import { Button, Checkbox, Icon, IconButton, isImeKeyEvent, Spinner } from '../.
 import { basename } from '../../core/lib';
 import type { AppSession } from '../../core/api';
 import type { WorkspaceView } from '../../core/client';
-import { useKimiWebClient, type SessionAdminBatchDirection } from '../../client/client';
-import { useSessionActions, useSessionAdmin } from '../../client/composables';
+import type { SessionAdminBatchDirection } from '../../client/client';
+import { useSessionActions, useSessionAdmin, useSessionSelection } from '../../client/composables';
 import { sessionListStore } from '../../client/stores';
 import { formatAdminTime, formatAdminTimeCompact } from './formatAdminTime';
 import SessionAdminMenu, {
@@ -28,7 +28,7 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
-const client = useKimiWebClient();
+const { selectSession } = useSessionSelection();
 const { exportSession, forkSession } = useSessionActions();
 const { renameSession } = sessionListStore();
 const {
@@ -159,7 +159,7 @@ function onMenuAction(action: SessionAdminMenuAction): void {  if (menuMode.valu
   if (target === null) return;
   switch (action) {
     case 'open':
-      void client.selectSession(target.id);
+      void selectSession(target.id);
       break;
     case 'rename':
       startRename(target);

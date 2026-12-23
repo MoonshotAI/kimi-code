@@ -36,14 +36,11 @@ vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
     useWorkspaceFiles: () => ({ resolveImageUrl }),
     useActiveSkills: () => ({ skills: vue.ref([]) }),
     usePromptPipeline: () => ({ unqueue: vi.fn() }),
+    useActiveSession: () => ({ activeSessionId: vue.ref(null) }),
   };
 });
 vi.mock('../../../src/renderer/client/client', async () => {
-  const vue = await import('vue');
   return {
-    useKimiWebClient: () => ({
-      activeSessionId: vue.ref(null),
-    }),
     getClientApi: () => ({}),
     t: (key: string) => key,
   };

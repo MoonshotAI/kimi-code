@@ -109,6 +109,12 @@ vi.mock('../../../src/renderer/client/composables/useConversationViews', async (
     useConversationViews: () => ({ goal: vue.ref(null), activationBadges: vue.ref([]) }),
   };
 });
+vi.mock('../../../src/renderer/client/composables/useActiveSession', async (importOriginal) => {
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables/useActiveSession')>()),
+    useActiveSession: () => ({ activeSessionId: clientState.activeSessionId! }),
+  };
+});
 vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const vue = await import('vue');
@@ -126,9 +132,6 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
   clientState.models = vue.ref<AppModel[]>(defaultModels());
   return {
     ...actual,
-    useKimiWebClient: () => ({
-      activeSessionId: clientState.activeSessionId!,
-    }),
     getClientApi: () => ({
       getSessionContextSummary: vi.fn(async () => ({
         session_id: 'sess-1',

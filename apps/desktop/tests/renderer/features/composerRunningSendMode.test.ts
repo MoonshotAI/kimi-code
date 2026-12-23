@@ -72,7 +72,7 @@ vi.mock('../../../src/renderer/client/composables/useSessionActivity', async (im
 vi.mock('../../../src/renderer/client/composables/useActiveSession', async (importOriginal) => {
   return {
     ...(await importOriginal<typeof import('../../../src/renderer/client/composables/useActiveSession')>()),
-    useActiveSession: () => ({ activeSessionEnvironment: clientState.environment! }),
+    useActiveSession: () => ({ activeSessionEnvironment: clientState.environment!, activeSessionId: clientState.activeSessionId! }),
   };
 });
 vi.mock('../../../src/renderer/client/composables/useConversationViews', async (importOriginal) => {
@@ -91,9 +91,6 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
   clientState.environment = vue.ref('local');
   return {
     ...actual,
-    useKimiWebClient: () => ({
-      activeSessionId: clientState.activeSessionId!,
-    }),
   };
 });
 

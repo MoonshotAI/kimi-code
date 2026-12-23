@@ -28,7 +28,7 @@ vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
       handlePromptPredictionInput: vi.fn(),
       handlePromptPredictionSubmit: vi.fn(),
     }),
-    useActiveSession: () => ({ activeSessionEnvironment: vue.ref('local') }),
+    useActiveSession: () => ({ activeSessionEnvironment: vue.ref('local'), activeSessionId: clientState.activeSessionId! }),
     useSessionActivity: () => ({
       activity: vue.ref('idle'),
       working: vue.ref(false),
@@ -66,9 +66,6 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
   clientState.skills = vue.ref<AppSkill[]>([]);
   return {
     ...actual,
-    useKimiWebClient: () => ({
-      activeSessionId: clientState.activeSessionId!,
-    }),
   };
 });
 

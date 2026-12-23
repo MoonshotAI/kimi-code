@@ -149,12 +149,11 @@ describe('sessionRowRefresh on activity moments', () => {
     for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
     Object.assign(clientApiMock, baseApi(initial, connection, getSession, handlersRef));
 
-    const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+    const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
     startKimiClient();
-    const client = useKimiWebClient();
     const hooks = await import('../../../src/renderer/client/composables');
-    await client.load();
-    await client.selectSession('s_1');
+    await hooks.useWorkspaceBoot().load();
+    await hooks.useSessionSelection().selectSession('s_1');
     handlersRef.handlers?.onEvent(
       { type: 'sessionWorkChanged', sessionId: 's_1', busy: true, mainTurnActive: true },
       { sessionId: 's_1' },
@@ -191,12 +190,11 @@ describe('sessionRowRefresh on activity moments', () => {
     for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
     Object.assign(clientApiMock, baseApi(initial, connection, getSession, handlersRef));
 
-    const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+    const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
     startKimiClient();
-    const client = useKimiWebClient();
     const hooks = await import('../../../src/renderer/client/composables');
-    await client.load();
-    await client.selectSession('live-x');
+    await hooks.useWorkspaceBoot().load();
+    await hooks.useSessionSelection().selectSession('live-x');
     await flush();
     getSession.mockClear();
     expect(hooks.useSessionViews().sessions.value.map((s) => s.id)[0]).toBe('other');
@@ -239,12 +237,11 @@ describe('sessionRowRefresh on activity moments', () => {
     for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
     Object.assign(clientApiMock, baseApi(initial, connection, getSession, handlersRef));
 
-    const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+    const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
     startKimiClient();
-    const client = useKimiWebClient();
     const hooks = await import('../../../src/renderer/client/composables');
-    await client.load();
-    await client.selectSession('live-start');
+    await hooks.useWorkspaceBoot().load();
+    await hooks.useSessionSelection().selectSession('live-start');
     await flush();
     getSession.mockClear();
     expect(hooks.useSessionViews().sessions.value.map((s) => s.id)[0]).toBe('other');
@@ -272,11 +269,11 @@ describe('sessionRowRefresh on activity moments', () => {
     for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
     Object.assign(clientApiMock, baseApi(initial, connection, getSession, handlersRef));
 
-    const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+    const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
     startKimiClient();
-    const client = useKimiWebClient();
-    await client.load();
-    await client.selectSession('s_1');
+    const hooks = await import('../../../src/renderer/client/composables');
+    await hooks.useWorkspaceBoot().load();
+    await hooks.useSessionSelection().selectSession('s_1');
     handlersRef.handlers?.onEvent(
       { type: 'sessionWorkChanged', sessionId: 's_1', busy: true, mainTurnActive: true },
       { sessionId: 's_1' },

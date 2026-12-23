@@ -50,7 +50,24 @@ vi.mock('../../../src/renderer/client/composables/usePromptPipeline', async (imp
     usePromptPipeline: () => ({ startSessionAndSendPrompt: client.startSessionAndSendPrompt }),
   };
 });
-vi.mock('../../../src/renderer/client/client', () => ({ useKimiWebClient: () => client }));
+vi.mock('../../../src/renderer/client/composables/useWorkspaceBoot', async (importOriginal) => {
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables/useWorkspaceBoot')>()),
+    useWorkspaceBoot: () => ({ load: client.load }),
+  };
+});
+vi.mock('../../../src/renderer/client/composables/useSessionSelection', async (importOriginal) => {
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables/useSessionSelection')>()),
+    useSessionSelection: () => ({ selectSession: client.selectSession }),
+  };
+});
+vi.mock('../../../src/renderer/client/composables/useActiveSession', async (importOriginal) => {
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables/useActiveSession')>()),
+    useActiveSession: () => ({ activeSessionId: client.activeSessionId }),
+  };
+});
 vi.mock('../../../src/renderer/client/composables/useIsMobile', () => ({ useIsMobile: () => ref(false) }));
 
 beforeEach(() => {

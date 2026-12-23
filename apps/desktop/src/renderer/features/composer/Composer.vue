@@ -91,7 +91,6 @@ import { useMentionMenu, type MentionEntry } from '../../client/composables';
 import { useUiPlugins } from '../../client/plugins';
 import { useComposerDraft } from '../../client/composables';
 import { useAttachmentUpload, usePasteImageAutoMention } from '../../client/composables';
-import { useKimiWebClient } from '../../client/client';
 import { effortSwitchStore, hostsStore, sessionsStore, modelsStore, configStore, warningsStore, modeStore, permissionsStore } from '../../client/stores';
 import {
   createComposerEditor,
@@ -188,11 +187,10 @@ const composerStatusNote = computed(() => props.sessionSubmitBlockedReason ?? pr
 
 const { t, locale } = useI18n();
 const providerCatalog = modelsStore();
-const client = useKimiWebClient();
 const { turns } = useMainTranscript();
 const { goal, activationBadges } = useConversationViews();
 const { activity, inFlight, working, isStartingFirstPrompt: starting } = useSessionActivity();
-const { activeSessionEnvironment } = useActiveSession();
+const { activeSessionEnvironment, activeSessionId: sessionId } = useActiveSession();
 const { uploadImage, cancelScheduledCompaction } = usePromptPipeline();
 const {
   promptPrediction,
@@ -223,7 +221,6 @@ const {
 } = useSessionMentionSearch();
 const { activeWorkspaceId, visibleWorkspace } = useWorkspaceViews();
 
-const sessionId = client.activeSessionId;
 const scopeId = computed(() => props.draftScopeKey ?? sessionId.value);
 const running = computed(() => activity.value !== 'idle');
 const stopButtonVisible = computed(() =>
@@ -3699,7 +3696,7 @@ watch(() => status.value?.modelId, (modelId) => {
 });
 watchEffect(() => { if (nativePermissionMenu?.open.value) nativePermissionMenu.refresh(); });
 watchEffect(() => { if (nativeModelMenu?.open.value) nativeModelMenu.refresh(); });
-watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDropdown(); });
+watch(sessionId, () => { closeDropdown(); closePermDropdown(); });
 </script>
 
 <template>

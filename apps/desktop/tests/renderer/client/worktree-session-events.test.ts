@@ -39,7 +39,7 @@ afterEach(() => {
   resetKimiClientDeps();
 });
 
-describe('useKimiWebClient worktree session', () => {
+describe('Kimi client worktree session', () => {
   it('shows the prompt the server holds until the session update reports a ready worktree', async () => {
     vi.stubGlobal('WebSocket', class { close(): void {} });
     vi.stubGlobal('localStorage', memoryStorage());
@@ -107,15 +107,14 @@ describe('useKimiWebClient worktree session', () => {
     fresh.initClientApi(createFakeKimiWebApi(api as KimiWebApi));
     setKimiClientDeps({ t: (key) => key });
 
-    const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+    const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
     startKimiClient();
     const { useNewSessionEnvironment } = await import('../../../src/renderer/client/composables/useNewSessionEnvironment');
     const { promptStore } = await import('../../../src/renderer/client/stores/prompt');
     const { useWorkspaceViews } = await import('../../../src/renderer/client/composables/useWorkspaceViews');
     const { activePanelRoot } = useWorkspaceViews();
-    const client = useKimiWebClient();
     const hooks = await import('../../../src/renderer/client/composables');
-    await client.load();
+    await hooks.useWorkspaceBoot().load();
     useNewSessionEnvironment().selectEnvironment('worktree');
     await useNewSessionEnvironment().ensureBranches('workspace-1');
 

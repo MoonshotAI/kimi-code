@@ -18,7 +18,6 @@ vi.mock('../../../src/renderer/client/stores', async (importOriginal) => {
     authStore: () => vue.reactive({ managedProviderStatus: client.current.managedProviderStatus }),
   };
 });
-vi.mock('../../../src/renderer/client/client', () => ({ useKimiWebClient: () => client.current }));
 vi.mock('../../../src/renderer/client/composables', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../src/renderer/client/composables')>()),
   useProviderRegistryActions: () => ({ deleteProviderRegistry: vi.fn() }),

@@ -1,6 +1,5 @@
 import { computed, nextTick, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';
-import { useKimiWebClient } from '../client';
 import type { PromptEnvelope } from '../client';
 import { registerArchivedSettingsOpener, registerModelPickerOpener } from '../contracts';
 import { workspacesStore } from '../stores/workspaces';
@@ -21,6 +20,8 @@ import {
   requestPluginsInstalledListFocus,
 } from './plugins/pluginDetailsFocus';
 import { getStandaloneMainViewRoute } from '../client/sessionRoute';
+import { useWorkspaceBoot } from './useWorkspaceBoot';
+import { useActiveSession } from './useActiveSession';
 import { usePromptPipeline } from './usePromptPipeline';
 import { authStore } from '../stores/auth';
 import { useModelProvider } from './useModelProvider';
@@ -186,7 +187,8 @@ export function openAllPluginsManager(): void {
 }
 
 export function useAppDialogs(dialogDeps?: AppDialogsDeps) {
-  const client = useKimiWebClient();
+  const { activeSessionId } = useActiveSession();
+  const { load } = useWorkspaceBoot();
   const { startSessionAndSendPrompt } = usePromptPipeline();
   const { refreshAllProviders, getOAuthRegion } = useModelProvider();
   const { checkAuth } = authStore();
@@ -293,7 +295,7 @@ export function useAppDialogs(dialogDeps?: AppDialogsDeps) {
     const wsId = activeWorkspaceId.value;
     if (pending && wsId) {
       await ensureWorkspaceTrust(wsId, { background: false });
-      if (client.activeSessionId.value || activeWorkspaceId.value !== wsId || activeWorkspaceTrust.value !== true) {
+      if (activeSessionId.value || activeWorkspaceId.value !== wsId || activeWorkspaceTrust.value !== true) {
         deps?.restorePendingComposer(pending);
         return true;
       }
@@ -324,7 +326,7 @@ export function useAppDialogs(dialogDeps?: AppDialogsDeps) {
     loginSuccessContinuation = null;
     showLogin.value = false;
     await checkAuth();
-    await client.load();
+    await load();
     void resolveUpgradeRegion(() => getOAuthRegion());
     continuation?.();
   }

@@ -1,18 +1,19 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import { Button, Icon, IconButton, Tooltip } from '../../ui';
 import { isMacosDesktop } from '../../core/lib';
-import { useKimiWebClient } from '../../client/client';
 import { useWorkspaceViews, useSessionRoute, useSessionAdmin } from '../../client/composables';
 import type { SessionAdminBatchDirection, SessionAdminStatusFilter } from '../../client/client';
+import { sessionShellStore } from '../../client/stores';
 import FilterSelect from './FilterSelect.vue';
 import MultiSelectMenu from './MultiSelectMenu.vue';
 import SessionAdminTable from './SessionAdminTable.vue';
 import SessionAdminPagination from './SessionAdminPagination.vue';
 
 const { t } = useI18n();
-const client = useKimiWebClient();
+const { mainView } = storeToRefs(sessionShellStore());
 const { closeSessionAdmin } = useSessionRoute();
 const { state: adminState, applyFilters, setPage, setPageSize } = useSessionAdmin();
 const { workspacesView } = useWorkspaceViews();
@@ -70,7 +71,7 @@ function seedDraft(): void {
 }
 seedDraft();
 watch(
-  () => client.mainView.value,
+  () => mainView.value,
   (view) => {
     if (view === 'sessionAdmin') seedDraft();
   },

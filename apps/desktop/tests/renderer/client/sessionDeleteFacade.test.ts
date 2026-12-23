@@ -46,7 +46,7 @@ async function freshFacade(options?: { deps?: Partial<KimiClientDeps>; lifecycle
   initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
   setFreshKimiClientDeps({ t: (key) => key, ...options?.deps });
   setFreshSessionLifecycleHandlers(options?.lifecycle ?? null);
-  const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+  const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
   startKimiClient();
   const { sessionsStore } = await import('../../../src/renderer/client/stores/sessions');
   const { worktreesStore } = await import('../../../src/renderer/client/stores/worktrees');
@@ -60,7 +60,6 @@ async function freshFacade(options?: { deps?: Partial<KimiClientDeps>; lifecycle
     if (event.type === 'show' && event.options !== undefined) toasts.push(event.options);
   });
   return {
-    client: useKimiWebClient(),
     stores: await import('../../../src/renderer/client/stores'),
     hooks: await import('../../../src/renderer/client/composables'),
     sessions: sessionsStore(),

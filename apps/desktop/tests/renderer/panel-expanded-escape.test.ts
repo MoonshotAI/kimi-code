@@ -7,16 +7,6 @@ import { IconResolverKey, openDialogCount, openMenuCount } from '../../src/rende
 
 const isMobile = ref(false);
 
-vi.mock('../../src/renderer/client/client', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../src/renderer/client/client')>();
-  return {
-    ...actual,
-    useKimiWebClient: () => ({
-      activeSessionId: ref('session-1'),
-    }),
-  };
-});
-
 vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
   const vue = await import('vue');
   const actual = await importOriginal<typeof import('../../src/renderer/client/composables')>();
@@ -44,6 +34,7 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
       },
     }),
     useTaskViews: () => ({ activeAppTasks: vue.ref([]) }),
+    useActiveSession: () => ({ activeSessionId: vue.ref('session-1') }),
   };
 });
 

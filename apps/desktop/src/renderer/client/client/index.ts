@@ -16,4 +16,5 @@ export * from './turnFileHistory';
 export { sessionObservationOptions } from './observationScope';
 export { toast, onToast, dismissToastByKey, nextToastKey, createKimiToast, type ToastEvent } from './toast';
 export * from './adminBatchToast';
-export * from './useKimiWebClient';
+export { startKimiClient } from './startKimiClient';
+export type { ColorScheme, FontScale } from '../../core/composables';

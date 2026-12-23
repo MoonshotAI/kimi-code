@@ -2,11 +2,10 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
-import { useKimiWebClient } from '../../client/client';
 import type { AppSession } from '../../api/types';
 import { serverEndpointLabel } from '../../api/config';
 import { useDialogFocus } from '../../features';
-import { useConfirmDialog, useWorkspaceViews, useSessionToasts } from '../../client/composables';
+import { useConfirmDialog, useWorkspaceViews, useSessionToasts, useSessionSelection } from '../../client/composables';
 import LanguageSwitcher from './LanguageSwitcher.vue';
 import { BrowserTabTitleSetting, FontSettingsPage, FontSettingsRow, GlobalAgentsMdSetting, useSettingsSubpage } from '../../features';
 import type { FontTarget } from '../../core/composables';
@@ -718,8 +717,7 @@ watch(activeTab, () => {
   settingsSubpage.reset();
   globalAgentsMdSettingRef.value?.reset();
 });
-
-const client = useKimiWebClient();
+const { selectSession } = useSessionSelection();
 const { managedMembership } = storeToRefs(authStore());
 const { restoreSession, loadArchivedSessions, hasDeletedTombstone } = sessionListStore();
 const { deleteSessionWithToast } = useSessionToasts();
@@ -842,7 +840,7 @@ async function onDeleteArchived(s: AppSession): Promise<void> {
 
 function openWorktreeSession(sessionId: string): void {
   emit('close');
-  void client.selectSession(sessionId);
+  void selectSession(sessionId);
 }
 
 function archiveTime(iso: string): string {

@@ -51,7 +51,7 @@ const session: AppSession = {
   workspaceId: 'workspace-1',
 };
 
-describe('useKimiWebClient (applyEvent slice isolation)', () => {
+describe('Kimi client (applyEvent slice isolation)', () => {
   it('an event that changes no session leaves sidebar computeds untouched', async () => {
     vi.stubGlobal('WebSocket', class {});
 
@@ -119,13 +119,12 @@ describe('useKimiWebClient (applyEvent slice isolation)', () => {
     Object.assign(clientApiMock, api);
 
     try {
-      const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+      const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
       startKimiClient();
-      const client = useKimiWebClient();
       const hooks = await import('../../../src/renderer/client/composables');
       const { useSessionViews } = await import('../../../src/renderer/client/composables/useSessionViews');
       const { sessionsForView, workspaceGroups } = useSessionViews();
-      await client.load();
+      await hooks.useWorkspaceBoot().load();
       expect(handlers).toBeDefined();
       await new Promise((resolve) => setTimeout(resolve, 120));
 
@@ -226,11 +225,10 @@ describe('useKimiWebClient (applyEvent slice isolation)', () => {
     Object.assign(clientApiMock, api);
 
     try {
-      const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+      const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
       startKimiClient();
-      const client = useKimiWebClient();
       const hooks = await import('../../../src/renderer/client/composables');
-      await client.load();
+      await hooks.useWorkspaceBoot().load();
       expect(handlers).toBeDefined();
       await new Promise((resolve) => setTimeout(resolve, 120));
 

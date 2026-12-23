@@ -162,13 +162,13 @@ describe('active session unread on turn end', () => {
     };
 
     try {
-      const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+      const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
       startKimiClient();
-      const client = useKimiWebClient();
+      const hooks = await import('../../../src/renderer/client/composables');
       const stores = await import('../../../src/renderer/client/stores');
-      await client.load();
-      await client.selectSession(target.id);
-      expect(client.activeSessionId.value).toBe(target.id);
+      await hooks.useWorkspaceBoot().load();
+      await hooks.useSessionSelection().selectSession(target.id);
+      expect(hooks.useActiveSession().activeSessionId.value).toBe(target.id);
 
       await runTurn('visible-turn', 1);
       expect(stores.sessionViewsStore().unreadBySession[target.id]).not.toBe(true);
@@ -188,7 +188,7 @@ describe('active session unread on turn end', () => {
       document.dispatchEvent(new Event('visibilitychange'));
       expect(stores.sessionViewsStore().unreadBySession[target.id]).toBe(true);
 
-      await client.selectSession(target.id);
+      await hooks.useSessionSelection().selectSession(target.id);
       expect(stores.sessionViewsStore().unreadBySession[target.id]).not.toBe(true);
     } finally {
       connection.close();

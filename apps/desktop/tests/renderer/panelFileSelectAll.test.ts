@@ -42,12 +42,12 @@ vi.mock('../../src/renderer/client/stores', async (importOriginal) => {
   return {
     ...(await importOriginal<typeof import('../../src/renderer/client/stores')>()),
     sessionShellStore: () => vue.reactive({ sessionLoading: mocks.client.sessionLoading }),
+    promptStore: () => vue.reactive({ draftEntryNonce: mocks.client.draftEntryNonce, draftEntry: mocks.client.draftEntry }),
   };
 });
 vi.mock('../../src/renderer/client/client', () => ({
   sessionObservationOptions: () => ({}),
   turnFileChangesFetcher: () => async () => [],
-  useKimiWebClient: () => mocks.client,
 }));
 
 vi.mock('../../src/renderer/lib/browserOverlayMenu', () => ({
@@ -117,6 +117,7 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => ({
       activeTurnError: mocks.client.activeTurnError,
     }),
   useTaskViews: () => ({ tasks: mocks.client.tasks }),
+  useActiveSession: () => ({ activeSessionId: mocks.client.activeSessionId }),
 }));
 
 interface ConversationPaneExposed {

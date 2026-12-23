@@ -123,27 +123,26 @@ describe('facade bridge (rawState accessors → store)', () => {
     vi.resetModules();
     const { initClientApi: initFreshClientApi } = await import('../../../src/renderer/client/client/api');
     initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
-    const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+    const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
     startKimiClient();
     const { sessionsStore: freshSessionsStore } = await import('../../../src/renderer/client/stores/sessions');
-    const client = useKimiWebClient();
     const hooks = await import('../../../src/renderer/client/composables');
 
     expect(hooks.useSessionViews().sessions.value).toEqual([]);
-    expect(client.activeSessionId.value).toBe('');
+    expect(hooks.useActiveSession().activeSessionId.value).toBe('');
 
     freshSessionsStore().setSessions([makeSession('a', '2026-01-01T00:00:00.000Z')]);
     freshSessionsStore().setActiveSessionId('a');
 
     expect(hooks.useSessionViews().sessions.value.map((s) => s.id)).toEqual(['a']);
-    expect(client.activeSessionId.value).toBe('a');
+    expect(hooks.useActiveSession().activeSessionId.value).toBe('a');
   });
 
   it('preserves updatedAt and archived metadata on projected client sessions', async () => {
     vi.resetModules();
     const { initClientApi: initFreshClientApi } = await import('../../../src/renderer/client/client/api');
     initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
-    const { startKimiClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+    const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
     startKimiClient();
     const { sessionsStore: freshSessionsStore } = await import('../../../src/renderer/client/stores/sessions');
     const hooks = await import('../../../src/renderer/client/composables');
@@ -163,7 +162,7 @@ describe('facade bridge (rawState accessors → store)', () => {
     vi.resetModules();
     const { initClientApi: initFreshClientApi } = await import('../../../src/renderer/client/client/api');
     initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
-    const { startKimiClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+    const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
     startKimiClient();
     const { sessionsStore: freshSessionsStore } = await import('../../../src/renderer/client/stores/sessions');
     const { usePinnedOrdering } = await import('../../../src/renderer/client/composables/usePinnedOrdering');

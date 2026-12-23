@@ -60,7 +60,7 @@ function endedTurn(ordinal: number, extra: Partial<ConversationTurn> = {}): Conv
 }
 
 async function compileClientModules(): Promise<void> {
-  await Promise.all([import('../../../src/renderer/client/client/useKimiWebClient'), import('../../../src/renderer/client/stores/warnings')]);
+  await Promise.all([import('../../../src/renderer/client/client/startKimiClient'), import('../../../src/renderer/client/stores/warnings')]);
 }
 
 await compileClientModules();
@@ -194,14 +194,13 @@ async function boot(
   for (const key of Object.keys(clientApiMock)) delete clientApiMock[key];
   Object.assign(clientApiMock, api);
 
-  const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+  const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
   startKimiClient();
   const { warningsStore } = await import('../../../src/renderer/client/stores/warnings');
-  const client = useKimiWebClient();
   const stores = await import('../../../src/renderer/client/stores');
   const hooks = await import('../../../src/renderer/client/composables');
-  await client.load();
-  await client.selectSession('s1');
+  await hooks.useWorkspaceBoot().load();
+  await hooks.useSessionSelection().selectSession('s1');
   if (opts.deferPages !== true) await vi.waitFor(() => expect(stores.sessionShellStore().sessionLoading).toBe(false));
 
   const frame = (sid: string, next: ConversationFrame) => handlers!.onConversation?.(sid, 'main', next);
@@ -253,7 +252,7 @@ async function boot(
 
   const connected = (next: boolean) => handlers!.onConnectionChange(next);
 
-  return { api, client, hooks, stores, connected, connection, submitPrompt, frame, header, startTurn, endTurn, agentStatus, event, queue, sentPromptId, warningsStore, turnEndReads };
+  return { api, hooks, stores, connected, connection, submitPrompt, frame, header, startTurn, endTurn, agentStatus, event, queue, sentPromptId, warningsStore, turnEndReads };
 }
 
 describe('conversation events in the client', () => {
@@ -563,12 +562,12 @@ describe('conversation events in the client', () => {
     const h = await boot({ sessionIds: ['s1', 's2'], loadFailures: { s2: { code: 'wire.version_too_low', msg: problem } } });
     const told = expect.objectContaining({ severity: 'error', message: problem });
 
-    await h.client.selectSession('s2');
+    await h.hooks.useSessionSelection().selectSession('s2');
     await vi.waitFor(() => expect(h.warningsStore().warnings).toContainEqual(told));
     h.warningsStore().resetWarnings();
 
-    await h.client.selectSession('s1');
-    await h.client.selectSession('s2');
+    await h.hooks.useSessionSelection().selectSession('s1');
+    await h.hooks.useSessionSelection().selectSession('s2');
     await vi.waitFor(() => expect(h.warningsStore().warnings).toContainEqual(told));
   });
 
@@ -634,7 +633,7 @@ describe('conversation events in the client', () => {
   });
 
   it.each(['confirmed', 'offline'])('applies a delayed withdrawal to its original session and latest queue (%s)', async (result) => {
-    const { client, hooks, queue, startTurn } = await boot({ sessionIds: ['s1', 's2'] });
+    const { hooks, queue, startTurn } = await boot({ sessionIds: ['s1', 's2'] });
     const reply = deferred<{ aborted: boolean }>();
     const abort = vi.fn(() => reply.promise);
     clientApiMock['abortQueuedPrompt'] = abort;
@@ -646,7 +645,7 @@ describe('conversation events in the client', () => {
 
     const removal = hooks.usePromptPipeline().unqueue('target');
     await vi.waitFor(() => expect(abort).toHaveBeenCalledExactlyOnceWith('s1', 'main', 'target'));
-    await client.selectSession('s2');
+    await hooks.useSessionSelection().selectSession('s2');
     queue('s2', [entry('other')]);
     queue('s1', [entry('first'), entry('target'), entry('arrived')]);
     expect(ids()).toEqual(['other']);
@@ -655,7 +654,7 @@ describe('conversation events in the client', () => {
     else reply.reject(networkError());
     expect(await removal).toBe(result === 'confirmed');
     expect(ids()).toEqual(['other']);
-    await client.selectSession('s1');
+    await hooks.useSessionSelection().selectSession('s1');
     expect(ids()).toEqual(result === 'confirmed' ? ['first', 'arrived'] : ['first', 'target', 'arrived']);
     expect(abort).toHaveBeenCalledTimes(1);
   });
@@ -1307,7 +1306,7 @@ describe('conversation events in the client', () => {
     const { watchEffect } = await import('vue');
     const h = await boot({ deferPages: true, sessionIds: ['s1', 's2'] });
     h.frame('s1', { type: 'turns', turns: [], has_more: false });
-    await h.client.selectSession('s2');
+    await h.hooks.useSessionSelection().selectSession('s2');
     expect(h.stores.sessionShellStore().sessionLoading).toBe(true);
 
     const states: Array<{ loading: boolean; count: number }> = [];
@@ -1422,8 +1421,8 @@ describe('conversation events in the client', () => {
 describe('model turn error notices', () => {
   it('keeps model errors in their session instead of toasting another session', async () => {
     const h = await boot({ sessionIds: ['s1', 's2'] });
-    await h.client.selectSession('s2');
-    await h.client.selectSession('s1');
+    await h.hooks.useSessionSelection().selectSession('s2');
+    await h.hooks.useSessionSelection().selectSession('s1');
     h.warningsStore().resetWarnings();
 
     h.frame('s2', { type: 'notice', level: 'error', title: 'bad request', code: 'provider.api_error' });
@@ -1435,8 +1434,8 @@ describe('model turn error notices', () => {
 
   it('still toasts background errors that are not model turn errors', async () => {
     const h = await boot({ sessionIds: ['s1', 's2'] });
-    await h.client.selectSession('s2');
-    await h.client.selectSession('s1');
+    await h.hooks.useSessionSelection().selectSession('s2');
+    await h.hooks.useSessionSelection().selectSession('s1');
     h.warningsStore().resetWarnings();
 
     h.frame('s2', { type: 'notice', level: 'error', title: 'boom', code: 'internal' });
@@ -1523,8 +1522,8 @@ describe('compaction failures', () => {
 
   it('names a failed compaction in another session as a compaction failure, in one toast', async () => {
     const h = await boot({ sessionIds: ['s1', 's2'] });
-    await h.client.selectSession('s2');
-    await h.client.selectSession('s1');
+    await h.hooks.useSessionSelection().selectSession('s2');
+    await h.hooks.useSessionSelection().selectSession('s1');
     h.warningsStore().resetWarnings();
 
     deliverFailure(h, 's2');
@@ -1534,8 +1533,8 @@ describe('compaction failures', () => {
 
   it('still raises one toast when a compaction in another session fails on authentication', async () => {
     const h = await boot({ sessionIds: ['s1', 's2'] });
-    await h.client.selectSession('s2');
-    await h.client.selectSession('s1');
+    await h.hooks.useSessionSelection().selectSession('s2');
+    await h.hooks.useSessionSelection().selectSession('s1');
     h.warningsStore().resetWarnings();
     const DENIED = 'Unauthorized: the example key was rejected.';
 
@@ -1551,8 +1550,8 @@ describe('compaction failures', () => {
 
   it('keeps hiding an authentication error of another session that no compaction failure announced', async () => {
     const h = await boot({ sessionIds: ['s1', 's2'] });
-    await h.client.selectSession('s2');
-    await h.client.selectSession('s1');
+    await h.hooks.useSessionSelection().selectSession('s2');
+    await h.hooks.useSessionSelection().selectSession('s1');
     deliverFailure(h, 's2');
     h.warningsStore().resetWarnings();
 

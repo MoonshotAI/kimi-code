@@ -23,21 +23,12 @@ vi.mock('../../src/renderer/client/stores', async (importOriginal) => {
   return {
     ...(await importOriginal<typeof import('../../src/renderer/client/stores')>()),
     sessionShellStore: () => vue.reactive({ sessionLoading: vue.ref(false) }),
+    promptStore: () => vue.reactive({ draftEntry: vue.ref('newChat'), draftEntryNonce: vue.ref(0) }),
   };
 });
 vi.mock('../../src/renderer/client/client', () => ({
   sessionObservationOptions: () => ({}),
   turnFileChangesFetcher: () => async () => [],
-  useKimiWebClient: () => ({
-    historyWindowState: ref({ startIndex: 0, totalCount: 0 }),
-    draftEntry: ref('newChat'),
-    draftEntryNonce: ref(0),
-    activeSessionId: ref(undefined),
-    sessionById: () => undefined,
-    reorderQueuedPrompts: vi.fn(),
-    editQueuedPrompt: vi.fn(),
-    forkFromTurn: vi.fn(),
-  }),
 }));
 
 vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
@@ -79,7 +70,7 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
       activeTurnRetry: ref(null),
       activeTurnEnd: mockTurnEnd,
     }),
-    useActiveSession: () => ({ activeSessionWorktree: vue.ref(undefined), activeSessionEnvironment: mockEnvironment }),
+    useActiveSession: () => ({ activeSessionWorktree: vue.ref(undefined), activeSessionEnvironment: mockEnvironment, activeSessionId: ref(undefined) }),
   };
 });
 

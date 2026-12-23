@@ -31,10 +31,9 @@ import { resolvePluginIcon, useFailedIconUrls } from '../composables/usePluginIc
 import { useSessionMentions, useSidebarTabs } from '../core/composables';
 import { resolvedBindingKeys, shortcutTooltip } from '../composables/useShortcuts';
 import { canOpenDirectoryInNative, openDirectoryInNative } from '../lib/nativeOpenIn';
-import { useKimiWebClient } from '../client/client';
 import { useExtensionsNavigation, useSessionViews, useWorkspaceViews, useSidebarSessionLists } from '../client/composables';
 import { useUiPlugins, type UiPluginPageEntry } from '../client/plugins';
-import { sessionViewsStore, sessionsStore, workspacesStore, sessionListStore, configStore, warningsStore } from '../client/stores';
+import { sessionViewsStore, sessionsStore, workspacesStore, sessionListStore, configStore, warningsStore, sessionShellStore } from '../client/stores';
 import { track } from '../client/contracts';
 import type { SessionCreatedSource } from '../../shared/track-events';
 import { Icon, IconButton, Kbd, Menu, MenuItem, Pill, SegmentedControl } from '../ui';
@@ -97,8 +96,7 @@ const emit = defineEmits<{
   collapse: [];
   navigate: [direction: 'back' | 'forward'];
 }>();
-
-const client = useKimiWebClient();
+const { mainView } = storeToRefs(sessionShellStore());
 const { backend } = storeToRefs(configStore());
 const { pushWarning } = warningsStore();
 const { flatSessions, doneSessions } = useSidebarSessionLists();
@@ -168,7 +166,7 @@ function onSearchButtonClick(): void {
 const { openExtensions, closeExtensions } = useExtensionsNavigation();
 
 function onExtensionsClick(): void {
-  if (client.mainView.value === 'extensions') {
+  if (mainView.value === 'extensions') {
     closeExtensions();
     return;
   }
@@ -460,9 +458,9 @@ function onLogoClick(): void {
         </button>
         <button
           class="search extensions-entry"
-          :class="{ 'is-active': client.mainView.value === 'extensions' }"
+          :class="{ 'is-active': mainView === 'extensions' }"
           type="button"
-          :aria-current="client.mainView.value === 'extensions' ? 'page' : undefined"
+          :aria-current="mainView === 'extensions' ? 'page' : undefined"
           @click.stop="onExtensionsClick"
         >
           <Icon class="search-icon" name="plugin" />

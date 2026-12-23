@@ -123,14 +123,13 @@ async function freshGate(options: { config?: unknown; effortConfig?: unknown } =
   const { initClientApi: initFreshClientApi } = await import('../../../src/renderer/client/client/api');
   initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
   stubEventConnection();
-  const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+  const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
   startKimiClient();
   const { modelsStore } = await import('../../../src/renderer/client/stores/models');
   const { sessionsStore } = await import('../../../src/renderer/client/stores/sessions');
   const { configStore } = await import('../../../src/renderer/client/stores/config');
   const { modelSwitchConfirmStore } = await import('../../../src/renderer/client/stores/modelSwitchConfirm');
   const { effortSwitchStore } = await import('../../../src/renderer/client/stores/effortSwitch');
-  const client = useKimiWebClient();
   const msc = modelSwitchConfirmStore();
   const effort = effortSwitchStore();
   msc.resetForTest();
@@ -145,7 +144,6 @@ async function freshGate(options: { config?: unknown; effortConfig?: unknown } =
     ...patch,
   }));
   return {
-    client,
     hooks: await import('../../../src/renderer/client/composables'),
     stores: await import('../../../src/renderer/client/stores'),
     msc,

@@ -1,6 +1,5 @@
 import { ref } from 'vue';
-import { startKimiClient, useKimiWebClient as realClient } from '../../../src/renderer/client/client/useKimiWebClient';
-export * from '../../../src/renderer/client/client/index';
+import { startKimiClient } from '../../../src/renderer/client/client/startKimiClient';
 
 startKimiClient();
 
@@ -27,8 +26,4 @@ export async function loadOlderMessages() {
   hasMore.value = olderPages.length > 0;
   loadingMore.value = false;
   loads.push({ kind: 'end', scrollTop: document.querySelector('.panes')?.scrollTop, prepended: page.length });
-}
-
-export function useKimiWebClient() {
-  return { ...realClient(), activeSessionId: sessionId };
 }

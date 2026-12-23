@@ -1,5 +1,3 @@
-
-import { computed } from 'vue';
 import { safeRemove, STORAGE_KEYS } from '../../core/lib';
 import { useAppearance } from '../../core/composables';
 import { setConversationHooks } from '../composables/useConversations';
@@ -10,7 +8,6 @@ import { useWorkspaceTrustState } from '../composables/useWorkspaceTrustState';
 import { useHostWorkspaceRefresh } from '../composables/useHostWorkspaceRefresh';
 import { useKimiConnection } from '../composables/useKimiConnection';
 import { useSessionActivity } from '../composables/useSessionActivity';
-import { useSessionSelection } from '../composables/useSessionSelection';
 import { useTaskViews } from '../composables/useTaskViews';
 import { useSessionWorktreeSync } from '../composables/useSessionWorktreeSync';
 import { useMainAgentState } from '../composables/useMainAgentState';
@@ -24,19 +21,9 @@ import { useSessionToasts } from '../composables/useSessionToasts';
 import { useWorkspaceBoot } from '../composables/useWorkspaceBoot';
 import { useStoreHooks } from '../composables/useStoreHooks';
 import { usePermissionDefaults } from '../composables/usePermissionDefaults';
-import { sessionsStore } from '../stores/sessions';
-import { promptStore } from '../stores/prompt';
-import { sessionShellStore } from '../stores/sessionShell';
 import { sessionViewsStore } from '../stores/sessionViews';
 
 useAppearance();
-import type {
-  AppModel,
-  AppProvider,
-        ApprovalDecision,
-  } from '../../core/api';
-
-export type { ColorScheme, FontScale } from '../../core/composables';
 
 const LEGACY_PREFERENCE_KEYS = [
   STORAGE_KEYS.codeFont,
@@ -47,11 +34,6 @@ const LEGACY_PREFERENCE_KEYS = [
   STORAGE_KEYS.notifyOnApproval,
   STORAGE_KEYS.soundOnComplete,
 ];
-
-export type {
-  ManagedMembership,
-  PromptAttachment,
-} from './types';
 
 const { observeNewSessionAgentState } = useMainAgentState();
 const { observeActiveMainConversation, observeDebugContext } = useMainConversation();
@@ -71,9 +53,7 @@ observePromptPrediction();
 
 const { mainConversationHooks, auxiliaryConversationHooks } = useMainTurnLifecycle();
 
-const { connectEventsIfNeeded, conversationConnection } = useKimiConnection();
-
-export { connectEventsIfNeeded };
+const { conversationConnection } = useKimiConnection();
 
 setConversationHooks({
   connection: conversationConnection,
@@ -86,8 +66,6 @@ const { observeActiveHostModels } = useHostWorkspaceRefresh();
 observeActiveHostModels();
 
 observeDebugContext();
-
-const activeSessionId = computed<string>(() => sessionsStore().activeSessionId ?? '');
 
 const { taskClock } = useTaskViews();
 
@@ -107,11 +85,9 @@ observeWorkspaceOrder();
 
 observeActiveWorkspace();
 
-const { selectSession, openSessionLink } = useSessionSelection();
-
 observeSessionWorktrees();
 
-const { initialized, bootStage, bootRetries, load, cancel: cancelWorkspaceBoot } = useWorkspaceBoot();
+const { cancel: cancelWorkspaceBoot } = useWorkspaceBoot();
 const { installStoreHooks } = useStoreHooks();
 
 const { observeSessionAdminSeeding } = useSessionAdmin();
@@ -152,25 +128,3 @@ if (import.meta.hot) {
     taskClock.dispose();
   });
 }
-
-export function useKimiWebClient() {
-  if (stopKimiClient === null) throw new Error('Call startKimiClient() before useKimiWebClient().');
-
-  return {
-    activeSessionId,
-
-    draftEntry: computed(() => promptStore().draftEntry),
-    draftEntryNonce: computed(() => promptStore().draftEntryNonce),
-    mainView: computed(() => sessionShellStore().mainView),
-
-    initialized,
-    bootStage,
-    bootRetries,
-
-    load,
-    selectSession,
-    openSessionLink,
-  };
-}
-
-export type { ApprovalDecision, AppModel, AppProvider };

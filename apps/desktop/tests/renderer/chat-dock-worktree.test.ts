@@ -15,16 +15,6 @@ vi.mock('../../src/renderer/client/stores', async (importOriginal) => {
     modeStore: () => vue.reactive({ planMode: vue.ref(false), planArmed: vue.ref(false), togglePlanMode: vi.fn() }),
   };
 });
-vi.mock('../../src/renderer/client/client', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../src/renderer/client/client')>();
-  return {
-    ...actual,
-    useKimiWebClient: () => ({
-      activeSessionId: ref('s1'),
-    }),
-  };
-});
-
 vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
   const vue = await import('vue');
   const actual = await importOriginal<typeof import('../../src/renderer/client/composables')>();
@@ -36,7 +26,7 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
     useGoalActions: () => ({ controlGoal: vi.fn() }),
     useConversationViews: () => ({ goal: vue.ref(null) }),
     usePromptPipeline: () => ({ runSessionWorktreeAction }),
-    useActiveSession: () => ({ activeSessionWorktree: worktree }),
+    useActiveSession: () => ({ activeSessionWorktree: worktree, activeSessionId: ref('s1') }),
   };
 });
 

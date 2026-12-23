@@ -29,7 +29,7 @@ vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
       isStartingFirstPrompt: vue.ref(false),
       inFlight: vue.ref(false),
     }),
-    useActiveSession: () => ({ activeSessionEnvironment: vue.ref('local') }),
+    useActiveSession: () => ({ activeSessionEnvironment: vue.ref('local'), activeSessionId: clientState.activeSessionId! }),
     useConversationViews: () => ({ goal: vue.ref(null), activationBadges: vue.ref([]) }),
   };
 });
@@ -60,9 +60,6 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
   clientState.activeSessionId = vue.ref<string | null>(null);
   return {
     ...actual,
-    useKimiWebClient: () => ({
-      activeSessionId: clientState.activeSessionId!,
-    }),
   };
 });
 

@@ -13,7 +13,7 @@ vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
     useConversationStatus: () => ({ status: vue.ref({}) }),
     useActiveSkills: () => ({ skills: vue.ref([]), skillsLoaded: vue.ref(true) }),
     usePromptPipeline: () => ({ uploadImage: client.upload }),
-    useActiveSession: () => ({ activeSessionEnvironment: vue.ref('local') }),
+    useActiveSession: () => ({ activeSessionEnvironment: vue.ref('local'), activeSessionId: vue.ref(client.sessionId) }),
     useSessionActivity: () => ({
       activity: vue.ref('idle'),
       working: vue.ref(false),
@@ -27,16 +27,6 @@ vi.mock('../../../src/renderer/client/stores', async (importOriginal) => {
   return {
     ...(await importOriginal<typeof import('../../../src/renderer/client/stores')>()),
     configStore: () => vue.reactive({ experimentalFlags: vue.ref({}) }),
-  };
-});
-vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  const { ref } = await import('vue');
-  return {
-    ...actual,
-    useKimiWebClient: () => ({
-      activeSessionId: ref(client.sessionId),
-    }),
   };
 });
 

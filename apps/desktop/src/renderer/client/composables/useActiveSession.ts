@@ -4,6 +4,8 @@ import { classifySessionEnvironment, type SessionEnvironmentKind } from '../../c
 import { sessionsStore } from '../stores/sessions';
 
 function createActiveSession() {
+  const activeSessionId = computed<string>(() => sessionsStore().activeSessionId ?? '');
+
   const activeSessionWorktree = computed<AppSession['worktree']>(
     () => sessionsStore().sessions.find((session) => session.id === sessionsStore().activeSessionId)?.worktree,
   );
@@ -12,7 +14,7 @@ function createActiveSession() {
     classifySessionEnvironment({ worktree: activeSessionWorktree.value }),
   );
 
-  return { activeSessionWorktree, activeSessionEnvironment };
+  return { activeSessionId, activeSessionWorktree, activeSessionEnvironment };
 }
 
 let sharedActiveSession: ReturnType<typeof createActiveSession> | undefined;

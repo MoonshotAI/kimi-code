@@ -1,6 +1,5 @@
 import { computed, ref, type ComputedRef, type Ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { useKimiWebClient } from '../../client/client';
 import { openWorktreeSettings, usePromptPipeline, useActiveSession } from '../../client/composables';
 import {
   createDecisionCardView,
@@ -16,8 +15,7 @@ export interface CreateCardActions {
 }
 
 export function useCreateCardActions(): CreateCardActions {
-  const client = useKimiWebClient();
-  const { activeSessionWorktree } = useActiveSession();
+  const { activeSessionWorktree, activeSessionId } = useActiveSession();
   const { runSessionWorktreeAction } = usePromptPipeline();
   const { t } = useI18n();
   const busyAction = ref<CreateCardActionId | null>(null);
@@ -55,7 +53,7 @@ export function useCreateCardActions(): CreateCardActions {
       openWorktreeSettings();
       return;
     }
-    const sessionId = client.activeSessionId.value;
+    const sessionId = activeSessionId.value;
     if (sessionId === undefined || sessionId === null || busyAction.value !== null) return;
     busyAction.value = id;
     try {

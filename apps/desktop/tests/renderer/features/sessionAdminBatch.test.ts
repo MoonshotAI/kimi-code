@@ -25,7 +25,6 @@ vi.mock('../../../src/renderer/client/stores', async (importOriginal) => {
   };
 });
 vi.mock('../../../src/renderer/client/client', () => ({
-  useKimiWebClient: () => client,
   planAdminBatchToast: (direction: 'archive' | 'restore', outcome: SessionAdminBatchOutcome) =>
     outcome.succeeded === 0
       ? null
