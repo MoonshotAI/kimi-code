@@ -1062,6 +1062,7 @@ describe('runV2Print', () => {
 
     mocks.bootstrap.mockReturnValue({ app });
 
+    const expectedHint = resumeElsewhereHint('ses_other', otherDir).detail;
     try {
       await expect(
         runV2Print(opts({ session: 'ses_other' }) as never, '1.2.3-test', { stdout, stderr }),
@@ -1070,7 +1071,7 @@ describe('runV2Print', () => {
       await rm(otherDir, { recursive: true, force: true });
     }
 
-    expect(stderr.text()).toContain(resumeElsewhereHint('ses_other', otherDir).detail);
+    expect(stderr.text()).toContain(expectedHint);
     expect(sessions.resume).not.toHaveBeenCalled();
   });
 

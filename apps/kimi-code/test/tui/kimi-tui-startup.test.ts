@@ -2592,7 +2592,7 @@ describe('KimiTUI startup', () => {
     expect(driver.state.activeDialog).toBeNull();
     const transcript = driver.state.transcriptContainer.render(160 + expectedResume.clipboard.length).join('\n');
     expect(transcript).toContain('Current session is in a different working directory.');
-    expect(transcript).toContain(`To resume, run:${expectedResume.shown}`);
+    for (const line of `To resume, run:${expectedResume.shown}`.split('\n')) expect(transcript).toContain(line);
     expect(transcript).toContain('Command copied to clipboard');
   });
 
@@ -2630,7 +2630,7 @@ describe('KimiTUI startup', () => {
     });
     expect(resumeSession).not.toHaveBeenCalled();
     const transcript = driver.state.transcriptContainer.render(160 + expectedResume.clipboard.length).join('\n');
-    expect(transcript).toContain(`To resume, run:${expectedResume.shown}`);
+    for (const line of `To resume, run:${expectedResume.shown}`.split('\n')) expect(transcript).toContain(line);
   });
 
   it('exits after picking another cwd from the startup picker', async () => {

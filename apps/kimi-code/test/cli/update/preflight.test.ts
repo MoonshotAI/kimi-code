@@ -1054,9 +1054,7 @@ describe('runUpdatePreflight', () => {
     await expect(runUpdatePreflight('0.4.0', options)).resolves.toBe('continue');
 
     expect(mocks.spawn).toHaveBeenCalledExactlyOnceWith(
-      expect.any(String),
-      npmArgs('0.5.1'),
-      expect.objectContaining({ detached: true }),
+      ...installCall('npm.cmd', 'npm', npmArgs('0.5.1'), { detached: true, stdio: 'ignore', windowsHide: process.platform === 'win32' ? true : undefined }),
     );
     expect(promptForInstallChoice).not.toHaveBeenCalled();
   });

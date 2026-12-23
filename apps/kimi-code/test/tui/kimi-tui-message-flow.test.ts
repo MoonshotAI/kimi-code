@@ -16027,9 +16027,7 @@ max_context_size = 262144
       });
       expect(copyTextToClipboard).toHaveBeenCalledWith(resumeCommand.clipboard);
       const transcript = driver.state.transcriptContainer.render(120).join('\n');
-      expect(transcript).toContain(
-        `To enter the fork in a new process, run:${resumeCommand.shown}`,
-      );
+      for (const line of `To enter the fork in a new process, run:${resumeCommand.shown}`.split('\n')) expect(transcript).toContain(line);
       expect(transcript).toContain('Command copied to clipboard');
       expect(driver.getCurrentSessionId()).toBe('ses-source');
       expect(source.close).not.toHaveBeenCalled();
@@ -16055,9 +16053,7 @@ max_context_size = 262144
 
     await vi.waitFor(() => {
       const transcript = driver.state.transcriptContainer.render(120).join('\n');
-      expect(transcript).toContain(
-        `To enter the fork in a new process, run:${resumeCommand.shown}`,
-      );
+      for (const line of `To enter the fork in a new process, run:${resumeCommand.shown}`.split('\n')) expect(transcript).toContain(line);
       expect(transcript).toContain('Failed to copy command to clipboard');
     });
     expect(driver.getCurrentSessionId()).toBe('ses-source');

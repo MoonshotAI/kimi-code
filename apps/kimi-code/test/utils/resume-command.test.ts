@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 
@@ -36,25 +36,34 @@ describe('commands that resume a session in its own folder', () => {
   });
 
   it.runIf(process.platform === 'win32').each([
-    ['cmd.exe', ['/d', '/q']],
-    ['powershell.exe', ['-NoProfile', '-Command', '-']],
-  ])('starts kimi in the session folder when pasted into %s', (shell, args) => {
-    const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'kimi resume-')));
+    ['cmd', 'cmd /d /q'],
+    ['Windows PowerShell', 'powershell -NoProfile -Command -'],
+  ])('starts kimi in the session folder when pasted into %s', (_name, shell) => {
+    const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'kimi resume 测-')));
     onTestFinished(() => rmSync(root, { recursive: true, force: true }));
     const project = join(root, 'my project');
     const bin = join(root, 'bin');
     mkdirSync(project);
     mkdirSync(bin);
-    writeFileSync(join(bin, 'kimi.cmd'), '@echo started in %CD% with %*\r\n');
+    writeFileSync(join(bin, 'kimi.cmd'), '@node "%~dp0kimi.mjs" %*\r\n');
+    writeFileSync(join(bin, 'kimi.mjs'), `
+      import { writeFileSync } from 'node:fs';
+      import { join } from 'node:path';
+      writeFileSync(join(import.meta.dirname, 'started.json'), JSON.stringify({ cwd: process.cwd(), args: process.argv.slice(2) }));
+    `);
+    const { PATH: path, ...env } = Object.fromEntries(Object.entries(process.env).map(([key, value]) => [key.toUpperCase(), value]));
     const pasted = `${resumeInDirectoryCommand(project, 'ses-1').clipboard}\r\n`;
 
-    const { stdout } = spawnSync(shell, args, {
+    const { stdout, stderr } = spawnSync(`chcp 65001 >nul & ${shell}`, {
+      shell: true,
       cwd: `${process.env['SystemDrive']}\\`,
       input: pasted,
       encoding: 'utf8',
-      env: { ...process.env, Path: [bin, process.env['Path']].join(delimiter) },
+      env: { ...env, PATH: [bin, path].join(delimiter) },
     });
 
-    expect(stdout.replaceAll('"', '')).toContain(`started in ${project} with --resume ses-1`);
+    const started = join(bin, 'started.json');
+    expect(existsSync(started), `${stdout}\n${stderr}`).toBe(true);
+    expect(JSON.parse(readFileSync(started, 'utf8'))).toEqual({ cwd: project, args: ['--resume', 'ses-1'] });
   });
 });
