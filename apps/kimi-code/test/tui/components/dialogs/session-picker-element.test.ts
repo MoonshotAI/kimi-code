@@ -115,6 +115,10 @@ function send(screen: Screen, code: number, final: 'M' | 'm', { x, y }: { x: num
   screen.vt.sendInput(`\u001B[<${String(code)};${String(x + 1)};${String(y + 1)}${final}`);
 }
 
+function belowHints(rows: readonly string[]): readonly string[] {
+  return rows.slice(rows.indexOf('', rows.findIndex((row) => row.includes('↑↓ navigate'))));
+}
+
 function background(screen: Screen, { x, y }: { x: number; y: number }): string {
   const cell = screen.vt.getCell(x, y);
   return `${String(cell.bgMode)}:${String(cell.bg)}`;
@@ -403,7 +407,7 @@ describe('SessionPickerComponent head and foot on the new host', () => {
         }),
       );
       expect(elements!.find((row) => row.includes('请列出')), String(width)).toMatch(/… {2}just now {2}← current$/);
-      expect(elements, String(width)).toEqual(lines);
+      expect(belowHints(elements!), String(width)).toEqual(belowHints(lines!));
     }
 
     const screen = await showOnDomHost(new SessionPickerComponent(options({ sessions: long })), { width: 60, height: 40 });

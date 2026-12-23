@@ -3,11 +3,9 @@ import {
   type ModelAlias,
 } from '@moonshot-ai/kimi-code-sdk/lite';
 import {
-  colorToHex,
   fuzzyFilter,
   Key,
   matchesKey,
-  parseColor,
   visibleWidth,
   type TuiDomScreen,
 } from '@moonshot-ai/pi-tui';
@@ -22,14 +20,12 @@ import {
   withAlpha,
   type Element,
   type Span,
-  type StyleColor,
   type Theme as DocumentTheme,
   type TuiKeyboardEvent,
   type TuiPointerEvent,
 } from '@moonshot-ai/pi-tui/dom';
 
 import { currentTheme, type ColorPalette } from '#/tui/theme';
-import { contrastingTextColor } from '#/tui/theme/color-mix';
 import { documentTheme } from '#/tui/theme/dom-color';
 import { POINTER_TEXT_ALPHA } from '#/tui/theme/theme';
 import type { TUIState } from '#/tui/tui-state';
@@ -183,14 +179,6 @@ function spacerRow(height = 1): Box {
   return row;
 }
 
-function primaryForeground(host: TuiDomScreen): StyleColor {
-  const colors = host.document.theme?.colors;
-  if (colors?.['onPrimary'] !== undefined) return themeColor('onPrimary');
-  const primary = colors?.['primary'];
-  const hex = primary !== undefined ? colorToHex(primary) : currentTheme.palette.primary;
-  return parseColor(contrastingTextColor(hex));
-}
-
 function computeDialogWidth(cols: number): number {
   const available = Math.max(20, cols - 4);
   if (cols >= 92) return Math.min(84, available);
@@ -318,7 +306,7 @@ class ProviderTabBar extends Box {
           onPaint: (look) => {
             if (tab.key === this.activeKey) {
               el.style.backgroundColor = themeColor('primary');
-              el.style.color = primaryForeground(this.host);
+              el.style.color = themeColor('primaryForeground');
               el.style.bold = true;
               return;
             }
@@ -900,7 +888,6 @@ class ThinkingWorkbench extends Box {
 }
 
 class DialogFooterBar extends Box {
-  private readonly host: TuiDomScreen;
   private readonly hints = new Box();
   private readonly sessionBtn: TextBlock;
   private readonly applyBtn: TextBlock;
@@ -908,9 +895,8 @@ class DialogFooterBar extends Box {
   private readonly applyCtrl: ButtonControl;
   private hasModel = true;
 
-  constructor(host: TuiDomScreen, onCommitSelected: (sessionOnly: boolean) => void) {
+  constructor(onCommitSelected: (sessionOnly: boolean) => void) {
     super();
-    this.host = host;
 
     Object.assign(this.style, {
       flexDirection: 'row',
@@ -972,7 +958,7 @@ class DialogFooterBar extends Box {
         }
         this.applyBtn.style.backgroundColor =
           look === 'pressed' ? CTA_PRESS_BG : look === 'hovered' ? CTA_HOVER_BG : CTA_IDLE_BG;
-        this.applyBtn.style.color = primaryForeground(this.host);
+        this.applyBtn.style.color = themeColor('primaryForeground');
         this.applyBtn.style.bold = true;
       },
     });
@@ -1059,7 +1045,6 @@ export class ModelPickerDialog {
   private selectedAlias: string;
   private disposeEffect: (() => void) | undefined;
   private autoAssignedTheme: DocumentTheme | undefined;
-  private lastDocTheme: DocumentTheme | null = null;
   private lastPalette: ColorPalette | undefined;
   private lastCols = 0;
   private lastRows = 0;
@@ -1270,7 +1255,7 @@ export class ModelPickerDialog {
     const showThinking = opts.thinkingControl !== false;
     this.workbench.hidden = !showThinking;
 
-    this.footerBar = new DialogFooterBar(host, (sessionOnly) =>
+    this.footerBar = new DialogFooterBar((sessionOnly) =>
       this.commitSelected(sessionOnly && this.opts.onSessionOnlySelect !== undefined),
     );
 
@@ -1301,7 +1286,6 @@ export class ModelPickerDialog {
       this.autoAssignedTheme = documentTheme(currentTheme.palette);
       host.document.theme = this.autoAssignedTheme;
     }
-    this.lastDocTheme = host.document.theme;
     this.lastPalette = currentTheme.palette;
     this.lastCols = host.terminal.columns || DEFAULT_FALLBACK_COLS;
     this.lastRows = host.terminal.rows || DEFAULT_FALLBACK_ROWS;
@@ -1706,12 +1690,7 @@ export class ModelPickerDialog {
     ) {
       this.autoAssignedTheme = documentTheme(currentTheme.palette);
       this.host.document.theme = this.autoAssignedTheme;
-    }
-    if (this.host.document.theme !== this.lastDocTheme || currentTheme.palette !== this.lastPalette) {
-      this.lastDocTheme = this.host.document.theme;
       this.lastPalette = currentTheme.palette;
-      this.tabBar.refreshStyles();
-      this.footerBar.refreshStyles();
     }
     this.tabBar.syncAfterLayout();
     this.list.syncAfterLayout();

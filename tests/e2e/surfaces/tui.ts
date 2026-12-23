@@ -47,6 +47,8 @@ import {
   type WaitOutcome,
   type ApprovalToolName,
   type ApproveOptions,
+  type CaretExpectation,
+  type ComposerKey,
   type Diagnostic,
   type Frame,
   type PermissionMode,
@@ -124,6 +126,8 @@ const KITTY_KEYS: Readonly<Record<string, { readonly code: number; readonly modi
   '\x18': { code: 120, modifiers: 5 },
   '\x0e': { code: 110, modifiers: 5 },
 };
+const MOUSE_PRESS = 0;
+const MOUSE_DRAG = 32;
 const BEGIN_FRAME = '\x1b[?2026h';
 const END_FRAME = '\x1b[?2026l';
 const CLEAR_SCREEN = '\x1b[2J';
@@ -147,6 +151,7 @@ const KEYS = {
   focusOut: '\x1b[O',
   toggleDetails: '\x0f',
   backspace: '\x7f',
+  newLine: '\n',
   pageUp: '\x1b[5~',
   scrollToBottom: '\x1b[1;5F',
   queue: '\x11',
@@ -195,9 +200,13 @@ const APPROVAL_CHOICE = /^(▶ )?\d+\. (.+)$/;
 const APPROVE_ONCE_CHOICE = 'Approve once';
 const APPROVE_FOR_SESSION_CHOICE = 'Approve for this session';
 const APPROVAL_RULE = /^─+$/;
-const EDITOR_TOP = /^╭─+╮$/;
+const EDITOR_TOP = /^╭─+(?: ↑ \d+ more ─+)?╮$/;
 const EDITOR_PROMPT = '│ >';
-const EDITOR_BOTTOM = /^╰─+╯$/;
+const EDITOR_BOTTOM = /^╰─+(?: ↓ \d+ more ─+)?╯$/;
+const EDITOR_HIDDEN_ROWS = / [↑↓] \d+ more /;
+const EDITOR_SCROLLED_ROW = /[│┃█]│$/;
+const PASTE_PLACEHOLDER = /\[paste #\d+ (?:\+\d+ lines|\d+ chars)\]/g;
+const TYPED_TEXT_SETTLES_MS = 150;
 const SHELL_MODE_TOP = /^╭ ! shell mode ─+╮$/;
 const SHELL_MODE_KEY = '!';
 const SHELL_RUNNING_HINT = '(ctrl+b to run in background)';
@@ -631,6 +640,10 @@ function paste(text: string): string {
   return `\x1b[200~${text}\x1b[201~`;
 }
 
+function mouse(button: number, x: number, y: number, state: 'pressed' | 'released' = 'pressed'): string {
+  return `\x1b[<${button};${x + 1};${y + 1}${state === 'pressed' ? 'M' : 'm'}`;
+}
+
 export function screenOf(rows: readonly string[], viewport: readonly string[]): Screen {
   const lines = rows.map((row) => row.trim());
   const startedSession = lines.findLast((line) => line.startsWith(NEW_SESSION_NOTICE));
@@ -691,22 +704,55 @@ function approvalChoices(screen: Screen): readonly { readonly label: string; rea
   });
 }
 
-function composerText(screen: Pick<Screen, 'viewport'>): string | undefined {
+interface ComposerBox {
+  readonly rows: readonly string[];
+  readonly top: number;
+  readonly left: number;
+  readonly right: number;
+  readonly scrolled: boolean;
+}
+
+function composerBox(screen: Pick<Screen, 'viewport'>): ComposerBox | undefined {
   const lines = screen.viewport.map((row) => row.trim());
   const top = lines.findLastIndex((line, index) => EDITOR_TOP.test(line) && lines[index + 1]?.startsWith(EDITOR_PROMPT) === true);
   const bottom = lines.findIndex((line, index) => index > top && EDITOR_BOTTOM.test(line));
   if (top < 0 || bottom < 0) return undefined;
-  return lines
-    .slice(top + 1, bottom)
-    .map((line, index) =>
+  const framed = lines.slice(top + 1, bottom);
+  const bar = framed.length > 1 && framed.every((line) => EDITOR_SCROLLED_ROW.test(line));
+  const edge = cellsOf((screen.viewport[top] ?? '').trimEnd());
+  return {
+    rows: framed.map((line, index) =>
       line
         .replace(/^│/, '')
-        .replace(/│$/, '')
+        .replace(bar ? EDITOR_SCROLLED_ROW : /│$/, '')
         .replace(index === 0 ? /^ > ?/ : /^ {1,3}/, '')
         .trimEnd(),
-    )
-    .join('\n')
-    .trimEnd();
+    ),
+    top: top + 1,
+    left: edge - cellsOf(lines[top] ?? '') + cellsOf(EDITOR_PROMPT) + 1,
+    right: edge - (bar ? 2 : 1),
+    scrolled: bar || EDITOR_HIDDEN_ROWS.test(lines[top] ?? '') || EDITOR_HIDDEN_ROWS.test(lines[bottom] ?? ''),
+  };
+}
+
+function composerText(screen: Pick<Screen, 'viewport'>): string | undefined {
+  return composerBox(screen)?.rows.join('\n').trimEnd();
+}
+
+interface Caret {
+  readonly row: number;
+  readonly before: string;
+  readonly after: string;
+}
+
+interface Composer extends ComposerBox {
+  readonly caret: Caret | undefined;
+}
+
+type ActiveComposer = Composer & { readonly caret: Caret };
+
+function cursorInBox(composer: Composer | undefined): composer is ActiveComposer {
+  return composer?.caret !== undefined;
 }
 
 interface MentionChoice {
@@ -1792,6 +1838,9 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
   private windowTitle: string | undefined;
   private behindSessionList: readonly string[] | undefined;
   private recalled: string | undefined;
+  private typedAt = 0;
+  private selected: { readonly y: number; readonly from: number; readonly to: number } | undefined;
+  private readonly pastedBlocks = new Map<string, string>();
   private readonly keyboardStack: number[] = [];
   private keyboardTail = '';
   private modifyOtherKeys = false;
@@ -2817,8 +2866,9 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     if (!this.turnOver(screen)) {
       throw this.failure('submit() needs an idle product, but a turn is running, a message is queued or an approval is pending.', screen);
     }
-    const held = composerText(screen);
-    if (held !== text) throw this.failure(`submit() expected the input box to hold ${JSON.stringify(text)}, but it holds ${JSON.stringify(held)}.`, screen);
+    const held = this.withPastedText(composerText(screen));
+    const whole = composerBox(screen)?.scrolled === true ? `\n${text}\n`.includes(`\n${held}\n`) : held === text;
+    if (!whole) throw this.failure(`submit() expected the input box to hold ${JSON.stringify(text)}, but it holds ${JSON.stringify(held)}.`, screen);
     await this.enter(text, screen);
     this.steered = [];
   }
@@ -2830,6 +2880,136 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
       return held === text ? true : undefined;
     });
     if ('over' in settled) throw this.failure(`expectComposer() expected the input box to hold ${JSON.stringify(text)}, but it holds ${JSON.stringify(held)}.`, settled.over);
+  }
+
+  async typeInComposer(text: string): Promise<void> {
+    for (const [index, line] of text.split('\n').entries()) {
+      if (index > 0) await this.changeComposer('typeInComposer() pressed the key for a new line', KEYS.newLine, (now) => now.caret.before === '');
+      const { caret, left, right } = await this.activeComposer('typeInComposer()');
+      if (cellsOf(caret.before + line + caret.after) >= right - left) {
+        throw this.failure(`typeInComposer() types text that fits the row the cursor is on, but ${JSON.stringify(line)} is too long for it.`, await this.read());
+      }
+      await this.changeComposer(`typeInComposer() typed ${JSON.stringify(line)}`, line, (now) => now.caret.before !== caret.before && now.caret.before.endsWith(line));
+    }
+    this.typedAt = Date.now();
+  }
+
+  async pressInComposer(key: ComposerKey, times = 1): Promise<void> {
+    for (let press = 1; press <= times; press += 1) {
+      const was = await this.activeComposer('pressInComposer()');
+      await this.changeComposer(`pressInComposer() pressed ${key} (${press} of ${times})`, KEYS[key], (now) =>
+        JSON.stringify([now.rows, now.caret]) !== JSON.stringify([was.rows, was.caret]),
+      );
+    }
+  }
+
+  async pasteBlock(text: string): Promise<void> {
+    const { caret } = await this.activeComposer('pasteBlock()');
+    const pasted = `pasteBlock() pasted ${text.split('\n').length} line(s)`;
+    const now = await this.changeComposer(pasted, paste(text), (current) => current.caret.before !== caret.before);
+    const placeholder = [...now.caret.before.matchAll(PASTE_PLACEHOLDER)].at(-1)?.[0];
+    if (placeholder === undefined || !now.caret.before.endsWith(placeholder)) {
+      throw this.failure(`${pasted}, but the input box did not fold them into a placeholder.`, await this.read());
+    }
+    this.pastedBlocks.set(placeholder, text);
+  }
+
+  async selectInComposer(text: string): Promise<void> {
+    const { rows, top, left } = await this.activeComposer('selectInComposer()');
+    const holding = rows.flatMap((row, index) => (row.includes(text) ? [{ row, y: top + index }] : []));
+    const [only] = holding;
+    if (only === undefined || holding.length > 1 || only.row.indexOf(text) !== only.row.lastIndexOf(text)) {
+      throw this.failure(`selectInComposer() needs ${JSON.stringify(text)} exactly once on the rows the input box shows.`, await this.read());
+    }
+    const from = left + cellsOf(only.row.slice(0, only.row.indexOf(text)));
+    const to = from + cellsOf(text) - 1;
+    const expectHighlight = (when: string): Promise<void> =>
+      observe(`the input box to highlight ${JSON.stringify(text)}`, {
+        read: () => this.highlighted(only.y, from, to),
+        matches: (shown) => shown === text,
+        difference: async (shown) =>
+          this.failure(`selectInComposer() dragged the mouse over ${JSON.stringify(text)}, but ${when} the input box highlights ${JSON.stringify(shown)}.`, await this.read()).message,
+      });
+    this.selected = { y: only.y, from, to };
+    this.write(mouse(MOUSE_PRESS, from, only.y));
+    this.write(mouse(MOUSE_DRAG, Math.floor((from + to) / 2), only.y));
+    this.write(mouse(MOUSE_DRAG, to, only.y));
+    await expectHighlight('with the button held');
+    this.write(mouse(MOUSE_PRESS, to, only.y, 'released'));
+    await expectHighlight('after the button is released');
+  }
+
+  async expectCaret({ before, after, outOfView }: CaretExpectation): Promise<void> {
+    const wanted = `the terminal cursor in the input box between ${JSON.stringify(before)} and ${JSON.stringify(after)}`;
+    const now = await this.reachComposer(wanted, `expectCaret() expected ${wanted}`, ({ caret }) => caret.before === before && caret.after === after);
+    if (outOfView !== undefined && now.rows.some((row) => row.includes(outOfView))) {
+      throw this.failure(`expectCaret() expected ${JSON.stringify(outOfView)} to be scrolled out of the input box, but the box still shows it.`, await this.read());
+    }
+  }
+
+  private activeComposer(verb: string): Promise<ActiveComposer> {
+    return this.reachComposer(`the terminal cursor to stand in the input box`, `${verb} needs the terminal cursor in the input box`, () => true);
+  }
+
+  private changeComposer(action: string, input: string, reached: (now: ActiveComposer) => boolean): Promise<ActiveComposer> {
+    this.write(input);
+    return this.reachComposer(`the input box to answer: ${action}`, action, reached);
+  }
+
+  private async reachComposer(label: string, expected: string, reached: (now: ActiveComposer) => boolean): Promise<ActiveComposer> {
+    let last: Composer | undefined;
+    try {
+      return await until(
+        label,
+        async () => {
+          last = await this.composerNow();
+          return cursorInBox(last) && reached(last) ? last : undefined;
+        },
+        { timeoutMs: TIMEOUTS.wait },
+      );
+    } catch (cause) {
+      if (!(cause instanceof WaitTimeoutError)) throw cause;
+      const { x, y } = this.terminal.getCursorPosition();
+      const found =
+        last === undefined
+          ? 'the screen shows no input box'
+          : last.caret === undefined
+            ? `the cursor is outside the rows the input box shows, at column ${x + 1} of row ${y + 1}`
+            : `the cursor stands between ${JSON.stringify(last.caret.before)} and ${JSON.stringify(last.caret.after)}`;
+      throw new Error(this.failure(`${expected}, but ${found}.`, await this.read()).message, { cause });
+    }
+  }
+
+  private async composerNow(): Promise<Composer | undefined> {
+    const screen = await this.read();
+    const box = composerBox(screen);
+    if (box === undefined) return undefined;
+    const { x, y } = this.terminal.getCursorPosition();
+    const row = y - box.top;
+    if (row < 0 || row >= box.rows.length || x < box.left || x > box.right) return { ...box, caret: undefined };
+    const line = screen.viewport[y] ?? '';
+    return { ...box, caret: { row, before: sliceColumns(line, box.left, x), after: sliceColumns(line, x, box.right).trimEnd() } };
+  }
+
+  private async highlighted(y: number, from: number, to: number): Promise<string | undefined> {
+    const composer = await this.composerNow();
+    if (composer === undefined) return undefined;
+    const { x: cursor } = this.terminal.getCursorPosition();
+    const background = (x: number): string => {
+      const { inverse, bgMode, bg } = this.terminal.getCell(x, y);
+      return `${inverse} ${bgMode} ${bg}`;
+    };
+    const plain = background(composer.left - 1);
+    let shown = '';
+    for (let x = composer.left; x < composer.right; x += 1) {
+      const caretBesideSelection = x === cursor && (x < from || x > to);
+      if (background(x) !== plain && !caretBesideSelection) shown += this.terminal.getCell(x, y).chars;
+    }
+    return shown;
+  }
+
+  private withPastedText(held: string | undefined): string | undefined {
+    return held?.replaceAll(PASTE_PLACEHOLDER, (placeholder) => this.pastedBlocks.get(placeholder) ?? placeholder);
   }
 
   async recallPrevious(): Promise<void> {
@@ -2955,6 +3135,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     this.turn = { since: screen };
     this.queued = [];
     this.recalled = undefined;
+    await until('typed text to stop counting as an unbracketed paste', () => Date.now() - this.typedAt > TYPED_TEXT_SETTLES_MS);
     this.write(KEYS.enter);
     await this.wait(`the user message ${JSON.stringify(text)} to appear in the transcript`, (current) =>
       this.sentMessage(screen, current, text) || promptBlockedSince(screen.transcript, current.transcript) ? true : undefined,
@@ -3885,7 +4066,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     }
     if (ending === 'cancelled') {
       await this.wait(`the CLI to show ${JSON.stringify(LOGIN_CANCEL_HINT)}`, (screen) => (screen.viewport.some((row) => row.includes(LOGIN_CANCEL_HINT)) ? true : undefined));
-      this.write(KEYS.interrupt);
+      await this.pressInterrupt();
     } else {
       await loadSignInPage(login.verificationUrl);
     }
@@ -4161,6 +4342,18 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     throw new Error(`${reason}\n${await this.describe()}`);
   }
 
+  private async pressInterrupt(): Promise<void> {
+    const { selected } = this;
+    if (selected !== undefined) {
+      this.write(KEYS.left);
+      await this.wait('the input box to drop its selection, which Ctrl+C would copy to the system clipboard', async () =>
+        (await this.highlighted(selected.y, selected.from, selected.to) ?? '') === '' ? true : undefined,
+      );
+      this.selected = undefined;
+    }
+    this.write(KEYS.interrupt);
+  }
+
   private async idleToLeave(who: string): Promise<void> {
     await this.requireRunning(`${who} closed it`);
     const screen = await this.read();
@@ -4171,7 +4364,7 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
 
   private async leave(who: string): Promise<void> {
     await this.idleToLeave(who);
-    this.write(KEYS.interrupt);
+    await this.pressInterrupt();
     this.write(paste('/exit'));
     this.write(KEYS.enter);
     await this.waitForExit('/exit');

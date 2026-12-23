@@ -71,6 +71,9 @@
     {"id": "T69", "feature": "回合结束时执行 Stop hook，收到拦截理由后只续跑一次", "surfaces": ["tui"], "risk": "P1", "sources": ["setup:config.hooks"], "tests": ["packages/agent-core-v2/test/integration/conversation/external-hooks.test.ts"]},
     {"id": "T70", "feature": "按配置等待 MCP 启动，使首条消息即可使用已就绪工具", "surfaces": ["tui"], "risk": "P1", "sources": ["setup:mcp"], "tests": ["packages/agent-core-v2/test/features/mcp/session/sessionMcpService.test.ts"]},
     {"id": "T71", "feature": "按配置关闭子 agent 超时后等待它正常完成", "surfaces": ["tui"], "risk": "P1", "sources": ["lane:subagent"], "tests": ["packages/agent-core-v2/test/features/subagent/session/runAgentTurn.test.ts"]},
-    {"id": "T72", "feature": "用户切到别的窗口后，回合结束、审批或提问用响铃或桌面通知提醒", "surfaces": ["tui"], "risk": "P1", "sources": ["verb:lookAway", "verb:lookBack", "verb:expectNotifications"], "tests": ["apps/kimi-code/test/tui/terminal-notification.test.ts"]}
+    {"id": "T72", "feature": "用户切到别的窗口后，回合结束、审批或提问用响铃或桌面通知提醒", "surfaces": ["tui"], "risk": "P1", "sources": ["verb:lookAway", "verb:lookBack", "verb:expectNotifications"], "tests": ["apps/kimi-code/test/tui/terminal-notification.test.ts"]},
+    {"id": "T73", "feature": "在输入框里打字、换行、移动光标和删除，长草稿跟着光标滚动", "surfaces": ["tui"], "risk": "P1", "sources": ["verb:typeInComposer", "verb:pressInComposer", "verb:expectCaret"], "tests": ["apps/kimi-code/test/tui/components/editor/composer.test.ts", "packages/pi-tui/test/dom-text-control.test.ts", "packages/pi-tui/test/editor.test.ts"]},
+    {"id": "T74", "feature": "粘贴很多行折叠成一个占位，整体跨过或删除，发送时展开", "surfaces": ["tui"], "risk": "P1", "sources": ["verb:pasteBlock"], "tests": ["apps/kimi-code/test/tui/components/editor/composer.test.ts", "apps/kimi-code/test/tui/components/editor/custom-editor.test.ts"]},
+    {"id": "T75", "feature": "用鼠标选中输入框里的文字，打字或删除改掉它", "surfaces": ["tui"], "risk": "P1", "sources": ["verb:selectInComposer"], "tests": ["apps/kimi-code/test/tui/components/editor/composer.test.ts", "packages/pi-tui/test/dom-text-control.test.ts"], "flag": "tui_dom"}
   ]
 }
