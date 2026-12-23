@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import { dirname, extname, join, win32 } from 'node:path';
 
 import { isOfficeDocumentPath } from '../../renderer/core/lib/purePreview';
+import { REMOTE_OPEN_IN_APP_IDS, type RemoteOpenInAppId, type RemoteOpenInRequest } from '../../shared/open-in';
 
 import { queryRegValue, type RegQuery } from './win-registry';
 
@@ -601,6 +602,83 @@ function defaultRun(command: string, args: string[]): Promise<{ code: number | n
 }
 
 export type OpenInResult = { ok: true } | { ok: false; error: string };
+
+const REMOTE_OPEN_SCHEMES: Record<RemoteOpenInAppId, string> = {
+  vscode: 'vscode',
+  'vscode-insiders': 'vscode-insiders',
+  cursor: 'cursor',
+  zed: 'zed',
+};
+
+const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]/;
+
+function isRemoteOpenInAppId(value: string): value is RemoteOpenInAppId {
+  return (REMOTE_OPEN_IN_APP_IDS as readonly string[]).includes(value);
+}
+
+export function buildRemoteOpenInUrl(
+  input: RemoteOpenInRequest,
+): { ok: true; url: string } | { ok: false; error: string } {
+  const { appId, host, path, line, isDirectory } = input;
+  if (!isRemoteOpenInAppId(appId)) return { ok: false, error: `unsupported remote open-in app: ${appId}` };
+  if (host === '' || host.trim() === '' || host.length > 512 || host.startsWith('-') || CONTROL_CHARS_RE.test(host)) {
+    return { ok: false, error: 'invalid ssh destination' };
+  }
+  if (path === '' || CONTROL_CHARS_RE.test(path)) return { ok: false, error: 'invalid remote path' };
+  if (line !== undefined && (!Number.isInteger(line) || line < 1)) {
+    return { ok: false, error: 'invalid line number' };
+  }
+
+  const posixPath = path.replaceAll('\\', '/');
+  const rootedPath = posixPath.startsWith('/') ? posixPath : `/${posixPath}`;
+  const scheme = REMOTE_OPEN_SCHEMES[appId];
+  const at = host.lastIndexOf('@');
+  const hasUser = at > 0 && at < host.length - 1;
+  const user = hasUser ? host.slice(0, at) : undefined;
+  const hostName = hasUser ? host.slice(at + 1) : host;
+
+  if (scheme === 'zed') {
+    const zedPath = /^[Cc]:\//.test(posixPath) ? rootedPath.slice(3) : rootedPath;
+    const encodedZedPath = zedPath.split('/').map(encodeURIComponent).join('/');
+    const destination =
+      user === undefined
+        ? encodeURIComponent(hostName)
+        : `${encodeURIComponent(user)}@${encodeURIComponent(hostName)}`;
+    return { ok: true, url: `zed://ssh/${destination}${encodedZedPath}` };
+  }
+
+  const encodedPath = rootedPath.split('/').map(encodeURIComponent).join('/');
+  const destination = host.includes('+')
+    ? Array.from(
+        new TextEncoder().encode(JSON.stringify({ hostName, user })),
+        (byte) => byte.toString(16).padStart(2, '0'),
+      ).join('')
+    : host;
+  const suffix = isDirectory === true ? '?windowId=_blank' : `:${line ?? 1}:1`;
+  return {
+    ok: true,
+    url: `${scheme}://vscode-remote/ssh-remote+${encodeURIComponent(destination)}${encodedPath}${suffix}`,
+  };
+}
+
+export interface OpenRemoteInDeps {
+  shell?: Pick<typeof import('electron').shell, 'openExternal'>;
+}
+
+export async function openRemoteInApp(
+  input: RemoteOpenInRequest,
+  deps: OpenRemoteInDeps = {},
+): Promise<OpenInResult> {
+  const built = buildRemoteOpenInUrl(input);
+  if (!built.ok) return built;
+  try {
+    const shell = deps.shell ?? (await import('electron')).shell;
+    await shell.openExternal(built.url);
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
+}
 
 function runDetached(
   command: string,

@@ -3,7 +3,8 @@ import type { OpenDialogOptions, SaveDialogOptions, WebContents } from 'electron
 import { existsSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { getMainWindow, sendToRenderer, windowForWebContents } from '../../window/window-registry';
-import { listAvailableOpenInApps, openInApp } from '../../system/open-in';
+import { listAvailableOpenInApps, openInApp, openRemoteInApp } from '../../system/open-in';
+import type { RemoteOpenInRequest } from '../../../shared/open-in';
 import { getTerminalManager, initTerminalManager, type NativeTerminalCreateOptions } from '../../terminal/manager';
 import { normalizeTerminalSshTarget } from '../../../shared/terminal-activity';
 import { startShellEnvProbe } from '../../system/shell-env';
@@ -35,6 +36,20 @@ function asTerminalCreateOptions(value: unknown): NativeTerminalCreateOptions {
   const ssh = normalizeTerminalSshTarget(raw['ssh']);
   if (ssh !== undefined) options.ssh = ssh;
   return options;
+}
+
+function asRemoteOpenInRequest(value: unknown): RemoteOpenInRequest | null {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  const appId = raw['appId'];
+  const host = raw['host'];
+  const path = raw['path'];
+  const line = raw['line'];
+  if (typeof appId !== 'string' || typeof host !== 'string' || typeof path !== 'string' || path.trim() === '') {
+    return null;
+  }
+  if (line !== undefined && (typeof line !== 'number' || !Number.isInteger(line) || line < 1)) return null;
+  return { appId, host, path, ...(line !== undefined ? { line } : {}) };
 }
 
 function asRendererTrackEvent(
@@ -113,6 +128,16 @@ export function registerSystemTerminalIpc(): void {
       return { ok: false as const, error: 'invalid open-in arguments' };
     }
     const result = await openInApp(appId, path);
+    if (result.ok) {
+      trackDesktopEvent('native_ipc_used', { channel: 'open-in' });
+    }
+    return result;
+  });
+  ipcMain.handle(IPC.openInRemote, async (event, payload: unknown) => {
+    if (!isAppRendererSender(event.sender)) throw new Error('open-in-remote: unknown sender');
+    const input = asRemoteOpenInRequest(payload);
+    if (input === null) return { ok: false as const, error: 'invalid remote open-in arguments' };
+    const result = await openRemoteInApp(input);
     if (result.ok) {
       trackDesktopEvent('native_ipc_used', { channel: 'open-in' });
     }

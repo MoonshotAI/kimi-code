@@ -11,6 +11,7 @@ const { t } = useI18n();
 const props = defineProps<{
   workDir?: string;
   filePath?: string;
+  line?: number;
 }>();
 
 const openInService = inject(OpenInServiceKey, undefined);
@@ -50,7 +51,10 @@ const quickTooltipText = computed(() =>
 
 function executeOpen(id: string): void {
   if (!hasTarget.value || !openInService) return;
-  void openInService.open(id, { path: openTargetPath.value! });
+  void openInService.open(id, {
+    path: openTargetPath.value!,
+    ...(props.line !== undefined ? { line: props.line } : {}),
+  });
 }
 
 function handleOpenTarget(id: string): void {

@@ -1,0 +1,148 @@
+import { describe, expect, it, vi } from 'vitest';
+
+import { buildRemoteOpenInUrl, openRemoteInApp } from '../../../src/main/system/open-in';
+
+describe('buildRemoteOpenInUrl', () => {
+  it.each([
+    [
+      'vscode default line',
+      { appId: 'vscode', host: 'sample-remote-box', path: '/srv/sample-notes-app/notes.md' },
+      'vscode://vscode-remote/ssh-remote+sample-remote-box/srv/sample-notes-app/notes.md:1:1',
+    ],
+    [
+      'vscode explicit line and user@host',
+      { appId: 'vscode', host: 'alice@dev.example.com', path: '/srv/sample-notes-app/notes.md', line: 12 },
+      'vscode://vscode-remote/ssh-remote+alice%40dev.example.com/srv/sample-notes-app/notes.md:12:1',
+    ],
+    [
+      'vscode-insiders',
+      { appId: 'vscode-insiders', host: 'sample-remote-box', path: '/srv/notes.md', line: 3 },
+      'vscode-insiders://vscode-remote/ssh-remote+sample-remote-box/srv/notes.md:3:1',
+    ],
+    [
+      'cursor with spaces and non-ASCII path segments',
+      { appId: 'cursor', host: 'alice@dev.example.com', path: '/home/alice/示例 目录/季度 规划 notes.md', line: 12 },
+      'cursor://vscode-remote/ssh-remote+alice%40dev.example.com/home/alice/%E7%A4%BA%E4%BE%8B%20%E7%9B%AE%E5%BD%95/%E5%AD%A3%E5%BA%A6%20%E8%A7%84%E5%88%92%20notes.md:12:1',
+    ],
+    [
+      'vscode folder opens a new window',
+      { appId: 'vscode', host: 'sample-remote-box', path: '/srv/sample-notes-app', isDirectory: true },
+      'vscode://vscode-remote/ssh-remote+sample-remote-box/srv/sample-notes-app?windowId=_blank',
+    ],
+    [
+      'cursor folder opens a new window',
+      { appId: 'cursor', host: 'sample-remote-box', path: '/srv/sample-notes-app', isDirectory: true, line: 9 },
+      'cursor://vscode-remote/ssh-remote+sample-remote-box/srv/sample-notes-app?windowId=_blank',
+    ],
+    [
+      'vscode-insiders folder opens a new window',
+      { appId: 'vscode-insiders', host: 'sample-remote-box', path: '/srv/sample-notes-app', isDirectory: true },
+      'vscode-insiders://vscode-remote/ssh-remote+sample-remote-box/srv/sample-notes-app?windowId=_blank',
+    ],
+    [
+      'plus in user@host uses hex JSON authority',
+      { appId: 'vscode', host: 'alice@dev+box', path: '/srv/a b.md' },
+      'vscode://vscode-remote/ssh-remote+7b22686f73744e616d65223a226465762b626f78222c2275736572223a22616c696365227d/srv/a%20b.md:1:1',
+    ],
+    [
+      'plus in bare alias without user uses hex JSON authority',
+      { appId: 'vscode', host: 'dev+box', path: '/srv/a.md', line: 2 },
+      'vscode://vscode-remote/ssh-remote+7b22686f73744e616d65223a226465762b626f78227d/srv/a.md:2:1',
+    ],
+    [
+      'backslash Windows path becomes rooted slash path',
+      { appId: 'vscode', host: 'win-box', path: 'C:\\Users\\dev\\My Project\\demo-config.json', line: 4 },
+      'vscode://vscode-remote/ssh-remote+win-box/C%3A/Users/dev/My%20Project/demo-config.json:4:1',
+    ],
+    [
+      'forward-slash Windows path is rooted',
+      { appId: 'cursor', host: 'win-box', path: 'C:/work/notes.md' },
+      'cursor://vscode-remote/ssh-remote+win-box/C%3A/work/notes.md:1:1',
+    ],
+    [
+      'zed alias with space in path',
+      { appId: 'zed', host: 'sample-remote-box', path: '/srv/my notes/notes.md', line: 9 },
+      'zed://ssh/sample-remote-box/srv/my%20notes/notes.md',
+    ],
+    [
+      'zed user@host keeps literal userinfo @',
+      { appId: 'zed', host: 'alice@dev.example.com', path: '/work/project/a b.ts' },
+      'zed://ssh/alice@dev.example.com/work/project/a%20b.ts',
+    ],
+    [
+      'zed percent-encodes plus in host segment',
+      { appId: 'zed', host: 'alice@dev+box', path: '/work/a.md' },
+      'zed://ssh/alice@dev%2Bbox/work/a.md',
+    ],
+    [
+      'zed Windows path omits drive prefix',
+      { appId: 'zed', host: 'alice@win-box', path: 'C:\\work\\a.md' },
+      'zed://ssh/alice@win-box/work/a.md',
+    ],
+  ])('builds exact URL for %s', (_name, input, expected) => {
+    expect(buildRemoteOpenInUrl(input)).toEqual({ ok: true, url: expected });
+  });
+
+  it.each([
+    ['unknown file manager appId', { appId: 'finder', host: 'sol', path: '/work/a.md' }],
+    ['unknown terminal appId', { appId: 'terminal', host: 'sol', path: '/work/a.md' }],
+    ['prototype key appId', { appId: 'toString', host: 'sol', path: '/work/a.md' }],
+    ['empty host', { appId: 'vscode', host: '', path: '/work/a.md' }],
+    ['blank host', { appId: 'vscode', host: '   ', path: '/work/a.md' }],
+    ['host starting with dash', { appId: 'vscode', host: '-oProxyCommand=touch /tmp/pwn', path: '/work/a.md' }],
+    ['host with LF', { appId: 'vscode', host: 'alice@dev\nbox', path: '/work/a.md' }],
+    ['host with CR', { appId: 'vscode', host: 'alice@dev\rbox', path: '/work/a.md' }],
+    ['host with NUL', { appId: 'vscode', host: 'dev\0box', path: '/work/a.md' }],
+    ['host over 512 chars', { appId: 'vscode', host: 'a'.repeat(513), path: '/work/a.md' }],
+    ['empty path', { appId: 'vscode', host: 'sol', path: '' }],
+    ['path with LF', { appId: 'vscode', host: 'sol', path: '/work/a\nb.md' }],
+    ['path with CR', { appId: 'vscode', host: 'sol', path: '/work/a\rb.md' }],
+    ['path with NUL', { appId: 'vscode', host: 'sol', path: '/work/a\0b.md' }],
+    ['zero line', { appId: 'vscode', host: 'sol', path: '/work/a.md', line: 0 }],
+    ['negative line', { appId: 'vscode', host: 'sol', path: '/work/a.md', line: -2 }],
+    ['fractional line', { appId: 'vscode', host: 'sol', path: '/work/a.md', line: 1.5 }],
+    ['NaN line', { appId: 'vscode', host: 'sol', path: '/work/a.md', line: Number.NaN }],
+  ])('rejects invalid input (%s)', (_name, input) => {
+    expect(buildRemoteOpenInUrl(input)).toEqual({ ok: false, error: expect.any(String) });
+  });
+
+  it('accepts a 512-character ssh host', () => {
+    const result = buildRemoteOpenInUrl({ appId: 'vscode', host: 'a'.repeat(512), path: '/work/a.md' });
+    expect(result.ok).toBe(true);
+  });
+});
+
+describe('openRemoteInApp', () => {
+  it('opens the built URL through shell.openExternal and returns ok', async () => {
+    const openExternal = vi.fn(async (_url: string) => undefined);
+    const result = await openRemoteInApp(
+      { appId: 'vscode', host: 'dev@sample-remote-box', path: '/srv/sample-notes-app/notes.md', line: 6 },
+      { shell: { openExternal } },
+    );
+    expect(result).toEqual({ ok: true });
+    expect(openExternal).toHaveBeenCalledExactlyOnceWith(
+      'vscode://vscode-remote/ssh-remote+dev%40sample-remote-box/srv/sample-notes-app/notes.md:6:1',
+    );
+  });
+
+  it('returns shell.openExternal failure without throwing', async () => {
+    const openExternal = vi.fn(async (_url: string) => Promise.reject(new Error('xdg-open failed')));
+    const result = await openRemoteInApp(
+      { appId: 'zed', host: 'sample-remote-box', path: '/srv/notes.md' },
+      { shell: { openExternal } },
+    );
+    expect(result).toEqual({ ok: false, error: 'xdg-open failed' });
+    expect(openExternal).toHaveBeenCalledExactlyOnceWith('zed://ssh/sample-remote-box/srv/notes.md');
+  });
+
+  it.each([
+    { appId: 'finder', host: 'sample-remote-box', path: '/srv/notes.md' },
+    { appId: 'vscode', host: '-oProxyCommand=evil', path: '/srv/notes.md' },
+    { appId: 'vscode', host: 'sample-remote-box', path: '/srv/bad\npath.md' },
+  ])('rejects invalid input without calling shell.openExternal', async (input) => {
+    const openExternal = vi.fn(async (_url: string) => undefined);
+    const result = await openRemoteInApp(input, { shell: { openExternal } });
+    expect(result.ok).toBe(false);
+    expect(openExternal).not.toHaveBeenCalled();
+  });
+});
