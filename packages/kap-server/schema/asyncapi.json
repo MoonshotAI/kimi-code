@@ -1558,6 +1558,20 @@
                       ],
                       "type": "string"
                     },
+                    "session_access": {
+                      "properties": {
+                        "holder": {
+                          "$ref": "#/components/schemas/SessionEventSessionSessionSessionAccessHolder"
+                        },
+                        "writable": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "writable"
+                      ],
+                      "type": "object"
+                    },
                     "title": {
                       "type": "string"
                     },
@@ -2242,6 +2256,41 @@
                 "type",
                 "revision",
                 "changed",
+                "event_created_at"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "event_created_at": {
+                  "type": "string"
+                },
+                "holder": {
+                  "$ref": "#/components/schemas/SessionEventSessionSessionSessionAccessHolder"
+                },
+                "reason": {
+                  "enum": [
+                    "takeover",
+                    "released",
+                    "acquired"
+                  ],
+                  "type": "string"
+                },
+                "session_id": {
+                  "type": "string"
+                },
+                "type": {
+                  "const": "event.session.access_changed",
+                  "type": "string"
+                },
+                "writable": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "type",
+                "session_id",
+                "writable",
                 "event_created_at"
               ],
               "type": "object"
@@ -3381,6 +3430,34 @@
           "acp"
         ],
         "type": "string"
+      },
+      "SessionEventSessionSessionSessionAccessHolder": {
+        "properties": {
+          "client_display_name": {
+            "type": "string"
+          },
+          "client_identity": {
+            "type": "string"
+          },
+          "hostname": {
+            "type": "string"
+          },
+          "pid": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "started_at": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "pid",
+          "hostname",
+          "client_identity",
+          "started_at"
+        ],
+        "type": "object"
       },
       "SessionEventSessionSessionVisibility": {
         "items": {

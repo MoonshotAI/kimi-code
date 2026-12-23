@@ -2,8 +2,9 @@ import type { SessionTakeoverResult } from '@moonshot-ai/agent-core-v2';
 import type { PublicSessionLockHolder } from '@moonshot-ai/agent-core-v2/persistence/interface/sessionLock';
 
 import type { TakeoverSessionResponse } from '../protocol/rest-session';
+import type { SessionLockHolderWire } from '../protocol/session';
 
-export function toWireLockHolder(holder: PublicSessionLockHolder | undefined) {
+export function toWireLockHolder(holder: PublicSessionLockHolder | undefined): SessionLockHolderWire | undefined {
   if (holder === undefined) return undefined;
   return {
     pid: holder.pid,

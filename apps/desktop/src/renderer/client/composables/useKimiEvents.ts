@@ -185,6 +185,7 @@ function createKimiEvents() {
       case 'interactionEnded':
       case 'interactionsReset':
       case 'questionRequested':
+      case 'sessionAccessChanged':
       case 'sessionArchived':
       case 'sessionCreated':
       case 'sessionDeleted':

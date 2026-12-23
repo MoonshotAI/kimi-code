@@ -5,7 +5,6 @@ import {
   IAgentFullCompactionService,
   IAgentLifecycleService,
   IAgentPluginService,
-  IAgentTaskService,
   IAuthSummaryService,
   IBootstrapService,
   IConfigService,
@@ -47,6 +46,7 @@ import {
 import type { ServerResponse } from 'node:http';
 import { sameDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { ISessionTakeoverService } from '@moonshot-ai/agent-core-v2/app/sessionTakeover/sessionTakeover';
+import { collectDetachedTaskRefs } from '@moonshot-ai/agent-core-v2/features/task/agent/detachedTasks';
 import { IAtomicDocumentStore } from '@moonshot-ai/agent-core-v2/persistence/interface/atomicDocumentStore';
 import { ISessionRunGate } from '@moonshot-ai/agent-core-v2/session/sessionActivity/sessionRunGate';
 import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/history';
@@ -95,7 +95,7 @@ import {
   waitSessionResponseSchema,
   type SessionAction,
 } from '../protocol/rest-session';
-import { toWireTakeoverResponse } from '../transport/sessionLockWire';
+import { toWireLockHolder, toWireTakeoverResponse } from '../transport/sessionLockWire';
 import {
   sessionSchema,
   type Session,
@@ -405,7 +405,7 @@ export function registerSessionsRoutes(
         );
         return;
       }
-      reply.send(okEnvelope(session, req.id));
+      reply.send(okEnvelope({ ...session, session_access: sessionAccessWire(core, session_id) }, req.id));
     },
   );
   app.get(
@@ -993,14 +993,9 @@ async function cancelSessionAction(
         if (handle !== undefined) handles.push(handle);
       }
     }
-    for (const handle of handles) {
-      const taskService = handle.accessor.get(IAgentTaskService);
-      for (const task of taskService.list(true)) {
-        if (task.detached) {
-          await taskService.stopByUser(task.taskId);
-          cancelled = true;
-        }
-      }
+    for (const ref of collectDetachedTaskRefs(handles)) {
+      await ref.service.stopByUser(ref.task.taskId);
+      cancelled = true;
     }
   }
 
@@ -1390,11 +1385,23 @@ async function toLiveWireSession(core: Scope, session: ISessionScopeHandle): Pro
   const meta = await metadata.read();
   const { workspaceId } = session.accessor.get(ISessionContext);
   const workspaceRoot = await workspaceRootOf(core, workspaceId);
-  return toWireSession(
-    { ...meta, projectId: workspaceId, workspaceRoot },
-    metadata.effectiveCwd,
-    resolveSessionFacts(core, meta.id),
-  );
+  return {
+    ...toWireSession(
+      { ...meta, projectId: workspaceId, workspaceRoot },
+      metadata.effectiveCwd,
+      resolveSessionFacts(core, meta.id),
+    ),
+    session_access: sessionAccessWire(core, meta.id),
+  };
+}
+
+function sessionAccessWire(core: Scope, sessionId: string) {
+  const access = core.accessor.get(ISessionTakeoverService).sessionAccess(sessionId);
+  const holder = toWireLockHolder(access.holder);
+  return {
+    writable: access.writable,
+    ...(holder === undefined ? {} : { holder }),
+  };
 }
 
 export interface SessionFacts {

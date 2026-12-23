@@ -83,6 +83,7 @@ import {
 } from '@moonshot-ai/agent-core-v2';
 import { ISessionLockService } from '@moonshot-ai/agent-core-v2/persistence/interface/sessionLock';
 import { ISessionTakeoverService } from '@moonshot-ai/agent-core-v2/app/sessionTakeover/sessionTakeover';
+import { SessionLockService } from '@moonshot-ai/agent-core-v2/persistence/backends/node-fs/sessionLockService';
 import { IAtomicDocumentStore } from '@moonshot-ai/agent-core-v2/persistence/interface/atomicDocumentStore';
 import { drainSessionMetadataWrites } from '@moonshot-ai/agent-core-v2/session/sessionMetadata/sessionMetadataService';
 import { IHostProcessService, type IHostProcess } from '@moonshot-ai/agent-core-v2/os/interface/hostProcess';
@@ -2152,6 +2153,49 @@ describe('server-v2 /api/v1/sessions', () => {
     }
   });
 
+  it('returns session_access without resuming, reports external holder without token, and strips token in HTTP 40931', async () => {
+    const created = await postJson<SessionWire>('/api/v1/sessions', {
+      metadata: { cwd: home as string },
+    });
+    const id = created.body.data.id;
+    const core = (server as RunningServer).core;
+    await core.accessor.get(ISessionManager).close(id);
+    expect(getLiveSessionById(core.accessor, id)).toBeUndefined();
+
+    type SessionWithAccess = SessionWire & { session_access?: { writable: boolean; holder?: { client_identity?: string } } };
+    const freeGet = await getJson<SessionWithAccess>(`/api/v1/sessions/${id}`);
+    expect(freeGet.status).toBe(200);
+    expect(freeGet.body.data.session_access).toBeDefined();
+    expect(freeGet.body.data.session_access?.writable).toBe(true);
+    expect(getLiveSessionById(core.accessor, id)).toBeUndefined();
+
+    const externalLocks = new SessionLockService(
+      {
+        homeDir: core.accessor.get(IBootstrapService).homeDir,
+        clientIdentity: { platform: 'kimi_code_cli', productName: 'kimi-code-cli', version: '0.0.0' },
+        getEnv: () => undefined,
+      } as unknown as ConstructorParameters<typeof SessionLockService>[0],
+      { warn: () => {}, info: () => {}, error: () => {}, debug: () => {} } as unknown as ConstructorParameters<typeof SessionLockService>[1],
+    );
+    try {
+      externalLocks.hold(id);
+      const lockedGet = await getJson<SessionWithAccess>(`/api/v1/sessions/${id}`);
+      expect(lockedGet.body.data.session_access?.writable).toBe(false);
+      expect(lockedGet.body.data.session_access?.holder?.client_identity).toBe('kimi_code_cli');
+      expect(JSON.stringify(lockedGet.body.data.session_access)).not.toContain('"token"');
+      expect(JSON.stringify(lockedGet.body.data.session_access)).not.toContain('liveness');
+
+      const cont = await postJson<unknown>(`/api/v1/sessions/${id}:continue`, {});
+      expect(cont.body.code).toBe(40931);
+      const holder = (cont.body as { details?: { holder?: Record<string, unknown> } }).details?.holder;
+      expect(holder).toMatchObject({ clientIdentity: 'kimi_code_cli' });
+      expect(holder).not.toHaveProperty('token');
+      expect(holder).not.toHaveProperty('liveness');
+    } finally {
+      externalLocks.release(id);
+      externalLocks.dispose();
+    }
+  });
 
   it('archives a session, force-kills a SIGTERM-ignoring baseline MCP, and reacquires the workspace', async () => {
     const cwd = await mkdtemp(join(tmpdir(), 'kimi-server-v2-session-archive-mcp-'));

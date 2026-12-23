@@ -16,6 +16,7 @@ import {
   sessionActivitySchema,
   sessionCreateSchema,
   sessionForkSchema,
+  sessionLockHolderSchema,
   sessionSchema,
 } from './session';
 import { clientKindSchema, importableClientKindSchema, visibilityClientKindSchema } from './workspace';
@@ -491,15 +492,6 @@ export const archiveSessionResponseSchema = z.object({
   archived: z.literal(true),
 });
 export type ArchiveSessionResponse = z.infer<typeof archiveSessionResponseSchema>;
-
-export const sessionLockHolderSchema = z.object({
-  pid: z.number().int(),
-  hostname: z.string(),
-  client_identity: z.string(),
-  client_display_name: z.string().optional(),
-  started_at: z.number(),
-});
-export type SessionLockHolderWire = z.infer<typeof sessionLockHolderSchema>;
 
 export const sessionTakeoverReasonSchema = z.enum([
   'busy',

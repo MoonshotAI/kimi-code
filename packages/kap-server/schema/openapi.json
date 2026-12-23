@@ -7305,6 +7305,35 @@
         ],
         "type": "object"
       },
+      "PostSessionsTakeoverResponseOkHolder": {
+        "additionalProperties": false,
+        "properties": {
+          "client_display_name": {
+            "type": "string"
+          },
+          "client_identity": {
+            "type": "string"
+          },
+          "hostname": {
+            "type": "string"
+          },
+          "pid": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "started_at": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "pid",
+          "hostname",
+          "client_identity",
+          "started_at"
+        ],
+        "type": "object"
+      },
       "PostSessionsWorktreeRetryResponse": {
         "oneOf": [
           {
@@ -7747,6 +7776,21 @@
               "question"
             ],
             "type": "string"
+          },
+          "session_access": {
+            "additionalProperties": false,
+            "properties": {
+              "holder": {
+                "$ref": "#/components/schemas/PostSessionsTakeoverResponseOkHolder"
+              },
+              "writable": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "writable"
+            ],
+            "type": "object"
           },
           "title": {
             "type": "string"
@@ -25630,33 +25674,7 @@
                               "type": "array"
                             },
                             "holder": {
-                              "additionalProperties": false,
-                              "properties": {
-                                "client_display_name": {
-                                  "type": "string"
-                                },
-                                "client_identity": {
-                                  "type": "string"
-                                },
-                                "hostname": {
-                                  "type": "string"
-                                },
-                                "pid": {
-                                  "maximum": 9007199254740991,
-                                  "minimum": -9007199254740991,
-                                  "type": "integer"
-                                },
-                                "started_at": {
-                                  "type": "number"
-                                }
-                              },
-                              "required": [
-                                "pid",
-                                "hostname",
-                                "client_identity",
-                                "started_at"
-                              ],
-                              "type": "object"
+                              "$ref": "#/components/schemas/PostSessionsTakeoverResponseOkHolder"
                             },
                             "reason": {
                               "enum": [
