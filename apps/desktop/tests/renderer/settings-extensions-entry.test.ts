@@ -13,7 +13,7 @@ import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
 import { KimiI18nKey } from '@moonshot-ai/app-i18n';
 import { IconResolverKey } from '@moonshot-ai/app-ui';
 import SettingsDialog from '../../src/renderer/components/settings/SettingsDialog.vue';
-import i18n from '../../src/renderer/i18n';
+import { i18n } from '../../src/renderer/i18n';
 import { rendererTrackEventSchema } from '../../src/shared/track-events';
 
 const mocks = vi.hoisted(() => ({ track: vi.fn() }));
