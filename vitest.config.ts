@@ -8,7 +8,7 @@ export default defineConfig({
     sequence: { sequencer: TimedSequencer },
     projects: [
       'packages/*/vitest.config.ts',
-      'apps/desktop/packages/*',
+      'apps/desktop/packages/*/vitest.config.ts',
       ...kimiCodeProjects,
       'apps/vis/server',
       'apps/vis/web',
