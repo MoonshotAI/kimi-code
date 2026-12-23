@@ -125,6 +125,22 @@ describe('desktop_announcement', () => {
     expect(item?.content.buttons).toEqual([{ role: 'primary', action: 'open_settings', text: { zh: '去设置' } }]);
   });
 
+  it('keeps the in-app address of an internal_page button and only web addresses on a link button', async () => {
+    const item = await select([
+      popup({
+        buttons: [
+          { role: 'primary', action: 'internal_page', text: { zh: '去设置' }, link: 'settings/account' },
+          { role: 'plain', action: 'link', text: { zh: '打开' }, link: 'settings/account' },
+        ],
+      }),
+    ]);
+
+    expect(item?.content.buttons).toEqual([
+      { role: 'primary', action: 'internal_page', text: { zh: '去设置' }, link: 'settings/account' },
+      { role: 'plain', action: 'link', text: { zh: '打开' } },
+    ]);
+  });
+
   it('filters by desktop version and system', async () => {
     expect((await select([popup({ min_version: '2.0.0' })]))).toBeNull();
     expect((await select([popup({ max_version: '1.7.1' })]))).toBeNull();

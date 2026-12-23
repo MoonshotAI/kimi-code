@@ -619,7 +619,7 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
       if (current.wheel !== undefined && sample.at - current.wheel.at > LATE_MS) current.wheel = undefined;
       current.reading = current.wheel === undefined && !current.following && !current.arriving && last.scrollRange > 0;
     }
-    if (inputs) current.following = false;
+    if (inputs || (last !== undefined && wheelArrives(current.wheel, last, sample))) current.following = false;
     if (sample.scrollRange - sample.scrollTop <= AT_BOTTOM) current.following = true;
     if (last !== undefined && acts !== current.acts) {
       current.reading = false;

@@ -40,6 +40,48 @@ const steers = [row(2, 'assistant', 100, 100), row(3, 'user', 200, 80, { key: 'f
 const steersPushed = [row(3, 'assistant', 0, 400, { key: 'answer' }), row(4, 'user', 400, 80, { key: 'first', text: 'first' }), row(5, 'user', 480, 80, { key: 'second', text: 'second' })];
 const lastLine = [asked[0]!, row(2, 'assistant', 80, 200, { texts: written('Read it.', 'Last line.') })];
 const lastLineLate = [asked[0]!, row(2, 'assistant', 80, 200, { texts: written('Read it.') })];
+const LONG_TRANSCRIPT: readonly SampledRow[] = [
+  row(1, 'user', 6, 83),
+  row(2, 'assistant', 89, 1570),
+  row(3, 'user', 1659, 83),
+  row(4, 'assistant', 1742, 70),
+  row(5, 'user', 1812, 83),
+  row(6, 'assistant', 1895, 2470),
+];
+const LONG_RANGE = 3782;
+const longAt = (scrollTop: number, more: Partial<PageSample> = {}): PageSample =>
+  frame({
+    size: 6,
+    scrollTop,
+    scrollRange: LONG_RANGE,
+    rows: LONG_TRANSCRIPT.filter((item) => item.bottom > scrollTop && item.top < scrollTop + 800).map((item) => ({ ...item, top: item.top - scrollTop, bottom: item.bottom - scrollTop })),
+    ...more,
+  });
+
+const wheelSettledAfterEvent: readonly PageSample[] = [
+  longAt(3782),
+  longAt(3782, { wheeled: -2556, inputs: 1, areas: [area('conversation', [], 1)] }),
+  longAt(1226, { wheeled: -2556, inputs: 1, areas: [area('conversation', [], 1)] }),
+  longAt(1226, { wheeled: -2556, inputs: 1, areas: [area('conversation', [], 1)] }),
+];
+
+function smoothReturnToLatest(): readonly PictureEvent[] {
+  const start = clock + 1000;
+  const frames = [
+    longAt(3782, { at: start }),
+    longAt(1226, { at: start + 100, wheeled: -2556, inputs: 1, areas: [area('conversation', [], 1)] }),
+    longAt(0, { at: start + 200, wheeled: -5112, inputs: 2, areas: [area('conversation', [], 2)] }),
+    longAt(0, { at: start + 1400, wheeled: -5112, inputs: 2, areas: [area('conversation', [], 2)] }),
+    longAt(254, { at: start + 1460, wheeled: -5112, inputs: 2, areas: [area('conversation', [], 2), area('dock', [], 1)] }),
+    longAt(531, { at: start + 1464, wheeled: -5112, inputs: 2, areas: [area('conversation', [], 2), area('dock', [], 1)] }),
+    longAt(1208, { at: start + 1499, wheeled: -5112, inputs: 2, areas: [area('conversation', [], 2), area('dock', [], 1)] }),
+    longAt(2709, { at: start + 1546, wheeled: -5112, inputs: 2, areas: [area('conversation', [], 2), area('dock', [], 1)] }),
+    longAt(3767, { at: start + 1730, wheeled: -5112, inputs: 2, areas: [area('conversation', [], 2), area('dock', [], 1)] }),
+    longAt(3782, { at: start + 1800, wheeled: -5112, inputs: 2, areas: [area('conversation', [], 2), area('dock', [], 1)] }),
+  ];
+  clock = start + 1800;
+  return frames;
+}
 
 const steady: Record<string, readonly PictureEvent[]> = {
   'a changed file that is committed': ['No changes', '1 file changed', 'No changes'].map((text) => frame({ areas: [area('info', changes(text))] })),
@@ -73,6 +115,8 @@ const steady: Record<string, readonly PictureEvent[]> = {
   'steps that fold when compaction ends inside a turn': [frame({ rows: asked, waiting: 'Compacting context…' }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 226)], working: 'Requesting…' }), frame({ rows: asked, working: 'Requesting…' })],
   'a conversation behind a dialog': [frame({ rows: asked }), frame({ rows: asked.map((item) => ({ ...item, content: false })), covered: true })],
   'a frame that changed again before it was read': [frame({ rows: asked }), frame({ size: 2, settled: false, placed: false }), frame({ rows: asked })],
+  'a wheel turn that moves the page after its wheel event was sampled': wheelSettledAfterEvent,
+  'returning to the latest message smoothly after reading earlier ones': smoothReturnToLatest(),
   'history that moves up for a new message': [frame({ rows: asked }), frame({ rows: [row(1, 'user', -60, 80), row(2, 'assistant', 20, 200), row(3, 'user', 220, 80)], scrollTop: 60, scrollRange: 60 })],
   'steps that fold when the turn ends': [frame({ rows: asked, working: 'Working…', scrollTop: 90, scrollRange: 90 }), frame({ rows: [row(1, 'user', 50, 80), row(2, 'assistant', 130, 150)], scrollTop: 40, scrollRange: 40 })],
   'history that follows an input that got shorter': [frame({ rows: asked, composerTop: 600 }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 100, bottom: item.bottom + 100 })) })],
@@ -129,6 +173,8 @@ const broken: Record<string, readonly [rule: string, events: readonly PictureEve
   'a message that leaves after one frame': ['message-gone', [frame({ rows: asked }), frame({ rows: followed }), frame({ rows: asked }), frame({ rows: followed })]],
   'a second message lost after the user took one back': ['message-gone', [frame({ rows: followed }), { withdrawn: 'undo' }, frame({ rows: asked }), frame({ rows: followed }), frame({ rows: asked })]],
   'work that starts before the message is shown': ['message-nowhere', [frame({ rows: asked, composer: 'next' }), frame({ rows: asked, working: 'Requesting…', sends: 1 }), frame({ rows: followed, sends: 1, working: 'Requesting…' })]],
+  'history that scrolls to the end smoothly by itself': ['jump', [longAt(3782), longAt(1226, { wheeled: -2556, inputs: 1 }), ...later([longAt(1226, { wheeled: -2556, inputs: 1 }), longAt(1500, { wheeled: -2556, inputs: 1 }), longAt(2700, { wheeled: -2556, inputs: 1 }), longAt(3782, { wheeled: -2556, inputs: 1 })], 100)]],
+  'history that jumps once a wheel turn has ended': ['jump', [...wheelSettledAfterEvent, longAt(1226, { wheeled: -2556, inputs: 1, areas: [area('conversation', [], 1)], at: clock + 2000 }), longAt(1316, { wheeled: -2556, inputs: 1, areas: [area('conversation', [], 1)], at: clock + 2400 })]],
   'history pushed down while the user reads the end': ['jump', [frame({ rows: asked }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 19, bottom: item.bottom + 19 })) })]],
   'older messages in place of the latest ones': ['jump', [frame({ rows: [row(8, 'assistant', 0, 700)] }), frame({ rows: [row(3, 'user', 0, 80)], size: 8 })]],
   'a finished reply that opens and closes by itself': ['flicker', [frame({ rows: asked }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 400)], working: 'Working…' }), frame({ rows: asked, working: 'Working…' })]],
