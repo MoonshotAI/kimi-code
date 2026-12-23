@@ -63,41 +63,26 @@ export {
 export type { KimiHostIdentity, KimiIdentityOptions } from './identity';
 
 export { DEFAULT_KIMI_CODE_OAUTH_HOST, KIMI_CODE_FLOW_CONFIG } from './constants';
+export { readApiErrorDetails, readApiErrorMessage, type ApiErrorDetails } from './api-error';
 
 export {
-  applyManagedApiKeyProviderModels,
-  applyManagedKimiCodeLogoutConfig,
-  applyManagedKimiCodeConfig,
-  clearManagedKimiCodeConfig,
-  fetchManagedKimiCodeModels,
   kimiCodeEnvBaseUrl,
   kimiCodeEnvOAuthHost,
   KIMI_CODE_OAUTH_KEY,
-  KIMI_CODE_PLATFORM_ID,
   KIMI_CODE_PROVIDER_NAME,
-  ManagedKimiCodeModelsAuthError,
-  provisionManagedKimiCodeConfig,
+  managedOAuthRef,
+  resolveKimiCodeBaseUrl,
   resolveKimiCodeLoginAuth,
   resolveKimiCodeOAuthKey,
   resolveKimiCodeOAuthRef,
   resolveKimiCodeRuntimeAuth,
-  toManagedModelAlias,
 } from './managed-kimi-code';
 export type {
-  FetchManagedKimiCodeModelsOptions,
-  ManagedKimiCodeApplyResult,
-  ManagedKimiCodeCleanupResult,
-  ManagedKimiCodeProtocol,
   ManagedKimiEnv,
   ManagedKimiLoginAuth,
-  ManagedKimiCodeModelInfo,
-  ManagedKimiCodeProvisionResult,
-  ManagedKimiConfigAdapter,
-  ManagedKimiConfigShape,
   ManagedKimiOAuthRef,
   ManagedKimiOAuthRefInput,
   ManagedKimiRuntimeAuth,
-  ProvisionManagedKimiCodeConfigOptions,
 } from './managed-kimi-code';
 
 export {
@@ -139,108 +124,6 @@ export type {
   ManagedQuotaUsages,
   ManagedUsageResult,
 } from './managed-usage';
-
-export { fetchChatTitle, kimiCodeToolsUrl } from './managed-tools';
-export type {
-  FetchChatTitleError,
-  FetchChatTitleOk,
-  FetchChatTitleResult,
-} from './managed-tools';
-
-export {
-  FEEDBACK_PRESIGN_TIMEOUT_MS,
-  FEEDBACK_REQUEST_TIMEOUT_MS,
-  feedbackActionUrl,
-  fetchSubmitFeedback,
-  fetchUpdateFeedback,
-  kimiCodeFeedbackUrl,
-} from './managed-feedback';
-export type {
-  FeedbackAction,
-  FetchSubmitFeedbackError,
-  FetchSubmitFeedbackOk,
-  FetchSubmitFeedbackResult,
-  SubmitFeedbackBody,
-  UpdateFeedbackBody,
-} from './managed-feedback';
-
-export {
-  FEEDBACK_COMPLETE_TIMEOUT_MS,
-  fetchCompleteFeedbackUpload,
-  fetchCreateFeedbackUploadUrl,
-  kimiCodeFeedbackUploadCompleteUrl,
-  kimiCodeFeedbackUploadUrl,
-} from './managed-feedback-upload';
-export type {
-  CompleteFeedbackUploadBody,
-  CreateFeedbackUploadUrlBody,
-  CreateFeedbackUploadUrlResponse,
-  FetchCompleteFeedbackUploadResult,
-  FetchCreateFeedbackUploadUrlResult,
-  FetchFeedbackUploadError,
-} from './managed-feedback-upload';
-
-export {
-  applyOpenPlatformConfig,
-  capabilitiesForModel,
-  fetchOpenPlatformModels,
-  filterModelsByPrefix,
-  getOpenPlatformById,
-  isOpenPlatformId,
-  OPEN_PLATFORMS,
-  OpenPlatformApiError,
-} from './open-platform';
-export type {
-  ApplyOpenPlatformResult,
-  OpenPlatformDefinition,
-} from './open-platform';
-
-export {
-  allocateProviderRegistryId,
-  applyCustomRegistryEntries,
-  applyCustomRegistryProvider,
-  capabilitiesFromCustomEntry,
-  credentialEnvHints,
-  CustomRegistryApiError,
-  CUSTOM_REGISTRY_DEFAULT_CAPABILITIES,
-  CUSTOM_REGISTRY_DEFAULT_MAX_CONTEXT,
-  customRegistryReplacementKeys,
-  fetchCustomRegistry,
-  findProviderRegistryId,
-  isReservedProviderId,
-  providerRegistryEnvMissingMessage,
-  providerRegistryIdOf,
-  removeCustomRegistryEntries,
-  removeCustomRegistryProvider,
-  resolveProviderRegistryApiKey,
-  syncProviderRegistryCredential,
-  withProviderRegistryCredential,
-} from './custom-registry';
-export type {
-  CustomRegistryModelEntry,
-  CustomRegistryProviderEntry,
-  CustomRegistryProviderType,
-  CustomRegistryRemoval,
-  CustomRegistryReplacementKeys,
-  CustomRegistryRequest,
-  CustomRegistryTarget,
-  FetchCustomRegistryOptions,
-  ManagedKimiProviderRegistry,
-} from './custom-registry';
-
-export {
-  apiKeyEnvMissingMessage,
-  credentialConflictMessage,
-  declaredProviderCredential,
-  reconcileProviderCredentialUpdate,
-} from './provider-credential';
-export type {
-  DeclaredProviderCredential,
-  ProviderCredentialReconciliation,
-  ProviderCredentialUpdate,
-  ProviderCredentialView,
-  ProviderRegistryCredentialView,
-} from './provider-credential';
 
 export {
   activeBusinessWorkspaceName,
@@ -301,6 +184,7 @@ export type {
   BearerTokenProvider,
   KimiOAuthLoginOptions,
   KimiOAuthLoginResult,
+  LoginGrant,
   KimiOAuthLogoutResult,
   KimiOAuthQuotaResetCardsListOptions,
   KimiOAuthQuotaResetCardsOptions,
@@ -308,16 +192,8 @@ export type {
   KimiOAuthToolkitOptions,
   KimiOAuthWorkspaceOptions,
   KimiOAuthWorkspaceSwitchResult,
+  WorkspaceGrant,
 } from './toolkit';
-
-export { refreshProviderModels } from './refreshProviderModels';
-export type {
-  ProviderChange,
-  RefreshProviderHost,
-  RefreshProviderOptions,
-  RefreshProviderScope,
-  RefreshResult,
-} from './refreshProviderModels';
 
 export type { OAuthTokenTransactionOptions } from './oauth-token-transaction';
 export { OAuthTokenTransaction } from './oauth-token-transaction';

@@ -10,7 +10,7 @@ import {
   OPEN_PLATFORMS,
   OpenPlatformApiError,
   type ManagedKimiConfigShape,
-} from '../src/open-platform';
+} from '#/features/providerCatalog/config/open-platform';
 
 function makeModelsResponse(): Response {
   return new Response(
@@ -133,13 +133,13 @@ describe('filterModelsByPrefix', () => {
       { id: 'gpt-4', contextLength: 1000, supportsReasoning: false, supportsImageIn: false, supportsVideoIn: false },
     ];
 
-    const filtered = filterModelsByPrefix(models as unknown as import('../src/managed-kimi-code').ManagedKimiCodeModelInfo[], platform);
+    const filtered = filterModelsByPrefix(models, platform);
     expect(filtered).toHaveLength(1);
     expect(filtered[0]?.id).toBe('kimi-k2-test');
   });
 
   it('returns all models when allowedPrefixes is absent', () => {
-    const platform: import('../src/open-platform').OpenPlatformDefinition = {
+    const platform: import('#/features/providerCatalog/config/open-platform').OpenPlatformDefinition = {
       id: 'custom',
       name: 'Custom',
       baseUrl: 'https://example.com/v1',
@@ -149,7 +149,7 @@ describe('filterModelsByPrefix', () => {
       { id: 'model-b', contextLength: 2000, supportsReasoning: false, supportsImageIn: false, supportsVideoIn: false },
     ];
 
-    const filtered = filterModelsByPrefix(models as unknown as import('../src/managed-kimi-code').ManagedKimiCodeModelInfo[], platform);
+    const filtered = filterModelsByPrefix(models, platform);
     expect(filtered).toHaveLength(2);
   });
 });

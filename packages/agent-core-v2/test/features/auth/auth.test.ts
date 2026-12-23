@@ -10,10 +10,10 @@ import {
   BUSINESS_WORKSPACE_DISABLED_MESSAGE,
   BusinessMembershipRevokedError,
   OAuthWorkspaceSwitchError,
-  clearManagedKimiCodeConfig,
   resolveKimiCodeOAuthKey,
   resolveKimiCodeRuntimeAuth,
 } from '@moonshot-ai/kimi-code-account';
+import { clearManagedKimiCodeConfig } from '#/features/providerCatalog/config/managedModels';
 
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices, type TestInstantiationService } from '#/_base/di/test';

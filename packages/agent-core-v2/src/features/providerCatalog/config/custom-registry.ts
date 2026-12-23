@@ -1,15 +1,14 @@
-import { readApiErrorMessage } from './api-error';
+import { readApiErrorMessage, KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-account';
 import {
   KIMI_CODE_PLATFORM_ID,
-  KIMI_CODE_PROVIDER_NAME,
   type ManagedKimiConfigShape,
   type ManagedKimiModelAlias,
   type ManagedKimiProviderRegistry,
-} from './managed-kimi-code';
+} from './managedModels';
 import { CUSTOM_REGISTRY_MODEL_FIELDS, mergeRefreshedModelAlias } from './model-alias-merge';
 import { OPEN_PLATFORMS } from './open-platform';
 import { credentialConflictMessage, nonEmptyString } from './provider-credential';
-import { isRecord } from './utils';
+import { isPlainObject as isRecord } from '#/app/config/configPure';
 
 export type { ManagedKimiConfigShape, ManagedKimiProviderRegistry };
 

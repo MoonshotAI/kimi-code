@@ -1,7 +1,7 @@
 import { serviceError, startModelCatalog, type ModelCatalog } from '@moonshot-ai/testkit/services';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { CustomRegistryApiError, fetchCustomRegistry } from '../src/custom-registry';
+import { CustomRegistryApiError, fetchCustomRegistry } from '#/features/providerCatalog/config/custom-registry';
 
 const catalogs: ModelCatalog[] = [];
 

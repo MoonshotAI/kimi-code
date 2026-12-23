@@ -5,7 +5,7 @@ import {
   fetchSubmitFeedback,
   kimiCodeFeedbackUrl,
   type SubmitFeedbackBody,
-} from '../src/managed-feedback';
+} from '#/features/feedback/feedbackClient';
 
 afterEach(() => {
   vi.useRealTimers();

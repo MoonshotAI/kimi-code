@@ -6,7 +6,7 @@ import {
   kimiCodeFeedbackUploadCompleteUrl,
   kimiCodeFeedbackUploadUrl,
   type CreateFeedbackUploadUrlBody,
-} from '../src/managed-feedback-upload';
+} from '#/features/feedback/feedbackUploadClient';
 
 afterEach(() => {
   vi.useRealTimers();

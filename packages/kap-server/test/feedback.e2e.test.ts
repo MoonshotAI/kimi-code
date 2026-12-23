@@ -10,15 +10,17 @@ import { setTimeout as timerPromisesSetTimeout } from 'node:timers/promises';
 import { closeSessionById, IOAuthService, ISessionExportService, ITelemetryService, MAIN_AGENT_ID, sessionDirOf } from '@moonshot-ai/agent-core-v2';
 import { createPacProxyDispatcher } from '@moonshot-ai/agent-core-v2/_base/utils/proxy';
 import {
-  FEEDBACK_COMPLETE_TIMEOUT_MS,
-  FEEDBACK_PRESIGN_TIMEOUT_MS,
-  FEEDBACK_REQUEST_TIMEOUT_MS,
-  fetchSubmitFeedback,
   FileTokenStorage,
   OAuthUnauthorizedError,
   resolveKimiCodeOAuthRef,
   resolveKimiTokenStorageName,
 } from '@moonshot-ai/kimi-code-account';
+import { FEEDBACK_COMPLETE_TIMEOUT_MS } from '@moonshot-ai/agent-core-v2/features/feedback/feedbackUploadClient';
+import {
+  FEEDBACK_PRESIGN_TIMEOUT_MS,
+  FEEDBACK_REQUEST_TIMEOUT_MS,
+  fetchSubmitFeedback,
+} from '@moonshot-ai/agent-core-v2/features/feedback/feedbackClient';
 import { installNetworkGuard, startHttpFixture } from '@moonshot-ai/testkit/fixtures';
 import { agent, createFakeModel, held, say, type ReplyStep } from '@moonshot-ai/testkit/model';
 import { createKimiServices, serviceError, startHttpProxy, startKimiServices } from '@moonshot-ai/testkit/services';
