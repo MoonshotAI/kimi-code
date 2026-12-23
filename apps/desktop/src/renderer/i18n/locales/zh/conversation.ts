@@ -37,6 +37,8 @@ export default {
   undo: '撤销',
   undoTooltip: '撤回消息',
   undoConfirm: '撤销后，这条消息及之后的会话内容会从上下文中移除，这条消息的原文会放回输入框；已修改的文件和代码不受影响。',
+  undoConfirmOverwriteDraft: '当前输入框中有未发送的草稿，继续撤销将用这条消息替换当前草稿（原草稿会存入输入历史，可在输入框按 ↑ 找回）。',
+  undoOverwriteAction: '撤销并替换草稿',
   undone: '已撤销，原文已放回输入框',
   forkFromHere: '从此处分叉',
   turnInterrupted: '已手动终止',

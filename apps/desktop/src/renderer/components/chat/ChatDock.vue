@@ -252,6 +252,10 @@ function fillDraft(value: string, mode: 'replace' | 'append' = 'replace'): boole
   return true;
 }
 
+function getUnsentDraft(): { text: string; snapshot?: ComposerDocumentSnapshot } | null {
+  return composerRef.value?.getUnsentDraft?.() ?? null;
+}
+
 function rememberInHistory(text: string, snapshot?: ComposerDocumentSnapshot): void {
   composerRef.value?.rememberInHistory?.(text, snapshot);
 }
@@ -480,7 +484,7 @@ onUnmounted(() => {
   workBodyResizeObserver = null;
 });
 
-defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScreenshotAnnotation, insertPathMention, addFiles, hasInsertableComposer, loadAttachmentsForEdit, restoreDraftEntries, focus, openModelMenu: (targetSid?: string) => composerRef.value?.openModelMenu?.(targetSid), anyPopupOpen, isEmpty, clearAfterDispatch });
+defineExpose({ loadForEdit, fillDraft, getUnsentDraft, rememberInHistory, insertQuote, insertScreenshotAnnotation, insertPathMention, addFiles, hasInsertableComposer, loadAttachmentsForEdit, restoreDraftEntries, focus, openModelMenu: (targetSid?: string) => composerRef.value?.openModelMenu?.(targetSid), anyPopupOpen, isEmpty, clearAfterDispatch });
 </script>
 
 <template>
