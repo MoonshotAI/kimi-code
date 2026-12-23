@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
+import { createFakeKimiWebApi } from '../../src/renderer/client/testing';
 import { createApp, defineComponent, h, nextTick, type App } from 'vue';
 
-vi.mock('@moonshot-ai/app-markdown', () => ({
+vi.mock('../../src/renderer/markdown', () => ({
   Markdown: defineComponent({ render: () => h('div') }),
   HistoryImageCacheKey: Symbol('HistoryImageCache'),
   createHistoryImageCache: () => ({}),
@@ -18,12 +18,12 @@ afterEach(async () => {
   app?.unmount();
   app = null;
   document.body.innerHTML = '';
-  const { useInlineSlashTrigger } = await import('@moonshot-ai/app-client/composables');
+  const { useInlineSlashTrigger } = await import('../../src/renderer/client/composables');
   useInlineSlashTrigger().setInlineSlashTrigger(true);
   localStorage.clear();
-  const { configStore } = await import('@moonshot-ai/app-client/stores');
+  const { configStore } = await import('../../src/renderer/client/stores');
   configStore().resetConfig();
-  const { resetClientApi, resetKimiClientDeps } = await import('@moonshot-ai/app-client/client');
+  const { resetClientApi, resetKimiClientDeps } = await import('../../src/renderer/client/client');
   resetClientApi();
   resetKimiClientDeps();
 });
@@ -34,11 +34,11 @@ async function flush(): Promise<void> {
 
 async function mountSettings() {
   vi.stubGlobal('kimiDesktop', undefined);
-  const { IconResolverKey } = await import('@moonshot-ai/app-ui');
-  const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
-  const { initClientApi, setKimiClientDeps, startKimiClient } = await import('@moonshot-ai/app-client/client');
-  const { clientPinia } = await import('@moonshot-ai/app-client/stores');
-  const { default: i18n } = await import('../../src/renderer/i18n');
+  const { IconResolverKey } = await import('../../src/renderer/ui');
+  const { KimiI18nKey } = await import('../../src/renderer/i18n');
+  const { initClientApi, setKimiClientDeps, startKimiClient } = await import('../../src/renderer/client/client');
+  const { clientPinia } = await import('../../src/renderer/client/stores');
+  const { default: i18n } = await import('../../src/renderer/locale');
   const { default: SettingsDialog } = await import(
     '../../src/renderer/components/settings/SettingsDialog.vue'
   );
@@ -69,7 +69,7 @@ async function mountSettings() {
 
 describe('SettingsDialog Composer inline slash switch', () => {
   async function openComposerSection(): Promise<HTMLElement> {
-    const { default: i18n } = await import('../../src/renderer/i18n');
+    const { default: i18n } = await import('../../src/renderer/locale');
     const agentLabel = i18n.global.t('settings.tabs.agent');
     const agentTab = [...document.querySelectorAll<HTMLButtonElement>('button.tab')].find((btn) =>
       btn.textContent?.includes(agentLabel),

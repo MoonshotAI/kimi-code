@@ -23,6 +23,7 @@ export function stubPluginService(options: StubPluginServiceOptions): IPluginSer
     listPlugins: async () => [],
     pluginOrigin: () => undefined,
     installPlugin: async () => ({ id: '' }) as never,
+    reloadPlugin: async () => ({ id: '' }) as never,
     setPluginEnabled: async () => {},
     setPluginMcpServerEnabled: async () => {},
     removePlugin: async () => {},

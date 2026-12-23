@@ -144,6 +144,24 @@ describe('how session/prompt answers a turn that ended', () => {
     });
   });
 
+  test('answers a 403 for a used-up plan with the limit, and only a 403 for missing access with auth_required', { timeout: 30_000 }, async ({ model, testHome }) => {
+    const limit = "You've reached your 5-hour usage limit.";
+    const access = 'Kimi For Coding is currently only available for Coding Agents.';
+    model.script(
+      httpError(403, { type: 'access_terminated_error', message: limit }),
+      httpError(403, { type: 'access_terminated_error', message: access }),
+    );
+    await inAcpSession({ model, testHome }, {}, async (client, sessionId) => {
+      expect(await promptAnswer(client, sessionId, 'Hello.')).toMatchObject({
+        error: { code: -32603, message: limit, data: { code: 'provider.api_error' } },
+      });
+      expect(await promptAnswer(client, sessionId, 'Hello again.')).toMatchObject({
+        error: { code: -32000, message: expect.stringContaining(access) },
+      });
+    });
+    expect(model.requests('main')).toHaveLength(2);
+  });
+
   test('ends with refusal when the model service filters the response', { timeout: 30_000 }, async ({ model, testHome }) => {
     model.script(finishWith('filtered', say('Partial.')));
     await inAcpSession({ model, testHome }, {}, async (client, sessionId) => {

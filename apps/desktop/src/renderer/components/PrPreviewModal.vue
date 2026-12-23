@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Dialog, Input, ProgressBar } from '@moonshot-ai/app-ui';
+import { Button, Dialog, Input, ProgressBar } from '../ui';
 import {
   usePrPreview,
   type PrPreviewStartFailureCode,

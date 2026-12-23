@@ -112,6 +112,27 @@ describe('loadAgentsMdDetailed unreadable paths', () => {
     expect(result.agentsMdWarning).toBeDefined();
     expect(result.agentsMdWarning).toContain('not a readable regular file');
   });
+
+  it('goes on without the files and folders that the user has no permission to read', async () => {
+    const blockedFile = join(workDir, 'AGENTS.md');
+    const blockedDir = join(workDir, 'private');
+    await mkdir(join(workDir, '.kimi-code'));
+    await writeFile(join(workDir, '.kimi-code', 'AGENTS.md'), 'readable instructions', 'utf-8');
+    await writeFile(blockedFile, 'secret', 'utf-8');
+    await mkdir(blockedDir);
+    await writeFile(join(blockedDir, 'notes.txt'), 'secret', 'utf-8');
+    const denied = () => Promise.reject(Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' }));
+    const { readText, readdir } = fs;
+    fs.readText = (path, options) => normalize(path) === blockedFile ? denied() : readText.call(fs, path, options);
+    fs.readdir = (path) => normalize(path) === blockedDir ? denied() : readdir.call(fs, path);
+
+    const result = await prepareSystemPromptContext({ fs, homeDir }, workDir);
+
+    expect(result.agentsMd).toContain('readable instructions');
+    expect(result.agentsMdWarning).toContain(`Instruction file at ${blockedFile} could not be read; skipping.`);
+    expect(result.cwdListing).toContain(['├── private/', '│   └── [not readable]'].join('\n'));
+    expect(result.cwdListing).toContain('AGENTS.md');
+  });
 });
 
 describe('loadAgentsMdDetailed brand home (KIMI_CODE_HOME)', () => {

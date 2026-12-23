@@ -25,7 +25,7 @@ const ONLY_OVER_ACP = {
 };
 const FINISHED_WAIT_ON_ACP =
   'When the wait sees its task finish, the agent ends the turn and answers in a turn it starts on its own; an ACP editor sees no start of that turn, so the steps cannot wait for its reply.';
-const NO_STEER_ON_ACP = 'ACP has no way to send a message while a turn runs, so nothing can interrupt the wait there.';
+const NO_TASK_STOP_ON_ACP = 'The background command outlives the turn, and the editor has no way to stop it before the scenario ends.';
 const QUESTION = 'Which database should we use?';
 const ASK = askUserQuestion({ questions: [{ question: QUESTION, header: 'Database', options: [{ label: 'Postgres' }, { label: 'SQLite' }], multi_select: false }] });
 const DISMISSED_WITHOUT_QUESTION_ON_TUI = 'The terminal UI shows a dismissed question only as dismissed, without the question it asked.';
@@ -85,7 +85,7 @@ selfTest('expectTool', {
       await product.expectTool({ name: 'TaskOutput', status: 'done', outcome: 'finished' });
       await product.expectTranscript('The build finished.');
     }),
-    'finds a wait that new input interrupted, before the message that interrupted it': selfTestCase({ except: { acp: NO_STEER_ON_ACP } }, async ({ product, model }) => {
+    'finds a wait that new input interrupted, before the message that interrupted it': selfTestCase({ except: { acp: NO_TASK_STOP_ON_ACP } }, async ({ product, model }) => {
       model.script(bash({ command: LONG_BUILD, description: 'Run the long build', run_in_background: true }), taskOutput({ timeout: 90 }), say('Looking at the logs.'));
       await product.send('Run the long build and wait for it.');
       await product.approve();

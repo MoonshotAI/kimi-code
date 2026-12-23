@@ -21,6 +21,7 @@ import {
   type SessionEvidenceListener,
 } from '#/mcpCore/client-shared';
 import { McpConnectionManager, type McpConnectionManagerOptions, type McpServerEntry } from '#/mcpCore/connection-manager';
+import { subscribeMcpOAuthEvents } from '#/mcpCore/oauth/connectionBinding';
 import { McpOAuthService } from '#/mcpCore/oauth/service';
 import type { StoredMcpOAuthTokens } from '#/mcpCore/oauth/provider';
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
@@ -61,6 +62,7 @@ function createManager(options: McpConnectionManagerOptions = {}): McpConnection
   });
 }
 
+import { stubLogger } from '../_base/log/stubs';
 import { deferred, fakeMcpServer, startFakeMcpHttpServer } from '@moonshot-ai/testkit/fixtures';
 
 import {
@@ -1724,6 +1726,40 @@ describe('McpConnectionManager', () => {
       });
       expect(entry?.error).not.toContain('redirectUrl must be set');
     } finally {
+      await cm.shutdown();
+      await server.close();
+    }
+  }, 15000);
+
+  it('connects with the new sign-in when the user signs in while the server is still answering', async () => {
+    const firstAnswer = deferred();
+    const asked = deferred();
+    const server = await startFakeMcpHttpServer({
+      tools: [{ name: 'search' }],
+      intercept: async (request) => {
+        if (request.headers['authorization'] === 'Bearer fresh-token') return undefined;
+        asked.resolve();
+        await firstAnswer.promise;
+        return { status: 401, headers: { 'www-authenticate': 'Bearer realm="mcp"' }, json: { error: 'unauthorized' } };
+      },
+    });
+    const oauthService = new McpOAuthService({ store: createMemoryMcpOAuthStore() });
+    const cm = createManager({ oauthService });
+    const unsubscribe = subscribeMcpOAuthEvents(oauthService, stubLogger(), cm);
+    try {
+      const connected = cm.connectAll({ notion: { transport: 'http', url: server.url, startupTimeoutMs: 5_000 } });
+      await asked.promise;
+      expect(cm.get('notion')?.status).toBe('pending');
+
+      await oauthService.getProvider('notion', server.url).saveTokens({ access_token: 'fresh-token', token_type: 'Bearer' });
+      firstAnswer.resolve();
+      await connected;
+
+      await vi.waitFor(() => {
+        expect(cm.get('notion')).toMatchObject({ status: 'connected', toolCount: 1 });
+      });
+    } finally {
+      unsubscribe();
       await cm.shutdown();
       await server.close();
     }

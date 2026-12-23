@@ -49,10 +49,16 @@ function fakeSession(): { session: FakeSession; install: () => void } {
   };
 }
 
-function fakeWebContents(id: number): { id: number; destroyed: () => void; once: (event: string, cb: () => void) => void } {
+function fakeWebContents(id: number): {
+  id: number;
+  mainFrame: { readonly frameToken: string };
+  destroyed: () => void;
+  once: (event: string, cb: () => void) => void;
+} {
   let onDestroyed: (() => void) | undefined;
   return {
     id,
+    mainFrame: { frameToken: `main-${id}` },
     once: (_event: string, cb: () => void) => {
       onDestroyed = cb;
     },
@@ -62,11 +68,22 @@ function fakeWebContents(id: number): { id: number; destroyed: () => void; once:
 
 function requestHeader(
   fake: FakeSession,
-  details: { url: string; webContents?: { id: number } },
+  details: {
+    url: string;
+    webContents?: { id: number; mainFrame: { readonly frameToken: string } };
+    frame?: { readonly frameToken: string } | null;
+  },
 ): { url: string; headers: Record<string, string> } {
   let response: { requestHeaders?: Record<string, string> } = {};
+  const resolvedFrame =
+    'frame' in details ? details.frame : details.webContents?.mainFrame ?? null;
   fake.listener?.(
-    { url: details.url, webContents: details.webContents, requestHeaders: { 'X-Test': '1' } },
+    {
+      url: details.url,
+      webContents: details.webContents,
+      frame: resolvedFrame,
+      requestHeaders: { 'X-Test': '1' },
+    },
     (res: unknown) => {
       response = res as { requestHeaders?: Record<string, string> };
     },
@@ -153,6 +170,27 @@ describe('installEmbeddedServerAuthInjection', () => {
 
     const res = requestHeader(session, { url: `${EMBEDDED_ORIGIN}/api/v1/sessions`, webContents: contents });
     expect(res.headers['Authorization']).toBeUndefined();
+  });
+
+  it('never injects bearer credentials for subframes or null frames inside an app webContents', () => {
+    const { session, install } = fakeSession();
+    install();
+    const contents = fakeWebContents(6);
+    registerAppWebContents(contents as never);
+
+    const subframeRes = requestHeader(session, {
+      url: `${EMBEDDED_ORIGIN}/api/v1/sessions`,
+      webContents: contents,
+      frame: { frameToken: 'plugin-subframe-6' },
+    });
+    expect(subframeRes.headers['Authorization']).toBeUndefined();
+
+    const nullFrameRes = requestHeader(session, {
+      url: `${EMBEDDED_ORIGIN}/api/v1/sessions`,
+      webContents: contents,
+      frame: null,
+    });
+    expect(nullFrameRes.headers['Authorization']).toBeUndefined();
   });
 
   it('installs the listener only once per session', () => {
