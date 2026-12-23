@@ -660,7 +660,7 @@
   "typescript/no-unsafe-member-access": {
     "apps/desktop/src/main/browser/browser-control.ts": 4,
     "apps/desktop/src/renderer/api/config.ts": 1,
-    "apps/desktop/src/renderer/core/api/daemon/mappers.ts": 19,
+    "apps/desktop/src/renderer/core/api/daemon/mappers.ts": 18,
     "apps/desktop/src/renderer/markdown/lib/taskListSpacing.ts": 6,
     "apps/desktop/src/shared/terminal-activity.ts": 6,
     "apps/kimi-code/src/tui/utils/steer-delivery.ts": 5,
