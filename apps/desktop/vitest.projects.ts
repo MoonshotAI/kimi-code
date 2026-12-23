@@ -14,7 +14,12 @@ const desktopPreset = kimiRendererViteConfig({
   iconsDir,
 });
 
-function layerProject(name: string, layer: string, globalSetup: string[] = []) {
+function layerProject(
+  name: string,
+  layer: string,
+  globalSetup: string[] = [],
+  testFiles: string[] = ['**/*.test.ts'],
+) {
   const preset = kimiRendererViteConfig({ root: appRoot, iconsDir });
   return {
     root: appRoot,
@@ -22,7 +27,9 @@ function layerProject(name: string, layer: string, globalSetup: string[] = []) {
     assetsInclude: preset.assetsInclude,
     test: {
       name,
-      include: [`tests/renderer/${layer}/**/*.test.ts`, `src/renderer/${layer}/**/*.test.ts`],
+      include: [`tests/renderer/${layer}`, `src/renderer/${layer}`].flatMap((dir) =>
+        testFiles.map((pattern) => `${dir}/${pattern}`),
+      ),
       setupFiles: [`tests/renderer/${layer}/setup.ts`],
       globalSetup,
     },
@@ -35,7 +42,7 @@ const layerProjects = [
   layerProject('desktop-markdown', 'markdown'),
   layerProject('desktop-editor', 'editor'),
   layerProject('desktop-ui', 'ui'),
-  layerProject('desktop-i18n', 'i18n'),
+  layerProject('desktop-i18n', 'i18n', [], configDefaults.include),
   layerProject('desktop-core', 'core'),
 ];
 
