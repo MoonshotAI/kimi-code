@@ -387,10 +387,21 @@ export class OAuthManager {
             this.notifyRefresh({ success: true });
             return recovery.token.accessToken;
           }
-          const revokedReason =
-            error instanceof BusinessMembershipRevokedError ? error.reasonCode : undefined;
-          await this.storage.save(this.config.name, revokedTombstone(activeToken, revokedReason));
-          this.notifyRefresh({ success: false, reason: 'unauthorized' });
+          if (
+            error.httpStatus === 403 &&
+            error.oauthErrorCode !== 'invalid_grant' &&
+            !isBusinessMembershipRevokedCode(error.oauthErrorCode)
+          ) {
+            this.notifyRefresh({ success: false, reason: 'network_or_other' });
+          } else {
+            const oauthReason = isBusinessMembershipRevokedCode(error.oauthErrorCode)
+              ? error.oauthErrorCode
+              : undefined;
+            const revokedReason =
+              error instanceof BusinessMembershipRevokedError ? error.reasonCode : oauthReason;
+            await this.storage.save(this.config.name, revokedTombstone(activeToken, revokedReason));
+            this.notifyRefresh({ success: false, reason: 'unauthorized' });
+          }
         } else {
           this.notifyRefresh({ success: false, reason: 'network_or_other' });
         }
