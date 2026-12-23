@@ -5,6 +5,7 @@ export default {
   capabilityToolUse: '工具调用',
   capabilityThinking: '思考',
   capabilityAlwaysThinking: '始终思考',
+  retiringBadge: '即将下线',
   retiring: '即将下线，建议切换到 {target}',
   retiringOn: '将于 {date} 下线，建议切换到 {target}',
   switchConfirmTitle: '确认切换模型？',

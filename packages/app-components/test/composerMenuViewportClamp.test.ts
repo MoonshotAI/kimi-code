@@ -317,7 +317,7 @@ async function setContextInspectorEnabled(enabled: boolean): Promise<void> {
 }
 
 describe('Composer model pill retirement', () => {
-  it('marks the current model while its provider retires it and clears once the catalog drops the upgrade', async () => {
+  it('marks the current model with a muted indicator while its provider retires it and clears once the catalog drops the upgrade', async () => {
     isMobileViewport = false;
     const [astra, sol] = defaultModels();
     clientState.models!.value = [astra!, { ...sol!, upgrade: { model: astra!.id, retirementAt: '2026-12-22T16:00:00Z' } }];
@@ -478,31 +478,6 @@ describe('Composer recent model menu', () => {
     modelPill.click();
     await nextTick();
     expect(clientState.refreshAllProviders).toHaveBeenCalledTimes(2);
-  });
-
-  it('recommends the replacement of a retiring current model in its own group and stages it like any model row', async () => {
-    const [astra, sol] = defaultModels();
-    clientState.models!.value = [astra!, { ...sol!, upgrade: { model: astra!.id, retirementAt: '2026-12-22T16:00:00Z' } }];
-    await mountComposer(1200, 820);
-    const modelPill = host.querySelector<HTMLButtonElement>('.model-pill')!;
-    modelPill.click();
-    await nextTick();
-    await nextTick();
-
-    expect(host.querySelector('.model-dropdown .mqm-label')?.textContent).toBe('推荐切换');
-    const row = host.querySelector<HTMLElement>('[data-row-key="recommended:gpt-6-astra"]')!;
-    expect(row.textContent?.trim()).toBe('GPT-6 Astra');
-    row.click();
-    await nextTick();
-
-    expect(modelPill.classList.contains('open')).toBe(true);
-    expect(host.querySelector('[data-row-key="recommended:gpt-6-astra"]')?.getAttribute('aria-checked')).toBe('true');
-    expect(modelPill.querySelector('.mp-name')?.textContent).toBe('GPT-6 Astra');
-    expect(clientState.selectModel).not.toHaveBeenCalled();
-
-    document.body.click();
-    await nextTick();
-    await vi.waitFor(() => expect(clientState.selectModel).toHaveBeenCalledWith('gpt-6-astra'));
   });
 
   it('falls back to the anchor model without committing when refresh removes the staged model', async () => {

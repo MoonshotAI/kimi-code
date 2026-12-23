@@ -45,7 +45,6 @@ export default {
   thinkingLabel: '思考',
   thinkingTooltip: '切换思考模式',
   cacheNote: '提示：切换模型或思考程度会使已有的提示词缓存失效。建议新建会话，避免额外的 token 消耗。',
-  recommendedModels: '推荐切换',
   recentModels: '最近使用',
   searchModels: '搜索模型',
   searchResults: '搜索结果',

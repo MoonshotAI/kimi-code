@@ -152,13 +152,22 @@ describe('ModelSelectSheet main page', () => {
     expect(state.open).toBe(true);
   });
 
-  it('lists recommended models under their own label and stages them without closing the sheet', async () => {
-    mountSheet({ recommendedModels: [kimiModels[1]!] });
-    expect(host.querySelector('.mqs-label')?.textContent?.trim()).toBe('推荐切换');
-    host.querySelector<HTMLElement>('[data-row-key="recommended:kimi/turbo"]')!.click();
+  it('marks retiring model rows quietly and shows the retirement details on long-press', async () => {
+    vi.useFakeTimers();
+    const retiring: AppModel = { ...kimiModels[1]!, upgrade: { model: 'kimi/k2.5' } };
+    mountSheet({
+      models: [kimiModels[0]!, retiring, kimiModels[2]!, ...otherModels],
+      providerModels: [kimiModels[0]!, retiring, kimiModels[2]!],
+    });
+    const row = host.querySelector<HTMLElement>('[data-row-key="provider:kimi/turbo"]')!;
+    expect(row.querySelector('.mqs-retiring')?.textContent).toBe('即将下线');
+    expect(host.querySelector('[data-row-key="provider:kimi/k2.5"] .mqs-retiring')).toBeNull();
+
+    pointer(row, 'pointerdown', { clientX: 20, clientY: 20 });
+    await vi.advanceTimersByTimeAsync(501);
     await nextTick();
-    expect(actions).toEqual([{ type: 'select-model', modelId: 'kimi/turbo' }]);
-    expect(state.open).toBe(true);
+    expect(host.querySelector('.mqs-retiring-detail')?.textContent).toBe('即将下线，建议切换到 Kimi K2.5');
+    vi.useRealTimers();
   });
 
   it('disables the effort row when the current model does not support thinking', async () => {

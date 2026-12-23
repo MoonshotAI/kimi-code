@@ -3152,6 +3152,7 @@ const recentModelsSnapshot = ref<AppModel[]>([]);
 const providerModelsSnapshot = ref<AppModel[]>([]);
 const webModelMenuMaxHeight = ref(480);
 const modelDropdownRef = ref<InstanceType<typeof ModelSelectMenu> | null>(null);
+trackMenuSurface(dropdownOpen, modelDropdownRef);
 const menuDraftModelId = ref<string | undefined>(status.value?.modelId);
 const menuDraftEffortSegment = ref<string>();
 let menuSelectionPicked = false;
@@ -3201,6 +3202,7 @@ const pillRetirementNotice = computed(() => {
   return retirement === undefined ? undefined : modelRetirementNotice(retirement, t);
 });
 const modelPillTooltip = computed(() => {
+  if (dropdownOpen.value) return null;
   const notice = pillRetirementNotice.value;
   if (!modelPillCollapsed.value) return notice ?? null;
   return notice === undefined ? modelIconLabel.value : `${modelIconLabel.value}\n${notice}`;
@@ -3304,13 +3306,8 @@ const menuEffortDescriptions = computed<Record<string, string>>(() => {
   return descriptions;
 });
 
-const currentModelReplacement = computed(() =>
-  currentModel.value === undefined ? undefined : modelRetirement(currentModel.value, models.value ?? [], locale.value)?.target,
-);
-
 const modelSelectMenuPayload = computed<ModelSelectMenuPayload>(() => ({
   models: models.value ?? [],
-  ...(currentModelReplacement.value === undefined ? {} : { recommendedModels: [currentModelReplacement.value] }),
   recentModels: recentModelsSnapshot.value,
   providerModels: providerModelsSnapshot.value,
   providers: menuProviders.value,
@@ -5213,7 +5210,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
   flex: none;
 }
 .model-pill .mp-retiring {
-  color: var(--color-warning);
+  color: var(--color-text-muted);
   flex: none;
 }
 .model-pill .cv {

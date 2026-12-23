@@ -5,6 +5,7 @@ export default {
   capabilityToolUse: 'Tool use',
   capabilityThinking: 'Thinking',
   capabilityAlwaysThinking: 'Always thinking',
+  retiringBadge: 'Retiring',
   retiring: 'Retiring soon. Switch to {target}.',
   retiringOn: 'Retires {date}. Switch to {target}.',
   switchConfirmTitle: 'Confirm model switch?',

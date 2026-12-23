@@ -2,4 +2,4 @@
 "kimi-code-app": patch
 ---
 
-Warn on the composer model button when a provider is retiring the current model. The model menu shows the retirement date and replacement in the hover card and lists the replacement under a Recommended group.
+Show a muted retiring indicator on the composer model button when a provider is retiring the active model, and mark retiring models quietly in the model menu with the retirement date and suggested replacement in the details card.

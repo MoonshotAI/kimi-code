@@ -29,7 +29,6 @@ const MenuOption = Type.Object({
 
 const ModelSelectMenuPayloadSchema = Type.Object({
   models: Type.Array(MenuModel, { maxItems: 2048 }),
-  recommendedModels: Type.Optional(Type.Array(MenuModel, { maxItems: 3 })),
   recentModels: Type.Array(MenuModel, { maxItems: 3 }),
   providerModels: Type.Array(MenuModel, { maxItems: 2048 }),
   providers: Type.Array(Type.Object({ id: Type.String({ minLength: 1, maxLength: 256 }), label: Type.String({ maxLength: 256 }) }, { additionalProperties: false }), { maxItems: 256 }),

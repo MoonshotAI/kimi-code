@@ -46,7 +46,6 @@ export default {
   thinkingTooltip: 'Toggle thinking mode',
   cacheNote:
     'Note: Switching models or thinking effort invalidates the existing prompt cache. Start a new chat to avoid extra token costs.',
-  recommendedModels: 'Recommended',
   recentModels: 'Recently used',
   searchModels: 'Search models',
   searchResults: 'Search results',

@@ -100,9 +100,8 @@ const retirementNotice = computed(() => {
 .model-cap-info__retiring {
   align-items: flex-start;
   margin: 0;
-  color: var(--color-warning);
 }
 .model-cap-info__retiring .model-cap-info__icon {
-  color: inherit;
+  margin-top: calc((calc(18px + var(--ui-shift)) - var(--p-ic-md)) / 2);
 }
 </style>

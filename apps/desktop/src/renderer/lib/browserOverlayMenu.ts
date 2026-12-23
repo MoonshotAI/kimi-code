@@ -104,7 +104,6 @@ export function toPlainModelMenuPayload(payload: ModelSelectMenuPayload): ModelS
   });
   return {
     models: payload.models.map(copyModel),
-    ...(payload.recommendedModels === undefined ? {} : { recommendedModels: payload.recommendedModels.map(copyModel) }),
     recentModels: payload.recentModels.map(copyModel),
     providerModels: payload.providerModels.map(copyModel),
     providers: payload.providers.map((provider) => ({ id: provider.id, label: provider.label })),
