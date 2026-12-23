@@ -354,7 +354,7 @@ function runningReply(known: Running | undefined, sample: PageSample): { readonl
   const live = row !== undefined && row.kind !== 'user' && row.position === sample.size && row.texts.length > 0 && row.content ? row : undefined;
   if (known !== undefined && (known.since !== since || sample.size > known.row.position)) known = undefined;
   if (live !== undefined) {
-    const back = known?.gone !== undefined && live.position === known.row.position && known.row.texts.every(({ text }) => live.texts.some((entry) => entry.text.startsWith(text))) && heightOf(live) >= heightOf(known.row) - JUMP;
+    const back = known?.gone !== undefined && live.position === known.row.position && known.row.texts.some(({ text }) => live.texts.some((entry) => entry.text.startsWith(text))) && heightOf(live) >= heightOf(known.row) - JUMP;
     return {
       running: sample.working === '' ? undefined : { since, row: live, gone: undefined },
       found: back ? `the running reply (${listed(known!.row.texts.map(({ text }) => text))}) was in the conversation, then not for ${sample.at - known!.gone!} ms, then again` : undefined,
