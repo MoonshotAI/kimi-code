@@ -111,6 +111,19 @@ describe('DaemonKimiWebApi config disableFeedbackSurvey', () => {
   });
 });
 
+describe('DaemonKimiWebApi config telemetry', () => {
+  it('turns usage data off on the server and reads the saved choice back', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(envelope({ providers: {}, telemetry: false }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const config = await makeApi().setConfig({ telemetry: false });
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(JSON.parse(init.body as string)).toEqual({ telemetry: false });
+    expect(config.telemetry).toBe(false);
+  });
+});
+
 describe('DaemonKimiWebApi.getMeta experimental_flags', () => {
   const wireMeta = {
     server_version: '1.0.0',
