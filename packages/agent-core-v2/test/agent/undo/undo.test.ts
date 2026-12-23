@@ -19,14 +19,14 @@ import { ContextApplyCompaction, ContextClear } from '#/agent/contextMemory/cont
 import { isUndoAnchorTurnPrompt } from '#/agent/undo/undoAnchor';
 import { userPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
 import type { ContextMessage, PromptOrigin } from '#/agent/contextMemory/types';
-import { IAgentFullCompactionService } from '#/agent/fullCompaction/fullCompaction';
+import { IAgentFullCompactionService } from '#/features/compaction/fullCompaction';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { turnKey, TurnPrompt } from '#/agent/loop/turnOps';
 import { IAgentPlanService } from '#/features/plan/plan';
 import { planKey } from '#/features/plan/planOps';
-import { IAgentTaskService } from '#/agent/task/task';
-import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
-import { installControlledTask, startControlledTaskInLoop } from '../task/stubs';
+import { IAgentTaskService } from '#/features/task/agent/task';
+import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
+import { installControlledTask, startControlledTaskInLoop } from '../../features/task/stubs';
 import { IAgentConversationUndoService } from '#/agent/undo/undo';
 import { ContextUndone } from '#/agent/undo/undoService';
 import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
@@ -34,7 +34,8 @@ import { IEventBus } from '#/app/event/eventBus';
 import { ErrorCodes } from '#/errors';
 import { APIRequestTooLargeError, APIStatusError } from '#/features/providerCatalog/catalog/errors';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
-import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
+import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
+import { ISessionMcpHandle } from '#/features/mcp/session/sessionMcpHandle';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
 import { ToolsUpdateStore } from '#/features/todo/todoOps';
 import type { TodoItem } from '#/features/todo/todoItem';
@@ -836,11 +837,16 @@ describe('AgentConversationUndoService', () => {
     await expect(metadata.read()).resolves.toMatchObject({ lastPrompt: 'u2' });
   });
 
-  it.each([undefined, 'Save button · Rename it'])('uses the newest pending prompt as lastPrompt after undo (display=%s)', async (displayText) => {
+  it('rolls lastPrompt back to the newest consumed prompt and ignores queued prompts after undo', async () => {
     await setup();
     const metadata = ctx.get(ISessionMetadata);
     await metadata.ready;
-    ctx.appendTurnExchange('u1', 'a1');
+    appendContext(ctx.context, {
+      role: 'user',
+      content: [{ type: 'text', text: 'raw u1' }],
+      origin: { kind: 'user', clientMetadata: [{ display_text: 'Save button · Rename it' }] } as PromptOrigin,
+    });
+    appendContext(ctx.context, { role: 'assistant', content: [{ type: 'text', text: 'a1' }], toolCalls: [] });
     ctx.appendTurnExchange('u2', 'a2');
     ctx.appendTurnExchange('u3', 'a3');
     const list = vi.spyOn(ctx.get(IAgentLoopService), 'snapshot').mockReturnValue({
@@ -850,13 +856,10 @@ describe('AgentConversationUndoService', () => {
       queue: [
         {
           role: 'user',
-          content: [
-            userPromptSubmitHookPart('<hook_result hook_event="UserPromptSubmit">\nhook note\n</hook_result>'),
-            { type: 'text', text: 'queued prompt' },
-          ],
+          content: [{ type: 'text', text: 'queued prompt' }],
           attributes: {
             promptId: 'queued',
-            origin: { kind: 'user', clientMetadata: displayText === undefined ? undefined : [{ display_text: displayText }] } as PromptOrigin,
+            origin: { kind: 'user' },
             createdAt: new Date(0).toISOString(),
             userMessageId: 'queued',
           },
@@ -871,19 +874,26 @@ describe('AgentConversationUndoService', () => {
 
     try {
       await ctx.get(IAgentConversationUndoService).undo(1);
-      await expect(metadata.read()).resolves.toMatchObject({ lastPrompt: displayText ?? 'queued prompt' });
+      await expect(metadata.read()).resolves.toMatchObject({ lastPrompt: 'u2' });
+      await ctx.get(IAgentConversationUndoService).undo(1);
+      await expect(metadata.read()).resolves.toMatchObject({ lastPrompt: 'Save button · Rename it' });
     } finally {
       list.mockRestore();
     }
   });
 
-  it('treats metadata reconciliation failure as non-fatal after committing undo', async () => {
+  it('treats metadata persistence failure as non-fatal after committing undo', async () => {
     await setup();
     ctx.appendTurnExchange('u1', 'a1');
     ctx.appendTurnExchange('u2', 'a2');
-    const update = vi.spyOn(ctx.get(ISessionMetadata), 'update').mockRejectedValueOnce(
-      new Error('metadata write failed'),
-    );
+    const metadata = ctx.get(ISessionMetadata);
+    await metadata.ready;
+    const store = ctx.get(IAtomicDocumentStore);
+    const set = store.set.bind(store);
+    const update = vi.spyOn(store, 'set').mockImplementation(async (...args: Parameters<typeof store.set>) => {
+      if (args[1] === 'state.json') throw new Error('metadata write failed');
+      return set(...args);
+    });
     const undone: number[] = [];
     const subscription = ctx.get(IEventBus).subscribe(ContextUndone, ({ turns }) => {
       undone.push(turns);
@@ -894,6 +904,7 @@ describe('AgentConversationUndoService', () => {
 
       expect(ctx.context.history().map((message) => message.role)).toEqual(['user', 'assistant']);
       expect(undone).toEqual([1]);
+      await expect(metadata.read()).resolves.toMatchObject({ lastPrompt: 'u1' });
       expect(records).toContainEqual({
         event: 'conversation_undo',
         properties: {

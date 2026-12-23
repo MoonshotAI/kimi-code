@@ -103,7 +103,7 @@ class RatingClient {
     };
     bus.publish(new CoreLoopEvent({
       agentId: MAIN_AGENT_ID,
-      event: { type: 'turn.started', turnId, trigger: 'normal', message },
+      event: { type: 'turn.started', promptIds: [], turnId, trigger: 'normal', message },
     }));
     bus.publish(new CoreLoopEvent({
       agentId: MAIN_AGENT_ID,
@@ -116,7 +116,7 @@ class RatingClient {
     await dispatcher.dispatch(ended);
     bus.publish(new CoreLoopEvent({
       agentId: MAIN_AGENT_ID,
-      event: { type: 'turn.ended', turnId, outcome: { type: 'done' }, requestId: 'trace-1' },
+      event: { type: 'turn.ended', promptIds: [], turnId, outcome: { type: 'done' }, requestId: 'trace-1' },
       committed: ended,
     }));
   }

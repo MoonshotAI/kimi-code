@@ -86,6 +86,7 @@ describe('acp-server initialize handshake', () => {
             mcpCapabilities: { http: true, sse: true },
             sessionCapabilities: { additionalDirectories: {}, delete: {}, fork: {} },
           },
+          _meta: { steering: { supported: true } },
         });
 
         await server.close();

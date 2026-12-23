@@ -16,6 +16,6 @@ export class SensitiveFileAccessAskPermissionPolicyService implements Permission
   evaluate(context: PermissionPolicyContext): PermissionPolicyResult | undefined {
     if (!isDangerousCommandGuardEnabled(this.config)) return undefined;
     const access = fileAccesses(context).find((fileAccess) => isSensitiveFile(fileAccess.path));
-    return access === undefined ? undefined : { kind: 'ask' };
+    return access === undefined ? undefined : { kind: 'ask', reviewable: 'always' };
   }
 }

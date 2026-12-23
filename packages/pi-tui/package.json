@@ -37,6 +37,10 @@
 			"types": "./src/index.ts",
 			"default": "./src/index.ts"
 		},
+		"./dom": {
+			"types": "./src/dom/index.ts",
+			"default": "./src/dom/index.ts"
+		},
 		"./testing": {
 			"types": "./test/virtual-terminal.ts",
 			"default": "./test/virtual-terminal.ts"
@@ -50,6 +54,11 @@
 				"types": "./dist/index.d.mts",
 				"import": "./dist/index.mjs",
 				"default": "./dist/index.mjs"
+			},
+			"./dom": {
+				"types": "./dist/dom/index.d.mts",
+				"import": "./dist/dom/index.mjs",
+				"default": "./dist/dom/index.mjs"
 			}
 		},
 		"provenance": true

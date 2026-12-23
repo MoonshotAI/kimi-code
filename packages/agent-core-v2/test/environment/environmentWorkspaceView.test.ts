@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { FakeEnvironment } from '#/environment/fakeEnvironment';
 import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
+import { LocalEnvironment } from '#/environment/localEnvironment';
 import { fakeEnvironment } from './stubs';
 
 function environment(generation: string, pathClass: 'posix' | 'win32'): FakeEnvironment {
@@ -17,6 +18,22 @@ describe('EnvironmentWorkspaceView', () => {
     expect(view.resolve('src\\index.ts')).toBe('C:\\workspace\\project\\src\\index.ts');
     expect(view.resolve('d:\\SHARED\\file.txt')).toBe('d:\\SHARED\\file.txt');
     expect(() => view.assertAllowed(view.resolve('C:\\workspace\\project-other\\file.txt'))).toThrow('outside environment workspace');
+  });
+
+  it('opens Git Bash paths of the local Windows machine as Windows paths', () => {
+    const local = new LocalEnvironment({
+      _serviceBrand: undefined,
+      osKind: 'Windows',
+      osArch: 'x64',
+      osVersion: '10.0.26100',
+      shellName: 'bash',
+      shellPath: 'C:\\kimi-test-nonexistent\\Git\\bin\\bash.exe',
+      pathClass: 'win32',
+      homeDir: 'C:\\Users\\test',
+      ready: Promise.resolve(),
+    }, undefined, undefined);
+    const view = new EnvironmentWorkspaceView(local, { workDir: 'C:\\workspace', additionalDirs: [] });
+    expect(view.resolve('/c/workspace/file.txt').replaceAll('\\', '/')).toBe('C:/workspace/file.txt');
   });
 
   it('keeps heterogeneous provider mappings and allowlists isolated', () => {

@@ -67,4 +67,32 @@ describe('SessionLifecycleService environment cleanup', () => {
     leaseA.dispose();
     leaseB.dispose();
   });
+
+  it.each([
+    { reason: 'exit', signals: ['SIGTERM'] },
+    { reason: 'reclaim', signals: [] },
+  ] as const)('closing with reason $reason sends $signals to processes a command left behind', async ({ reason, signals }) => {
+    const registry = new EnvironmentRegistry();
+    registry.register(fakeEnvironment('local', 'one'));
+    const lease = registry.acquire({ environmentId: 'local' });
+    const sent: string[] = [];
+    lease.track({
+      dispose: () => {},
+      forceKillSync: () => {},
+      wait: () => Promise.resolve(0),
+      signalLeftovers: (signal: NodeJS.Signals | 0) => {
+        if (signal !== 0) sent.push(signal);
+        return sent.length === 0 || signal !== 0;
+      },
+    }, 'session-a', { endLeftovers: true });
+    await Promise.resolve();
+
+    const service = closeHarness(registry);
+    seedSession(service, 'session-a');
+    await service.close('session-a', reason);
+
+    expect(sent.slice(0, 1)).toEqual(signals);
+    lease.dispose();
+    await registry.dispose();
+  });
 });

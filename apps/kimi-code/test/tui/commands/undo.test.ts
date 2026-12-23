@@ -129,5 +129,45 @@ describe('/undo with bundled prompts', () => {
       expect(restoreInputText).toHaveBeenCalledWith('/skill:review', activations);
     });
   });
+
+  it.each([
+    { args: undefined, typed: '/release-kit:notes' },
+    { args: 'v2.0 only', typed: '/release-kit:notes v2.0 only' },
+  ])('puts an undone plugin command back as $typed', async ({ args, typed }) => {
+    const entries = [
+      entry({ kind: 'user', content: 'earlier question' }),
+      entry({ kind: 'assistant', content: 'earlier answer' }),
+      entry({
+        kind: 'plugin_command',
+        content: '/release-kit:notes',
+        pluginCommandData: {
+          activationId: 'activation-1',
+          pluginId: 'release-kit',
+          commandName: 'notes',
+          args,
+          trigger: 'user-slash',
+        },
+      }),
+      entry({ kind: 'assistant', content: 'command answer' }),
+    ];
+    const host = hostWith(entries);
+    const restoreInputText = vi.fn();
+    let options: UndoSelectorOptions | undefined;
+    host.restoreInputText = restoreInputText;
+    host.mountEditorReplacement = vi.fn((component) => {
+      options = (component as unknown as { opts: UndoSelectorOptions }).opts;
+    });
+
+    await handleUndoCommand(host);
+
+    const selector = options as UndoSelectorOptions;
+    expect(selector.choices.map((choice) => choice.label)).toEqual(['earlier question', typed]);
+    selector.onSelect(selector.choices.at(-1)!);
+    await vi.waitFor(() => {
+      expect(restoreInputText).toHaveBeenCalledWith(typed, undefined);
+    });
+    expect(host.session?.undoHistory).toHaveBeenCalledWith(1);
+    expect(entries.map((item) => item.content)).toEqual(['earlier question', 'earlier answer']);
+  });
 });
 

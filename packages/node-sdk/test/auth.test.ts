@@ -1,3 +1,4 @@
+import { createKimiServices } from '@moonshot-ai/testkit/services';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -19,7 +20,7 @@ import {
   type DeviceAuthorization,
 } from '@moonshot-ai/kimi-code-account';
 import { parse as parseToml } from 'smol-toml';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { onTestFinished, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { KimiAuthFacade, type KimiAuthIdentityChange } from '#/auth';
 import { ensureConfigFile } from '#/config/index';
@@ -530,19 +531,22 @@ describe('KimiAuthFacade inside the harness', () => {
   }
 
   function stubManagedModels(): void {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: unknown) =>
-        String(input).endsWith('/models')
-          ? new Response(
-              JSON.stringify({
-                data: [{ id: 'kimi-for-coding', limit: { context: 262144 }, reasoning: { type: 'both' } }],
-              }),
-              { status: 200, headers: { 'Content-Type': 'application/json' } },
-            )
-          : new Response('not found', { status: 404 }),
-      ),
-    );
+    const account = createKimiServices({
+      managedModels: [{ id: 'kimi-for-coding', limit: { context: 262144 }, reasoning: { type: 'both' } }],
+    });
+    const otherRequests: number[] = [];
+    const fetchModels: typeof fetch = async (input, init) => {
+      const response = await account.fetch(input, init);
+      const url = input instanceof Request ? input.url : String(input);
+      if (!url.endsWith('/models')) otherRequests.push(response.status);
+      return response;
+    };
+    vi.stubGlobal('fetch', fetchModels);
+    onTestFinished(() => {
+      account.verify();
+      expect(account.requests('models').length).toBeGreaterThan(0);
+      expect(otherRequests.filter((status) => status !== 404)).toEqual([]);
+    });
   }
 
   beforeEach(async () => {

@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -163,6 +163,22 @@ describe('runStatusLineCommand', () => {
   it('returns null when the command overruns the timeout', async () => {
     expect(await runStatusLineCommand(nodeShellCommand('setInterval(() => {}, 1000)'), payload, 100)).toBeNull();
   });
+
+  it('ends the program a timed out command started, not only its shell', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kimi-status-line-'));
+    const pidFile = join(dir, 'pid');
+    const source = `require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setInterval(() => {}, 1000)`;
+    let pid: number | undefined;
+    try {
+      expect(await runStatusLineCommand(nodeShellCommand(source), payload, 5_000)).toBeNull();
+      pid = Number(readFileSync(pidFile, 'utf8'));
+      await vi.waitFor(() => { expect(() => process.kill(pid!, 0)).toThrow('ESRCH'); }, { timeout: 10_000 });
+      pid = undefined;
+    } finally {
+      if (pid !== undefined) process.kill(pid, 'SIGKILL');
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
 
   it('trims the line and ignores later lines', async () => {
     const line = await runStatusLineCommand(nodeShellCommand('process.stdout.write("first\\nsecond\\n")'), payload);

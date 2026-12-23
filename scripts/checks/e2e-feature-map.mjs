@@ -15,6 +15,10 @@ export const CAPABILITY_FILE = `${MAP_DIR}/capabilities.json`;
 export const SCENARIO_DIR = 'tests/e2e/scenarios';
 export const PLAYWRIGHT_CONFIG = 'tests/e2e/playwright.config.ts';
 export const VERBS_FILE = 'tests/e2e/support/verbs.ts';
+export const RECORD_SETUP_FILE = 'tests/e2e/support/scenario.ts';
+export const RECORD_FILE = 'tests/e2e/support/run-record.ts';
+export const LANES_FILE = 'packages/testkit/src/model/lanes.ts';
+export const GENERIC_VERBS = new Set(['send', 'submit', 'waitIdle', 'expectReply', 'expectTranscript', 'expectTool', 'expectAbsent', 'expectNotice', 'expectError']);
 export const SURFACES = ['tui', 'desktop', 'web', 'acp', 'cli', 'kap'];
 export const E2E_SURFACES = ['tui', 'desktop', 'web', 'acp'];
 export const RISKS = ['P0', 'P1', 'P2'];
@@ -56,6 +60,8 @@ const PLAYWRIGHT_PROJECT = /\{\s*name: '([\w-]+)'.*\bsurface: '(\w+)'/;
 const FLAG_REGISTRATION = /\bregisterFlagDefinition\(\s*([A-Za-z_$][\w$]*)\s*\)/g;
 const FLAG_ID_CONSTANT = /\bexport const ([A-Z][A-Z0-9_]*) = '([a-z0-9_]+)'/g;
 const FEATURE_ID = /^(?:[A-Z]\d{2,3}|\d{2,3})$/;
+const EVIDENCE_KINDS = ['tool', 'verb', 'setup', 'lane', 'request'];
+const EVERY_SCENARIO = { lane: 'main', request: 'finished' };
 const JOURNEY_ID = /^J\d+$/;
 const CAPABILITY_ID = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 const FEATURE_FIELDS = ['id', 'feature', 'surfaces', 'risk', 'sources', 'tests', 'flag', 'blocked', 'lowerLayer', 'note'];
@@ -90,7 +96,26 @@ export function codeEntries(files, readText) {
   entries.push(...cli.entries);
   const verbs = verbSurfaces(readText(VERBS_FILE));
   if (verbs === undefined) problems.push(`cannot read VERBS and SURFACES in ${VERBS_FILE}`);
-  return { entries, problems, cli: cli.names, verbs: verbs ?? new Map() };
+  else {
+    for (const name of GENERIC_VERBS) {
+      if (!verbs.has(name)) problems.push(`GENERIC_VERBS in scripts/checks/e2e-feature-map.mjs lists ${name}, which is not a verb in ${VERBS_FILE}; remove it`);
+    }
+  }
+  return { entries, problems, cli: cli.names, verbs: verbs ?? new Map(), run: runEvidence(readText, problems) };
+}
+
+function runEvidence(readText, problems) {
+  const setup = recordSetupKeys(readText(RECORD_SETUP_FILE));
+  const lanes = tableElements(readText(LANES_FILE), 'BUILT_IN_LANES')?.map((element) => element.string);
+  const states = /\bconst SETTLED\b[^=]*=\s*new Set\(\s*\[([^\]]*)\]/.exec(readText(RECORD_FILE) ?? '')?.[1];
+  if (setup === undefined) problems.push(`cannot read the setup a run record keeps in ${RECORD_SETUP_FILE}`);
+  if (lanes === undefined || lanes.length === 0 || lanes.includes(undefined)) problems.push(`cannot read BUILT_IN_LANES in ${LANES_FILE}`);
+  if (states === undefined) problems.push(`cannot read the request states a run record keeps (SETTLED) in ${RECORD_FILE}`);
+  return {
+    setup: new Set(setup ?? []),
+    lanes: new Set(lanes?.filter((lane) => lane !== undefined) ?? []),
+    states: new Set(states === undefined ? [] : quotedNames(states)),
+  };
 }
 
 function slashEntries(readText, problems) {
@@ -192,10 +217,22 @@ export function verbSurfaces(text) {
   const start = /\bexport const VERBS\s*=\s*\{/.exec(mask);
   const everywhere = /\bexport const SURFACES\s*=\s*\[([^\]]*)\]/.exec(text);
   if (start === null || everywhere === null) return undefined;
+  const literal = literalKeys(text, mask, start.index + start[0].length - 1);
+  return literal === undefined ? undefined : verbMap(text, mask, literal.keys, literal.end, quotedNames(everywhere[1]));
+}
+
+export function recordSetupKeys(text) {
+  if (text === undefined) return undefined;
+  const mask = masked(text);
+  const start = /\bsetup:\s*\{/.exec(mask);
+  return start === null ? undefined : literalKeys(text, mask, start.index + start[0].length - 1)?.keys.map((key) => key.name);
+}
+
+function literalKeys(text, mask, open) {
   const keys = [];
   let depth = 0;
   let expectKey = true;
-  for (let index = start.index + start[0].length - 1; index < mask.length; index += 1) {
+  for (let index = open; index < mask.length; index += 1) {
     const char = mask[index];
     if ('{[('.includes(char)) {
       depth += 1;
@@ -203,7 +240,7 @@ export function verbSurfaces(text) {
     }
     if ('}])'.includes(char)) {
       depth -= 1;
-      if (depth === 0) return verbMap(text, mask, keys, index, quotedNames(everywhere[1]));
+      if (depth === 0) return { keys, end: index };
       continue;
     }
     if (depth !== 1) continue;
@@ -345,13 +382,15 @@ export function playwrightProjects(text) {
   return projects.length === 0 ? undefined : new Map(projects.map(([, name, surface]) => [name, surface]));
 }
 
-export function mapProblems({ map, entries, cli = new Set(), verbs = new Map(), specs, exists, projects }) {
+export function mapProblems({ map, entries, cli = new Set(), verbs = new Map(), run = { setup: new Set(), lanes: new Set(), states: new Set() }, specs, exists, projects }) {
   const known = new Map(entries.map((item) => [item.key, item]));
-  const kinds = new Set([...entries.map((item) => kindOf(item.key)), 'cli', 'verb']);
+  const kinds = new Set([...entries.map((item) => kindOf(item.key)), 'cli', 'verb', 'setup', 'lane', 'request']);
+  const configSections = new Set(entries.filter((item) => kindOf(item.key) === 'config').map((item) => item.key.slice('config:'.length)));
   const flags = new Set(entries.filter((item) => kindOf(item.key) === 'flag').map((item) => item.key.slice('flag:'.length)));
   const problems = [];
   const ids = new Set();
   const claimed = new Set();
+  const claimedVerbs = new Set();
   for (const { file, feature } of map.features) {
     const name = filled(feature?.id) ? feature.id : `a feature in ${file}`;
     problems.push(...unknownFields(feature, FEATURE_FIELDS, name));
@@ -362,7 +401,7 @@ export function mapProblems({ map, entries, cli = new Set(), verbs = new Map(), 
     problems.push(...listProblems(feature?.surfaces, SURFACES, `${name}: surfaces`));
     if (!RISKS.includes(feature?.risk)) problems.push(`${name}: risk must be one of ${RISKS.join(', ')}`);
     for (const key of optionalList(feature?.sources, `${name}: sources`, problems)) {
-      problems.push(...sourceProblems(key, feature, name, { known, kinds, cli, verbs, claimed }));
+      problems.push(...sourceProblems(key, feature, name, { known, kinds, cli, verbs, run, configSections, claimed, claimedVerbs }));
     }
     problems.push(...testProblems(feature?.tests, name, exists));
     if (feature?.flag !== undefined && !flags.has(feature.flag)) problems.push(`${name}: flag ${feature.flag} is not a registered experimental flag`);
@@ -376,6 +415,13 @@ export function mapProblems({ map, entries, cli = new Set(), verbs = new Map(), 
       problems.push(`${item.key} (from ${item.where}) has no feature in ${FEATURE_DIR}: add one with "sources": ["${item.key}"], and leave "tests" empty if nothing tests it yet`);
     }
   }
+  for (const verb of verbs.keys()) {
+    if (!claimedVerbs.has(verb) && !GENERIC_VERBS.has(verb)) {
+      problems.push(
+        `verb ${verb} in ${VERBS_FILE} is in no feature's sources: add verb:${verb} to the feature it exercises, or add it to GENERIC_VERBS in scripts/checks/e2e-feature-map.mjs if scenarios of every kind use it to send or check`,
+      );
+    }
+  }
   problems.push(
     ...indexProblems(map.scenarios, specs, ids),
     ...journeyProblems(map.journeys, map.scenarios, ids, projects, exists),
@@ -384,7 +430,7 @@ export function mapProblems({ map, entries, cli = new Set(), verbs = new Map(), 
   return problems;
 }
 
-function sourceProblems(key, feature, name, { known, kinds, cli, verbs, claimed }) {
+function sourceProblems(key, feature, name, { known, kinds, cli, verbs, run, configSections, claimed, claimedVerbs }) {
   const kind = kindOf(key);
   const value = key.slice(kind.length + 1);
   const problems = [];
@@ -395,13 +441,22 @@ function sourceProblems(key, feature, name, { known, kinds, cli, verbs, claimed 
     if (tokens.length === 0) problems.push(`${name}: source ${key} must name a CLI command or option`);
     else if (missing.length > 0) problems.push(`${name}: source ${key} names ${missing.join(', ')}, which the CLI in apps/kimi-code/src no longer defines; remove it or correct its name`);
   } else if (kind === 'verb') {
+    claimedVerbs.add(value);
     const on = verbs.get(value);
     const reach = Array.isArray(feature?.surfaces) ? feature.surfaces.map((surface) => (surface === 'cli' ? 'tui' : surface)) : [];
     if (!verbs.has(value)) problems.push(`${name}: source ${key} is not a verb in ${VERBS_FILE}; verb sources name the E2E verbs that exercise the feature`);
+    else if (GENERIC_VERBS.has(value)) problems.push(`${name}: source ${key} is a generic verb that scenarios of every kind use, so it cannot tell whether a scenario exercises this feature; name a verb specific to it`);
     else if (on === undefined) problems.push(`${name}: cannot read the surfaces of the verb ${value} in ${VERBS_FILE}; its on must be SURFACES or a list of surface names`);
     else if (reach.length > 0 && !on.some((surface) => reach.includes(surface))) {
       problems.push(`${name}: source ${key} names a verb that runs on ${on.join(', ')}, but surfaces lists ${feature.surfaces.join(', ')}; name a verb that runs on one of them (cli features run on tui in E2E)`);
     }
+  } else if (kind === 'setup') {
+    problems.push(...setupProblems(key, value, name, run.setup, configSections));
+  } else if (kind === 'lane' || kind === 'request') {
+    const allowed = kind === 'lane' ? run.lanes : run.states;
+    const where = kind === 'lane' ? `the model lanes in ${LANES_FILE}` : `the request states a run record keeps in ${RECORD_FILE}`;
+    if (!allowed.has(value)) problems.push(`${name}: source ${key} is not one of ${where}: ${[...allowed].join(', ')}`);
+    else if (EVERY_SCENARIO[kind] === value) problems.push(`${name}: source ${key} holds for every scenario, so it cannot tell whether a scenario exercises this feature`);
   } else {
     claimed.add(key);
     if (!kinds.has(kind)) problems.push(`${name}: source ${key} is not one of ${[...kinds].join(', ')}`);
@@ -412,6 +467,15 @@ function sourceProblems(key, feature, name, { known, kinds, cli, verbs, claimed 
     problems.push(`${name}: source ${key} is an entry point of ${surfaces.join(' or ')}, but surfaces lists ${feature.surfaces.join(', ')}`);
   }
   return problems;
+}
+
+function setupProblems(key, value, name, options, configSections) {
+  if (value.startsWith('config.')) {
+    const section = value.slice('config.'.length);
+    return configSections.has(section) ? [] : [`${name}: source ${key} names ${section}, which is not a config section in ${CONFIG_MANIFEST}`];
+  }
+  if (options.has(value)) return [];
+  return [`${name}: source ${key} is not a scenario option a run record keeps (${[...options].join(', ')}); use config.<section> for a config section the scenario writes`];
 }
 
 function testProblems(tests, where, exists) {
@@ -639,7 +703,7 @@ export function main(args) {
   const problems = [
     ...map.problems,
     ...code.problems,
-    ...mapProblems({ map, entries, cli: code.cli, verbs: code.verbs, specs: scenarioSpecs(ROOT), exists: (file) => existsSync(join(ROOT, file)), projects: playwrightProjects(readText(PLAYWRIGHT_CONFIG)) }),
+    ...mapProblems({ map, entries, cli: code.cli, verbs: code.verbs, run: code.run, specs: scenarioSpecs(ROOT), exists: (file) => existsSync(join(ROOT, file)), projects: playwrightProjects(readText(PLAYWRIGHT_CONFIG)) }),
     ...(write ? [] : layoutProblems(map.documents)),
   ];
   if (problems.length > 0) {
@@ -649,7 +713,8 @@ export function main(args) {
         '  Why: the feature map is the list of what the product lets users do, and the E2E coverage report counts against it. ' +
           'A slash command, setting, tool, KAP operation, ACP method or call to the editor, or CLI command or option that is missing from the map, ' +
           'a source on a surface its feature does not list, a scenario that is not indexed, or a feature that belongs to no capability is a hole the report cannot see. ' +
-          'verb: sources name the E2E verbs that exercise a feature, so the dashboard can check scenario tags against the verbs each run used.',
+          'tool:, verb:, setup:, lane: and request: sources say what the run record of a scenario that exercises a feature shows (a tool call, an E2E verb, a scenario option, a model lane or a request state), ' +
+          'so the dashboard can check scenario tags against each run; every E2E verb belongs to a feature unless it is generic.',
         ...problems.map((problem) => `  - ${problem}`),
       ].join('\n') + '\n',
     );
@@ -658,7 +723,7 @@ export function main(args) {
   const risks = RISKS.map((risk) => `${risk} ${map.features.filter(({ feature }) => feature.risk === risk).length}`).join(', ');
   process.stdout.write(
     `✓ e2e-feature-map: ${map.features.length} features (${risks}), ${entries.length} entry points in the code, ` +
-      `${map.features.filter(({ feature }) => feature.sources?.some((key) => key.startsWith('verb:'))).length} features checked by E2E verbs, ` +
+      `${map.features.filter(({ feature }) => feature.sources?.some((key) => EVIDENCE_KINDS.includes(kindOf(key)))).length} features the run records can check, ` +
       `${map.scenarios.length} scenarios indexed, ${map.journeys.length} journeys, ${map.capabilities.length} capabilities in ${map.stages.length} stages\n`,
   );
   return 0;

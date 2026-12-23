@@ -15,7 +15,7 @@ import { app } from 'electron';
 import {
   DESKTOP_CLIENT_KIND,
   DESKTOP_DISPLAY_NAME,
-  DESKTOP_REPLY_STYLE_GUIDE,
+  DESKTOP_REPLY_RENDERING,
 } from '../../shared/identity';
 import { resolveDesktopHostIdentity } from '../app/identity';
 import { log } from '../diagnostics/log';
@@ -74,7 +74,7 @@ export async function startDesktopServer(
       hostIdentity: {
         ...host.identity,
         displayName: DESKTOP_DISPLAY_NAME,
-        replyStyleGuide: DESKTOP_REPLY_STYLE_GUIDE,
+        replyRendering: DESKTOP_REPLY_RENDERING,
       },
       corsOrigins: ['app://renderer', ...(opts.extraCorsOrigins ?? [])],
       authTokenService: createDesktopAuthTokenService(homeDir),

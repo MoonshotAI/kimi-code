@@ -364,6 +364,48 @@ describe('server-v2 session worktrees', () => {
     await expectNothingLeft(root, before);
   });
 
+  it('cancels a setup whose git hook left a program running in the background', async () => {
+    const { root, workspaceId } = await project('cancel-leftover');
+    const hooks = join(fixture.scratch, 'cancel-leftover-hooks');
+    await mkdir(hooks);
+    const release = join(hooks, 'release');
+    onTestFinished(() => writeFile(release, ''));
+    const background = join(hooks, 'background.cjs');
+    await writeFile(
+      background,
+      `const { existsSync } = require('node:fs');
+setInterval(() => { if (existsSync(${JSON.stringify(release)})) process.exit(); }, 50);\n`,
+    );
+    const launcher = join(hooks, 'launcher.cjs');
+    await writeFile(
+      launcher,
+      `require('node:child_process').spawn(process.execPath, [${JSON.stringify(background)}], {
+  cwd: ${JSON.stringify(hooks)}, detached: true, windowsHide: true, stdio: ['ignore', 'inherit', 'inherit'],
+}).unref();\n`,
+    );
+    const started = join(hooks, 'started');
+    await writeFile(
+      join(hooks, 'post-checkout'),
+      `#!/bin/sh
+'${slashPathOf(process.execPath)}' '${slashPathOf(launcher)}'
+touch '${slashPathOf(started)}'
+while [ ! -e '${slashPathOf(release)}' ]; do sleep 0.05; done\n`,
+      { mode: 0o755 },
+    );
+    gitOutput(root, 'config', 'core.hooksPath', slashPathOf(hooks));
+    const before = await worktreeDirectories();
+
+    const created = await createWorktreeSession(workspaceId);
+    await eventually(() => {
+      expect(existsSync(started)).toBe(true);
+    });
+    const cancelled = await post<Session>(`/sessions/${created.id}/worktree:cancel`);
+
+    expect(cancelled.data.worktree?.setup).toMatchObject({ status: 'stopped', stopped_step: 'create' });
+    expect(cancelled.data.cwd).toBe(slashPathOf(root));
+    await expectNothingLeft(root, before);
+  });
+
   it('cancels a running setup, leaving nothing behind', async () => {
     const { root, workspaceId } = await project('cancel');
     hangingRemote.addTo(root);

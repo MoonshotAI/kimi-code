@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('@moonshot-ai/app-markdown', async () => {
+vi.mock('../../src/renderer/markdown', async () => {
   const vue = await import('vue');
   return {
     Markdown: vue.defineComponent({ name: 'Markdown', setup: () => () => vue.h('div') }),
@@ -12,7 +12,7 @@ vi.mock('vue-i18n', async (importActual) => {
   return { ...actual, useI18n: () => ({ t: (key: string) => key }) };
 });
 
-import { ChatPane, TurnFilesSummary } from '@moonshot-ai/app-components';
+import { ChatPane, TurnFilesSummary } from '../../src/renderer/features';
 
 function propDefault(component: unknown, name: string): unknown {
   const props = (component as { props?: Record<string, { default?: unknown }> }).props;

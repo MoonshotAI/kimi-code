@@ -44,11 +44,10 @@ export const promptWithSkillsPayloadSchema = promptInputSchema.extend({
 });
 
 export const promptWithSkillsResultSchema = z.object({
-  turn_id: z.number().optional(),
   prompt_id: z.string(),
   created_at: z.string(),
-  state: z.enum(['running', 'queued', 'blocked']),
-  steered: z.boolean().optional(),
+  state: z.enum(['running', 'queued']),
+  steered: z.boolean(),
 });
 
 export const steerResultSchema = promptWithSkillsResultSchema;
@@ -67,10 +66,14 @@ export const activateSkillPayloadSchema = z.object({
   name: z.string(),
   path: z.string().optional(),
   args: z.string().optional(),
+  promptId: z.string().min(1).optional(),
 });
 
 export const promptLaunchResultSchema = z.object({
-  turn_id: z.number(),
+  prompt_id: z.string(),
+  submitted: z.literal(true),
+  accepted_as: z.enum(['turn', 'steer', 'queue']),
+  steered: z.boolean().optional(),
 });
 
 export const cancelPayloadSchema = z.object({

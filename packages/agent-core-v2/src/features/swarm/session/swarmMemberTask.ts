@@ -1,6 +1,6 @@
 import { TaskControl } from '@moonshot-ai/core/task/control';
-import type { AgentTaskLifecycleBridge } from '#/agent/task/taskLifecycle';
-import type { SubagentTaskInfo } from '#/agent/task/types';
+import type { AgentTaskLifecycleBridge } from '#/features/task/agent/taskLifecycle';
+import type { SubagentTaskInfo } from '#/features/task/agent/types';
 
 import type { AgentRunAttemptHandle } from './agentRunBatch';
 import type { SessionSwarmRunResult, SessionSwarmTask } from './sessionSwarm';

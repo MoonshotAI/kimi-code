@@ -66,7 +66,7 @@ describe('PUT /api/v1/fs:content', () => {
     expect((await put(file, 'no')).status).toBe(403);
   });
 
-  it.skipIf(process.platform === 'win32')('rejects both existing and dangling symlinks without following them', async () => {
+  it('rejects both existing and dangling symlinks without following them', async () => {
     const other = join(root, 'link-target');
     await symlink(other, file);
     expect((await put(file, 'no')).status).toBe(403);

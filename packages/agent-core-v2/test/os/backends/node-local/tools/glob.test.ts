@@ -281,6 +281,39 @@ describe('GlobTool', () => {
     withCwd.toHaveBeenCalledWith('C:/WORKSPACE');
   });
 
+  it.each([
+    ['C:\\workspace\\src\\*.ts', '/src/*.ts'],
+    ['c:/WORKSPACE/src/**/*.ts', '/src/**/*.ts'],
+    ['/c/workspace/src/*.ts', '/src/*.ts'],
+    ['.\\src\\*.ts', '/src/*.ts'],
+    ['C:\\other\\*.ts', 'C:\\other\\*.ts'],
+    ['/src/*.ts', '/src/*.ts'],
+  ])('anchors the windows pattern %s to the search root', async (pattern, expected) => {
+    const exec = execReturning('');
+    const { tool } = makeTool(stubWorkspaceContext('C:\\workspace'), { pathClass: 'win32', exec });
+
+    await execute(tool, { pattern });
+
+    const args = execArgs(exec);
+    expect(args.filter((_, index) => args[index - 1] === '--glob')).toContain(expected);
+  });
+
+  it.each(['secrets/**', './secrets/**', '/workspace/secrets/**'])(
+    'applies rules written relative to the search root to %s',
+    async (pattern) => {
+      const { tool } = makeTool(workspace);
+
+      const preparation = await tool.prepare({ args: { pattern } } as Parameters<GlobTool['prepare']>[0]);
+
+      if (preparation.type !== 'execute') throw new Error('expected an executable preparation');
+      const { matchesRule } = preparation.prepared;
+      expect(matchesRule?.('secrets/**')).toBe(true);
+      expect(matchesRule?.('!secrets/**')).toBe(false);
+      expect(matchesRule?.(pattern)).toBe(true);
+      expect(matchesRule?.('src/**')).toBe(false);
+    },
+  );
+
   it('walks pure-wildcard patterns and gives a continuation for the default page', async () => {
     const stdout =
       Array.from({ length: DEFAULT_HEAD_LIMIT + 5 }, (_, i) => `/workspace/${String(i)}.ts`).join('\n') +
@@ -1034,6 +1067,53 @@ describe('GlobTool integration (real ripgrep)', () => {
     const result = await execute(tool, { pattern: '\\{a,b\\}.ts', path: tmpDir! });
 
     expect(result.output).toContain('{a,b}.ts');
+  });
+
+  it('matches patterns that start with ./ or the absolute search root like their relative form', async () => {
+    const order = ['top.ts', 'src/a.ts', 'src/deep/b.ts', 'nested/src/c.ts'];
+    for (const [index, file] of order.entries()) {
+      await touch(file, new Date(1_700_000_000_000 - index * 1000));
+    }
+    const root = tmpDir!.replaceAll('\\', '/');
+    const srcRoot = `${root}/src`;
+    const cases: ReadonlyArray<{ pattern: string; path?: string; expected: readonly string[] }> = [
+      { pattern: './src/*.ts', expected: ['src/a.ts'] },
+      { pattern: '././/src/*.ts', expected: ['src/a.ts'] },
+      { pattern: './src/**/*.ts', expected: ['src/a.ts', 'src/deep/b.ts'] },
+      { pattern: './*.ts', expected: ['top.ts'] },
+      { pattern: './**/*.ts', expected: order },
+      { pattern: `${root}/src/**/*.ts`, expected: ['src/a.ts', 'src/deep/b.ts'] },
+      { pattern: `${root}/*.ts`, expected: ['top.ts'] },
+      { pattern: `${root}/{src,nested}/**`, expected: order.slice(1) },
+      { pattern: `${srcRoot}/*.ts`, path: srcRoot, expected: ['a.ts'] },
+      { pattern: '/src/*.ts', expected: ['src/a.ts'] },
+      { pattern: '*.ts', expected: order },
+      { pattern: `${root}-sibling/*.ts`, expected: [] },
+    ];
+    for (const { pattern, path: searchPath, expected } of cases) {
+      const result = await execute(tool, { pattern, path: searchPath });
+      expect(toolContentString(result), pattern).toBe(expected.length === 0 ? 'No matches found' : expected.join('\n'));
+    }
+  });
+
+  it('reads a pattern that repeats the absolute root as absolute even when a subdirectory has the same path', async () => {
+    const root = tmpDir!.replaceAll('\\', '/');
+    const nested = root.replace(/^[A-Za-z]:/, '').slice(1);
+    await touch('top.ts', new Date(1_700_000_000_000));
+    await touch(`${nested}/inner.ts`, new Date(1_700_000_000_000));
+
+    const result = await execute(tool, { pattern: `${root}/*.ts` });
+
+    expect(toolContentString(result)).toBe('top.ts');
+  });
+
+  it('treats glob characters in the search root literally when the pattern repeats it', async () => {
+    await touch('app[1]/src/a.ts', new Date(1_700_000_000_000));
+    const root = `${tmpDir!.replaceAll('\\', '/')}/app[1]`;
+
+    const result = await execute(tool, { pattern: `${root}/src/*.ts`, path: root });
+
+    expect(toolContentString(result)).toBe('src/a.ts');
   });
 
   it('returns absolute paths when the search root is outside the workspace', async () => {

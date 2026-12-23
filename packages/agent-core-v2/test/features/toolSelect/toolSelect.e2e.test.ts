@@ -19,9 +19,9 @@ import { toolSelectKey } from '#/features/toolSelect/toolSelectOps';
 import { IAgentUserToolService } from '#/agent/userTool/userTool';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
 import { McpOAuthService } from '#/mcpCore/oauth/service';
-import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
+import { ISessionMcpHandle } from '#/features/mcp/session/sessionMcpHandle';
 import { IConfigService } from '#/app/config/config';
-import { MCP_SECTION } from '#/app/mcpConfig/configSection';
+import { MCP_SECTION } from '#/features/mcp/app/mcpConfig/configSection';
 import '#/features/toolSelect/tools/select-tools/selectToolsTool';
 
 import {
@@ -39,6 +39,7 @@ import {
 } from '../../harness';
 import { createMemoryMcpOAuthStore, startEchoHttpMcpServer } from '../../mcpCore/stubs';
 import type { Message } from '@moonshot-ai/core/llm/message';
+import { waitForPrompt } from '../../agent/loop/stubs';
 
 function toolsOf(message: Message | undefined) {
   return message?.role === 'system' ? message.tools : undefined;
@@ -317,7 +318,7 @@ describe('progressive tool disclosure end-to-end', () => {
       loop.cancel({ promptId: id });
       ready.resolve();
       await agent.restorePersisted();
-      await loop.waitPrompt(id, 'settled');
+      await waitForPrompt(loop, id, 'settled');
 
       expect(loop.promptSnapshot(id)?.state).toBe('cancelled');
       expect(model.requests('main')).toHaveLength(0);
@@ -560,9 +561,8 @@ describe('progressive tool disclosure end-to-end', () => {
       expect(historical).toHaveLength(1);
       expect(historical[0]?.description).toBe(`${inlineName} desc`);
     }
-    expect(viewText(beforeInlineCall)).toContain('has an updated description');
-    expect(viewText(beforeInlineCall)).toContain(`${inlineName} updated desc`);
-    expect(viewText(beforeInlineCall)).not.toContain('not applied in this session');
+    expect(viewText(beforeInlineCall)).not.toContain('has an updated description');
+    expect(viewText(beforeInlineCall)).not.toContain(`${inlineName} updated desc`);
     expect(previousRegistry.resolve(inlineName)).toBe(updatedInlineTool);
     const currentInlineSchema = previousToolSelect.shapeTools(previousRegistry.list())
       .find((tool) => tool.name === inlineName);
@@ -570,7 +570,7 @@ describe('progressive tool disclosure end-to-end', () => {
     expect(currentInlineSchema).not.toHaveProperty('deferred');
     expect(previousLoop.history().filter(
       (message) => message.origin?.kind === 'injection' && message.origin.variant === 'tool_update_pending',
-    )).toHaveLength(1);
+    )).toHaveLength(0);
 
     const addedWire = priorCalls[5]!;
     const removedWire = priorCalls[6]!;

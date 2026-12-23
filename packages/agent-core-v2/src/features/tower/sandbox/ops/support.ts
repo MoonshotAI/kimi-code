@@ -6,7 +6,7 @@ import {
   resolveTowerRepoRoot,
   type TowerState,
 } from '#/features/tower/protocol/index';
-import { agentTaskInfo } from '#/agent/task/handler';
+import { agentTaskInfo } from '#/features/task/agent/handler';
 import type { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { failedToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
 import type { ISessionManager } from '#/app/sessionManager/sessionManager';

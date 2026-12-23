@@ -2,7 +2,7 @@ import { h } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('@moonshot-ai/app-markdown', async () => {
+vi.mock('../../src/renderer/markdown', async () => {
   const vue = await import('vue');
   return {
     Markdown: vue.defineComponent({ name: 'Markdown', setup: () => () => vue.h('div') }),
@@ -20,8 +20,8 @@ vi.mock('vue-i18n', async (importActual) => {
   };
 });
 
-import { ToolCall } from '@moonshot-ai/app-components';
-import type { ToolCall as ToolCallData } from '@moonshot-ai/app-core/client/types';
+import { ToolCall } from '../../src/renderer/features';
+import type { ToolCall as ToolCallData } from '../../src/renderer/core/client/types';
 
 function tool(name: string, arg: object, output: string[]): ToolCallData {
   return { id: `call_${name}`, name, arg: JSON.stringify(arg), status: 'ok', output, defaultExpanded: true } as ToolCallData;

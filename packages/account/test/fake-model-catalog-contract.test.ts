@@ -28,7 +28,7 @@ describe('the testkit model catalog answers the real custom registry client', ()
       },
     });
 
-    const providers = await fetchCustomRegistry({ kind: 'apiJson', url: catalog.url, apiKey: 'sk-registry' }, { userAgent: 'contract-test' });
+    const providers = await fetchCustomRegistry({ url: catalog.url, apiKey: 'sk-registry' }, { userAgent: 'contract-test' });
 
     expect(providers['acme']).toMatchObject({ id: 'acme', type: 'openai', models: { next: { id: 'next', name: 'Next' } } });
     expect(catalog.requests('catalog')[0]?.headers['user-agent']).toBe('contract-test');
@@ -39,7 +39,7 @@ describe('the testkit model catalog answers the real custom registry client', ()
     const catalog = await startCatalog();
     catalog.providers(serviceError(503, 'registry down'));
 
-    const failure = fetchCustomRegistry({ kind: 'apiJson', url: catalog.url, apiKey: '' });
+    const failure = fetchCustomRegistry({ url: catalog.url, apiKey: '' });
 
     await expect(failure).rejects.toBeInstanceOf(CustomRegistryApiError);
     await expect(failure).rejects.toMatchObject({ status: 503, message: expect.stringContaining('registry down') });

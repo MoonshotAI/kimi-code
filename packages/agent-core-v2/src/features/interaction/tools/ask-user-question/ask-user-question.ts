@@ -69,17 +69,12 @@ const AskUserQuestionInputBaseSchema = z.object({
     .min(1)
     .max(4)
     .describe('The questions to ask the user (1-4 questions).'),
-});
-
-export const AskUserQuestionInputSchemaWithBackground = AskUserQuestionInputBaseSchema.extend({
   background: z
     .boolean()
     .default(false)
     .describe(
       'Set true to ask in the background and return immediately with a background task_id; you are notified automatically when the user answers — do not poll with TaskOutput while the question is pending.',
     ),
-}).refine((data) => questionUniquenessError(data.questions) === null, {
-  error: QUESTION_UNIQUENESS_MESSAGE,
 });
 
 export const AskUserQuestionInputSchema: z.ZodType<AskUserQuestionInput> =

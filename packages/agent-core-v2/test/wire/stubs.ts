@@ -19,7 +19,6 @@ import { ISessionContext, makeSessionContext } from '#/session/sessionContext/se
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { EventDispatcherService } from '#/state/eventDispatcherService';
 import { AgentTodoService, IAgentTodoService } from '#/features/todo/todoService';
-import { AgentGoalService, IAgentGoalService } from '#/features/goal/goalService';
 import {
   IWireService,
   type IWireService as AgentWire,
@@ -160,11 +159,6 @@ export function registerTestEventDispatcher(ix: TestInstantiationService): IEven
 export function attachTodoService(ix: TestInstantiationService): AgentTodoService {
   ix.set(IAgentTodoService, new SyncDescriptor(AgentTodoService));
   return ix.get(IAgentTodoService) as AgentTodoService;
-}
-
-export function attachGoalService(ix: TestInstantiationService): AgentGoalService {
-  ix.set(IAgentGoalService, new SyncDescriptor(AgentGoalService));
-  return ix.get(IAgentGoalService) as AgentGoalService;
 }
 
 export async function restoreTestEventDispatcher(

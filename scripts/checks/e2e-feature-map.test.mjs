@@ -2,7 +2,21 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { COMMAND_TABLES, CONFIG_MANIFEST } from './e2e-cache-sources.mjs';
-import { VERBS_FILE, codeEntries, layoutProblems, mapLayout, mapProblems, playwrightProjects, readMap, verbSurfaces } from './e2e-feature-map.mjs';
+import {
+  GENERIC_VERBS,
+  LANES_FILE,
+  RECORD_FILE,
+  RECORD_SETUP_FILE,
+  VERBS_FILE,
+  codeEntries,
+  layoutProblems,
+  mapLayout,
+  mapProblems,
+  playwrightProjects,
+  readMap,
+  recordSetupKeys,
+  verbSurfaces,
+} from './e2e-feature-map.mjs';
 
 const lines = (...rows) => rows.join('\n');
 const byText = (a, b) => a.localeCompare(b);
@@ -67,8 +81,24 @@ const repo = {
     '    checksInterface: false,',
     '  },',
     "  pinSession: { on: ['desktop', 'web'], checksInterface: false },",
+    ...[...GENERIC_VERBS].filter((verb) => verb !== 'send').map((verb) => `  ${verb}: { on: SURFACES, checksInterface: true },`),
     '};',
   ),
+  [RECORD_SETUP_FILE]: lines(
+    'const data: RecordData = {',
+    '  steps: this.stepRequests,',
+    '  setup: {',
+    '    workspace: Object.keys(options.workspace ?? {}),',
+    '    config: plainValue(options.config ?? null),',
+    '    mcp: plainValue(Object.fromEntries(Object.entries(options.mcp ?? {}).map(([name, server]) => [name, { ...server }]))),',
+    "    kimiAccount: options.kimiAccount === undefined ? null : 'signed in',",
+    '    configEdits: [...this.configEdits],',
+    '  },',
+    '  disk,',
+    '};',
+  ),
+  [LANES_FILE]: "export const BUILT_IN_LANES = ['main', 'subagent', 'compaction', 'side'] as const;",
+  [RECORD_FILE]: "const SETTLED: ReadonlySet<string> = new Set(['finished', 'aborted', 'cut', 'failed']);",
 };
 const files = Object.keys(repo);
 const readText = (file) => repo[file];
@@ -116,7 +146,10 @@ function validMap() {
   return {
     features: [
       feature('T01', { surfaces: ['tui', 'cli'], sources: ['tui-command:model', 'cli:--model', 'verb:switchModel'], tests: ['apps/kimi-code/test/model.test.ts'] }),
-      feature('T02', { surfaces: ['tui', 'desktop', 'web', 'acp', 'cli', 'kap'], sources: ALL_ENTRIES.filter((key) => key !== 'tui-command:model' && !key.startsWith('flag:')) }),
+      feature('T02', {
+        surfaces: ['tui', 'desktop', 'web', 'acp', 'cli', 'kap'],
+        sources: [...ALL_ENTRIES.filter((key) => key !== 'tui-command:model' && !key.startsWith('flag:')), 'verb:pinSession', 'setup:mcp', 'setup:config.providers', 'lane:compaction', 'request:failed'],
+      }),
       feature('X01', { sources: ['flag:tower'], flag: 'tower', risk: 'P2' }),
       feature('X02', { sources: ['flag:notify_user'], flag: 'notify_user', risk: 'P2' }),
     ],
@@ -152,8 +185,8 @@ function validMap() {
 }
 
 function problemsOf(map, projects = PROJECTS, texts = repo) {
-  const { entries, cli, verbs } = codeEntries(Object.keys(texts), (file) => texts[file]);
-  return mapProblems({ map, entries, cli, verbs, specs: SPECS, exists: (file) => file === 'apps/kimi-code/test/model.test.ts', projects });
+  const { entries, cli, verbs, run } = codeEntries(Object.keys(texts), (file) => texts[file]);
+  return mapProblems({ map, entries, cli, verbs, run, specs: SPECS, exists: (file) => file === 'apps/kimi-code/test/model.test.ts', projects });
 }
 
 await test('reads every kind of entry point from the code, the way the product registers it', () => {
@@ -210,17 +243,29 @@ await test('reports editor calls, a CLI or a verb table it cannot find instead o
 });
 
 await test('reads the surfaces each E2E verb runs on from the verb table', () => {
-  assert.deepEqual(
-    verbSurfaces(repo[VERBS_FILE]),
-    new Map([
-      ['send', ['tui', 'acp', 'desktop', 'web']],
-      ['switchModel', ['tui', 'desktop', 'web']],
-      ['pinSession', ['desktop', 'web']],
-    ]),
-  );
+  const verbs = verbSurfaces(repo[VERBS_FILE]);
+  assert.deepEqual(verbs.get('send'), ['tui', 'acp', 'desktop', 'web']);
+  assert.deepEqual(verbs.get('switchModel'), ['tui', 'desktop', 'web']);
+  assert.deepEqual(verbs.get('pinSession'), ['desktop', 'web']);
+  assert.equal(verbs.size, GENERIC_VERBS.size + 2);
   assert.equal(verbSurfaces(repo[VERBS_FILE].replace("on: ['desktop', 'web']", 'on: APP_SURFACES')).get('pinSession'), undefined);
   assert.equal(verbSurfaces(repo[VERBS_FILE].replace(/export const SURFACES.*\n/, '')), undefined);
   assert.equal(verbSurfaces(undefined), undefined);
+});
+
+await test('reads the scenario options, model lanes and request states a run record keeps', () => {
+  const { run, problems } = codeEntries(files, readText);
+  assert.deepEqual(problems, []);
+  assert.deepEqual([...run.setup], ['workspace', 'config', 'mcp', 'kimiAccount', 'configEdits']);
+  assert.deepEqual([...run.lanes], ['main', 'subagent', 'compaction', 'side']);
+  assert.deepEqual([...run.states], ['finished', 'aborted', 'cut', 'failed']);
+  assert.equal(recordSetupKeys('const data = { steps: [] };'), undefined);
+  const bare = Object.fromEntries(Object.entries(repo).filter(([file]) => ![RECORD_SETUP_FILE, LANES_FILE, RECORD_FILE].includes(file)));
+  assert.deepEqual(codeEntries(Object.keys(bare), (file) => bare[file]).problems, [
+    `cannot read the setup a run record keeps in ${RECORD_SETUP_FILE}`,
+    `cannot read BUILT_IN_LANES in ${LANES_FILE}`,
+    `cannot read the request states a run record keeps (SETTLED) in ${RECORD_FILE}`,
+  ]);
 });
 
 await test('accepts a map where every entry point has a feature and every scenario is indexed', () => {
@@ -229,7 +274,7 @@ await test('accepts a map where every entry point has a feature and every scenar
 
 await test('names a new slash command that has no feature, and a source that left the code', () => {
   const map = validMap();
-  map.features[0].feature.sources = ['tui-command:models'];
+  map.features[0].feature.sources = ['tui-command:models', 'verb:switchModel'];
   assert.deepEqual(problemsOf(map), [
     'T01: source tui-command:models is no longer in the code; remove it or correct its name',
     'tui-command:model (from apps/kimi-code/src/tui/commands/registry.ts) has no feature in tests/e2e/feature-map/features: add one with "sources": ["tui-command:model"], and leave "tests" empty if nothing tests it yet',
@@ -238,10 +283,10 @@ await test('names a new slash command that has no feature, and a source that lef
 
 await test('rejects a source of an unknown kind and tests that do not exist', () => {
   const map = validMap();
-  map.features[0].feature.sources = ['tui-command:model', 'cli:--model', 'slash:model'];
+  map.features[0].feature.sources = ['tui-command:model', 'cli:--model', 'verb:switchModel', 'slash:model'];
   map.features[0].feature.tests = ['apps/kimi-code/test/gone.test.ts', 'tests/e2e/scenarios/model/switch.spec.ts'];
   assert.deepEqual(problemsOf(map), [
-    `T01: source slash:model is not one of tui-command, app-command, acp-command, settings-tab, tool, skill, config, acp-method, acp-client, kap, kap-ws, flag, cli, verb`,
+    `T01: source slash:model is not one of tui-command, app-command, acp-command, settings-tab, tool, skill, config, acp-method, acp-client, kap, kap-ws, flag, cli, verb, setup, lane, request`,
     'T01: tests lists apps/kimi-code/test/gone.test.ts, which does not exist',
     'T01: tests lists tests/e2e/scenarios/model/switch.spec.ts; E2E scenarios are linked to features in tests/e2e/feature-map/scenarios.json',
   ]);
@@ -279,11 +324,54 @@ await test('checks verb: sources against the E2E verbs and the surfaces each ver
     'T01: source verb:pinSession names a verb that runs on desktop, web, but surfaces lists tui, cli; name a verb that runs on one of them (cli features run on tui in E2E)',
     `T01: source verb:flyAway is not a verb in ${VERBS_FILE}; verb sources name the E2E verbs that exercise the feature`,
   ]);
-  map.features[0].feature.sources = ['tui-command:model', 'cli:--model', 'verb:pinSession'];
+  map.features[0].feature.sources = ['tui-command:model', 'cli:--model', 'verb:switchModel', 'verb:pinSession'];
   map.features[0].feature.surfaces = ['tui', 'cli', 'web'];
   assert.deepEqual(problemsOf(map), []);
   const unread = { ...repo, [VERBS_FILE]: repo[VERBS_FILE].replace("on: ['desktop', 'web']", 'on: APP_SURFACES') };
-  assert.deepEqual(problemsOf(map, PROJECTS, unread), [`T01: cannot read the surfaces of the verb pinSession in ${VERBS_FILE}; its on must be SURFACES or a list of surface names`]);
+  assert.deepEqual(problemsOf(map, PROJECTS, unread), [
+    `T01: cannot read the surfaces of the verb pinSession in ${VERBS_FILE}; its on must be SURFACES or a list of surface names`,
+    `T02: cannot read the surfaces of the verb pinSession in ${VERBS_FILE}; its on must be SURFACES or a list of surface names`,
+  ]);
+});
+
+await test('requires every E2E verb to belong to a feature unless it is generic, and keeps generic verbs out of the sources', () => {
+  const map = validMap();
+  map.features[1].feature.sources = map.features[1].feature.sources.filter((key) => key !== 'verb:pinSession');
+  map.features[0].feature.sources = [...map.features[0].feature.sources, 'verb:send'];
+  assert.deepEqual(problemsOf(map), [
+    'T01: source verb:send is a generic verb that scenarios of every kind use, so it cannot tell whether a scenario exercises this feature; name a verb specific to it',
+    `verb pinSession in ${VERBS_FILE} is in no feature's sources: add verb:pinSession to the feature it exercises, or add it to GENERIC_VERBS in scripts/checks/e2e-feature-map.mjs if scenarios of every kind use it to send or check`,
+  ]);
+  const shorter = { ...repo, [VERBS_FILE]: repo[VERBS_FILE].replace(/^ {2}submit: .*\n/m, '') };
+  assert.deepEqual(codeEntries(Object.keys(shorter), (file) => shorter[file]).problems, [
+    `GENERIC_VERBS in scripts/checks/e2e-feature-map.mjs lists submit, which is not a verb in ${VERBS_FILE}; remove it`,
+  ]);
+});
+
+await test('checks setup:, lane: and request: sources against what a run record keeps', () => {
+  const map = validMap();
+  map.features[0].feature.sources = [
+    'tui-command:model',
+    'cli:--model',
+    'verb:switchModel',
+    'setup:configEdits',
+    'setup:clock',
+    'setup:config.colors',
+    'lane:subagent',
+    'lane:title',
+    'lane:main',
+    'request:cut',
+    'request:pending',
+    'request:finished',
+  ];
+  assert.deepEqual(problemsOf(map), [
+    'T01: source setup:clock is not a scenario option a run record keeps (workspace, config, mcp, kimiAccount, configEdits); use config.<section> for a config section the scenario writes',
+    `T01: source setup:config.colors names colors, which is not a config section in ${CONFIG_MANIFEST}`,
+    `T01: source lane:title is not one of the model lanes in ${LANES_FILE}: main, subagent, compaction, side`,
+    'T01: source lane:main holds for every scenario, so it cannot tell whether a scenario exercises this feature',
+    `T01: source request:pending is not one of the request states a run record keeps in ${RECORD_FILE}: finished, aborted, cut, failed`,
+    'T01: source request:finished holds for every scenario, so it cannot tell whether a scenario exercises this feature',
+  ]);
 });
 
 await test('finds a scenario that is not indexed, an index entry without a file and an unknown feature id', () => {
@@ -472,8 +560,8 @@ await test('checks that a journey reads each surface from a Playwright project o
 await test('reports a journey that names projects when the Playwright config cannot be read', () => {
   const map = validMap();
   map.journeys[0].projects = { web: 'web-insecure' };
-  const { entries, cli, verbs } = codeEntries(files, readText);
-  assert.deepEqual(mapProblems({ map, entries, cli, verbs, specs: SPECS, exists: () => true, projects: undefined }), [
+  const { entries, cli, verbs, run } = codeEntries(files, readText);
+  assert.deepEqual(mapProblems({ map, entries, cli, verbs, run, specs: SPECS, exists: () => true, projects: undefined }), [
     'tests/e2e/feature-map/journeys.json: J1: cannot read the Playwright projects in tests/e2e/playwright.config.ts',
   ]);
 });

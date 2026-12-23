@@ -4,7 +4,7 @@ import { expect, scenario } from '../../support/scenario';
 
 scenario(
   'takes a correction into the running turn, runs the message queued after it, keeps what was written when the user stops that one, and answers the next message',
-  { except: { acp: 'ACP has no way to send a message while a turn runs: the editor waits for the session/prompt answer before it sends the next one.' } },
+  { except: { acp: 'ACP has no way to queue a message for the next turn while one runs' } },
   async ({ product, model }) => {
     const task = 'Draft the release notes.';
     const correction = 'Use the release profile.';

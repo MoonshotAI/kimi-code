@@ -1,5 +1,5 @@
 import { createBrowserId } from '../../shared/browser';
-import type { usePanelTabs } from '@moonshot-ai/app-client/composables';
+import type { usePanelTabs } from '../client/composables';
 
 type BrowserPanel = Pick<ReturnType<typeof usePanelTabs>, 'activeTab' | 'sessionBrowserTabs' | 'activateTab'>;
 

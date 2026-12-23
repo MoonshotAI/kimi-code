@@ -2,6 +2,8 @@ const ANCHOR_ROWS = 6;
 const MIN_ANCHOR_ROWS = 2;
 const CUT_SHORT = '…';
 const FULLSCREEN_DEFAULT_NOTICE = 'Kimi Code now starts in fullscreen by default.';
+const HOOK_BLOCK = ' ● UserPromptSubmit hook blocked';
+const HOOK_STOP = '   Turn stopped: prompt hook blocked the request.';
 const SELECT_POINTER = '❯';
 const WORKTREE_PANEL_HINT = '↑↓ navigate · Enter open · Ctrl+N new · Ctrl+X delete · Esc cancel';
 const WORKTREE_PANEL_ROW = /^ {2,3}([❯ ]) (\S+)(?: {2,}.*)?$/;
@@ -106,6 +108,16 @@ export function pinnedProvesSent(pinned: string | undefined, latest: string | un
   return pinned !== undefined && mayRead(pinned, text) && (latest === undefined || !mayRead(latest, text));
 }
 
+export function promptBlockedSince(before: readonly string[], now: readonly string[]): boolean {
+  const transcript = withoutFullscreenNotice(now);
+  if (transcript.findLast((row) => row.trim() !== '')?.trimEnd() !== HOOK_STOP) return false;
+  const earlier = withoutFullscreenNotice(before).map((row) => row.trimEnd());
+  const fresh = rowsSince(earlier, transcript.map((row) => row.trimEnd())).filter((row) => row !== '');
+  if (fresh.at(-1) !== HOOK_STOP || fresh.some((row) => row.startsWith(' ❯ '))) return false;
+  const heading = fresh.findLastIndex((row) => row.startsWith(' ● '));
+  return fresh[heading] === HOOK_BLOCK && fresh.length - heading >= 3;
+}
+
 export function lastEntryStopsTheTurn(transcript: readonly string[]): boolean {
   return withoutFullscreenNotice(transcript).findLast((row) => row.trim() !== '')?.trimStart().startsWith(TURN_STOPPED) === true;
 }
@@ -152,6 +164,16 @@ export function worktreeLayer(viewport: readonly string[]): WorktreeLayer | unde
 
 function withoutDialogBorder(line: string): string {
   return line.replace(/^│/, '').replace(/│\s*$/, '').trimEnd();
+}
+
+export function taskDetails(rows: readonly string[]) {
+  const details = rows.map((line) => line.split('││')[1]?.replace(/│\s*$/, '').trim() ?? '');
+  const start = details.findLastIndex((line) => line.startsWith('Task ID:'));
+  const field = (offset: number, name: string): string | undefined => {
+    const line = start < 0 ? undefined : details[start + offset];
+    return line?.startsWith(`${name}:`) ? line.slice(name.length + 1).trim() || undefined : undefined;
+  };
+  return { id: field(0, 'Task ID'), status: field(1, 'Status'), description: field(2, 'Description') };
 }
 
 export function hasTaskAbove(rows: readonly string[]): boolean {

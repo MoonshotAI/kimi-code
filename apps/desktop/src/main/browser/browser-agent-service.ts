@@ -5,7 +5,7 @@ import { IAgentLoopService } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
 import { onCoreTurnLifecycle } from '@moonshot-ai/agent-core-v2/agent/loop/coreLoopEvent';
 import { ISessionMediaStore } from '@moonshot-ai/agent-core-v2/agent/media/sessionMediaStore';
 import { IImageLimitsService } from '@moonshot-ai/agent-core-v2/agent/media/imageLimits';
-import { mcpResultToToolResultData, mcpResultToToolReturn } from '@moonshot-ai/agent-core-v2/agent/mcp/output';
+import { mcpResultToToolResultData, mcpResultToToolReturn } from '@moonshot-ai/agent-core-v2/features/mcp/agent/output';
 import { IAgentProfileService } from '@moonshot-ai/agent-core-v2/agent/profile/profile';
 import { IAgentScopeContext } from '@moonshot-ai/agent-core-v2/agent/scopeContext/scopeContext';
 import { IAgentToolExecutorService, type AgentCoreTool, type AgentToolDecisionContext } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutor';
@@ -20,13 +20,14 @@ import { IAgentToolRegistryService } from '@moonshot-ai/agent-core-v2/agent/tool
 import { IAgentToolSelectService } from '@moonshot-ai/agent-core-v2/features/toolSelect/toolSelect';
 import { IConfigService } from '@moonshot-ai/agent-core-v2/app/config/config';
 import { IEventBus } from '@moonshot-ai/agent-core-v2/app/event/eventBus';
-import { MCP_SECTION, type McpSection } from '@moonshot-ai/agent-core-v2/app/mcpConfig/configSection';
+import { MCP_SECTION, type McpSection } from '@moonshot-ai/agent-core-v2/features/mcp/app/mcpConfig/configSection';
 import { ITelemetryService } from '@moonshot-ai/agent-core-v2/app/telemetry/telemetry';
 import { IAgentReminderService } from '@moonshot-ai/agent-core-v2/features/reminder/reminderService';
 import type { ContextInjectionContext } from '@moonshot-ai/agent-core-v2/features/reminder/types';
 import { MAIN_AGENT_ID } from '@moonshot-ai/agent-core-v2/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '@moonshot-ai/agent-core-v2/session/sessionContext/sessionContext';
 
+import { BrowserMainTurns } from './browser-main-turn';
 import {
   ISessionHostBrowserService,
   type HostBrowserRunRequest,
@@ -85,6 +86,7 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
   declare readonly _serviceBrand: undefined;
 
   private registration: IDisposable | undefined;
+  private readonly mainTurns = new BrowserMainTurns();
 
   constructor(
     @IInstantiationService private readonly instantiation: IInstantiationService,
@@ -128,9 +130,12 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
       }));
       this._register(onCoreTurnLifecycle(eventBus, {
         onStarted: (turnId) => {
+          this.mainTurns.start(turnId);
           host.observeMainTurn(sessionId, turnId);
         },
+        onEnded: event => this.mainTurns.finish(event.turnId),
       }));
+      this._register({ dispose: () => this.mainTurns.finish() });
     }
     if (this.isSubagent()) {
       const { agentId, generation } = scope.agentContext;
@@ -222,7 +227,11 @@ export class AgentHostBrowserService extends Service implements IAgentHostBrowse
       }),
       execute: async (ctx) => {
         const { args, signal } = ctx;
-        const result = await withDeadline(this.toolTimeoutMs(), signal, (deadlineSignal) => host.run(this.browserRequest(args, ctx.context.turnId, deadlineSignal)));
+        const result = await withDeadline(this.toolTimeoutMs(), signal, (deadlineSignal) => {
+          const request = this.browserRequest(args, ctx.context.turnId, deadlineSignal);
+          if (this.scope.agentId !== MAIN_AGENT_ID) return host.run(request);
+          return host.run({ ...request, ...this.mainTurns.bind(ctx.context.turnId, deadlineSignal) });
+        });
         return mcpResultToToolReturn(ctx, result, name, {
           signal,
           attachmentStore: this.attachmentStore,

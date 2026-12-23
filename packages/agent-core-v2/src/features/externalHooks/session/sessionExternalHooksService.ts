@@ -15,7 +15,7 @@ import {
   type AgentTaskStartHookContext,
   type AgentTaskStopHookContext,
   ISessionSubagentService,
-} from '#/session/subagent/subagent';
+} from '#/features/subagent/session/subagent';
 import {
   type SessionCloseReason,
   type SessionCreateSource,
@@ -39,6 +39,7 @@ export class SessionExternalHooksService
   declare readonly _serviceBrand: undefined;
 
   private sessionTitle: string | undefined;
+  private lastEffectiveCwd: string | undefined;
   private readonly createdAt = Date.now();
 
   constructor(
@@ -56,10 +57,18 @@ export class SessionExternalHooksService
       .read()
       .then((meta) => {
         this.sessionTitle = meta.title;
+        this.lastEffectiveCwd ??= this.metadata.effectiveCwd;
       })
       .catch(() => undefined);
     this._register(
       this.metadata.onDidChangeMetadata((event) => {
+        if (
+          event.changed.includes('cwd') ||
+          event.changed.includes('environmentCwd') ||
+          event.changed.includes('environmentId')
+        ) {
+          this.notifyCwdChanged(this.metadata.effectiveCwd);
+        }
         if (!event.changed.includes('title')) return;
         void this.metadata
           .read()
@@ -130,6 +139,29 @@ export class SessionExternalHooksService
     const context = this.pendingSessionStartContext;
     this.pendingSessionStartContext = undefined;
     return context;
+  }
+
+  notifyCwdChanged(nextCwd: string): void {
+    if (nextCwd.length === 0) return;
+    if (this.lastEffectiveCwd === undefined) {
+      this.lastEffectiveCwd = nextCwd;
+      return;
+    }
+    if (this.lastEffectiveCwd === nextCwd) return;
+    const previousCwd = this.lastEffectiveCwd;
+    this.lastEffectiveCwd = nextCwd;
+    void this.runner
+      .fireAndForgetTrigger('CwdChanged', {
+        matcherValue: nextCwd,
+        cwd: nextCwd,
+        sessionId: this.context.sessionId,
+        inputData: {
+          previousCwd,
+          cwd: nextCwd,
+          sessionTitle: this.sessionTitle,
+        },
+      })
+      .catch(() => undefined);
   }
 
   async whenSessionStartSettled(): Promise<void> {

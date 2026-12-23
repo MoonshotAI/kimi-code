@@ -17,6 +17,7 @@ import { HttpMcpClient } from '#/mcpCore/client-http';
 import {
   KIMI_MCP_CLIENT_NAME,
   McpToolListChangeSource,
+  McpToolOutcomeUnknownError,
   type SessionEvidenceListener,
 } from '#/mcpCore/client-shared';
 import { McpConnectionManager, type McpConnectionManagerOptions, type McpServerEntry } from '#/mcpCore/connection-manager';
@@ -60,7 +61,7 @@ function createManager(options: McpConnectionManagerOptions = {}): McpConnection
   });
 }
 
-import { deferred, startFakeMcpHttpServer } from '@moonshot-ai/testkit/fixtures';
+import { deferred, fakeMcpServer, startFakeMcpHttpServer } from '@moonshot-ai/testkit/fixtures';
 
 import {
   crashAfterConnectServer,
@@ -103,29 +104,10 @@ function stdioConfig(server: StdioServerCommand = mockStdioServer()) {
 }
 
 function fixedReplyStdioServer(replyBytes: number): StdioServerCommand {
-  const script = [
-    "let pending = '';",
-    "process.stdin.setEncoding('utf8');",
-    "process.stdin.on('data', (chunk) => {",
-    "  pending += chunk;",
-    "  let idx = pending.indexOf('\\n');",
-    "  while (idx >= 0) {",
-    "    const raw = pending.slice(0, idx);",
-    "    pending = pending.slice(idx + 1);",
-    "    idx = pending.indexOf('\\n');",
-    "    if (raw.trim() === '') continue;",
-    "    const msg = JSON.parse(raw);",
-    "    if (msg.method === 'initialize') {",
-    "      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'fixed-reply', version: '1.0.0' } } }) + '\\n');",
-    "    } else if (msg.method === 'tools/list') {",
-    "      process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { tools: [{ name: 'fixed', description: 'Returns a fixed-size text', inputSchema: { type: 'object', properties: {} } }] } }) + '\\n');",
-    "    } else if (msg.method === 'tools/call') {",
-    `      process.stdout.write('{"jsonrpc":"2.0","id":' + msg.id + ',"result":{"content":[{"type":"text","text":"' + 'a'.repeat(${replyBytes}) + '"}]}}\\n');`,
-    "    }",
-    "  }",
-    "});",
-  ].join('\n');
-  return { command: process.execPath, args: ['-e', script] };
+  const server = fakeMcpServer('fixed-reply', {
+    tools: [{ name: 'fixed', description: 'Returns a fixed-size text', reply: { text: { asciiBytes: replyBytes } } }],
+  });
+  return { command: server.command, args: [...server.args] };
 }
 
 async function dropAndReconnect(
@@ -587,6 +569,16 @@ describe('McpConnectionManager', () => {
       const entry = cm.get('off');
       expect(entry?.status).toBe('disabled');
       expect(entry?.toolCount).toBe(0);
+    } finally {
+      await cm.shutdown();
+    }
+  });
+
+  it('withholds only the tools listed in disabledTools', async () => {
+    const cm = createManager();
+    try {
+      await cm.connectAll({ filtered: { ...stdioConfig(), disabledTools: ['boom'] } });
+      expect([...cm.resolved('filtered')!.enabledNames]).toEqual(['echo', 'read_env', 'whoami']);
     } finally {
       await cm.shutdown();
     }
@@ -1877,6 +1869,7 @@ describe('McpConnectionManager', () => {
       internalClient?.onerror?.(new Error('Maximum reconnection attempts (3) exceeded.'));
       await probeStarted.promise;
       expect(ping).toHaveBeenCalled();
+      expect(cm.resolved('remote')?.client).toBe(clientBefore);
       let shutdownSettled = false;
       const shutting = cm.shutdown().then(() => {
         shutdownSettled = true;
@@ -2145,6 +2138,47 @@ describe('McpConnectionManager', () => {
       await replacement?.close();
     }
   }, 15000);
+
+  it('signs in with the saved token when it connects', async () => {
+    const server = await startEchoHttpMcpServer({ bearerToken: 'saved-token' });
+    const oauthService = new McpOAuthService({ store: createMemoryMcpOAuthStore() });
+    await oauthService.getProvider('hyper', server.url).saveTokens({ access_token: 'saved-token', token_type: 'Bearer' });
+    const cm = createManager({ oauthService });
+    try {
+      await cm.connectAll({ hyper: { transport: 'http', url: server.url } });
+      expect(cm.get('hyper')).toMatchObject({ status: 'connected', toolCount: 1 });
+    } finally {
+      await cm.shutdown();
+      await server.close();
+    }
+  });
+
+  it.each([
+    ['rejects a key from the config', 401, { headers: { 'x-api-key': 'expired' } }],
+    ['rejects a token from the environment', 401, { bearerTokenEnvVar: 'EXAMPLE_TOKEN' }],
+    ['fails for another reason', 500, {}],
+  ])('does not ask for a login when a tool call %s', async (_reason, status, credentials) => {
+    const server = await startEchoHttpMcpServer({
+      intercept: (request) => (request.rpcMethods.includes('tools/call') ? { status, text: 'refused' } : undefined),
+    });
+    const cm = createManager({
+      oauthService: new McpOAuthService({ store: createMemoryMcpOAuthStore() }),
+      envLookup: () => 'expired',
+    });
+    try {
+      await cm.connectAll({ hyper: { transport: 'http', url: server.url, ...credentials } });
+      const { client } = cm.resolved('hyper')!;
+      const callError: unknown = await client.callTool('echo', { text: 'hi' }).catch((error: unknown) => error);
+      expect(callError).toBeInstanceOf(McpToolOutcomeUnknownError);
+      const { cause } = callError as McpToolOutcomeUnknownError;
+      expect(cause).toMatchObject({ code: status });
+      await expect(cm.markNeedsAuth('hyper', cause, client)).resolves.toBe(false);
+      expect(cm.get('hyper')?.status).toBe('connected');
+    } finally {
+      await cm.shutdown();
+      await server.close();
+    }
+  });
 
   it('ignores application-level errors that merely mention unauthorized', async () => {
     const server = await startAnonymousDiscoveryHttpMcpServer();

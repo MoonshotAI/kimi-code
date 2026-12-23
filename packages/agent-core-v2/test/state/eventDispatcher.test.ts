@@ -30,7 +30,7 @@ import { AgentModel, type AgentModelDefinition } from '#/state/agentModel';
 import { IEventDispatcher, type DurableAgentRuntimeParticipant } from '#/state/eventDispatcher';
 import { CycleError, EventDispatcherService } from '#/state/eventDispatcherService';
 import type { EventStateContributionRecord } from '#/state/stateContribution';
-import { SubagentSpawned, SubagentStarted, SubagentCompleted, SubagentFailed, SubagentCancelled } from '#/session/subagent/mirrorAgentRun';
+import { SubagentSpawned, SubagentStarted, SubagentCompleted, SubagentFailed, SubagentCancelled } from '#/features/subagent/session/mirrorAgentRun';
 import { defineState } from '#/state/state';
 import { IWireService } from '#/wire/wire';
 import type { WireRecord } from '#/wire/record';
@@ -1234,7 +1234,7 @@ describe('EventDispatcherService', () => {
     await scoped.restore();
 
     loopJournal.append({
-      type: 'turn.started',
+      type: 'turn.started', promptIds: [],
       turnId: 0,
       trigger: 'normal',
       message: { role: 'user', content: [{ type: 'text', text: 'hi' }] },

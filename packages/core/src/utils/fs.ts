@@ -4,6 +4,8 @@ import * as nodeFs from 'node:fs';
 import { open, rename, unlink } from 'node:fs/promises';
 import { dirname } from 'pathe';
 
+import { onAbort } from '#/utils/abort';
+
 export async function syncDir(dirPath: string): Promise<void> {
   if (process.platform === 'win32') return;
   const dirFh = await open(dirPath, 'r');
@@ -148,11 +150,12 @@ export async function atomicWriteStream(
   const destroyable = source as AsyncIterable<Uint8Array> & {
     destroy?(error?: Error): void;
   };
-  const onAbort = (): void => {
-    const reason = signal?.reason instanceof Error ? signal.reason : undefined;
-    destroyable.destroy?.(reason);
-  };
-  signal?.addEventListener('abort', onAbort, { once: true });
+  const abortListener = signal === undefined
+    ? undefined
+    : onAbort(signal, () => {
+        const reason = signal.reason instanceof Error ? signal.reason : undefined;
+        destroyable.destroy?.(reason);
+      });
   try {
     const fh = await open(tmpPath, 'w', mode);
     try {
@@ -171,7 +174,7 @@ export async function atomicWriteStream(
     await forceReplaceFile(tmpPath, filePath);
     renamed = true;
   } finally {
-    signal?.removeEventListener('abort', onAbort);
+    abortListener?.[Symbol.dispose]();
     if (!renamed) {
       try {
         await unlink(tmpPath);

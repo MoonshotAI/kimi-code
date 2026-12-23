@@ -13,6 +13,7 @@ import { Emitter, Event, type IWaitUntil } from '#/_base/event';
 import type { LogContext, LogLevel } from '#/_base/log/log';
 import { ILogOptions } from '#/_base/log/logConfig';
 import { drainLogCloses } from '#/_base/log/logService';
+import { parseBooleanEnv } from '#/_base/utils/env';
 import type { Promisable, PromisifyMethods } from '#/_base/utils/types';
 import type { AgentContext } from '#/agent/agentContext/agentContext';
 import { type AgentModelInstanceOf } from '#/agent/agentContext/agentSpace';
@@ -24,14 +25,14 @@ import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnviro
 import { IAgentEnvironmentBindingSeed, IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import type {
     LoopNotifyMessage,
-    PromptLaunchResult,
+    LoopSubmitResult,
     PromptPayload,
     SteerResult,
 } from '#/agent/loop/loop';
 import { TurnPrompt } from '#/agent/loop/turnOps';
 import type { PermissionData, PermissionMode } from '#/agent/permissionPolicy/types';
 import type { PermissionRule } from '#/agent/permissionRules/permissionRules';
-import { type ActivatePluginCommandPayload, IAgentPluginCommandService } from '#/agent/pluginCommand/pluginCommand';
+import { type ActivatePluginCommandPayload, IAgentPluginCommandService } from '#/features/plugin/agent/pluginCommand/pluginCommand';
 import { loadAgentsMdForRoots, type LoadedAgentsMd } from '#/agent/profile/context';
 import {
     IAgentProfileService,
@@ -41,7 +42,7 @@ import {
 import type { RunShellCommandInput, RunShellCommandResult } from '#/agent/shellCommand/shellCommand';
 import { IAgentStateService } from '#/agent/state/agentState';
 import { AgentStateService } from '#/agent/state/agentStateService';
-import type { AgentTaskInfo } from '#/agent/task/task';
+import type { AgentTaskInfo } from '#/features/task/agent/task';
 import { IAgentToolDedupeService } from '#/agent/toolDedupe/toolDedupe';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import type { ToolRegistrationOptions } from '#/agent/toolRegistry/toolRegistry';
@@ -173,7 +174,9 @@ import {
     type ServiceIdentifier
 } from '#/index';
 import { McpConnectionManager } from '#/mcpCore/connection-manager';
+import { HostEnvironmentService } from '#/os/backends/node-local/hostEnvironmentService';
 import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
+import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
 import { IHostEnvironment, type PathClass } from '#/os/interface/hostEnvironment';
 import type { IHostProcess } from '#/os/interface/hostProcess';
 import { drainQueryStoreDisposals } from '#/persistence/backends/sqlite/sqliteQueryStore';
@@ -183,7 +186,7 @@ import {
 } from '#/project/sessionLifecycle/sessionLifecycle';
 import { ProjectStateService } from '#/project/state/projectStateService';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
-import { ISessionMcpHandle } from '#/session/mcp/sessionMcpHandle';
+import { ISessionMcpHandle } from '#/features/mcp/session/sessionMcpHandle';
 import { ISessionProjectInfo } from '#/session/projectInfo/projectInfo';
 import { ISessionAgentProfileCatalogSeed } from '#/session/sessionAgentProfileCatalog/agentProfileCatalogSeed';
 import { ISessionInstructionsProvider } from '#/session/sessionInstructions/instructionsProvider';
@@ -381,14 +384,14 @@ type RpcPromise<T> = Promise<T> & {
 };
 
 interface AgentRpcPassthroughAPI {
-  prompt: (payload: PromptPayload) => Promisable<PromptLaunchResult | undefined>;
+  prompt: (payload: PromptPayload) => LoopSubmitResult;
   promptWithSkills: (payload: PromptWithSkillsInput) => Promisable<PromptWithSkillsResult>;
   steer: (payload: { readonly input: PromptPayload['input'] }) => Promisable<SteerResult>;
   cancel: (payload: CancelPayload) => void;
   undoHistory: (payload: UndoHistoryPayload) => Promisable<number>;
   setPermission: (payload: SetPermissionPayload) => void;
   cancelCompaction: (payload: EmptyPayload) => void;
-  activateSkill: (payload: SkillActivationInput) => Promisable<PromptLaunchResult>;
+  activateSkill: (payload: SkillActivationInput) => Promisable<PromptWithSkillsResult>;
   activatePluginCommand: (payload: ActivatePluginCommandPayload) => Promisable<void>;
   listCommands: (payload: EmptyPayload) => readonly AgentCommandInfo[];
   runCommand: (payload: RunCommandPayload) => Promisable<void>;
@@ -669,6 +672,28 @@ export function homeDirServices(homeDir: string | undefined): TestAgentServiceOv
       reg.define(IBlobStore, BlobStoreService);
     }
   });
+}
+
+export async function realHostServices(): Promise<TestAgentServiceOverride> {
+  const host = new HostEnvironmentService();
+  await host.ready;
+  return appService(IHostEnvironment, host);
+}
+
+function agentProcessRunner(host: IHostEnvironment, runner: IHostProcessService): IHostProcessService {
+  if (host instanceof HostEnvironmentService || !(runner instanceof HostProcessService)) return runner;
+  return {
+    _serviceBrand: undefined,
+    async spawn(command, args, options) {
+      if (command === host.shellPath) {
+        throw new Error(
+          `Cannot launch a real shell on a simulated ${host.osKind} host (${host.pathClass}, ${command}, cwd ${options?.cwd ?? process.cwd()}). `
+          + 'Use await realHostServices() or inject a processRunner with execEnvServices().',
+        );
+      }
+      return runner.spawn(command, args, options);
+    },
+  };
 }
 
 export function hostEnvironmentServices(homeDir: string, pathClass: PathClass = hostPathClass): TestAgentServiceOverride {
@@ -1041,7 +1066,14 @@ class PersistenceAppendLogStore implements IAppendLogStore {
     private readonly persistence: WireRecordPersistence,
     private readonly onAppend: (event: WireRecord) => void,
     private readonly onRead: (event: WireRecord) => void,
-  ) { }
+    source?: IAppendLogStore,
+  ) {
+    if (source instanceof PersistenceAppendLogStore) {
+      for (const [id, log] of source.extraLogs) {
+        this.extraLogs.set(id, new InMemoryWireRecordPersistence(log.records));
+      }
+    }
+  }
 
   private logFor(scope: string, key: string): WireRecordPersistence {
     if (scope === '' || scope.endsWith('/agents/main')) return this.persistence;
@@ -1457,9 +1489,11 @@ export class AgentTestContext {
               bind: (environmentId: string, cwd?: string) => ({ ...harnessBinding, environmentId, cwd }),
               rebindLocalWorkDir: async ({ cwd }) => ({ environmentId: 'local', cwd }),
             });
-            const environment = new LocalEnvironment(this.root.accessor.get(IHostEnvironment),
+            const host = this.root.accessor.get(IHostEnvironment);
+            const environment = new LocalEnvironment(
+              host,
               this.root.accessor.get(IHostFileSystem),
-              this.root.accessor.get(IHostProcessService),
+              agentProcessRunner(host, this.root.accessor.get(IHostProcessService)),
             );
             reg.defineInstance<IAgentEnvironmentService>(IAgentEnvironmentService, {
               _serviceBrand: undefined,
@@ -2321,22 +2355,18 @@ export class AgentTestContext {
     model: TestAgentOptions,
     internal: boolean,
     beforeRestore?: (agent: AgentTestContext) => void,
-    recordsOf: (records: readonly WireRecord[]) => readonly WireRecord[] = (records) => records,
+    forkRecords?: (records: readonly WireRecord[]) => readonly WireRecord[],
   ): Promise<AgentTestContext> {
     await this.waitForSessionMetadata();
     await this.drainWirePersistence();
     const configSnapshot = structuredClone(this.get(IConfigService).getAll() as KimiConfig);
-    const records = recordsOf((await this.persistedRecords()).filter((record) => record['agentId'] === undefined || record['agentId'] === 'main'));
+    const records = await this.mainRecords();
     const recorder: { agent?: AgentTestContext } = {};
     const resumed = createTestAgent(
       { autoConfigure: false, cwd: this.cwd, providerCatalog: this.options.providerCatalog, hookEngine: this.options.hookEngine, storage: this.storage, ...model },
       ...this.serviceOverrides,
       configServices(() => configSnapshot),
-      appService(IAppendLogStore, new PersistenceAppendLogStore(
-        new InMemoryWireRecordPersistence(withMetadata(records)),
-        (event) => recorder.agent?.captureRecord(event),
-        () => { },
-      )),
+      this.replayLogs(records, (event) => recorder.agent?.captureRecord(event), forkRecords),
       ...(internal ? [telemetryServices(noopTelemetryService)] : []),
     );
     recorder.agent = resumed;
@@ -2463,15 +2493,13 @@ export class AgentTestContext {
     await this.waitForSessionMetadata();
     await this.drainWirePersistence();
     const configSnapshot = structuredClone(this.get(IConfigService).getAll() as KimiConfig);
-    let wireHistory = (await this.persistedRecords()).filter((record) => record['agentId'] === undefined || record['agentId'] === 'main');
+    let wireHistory = await this.mainRecords();
     let resumedThroughRecord = wireHistory.length;
     const resumed = createTestAgent(
       { autoConfigure: false, cwd: this.cwd, storage: this.storage, model: RESUME_REPLAY_ENDPOINT },
       ...this.serviceOverrides,
       configServices(() => configSnapshot),
-      wireRecordPersistenceServices(
-        new InMemoryWireRecordPersistence(withMetadata(wireHistory)),
-      ),
+      this.replayLogs(wireHistory),
     );
     internalAgents.add(resumed);
 
@@ -2480,7 +2508,7 @@ export class AgentTestContext {
       await resumed.waitForSessionMetadata();
       for (let i = 0; i < 5; i += 1) {
         await this.drainWirePersistence();
-        wireHistory = (await this.persistedRecords()).filter((record) => record['agentId'] === undefined || record['agentId'] === 'main');
+        wireHistory = await this.mainRecords();
         if (wireHistory.length === resumedThroughRecord) break;
         const nextRecords = wireHistory.slice(resumedThroughRecord);
         resumedThroughRecord = wireHistory.length;
@@ -2517,6 +2545,25 @@ export class AgentTestContext {
       }
       lastRecordCount = persistedRecords.length;
     }
+  }
+
+  private async mainRecords(): Promise<WireRecord[]> {
+    return (await this.persistedRecords()).filter((record) => record['agentId'] === undefined || record['agentId'] === 'main');
+  }
+
+  private replayLogs(
+    records: readonly WireRecord[],
+    onAppend: (event: WireRecord) => void = () => { },
+    forkRecords?: (records: readonly WireRecord[]) => readonly WireRecord[],
+  ): TestAgentServiceOverride {
+    // A fork may stop at an earlier turn. Never graft the live children's later turns onto it.
+    const main = forkRecords === undefined ? records : forkRecords(records);
+    return appService(IAppendLogStore, new PersistenceAppendLogStore(
+      new InMemoryWireRecordPersistence(withMetadata(main)),
+      onAppend,
+      () => { },
+      forkRecords === undefined ? this.get(IAppendLogStore) : undefined,
+    ));
   }
 
   private async persistedRecords(): Promise<WireRecord[]> {
@@ -2673,7 +2720,12 @@ export class AgentTestContext {
 
   private createRpcPassthroughAdapters(): AgentRpcPassthroughAPI {
     return {
-      prompt: (payload) => this.get(IAgentLoopService).submit(payload),
+      prompt: (payload) =>
+        this.get(IAgentLoopService).submit({
+          role: 'user',
+          content: [...payload.input],
+          attributes: { promptId: payload.promptId, origin: { kind: 'user' } },
+        }),
       promptWithSkills: (payload) => this.get(IAgentSkillService).promptWithSkills(payload),
       steer: (payload) => this.get(IAgentLoopService).notifyClient({
         role: 'user',
@@ -3112,6 +3164,7 @@ function configWithEnvOverrides(config: KimiConfig): KimiConfig {
   const topP = parseEnvFloat(process.env['KIMI_MODEL_TOP_P']);
   const forcedEffort = process.env['KIMI_MODEL_THINKING_EFFORT']?.trim();
   const thinkingKeep = process.env['KIMI_MODEL_THINKING_KEEP']?.trim();
+  const stream = parseBooleanEnv(process.env['KIMI_CODE_MODEL_STREAM']);
   const cron = cronEnvOverrides(asMutableRecord(config['cron']));
   if (
     maxCompletionTokens === undefined &&
@@ -3119,6 +3172,7 @@ function configWithEnvOverrides(config: KimiConfig): KimiConfig {
     topP === undefined &&
     (forcedEffort === undefined || forcedEffort.length === 0) &&
     (thinkingKeep === undefined || thinkingKeep.length === 0) &&
+    stream === undefined &&
     cron === undefined
   ) {
     return config;
@@ -3136,6 +3190,7 @@ function configWithEnvOverrides(config: KimiConfig): KimiConfig {
   if (maxCompletionTokens !== undefined) {
     modelOverrides['maxCompletionTokens'] = maxCompletionTokens;
   }
+  if (stream !== undefined) modelOverrides['stream'] = stream;
   return {
     ...config,
     cron: cron ?? config['cron'],

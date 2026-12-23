@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
 import { createApp, ref } from 'vue';
-import { usePanelTabs, useSidebarLayout } from '@moonshot-ai/app-client/composables';
+import { usePanelTabs, useSidebarLayout } from '../../src/renderer/client/composables';
 
 const SIDEBAR = 300;
 const TRANSCRIPT_MIN = 320;
@@ -24,7 +24,6 @@ describe('panel width bound', () => {
       turns: ref([]),
       activeAppTasks: ref([]),
       activeSessionId: ref(null),
-      activeWorkspaceId: ref(null),
     };
     let panel!: ReturnType<typeof usePanelTabs>;
     const app = createApp({
