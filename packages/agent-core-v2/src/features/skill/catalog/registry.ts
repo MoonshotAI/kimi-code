@@ -236,15 +236,22 @@ export class InMemorySkillCatalog implements SkillCatalog {
   }
 }
 
-function catalogVariant(skill: SkillDefinition): { key: string; skill: SkillDefinition } {
+export function skillCatalogKey(skill: Pick<SkillDefinition, 'name' | 'plugin'>): string {
   const plugin = skill.plugin;
-  if (plugin === undefined) return { key: normalizeSkillName(skill.name), skill };
+  if (plugin === undefined) return normalizeSkillName(skill.name);
   const prefix = `${plugin.id}:`;
   const bareName = skill.name.startsWith(prefix) ? skill.name.slice(prefix.length) : skill.name;
-  const qualifiedName = `${prefix}${bareName}`;
+  return normalizeSkillName(`${prefix}${bareName}`);
+}
+
+function catalogVariant(skill: SkillDefinition): { key: string; skill: SkillDefinition } {
+  const key = skillCatalogKey(skill);
+  if (skill.plugin === undefined) return { key, skill };
+  const prefix = `${skill.plugin.id}:`;
+  const bareName = skill.name.startsWith(prefix) ? skill.name.slice(prefix.length) : skill.name;
   return {
-    key: normalizeSkillName(qualifiedName),
-    skill: { ...skill, name: qualifiedName },
+    key,
+    skill: { ...skill, name: `${prefix}${bareName}` },
   };
 }
 
@@ -334,7 +341,7 @@ function formatFullSkill(skill: SkillDefinition): readonly string[] {
   return [`- ${skill.name}`, `  - Path: ${skill.path}`, `  - Description: ${skill.description}`];
 }
 
-function formatModelSkill(skill: SkillDefinition): readonly string[] {
+export function formatModelSkill(skill: SkillDefinition): readonly string[] {
   const lines = [`- ${skill.name}: ${truncate(skill.description, LISTING_DESC_MAX)}`];
   if (typeof skill.metadata.whenToUse === 'string' && skill.metadata.whenToUse.length > 0) {
     lines.push(`  When to use: ${skill.metadata.whenToUse}`);

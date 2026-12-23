@@ -14,10 +14,10 @@ import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { restoreTaskCompletions } from '#/agent/task/completionRestore';
-import { IAgentTaskOutputService } from '#/agent/task/taskOutput';
-import { TaskStarted, TaskTerminatedNotice } from '#/agent/task/taskOps';
-import type { AgentTaskInfo } from '#/agent/task/types';
+import { restoreTaskCompletions } from '#/features/task/agent/completionRestore';
+import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
+import { TaskStarted, TaskTerminatedNotice } from '#/features/task/agent/taskOps';
+import type { AgentTaskInfo } from '#/features/task/agent/types';
 import { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
@@ -35,10 +35,10 @@ import { TowerExecTool } from '#/features/tower/sandbox/execTool';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionActivityView } from '#/session/sessionActivity/sessionActivity';
-import { ISessionSubagentService, type AgentRunHandle } from '#/session/subagent/subagent';
+import { ISessionSubagentService, type AgentRunHandle } from '#/features/subagent/session/subagent';
 import { IWireService } from '#/wire/wire';
-import { ToolExecutor, isToolDetachAck, type LegacyToolAgentContext } from '#/tool/executor';
-import type { ExecutableToolContext, ExecutableToolResult } from '#/tool/toolContract';
+import { ToolExecutor, isToolDetachAck } from '@moonshot-ai/core/tool/tool-executor';
+import type { AgentToolContext } from '#/agent/toolExecutor/toolExecutor';
 
 import { stubFlag } from '../../../app/flag/stubs';
 import { stubAgentContext } from '../../../agent/agentContext/stubs';
@@ -48,7 +48,7 @@ import {
   testkitAgentFixtures,
   type TestAgentContext,
 } from '../../../harness';
-import { executeTool } from '../../../tools/fixtures/execute-tool';
+import { runNativeTool as executeTool, type NativeToolRunResult, type TestNativeToolContext } from '../../../tools/fixtures/execute-tool';
 
 const execFileAsync = promisify(execFile);
 
@@ -116,14 +116,14 @@ async function withTowerAgent(
   }
 }
 
-function outputText(result: ExecutableToolResult): string {
+function outputText(result: NativeToolRunResult): string {
   return typeof result.output === 'string'
     ? result.output
     : result.output.map((part) => (part.type === 'text' ? part.text : '')).join('');
 }
 
 function execContext(toolCallId = 'exec_1'): Pick<
-  ExecutableToolContext,
+  TestNativeToolContext<unknown>,
   'turnId' | 'toolCallId' | 'signal'
 > {
   return { turnId: 2, toolCallId, signal: new AbortController().signal };
@@ -533,7 +533,8 @@ describe('TowerExecTool', () => {
 
   it('still routes internal mutations through the permission gate in manual mode', async (context) => {
     const requestToolApproval = vi.fn(async () => ({
-      veto: { output: 'denied in test', isError: true as const },
+      kind: 'deny' as const,
+      result: { output: 'denied in test', isError: true as const },
     }));
     const approval = {
       _serviceBrand: undefined,
@@ -568,12 +569,15 @@ describe('TowerExecTool', () => {
       const [mission] = await store.plan([{ title: 'M1 worker flow', scope: ['src/**'], kind: 'survey' }]);
       await store.addWorktree(mission!.worktree, mission!.branch, 'main');
       const parentExecutor = agent.get(IAgentToolExecutorService);
-      const inner = new ToolExecutor<LegacyToolAgentContext>([]);
+      const inner = new ToolExecutor<AgentToolContext>([]);
       const workerExecutor: IAgentToolExecutorService = {
         _serviceBrand: undefined,
         executor: inner,
         registerHook: () => toDisposable(() => {}),
-        registerLegacyStarting: () => toDisposable(() => {}),
+        registerArgumentRewriter: () => toDisposable(() => {}),
+        registerPermitting: () => toDisposable(() => {}),
+        registerResultSettler: () => toDisposable(() => {}),
+        registerRetiredTool: () => toDisposable(() => {}),
         handlers: () => parentExecutor.handlers(),
         handler: (taskId) => parentExecutor.handler(taskId),
         handlerForCall: (callId) => parentExecutor.handlerForCall(callId),

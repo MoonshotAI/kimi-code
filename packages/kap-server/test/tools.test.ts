@@ -7,8 +7,9 @@ import {
   IAgentToolRegistryService,
   getLiveSessionById,
   ISessionToolPolicy,
-  type ExecutableTool,
 } from '@moonshot-ai/agent-core-v2';
+import type { AgentCoreTool } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutor';
+import { textToolReturn } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolPrepared';
 import { listToolsResponseSchema } from '../src/protocol/rest-tool';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -102,16 +103,14 @@ describe('server-v2 /api/v1 tools', () => {
     return agent;
   }
 
-  function makeTool(name: string, parameters?: Record<string, unknown>): ExecutableTool {
+  function makeTool(name: string, parameters?: Record<string, unknown>): AgentCoreTool {
     return {
       name,
       description: `tool ${name}`,
-      parameters,
-      resolveExecution: () => ({
-        approvalRule: 'always-allow',
-        execute: async () => ({ output: '' }),
-      }),
-    } as ExecutableTool;
+      parameters: parameters ?? { type: 'object', properties: {} },
+      prepare: () => ({ type: 'execute', prepared: { approvalRule: 'always-allow' } }),
+      execute: () => textToolReturn(''),
+    };
   }
 
   describe('GET /api/v1/tools', () => {

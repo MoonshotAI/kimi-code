@@ -1,10 +1,12 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { Error2, ErrorCodes } from '@moonshot-ai/agent-core-v2';
 import { UploadPartHttpError, UploadPartMissingEtagError, UploadPartTimeoutError } from '@moonshot-ai/agent-core-v2/features/feedback/upload';
+import { startHttpFixture } from '@moonshot-ai/testkit/fixtures';
+import { createKimiServices } from '@moonshot-ai/testkit/services';
+import { nextTimeout } from '@moonshot-ai/testkit/vitest/timers';
 import { describe, expect, it, vi } from 'vitest';
 
 import { ErrorCode } from '../src/protocol/error-codes';
@@ -149,12 +151,9 @@ describe('feedback upload telemetry classification', () => {
   });
 
   it('classifies real fetch TLS handshake failures as network without leaking TLS details', async () => {
-    const server = createServer((_req, res) => { res.end('ok'); });
-    await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+    const server = await startHttpFixture((_req, res) => { res.end('ok'); });
     try {
-      const address = server.address();
-      if (address === null || typeof address === 'string') throw new Error('missing port');
-      const failure = await fetch(`https://127.0.0.1:${String(address.port)}`).then(
+      const failure = await fetch(server.origin.replace('http:', 'https:')).then(
         () => { throw new Error('expected TLS failure'); },
         (error: unknown) => classifyFeedbackUploadError(error),
       );
@@ -162,12 +161,7 @@ describe('feedback upload telemetry classification', () => {
       expect(failure.error_code).toMatch(/^ERR_SSL_/);
       expect(JSON.stringify(failure)).not.toContain('SSL routines');
     } finally {
-      await new Promise<void>((resolve, reject) => {
-        server.close((error) => {
-          if (error) reject(error);
-          else resolve();
-        });
-      });
+      await server.close();
     }
   });
 
@@ -178,36 +172,36 @@ describe('feedback upload telemetry classification', () => {
     await writeFile(archivePath, 'session');
     const file = await readFeedbackFile('session.zip', archivePath);
     const feedbackUrl = 'https://feedback.example.test/feedback';
-    const complete = vi.fn();
-    vi.stubGlobal('fetch', (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
-      const url = String(input instanceof Request ? input.url : input);
-      if (url.startsWith(`${feedbackUrl}/`) && init?.method === 'POST' && typeof init.body === 'string') {
-        const body = JSON.parse(init.body) as Record<string, unknown>;
-        if ('file_hash' in body) {
-          return Promise.resolve(Response.json({
-            upload: {
-              id: 7,
-              parts: [{ part_number: 1, method: 'PUT', url: 'https://signed.example.test/part-1?token=sk-example-token', size: file.size }],
-            },
-          }));
-        }
-        complete();
-        return Promise.resolve(Response.json({}));
-      }
-      return Promise.resolve(new Response('', { status: 200 }));
+    const services = createKimiServices({
+      storage: { origin: 'https://signed.example.test', query: '?token=sk-example-token', omitEtag: true },
     });
+    onTestFinished(() => services.close());
+    await services.fetch(feedbackUrl, { method: 'POST', body: '{}' });
+    const feedback = services.feedback()[0]!;
+    vi.stubGlobal('fetch', services.fetch);
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     onTestFinished(() => { vi.useRealTimers(); });
 
     const gateway = new FeedbackGateway(new URL(feedbackUrl), 'sk-example-token');
-    const settled = gateway.upload(3, file).then(
+    const backoff = [1_000, 2_000, 4_000] as const;
+    let retryScheduled = nextTimeout(backoff[0]);
+    const settled = gateway.upload(feedback.id, file).then(
       () => { throw new Error('expected missing ETag failure'); },
       (error: unknown) => classifyFeedbackUploadError(error),
     );
-    await vi.advanceTimersByTimeAsync(7_000);
+    for (const [index, delay] of backoff.entries()) {
+      await Promise.race([retryScheduled, settled]);
+      expect(services.requests('storage')).toHaveLength(index + 1);
+      const next = backoff[index + 1];
+      if (next !== undefined) retryScheduled = nextTimeout(next);
+      await vi.advanceTimersByTimeAsync(delay);
+    }
     const failure = await settled;
     expect(failure).toEqual({ error_class: 'http', error_code: 'FEEDBACK_MISSING_ETAG', http_status: 200 });
-    expect(complete).not.toHaveBeenCalled();
+    expect(services.requests('storage')).toHaveLength(4);
+    expect(services.requests('upload-complete')).toHaveLength(0);
+    expect(services.requests('storage')[0]?.path).toContain('token=sk-example-token');
+    services.verify();
     expect(JSON.stringify(failure)).not.toContain('sk-example-token');
     expect(JSON.stringify(failure)).not.toContain('signed.example.test');
   });

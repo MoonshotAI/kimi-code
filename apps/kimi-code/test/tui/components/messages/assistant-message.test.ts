@@ -109,19 +109,19 @@ describe('AssistantMessageComponent', () => {
     expect(second).toBe(first);
   });
 
-  it('rebuilds the Markdown child when transient changes so final render can highlight code', () => {
+  it('highlights code in the final render once the reply stops streaming', () => {
+    const highlightSpy = vi.mocked(cliHighlight.highlight);
     const component = new AssistantMessageComponent();
     const code = '```ts\nconst x = 1\n```';
 
+    highlightSpy.mockClear();
     component.updateContent(code, { transient: true });
-    const streaming = (component as any).contentContainer.children[0];
-    expect(streaming).toBeInstanceOf(Markdown);
+    component.render(80);
+    expect(highlightSpy).not.toHaveBeenCalled();
 
     component.updateContent(code, { transient: false });
-    const finalized = (component as any).contentContainer.children[0];
-    expect(finalized).toBeInstanceOf(Markdown);
-
-    expect(finalized).not.toBe(streaming);
+    component.render(80);
+    expect(highlightSpy).toHaveBeenCalled();
   });
 
   it('skips synchronous syntax highlighting in transient markdown themes', () => {

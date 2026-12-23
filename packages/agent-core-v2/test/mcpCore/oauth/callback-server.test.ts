@@ -1,6 +1,6 @@
 import { once } from 'node:events';
-import { createServer as createHttpServer, type Server as HttpServer } from 'node:http';
-import { connect, type AddressInfo as HttpAddress } from 'node:net';
+import { startMcpIssuer } from '@moonshot-ai/testkit/fixtures';
+import { connect } from 'node:net';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -33,36 +33,9 @@ async function openUnusedConnection(server: CallbackServer): Promise<void> {
 }
 
 async function startRegistrationServer(): Promise<{ readonly url: string }> {
-  const httpServer: HttpServer = createHttpServer((req, res) => {
-    if (req.method !== 'POST' || req.url !== '/register') {
-      res.writeHead(404).end();
-      return;
-    }
-    let body = '';
-    req.on('data', (chunk: Buffer) => {
-      body += chunk.toString('utf-8');
-    });
-    req.on('end', () => {
-      const metadata = JSON.parse(body) as Record<string, unknown>;
-      res.writeHead(201, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ ...metadata, client_id: 'test-client' }));
-    });
-  });
-  await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
-  cleanups.push(
-    () =>
-      new Promise<void>((resolve, reject) => {
-        httpServer.close((err) => {
-          if (err) {
-            reject(err);
-            return;
-          }
-          resolve();
-        });
-      }),
-  );
-  const port = (httpServer.address() as HttpAddress).port;
-  return { url: `http://127.0.0.1:${port}` };
+  const server = await startMcpIssuer({ clientId: 'test-client', token: false });
+  cleanups.push(server.close);
+  return server;
 }
 
 describe('startCallbackServer', () => {

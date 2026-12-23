@@ -10,7 +10,6 @@ export function renderHookResult(event: string, message: string): string {
 export interface RenderedHookResult {
   readonly event: string;
   readonly message: string;
-  readonly text: string;
 }
 
 export interface RenderedUserPromptHookParts {
@@ -46,20 +45,11 @@ export function renderUserPromptHookBlockResult(
   const block = results?.find((result) => result.action === 'block');
   if (block === undefined) return undefined;
   const message = block.message?.trim();
-  if (message !== undefined && message.length > 0) {
-    return {
-      event: 'UserPromptSubmit',
-      message,
-      text: renderHookResult('UserPromptSubmit', message),
-    };
-  }
+  if (message !== undefined && message.length > 0) return { event: 'UserPromptSubmit', message };
   const reason = block.reason?.trim();
-  const result =
-    reason === undefined || reason.length === 0 ? 'Blocked by UserPromptSubmit hook' : reason;
   return {
     event: 'UserPromptSubmit',
-    message: result,
-    text: renderHookResult('UserPromptSubmit', result),
+    message: reason === undefined || reason.length === 0 ? 'Blocked by UserPromptSubmit hook' : reason,
   };
 }
 

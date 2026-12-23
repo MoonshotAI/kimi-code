@@ -37,12 +37,20 @@ export function browserAnnotationPickerScript(id: string, options: BrowserAnnota
     const highlight = document.createElement('div');
     const badge = document.createElement('div');
     const ancestorHighlight = document.createElement('div');
+    const hint = document.createElement('div');
+    const modifierKey = options.modifierKey ?? (/Mac|iPod|iPhone|iPad/.test(typeof navigator === 'undefined' ? '' : navigator.platform) ? 'Meta' : 'Alt');
     glass.dataset.kimiBrowserPicker = 'true';
+    hint.dataset.kimiBrowserPickerHint = 'true';
+    hint.setAttribute('aria-hidden', 'true');
+    hint.textContent = options.hintLabel || 'Click to select · ' + (modifierKey === 'Meta' ? 'Command' : 'Alt') + '+Scroll for parent element · Esc to cancel';
     Object.assign(glass.style, { position: 'fixed', inset: '0', zIndex: '2147483647', cursor: 'crosshair', touchAction: 'none' });
     Object.assign(highlight.style, { position: 'absolute', pointerEvents: 'none', border: '2px solid', borderColor: options.borderColor, backgroundColor: options.fillColor, borderRadius: options.borderRadius, transitionDuration: options.transitionDuration, transitionTimingFunction: options.transitionTiming, boxSizing: 'border-box', display: 'none' });
-    Object.assign(badge.style, { position: 'absolute', display: 'none', pointerEvents: 'none', backgroundColor: options.borderColor, color: options.labelColor, borderRadius: options.borderRadius, fontFamily: options.labelFont, fontSize: options.labelFontSize, lineHeight: 'normal', padding: options.labelPadding, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', boxSizing: 'border-box', transitionDuration: options.transitionDuration, transitionTimingFunction: options.transitionTiming });
-    Object.assign(ancestorHighlight.style, { position: 'absolute', pointerEvents: 'none', border: '2px solid', borderColor: options.ancestorColor, borderRadius: options.borderRadius, transitionDuration: options.transitionDuration, transitionTimingFunction: options.transitionTiming, transitionProperty: 'left, top, width, height', boxSizing: 'border-box', display: 'none' });
-    glass.append(highlight, badge, ancestorHighlight);
+    Object.assign(badge.style, { position: 'absolute', zIndex: '3', display: 'none', pointerEvents: 'none', backgroundColor: options.borderColor, color: options.labelColor, borderRadius: options.borderRadius, fontFamily: options.labelFont, fontSize: options.labelFontSize, lineHeight: 'normal', padding: options.labelPadding, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', boxSizing: 'border-box', transitionDuration: options.transitionDuration, transitionTimingFunction: options.transitionTiming });
+    Object.assign(ancestorHighlight.style, { position: 'absolute', zIndex: '1', pointerEvents: 'none', border: '2px solid', borderColor: options.ancestorColor, borderRadius: options.borderRadius, transitionDuration: options.transitionDuration, transitionTimingFunction: options.transitionTiming, transitionProperty: 'left, top, width, height', boxSizing: 'border-box', display: 'none' });
+    const hintTransition = options.transitionDuration === '0ms' ? 'none' : 'opacity 160ms ease, transform 160ms ease';
+    Object.assign(hint.style, { position: 'absolute', left: '50%', top: 'auto', bottom: '16px', zIndex: '2', width: 'max-content', minWidth: '0', maxWidth: 'calc(100vw - 32px)', minHeight: '0', maxHeight: 'none', margin: '0', border: '0', transform: 'translate(-50%, 0)', opacity: '1', transition: hintTransition, pointerEvents: 'none', userSelect: 'none', backgroundColor: 'rgba(0, 0, 0, 0.78)', color: 'white', borderRadius: '999px', padding: '6px 14px', fontFamily: options.labelFont || 'system-ui, sans-serif', fontSize: '12px', fontWeight: '400', fontStyle: 'normal', lineHeight: '1.5', letterSpacing: 'normal', textAlign: 'center', textTransform: 'none', textDecoration: 'none', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', boxSizing: 'border-box', boxShadow: '0 2px 10px rgba(0, 0, 0, 0.2)' });
+    hint.dataset.placement = 'bottom';
+    glass.append(highlight, badge, ancestorHighlight, hint);
     document.documentElement.append(glass);
     let start = null;
     let selected = null;
@@ -54,11 +62,20 @@ export function browserAnnotationPickerScript(id: string, options: BrowserAnnota
     let committedAncestor = null;
     let ancestorTimer = 0;
     let wheelDistance = 0;
+    let wheelArmed = true;
+    let lastWheelAt = 0;
+    let lastStepAt = 0;
+    let lastModifierWheelAt = 0;
+    let hintPlacement = 'bottom';
+    let paintedTarget = null;
+    let paintedBadge = null;
     const resetAncestor = () => {
       clearTimeout(ancestorTimer);
       ancestorTimer = 0;
       ancestorBase = pendingAncestor = committedAncestor = null;
       wheelDistance = 0;
+      wheelArmed = true;
+      lastWheelAt = lastStepAt = lastModifierWheelAt = 0;
       ancestorHighlight.style.display = 'none';
     };
     const viewport = () => ({ width: innerWidth, height: innerHeight, scrollX, scrollY, zoomFactor: 1, devicePixelRatio });
@@ -126,8 +143,49 @@ export function browserAnnotationPickerScript(id: string, options: BrowserAnnota
       }
       return element instanceof Element && element !== document.documentElement && element !== document.body ? element : null;
     };
+    const hintBox = placement => {
+      const width = Math.min(Number.isFinite(hint.offsetWidth) && hint.offsetWidth > 0 ? hint.offsetWidth : 320, Math.max(0, innerWidth - 32));
+      const height = Number.isFinite(hint.offsetHeight) && hint.offsetHeight > 0 ? hint.offsetHeight : 30;
+      return { x: (innerWidth - width) / 2, y: placement === 'top' ? 16 : innerHeight - 16 - height, width, height };
+    };
+    const overlaps = (a, b, pad) => !!a && a.width > 0 && a.height > 0 && a.x < b.x + b.width + pad && a.x + a.width > b.x - pad && a.y < b.y + b.height + pad && a.y + a.height > b.y - pad;
+    const setHintPlacement = placement => {
+      hintPlacement = placement;
+      hint.dataset.placement = placement;
+      const atTop = placement === 'top';
+      hint.style.transition = 'none';
+      hint.style.top = atTop ? '16px' : 'auto';
+      hint.style.bottom = atTop ? 'auto' : '16px';
+      hint.style.opacity = '0';
+      hint.style.transform = 'translate(-50%, ' + (atTop ? '-6px' : '6px') + ')';
+      hint.getBoundingClientRect();
+      hint.style.transition = hintTransition;
+      hint.style.opacity = '1';
+      hint.style.transform = 'translate(-50%, 0)';
+    };
+    const updateHintPlacement = () => {
+      if (finished) return;
+      const bottom = hintBox('bottom');
+      const top = hintBox('top');
+      const nearPointer = (box, pad) => !!pointer && pointer.x >= box.x - pad && pointer.x <= box.x + box.width + pad && pointer.y >= box.y - pad && pointer.y <= box.y + box.height + pad;
+      const hitsTarget = (box, pad) => overlaps(paintedTarget, box, pad) || overlaps(paintedBadge, box, pad);
+      let next = hintPlacement;
+      if (hintPlacement === 'bottom') {
+        const bottomPointer = nearPointer(bottom, 64);
+        const bottomTarget = hitsTarget(bottom, 12);
+        const topPointer = nearPointer(top, 64);
+        const topTarget = hitsTarget(top, 12);
+        const bottomBadge = overlaps(paintedBadge, bottom, 8);
+        const topBadge = overlaps(paintedBadge, top, 8);
+        if ((bottomTarget && !topTarget) || (bottomBadge && !topBadge) || (bottomPointer && !topPointer && (!topTarget || bottomTarget))) next = 'top';
+      } else if (!nearPointer(bottom, 96) && !hitsTarget(bottom, 24)) {
+        next = 'bottom';
+      }
+      if (next !== hintPlacement) setHintPlacement(next);
+    };
     const paint = (bounds, element, original = null) => {
-      if (!bounds) { highlight.style.display = 'none'; badge.style.display = 'none'; ancestorHighlight.style.display = 'none'; return; }
+      if (!bounds) { highlight.style.display = 'none'; badge.style.display = 'none'; ancestorHighlight.style.display = 'none'; paintedTarget = paintedBadge = null; updateHintPlacement(); return; }
+      paintedTarget = rect(bounds);
       const selectedBounds = original?.getBoundingClientRect() ?? bounds;
       highlight.style.borderStyle = original ? 'dashed' : 'solid';
       Object.assign(ancestorHighlight.style, { display: original ? 'block' : 'none', left: bounds.x + 'px', top: bounds.y + 'px', width: bounds.width + 'px', height: bounds.height + 'px' });
@@ -143,8 +201,10 @@ export function browserAnnotationPickerScript(id: string, options: BrowserAnnota
       const above = bounds.y - gap - badge.offsetHeight;
       const below = bounds.y + bounds.height + gap;
       const top = above >= gap ? above : below;
-      if (top < gap || top + badge.offsetHeight > innerHeight - gap) { badge.style.display = 'none'; return; }
+      if (top < gap || top + badge.offsetHeight > innerHeight - gap) { badge.style.display = 'none'; paintedBadge = null; updateHintPlacement(); return; }
+      paintedBadge = { x: left, y: top, width: badge.offsetWidth, height: badge.offsetHeight };
       Object.assign(badge.style, { left: left + 'px', top: top + 'px' });
+      updateHintPlacement();
     };
     const scheduleRepaint = () => {
       if (start || !pointer || finished || paintFrame) return;
@@ -188,7 +248,13 @@ export function browserAnnotationPickerScript(id: string, options: BrowserAnnota
         glass.setPointerCapture(event.pointerId);
       });
       glass.addEventListener('pointermove', event => {
-        if (pointer && (pointer.x !== event.clientX || pointer.y !== event.clientY)) resetAncestor();
+        const moved = pointer ? Math.hypot(event.clientX - pointer.x, event.clientY - pointer.y) : Infinity;
+        if (!start && pointer && moved <= 8 && Date.now() - lastModifierWheelAt < 1000) {
+          const element = pendingAncestor ?? committedAncestor ?? under(pointer.x, pointer.y);
+          paint(element?.getBoundingClientRect(), element, pendingAncestor ? ancestorBase : null);
+          return;
+        }
+        if (pointer && moved > 0) resetAncestor();
         pointer = { x: event.clientX, y: event.clientY };
         if (start) {
           paint(selectionRect(event));
@@ -200,14 +266,39 @@ export function browserAnnotationPickerScript(id: string, options: BrowserAnnota
       glass.addEventListener('pointerleave', () => { resetAncestor(); pointer = null; if (!start) paint(null); });
       glass.addEventListener('wheel', event => {
         if (!event.isTrusted || start || finished) return;
-        if (pointer && (pointer.x !== event.clientX || pointer.y !== event.clientY)) resetAncestor();
-        pointer = { x: event.clientX, y: event.clientY };
-        if (event.deltaY >= 0) { resetAncestor(); scheduleRepaint(); return; }
+        if (!(modifierKey === 'Meta' ? event.metaKey : event.altKey) || event.ctrlKey) return;
+        const deltaY = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? innerHeight : 1);
+        if (Math.abs(deltaY) < 2) return;
+        if (deltaY > 0) {
+          if (deltaY >= 12) {
+            wheelDistance = 0;
+            lastWheelAt = Date.now();
+          }
+          return;
+        }
         event.preventDefault();
         event.stopImmediatePropagation();
-        wheelDistance += -event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? innerHeight : 1);
-        if (wheelDistance >= 48) {
+        const now = Date.now();
+        const moved = pointer ? Math.hypot(event.clientX - pointer.x, event.clientY - pointer.y) : Infinity;
+        if (pointer && moved > 8) resetAncestor();
+        if (!pointer || moved > 8) pointer = { x: event.clientX, y: event.clientY };
+        updateHintPlacement();
+        lastModifierWheelAt = now;
+        if (!wheelArmed) {
+          if (now - lastStepAt < 300 || now - lastWheelAt <= 120) {
+            wheelDistance = 0;
+            lastWheelAt = now;
+            return;
+          }
+          wheelArmed = true;
           wheelDistance = 0;
+        }
+        lastWheelAt = now;
+        wheelDistance += Math.min(60, -deltaY);
+        if (wheelDistance >= 50) {
+          wheelDistance = 0;
+          wheelArmed = false;
+          lastStepAt = now;
           const base = ancestorBase ?? committedAncestor ?? under(pointer.x, pointer.y);
           const candidate = (pendingAncestor ?? base)?.parentElement;
           if (candidate?.isConnected) {
@@ -222,7 +313,7 @@ export function browserAnnotationPickerScript(id: string, options: BrowserAnnota
           committedAncestor = pendingAncestor.isConnected ? pendingAncestor : null;
           pendingAncestor = ancestorBase = null;
           wheelDistance = 0;
-          const element = committedAncestor ?? under(pointer.x, pointer.y);
+          const element = committedAncestor ?? (pointer ? under(pointer.x, pointer.y) : null);
           paint(element?.getBoundingClientRect(), element);
         }, 1000);
       }, { passive: false });

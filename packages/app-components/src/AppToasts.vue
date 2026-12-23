@@ -187,7 +187,7 @@ const dockStyle = computed(() =>
 .app-toasts[data-position="top-right"] { top: calc(48px + var(--space-2)); right: 16px; }
 .app-toasts[data-position="bottom-center"] { bottom: 24px; }
 .app-toasts[data-position="bottom-right"] {
-  bottom: 84px;
+  bottom: clamp(84px, calc(var(--dock-h, 76px) + 8px), 44vh);
   right: 16px;
   width: min(440px, calc(100vw - 32px));
 }

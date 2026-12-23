@@ -10,10 +10,12 @@ import {
   IAgentEnvironmentBindingService,
   IAgentEnvironmentService,
   IAgentLifecycleService,
+  IAgentTaskOutputService,
   IAgentToolRegistryService,
   IEnvironmentService,
   ISessionManager,
 } from '@moonshot-ai/agent-core-v2';
+import { ToolExecutor } from '@moonshot-ai/core/tool/tool-executor';
 import { removeDirectory, writeKimiConfig } from '@moonshot-ai/testkit/fixtures';
 import { call, createFakeModel, fakeModelConfig, say, type FakeModel } from '@moonshot-ai/testkit/model';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -112,15 +114,18 @@ describe('acp-server session/close', () => {
     const agent = session.accessor.get(IAgentLifecycleService).handleOf(main.agentId)!;
     const tool = agent.accessor.get(IAgentToolRegistryService).resolve('Bash');
     expect(tool, 'Tool "Bash" not found').toBeDefined();
-    const execution = await tool!.resolveExecution({ command: 'printf local_shell_ok' });
-    if (execution.isError === true) throw new Error(JSON.stringify(execution.output));
-    const result = await execution.execute({
-      turnId: 1,
-      toolCallId: 'local-after-acp-preview',
-      signal: new AbortController().signal,
+    if (tool === undefined) throw new Error('Tool "Bash" not found');
+    const executor = new ToolExecutor([tool], {
+      outputStore: agent.accessor.get(IAgentTaskOutputService),
     });
-    expect(result.isError).not.toBe(true);
-    expect(JSON.stringify(result.output)).toContain('local_shell_ok');
+    const result = await executor.execute({
+      type: 'function',
+      id: 'local-after-acp-preview',
+      name: 'Bash',
+      arguments: JSON.stringify({ command: 'printf local_shell_ok' }),
+    }, { origin: 'loop', turnId: 1 }).wait();
+    expect(result.outcome.type).toBe('success');
+    expect(JSON.stringify(result.content)).toContain('local_shell_ok');
   }, 30_000);
 
   it('repairs a persisted ACP binding and reactivates tools when loading', async () => {

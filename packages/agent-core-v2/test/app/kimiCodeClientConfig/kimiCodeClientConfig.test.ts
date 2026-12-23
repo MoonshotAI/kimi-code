@@ -1,0 +1,395 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
+
+import { KIMI_CODE_PROVIDER_NAME, OAuthUnauthorizedError } from '@moonshot-ai/kimi-code-account';
+import { createKimiServices, serviceError, type KimiServices } from '@moonshot-ai/testkit/services';
+
+import { DisposableStore } from '#/_base/di/lifecycle';
+import { createServices, type TestInstantiationService } from '#/_base/di/test';
+import { Emitter } from '#/_base/event';
+import { ILogService } from '#/_base/log/log';
+import { IBootstrapService } from '#/app/bootstrap/bootstrap';
+import { IConfigService } from '#/app/config/config';
+import type {
+  KimiCodeClientConfig,
+  KimiCodeClientConfigOptions,
+} from '#/app/kimiCodeClientConfig/kimiCodeClientConfig';
+import { KimiCodeClientConfigService } from '#/app/kimiCodeClientConfig/kimiCodeClientConfigService';
+import { ITelemetryService } from '#/app/telemetry/telemetry';
+import { IOAuthService, type OAuthIdentityChange } from '#/features/auth/auth';
+import type { ProviderConfig } from '#/features/providerCatalog/catalog/provider/provider';
+import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
+
+const NAME = 'test_config';
+
+const options: KimiCodeClientConfigOptions<string | undefined> = {
+  name: NAME,
+  schema: z.string().transform((value) => (value.length > 0 ? value : undefined)),
+};
+
+function host(platform: string): IBootstrapService {
+  return {
+    _serviceBrand: undefined,
+    clientIdentity: { productName: platform, version: 'test', platform },
+    args: { requestHeaders: { 'x-host': 'test' } },
+    getEnv: () => undefined,
+  } as unknown as IBootstrapService;
+}
+
+describe('KimiCodeClientConfigService', () => {
+  let services: KimiServices;
+  let disposables: DisposableStore;
+  let ix: TestInstantiationService;
+  let identityEvents: Emitter<OAuthIdentityChange>;
+  let provider: ProviderConfig | undefined;
+  let getAccessToken: ReturnType<typeof vi.fn<() => Promise<string>>>;
+  let warn: ReturnType<typeof vi.fn<(message: string, payload?: unknown) => void>>;
+  let telemetry: { event: string; properties: unknown }[];
+
+  beforeEach(() => {
+    services = createKimiServices({ accessToken: 'access-token' });
+    vi.stubGlobal('fetch', services.fetch);
+    disposables = new DisposableStore();
+    identityEvents = disposables.add(new Emitter<OAuthIdentityChange>());
+    getAccessToken = vi.fn(async () => 'access-token');
+    provider = {
+      type: 'kimi',
+      baseUrl: services.baseUrl,
+      oauth: { storage: 'file', key: 'client-config-test' },
+    };
+    warn = vi.fn<(message: string, payload?: unknown) => void>();
+    telemetry = [];
+    ix = createServices(disposables, {
+      additionalServices: (reg) => {
+        reg.definePartialInstance(IConfigService, { ready: Promise.resolve() });
+        reg.definePartialInstance(IProviderCatalogService, {
+          ready: Promise.resolve(),
+          getProviderConfig: (name) => (name === KIMI_CODE_PROVIDER_NAME ? provider : undefined),
+        });
+        reg.definePartialInstance(IOAuthService, {
+          onDidChangeIdentity: identityEvents.event,
+          resolveTokenProvider: () => ({ getAccessToken }),
+          getRegion: () => 'global',
+        });
+        reg.defineInstance(IBootstrapService, host('kimi_code_cli'));
+        reg.definePartialInstance(ILogService, { warn });
+        reg.definePartialInstance(ITelemetryService, {
+          track2: ((event: string, properties?: unknown) => {
+            telemetry.push({ event, properties });
+          }) as ITelemetryService['track2'],
+        });
+      },
+    });
+  });
+
+  afterEach(async () => {
+    disposables.dispose();
+    vi.unstubAllGlobals();
+    await services.close();
+  });
+
+  function create(
+    overrides: Partial<KimiCodeClientConfigOptions<string | undefined>> = {},
+  ): KimiCodeClientConfig<string | undefined> {
+    return disposables.add(
+      ix.createInstance(KimiCodeClientConfigService).track({ ...options, ...overrides }),
+    );
+  }
+
+  function refreshes(): unknown[] {
+    return telemetry
+      .filter((entry) => entry.event === 'client_config_refresh')
+      .map((entry) => entry.properties);
+  }
+
+  it('posts the config name with the OAuth token and host headers', async () => {
+    services.clientConfig(NAME, 'V1');
+    const config = create();
+
+    await expect(config.get()).resolves.toBe('V1');
+
+    expect(services.requests('client-configs')[0]).toMatchObject({
+      method: 'POST',
+      authorization: 'Bearer access-token',
+      json: { name: NAME },
+      headers: expect.objectContaining({ 'content-type': 'application/json', 'x-host': 'test' }),
+    });
+    expect(refreshes()[0]).toMatchObject({ name: NAME, outcome: 'success' });
+  });
+
+  it('waits for the startup fetch only, then serves the held value while refreshing in the background', async () => {
+    services.clientConfig(NAME, 'V1');
+    const startup = services.holdNext('client-configs');
+    const config = create();
+    let firstSettled = false;
+    const first = config.get().then((value) => {
+      firstSettled = true;
+      return value;
+    });
+
+    await startup.reached();
+    expect(firstSettled).toBe(false);
+    services.clientConfig(NAME, 'V2');
+    const background = services.holdNext('client-configs');
+    startup.release();
+    await expect(first).resolves.toBe('V1');
+
+    await background.reached();
+    await expect(config.get()).resolves.toBe('V1');
+    background.release();
+    await vi.waitFor(async () => {
+      await expect(config.get()).resolves.toBe('V2');
+    });
+  });
+
+  it('shares one background refresh across concurrent reads', async () => {
+    services.clientConfig(NAME, 'V1');
+    const startup = services.holdNext('client-configs');
+    const background = services.holdNext('client-configs');
+    const config = create();
+    startup.release();
+    await config.get();
+    await background.reached();
+
+    await expect(Promise.all([config.get(), config.get()])).resolves.toEqual(['V1', 'V1']);
+    expect(services.requests('client-configs')).toHaveLength(2);
+    background.release();
+  });
+
+  it('keeps the held value when a background refresh fails, and reports why', async () => {
+    services.clientConfig(NAME, 'V1');
+    const startup = services.holdNext('client-configs');
+    const config = create();
+    const first = config.get();
+    await startup.reached();
+    services.clientConfig(NAME, serviceError(503));
+    startup.release();
+
+    await expect(first).resolves.toBe('V1');
+    await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(1));
+    await expect(config.get()).resolves.toBe('V1');
+    expect(refreshes()[1]).toMatchObject({ name: NAME, outcome: 'http_error' });
+  });
+
+  it('commits a successful background value that parses to undefined', async () => {
+    services.clientConfig(NAME, 'V1');
+    const startup = services.holdNext('client-configs');
+    const config = create();
+    const first = config.get();
+    await startup.reached();
+    services.clientConfig(NAME, '');
+    startup.release();
+
+    await expect(first).resolves.toBe('V1');
+    await vi.waitFor(async () => {
+      await expect(config.get()).resolves.toBeUndefined();
+    });
+  });
+
+  it.each([
+    ['http_error', serviceError(500)],
+    ['invalid_schema', 42],
+  ] as const)('serves nothing and reports %s when the startup fetch fails', async (outcome, reply) => {
+    services.clientConfig(NAME, reply);
+    const config = create();
+
+    await expect(config.get()).resolves.toBeUndefined();
+    expect(refreshes()[0]).toMatchObject({ name: NAME, outcome });
+    expect(warn).toHaveBeenCalled();
+  });
+
+  it('bounds a hanging token lookup by the five second refresh timeout', async () => {
+    vi.useFakeTimers();
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(new DOMException('timed out', 'TimeoutError')), ms);
+      return controller.signal;
+    });
+    try {
+      getAccessToken.mockReturnValue(new Promise<string>(() => {}));
+      const config = create();
+      let settled = false;
+      const read = config.get().then((value) => {
+        settled = true;
+        return value;
+      });
+
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(read).resolves.toBeUndefined();
+      expect(services.requests('client-configs')).toHaveLength(0);
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      timeout.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it('stops waiting for a hanging token lookup on Kimi Code logout', async () => {
+    getAccessToken
+      .mockReturnValueOnce(new Promise<string>(() => {}))
+      .mockRejectedValue(new OAuthUnauthorizedError('logged out'));
+    const config = create();
+    const read = config.get();
+    await vi.waitFor(() => expect(getAccessToken).toHaveBeenCalledTimes(1));
+
+    identityEvents.fire({ provider: KIMI_CODE_PROVIDER_NAME, kind: 'logged_out' });
+
+    await expect(read).resolves.toBeUndefined();
+    expect(services.requests('client-configs')).toHaveLength(0);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('aborts the fetch of the previous identity on a Kimi Code login without reporting it', async () => {
+    services.clientConfig(NAME, 'old identity');
+    const startup = services.holdNext('client-configs');
+    const background = services.holdNext('client-configs');
+    const config = create();
+    startup.release();
+    await expect(config.get()).resolves.toBe('old identity');
+    await background.reached();
+    services.clientConfig(NAME, 'new identity');
+
+    identityEvents.fire({ provider: KIMI_CODE_PROVIDER_NAME, kind: 'authenticated' });
+
+    await vi.waitFor(async () => {
+      await expect(config.get()).resolves.toBe('new identity');
+    });
+    expect(warn).not.toHaveBeenCalled();
+    expect(refreshes()).not.toContainEqual(expect.objectContaining({ outcome: 'network_error' }));
+  });
+
+  it('clears immediately on Kimi Code logout and ignores other providers', async () => {
+    services.clientConfig(NAME, 'V1');
+    const config = create();
+    await config.get();
+
+    identityEvents.fire({ provider: 'other-provider', kind: 'logged_out' });
+    await expect(config.get()).resolves.toBe('V1');
+
+    identityEvents.fire({ provider: KIMI_CODE_PROVIDER_NAME, kind: 'logged_out' });
+    await expect(config.get()).resolves.toBeUndefined();
+  });
+
+  it('drops the held value and fetches again when the configured identity changes', async () => {
+    services.clientConfig(NAME, 'first');
+    const config = create();
+    await expect(config.get()).resolves.toBe('first');
+
+    services.clientConfig(NAME, 'second');
+    provider = { ...provider!, baseUrl: `${services.origin}/other/v1` };
+
+    await expect(config.get()).resolves.toBeUndefined();
+    await vi.waitFor(async () => {
+      await expect(config.get()).resolves.toBe('second');
+    });
+    expect(services.requests('client-configs').at(-1)?.path).toMatch(/^\/other\/v1\//);
+  });
+
+  it('aborts an in-flight fetch for a previous configured identity and does not commit stale results', async () => {
+    services.clientConfig(NAME, serviceError(503));
+    const startup = services.holdNext('client-configs');
+    const stale = services.holdNext('client-configs');
+    const config = create();
+    const first = config.get();
+    await startup.reached();
+    services.clientConfig(NAME, 'stale');
+    startup.release();
+    await expect(first).resolves.toBeUndefined();
+    await stale.reached();
+
+    services.clientConfig(NAME, 'fresh');
+    provider = { ...provider!, baseUrl: `${services.origin}/other/v1` };
+    await expect(config.get()).resolves.toBeUndefined();
+    stale.release();
+
+    await vi.waitFor(async () => {
+      await expect(config.get()).resolves.toBe('fresh');
+    });
+    expect(services.requests('client-configs').at(-1)?.path).toMatch(/^\/other\/v1\//);
+  });
+
+  it('reports body read timeout as timeout instead of invalid_schema', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        json: async () => {
+          throw new DOMException('timed out', 'TimeoutError');
+        },
+      })),
+    );
+    const config = create();
+
+    await expect(config.get()).resolves.toBeUndefined();
+    expect(refreshes()[0]).toMatchObject({ name: NAME, outcome: 'timeout' });
+  });
+
+  it('neither fetches nor warns without a managed OAuth provider', async () => {
+    provider = undefined;
+    const config = create();
+
+    await expect(config.get()).resolves.toBeUndefined();
+    expect(services.requests('client-configs')).toHaveLength(0);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('neither fetches nor warns when logged out or re-login is required', async () => {
+    getAccessToken.mockRejectedValue(
+      new OAuthUnauthorizedError('No token for "managed:kimi-code". Run /login to authenticate.'),
+    );
+    const config = create();
+
+    await expect(config.get()).resolves.toBeUndefined();
+    expect(services.requests('client-configs')).toHaveLength(0);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('warns when the token lookup fails for another reason', async () => {
+    getAccessToken
+      .mockRejectedValueOnce(new Error('oauth endpoint unreachable'))
+      .mockRejectedValue(new OAuthUnauthorizedError('logged out'));
+    const config = create();
+
+    await expect(config.get()).resolves.toBeUndefined();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith('client config refresh failed', {
+      name: NAME,
+      reason: 'oauth endpoint unreachable',
+    });
+  });
+
+  it('neither fetches nor serves while the enabled check is false', async () => {
+    services.clientConfig(NAME, 'V1');
+    let enabled = false;
+    const config = create({ enabled: () => enabled });
+
+    await expect(config.get()).resolves.toBeUndefined();
+    expect(services.requests('client-configs')).toHaveLength(0);
+
+    enabled = true;
+    await expect(config.get()).resolves.toBeUndefined();
+    await vi.waitFor(async () => {
+      await expect(config.get()).resolves.toBe('V1');
+    });
+  });
+
+  it('fetches for the desktop host', async () => {
+    ix.stub(IBootstrapService, host('kimi_code_desktop'));
+    services.clientConfig(NAME, 'V1');
+    const config = create();
+
+    await expect(config.get()).resolves.toBe('V1');
+  });
+
+  it.each(['kimi_code_sdk', 'other_platform'])('neither fetches nor serves for the %s host', async (platform) => {
+    ix.stub(IBootstrapService, host(platform));
+    services.clientConfig(NAME, 'V1');
+    const config = create();
+
+    await expect(config.get()).resolves.toBeUndefined();
+    identityEvents.fire({ provider: KIMI_CODE_PROVIDER_NAME, kind: 'authenticated' });
+    expect(services.requests('client-configs')).toHaveLength(0);
+  });
+});

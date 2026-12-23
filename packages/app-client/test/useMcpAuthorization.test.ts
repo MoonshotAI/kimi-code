@@ -21,7 +21,7 @@ import {
   __resetMcpAuthorizationForTests,
   useMcpAuthorization,
   type McpAuthorizationTarget,
-} from '../src/composables/useMcpAuthorization';
+} from '../src/composables';
 
 const authorizationUrl = 'https://auth.example.test/authorize';
 const target: McpAuthorizationTarget = {
@@ -547,6 +547,62 @@ describe('useMcpAuthorization', () => {
     expect(auth.states[target.runtimeName]?.status).toBe('oauth-authorized');
   });
 
+  it('applies inspected statuses for every plugin when plugin refreshes run concurrently', async () => {
+    apiMock.getPluginInfo.mockImplementation(async (pluginId: string) => ({
+      skills: [],
+      mcpServers: [{
+        name: 'mcp',
+        runtimeName: `plugin-${pluginId}:mcp`,
+        enabled: true,
+        transport: 'http',
+      }],
+    }));
+    const vercelInspect = deferred<unknown>();
+    apiMock.inspectMcpAuthStatuses.mockImplementation(async (locators: { pluginId: string }[]) => {
+      const pluginId = locators[0]!.pluginId;
+      if (pluginId === 'vercel') return vercelInspect.promise;
+      return [{ name: `plugin-${pluginId}:mcp`, authStatus: 'oauth-required' }];
+    });
+    const auth = useMcpAuthorization();
+
+    const vercelRefresh = auth.refresh('vercel');
+    const supabaseRefresh = auth.refresh('supabase');
+    await supabaseRefresh;
+    vercelInspect.resolve([{ name: 'plugin-vercel:mcp', authStatus: 'oauth-required' }]);
+    await vercelRefresh;
+
+    expect(auth.states['plugin-vercel:mcp']?.status).toBe('oauth-required');
+    expect(auth.states['plugin-supabase:mcp']?.status).toBe('oauth-required');
+  });
+
+  it('keeps plugin refresh results when a custom-server refresh runs concurrently', async () => {
+    apiMock.getPluginInfo.mockResolvedValue({
+      skills: [],
+      mcpServers: [{ name: 'mcp', runtimeName: 'plugin-vercel:mcp', enabled: true, transport: 'http' }],
+    });
+    const pluginInspect = deferred<unknown>();
+    apiMock.inspectMcpAuthStatuses.mockImplementation(async (locators: { source: string }[]) =>
+      locators[0]?.source === 'plugin'
+        ? pluginInspect.promise
+        : [{ name: 'linear', authStatus: 'oauth-required' }],
+    );
+    const auth = useMcpAuthorization();
+
+    const pluginRefresh = auth.refresh('vercel');
+    const serversRefresh = auth.refreshServers([{
+      name: 'linear',
+      stateKey: 'global:linear',
+      transport: 'http',
+      enabled: true,
+    }]);
+    await serversRefresh;
+    pluginInspect.resolve([{ name: 'plugin-vercel:mcp', authStatus: 'oauth-required' }]);
+    await pluginRefresh;
+
+    expect(auth.states['plugin-vercel:mcp']?.status).toBe('oauth-required');
+    expect(auth.states['global:linear']?.status).toBe('oauth-required');
+  });
+
   it('refreshes plugin details with targeted required and authorized states without starting authorization', async () => {
     apiMock.getPluginInfo.mockResolvedValue({
       skills: [],
@@ -667,5 +723,49 @@ describe('useMcpAuthorization', () => {
       phase: 'idle',
       error: 'reset failed',
     });
+  });
+
+  it('inspects global and project servers by cwd and skips stdio probes', async () => {
+    apiMock.getMcpAuthStatuses.mockResolvedValue([
+      { name: 'local-cmd', authStatus: 'not-applicable' },
+      { name: 'global-remote', authStatus: 'not-applicable' },
+      { name: 'project-remote', authStatus: 'not-applicable' },
+    ]);
+    apiMock.inspectMcpAuthStatuses.mockImplementation(async (locators: { name: string }[]) =>
+      locators.map((item) => ({ name: item.name, authStatus: 'oauth-required' })),
+    );
+    const auth = useMcpAuthorization();
+
+    await auth.refreshServers([
+      { name: 'local-cmd', transport: 'stdio', enabled: true },
+      { name: 'global-remote', transport: 'http', enabled: true },
+      { name: 'project-remote', transport: 'http', enabled: true, cwd: '/work/proj' },
+    ]);
+
+    expect(apiMock.getMcpAuthStatuses).toHaveBeenCalledWith(undefined);
+    expect(apiMock.getMcpAuthStatuses).toHaveBeenCalledWith({ cwd: '/work/proj' });
+    expect(apiMock.inspectMcpAuthStatuses).toHaveBeenCalledWith([{ source: 'global', name: 'global-remote' }], undefined);
+    expect(apiMock.inspectMcpAuthStatuses).toHaveBeenCalledWith([{ source: 'global', name: 'project-remote' }], { cwd: '/work/proj' });
+    expect(auth.states['local-cmd']?.status).toBe('not-applicable');
+    expect(auth.states['global-remote']?.status).toBe('oauth-required');
+    expect(auth.states['project-remote']?.status).toBe('oauth-required');
+  });
+
+  it('falls back to offline status when inspecting a custom server fails', async () => {
+    apiMock.getMcpAuthStatuses.mockResolvedValue([{ name: 'remote', authStatus: 'oauth-required' }]);
+    apiMock.inspectMcpAuthStatuses.mockRejectedValue(new Error('network down'));
+    const auth = useMcpAuthorization();
+
+    await auth.refreshServers([{ name: 'remote', transport: 'http', enabled: true }]);
+
+    expect(auth.states['remote']?.status).toBe('oauth-required');
+  });
+
+  it('starts OAuth for a project custom server with its cwd', async () => {
+    const auth = useMcpAuthorization();
+    await auth.authorize({ source: 'global', name: 'project-remote', runtimeName: 'project-remote', cwd: '/work/proj' });
+
+    expect(apiMock.beginMcpAuth).toHaveBeenCalledWith({ source: 'global', name: 'project-remote' }, { cwd: '/work/proj' });
+    expect(auth.states['project-remote']).toMatchObject({ phase: 'waiting', authorizationUrl });
   });
 });

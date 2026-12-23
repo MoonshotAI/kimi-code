@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { nextTick, ref, type Ref } from 'vue';
-import { useComposerDraft, useInputHistory, forgetInputHistory } from '../src/composables';
+import { useComposerDraft, useInputHistory, forgetInputHistory, settleDraftInputHistory } from '../src/composables';
+import { markDraftPromotion, resetDraftPromotion } from '../src/client/draftPromotion';
 import { STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
 import type { TextFieldLike } from '@moonshot-ai/app-composer/runtime';
 import { browserReferenceNode, composerSchema, createComposerSnapshot, type ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
@@ -58,7 +59,7 @@ describe('useInputHistory — push', () => {
     expect(text.value).toBe('a');
   });
 
-  it('drops entries pushed without a session (draft / empty composer)', () => {
+  it('does not offer entries pushed without a session in the draft composer', () => {
     const { history } = setup('', 0, null);
     history.push('hello');
     expect(history.hasHistory()).toBe(false);
@@ -442,6 +443,144 @@ it('bounds serialized input history across sessions and keeps newest usable inpu
     const { text, history: docked } = setup('', 0, 'sess-y');
     docked.recallOlder();
     expect(text.value).toBe('old1');
+  });
+
+  describe('prompts sent from the new-conversation composer', () => {
+    function draftComposer(ws: Ref<string | undefined>) {
+      const sid = ref<string | undefined>(undefined);
+      const text = ref('');
+      const composer = useInputHistory({
+        text, editorRef: ref(null), sessionId: () => sid.value, workspaceId: () => ws.value,
+      });
+      return { sid, text, composer };
+    }
+
+    function storedHistory(): Record<string, string[]> {
+      return JSON.parse(globalThis.localStorage.getItem(STORAGE_KEYS.inputHistory) ?? '{}');
+    }
+
+    beforeEach(() => {
+      resetDraftPromotion();
+      settleDraftInputHistory('opened-before-this-test');
+    });
+
+    it('become the history of the session they start', async () => {
+      const { sid, text, composer } = draftComposer(ref<string | undefined>('ws-1'));
+      composer.push('Start with this question.');
+      expect(composer.hasHistory()).toBe(false);
+
+      markDraftPromotion({ workspaceId: 'ws-1', sessionId: 'created' });
+      settleDraftInputHistory('created', { workspaceId: 'ws-1', starting: true });
+      sid.value = 'created';
+      await nextTick();
+      composer.recallOlder();
+      expect(text.value).toBe('Start with this question.');
+
+      const docked = setup('', 0, 'created');
+      docked.history.recallOlder();
+      expect(docked.text.value).toBe('Start with this question.');
+    });
+
+    it('are recorded once, in the order they were sent, before the prompts sent in the session', () => {
+      const { composer } = draftComposer(ref<string | undefined>('ws-1'));
+      composer.push('/plan');
+      composer.push('Start with this question.');
+      composer.push('Start with this question.');
+      markDraftPromotion({ workspaceId: 'ws-1', sessionId: 'created' });
+      settleDraftInputHistory('created', { workspaceId: 'ws-1', starting: true });
+      settleDraftInputHistory('created', { workspaceId: 'ws-1', starting: true });
+      setup('', 0, 'created').history.push('Ask a follow-up.');
+      expect(storedHistory()).toEqual({
+        created: ['/plan', 'Start with this question.', 'Ask a follow-up.'],
+      });
+    });
+
+    it('are dropped when the window opens a session they did not start', () => {
+      setup('', 0, 'existing').history.push('An older prompt.');
+      const { composer } = draftComposer(ref<string | undefined>('ws-1'));
+      composer.push('A prompt whose session was never created.');
+      settleDraftInputHistory('existing', { workspaceId: 'ws-1', starting: false });
+      markDraftPromotion({ workspaceId: 'ws-1', sessionId: 'created' });
+      settleDraftInputHistory('created', { workspaceId: 'ws-1', starting: false });
+      expect(storedHistory()).toEqual({
+        existing: ['An older prompt.'],
+      });
+    });
+
+    it('do not leak a failed draft prompt into a session started from another workspace draft', () => {
+      const ws = ref<string | undefined>('ws-a');
+      const { composer } = draftComposer(ws);
+      composer.push('Failed to start in workspace A.');
+
+      ws.value = 'ws-b';
+      settleDraftInputHistory(undefined, { workspaceId: 'ws-b', starting: false });
+      composer.push('Start a conversation in workspace B.');
+      markDraftPromotion({ workspaceId: 'ws-b', sessionId: 'session-b' });
+      settleDraftInputHistory('session-b', { workspaceId: 'ws-b', starting: true });
+
+      expect(storedHistory()).toEqual({
+        'session-b': ['Start a conversation in workspace B.'],
+      });
+    });
+
+    it('stay available for a retry in the same draft, but are cleared when opening a fresh draft there', () => {
+      const ws = ref<string | undefined>('ws-a');
+      const { composer } = draftComposer(ws);
+      composer.push('/plan');
+      composer.push('Retry after a failed start.');
+      composer.push('Retry after a failed start.');
+      markDraftPromotion({ workspaceId: 'ws-a', sessionId: 'retried' });
+      settleDraftInputHistory('retried', { workspaceId: 'ws-a', starting: true });
+      expect(storedHistory()).toEqual({
+        retried: ['/plan', 'Retry after a failed start.'],
+      });
+
+      composer.push('Abandoned attempt.');
+      settleDraftInputHistory(undefined, { workspaceId: 'ws-a', starting: false });
+      composer.push('Fresh draft prompt.');
+      markDraftPromotion({ workspaceId: 'ws-a', sessionId: 'fresh' });
+      settleDraftInputHistory('fresh', { workspaceId: 'ws-a', starting: false });
+      expect(storedHistory().fresh).toEqual(['Fresh draft prompt.']);
+    });
+
+    it('carry a prompt submitted before any workspace exists into the session started after adding one', () => {
+      const ws = ref<string | undefined>(undefined);
+      const { composer } = draftComposer(ws);
+      composer.push('Start once the project is added.');
+
+      ws.value = 'ws-new';
+      settleDraftInputHistory(undefined, { workspaceId: 'ws-new', starting: false });
+      markDraftPromotion({ workspaceId: 'ws-new', sessionId: 'created' });
+      settleDraftInputHistory('created', { workspaceId: 'ws-new', starting: true });
+
+      expect(storedHistory()).toEqual({
+        created: ['Start once the project is added.'],
+      });
+    });
+
+    it('keep the opener recallable in a mounted composer that switches from another session to the created session', async () => {
+      const sid = ref<string | undefined>('existing');
+      const dockedText = ref('Earlier prompt.');
+      const docked = useInputHistory({ text: dockedText, editorRef: ref(null), sessionId: () => sid.value });
+      docked.push('Earlier prompt.');
+
+      const { composer } = draftComposer(ref<string | undefined>('ws-1'));
+      composer.push('Slow opener.');
+      settleDraftInputHistory('existing', { workspaceId: 'ws-1', starting: true });
+
+      markDraftPromotion({ workspaceId: 'ws-1', sessionId: 'created' });
+      settleDraftInputHistory('created', { workspaceId: 'ws-1', starting: true });
+      sid.value = 'created';
+      await nextTick();
+
+      expect(docked.hasHistory()).toBe(true);
+      docked.recallOlder();
+      expect(dockedText.value).toBe('Slow opener.');
+      expect(storedHistory()).toEqual({
+        existing: ['Earlier prompt.'],
+        created: ['Slow opener.'],
+      });
+    });
   });
 });
 

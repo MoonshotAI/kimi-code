@@ -455,6 +455,12 @@ const LEGACY_CTRL_SEQUENCES = {
 	end: ["\x1b[8^"],
 } as const;
 
+export const LEGACY_SEQUENCES: ReadonlySet<string> = new Set(
+	[LEGACY_KEY_SEQUENCES, LEGACY_SHIFT_SEQUENCES, LEGACY_CTRL_SEQUENCES].flatMap((table) =>
+		Object.values(table).flat(),
+	),
+);
+
 const LEGACY_SEQUENCE_KEY_IDS: Record<string, KeyId> = {
 	"\x1bOA": "up",
 	"\x1bOB": "down",

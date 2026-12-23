@@ -1,6 +1,7 @@
 import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import type { Page } from '@playwright/test';
 
+import type { DriverEvidence } from '../support/record-data';
 import type { ApprovalExpectation, ApproveOptions, Frame, SecondClientDriver, ToolExpectation } from '../support/verbs';
 import { RendererSurface } from './renderer';
 
@@ -13,8 +14,14 @@ export class SecondTab implements SecondClientDriver {
     this.surface = surface;
   }
 
-  static async open(page: Page, address: string, workspace: string, conversationSize: number): Promise<SecondTab> {
-    const surface = new RendererSurface(page, workspace, () => Promise.resolve(page), undefined, undefined);
+  static async open(
+    page: Page,
+    address: string,
+    workspace: string,
+    conversationSize: number,
+    original?: RendererSurface,
+  ): Promise<SecondTab> {
+    const surface = new RendererSurface(page, workspace, () => Promise.resolve(page), undefined, undefined, original);
     await page.goto(address, { timeout: TIMEOUTS.server });
     await page.getByRole('status', { name: 'Connecting…' }).first().waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
     try {
@@ -29,8 +36,8 @@ export class SecondTab implements SecondClientDriver {
     return this.surface.send(text);
   }
 
-  queue(text: string): Promise<void> {
-    return this.surface.queue(text);
+  queue(text: string, evidence?: DriverEvidence): Promise<void> {
+    return this.surface.queue(text, evidence);
   }
 
   expectApproval(expectation: ApprovalExpectation): Promise<void> {
@@ -45,8 +52,8 @@ export class SecondTab implements SecondClientDriver {
     return this.surface.reject();
   }
 
-  stop(): Promise<void> {
-    return this.surface.stop();
+  stop(evidence?: DriverEvidence): Promise<void> {
+    return this.surface.stop(evidence);
   }
 
   expectStopped(): Promise<void> {
@@ -61,12 +68,12 @@ export class SecondTab implements SecondClientDriver {
     return this.surface.expectTool(expectation);
   }
 
-  expectReply(text: string): Promise<void> {
-    return this.surface.expectReply(text);
+  expectReply(text: string, evidence?: DriverEvidence): Promise<void> {
+    return this.surface.expectReply(text, evidence);
   }
 
-  expectTranscript(text: string): Promise<void> {
-    return this.surface.expectTranscript(text);
+  expectTranscript(...args: Parameters<RendererSurface['expectTranscript']>): Promise<void> {
+    return this.surface.expectTranscript(...args);
   }
 
   async frame(): Promise<Frame> {

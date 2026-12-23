@@ -2,7 +2,7 @@ import { getDefaultTelemetryClient } from './client';
 import { EventSink } from './sink';
 import { SystemMetricsCollector } from './systemMetrics';
 import { AsyncTransport } from './transport';
-import type { TelemetryRegion, TelemetryRegionResolution } from './types';
+import type { TelemetryIdentity, TelemetryRegion, TelemetryRegionResolution } from './types';
 
 export const TELEMETRY_DISABLE_ENV = 'KIMI_DISABLE_TELEMETRY';
 
@@ -25,6 +25,7 @@ export interface TelemetryBootstrapOptions {
   readonly regionSource?: string;
   readonly resolveRegion?: () => TelemetryRegionResolution;
   readonly getAccessToken?: () => string | null | Promise<string | null>;
+  readonly getIdentity?: () => Promise<TelemetryIdentity | null>;
   readonly onUnexpectedError?: (error: Error) => void;
   readonly endpoint?: string | (() => string | undefined);
 }
@@ -64,6 +65,7 @@ export function initializeTelemetry(options: TelemetryBootstrapOptions): void {
   const sink = new EventSink({
     transport,
     resolveRegion: options.resolveRegion,
+    getIdentity: options.getIdentity,
     context: {
       appName: options.appName,
       version: options.version,
@@ -84,5 +86,12 @@ export function initializeTelemetry(options: TelemetryBootstrapOptions): void {
   client.setSystemMetricsCollector(systemMetricsCollector);
   systemMetricsCollector.start();
 
-  if (intakeEnabled) void sink.retryDiskEvents().catch(() => {});
+  if (intakeEnabled) {
+    void sink.refreshIdentity();
+    void sink.retryDiskEvents().catch(() => {});
+  }
+}
+
+export function setTelemetryIdentity(identity: TelemetryIdentity | null): void {
+  getDefaultTelemetryClient().setIdentity(identity);
 }

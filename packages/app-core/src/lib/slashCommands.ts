@@ -19,8 +19,6 @@ export interface SlashCommand {
 
 export const SLASH_COMMANDS: SlashCommand[] = [
   { name: '/new',        desc: 'commands.new.desc', noArgs: true },
-  { name: '/clear',      desc: 'commands.clear.desc', noArgs: true },
-  { name: '/login',      desc: 'commands.login.desc', noArgs: true },
   { name: '/plan',       desc: 'commands.plan.desc' },
   { name: '/swarm',      desc: 'commands.swarm.desc' },
   { name: '/tower',      desc: 'commands.tower.desc' },
@@ -31,7 +29,6 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   { name: '/fork',       desc: 'commands.fork.desc', noArgs: true },
   { name: '/reload',     desc: 'commands.reload.desc', noArgs: true },
   { name: '/export',     desc: 'commands.export.desc', noArgs: true },
-  { name: '/status',     desc: 'commands.status.desc', noArgs: true },
 ];
 
 export const MODE_COMMANDS = {

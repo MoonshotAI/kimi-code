@@ -3,7 +3,9 @@ import { nextTick, reactive } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '@moonshot-ai/app-core/client/types';
 import { OpenSidebarBrowserUrlKey } from '@moonshot-ai/app-core/contracts';
-import { clientPinia, sessionsStore } from '@moonshot-ai/app-client/stores';
+import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
+import { checkOperationFailures, createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
+import { clientPinia, sessionsStore, warningsStore } from '@moonshot-ai/app-client/stores';
 import { noopProductTracker, setProductTracker } from '@moonshot-ai/app-client/contracts';
 import SessionRow from '../src/SessionRow.vue';
 import { cleanup, msg, render, screen, within, type Rendered } from './helpers/dom';
@@ -50,11 +52,16 @@ function follows(first: Element, second: Element): boolean {
 }
 
 beforeEach(() => {
+  initClientApi(createFakeKimiWebApi());
+  checkOperationFailures(warningsStore());
   window.localStorage.clear();
 });
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  sessionsStore().setSessions([]);
+  await nextTick();
+  resetClientApi();
   vi.useRealTimers();
   vi.restoreAllMocks();
   window.localStorage.clear();

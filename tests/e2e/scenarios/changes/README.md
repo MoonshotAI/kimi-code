@@ -14,6 +14,6 @@ Desktop 和 Web 上，用户看到的「改了什么」和磁盘上真实的改�
 ## 不在这里
 
 - 卡片超过三个文件时的收起和展开、目录名和文件名的排版、加载中的骨架：`packages/app-components/test/turnFilesSummary.test.ts`、`packages/app-components/test/chatPaneTurnFiles.test.ts`。
-- `Turn Diff` 面板怎么从文件历史拼出改动、拼不出时的提示：`packages/app-components/test/turnDiffPanel.test.ts`；按回合记录文件历史：`packages/agent-core-v2/test/features/fileHistory/fileHistory.test.ts`、`packages/kap-server/test/fileHistory.test.ts`。
+- `Turn Diff` 面板怎么从文件历史拼出改动、拼不出时的提示：`packages/app-components/test/turnDiffPanel.test.ts`；按回合记录文件历史：`packages/agent-core-v2/test/integration/conversation/file-history.test.ts`、`packages/agent-core-v2/test/features/fileHistory/fileHistory.test.ts`、`packages/kap-server/test/fileHistory.test.ts`。
 - Changes 视图的根目录切换：`packages/app-components/test/diffView.test.ts`；工作区 git 状态怎么读：`packages/agent-core-v2/test/project/projectFs/fsService.test.ts`。
 - 旧用例里的这些没有搬过来：文件名悬停时的下划线、`Open file` 打开文件标签（删掉的文件没有这个按钮）、重启后右侧面板还开着原来的标签和树形视图、树形视图按文件夹折叠、撤销确认框里的提示文字。它们是界面状态和样式，丢了不会让用户看错改动。

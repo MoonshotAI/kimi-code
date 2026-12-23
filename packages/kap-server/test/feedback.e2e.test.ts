@@ -21,7 +21,7 @@ import {
 } from '@moonshot-ai/kimi-code-account';
 import { installNetworkGuard } from '@moonshot-ai/testkit/fixtures';
 import { agent, createFakeModel, held, say, type ReplyStep } from '@moonshot-ai/testkit/model';
-import { createKimiServices, startHttpProxy, startKimiServices } from '@moonshot-ai/testkit/services';
+import { createKimiServices, serviceError, startHttpProxy, startKimiServices } from '@moonshot-ai/testkit/services';
 import { afterAll, afterEach, assert, beforeAll, beforeEach, describe, expect, it, onTestFinished, type TestContext, vi } from 'vitest';
 
 import { ErrorCode } from '../src/protocol/error-codes';
@@ -108,8 +108,12 @@ it('wires feedbackProxy and export lock counters through upload telemetry, keeps
     getManagedUserInfo: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
     listManagedWorkspaces: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
     switchManagedWorkspace: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
+    listQuotaResetCards: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
+    getQuotaResetCardEligibility: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
+    useQuotaResetCard: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
     resolveTokenProvider: () => ({ getAccessToken: async () => token }),
     getCachedAccessToken: async () => token,
+    getTelemetryIdentity: async () => null,
     getRegion: () => 'mainland-cn',
     getRegionAsync: async () => 'mainland-cn',
   };
@@ -156,27 +160,24 @@ it('wires feedbackProxy and export lock counters through upload telemetry, keeps
   }));
   onTestFinished(() => exportSpy.mockRestore());
 
-  let storageAttempts = 0;
+  kimi.failNextStorage(serviceError(503, 'busy'));
   const realFetch = globalThis.fetch;
   const seenDispatchers: unknown[] = [];
   vi.stubGlobal('fetch', (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
-    const url = String(input instanceof Request ? input.url : input);
     const { dispatcher, ...rest } = (init ?? {}) as RequestInit & { dispatcher?: unknown };
     seenDispatchers.push(dispatcher);
-    if (url.includes('/storage/')) {
-      storageAttempts += 1;
-      if (storageAttempts === 1) return Promise.resolve(new Response('busy', { status: 503 }));
-    }
     return realFetch(input, rest);
   });
 
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   onTestFinished(() => { vi.useRealTimers(); });
+  vi.mocked(timerPromisesSetTimeout).mockClear();
   const attached = server.app.inject({
     method: 'POST', url: `/api/v1/feedback/${feedbackId}/attachments/session`, headers: authHeaders(server),
     payload: { session_id: sessionId },
   });
-  await vi.waitFor(() => expect(storageAttempts).toBe(1));
+  await vi.waitFor(() => expect(timerPromisesSetTimeout).toHaveBeenCalledWith(1_000, undefined, expect.anything()));
+  expect(kimi.requests('storage')).toHaveLength(1);
   await vi.advanceTimersByTimeAsync(1_000);
   const succeeded = await attached;
 
@@ -228,8 +229,12 @@ it('fails closed without direct requests when system proxy resolution rejects', 
     getManagedUserInfo: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
     listManagedWorkspaces: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
     switchManagedWorkspace: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
+    listQuotaResetCards: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
+    getQuotaResetCardEligibility: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
+    useQuotaResetCard: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
     resolveTokenProvider: () => ({ getAccessToken: async () => token }),
     getCachedAccessToken: async () => token,
+    getTelemetryIdentity: async () => null,
     getRegion: () => 'mainland-cn',
     getRegionAsync: async () => 'mainland-cn',
   };
@@ -326,8 +331,12 @@ it.each([
       getManagedUserInfo: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
       listManagedWorkspaces: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
       switchManagedWorkspace: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
+      listQuotaResetCards: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
+      getQuotaResetCardEligibility: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
+      useQuotaResetCard: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
       resolveTokenProvider: () => ({ getAccessToken: async () => token }),
       getCachedAccessToken: async () => token,
+      getTelemetryIdentity: async () => null,
       getRegion: () => 'mainland-cn',
       getRegionAsync: async () => 'mainland-cn',
     };
@@ -455,8 +464,8 @@ type = "openai"
 base_url = "${managedBaseUrl}"
 api_key = "test-model-key"
 
-[secondary_model]
-default_model = "alternate"
+[secondary_model.models]
+alternate = ""
 `);
     const oauth: IOAuthService = {
       _serviceBrand: undefined,
@@ -472,6 +481,9 @@ default_model = "alternate"
       getManagedUserInfo: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
       listManagedWorkspaces: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
       switchManagedWorkspace: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
+      listQuotaResetCards: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
+      getQuotaResetCardEligibility: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
+      useQuotaResetCard: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
       resolveTokenProvider: () => ({
         getAccessToken: async () => {
           if (!signedIn) throw new OAuthUnauthorizedError('Not signed in.');
@@ -479,6 +491,7 @@ default_model = "alternate"
         },
       }),
       getCachedAccessToken: async () => signedIn ? token : undefined,
+      getTelemetryIdentity: async () => null,
       getRegion: () => 'mainland-cn',
       getRegionAsync: async () => 'mainland-cn',
     };
@@ -1428,14 +1441,7 @@ default_model = "alternate"
       },
     });
 
-    const realFetch = globalThis.fetch;
-    vi.stubGlobal('fetch', (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
-      const url = String(input instanceof Request ? input.url : input);
-      if (url.includes('/storage/')) {
-        return Promise.resolve(new Response('Private XML /Users/alice/private', { status: 403 }));
-      }
-      return realFetch(input, init);
-    });
+    kimi.failNextStorage(serviceError(403, 'Private XML /Users/alice/private'));
     const denied = await request('POST', path, { session_id: session.id });
     expect(denied.code).toBe(ErrorCode.INTERNAL_ERROR);
     expect(lastUploadEvent()).toMatchObject({
@@ -1547,7 +1553,7 @@ default_model = "alternate"
 
   function delegate(background = false): ReplyStep {
     return agent(
-      { description: 'Review example', prompt: 'Review the example.', run_in_background: background },
+      { description: 'Review example', prompt: 'Review the example.', model: 'alternate', run_in_background: background },
       { id: 'delegate', text: 'I will consult a helper.' },
     );
   }
@@ -1646,5 +1652,80 @@ default_model = "alternate"
       result.release();
     }
     await completedTurn(session.id, 'The helper has finished.');
+  });
+
+  it('forwards valid trimmed contact on global create and turn detail update, omits when absent, and rejects invalid or overlong values', async () => {
+    const omitted = await request<{ feedback_id: number }>('POST', '/feedback', {
+      kind: 'global',
+      source: 'user_menu',
+      category: 'bug',
+      content: 'Without contact',
+    });
+    expect(omitted.code).toBe(0);
+    expect(created().at(-1)).not.toHaveProperty('contact');
+
+    const withContact = await request<{ feedback_id: number }>('POST', '/feedback', {
+      kind: 'global',
+      source: 'user_menu',
+      category: 'suggestion',
+      content: 'With contact',
+      contact: '  user+test@example.com  ',
+    });
+    expect(withContact.code).toBe(0);
+    expect(created().at(-1)).toMatchObject({ content: 'With contact', contact: 'user+test@example.com' });
+
+    const invalidGlobal = await request('POST', '/feedback', {
+      kind: 'global',
+      source: 'user_menu',
+      category: 'bug',
+      content: 'Bad email',
+      contact: 'not-an-email',
+    });
+    expect(invalidGlobal.code).toBe(ErrorCode.VALIDATION_FAILED);
+
+    const overlongEmail = `${'a'.repeat(243)}@example.com`;
+    const tooLongGlobal = await request('POST', '/feedback', {
+      kind: 'global',
+      source: 'user_menu',
+      category: 'bug',
+      content: 'Overlong email',
+      contact: overlongEmail,
+    });
+    expect(tooLongGlobal.code).toBe(ErrorCode.VALIDATION_FAILED);
+
+    const updateOmitted = await request<{ feedback_id: number }>('PATCH', `/feedback/${withContact.data.feedback_id}`, {
+      kind: 'details',
+      reasons: ['incorrect'],
+      content: 'No contact update',
+    });
+    expect(updateOmitted.code).toBe(0);
+    expect(updates().at(-1)).not.toHaveProperty('contact');
+
+    const updateWithContact = await request<{ feedback_id: number }>('PATCH', `/feedback/${withContact.data.feedback_id}`, {
+      kind: 'details',
+      reasons: ['incorrect'],
+      content: 'With contact update',
+      contact: '  reply@example.com  ',
+    });
+    expect(updateWithContact.code).toBe(0);
+    expect(updates().at(-1)).toMatchObject({
+      feedback_id: withContact.data.feedback_id,
+      content: 'With contact update',
+      contact: 'reply@example.com',
+    });
+
+    const invalidUpdate = await request('PATCH', `/feedback/${withContact.data.feedback_id}`, {
+      kind: 'details',
+      reasons: ['incorrect'],
+      contact: 'bad-email',
+    });
+    expect(invalidUpdate.code).toBe(ErrorCode.VALIDATION_FAILED);
+
+    const tooLongUpdate = await request('PATCH', `/feedback/${withContact.data.feedback_id}`, {
+      kind: 'details',
+      reasons: ['incorrect'],
+      contact: overlongEmail,
+    });
+    expect(tooLongUpdate.code).toBe(ErrorCode.VALIDATION_FAILED);
   });
 });

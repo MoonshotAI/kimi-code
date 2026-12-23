@@ -24,12 +24,14 @@ export type { BusinessMembershipRevokedCode, ManagedOAuthFailureInfo } from './b
 export type {
   DeviceAuthorization,
   DeviceHeaders,
+  KimiTokenIdentity,
   OAuthFlowConfig,
   OAuthStorageBackend,
   TokenInfo,
   TokenInfoWire,
 } from './types';
 export { tokenFromWire, tokenToWire } from './types';
+export { isCompleteIdentity } from './token-identity';
 
 export type { TokenStorage } from './storage';
 export { FileTokenStorage } from './storage';
@@ -229,6 +231,7 @@ export type {
 } from './open-platform';
 
 export {
+  allocateProviderRegistryId,
   applyCustomRegistryEntries,
   applyCustomRegistryProvider,
   capabilitiesFromCustomEntry,
@@ -238,8 +241,15 @@ export {
   CUSTOM_REGISTRY_DEFAULT_MAX_CONTEXT,
   customRegistryReplacementKeys,
   fetchCustomRegistry,
+  findProviderRegistryId,
+  isReservedProviderId,
+  providerRegistryEnvMissingMessage,
+  providerRegistryIdOf,
   removeCustomRegistryEntries,
   removeCustomRegistryProvider,
+  resolveProviderRegistryApiKey,
+  syncProviderRegistryCredential,
+  withProviderRegistryCredential,
 } from './custom-registry';
 export type {
   CustomRegistryModelEntry,
@@ -247,8 +257,10 @@ export type {
   CustomRegistryProviderType,
   CustomRegistryRemoval,
   CustomRegistryReplacementKeys,
-  CustomRegistrySource,
+  CustomRegistryRequest,
+  CustomRegistryTarget,
   FetchCustomRegistryOptions,
+  ManagedKimiProviderRegistry,
 } from './custom-registry';
 
 export {
@@ -262,6 +274,7 @@ export type {
   ProviderCredentialReconciliation,
   ProviderCredentialUpdate,
   ProviderCredentialView,
+  ProviderRegistryCredentialView,
 } from './provider-credential';
 
 export {
@@ -286,6 +299,34 @@ export type {
   WorkspaceTarget,
 } from './managed-workspaces';
 
+export {
+  fetchManagedQuotaResetCardEligibility,
+  fetchManagedQuotaResetCards,
+  fetchManagedQuotaResetCardUse,
+  kimiCodeQuotaResetCardEligibilityUrl,
+  kimiCodeQuotaResetCardsUrl,
+  kimiCodeQuotaResetCardUseUrl,
+  parseQuotaResetCard,
+  parseQuotaResetCardEligibilityPayload,
+  parseQuotaResetCardsPayload,
+  parseQuotaResetCardUsePayload,
+  resolveQuotaResetCardsBaseUrl,
+} from './managed-quota-reset-cards';
+export type {
+  ManagedQuotaResetCardEligibilityResult,
+  ManagedQuotaResetCardsError,
+  ManagedQuotaResetCardsResult,
+  ManagedQuotaResetCardUseResult,
+  QuotaResetCard,
+  QuotaResetCardEligibility,
+  QuotaResetCardsFetchOptions,
+  QuotaResetCardsPage,
+  QuotaResetCardsQuery,
+  QuotaResetCardStatus,
+  QuotaResetCardUseOutcome,
+  QuotaResetIneligibleReason,
+} from './managed-quota-reset-cards';
+
 export { KimiOAuthToolkit, resolveKimiTokenStorageName } from './toolkit';
 export type {
   AuthManagedUsageResult,
@@ -296,6 +337,8 @@ export type {
   KimiOAuthLoginOptions,
   KimiOAuthLoginResult,
   KimiOAuthLogoutResult,
+  KimiOAuthQuotaResetCardsListOptions,
+  KimiOAuthQuotaResetCardsOptions,
   KimiOAuthTokenRef,
   KimiOAuthToolkitOptions,
   KimiOAuthWorkspaceOptions,
@@ -313,3 +356,13 @@ export type {
 
 export type { OAuthTokenTransactionOptions } from './oauth-token-transaction';
 export { OAuthTokenTransaction } from './oauth-token-transaction';
+
+export {
+  CLIENT_CONFIGS_PATH,
+  RESOURCE_CONFIGS_PATH,
+  ClientConfigClient,
+} from './client-configs';
+export type {
+  ClientConfigEnvironment,
+  ClientConfigFetchOptions,
+} from './client-configs';

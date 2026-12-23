@@ -137,9 +137,9 @@ describe('session-store', () => {
   });
 
   it.each([
-    '{"type":"metadata","created_at":1}\n',
-    '{"type":"metadata","protocol_version":"1.5","created_at":{}}\n',
-  ])('marks a session broken_main_wire when metadata is malformed', async (wire) => {
+    ['missing protocol_version', '{"type":"metadata","created_at":1}\n'],
+    ['invalid created_at', '{"type":"metadata","protocol_version":"1.5","created_at":{}}\n'],
+  ])('marks a session broken_main_wire for metadata with %s', async (_reason, wire) => {
     const { home, sessionDir, cleanup: c } = await buildSessionFixture('sample-main');
     cleanup = c;
     const { writeFile } = await import('node:fs/promises');

@@ -38,6 +38,7 @@ export const NO_VITEST = [
 ];
 
 export const UNDECLARED_READS = [
+  { from: /^tests\/scenarios\/support\/perf-stats\.ts$/, tests: 'apps/desktop/tests/perf/interaction/compare.test.ts' },
   { from: /^(?:packages\/|apps\/desktop\/src\/)/, tests: 'packages/app-core/test/shortcutKeySources.test.ts' },
   { from: /^tests\/scenarios\/recordings\//, tests: 'packages/app-core/test/replay/' },
   { from: /^tests\/scenarios\/capabilities\//, tests: 'packages/acp-server/test/kap-parity.test.ts' },

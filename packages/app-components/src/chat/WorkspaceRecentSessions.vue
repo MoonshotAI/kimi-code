@@ -3,12 +3,14 @@ import { useI18n } from 'vue-i18n';
 import { Icon, Tooltip } from '@moonshot-ai/app-ui';
 import type { Session } from '@moonshot-ai/app-core/client/types';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
+import { useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 
 defineProps<{
   sessions: Session[];
 }>();
 
 const client = useKimiWebClient();
+const { activeWorkspaceId } = useWorkspaceViews();
 
 const { t } = useI18n();
 
@@ -17,7 +19,7 @@ function selectSession(id: string): void {
 }
 
 function openSessionAdmin(): void {
-  client.openSessionAdmin(client.activeWorkspaceId.value ?? undefined);
+  client.openSessionAdmin(activeWorkspaceId.value ?? undefined);
 }
 </script>
 
