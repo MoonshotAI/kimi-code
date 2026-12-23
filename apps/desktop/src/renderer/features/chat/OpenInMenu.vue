@@ -161,31 +161,33 @@ async function copyPath(): Promise<void> {
       </button>
     </Tooltip>
 
-    <Transition name="ui-menu-fade">
-      <Menu
-        v-if="menuOpen"
-        ref="menuRef"
-        class="ui-menu-floating open-in-menu"
-        :style="menuStyle"
-        @click.stop
-      >
-        <MenuItem
-          v-for="target in visibleTargets"
-          :key="target.id"
-          :active="target.id === quickTargetId"
-          @click="handleOpenTarget(target.id)"
+    <Teleport to="body">
+      <Transition name="ui-menu-fade">
+        <Menu
+          v-if="menuOpen"
+          ref="menuRef"
+          class="ui-menu-floating open-in-menu"
+          :style="menuStyle"
+          @click.stop
         >
-          <img v-if="openInService?.icon(target.id)" class="om-icon" :src="openInService?.icon(target.id)" alt="" />
-          <Icon v-else name="external-link" size="sm" />
-          <span class="om-label">{{ target.label }}</span>
-        </MenuItem>
-        <MenuItem separator />
-        <MenuItem @click="copyPath">
-          <Icon :name="copiedPath ? 'check' : 'copy'" size="sm" />
-          {{ copiedPath ? t('header.copied') : t('header.copyPath') }}
-        </MenuItem>
-      </Menu>
-    </Transition>
+          <MenuItem
+            v-for="target in visibleTargets"
+            :key="target.id"
+            :active="target.id === quickTargetId"
+            @click="handleOpenTarget(target.id)"
+          >
+            <img v-if="openInService?.icon(target.id)" class="om-icon" :src="openInService?.icon(target.id)" alt="" />
+            <Icon v-else name="external-link" size="sm" />
+            <span class="om-label">{{ target.label }}</span>
+          </MenuItem>
+          <MenuItem separator />
+          <MenuItem @click="copyPath">
+            <Icon :name="copiedPath ? 'check' : 'copy'" size="sm" />
+            {{ copiedPath ? t('header.copied') : t('header.copyPath') }}
+          </MenuItem>
+        </Menu>
+      </Transition>
+    </Teleport>
   </div>
 </template>
 
@@ -202,7 +204,9 @@ async function copyPath(): Promise<void> {
   overflow: hidden;
 }
 .open-in,
-.open-in * {
+.open-in *,
+.open-in-menu,
+.open-in-menu * {
   -webkit-app-region: no-drag;
 }
 .open-in-main,
