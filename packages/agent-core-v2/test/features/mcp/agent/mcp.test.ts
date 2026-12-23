@@ -43,7 +43,6 @@ import { IAgentToolDedupeService } from '#/agent/toolDedupe/toolDedupe';
 import { IAgentExternalHooksService } from '#/features/externalHooks/agent/agentExternalHooks';
 import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import { memoryOutputStore } from '@moonshot-ai/core/tool/output-store';
-import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -55,7 +54,6 @@ import { stubConfigService } from '../../../app/config/stubs';
 import { mcpServices, openTestAgent, type TestAgentContext } from '../../../harness';
 import { recordingTelemetry, type TelemetryRecord } from '../../../app/telemetry/stubs';
 import { stubLoopWithHooks } from '../../../agent/loop/stubs';
-import { stubToolResultTruncationService } from '../../../agent/toolResultTruncation/stubs';
 import {
   recordingWireLog,
   registerTestAgentWire,
@@ -280,7 +278,6 @@ describe('AgentMcpService', () => {
     ix.stub(IAgentExternalHooksService, {});
     ix.set(IAgentToolResultPipelineService, new SyncDescriptor(AgentToolResultPipelineService));
     ix.stub(IAgentTaskOutputService, { open: memoryOutputStore().open } as unknown as IAgentTaskOutputService);
-    ix.stub(IAgentToolResultTruncationService, stubToolResultTruncationService());
     ix.stub(IAgentLoopService, stubLoopWithHooks());
     ix.stub(IConfigService, stubConfigService());
     ix.stub(IImageLimitsService, stubImageLimits());

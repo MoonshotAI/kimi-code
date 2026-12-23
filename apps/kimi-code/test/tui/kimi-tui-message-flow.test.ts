@@ -31,6 +31,7 @@ import { checkReportedFailures, useKimiServices } from '@moonshot-ai/testkit/vit
 import chalk from 'chalk';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
+import type { CustomEditor } from '#/tui/components/editor/custom-editor';
 import { ApprovalPanelComponent } from '#/tui/components/dialogs/approval-panel';
 import {
   isExperimentalFlagEnabled,
@@ -167,7 +168,7 @@ async function stubModelSwitchConfirmRule(sessionType: 'old' | 'new'): Promise<(
 
 interface MessageDriver {
   showError: KimiTUI['showError'];
-  state: TUIState;
+  state: TUIState & { editor: CustomEditor };
   btwPanelController: KimiTUI['btwPanelController'];
   surveyController: SurveyController;
   streamingUI: StreamingUIController;
@@ -466,6 +467,7 @@ async function makeDriver(
   vi.spyOn(driver.state.ui, 'requestRender').mockImplementation(() => {});
   vi.spyOn(driver.state.terminal, 'setProgress').mockImplementation(() => {});
   driver.persistInputHistory = vi.fn(async () => {});
+  shownScreens.push(driver.state.ui);
   await driver.init();
   if (startupInput === undefined) {
     await driver.setSession(session);
@@ -604,6 +606,7 @@ function countOccurrences(haystack: string, needle: string): number {
 }
 
 const tempDirs: string[] = [];
+const shownScreens: TUIState['ui'][] = [];
 
 const childRecordEnvironmentKeys = [
   'TMUX',
@@ -641,6 +644,7 @@ function emitTurn(driver: MessageDriver, turnId: number, between?: () => void): 
 }
 
 afterEach(async () => {
+  for (const ui of shownScreens.splice(0)) ui.stop();
   resetCapabilitiesCache();
   resetModelSwitchConfirmConfigCache();
   resetEffortSwitchConfigCache();
@@ -3733,6 +3737,28 @@ command = "vim"
     );
     expect(harness.track).toHaveBeenCalledWith('input_command', { command: 'yolo' });
     expect(harness.track).not.toHaveBeenCalledWith('yolo_toggle', expect.anything());
+  });
+
+  it('keeps showing the old permission mode when the session refuses the new one', async () => {
+    const session = makeSession({
+      setPermission: vi.fn(async () => {
+        throw new Error('the session is closing');
+      }),
+    });
+    const { driver } = await makeDriver(session);
+
+    driver.handleUserInput('/yolo');
+    await vi.waitFor(() => {
+      expect(driver.state.editorContainer.children[0]).toBeInstanceOf(PermissionSelectorComponent);
+    });
+    (driver.state.editorContainer.children[0] as PermissionSelectorComponent).handleInput('\r');
+
+    await vi.waitFor(() => {
+      expect(stripSgr(renderTranscript(driver))).toContain('Failed to set permission mode: the session is closing');
+    });
+    expect(session.setPermission).toHaveBeenCalledWith('yolo');
+    expect(driver.state.appState.permissionMode).toBe('manual');
+    expect(stripSgr(renderTranscript(driver))).not.toContain('Permission mode: YOLO');
   });
 
   it('hydrates MCP server status after subscribing to session events', async () => {
@@ -15503,6 +15529,49 @@ max_context_size = 262144
     });
     expect(setConfig).not.toHaveBeenCalled();
     expect(session.setThinking).not.toHaveBeenCalled();
+  });
+
+  it('applies /effort to the session only on Alt+S without persisting', async () => {
+    const session = makeSession();
+    const setConfig = vi.fn(async () => ({ providers: {} }));
+    const { driver } = await makeDriver(session, {
+      getConfig: vi.fn(async () => ({
+        models: {
+          k2: {
+            provider: 'managed:kimi-code',
+            model: 'kimi-k2',
+            maxContextSize: 100,
+            displayName: 'Kimi K2',
+            capabilities: ['thinking'],
+            supportEfforts: ['low', 'high', 'max'],
+            defaultEffort: 'high',
+          },
+        },
+        defaultModel: 'k2',
+        thinking: { enabled: true, effort: 'low' },
+      })),
+      setConfig,
+    });
+
+    driver.handleUserInput('/effort high');
+    await vi.waitFor(() => {
+      expect(setConfig).toHaveBeenCalledOnce();
+    });
+    setConfig.mockClear();
+    driver.handleUserInput('/effort');
+    await vi.waitFor(() => {
+      expect(driver.state.editorContainer.children[0]).toBeInstanceOf(EffortSelectorComponent);
+    });
+    const picker = driver.state.editorContainer.children[0] as EffortSelectorComponent;
+    picker.handleInput(`${ESC}[C`);
+    picker.handleInput(`${ESC}s`);
+
+    await vi.waitFor(() => {
+      expect(stripSgr(renderTranscript(driver))).toContain('Thinking set to max for this session only.');
+    });
+    expect(session.setThinking).toHaveBeenLastCalledWith('max');
+    expect(driver.state.appState.thinkingEffort).toBe('max');
+    expect(setConfig).not.toHaveBeenCalled();
   });
 
   it('persists the effort together with the model when a switch keeps the same effort', async () => {

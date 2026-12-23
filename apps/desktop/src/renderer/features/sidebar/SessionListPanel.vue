@@ -1086,15 +1086,17 @@ defineExpose({
       @edit="(ws) => emit('editWorkspace', ws)"
       @remove="deleteWs"
     />
-    <WorkspaceHoverCard
-      v-if="hoverWorkspace"
-      :workspace="hoverWorkspace"
-      :style="hoverCardStyle"
-      :can-open="props.canOpenWorkspaceDirectory"
-      @open-directory="(path) => emit('openWorkspaceDirectory', path)"
-      @mouseenter="cancelWorkspaceHoverClose"
-      @mouseleave="scheduleWorkspaceHoverClose"
-    />
+    <Teleport to="body">
+      <WorkspaceHoverCard
+        v-if="hoverWorkspace"
+        :workspace="hoverWorkspace"
+        :style="hoverCardStyle"
+        :can-open="props.canOpenWorkspaceDirectory"
+        @open-directory="(path) => emit('openWorkspaceDirectory', path)"
+        @mouseenter="cancelWorkspaceHoverClose"
+        @mouseleave="scheduleWorkspaceHoverClose"
+      />
+    </Teleport>
     <Transition name="ui-menu-pop">
       <Menu
         v-if="viewMenuOpen"

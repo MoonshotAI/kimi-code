@@ -1,13 +1,17 @@
+import { globSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable, type Writable } from 'node:stream';
 
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { rgPath } from '@vscode/ripgrep';
+import * as fc from 'fast-check';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { ensureRgPath, type RgProbe } from '#/os/backends/node-local/tools/rgLocator';
+import { ensureRgPath } from '#/os/backends/node-local/tools/rgLocator';
 import { type PathClass } from '#/tool/path-access';
 import {
+  prepareNativeTool,
   runNativeTool,
   type NativeToolRunResult,
 } from '../../../../tools/fixtures/execute-tool';
@@ -113,28 +117,6 @@ function createEnvironment(
     { fs, host: environment, process },
   );
   return stubAgentEnvironment(backend);
-}
-
-function createRealRgProbe(processService: IHostProcessService): RgProbe {
-  return {
-    exec: async (args) => {
-      const [command, ...rest] = args;
-      if (command === undefined) return { exitCode: -1 };
-      const proc = await processService.spawn(command, rest);
-      try {
-        proc.stdin.end();
-      } catch {
-      }
-      proc.stdout.resume();
-      proc.stderr.resume();
-      const exitCode = await proc.wait();
-      try {
-        void proc.dispose();
-      } catch {
-      }
-      return { exitCode };
-    },
-  };
 }
 
 function withCwdOf(exec: ReturnType<typeof vi.fn>): { toHaveBeenCalledWith: (dir: string) => void; toHaveBeenCalled: () => void; not: { toHaveBeenCalled: () => void; toHaveBeenCalledWith: (dir: string) => void } } {
@@ -537,6 +519,25 @@ describe('GlobTool', () => {
     expect(result.output).toContain('src/a.ts');
     expect(result.output).not.toContain('.env');
     expect(result.output).toContain('Filtered 1 sensitive file');
+  });
+
+  it('says that only sensitive files matched instead of claiming that nothing did', async () => {
+    const exec = execReturning('/workspace/.env\n/workspace/app/.env.production\n');
+    const { tool } = makeTool(workspace, { exec });
+
+    const result = await execute(tool, { pattern: '**/.env*' });
+
+    expect(result.output).toBe('No non-sensitive matches found (2 sensitive file(s) filtered).');
+  });
+
+  it('applies a permission rule to the pattern that the model searches for', async () => {
+    const { tool } = makeTool(workspace);
+    const preparation = await prepareNativeTool(tool, { pattern: 'src/**/*.ts' });
+    if (preparation === undefined) throw new TypeError('expected runnable preparation');
+
+    expect(preparation.prepared.matchesRule?.('src/**')).toBe(true);
+    expect(preparation.prepared.matchesRule?.('docs/**')).toBe(false);
+    expect(preparation.prepared.matchesRule?.('!src/**')).toBe(false);
   });
 
   it('surfaces the raw spawn error when rg cannot be spawned', async () => {
@@ -948,25 +949,9 @@ describe('GlobTool integration (real ripgrep)', () => {
   let realProcessService: IHostProcessService;
   let realFs: IHostFileSystem;
   let tool: GlobTool;
-  let runRealRg = false;
 
-  beforeAll(async () => {
-    try {
-      const actual = await vi.importActual<typeof import('#/os/backends/node-local/tools/rgLocator')>(
-        '#/os/backends/node-local/tools/rgLocator',
-      );
-      const probeProcessService = new HostProcessService();
-      const resolution = await actual.ensureRgPath(createRealRgProbe(probeProcessService), {
-        allowCachedFallback: false,
-      });
-      vi.mocked(ensureRgPath).mockResolvedValue(resolution);
-      runRealRg = true;
-    } catch {
-    }
-  });
-
-  beforeEach(async (testCtx) => {
-    if (!runRealRg) testCtx.skip();
+  beforeEach(async () => {
+    vi.mocked(ensureRgPath).mockResolvedValue({ path: rgPath, source: 'system-path' });
     tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'glob-rg-'));
     const info = await probeHostEnvironmentFromNode();
     realEnv = {
@@ -1095,6 +1080,29 @@ describe('GlobTool integration (real ripgrep)', () => {
       expect(toolContentString(result), pattern).toBe(expected.length === 0 ? 'No matches found' : expected.join('\n'));
     }
   });
+
+  it('finds the same files as the file system for every way of writing a pattern', async () => {
+    const files = ['a.ts', 'b.tsx', 'index.ts', 'readme.md', 'src/a.ts', 'src/a.test.ts', 'src/ui/b.tsx', 'src/ui/index.ts', 'docs/a b/a.ts', 'docs/readme.md', 'nested/src/a.ts', 'nested/src/ui/b.tsx'];
+    for (const [index, file] of files.entries()) await touch(file, new Date(1_700_000_000_000 - index * 1000));
+    const segment = fc.constantFrom('src', 'docs', 'ui', 'a b', 'nested', '*', '**', '*.ts', '*.{ts,tsx}', '{src,docs}', '[ab].ts', '?.ts', '*.test.*', 's*', 'index.ts');
+    const relativePattern = fc.array(segment, { minLength: 1, maxLength: 3 }).map((segments) => segments.join('/'));
+    const searchIn = fc.constantFrom(undefined, 'src');
+    await fc.assert(
+      fc.asyncProperty(relativePattern, searchIn, async (pattern, folder) => {
+        const root = folder === undefined ? tmpDir! : path.join(tmpDir!, folder);
+        const existing = new Set(globSync(pattern, { cwd: root }).map((file) => file.replaceAll('\\', '/')));
+        const expected = files
+          .filter((file) => folder === undefined || file.startsWith(`${folder}/`))
+          .map((file) => (folder === undefined ? file : file.slice(folder.length + 1)))
+          .filter((file) => existing.has(file));
+        for (const spelling of [`./${pattern}`, `/${pattern}`, `${root.replaceAll('\\', '/')}/${pattern}`]) {
+          const result = await execute(tool, { pattern: spelling, path: root });
+          expect(toolContentString(result), spelling).toBe(expected.length === 0 ? 'No matches found' : expected.join('\n'));
+        }
+      }),
+      { seed: 6110, numRuns: 40 },
+    );
+  }, 60_000);
 
   it('reads a pattern that repeats the absolute root as absolute even when a subdirectory has the same path', async () => {
     const root = tmpDir!.replaceAll('\\', '/');

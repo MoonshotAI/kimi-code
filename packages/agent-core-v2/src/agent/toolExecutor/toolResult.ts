@@ -27,7 +27,6 @@ export interface AgentToolResultData {
   readonly note?: string | undefined;
   readonly brief?: string | undefined;
   readonly spill?: ToolResultSpill | undefined;
-  readonly spillExempt?: true | undefined;
   readonly stopTurn?: boolean | undefined;
   readonly stopTurnReason?: string | undefined;
 }
@@ -254,7 +253,6 @@ export function toolResultDataOf(
     ...(note === undefined ? {} : { note }),
     ...(typeof brief === 'string' ? { brief } : {}),
     ...(typeof spill === 'object' && spill !== null ? { spill: spill as ToolResultSpill } : {}),
-    ...(fields['spillExempt'] === true ? { spillExempt: true as const } : {}),
     ...(typeof truncated === 'boolean' ? { truncated } : {}),
   };
   if (context.result.outcome.type !== 'success' || explicitIsError === true) {
@@ -269,7 +267,6 @@ export function openFieldsFromResultData(data: AgentToolResultData): AgentToolRe
     ...(typeof data.brief === 'string' ? { brief: data.brief } : {}),
     ...(data.isError === undefined ? {} : { isError: data.isError }),
     ...(data.spill === undefined ? {} : { spill: data.spill }),
-    ...(data.spillExempt === true ? { spillExempt: true as const } : {}),
     ...(data.truncated === undefined ? {} : { truncated: data.truncated }),
   };
 }

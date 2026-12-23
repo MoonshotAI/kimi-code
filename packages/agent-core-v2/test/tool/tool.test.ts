@@ -3924,7 +3924,14 @@ describe('Agent tool execution contract', () => {
     expect(result.output).toContain('retains its prior context');
   });
 
-  it('honours the configured subagent timeout over the default', async () => {
+  it.each([
+    [1000, '1 second'],
+    [90_000, '90 seconds'],
+    [60_000, '1 minute'],
+    [30 * 60_000, '30 minutes'],
+    [3_600_000, '1 hour'],
+    [1500, '1500 ms'],
+  ])('honours the configured subagent timeout of %d ms over the default', async (timeoutMs, described) => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const lifecycle = createAgentLifecycleStub({
       createAgentIds: ['agent-child'],
@@ -3940,7 +3947,7 @@ describe('Agent tool execution contract', () => {
         }),
     });
     const context = await createAgentToolContext(lifecycle, {
-      initialConfig: { subagent: { timeoutMs: 1000 } },
+      initialConfig: { subagent: { timeoutMs } },
     });
 
     const resultPromise = executeAgentTool(context, {
@@ -3950,11 +3957,11 @@ describe('Agent tool execution contract', () => {
     await vi.waitFor(() => {
       expect(context.get(IAgentTaskService).list(false)).toHaveLength(1);
     });
-    await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(timeoutMs);
     const result = await resultPromise;
 
     expect(result).toMatchObject({ isError: true });
-    expect(result.output).toContain('subagent error: Agent timed out after 1 second.');
+    expect(result.output).toContain(`subagent error: Agent timed out after ${described}.`);
   });
   it('assigns an agent-prefixed id from the real AgentTool handler', async () => {
     const lifecycle = createAgentLifecycleStub({ createAgentIds: ['agent-child'] });
@@ -5678,7 +5685,7 @@ describe('Agent tools', () => {
 
       const outputPath = renderedOutputPath(toolMessage);
       expect(outputPath).toContain(
-        slashPathOf(join(homeDir, 'sessions/test-workspace/test-session/agents/main/tool-results/Lookup-call_lookup-')),
+        slashPathOf(join(homeDir, 'sessions/test-workspace/test-session/agents/main/tasks/lookup-result-')),
       );
       expect(readFileSync(outputPath, 'utf8')).toBe(fullOutput);
     });

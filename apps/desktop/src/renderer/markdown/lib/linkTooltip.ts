@@ -2,6 +2,7 @@
 import { effectScope, watch } from 'vue';
 import { anyMenuOpen, isImeKeyEvent, isSyntheticPointerMove, openDialogCount, openSheetCount } from '../../ui';
 import { lastPointerPosition } from '../../core/lib';
+import { registerTooltipSurface } from '../../core/composables/tooltipStack';
 import { isPointInTooltipHoverRegion } from '../../editor/transcript';
 import { iconSvg } from '../../ui/icons/icons';
 import { linkUrlParts } from './linkUrl';
@@ -223,6 +224,7 @@ function reveal(el: HTMLAnchorElement): void {
   bubble.classList.add(VISIBLE_CLASS);
   position();
   visible = true;
+  releaseTooltipSurface ??= registerTooltipSurface();
 }
 
 function show(el: HTMLAnchorElement): void {
@@ -247,9 +249,13 @@ function clearHideTimer(): void {
   hideTimer = undefined;
 }
 
+let releaseTooltipSurface: (() => void) | null = null;
+
 function hide(): void {
   clearShowTimer();
   clearHideTimer();
+  releaseTooltipSurface?.();
+  releaseTooltipSurface = null;
   anchor?.removeAttribute('aria-describedby');
   anchor = null;
   hoverOwner = null;

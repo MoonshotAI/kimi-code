@@ -5014,6 +5014,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
 
   async dragPinnedSession(title: string, place: 'above' | 'below', other: string): Promise<void> {
     const verb = 'dragPinnedSession()';
+    await this.titledRows(title);
     const order = await this.pinnedTitles();
     if (!order.includes(title) || !order.includes(other)) throw new Error(`${verb} needs both sessions pinned, but the Pinned section lists ${JSON.stringify(order)}.\n${await this.describe()}`);
     const row = (wanted: string) => this.pinnedRows().filter({ has: this.page.locator(SESSION_TITLE).getByText(wanted, { exact: true }) });
