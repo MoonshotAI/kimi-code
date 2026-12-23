@@ -113,6 +113,21 @@ describe('startSupervisedEngine', () => {
     expect(engine.port).toBe(address.port);
   });
 
+  it('gives up and reports the exit as final when the engine cannot be started again', async () => {
+    const harness = supervisor();
+    const engine = await startSupervisedEngine(harness.deps);
+    const failure = new Promise<Error>((resolve) => engine.onDidFail(resolve));
+    harness.start.mockRejectedValueOnce(new Error('listen EADDRINUSE')).mockRejectedValueOnce(new Error('timed out after 60000 ms'));
+
+    harness.engines[0]!.crash('oom', 134);
+
+    await expect(failure).resolves.toMatchObject({ message: 'timed out after 60000 ms' });
+    expect(harness.reportExit.mock.calls.map(([event]) => event)).toEqual([
+      { reason: 'oom', exit_code: 134, uptime_ms: 0, restart_count: 0, will_restart: true },
+      { reason: 'oom', exit_code: 134, uptime_ms: 0, restart_count: 0, will_restart: false },
+    ]);
+  });
+
   it(`gives up after ${ENGINE_MAX_RESTARTS} restarts in a row and reports why`, async () => {
     const harness = supervisor();
     const engine = await startSupervisedEngine(harness.deps);

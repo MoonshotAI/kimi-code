@@ -79,14 +79,15 @@ export async function startSupervisedEngine(deps: EngineSupervisorDeps): Promise
     if (uptime >= ENGINE_STABLE_UPTIME_MS) restarts = 0;
     const willRestart = restarts < ENGINE_MAX_RESTARTS;
     deps.log.error(`[kimi-desktop] engine process exited unexpectedly: reason=${exit.reason} code=${exit.code} uptime=${uptime}ms; ${willRestart ? `restarting (${restarts + 1}/${ENGINE_MAX_RESTARTS})` : `giving up after ${restarts} restarts`}`);
-    deps.reportExit({
+    const exitEvent: EngineProcessExitEvent = {
       reason: exit.reason,
       exit_code: exit.code,
       uptime_ms: uptime,
       restart_count: restarts,
       will_restart: willRestart,
       ...(workingSet === undefined ? {} : { working_set_bytes: workingSet }),
-    });
+    };
+    deps.reportExit(exitEvent);
     if (!willRestart) {
       failed.fire(new Error(`The Kimi Code engine stopped unexpectedly ${restarts + 1} times in a row (last reason: ${exit.reason}).`));
       return;
@@ -100,6 +101,8 @@ export async function startSupervisedEngine(deps: EngineSupervisorDeps): Promise
         return deps.start({ port: 0, keptBrowserSessions: kept });
       });
     } catch (error) {
+      deps.log.error(`[kimi-desktop] engine could not be started again: ${error instanceof Error ? error.message : String(error)}`);
+      deps.reportExit({ ...exitEvent, will_restart: false });
       failed.fire(error instanceof Error ? error : new Error(String(error)));
       return;
     }
