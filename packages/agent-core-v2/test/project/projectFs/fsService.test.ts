@@ -3374,7 +3374,7 @@ describe('WorkspaceFsService.grep', () => {
       { path: 'src/b.txt', matches: [{ line: 1, col: 1, text: 'hello gamma', before: [], after: [] }] },
     ]);
     expect(calls.map((args) => args.slice(1))).toEqual(backend !== 'ripgrep' ? [] : [
-      ['--json', '--context', '1', '--fixed-strings', '--no-ignore', '--glob', 'src/**', '--glob', '!**/*.test.txt', '--max-count', '50', 'hello', '.'],
+      ['--no-config', '--json', '--context', '1', '--fixed-strings', '--no-ignore', '--glob', 'src/**', '--glob', '!**/*.test.txt', '--max-count', '50', 'hello', '.'],
     ]);
   });
 
