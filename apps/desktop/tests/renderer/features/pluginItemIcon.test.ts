@@ -3,7 +3,7 @@ import { createApp, h, nextTick } from 'vue';
 import { afterEach, describe, expect, it } from 'vitest';
 import ItemIcon from '../../../src/renderer/features/plugins/ItemIcon.vue';
 import { IconResolverKey } from '../../../src/renderer/ui/iconResolver';
-import { getIcon } from '../../../src/renderer/ui/icons/icons';
+import { getIcon, type IconName } from '../../../src/renderer/ui/icons/icons';
 
 describe('ItemIcon', () => {
   let host: HTMLElement | undefined;
@@ -22,7 +22,7 @@ describe('ItemIcon', () => {
     app = createApp({
       render: () => h(ItemIcon, { src }),
     });
-    app.provide(IconResolverKey, getIcon);
+    app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
     app.mount(host);
     await nextTick();
     return host;
