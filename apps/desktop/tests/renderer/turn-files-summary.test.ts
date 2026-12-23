@@ -2,7 +2,7 @@ import { defineComponent, h, provide } from 'vue';
 import { renderToString } from 'vue/server-renderer';
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('@moonshot-ai/app-markdown', async () => {
+vi.mock('../../src/renderer/markdown', async () => {
   const vue = await import('vue');
   return {
     Markdown: vue.defineComponent({ name: 'Markdown', setup: () => () => vue.h('div') }),
@@ -14,10 +14,10 @@ vi.mock('vue-i18n', async (importActual) => {
   return { ...actual, useI18n: () => ({ t: (key: string) => key }) };
 });
 
-import { panelApiKey } from '@moonshot-ai/app-client/panel';
-import { ChatPane } from '@moonshot-ai/app-components';
-import { TurnFilesSummary } from '@moonshot-ai/app-components';
-import type { TurnFileChange } from '@moonshot-ai/app-components';
+import { panelApiKey } from '../../src/renderer/client/panel';
+import { ChatPane } from '../../src/renderer/features';
+import { TurnFilesSummary } from '../../src/renderer/features';
+import type { TurnFileChange } from '../../src/renderer/features';
 
 const editChange: TurnFileChange = {
   path: '/repo/src/a.ts',

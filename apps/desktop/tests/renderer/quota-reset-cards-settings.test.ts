@@ -8,10 +8,10 @@ import {
   resetKimiClientDeps,
   setKimiClientDeps,
   startKimiClient,
-} from '@moonshot-ai/app-client/client';
-import { AppToasts } from '@moonshot-ai/app-components';
-import { authStore, clientPinia } from '@moonshot-ai/app-client/stores';
-import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
+} from '../../src/renderer/client/client';
+import { AppToasts } from '../../src/renderer/features';
+import { authStore, clientPinia } from '../../src/renderer/client/stores';
+import { createFakeKimiWebApi } from '../../src/renderer/client/testing';
 import type {
   KimiWebApi,
   ManagedQuotaResult,
@@ -21,7 +21,7 @@ import type {
   QuotaResetCardUseResult,
 } from '../../src/renderer/api/types';
 
-vi.mock('@moonshot-ai/app-markdown', () => ({
+vi.mock('../../src/renderer/markdown', () => ({
   Markdown: defineComponent({ render: () => h('div') }),
   HistoryImageCacheKey: Symbol('HistoryImageCache'),
   createHistoryImageCache: () => ({}),
@@ -82,9 +82,9 @@ interface MountOptions {
 async function mountAccountSettings(options: MountOptions = {}): Promise<{
   onFetchUsage: ReturnType<typeof vi.fn<() => Promise<ManagedQuotaResult>>>;
 }> {
-  const { IconResolverKey } = await import('@moonshot-ai/app-ui');
-  const { KimiI18nKey } = await import('@moonshot-ai/app-i18n');
-  const { default: i18n } = await import('../../src/renderer/i18n');
+  const { IconResolverKey } = await import('../../src/renderer/ui');
+  const { KimiI18nKey } = await import('../../src/renderer/i18n');
+  const { default: i18n } = await import('../../src/renderer/locale');
   const { default: SettingsDialog } = await import(
     '../../src/renderer/components/settings/SettingsDialog.vue'
   );

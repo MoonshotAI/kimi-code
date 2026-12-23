@@ -16,6 +16,7 @@ import {
 import {
   BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
   createKimiHarness,
+  DEFAULT_INIT_PROMPT,
   ErrorCodes,
   KimiError,
   type ApprovalRequest,
@@ -84,6 +85,8 @@ import { ModelSelectorComponent } from '#/tui/components/dialogs/model-selector'
 import { ModelSwitchConfirmDialogComponent } from '#/tui/components/dialogs/model-switch-confirm-dialog';
 import { TabbedModelSelectorComponent } from '#/tui/components/dialogs/tabbed-model-selector';
 import { PermissionSelectorComponent } from '#/tui/components/dialogs/permission-selector';
+import { ProviderManagerComponent } from '#/tui/components/dialogs/provider-manager';
+import { SettingsSelectorComponent } from '#/tui/components/dialogs/settings-selector';
 import { UndoSelectorComponent } from '#/tui/components/dialogs/undo-selector';
 import {
   PluginInstallTrustConfirmComponent,
@@ -2789,6 +2792,9 @@ describe('KimiTUI message flow', () => {
 
     driver.handleUserInput('/settings');
 
+    await vi.waitFor(() => {
+      expect(driver.state.editorContainer.children[0]).toBeInstanceOf(SettingsSelectorComponent);
+    });
     expect(harness.createSession).not.toHaveBeenCalled();
     expect(driver.state.appState.sessionId).toBe('');
   });
@@ -3727,6 +3733,28 @@ command = "vim"
     );
     expect(harness.track).toHaveBeenCalledWith('input_command', { command: 'yolo' });
     expect(harness.track).not.toHaveBeenCalledWith('yolo_toggle', expect.anything());
+  });
+
+  it('keeps showing the old permission mode when the session refuses the new one', async () => {
+    const session = makeSession({
+      setPermission: vi.fn(async () => {
+        throw new Error('the session is closing');
+      }),
+    });
+    const { driver } = await makeDriver(session);
+
+    driver.handleUserInput('/yolo');
+    await vi.waitFor(() => {
+      expect(driver.state.editorContainer.children[0]).toBeInstanceOf(PermissionSelectorComponent);
+    });
+    (driver.state.editorContainer.children[0] as PermissionSelectorComponent).handleInput('\r');
+
+    await vi.waitFor(() => {
+      expect(stripSgr(renderTranscript(driver))).toContain('Failed to set permission mode: the session is closing');
+    });
+    expect(session.setPermission).toHaveBeenCalledWith('yolo');
+    expect(driver.state.appState.permissionMode).toBe('manual');
+    expect(stripSgr(renderTranscript(driver))).not.toContain('Permission mode: YOLO');
   });
 
   it('hydrates MCP server status after subscribing to session events', async () => {
@@ -11463,86 +11491,69 @@ max_context_size = 262144
     expect(driver.state.transcriptContainer.render(120).join('\n')).toContain('LLM not set');
   });
 
-  it('dispatches /init to the active session and clears busy state after completion', async () => {
-    let resolveInit: (() => void) | undefined;
-    const session = makeSession({
-      init: vi.fn(
-        () =>
-          new Promise<void>((resolve) => {
-            resolveInit = resolve;
-          }),
-      ),
-    });
+  it('dispatches /init to the active session and stays busy until the main turn ends', async () => {
+    const session = makeSession();
     const { driver, harness } = await makeDriver(session);
     harness.track.mockClear();
+    const emit = (event: Event) => driver.sessionEventHandler.handleEvent(event, () => {});
 
     driver.handleUserInput('/init');
 
     await vi.waitFor(() => {
-      expect(session.init).toHaveBeenCalledTimes(1);
+      expect(harness.track).toHaveBeenCalledWith('init_complete', undefined);
     });
+    expect(session.init).toHaveBeenCalledTimes(1);
     expect(session.prompt).not.toHaveBeenCalled();
+    const initEntries = driver.state.transcriptEntries.filter((entry) => entry.kind === 'user');
+    expect(initEntries.map((entry) => entry.content)).toEqual([DEFAULT_INIT_PROMPT]);
+    expect(stripSgr(renderTranscript(driver))).not.toContain('/init: generate AGENTS.md');
     expect(driver.state.appState.streamingPhase).not.toBe('idle');
     expect(driver.state.livePane.mode).toBe('waiting');
 
-    resolveInit?.();
+    emit({ type: 'turn.started', agentId: 'main', turnId: 1, origin: { kind: 'user' } } as Event);
+    expect(driver.state.appState.streamingPhase).not.toBe('idle');
+    emit({ type: 'turn.ended', agentId: 'main', turnId: 1, reason: 'completed', continuation: 'none' } as Event);
 
     await vi.waitFor(() => {
       expect(driver.state.appState.streamingPhase).toBe('idle');
     });
     expect(driver.state.livePane.mode).toBe('idle');
-    expect(harness.track).toHaveBeenCalledWith('init_complete', undefined);
   });
 
-  it('clears busy state after /init completes, though no main turn reports how it ended (v2 engine)', async () => {
-    let resolveInit: (() => void) | undefined;
+  it('shows the /init submission error and clears busy state', async () => {
     const session = makeSession({
-      init: vi.fn(
-        () =>
-          new Promise<void>((resolve) => {
-            resolveInit = resolve;
-          }),
-      ),
+      init: vi.fn(async () => {
+        throw new Error('Main agent has no model bound');
+      }),
     });
     const { driver } = await makeDriver(session);
 
     driver.handleUserInput('/init');
 
     await vi.waitFor(() => {
-      expect(session.init).toHaveBeenCalledTimes(1);
+      expect(stripSgr(renderTranscript(driver))).toContain('Init failed: Main agent has no model bound');
     });
-    expect(driver.state.livePane.mode).toBe('waiting');
-
-    resolveInit?.();
-
-    await vi.waitFor(() => {
-      expect(driver.state.appState.streamingPhase).toBe('idle');
-    });
-    expect(driver.state.livePane.mode).toBe('idle');
-    expect(session.prompt).not.toHaveBeenCalled();
+    expect(driver.state.appState.streamingPhase).toBe('idle');
   });
 
-  it('sends a message typed while /init runs once /init completes (v2 engine)', async () => {
-    let resolveInit: (() => void) | undefined;
-    const session = makeSession({
-      init: vi.fn(
-        () =>
-          new Promise<void>((resolve) => {
-            resolveInit = resolve;
-          }),
-      ),
-    });
+  it('queues a message typed during the /init turn and sends it once the turn ends', async () => {
+    const session = makeSession();
     const { driver } = await makeDriver(session);
+    const emit = (event: Event) =>
+      driver.sessionEventHandler.handleEvent(event, (item) => {
+        driver.sendQueuedMessage(session, item);
+      });
 
     driver.handleUserInput('/init');
     await vi.waitFor(() => {
       expect(session.init).toHaveBeenCalledTimes(1);
     });
+    emit({ type: 'turn.started', agentId: 'main', turnId: 1, origin: { kind: 'user' } } as Event);
     driver.handleUserInput('What does AGENTS.md say?');
     expect(driver.state.queuedMessages.map((item) => item.text)).toEqual(['What does AGENTS.md say?']);
     expect(session.prompt).not.toHaveBeenCalled();
 
-    resolveInit?.();
+    emit({ type: 'turn.ended', agentId: 'main', turnId: 1, reason: 'completed', continuation: 'none' } as Event);
 
     await vi.waitFor(() => {
       expect(session.prompt).toHaveBeenCalledTimes(1);
@@ -13005,64 +13016,22 @@ max_context_size = 262144
     expect(transcript).not.toContain('Swarm deactivated');
   });
 
-  it('queues Ctrl-S input instead of steering while /init is running', async () => {
-    let resolveInit: (() => void) | undefined;
-    const session = makeSession({
-      init: vi.fn(
-        () =>
-          new Promise<void>((resolve) => {
-            resolveInit = resolve;
-          }),
-      ),
-    });
+  it('cancels the running /init turn through the session', async () => {
+    const session = makeSession();
     const { driver } = await makeDriver(session);
+    const emit = (event: Event) => driver.sessionEventHandler.handleEvent(event, () => {});
 
     driver.handleUserInput('/init');
     await vi.waitFor(() => {
       expect(session.init).toHaveBeenCalledTimes(1);
     });
-
-    driver.state.editor.setText('apply after init');
-    driver.state.editor.onCtrlS?.();
-
-    expect(session.steer).not.toHaveBeenCalled();
-    expect(driver.state.queuedMessages).toEqual([{ text: 'apply after init', agentId: 'main' }]);
-    expect(stripSgr(driver.state.queueContainer.render(120).join('\n'))).not.toContain(
-      'ctrl-s to steer immediately',
-    );
-
-    resolveInit?.();
-
-    await vi.waitFor(() => {
-      expect(session.prompt).toHaveBeenCalledWith('apply after init', { promptId: expect.any(String) });
-    });
-    expect(driver.state.queuedMessages).toEqual([]);
-  });
-
-  it('cancels the active /init request through the session', async () => {
-    let resolveInit: (() => void) | undefined;
-    const session = makeSession({
-      init: vi.fn(
-        () =>
-          new Promise<void>((resolve) => {
-            resolveInit = resolve;
-          }),
-      ),
-    });
-    const { driver } = await makeDriver(session);
-
-    driver.handleUserInput('/init');
-    await vi.waitFor(() => {
-      expect(session.init).toHaveBeenCalledTimes(1);
-    });
+    emit({ type: 'turn.started', agentId: 'main', turnId: 1, origin: { kind: 'user' } } as Event);
 
     driver.state.editor.onEscape?.();
 
     await vi.waitFor(() => {
       expect(session.cancel).toHaveBeenCalledTimes(1);
     });
-
-    resolveInit?.();
   });
 
   it('does not run /init when no model is selected', async () => {
@@ -14352,6 +14321,62 @@ max_context_size = 262144
     });
   });
 
+  it('opens the provider manager on /provider', async () => {
+    const { driver } = await makeDriver();
+
+    driver.handleUserInput('/provider');
+
+    await vi.waitFor(() => {
+      expect(driver.state.editorContainer.children[0]).toBeInstanceOf(ProviderManagerComponent);
+    });
+  });
+
+  it('renders /usage with the tokens of the session and how full the context window is', async () => {
+    const session = makeSession({
+      getStatus: vi.fn(async () => ({
+        model: 'k2',
+        thinkingEffort: 'high',
+        permission: 'auto',
+        planMode: false,
+        contextTokens: 25,
+        maxContextTokens: 100,
+        contextUsage: 0.25,
+      })),
+      getUsage: vi.fn(async () => ({
+        byModel: { k2: { inputOther: 1200, inputCacheRead: 300, inputCacheCreation: 0, output: 450 } },
+      })),
+    });
+    const { driver } = await makeDriver(session);
+
+    driver.handleUserInput('/usage');
+
+    await vi.waitFor(() => {
+      const output = stripSgr(renderTranscript(driver));
+      expect(output).toContain(' Usage ');
+      expect(output).toMatch(/k2\s+input 1\.5k\s+output 450/);
+      expect(output).toContain('Context window');
+      expect(output).toContain('25%');
+    });
+  });
+
+  it('leaves the terminal on /web and hands the session over to a new server', async () => {
+    const { driver } = await makeDriver();
+    const leaving = driver as unknown as {
+      stopUiForExit(): void;
+      onExit?: (exitCode?: number) => Promise<void>;
+      exitForegroundTask?: (exitCode: number) => Promise<void>;
+    };
+    vi.spyOn(leaving, 'stopUiForExit').mockImplementation(() => {});
+    leaving.onExit = vi.fn(async () => {});
+
+    driver.handleUserInput('/web');
+
+    await vi.waitFor(() => {
+      expect(leaving.onExit).toHaveBeenCalledOnce();
+    });
+    expect(leaving.exitForegroundTask).toBeTypeOf('function');
+  });
+
   it('renders /status with the remote session working directory', async () => {
     const session = makeSession({
       getEnvironmentState: vi.fn(async () => ({
@@ -15500,6 +15525,49 @@ max_context_size = 262144
     });
     expect(setConfig).not.toHaveBeenCalled();
     expect(session.setThinking).not.toHaveBeenCalled();
+  });
+
+  it('applies /effort to the session only on Alt+S without persisting', async () => {
+    const session = makeSession();
+    const setConfig = vi.fn(async () => ({ providers: {} }));
+    const { driver } = await makeDriver(session, {
+      getConfig: vi.fn(async () => ({
+        models: {
+          k2: {
+            provider: 'managed:kimi-code',
+            model: 'kimi-k2',
+            maxContextSize: 100,
+            displayName: 'Kimi K2',
+            capabilities: ['thinking'],
+            supportEfforts: ['low', 'high', 'max'],
+            defaultEffort: 'high',
+          },
+        },
+        defaultModel: 'k2',
+        thinking: { enabled: true, effort: 'low' },
+      })),
+      setConfig,
+    });
+
+    driver.handleUserInput('/effort high');
+    await vi.waitFor(() => {
+      expect(setConfig).toHaveBeenCalledOnce();
+    });
+    setConfig.mockClear();
+    driver.handleUserInput('/effort');
+    await vi.waitFor(() => {
+      expect(driver.state.editorContainer.children[0]).toBeInstanceOf(EffortSelectorComponent);
+    });
+    const picker = driver.state.editorContainer.children[0] as EffortSelectorComponent;
+    picker.handleInput(`${ESC}[C`);
+    picker.handleInput(`${ESC}s`);
+
+    await vi.waitFor(() => {
+      expect(stripSgr(renderTranscript(driver))).toContain('Thinking set to max for this session only.');
+    });
+    expect(session.setThinking).toHaveBeenLastCalledWith('max');
+    expect(driver.state.appState.thinkingEffort).toBe('max');
+    expect(setConfig).not.toHaveBeenCalled();
   });
 
   it('persists the effort together with the model when a switch keeps the same effort', async () => {
@@ -17888,14 +17956,19 @@ describe('activity bar', () => {
     expect(activityRows()).toEqual(['']);
   });
 
-  it('sums up a finished /init, which ends without a turn of its own', async () => {
+  it('sums up a finished /init after its main-agent turn ends', async () => {
     const session = makeSession({ init: vi.fn(async () => {}) });
-    const { driver, activityRows } = await makeActivityDriver('fullscreen', session);
+    const { driver, emit, activityRows } = await makeActivityDriver('fullscreen', session);
 
     driver.handleUserInput('/init');
 
     await vi.waitFor(() => {
       expect(session.init).toHaveBeenCalledTimes(1);
+    });
+    expect(driver.state.appState.streamingPhase).toBe('waiting');
+    emit({ type: 'turn.started', origin: { kind: 'user' } });
+    emit({ type: 'turn.ended', reason: 'completed', continuation: 'none' });
+    await vi.waitFor(() => {
       expect(driver.state.appState.streamingPhase).toBe('idle');
     });
     expect(activityRows()[1]).toMatch(/^Worked for \d+s · done \d{1,2}:\d{2} [AP]M$/);

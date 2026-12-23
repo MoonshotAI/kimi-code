@@ -145,6 +145,7 @@
     {"id": "tui-shell", "name": "! 运行命令", "stage": "tui", "features": ["T50"]},
     {"id": "tui-editor", "name": "外部编辑器", "stage": "tui", "features": ["T35", "T52"]},
     {"id": "tui-prefs", "name": "全屏/普通模式", "stage": "tui", "features": ["T04", "T24"]},
+    {"id": "tui-notify", "name": "离开窗口时提醒", "stage": "tui", "features": ["T72"]},
     {"id": "tui-help", "name": "/help", "stage": "tui", "features": ["T13"]},
     {"id": "tui-switch", "name": "切到 Web/桌面", "stage": "tui", "features": ["T43", "T44", "C07"]},
     {"id": "acp-init", "name": "编辑器握手", "stage": "acp", "features": ["A28", "C05"]},

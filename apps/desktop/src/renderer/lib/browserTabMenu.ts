@@ -1,4 +1,4 @@
-import type { NativeMenuItem } from '@moonshot-ai/app-core/native-menu';
+import type { NativeMenuItem } from '../core/nativeMenu';
 
 const actions = ['new-right', 'reload', 'duplicate', 'rename', 'copy-url', 'open-external', 'mute', 'unmute', 'fork', 'close', 'close-others', 'close-to-right'] as const;
 export type BrowserTabAction = typeof actions[number];

@@ -15,12 +15,12 @@ const bridge = vi.hoisted(() => {
   return { installUpdate, downloadUpdate, listeners };
 });
 
-vi.mock('@moonshot-ai/app-markdown', () => ({ Markdown: defineComponent({ render: () => h('div') }) }));
+vi.mock('../../src/renderer/markdown', () => ({ Markdown: defineComponent({ render: () => h('div') }) }));
 
-import { useUpdateStatus, type UpdateStatus } from '@moonshot-ai/app-client/composables';
-import { clientPinia } from '@moonshot-ai/app-client/stores';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
+import { useUpdateStatus, type UpdateStatus } from '../../src/renderer/client/composables';
+import { clientPinia } from '../../src/renderer/client/stores';
+import { createKimiI18n } from '../../src/renderer/i18n';
+import { IconResolverKey } from '../../src/renderer/ui';
 import UpdateDialog from '../../src/renderer/components/UpdateDialog.vue';
 
 const { t } = createKimiI18n({ locale: 'en' }).global;

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref } from 'vue';
-import { Icon } from '@moonshot-ai/app-ui';
+import { Icon } from '../../ui';
 
 defineProps<{ message: string; linkLabel: string }>();
 const emit = defineEmits<{ open: [] }>();
