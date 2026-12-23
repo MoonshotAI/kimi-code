@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { computed, createApp, h, nextTick, ref, unref, type App, type Ref } from 'vue';
+import { createApp, h, nextTick, ref, unref, type App, type Ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import { OpenInServiceKey, type OpenInService } from '../../../src/renderer/client/contracts';
@@ -9,22 +9,31 @@ import { hostsStore } from '../../../src/renderer/client/stores/hosts';
 import FilePreview from '../../../src/renderer/features/FilePreview.vue';
 
 const fakes = vi.hoisted(() => ({
-  localFiles: true,
-  hostId: undefined as string | undefined,
+  setWorkspace: (_local: boolean, _hostId?: string): void => {},
   pushWarning: vi.fn(),
 }));
 
-vi.mock('../../../src/renderer/client/composables/useWorkspaceViews', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../../src/renderer/client/composables/useWorkspaceViews')>()),
-  useWorkspaceViews: () => ({
-    isLocalWorkspace: computed(() => fakes.localFiles),
-    visibleWorkspace: computed(() =>
-      fakes.hostId === undefined ? null : { id: 'ws1', hostId: fakes.hostId },
-    ),
-    mergedWorkspaces: computed(() => []),
-    workspaceRecencyKeys: computed(() => new Map()),
-  }),
-}));
+vi.mock('../../../src/renderer/client/composables/useWorkspaceViews', async (importOriginal) => {
+  const { computed: vueComputed, ref: vueRef } = await import('vue');
+  const localFiles = vueRef(true);
+  const hostId = vueRef<string | undefined>(undefined);
+  fakes.setWorkspace = (nextLocal: boolean, nextHostId?: string) => {
+    localFiles.value = nextLocal;
+    hostId.value = nextHostId;
+  };
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables/useWorkspaceViews')>()),
+    useWorkspaceViews: () => ({
+      isLocalWorkspace: vueComputed(() => localFiles.value),
+      activeWorkspaceId: vueComputed(() => null),
+      visibleWorkspace: vueComputed(() =>
+        hostId.value === undefined ? null : { id: 'ws1', hostId: hostId.value },
+      ),
+      mergedWorkspaces: vueComputed(() => []),
+      workspaceRecencyKeys: vueComputed(() => new Map()),
+    }),
+  };
+});
 
 vi.mock('../../../src/renderer/client/stores/warnings', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../src/renderer/client/stores/warnings')>()),
@@ -76,8 +85,7 @@ async function mountPreview(options: {
   displayPath?: string | Ref<string>;
   downloadUrl?: string;
 }) {
-  fakes.localFiles = options.local;
-  fakes.hostId = options.local ? undefined : 'host-ssh-1';
+  fakes.setWorkspace(options.local, options.local ? undefined : 'host-ssh-1');
   host = document.createElement('div');
   document.body.append(host);
   const service = options.service ?? localService();
@@ -256,7 +264,7 @@ describe('FilePreview Open in for SSH workspaces', () => {
     expect(root.querySelector('button[aria-label="More actions"]')).toBeNull();
   });
 
-  it('hides Open in for SSH previews when the target path is relative', async () => {
+  it('hides Open in for SSH previews when the target path is not a POSIX absolute path', async () => {
     bridge.listOpenInApps.mockResolvedValue([{ id: 'vscode', label: 'VS Code' }]);
     const displayPath = ref(REMOTE_FILE);
     const { host: root } = await mountPreview({
@@ -267,10 +275,27 @@ describe('FilePreview Open in for SSH workspaces', () => {
     });
 
     await vi.waitFor(() => expect(root.querySelector('.open-in')).not.toBeNull());
-    displayPath.value = 'notes.md';
+    for (const nonPosixPath of ['notes.md', 'C:\\work\\notes.md', '\\\\server\\share\\notes.md']) {
+      displayPath.value = nonPosixPath;
+      await nextTick();
+      expect(root.querySelector('.open-in')).toBeNull();
+      expect(root.querySelector('button[aria-label="Copy path"]')).not.toBeNull();
+    }
+  });
+
+  it('reloads OpenInMenu catalog when switching from SSH workspace to local workspace', async () => {
+    bridge.listOpenInApps.mockResolvedValue([{ id: 'vscode', label: 'VS Code' }]);
+    const { host: root, service } = await mountPreview({ local: false });
+
+    await vi.waitFor(() => expect(root.querySelector('.open-in-caret')).not.toBeNull());
+    const remoteMenu = await openDropdownAndLabels();
+    expect(remoteMenu.labels).toEqual(['VS Code']);
+
+    fakes.setWorkspace(true, undefined);
     await nextTick();
 
-    expect(root.querySelector('.open-in')).toBeNull();
-    expect(root.querySelector('button[aria-label="Copy path"]')).not.toBeNull();
+    await vi.waitFor(() => expect(service.catalog).toHaveBeenCalledWith('file', REMOTE_FILE));
+    const localMenu = await openDropdownAndLabels();
+    expect(localMenu.labels).toEqual(['Typora']);
   });
 });

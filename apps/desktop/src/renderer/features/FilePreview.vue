@@ -351,13 +351,12 @@ const openInService: OpenInService = {
 };
 provide(OpenInServiceKey, openInService);
 
-const ABSOLUTE_REMOTE_PATH_RE = /^(?:\/|[A-Za-z]:[\\/]|\\\\)/;
 const showOpenInMenu = computed(() =>
   localFiles.value
     ? parentOpenInService !== undefined
     : remoteSshHost.value !== undefined &&
       remoteApps.value.length > 0 &&
-      ABSOLUTE_REMOTE_PATH_RE.test(openTargetPath.value),
+      openTargetPath.value.startsWith('/'),
 );
 const canOpenInDefaultApp = computed(
   () => openWithDefaultApp !== undefined && isOfficeDocumentPath(openTargetPath.value),
@@ -523,7 +522,12 @@ function menuDownload(): void {
           >
             <Icon :name="codeWrap ? 'text-wrap-disabled' : 'text-wrap'" size="md" />
           </IconButton>
-          <OpenInMenu v-if="showOpenInMenu" :file-path="openTargetPath" :line="localFiles ? undefined : line" />
+          <OpenInMenu
+            v-if="showOpenInMenu"
+            :key="localFiles ? 'local' : `remote:${remoteSshHost ?? ''}`"
+            :file-path="openTargetPath"
+            :line="localFiles ? undefined : line"
+          />
           <template v-else>
             <IconButton size="sm" :class="{ copied: copiedPath }" :label="copiedPath ? t('filePreview.copied') : t('filePreview.copyPath')" :tooltip="copiedPath ? t('filePreview.copied') : t('filePreview.copyPath')" @click="copyPath">
               <Icon v-if="!copiedPath" name="link" size="md" />
