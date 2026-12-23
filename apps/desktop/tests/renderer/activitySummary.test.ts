@@ -1,12 +1,12 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import type { Translator } from '@moonshot-ai/app-core/contracts';
-import { i18n } from '../../src/renderer/i18n';
+import type { Translator } from '../../src/renderer/core/contracts';
+import { i18n } from '../../src/renderer/locale';
 import {
   summarizeActivity,
   summarizeLive,
   type ActivitySummaryItem,
   type SummaryClause,
-} from '@moonshot-ai/app-components/support';
+} from '../../src/renderer/features/support';
 
 function tool(name: string, over: Partial<{ arg: string; status: 'ok' | 'running' | 'error' }> = {}): ActivitySummaryItem {
   return { kind: 'tool', tool: { name, arg: over.arg ?? '{}', status: over.status ?? 'ok' } };
@@ -38,9 +38,9 @@ describe('summarizeActivity', () => {
     const s = summarizeActivity(
       t,
       [tool('read'), tool('read'), tool('bash', { status: 'error' }), thinking],
-      { durationMs: 1500 },
+      { durationMs: 1500, locale: 'zh' },
     );
-    expect(s.plain).toBe('读取了 2 个文件 · 运行了 1 条命令（1 失败） · 1s');
+    expect(s.plain).toBe('读取了 2 个文件 · 运行了 1 条命令（1 失败） · 1 秒');
   });
 });
 

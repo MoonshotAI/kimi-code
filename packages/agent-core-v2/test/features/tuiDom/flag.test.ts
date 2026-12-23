@@ -6,7 +6,7 @@ import { TestInstantiationService } from '#/_base/di/test';
 import { ILogService } from '#/_base/log/log';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigRegistry, IConfigService } from '#/app/config/config';
-import { ConfigRegistry, ConfigService } from '#/app/config/configService';
+import { ConfigRegistry } from '#/app/config/configService';
 import { MASTER_ENV } from '#/app/flag/experimentalConfig';
 import { EXPERIMENTAL_SECTION, IFlagService } from '#/app/flag/flag';
 import { type ExperimentalSurface, IFlagRegistry } from '#/app/flag/flagRegistry';
@@ -18,6 +18,7 @@ import { InMemoryStorageService } from '#/persistence/backends/memory/inMemorySt
 import { IAtomicTomlDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 
+import { registerTestConfigService } from '../../app/config/stubs';
 import { stubLog } from '../../_base/log/stubs';
 import { stubBootstrap } from '../../app/bootstrap/stubs';
 
@@ -37,7 +38,7 @@ describe('tui_dom flag', () => {
     ix.stub(IFileSystemStorageService, new InMemoryStorageService());
     ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
     ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
-    ix.set(IConfigService, new SyncDescriptor(ConfigService));
+    registerTestConfigService(ix);
     ix.set(IFlagRegistry, new SyncDescriptor(FlagRegistryService));
     ix.set(IFlagService, new SyncDescriptor(FlagService));
     return { config: ix.get(IConfigService), flags: ix.get(IFlagService) };

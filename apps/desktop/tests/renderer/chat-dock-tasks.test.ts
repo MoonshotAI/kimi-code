@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 import { computed, createApp, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
+import { createKimiI18n } from '../../src/renderer/i18n';
+import { IconResolverKey } from '../../src/renderer/ui';
 
 const cancelTask = vi.fn();
 
-vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/client')>();
+vi.mock('../../src/renderer/client/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/client/client')>();
   return {
     ...actual,
     useKimiWebClient: () => ({
@@ -19,35 +19,34 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
       status: ref({ cwd: '/workspace' }),
       controlGoal: vi.fn(),
       togglePlanMode: vi.fn(),
-      cancelTask,
-      dismissQuestion: vi.fn(),
     }),
   };
 });
 
-vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/composables')>();
+vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/client/composables')>();
   return {
     ...actual,
     useConfirmDialog: () => ({ confirm: vi.fn(), isConfirmOpen: ref(false) }),
     useAppDialogs: () => ({ anyOverlayOpen: ref(false) }),
+    useTaskActions: () => ({ ...actual.useTaskActions(), cancelTask }),
   };
 });
 
-vi.mock('@moonshot-ai/app-core/composables', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-core/composables')>();
+vi.mock('../../src/renderer/core/composables', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/core/composables')>();
   return { ...actual, useAppearance: () => ({ fontScale: ref('medium') }) };
 });
 
-vi.mock('@moonshot-ai/app-components', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-components')>();
+vi.mock('../../src/renderer/features', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/features')>();
   return { ...actual, Composer: { render: () => null } };
 });
 
-vi.mock('@moonshot-ai/app-markdown', () => ({ Markdown: { render: () => null } }));
+vi.mock('../../src/renderer/markdown', () => ({ Markdown: { render: () => null } }));
 
-import { panelApiKey } from '@moonshot-ai/app-client/panel';
-import type { TaskItem } from '@moonshot-ai/app-core/client/types';
+import { panelApiKey } from '../../src/renderer/client/panel';
+import type { TaskItem } from '../../src/renderer/core/client/types';
 import ChatDock from '../../src/renderer/components/chat/ChatDock.vue';
 
 let app: App | undefined;

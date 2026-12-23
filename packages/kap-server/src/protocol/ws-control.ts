@@ -20,8 +20,19 @@ import {
   agentEventMessageSchema,
   contextEventMessageSchema,
   goalEventMessageSchema,
+  queueEventMessageSchema,
   todoEventMessageSchema,
 } from './ws-agent';
+import {
+  pluginHookInvokeMessageSchema,
+  pluginHookRegisterMessageSchema,
+  pluginHookResultMessageSchema,
+  pluginHookUnregisterMessageSchema,
+  pluginToolCallMessageSchema,
+  pluginToolRegisterMessageSchema,
+  pluginToolResultMessageSchema,
+  pluginToolUnregisterMessageSchema,
+} from './ws-plugin';
 import {
   taskBackgroundMessageSchema,
   taskEventMessageSchema,
@@ -141,6 +152,50 @@ export const clientControlOperations = [
     messageSchema: pongMessageSchema,
     description: 'Reply to a server ping.',
   },
+  {
+    type: 'plugin.tool.register',
+    direction: 'client_to_server',
+    kind: 'control',
+    messageSchema: pluginToolRegisterMessageSchema,
+    description:
+      'Register a runtime plugin tool scoped to this WebSocket connection and optional session_id; requires ui_plugins enabled and tools:register granted on plugin_id.',
+  },
+  {
+    type: 'plugin.tool.unregister',
+    direction: 'client_to_server',
+    kind: 'control',
+    messageSchema: pluginToolUnregisterMessageSchema,
+    description: 'Unregister a runtime plugin tool previously registered on this connection.',
+  },
+  {
+    type: 'plugin.tool.result',
+    direction: 'client_to_server',
+    kind: 'control',
+    messageSchema: pluginToolResultMessageSchema,
+    description: 'Return the output or error of a plugin.tool.call callback matched by call_id.',
+  },
+  {
+    type: 'plugin.hook.register',
+    direction: 'client_to_server',
+    kind: 'control',
+    messageSchema: pluginHookRegisterMessageSchema,
+    description:
+      'Register a runtime plugin JS hook handler scoped to this WebSocket connection and optional session_id; requires ui_plugins enabled and hooks:register granted on plugin_id.',
+  },
+  {
+    type: 'plugin.hook.unregister',
+    direction: 'client_to_server',
+    kind: 'control',
+    messageSchema: pluginHookUnregisterMessageSchema,
+    description: 'Unregister a runtime plugin JS hook handler by hook_id on this connection.',
+  },
+  {
+    type: 'plugin.hook.result',
+    direction: 'client_to_server',
+    kind: 'control',
+    messageSchema: pluginHookResultMessageSchema,
+    description: 'Return the structured output of a plugin.hook.invoke callback matched by call_id.',
+  },
 ] as const satisfies readonly WsOperationDefinition[];
 
 export const serverSystemOperations = [
@@ -213,7 +268,7 @@ export const agentEventOperation = {
   kind: 'event',
   messageSchema: agentEventMessageSchema,
   description:
-    'Status (idle, running or compacting), model, thinking effort, permission mode and plan / swarm / tower mode switches of one subscribed agent, sent when a connection starts receiving that agent and on every change; it replaces the client copy. Request retries ride on the running turn.',
+    'Status (idle, running or compacting), pending manual compaction (scheduled after the active turn), model, thinking effort, permission mode and plan / swarm / tower mode switches of one subscribed agent, sent when a connection starts receiving that agent and on every change; it replaces the client copy. Request retries ride on the running turn.',
 } as const satisfies WsOperationDefinition;
 
 export const contextEventOperation = {
@@ -241,6 +296,15 @@ export const todoEventOperation = {
   messageSchema: todoEventMessageSchema,
   description:
     'Todo list of one subscribed agent, sent when a connection starts receiving that agent and on every change, including undo; it replaces the client list.',
+} as const satisfies WsOperationDefinition;
+
+export const queueEventOperation = {
+  type: 'queue',
+  direction: 'server_to_client',
+  kind: 'event',
+  messageSchema: queueEventMessageSchema,
+  description:
+    'Waiting prompt queue of one subscribed agent, sent when a connection starts receiving that agent and on every change; it replaces the client list. Manual compactions are scheduled at the turn boundary and reported on the agent frame as pending_compaction instead of queue items. Live updates also carry canceled_prompt_ids for prompts withdrawn since the previous frame (distinct from prompts that left the queue to start a turn).',
 } as const satisfies WsOperationDefinition;
 
 export const conversationEventOperations = [
@@ -325,6 +389,24 @@ export const conversationEventOperations = [
   },
 ] as const satisfies readonly WsOperationDefinition[];
 
+export const pluginToolCallEventOperation = {
+  type: 'plugin.tool.call',
+  direction: 'server_to_client',
+  kind: 'event',
+  messageSchema: pluginToolCallMessageSchema,
+  description:
+    'Callback sent to the connection that registered a runtime plugin tool when an agent invokes it; client replies with plugin.tool.result.',
+} as const satisfies WsOperationDefinition;
+
+export const pluginHookInvokeEventOperation = {
+  type: 'plugin.hook.invoke',
+  direction: 'server_to_client',
+  kind: 'event',
+  messageSchema: pluginHookInvokeMessageSchema,
+  description:
+    'Callback sent to the connection that registered a runtime plugin JS hook when the hook event fires (3s fail-open timeout); client replies with plugin.hook.result.',
+} as const satisfies WsOperationDefinition;
+
 export const wsOperations = [
   ...clientControlOperations,
   ...serverSystemOperations,
@@ -337,5 +419,8 @@ export const wsOperations = [
   contextEventOperation,
   goalEventOperation,
   todoEventOperation,
+  queueEventOperation,
+  pluginToolCallEventOperation,
+  pluginHookInvokeEventOperation,
   ...conversationEventOperations,
 ] as const satisfies readonly WsOperationDefinition[];

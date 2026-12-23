@@ -33,8 +33,9 @@ describe('acp-server config surface', () => {
   let homeDir: string | undefined;
   let client: TestClient | undefined;
 
-  afterEach(async () => {
+  afterEach(async (context) => {
     if (client !== undefined) {
+      await context.expect.soft(client.waitForLoadCommands()).resolves.toBeUndefined();
       await client.close();
       client = undefined;
     }

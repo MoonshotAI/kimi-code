@@ -221,6 +221,19 @@ export const releaseBridge: ReleaseBridge = {
         hostVersion: '',
         active: null,
         lastRollback: null,
+        update: null,
+      }
+    );
+  },
+  checkPrPreviewUpdate: async () => {
+    const state = asPrPreviewState(await ipcRenderer.invoke('kimi:pr-preview-check-update'));
+    return (
+      state ?? {
+        available: false,
+        hostVersion: '',
+        active: null,
+        lastRollback: null,
+        update: null,
       }
     );
   },
@@ -250,6 +263,16 @@ export const releaseBridge: ReleaseBridge = {
     };
     ipcRenderer.on('kimi:pr-preview-progress', listener);
     return () => ipcRenderer.removeListener('kimi:pr-preview-progress', listener);
+  },
+  onPrPreviewState: (cb) => {
+    const listener = (_event: unknown, payload: unknown): void => {
+      const state = asPrPreviewState(payload);
+      if (state !== null) {
+        cb(state);
+      }
+    };
+    ipcRenderer.on('kimi:pr-preview-state', listener);
+    return () => ipcRenderer.removeListener('kimi:pr-preview-state', listener);
   },
   getRuntimeEnvironmentState: async () => {
     const state = asRuntimeEnvironmentState(await ipcRenderer.invoke('kimi:runtime-environment-get-state'));

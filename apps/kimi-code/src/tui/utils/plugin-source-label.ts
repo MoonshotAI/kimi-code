@@ -18,6 +18,11 @@ export function formatPluginSourceLabel(plugin: PluginSourceSummary): string {
   if (plugin.source === 'github' && plugin.github !== undefined) {
     return `github ${plugin.github.owner}/${plugin.github.repo}@${plugin.github.ref.value}`;
   }
+  if (plugin.source === 'git') {
+    return plugin.originalSource === undefined
+      ? 'git'
+      : `git ${formatGitRepoLabel(plugin.originalSource)}`;
+  }
   if (plugin.source === 'zip-url' && plugin.originalSource !== undefined) {
     const host = hostFromUrl(plugin.originalSource);
     if (host !== undefined) return `via ${host}`;
@@ -84,5 +89,27 @@ function hostFromUrl(raw: string): string | undefined {
     return url.hostname;
   } catch {
     return undefined;
+  }
+}
+
+function formatGitRepoLabel(rawSource: string): string {
+  const withoutHash = rawSource.split('#')[0] ?? rawSource;
+  const scpMatch = /^(?:[A-Za-z0-9._-]+)@([A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\]):(.+)$/.exec(
+    withoutHash,
+  );
+  if (scpMatch !== null) {
+    return `${scpMatch[1]!}/${scpMatch[2]!.replace(/\.git$/i, '')}`;
+  }
+  try {
+    const url = new URL(withoutHash);
+    const host = url.port.length > 0 ? `${url.hostname}:${url.port}` : url.hostname;
+    const cleanPath = url.pathname
+      .replace(/\/-\/tree\/.+$/, '')
+      .replace(/^\/+/, '')
+      .replace(/\/+$/, '')
+      .replace(/\.git$/i, '');
+    return cleanPath.length > 0 ? `${host}/${cleanPath}` : host;
+  } catch {
+    return withoutHash.replace(/\.git$/i, '');
   }
 }

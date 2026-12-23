@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { effectScope, nextTick, ref } from 'vue';
-import { openMenuCount } from '@moonshot-ai/app-ui';
-import { registerMenuSurface } from '../../../../packages/app-ui/src/composables/menuStack';
+import { openMenuCount } from '../../src/renderer/ui';
+import { registerMenuSurface } from '../../src/renderer/ui/composables/menuStack';
 import { boxesOverlap, menuCoversCard, useMenuCoversCard } from '../../src/renderer/composables/useMenuCoversCard';
 
 const card = { left: 600, top: 300, width: 400, height: 500 };

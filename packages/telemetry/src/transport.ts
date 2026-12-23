@@ -67,19 +67,24 @@ export class AsyncTransport {
   }
 
   async send(events: readonly EnrichedTelemetryEvent[], signal?: AbortSignal): Promise<void> {
+    const groups = groupByUserId(events, this.deviceId);
+    for (const [index, group] of groups.entries()) {
+      try {
+        await this.sendGroup(group, signal);
+      } catch (error) {
+        if (isSendAborted(error, signal)) this.saveToDisk(groups.slice(index).flat());
+        throw error;
+      }
+    }
+  }
+
+  private async sendGroup(
+    events: readonly EnrichedTelemetryEvent[],
+    signal?: AbortSignal,
+  ): Promise<void> {
     if (events.length === 0) return;
     const endpoint = this.resolvedEndpoint();
     if (endpoint === undefined) return;
-    let savedToDisk = false;
-    const saveEventsToDisk = (): void => {
-      if (savedToDisk) return;
-      this.saveToDisk(events);
-      savedToDisk = true;
-    };
-    if (signal?.aborted === true) {
-      saveEventsToDisk();
-      throw abortError();
-    }
 
     let payload: TelemetryPayload;
     try {
@@ -87,6 +92,7 @@ export class AsyncTransport {
     } catch {
       return;
     }
+    if (signal?.aborted === true) throw abortError();
 
     try {
       for (let attempt = 0; attempt <= this.retryBackoffsMs.length; attempt++) {
@@ -94,10 +100,7 @@ export class AsyncTransport {
           await this.sendHttp(payload, signal, endpoint);
           return;
         } catch (error) {
-          if (isSignalAborted(signal) || isAbortError(error)) {
-            saveEventsToDisk();
-            throw error;
-          }
+          if (isSendAborted(error, signal)) throw error;
           if (!(error instanceof TransientTelemetryError)) {
             break;
           }
@@ -107,23 +110,21 @@ export class AsyncTransport {
         }
       }
     } catch (error) {
-      if (isSignalAborted(signal) || isAbortError(error)) {
-        saveEventsToDisk();
-        throw error;
-      }
+      if (isSendAborted(error, signal)) throw error;
     }
 
-    saveEventsToDisk();
+    this.saveToDisk(events);
   }
 
   saveToDisk(events: readonly EnrichedTelemetryEvent[]): void {
-    if (events.length === 0) return;
-    const path = join(this.telemetryDir(), `failed_${randomBytes(6).toString('hex')}.jsonl`);
-    const text = events.map((event) => JSON.stringify(event)).join('\n') + '\n';
-    writeFileSync(path, text, { encoding: 'utf-8', mode: 0o600, flag: 'wx' });
-    try {
-      chmodSync(path, 0o600);
-    } catch {}
+    for (const group of groupByUserId(events, this.deviceId)) {
+      const path = join(this.telemetryDir(), `failed_${randomBytes(6).toString('hex')}.jsonl`);
+      const text = group.map((event) => JSON.stringify(event)).join('\n') + '\n';
+      writeFileSync(path, text, { encoding: 'utf-8', mode: 0o600, flag: 'wx' });
+      try {
+        chmodSync(path, 0o600);
+      } catch {}
+    }
   }
 
   async retryDiskEvents(): Promise<void> {
@@ -249,13 +250,30 @@ export function buildUserId(deviceId: string): string {
   return USER_ID_PREFIX + deviceId;
 }
 
+export function groupByUserId(
+  events: readonly EnrichedTelemetryEvent[],
+  deviceId: string,
+): EnrichedTelemetryEvent[][] {
+  const groups = new Map<string, EnrichedTelemetryEvent[]>();
+  for (const event of events) {
+    const userId = event.user_id || buildUserId(deviceId);
+    const group = groups.get(userId);
+    if (group === undefined) groups.set(userId, [event]);
+    else group.push(event);
+  }
+  return [...groups.values()];
+}
+
 export function buildPayload(
   events: readonly EnrichedTelemetryEvent[],
   deviceId: string,
 ): TelemetryPayload {
   return {
-    user_id: buildUserId(deviceId),
-    events: events.map((event) => flattenEvent(applyServerPrefix(event))),
+    user_id: events.find((event) => event.user_id)?.user_id ?? buildUserId(deviceId),
+    events: events.map((event) => {
+      const { user_id: _userId, ...wireEvent } = applyServerPrefix(event);
+      return flattenEvent(wireEvent);
+    }),
   };
 }
 
@@ -362,6 +380,10 @@ function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
 
 function isAbortError(error: unknown): boolean {
   return error instanceof Error && error.name === 'AbortError';
+}
+
+export function isSendAborted(error: unknown, signal?: AbortSignal): boolean {
+  return isSignalAborted(signal) || isAbortError(error);
 }
 
 function isSignalAborted(signal?: AbortSignal): boolean {

@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp, h, nextTick, type App } from 'vue';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { IconResolverKey, openMenuCount } from '@moonshot-ai/app-ui';
+import { createKimiI18n } from '../../src/renderer/i18n';
+import { IconResolverKey, openMenuCount } from '../../src/renderer/ui';
 
 import FloatingChatChrome from '../../src/renderer/components/chat/FloatingChatChrome.vue';
 import type { FloatingChatState } from '../../src/renderer/composables/floatingChatLayout';

@@ -68,8 +68,8 @@ export interface AgentArgs {
   readonly model?: string;
 }
 
-export interface WaitForArgs {
-  readonly timeout: number;
+export interface TaskOutputArgs {
+  readonly timeout?: number;
   readonly task_id?: string;
 }
 
@@ -152,12 +152,8 @@ export function agent(args: AgentArgs, options?: CallOptions): ReplyStep {
   return call('Agent', { ...args }, options);
 }
 
-export function waitFor(args: WaitForArgs, options?: CallOptions): ReplyStep {
-  return call('WaitFor', { ...args }, options);
-}
-
-export function taskOutput(taskId: string, options?: CallOptions): ReplyStep {
-  return call('TaskOutput', { task_id: taskId }, options);
+export function taskOutput(args: string | TaskOutputArgs, options?: CallOptions): ReplyStep {
+  return call('TaskOutput', typeof args === 'string' ? { task_id: args } : { ...args }, options);
 }
 
 export function taskStop(args: string | TaskStopArgs, options?: CallOptions): ReplyStep {

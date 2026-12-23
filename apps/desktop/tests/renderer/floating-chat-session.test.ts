@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp, h, nextTick, ref, type App } from 'vue';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
+import { createKimiI18n } from '../../src/renderer/i18n';
+import { useConfirmDialog } from '../../src/renderer/client/composables';
 
 import { useFloatingChatSession } from '../../src/renderer/composables/floatingChatSession';
 

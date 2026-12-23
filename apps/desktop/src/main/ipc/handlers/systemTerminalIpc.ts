@@ -2,7 +2,7 @@ import { app, clipboard, dialog, ipcMain, shell } from 'electron';
 import type { OpenDialogOptions, SaveDialogOptions, WebContents } from 'electron';
 import { existsSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { getMainWindow, sendToRenderer } from '../../window/window-registry';
+import { getMainWindow, sendToRenderer, windowForWebContents } from '../../window/window-registry';
 import { listAvailableOpenInApps, openInApp } from '../../system/open-in';
 import { getTerminalManager, initTerminalManager, type NativeTerminalCreateOptions } from '../../terminal/manager';
 import { normalizeTerminalSshTarget } from '../../../shared/terminal-activity';
@@ -23,7 +23,7 @@ import {
 } from '../../../shared/track-events';
 import { trackDesktopEvent } from '../../diagnostics/track';
 import { IPC } from '../ipc-channels';
-import { isMainRendererSender } from '../sender';
+import { isAppRendererSender, isMainRendererSender } from '../sender';
 
 function asTerminalCreateOptions(value: unknown): NativeTerminalCreateOptions {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return {};
@@ -56,7 +56,10 @@ function rendererLogSource(sender: WebContents): string | undefined {
 }
 
 export function registerSystemTerminalIpc(): void {
-  ipcMain.handle(IPC.openExternal, (_event, url: string) => {
+  ipcMain.handle(IPC.openExternal, (event, url: string) => {
+    if (event.sender !== undefined && !isAppRendererSender(event.sender)) {
+      throw new Error('openExternal: unknown sender');
+    }
     if (!isHttpUrl(url)) {
       log.error(`[kimi-desktop] openExternal rejected non-http(s) url: ${redactUrlForLog(url)}`);
       throw new Error('openExternal only allows http(s) URLs');
@@ -66,7 +69,8 @@ export function registerSystemTerminalIpc(): void {
       throw error;
     });
   });
-  ipcMain.handle(IPC.writeClipboardText, (_event, text: unknown) => {
+  ipcMain.handle(IPC.writeClipboardText, (event, text: unknown) => {
+    if (event.sender !== undefined && !isAppRendererSender(event.sender)) return false;
     if (typeof text !== 'string') return false;
     clipboard.writeText(text);
     return true;
@@ -77,21 +81,22 @@ export function registerSystemTerminalIpc(): void {
     }
     return collectFeedbackDiagnosticsArchive();
   });
-  ipcMain.handle(IPC.serverCredential, (_event, token: unknown) => {
+  ipcMain.handle(IPC.serverCredential, (event, token: unknown) => {
+    if (event.sender !== undefined && !isAppRendererSender(event.sender)) return;
     if (typeof token === 'string' && token.length > 0) {
       updateServerRegionToken(token);
     }
   });
-  ipcMain.handle(IPC.dialogOpen, async (_event, opts: OpenDialogOptions = {}) => {
-    const win = getMainWindow();
+  ipcMain.handle(IPC.dialogOpen, async (event, opts: OpenDialogOptions = {}) => {
+    const win = (event.sender ? windowForWebContents(event.sender) : null) ?? getMainWindow();
     const result = await (win === null || win.isDestroyed()
       ? dialog.showOpenDialog(opts)
       : dialog.showOpenDialog(win, opts));
     trackDesktopEvent('native_ipc_used', { channel: 'dialog-open' });
     return result;
   });
-  ipcMain.handle(IPC.dialogSave, async (_event, opts: SaveDialogOptions = {}) => {
-    const win = getMainWindow();
+  ipcMain.handle(IPC.dialogSave, async (event, opts: SaveDialogOptions = {}) => {
+    const win = (event.sender ? windowForWebContents(event.sender) : null) ?? getMainWindow();
     const result = await (win === null || win.isDestroyed()
       ? dialog.showSaveDialog(opts)
       : dialog.showSaveDialog(win, opts));
@@ -114,7 +119,7 @@ export function registerSystemTerminalIpc(): void {
     return result;
   });
   ipcMain.handle(IPC.providerModelsFetch, async (event, payload: unknown) => {
-    if (!isMainRendererSender(event.sender)) throw new Error('provider-models-fetch: unknown sender');
+    if (!isAppRendererSender(event.sender)) throw new Error('provider-models-fetch: unknown sender');
     const request = asProviderModelsFetchRequest(payload);
     if (request === null) throw new Error('provider-models-fetch: invalid request');
     return await fetchProviderModelsViaNet(request);
@@ -142,6 +147,7 @@ export function registerSystemTerminalIpc(): void {
     return state;
   });
   ipcMain.on(IPC.rendererLog, (event, payload: unknown) => {
+    if (event.sender !== undefined && !isAppRendererSender(event.sender)) return;
     rendererLogWriter(payload, rendererLogSource(event.sender));
   });
   ipcMain.on(IPC.track, (_event, eventName: unknown, payload: unknown) => {

@@ -1,6 +1,6 @@
 import { computed, nextTick, watch, type ComponentPublicInstance, type Ref } from 'vue';
-import { isEditableTarget, scrollKeyDirection, type ScrollSnapshot } from '@moonshot-ai/app-core/lib';
-import { TRANSCRIPT_DOCK_FADE_PX, useTranscriptScroll } from '@moonshot-ai/app-client/composables';
+import { isEditableTarget, scrollKeyDirection, type ScrollSnapshot } from '../core/lib';
+import { TRANSCRIPT_DOCK_FADE_PX, useTranscriptScroll } from '../client/composables';
 import type { ChatTurn } from '../types';
 
 export interface TranscriptScrollBindingOptions {
@@ -119,9 +119,21 @@ export function useTranscriptScrollBinding(options: TranscriptScrollBindingOptio
   async function handleLoadOlderMessages(): Promise<void> {
     const sid = sessionId();
     if (!sid || loadingMore.value || loadingOlder.has(sid) || !hasMoreMessages.value) return;
+    const preserveScroller = mobile() === true ? scroll.scroller.value : null;
+    const heightBefore = preserveScroller?.scrollHeight ?? 0;
+    const topBefore = preserveScroller?.scrollTop ?? 0;
     loadingOlder.add(sid);
     try {
       await loadOlderMessages(sid);
+      if (preserveScroller && preserveScroller === scroll.scroller.value) {
+        await nextTick();
+        if (sessionId() !== sid) return;
+        const addedHeight = preserveScroller.scrollHeight - heightBefore;
+        if (addedHeight > 0) {
+          preserveScroller.scrollTop = topBefore + addedHeight;
+          scroll.onScroll();
+        }
+      }
     } finally {
       loadingOlder.delete(sid);
     }

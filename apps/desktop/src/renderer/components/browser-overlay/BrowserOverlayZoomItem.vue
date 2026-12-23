@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Icon, IconButton } from '@moonshot-ai/app-ui';
+import { Icon, IconButton } from '../../ui';
 import type { BrowserOverlayMenuItem } from '../../../shared/browser-overlay';
 
 type ZoomMenuItem = Extract<BrowserOverlayMenuItem, { kind: 'zoom' }>;

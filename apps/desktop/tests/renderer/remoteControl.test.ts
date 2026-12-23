@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { effectScope } from 'vue';
 
-import type { RemoteControlStatus } from '@moonshot-ai/app-core/api';
-import type { RcDevice, RcDeviceList } from '@moonshot-ai/app-core/lib';
+import type { RemoteControlStatus } from '../../src/renderer/core/api';
+import type { RcDevice, RcDeviceList } from '../../src/renderer/core/lib';
 
 import {
   alreadyRunningHolder,

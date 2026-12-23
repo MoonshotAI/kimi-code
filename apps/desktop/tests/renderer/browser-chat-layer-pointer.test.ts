@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, nextTick, ref, type App, type Ref } from 'vue';
-import { openMenuCount } from '@moonshot-ai/app-ui';
+import { openMenuCount } from '../../src/renderer/ui';
 
 import type { BrowserChatLayerEvent } from '../../src/shared/browser-chat-layer';
 import { FLOATING_CHAT_DEFAULT, type FloatingChatLayout } from '../../src/renderer/composables/floatingChatLayout';

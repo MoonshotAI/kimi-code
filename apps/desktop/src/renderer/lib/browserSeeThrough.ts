@@ -56,10 +56,27 @@ function coverImage(rect: BrowserSeeThroughCover): string | null {
   const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='${round(rect.width)}' height='${round(rect.height)}' viewBox='0 0 ${round(rect.width)} ${round(rect.height)}' preserveAspectRatio='none'><path d='${roundedCoverPath(rect.width, rect.height, rect.radius, rect.curvature)}'/></svg>`;
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
 }
+let covered = false;
+
+interface SeeThroughElement {
+  classList: {
+    add: (name: string) => void;
+    remove: (name: string) => void;
+  };
+  style: {
+    setProperty: (name: string, value: string) => void;
+    removeProperty: (name: string) => void;
+  };
+}
+
+function documentRoot(): SeeThroughElement | undefined {
+  return (globalThis as { document?: { documentElement?: SeeThroughElement } }).document?.documentElement;
+}
 
 function render(): void {
-  const root = document.documentElement;
-  const hole = [...holes.values()].at(-1);
+  const root = documentRoot();
+  if (root === undefined) return;
+  const hole = covered ? undefined : [...holes.values()].at(-1);
   if (hole === undefined) {
     root.classList.remove(BROWSER_SEE_THROUGH_CLASS);
     for (const property of [...HOLE_PROPERTIES, ...COVER_PROPERTIES, COVER_IMAGE_PROPERTY]) root.style.removeProperty(property);
@@ -90,6 +107,12 @@ export function setBrowserSeeThrough(browserId: string, hole: BrowserSeeThroughH
   render();
 }
 
+export function setBrowserSeeThroughCovered(next: boolean): void {
+  if (covered === next) return;
+  covered = next;
+  render();
+}
+
 export function hasBrowserSeeThrough(browserId: string): boolean {
-  return holes.has(browserId);
+  return !covered && holes.has(browserId);
 }

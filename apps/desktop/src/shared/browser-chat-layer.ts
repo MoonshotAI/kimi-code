@@ -97,7 +97,6 @@ export const BROWSER_CHAT_LAYER_PANE_ACTIONS = [
   'togglePin',
   'panel.openFile',
   'panel.openAgent',
-  'panel.openContext',
   'panel.openTurnDiff',
   'panel.openCompaction',
   'panel.openDiff',
@@ -108,6 +107,7 @@ export const BROWSER_CHAT_LAYER_PANE_ACTIONS = [
 
 export const BROWSER_CHAT_LAYER_PANE_COMMANDS = [
   'loadComposerForEdit',
+  'fillComposerDraft',
   'insertComposerQuote',
   'insertComposerPathMention',
   'insertScreenshotAnnotation',

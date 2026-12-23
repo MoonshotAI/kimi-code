@@ -1,12 +1,10 @@
 import type {
   ApprovalResponse,
+  PermissionPolicyContext,
   PermissionPolicyResolution,
+  ToolAuthorizationDecision,
 } from '#/agent/permissionPolicy/types';
 import type { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
-import type {
-  BeforeExecuteDecision,
-  ResolvedToolExecutionHookContext,
-} from '#/agent/toolExecutor/toolHooks';
 import type { PlanResolvedEvent, PlanSubmittedEvent } from '#/app/telemetry/events';
 import type { ITelemetryService } from '#/app/telemetry/telemetry';
 
@@ -23,8 +21,8 @@ export class ExitPlanModeReview {
   ) {}
 
   async requestApproval(
-    context: ResolvedToolExecutionHookContext,
-  ): Promise<BeforeExecuteDecision | undefined> {
+    context: PermissionPolicyContext,
+  ): Promise<ToolAuthorizationDecision | undefined> {
     const display = context.execution.display;
     if (display?.kind !== 'plan_review') return undefined;
     if (display.plan.trim().length === 0) return undefined;
@@ -35,10 +33,15 @@ export class ExitPlanModeReview {
       context,
       {
         kind: 'ask',
+        reviewable: 'never',
         reason: {
           has_options: display.options !== undefined,
         },
         resolveApproval: (result) => this.approvalResult(result),
+        resolveApprovalError: () => {
+          this.trackPlanTelemetry('plan_resolved', { outcome: 'error' });
+          return { isError: true, output: 'Plan approval failed. Plan mode remains active.', stopTurn: true };
+        },
         resolveNonInteractive: () => ({ kind: 'deny', message: PLAN_REVIEW_NON_INTERACTIVE_MESSAGE }),
       },
       'exit-plan-mode-review-ask',
@@ -87,6 +90,7 @@ export class ExitPlanModeReview {
         result: {
           isError: true,
           output: 'Plan rejected by user. Plan mode deactivated.',
+          stopTurn: true,
         },
       };
     }
@@ -110,6 +114,7 @@ export class ExitPlanModeReview {
       result: {
         isError: true,
         output: 'Plan rejected by user. Plan mode remains active.',
+        stopTurn: true,
       },
     };
   }

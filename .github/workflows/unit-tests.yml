@@ -44,25 +44,20 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: ${{ inputs.node }}
-          node-version-file: .nvmrc
+          node-version-file: ${{ inputs.node == '' && '.nvmrc' || '' }}
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
-      - name: Reuse the locked MSYS2 packages for the native manifest tests
+      - uses: ./.github/actions/setup-windows-test-bash
         if: runner.os == 'Windows'
-        uses: actions/cache/restore@v5
-        with:
-          path: apps/desktop/resources-stage/windows-bash-cache
-          key: windows-bash-packages-${{ hashFiles('apps/desktop/build/windows-bash-packages.lock.json') }}
+        timeout-minutes: 5
       - name: Provide unzip without putting GNU tar or Bash on PATH
         if: runner.os == 'Windows'
         timeout-minutes: 5
         shell: pwsh
         run: |
-          $runtime = Join-Path $env:RUNNER_TEMP 'manifest-runtime'
-          node --input-type=module -e "import { prepareWindowsBash } from './apps/desktop/scripts/prepare-windows-bash.mjs'; await prepareWindowsBash({ outputDir: process.argv[1] })" "$runtime"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $tools = New-Item -ItemType Directory -Path "$runtime/manifest-tools" -Force
+          $runtime = 'apps/desktop/resources-stage/windows-bash'
+          $tools = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'manifest-tools') -Force
           Copy-Item "$runtime/usr/bin/unzip.exe", "$runtime/usr/bin/msys-*.dll" -Destination $tools
           & (Join-Path $tools.FullName 'unzip.exe') -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -75,6 +70,16 @@ jobs:
       - name: Download the Electron binary before parallel cases start it
         if: runner.os == 'macOS'
         run: pnpm --filter kimi-code-app exec node -e "require('electron')"
+      # Windows runner 的 TEMP 默认在 C:，那是网络托管盘，负载下单次落盘会卡到一秒以上，同一时刻本地的 D: 不会。
+      # E2E 的 Windows 作业因此早就把临时目录放在 D:（见 e2e.yml）。D: 默认不生成 8.3 短名，测短名路径的用例需要，这里打开。
+      - name: Keep temporary files on the local disk
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $tmp = Join-Path $env:RUNNER_TEMP 'tmp'
+          fsutil 8dot3name set $tmp.Substring(0, 2) 0
+          New-Item -ItemType Directory -Force $tmp | Out-Null
+          Add-Content -Path $env:GITHUB_ENV -Value "TEMP=$tmp", "TMP=$tmp"
       # 三个系统都用 pwsh 跑同一段命令。Windows 上不用 Git Bash：它会把 GNU tar 等工具排到 PATH 最前面，和用户的 Windows 环境不一样。
       # 填了 node 时加两个 Node 开关，抵消新版 Node 两处只影响测试环境的变化：
       # Node 25 起默认开启 Web Storage，Vitest 4 的 jsdom 环境就不再换上 jsdom 的 localStorage（Vitest 5 才修，见 vitest-dev/vitest#10867）；
@@ -93,6 +98,11 @@ jobs:
           $targets = @(if ($env:TESTS) { -split $env:TESTS } else { "--shard=$env:SHARD/$env:SHARDS" })
           pnpm test @targets --testTimeout=30000 --reporter=default --reporter=json --reporter=./scripts/vitest-nightly-results.mjs "--outputFile.json=$env:RESULT"
           exit $LASTEXITCODE
+      # pi-tui 的测试用 node:test 写，上面的 Vitest 不会跑到。ci.yml 只在 Linux 上跑它们，这里补上另外两个系统，只在跑全量时的第一片上跑一次。
+      - name: pi-tui (node:test)
+        if: ${{ !cancelled() && runner.os != 'Linux' && inputs.tests == '' && matrix.shard == 1 }}
+        timeout-minutes: 5
+        run: pnpm --filter @moonshot-ai/pi-tui test
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:

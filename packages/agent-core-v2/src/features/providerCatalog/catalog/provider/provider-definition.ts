@@ -42,7 +42,10 @@ export interface ProviderDefinition<N extends Protocol = Protocol> {
   readonly requestMetadata?: boolean;
   readonly modelSource?: ModelSource;
   readonly imagePolicy?: ProviderImagePolicy;
+  readonly maxVideoDurationSeconds?: number;
 }
+
+const KIMI_MAX_VIDEO_DURATION_SECONDS = 500;
 
 export const coreProviderRequesters = {
   openAI: openAIRequester,
@@ -179,6 +182,7 @@ registerProviderDefinition({
   requestMetadata: true,
   modelSource: 'oauth-catalog',
   imagePolicy: KIMI_IMAGE_POLICY,
+  maxVideoDurationSeconds: KIMI_MAX_VIDEO_DURATION_SECONDS,
 });
 
 registerProviderDefinition({
@@ -191,6 +195,7 @@ registerProviderDefinition({
   requestMetadata: true,
   modelSource: 'oauth-catalog',
   imagePolicy: KIMI_IMAGE_POLICY,
+  maxVideoDurationSeconds: KIMI_MAX_VIDEO_DURATION_SECONDS,
 });
 
 registerProviderDefinition({
@@ -203,4 +208,5 @@ registerProviderDefinition({
   requestMetadata: true,
   modelSource: 'oauth-catalog',
   imagePolicy: KIMI_IMAGE_POLICY,
+  maxVideoDurationSeconds: KIMI_MAX_VIDEO_DURATION_SECONDS,
 });

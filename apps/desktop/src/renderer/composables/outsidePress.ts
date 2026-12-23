@@ -1,4 +1,4 @@
-import { openMenuCount } from '@moonshot-ai/app-ui';
+import { openMenuCount } from '../ui';
 
 export function dismissMenusByOutsidePress(): boolean {
   if (openMenuCount.value === 0) return false;

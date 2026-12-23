@@ -76,6 +76,7 @@ export type RemoteConversationPane = Record<BrowserChatLayerPaneCommand, (...arg
 };
 
 const INSERT_COMMANDS = new Set<BrowserChatLayerPaneCommand>([
+  'fillComposerDraft',
   'insertComposerQuote',
   'insertComposerPathMention',
   'insertScreenshotAnnotation',
@@ -91,6 +92,7 @@ export function createRemoteConversationPane(send: (command: BrowserChatLayerCom
   };
   return {
     loadComposerForEdit: command('loadComposerForEdit'),
+    fillComposerDraft: command('fillComposerDraft'),
     insertComposerQuote: command('insertComposerQuote'),
     insertComposerPathMention: command('insertComposerPathMention'),
     insertScreenshotAnnotation: command('insertScreenshotAnnotation'),

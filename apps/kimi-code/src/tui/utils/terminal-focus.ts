@@ -25,18 +25,23 @@ export function installTerminalFocusTracking(
 ): () => void {
   state.terminalState.focused = true;
   state.editor.terminalFocused = true;
-  const disposeInputListener = state.ui.addInputListener((data) => {
+  function updateFocus(data: string): { consume: true } | undefined {
     const result = handleTerminalFocusInput(state.terminalState, data, onFocusIn);
-    if (result !== undefined) {
-      state.editor.terminalFocused = state.terminalState.focused;
-      state.ui.requestRender();
-    }
+    if (result === undefined) return;
+    state.editor.terminalFocused = state.terminalState.focused;
+    state.ui.recoverTerminalFocus = state.terminalState.focused ? undefined : () => {
+      updateFocus(TERMINAL_FOCUS_IN);
+      state.ui.terminal.write(ENABLE_TERMINAL_FOCUS_REPORTING);
+    };
+    state.ui.requestRender();
     return result;
-  });
+  }
+  const disposeInputListener = state.ui.addInputListener(updateFocus);
   state.terminal.write(ENABLE_TERMINAL_FOCUS_REPORTING);
 
   return () => {
     disposeInputListener();
+    state.ui.recoverTerminalFocus = undefined;
     state.terminal.write(DISABLE_TERMINAL_FOCUS_REPORTING);
     state.terminalState.focused = true;
     state.editor.terminalFocused = true;

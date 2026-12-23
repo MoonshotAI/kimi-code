@@ -1,5 +1,5 @@
 import { onScopeDispose, watch, type Ref } from 'vue';
-import { openMenuCount, openMenuSurfaces } from '@moonshot-ai/app-ui';
+import { openMenuCount, openMenuSurfaces } from '../ui';
 import type { FloatingChatRect } from './floatingChatLayout';
 
 interface Box {

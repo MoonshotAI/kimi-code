@@ -2,16 +2,33 @@
 import { browserApprovalBrowserIds } from '../../lib/browserPageDialogs';
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Favicon, Icon, IconButton, Kbd, Menu, MenuItem, Spinner, Tooltip } from '@moonshot-ai/app-ui';
-import { panelRegistry, type BrowserTabPayload, type PanelLauncherType, type TermTabPayload } from '@moonshot-ai/app-client/panel';
-import { useIsMobile, usePanelTabDrag, type PanelTab } from '@moonshot-ai/app-client/composables';
-import { PanelContextMenu, PanelTabLabel } from '@moonshot-ai/app-components';
+import { Favicon, Icon, IconButton, Kbd, Menu, MenuItem, Spinner, Tooltip } from '../../ui';
+import { ICONS, type IconName } from '../../ui/icons/icons';
+import { panelRegistry, type BrowserTabPayload, type PanelLauncherType, type PluginTabPayload, type TermTabPayload } from '../../client/panel';
+import {
+  openAllPluginsManager,
+  openPluginSettings,
+  useIsMobile,
+  usePanelTabDrag,
+  usePlugins,
+  type PanelTab,
+} from '../../client/composables';
+import {
+  doesPluginNeedPermissionApproval,
+  openPluginDebugWindow,
+  reloadPluginSandbox,
+  requestPluginPermissionApproval,
+  useUiPlugins,
+  type UiPluginPanelEntry,
+} from '../../client/plugins';
+import { PanelContextMenu, PanelTabLabel } from '../../features';
 import { panelLauncherItems } from '../../lib/panelLauncher';
 import { registerBrowserOverlayMenu } from '../../lib/browserOverlayMenu';
 import { browserTabMenuItems, isBrowserTabAction, type BrowserTabAction } from '../../lib/browserTabMenu';
 import { focusAfterTabClose, focusClosedPanelToggle } from './tabCloseFocus';
 import { panelTabContextItems, usePanelTabContextMenu } from '../../lib/panelTabContextMenu';
 import { useNativeTerminal } from '../../composables/useNativeTerminal';
+import { resolvePluginIcon, useFailedIconUrls } from '../../composables/usePluginIcons';
 import { bottomPanelDropTargets, rightPanelDropTargets, useTabBarDropTarget } from '../../lib/terminalTabDropTarget';
 
 const props = defineProps<{
@@ -37,6 +54,7 @@ const emit = defineEmits<{
   moveToBottom: [id: string, index: number];
   close: [id: string];
   add: [type: PanelLauncherType];
+  addPlugin: [entry: UiPluginPanelEntry];
   browserTabAction: [
     tabId: string,
     action: BrowserTabAction,
@@ -48,8 +66,9 @@ const emit = defineEmits<{
   hide: [];
 }>();
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const isMobile = useIsMobile();
+const { state: pluginsShelfState, setEnabled: setPluginEnabled } = usePlugins({ locale });
 
 const pendingBrowserIds = computed(() => new Set(browserApprovalBrowserIds.value));
 
@@ -57,8 +76,13 @@ function awaitsPermission(tab: PanelTab): boolean {
   return tab.type === 'browser' && pendingBrowserIds.value.has((tab.payload as BrowserTabPayload).browserId);
 }
 
-function iconOf(tab: PanelTab): string {
-  return panelRegistry[tab.type].icon;
+function iconOf(tab: PanelTab): IconName {
+  if (tab.type === 'plugin') {
+    const raw = (tab.payload as PluginTabPayload | undefined)?.icon;
+    if (raw && raw in ICONS && Object.hasOwn(ICONS, raw)) return raw as IconName;
+    return 'plugin';
+  }
+  return panelRegistry[tab.type].icon as IconName;
 }
 
 function controlStatus(tab: PanelTab): 'running' | 'paused' | 'unknown' | undefined {
@@ -207,19 +231,72 @@ function onTabKeydown(event: KeyboardEvent, index: number): void {
   tabEls.get(next.id)?.focus();
 }
 
+function pluginIdOfTab(tab: PanelTab | undefined): string | undefined {
+  if (!tab) return undefined;
+  if (tab.type === 'plugin') {
+    const pid = (tab.payload as PluginTabPayload | undefined)?.pluginId?.trim();
+    return pid && pid.length > 0 ? pid : undefined;
+  }
+  const maybePid = (tab.payload as { pluginId?: unknown } | undefined)?.pluginId;
+  return typeof maybePid === 'string' && maybePid.trim().length > 0 ? maybePid.trim() : undefined;
+}
+
 const contextMenu = usePanelTabContextMenu({
   id: 'panel-tabs.context',
-  items: (tabId) => panelTabContextItems(t, {
-    index: props.tabs.findIndex(tab => tab.id === tabId),
-    count: props.tabs.length,
-    move: tabId !== null && isMovableTerminal(tabId) ? 'bottom' : undefined,
-  }),
+  items: (tabId) => {
+    const tab = tabId !== null ? props.tabs.find(item => item.id === tabId) : undefined;
+    const pluginId = pluginIdOfTab(tab);
+    const summary = pluginId
+      ? pluginsShelfState.installed.find((item) => item.id === pluginId)
+      : undefined;
+    const managed = summary?.managed === true;
+    return panelTabContextItems(t, {
+      index: props.tabs.findIndex(item => item.id === tabId),
+      count: props.tabs.length,
+      move: tabId !== null && isMovableTerminal(tabId) ? 'bottom' : undefined,
+      ...(pluginId
+        ? {
+            plugin: {
+              pluginId,
+              hasPendingPermissions:
+                !managed && summary !== undefined && doesPluginNeedPermissionApproval(summary),
+              canReload: !managed,
+              canOpenDebugWindow: pluginsShelfState.uiPluginsEnabled && !managed,
+              canDisable: !managed,
+            },
+          }
+        : {}),
+    });
+  },
   select: selectContextAction,
   trigger: (tabId) => tabEls.get(tabId),
 });
 const contextMenuRef = contextMenu.menuRef;
 function selectContextAction(action: string, id: string): void {
-  if (!props.tabs.some(tab => tab.id === id)) return;
+  const tab = props.tabs.find(item => item.id === id);
+  if (!tab) return;
+  if (action.startsWith('plugin:')) {
+    const pluginId = pluginIdOfTab(tab);
+    if (!pluginId) return;
+    const summary = pluginsShelfState.installed.find((item) => item.id === pluginId);
+    if (action === 'plugin:approve') {
+      void requestPluginPermissionApproval(pluginId);
+    } else if (action === 'plugin:settings') {
+      openPluginSettings(pluginId);
+    } else if (action === 'plugin:reload') {
+      void reloadPluginSandbox(pluginId);
+    } else if (action === 'plugin:debug') {
+      void openPluginDebugWindow({
+        pluginId,
+        pluginName: summary?.displayName || tab.title,
+      });
+    } else if (action === 'plugin:disable') {
+      void setPluginEnabled(pluginId, false);
+    } else if (action === 'plugin:manage-all') {
+      openAllPluginsManager();
+    }
+    return;
+  }
   if (action === 'move') { if (isMovableTerminal(id)) emit('moveToBottom', id, terminalStore.tabs.value.length); return; }
   if (action === 'close') emit('close', id);
   else if (action === 'close-others') emit('closeOthers', id);
@@ -241,22 +318,45 @@ const fallbackAddOpen = ref(false);
 const addBtnRef = ref<InstanceType<typeof IconButton> | null>(null);
 const addMenuRef = ref<InstanceType<typeof Menu> | null>(null);
 
+const { panels: pluginPanels } = useUiPlugins();
+const { hasValidIconUrl, markIconUrlFailed } = useFailedIconUrls();
+
+function pickAddPlugin(entry: UiPluginPanelEntry): void {
+  closeAddMenu({ refocus: true });
+  emit('addPlugin', entry);
+}
+
 const addOverlayMenu = registerBrowserOverlayMenu({
   id: 'panel-tabs.add',
   width: 220,
   placement: 'bottom-end',
 
   offset: 4,
-  items: () =>
-    addItems.value.map((item) => ({
-      kind: 'item',
+  items: () => [
+    ...addItems.value.map((item) => ({
+      kind: 'item' as const,
       id: item.type,
       label: item.label,
       icon: item.icon,
       shortcut: item.keys,
       disabled: item.disabled,
     })),
+    ...pluginPanels.value.map((entry) => ({
+      kind: 'item' as const,
+      id: `plugin:${entry.key}`,
+      label: entry.title,
+      icon: resolvePluginIcon(entry.icon, entry.iconName),
+      shortcut: [],
+      disabled: false,
+    })),
+  ],
   onSelect: (itemId) => {
+    if (itemId.startsWith('plugin:')) {
+      const key = itemId.slice('plugin:'.length);
+      const found = pluginPanels.value.find((p) => p.key === key);
+      if (found) pickAddPlugin(found);
+      return;
+    }
     const item = addItems.value.find((candidate) => candidate.type === itemId);
     if (item !== undefined) pickAdd(item.type);
   },
@@ -452,6 +552,16 @@ const addMenuItems = computed(() =>
 
 <template>
   <div ref="rootEl" class="panel-tab-bar" :class="{ 'is-drop-target': externalDropLeft !== null }">
+    <IconButton
+      v-if="isMobile"
+      class="ptb-back"
+      size="md"
+      :label="t('mobile.back')"
+      :tooltip="t('mobile.back')"
+      @click="onHide"
+    >
+      <Icon name="chevron-left" size="lg" />
+    </IconButton>
     <PanelContextMenu ref="contextMenuRef" :items="contextMenu.items.value" @select="contextMenu.select" />
     <div v-if="expanded && chatTitle" class="ptb-chat">
       <Tooltip :text="t('panel.backToChat')">
@@ -557,6 +667,7 @@ const addMenuItems = computed(() =>
         <Icon :name="expanded ? 'collapse' : 'expand'" />
       </IconButton>
       <IconButton
+        v-if="!isMobile"
         class="ptb-hide"
         size="sm"
         :label="t('panel.hide')"
@@ -583,6 +694,22 @@ const addMenuItems = computed(() =>
         <Icon :name="item.icon" />
         {{ item.label }}
         <Kbd v-if="item.keys.length > 0" class="ptb-kbd" :keys="item.keys" />
+      </MenuItem>
+      <MenuItem
+        v-for="entry in pluginPanels"
+        :key="`plugin:${entry.key}`"
+        :size="isMobile ? 'lg' : 'md'"
+        @click="pickAddPlugin(entry)"
+      >
+        <Favicon
+          v-if="hasValidIconUrl(entry.key, entry.iconUrl)"
+          class="ptb-menu-custom-icon"
+          :src="entry.iconUrl"
+          draggable="false"
+          @error="markIconUrlFailed(entry.key, entry.iconUrl)"
+        />
+        <Icon v-else :name="resolvePluginIcon(entry.icon, entry.iconName)" />
+        {{ entry.title }}
       </MenuItem>
     </Menu>
   </div>
@@ -647,6 +774,15 @@ const addMenuItems = computed(() =>
 }
 .panel-tab-bar.is-drop-target {
   background: var(--color-hover);
+}
+.ptb-back {
+  width: 40px;
+  height: 40px;
+  flex: none;
+}
+.ptb-back :deep(svg) {
+  width: 28px;
+  height: 28px;
 }
 .ptb-tabs {
   position: relative;
@@ -831,6 +967,13 @@ const addMenuItems = computed(() =>
 .ptb-kbd {
   margin-left: auto;
   padding-left: var(--space-4);
+}
+.ptb-menu-custom-icon {
+  width: var(--p-ic-md);
+  height: var(--p-ic-md);
+  flex: none;
+  object-fit: contain;
+  border-radius: 3px;
 }
 @media (hover: none), (max-width: 640px) {
   .ptb-x,

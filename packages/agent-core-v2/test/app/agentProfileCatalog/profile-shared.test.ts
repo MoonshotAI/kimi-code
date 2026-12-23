@@ -12,9 +12,7 @@ import {
   registerAgentProfile,
 } from '#/app/agentProfileCatalog/contribution';
 import {
-  DEFAULT_REPLY_STYLE_GUIDE,
-  NOTIFY_USER_GUIDANCE,
-  PLAN_MODE_GUIDANCE,
+  DEFAULT_REPLY_RENDERING,
   renderAgentProfilePrompt,
   profileCanDelegate,
   renderPromptTemplateResult,
@@ -22,7 +20,6 @@ import {
   rootDelegationExtras,
   subagentAllowlistFor,
   systemPromptVars,
-  TODO_LIST_GUIDANCE,
   withoutDelegatingTargets,
 } from '#/app/agentProfileCatalog/profile-shared';
 import {
@@ -30,6 +27,8 @@ import {
   renderOrganizationInstructions,
 } from '#/app/agentProfileCatalog/organizationInstructions';
 import NOTIFY_USER_DESCRIPTION from '../../../src/features/notify/tools/notify-user/notify-user.md?raw';
+import EXIT_PLAN_MODE_DESCRIPTION from '../../../src/features/plan/tools/exit-plan-mode/exit-plan-mode.md?raw';
+import TODO_LIST_DESCRIPTION from '../../../src/features/todo/tools/todo-list/todo-list.md?raw';
 
 type AssertFalse<T extends false> = T;
 
@@ -119,17 +118,19 @@ describe('systemPromptVars', () => {
     const vars = systemPromptVars({}, { skillActive: true });
 
     expect(vars['product_name']).toBe('Kimi Code CLI');
-    expect(vars['reply_style_guide']).toBe(DEFAULT_REPLY_STYLE_GUIDE);
+    expect(vars['reply_rendering']).toBe(DEFAULT_REPLY_RENDERING);
+    expect(vars['reply_style_guide']).toBe(DEFAULT_REPLY_RENDERING);
   });
 
   it('lets the context override host-identity variables', () => {
     const vars = systemPromptVars(
-      { productName: 'Kimi Desktop', replyStyleGuide: 'GUI_STYLE' },
+      { productName: 'Kimi Desktop', replyRendering: 'GUI_RENDERING' },
       { skillActive: true },
     );
 
     expect(vars['product_name']).toBe('Kimi Desktop');
-    expect(vars['reply_style_guide']).toBe('GUI_STYLE');
+    expect(vars['reply_rendering']).toBe('GUI_RENDERING');
+    expect(vars['reply_style_guide']).toBe('GUI_RENDERING');
   });
 });
 
@@ -311,15 +312,15 @@ describe('renderSystemPromptResult', () => {
   it('renders the host identity from the context, defaulting to the CLI text', () => {
     const fallback = renderSystemPromptResult('', {}, { skillActive: true }).text;
     expect(fallback).toContain('Kimi Code CLI');
-    expect(fallback).toContain(DEFAULT_REPLY_STYLE_GUIDE);
+    expect(fallback).toContain(DEFAULT_REPLY_RENDERING);
 
     const overridden = renderSystemPromptResult(
       '',
-      { productName: 'Kimi Desktop', replyStyleGuide: 'GUI_STYLE' },
+      { productName: 'Kimi Desktop', replyRendering: 'GUI_RENDERING' },
       { skillActive: true },
     ).text;
     expect(overridden).toContain('Kimi Desktop');
-    expect(overridden).toContain('GUI_STYLE');
+    expect(overridden).toContain('GUI_RENDERING');
     expect(overridden).not.toContain('Kimi Code CLI');
   });
 
@@ -580,77 +581,86 @@ describe('withoutDelegatingTargets', () => {
   });
 });
 
-describe('systemPromptVars notify_user_guidance', () => {
-  it('injects the NotifyUser guidance only when the context marks the tool active', () => {
-    const active = systemPromptVars({ notifyUserActive: true }, { skillActive: false });
-    expect(active['notify_user_guidance']).toBe(` ${NOTIFY_USER_GUIDANCE}`);
-    expect(NOTIFY_USER_GUIDANCE).toContain('use it proactively');
+describe('tool guidance', () => {
+  it('keeps the NotifyUser, TodoList, and plan mode guidance out of the system prompt', () => {
+    const text = renderSystemPromptResult('', {}, { skillActive: false }).text;
+
+    expect(text).not.toContain('NotifyUser');
+    expect(text).not.toContain('TodoList');
+    expect(text).not.toContain('Plan mode');
+    expect(text).toContain("don't narrate every tool call. Everything the user needs");
+    expect(text).toContain('only if the user asked for a fix.\n\nBefore you call a change done');
+    expect(text).toMatch(/[^\n]\n\nBefore you finalize a reply/);
+  });
+
+  it('carries the guidance in the tool descriptions', () => {
+    expect(NOTIFY_USER_DESCRIPTION).toContain('Use it proactively to keep the end user informed while you work');
     expect(NOTIFY_USER_DESCRIPTION).toContain('When working as a subagent, describe only your own subtask');
     expect(NOTIFY_USER_DESCRIPTION).toContain('does not automatically send a message to your parent agent');
+    expect(TODO_LIST_DESCRIPTION).toContain('As soon as a task is finished, mark it `done`, before you start the next one');
+    expect(TODO_LIST_DESCRIPTION).toContain('Before you write your final message, make sure the list matches what you actually did');
+    expect(EXIT_PLAN_MODE_DESCRIPTION).toContain('only the user can turn on');
+    expect(EXIT_PLAN_MODE_DESCRIPTION).toContain('you cannot enter it yourself');
+    expect(EXIT_PLAN_MODE_DESCRIPTION).toContain('wait for their go-ahead before changing code');
+    expect(EXIT_PLAN_MODE_DESCRIPTION).not.toContain('EnterPlanMode');
+  });
 
-    expect(systemPromptVars({ notifyUserActive: false }, { skillActive: false })['notify_user_guidance']).toBe('');
-    expect(systemPromptVars({}, { skillActive: false })['notify_user_guidance']).toBe('');
+  it('renders the retired guidance variables as empty strings for custom templates', () => {
+    const vars = systemPromptVars({}, { skillActive: false });
+
+    expect(vars['notify_user_guidance']).toBe('');
+    expect(vars['todo_list_guidance']).toBe('');
   });
 });
 
-describe('systemPromptVars todo_list_guidance', () => {
-  it('adds the TodoList guidance paragraph only when the context marks the tool active', () => {
-    expect(systemPromptVars({ todoListActive: true }, { skillActive: false })['todo_list_guidance']).toBe(
-      `${TODO_LIST_GUIDANCE}\n\n`,
-    );
-    expect(systemPromptVars({ todoListActive: false }, { skillActive: false })['todo_list_guidance']).toBe('');
-    expect(systemPromptVars({}, { skillActive: false })['todo_list_guidance']).toBe('');
+describe('built-in instructions and runtime context', () => {
+  const context: AgentProfileContext = { cwd: '/work', osKind: 'Linux', cwdListing: 'a.ts' };
+
+  it('joins the built-in instructions and the runtime context with one blank line', () => {
+    const text = renderSystemPromptResult('', context, { skillActive: false }).text;
+
+    expect(text).toContain('do not guess.\n\n# Environment\n\nYou are running on **Linux**');
   });
 
-  it('places the guidance as its own paragraph in the builtin template', () => {
-    const withTodo = renderSystemPromptResult('', { todoListActive: true }, { skillActive: false }).text;
-    const withoutTodo = renderSystemPromptResult('', {}, { skillActive: false }).text;
+  it('uses supplied built-in instructions verbatim ahead of the local runtime context', () => {
+    const local = renderSystemPromptResult('', context, { skillActive: false }).text;
+    const runtimeContext = local.slice(local.indexOf('# Environment\n'));
 
-    expect(withTodo).toContain(`\n\n${TODO_LIST_GUIDANCE}\n\nBefore you finalize a reply`);
-    expect(withoutTodo).not.toContain(TODO_LIST_GUIDANCE);
-    expect(withoutTodo).toMatch(/[^\n]\n\nBefore you finalize a reply/);
-  });
-});
-
-describe('systemPromptVars plan_mode_guidance', () => {
-  it('places the plan mode guidance after the opening of Delivering work only when plan mode is available', () => {
-    const withPlan = renderSystemPromptResult('', { planModeAvailable: true }, { skillActive: false }).text;
-    const withoutPlan = renderSystemPromptResult('', {}, { skillActive: false }).text;
-    const readOnly = renderSystemPromptResult('', { planModeAvailable: true }, { skillActive: false, readOnly: true }).text;
-
-    expect(withPlan).toContain(
-      `only if the user asked for a fix.\n\n${PLAN_MODE_GUIDANCE}\n\nBefore you call a change done`,
-    );
-    expect(withoutPlan).not.toContain(PLAN_MODE_GUIDANCE);
-    expect(withoutPlan).toContain('only if the user asked for a fix.\n\nBefore you call a change done');
-    expect(readOnly).not.toContain(PLAN_MODE_GUIDANCE);
-  });
-
-  it('tells the model that only the user turns plan mode on and to wait after planning first', () => {
-    expect(PLAN_MODE_GUIDANCE).toContain('only the user can turn on');
-    expect(PLAN_MODE_GUIDANCE).toContain('you cannot enter it yourself');
-    expect(PLAN_MODE_GUIDANCE).toContain('wait for their go-ahead before changing code');
-    expect(PLAN_MODE_GUIDANCE).not.toContain('EnterPlanMode');
-  });
-});
-
-describe('renderAgentProfilePrompt', () => {
-  it('adds guidance to custom prompts only when the tool is active', () => {
-    const profile = normalizeAgentProfile({ name: 'custom', renderSystemPrompt: () => ({ text: 'Custom instructions.', environment: { cwd: '/work' } }) });
-    expect(renderAgentProfilePrompt(profile, {}).text).toBe('Custom instructions.');
-    expect(renderAgentProfilePrompt(profile, { notifyUserActive: true }).text).toBe(`Custom instructions.\n\n${NOTIFY_USER_GUIDANCE}`);
-  });
-
-  it('keeps the normal system prompt guidance once', () => {
-    const profile = normalizeAgentProfile({
-      name: 'custom',
-      renderSystemPrompt: (context) => renderSystemPromptResult('', context, { skillActive: false }),
+    const rendered = renderSystemPromptResult('', context, {
+      skillActive: false,
+      builtinInstructions: 'You are ${product_name} at ${cwd}.\n\n',
     });
-    const rendered = renderAgentProfilePrompt(profile, { notifyUserActive: true });
-    expect(rendered.text.split(NOTIFY_USER_GUIDANCE)).toHaveLength(2);
+
+    expect(rendered.text).toBe(`You are \${product_name} at \${cwd}.\n\n${runtimeContext}`);
+  });
+
+  it('keeps the host reply rendering in the runtime context and the writing style in the built-in instructions', () => {
+    const { text } = renderSystemPromptResult(
+      '',
+      { ...context, replyRendering: 'GUI_RENDERING' },
+      { skillActive: false },
+    );
+    const split = text.indexOf('# Environment\n');
+    const builtinInstructions = text.slice(0, split);
+    const runtimeContext = text.slice(split);
+
+    expect(runtimeContext).toContain(
+      'executes commands using **',
+    );
+    expect(runtimeContext).toContain('GUI_RENDERING\n\nThe current date');
+    expect(builtinInstructions).not.toContain('GUI_RENDERING');
+    expect(builtinInstructions).toContain(
+      'Do not use emoji unless the user does first or asks for it.',
+    );
+
+    const cloud = renderSystemPromptResult(
+      '',
+      { ...context, replyRendering: 'GUI_RENDERING' },
+      { skillActive: false, builtinInstructions: 'cloud' },
+    );
+    expect(cloud.text).toContain('GUI_RENDERING');
   });
 });
-
 
 describe('organization instructions', () => {
   it('renders the fixed block and escapes XML text characters', () => {

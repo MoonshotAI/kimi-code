@@ -1,5 +1,19 @@
 # @moonshot-ai/pi-tui
 
+## 0.89.0
+
+### Minor Changes
+
+- [#6308](https://github.com/MoonshotAI/kimi-code/pull/6308) [`7ceba4f`](https://github.com/MoonshotAI/kimi-code/commit/7ceba4f3bb62f8f81a6c6dee7b329100b6d54f40) Thanks [@Grapedge](https://github.com/Grapedge)! - Add a second fullscreen host that lays out the component tree on an element tree and writes frames through a cell buffer, drawing the same screen as the existing fullscreen host. The fullscreen viewport interface gains the host methods the CLI calls, and the TUI interface reports the focused component.
+
+### Patch Changes
+
+- [#6258](https://github.com/MoonshotAI/kimi-code/pull/6258) [`ca80a04`](https://github.com/MoonshotAI/kimi-code/commit/ca80a04e68dab0a67f8d5dee2d4ed4a0497fe92f) Thanks [@kimi-agent-bot](https://github.com/kimi-agent-bot)! - Match workspace file suggestions and opt-in terminal `@` completion case-insensitively instead of only for all-lowercase queries, and rank exact-case matches first within the same match tier.
+
+- [#6304](https://github.com/MoonshotAI/kimi-code/pull/6304) [`7746f84`](https://github.com/MoonshotAI/kimi-code/commit/7746f84066c5d6bf53b9c0115d4ff1bb1dc916ec) Thanks [@sailist](https://github.com/sailist)! - Add an optional `onUpdate` callback to `AutocompleteProvider.getSuggestions` so streaming providers can publish intermediate suggestion lists while keeping manually navigated selections anchored.
+
+- [#6308](https://github.com/MoonshotAI/kimi-code/pull/6308) [`7ceba4f`](https://github.com/MoonshotAI/kimi-code/commit/7ceba4f3bb62f8f81a6c6dee7b329100b6d54f40) Thanks [@Grapedge](https://github.com/Grapedge)! - End a fullscreen row cut to the terminal width with a style and hyperlink reset, so its colors, reverse video and link no longer continue into the rows below.
+
 ## 0.88.1
 
 ### Patch Changes

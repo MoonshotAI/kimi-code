@@ -13,7 +13,7 @@ function declared(source: string): Set<string> {
 }
 
 const globalTokens = new Set([
-  ...declared(read('packages/app-ui/src/style.css')),
+  ...declared(read('apps/desktop/src/renderer/ui/style.css')),
   ...declared(read('apps/desktop/src/renderer/style.css')),
 ]);
 
@@ -31,7 +31,7 @@ describe('floating chat style tokens', () => {
     'apps/desktop/src/renderer/components/browser-chat-layer/BrowserChatLayer.vue',
     'apps/desktop/src/renderer/components/chat/FloatingChatChrome.vue',
     'apps/desktop/src/renderer/components/chat/ConversationPane.vue',
-    'packages/app-components/src/SessionTitleMenu.vue',
+    'apps/desktop/src/renderer/features/SessionTitleMenu.vue',
   ])('%s uses only CSS variables that are defined, so no surface silently loses its color', (path) => {
     expect(undefinedTokens(path)).toEqual([]);
   });

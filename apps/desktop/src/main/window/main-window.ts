@@ -50,13 +50,16 @@ import { bumpTerminalGeneration, killAllTerminals, killStaleTerminals } from '..
 import { isVibrancyEnabled, isLinuxNativeTitleBar } from '../app/ui-state';
 import { recordWindowLifecycle } from './window-lifecycle';
 import { attachBrowserAnnotationWindow } from '../browser/browser-annotations';
-import { attachBrowserWindow, isBrowserOccluded } from '../browser/browser-view';
+import { attachBrowserWindow, isBrowserOcclusionCapturingFocus } from '../browser/browser-view';
 import { attachBrowserAutomationWindow } from '../browser/browser-automation';
 import { attachBrowserOverlayWindow } from '../browser/browser-overlay';
 import { attachBrowserChatLayerWindow } from '../browser/browser-chat-layer';
+import { attachBrowserToastWindow } from '../browser/browser-toast';
 import { isPreviewVersion, windowsAppId } from '../release/release-channel';
+import { WindowViewStack, windowViewStack } from './window-view-stack';
 
 export * from './window-registry';
+export { WindowViewStack, windowViewStack };
 
 const HOST_VIEW_RESIZE_EVENTS = ['resize', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen', 'restore'] as const;
 
@@ -69,12 +72,15 @@ function fitHostView(win: MainWindow): void {
 export function createMainWindow(options: BaseWindowConstructorOptions, webPreferences: WebPreferences): MainWindow {
   const hostView = new WebContentsView({ webPreferences });
   hostView.setBackgroundColor('#00000000');
-  const win = Object.defineProperties(new BaseWindow(options), {
+  const baseWindow = new BaseWindow(options);
+  const viewStack = windowViewStack(baseWindow);
+  const win = Object.defineProperties(baseWindow, {
     hostView: { value: hostView },
+    viewStack: { value: viewStack },
     webContents: { get: () => hostView.webContents },
     loadURL: { value: (url: string) => hostView.webContents.loadURL(url) },
   }) as MainWindow;
-  win.contentView.addChildView(hostView);
+  viewStack.setHostView(hostView);
   const fit = (): void => fitHostView(win);
   fit();
   win.contentView.on('bounds-changed', fit);
@@ -90,7 +96,7 @@ export function focusMainRendererOnWindowFocus(win: MainWindow, occluded: () => 
     const contents = win.webContents;
     if (contents.isDestroyed()) return;
     const focused = electronWebContents.getFocusedWebContents();
-    const ownsFocus = focused !== null && focused !== contents && win.contentView.children.some(child => (child as WebContentsView).webContents === focused && child.getVisible());
+    const ownsFocus = focused !== null && focused !== contents && windowViewStack(win).ownsVisibleChildFocus(focused);
     if (occluded() || !ownsFocus) contents.focus();
   };
   win.on('focus', focusRenderer);
@@ -540,13 +546,14 @@ export function createWindow(): void {
   setMainWindow(win);
   logStartup('window-created');
   if (quiet) showQuietWindow(win);
-  focusMainRendererOnWindowFocus(win, isBrowserOccluded);
+  focusMainRendererOnWindowFocus(win, isBrowserOcclusionCapturingFocus);
 
 
 
   attachBrowserWindow(win);
   attachBrowserAnnotationWindow(win);
   attachBrowserAutomationWindow(win);
+  attachBrowserToastWindow(win);
   attachBrowserOverlayWindow(win);
   attachBrowserChatLayerWindow(win);
   if (process.platform === 'win32') {

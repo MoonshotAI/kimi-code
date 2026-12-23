@@ -1,8 +1,8 @@
 import { effectScope } from 'vue';
 import { expect, it, vi } from 'vitest';
-import { registerExternalMenuSurface, registerMenuSurface } from '../../../../packages/app-ui/src/composables/menuStack';
+import { registerExternalMenuSurface, registerMenuSurface } from '../../src/renderer/ui/composables/menuStack';
 
-vi.mock('@moonshot-ai/app-ui', async () => import('../../../../packages/app-ui/src/composables/menuStack'));
+vi.mock('../../src/renderer/ui', async () => import('../../src/renderer/ui/composables/menuStack'));
 
 import { useMenuDragRegions } from '../../src/renderer/composables/useMenuDragRegions';
 
