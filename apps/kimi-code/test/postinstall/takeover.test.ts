@@ -282,7 +282,7 @@ fi
 });
 
 describe.runIf(process.platform === 'win32')('global CLI takeover on Windows', () => {
-  const launcher = (script: string) => `MZ...PK\x03\x04${'\0'.repeat(26)}__main__.py${script.slice(script.indexOf('\n') + 1)}PK\x01\x02`;
+  const launcher = (script: string) => `MZ${'\0'.repeat(100 * 1024)}PK\x03\x04${'\0'.repeat(26)}__main__.py${script.slice(script.indexOf('\n') + 1)}PK\x01\x02`;
   let entry: string;
   let npm: string;
   let uv: string;
@@ -351,7 +351,7 @@ describe('package-manager and own-root detection', () => {
     const exe = join(root, 'kimi.exe');
     await writeFile(exe, 'MZ...kimi_cli');
     expect(isPythonLauncher(exe, 'win32')).toBe(false);
-    const header = 'MZ...PK\x03\x04' + '\0'.repeat(26) + '__main__.py';
+    const header = 'MZ' + '\0'.repeat(100 * 1024) + 'PK\x03\x04' + '\0'.repeat(26) + '__main__.py';
     const body = python.slice(python.indexOf('\n') + 1);
     await writeFile(exe, header + body + 'PK\x01\x02');
     expect(isPythonLauncher(exe, 'win32')).toBe(true);
