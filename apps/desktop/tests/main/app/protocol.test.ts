@@ -2,10 +2,12 @@ import { describe, it, expect, vi } from 'vitest';
 import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
+import { log } from '../../../src/main/diagnostics/log';
 import { mimeFor, rendererUrl, rendererDevBase, handleRendererRequest, registerAppSchemes, registerRendererProtocol, createAssetFailureReporter } from '../../../src/main/app/protocol';
 
 const electronMocks = vi.hoisted(() => ({ registerSchemesAsPrivileged: vi.fn(), handle: vi.fn() }));
 vi.mock('electron', () => ({ protocol: electronMocks }));
+vi.mock('../../../src/main/diagnostics/log', () => ({ log: { warn: vi.fn() } }));
 
 describe('registerAppSchemes', () => {
   it('enables the V8 code cache for the renderer and screenshot schemes', () => {
@@ -207,6 +209,7 @@ describe('handleRendererRequest', () => {
     expect(await open('assets%2f..%2f..%2fkimi-renderer-secret.txt')).toEqual([403, 'forbidden']);
     expect(await open(`..%2f${basename(root)}-old%2fnotes.txt`)).toEqual([403, 'forbidden']);
     expect(await open('assets/gone.js')).toEqual([404, 'not found']);
+    expect(vi.mocked(log.warn).mock.calls.at(-1)).toEqual(['[asset] 404 /assets/gone.js']);
   });
 
   describe('preview session serving', () => {

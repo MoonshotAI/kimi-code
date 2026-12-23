@@ -44,6 +44,13 @@ it('finds a button by part of its name only when asked to, also inside a web com
   expect(look('visible', { role: 'button' }).evidence).toMatchObject({ value: 'Help', count: 3 });
 });
 
+it('finds a rich text field that has no role of its own', () => {
+  document.body.innerHTML = '<div aria-label="Reply">Draft</div><div aria-label="Note">Read only</div>';
+  Object.defineProperty(document.querySelector('[aria-label="Reply"]')!, 'isContentEditable', { value: true });
+  expect(look('visible', { role: 'textbox', name: 'Reply' }).matched).toBe(true);
+  expect(look('visible', { role: 'textbox', name: 'Note' }).matched).toBe(false);
+});
+
 it('does not claim that something is gone when the page is too large to look through', () => {
   document.body.innerHTML = `${'<i></i>'.repeat(10_050)}<button>Pay</button>`;
   expect(look('hidden', { role: 'button', name: 'Pay' })).toMatchObject({ matched: false, evidence: { count: 0, scanTruncated: true } });

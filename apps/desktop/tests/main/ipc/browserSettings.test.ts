@@ -8,6 +8,7 @@ vi.mock('../../../src/main/diagnostics/log', () => ({
   redactUrlForLog: (url: string) => url,
 }));
 
+import { saveBrowserDownloadsAccess } from '../../../src/main/app/ui-state';
 import { resetBrowserSitesForTest } from '../../../src/main/browser/browser-sites';
 import type { KimiDesktopApi } from '../../../src/main/ipc/preload';
 import type { BrowserPageDialog } from '../../../src/shared/browser-dialogs';
@@ -142,6 +143,15 @@ describe('site settings', () => {
     ]));
   });
 
+  it('still lists the sites of the history when the file with the site choices is lost', async () => {
+    await openPage(page, 'https://remembered.example/start');
+    rmSync(join(userData, 'browser-sites.json'), { force: true });
+    resetBrowserSitesForTest();
+    const sites = await page.browserGetSites();
+    const visited = (await page.browserGetData()).history.find(entry => entry.url === 'https://remembered.example/start')!.visitedAt;
+    expect(sites).toContainEqual(expect.objectContaining({ origin: 'https://remembered.example', lastVisitedAt: visited, permissions: {} }));
+  });
+
   it('turns sound on for one site in its tabs and windows and leaves other sites muted', async () => {
     const radio = await openPage(page, 'https://live.example/one');
     const popup = await openInNewWindow(radio.contents, 'https://live.example/player');
@@ -200,6 +210,8 @@ describe('download folder for the agent', () => {
   it('saves the folder the user picks and keeps the old one when the picker is cancelled', async () => {
     const downloads = join(userData, 'Downloads');
     mkdirSync(downloads, { recursive: true });
+    saveBrowserDownloadsAccess('denied');
+    expect((await page.browserGetData()).agentDownloads).toMatchObject({ access: 'denied' });
     expect((await page.browserCheckDownloadsAccess()).agentDownloads).toMatchObject({ path: downloads, custom: false, access: 'granted' });
     electron.dialog.showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: [join(userData, 'ignored')] });
     expect((await page.browserChooseAgentDownloadDirectory()).agentDownloads).toMatchObject({ path: downloads, custom: false });

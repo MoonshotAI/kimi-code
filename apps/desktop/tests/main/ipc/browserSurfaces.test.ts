@@ -9,6 +9,8 @@ vi.mock('../../../src/main/diagnostics/log', () => ({
 }));
 
 import { browserAnnotationCommandScript } from '../../../src/main/browser/browser-annotation-script';
+import { log } from '../../../src/main/diagnostics/log';
+import { IPC } from '../../../src/main/ipc/ipc-channels';
 import type { KimiDesktopApi } from '../../../src/main/ipc/preload';
 import type { BrowserAnnotationPickOptions } from '../../../src/shared/browser-annotation';
 import { BROWSER_CONTROL_ACTIVITIES, type BrowserControlConfig, type BrowserControlOwnership } from '../../../src/shared/browser-control';
@@ -124,6 +126,60 @@ function controls(...items: BrowserControlConfig['controls']): BrowserControlCon
   };
 }
 
+describe('a web page that reaches for the notes and messages of the app', () => {
+  it('cannot read, finish, find or remove a note, or take part in a selection', async () => {
+    const { tab, contents } = await openPage(page, 'https://noted.example/');
+    letUserPick(contents);
+    const note = (await page.browserPickAnnotation(tab, pickOptions))!.assetId!;
+    const attempts: Array<[string, unknown]> = [
+      [IPC.browserPickAnnotation, { browserId: tab, options: pickOptions }],
+      [IPC.browserCompleteAnnotationCapture, { id: note, action: 'prepare' }],
+      [IPC.browserShowAnnotation, { id: note, ordinal: 1, locate: false }],
+    ];
+    for (const [channel, payload] of attempts) await expect(desktop.invokeAs(contents, channel, payload)).rejects.toThrow('Unknown annotation sender');
+    await page.browserCompleteAnnotationCapture(note, 'prepare');
+    await page.browserCompleteAnnotationCapture(note, 'commit');
+    await expect(desktop.invokeAs(contents, IPC.browserReadAnnotationAsset, note)).rejects.toThrow('Invalid annotation asset request');
+    await expect(desktop.invokeAs(contents, IPC.browserCollectAnnotationAssets, [])).rejects.toThrow('Unknown annotation sender');
+    expect(await page.browserReadAnnotationAsset(note)).toMatchObject({ mimeType: 'image/png' });
+
+    const marked: string[] = [];
+    contents.runScript = (code) => { marked.push(code); return true; };
+    desktop.sendAs(contents, IPC.browserHideAnnotation, note);
+    expect(marked).toEqual([]);
+    letUserPick(contents);
+    const answer = contents.runScript;
+    let choose: (() => void) | undefined;
+    contents.runScript = code => code.includes('const id = "bc_') ? new Promise((resolve) => { choose = () => { resolve(answer(code)); }; }) : true;
+    const picking = page.browserPickAnnotation(tab, pickOptions);
+    await vi.waitFor(() => { expect(choose).toBeDefined(); });
+    desktop.sendAs(contents, IPC.browserCancelAnnotationPick, tab);
+    choose!();
+    expect(await picking).toMatchObject({ capture: { target: { text: 'Save' } } });
+  });
+
+  it('cannot show, place or answer a message', async () => {
+    const events: BrowserToastEvent[] = [];
+    const stop = page.onBrowserToastEvent(event => { events.push(event); });
+    const { contents } = await openPage(page, 'https://spoof.example/');
+    const [view] = surfaces('surface=toast');
+    desktop.sendAs(view!.webContents, IPC.browserToastReady);
+    const drawn = () => view!.webContents.messages(IPC.browserToastConfig).map(([config]) => config as BrowserToastSurfaceConfig);
+    const before = drawn().length;
+    desktop.sendAs(contents, IPC.browserToastSync, { groups: [{ position: 'top-right', items: [{ key: 'fake', title: 'Sign in again' }] }] });
+    expect(drawn()).toHaveLength(before);
+    page.browserToastSync({ groups: [{ position: 'top-right', items: [{ key: 'real', title: 'Update ready' }] }] });
+    const shown = drawn().at(-1)!;
+    desktop.sendAs(contents, IPC.browserToastMeasured, { revision: shown.revision, width: 300, height: 80 });
+    expect(view!.visible).toBe(false);
+    desktop.sendAs(view!.webContents, IPC.browserToastMeasured, { revision: shown.revision, width: 300, height: 80 });
+    expect(view!.visible).toBe(true);
+    desktop.sendAs(contents, IPC.browserToastEvent, { type: 'close', key: shown.items[0]!.key });
+    expect(events).toEqual([]);
+    stop();
+  });
+});
+
 describe('while the agent works in a tab', () => {
   it('covers that tab, keeps the keyboard there, and tells the app when the user takes over', async () => {
     const changes: BrowserControlOwnership[] = [];
@@ -154,8 +210,11 @@ describe('while the agent works in a tab', () => {
     desktop.sendAs(cover!.webContents, 'kimi:browser-control-takeover', { browserId: tab, revision: surface.revision });
     expect(changes.at(-1)).toMatchObject({ sessionIds: ['session-a'], browserIds: [tab] });
     expect(cover!.visible).toBe(false);
+    const told = changes.length;
     stop();
+    page.browserSetControls(controls({ browserId: other.tab, sessionId: 'session-b', turnId: 'turn-2', status: 'running' }));
     page.browserSetControls(controls());
+    expect(changes).toHaveLength(told);
   });
 
   it('gives the page back to the user when the cover cannot be shown', async () => {
@@ -167,6 +226,7 @@ describe('while the agent works in a tab', () => {
     await vi.waitFor(() => { expect(changes.at(-1)).toMatchObject({ sessionIds: ['session-c'], browserIds: [tab] }); });
     FakeContents.refuseLoad = '';
     expect(win.contentView.children).toHaveLength(3);
+    expect(vi.mocked(log.error).mock.calls).toEqual([['[kimi-desktop] browser control surface failed to load', expect.any(Error)]]);
     stop();
   });
 
@@ -216,6 +276,9 @@ describe('messages over a page', () => {
     expect(view.visible).toBe(false);
     expect(contents.isFocused()).toBe(true);
     stop();
+    page.browserToastSync({ groups: [{ position: 'top-right', items: [{ key: 'again', title: 'Update ready' }] }] });
+    desktop.sendAs(view.webContents, 'kimi:browser-toast-event', { type: 'close', key: config().items[0]!.key });
+    expect(events).toHaveLength(2);
   });
 
   it('returns the keyboard to the app when the page it came from is hidden meanwhile', async () => {

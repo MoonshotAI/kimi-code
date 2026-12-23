@@ -17,6 +17,7 @@ vi.mock('../../../src/main/diagnostics/log', () => ({
 import { registerSystemTerminalIpc } from '../../../src/main/ipc/handlers/systemTerminalIpc';
 import { IPC } from '../../../src/main/ipc/ipc-channels';
 import '../../../src/main/ipc/preload';
+import { log } from '../../../src/main/diagnostics/log';
 import type { KimiDesktopApi } from '../../../src/main/ipc/preload';
 import { serverRequestTarget, setServerRegionSource } from '../../../src/main/server/region';
 import { registerAppWebContents } from '../../../src/main/server/server-auth';
@@ -49,6 +50,7 @@ describe('what the app asks the computer for', () => {
   it('reports a link that no program could open', async () => {
     electron.shell.openExternal.mockRejectedValueOnce(new Error('no default browser'));
     await expect(page.openExternal('https://kimi.example/')).rejects.toThrow('no default browser');
+    expect(vi.mocked(log.error).mock.calls).toEqual([['[kimi-desktop] openExternal failed: https://kimi.example/', expect.any(Error)]]);
     await expect(desktop.invokeAs(stranger, IPC.openExternal, 'https://evil.example/')).rejects.toThrow('unknown sender');
     expect(electron.shell.openExternal.mock.calls).toEqual([['https://kimi.example/']]);
   });
