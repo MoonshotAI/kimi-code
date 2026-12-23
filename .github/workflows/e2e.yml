@@ -78,7 +78,9 @@ name: E2E
 # The unit jobs run every night and on manual runs with the notify input. They
 # call unit-tests.yml, which runs the whole Vitest unit suite on six Windows
 # runners, on two macOS runners and on four Linux runners with the latest LTS
-# Node, which users run before .nvmrc moves to it. The macOS shards wait for
+# Node, which users run before .nvmrc moves to it. The Windows shards wait for
+# the build job and start the CLI it built, or start it from source when that
+# build failed. The macOS shards wait for
 # the macOS E2E jobs, so with the release artifact job below at most three
 # macOS jobs run then. Other manual runs leave the unit jobs out and do not take
 # those runners: a manual desktop-ci run starts the same suite on Windows or
@@ -1075,12 +1077,13 @@ jobs:
 
   windows-unit:
     name: Windows unit tests
-    needs: gate
-    if: ${{ needs.gate.outputs.run == 'true' && (github.event_name == 'schedule' || inputs.notify) }}
+    needs: [gate, build]
+    if: ${{ !cancelled() && needs.gate.outputs.run == 'true' && (github.event_name == 'schedule' || inputs.notify) }}
     uses: ./.github/workflows/unit-tests.yml
     with:
       os: windows-latest
       label: windows
+      cli: ${{ needs.build.result == 'success' && 'e2e-cli' || '' }}
 
   macos-unit:
     name: macOS unit tests

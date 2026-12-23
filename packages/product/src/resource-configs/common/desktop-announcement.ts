@@ -36,12 +36,18 @@ const textSchema = z
   .object({ zh: z.string().trim().optional(), en: z.string().trim().optional() })
   .refine((text) => Boolean(text.zh) || Boolean(text.en));
 
-const buttonSchema = z.object({
-  role: z.enum(['primary', 'plain']),
-  action: z.string().min(1),
-  text: textSchema,
-  link: webUrlSchema.optional().catch(undefined),
-});
+const buttonSchema = z
+  .object({
+    role: z.enum(['primary', 'plain']),
+    action: z.string().min(1),
+    text: textSchema,
+    link: z.string().trim().min(1).optional().catch(undefined),
+  })
+  .transform(({ link, ...button }) =>
+    link === undefined || (button.action === 'link' && !webUrlSchema.safeParse(link).success)
+      ? button
+      : { ...button, link },
+  );
 
 const desktopAnnouncementSchema = z.object({
   popup_id: z.string().trim().min(1),
