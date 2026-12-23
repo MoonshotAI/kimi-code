@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -418,12 +418,12 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     ).rejects.toThrow(/-32602/);
   }, 30_000);
 
-  it('replays a file tool card at the session directory, even when the editor loads the session from another one', async () => {
+  it('replays a file tool card at the session directory, even when the editor loads the session through a link to it', async () => {
     const c = await boot();
     const project = join(homeDir!, 'project');
-    const elsewhere = join(homeDir!, 'elsewhere');
+    const link = join(homeDir!, 'link');
     await mkdir(project);
-    await mkdir(elsewhere);
+    await symlink(project, link, 'junction');
     await writeFile(join(project, 'notes.txt'), 'hello\n');
     model!.script(call('Read', { path: 'notes.txt' }, { id: 'call_read' }), say('read it'));
 
@@ -432,7 +432,7 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     await c.send('session/prompt', { sessionId: created.sessionId, prompt: [{ type: 'text', text: 'read the notes' }] });
 
     const beforeLoad = c.sessionUpdates().length;
-    await c.send('session/load', { sessionId: created.sessionId, cwd: elsewhere, mcpServers: [] });
+    await c.send('session/load', { sessionId: created.sessionId, cwd: link, mcpServers: [] });
     type ToolCallWire = { sessionUpdate?: string; toolCallId?: string; locations?: Array<{ path: string }> };
     const replayed = c
       .sessionUpdates()

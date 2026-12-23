@@ -197,3 +197,54 @@ describe.skipIf(process.platform === 'win32')('kimi doctor path', () => {
     expect(readFileSync(backup, 'utf8')).toBe(python);
   });
 });
+
+describe.runIf(process.platform === 'win32')('npm update checks on Windows', () => {
+  let prefix: string;
+  let pkg: string;
+  let npm: string;
+  const shims = {
+    'kimi': '#!/bin/sh\nexec node "$basedir/node_modules/@moonshot-ai/kimi-code/dist/main.mjs" "$@"\n',
+    'kimi.cmd': '@node "%dp0%\\node_modules\\@moonshot-ai\\kimi-code\\dist\\main.mjs" %*\r\n',
+    'kimi.ps1': '& "node$exe" "$basedir/node_modules/@moonshot-ai/kimi-code/dist/main.mjs" $args\n',
+  };
+
+  beforeEach(() => {
+    prefix = realpathSync.native(mkdtempSync(join(tmpdir(), 'kimi npm 测-')));
+    pkg = join(prefix, 'node_modules', '@moonshot-ai', 'kimi-code');
+    npm = join(prefix, 'npm.cmd');
+    mkdirSync(join(pkg, 'dist'), { recursive: true });
+    writeFileSync(join(pkg, 'dist', 'main.mjs'), '');
+    writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name: '@moonshot-ai/kimi-code', version: '2.10.1' }));
+    writeFileSync(npm, '@chcp 65001 >nul\r\n@echo %~dp0.\r\n');
+    for (const [name, body] of Object.entries(shims)) writeFileSync(join(prefix, name), body);
+  });
+
+  afterEach(() => {
+    rmSync(prefix, { recursive: true, force: true });
+  });
+
+  it('accepts the commands npm wrote, or none, but stops on one that starts another program', async () => {
+    await checkNpmUpdateTarget(npm, pkg);
+    writeFileSync(join(prefix, 'kimi.cmd'), '@echo another program\r\n');
+    await expect(checkNpmUpdateTarget(npm, pkg)).rejects.toThrow(join(prefix, 'kimi.cmd'));
+    expect(readFileSync(join(prefix, 'kimi.cmd'), 'utf8')).toBe('@echo another program\r\n');
+    for (const name of Object.keys(shims)) unlinkSync(join(prefix, name));
+    await checkNpmUpdateTarget(npm, pkg);
+  });
+
+  it('stops when npm installs to another folder', async () => {
+    writeFileSync(npm, '@echo C:\\another\\prefix\r\n');
+    await expect(checkNpmUpdateTarget(npm, pkg)).rejects.toThrow('prefix');
+  });
+
+  it('confirms the installed version and that PATH starts it, whatever case PATH is written in', () => {
+    const other = join(prefix, 'earlier on PATH');
+    mkdirSync(other);
+    vi.stubEnv('PATH', prefix.toUpperCase());
+    expect(verifyNpmUpdate('2.10.1', pkg)).toBeUndefined();
+    expect(() => verifyNpmUpdate('2.10.2', pkg)).toThrow('2.10.2');
+    writeFileSync(join(other, 'kimi.cmd'), '@echo another program\r\n');
+    vi.stubEnv('PATH', [other, prefix].join(delimiter));
+    expect(() => verifyNpmUpdate('2.10.1', pkg)).toThrow(join(other, 'kimi.cmd'));
+  });
+});

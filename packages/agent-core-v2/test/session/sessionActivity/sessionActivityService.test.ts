@@ -100,6 +100,7 @@ class FakeAgentHandle {
               turn: this.loopTurn === undefined ? undefined : { turnId: this.loopTurn.id, ending: this.loopTurn.ending === true },
             }),
             loop: {
+              subscribe: () => () => {},
               state: {
                 status: this.loopState,
                 turn: this.loopTurn,
