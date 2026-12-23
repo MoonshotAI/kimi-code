@@ -1,13 +1,13 @@
-import { createKimiServices, createModelCatalog, serviceError } from '@moonshot-ai/testkit/services';
-import { describe, expect, it, onTestFinished, vi } from 'vitest';
-
 import {
   KIMI_CODE_PROVIDER_NAME,
   resolveKimiCodeOAuthKey,
   resolveKimiCodeOAuthRef,
-  type ManagedKimiConfigShape,
-} from '../src/managed-kimi-code';
-import { refreshProviderModels } from '../src/refreshProviderModels';
+} from '@moonshot-ai/kimi-code-account';
+import { createKimiServices, createModelCatalog, serviceError } from '@moonshot-ai/testkit/services';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
+
+import type { ManagedKimiConfigShape } from '#/features/providerCatalog/config/managedModels';
+import { refreshProviderModels } from '#/features/providerCatalog/config/refreshProviderModels';
 
 type FetchMock = (
   input: Parameters<typeof fetch>[0],

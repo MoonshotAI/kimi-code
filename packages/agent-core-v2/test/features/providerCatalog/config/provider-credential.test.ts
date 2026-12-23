@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   declaredProviderCredential,
   reconcileProviderCredentialUpdate,
-} from '../src/provider-credential';
+} from '#/features/providerCatalog/config/provider-credential';
 
 describe('declaredProviderCredential', () => {
   it('returns inline for an apiKey-only provider', () => {

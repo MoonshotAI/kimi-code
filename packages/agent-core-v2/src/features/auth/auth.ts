@@ -1,4 +1,4 @@
-import { apiKeyEnvMissingMessage } from '@moonshot-ai/kimi-code-account/provider-credential';
+import { apiKeyEnvMissingMessage } from '#/features/providerCatalog/config/provider-credential';
 import type {
   AuthManagedUsageResult,
   AuthManagedUserInfoResult,

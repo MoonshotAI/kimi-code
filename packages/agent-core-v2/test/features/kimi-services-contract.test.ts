@@ -1,15 +1,30 @@
 import { serviceError, startKimiServices, type KimiServices } from '@moonshot-ai/testkit/services';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { fetchCompleteFeedbackUpload, fetchCreateFeedbackUploadUrl } from '../src/managed-feedback-upload';
-import { fetchSubmitFeedback, fetchUpdateFeedback, kimiCodeFeedbackUrl } from '../src/managed-feedback';
-import { applyManagedKimiCodeConfig, fetchManagedKimiCodeModels, type ManagedKimiConfigShape } from '../src/managed-kimi-code';
-import { fetchChatTitle, kimiCodeToolsUrl } from '../src/managed-tools';
-import { fetchManagedUsage } from '../src/managed-usage';
-import { fetchManagedUserInfo } from '../src/managed-userinfo';
-import { fetchManagedAccountProfile } from '../src/managed-workspaces';
-import { pollDeviceToken, refreshAccessToken, requestDeviceAuthorization } from '../src/oauth';
-import type { OAuthFlowConfig } from '../src/types';
+import {
+  fetchManagedAccountProfile,
+  fetchManagedUsage,
+  fetchManagedUserInfo,
+  pollDeviceToken,
+  refreshAccessToken,
+  requestDeviceAuthorization,
+  type OAuthFlowConfig,
+} from '@moonshot-ai/kimi-code-account';
+import {
+  fetchCompleteFeedbackUpload,
+  fetchCreateFeedbackUploadUrl,
+} from '#/features/feedback/feedbackUploadClient';
+import {
+  fetchSubmitFeedback,
+  fetchUpdateFeedback,
+  kimiCodeFeedbackUrl,
+} from '#/features/feedback/feedbackClient';
+import { fetchChatTitle, kimiCodeToolsUrl } from '#/features/sessionTitle/titleClient';
+import {
+  applyManagedKimiCodeConfig,
+  fetchManagedKimiCodeModels,
+  type ManagedKimiConfigShape,
+} from '#/features/providerCatalog/config/managedModels';
 
 const ACCESS_TOKEN = 'contract-token';
 

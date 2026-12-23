@@ -1,4 +1,4 @@
-import { feedbackActionUrl, kimiCodeFeedbackUrl, postFeedbackJson, type FeedbackRequestOptions } from './managed-feedback';
+import { feedbackActionUrl, kimiCodeFeedbackUrl, postFeedbackJson, type FeedbackRequestOptions } from './feedbackClient';
 
 export interface CreateFeedbackUploadUrlBody {
   readonly file_hash: string;

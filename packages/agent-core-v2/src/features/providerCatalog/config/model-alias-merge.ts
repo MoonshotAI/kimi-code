@@ -1,5 +1,5 @@
-import { isRecord } from './utils';
-import type { ManagedKimiModelAlias, ManagedKimiModelAliasOverrides } from './managed-kimi-code';
+import { isPlainObject as isRecord } from '#/app/config/configPure';
+import type { ManagedKimiModelAlias, ManagedKimiModelAliasOverrides } from './managedModels';
 
 export const MANAGED_KIMI_MODEL_FIELDS: ReadonlySet<string> = new Set([
   'provider',

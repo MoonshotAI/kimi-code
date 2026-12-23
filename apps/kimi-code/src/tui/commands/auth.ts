@@ -1,15 +1,16 @@
+import { OAuthAccessDeniedError, type KimiRegion } from '@moonshot-ai/kimi-code-account';
 import {
   applyOpenPlatformConfig,
   fetchOpenPlatformModels,
   filterModelsByPrefix,
   getOpenPlatformById,
-  OAuthAccessDeniedError,
   OpenPlatformApiError,
-  type KimiRegion,
-  type ManagedKimiCodeModelInfo,
-  type ManagedKimiConfigShape,
   type OpenPlatformDefinition,
-} from '@moonshot-ai/kimi-code-account';
+} from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/open-platform';
+import type {
+  ManagedKimiCodeModelInfo,
+  ManagedKimiConfigShape,
+} from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/managedModels';
 import { log, type ManagedAccountProfile } from '@moonshot-ai/kimi-code-sdk/lite';
 
 import type { ChoiceOption } from '../components/dialogs/choice-picker';
