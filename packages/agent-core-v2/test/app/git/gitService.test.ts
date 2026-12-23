@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, isAbsolute, join } from 'node:path';
+import { PassThrough } from 'node:stream';
 
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, onTestFinished, vi } from 'vitest';
 
@@ -24,7 +25,7 @@ import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
 import { resolveProgramPath } from '#/environment/programPath';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
-import { IHostProcessService, type IHostProcess } from '#/os/interface/hostProcess';
+import { IHostProcessService } from '#/os/interface/hostProcess';
 import { IProjectInstanceManager, type ProjectInstanceChange } from '#/project/projectInstance/projectInstanceManager';
 import { IEnvironmentService, type EnvironmentResolver } from '#/app/environment/environment';
 import { Event } from '#/_base/event';
@@ -572,22 +573,41 @@ describe('GitService', () => {
       commitAll('init');
       installGh('');
       const realSpawn = HostProcessService.prototype.spawn;
-      const started = deferred<IHostProcess>();
+      const started = deferred<void>();
+      const exited = deferred<number>();
+      const kill = vi.fn(async () => {
+        exited.resolve(1);
+      });
       vi.spyOn(HostProcessService.prototype, 'spawn').mockImplementation(async function (this: HostProcessService, program, args, options) {
         if (args?.[0] !== 'pr') return realSpawn.call(this, program, args, options);
-        const hanging = await realSpawn.call(this, process.execPath, ['-e', 'setInterval(() => {}, 1000)'], options);
-        started.resolve(hanging);
-        return hanging;
+        const [stdout, stderr] = [new PassThrough(), new PassThrough()];
+        void exited.promise.then(() => {
+          stdout.end();
+          stderr.end();
+        });
+        started.resolve();
+        return {
+          _serviceBrand: undefined,
+          pid: 1,
+          exitCode: null,
+          stdin: new PassThrough(),
+          stdout,
+          stderr,
+          wait: () => exited.promise,
+          kill,
+          dispose: () => {},
+        };
       });
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
       onTestFinished(() => { vi.useRealTimers(); });
 
       const lookup = service.pullRequestLookup(repo);
-      const hanging = await started.promise;
+      await started.promise;
+      expect(kill).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(60_000);
 
       await expect(lookup).resolves.toEqual({ pullRequest: null, status: 'failed', error: 'gh pr view timed out' });
-      await expect(hanging.wait()).resolves.not.toBe(0);
+      expect(kill).toHaveBeenCalledOnce();
     });
 
     it('reports an unavailable lookup when gh is not installed and none on a detached HEAD', async () => {

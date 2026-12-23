@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { duplexPair } from 'node:stream';
 
 import { ISessionIndex, type Scope } from '@moonshot-ai/agent-core-v2';
-import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
+import { removeDirectory, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { KapRest, KapSocket } from '@moonshot-ai/testkit/kap';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { WebSocketServer } from 'ws';
@@ -98,7 +98,7 @@ describe('a session on a remote host', () => {
     expect(created.status).toBe(200);
     expect(created.headers.get('content-type')).toContain('application/json');
     const { data: session } = (await created.json()) as { data: { id: string } };
-    expect(await rest.get(`${PROXY}/api/v1/sessions/${session.id}`)).toMatchObject({ title: 'Remote work', cwd: remote.home });
+    expect(await rest.get(`${PROXY}/api/v1/sessions/${session.id}`)).toMatchObject({ title: 'Remote work', cwd: slashPathOf(remote.home) });
     await expect(rest.get(`/api/v1/sessions/${session.id}`)).rejects.toMatchObject({ code: ErrorCode.SESSION_NOT_FOUND });
     expect(await local.server.core.accessor.get(ISessionIndex).get(session.id)).toBeUndefined();
 

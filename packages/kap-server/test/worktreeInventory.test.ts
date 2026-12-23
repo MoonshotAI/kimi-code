@@ -353,6 +353,7 @@ describe('server-v2 worktree inventory', () => {
     gitOutput(root, 'worktree', 'add', '-q', '-b', 'inspect-healthy', healthy);
     gitOutput(root, 'worktree', 'add', '-q', '-b', 'inspect-unreadable', broken);
     await writeFile(join(healthy, 'new.txt'), 'x\n');
+    await rm(join(broken, '.git'));
     await writeFile(join(broken, '.git'), 'gitdir: nowhere\n');
 
     const inspected = await post('/worktrees:inspect', { paths: [broken, healthy] });

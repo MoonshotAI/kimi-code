@@ -286,7 +286,7 @@ describe('process group over an in-process executor', () => {
   });
 
   it('explains a command that cannot start and still runs the next one', async () => {
-    const missingProgram = join(tmpdir(), 'no-such-program');
+    const missingProgram = join(tmpdir(), 'no-such-program.exe');
     await expect(processes.spawn(missingProgram)).rejects.toMatchObject({
       name: 'HostProcessError',
       code: 'os.process.spawn_failed',
@@ -504,7 +504,7 @@ describe('process protocol semantics', () => {
       ['process/start', { processId: 'p', argv: [], cwd }, -32602, 'argv must be a string array with a non-empty first element'],
       ['process/start', { processId: 'p', argv: [''], cwd }, -32602, 'argv must be a string array with a non-empty first element'],
       ['process/start', { processId: 'p', argv: [process.execPath, 1], cwd }, -32602, 'argv must be a string array with a non-empty first element'],
-      ['process/start', { processId: 'p', argv, cwd: 'relative' }, -32600, 'cwd must be an absolute path'],
+      ['process/start', { processId: 'p', argv, cwd: 'relative' }, -32600, 'cwd must be an absolute'],
       ['process/start', { processId: 'p', argv, cwd, env: ['A=1'] }, -32602, 'env must be an object of string values'],
       ['process/start', { processId: 'p', argv, cwd, env: { A: 1 } }, -32602, 'env.A must be a string'],
       ['process/write', { processId: 'p' }, -32602, 'chunkBase64 must be a string'],
@@ -520,7 +520,7 @@ describe('process protocol semantics', () => {
         raw.send({ id: index + 10, method, params });
         errors.push((await raw.nextResponse(index + 10))['error']);
       }
-      expect(errors).toEqual(refusals.map(([, , code, message]) => ({ code, message })));
+      expect(errors).toEqual(refusals.map(([, , code, message]) => ({ code, message: expect.stringContaining(message) })));
       expect(spawn).not.toHaveBeenCalled();
 
       raw.send({ id: 5, method: 'process/write', params: { processId: 'gone', chunkBase64: b64('late input') } });

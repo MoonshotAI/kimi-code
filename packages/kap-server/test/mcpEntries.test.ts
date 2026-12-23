@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
+import { removeDirectory, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import {
@@ -176,7 +176,7 @@ describe('server-v2 /api/v1/mcp/entries', () => {
       name: 'mine',
       config: { transport: 'http', url },
       source: 'global',
-      origin: join(home, 'mcp.json'),
+      origin: slashPathOf(join(home, 'mcp.json')),
       mutable: true,
     });
     expect(named('plugin-acme-secrets:remote')).toEqual({
@@ -238,7 +238,7 @@ describe('server-v2 /api/v1/mcp/entries', () => {
       ...requests(unknown),
     ]);
     for (const answer of broken) {
-      expect(answer).toMatchObject({ code: 40001, msg: expect.stringContaining(`Invalid JSON in ${file}`), data: null });
+      expect(answer).toMatchObject({ code: 40001, msg: expect.stringContaining(`Invalid JSON in ${slashPathOf(file)}`), data: null });
     }
     expect(await readFile(file, 'utf8')).toBe('{ broken');
   });

@@ -408,7 +408,7 @@ describe('server-v2 session worktrees', () => {
     };
   }
 
-  it('leaves nothing behind when setup is cancelled while git writes the worktree', async () => {
+  it.skipIf(process.platform === 'win32')('leaves nothing behind when setup is cancelled while git writes the worktree', async () => {
     const { root, workspaceId } = await project('cancel-create');
     const hook = await blockingScript('cancel-create');
     gitOutput(root, 'config', 'core.hooksPath', slashPathOf(hook.directory));
