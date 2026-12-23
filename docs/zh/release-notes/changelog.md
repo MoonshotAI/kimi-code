@@ -10,7 +10,6 @@ outline: 2
 
 ### 优化
 
-- 减少长会话大量工具流式输出时的内存占用
 - 优化子智能体模型配置规则和交互，可用 /secondary-model 命令配置
 - kimi -p 新增 --stdin 和 --file 参数，支持从标准输入或 UTF-8 文件读取提示词
 - /plugins install 支持从 Git 仓库地址或 GitHub、GitLab 仓库子目录安装插件
@@ -19,6 +18,7 @@ outline: 2
 - theme = auto 时终端界面跟随终端深浅色切换自动更换主题
 - /goal resume 支持在回合或前台 ! 命令运行期间执行，待其结束后继续目标
 - config.toml 支持通过 [model_overrides] stream = false 开启非流式模型请求
+- 减少长会话大量工具流式输出时的内存占用
 - 实验性：新增「工具审批复核」，在「必要时询问」和「完全自动」模式下由独立模型审核 Bash 和 MCP 工具调用
 - 实验性：在 /lab 开启 New fullscreen renderer（Beta），提供弹窗式模型与状态面板并改进鼠标交互与图片预览
 
