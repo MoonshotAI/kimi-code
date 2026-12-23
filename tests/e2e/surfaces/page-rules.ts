@@ -309,7 +309,7 @@ function regionsBack(regions: Map<string, Region>, sample: PageSample): string |
   for (const { name, texts } of sample.areas) {
     if (!REGIONS.has(name) || texts.length === 0) continue;
     const region = regions.get(name);
-    const begun = name === 'header' && region?.size === 0 && sample.size > 0;
+    const begun = (name === 'header' || name === 'info') && region?.size === 0 && sample.size > 0;
     if (region?.gone !== undefined && !begun) found ??= `the ${name} (${listed(region.texts)}) was on the page, then not for ${sample.at - region.gone} ms, then again, and nobody had acted`;
     regions.set(name, { situation, texts: texts.map(({ text }) => text), size: sample.size, gone: undefined });
   }
