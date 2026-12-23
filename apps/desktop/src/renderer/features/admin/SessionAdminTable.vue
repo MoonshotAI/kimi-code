@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Checkbox, Icon, IconButton, Spinner } from '../../ui';
+import { Button, Checkbox, Icon, IconButton, isImeKeyEvent, Spinner } from '../../ui';
 import { basename } from '@moonshot-ai/app-core/lib';
 import type { AppSession } from '@moonshot-ai/app-core/api';
 import type { WorkspaceView } from '@moonshot-ai/app-core/client';
@@ -80,14 +80,15 @@ function togglePageSelection(): void {
 
 const renamingId = ref<string | null>(null);
 const renameValue = ref('');
-const renameInputRef = ref<HTMLInputElement | null>(null);
+const renameInputRefs = ref<HTMLInputElement[]>([]);
 
 function startRename(s: AppSession): void {
   renamingId.value = s.id;
   renameValue.value = titleOf(s);
   void nextTick(() => {
-    renameInputRef.value?.focus();
-    renameInputRef.value?.select();
+    const [input] = renameInputRefs.value;
+    input?.focus();
+    input?.select();
   });
 }
 
@@ -102,6 +103,7 @@ async function commitRename(s: AppSession): Promise<void> {
 
 function onRenameKeydown(e: KeyboardEvent, s: AppSession): void {
   e.stopPropagation();
+  if (isImeKeyEvent(e)) return;
   if (e.key === 'Enter') void commitRename(s);
   else if (e.key === 'Escape') renamingId.value = null;
 }
@@ -262,7 +264,7 @@ function onMenuAction(action: SessionAdminMenuAction): void {  if (menuMode.valu
           <td>
             <input
               v-if="renamingId === s.id"
-              ref="renameInputRef"
+              ref="renameInputRefs"
               v-model="renameValue"
               class="sa-rename"
               type="text"

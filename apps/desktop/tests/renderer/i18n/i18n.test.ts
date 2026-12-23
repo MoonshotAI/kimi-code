@@ -104,6 +104,33 @@ describe('createKimiI18n', () => {
   });
 });
 
+describe('every message', () => {
+  const keysOf = (messages: object, prefix = ''): string[] =>
+    Object.entries(messages).flatMap(([key, value]) =>
+      typeof value === 'object' && value !== null ? keysOf(value, `${prefix}${key}.`) : [prefix + key]);
+
+  it.each(['en', 'zh'] as const)('can be shown in %s', (locale) => {
+    const { t, getLocaleMessage } = createKimiI18n({ locale }).global;
+    const keys = keysOf(getLocaleMessage(locale));
+    const broken = keys.filter((key) => {
+      try {
+        t(key);
+        return false;
+      } catch {
+        return true;
+      }
+    });
+
+    expect(keys).toContain('composer.localFolderOnRemote');
+    expect(broken).toEqual([]);
+  });
+
+  it('tells the user to reference a path with @ when a local folder cannot be sent', () => {
+    expect(createKimiI18n({ locale: 'en' }).global.t('composer.localFolderOnRemote')).toContain('use @ to reference');
+    expect(createKimiI18n({ locale: 'zh' }).global.t('composer.localFolderOnRemote')).toContain('请改用 @ 引用');
+  });
+});
+
 describe('useKimiI18n', () => {
   it('prefers the app-provided KimiI18nKey over the global vue-i18n', () => {
     const globalI18n = createI18n({
