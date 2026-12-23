@@ -10,7 +10,7 @@ import {
   type TuiMouseEvent,
   type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
-import { Box, Span, TextBlock, themeColor } from '@moonshot-ai/pi-tui/dom';
+import { Box, DOM_ELEMENT, Span, TextBlock, themeColor, type Element } from '@moonshot-ai/pi-tui/dom';
 
 import { Markdown } from '#/tui/components/markdown/markdown';
 
@@ -20,7 +20,7 @@ import { currentTheme, type ColorToken } from '#/tui/theme';
 import { createMarkdownTheme } from '#/tui/theme/pi-tui-theme';
 import { createMarkdownOptions } from '#/tui/utils/markdown-options';
 
-import { singleLine, span } from '../dialogs/dialog-elements';
+import { PointerPressTracker, singleLine, span } from '../dialogs/dialog-elements';
 import { ElementButtons } from '../dialogs/element-button';
 import { normalizeCapsLockedCtrl } from '../editor/custom-editor';
 
@@ -78,6 +78,13 @@ interface HeadElements {
   key: string;
 }
 
+interface BodyElements {
+  readonly box: Box;
+  entry: NotifyEntry | undefined;
+  palette: typeof currentTheme.palette | undefined;
+  hidden: boolean;
+}
+
 const BODY_INDENT = '  ';
 const EXPAND: HeadAction = { kind: 'expand' };
 
@@ -91,8 +98,15 @@ export class NotifyPanelComponent extends DockSection implements Focusable {
   private promptPending = false;
   private screenRows: (() => number) | undefined;
   private hitTargets: readonly HitTarget[] = [];
-  private readonly buttons = new ElementButtons();
+  private readonly buttons = new ElementButtons({
+    cancelsPress: () => this.hasFocus,
+    onAct: () => this.syncView(),
+  });
+  private readonly press = new PointerPressTracker();
   private head: HeadElements | undefined;
+  private body: BodyElements | undefined;
+  private footBox: Box | undefined;
+  private pendingMouseFocus = false;
   onReturnFocus: ((key: string | undefined) => void) | undefined;
 
   constructor(layout?: NotifyPanelLayout) {
@@ -128,6 +142,7 @@ export class NotifyPanelComponent extends DockSection implements Focusable {
         this.scrollBodyToTop();
       }
     }
+    this.syncView();
   }
 
   remove(id: string): boolean {
@@ -149,6 +164,7 @@ export class NotifyPanelComponent extends DockSection implements Focusable {
       this.followLatest = true;
       this.dropFocus();
     }
+    this.syncView();
     return true;
   }
 
@@ -159,6 +175,7 @@ export class NotifyPanelComponent extends DockSection implements Focusable {
     this.dropFocus();
     this.ended = false;
     this.keptOpen = false;
+    this.syncView();
   }
 
   isEmpty(): boolean {
@@ -180,10 +197,12 @@ export class NotifyPanelComponent extends DockSection implements Focusable {
   setEnded(ended: boolean): void {
     if (ended && !this.ended && this.hasFocus) this.keptOpen = true;
     this.ended = ended;
+    this.syncView();
   }
 
   setPrompt(pending: boolean): void {
     this.promptPending = pending;
+    this.syncView();
   }
 
   get focused(): boolean {
@@ -204,13 +223,20 @@ export class NotifyPanelComponent extends DockSection implements Focusable {
     if (this.ended) this.keptOpen = true;
     this.hasFocus = true;
     this.activeChannel().unreadIds.clear();
+    this.syncView();
     return true;
   }
 
   blur(): boolean {
     if (!this.hasFocus) return false;
     this.hasFocus = false;
+    this.syncView();
     return true;
+  }
+
+  override invalidate(): void {
+    super.invalidate();
+    this.syncView();
   }
 
   private isFolded(): boolean {
@@ -277,6 +303,7 @@ export class NotifyPanelComponent extends DockSection implements Focusable {
     this.followLatest = false;
     ch.page -= 1;
     this.scrollBodyToTop();
+    this.syncView();
     return true;
   }
 
@@ -287,6 +314,7 @@ export class NotifyPanelComponent extends DockSection implements Focusable {
     this.followLatest = false;
     ch.page += 1;
     this.scrollBodyToTop();
+    this.syncView();
     return true;
   }
 
@@ -300,28 +328,93 @@ export class NotifyPanelComponent extends DockSection implements Focusable {
   }
 
   override consumeOverflowChange(): boolean {
-    const changed = super.consumeOverflowChange();
-    this.syncHead();
+    let changed = super.consumeOverflowChange();
+    if (this.syncBody()) changed = true;
+    if (this.syncHead()) changed = true;
     return changed;
   }
 
   protected override partElement(part: DockPart): (() => Box) | undefined {
-    if (part !== 'head' || this.layout === undefined) return undefined;
-    return () => this.ensureHead().box;
+    if (this.layout === undefined) return undefined;
+    if (part === 'head') return () => this.ensureHead().box;
+    if (part === 'body') return () => this.ensureBody().box;
+    return () => (this.footBox ??= new Box());
+  }
+
+  private watchFocusClick(box: Box): void {
+    this.press.watch(box);
+    box.addEventListener('click', (event) => {
+      if (!this.hasFocus && !event.defaultPrevented && this.press.isPlainClick(event)) {
+        this.pendingMouseFocus = true;
+      }
+    });
   }
 
   private ensureHead(): HeadElements {
     if (this.head !== undefined) return this.head;
     const box = new Box();
     Object.assign(box.style, { height: 1, userSelect: 'none' });
+    this.watchFocusClick(box);
     this.head = { box, key: '' };
     this.syncHead();
     return this.head;
   }
 
-  private syncHead(): void {
+  private ensureBody(): BodyElements {
+    if (this.body !== undefined) return this.body;
+    const box = new Box();
+    box.style.paddingLeft = BODY_INDENT.length;
+    this.watchFocusClick(box);
+    this.body = { box, entry: undefined, palette: undefined, hidden: false };
+    this.syncBody();
+    return this.body;
+  }
+
+  private syncView(): void {
+    this.syncBody();
+    this.syncHead();
+  }
+
+  private syncBody(): boolean {
+    const { body } = this;
+    if (body === undefined) return false;
+    const hidden = this.channels.length === 0 || this.isFolded();
+    const entry = hidden ? undefined : this.currentEntry();
+    const palette = currentTheme.palette;
+    if (hidden === body.hidden && entry === body.entry && palette === body.palette) return false;
+    body.hidden = hidden;
+    body.entry = entry;
+    body.palette = palette;
+    body.box.hidden = hidden;
+    if (entry === undefined) {
+      body.box.replaceChildren();
+      return true;
+    }
+    const nodes: Element[] = [];
+    if (entry.title !== undefined) {
+      const title = new TextBlock(entry.title);
+      Object.assign(title.style, { color: themeColor('textStrong'), bold: true });
+      nodes.push(title);
+    }
+    const text = entry.text.trim();
+    if (text.length > 0) {
+      const markdown = new Markdown(
+        text,
+        0,
+        0,
+        createMarkdownTheme(),
+        undefined,
+        createMarkdownOptions(),
+      );
+      nodes.push(markdown[DOM_ELEMENT]());
+    }
+    body.box.replaceChildren(...nodes);
+    return true;
+  }
+
+  private syncHead(): boolean {
     const { head } = this;
-    if (head === undefined) return;
+    if (head === undefined) return false;
     const width = head.box.getBoundingClientRect().width;
     const folded = this.isFolded();
     const segments =
@@ -333,7 +426,7 @@ export class NotifyPanelComponent extends DockSection implements Focusable {
     const key = `${String(this.channels.length)} ${String(width)} ${String(folded)}\n${segments
       .map((segment) => `${segment.text}\t${segment.color}\t${String(segment.bold === true)}\t${actionKey(segment.action)}`)
       .join('\n')}`;
-    if (key === head.key) return;
+    if (key === head.key) return false;
     head.key = key;
     head.box.hidden = this.channels.length === 0;
     this.buttons.clear();
@@ -342,12 +435,14 @@ export class NotifyPanelComponent extends DockSection implements Focusable {
       stub.append(...segments.flatMap(segmentSpans));
       const targets = hitTargetsOf(segments, width);
       this.buttons.set('stub', stub, (event) => {
-        const column = event.screenX - stub.getBoundingClientRect().x;
+        const column = event.x - stub.getBoundingClientRect().x;
         const target = targets.find((hit) => column >= hit.from && column < hit.to);
-        return this.runAction(target?.action ?? EXPAND) ? { focus: true } : undefined;
+        if (!this.runAction(target?.action ?? EXPAND)) return undefined;
+        if (!this.hasFocus) this.pendingMouseFocus = true;
+        return { focus: true };
       });
       head.box.replaceChildren(stub);
-      return;
+      return true;
     }
     const row = new Box();
     row.style.flexDirection = 'row';
@@ -358,11 +453,24 @@ export class NotifyPanelComponent extends DockSection implements Focusable {
       row.append(block);
       const action = run[0]!.action;
       if (action === undefined) continue;
-      this.buttons.set(`${String(index)} ${actionKey(action)}`, block, () =>
-        this.runAction(action) ? { focus: true } : undefined,
-      );
+      this.buttons.set(`${String(index)} ${actionKey(action)}`, block, () => {
+        if (!this.runAction(action)) return undefined;
+        if (!this.hasFocus) this.pendingMouseFocus = true;
+        return { focus: true };
+      });
     }
     head.box.replaceChildren(row);
+    return true;
+  }
+
+  protected override handleDomFocusMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (event.button !== 'left') return undefined;
+    if (event.type === 'press' && !this.hasFocus) return { handled: true };
+    if (event.type === 'click' && this.pendingMouseFocus) {
+      this.pendingMouseFocus = false;
+      return { handled: true, focus: true };
+    }
+    return undefined;
   }
 
   protected override handlePartMouse(
@@ -370,9 +478,7 @@ export class NotifyPanelComponent extends DockSection implements Focusable {
     event: TuiMouseEvent,
   ): TuiMouseEventResult | undefined {
     if (this.head?.box.isConnected === true) {
-      const result = this.buttons.handleMouse(event);
-      if (result !== undefined) return result;
-      return event.button === 'left' && event.type === 'click' ? { handled: true, focus: true } : undefined;
+      return this.handleDomFocusMouse(event);
     }
     if (event.button !== 'left') return undefined;
     const target =
@@ -415,6 +521,7 @@ export class NotifyPanelComponent extends DockSection implements Focusable {
     ch.page = ch.entries.length - 1;
     ch.unreadIds.clear();
     if (moved) this.scrollBodyToTop();
+    this.syncView();
   }
 
   private bodyRows(width: number): string[] {

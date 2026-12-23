@@ -823,6 +823,8 @@ async function performPromptSubmission(
       checkpoint();
       await preparedMedia.materializeToSession(session.accessor.get(ISessionMediaStore));
       checkpoint();
+      await resolved.prompt.ready();
+      checkpoint();
       const parts = contentToCoreParts(preparedMedia.content);
       const promptAttachments = preparedMedia.attachments.length > 0 ? preparedMedia.attachments : undefined;
       const staging = preparedMedia;

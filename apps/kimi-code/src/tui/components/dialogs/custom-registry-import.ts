@@ -1,14 +1,22 @@
-import {
-  Container,
-  Input,
-  Key,
-  matchesKey,
-  truncateToWidth,
-  visibleWidth,
-  type Focusable,
-} from '@moonshot-ai/pi-tui';
+import { Key, matchesKey, truncateToWidth } from '@moonshot-ai/pi-tui';
+import { Box, Input as DomInput, themeColor, type TextBlock } from '@moonshot-ai/pi-tui/dom';
 
 import { currentTheme } from '#/tui/theme';
+
+import { blankRow, singleLine } from './dialog-elements';
+import {
+  bindHoverBackground,
+  bindPanelKeys,
+  createFormCardShell,
+  FormDialogContainer,
+  isCancelKey,
+  promptedRow,
+  renderFramedCard,
+  syncCardSubtitles,
+  syncControlFocus,
+  type FormCardShell,
+} from './form-elements';
+import { legacyInput, TextField } from './text-field';
 
 export interface CustomRegistryImportValue {
   readonly url: string;
@@ -24,6 +32,8 @@ const SUBTITLE_DEFAULT = 'Paste an api.json URL; the Bearer token is optional.';
 const SUBTITLE_URL_EMPTY = 'Registry URL cannot be empty.';
 const FOOTER_NOT_LAST = 'Tab / ↑↓ to switch  ·  Enter for next field  ·  Esc to cancel';
 const FOOTER_LAST = 'Tab / ↑↓ to switch  ·  Enter to submit  ·  Esc to cancel';
+const URL_LABEL = 'Registry URL';
+const TOKEN_LABEL = 'Bearer token (optional)';
 
 type FieldId = 'url' | 'token';
 
@@ -49,11 +59,22 @@ function maskInputLine(raw: string): string {
   return prefix + maskedContent + padding;
 }
 
-export class CustomRegistryImportDialogComponent extends Container implements Focusable {
-  focused = false;
+interface RegistryFieldDom {
+  readonly box: Box;
+  readonly label: TextBlock;
+  readonly syncHover: () => void;
+}
 
-  private readonly urlInput = new Input();
-  private readonly tokenInput = new Input();
+interface RegistryDomElements {
+  readonly root: Box;
+  readonly shell: FormCardShell;
+  readonly url: RegistryFieldDom;
+  readonly token: RegistryFieldDom;
+}
+
+export class CustomRegistryImportDialogComponent extends FormDialogContainer<RegistryDomElements> {
+  private readonly url: TextField<DomInput>;
+  private readonly token: TextField<DomInput>;
   private readonly onDone: (result: CustomRegistryImportResult) => void;
   private activeField: FieldId = 'url';
   private done = false;
@@ -65,134 +86,154 @@ export class CustomRegistryImportDialogComponent extends Container implements Fo
   ) {
     super();
     this.onDone = onDone;
-    if (defaultUrl.length > 0) this.urlInput.setValue(defaultUrl);
-    this.urlInput.onSubmit = () => {
-      this.focusField('token');
-    };
-    this.tokenInput.onSubmit = () => {
-      this.handleSubmit();
-    };
+    this.url = this.createField('url', 'text', defaultUrl);
+    this.token = this.createField('token', 'password');
+  }
+
+  private createField(id: FieldId, type: 'text' | 'password', text?: string): TextField<DomInput> {
+    return new TextField(
+      {
+        element: () => this.createControl(id, type),
+        legacy: () => legacyInput(() => this.confirmField()),
+      },
+      text,
+    );
+  }
+
+  private createControl(id: FieldId, type: 'text' | 'password'): DomInput {
+    const control = new DomInput();
+    control.type = type;
+    control.addEventListener('focus', () => {
+      if (this.activeField !== id) this.focusField(id);
+      this.syncDom(false);
+    });
+    control.addEventListener('input', () => {
+      this.hint = 'none';
+      this.syncDom(false);
+    });
+    return control;
   }
 
   handleInput(data: string): void {
-    if (this.done) return;
-    if (
-      matchesKey(data, Key.escape) ||
-      matchesKey(data, Key.ctrl('c')) ||
-      matchesKey(data, Key.ctrl('d'))
-    ) {
-      this.cancel();
-      return;
-    }
+    if (this.done || this.handleKey(data)) return;
+    this.hint = 'none';
+    this[this.activeField].legacy().handleInput(data);
+  }
 
-    if (matchesKey(data, Key.tab) || matchesKey(data, Key.shift('tab'))) {
-      this.toggleField();
-      return;
-    }
-    if (matchesKey(data, Key.down)) {
-      this.focusField('token');
-      return;
-    }
-    if (matchesKey(data, Key.up)) {
-      this.focusField('url');
-      return;
-    }
+  private handleKey(data: string): boolean {
+    if (isCancelKey(data)) this.cancel();
+    else if (matchesKey(data, Key.tab) || matchesKey(data, Key.shift('tab'))) {
+      this.focusField(this.activeField === 'url' ? 'token' : 'url');
+    } else if (matchesKey(data, Key.down)) this.focusField('token');
+    else if (matchesKey(data, Key.up)) this.focusField('url');
+    else return false;
+    return true;
+  }
 
-    if (this.hint !== 'none') {
-      this.hint = 'none';
-    }
-
-    if (this.activeField === 'url') {
-      this.urlInput.handleInput(data);
-    } else {
-      this.tokenInput.handleInput(data);
-    }
+  private confirmField(): void {
+    if (this.activeField === 'url') this.focusField('token');
+    else this.submit();
   }
 
   override invalidate(): void {
     super.invalidate();
-    this.urlInput.invalidate();
-    this.tokenInput.invalidate();
+    this.syncDom(false);
+  }
+
+  protected override createDom(): RegistryDomElements {
+    const url = this.buildFieldDom('url', URL_LABEL);
+    const token = this.buildFieldDom('token', TOKEN_LABEL);
+    const shell = createFormCardShell(TITLE, [url.box, blankRow(), token.box]);
+    bindPanelKeys(shell.root, (data) => {
+      if (this.done) return false;
+      if (matchesKey(data, Key.enter)) this.confirmField();
+      else if (!this.handleKey(data)) return false;
+      this.syncDom(true);
+      return true;
+    });
+    return { root: shell.root, shell, url, token };
+  }
+
+  private buildFieldDom(id: FieldId, labelText: string): RegistryFieldDom {
+    const label = singleLine(labelText, { userSelect: 'none' });
+    const syncHover = bindHoverBackground(
+      label,
+      () => this.isFocused && !this.done && this.activeField !== id,
+    );
+    const box = new Box();
+    box.append(label, promptedRow(this[id].element()));
+    box.addEventListener('pointerdown', (event) => {
+      if (event.button !== 'left') return;
+      this.focusField(id);
+      this.syncDom(true);
+    });
+    return { box, label, syncHover };
+  }
+
+  protected override syncDom(moveFocus: boolean): void {
+    const dom = this.dom;
+    if (dom === undefined) return;
+    syncCardSubtitles(dom.shell, [
+      this.hint === 'url-empty' ? SUBTITLE_URL_EMPTY : SUBTITLE_DEFAULT,
+    ]);
+    dom.shell.footer.text = this.activeField === 'url' ? FOOTER_NOT_LAST : FOOTER_LAST;
+
+    const styleField = (entry: RegistryFieldDom, active: boolean): void => {
+      Object.assign(entry.label.style, {
+        color: themeColor(active ? 'accent' : 'textDim'),
+        bold: active,
+      });
+      entry.syncHover();
+    };
+    styleField(dom.url, this.activeField === 'url');
+    styleField(dom.token, this.activeField === 'token');
+
+    syncControlFocus(
+      [
+        { element: this.url.element(), active: !this.done && this.activeField === 'url' },
+        { element: this.token.element(), active: !this.done && this.activeField === 'token' },
+      ],
+      this.done || (moveFocus && this.isFocused),
+    );
   }
 
   override render(width: number): string[] {
-    const dialogActive = this.focused && !this.done;
-    this.urlInput.focused = dialogActive && this.activeField === 'url';
-    this.tokenInput.focused = dialogActive && this.activeField === 'token';
+    const dialogActive = this.isFocused && !this.done;
+    const urlInput = this.url.legacy();
+    const tokenInput = this.token.legacy();
+    urlInput.focused = dialogActive && this.activeField === 'url';
+    tokenInput.focused = dialogActive && this.activeField === 'token';
 
-    const safeWidth = Math.max(0, width);
-    if (safeWidth <= 0) return [''];
-    const innerWidth = Math.max(1, safeWidth - 4);
-    const pad = '  ';
-
-    const border = (s: string): string => currentTheme.fg('primary', s);
-    const titleStyled = currentTheme.boldFg('textStrong', TITLE);
-    const subtitleText = this.hint === 'url-empty' ? SUBTITLE_URL_EMPTY : SUBTITLE_DEFAULT;
-    const subtitleStyled = currentTheme.fg('textDim', subtitleText);
-    const footerStyled = currentTheme.fg(
-      'textDim',
-      this.activeField === 'url' ? FOOTER_NOT_LAST : FOOTER_LAST,
-    );
-
-    const urlLabelText = 'Registry URL';
-    const tokenLabelText = 'Bearer token (optional)';
-    const urlLabelStyled =
-      this.activeField === 'url'
-        ? currentTheme.boldFg('accent', urlLabelText)
-        : currentTheme.fg('textDim', urlLabelText);
-    const tokenLabelStyled =
-      this.activeField === 'token'
-        ? currentTheme.boldFg('accent', tokenLabelText)
-        : currentTheme.fg('textDim', tokenLabelText);
-
-    const titleLine = truncateToWidth(titleStyled, innerWidth, '…');
-    const subtitleLine = truncateToWidth(subtitleStyled, innerWidth, '…');
-    const footerLine = truncateToWidth(footerStyled, innerWidth, '…');
-    const urlLabelLine = truncateToWidth(urlLabelStyled, innerWidth, '…');
-    const tokenLabelLine = truncateToWidth(tokenLabelStyled, innerWidth, '…');
-    const urlInputLine = this.urlInput.render(innerWidth)[0] ?? '> ';
-    const rawTokenInputLine = this.tokenInput.render(innerWidth)[0] ?? '> ';
-    const tokenInputLine = maskInputLine(rawTokenInputLine);
-
-    const contentLines: string[] = [
-      titleLine,
-      '',
-      subtitleLine,
-      '',
-      urlLabelLine,
-      urlInputLine,
-      '',
-      tokenLabelLine,
-      tokenInputLine,
-      '',
-      footerLine,
-    ];
-
-    if (safeWidth < 4) {
-      return ['', ...contentLines.map((line) => truncateToWidth(line, safeWidth, '…'))];
-    }
-
-    const lines: string[] = [
-      '',
-      border('╭' + '─'.repeat(safeWidth - 2) + '╮'),
-      border('│') + ' '.repeat(safeWidth - 2) + border('│'),
-    ];
-
-    for (const content of contentLines) {
-      const vis = visibleWidth(content);
-      const rightPad = Math.max(0, innerWidth - vis);
-      lines.push(border('│') + pad + content + ' '.repeat(rightPad) + border('│'));
-    }
-
-    lines.push(border('│') + ' '.repeat(safeWidth - 2) + border('│'));
-    lines.push(border('╰' + '─'.repeat(safeWidth - 2) + '╯'));
-    lines.push('');
-
-    return lines.map((line) => truncateToWidth(line, safeWidth, '…'));
-  }
-
-  private toggleField(): void {
-    this.focusField(this.activeField === 'url' ? 'token' : 'url');
+    return renderFramedCard(width, (innerWidth) => {
+      const subtitleText = this.hint === 'url-empty' ? SUBTITLE_URL_EMPTY : SUBTITLE_DEFAULT;
+      const urlLabelStyled =
+        this.activeField === 'url'
+          ? currentTheme.boldFg('accent', URL_LABEL)
+          : currentTheme.fg('textDim', URL_LABEL);
+      const tokenLabelStyled =
+        this.activeField === 'token'
+          ? currentTheme.boldFg('accent', TOKEN_LABEL)
+          : currentTheme.fg('textDim', TOKEN_LABEL);
+      const urlInputLine = urlInput.render(innerWidth)[0] ?? '> ';
+      const rawTokenInputLine = tokenInput.render(innerWidth)[0] ?? '> ';
+      return [
+        truncateToWidth(currentTheme.boldFg('textStrong', TITLE), innerWidth, '…'),
+        '',
+        truncateToWidth(currentTheme.fg('textDim', subtitleText), innerWidth, '…'),
+        '',
+        truncateToWidth(urlLabelStyled, innerWidth, '…'),
+        urlInputLine,
+        '',
+        truncateToWidth(tokenLabelStyled, innerWidth, '…'),
+        maskInputLine(rawTokenInputLine),
+        '',
+        truncateToWidth(
+          currentTheme.fg('textDim', this.activeField === 'url' ? FOOTER_NOT_LAST : FOOTER_LAST),
+          innerWidth,
+          '…',
+        ),
+      ];
+    });
   }
 
   private focusField(field: FieldId): void {
@@ -200,11 +241,9 @@ export class CustomRegistryImportDialogComponent extends Container implements Fo
     this.activeField = field;
   }
 
-  private handleSubmit(): void {
-    if (this.done) return;
-
-    const urlValue = this.urlInput.getValue().trim();
-    const tokenValue = this.tokenInput.getValue().trim();
+  private submit(): void {
+    const urlValue = this.url.value.trim();
+    const tokenValue = this.token.value.trim();
 
     if (urlValue.length === 0) {
       this.hint = 'url-empty';
@@ -220,7 +259,6 @@ export class CustomRegistryImportDialogComponent extends Container implements Fo
   }
 
   private cancel(): void {
-    if (this.done) return;
     this.done = true;
     this.onDone({ kind: 'cancel' });
   }

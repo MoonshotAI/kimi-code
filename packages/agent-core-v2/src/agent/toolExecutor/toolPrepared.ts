@@ -31,7 +31,6 @@ export interface AgentToolResultFields {
   readonly brief?: string;
   readonly isError?: boolean;
   readonly spill?: ToolResultSpill;
-  readonly spillExempt?: true;
   readonly truncated?: boolean;
 }
 
@@ -230,7 +229,6 @@ export function settledToolOpenFields(
     ...(typeof brief === 'string' ? { brief } : {}),
     ...(typeof isError === 'boolean' ? { isError } : {}),
     ...(typeof spill === 'object' && spill !== null ? { spill: spill as ToolResultSpill } : {}),
-    ...(fields['spillExempt'] === true ? { spillExempt: true as const } : {}),
     ...(typeof truncated === 'boolean' ? { truncated } : {}),
   };
 }
@@ -240,7 +238,6 @@ const RESULT_TOOL_FIELD_KEYS: ReadonlySet<string> = new Set([
   'brief',
   'isError',
   'spill',
-  'spillExempt',
   'truncated',
 ]);
 
@@ -261,9 +258,6 @@ export function writeSettledOpenFields(
   if (fields.brief !== undefined || context.fields['brief'] !== undefined) update['brief'] = fields.brief;
   if (fields.isError !== undefined || context.fields['isError'] !== undefined) update['isError'] = fields.isError;
   if (fields.spill !== undefined || context.fields['spill'] !== undefined) update['spill'] = fields.spill;
-  if (fields.spillExempt !== undefined || context.fields['spillExempt'] !== undefined) {
-    update['spillExempt'] = fields.spillExempt;
-  }
   if (fields.truncated !== undefined || context.fields['truncated'] !== undefined) {
     update['truncated'] = fields.truncated;
   }

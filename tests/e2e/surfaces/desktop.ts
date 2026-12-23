@@ -33,6 +33,7 @@ interface DesktopLaunch {
 }
 
 class DesktopDriver extends PageDriver {
+  readonly processExit: Promise<number>;
   private readonly app: ElectronApplication;
   private readonly child: ReturnType<ElectronApplication['process']>;
   private readonly workspace: string;
@@ -69,9 +70,12 @@ class DesktopDriver extends PageDriver {
     };
     this.child.stdout?.on('data', collect);
     this.child.stderr?.on('data', collect);
-    this.child.once('exit', (code, signal) => {
-      this.exit = { code, signal };
-      this.shutdown?.exited(code, signal);
+    this.processExit = new Promise((resolve) => {
+      this.child.once('exit', (code, signal) => {
+        this.exit = { code, signal };
+        this.shutdown?.exited(code, signal);
+        resolve(performance.now());
+      });
     });
     this.child.once('close', () => this.shutdown?.processClosed());
   }
@@ -268,6 +272,10 @@ class DesktopDriver extends PageDriver {
     return this.window().setSitePermission(() => this.app.windows(), permission, setting);
   }
 
+  copyFromLinkedPage(link: string, button: string, copied: string): Promise<void> {
+    return this.window().copyFromLinkedPage(() => this.app.windows(), link, button, copied);
+  }
+
   deleteSiteData(): Promise<void> {
     return this.window().deleteSiteData(() => this.app.windows());
   }
@@ -424,7 +432,7 @@ class DesktopDriver extends PageDriver {
   }
 }
 
-export async function startDesktop({ home, reopen, workspaceTrust, kimiAccount, serverFolderTaken }: SurfaceLaunch, external?: DesktopServer): Promise<SurfaceDriver<'desktop'>> {
+export async function startDesktop({ home, reopen, workspaceTrust, kimiAccount, serverFolderTaken, localPages }: SurfaceLaunch, external?: DesktopServer): Promise<SurfaceDriver<'desktop'>> {
   const desktop = repoPath('apps', 'desktop');
   for (const built of [join(desktop, 'out', 'main.cjs'), join(desktop, 'desktop-dist', 'index.html')]) {
     if (!existsSync(built)) throw new Error(`${built} does not exist; build the Desktop app first with "pnpm --filter kimi-code-app run build".`);
@@ -447,6 +455,7 @@ export async function startDesktop({ home, reopen, workspaceTrust, kimiAccount, 
         KIMI_DESKTOP_E2E: process.env['E2E_HEADED'] === '1' ? '1' : 'quiet',
         KIMI_DESKTOP_NO_SHELL_ENV: '1',
         KIMI_DESKTOP_ENGINE_PROCESS: process.env['E2E_DESKTOP_ENGINE_PROCESS'] || undefined,
+        KIMI_DESKTOP_UNSAFE_LOCAL_PAGES: localPages ? '1' : undefined,
         ...(workspaceTrust === undefined ? {} : { KIMI_CODE_TRUST_WORKSPACE: undefined }),
       }),
       ...networkGuardEnv(networkLog, offlineStubs()),

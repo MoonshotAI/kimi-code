@@ -65,6 +65,7 @@ function callSignal(record: RunRecord, step: RecordStep): string | undefined {
   if (call.observed === 'stopped') facts.push('已观察到停止');
   if (call.observed === 'reply-found') facts.push('回复匹配');
   if (call.observed === 'reply-missing') facts.push('未找到目标回复');
+  if (call.observed === 'reply-hidden') facts.push('目标回复在页面里但看不见');
   if (call.observed === 'reply-repeated') facts.push('目标回复重复');
   if (call.outcome === 'returned') facts.push('调用已返回');
   if (call.outcome === 'threw') facts.push('调用抛错');

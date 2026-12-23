@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Emitter } from '@moonshot-ai/agent-core-v2/_base/event';
+import type { ProcessTree } from '@moonshot-ai/agent-core-v2/os/interface/processTree';
 
 import type { EngineAddress } from '../../../src/engine/host-bridge';
 import type { EngineTelemetryOptions } from '../../../src/engine/telemetry';
@@ -22,6 +23,7 @@ class FakeEngine implements UtilityEngine {
     return { shutdown: this.telemetryShutdown };
   });
   readonly killTrackedProcessesSync = vi.fn();
+  readonly killTrackedProcesses = vi.fn(async () => {});
   readonly close = vi.fn(async () => {});
   readonly recoverHosts = vi.fn();
 
@@ -30,7 +32,7 @@ class FakeEngine implements UtilityEngine {
   imageMaxEdgePx = async (): Promise<number> => 1568;
   sessionCount = async (): Promise<number> => 0;
   eventLoopDelay = async () => ({ p99Ms: 3, maxMs: 9 });
-  trackedProcessIds = (): readonly number[] => [];
+  trackedProcesses = (): readonly ProcessTree[] => [];
   onDidChangeTrackedProcesses = () => ({ dispose: () => {} });
   onDidExit = (listener: (exit: UtilityEngineExit) => void) => this.exits.event(listener);
 
@@ -91,7 +93,7 @@ describe('startSupervisedEngine', () => {
     first.crash('oom', 134);
 
     await expect(restarted).resolves.toEqual({ host: '127.0.0.1', port: first.port, deviceId: 'device-1' });
-    expect(first.killTrackedProcessesSync).toHaveBeenCalledOnce();
+    expect(first.killTrackedProcesses).toHaveBeenCalledOnce();
     expect(harness.start).toHaveBeenLastCalledWith({ port: first.port, keptBrowserSessions: ['session-kept'] });
     expect(harness.reportExit).toHaveBeenCalledWith({ reason: 'oom', exit_code: 134, uptime_ms: 30_000, restart_count: 0, will_restart: true });
     expect(engine.port).toBe(first.port);
@@ -192,5 +194,41 @@ describe('startSupervisedEngine', () => {
 
     expect(first.close).toHaveBeenCalledOnce();
     expect(harness.start).toHaveBeenCalledOnce();
+  });
+
+  it('closes cleanly once the engine is given up', async () => {
+    const harness = supervisor();
+    const engine = await startSupervisedEngine(harness.deps);
+    const telemetry = await engine.wireTelemetry({ deviceId: 'device-1', firstLaunch: true, onTrackReady: () => {} });
+    const failure = new Promise<Error>((resolve) => engine.onDidFail(resolve));
+    harness.start.mockRejectedValue(new Error('spawn failed'));
+    const first = harness.engines[0]!;
+    first.close.mockRejectedValue(new Error('The engine process is gone'));
+    first.telemetryShutdown.mockRejectedValue(new Error('The engine process is gone'));
+
+    first.crash();
+    await failure;
+
+    await expect(Promise.all([telemetry?.shutdown(), engine.close()])).resolves.toBeDefined();
+  });
+
+  it('closes only after the processes of a crashed engine are cleaned up', async () => {
+    const harness = supervisor();
+    const engine = await startSupervisedEngine(harness.deps);
+    const first = harness.engines[0]!;
+    let finishCleanup = (): void => {};
+    first.killTrackedProcesses.mockReturnValue(new Promise<void>((resolve) => { finishCleanup = resolve; }));
+    const restarted = nextRestart(engine);
+    first.crash();
+    await restarted;
+    const order: string[] = [];
+
+    const closed = engine.close().then(() => order.push('closed'));
+    await expect.poll(() => harness.engines[1]!.close.mock.calls.length).toBe(1);
+    order.push('cleaned up');
+    finishCleanup();
+    await closed;
+
+    expect(order).toEqual(['cleaned up', 'closed']);
   });
 });

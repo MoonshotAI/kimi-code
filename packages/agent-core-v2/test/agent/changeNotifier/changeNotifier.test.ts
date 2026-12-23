@@ -1386,6 +1386,22 @@ describe('notifySubagentChanges', () => {
     expect(h.reminders).toHaveLength(1);
   });
 
+  it('tells the model which subagent the user deleted, so that it stops asking for it', async () => {
+    const h = createHarness({
+      profile: makeProfileData({ profileName: 'default' }),
+    });
+    h.profileNames.value = ['default', 'deploy', 'reviewer'];
+    await h.notifier.notifySubagentChanges({ previousSubagentNames: ['default', 'deploy', 'reviewer'] });
+    expect(h.reminders).toHaveLength(0);
+
+    h.profileNames.value = ['default', 'reviewer'];
+    await h.notifier.notifySubagentChanges();
+
+    expect(h.reminders).toHaveLength(1);
+    expect(h.reminders[0]?.content).toContain('Profiles removed: deploy');
+    expect(h.reminders[0]?.content).not.toContain('Profiles added');
+  });
+
   it('diffs profiles against persisted beliefs when the pre-reload capture is already current', async () => {
     const h = createHarness({
       profile: makeProfileData({ profileName: 'default' }),

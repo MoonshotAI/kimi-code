@@ -409,6 +409,17 @@ const FOUND: readonly { readonly finding: string; readonly sequence: SavedSequen
       ],
     },
   },
+  {
+    finding: 'an approval requested after its turn was stopped does not use up the answer of the next prompt',
+    sequence: {
+      config: { provider: 'anthropic', images: false, thinking: false, smallWindow: false, toolLoading: false, hooks: false },
+      commands: [
+        { type: 'PlanModeCommand', fields: {} },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [['mcp', 'mcp', 'mcp']], thinking: false, answers: ['stop', 'stop'] }, kind: 'prompt' } },
+        { type: 'PromptCommand', fields: { plan: { toolSteps: [], thinking: false, answers: ['stop'] }, kind: 'prompt' } },
+      ],
+    },
+  },
 ];
 
 describe('sequences that nightly exploration found keep the prompt cache', () => {

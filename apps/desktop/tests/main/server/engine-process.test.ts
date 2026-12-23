@@ -75,7 +75,7 @@ function fakeEngine(calls: string[]): EngineHost {
     imageMaxEdgePx: async () => 1568,
     sessionCount: async () => 0,
     wireTelemetry: async () => null,
-    trackedProcessIds: () => [],
+    trackedProcesses: () => [],
     onDidChangeTrackedProcesses: (listener) => changed.event(listener),
     killTrackedProcessesSync: () => { calls.push('engine kills its processes'); },
     close: async () => { calls.push('engine closes'); },
@@ -166,6 +166,20 @@ describe('startUtilityEngine', () => {
 
     await vi.waitFor(() => expect(exits).toEqual([{ code: 134, reason: 'oom', expected: false }]));
     expect(engine.pid).toBe(4242);
+  });
+
+  it('reports the reason Chromium gives right after the exit', async () => {
+    spawnEngine(async () => fakeEngine([]));
+    const engine = await startUtilityEngine(options());
+    const exits: unknown[] = [];
+    engine.onDidExit((exit) => exits.push(exit));
+
+    child.exit(1);
+    await Promise.resolve();
+    await Promise.resolve();
+    appMock.emit('child-process-gone', {}, { type: 'Utility', name: ENGINE_SERVICE_NAME, reason: 'killed', exitCode: 1 });
+
+    await expect.poll(() => exits).toEqual([{ code: 1, reason: 'killed', expected: false }]);
   });
 
   it('reports the exit as expected after the app closes the engine', async () => {

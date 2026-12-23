@@ -10,6 +10,14 @@ export type {
   AgentTaskStatus,
 } from './types';
 
+/** Stop reason for a host that ends its tasks because it is closing the session. */
+export class SessionClosedError extends Error {
+  constructor() {
+    super('Session closed');
+    this.name = 'SessionClosedError';
+  }
+}
+
 export interface AgentTaskOutputSnapshot {
   readonly outputPath?: string;
   readonly outputSizeBytes: number;
@@ -28,6 +36,21 @@ export interface AgentTaskOutputChunk {
 export interface AgentTaskOutputTail {
   readonly offset: number;
   readonly data: Uint8Array;
+}
+
+export interface AgentTaskIncrementalOutput {
+  readonly outputPath?: string;
+  readonly outputSizeBytes: number;
+  readonly previousCursorBytes?: number;
+  readonly oldEndBytes: number;
+  readonly newStartBytes: number;
+  readonly cursorBytes: number;
+  readonly oldOutput: string;
+  readonly newOutput: string;
+  readonly newOutputBytes: number;
+  readonly omittedBytes: number;
+  readonly truncated: boolean;
+  readonly fullOutputAvailable: boolean;
 }
 
 export interface AgentTaskNotificationContext {
@@ -51,8 +74,14 @@ export interface IAgentTaskService {
   ): Promise<AgentTaskOutputSnapshot>;
   readOutput(taskId: string, tail?: number): Promise<string>;
   readOutputTail(taskId: string, maxBytes: number): Promise<AgentTaskOutputTail>;
+  outputSizeBytes(taskId: string): number | undefined;
+  readIncrementalOutput(
+    taskId: string,
+    maxNewBytes?: number,
+    oldLines?: number,
+  ): Promise<AgentTaskIncrementalOutput | undefined>;
   detach(taskId: string, text?: string): AgentTaskInfo | undefined;
-  stop(taskId: string, reason?: string): Promise<AgentTaskInfo | undefined>;
+  stop(taskId: string, reason?: string | SessionClosedError): Promise<AgentTaskInfo | undefined>;
   stopByUser(taskId: string): Promise<AgentTaskInfo | undefined>;
   wait(
     taskId: string,

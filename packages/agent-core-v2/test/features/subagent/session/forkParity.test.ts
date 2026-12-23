@@ -32,7 +32,6 @@ import { AgentToolContribution } from '#/agent/toolRegistry/toolContribution';
 import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
-import { WAIT_FOR_FLAG_ID } from '#/features/task/tools/task-wait/flag';
 import { IWebSearchProviderService } from '#/features/web/app/webSearch/webSearch';
 import { ISessionEventBus } from '#/app/event/eventBus';
 import { IFlagService } from '#/app/flag/flag';
@@ -43,7 +42,7 @@ import { TOWER_WORKER_PROFILE } from '#/features/tower/tower';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { waitForPrompt } from '../../../agent/loop/stubs';
 const SUBAGENT_BACKGROUND_TASK_NOTICE =
-  'You are running as a subagent: ending your turn is your final hand-off to the parent agent, and completion notifications that arrive after it reach no one. Do not end your turn while a background task whose result you need is still running. Keep waiting for it with WaitFor, calling it again after a timeout if needed, or run the command in the foreground with a suitable timeout instead. Still use the waiting time for other useful work on your task when you can.';
+  'You are running as a subagent: ending your turn is your final hand-off to the parent agent, and completion notifications that arrive after it reach no one. Do not end your turn while a background task whose result you need is still running. Keep waiting for it with TaskOutput(task_id=..., timeout=...), calling it again after a timeout if needed, or run the command in the foreground with a suitable timeout instead. Still use the waiting time for other useful work on your task when you can.';
 import { wrapSystemReminder } from '#/features/reminder/systemReminder';
 import { AGENT_WIRE_RECORD_KEY } from '#/wire/record';
 import { IProjectInstanceManager, type ProjectInstanceChange } from '#/project/projectInstance/projectInstanceManager';
@@ -207,14 +206,14 @@ describe('subagent task reminders and btw request parity', () => {
       await createSubagentTestCtx();
       const child = await createDirectChild(profile);
       child.accessor.get(IAgentPermissionModeService).setMode('yolo');
-      model().lane('subagent').script(call('WaitFor', { timeout: 1 }, { id: 'call_wait' }));
+      model().lane('subagent').script(call('TaskOutput', { timeout: 1 }, { id: 'call_wait' }));
 
       await runPrompt(child);
       await runPrompt(child);
 
       expect(model().requests()).toHaveLength(3);
       for (const request of model().requests()) {
-        expect(request.view.tools.some((tool) => tool.name === 'WaitFor')).toBe(true);
+        expect(request.view.tools.some((tool) => tool.name === 'TaskOutput')).toBe(true);
         expect(taskReminders(request.view.messages)).toEqual([wrapSystemReminder(SUBAGENT_BACKGROUND_TASK_NOTICE)]);
       }
       expect(taskReminders(child.accessor.get(IAgentLoopService).history())).toHaveLength(1);
@@ -322,19 +321,16 @@ describe('subagent task reminders and btw request parity', () => {
     },
   );
 
-  it.each(['flag', 'profile', 'session'] as const)(
-    'omits guidance when the registered WaitFor tool is disabled by %s',
+  it.each(['profile', 'session'] as const)(
+    'omits guidance when the registered TaskOutput tool is disabled by %s',
     async (restriction) => {
-      let waitForEnabled = true;
-      await createSubagentTestCtx(stubFlag((id) => id !== WAIT_FOR_FLAG_ID || waitForEnabled));
+      await createSubagentTestCtx();
       const child = await createDirectChild();
-      expect(child.accessor.get(IAgentToolRegistryService).resolve('WaitFor')).toBeDefined();
-      if (restriction === 'flag') {
-        waitForEnabled = false;
-      } else if (restriction === 'profile') {
-        child.accessor.get(IAgentLoopService).update({ disallowedTools: ['WaitFor'] });
+      expect(child.accessor.get(IAgentToolRegistryService).resolve('TaskOutput')).toBeDefined();
+      if (restriction === 'profile') {
+        child.accessor.get(IAgentLoopService).update({ disallowedTools: ['TaskOutput'] });
       } else {
-        await child.accessor.get(IAgentToolPolicyService).setSessionDisabledTools(['WaitFor']);
+        await child.accessor.get(IAgentToolPolicyService).setSessionDisabledTools(['TaskOutput']);
       }
 
       await runPrompt(child);
@@ -343,24 +339,24 @@ describe('subagent task reminders and btw request parity', () => {
     },
   );
 
-  it('waits for WaitFor activation instead of deciding availability when the agent is created', async () => {
-    let waitForEnabled = false;
-    await createSubagentTestCtx(stubFlag((id) => id !== WAIT_FOR_FLAG_ID || waitForEnabled));
+  it('re-evaluates TaskOutput availability when session-disabled tools change after creation', async () => {
+    await createSubagentTestCtx();
     const child = await createDirectChild();
-    expect(child.accessor.get(IAgentToolRegistryService).resolve('WaitFor')).toBeDefined();
-    expect(child.accessor.get(IAgentToolPolicyService).isToolSupported('WaitFor')).toBe(false);
+    expect(child.accessor.get(IAgentToolRegistryService).resolve('TaskOutput')).toBeDefined();
+    await child.accessor.get(IAgentToolPolicyService).setSessionDisabledTools(['TaskOutput']);
+    expect(child.accessor.get(IAgentToolPolicyService).isToolActive('TaskOutput')).toBe(false);
 
     await runPrompt(child);
 
     expect(taskReminders(model().request(0).view.messages)).toHaveLength(0);
-    waitForEnabled = true;
-    expect(child.accessor.get(IAgentToolPolicyService).isToolSupported('WaitFor')).toBe(true);
+    await child.accessor.get(IAgentToolPolicyService).setSessionDisabledTools([]);
+    expect(child.accessor.get(IAgentToolPolicyService).isToolActive('TaskOutput')).toBe(true);
     await child.accessor.get(IAgentToolActivationService).activate();
     await runPrompt(child);
     expect(taskReminders(model().request(1).view.messages)).toHaveLength(1);
   });
 
-  it('does not depend on unrelated tool descriptions when checking WaitFor availability', async () => {
+  it('does not depend on unrelated tool descriptions when checking TaskOutput availability', async () => {
     await createSubagentTestCtx();
     const child = await createDirectChild();
     const list = vi.spyOn(child.accessor.get(IAgentToolRegistryService), 'list').mockImplementation(() => {
@@ -408,7 +404,7 @@ describe('subagent task reminders and btw request parity', () => {
 
     const parentReq = model().request(1).view;
     const childReq = model().request(2).view;
-    expect(parentReq.tools.some((tool) => tool.name === 'WaitFor')).toBe(true);
+    expect(parentReq.tools.some((tool) => tool.name === 'TaskOutput')).toBe(true);
     const parentToolResult = parentReq.messages.find((message) => message.role === 'tool' && message.callId === 'call_write');
     expect(parentToolResult?.parts.some((part) => part.type === 'text' && part.text.includes('<system>'))).toBe(true);
     expect(childReq.tools).toEqual(parentReq.tools);

@@ -23,7 +23,8 @@ import {
 	type StackLayoutNode,
 } from "../layout-node.ts";
 import { isImageLine } from "../terminal-image.ts";
-import type { Component } from "../tui.ts";
+import { type Component, isFocusable, SEGMENT_RESET } from "../tui.ts";
+import { sliceWithWidth } from "../utils.ts";
 import {
 	AnsiComponentElement,
 	DOM_ELEMENT,
@@ -43,16 +44,19 @@ import {
 	hooksSymbol,
 	insertChild,
 	insetsOf,
+	intersect,
 	invalidateLayout,
 	layoutSymbol,
+	leaveTopLayerIfRemoved,
 	markContainsPolled,
 	type Rect,
 	recountChildren,
 	type ScrollHooks,
 	ScrollView,
+	scrollMetricsSymbol,
 	type UserSelect,
 } from "./element.ts";
-import { contentFrame, intersect, intrinsicWidth, layoutDocument, naturalHeight, screenRect } from "./layout.ts";
+import { contentFrame, intrinsicWidth, layoutDocument, naturalHeight, screenRect } from "./layout.ts";
 
 /**
  * How a projected container measures the height it asks for: by its component, as the legacy layout measures it in a
@@ -145,8 +149,8 @@ class LegacyBoxElement extends Box {
 }
 
 /**
- * Its hooks report the layout to the bridge rather than to ScrollView, so it keeps no scroll metrics and draws no
- * scroll bar of its own: the host draws the bars of legacy scroll views.
+ * Its hooks report the layout to the bridge rather than to ScrollView, and it draws no scroll bar of its own: the host
+ * draws the bars of legacy scroll views. Its content is laid out at its width, so it does not scroll sideways.
  */
 class LegacyScrollElement extends ScrollView {
 	override readonly [hooksSymbol]: ScrollHooks = {
@@ -167,11 +171,18 @@ class LegacyScrollElement extends ScrollView {
 	constructor(measures: LegacyMeasures, component: Component, node: ScrollLayoutNode) {
 		super();
 		ensureExtras(this[layoutSymbol]).layoutChanges = "volatile";
+		this.style.scrollbarWidth = "none";
 		this.measures = measures;
 		this.component = component;
 		this.content = node.component;
 		this.state = node.state as LegacyScrollView;
 	}
+
+	override get scrollLeft(): number {
+		return 0;
+	}
+
+	override set scrollLeft(_scrollLeft: number) {}
 
 	override get scrollTop(): number {
 		return this.state.scrollTop;
@@ -322,7 +333,7 @@ function addAnsiComponentImageLines(
 		forEachVisibleChild(element, rect, clip, bound, addAnsiComponentImageLines, search);
 		return;
 	}
-	if (!(element instanceof AnsiComponentElement)) return;
+	if (!(element instanceof AnsiComponentElement) || clip.x !== rect.x || clip.width !== rect.width) return;
 	const { lines, lineOffset } = element[renderedSymbol];
 	const { imageLines, contentRect } = search;
 	for (let y = clip.y; y < clip.y + clip.height; y++) {
@@ -380,8 +391,36 @@ function ansiComponentBox(element: AnsiComponentElement, rect: Rect, clip: Rect,
 	return box;
 }
 
+/**
+ * The box of the lines of a legacy component in an element tree. The legacy compositor paints the lines of a box from
+ * the left edge of its rect to its right edge, so when the element shows only some of its columns, as in a view
+ * scrolled sideways, a child box paints those columns instead, and the element's own box only places the pointer
+ * events of its component.
+ */
+function elementLinesBox(element: AnsiComponentElement, rect: Rect, clip: Rect, parent: LayoutBox): LayoutBox {
+	if (clip.width <= 0 || (clip.x === rect.x && clip.width === rect.width)) {
+		return ansiComponentBox(element, rect, clip, parent);
+	}
+	const { lines, lineOffset } = element[renderedSymbol];
+	const box: LayoutBox = { component: element.component, rect, clip, children: [], parent, lineOffset, layer: 0 };
+	const start = clip.x - rect.x;
+	const shown: string[] = [];
+	for (let y = Math.max(rect.y, clip.y); y < Math.min(rect.y + rect.height, clip.y + clip.height); y++) {
+		const index = lineOffset + y - rect.y;
+		const line = lines[index];
+		// An image cannot be cut. A wide character the left edge cuts leaves its other half blank.
+		if (line === undefined || isImageLine(line)) continue;
+		const gap = Math.max(0, sliceWithWidth(line, 0, start).width - start);
+		shown[index] = " ".repeat(gap) + sliceWithWidth(line, start + gap, clip.width - gap, true).text + SEGMENT_RESET;
+	}
+	const shownRect = { x: clip.x, y: rect.y, width: clip.width, height: rect.height };
+	const shownBox = { component: NO_COMPONENT, rect: shownRect, clip, children: [], lines: shown, lineOffset, layer: 0 };
+	box.children.push({ ...shownBox, parent: box });
+	return box;
+}
+
 function addAnsiComponentBoxes(element: Element, rect: Rect, clip: Rect, bound: Rect, parent: LayoutBox): void {
-	if (element instanceof AnsiComponentElement) parent.children.push(ansiComponentBox(element, rect, clip, parent));
+	if (element instanceof AnsiComponentElement) parent.children.push(elementLinesBox(element, rect, clip, parent));
 	else if (element instanceof Box) forEachVisibleChild(element, rect, clip, bound, addAnsiComponentBoxes, parent);
 }
 
@@ -407,6 +446,16 @@ function rootBoxOf(documentRoot: Box, root: BridgeNode): LayoutBox {
 	const frame = contentFrame(documentRoot, rect, rect);
 	const rootRect = screenRect(frame, placed);
 	return layoutBoxOf(root, undefined, rootRect, intersect(frame.clip, rootRect), frame.clip);
+}
+
+function focusableOwnerIn(component: Component, element: Element): Component | undefined {
+	const { children } = component as { readonly children?: unknown };
+	for (const child of Array.isArray(children) ? (children as readonly Component[]) : []) {
+		const owner = focusableOwnerIn(child, element);
+		if (owner) return owner;
+	}
+	if (!isFocusable(component) || !isDomComponent(component)) return undefined;
+	return component[DOM_ELEMENT]().contains(element) ? component : undefined;
 }
 
 const NO_COMPONENT: Component = { render: () => NO_LINES, invalidate: () => {} };
@@ -449,7 +498,7 @@ export class LegacyComponentBridge implements LegacyMeasures {
 				? undefined
 				: this.project(component, { definite: true, insideScroll: false, measureMode: "stack", sizing: FILL });
 		this.attachRoot(document.root, root?.element);
-		this.unmountRemovedBoxes();
+		this.unmountRemovedBoxes(document.root);
 		layoutDocument(document, width, height, reusableOutput === undefined);
 		document.scrollingElement = this.primaryElement ?? null;
 		const rootBox: LayoutBox = root
@@ -494,7 +543,10 @@ export class LegacyComponentBridge implements LegacyMeasures {
 			this.primaryElement = element;
 		}
 		element.frameContext = this.context;
-		element.contentLinesWidth = state.getContentWidth(element[layoutSymbol].rect.width);
+		const width = state.getContentWidth(element[layoutSymbol].rect.width);
+		element.contentLinesWidth = width;
+		const metrics = { contentWidth: width, contentHeight, viewportWidth: width, viewportHeight };
+		Object.assign(element[scrollMetricsSymbol], metrics);
 	}
 
 	detach(document: TuiDocument): void {
@@ -502,9 +554,18 @@ export class LegacyComponentBridge implements LegacyMeasures {
 		document.scrollingElement = null;
 	}
 
-	/** The element that shows the component in the last frame, if it showed. */
+	/** The element that shows the component, in the layout itself or in another component of it, if one does. */
 	elementOf(component: Component): Element | undefined {
-		return this.nodes.get(component)?.element;
+		const element = this.nodes.get(component)?.element;
+		if (element || !isDomComponent(component)) return element;
+		const box = component[DOM_ELEMENT]();
+		return box.isConnected ? box : undefined;
+	}
+
+	/** The innermost focusable component whose element holds `element`. */
+	focusableOwnerOf(element: Element): Component | undefined {
+		const node = this.mounted.find((mounted) => mounted.element.contains(element));
+		return node && focusableOwnerIn(node.component, element);
 	}
 
 	private attachRoot(parent: Box, element: Element | undefined): void {
@@ -513,10 +574,15 @@ export class LegacyComponentBridge implements LegacyMeasures {
 		this.attached = element;
 	}
 
-	private unmountRemovedBoxes(): void {
+	private unmountRemovedBoxes(documentRoot: Box): void {
+		let removed = false;
 		for (const node of this.previousMounted) {
-			if (this.nodes.get(node.component)?.element !== node.element) unmount(node.element);
+			if (this.nodes.get(node.component)?.element !== node.element) {
+				unmount(node.element);
+				removed = true;
+			}
 		}
+		if (removed) leaveTopLayerIfRemoved(documentRoot);
 	}
 
 	private project(component: Component, placement: Placement): BridgeNode {

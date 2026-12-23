@@ -4828,7 +4828,7 @@ describe('AgentTowerService', () => {
       expect(formatDenyMessage).not.toHaveBeenCalled();
     });
 
-    it('abstains on a foreground roster resume when background task tools are unavailable', async () => {
+    it('vetoes a foreground roster resume even when background task tools are unavailable', async () => {
       policyInactiveTools = ['TaskStop'];
       const tower = ix.get(IAgentTowerService);
       await tower.enter();
@@ -4837,9 +4837,10 @@ describe('AgentTowerService', () => {
         agentHookContext({ resume: 'agent-w1', prompt: 'keep going', description: 'resume w1' }),
       );
 
-      expect(decision).toBeUndefined();
-      expect(permissionGateRan).toBe(true);
-      expect(formatDenyMessage).not.toHaveBeenCalled();
+      expect(vetoOf(decision)?.isError).toBe(true);
+      expect(vetoOf(decision)?.output).toContain('run_in_background');
+      expect(permissionGateRan).toBe(false);
+      expect(formatDenyMessage).toHaveBeenCalledTimes(1);
     });
 
     it('abstains on a foreground roster resume while tower mode is inactive', async () => {
@@ -5035,6 +5036,54 @@ describe('AgentTowerService', () => {
       expect(vetoOf(decision)?.output).toContain('git reset --hard');
       expect(vetoOf(decision)?.output).toContain('worktree');
       expect(permissionGateRan).toBe(false);
+    });
+
+    it.each([
+      'git status | tee status.txt; git clean -fdx',
+      'git clean -fdx | tee cleaned.txt',
+      '(git clean -fdx)',
+      'output=$(git reset --hard)',
+      'for i in 1 2; do git reset --hard; done',
+      'if true; then git reset --hard HEAD~1; fi',
+      'git -c core.quotepath=off reset --hard',
+      'git --no-pager clean -fdx',
+      'git clean --exclude keep.txt -fdx',
+      'git clean -fdxe keep.txt',
+      'sudo git reset --hard',
+      'sudo -u root git reset --hard',
+      'env FOO=bar git clean -fdx',
+      'nice -n 5 git clean -fdx',
+      'busybox rm -rf .tower',
+      'bash -c "git reset --hard"',
+      'eval "git reset --hard"',
+      'cd -P packages/.. && git reset --hard',
+      'rm -r -- .tower',
+      "rm -rf '.tower/comms'",
+    ])('vetoes "%s", in which the dangerous command is not the whole line', async (command) => {
+      await mkdir(join(repo, 'packages'));
+      ix.get(IAgentTowerService);
+
+      const decision = await fire(bashHookContext(command));
+
+      expect(vetoOf(decision)?.isError).toBe(true);
+      expect(permissionGateRan).toBe(false);
+    });
+
+    it.each([
+      'git log | grep -c reset',
+      'echo "git clean -fdx"',
+      'git clean --interactive -fdx',
+      'busybox --help rm',
+      'cd ~/somewhere-else && git reset --hard',
+      'rm -rf ~/somewhere-else',
+      'git -C ~/somewhere-else clean -fdx',
+      'rm -- .towers',
+    ])('allows "%s", which leaves the tower files alone', async (command) => {
+      ix.get(IAgentTowerService);
+
+      await expect(fire(bashHookContext(command))).resolves.toBeUndefined();
+
+      expect(permissionGateRan).toBe(true);
     });
 
     it.each(['git reset', 'git reset --soft HEAD~1', 'git reset --mixed'])(
@@ -5280,7 +5329,7 @@ describe('TowerModeInjection', () => {
     expect(text).toContain('in a noninteractive run leave the mission completed and waiting instead of merging');
     expect(text).toContain('never substitute an independent review');
     expect(text).toContain('merged or abandoned');
-    expect(text).toContain('background execution is unavailable');
+    expect(text).not.toContain('background execution is unavailable');
     expect(text).toContain('break-glass');
     expect(text).toContain('.tower/comms/');
     expect(text).not.toContain('This supersedes any other instructions');

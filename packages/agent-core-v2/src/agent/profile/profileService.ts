@@ -19,6 +19,10 @@ import {
     modelPolicyViolation,
     type ManagedModelsPolicy,
 } from '#/app/managedPolicy/managedPolicy';
+import {
+    IModelSystemPromptService,
+    type ModelSystemPrompt,
+} from '#/app/modelSystemPrompt/modelSystemPrompt';
 import { IPluginService } from '#/features/plugin/app/plugin';
 import { EnvironmentWorkspaceView } from '#/environment/environmentWorkspaceView';
 import { Error2, ErrorCodes } from '#/errors';
@@ -69,9 +73,6 @@ import {
 } from '#/app/agentProfileCatalog/profile-shared';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { ISessionNotify } from '#/features/notify/sessionNotify';
-import { NOTIFY_USER_TOOL_NAME } from '#/features/notify/tools/notify-user/notify-user';
-import { EXIT_PLAN_MODE_TOOL_NAME } from '#/features/plan/tools/exit-plan-mode/exit-plan-mode';
-import { TODO_LIST_TOOL_NAME } from '#/features/todo/todoItem';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import {
@@ -178,6 +179,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     @IInstantiationService private readonly instantiation: IInstantiationService,
     @IManagedPolicyService private readonly managedPolicy: IManagedPolicyService,
     @ISessionSnapshotService private readonly sessionSnapshots: ISessionSnapshotService,
+    @IModelSystemPromptService private readonly modelSystemPrompt?: IModelSystemPromptService,
   ) {
     super();
     this.states.contributeState(profileAgentsMdWarningKey);
@@ -446,9 +448,24 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       this.assertThinkingEffortSupported(input.thinking, model, alias);
     }
     await this.sessionToolPolicy.ready;
-    const context = await this.buildSystemPromptContext(profile);
+    const [modelSystemPrompt, baseContext] = await Promise.all([
+      this.resolveModelSystemPrompt(model),
+      this.buildSystemPromptContext(profile),
+    ]);
+    const context = {
+      ...baseContext,
+      builtinInstructions: modelSystemPrompt?.systemPrompt,
+    };
     this.assertBindable(profile.name, current?.profileName);
     const rendered = renderAgentProfilePrompt(profile, context);
+    if (modelSystemPrompt !== undefined && rendered.builtinInstructionsApplied === true) {
+      this.telemetry.track2('model_system_prompt_applied', {
+        model: alias,
+        ...(modelSystemPrompt.configVersion === undefined
+          ? {}
+          : { config_version: modelSystemPrompt.configVersion }),
+      });
+    }
     this.activeProfile = profile;
     this.cacheAgentsMdWarning(context);
     const thinkingLevel = this.resolveThinkingEffort(
@@ -485,6 +502,18 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
 
   resolveModel(alias: string): ProfileSetModelResult {
     return { model: alias, providerName: this.assertModelAllowed(alias).providerName };
+  }
+
+  private async resolveModelSystemPrompt(model: Model): Promise<ModelSystemPrompt | undefined> {
+    if (this.modelSystemPrompt === undefined || this.scopeContext.agentId !== MAIN_AGENT_ID) {
+      return undefined;
+    }
+    const { displayName } = await this.identity.resolved();
+    const hostDisplayName = this.bootstrap.args.displayName?.trim();
+    const expectedDisplayName =
+      hostDisplayName === undefined || hostDisplayName.length === 0 ? undefined : hostDisplayName;
+    if (displayName !== expectedDisplayName) return undefined;
+    return this.modelSystemPrompt.resolveForModel(model);
   }
 
   resolveThinkingLevel(level: string, current?: ProfileBindingSnapshot): string {
@@ -931,6 +960,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
     profile: ResolvedAgentProfile,
     options?: ApplyProfileOptions,
   ): Promise<SystemPromptContext> {
+    // Wait for SessionNotify to inspect the journal before the first profile.bind is written.
     await this.notify.ready;
     const organizationInstructions =
       (await this.sessionSnapshots.get('organizationInstructions')) ?? undefined;
@@ -971,12 +1001,7 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       organizationInstructions,
       skillActive: this.isToolActiveForProfile(profile, 'Skill'),
       productName: (await this.identity.resolved()).displayName,
-      replyStyleGuide: this.bootstrap.args.replyStyleGuide,
-      notifyUserActive:
-        this.notify.enabled &&
-        this.isToolActiveForProfile(profile, NOTIFY_USER_TOOL_NAME),
-      todoListActive: this.isToolActiveForProfile(profile, TODO_LIST_TOOL_NAME),
-      planModeAvailable: this.isToolActiveForProfile(profile, EXIT_PLAN_MODE_TOOL_NAME),
+      replyRendering: this.bootstrap.args.replyRendering,
     };
   }
 

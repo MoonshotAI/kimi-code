@@ -1,7 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { Emitter } from '#/_base/event';
 import { EnvironmentError, EnvironmentRegistry } from '#/environment/environmentRegistry';
+import type { ProcessTree } from '#/os/interface/processTree';
 import { fakeEnvironment } from './stubs';
+
+const tree = (pid: number): ProcessTree => ({ pid, parentPid: 4000, startedAtMs: 1_000 });
 
 describe('EnvironmentRegistry', () => {
   let registry: EnvironmentRegistry;
@@ -239,6 +243,22 @@ describe('EnvironmentRegistry', () => {
     remote.dispose();
   });
 
+  it('leaves a process that asks to be kept running when the host exits', () => {
+    registry.register(fakeEnvironment('local', 'one'));
+    const lease = registry.acquire({ environmentId: 'local' });
+    const forceKillSync = vi.fn();
+    let kept = true;
+    lease.track({ dispose: () => {}, forceKillSync }, 'session-1', { keepOnExit: () => kept });
+
+    registry.killTrackedProcessesSync();
+    expect(forceKillSync).not.toHaveBeenCalled();
+
+    kept = false;
+    registry.killTrackedProcessesSync();
+    expect(forceKillSync).toHaveBeenCalledOnce();
+    lease.dispose();
+  });
+
   it('keeps force-killing tracked processes while a dispose is still waiting on their owners', async () => {
     registry.register(fakeEnvironment('local', 'one'));
     const lease = registry.acquire({ environmentId: 'local' });
@@ -268,18 +288,18 @@ describe('EnvironmentRegistry', () => {
     lease.dispose();
   });
 
-  it('lists the pids of the processes it would force-kill and announces every change', async () => {
+  it('lists the processes it would force-kill and announces every change', async () => {
     registry.register(fakeEnvironment('local', 'one'));
     const lease = registry.acquire({ environmentId: 'local' });
     const snapshots: (readonly number[])[] = [];
-    registry.onDidChangeTrackedProcesses(() => snapshots.push(registry.trackedProcessIds()));
+    registry.onDidChangeTrackedProcesses(() => snapshots.push(registry.trackedProcesses().map(({ pid }) => pid)));
     let exitBash = (_code: number): void => {};
     const bashExited = new Promise<number>((resolve) => {
       exitBash = resolve;
     });
-    const bash = lease.track({ pid: 4101, dispose: () => {}, forceKillSync: () => {}, wait: () => bashExited }, 'session-1');
-    const mcp = lease.track({ pid: 4102, dispose: () => {}, forceKillSync: () => {} }, 'session-1');
-    lease.track({ pid: 4103, dispose: () => {} });
+    const bash = lease.track({ processTree: tree(4101), dispose: () => {}, forceKillSync: () => {}, wait: () => bashExited }, 'session-1');
+    const mcp = lease.track({ processTree: tree(4102), dispose: () => {}, forceKillSync: () => {} }, 'session-1');
+    lease.track({ processTree: tree(4103), dispose: () => {} });
 
     bash.dispose();
     exitBash(0);
@@ -288,6 +308,46 @@ describe('EnvironmentRegistry', () => {
     mcp.dispose();
 
     expect(snapshots).toEqual([[4101], [4101, 4102], [4102], []]);
+    lease.dispose();
+  });
+
+  it('leaves out a process that may outlive the host, and announces when that changes', () => {
+    registry.register(fakeEnvironment('local', 'one'));
+    const lease = registry.acquire({ environmentId: 'local' });
+    const changed = new Emitter<void>();
+    let kept = false;
+    const bash = lease.track({ processTree: tree(4101), dispose: () => {}, forceKillSync: () => {} }, 'session-1', {
+      keepOnExit: () => kept,
+      onDidChangeKeepOnExit: changed.event,
+    });
+    const snapshots: (readonly number[])[] = [];
+    registry.onDidChangeTrackedProcesses(() => snapshots.push(registry.trackedProcesses().map(({ pid }) => pid)));
+
+    kept = true;
+    changed.fire();
+    kept = false;
+    changed.fire();
+    bash.dispose();
+    changed.fire();
+
+    expect(snapshots).toEqual([[], [4101], []]);
+    lease.dispose();
+  });
+
+  it('lists what a process left behind until nothing of it runs', async () => {
+    registry.register(fakeEnvironment('local', 'one'));
+    const lease = registry.acquire({ environmentId: 'local' });
+    const exited = Promise.resolve(0);
+    lease.track(
+      { processTree: tree(4101), dispose: () => {}, forceKillSync: () => {}, wait: () => exited, signalLeftovers: (signal: NodeJS.Signals | 0) => signal === 0 },
+      'session-1',
+      { endLeftovers: true },
+    );
+
+    await exited;
+    await Promise.resolve();
+
+    expect(registry.trackedProcesses()).toEqual([{ ...tree(4101), leaderExited: true }]);
     lease.dispose();
   });
 
@@ -374,6 +434,98 @@ describe('EnvironmentRegistry', () => {
 
     expect(process.listenerCount('exit')).toBe(exitListeners);
     lease.dispose();
+  });
+
+  describe('processes left behind by a tracked one', () => {
+    async function leaveBehind(sessionId: string, options: { readonly endLeftovers?: boolean; readonly ignoresTerm?: boolean } = {}) {
+      let alive = true;
+      const signals: string[] = [];
+      const lease = registry.acquire({ environmentId: 'local' });
+      const tracked = lease.track({
+        dispose: () => {},
+        forceKillSync: () => {},
+        wait: () => Promise.resolve(0),
+        signalLeftovers: (signal: NodeJS.Signals | 0) => {
+          if (!alive) return false;
+          if (signal !== 0) signals.push(signal);
+          if (signal === 'SIGKILL' || (signal === 'SIGTERM' && options.ignoresTerm !== true)) alive = false;
+          return true;
+        },
+      }, sessionId, { endLeftovers: options.endLeftovers ?? true });
+      await Promise.resolve();
+      tracked.dispose();
+      lease.dispose();
+      return { signals, exit: () => { alive = false; } };
+    }
+
+    beforeEach(() => {
+      registry.register(fakeEnvironment('local', 'one'));
+    });
+
+    it('ends them with their own session', async () => {
+      const mine = await leaveBehind('session-a');
+      const other = await leaveBehind('session-b');
+      const untracked = await leaveBehind('session-a', { endLeftovers: false });
+
+      await registry.drainSession('session-a');
+
+      expect(mine.signals).toEqual(['SIGTERM']);
+      expect(other.signals).toEqual([]);
+      expect(untracked.signals).toEqual([]);
+    });
+
+    it('keeps them on request and still ends them with a later drain', async () => {
+      const left = await leaveBehind('session-a');
+      await registry.drainSession('session-a', { keepLeftovers: true });
+      expect(left.signals).toEqual([]);
+
+      await registry.drainSession('session-a');
+      expect(left.signals).toEqual(['SIGTERM']);
+    });
+
+    it('force-kills the ones that ignore the request to stop', async () => {
+      vi.useFakeTimers();
+      try {
+        const left = await leaveBehind('session-a', { ignoresTerm: true });
+        const drained = registry.drainSession('session-a');
+        await vi.advanceTimersByTimeAsync(4000);
+        expect(left.signals).toEqual(['SIGTERM']);
+        await vi.advanceTimersByTimeAsync(1100);
+        await drained;
+        expect(left.signals).toEqual(['SIGTERM', 'SIGKILL']);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('ends them when the registry is disposed', async () => {
+      const left = await leaveBehind('session-a');
+      await registry.dispose();
+      expect(left.signals).toEqual(['SIGTERM']);
+    });
+
+    it('force-kills them when the host process exits', async () => {
+      const left = await leaveBehind('session-a');
+      process.listeners('exit').at(-1)!(0);
+      expect(left.signals).toEqual(['SIGKILL']);
+    });
+
+    it('lets go of them once they have all exited', async () => {
+      vi.useFakeTimers();
+      try {
+        const exitListeners = process.listenerCount('exit');
+        const left = await leaveBehind('session-a');
+        expect(process.listenerCount('exit')).toBe(exitListeners + 1);
+
+        left.exit();
+        await vi.advanceTimersByTimeAsync(1000);
+
+        expect(process.listenerCount('exit')).toBe(exitListeners);
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   it('keeps sweeping the remaining processes when one force kill throws', () => {

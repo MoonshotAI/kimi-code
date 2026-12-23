@@ -256,6 +256,7 @@ describe('toLlmStatusErrorMessage', () => {
     [413, 'Context length exceeded'],
     [422, 'Maximum context window exceeded'],
     [400, 'context_length_exceeded'],
+    [400, 'Your input exceeds the context window of this model. Please adjust your input and try again.'],
     [422, 'Too many tokens in prompt'],
     [400, 'prompt is too long: 210000 tokens exceeds the maximum'],
     [400, 'input token count 131072 exceeds the maximum number of tokens allowed'],

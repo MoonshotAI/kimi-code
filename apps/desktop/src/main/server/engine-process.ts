@@ -6,13 +6,12 @@ import { app, utilityProcess, type UtilityProcess } from 'electron';
 import type { IDisposable } from '@moonshot-ai/agent-core-v2';
 import { Emitter } from '@moonshot-ai/agent-core-v2/_base/event';
 
-import type { EngineHost } from '../../engine/engine-host';
 import type { EventLoopDelay } from '../../engine/event-loop';
 import type { EngineHostInfo } from '../../engine/host';
 import type { EngineAddress } from '../../engine/host-bridge';
 import type { RpcPort } from '../../engine/rpc';
 import { log } from '../diagnostics/log';
-import { createRemoteEngineHost, serveMainBridge, type MainBridgeDeps } from './engine-bridge';
+import { createRemoteEngineHost, serveMainBridge, type MainBridgeDeps, type RemoteEngineHost } from './engine-bridge';
 import { ENGINE_SERVICE_NAME } from './engine-mode';
 
 export const ENGINE_START_TIMEOUT_MS = 60_000;
@@ -85,7 +84,7 @@ export interface UtilityEngineExit {
   readonly expected: boolean;
 }
 
-export interface UtilityEngine extends EngineHost {
+export interface UtilityEngine extends RemoteEngineHost {
   readonly pid: number | undefined;
   eventLoopDelay(): Promise<EventLoopDelay | undefined>;
   onDidExit(listener: (exit: UtilityEngineExit) => void): IDisposable;
@@ -114,8 +113,8 @@ export async function startUtilityEngine(options: UtilityEngineOptions): Promise
   };
   app.on('child-process-gone', onGone);
   void exited.then((code) => {
-    app.off('child-process-gone', onGone);
     setImmediate(() => {
+      app.off('child-process-gone', onGone);
       exitEmitter.fire({ code, reason: goneReason ?? (code === 0 ? 'clean-exit' : 'abnormal-exit'), expected: stopping });
       exitEmitter.dispose();
     });

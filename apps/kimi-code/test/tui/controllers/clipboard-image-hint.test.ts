@@ -122,6 +122,32 @@ describe('ClipboardImageHintController', () => {
     controller.stop();
   });
 
+  it.each([
+    { event: 'another recovery', delay: 1000, checksBefore: 1, checksAfter: 1 },
+    { event: 'FocusIn', delay: 16, checksBefore: 0, checksAfter: 1 },
+    { event: 'FocusIn', delay: 1060, checksBefore: 1, checksAfter: 2 },
+  ])('shows one image hint when $event follows keyboard recovery by $delay ms', async ({ event, delay, checksBefore, checksAfter }) => {
+    const footer = createFakeFooter();
+    const showHint = vi.spyOn(footer, 'setTransientHint');
+    const ui = createFakeTUI();
+    const controller = new ClipboardImageHintController({ ui, footer, getModelSupportsImage: () => true, requestRender: vi.fn() });
+    controller.start();
+    await primeEmptyBaseline(ui);
+    vi.mocked(clipboardHasImage).mockClear().mockResolvedValue(true);
+
+    ui.emitInput(TERMINAL_FOCUS_OUT);
+    controller.recoverTerminalFocus();
+    await vi.advanceTimersByTimeAsync(delay);
+    expect(clipboardHasImage).toHaveBeenCalledTimes(checksBefore);
+    if (event === 'FocusIn') ui.emitInput(TERMINAL_FOCUS_IN);
+    else controller.recoverTerminalFocus();
+    await vi.advanceTimersByTimeAsync(1000);
+
+    expect(showHint).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Image in clipboard'));
+    expect(clipboardHasImage).toHaveBeenCalledTimes(checksAfter);
+    controller.stop();
+  });
+
   it('shows hint when a new image is copied during the session', async () => {
     const footer = createFakeFooter();
     const ui = createFakeTUI();

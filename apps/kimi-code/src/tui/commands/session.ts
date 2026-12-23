@@ -2,15 +2,17 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+import { DEFAULT_INIT_PROMPT } from '@moonshot-ai/kimi-code-sdk/lite';
+
 import { detectInstallSource } from '#/cli/update/source';
 import { copyTextToClipboard } from '#/utils/clipboard/clipboard-text';
 import { detectShellEnvironment } from '#/utils/process/shell-env';
 import { quoteShellArg } from '#/utils/shell-quote';
 import { toTerminalHyperlink } from '#/utils/terminal-hyperlink';
 import { LLM_NOT_SET_MESSAGE, NO_ACTIVE_SESSION_MESSAGE } from '../constant/kimi-tui';
-import { isAbortError } from '../utils/errors';
 import { formatErrorMessage } from '../utils/event-payload';
 import { buildExportMarkdown } from '../utils/export-markdown';
+import { nextTranscriptId } from '../utils/transcript-id';
 import { hasUnavailableSessionModel } from '../utils/model-switch';
 import { sessionWorkDir } from '../utils/session-work-dir';
 import type { SlashCommandHost } from './dispatch';
@@ -167,25 +169,19 @@ export async function handleInitCommand(host: SlashCommandHost): Promise<void> {
   }
   if (hasUnavailableSessionModel(host)) return;
 
-  host.deferUserMessages = true;
   host.beginSessionRequest();
   try {
     await session.init();
-    host.track('init_complete');
-    host.streamingUI.timeline.turnEnded('completed');
-    host.streamingUI.finalizeTurnlessRequest((item) => {
-      host.sendQueuedMessage(session, item);
+    host.appendTranscriptEntry({
+      id: nextTranscriptId(),
+      kind: 'user',
+      turnId: undefined,
+      renderMode: 'plain',
+      content: DEFAULT_INIT_PROMPT,
     });
+    host.track('init_complete');
   } catch (error) {
-    if (isAbortError(error)) {
-      host.streamingUI.timeline.turnEnded();
-      host.setAppState({ streamingPhase: 'idle' });
-      host.resetLivePane();
-      return;
-    }
     const msg = error instanceof Error ? error.message : String(error);
     host.failSessionRequest(`Init failed: ${msg}`);
-  } finally {
-    host.deferUserMessages = false;
   }
 }

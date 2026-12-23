@@ -258,6 +258,27 @@ describe('runTowerSandbox', () => {
     expect(result.stdout.length).toBeLessThan(200);
   });
 
+  it('keeps the first 500 printed lines and says how much of the rest is missing', async () => {
+    const result = await runTowerSandbox(makeOptions(
+      "for (let i = 1; i <= 503; i++) console.log('line ' + i);",
+      { budget: { timeoutMs: 500, syncTimeoutMs: 100, maxOutputChars: 100_000 } },
+    ));
+
+    expect(result.isError).toBe(false);
+    expect(result.truncated).toBe(true);
+    expect(result.stdout).toContain('line 500');
+    expect(result.stdout).not.toContain('line 501');
+    expect(result.stdout).toContain('[truncated 27 chars]');
+  });
+
+  it('reports the text that a script throws', async () => {
+    const result = await runTowerSandbox(makeOptions("console.log('before');\nthrow 'nothing left to do';"));
+
+    expect(result.isError).toBe(true);
+    expect(result.stdout).toContain('before');
+    expect(`${result.stdout}\n${JSON.stringify(result)}`).toContain('nothing left to do');
+  });
+
   it('enforces the stdout character budget while capturing lines, not only at final truncation', async () => {
     const pushed: unknown[] = [];
     const originalPush = Array.prototype.push;
