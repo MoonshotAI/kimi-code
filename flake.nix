@@ -56,13 +56,6 @@
         ./packages/acp-server
         ./packages/account
         ./packages/agent-core-v2
-        ./packages/app-client
-        ./packages/app-components
-        ./packages/app-composer
-        ./packages/app-core
-        ./packages/app-i18n
-        ./packages/app-markdown
-        ./packages/app-ui
         ./packages/core
         ./packages/kap-server
         ./packages/klient
@@ -90,13 +83,6 @@
       workspaceNames = [
         "@moonshot-ai/acp-server"
         "@moonshot-ai/agent-core-v2"
-        "@moonshot-ai/app-client"
-        "@moonshot-ai/app-components"
-        "@moonshot-ai/app-composer"
-        "@moonshot-ai/app-core"
-        "@moonshot-ai/app-i18n"
-        "@moonshot-ai/app-markdown"
-        "@moonshot-ai/app-ui"
         "@moonshot-ai/core"
         "@moonshot-ai/kap-server"
         "@moonshot-ai/migration-legacy"
@@ -171,7 +157,7 @@
               inherit (finalAttrs) pname version src pnpmWorkspaces;
               inherit pnpm;
               fetcherVersion = 5;
-              hash = "sha256-9SrCf+JS0ESCzwUz3ph+du+fTG33QDYHDSYHBIYFlP4=";
+              hash = "sha256-dA0NuwMdrl4m3R9yOzQ5zrnQc88CsXtonRXiibIgLJ0=";
             };
 
             nativeBuildInputs = [

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { argFilePath, num, parseArgRecord, pathDirname, str, urlHost } from '@moonshot-ai/app-components';
+import { argFilePath, num, parseArgRecord, pathDirname, str, urlHost } from '../../src/renderer/features';
 
 describe('parseArgRecord', () => {
   it('parses a JSON object argument', () => {

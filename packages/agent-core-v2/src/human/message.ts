@@ -34,6 +34,7 @@ export interface ThinkPart {
   type: 'think';
   think: string;
   encrypted?: string;
+  redacted?: boolean;
   detailsIndex?: number;
   hidden?: boolean;
   reasoningKey?: string;
@@ -117,6 +118,9 @@ export function mergeInPlace(target: StreamedMessagePart, source: StreamedMessag
   if (target.type === 'think' && source.type === 'think') {
     if (hasPassthrough(target.passthrough) || hasPassthrough(source.passthrough)) return false;
     if (target.encrypted !== undefined) {
+      return false;
+    }
+    if (target.redacted !== source.redacted) {
       return false;
     }
     if (target.detailsIndex !== source.detailsIndex) {
@@ -318,6 +322,7 @@ export function toCorePart(part: ContentPart): CoreContentPart {
           type: 'think',
           think: part.think,
           encrypted: part.encrypted,
+          redacted: part.redacted,
           detailsIndex: part.detailsIndex,
           hidden: part.hidden,
           reasoningKey: part.reasoningKey,

@@ -57,8 +57,14 @@ export async function runHostSlashCommand(
       skill.scopes === undefined &&
       (skill.type === undefined || skill.type === "prompt" || skill.type === "inline" || skill.type === "flow"));
     const skill = candidates.find((candidate) => candidate.name === skillName) ?? candidates[0];
-    const result = await runtime.runTurnAction(command.raw, () =>
-      runtime.session.activateSkill(skillName, command.args || undefined, { path: skill?.path }));
+    const result = await runtime.runTurnAction(command.raw, async () => {
+      await runtime.session.activateSkill(skillName, command.args || undefined, { path: skill?.path });
+    });
+    return result.status === "finished";
+  }
+
+  if (command.name === "init") {
+    const result = await runtime.runTurnAction(command.raw, () => runtime.session.init());
     return result.status === "finished";
   }
 
@@ -75,10 +81,6 @@ export async function runHostSlashCommand(
       }
     } else {
       switch (command.name) {
-        case "init":
-          await runtime.session.init();
-          emit("AGENTS.md has been generated.");
-          break;
         case "compact":
           await runtime.compactHostAction(actionId, command.args || undefined);
           emit("The context has been compacted.");

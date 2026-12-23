@@ -1,12 +1,15 @@
 import { randomUUID } from 'node:crypto';
 
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
 import type { ContextMessage, SkillActivationOrigin } from '#/agent/contextMemory/types';
 import { historyEntryFromContext } from '#/agent/loop/history';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
+import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
+import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
+import { failedToolReturn, textToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
+import { defaultToolResultLimiter, preserveInTaskOutputs } from '#/agent/toolExecutor/toolResultLimit';
 import { renderModelToolSkillPrompt } from '#/features/skill/prompt';
 import { IAgentSkillService } from '#/features/skill/skillService';
-import type { ExecutableToolResult, ToolExecution } from '#/tool/toolContract';
 import { isInlineSkillType, normalizeSkillName } from '#/features/skill/catalog/types';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
@@ -20,6 +23,10 @@ import {
 } from './skill';
 import skillDescription from './skill.md?raw';
 
+export interface SkillPrepared extends AgentToolPrepared {
+  readonly workspaceDir?: string | undefined;
+}
+
 export class SkillTool implements ISkillTool {
   declare readonly _serviceBrand: undefined;
   readonly name = 'Skill';
@@ -31,27 +38,38 @@ export class SkillTool implements ISkillTool {
     @IAgentSkillService private readonly skill: IAgentSkillService,
     @ISessionContext private readonly sessionContext: ISessionContext,
     @IAgentLoopService private readonly loop: IAgentLoopService,
-    @IAgentToolResultTruncationService private readonly truncation: IAgentToolResultTruncationService,
+    @IAgentTaskOutputService private readonly taskOutputs: IAgentTaskOutputService,
   ) {}
 
-  resolveExecution(args: SkillToolInput): ToolExecution {
+  prepare({ args }: ToolPrepareContext<SkillToolInput>): ToolPreparation<SkillPrepared> {
     const context = this.skill.modelToolContext();
     return {
-      description: `Invoke skill ${args.skill}`,
-      display: { kind: 'skill_call', skill_name: args.skill, args: args.args },
-      approvalRule: this.name,
-      matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.skill),
-      execute: (executionContext) => executeModelSkill(
-        this.catalog,
-        this.skill,
-        this.loop,
-        this.truncation,
-        args,
-        this.sessionContext.sessionId,
-        executionContext.toolCallId,
-        context.workspaceDir,
-      ),
+      type: 'execute',
+      prepared: {
+        description: `Invoke skill ${args.skill}`,
+        display: { kind: 'skill_call', skill_name: args.skill, args: args.args },
+        approvalRule: this.name,
+        matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.skill),
+        workspaceDir: context.workspaceDir,
+      },
     };
+  }
+
+  execute({
+    args,
+    call,
+    prepared,
+  }: ToolExecuteContext<SkillToolInput, AgentToolContext, AgentToolFields, SkillPrepared>): Promise<ToolReturn> {
+    return executeModelSkill(
+      this.catalog,
+      this.skill,
+      this.loop,
+      this.taskOutputs,
+      args,
+      this.sessionContext.sessionId,
+      call.id,
+      prepared.workspaceDir,
+    );
   }
 }
 
@@ -59,12 +77,12 @@ export async function executeModelSkill(
   catalog: ISessionSkillCatalog,
   skillService: IAgentSkillService,
   loop: IAgentLoopService,
-  truncation: IAgentToolResultTruncationService,
+  taskOutputs: IAgentTaskOutputService,
   args: SkillToolInput,
   sessionId: string,
   toolCallId: string,
   parentWorkspaceDir?: string,
-): Promise<ExecutableToolResult> {
+): Promise<ToolReturn> {
   await catalog.ready;
   const skill = args.path === undefined && parentWorkspaceDir !== undefined
     ? catalog.catalog.listSkills().find((candidate) =>
@@ -73,18 +91,21 @@ export async function executeModelSkill(
       ) ?? catalog.catalog.getSkill(args.skill)
     : catalog.catalog.getSkill(args.skill, args.path);
   if (skill === undefined) {
+    skillService.recordInvocationFailure(args.skill, 'model-tool');
     if (catalog.catalog.isDisabled(args.skill, args.path)) {
-      return errorResult(`Skill "${args.skill}" is disabled.`);
+      return failedToolReturn(`Skill "${args.skill}" is disabled.`);
     }
-    return errorResult(`Skill "${args.skill}" not found in the current skill listing.`);
+    return failedToolReturn(`Skill "${args.skill}" not found in the current skill listing.`);
   }
   if (skill.metadata.disableModelInvocation === true) {
-    return errorResult(
+    skillService.recordInvocationFailure(skill.name, 'model-tool');
+    return failedToolReturn(
       `Skill "${args.skill}" can only be triggered by the user (model invocation is disabled).`,
     );
   }
   if (!isInlineSkillType(skill.metadata.type)) {
-    return errorResult(
+    skillService.recordInvocationFailure(skill.name, 'model-tool');
+    return failedToolReturn(
       `Skill "${skill.name}" is not an inline skill and cannot be invoked by the model in v1.`,
     );
   }
@@ -101,11 +122,11 @@ export async function executeModelSkill(
     skillSource: skill.source,
   };
   const skillContent = catalog.catalog.renderSkillPrompt(skill, skillArgs, { sessionId });
-  const truncated = await truncation.truncateForModel({
-    toolName: 'Skill',
-    toolCallId,
-    result: { output: skillContent },
+  const limited = await defaultToolResultLimiter.limit(skillContent, {
+    call: { id: toolCallId, name: 'Skill' },
+    preserve: preserveInTaskOutputs(taskOutputs, 'Skill'),
   });
+  const limitedContent = typeof limited.body === 'string' ? limited.body : skillContent;
   const message: ContextMessage = {
     role: 'user',
     content: [
@@ -114,7 +135,7 @@ export async function executeModelSkill(
         text: renderModelToolSkillPrompt({
           skillName: skill.name,
           skillArgs,
-          skillContent: truncated.output,
+          skillContent: limitedContent,
           skillSource: skill.source,
           skillDir: skill.dir,
         }),
@@ -124,11 +145,5 @@ export async function executeModelSkill(
   };
   skillService.recordModelToolActivation(origin);
   loop.remind(historyEntryFromContext(message));
-  return {
-    output: `Skill "${skill.name}" loaded inline. Follow its instructions.`,
-  };
-}
-
-function errorResult(message: string): ExecutableToolResult {
-  return { isError: true, output: message };
+  return textToolReturn(`Skill "${skill.name}" loaded inline. Follow its instructions.`);
 }

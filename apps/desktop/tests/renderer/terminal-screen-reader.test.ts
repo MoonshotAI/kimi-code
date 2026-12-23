@@ -2,17 +2,17 @@
 import type { ITerminalOptions } from '@xterm/xterm';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, h, nextTick, ref, type App } from 'vue';
-import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
-import { clientPinia } from '@moonshot-ai/app-client/stores';
-import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
-import { createKimiI18n, KimiI18nKey } from '@moonshot-ai/app-i18n';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
+import { initClientApi, resetClientApi, startKimiClient } from '../../src/renderer/client/client';
+import { clientPinia } from '../../src/renderer/client/stores';
+import { createFakeKimiWebApi } from '../../src/renderer/client/testing';
+import { createKimiI18n, KimiI18nKey } from '../../src/renderer/i18n';
+import { IconResolverKey } from '../../src/renderer/ui';
 import SettingsDialog from '../../src/renderer/components/settings/SettingsDialog.vue';
 import TerminalView from '../../src/renderer/components/terminal/TerminalView.vue';
 
 const terminals = vi.hoisted(() => [] as ITerminalOptions[]);
 
-vi.mock('@moonshot-ai/app-markdown', () => ({
+vi.mock('../../src/renderer/markdown', () => ({
   Markdown: defineComponent({ render: () => h('div') }),
   HistoryImageCacheKey: Symbol('HistoryImageCache'),
   createHistoryImageCache: () => ({}),
@@ -36,9 +36,12 @@ vi.mock('@xterm/addon-web-links', () => ({ WebLinksAddon: class { dispose(): voi
 vi.mock('@xterm/addon-webgl', () => ({ WebglAddon: class { onContextLoss(): void {} } }));
 
 let app: App | undefined;
+let stopClient: (() => void) | undefined;
 
 afterEach(() => {
   app?.unmount();
+  stopClient?.();
+  stopClient = undefined;
   resetClientApi();
   vi.unstubAllGlobals();
   terminals.length = 0;
@@ -54,6 +57,7 @@ it('applies the screen reader switch to the running terminal and newly opened te
     getUpdateStatus: async () => ({ state: 'idle' }),
   });
   initClientApi(createFakeKimiWebApi());
+  stopClient = startKimiClient();
   const tab = ref('first');
   const i18n = createKimiI18n({ locale: 'en' });
   app = createApp({

@@ -1,9 +1,11 @@
 import { arch, platform, release } from 'node:os';
 
+import { isSendAborted } from './transport';
 import type {
   EnrichedTelemetryEvent,
   TelemetryContext,
   TelemetryEvent,
+  TelemetryIdentity,
   TelemetryPrimitive,
   TelemetryTransport,
   TelemetryRegionResolution,
@@ -26,6 +28,7 @@ export interface EventSinkOptions {
   readonly transport: TelemetryTransport;
   readonly context: EventSinkContextOptions;
   readonly resolveRegion?: () => TelemetryRegionResolution;
+  readonly getIdentity?: () => Promise<TelemetryIdentity | null>;
   readonly flushIntervalMs?: number;
   readonly flushThreshold?: number;
 }
@@ -37,8 +40,12 @@ export class EventSink {
   private readonly transport: TelemetryTransport;
   private readonly context: TelemetryContext;
   private readonly resolveRegion: (() => TelemetryRegionResolution) | undefined;
+  private readonly getIdentity: (() => Promise<TelemetryIdentity | null>) | undefined;
   private readonly flushIntervalMs: number;
   private readonly flushThreshold: number;
+  private readonly pendingIdentity = new WeakSet<EnrichedTelemetryEvent>();
+  private identity: TelemetryIdentity | null = null;
+  private identityResolved = false;
   private buffer: EnrichedTelemetryEvent[] = [];
   private flushTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -46,6 +53,7 @@ export class EventSink {
     this.transport = options.transport;
     this.context = buildContext(options.context);
     this.resolveRegion = options.resolveRegion;
+    this.getIdentity = options.getIdentity;
     this.refreshRegion();
     this.flushIntervalMs = options.flushIntervalMs ?? DEFAULT_FLUSH_INTERVAL_MS;
     this.flushThreshold = options.flushThreshold ?? DEFAULT_FLUSH_THRESHOLD;
@@ -53,14 +61,32 @@ export class EventSink {
 
   accept(event: TelemetryEvent): void {
     this.refreshRegion();
-    const enriched: EnrichedTelemetryEvent = {
-      ...event,
-      context: { ...this.context },
-    };
+    const enriched: EnrichedTelemetryEvent = { ...event, context: { ...this.context } };
+    applyIdentity(enriched, this.identity);
+    if (!this.identityResolved) {
+      this.pendingIdentity.add(enriched);
+    }
     this.buffer.push(enriched);
     if (this.buffer.length >= this.flushThreshold) {
       void this.flush().catch(() => {});
     }
+  }
+
+  setIdentity(identity: TelemetryIdentity | null): void {
+    this.identity = identity;
+    this.identityResolved = identity === null || identity.businessId !== undefined;
+    for (const pending of this.buffer) {
+      if (!this.pendingIdentity.has(pending)) continue;
+      applyIdentity(pending, identity);
+      if (this.identityResolved) this.pendingIdentity.delete(pending);
+    }
+  }
+
+  async refreshIdentity(): Promise<void> {
+    if (this.getIdentity === undefined) return;
+    try {
+      this.setIdentity(await this.getIdentity());
+    } catch {}
   }
 
   private refreshRegion(): void {
@@ -97,13 +123,14 @@ export class EventSink {
   }
 
   async flush(signal?: AbortSignal): Promise<void> {
+    await this.refreshIdentity();
     if (this.buffer.length === 0) return;
     const events = this.buffer;
     this.buffer = [];
     try {
       await this.transport.send(events, signal);
     } catch (error) {
-      this.buffer = [...events, ...this.buffer];
+      if (!isSendAborted(error, signal)) this.buffer = [...events, ...this.buffer];
       throw error;
     }
   }
@@ -138,6 +165,14 @@ function buildContext(options: EventSinkContextOptions): TelemetryContext {
   setPrimitive(context, 'region', options.region);
   setPrimitive(context, 'region_source', options.regionSource);
   return context;
+}
+
+function applyIdentity(event: EnrichedTelemetryEvent, identity: TelemetryIdentity | null): void {
+  if (identity === null) return;
+  event.user_id ??= identity.userId;
+  if (event.user_id === identity.userId) {
+    setPrimitive(event.context, 'business_id', identity.businessId);
+  }
 }
 
 function setPrimitive(

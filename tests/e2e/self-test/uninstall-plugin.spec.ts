@@ -33,7 +33,7 @@ selfTest('uninstallPlugin', {
         kimi.pluginMarketplace({ plugins: [publishPlugin(kimi, RELEASE_KIT)] });
         model.script(say('The plugin is here.'));
         await product.signIn();
-        await expect(product.uninstallPlugin(RELEASE_KIT.displayName)).rejects.toThrow('the installed plugins to list "Release Kit"');
+        await expect(product.uninstallPlugin(RELEASE_KIT.displayName)).rejects.toMatchObject({ view: 'installed', plugin: RELEASE_KIT.displayName, offered: [] });
         await product.installPlugin(RELEASE_KIT.displayName);
         await product.newSession();
         await product.send('Is the plugin there?');

@@ -70,6 +70,11 @@ function injectHostNodeModulesPath(hostAppPath: string): void {
 }
 
 function exitPrPreviewFromHostMenu(userDataDir: string): void {
+  const requestExit = getPrPreviewRuntimeContext()?.requestExit;
+  if (requestExit !== undefined) {
+    void requestExit();
+    return;
+  }
   const current = readPersistedPrPreviewState(userDataDir);
   writePersistedPrPreviewState(userDataDir, {
     ...current,
@@ -267,6 +272,7 @@ export function bootActivePrPreview(deps: BootPrPreviewDeps = {}): boolean {
     bootFailures: persisted.bootFailures + 1,
     ...(persisted.lastBootError !== undefined ? { lastBootError: persisted.lastBootError } : {}),
     lastRollback: persisted.lastRollback,
+    ...(persisted.update !== undefined && persisted.update !== null ? { update: persisted.update } : {}),
   });
 
   const hostAppPath = deps.hostAppPath ?? app.getAppPath();

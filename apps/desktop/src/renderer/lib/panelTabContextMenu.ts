@@ -1,12 +1,22 @@
 import { computed, ref, type Ref } from 'vue';
-import type { PanelCloseAction } from '@moonshot-ai/app-client/panel';
+import type { PanelCloseAction } from '../client/panel';
 import { registerBrowserOverlayMenu } from './browserOverlayMenu';
 
 export interface PanelTabContextItem {
+  kind?: 'item' | 'separator';
   id: string;
-  icon: string;
-  label: string;
+  icon?: string;
+  label?: string;
   disabled?: boolean;
+  danger?: boolean;
+}
+
+export interface PanelTabPluginContextOptions {
+  pluginId: string;
+  hasPendingPermissions?: boolean;
+  canReload?: boolean;
+  canOpenDebugWindow?: boolean;
+  canDisable?: boolean;
 }
 
 interface PanelContextMenuHandle {
@@ -16,7 +26,12 @@ interface PanelContextMenuHandle {
 
 export function panelTabContextItems(
   t: (key: string) => string,
-  options: { index: number; count: number; move?: 'right' | 'bottom' },
+  options: {
+    index: number;
+    count: number;
+    move?: 'right' | 'bottom';
+    plugin?: PanelTabPluginContextOptions;
+  },
 ): PanelTabContextItem[] {
   const items: PanelTabContextItem[] = [
     { id: 'close', icon: 'close', label: t('panel.closeTab') },
@@ -26,6 +41,46 @@ export function panelTabContextItems(
   ];
   if (options.move === 'right') items.push({ id: 'move', icon: 'arrow-right', label: t('terminal.moveToRightPanel') });
   if (options.move === 'bottom') items.push({ id: 'move', icon: 'arrow-down', label: t('terminal.moveToBottomPanel') });
+  if (options.plugin) {
+    items.push({ kind: 'separator', id: 'plugin-sep' });
+    if (options.plugin.hasPendingPermissions) {
+      items.push({
+        id: 'plugin:approve',
+        icon: 'shield-question',
+        label: t('settings.plugins.confirmPermissionsAction'),
+      });
+    }
+    items.push({
+      id: 'plugin:settings',
+      icon: 'settings',
+      label: t('settings.plugins.pluginSettingsAndPermissions'),
+    });
+    if (options.plugin.canReload !== false) {
+      items.push({
+        id: 'plugin:reload',
+        icon: 'refresh',
+        label: t('settings.plugins.reloadPluginAction'),
+      });
+    }
+    if (options.plugin.canOpenDebugWindow !== false) {
+      items.push({
+        id: 'plugin:debug',
+        icon: 'terminal',
+        label: t('settings.plugins.openDebugWindow'),
+      });
+    }
+    items.push({
+      id: 'plugin:disable',
+      icon: 'power',
+      label: t('settings.plugins.disablePluginAction'),
+      disabled: options.plugin.canDisable === false,
+    });
+    items.push({
+      id: 'plugin:manage-all',
+      icon: 'plugin',
+      label: t('settings.plugins.manageAllPlugins'),
+    });
+  }
   return items;
 }
 
@@ -60,7 +115,18 @@ export function usePanelTabContextMenu(options: {
   }
   const overlay = registerBrowserOverlayMenu({
     id: options.id, placement: 'bottom-start', offset: 0,
-    items: () => items.value.map(item => ({ kind: 'item', ...item })),
+    items: () => items.value.map(item => (
+      item.kind === 'separator'
+        ? { kind: 'separator' as const }
+        : {
+            kind: 'item' as const,
+            id: item.id,
+            label: item.label ?? '',
+            ...(item.icon !== undefined ? { icon: item.icon } : {}),
+            ...(item.disabled === true ? { disabled: true } : {}),
+            ...(item.danger === true ? { danger: true } : {}),
+          }
+    )),
     onSelect: select,
   });
   function show(id: string, x: number, y: number, keyboard = false): void {

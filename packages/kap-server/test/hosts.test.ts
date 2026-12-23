@@ -1,3 +1,4 @@
+import { createKimiServices } from '@moonshot-ai/testkit/services';
 import type { ChildProcess, SpawnOptions } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
@@ -310,6 +311,50 @@ if (process.argv.some((arg) => arg.includes('--probe'))) process.stdout.write('x
       }
     }),
   );
+
+  it.each(['\n', ''])('names the version of a host that is too old to connect to when its answer ends with %j', (ending) =>
+    withFakeSsh(
+      `process.stdout.write(${JSON.stringify(`__KIMI_ENSURE_DAEMON__${JSON.stringify({ protocol: HOST_PROTOCOL_VERSION - 1, api_level: HOST_API_LEVEL, version: '0.39.0' })}${ending}`)});`,
+      async (ssh) => {
+        const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
+        try {
+          await expect(bridge.connect()).rejects.toMatchObject({ failure: 'executor_outdated', remoteVersion: '0.39.0' });
+          expect(bridge).toMatchObject({ status: 'disconnected', failure: 'executor_outdated', remoteVersion: '0.39.0' });
+          expect(bridge.session).toBeUndefined();
+        } finally {
+          bridge.dispose();
+        }
+      },
+    ),
+  );
+
+  it('says that the connection timed out when the host accepts it and then stays silent', () =>
+    withFakeSsh('setInterval(() => {}, 2 ** 30);', async (ssh) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
+      try {
+        const answers = [bridge.connect(), bridge.probe()].map((attempt) => attempt.catch((error: unknown) => error));
+        await vi.advanceTimersByTimeAsync(60_000);
+        for (const answer of await Promise.all(answers)) {
+          expect(answer).toMatchObject({ failure: 'connect_timeout', message: 'ssh timed out' });
+        }
+      } finally {
+        bridge.dispose();
+        vi.useRealTimers();
+      }
+    }),
+  );
+
+  it('names the ssh program that could not be started', async () => {
+    const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: '/missing/ssh' });
+    try {
+      const failure = { failure: 'unknown', message: 'spawn /missing/ssh ENOENT' };
+      await expect(bridge.probe()).rejects.toMatchObject(failure);
+      await expect(bridge.connect()).rejects.toMatchObject(failure);
+    } finally {
+      bridge.dispose();
+    }
+  });
 
   it('kills a bootstrap ssh when disposed before it finishes', () =>
     withFakeSsh(
@@ -862,6 +907,26 @@ describe('host HTTP session', () => {
     await expect(pending).rejects.toMatchObject({ failure: 'unavailable' });
   });
 
+  it('sends nothing to the host for a request that is already cancelled, too large or made after the connection ended', async () => {
+    const written: string[] = [];
+    const session = new StdioHostSession(new Duplex({
+      read() {},
+      write(chunk, _encoding, callback) {
+        written.push(String(chunk));
+        callback();
+      },
+    }));
+    const request = { method: 'POST', path: '/upload', headers: {} };
+    await expect(session.request({ ...request, signal: AbortSignal.abort() })).rejects.toMatchObject({ failure: 'cancelled' });
+    await expect(session.request({ ...request, body: Buffer.alloc(HOST_RPC_MAX_BODY_BYTES + 1) })).rejects.toMatchObject({
+      failure: 'body_too_large',
+      message: `HTTP body exceeds the ${String(HOST_RPC_MAX_BODY_BYTES)} byte host proxy limit`,
+    });
+    session.close();
+    await expect(session.request(request)).rejects.toMatchObject({ failure: 'unavailable', message: 'host session is closed' });
+    expect(written).toEqual([]);
+  });
+
   it('rejects concurrent in-flight requests without uncaught EPIPE when ssh exits mid-write', () =>
     withFakeSsh(
       `
@@ -1375,29 +1440,19 @@ async function withManagedHostPair(
 describe('host account', () => {
   it.skipIf(process.platform === 'win32')('lets a managed host sign in and renew with its own Kimi login', async () => {
     const now = Math.floor(Date.now() / 1000);
-    const refreshRequests: string[] = [];
+    const account = createKimiServices({
+      accessToken: 'remote-access',
+      refreshToken: 'remote-refresh',
+      nextTokens: { access: 'remote-access-2', refresh: 'remote-refresh-next', scope: '' },
+      deviceCode: { userCode: 'ABCD-1234', interval: 600 },
+      managedModels: [{ id: 'test-model', limit: { context: 100_000 } }],
+    });
     await withManagedHostPair(
-      async (input, init) => {
-        const url = String(input);
-        if (url.endsWith('/api/oauth/device_authorization')) {
-          return Response.json({
-            user_code: 'ABCD-1234',
-            device_code: 'device-code',
-            verification_uri: 'https://auth.example.test/device',
-            verification_uri_complete: 'https://auth.example.test/device?user_code=ABCD-1234',
-            expires_in: 600,
-            interval: 600,
-          });
+      (input, init) => {
+        if (String(input).endsWith('/api/oauth/token') && typeof init?.body !== 'string') {
+          throw new TypeError('expected form body');
         }
-        if (url.endsWith('/api/oauth/token')) {
-          if (typeof init?.body !== 'string') throw new TypeError('expected form body');
-          const form = new URLSearchParams(init.body);
-          if (form.get('grant_type') !== 'refresh_token') return Response.json({ error: 'authorization_pending' }, { status: 400 });
-          refreshRequests.push(form.get('refresh_token') ?? '');
-          return Response.json({ access_token: 'remote-access-2', refresh_token: 'remote-refresh-next', expires_in: 3600, token_type: 'Bearer', scope: '' });
-        }
-        if (url.endsWith('/models')) return Response.json({ data: [{ id: 'test-model', limit: { context: 100_000 } }] });
-        throw new Error(`unexpected request ${url}`);
+        return account.fetch(String(input), init);
       },
       async ({ local, remote, localHome, remoteHome, session, paths }) => {
         const localStorage = new FileTokenStorage(join(localHome, 'credentials'));
@@ -1426,6 +1481,7 @@ describe('host account', () => {
         await expect(
           remote.core.accessor.get(IOAuthService).resolveTokenProvider(KIMI_CODE_PROVIDER_NAME)!.getAccessToken({ force: true }),
         ).resolves.toBe('remote-access-2');
+        const refreshRequests = account.requests('refresh').map((request) => new URLSearchParams(request.body).get('refresh_token'));
         expect(refreshRequests).toEqual(['remote-refresh']);
         await expect(remoteStorage.load('kimi-code')).resolves.toMatchObject({ refreshToken: 'remote-refresh-next' });
         await expect(localStorage.load('kimi-code')).resolves.toMatchObject({ accessToken: 'local-access', refreshToken: 'local-refresh' });
@@ -1438,6 +1494,8 @@ describe('host account', () => {
         expect(started).toMatchObject({ status: 200, body: { code: 0 } });
         expect(JSON.stringify(started.body.data)).toContain('ABCD-1234');
         await expect(remoteJson('DELETE', '/api/v1/oauth/login')).resolves.toMatchObject({ status: 200 });
+        expect(account.requests().filter(({ endpoint }) => !['refresh', 'models', 'device-authorization', 'token'].includes(endpoint))).toEqual([]);
+        account.verify();
       },
     );
   }, 30_000);

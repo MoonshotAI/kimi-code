@@ -2,8 +2,8 @@ import type { WebSocket } from 'ws';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Error2, ErrorCodes, type AgentTaskOutputChunk, type IAgentTaskOutputService } from '@moonshot-ai/agent-core-v2';
-import type { AgentTaskInfo } from '@moonshot-ai/agent-core-v2/agent/task/types';
-import { createTaskChannel, startControlledTask } from '../../agent-core-v2/test/agent/task/stubs';
+import type { AgentTaskInfo } from '@moonshot-ai/agent-core-v2/features/task/agent/types';
+import { createTaskChannel, startControlledTask } from '../../agent-core-v2/test/features/task/stubs';
 
 import { TASK_OUTPUT_DEFAULT_TAIL_BYTES, TASK_OUTPUT_MAX_TAIL_BYTES } from '../src/protocol/ws-task';
 import { HOST_BRIDGE_REMOTE_ADDRESS } from '../src/transport/jsonlRpcStream';
@@ -185,6 +185,7 @@ describe('WsConnectionV1 control frames', () => {
 
     socket.emit('message', JSON.stringify({ type: 'client_hello', id: 'hello', payload: { client_id: 'c1' } }));
     socket.emit('message', JSON.stringify({ type: 'subscribe_v2', id: 'old', payload: { session_id: 's1' } }));
+    socket.emit('message', '{ not json');
     socket.emit('message', command('subscribe', { session_id: 's1' }, 'sub'));
     await vi.waitFor(() => expect(responses(socket)).toHaveLength(1));
 

@@ -19,6 +19,8 @@ import {
   ISessionMcpHandle,
 } from '@moonshot-ai/agent-core-v2';
 import { startServer } from '@moonshot-ai/kap-server';
+import type { AgentCoreTool } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutor';
+import { failedToolReturn } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolPrepared';
 import { removeDirectory, startFakeMcpHttpServer } from '@moonshot-ai/testkit/fixtures';
 import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/history';
 import { ISessionEventBus } from '@moonshot-ai/agent-core-v2/app/event/eventBus';
@@ -56,6 +58,8 @@ vi.mock('../../../src/main/browser/browser-automation', () => ({
     browser: { available: true, panelVisible: false, activeTabId: null, visibleTabId: null, tabs: [] },
   })),
 }));
+
+type ToolExecuteContext = Parameters<NonNullable<AgentCoreTool['execute']>>[0];
 
 const NAME = 'mcp__desktop_browser__run';
 const PROTOCOL = 'kimi.browser/1.0.0';
@@ -120,19 +124,26 @@ async function agentOf(session: Session, agentId = 'main', dynamic = true): Prom
   return agent;
 }
 
+interface StepStartingHooksView {
+  list(): readonly { readonly id: string }[];
+  readonly hook: {
+    readonly 'step.starting'?: (
+      event: { turnId: number; step: number; messages: readonly unknown[]; profile: object },
+      signal: AbortSignal,
+    ) => unknown;
+  };
+}
+
 async function runReminderStep(agent: Agent): Promise<void> {
   const loop = agent.accessor.get(IAgentLoopService);
   await loop.ready();
-  const entries = Reflect.get(loop.hooks.onWillBeginStep, 'entries') as readonly {
-    readonly id: string;
-    readonly handler: (
-      context: { turnId: number; step: number; firstStepOfTurn: boolean; signal: AbortSignal },
-      next: () => Promise<void>,
-    ) => void | Promise<void>;
-  }[];
-  const injector = entries.find((entry) => entry.id === 'context-injector');
+  const registry = Reflect.get(loop, 'loopHooks') as StepStartingHooksView;
+  const injector = registry.list().find((entry) => entry.id === 'context-injector');
   if (injector === undefined) throw new Error('expected context-injector hook');
-  await injector.handler({ turnId: 0, step: 0, firstStepOfTurn: false, signal: new AbortController().signal }, async () => {});
+  await registry.hook['step.starting']?.(
+    { turnId: 0, step: 2, messages: loop.rawHistory(), profile: {} },
+    new AbortController().signal,
+  );
   loop.flushReminders();
 }
 
@@ -158,9 +169,43 @@ async function call(agent: Agent, turnId = 1, operation = 'browser.get_state') {
 }
 
 async function resolveRun(agent: Agent, operation = 'browser.get_state') {
-  const execution = await tool(agent)!.resolveExecution({ protocol: PROTOCOL, operation });
-  if (!('execute' in execution)) throw new Error('browser execution was not resolved');
-  return (turnId = 1) => execution.execute({ turnId, toolCallId: `queued-${++callSequence}`, signal: new AbortController().signal });
+  const target = tool(agent) as AgentCoreTool | undefined;
+  if (target?.prepare === undefined || target.execute === undefined) throw new Error('browser tool was not resolved');
+  const args = { protocol: PROTOCOL, operation };
+  const preparation = await target.prepare({
+    call: { type: 'function', id: 'queued-prepare', name: target.name, arguments: JSON.stringify(args) },
+    taskId: 'browser-queued',
+    args,
+    context: { origin: 'loop', turnId: 1 },
+    signal: new AbortController().signal,
+  });
+  if (preparation.type !== 'execute') throw new Error('browser execution was not resolved');
+  return async (turnId = 1) => {
+    const fields: Record<string, unknown> = {};
+    const ctx: ToolExecuteContext = {
+      call: { type: 'function', id: `queued-${++callSequence}`, name: target.name, arguments: JSON.stringify(args) },
+      taskId: 'browser-queued',
+      args,
+      context: { origin: 'loop', turnId },
+      signal: new AbortController().signal,
+      prepared: preparation.prepared,
+      defer: () => {},
+      snapshot: () => { throw new Error('unused'); },
+      output: () => ({ totalBytes: 0, preview: '', truncated: false }),
+      fields: () => fields,
+      detach: () => undefined,
+      onDetach: () => {},
+      write: () => undefined,
+      useOutputFile: () => undefined,
+      flush: async () => {},
+      set: (next) => { Object.assign(fields, next); },
+    };
+    const returned = await target.execute!(ctx);
+    return {
+      output: returned.content.map((part) => (part.type === 'text' ? part.text : '')).join(''),
+      isError: returned.outcome === 'failed' ? true : undefined,
+    };
+  };
 }
 
 function outputText(result: { output: unknown }): string {
@@ -487,8 +532,10 @@ it('tells every agent why the built-in browser is blocked and allows other avail
 
     const approval = approver!.accessor.get(IAgentToolApprovalService);
     let vetoOutput = approval.formatApprovalRejectionMessage(NAME, { decision: 'rejected' });
-    approver!.accessor.get(IAgentToolExecutorService).registerLegacyStarting((event) => {
-      event.veto({ output: vetoOutput, isError: true });
+    approver!.accessor.get(IAgentToolExecutorService).registerHook({
+      starting: (context) => context.call.name === NAME
+        ? { reject: vetoOutput, result: failedToolReturn(vetoOutput) }
+        : undefined,
     });
     const rejected = outputText(await call(approver!));
     expect(rejected).toContain(vetoOutput);
@@ -592,7 +639,7 @@ it('passes trusted subagent runs through dynamic and direct tools without weaken
       workerContext,
     );
     worker.agent.accessor.get(IEventBus).publish(
-      new CoreLoopEvent({ agentId: 'worker', event: { type: 'turn.ended', turnId: 7, outcome: { type: 'done' } } }),
+      new CoreLoopEvent({ agentId: 'worker', event: { type: 'turn.ended', turnId: 7, promptIds: [], outcome: { type: 'done' } } }),
       workerContext,
     );
     expect(revoked).toHaveBeenCalledWith(session.id, { agentId: 'worker', generation: workerContext.generation, turnId: 7 });
@@ -796,6 +843,42 @@ it('answers browser calls the user has taken over without asking for approval fi
     });
   } finally {
     setDesktopTrackImpl(null);
+    await harness.dispose();
+  }
+}, 30000);
+
+it('binds main browser calls to the live engine turn, including turn zero, and retires old work', async () => {
+  const harness = await startBrowserTestServer('desktop-browser-turn-binding-', createControl());
+  try {
+    const session = await harness.sessions.create({ workDir: harness.home });
+    const main = await agentOf(session, 'main', false);
+    main.accessor.get(IAgentPermissionModeService).setMode('yolo');
+    const events = main.accessor.get(IEventBus);
+    const context = session.accessor.get(IAgentLifecycleService).get('main')!;
+    const start = (turnId: number) => events.publish(
+      new CoreLoopEvent({ agentId: 'main', event: { type: 'step.started', turnId, step: 1, stepId: `step-${turnId}` } }), context,
+    );
+    const end = (turnId: number) => events.publish(
+      new CoreLoopEvent({ agentId: 'main', event: { type: 'turn.ended', turnId, promptIds: [], outcome: { type: 'done' } } }), context,
+    );
+    const latest = () => vi.mocked(runBrowserAutomation).mock.calls.at(-1)!;
+    start(0);
+    await call(main, 0);
+    expect(latest()[3]).toEqual({ mainTurnNumber: 0 });
+    const first = latest()[1]!;
+    expect(first.aborted).toBe(false);
+    start(1);
+    expect(first.aborted).toBe(true);
+    await call(main, 1);
+    expect(latest()[3]).toEqual({ mainTurnNumber: 1 });
+    const next = latest()[1]!;
+    end(0);
+    expect(next.aborted).toBe(false);
+    end(1);
+    expect(next.aborted).toBe(true);
+    await call(main, 1);
+    expect(latest()[1]!.aborted).toBe(true);
+  } finally {
     await harness.dispose();
   }
 }, 30000);

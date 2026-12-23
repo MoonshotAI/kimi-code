@@ -14,7 +14,10 @@
     "@moonshot-ai/pi-tui": "workspace:^",
     "@moonshot-ai/testkit": "workspace:^",
     "@playwright/test": "1.63.0",
+    "@types/pngjs": "6.0.5",
+    "@vscode/ripgrep": "1.18.0",
     "fflate": "0.8.2",
-    "node-pty": "1.2.0-beta.19"
+    "node-pty": "1.2.0-beta.19",
+    "pngjs": "7.0.0"
   }
 }

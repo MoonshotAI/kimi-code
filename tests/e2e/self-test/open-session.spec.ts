@@ -22,7 +22,7 @@ selfTest('openSession', {
         await product.openSession('Ask the earlier question.');
         await product.expectTranscript('Ask the earlier question.');
         await product.expectReply('The earlier answer.');
-        await expect(product.expectTranscript('Ask the later question.')).rejects.toThrow('Ask the later question.');
+        await product.expectTranscript('Ask the later question.', 0);
         await product.send('Ask a follow-up question.');
         await product.waitIdle();
         await product.expectReply('Back in the earlier session.');

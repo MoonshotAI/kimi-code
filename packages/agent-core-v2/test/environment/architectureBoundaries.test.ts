@@ -61,8 +61,8 @@ describe('environment architecture boundaries', () => {
       'agent/tools/read-media-file/readMediaFileTool.ts',
     ]) {
       const contents = source(path);
-      expect(contents).toContain('new EnvironmentWorkspaceView(');
-      expect(contents).toMatch(/acquireOrWhenReady\(this\.environment|\.environment\.(acquire|acquireWhenReady|inspect)\(/);
+      expect(contents).toMatch(/new EnvironmentWorkspaceView\(|toolWorkspaceView\(|withToolWorkspace\(|prepareSearchToolContext\(|prepareFileMutation\(/);
+      expect(contents).toMatch(/acquireOrWhenReady\(this\.environment|\.environment\.(acquire|acquireWhenReady|inspect)\(|(?:withToolWorkspace|prepareSearchToolContext|withPinnedSearchEnvironment|prepareFileMutation|runFileMutation|withPinnedGenerationFs)\([\s\S]{0,200}?this\.environment,/);
       if (path !== 'agent/tools/os/read/readTool.ts') {
         expect(contents).not.toMatch(/@IHost(?:Environment|FileSystem|FsWatchService|ProcessService|TerminalService)/);
       }
@@ -70,7 +70,7 @@ describe('environment architecture boundaries', () => {
     const readTool = source('agent/tools/os/read/readTool.ts');
     expect(readTool).toContain('this.localOutputTarget(args.path)');
     expect(readTool).toContain('isTaskOutputFilePath(normalized, environmentPath.join(this.session.sessionDir');
-    expect(readTool).toContain('this.resultTruncation.isSpillFilePath(normalized)');
+    expect(readTool).toContain('if (!taskOutput) return undefined;');
     expect(readTool).not.toContain('IAgentEnvironmentService | IHostFileSystem');
     expect(readTool).not.toContain("'acquire' in environment");
   });
