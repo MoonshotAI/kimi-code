@@ -3,6 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { PageObserver } from './page-observer';
 import { pictureProblems, type PictureEvent } from './page-rules';
 import type { PageSample, SampledArea, SampledRow, SampledText } from './page-sampler';
+import { reach } from './reach';
 
 const written = (...texts: readonly string[]): readonly SampledText[] => texts.map((text, element) => ({ element, slot: '', text, opacity: 1 }));
 function row(position: number, kind: string, top: number, height: number, more: Partial<SampledRow> = {}): SampledRow {
@@ -97,6 +98,32 @@ function turnBackWhileStreaming(): readonly PictureEvent[] {
   return frames;
 }
 
+function stepsDrawnAgain(idleFor: number): readonly PictureEvent[] {
+  const start = clock + 5000;
+  const steps = (height: number, ...texts: readonly string[]): readonly SampledRow[] => [asked[0]!, row(2, 'assistant', 80, height, { texts: written(...texts) })];
+  const frames = [
+    frame({ rows: steps(30, 'Run', 'sleep 5'), working: 'Working…', at: start }),
+    frame({ rows: steps(140, 'Run', 'sleep 5', 'Still running.'), at: start + 775 }),
+    frame({ rows: steps(140, 'Still running.'), at: start + 775 + idleFor }),
+    frame({ rows: steps(140, 'Run', 'sleep 5', 'Still running.'), at: start + 812 + idleFor }),
+  ];
+  clock = start + 812 + idleFor;
+  return frames;
+}
+
+const opened = (...texts: readonly string[]): readonly SampledRow[] => [asked[0]!, row(2, 'assistant', 80, 200, { texts: written(...texts) })];
+function commandDrawnAgain(actedAgo: number): readonly PictureEvent[] {
+  const start = clock + 5000;
+  const frames = [
+    frame({ rows: opened('Run', 'ls'), at: start }),
+    frame({ rows: opened('Run', 'ls'), inputs: 1, areas: [area('conversation', [], 1)], at: start + 16 }),
+    frame({ rows: opened('Run'), inputs: 1, areas: [area('conversation', [], 1)], at: start + 16 + actedAgo }),
+    frame({ rows: opened('Run', 'Bash', 'ls'), inputs: 1, areas: [area('conversation', [], 1)], at: start + 32 + actedAgo }),
+  ];
+  clock = start + 32 + actedAgo;
+  return frames;
+}
+
 const steady: Record<string, readonly PictureEvent[]> = {
   'a changed file that is committed': ['No changes', '1 file changed', 'No changes'].map((text) => frame({ areas: [area('info', changes(text))] })),
   'a sidebar the user closed and opened': [frame({ areas: page }), frame({ areas: without('sidebar'), acted: 1 }), frame({ areas: page, acted: 2 })],
@@ -174,6 +201,9 @@ const steady: Record<string, readonly PictureEvent[]> = {
   'a fork that shows the messages of its source': [frame({ rows: asked }), frame({ path: '/sessions/b', rows: asked }), frame({ path: '/sessions/b', rows: followed })],
   'a user who scrolls up and reads': [frame({ rows: asked, scrollTop: 500, scrollRange: 500 }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 40, bottom: item.bottom + 40 })), scrollTop: 460, scrollRange: 500, wheeled: -40, inputs: 1, areas: [area('conversation', [], 1)] })],
   'a scroll that is painted before its wheel event arrives': [frame({ rows: asked, scrollTop: 500, scrollRange: 500 }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 40, bottom: item.bottom + 40 })), scrollTop: 460, scrollRange: 500 }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 40, bottom: item.bottom + 40 })), scrollTop: 460, scrollRange: 500, wheeled: -40, inputs: 1, areas: [area('conversation', [], 1)] })],
+  'steps that are drawn again right after a slow frame ends the turn': stepsDrawnAgain(83),
+  'a command that is drawn again as its details open a moment after the click': commandDrawnAgain(35),
+  'steps that fade in when the user comes back to a conversation': [frame({ rows: opened('Run', 'ls', 'Done.') }), frame({ path: '/' }), frame({ rows: opened('Done.') }), frame({ rows: opened('Run', 'ls', 'Done.') })],
   'a step the user opened and closed': [frame({ rows: asked }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 400)], inputs: 1 }), frame({ rows: asked, inputs: 2 })],
   'a wheel turn at the end that moves the conversation a slow frame later': [scrolledUp(0), scrolledUp(0, { wheeled: -400, inputs: 1 }), { ...scrolledUp(400, { wheeled: -400, inputs: 1 }), at: clock + 2200 }],
   'a wheel turn at the end that moves the conversation in a frame that changed again': [scrolledUp(0), scrolledUp(0, { wheeled: -400, inputs: 1 }), scrolledUp(400, { wheeled: -400, inputs: 1, settled: false }), scrolledUp(400, { wheeled: -400, inputs: 1 })],
@@ -194,6 +224,9 @@ const broken: Record<string, readonly [rule: string, events: readonly PictureEve
   'work that starts before the message is shown': ['message-nowhere', [frame({ rows: asked, composer: 'next' }), frame({ rows: asked, working: 'Requesting…', sends: 1 }), frame({ rows: followed, sends: 1, working: 'Requesting…' })]],
   'history that scrolls to the end smoothly while the product does not follow the latest message': ['jump', [longAt(3782), longAt(1226, { wheeled: -2556, inputs: 1 }), ...later([longAt(1226, { wheeled: -2556, inputs: 1 }), longAt(1500, { wheeled: -2556, inputs: 1 }), longAt(2700, { wheeled: -2556, inputs: 1 }), longAt(3782, { wheeled: -2556, inputs: 1 })], 100)]],
   'history that jumps once a wheel turn has ended': ['jump', [...wheelSettledAfterEvent, longAt(1226, { following: false, wheeled: -2556, inputs: 1, areas: [area('conversation', [], 1)], at: clock + 2000 }), longAt(1316, { following: false, wheeled: -2556, inputs: 1, areas: [area('conversation', [], 1)], at: clock + 2400 })]],
+  'a command that is drawn again long after the last click': ['flash', commandDrawnAgain(1500)],
+  'steps that leave and come back in a conversation the user came back to': ['flash', [frame({ rows: opened('Run', 'ls', 'Done.') }), frame({ path: '/' }), frame({ rows: opened('Run', 'ls', 'Done.') }), frame({ rows: opened('Done.') }), frame({ rows: opened('Run', 'ls', 'Done.') })]],
+  'steps of a reply that finished a while ago and are drawn again': ['flash', stepsDrawnAgain(600)],
   'history pushed down while the user reads the end': ['jump', [frame({ rows: asked }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 19, bottom: item.bottom + 19 })) })]],
   'older messages in place of the latest ones': ['jump', [frame({ rows: [row(8, 'assistant', 0, 700)] }), frame({ rows: [row(3, 'user', 0, 80)], size: 8 })]],
   'a finished reply that opens and closes by itself': ['flicker', [frame({ rows: asked }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 400)], working: 'Working…' }), frame({ rows: asked, working: 'Working…' })]],
@@ -380,4 +413,25 @@ test('the page observer accepts a pointer that moves after a wheel turn', async 
   await tab.mouse.move(207, 200);
   await expect(tab.locator('output')).toHaveText('moved');
   expect(observer.problems()).toEqual([]);
+});
+
+const MOVING_BUTTON = '<body style="margin:0"><div class="chat-scroll" style="height:400px;overflow:auto"><div style="height:900px"></div><button id="target">Details</button><div style="height:900px"></div></div></body>';
+
+async function clickWhileMoving(page: Page, bring: boolean): Promise<number> {
+  await page.setContent(MOVING_BUTTON);
+  const target = page.locator('#target');
+  await target.evaluate((button) => {
+    button.parentElement!.scrollTop = 800;
+    button.animate([{ transform: 'translateY(0)' }, { transform: 'translateY(60px)' }], { duration: 600, fill: 'forwards' });
+  });
+  await (bring ? await reach(target) : target).click();
+  return page.locator('.chat-scroll').evaluate((element) => element.scrollTop);
+}
+
+test('a click on something that is still moving scrolls the page when the driver does not wait', async ({ page }) => {
+  expect(await clickWhileMoving(page, false)).not.toBe(800);
+});
+
+test('reaching for something that is still moving leaves the page where it is', async ({ page }) => {
+  expect(await clickWhileMoving(page, true)).toBe(800);
 });

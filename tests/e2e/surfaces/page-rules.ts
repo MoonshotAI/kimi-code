@@ -95,7 +95,7 @@ interface Conversation {
 }
 
 function begin(sample: PageSample): Conversation {
-  return { document: sample.document, path: sample.path, shown: false, blank: false, empty: undefined, members: new Map(), following: sample.following, reading: false, acts: '', movedAt: 0, movedFrame: 0, wheel: undefined, actedAt: 0, arriving: false, scrolledFrame: 0, top: 0, searchedAt: -SEARCH_MS, last: undefined, unanswered: undefined, resting: new Map(), workedAt: new Map() };
+  return { document: sample.document, path: sample.path, shown: false, blank: false, empty: undefined, members: new Map(), following: sample.following, reading: false, acts: '', movedAt: 0, movedFrame: 0, wheel: undefined, actedAt: -ACTION_MS, arriving: false, scrolledFrame: 0, top: 0, searchedAt: -SEARCH_MS, last: undefined, unanswered: undefined, resting: new Map(), workedAt: new Map() };
 }
 
 const heightOf = (row: SampledRow): number => row.bottom - row.top;
@@ -460,6 +460,7 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
         typed = undefined;
         sent = undefined;
       }
+      for (const name of areas.keys()) if (name.startsWith('row ') || name.startsWith('user ')) areas.delete(name);
       state = begin(sample);
     }
 
@@ -654,15 +655,15 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
     current.acts = acts;
 
     if (last !== undefined && (inputs || last.width !== sample.width || last.height !== sample.height)) current.resting.clear();
+    if (!idle(sample) || (last !== undefined && !idle(last))) {
+      busyAt = sample.at;
+      current.workedAt.set(sample.size, sample.at);
+    }
     report('flicker', flickered(current, sample, idle(sample) && sample.at - busyAt > NOTICED_MS));
 
     if (last !== undefined && actsOf(last, 'conversation') !== actsOf(sample, 'conversation')) current.actedAt = sample.at;
     live = sample.at - current.actedAt > ACTION_MS ? liveRow(live, sample) : undefined;
     if (actsOf(sample, 'dock') !== answeredAt.acts) Object.assign(answeredAt, { acts: actsOf(sample, 'dock'), at: answeredAt.acts === -1 ? -ACTION_MS : sample.at });
-    if (!idle(sample)) {
-      busyAt = sample.at;
-      current.workedAt.set(sample.size, sample.at);
-    }
     const views = [
       ...sample.areas.filter(({ name }) => name !== 'conversation').map((area) => ({ ...area, texts: keepTitles(titles, sample, area) })).map(({ name, texts, acts: own }) => ({ name, texts, height: 0, since: [SHARED_ACTS.has(name) ? acts : own, name === 'sidebar' ? '' : sample.path, name === 'input' && sample.size === 0 ? 'empty' : '', name === 'dock' ? sample.sends : ''].join(' '), finished: true })),
       ...sample.rows.filter((row, at) => row.kind !== 'user' || sample.rows.findIndex(({ kind, text }) => kind === 'user' && text === row.text) === at).map((row) => ({
@@ -678,7 +679,7 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
       const place = `${since} ${sample.width} ${sample.height}`;
       const watched = known?.since === place ? known : { since: place, texts: new Map<string, Seen>(), opacities: new Map() };
       areas.set(name, watched);
-      const { flash, dim } = watch(watched, texts, sample.at, height, finished, name === 'dock' && sample.at - answeredAt.at < ACTION_MS);
+      const { flash, dim } = watch(watched, texts, sample.at, height, finished, name === 'dock' ? sample.at - answeredAt.at < ACTION_MS : name.startsWith('row ') && sample.at - current.actedAt < ACTION_MS);
       report('flash', flash);
       report('dim', dim);
     }
