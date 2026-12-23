@@ -34,7 +34,7 @@ import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { isHostFsNotFound } from '#/os/interface/hostFsErrors';
 import { IBlobStore } from '#/persistence/interface/blobStore';
 import { realpathExistingPrefix } from '#/environment/environment';
-import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
+import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { IEventDispatcher } from '#/state/eventDispatcher';
 import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
@@ -75,6 +75,7 @@ export class AgentPlanService extends Service implements IAgentPlanService {
     @ITelemetryService private readonly telemetry: ITelemetryService,
     @IAgentStateService private readonly agentState: IAgentStateService,
     @ref(IAgentModeMutexService) private readonly modeMutex: LiveRef<IAgentModeMutexService>,
+    @ref(IAgentLifecycleService) private readonly agentLifecycle: LiveRef<IAgentLifecycleService>,
   ) {
     super();
     this.agentState.contributeState(planKey);
@@ -106,10 +107,15 @@ export class AgentPlanService extends Service implements IAgentPlanService {
     });
   }
 
+  private get planOwner(): IAgentPlanService {
+    if (this.agentCtx.agentId === MAIN_AGENT_ID) return this;
+    return this.agentLifecycle.current?.handleOf(MAIN_AGENT_ID)?.accessor.get(IAgentPlanService) ?? this;
+  }
+
   private async guardToolExecution(
     context: AgentToolDecisionContext,
   ): Promise<ToolStartingDecision | void> {
-    const plan = await this.status();
+    const plan = await this.planOwner.status();
     if (plan === null) return undefined;
     const toolName = context.call.name;
 
@@ -150,11 +156,12 @@ export class AgentPlanService extends Service implements IAgentPlanService {
   private async authorizeToolExecution(
     context: AgentToolDecisionContext,
   ): Promise<ToolAuthorizationDecision | void> {
-    const plan = await this.status();
+    const plan = await this.planOwner.status();
     if (plan === null) return undefined;
     const toolName = context.call.name;
 
     if (toolName === 'ExitPlanMode') {
+      if (this.agentCtx.agentId !== MAIN_AGENT_ID) return undefined;
       const decision = await this.review.requestApproval(toPermissionPolicyContext(context));
       if (decision?.kind === 'deny') return decision;
       if (decision?.executionMetadata !== undefined) {
@@ -277,6 +284,8 @@ export class AgentPlanService extends Service implements IAgentPlanService {
   }
 
   async resolveFile(path: string, operation: 'read' | 'write' = 'write'): Promise<PlanFileTarget | undefined> {
+    const owner = this.planOwner;
+    if (owner !== this) return owner.resolveFile(path, operation);
     if (path.includes('\0')) return undefined;
     const state = this.agentState.get(planKey);
     if (state.active && state.id !== undefined) {
@@ -293,7 +302,7 @@ export class AgentPlanService extends Service implements IAgentPlanService {
 
   private planFileTarget(id: string): PlanFileTarget {
     const environmentPath = this.hostEnvironment.pathClass === 'win32' ? win32Path : posixPath;
-    const directory = environmentPath.join(this.sessionCtx.sessionDir, 'agents', this.agentCtx.agentId, 'plans');
+    const directory = environmentPath.join(this.sessionCtx.sessionDir, 'agents', MAIN_AGENT_ID, 'plans');
     return {
       fs: this.hostFs,
       environmentPath: { ...environmentPath, separator: environmentPath.sep, delimiter: environmentPath.delimiter },
