@@ -324,6 +324,7 @@
     {"file": "config/mcp-server-started-by-a-command-on-the-path-answers.spec.ts", "features": ["G16"]},
     {"file": "sessions/session-in-use-by-a-terminal-sends-once-the-terminal-exits.spec.ts", "features": ["120"]},
     {"file": "config/mcp-server-that-needs-oauth-answers-once-the-user-authorizes-it.spec.ts", "features": ["44"]},
-    {"file": "plugins/plugin-app-that-needs-oauth-asks-on-install-and-offers-connect-after-a-restart.spec.ts", "features": ["17", "K015", "K083", "K085"]}
+    {"file": "plugins/plugin-app-that-needs-oauth-asks-on-install-and-offers-connect-after-a-restart.spec.ts", "features": ["17", "K015", "K083", "K085"]},
+    {"file": "sessions/session-with-retired-waitfor-and-old-bash-args-carries-on.spec.ts", "features": ["32", "44", "T16", "K104", "L01", "L03", "T56", "T57"]}
   ]
 }
