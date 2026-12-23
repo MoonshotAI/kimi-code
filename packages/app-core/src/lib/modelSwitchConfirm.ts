@@ -1,5 +1,10 @@
 export const MODEL_SWITCH_CONFIRM_CONFIG_NAME = 'model_switch_confirm';
 
+export interface ModelSwitchConfirmConfig {
+  enable: boolean;
+  rules: ModelSwitchRule[];
+}
+
 export interface ModelSwitchLocalizedString {
   en?: string;
   zh?: string;
@@ -11,13 +16,9 @@ export interface ModelSwitchRule {
   from: string | string[];
   to: string | string[];
   session_type: ModelSwitchSessionType;
+  model_id?: string | string[];
   hint?: ModelSwitchLocalizedString;
   warning?: ModelSwitchLocalizedString;
-}
-
-export interface ModelSwitchConfirmConfig {
-  enable: boolean;
-  rules: ModelSwitchRule[];
 }
 
 export type ModelSwitchAction = 'compact' | 'continue' | 'cancel';
@@ -49,6 +50,8 @@ function parseRule(raw: unknown): ModelSwitchRule | undefined {
   const sessionType = record['session_type'];
   if (from === undefined || to === undefined) return undefined;
   if (sessionType !== 'old' && sessionType !== 'new' && sessionType !== 'all') return undefined;
+  const modelId = parseIdList(record['model_id']);
+  if (record['model_id'] !== undefined && modelId === undefined) return undefined;
   const hint = parseModelSwitchLocalizedString(record['hint']);
   const warning = parseModelSwitchLocalizedString(record['warning']);
   if (hint === null || warning === null) return undefined;
@@ -56,6 +59,7 @@ function parseRule(raw: unknown): ModelSwitchRule | undefined {
     from,
     to,
     session_type: sessionType,
+    model_id: modelId,
     hint: hint ?? undefined,
     warning: warning ?? undefined,
   };
@@ -80,6 +84,7 @@ export function matchModelSwitchRule(
   fromModelId: string,
   toModelId: string,
   sessionType: Exclude<ModelSwitchSessionType, 'all'>,
+  modelId?: string,
 ): ModelSwitchRule | undefined {
   if (config?.enable !== true) return undefined;
   const includesModel = (candidates: string | string[], modelId: string): boolean => {
@@ -88,6 +93,7 @@ export function matchModelSwitchRule(
   };
   for (const rule of config.rules) {
     if (rule.session_type !== 'all' && rule.session_type !== sessionType) continue;
+    if (rule.model_id !== undefined && (modelId === undefined || !includesModel(rule.model_id, modelId))) continue;
     if (includesModel(rule.from, fromModelId) && includesModel(rule.to, toModelId)) return rule;
   }
   return undefined;

@@ -4,10 +4,10 @@ import {
   sliceOnCodePointBoundary,
 } from '#/_base/text/code-points';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import type { AgentToolResultData } from '#/agent/toolExecutor/toolResult';
 import {
   DEFAULT_TOOL_RESULT_MAX_CHARS,
   DEFAULT_TOOL_RESULT_MAX_RETAINED_CHARS,
-  type ExecutableToolResult,
 } from '#/tool/toolContract';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { AGENT_WIRE_RECORD_KEY } from '#/wire/record';
@@ -27,7 +27,7 @@ const TRUNCATION_MARKER = '[...truncated]';
 const encoder = new TextEncoder();
 
 interface ShapedOutput {
-  readonly output: ExecutableToolResult['output'];
+  readonly output: AgentToolResultData['output'];
   readonly textChars: number;
   readonly hasMedia: boolean;
 }
@@ -45,7 +45,7 @@ export class ToolResultTruncationService implements IAgentToolResultTruncationSe
     this.storageScope = agent.scope('tool-results');
   }
 
-  async truncateForModel<T extends ExecutableToolResult>(
+  async truncateForModel<T extends AgentToolResultData>(
     input: ToolResultTruncationInput<T>,
   ): Promise<T> {
     const { result } = input;
@@ -61,12 +61,15 @@ export class ToolResultTruncationService implements IAgentToolResultTruncationSe
         : sliceOnCodePointBoundary(rawText, DEFAULT_TOOL_RESULT_MAX_RETAINED_CHARS);
     const shaped = shapeOutput(result.output, TOOL_RESULT_MAX_LINE_CHARS);
     const totalChars = spill?.totalChars ?? rawText.length;
-    const suffix = spill?.suffix ?? '';
 
     const saved =
       spill?.outputPath !== undefined
         ? { outputPath: spill.outputPath, preservedChars: totalChars }
         : await this.saveToolResult(input.toolName, input.toolCallId, retainedText);
+    const keepInline = saved !== undefined && shaped.textChars <= DEFAULT_TOOL_RESULT_MAX_CHARS;
+    const suffix = spill?.suffix ?? '';
+    const remaining = keepInline ? dropInlineSuffixLines(suffix, persistableToolResultText(shaped.output)) : suffix;
+    const footer = [spill?.separateNotice, remaining].filter(Boolean).join('\n');
     if (saved === undefined) {
       const fallback = renderUnpersistedToolResult(
         input.toolName,
@@ -74,13 +77,12 @@ export class ToolResultTruncationService implements IAgentToolResultTruncationSe
         retainedText,
         totalChars,
         DEFAULT_TOOL_RESULT_MAX_CHARS,
-        suffix,
+        footer,
       );
       return { ...rest, output: mergeSpillPointer(shaped.output, fallback), truncated: true } as T;
     }
 
-    if (shaped.textChars <= DEFAULT_TOOL_RESULT_MAX_CHARS) {
-      const inlineSuffix = dropInlineSuffixLines(suffix, persistableToolResultText(shaped.output));
+    if (keepInline) {
       return {
         ...rest,
         output: appendToToolResultOutput(
@@ -89,7 +91,7 @@ export class ToolResultTruncationService implements IAgentToolResultTruncationSe
             saved.outputPath,
             saved.preservedChars,
             totalChars,
-            inlineSuffix,
+            footer,
             shaped.hasMedia,
           ),
         ),
@@ -104,7 +106,7 @@ export class ToolResultTruncationService implements IAgentToolResultTruncationSe
       saved.preservedChars,
       totalChars,
       DEFAULT_TOOL_RESULT_MAX_CHARS,
-      suffix,
+      footer,
       shaped.hasMedia,
     );
     return {
@@ -145,7 +147,7 @@ export class ToolResultTruncationService implements IAgentToolResultTruncationSe
 }
 
 function shapeOutput(
-  output: ExecutableToolResult['output'],
+  output: AgentToolResultData['output'],
   maxLineChars: number,
 ): ShapedOutput {
   if (typeof output === 'string') {
@@ -193,7 +195,7 @@ function shapeStringPerLine(
   return { text: out.join(''), truncated };
 }
 
-function persistableToolResultText(output: ExecutableToolResult['output']): string {
+function persistableToolResultText(output: AgentToolResultData['output']): string {
   if (typeof output === 'string') return output;
   let text = '';
   for (const part of output) {
@@ -204,9 +206,9 @@ function persistableToolResultText(output: ExecutableToolResult['output']): stri
 }
 
 function mergeSpillPointer(
-  output: ExecutableToolResult['output'],
+  output: AgentToolResultData['output'],
   pointer: string,
-): ExecutableToolResult['output'] {
+): AgentToolResultData['output'] {
   if (typeof output === 'string') return pointer;
   const mediaParts = output.filter((part) => part.type !== 'text' && part.type !== 'think');
   if (mediaParts.length === 0) return pointer;
@@ -236,9 +238,9 @@ function renderAppendedSpillPointer(
 }
 
 function appendToToolResultOutput(
-  output: ExecutableToolResult['output'],
+  output: AgentToolResultData['output'],
   note: string,
-): ExecutableToolResult['output'] {
+): AgentToolResultData['output'] {
   if (typeof output === 'string') {
     return output.endsWith('\n') || output.length === 0 ? `${output}${note}` : `${output}\n${note}`;
   }

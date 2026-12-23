@@ -103,6 +103,10 @@ Timeout precedence is: server field > environment variable > `config.toml` > bui
 
 **Automatic reconnection**: HTTP and SSE servers that fail at startup, as well as any server whose established connection drops unexpectedly, reconnect with exponential backoff up to the maximum delay. The delay starts over from the first reconnect delay only after a connection stays up for 60 seconds; a server that drops soon after connecting keeps backing off. On macOS and Linux, when a stdio server disconnects, its process and any child processes left in its process group are stopped before a new one is started. A stdio server that fails its initial startup stays `failed` because each attempt spawns a new child process; fix the issue and reconnect it manually from `/mcp`. Permanent failures such as an unknown command, invalid configuration, or rejected static credentials are never retried.
 
+If an MCP server returns a tool result that fails format validation, Kimi Code CLI reports the failure and does not automatically retry the call. The tool may already have written the data. Check the destination before repeating the operation.
+
+If the connection is already closed before a call, Kimi Code CLI tries to reconnect and send the request. If the connection drops or the call times out before a result arrives, the CLI does not automatically resend the request. It tells the model that the outcome is unknown, the tool may already have run, and retrying could duplicate its effects. The model can still choose to call the tool again.
+
 ## Running stdio servers in a remote environment
 
 stdio servers run locally by default, even when the session is bound to a remote environment. Setting `environment_id` on a server entry starts it inside the named [remote environment](../guides/remote-environment.md), so its process, working directory, and file access all live on the target machine.
@@ -210,7 +214,7 @@ MCP tool results follow three rules: **text and structured data** go directly to
 ### Media and file attachments
 
 - **Originals preserved**: Attachments that cannot be delivered directly due to format or size limits are saved to the session's media storage. Embedded image, audio, and video originals are kept even when delivered unchanged, so later provider conversion or history reduction cannot lose them, and they are not evicted by the image cache.
-- **How they are read**: Originals have absolute paths and stable `kimi-file://` references. The agent passes a reference as `path` to `Read` or `ReadMediaFile` without needing workspace filesystem access, and pagination and forked sessions keep the reference valid.
+- **How they are read**: Originals have absolute paths and stable `kimi-file://` references. The agent passes a reference as `path` to `Read` without needing workspace filesystem access, and pagination and forked sessions keep the reference valid.
 - **Format handling**: Text attachments such as CSV, HTML, JSON, and plain SVG use readable extensions; for binary formats `Read` cannot open, the error includes a server-local path when available for external converters that can access that filesystem.
 - **Image reuse**: For providers that support image uploads and file references, later model requests reuse a newly returned MCP image after its first upload.
 

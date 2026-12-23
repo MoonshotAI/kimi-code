@@ -17,6 +17,7 @@ const props = withDefaults(defineProps<{
   mode: SessionInfoMode;
   ctxUsed?: number;
   ctxMax?: number;
+  loopControl?: unknown;
   modelId?: string;
   running?: boolean;
   hasMessages?: boolean;
@@ -38,6 +39,7 @@ const emit = defineEmits<{
   open: [type: PanelLauncherType];
   showTabs: [];
   compact: [];
+  cancelCompact: [];
 }>();
 
 const { t } = useI18n();
@@ -157,9 +159,11 @@ watch(
         :state="contextState"
         :ctx-used="ctxUsed"
         :ctx-max="ctxMax"
+        :loop-control="loopControl"
         :can-compact="Boolean(sessionId) && hasMessages"
         :compact-phase="compactPhase"
         @compact="emit('compact')"
+        @cancel-compact="emit('cancelCompact')"
       />
       <SessionInfoTabs
         :tabs="tabs"

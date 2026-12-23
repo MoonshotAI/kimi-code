@@ -12,11 +12,7 @@ import type {
 } from '@moonshot-ai/agent-core-v2/agent/loop/turnEvents';
 import type { SessionActivityState } from '@moonshot-ai/agent-core-v2/session/sessionActivity/sessionActivity';
 import type { PermissionMode } from '@moonshot-ai/agent-core-v2/agent/permissionPolicy/types';
-import type {
-  IAgentLoopService,
-  PromptLaunchResult,
-  SteerResult,
-} from '@moonshot-ai/agent-core-v2/agent/loop/loop';
+import type { IAgentLoopService } from '@moonshot-ai/agent-core-v2/agent/loop/loop';
 import type { IAgentShellCommandService } from '@moonshot-ai/agent-core-v2/agent/shellCommand/shellCommand';
 import type { IAgentSkillService } from '@moonshot-ai/agent-core-v2/features/skill/skillService';
 import type { ContentPart } from '@moonshot-ai/agent-core-v2/human/message';
@@ -36,15 +32,15 @@ import type {
   McpServerLocator,
   McpServerTestResult,
   McpServerTestTarget,
-} from '@moonshot-ai/agent-core-v2/app/mcpManagement/mcpManagement';
+} from '@moonshot-ai/agent-core-v2/features/mcp/app/mcpManagement/mcpManagement';
 import type {
   McpRegistryPluginOrigin,
   McpRegistryQuery,
   McpServerSource,
-} from '@moonshot-ai/agent-core-v2/app/mcpRegistry/mcpRegistry';
+} from '@moonshot-ai/agent-core-v2/features/mcp/app/mcpRegistry/mcpRegistry';
 import type { McpServerConfig } from '@moonshot-ai/agent-core-v2/mcpCore/config-schema';
 import type { McpServerConfigView } from '@moonshot-ai/agent-core-v2/mcpCore/configView';
-import type { FullCompactionInput } from '@moonshot-ai/agent-core-v2/agent/fullCompaction/fullCompaction';
+import type { FullCompactionInput } from '@moonshot-ai/agent-core-v2/features/compaction/fullCompaction';
 import type { ISessionScopeHandle } from '@moonshot-ai/agent-core-v2/_base/di/scope';
 import type {
   CreateChildSessionOptions,
@@ -117,7 +113,7 @@ import type {
   RemovePluginInput,
   SetPluginEnabledInput,
   SetPluginMcpServerEnabledInput,
-} from '@moonshot-ai/agent-core-v2/app/plugin/plugin';
+} from '@moonshot-ai/agent-core-v2/features/plugin/app/plugin';
 import type {
   PluginCommandDef,
   PluginDiagnostic,
@@ -128,7 +124,7 @@ import type {
   PluginSummary,
   PluginUpdateStatus,
   ReloadSummary,
-} from '@moonshot-ai/agent-core-v2/app/plugin/types';
+} from '@moonshot-ai/agent-core-v2/features/plugin/app/types';
 import type { ProviderConfig } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/provider/provider';
 import type {
   SessionListQuery,
@@ -144,13 +140,13 @@ import type {
   CompactionCancelledEvent,
   CompactionCompletedEvent,
   CompactionStartedEvent,
-} from '@moonshot-ai/agent-core-v2/agent/fullCompaction/compactionOps';
+} from '@moonshot-ai/agent-core-v2/features/compaction/compactionOps';
 import type { TurnEndedEvent } from '@moonshot-ai/agent-core-v2/agent/loop/turnOps';
 import type {
   PromptAbortedEvent,
   PromptCompletedEvent,
 } from '@moonshot-ai/agent-core-v2/agent/prompt/promptEvents';
-import type { TaskInfo } from '@moonshot-ai/agent-core-v2/agent/task/types';
+import type { TaskInfo } from '@moonshot-ai/agent-core-v2/features/task/agent/types';
 import type {
   ToolCallDeltaEvent,
   ToolCallStartedEvent,
@@ -332,7 +328,12 @@ import {
 } from '../src/contract/global/workspaces.js';
 
 import type { AssertWire, MutableDeep } from './helpers/typeAssert.js';
-import type { AgentFacade, AgentSteerEntry } from '../src/core/facade/agent.js';
+import type {
+  AgentFacade,
+  AgentSteerEntry,
+  PromptLaunchResult,
+  SteerResult,
+} from '../src/core/facade/agent.js';
 import { IProviderCatalogService } from '@moonshot-ai/agent-core-v2/features/providerCatalog/catalog/providerCatalogService';
 
 type AssertEngineToWire<TSchema extends z.ZodType, TEngine> = [MutableDeep<TEngine>] extends [

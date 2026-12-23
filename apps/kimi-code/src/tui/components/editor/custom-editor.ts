@@ -10,6 +10,8 @@ import {
   visibleWidth,
   type SelectItem,
   type TUI,
+  type TuiMouseEvent,
+  type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
 
 import type { SubmitKey } from '#/tui/config';
@@ -17,6 +19,7 @@ import { currentTheme } from '#/tui/theme';
 import { createEditorTheme } from '#/tui/theme/pi-tui-theme';
 import { printableChar } from '#/tui/utils/printable-key';
 
+import { CompletionList, type CompletionMenuEditor } from './completion-menu';
 import { extractAtPrefix } from './file-mention-provider';
 import { findInlineSkillTokens } from '../../utils/inline-skill-tokens';
 import { WrappingSelectList } from './wrapping-select-list';
@@ -36,6 +39,7 @@ interface AutocompleteInternals {
   cancelAutocomplete(): void;
   readonly autocompleteAbort?: AbortController;
   readonly autocompleteDebounceTimer?: ReturnType<typeof setTimeout>;
+  readonly autocompleteList?: SelectList;
 }
 
 interface AutocompleteListFactoryInternals {
@@ -102,7 +106,7 @@ interface CustomEditorOptions {
 
 const BLOCK_CURSOR = /\u001B\[7m(.*?)\u001B\[0m/u;
 
-export class CustomEditor extends Editor {
+export class CustomEditor extends Editor implements CompletionMenuEditor {
   public onEscape?: () => void;
   public onNonEscapeInput?: () => void;
   public onPreInput?: (data: string) => boolean;
@@ -124,7 +128,9 @@ export class CustomEditor extends Editor {
   public borderHighlighted = false;
   public terminalFocused = true;
   public onPasteImage?: () => Promise<boolean>;
+  public onClick?: () => void;
 
+  private pasted: string | undefined;
   private consumingPaste = false;
   private consumeBuffer = '';
   private pasteInFlight = false;
@@ -134,9 +140,27 @@ export class CustomEditor extends Editor {
   private promptPrediction: string | undefined;
   private promptPredictionPlaceholder: (() => string | undefined) | undefined;
   private currentSubmitKey: SubmitKey = 'enter';
+  private floatingAutocomplete = false;
 
   get submitKey(): SubmitKey {
     return this.currentSubmitKey;
+  }
+
+  get pastedText(): string | undefined {
+    return this.pasted;
+  }
+
+  override insertTextAtCursor(text: string): void {
+    super.insertTextAtCursor(text);
+    if (this.pasteInFlight) this.pasted = text;
+  }
+
+  override handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (event.type === 'click' && event.button === 'left') {
+      this.pasted = undefined;
+      this.onClick?.();
+    }
+    return super.handleMouse(event);
   }
 
   setArgumentHints(hints: ReadonlyMap<string, string>): void {
@@ -179,6 +203,7 @@ export class CustomEditor extends Editor {
       prefix,
       items,
     ) => {
+      if (this.floatingAutocomplete) return new CompletionList(prefix, items, theme.selectList);
       if (prefix.startsWith('/')) {
         return new WrappingSelectList(
           items,
@@ -241,6 +266,27 @@ export class CustomEditor extends Editor {
 
   private cancelAutocompleteActivity(): void {
     (this as unknown as AutocompleteInternals).cancelAutocomplete();
+  }
+
+  setFloatingAutocomplete(floating: boolean): void {
+    if (this.floatingAutocomplete === floating) return;
+    this.cancelAutocompleteActivity();
+    this.floatingAutocomplete = floating;
+  }
+
+  getAutocompleteList(): CompletionList | undefined {
+    const list = (this as unknown as AutocompleteInternals).autocompleteList;
+    return this.isShowingAutocomplete() && list instanceof CompletionList ? list : undefined;
+  }
+
+  closeAutocomplete(): void {
+    this.cancelAutocompleteActivity();
+    this.tui.requestRender();
+  }
+
+  protected override acceptAutocompleteItem(item: SelectItem): void {
+    super.acceptAutocompleteItem(item);
+    this.reopenAutocompleteAfterInput();
   }
 
   override render(width: number): string[] {
@@ -354,6 +400,7 @@ export class CustomEditor extends Editor {
     if (isKeyRelease(normalized)) {
       return;
     }
+    this.pasted = undefined;
 
     if (this.pasteInFlight) {
       this.pasteInputQueue.push(normalized);

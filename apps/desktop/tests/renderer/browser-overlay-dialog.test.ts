@@ -3,15 +3,26 @@ import { useConfirmDialog } from '../../../../packages/app-client/src/composable
 
 const openDialog = vi.fn();
 const closeDialog = vi.fn();
+const dismissDialog = vi.fn();
+const resolveHostConfirm = vi.fn();
 let actionListener: ((payload: { dialogId: string; action: 'confirm' | 'cancel' }) => void) | undefined;
-let closedListener: ((payload: { dialogId: string; reason: 'escape' }) => void) | undefined;
+let closedListener: ((payload: { dialogId: string; reason: 'escape' | 'dismiss' }) => void) | undefined;
+let hostConfirmListener: ((payload: { requestId: number; open: boolean }) => void) | undefined;
+let outsidePointer: (() => void) | undefined;
 
 beforeEach(() => {
   vi.resetModules();
   vi.clearAllMocks();
   actionListener = undefined;
   closedListener = undefined;
-  vi.stubGlobal('document', { addEventListener: vi.fn(), removeEventListener: vi.fn() });
+  hostConfirmListener = undefined;
+  outsidePointer = undefined;
+  vi.stubGlobal('document', {
+    addEventListener: vi.fn((type: string, cb: () => void) => {
+      if (type === 'mousedown') outsidePointer = cb;
+    }),
+    removeEventListener: vi.fn(),
+  });
   vi.stubGlobal('window', {
     innerWidth: 1200,
     innerHeight: 800,
@@ -20,6 +31,7 @@ beforeEach(() => {
     kimiDesktop: {
       browserOverlayOpenDialog: openDialog,
       browserOverlayCloseDialog: closeDialog,
+      browserOverlayDismissDialog: dismissDialog,
       onBrowserOverlayDialogAction: (cb: typeof actionListener) => {
         actionListener = cb;
         return vi.fn();
@@ -28,6 +40,11 @@ beforeEach(() => {
         closedListener = cb;
         return vi.fn();
       },
+      onBrowserOverlayHostConfirm: (cb: typeof hostConfirmListener) => {
+        hostConfirmListener = cb;
+        return vi.fn();
+      },
+      browserOverlayResolveHostConfirm: resolveHostConfirm,
     },
   });
 });
@@ -154,5 +171,59 @@ describe('browser overlay dialog renderer adapter', () => {
 
     actionListener?.({ dialogId: 'global-confirm:2', action: 'confirm' });
     await expect(second).resolves.toBe(true);
+  });
+
+  it('forwards outside mousedown on anchored dialogs as a dismiss request instead of cancelling directly', async () => {
+    const { registerBrowserOverlayDialog } = await import('../../src/renderer/lib/browserOverlayDialog');
+    const onCancel = vi.fn();
+    const dialog = registerBrowserOverlayDialog({
+      id: 'annotation',
+      onConfirm: vi.fn(),
+      onCancel,
+    });
+    dialog.show({
+      title: 'Annotation',
+      confirmLabel: 'Add',
+      cancelLabel: 'Cancel',
+      closeLabel: 'Close',
+      anchor: { x: 10, y: 20, width: 40, height: 20 },
+    });
+
+    outsidePointer?.();
+    expect(dismissDialog).toHaveBeenCalledExactlyOnceWith('annotation');
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(closeDialog).not.toHaveBeenCalled();
+
+    closedListener?.({ dialogId: 'annotation', reason: 'dismiss' });
+    expect(onCancel).toHaveBeenCalledOnce();
+    dialog.dispose();
+  });
+
+  it('tracks host-window confirm requests from the overlay and resolves each request once', async () => {
+    const { browserOverlayHostConfirmOpen, observeBrowserOverlayHostConfirm, resolveBrowserOverlayHostConfirm: settle } =
+      await import('../../src/renderer/lib/browserOverlayDialog');
+    const stop = observeBrowserOverlayHostConfirm();
+    expect(browserOverlayHostConfirmOpen.value).toBe(false);
+
+    hostConfirmListener?.({ requestId: 7, open: true });
+    expect(browserOverlayHostConfirmOpen.value).toBe(true);
+    expect(openDialog).not.toHaveBeenCalled();
+
+    settle(false);
+    expect(browserOverlayHostConfirmOpen.value).toBe(false);
+    expect(resolveHostConfirm).toHaveBeenCalledExactlyOnceWith({ requestId: 7, confirmed: false });
+
+    settle(false);
+    expect(resolveHostConfirm).toHaveBeenCalledOnce();
+
+    hostConfirmListener?.({ requestId: 8, open: true });
+    expect(browserOverlayHostConfirmOpen.value).toBe(true);
+    hostConfirmListener?.({ requestId: 7, open: false });
+    expect(browserOverlayHostConfirmOpen.value).toBe(true);
+    hostConfirmListener?.({ requestId: 8, open: false });
+    expect(browserOverlayHostConfirmOpen.value).toBe(false);
+    expect(resolveHostConfirm).toHaveBeenCalledOnce();
+
+    stop();
   });
 });

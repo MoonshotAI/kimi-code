@@ -1,5 +1,5 @@
 
-import type { AddProviderInput, AddProviderModelInput, AppCatalogModel, AppProvider, ProviderModelProtocol, UpdateProviderInput } from '../api/types';
+import type { AddProviderInput, AddProviderModelInput, AppCatalogModel, AppCatalogProvider, AppProvider, ProviderModelProtocol, UpdateProviderInput } from '../api/types';
 import { MANAGED_KIMI_CODE_PROVIDER_ID } from '../api/types';
 
 export const PROVIDER_TYPES = [
@@ -17,6 +17,7 @@ export interface ModelRow {
   displayName: string;
   capabilities: string[];
   supportEfforts: string[];
+  offEffort?: string;
   adaptiveThinking?: boolean;
   protocol?: ProviderModelProtocol;
   maxOutputSize?: number;
@@ -76,6 +77,7 @@ export function providerModelRows(
         : {}),
       ...(protocol !== undefined ? { protocol } : {}),
       ...(typeof record['maxOutputSize'] === 'number' ? { maxOutputSize: record['maxOutputSize'] } : {}),
+      ...(typeof record['offEffort'] === 'string' ? { offEffort: record['offEffort'] } : {}),
     });
   }
   return rows;
@@ -130,9 +132,99 @@ export function catalogModelToRow(model: AppCatalogModel): ModelRow {
     maxContextSize: model.maxContextSize > 0 ? String(model.maxContextSize) : '',
     displayName: model.name ?? '',
     capabilities: [...(model.capabilities ?? ['tool_use', 'thinking'])],
-    supportEfforts: [],
+    supportEfforts: [...(model.supportEfforts ?? [])],
     adaptiveThinking: true,
+    ...(model.maxOutputSize !== undefined ? { maxOutputSize: model.maxOutputSize } : {}),
+    ...(model.offEffort !== undefined ? { offEffort: model.offEffort } : {}),
   };
+}
+
+export const MANAGED_MODEL_CAPABILITIES = ['image_in', 'video_in', 'dynamically_loaded_tools'] as const;
+export type ManagedModelCapability = (typeof MANAGED_MODEL_CAPABILITIES)[number];
+
+export function setManagedCapabilities(
+  capabilities: readonly string[],
+  enabled: ReadonlySet<string>,
+): string[] {
+  const managed = new Set<string>(MANAGED_MODEL_CAPABILITIES);
+  const next = capabilities.filter((cap) => !managed.has(cap) || enabled.has(cap));
+  for (const cap of MANAGED_MODEL_CAPABILITIES) {
+    if (enabled.has(cap) && !next.includes(cap)) next.push(cap);
+  }
+  return next;
+}
+
+const THINKING_CAPABILITIES = ['thinking', 'always_thinking'] as const;
+
+function setThinkingCapability(capabilities: readonly string[], declared: ReadonlySet<string>): string[] {
+  const thinking = THINKING_CAPABILITIES.find((cap) => declared.has(cap));
+  if (thinking === undefined) return [...capabilities];
+  const others = new Set<string>(THINKING_CAPABILITIES.filter((cap) => cap !== thinking));
+  if (capabilities.includes(thinking) && !capabilities.some((cap) => others.has(cap))) {
+    return [...capabilities];
+  }
+  return [...capabilities.filter((cap) => !others.has(cap) && cap !== thinking), thinking];
+}
+
+export function normalizeEfforts(values: readonly string[]): string[] {
+  const efforts: string[] = [];
+  for (const value of values) {
+    for (const part of value.split(/[,，]/)) {
+      const effort = part.trim().toLowerCase();
+      if (effort !== '' && !efforts.includes(effort)) efforts.push(effort);
+    }
+  }
+  return efforts;
+}
+
+export function flattenCatalogModels(
+  providers: readonly AppCatalogProvider[],
+  preferredProviderId?: string,
+): AppCatalogModel[] {
+  const preferred = providers.filter((provider) => provider.id === preferredProviderId);
+  const rest = providers.filter((provider) => provider.id !== preferredProviderId);
+  return [...preferred, ...rest].flatMap((provider) => provider.models);
+}
+
+function modelIdTail(id: string): string {
+  return id.slice(id.lastIndexOf('/') + 1);
+}
+
+export function findCatalogModel(
+  models: readonly AppCatalogModel[],
+  id: string,
+): AppCatalogModel | undefined {
+  const key = id.trim().toLowerCase();
+  if (key === '') return undefined;
+  const exact = models.find((model) => model.id.toLowerCase() === key);
+  if (exact !== undefined) return exact;
+  const tail = modelIdTail(key);
+  return models.find((model) => modelIdTail(model.id.toLowerCase()) === tail);
+}
+
+export function applyCatalogDefaults(
+  row: ModelRow,
+  model: AppCatalogModel,
+  opts: { capabilities: boolean },
+): ModelRow {
+  const next: ModelRow = { ...row };
+  if (row.maxContextSize.trim() === '' && model.maxContextSize > 0) {
+    next.maxContextSize = String(model.maxContextSize);
+  }
+  if (row.maxOutputSize === undefined && model.maxOutputSize !== undefined) {
+    next.maxOutputSize = model.maxOutputSize;
+  }
+  if (row.supportEfforts.length === 0 && model.supportEfforts !== undefined) {
+    next.supportEfforts = [...model.supportEfforts];
+  }
+  if (row.offEffort === undefined && model.offEffort !== undefined) {
+    next.offEffort = model.offEffort;
+  }
+  if (opts.capabilities) {
+    const declared = new Set(model.capabilities ?? []);
+    next.capabilities = setThinkingCapability(setManagedCapabilities(row.capabilities, declared), declared);
+  }
+  return next;
 }
 
 export function validateProviderForm(
@@ -157,14 +249,28 @@ export function validateProviderForm(
   return null;
 }
 
+function capabilitiesForRow(row: ModelRow): string[] {
+  const capabilities = [...row.capabilities];
+  if (
+    row.supportEfforts.length > 0 &&
+    !capabilities.includes('thinking') &&
+    !capabilities.includes('always_thinking')
+  ) {
+    capabilities.push('thinking');
+  }
+  return capabilities;
+}
+
 function buildModels(rows: ModelRow[]): AddProviderModelInput[] {
   return rows.map((row) => {
     const displayName = row.displayName.trim();
+    const capabilities = capabilitiesForRow(row);
     return {
       model: row.model.trim(),
       maxContextSize: Number(row.maxContextSize.trim()),
-      ...(row.capabilities.length > 0 ? { capabilities: [...row.capabilities] } : {}),
+      ...(capabilities.length > 0 ? { capabilities } : {}),
       ...(row.supportEfforts.length > 0 ? { supportEfforts: [...row.supportEfforts] } : {}),
+      ...(row.offEffort !== undefined ? { offEffort: row.offEffort } : {}),
       ...(row.adaptiveThinking !== undefined ? { adaptiveThinking: row.adaptiveThinking } : {}),
       ...(row.protocol !== undefined ? { protocol: row.protocol } : {}),
       ...(row.maxOutputSize !== undefined ? { maxOutputSize: row.maxOutputSize } : {}),

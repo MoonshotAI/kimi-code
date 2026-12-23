@@ -34,9 +34,11 @@ export type KimiEndpoint =
   | 'favicon'
   | 'token'
   | 'refresh'
+  | 'workspace-switch'
   | 'models'
   | 'user-info'
   | 'workspaces'
+  | 'search'
   | 'usages'
   | 'model'
   | 'title'
@@ -124,7 +126,27 @@ export interface SignIn {
   readonly state: SignInState;
 }
 
+export interface ManagedModel {
+  readonly id: string;
+  readonly display_name?: string;
+  readonly limit: { readonly context: number };
+  readonly reasoning?: { readonly type: string };
+}
+
+type AccountEndpoint = Extract<KimiEndpoint, 'models' | 'user-info' | 'workspaces' | 'usages' | 'workspace-switch' | 'refresh'>;
+
+export type AccountReply =
+  | { readonly status: number; readonly body: unknown }
+  | { readonly status: number; readonly text: string }
+  | { readonly disconnect: true };
+
 export interface KimiServicesOptions {
+  readonly storage?: { readonly origin: string; readonly query?: string; readonly omitEtag?: boolean };
+  readonly managedModels?: readonly ManagedModel[];
+  readonly searchResults?: readonly { readonly title: string; readonly url: string; readonly snippet: string }[];
+  readonly refreshToken?: string;
+  readonly nextTokens?: { readonly access: string; readonly refresh: string; readonly scope?: string };
+  readonly deviceCode?: { readonly userCode: string; readonly interval: number; readonly omitOptionalFields?: boolean };
   readonly accessToken?: string;
   readonly model?: FakeModel;
 }
@@ -143,7 +165,9 @@ export interface KimiServices {
   approveCancelledSignIn(userCode: string): void;
   expireAccessToken(): void;
   title(...replies: readonly TitleReply[]): void;
+  accountReply(endpoint: AccountEndpoint, reply: AccountReply): void;
   uploadMethod(method: string): void;
+  failNextStorage(failure: ServiceFailure): void;
   clientConfig(name: string, reply: unknown): void;
   resourceConfig(name: string, reply: unknown): void;
   pluginMarketplace(reply: unknown): void;
@@ -239,6 +263,7 @@ class KimiServicesImpl implements KimiServices {
   private endpoint: HttpEndpoint | undefined;
   private readonly log = new RequestLog<KimiEndpoint, ServiceRequest>();
   private readonly titles: TitleReply[] = [];
+  private readonly accountReplies = new Map<KimiEndpoint, AccountReply[]>();
   private readonly holds: HoldState[] = [];
   private readonly standingHolds: StandingHold[] = [];
   private readonly feedbacks: MutableFeedback[] = [];
@@ -250,6 +275,7 @@ class KimiServicesImpl implements KimiServices {
   private readonly heldRequests = new Set<Promise<void>>();
   private readonly issuedAccessTokens = new Set<string>();
   private readonly issuedRefreshTokens = new Set<string>();
+  private readonly storageFailures: ServiceFailure[] = [];
   private nextUploadMethod = 'PUT';
   private issuedFeedbacks = 0;
   private issuedUploads = 0;
@@ -268,11 +294,11 @@ class KimiServicesImpl implements KimiServices {
   }
 
   get modelName(): string {
-    return ACCOUNT_MODELS[0]?.id ?? 'kimi-testkit';
+    return (this.options.managedModels ?? ACCOUNT_MODELS)[0]?.id ?? 'kimi-testkit';
   }
 
   get modelDisplayName(): string {
-    return ACCOUNT_MODELS[0]?.display_name ?? 'Kimi testkit';
+    return (this.options.managedModels ?? ACCOUNT_MODELS)[0]?.display_name ?? this.options.managedModels?.[0]?.id ?? 'Kimi testkit';
   }
 
   get nickname(): string {
@@ -315,6 +341,16 @@ class KimiServicesImpl implements KimiServices {
 
   title(...replies: readonly TitleReply[]): void {
     this.titles.push(...replies);
+  }
+
+  accountReply(endpoint: AccountEndpoint, reply: AccountReply): void {
+    const queue = this.accountReplies.get(endpoint) ?? [];
+    queue.push(reply);
+    this.accountReplies.set(endpoint, queue);
+  }
+
+  failNextStorage(failure: ServiceFailure): void {
+    this.storageFailures.push(failure);
   }
 
   uploadMethod(method: string): void {
@@ -394,6 +430,8 @@ class KimiServicesImpl implements KimiServices {
 
   verify(): void {
     const problems = [...unusedReplies(this.titles.length, 'title')];
+    problems.push(...unusedReplies(this.storageFailures.length, 'storage failure'));
+    for (const [endpoint, queue] of this.accountReplies) problems.push(...unusedReplies(queue.length, endpoint));
     for (const config of this.configs) {
       if (config.requested === 0) problems.push(`the scripted ${config.endpoint} reply for ${JSON.stringify(config.name)} was never requested`);
     }
@@ -420,6 +458,8 @@ class KimiServicesImpl implements KimiServices {
     await Promise.all(this.heldRequests);
     this.log.clear();
     this.titles.length = 0;
+    this.accountReplies.clear();
+    this.storageFailures.length = 0;
     this.holds.length = 0;
     this.standingHolds.length = 0;
     this.feedbacks.length = 0;
@@ -483,10 +523,20 @@ class KimiServicesImpl implements KimiServices {
     if (request.endpoint === 'sign-in-page') return (sink) => this.approveDevice(request, sink);
     if (request.endpoint === 'favicon') return (sink) => respond(sink, 404, { message: 'the fake Kimi services have no icon' });
     if (request.endpoint === 'token') return (sink) => this.grantToken(request, sink);
+    if (request.endpoint === 'workspace-switch' || request.endpoint === 'refresh') {
+      const reply = this.accountReplies.get(request.endpoint)?.shift();
+      if (reply) return (sink) => answerAccount(sink, reply);
+      if (request.endpoint === 'workspace-switch') {
+        this.log.problem('unexpected workspace switch');
+        return (sink) => respond(sink, 400, { error: 'unsupported_grant_type' });
+      }
+    }
     if (request.endpoint === 'refresh') return (sink) => this.refreshToken(request, sink);
     if (request.endpoint === 'model') return this.answerModel(request, incoming, path);
     const anonymous = request.authorization === undefined && (request.endpoint === 'client-configs' || request.endpoint === 'resource-configs');
     if (!anonymous && !this.accepts(request, path)) return (sink) => respond(sink, 401, { message: 'invalid access token' });
+    const scripted = this.accountReplies.get(request.endpoint)?.shift();
+    if (scripted) return (sink) => answerAccount(sink, scripted);
     const body = isRecord(request.json) ? request.json : {};
     switch (request.endpoint) {
       case 'title':
@@ -512,10 +562,12 @@ class KimiServicesImpl implements KimiServices {
           this.issuedUploads += 1;
           const upload: MutableUpload = { id: this.issuedUploads, feedbackId: feedback.id, method: this.nextUploadMethod, request: body };
           this.uploads.push(upload);
+          const storage = this.options.storage;
+          const url = `${storage?.origin ?? this.origin}/storage/${String(upload.id)}${storage?.query ?? ''}`;
           respond(sink, 200, {
             upload: {
               id: upload.id,
-              parts: [{ part_number: 1, url: `${this.origin}/storage/${String(upload.id)}`, size: body['file_size'], method: upload.method }],
+              parts: [{ part_number: 1, url, size: body['file_size'], method: upload.method }],
             },
           });
         };
@@ -527,7 +579,9 @@ class KimiServicesImpl implements KimiServices {
       case 'plugin-marketplace':
         return this.answerMarketplace();
       case 'models':
-        return (sink) => respond(sink, 200, { data: ACCOUNT_MODELS });
+        return (sink) => respond(sink, 200, { data: this.options.managedModels ?? ACCOUNT_MODELS });
+      case 'search':
+        return (sink) => respond(sink, 200, { search_results: this.options.searchResults });
       case 'user-info':
         return (sink) => respond(sink, 200, ACCOUNT_PROFILE);
       case 'workspaces':
@@ -561,18 +615,25 @@ class KimiServicesImpl implements KimiServices {
     if (access === undefined) return undefined;
     this.issuedTokens = Math.max(this.issuedTokens, 1);
     this.issuedAccessTokens.add(access);
-    this.issuedRefreshTokens.add(SIGNED_IN_REFRESH_TOKEN);
-    return { access, refresh: SIGNED_IN_REFRESH_TOKEN, expired: false };
+    const refresh = this.options.refreshToken ?? SIGNED_IN_REFRESH_TOKEN;
+    this.issuedRefreshTokens.add(refresh);
+    return { access, refresh, expired: false };
   }
 
   private issueTokens(): Record<string, unknown> {
     this.issuedTokens += 1;
     const suffix = this.issuedTokens === 1 ? '' : `-${String(this.issuedTokens)}`;
-    const tokens = { access: `${this.options.accessToken ?? SIGNED_IN_ACCESS_TOKEN}${suffix}`, refresh: `${SIGNED_IN_REFRESH_TOKEN}${suffix}`, expired: false };
+    const firstGrant = this.options.accessToken === undefined ? 1 : 2;
+    const next = this.issuedTokens === firstGrant ? this.options.nextTokens : undefined;
+    const tokens = {
+      access: next?.access ?? `${this.options.accessToken ?? SIGNED_IN_ACCESS_TOKEN}${suffix}`,
+      refresh: next?.refresh ?? `${SIGNED_IN_REFRESH_TOKEN}${suffix}`,
+      expired: false,
+    };
     this.tokens = tokens;
     this.issuedAccessTokens.add(tokens.access);
     this.issuedRefreshTokens.add(tokens.refresh);
-    return { access_token: tokens.access, refresh_token: tokens.refresh, expires_in: TOKEN_LIFETIME_SECONDS, scope: 'kimi-code', token_type: 'Bearer' };
+    return { access_token: tokens.access, refresh_token: tokens.refresh, expires_in: TOKEN_LIFETIME_SECONDS, scope: next?.scope ?? 'kimi-code', token_type: 'Bearer' };
   }
 
   private authorizeDevice(request: ServiceRequest, path: string, sink: PlaybackSink): void {
@@ -582,7 +643,7 @@ class KimiServicesImpl implements KimiServices {
       return;
     }
     this.issuedDeviceCodes += 1;
-    const userCode = `TESTKIT-${String(this.issuedDeviceCodes)}`;
+    const userCode = (this.issuedDeviceCodes === 1 ? this.options.deviceCode?.userCode : undefined) ?? `TESTKIT-${String(this.issuedDeviceCodes)}`;
     const page = `${this.origin}${path.slice(0, -DEVICE_AUTHORIZATION_PATH.length)}${SIGN_IN_PAGE_PATH}`;
     const grant: DeviceGrant = {
       userCode,
@@ -597,10 +658,9 @@ class KimiServicesImpl implements KimiServices {
     respond(sink, 200, {
       user_code: grant.userCode,
       device_code: grant.deviceCode,
-      verification_uri: page,
+      ...(this.options.deviceCode?.omitOptionalFields ? {} : { verification_uri: page, expires_in: DEVICE_CODE_LIFETIME_SECONDS }),
       verification_uri_complete: grant.verificationUrl,
-      expires_in: DEVICE_CODE_LIFETIME_SECONDS,
-      interval: 1,
+      interval: this.options.deviceCode?.interval ?? 1,
     });
   }
 
@@ -752,8 +812,15 @@ class KimiServicesImpl implements KimiServices {
       respond(sink, 405, { message: `expected ${upload.method}` });
       return;
     }
+    const failure = this.storageFailures.shift();
+    if (failure) {
+      sink.head(failure.status, { 'content-type': 'text/plain' });
+      sink.write(failure.message);
+      sink.end();
+      return;
+    }
     upload.bytes = request.bytes;
-    sink.head(200, { etag: etagOf(upload) });
+    sink.head(200, this.options.storage?.omitEtag ? {} : { etag: etagOf(upload) });
     sink.end();
   }
 
@@ -800,7 +867,12 @@ class KimiServicesImpl implements KimiServices {
     if (method === 'GET' && path.endsWith('/usages')) return 'usages';
     if (method !== 'POST') return 'unknown';
     if (path.endsWith(DEVICE_AUTHORIZATION_PATH)) return 'device-authorization';
-    if (path.endsWith(TOKEN_PATH)) return new URLSearchParams(body).get('grant_type') === REFRESH_TOKEN_GRANT ? 'refresh' : 'token';
+    if (path.endsWith(TOKEN_PATH)) {
+      const grant = new URLSearchParams(body).get('grant_type');
+      if (grant === 'urn:kimi:params:oauth:grant-type:workspace_switch') return 'workspace-switch';
+      return grant === REFRESH_TOKEN_GRANT ? 'refresh' : 'token';
+    }
+    if (this.options.searchResults !== undefined && path.endsWith('/search')) return 'search';
     if (path.endsWith('/tools')) return 'title';
     if (path.endsWith('/feedback')) return 'feedback';
     if (path.endsWith('/feedback/update')) return 'feedback-update';
@@ -817,6 +889,13 @@ function etagOf(upload: MutableUpload): string {
   return `"testkit-etag-${String(upload.id)}"`;
 }
 
+function answerAccount(sink: PlaybackSink, reply: AccountReply): void {
+  if ('disconnect' in reply) return sink.resetConnection();
+  if ('body' in reply) return respond(sink, reply.status, reply.body);
+  sink.head(reply.status, { 'content-type': 'text/plain;charset=UTF-8' });
+  sink.write(reply.text);
+  sink.end();
+}
 
 function respondPage(sink: PlaybackSink, status: number, title: string): void {
   sink.head(status, { 'content-type': 'text/html; charset=utf-8' });

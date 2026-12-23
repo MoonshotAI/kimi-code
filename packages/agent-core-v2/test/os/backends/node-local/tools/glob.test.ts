@@ -6,7 +6,11 @@ import { Readable, type Writable } from 'node:stream';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ensureRgPath, type RgProbe } from '#/os/backends/node-local/tools/rgLocator';
-import { PathSecurityError, type PathClass } from '#/tool/path-access';
+import { type PathClass } from '#/tool/path-access';
+import {
+  runNativeTool,
+  type NativeToolRunResult,
+} from '../../../../tools/fixtures/execute-tool';
 import { noopTelemetryService } from '#/app/telemetry/telemetry';
 import type { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { stubWorkspaceContext } from '../../../../session/workspaceContext/stub-workspace-context';
@@ -27,7 +31,6 @@ import { HostFileSystem } from '#/os/backends/node-local/hostFsService';
 import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
 import { probeHostEnvironmentFromNode } from '#/_base/execEnv/environmentProbe';
 import type { ITelemetryService, TelemetryProperties } from '#/app/telemetry/telemetry';
-import type { ExecutableToolContext, ExecutableToolResult, ToolExecution } from '#/tool/toolContract';
 
 vi.mock('#/os/backends/node-local/tools/rgLocator', () => ({
   ensureRgPath: vi.fn(async (): Promise<{ path: string; source: string }> => ({
@@ -179,34 +182,11 @@ function telemetryStub(
   };
 }
 
-function isPromiseLike(value: ToolExecution | Promise<ToolExecution>): value is Promise<ToolExecution> {
-  return typeof (value as Promise<ToolExecution>).then === 'function';
+async function execute(tool: GlobTool, args: GlobInput): Promise<NativeToolRunResult> {
+  return runNativeTool(tool, { turnId: 0, toolCallId: 'call_glob', args, signal });
 }
 
-async function execute(tool: GlobTool, args: GlobInput): Promise<ExecutableToolResult> {
-  let execution: ToolExecution;
-  try {
-    const resolved = tool.resolveExecution(args);
-    execution = isPromiseLike(resolved) ? await resolved : resolved;
-  } catch (error) {
-    const output =
-      error instanceof PathSecurityError
-        ? error.message
-        : `Tool "${tool.name}" failed to resolve execution: ${
-            error instanceof Error ? error.message : String(error)
-          }`;
-    return { isError: true, output };
-  }
-  if (execution.isError === true) return execution;
-  const ctx: ExecutableToolContext = {
-    turnId: 0,
-    toolCallId: 'call_glob',
-    signal,
-  };
-  return execution.execute(ctx);
-}
-
-function toolContentString(result: ExecutableToolResult): string {
+function toolContentString(result: NativeToolRunResult): string {
   const c = result.output;
   if (typeof c !== 'string') {
     throw new TypeError(`expected string content, got ${typeof c}`);

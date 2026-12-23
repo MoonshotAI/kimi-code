@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createApp, nextTick, ref, type App, type Ref } from 'vue';
+import { createApp, nextTick, type App } from 'vue';
 
 import type { ListImportableSessionsOptions } from '@moonshot-ai/app-core/api';
 import {
@@ -16,6 +16,7 @@ import { initClientApi, resetClientApi } from '../src/client/api';
 import {
   useCliSessionImportNotice,
   useConfirmDialog,
+  type CliSessionImportNotice,
   type CliSessionImportNoticeEvent,
 } from '../src/composables';
 import { uiPreferencesStore } from '../src/stores/uiPreferences';
@@ -58,7 +59,6 @@ describe('useCliSessionImportNotice', () => {
   }
 
   function mountNotice(options: {
-    enabled?: Ref<boolean>;
     total?: number;
     fail?: boolean;
     events?: CliSessionImportNoticeEvent[];
@@ -73,69 +73,61 @@ describe('useCliSessionImportNotice', () => {
           groups: [],
         }));
     initClientApi(createFakeKimiWebApi({ listImportableSessions, ...options.overrides }));
-    const enabled = options.enabled ?? ref(true);
     host = document.createElement('div');
     document.body.append(host);
+    let notice: CliSessionImportNotice | undefined;
     app = createApp({
       setup() {
-        useCliSessionImportNotice({
-          enabled,
-          onEvent: (event) => options.events?.push(event),
-        });
+        notice = useCliSessionImportNotice({ onEvent: (event) => options.events?.push(event) });
         return () => null;
       },
     });
     app.use(createKimiI18n({ locale: 'zh' }));
     app.mount(host);
-    return { listImportableSessions, enabled };
+    return { listImportableSessions, notice: notice! };
   }
 
-  it('does not probe outside the desktop app', async () => {
+  it('is never a candidate outside the desktop app', async () => {
     vi.stubGlobal('kimiDesktop', undefined);
-    const { listImportableSessions } = mountNotice({});
-    await flushMicrotasks();
+    const { listImportableSessions, notice } = mountNotice({});
+    await expect(notice.evaluate()).resolves.toBe(false);
     expect(listImportableSessions).not.toHaveBeenCalled();
   });
 
-  it('waits until enabled and skips probing when already dismissed', async () => {
+  it('is not a candidate once dismissed', async () => {
     saveCliSessionImportNoticeDismissed(true);
-    const dismissedProbe = mountNotice({});
-    await flushMicrotasks();
-    expect(dismissedProbe.listImportableSessions).not.toHaveBeenCalled();
-    app?.unmount();
-
-    saveCliSessionImportNoticeDismissed(false);
-    memStorage.clear();
-    uiPreferences.bind('http://127.0.0.1:58628');
-    const enabled = ref(false);
-    const pending = mountNotice({ enabled });
-    await flushMicrotasks();
-    expect(pending.listImportableSessions).not.toHaveBeenCalled();
-
-    enabled.value = true;
-    await vi.waitFor(() => expect(confirmDialog.current.value?.title).toBe(NOTICE_TITLE));
-    expect(pending.listImportableSessions).toHaveBeenCalledTimes(1);
-    expect(pending.listImportableSessions).toHaveBeenCalledWith({
-      target: 'desktop',
-      clientKinds: ['cli'],
-      limit: 1,
-    });
+    const { listImportableSessions, notice } = mountNotice({});
+    await expect(notice.evaluate()).resolves.toBe(false);
+    expect(listImportableSessions).not.toHaveBeenCalled();
   });
 
-  it('does not open the dialog or mark dismissed when there are no CLI sessions to import', async () => {
+  it('is a candidate when the desktop has CLI sessions to import, and only shows when asked', async () => {
     const events: CliSessionImportNoticeEvent[] = [];
-    const { listImportableSessions } = mountNotice({ total: 0, events });
-    await vi.waitFor(() => expect(listImportableSessions).toHaveBeenCalledTimes(1));
-    await flushMicrotasks();
+    const { listImportableSessions, notice } = mountNotice({ events });
 
+    await expect(notice.evaluate()).resolves.toBe(true);
+    expect(listImportableSessions).toHaveBeenCalledWith({ target: 'desktop', clientKinds: ['cli'], limit: 1 });
     expect(confirmDialog.current.value).toBeNull();
+
+    notice.show();
+    await vi.waitFor(() => expect(confirmDialog.current.value?.title).toBe(NOTICE_TITLE));
+    expect(events).toEqual(['shown']);
+  });
+
+  it('is not a candidate when there are no CLI sessions or the request fails', async () => {
+    const empty = mountNotice({ total: 0 });
+    await expect(empty.notice.evaluate()).resolves.toBe(false);
+    app?.unmount();
+
+    const failed = mountNotice({ fail: true });
+    await expect(failed.notice.evaluate()).resolves.toBe(false);
     expect(loadCliSessionImportNoticeDismissed()).toBe(false);
-    expect(events).toEqual([]);
   });
 
   it('shows a single-button primary notice and latches dismissal on confirm', async () => {
     const events: CliSessionImportNoticeEvent[] = [];
-    mountNotice({ events });
+    const { notice } = mountNotice({ events });
+    notice.show();
     await vi.waitFor(() => expect(confirmDialog.current.value?.title).toBe(NOTICE_TITLE));
 
     expect(confirmDialog.current.value).toMatchObject({
@@ -143,7 +135,6 @@ describe('useCliSessionImportNotice', () => {
       hideCancel: true,
       confirmLabel: '我知道了',
     });
-    expect(events).toEqual(['shown']);
 
     confirmDialog.settle(true);
     await vi.waitFor(() => expect(loadCliSessionImportNoticeDismissed()).toBe(true));
@@ -153,7 +144,8 @@ describe('useCliSessionImportNotice', () => {
 
   it('latches dismissal when closed via the close button or Escape', async () => {
     const events: CliSessionImportNoticeEvent[] = [];
-    mountNotice({ events });
+    const { notice } = mountNotice({ events });
+    notice.show();
     await vi.waitFor(() => expect(confirmDialog.current.value?.title).toBe(NOTICE_TITLE));
 
     confirmDialog.settle(false);
@@ -161,9 +153,10 @@ describe('useCliSessionImportNotice', () => {
     expect(events).toEqual(['shown', 'dismiss']);
   });
 
-  it('does not mark dismissed when superseded by another confirm dialog', async () => {
+  it('keeps the notice undismissed when superseded by another confirm dialog', async () => {
     const events: CliSessionImportNoticeEvent[] = [];
-    mountNotice({ events });
+    const { notice } = mountNotice({ events });
+    notice.show();
     await vi.waitFor(() => expect(confirmDialog.current.value?.title).toBe(NOTICE_TITLE));
 
     void confirmDialog.confirm({ title: 'Delete session?' });
@@ -177,38 +170,25 @@ describe('useCliSessionImportNotice', () => {
   it('waits for an already-open confirm dialog to settle before showing the notice', async () => {
     void confirmDialog.confirm({ title: 'Quit Kimi Code?' });
     const events: CliSessionImportNoticeEvent[] = [];
-    const { listImportableSessions } = mountNotice({ events });
+    const { notice } = mountNotice({ events });
 
-    await vi.waitFor(() => expect(listImportableSessions).toHaveBeenCalledTimes(1));
+    notice.show();
     await flushMicrotasks();
     expect(confirmDialog.current.value?.title).toBe('Quit Kimi Code?');
-    expect(events).toEqual([]);
 
     confirmDialog.settle(true);
     await vi.waitFor(() => expect(confirmDialog.current.value?.title).toBe(NOTICE_TITLE));
     expect(events).toEqual(['shown']);
   });
 
-  it('leaves dismissal untouched when the status request fails', async () => {
-    const events: CliSessionImportNoticeEvent[] = [];
-    const { listImportableSessions } = mountNotice({ fail: true, events });
-
-    await vi.waitFor(() => expect(listImportableSessions).toHaveBeenCalledTimes(1));
-    await flushMicrotasks();
-
-    expect(confirmDialog.current.value).toBeNull();
-    expect(loadCliSessionImportNoticeDismissed()).toBe(false);
-    expect(events).toEqual([]);
-  });
-
-  it('waits for server preference sync before probing and stays closed when already dismissed on the server', async () => {
+  it('waits for server preference sync and honors a dismissal stored on the server', async () => {
     uiPreferences.bind('http://127.0.0.1:58629');
     uiPreferencesStore().synced = false;
     const snapshot = deferred<{ revision: number; values: Record<string, unknown> }>();
     const getUiPreferences = vi.fn(() => snapshot.promise);
-    const events: CliSessionImportNoticeEvent[] = [];
-    const { listImportableSessions } = mountNotice({ events, overrides: { getUiPreferences } });
+    const { listImportableSessions, notice } = mountNotice({ overrides: { getUiPreferences } });
 
+    const result = notice.evaluate();
     await flushMicrotasks();
     expect(listImportableSessions).not.toHaveBeenCalled();
 
@@ -218,29 +198,24 @@ describe('useCliSessionImportNotice', () => {
     });
     await uiPreferencesStore().refresh();
     await nextTick();
-    await flushMicrotasks();
 
+    await expect(result).resolves.toBe(false);
     expect(listImportableSessions).not.toHaveBeenCalled();
-    expect(confirmDialog.current.value).toBeNull();
-    expect(events).toEqual([]);
   });
 
-  it('probes after server preference sync confirms the notice has not been dismissed', async () => {
+  it('becomes a candidate after server preference sync confirms the notice was not dismissed', async () => {
     uiPreferences.bind('http://127.0.0.1:58630');
     uiPreferencesStore().synced = false;
     const snapshot = deferred<{ revision: number; values: Record<string, unknown> }>();
     const getUiPreferences = vi.fn(() => snapshot.promise);
-    const events: CliSessionImportNoticeEvent[] = [];
-    const { listImportableSessions } = mountNotice({ events, overrides: { getUiPreferences } });
+    const { listImportableSessions, notice } = mountNotice({ overrides: { getUiPreferences } });
 
-    await flushMicrotasks();
-    expect(listImportableSessions).not.toHaveBeenCalled();
-
+    const result = notice.evaluate();
     snapshot.resolve({ revision: 1, values: {} });
     await uiPreferencesStore().refresh();
     await nextTick();
-    await vi.waitFor(() => expect(confirmDialog.current.value?.title).toBe(NOTICE_TITLE));
+
+    await expect(result).resolves.toBe(true);
     expect(listImportableSessions).toHaveBeenCalledTimes(1);
-    expect(events).toEqual(['shown']);
   });
 });

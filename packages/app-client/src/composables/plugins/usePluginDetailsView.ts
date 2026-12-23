@@ -1,0 +1,180 @@
+import { computed, ref, watch, type Ref } from 'vue';
+import { useKimiI18n } from '@moonshot-ai/app-i18n';
+import type { AppPluginCapabilities } from '@moonshot-ai/app-core/api';
+import {
+  isCapabilityRepairNeeded,
+  isKimiCuPermissionMissing,
+  isMembershipCreditPlugin,
+  isWebBridgeExtensionDisconnected,
+  pluginUsesInstalledCapabilities,
+  type PluginViewModel,
+  type usePlugins,
+} from './usePlugins';
+import type { McpAuthorizationTarget, useMcpAuthorization } from '../mcp/useMcpAuthorization';
+import { notifyMcpAuthOutcome, useMcpAuthFlow } from '../mcp/useMcpAuthFlow';
+import { formatPluginVersion } from './pluginPresentation';
+import { pluginOriginOf, pluginTargetId, trackExtensionManageOAuthFinished } from './pluginsTelemetry';
+import type { PluginSourceView } from './usePluginDetails';
+
+export function usePluginDetailsView(options: {
+  row: Ref<PluginViewModel>;
+  sourceView: Ref<PluginSourceView>;
+  locale: Ref<string>;
+  plugins: Pick<ReturnType<typeof usePlugins>, 'loadPluginCapabilities'>;
+  authorization: ReturnType<typeof useMcpAuthorization>;
+  onOpenWebbridgeGuide: () => void;
+  onRequestCuPermissions: () => void;
+}) {
+  const { row, sourceView, locale, authorization } = options;
+  const { t } = useKimiI18n();
+
+  const originLabel = computed(() => {
+    if (sourceView.value === 'installed' && row.value.installedPlugin?.origin === 'custom') {
+      return t('settings.plugins.custom');
+    }
+    if (row.value.official) return t('settings.plugins.official');
+    if (row.value.catalogEntry !== undefined) return t('settings.plugins.curated');
+    if (row.value.installedPlugin?.origin === 'marketplace') {
+      return t('settings.plugins.marketplaceGroup');
+    }
+    return t('settings.plugins.custom');
+  });
+  const officialBadge = computed(() => originLabel.value === t('settings.plugins.official'));
+  const membershipPlugin = computed(() => isMembershipCreditPlugin(row.value));
+  const installedVersion = computed(() => row.value.installedPlugin?.version);
+  const catalogVersion = computed(() => row.value.catalogEntry?.version ?? row.value.capability?.version);
+  const broken = computed(() => row.value.installedPlugin?.state === 'error');
+  const repairNeeded = computed(() => isCapabilityRepairNeeded(row.value));
+  const updateVersionLabel = computed(() => {
+    if (
+      !broken.value &&
+      !repairNeeded.value &&
+      row.value.updateAvailable &&
+      installedVersion.value &&
+      catalogVersion.value &&
+      installedVersion.value !== catalogVersion.value
+    ) {
+      return t('plugins.updateToVersion', { version: formatPluginVersion(catalogVersion.value) });
+    }
+    return '';
+  });
+  const currentVersionLabel = computed(() => {
+    const current = installedVersion.value ?? catalogVersion.value;
+    return current ? formatPluginVersion(current) : '';
+  });
+  const hasTagline = computed(() => Boolean(row.value.shortDescription && row.value.shortDescription !== '-'));
+  const localPath = computed(() => {
+    const plugin = row.value.installedPlugin;
+    if (plugin?.origin !== 'custom' || plugin.source !== 'local-path' || !plugin.originalSource) return '';
+    return plugin.originalSource.replace(/^(?:\/Users\/|\/home\/|[A-Za-z]:\\Users\\)[^/\\]+(?=[/\\]|$)/, '~');
+  });
+  const webBridgeDisconnected = computed(() => isWebBridgeExtensionDisconnected(row.value));
+  const cuPermissionMissing = computed(() => isKimiCuPermissionMissing(row.value));
+  const needsConfig = computed(() => webBridgeDisconnected.value || cuPermissionMissing.value);
+  const showPendingConfig = computed(() => needsConfig.value || repairNeeded.value);
+
+  function onConfigure(): void {
+    if (webBridgeDisconnected.value) {
+      options.onOpenWebbridgeGuide();
+      return;
+    }
+    options.onRequestCuPermissions();
+  }
+
+  const capabilities = ref<AppPluginCapabilities>();
+  const capabilitiesLoading = ref(false);
+  const capabilitiesError = ref<string>();
+  let capabilitiesGeneration = 0;
+  const capabilitiesKey = computed(() =>
+    [
+      row.value.id,
+      row.value.installedPlugin?.id ?? '',
+      row.value.installedPlugin?.version ?? '',
+      row.value.catalogEntry?.version ?? '',
+      sourceView.value,
+      locale.value,
+    ].join(':'),
+  );
+
+  async function loadCapabilities(): Promise<void> {
+    const generation = ++capabilitiesGeneration;
+    capabilitiesLoading.value = true;
+    capabilitiesError.value = undefined;
+    capabilities.value = undefined;
+    try {
+      const result = await options.plugins.loadPluginCapabilities(row.value, sourceView.value);
+      if (generation === capabilitiesGeneration) capabilities.value = result;
+    } catch (error) {
+      if (generation !== capabilitiesGeneration) return;
+      capabilitiesError.value = error instanceof Error ? error.message : String(error);
+    } finally {
+      if (generation === capabilitiesGeneration) capabilitiesLoading.value = false;
+    }
+  }
+
+  watch(capabilitiesKey, loadCapabilities, { immediate: true });
+
+  const pluginId = computed(() =>
+    pluginUsesInstalledCapabilities(row.value, sourceView.value)
+      ? row.value.installedPlugin!.id
+      : undefined,
+  );
+  const authorizationRefreshError = ref<string>();
+  const authorizationError = computed(() =>
+    authorizationRefreshError.value ??
+    (pluginId.value === undefined ? undefined : authorization.states[pluginId.value]?.discoveryError),
+  );
+
+  async function refreshAuthorizationStatuses(): Promise<void> {
+    authorizationRefreshError.value = undefined;
+    if (pluginId.value === undefined) return;
+    try {
+      await authorization.refresh(pluginId.value);
+    } catch (error) {
+      authorizationRefreshError.value = error instanceof Error ? error.message : String(error);
+    }
+  }
+
+  watch([pluginId, () => row.value.installedPlugin?.version], () => {
+    void refreshAuthorizationStatuses();
+  }, { immediate: true });
+
+  const authFlow = useMcpAuthFlow({
+    authorization,
+    onSettled: ({ target, outcome, error }) => {
+      trackExtensionManageOAuthFinished({
+        objectType: 'plugin',
+        entry: 'detail_button',
+        targetId: pluginTargetId(row.value),
+        origin: pluginOriginOf(row.value),
+        outcome,
+      });
+      notifyMcpAuthOutcome(t, outcome, 'name' in target ? target.name : target.serverName, error);
+    },
+  });
+
+  return {
+    originLabel,
+    officialBadge,
+    membershipPlugin,
+    updateVersionLabel,
+    currentVersionLabel,
+    hasTagline,
+    localPath,
+    cuPermissionMissing,
+    needsConfig,
+    showPendingConfig,
+    onConfigure,
+    capabilities,
+    capabilitiesLoading,
+    capabilitiesError,
+    loadCapabilities,
+    pluginId,
+    authorizationStates: authorization.states,
+    authorizationError,
+    refreshAuthorizationStatuses,
+    onAuthorize: (target: McpAuthorizationTarget) => authFlow.start(target),
+    onCancelAuthorization: (runtimeName: string) => void authFlow.cancel(runtimeName),
+    onResetAuthorization: (target: McpAuthorizationTarget) => authFlow.resetWithToast(target),
+  };
+}

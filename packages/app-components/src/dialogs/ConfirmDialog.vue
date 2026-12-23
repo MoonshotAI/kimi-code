@@ -1,13 +1,15 @@
 <script setup lang="ts">
-import { onBeforeUnmount } from 'vue';
+import { onBeforeUnmount, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Checkbox, Dialog, Icon, Spinner } from '@moonshot-ai/app-ui';
+import type { ConfirmMessageBlock } from '@moonshot-ai/app-client/composables';
 import type { ConfirmDialogCancelSource, ConfirmDialogRow } from './confirmDialogRow';
 
 const props = withDefaults(defineProps<{
   open: boolean;
   title: string;
   message?: string;
+  blocks?: readonly ConfirmMessageBlock[];
   rows?: readonly ConfirmDialogRow[];
   confirmLabel?: string;
   cancelLabel?: string;
@@ -33,6 +35,7 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
+const dialogRef = ref<InstanceType<typeof Dialog> | null>(null);
 
 function cancel(source: ConfirmDialogCancelSource): void {
   if (props.loading) return;
@@ -41,7 +44,8 @@ function cancel(source: ConfirmDialogCancelSource): void {
 }
 
 function onKeydown(event: KeyboardEvent): void {
-  if (event.key !== 'Enter' || !props.open || props.loading) return;
+  if (event.key !== 'Enter' || !props.open || props.loading || event.defaultPrevented) return;
+  if (dialogRef.value?.isTop === false) return;
   const target = event.target as HTMLElement | null;
   if (
     target instanceof HTMLButtonElement ||
@@ -67,6 +71,7 @@ onBeforeUnmount(() => {
 
 <template>
   <Dialog
+    ref="dialogRef"
     :open="open"
     :title="title"
     :size="size"
@@ -84,6 +89,19 @@ onBeforeUnmount(() => {
       </div>
     </template>
     <p v-if="message" class="confirm-dialog__message">{{ message }}</p>
+    <div v-if="blocks && blocks.length > 0" class="confirm-dialog__blocks">
+      <template v-for="(block, index) in blocks" :key="index">
+        <p v-if="block.type === 'text' && block.text" class="confirm-dialog__message">{{ block.text }}</p>
+        <div v-else-if="block.type === 'list' && block.items.length > 0" class="confirm-dialog__list-group">
+          <ul class="confirm-dialog__list">
+            <li v-for="(item, itemIndex) in block.items" :key="itemIndex" class="confirm-dialog__list-item">
+              {{ item }}
+            </li>
+          </ul>
+          <p v-if="block.more" class="confirm-dialog__list-more">{{ block.more }}</p>
+        </div>
+      </template>
+    </div>
     <div v-if="rows && rows.length > 0" class="confirm-dialog__rows">
       <template v-for="(row, index) in rows" :key="row.key ?? index">
         <div class="confirm-dialog__row" :class="`confirm-dialog__row--${row.tone ?? 'muted'}`">
@@ -144,12 +162,40 @@ onBeforeUnmount(() => {
   line-height: var(--leading-normal);
   color: var(--color-text-muted);
 }
+.confirm-dialog__message + .confirm-dialog__blocks { margin-top: var(--space-2); }
+.confirm-dialog__blocks > .confirm-dialog__message + .confirm-dialog__list-group { margin-top: var(--space-1-5); }
+.confirm-dialog__blocks > .confirm-dialog__list-group + .confirm-dialog__message,
+.confirm-dialog__blocks > .confirm-dialog__message + .confirm-dialog__message,
+.confirm-dialog__blocks > .confirm-dialog__list-group + .confirm-dialog__list-group { margin-top: var(--space-3); }
+.confirm-dialog__list {
+  margin: 0;
+  padding: 0 0 0 var(--space-5);
+  list-style: disc outside;
+  font-size: var(--text-base);
+  line-height: var(--leading-normal);
+  color: var(--color-text-muted);
+}
+.confirm-dialog__list-item {
+  list-style-type: inherit;
+  overflow-wrap: anywhere;
+}
+.confirm-dialog__list-item + .confirm-dialog__list-item {
+  margin-top: var(--space-1);
+}
+.confirm-dialog__list-more {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-5);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+  color: var(--color-text-faint);
+}
 .confirm-dialog__rows {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
 }
-.confirm-dialog__message + .confirm-dialog__rows { margin-top: var(--space-3); }
+.confirm-dialog__message + .confirm-dialog__rows,
+.confirm-dialog__blocks + .confirm-dialog__rows { margin-top: var(--space-3); }
 .confirm-dialog__row {
   display: flex;
   align-items: flex-start;

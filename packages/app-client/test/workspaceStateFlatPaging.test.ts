@@ -103,12 +103,11 @@ function createState({ pooledIds = [], pages, seeded = true }: SetupOptions) {
   workspacesStore().workspaces = [
     { id: 'ws1', root: '/repo/ws1', name: 'ws1', sessionCount: 0 },
   ];
-  const rawState = { sessions: [], activeSessionId: undefined };
   return {
     listSessions,
     pushOperationFailureMock,
     listStore,
-    ws: createWorkspaceRig(rawState as never, {} as never),
+    ws: createWorkspaceRig({} as never),
   };
 }
 

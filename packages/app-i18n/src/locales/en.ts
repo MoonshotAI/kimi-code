@@ -45,6 +45,7 @@ import worktreeSession from './en/worktreeSession';
 import worktreeManage from './en/worktreeManage';
 import inspector from './en/inspector';
 import cliSessionImport from './en/cliSessionImport';
+import plugins from './en/plugins';
 
 export default {
   common,
@@ -94,4 +95,5 @@ export default {
   worktreeManage,
   inspector,
   cliSessionImport,
+  plugins,
 };

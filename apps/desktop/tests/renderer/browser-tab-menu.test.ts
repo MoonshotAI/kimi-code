@@ -3,7 +3,7 @@ import { browserTabMenuItems } from '../../src/renderer/lib/browserTabMenu';
 import zh from '../../../../packages/app-i18n/src/locales/zh/browser';
 import en from '../../../../packages/app-i18n/src/locales/en/browser';
 
-it.each([zh, en])('provides the requested actions in order with icons and localized labels', locale => {
+it.each([{ lang: 'zh', locale: zh }, { lang: 'en', locale: en }])('provides the requested actions in order with icons and $lang labels', ({ locale }) => {
   const t = (key: string) => key.split('.').slice(1).reduce((value: any, part) => value[part], locale) as string;
   const items = browserTabMenuItems(t, { canOpen: true, canFork: true, hasUrl: true, hasWebUrl: true, canCopyUrl: true, muted: false, index: 0, count: 2 });
   const actions = items.filter(item => item.kind === 'item');

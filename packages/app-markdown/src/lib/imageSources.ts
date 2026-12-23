@@ -2,6 +2,7 @@ export interface ImageSource {
   start: number;
   end: number;
   src: string;
+  html?: boolean;
 }
 
 function characterPositions(text: string, character: string): number[] {
@@ -131,7 +132,7 @@ export function imageSources(text: string): ImageSource[] {
       const end = text.indexOf('"', start);
       if (end === -1) break;
       if (end === start) continue;
-      htmlSources.push({ start, end, src: text.slice(start, end) });
+      htmlSources.push({ start, end, src: text.slice(start, end), html: true });
       tagEnd = Math.max(tagEnd, end);
       break;
     }
@@ -154,12 +155,12 @@ export function imageSources(text: string): ImageSource[] {
   return merged;
 }
 
-export function rewriteImageSources(text: string, sources: readonly ImageSource[], resolve: (src: string) => string | null): string {
+export function rewriteImageSources(text: string, sources: readonly ImageSource[], resolve: (src: string, index: number) => string | null): string {
   const parts: string[] = [];
   let cursor = 0;
-  for (const source of sources) {
+  for (const [index, source] of sources.entries()) {
     if (source.start < cursor) continue;
-    const next = resolve(source.src);
+    const next = resolve(source.src, index);
     if (next === null) continue;
     parts.push(text.slice(cursor, source.start), next);
     cursor = source.end;

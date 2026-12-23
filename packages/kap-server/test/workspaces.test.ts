@@ -18,9 +18,11 @@ import {
   IProjectInstanceManager,
   IProjectService,
   ISessionManager,
+  IAgentTaskOutputService,
   resumeSessionById,
 } from '@moonshot-ai/agent-core-v2';
 import { encodeWorkDirKey } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
+import { ToolExecutor } from '@moonshot-ai/core/tool/tool-executor';
 
 import { type RunningServer, startServer } from '../src/start';
 import { TEST_HOST_IDENTITY } from './helpers/hostIdentity';
@@ -824,15 +826,19 @@ describe('server-v2 /api/v1/workspaces', () => {
     const run = async (name: string, input: unknown) => {
       const tool = registry.resolve(name);
       expect(tool, name).toBeDefined();
-      const execution = await tool!.resolveExecution(input);
-      if (execution.isError === true) throw new Error(JSON.stringify(execution.output));
-      const result = await execution.execute({
-        turnId: 1,
-        toolCallId: `primary-${String(++toolCall)}`,
-        signal: new AbortController().signal,
+      if (tool === undefined) throw new Error(`missing tool: ${name}`);
+      const executor = new ToolExecutor([tool], {
+        outputStore: agent.accessor.get(IAgentTaskOutputService),
       });
-      expect(result.isError).not.toBe(true);
-      return JSON.stringify(result.output);
+      const result = await executor.execute(
+        { type: 'function', id: `primary-${String(++toolCall)}`, name, arguments: JSON.stringify(input) },
+        { origin: 'loop', turnId: 1 },
+      ).wait();
+      if (result.outcome.type !== 'success') throw new Error(JSON.stringify(result.outcome));
+      const output = result.content.every((part) => part.type === 'text')
+        ? result.content.map((part) => (part.type === 'text' ? part.text : '')).join('')
+        : result.content;
+      return JSON.stringify(output);
     };
     const manager = (server as RunningServer).core.accessor.get(IProjectInstanceManager);
     const lease = await manager.acquire({ workspaceId });

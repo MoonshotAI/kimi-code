@@ -8,6 +8,7 @@ import { reorderedPanelTabs } from '../lib/panelTabDrag';
 import { defaultPanelStorage, onPanelBtwDestroyed, onPanelContextDestroyed, onPanelWorkspaceDestroyed, panelContextsOfWorkspace, readPanelSnapshot, removeStoredBtwTab, writePanelSnapshot, type PanelStorage, type StoredPanelSnapshot } from '../panel/panelPersistence';
 
 import type { AppTask } from '@moonshot-ai/app-core/api';
+import type { MainView } from '@moonshot-ai/app-core/lib';
 import type { AgentMember, ChatTurn, ConversationProjector, ToolStatus, TurnFileChange } from '@moonshot-ai/app-core/client';
 import type { Translator } from '@moonshot-ai/app-core/contracts';
 import { createConversationProjector, toAgentMember } from '@moonshot-ai/app-core/client';
@@ -29,6 +30,10 @@ import {
   type TurnDiffTabPayload,
 } from '../panel/panelRegistry';
 import { clampPanelWidth, panelMaxWidth, useViewportWidth } from './useViewportWidth';
+import { filesStore } from '../stores/files';
+import { useFileDiffs } from './useFileDiffs';
+import { useWorkspaceFiles } from './useWorkspaceFiles';
+import { useWorkspaceViews } from './useWorkspaceViews';
 import type { LayoutMotion } from './useLayoutTransition';
 
 export interface PanelTabPresentation {
@@ -57,14 +62,11 @@ export interface PanelTabsClient {
   turns: Ref<ChatTurn[]>;
   activeAppTasks: Ref<AppTask[]>;
   activeSessionId: Ref<string | null>;
-  activeWorkspaceId: Ref<string | null>;
+  mainView?: Ref<MainView>;
   auxiliaryConversations: PanelTabsConversations;
   getFileUrl: (fileId: string) => string;
   getSessionMediaUrl: (sessionId: string, fileId: string) => string;
   findBashCommandForTask(task: AppTask): string | undefined;
-  loadGitStatus(sessionId: string, options?: { root?: string }): Promise<void>;
-  loadFileDiff(path: string, options?: { root?: string; preserveCurrent?: boolean }): Promise<void>;
-  clearFileDiff(): void;
   getDraftPromotion(): { workspaceId: string; sessionId: string } | null;
   agentRunningOf?(sessionId: string, agentId: string): boolean;
   watchTaskOutput?(sessionId: string, agentId: string, taskId: string): void;
@@ -115,6 +117,9 @@ export interface UsePanelTabsOptions {
 
 export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBrowserSuspended, browserPersistence, storage = defaultPanelStorage() }: UsePanelTabsOptions) {
   const { viewportWidth } = useViewportWidth();
+  const { activeWorkspaceId } = useWorkspaceViews();
+  const { loadGitStatus } = useWorkspaceFiles();
+  const { loadFileDiff } = useFileDiffs();
 
   const previewAreaWidth = computed(() =>
     Math.max(0, viewportWidth.value - sideWidth.value),
@@ -146,6 +151,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
   const activeTabId = ref<string | null>(null);
   const panelVisible = ref(false);
   const panelExpanded = ref(false);
+  const panelAllowed = computed(() => client.mainView?.value !== 'extensions');
 
   const conversationWidth = computed(() =>
     Math.max(0, previewAreaWidth.value - (panelVisible.value && !panelExpanded.value ? previewPanelWidth.value : 0)),
@@ -366,7 +372,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
   }
 
   function activateTab(id: string): void {
-    if (!panelTabs.value.some((tab) => tab.id === id)) return;
+    if (!panelAllowed.value || !panelTabs.value.some((tab) => tab.id === id)) return;
     activeTabId.value = id;
     panelVisible.value = true;
     panelInteractionVersion.value += 1;
@@ -591,7 +597,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
       client.closeSideChat(payload.agentId, payload.parentId);
     } else if (tab.type === 'diff') {
       resetDiffState();
-      client.clearFileDiff();
+      filesStore().clearFileDiff();
     }
     panelTabs.value = panelTabs.value.filter((candidate) => candidate.id !== id);
     if (activeTabId.value === id) {
@@ -644,17 +650,22 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
   }
 
   function showPanel(): void {
+    if (!panelAllowed.value) return;
     panelVisible.value = true;
     panelInteractionVersion.value += 1;
     syncAgentConversation();
   }
 
   function toggleExpanded(): void {
-    if (!panelCanExpand.value) return;
+    if (!panelAllowed.value || !panelCanExpand.value) return;
     panelExpanded.value = !panelExpanded.value;
     if (panelExpanded.value) panelVisible.value = true;
     panelInteractionVersion.value += 1;
   }
+
+  watch(panelAllowed, (allowed) => {
+    if (!allowed) hidePanel();
+  }, { immediate: true });
 
   function leaveChatView(): void {
     panelExpanded.value = false;
@@ -871,8 +882,8 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
   });
   watch(diffStatusTarget, (target) => {
     if (target === null) return;
-    if (target.root === undefined) void client.loadGitStatus(target.sessionId);
-    else void client.loadGitStatus(target.sessionId, { root: target.root });
+    if (target.root === undefined) void loadGitStatus(target.sessionId);
+    else void loadGitStatus(target.sessionId, { root: target.root });
   }, { immediate: true, flush: 'sync' });
 
   function resetDiffState(): void {
@@ -885,7 +896,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     const currentRoot = (existing?.payload as DiffTabPayload | undefined)?.root;
     if (!existing || currentRoot !== root) {
       resetDiffState();
-      if (existing) client.clearFileDiff();
+      if (existing) filesStore().clearFileDiff();
     }
     openTab('diff', root === undefined ? {} : { root } satisfies DiffTabPayload);
   }
@@ -898,8 +909,8 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
   async function selectDiffFile(path: string, root?: string): Promise<void> {
     detailDiffMode.value = 'detail';
     detailDiffPath.value = path;
-    if (root === undefined) await client.loadFileDiff(path);
-    else await client.loadFileDiff(path, { root });
+    if (root === undefined) await loadFileDiff(path);
+    else await loadFileDiff(path, { root });
   }
 
   function openTurnDiff(target: {
@@ -951,7 +962,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
 
   async function openSideChatTab(prompt?: string | PromptEnvelopeContent): Promise<{ sessionId: string | null; agentId: string | null; sent: boolean }> {
     const interactionAtCall = panelInteractionVersion.value;
-    const workspaceAtCall = client.activeWorkspaceId.value;
+    const workspaceAtCall = activeWorkspaceId.value;
     const present = (target: SideChatTarget, parentId: string): void => {
       const payload = {
         parentId,
@@ -961,9 +972,9 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
       if (panelInteractionVersion.value === interactionAtCall) openTab('btw', payload);
       else addTabInBackground('btw', payload);
     };
-    if (!client.activeSessionId.value && client.activeWorkspaceId.value) {
+    if (!client.activeSessionId.value && activeWorkspaceId.value) {
       const created = await client.startSessionAndOpenSideChat(
-        client.activeWorkspaceId.value,
+        activeWorkspaceId.value,
         prompt,
       );
       if (!created) return { sessionId: null, agentId: null, sent: false };
@@ -1225,12 +1236,12 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
         if (snap.activeIndex === index) restoredActiveId = tab.id;
       });
       if (panelTabs.value.length === 0) {
-        panelVisible.value = snap.tabs.length === 0 && snap.visible;
+        panelVisible.value = panelAllowed.value && snap.tabs.length === 0 && snap.visible;
         panelExpanded.value = panelVisible.value && snap.expanded;
         return;
       }
       activeTabId.value = restoredActiveId ?? panelTabs.value.at(-1)!.id;
-      panelVisible.value = snap.visible;
+      panelVisible.value = panelAllowed.value && snap.visible;
       panelExpanded.value = panelVisible.value && snap.expanded;
       syncAgentConversation();
     });
@@ -1239,11 +1250,11 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
   const DRAFT_CONTEXT_PREFIX = '__draft__:';
   const panelContextKey = computed(() => {
     const sessionId = client.activeSessionId.value;
-    return sessionId || panelDraftContextKey(client.activeWorkspaceId.value ?? 'none');
+    return sessionId || panelDraftContextKey(activeWorkspaceId.value ?? 'none');
   });
 
   let displayedContextKey = panelContextKey.value;
-  let displayedWorkspaceId = client.activeWorkspaceId.value;
+  let displayedWorkspaceId = activeWorkspaceId.value;
   watch(panelContextKey, (newKey, oldKey) => {
     withoutMotion(() => {
       const leavingId = oldKey.startsWith(DRAFT_CONTEXT_PREFIX) ? null : oldKey;
@@ -1281,12 +1292,12 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
         activeTabId.value = surviving.at(-1)!.id;
       }
       resetDiffState();
-      client.clearFileDiff();
+      filesStore().clearFileDiff();
       syncAgentConversation();
       destroyedContexts.delete(newKey);
       if (!promotion) restoreSnapshot(newKey);
       displayedContextKey = newKey;
-      displayedWorkspaceId = client.activeWorkspaceId.value;
+      displayedWorkspaceId = activeWorkspaceId.value;
     });
   });
 
@@ -1450,6 +1461,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     panelVisible,
     panelExpanded,
     panelCanExpand,
+    panelAllowed,
     panelMotion: readonly(panelMotion),
     withoutMotion,
     conversationWidth,

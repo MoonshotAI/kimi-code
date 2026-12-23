@@ -342,6 +342,143 @@ export class DaemonHttpClient {
     return this.request<T>('POST', path, body, undefined, opts);
   }
 
+  async postStream(
+    path: string,
+    body: unknown,
+    opts: DaemonRequestOptions & { onEvent: (data: unknown) => void },
+  ): Promise<void> {
+    const method = 'POST';
+    const url = buildRestUrl(this.opts.origin, path);
+    const timeoutMs = opts.timeoutMs ?? REQUEST_TIMEOUT_MS;
+    const callerSignal = opts.signal;
+    this.backgroundRequests.assertOpen();
+    const requestId = createRequestId();
+    const headers: Record<string, string> = {
+      'X-Request-Id': requestId,
+      Accept: 'application/x-ndjson, application/json',
+      'Content-Type': 'application/json; charset=utf-8',
+    };
+    this.addClientHeaders(headers);
+    const startedAt = Date.now();
+    this.tracer.restRequest?.({
+      method,
+      path,
+      url,
+      requestId,
+      headers: traceRequestHeaders(headers),
+      body: opts.sensitive ? undefined : body,
+    });
+
+    const response = await this.fetchJsonOrText(
+      method,
+      path,
+      url,
+      headers,
+      JSON.stringify(body),
+      opts,
+      requestId,
+      startedAt,
+    );
+
+    const isNdjson = response.headers.get('content-type')?.toLowerCase().includes('application/x-ndjson') === true;
+    if (!response.ok || !isNdjson || response.body === null) {
+      let envelope: WireEnvelope<unknown>;
+      try {
+        envelope = await response.json() as WireEnvelope<unknown>;
+      } catch (err) {
+        if (callerSignal?.aborted && err instanceof Error && err.name === 'AbortError') {
+          this.tracer.restAbort?.({ method, path, requestId, durationMs: Date.now() - startedAt });
+          throw err;
+        }
+        throw await this.responseParseError(response, err, {
+          method, path, url, requestId, startedAt, timeoutMs, sensitive: opts.sensitive,
+        });
+      }
+      this.handleResponseEnvelope(
+        response,
+        envelope,
+        { method, path, requestId, durationMs: Date.now() - startedAt },
+        opts.sensitive,
+      );
+      this.throwForErrorEnvelope(response, envelope, requestId, startedAt, opts.allowCodes);
+      opts.onEvent(envelope.data);
+      return;
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let lastCode = 0;
+    let lastMsg = '';
+    let completed = false;
+    const handleLine = (line: string): void => {
+      const trimmed = line.trim();
+      if (trimmed === '') return;
+      const envelope = JSON.parse(trimmed) as WireEnvelope<unknown>;
+      lastCode = envelope.code;
+      lastMsg = envelope.msg;
+      this.checkAuthRequired(response, envelope.code);
+      this.throwForErrorEnvelope(response, envelope, requestId, startedAt, opts.allowCodes);
+      opts.onEvent(envelope.data);
+    };
+
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) {
+          buffer += decoder.decode();
+          break;
+        }
+        buffer += decoder.decode(value, { stream: true });
+        let nl = buffer.indexOf('\n');
+        while (nl >= 0) {
+          const line = buffer.slice(0, nl);
+          buffer = buffer.slice(nl + 1);
+          handleLine(line);
+          nl = buffer.indexOf('\n');
+        }
+      }
+      if (buffer.length > 0) handleLine(buffer);
+      completed = true;
+      this.tracer.restResponse?.({
+        method,
+        path,
+        requestId,
+        status: response.status,
+        statusText: response.statusText,
+        headers: traceResponseHeaders(response.headers),
+        durationMs: Date.now() - startedAt,
+        code: lastCode,
+        msg: opts.sensitive ? '' : lastMsg,
+      });
+    } catch (err) {
+      if (callerSignal?.aborted && err instanceof Error && err.name === 'AbortError') {
+        this.tracer.restAbort?.({ method, path, requestId, durationMs: Date.now() - startedAt });
+        throw err;
+      }
+      if (err instanceof DaemonApiError) {
+        this.tracer.restResponse?.({
+          method,
+          path,
+          requestId,
+          status: response.status,
+          statusText: response.statusText,
+          headers: traceResponseHeaders(response.headers),
+          durationMs: Date.now() - startedAt,
+          code: err.code ?? 0,
+          msg: opts.sensitive ? '' : err.message,
+        });
+        throw err;
+      }
+      throw await this.responseParseError(response, err, {
+        method, path, url, requestId, startedAt, timeoutMs, sensitive: opts.sensitive,
+      });
+    } finally {
+      if (!completed) await reader.cancel().catch(() => {});
+      reader.releaseLock();
+    }
+  }
+
   async postWithDetails<T>(
     path: string,
     body?: unknown,
@@ -726,6 +863,68 @@ export class DaemonHttpClient {
     return (await this.requestEnvelope<T>(method, path, body, query, opts, format)).data;
   }
 
+  private async fetchJsonOrText(
+    method: string,
+    path: string,
+    url: string,
+    headers: Record<string, string>,
+    body: string | undefined,
+    opts: DaemonRequestOptions,
+    requestId: string,
+    startedAt: number,
+    queueMs?: number,
+  ): Promise<Response> {
+    const timeoutMs = opts.timeoutMs ?? REQUEST_TIMEOUT_MS;
+    const callerSignal = opts.signal;
+    try {
+      return await fetch(url, {
+        method,
+        headers,
+        body,
+        redirect: opts.sensitive ? 'error' : undefined,
+        signal: callerSignal !== undefined ? combinedSignal(timeoutMs, callerSignal) : timeoutSignal(timeoutMs),
+      });
+    } catch (err) {
+      if (callerSignal?.aborted && err instanceof Error && err.name === 'AbortError') {
+        this.tracer.restAbort?.({ method, path, requestId, durationMs: Date.now() - startedAt, queueMs });
+        throw err;
+      }
+      this.tracer.restFailure?.({ method, path, requestId, phase: 'fetch', durationMs: Date.now() - startedAt, queueMs, error: err });
+      throw new DaemonNetworkError({
+        message: `Network error calling ${method} ${path}`,
+        cause: err,
+        method,
+        path,
+        url,
+        requestId,
+        phase: 'fetch',
+        timeoutMs,
+        timestamp: Date.now(),
+        durationMs: Date.now() - startedAt,
+      });
+    }
+  }
+
+  private throwForErrorEnvelope(
+    response: Response,
+    envelope: WireEnvelope<unknown>,
+    requestId: string,
+    startedAt: number,
+    allowCodes: readonly number[] = [],
+  ): void {
+    if (envelope.code === 0 || allowCodes.includes(envelope.code)) return;
+    throw new DaemonApiError({
+      code: typeof envelope.code === 'number' ? envelope.code : response.status,
+      msg: typeof envelope.msg === 'string' && envelope.msg.length > 0
+        ? envelope.msg
+        : `HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ''}`,
+      requestId: envelope.request_id ?? requestId,
+      details: envelope.details,
+      timestamp: Date.now(),
+      durationMs: Date.now() - startedAt,
+    });
+  }
+
   private async requestEnvelope<T>(
     method: string,
     path: string,
@@ -766,34 +965,17 @@ export class DaemonHttpClient {
       const startedAt = Date.now();
       this.tracer.restRequest?.({ method, path, url, requestId, headers: traceRequestHeaders(headers), body: opts.sensitive || format === 'text' ? undefined : body, queueMs });
 
-      let response: Response;
-      try {
-        response = await fetch(url, {
-          method,
-          headers,
-          body: format === 'text' ? String(body) : body !== undefined ? JSON.stringify(body) : undefined,
-          redirect: opts.sensitive ? 'error' : undefined,
-          signal: callerSignal !== undefined ? combinedSignal(timeoutMs, callerSignal) : timeoutSignal(timeoutMs),
-        });
-      } catch (err) {
-        if (callerSignal?.aborted && err instanceof Error && err.name === 'AbortError') {
-          this.tracer.restAbort?.({ method, path, requestId, durationMs: Date.now() - startedAt, queueMs });
-          throw err;
-        }
-        this.tracer.restFailure?.({ method, path, requestId, phase: 'fetch', durationMs: Date.now() - startedAt, queueMs, error: err });
-        throw new DaemonNetworkError({
-          message: `Network error calling ${method} ${path}`,
-          cause: err,
-          method,
-          path,
-          url,
-          requestId,
-          phase: 'fetch',
-          timeoutMs,
-          timestamp: Date.now(),
-          durationMs: Date.now() - startedAt,
-        });
-      }
+      const response = await this.fetchJsonOrText(
+        method,
+        path,
+        url,
+        headers,
+        format === 'text' ? String(body) : body !== undefined ? JSON.stringify(body) : undefined,
+        opts,
+        requestId,
+        startedAt,
+        queueMs,
+      );
 
       let envelope: WireEnvelope<T>;
       const responseForDiagnostics = response.clone();
@@ -815,20 +997,7 @@ export class DaemonHttpClient {
       }
 
       this.handleResponseEnvelope(response, envelope, { method, path, requestId, durationMs: Date.now() - startedAt, queueMs }, opts.sensitive);
-
-      if (envelope.code !== 0 && !allowCodes.includes(envelope.code)) {
-        throw new DaemonApiError({
-          code: typeof envelope.code === 'number' ? envelope.code : response.status,
-          msg:
-            typeof envelope.msg === 'string' && envelope.msg.length > 0
-              ? envelope.msg
-              : `HTTP ${response.status}${response.statusText ? ` ${response.statusText}` : ''}`,
-          requestId: envelope.request_id ?? requestId,
-          details: envelope.details,
-          timestamp: Date.now(),
-          durationMs: Date.now() - startedAt,
-        });
-      }
+      this.throwForErrorEnvelope(response, envelope, requestId, startedAt, allowCodes);
 
       return { data: envelope.data as T, details: envelope.details };
     } finally {

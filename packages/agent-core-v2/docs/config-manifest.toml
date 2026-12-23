@@ -8,9 +8,11 @@
 # commented "# field: type" lines describe the remaining schema fields.
 # Values resolve as: default -> config.toml -> env overlay -> memory.
 
-# Index (34 sections · 2 overlay(s))
-#   background               src/agent/task/configSection.ts
+# Index (37 sections · 2 overlay(s))
+#   autoReview               src/features/autoReview/configSection.ts
+#   background               src/features/task/agent/configSection.ts
 #   builtinProductSkills     src/features/skill/catalog/configSection.ts
+#   cloudInstructions        src/app/modelSystemPrompt/configSection.ts
 #   cron                     src/features/cron/configSection.ts
 #   database                 src/persistence/configSection.ts
 #   defaultPermissionMode    src/agent/permissionMode/configSection.ts
@@ -24,19 +26,20 @@
 #   identity                 src/app/agentIdentity/configSection.ts
 #   image                    src/agent/media/configSection.ts
 #   loopControl              src/agent/loop/configSection.ts
-#   mcp                      src/app/mcpConfig/configSection.ts
+#   mcp                      src/features/mcp/app/mcpConfig/configSection.ts
 #   mergeAllAvailableSkills  src/features/skill/catalog/configSection.ts
 #   modelCatalog             src/features/providerCatalog/config/configSection.ts
 #   models                   src/features/providerCatalog/config/configSection.ts
 #   permission               src/agent/permissionRules/configSection.ts
+#   providerRegistries       src/features/providerCatalog/config/configSection.ts
 #   providers                src/features/providerCatalog/config/configSection.ts
 #   read                     src/agent/tools/os/read/configSection.ts
-#   secondaryModel           src/session/subagent/configSection.ts
+#   secondaryModel           src/features/subagent/session/configSection.ts
 #   services                 src/features/web/config/configSection.ts
 #   skills                   src/features/skill/catalog/configSection.ts
-#   subagent                 src/session/subagent/configSection.ts
+#   subagent                 src/features/subagent/session/configSection.ts
 #   swarm                    src/features/swarm/configSection.ts
-#   task                     src/agent/task/configSection.ts
+#   task                     src/features/task/agent/configSection.ts
 #   thinking                 src/features/providerCatalog/config/configSection.ts
 #   tokenCounting            src/features/tokenCounting/agent/configSection.ts
 #   tools                    src/agent/toolPolicy/configSection.ts
@@ -47,8 +50,19 @@
 #   (overlay) servicesCredentialEnvOverlay  src/features/web/config/configSection.ts
 
 # ##########################################################################
+# autoReview (config.toml: auto_review)
+#   owner: src/features/autoReview/configSection.ts
+#   scope: core
+# ##########################################################################
+
+[auto_review]
+# model: string
+# effort: string
+# timeout_ms: integer
+
+# ##########################################################################
 # background
-#   owner: src/agent/task/configSection.ts
+#   owner: src/features/task/agent/configSection.ts
 #   scope: core
 #   hooks: stripEnv
 #   env:
@@ -78,6 +92,14 @@
 # ##########################################################################
 
 builtin_product_skills = true
+
+# ##########################################################################
+# cloudInstructions (config.toml: cloud_instructions)
+#   owner: src/app/modelSystemPrompt/configSection.ts
+#   scope: core
+# ##########################################################################
+
+cloud_instructions = true
 
 # ##########################################################################
 # cron
@@ -236,6 +258,7 @@ extra_skill_dirs = []
 #   env:
 #     max_steps_per_turn <- KIMI_LOOP_MAX_STEPS_PER_TURN (custom parse)
 #     max_attempts_per_step <- KIMI_LOOP_MAX_ATTEMPTS_PER_STEP (custom parse; deprecated fallback KIMI_LOOP_MAX_RETRIES_PER_STEP)
+#     compaction_trigger_ratio <- KIMI_LOOP_COMPACTION_TRIGGER_RATIO (custom parse)
 # ##########################################################################
 
 [loop_control]
@@ -248,7 +271,7 @@ extra_skill_dirs = []
 
 # ##########################################################################
 # mcp
-#   owner: src/app/mcpConfig/configSection.ts
+#   owner: src/features/mcp/app/mcpConfig/configSection.ts
 #   scope: core
 #   hooks: stripEnv
 #   env:
@@ -355,6 +378,22 @@ merge_all_available_skills = true
 # dangerous_command_guard: boolean
 
 # ##########################################################################
+# providerRegistries (config.toml: provider_registries)
+#   owner: src/features/providerCatalog/config/configSection.ts
+#   scope: core
+#   hooks: custom fromToml · custom toToml
+# ##########################################################################
+
+[provider_registries]
+
+# one [provider_registries."<name>"] table per entry:
+# [provider_registries."<name>"]
+  # url: string
+  # api_key: string
+  # api_key_env: string
+  # exclude: string[]
+
+# ##########################################################################
 # providers
 #   owner: src/features/providerCatalog/config/configSection.ts
 #   scope: core
@@ -384,7 +423,7 @@ merge_all_available_skills = true
     # key: string
     # oauth_host: string
   # env: record<string, string>
-  # source: record<string, any>
+  # registry: string
 
 # ##########################################################################
 # read
@@ -398,15 +437,16 @@ merge_all_available_skills = true
 
 # ##########################################################################
 # secondaryModel (config.toml: secondary_model)
-#   owner: src/session/subagent/configSection.ts
+#   owner: src/features/subagent/session/configSection.ts
 #   scope: core
+#   hooks: custom merge · custom fromToml · custom toToml
 # ##########################################################################
 
 [secondary_model]
-# default_model: string
-# models: record<string, string>
-# model: string
-# default_effort: string
+# models: record<string, string | object>
+# follow_main: boolean
+# providers: string[]
+# rule: string
 
 # ##########################################################################
 # services
@@ -454,7 +494,7 @@ merge_all_available_skills = true
 
 # ##########################################################################
 # subagent
-#   owner: src/session/subagent/configSection.ts
+#   owner: src/features/subagent/session/configSection.ts
 #   scope: core
 #   hooks: stripEnv
 #   env:
@@ -478,7 +518,7 @@ timeout_ms = 7200000
 
 # ##########################################################################
 # task
-#   owner: src/agent/task/configSection.ts
+#   owner: src/features/task/agent/configSection.ts
 #   scope: core
 #   hooks: stripEnv
 #   env:
@@ -529,6 +569,9 @@ strategy = "measured+estimated"
 # tools
 #   owner: src/agent/toolPolicy/configSection.ts
 #   scope: core
+#   hooks: stripEnv
+#   env:
+#     disabled <- KIMI_CODE_TOOLS_DISABLED (custom parse)
 # ##########################################################################
 
 [tools]

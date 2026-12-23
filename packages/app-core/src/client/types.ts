@@ -152,14 +152,15 @@ export interface DiffViewLine {
   newNo?: number;
 }
 
-export type ApprovalBlock =
+export type ApprovalBlock = (
   | { kind: 'diff'; path: string; diff: DiffViewLine[] }
   | { kind: 'shell'; command: string; cwd?: string; danger?: string }
   | { kind: 'file'; path: string; content: string; language?: string }
   | { kind: 'fileop'; op: string; path: string; detail?: string; tool?: string }
   | { kind: 'url'; method?: string; url: string }
   | { kind: 'search'; query: string; scope?: string }
-  | { kind: 'invocation'; kind2: string; name: string; description?: string }
+  | { kind: 'invocation'; target: 'skill' | 'agent'; name: string; description?: string }
+  | { kind: 'goal'; objective: string; completionCriterion?: string }
   | { kind: 'todo'; items: { title: string; status: string }[] }
   | {
       kind: 'plan_review';
@@ -168,7 +169,14 @@ export type ApprovalBlock =
       options?: { label: string; description?: string }[];
     }
   | { kind: 'browser'; input: Record<string, unknown> }
-  | { kind: 'generic'; summary: string };
+  | { kind: 'generic'; summary: string }
+) & {
+  review?: {
+    outcome: 'escalated' | 'failed';
+    risk?: 'low' | 'medium' | 'high';
+    reason: string;
+  };
+};
 
 export interface TurnCompactionError {
   code: string;
@@ -332,8 +340,7 @@ export interface QueuedPromptView {
   attachmentCount: number;
   attachments?: TurnAttachment[];
   editText?: string;
-  kind?: 'prompt' | 'compact';
-  instruction?: string;
+  editable?: boolean;
 }
 
 export interface UIQuestion {
