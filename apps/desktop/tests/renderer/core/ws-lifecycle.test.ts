@@ -258,10 +258,11 @@ describe('DaemonEventSocket connection errors and resume', () => {
     ws.onclose?.({ code: 1006, reason: '', wasClean: false });
   }
 
-  function connectWithErrors(): { socket: DaemonEventSocket; errors: unknown[][] } {
+  function connectWithErrors(tracer?: ConstructorParameters<typeof DaemonEventSocket>[0]['tracer']): { socket: DaemonEventSocket; errors: unknown[][] } {
     const errors: unknown[][] = [];
     const socket = new DaemonEventSocket({
       wsUrl: WS_URL,
+      tracer,
       handlers: { ...makeHandlers(), onError: (...args) => errors.push(args) },
     });
     socket.connect();
@@ -305,12 +306,14 @@ describe('DaemonEventSocket connection errors and resume', () => {
   });
 
   it('reports a damaged message and keeps the connection for the next one', () => {
-    const { socket, errors } = connectWithErrors();
+    const wsEvent = vi.fn();
+    const { socket, errors } = connectWithErrors({ wsEvent });
     const ws = FakeWebSocket.instances[0]!;
     ws.onmessage?.({ data: '{"type":' });
     expect(errors).toEqual([[0, expect.stringMatching(/^Failed to parse WS frame: SyntaxError/), false]]);
     ws.emitMessage({ type: 'turns', turns: [], has_more: false });
     expect(errors.at(-1)).toEqual([0, 'Invalid turns frame', false]);
+    expect(wsEvent).toHaveBeenCalledWith(expect.objectContaining({ event: 'parse-error', detail: { error: expect.stringMatching(/^SyntaxError/) } }));
     ws.emitMessage({ type: 'ping' });
     expect(ws.sent.map((raw) => JSON.parse(raw) as unknown)).toContainEqual({ type: 'pong' });
     expect(FakeWebSocket.instances).toHaveLength(1);
@@ -754,6 +757,21 @@ describe('DaemonEventSocket plugin commands', () => {
 
   afterEach(() => {
     globalThis.WebSocket = originalWebSocket;
+  });
+
+  it('tells plugin pages to register again on every new connection, also when they join late, and lets them leave', () => {
+    const socket = new DaemonEventSocket({ wsUrl: WS_URL, handlers: makeHandlers() });
+    const onReconnected = vi.fn();
+    const pages = { onReconnected } as unknown as Parameters<typeof socket.setPluginBridgeHandlers>[0];
+    socket.connect();
+    socket.setPluginBridgeHandlers(pages);
+    expect(onReconnected).not.toHaveBeenCalled();
+    FakeWebSocket.instances[0]!.open();
+    expect(onReconnected).toHaveBeenCalledTimes(1);
+    socket.setPluginBridgeHandlers(null);
+    socket.setPluginBridgeHandlers(pages);
+    expect(onReconnected).toHaveBeenCalledTimes(2);
+    socket.close();
   });
 
   it('answers each command with its own reply and fails the ones a lost connection leaves open', async () => {

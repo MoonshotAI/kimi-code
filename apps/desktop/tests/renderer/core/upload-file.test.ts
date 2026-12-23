@@ -73,6 +73,37 @@ function stubXhr(response: unknown, progress: Array<{ loaded: number; total: num
 }
 
 describe('uploadFile transport', () => {
+  it('records why an upload failed for the diagnostics the user can send', async () => {
+    const restFailure = vi.fn();
+    const api = new DaemonKimiWebApi({ origin: 'http://test.local', identity, tracer: { restFailure } });
+    const upload = async (fail: (xhr: FakeXhr) => void) => {
+      stubXhr({});
+      vi.stubGlobal('XMLHttpRequest', class extends FakeXhr {
+        override send(): void {
+          this.sent = true;
+        }
+      });
+      const result = api.uploadFile({ file: new Blob(['x']), name: 'a.png', onProgress: () => {} });
+      const xhr = await vi.waitFor(() => {
+        expect(FakeXhr.instances[0]?.sent).toBe(true);
+        return FakeXhr.instances[0]!;
+      });
+      fail(xhr);
+      await expect(result).rejects.toBeInstanceOf(DaemonNetworkError);
+    };
+    await upload((xhr) => xhr.onerror?.());
+    await upload((xhr) => xhr.ontimeout?.());
+    await upload((xhr) => {
+      xhr.responseText = '<html>';
+      xhr.onload?.();
+    });
+    expect(restFailure.mock.calls.map(([failure]) => failure)).toEqual([
+      expect.objectContaining({ method: 'POST', path: '/files', phase: 'fetch', error: 'OK' }),
+      expect.objectContaining({ method: 'POST', path: '/files', phase: 'fetch', error: 'timeout' }),
+      expect.objectContaining({ method: 'POST', path: '/files', phase: 'parse', status: 200, bodyPreview: '<html>', error: expect.any(SyntaxError) }),
+    ]);
+  });
+
   it('with a progress consumer: takes the XHR path and forwards byte progress', async () => {
     stubXhr(
       { code: 0, msg: '', data: { id: 'f_1', name: 'a.png', media_type: 'image/png', size: 100 }, request_id: 'req_t' },

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { computed, effectScope, nextTick, ref } from 'vue';
 
 import {
@@ -343,7 +343,11 @@ describe('createTraySessionSelector', () => {
 });
 
 describe('tray menu of the desktop app', () => {
-  const scope = effectScope();
+  let scope = effectScope();
+
+  beforeEach(() => {
+    scope = effectScope();
+  });
 
   afterEach(() => {
     scope.stop();
@@ -360,7 +364,7 @@ describe('tray menu of the desktop app', () => {
     const setLocale = vi.fn();
     vi.stubGlobal('window', { kimiDesktop: { setTrayAttention, setLocale, onTraySelectSession: (run: typeof pick) => { pick = run; return () => {}; } } });
     initClientApi(createFakeKimiWebApi());
-    showOnlyWorkspace('ws');
+    showOnlyWorkspace('ws', { name: 'acme-app' });
     sessionsStore().setSessions([
       appSession({ id: 'read', title: 'Read', workspaceId: 'ws' }),
       appSession({ id: 'unread', title: 'Unread', workspaceId: 'ws' }),
@@ -385,7 +389,7 @@ describe('tray menu of the desktop app', () => {
     expect(setTrayAttention.mock.calls[0]![0]).toMatchObject({
       unread: 1,
       items: [{ sessionId: 'unread', title: 'Unread', unread: true }],
-      recentItems: [{ sessionId: 'read', title: 'Read' }],
+      recentItems: [{ sessionId: 'read', title: 'Read', workspaceName: 'acme-app' }],
     });
     pick('read');
     expect(selectSession).toHaveBeenLastCalledWith('read', { source: 'tray' });

@@ -16,6 +16,7 @@ afterEach(() => {
   cleanup();
   document.body.replaceChildren();
   vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -74,7 +75,7 @@ describe('the select control', () => {
     expect(changes).toEqual(['mono', 'inter', 'slab', 'inter', 'slab']);
     expect(textOf(trigger)).toBe('Slab');
 
-    await key('Enter');
+    for (const name of ['Enter', ' ', 'Enter']) expect((await key(name)).defaultPrevented).toBe(true);
     expect((await key('PageDown')).defaultPrevented).toBe(true);
     expect((await key('Escape')).defaultPrevented).toBe(true);
     expect(isOpen()).toBe(false);
@@ -166,6 +167,50 @@ describe('the select control', () => {
     expect(scroll(document.body, 'touchmove')).toBe(true);
     pointer(document.body, 'pointerup');
     expect(scroll(document.body, 'touchmove')).toBe(false);
+    press(trigger, 'Enter');
+    await settle();
+    expect(scroll(document.body)).toBe(true);
+    press(trigger, 'Escape');
+    await settle();
+    expect(scroll(document.body)).toBe(false);
+  });
+
+  it('offers the first available choice when nothing is chosen yet, and keeps the marked choice in sight', async () => {
+    const { trigger, changes, key } = mountSelect('');
+    const inSight = (name: string) => {
+      const list = screen.getByRole('listbox');
+      const top = screen.getAllByRole('option').indexOf(screen.getByRole('option', { name })) * 30;
+      return top >= list.scrollTop && top + 30 <= list.scrollTop + 60;
+    };
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(60);
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(30);
+    vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockImplementation(function offsetTop(this: HTMLElement) {
+      return screen.queryAllByRole('option').indexOf(this) * 30;
+    });
+    await key('Enter', 'Enter');
+    expect(changes).toEqual(['inter']);
+    expect((await key('End')).defaultPrevented).toBe(true);
+    await key('Enter');
+    expect((await key('ArrowUp')).defaultPrevented).toBe(true);
+    await key('Escape', 'Enter', 'End');
+    expect(inSight('Slab')).toBe(true);
+    await key('ArrowDown');
+    expect(inSight('Inter')).toBe(true);
+    await key('ArrowUp', 'Enter', 'Enter');
+    expect(changes).toEqual(['inter', 'slab']);
+    expect(inSight('Slab')).toBe(true);
+    trigger.blur();
+  });
+
+  it('stays open while the user is in another app and still has the focus in this one', async () => {
+    const { trigger, isOpen } = mountSelect();
+    trigger.focus();
+    trigger.click();
+    await settle();
+    trigger.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await settle();
+    expect(isOpen()).toBe(true);
   });
 
   it('stays closed when it is disabled', async () => {
@@ -250,6 +295,12 @@ describe('dragging a scrollbar', () => {
     pointer(window, 'pointermove', { y: 0, id: 3 });
     expect(list.scrollTop).toBe(300);
 
+    expect(pointer(thumb, 'pointerdown', { y: 0, id: 6 }).defaultPrevented).toBe(true);
+    pointer(window, 'pointercancel', { id: 6 });
+    expect(bar.thumbVisible.value).toBe(false);
+    pointer(window, 'pointermove', { y: 150, id: 6 });
+    expect(list.scrollTop).toBe(300);
+
     pointer(thumb, 'pointerdown', { y: 0, id: 5 });
     unmount();
     pointer(window, 'pointermove', { y: 75, id: 5 });
@@ -282,6 +333,15 @@ describe('a notice', () => {
     expect(textOf(toast)).not.toContain('/work/config.toml');
     vi.advanceTimersByTime(1000);
     expect(closed).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits for a reader who opened its details without a mouse', async () => {
+    vi.useFakeTimers();
+    const { closed, button } = mountToast({ title: 'Could not read the settings', duration: 1000, details });
+    button(msg('warnings.showDetails')).click();
+    await nextTick();
+    vi.advanceTimersByTime(5000);
+    expect(closed).not.toHaveBeenCalled();
   });
 
   it('copies everything it says and shows that it did for a moment', async () => {

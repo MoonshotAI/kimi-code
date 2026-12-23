@@ -815,6 +815,54 @@ describe('kimi.auth — enterprise workspaces and membership revocation', () => 
     expect(authStore().managedWorkspacesError).toBe('Workspace directory temporarily unavailable');
   });
 
+  it('drops the team name of the account when the user goes back to the personal workspace', async () => {
+    const entry = (key: string, name: string, current: boolean) => ({
+      key, kind: key === 'personal' ? 'personal' : 'business', name, current, disabled: false, switchable: true, roles: [],
+    });
+    let answer!: (result: ManagedUserInfoResult) => void;
+    const getUserInfo = vi.fn()
+      .mockResolvedValueOnce({ kind: 'ok', userInfo: { ...profile, workspaceName: 'Acme Studio' } })
+      .mockImplementationOnce(() => new Promise<ManagedUserInfoResult>((resolve) => { answer = resolve; }))
+      .mockResolvedValue({ kind: 'ok', userInfo: profile });
+    initClientApi(createFakeKimiWebApi({
+      getAuth: vi.fn().mockResolvedValue(AUTHENTICATED),
+      getUserInfo,
+      listManagedWorkspaces: vi.fn().mockResolvedValue({
+        kind: 'ok', workspaces: [entry('personal', 'Personal', false), entry('business:biz_42', 'Acme Studio', true)],
+      }),
+      switchManagedWorkspace: vi.fn().mockResolvedValue({ kind: 'ok', provider: 'managed:kimi-code', target: { kind: 'personal' } }),
+    } as never));
+
+    await authStore().checkAuth();
+    await flushUserInfo();
+    expect(authStore().managedUserInfo).toMatchObject({ workspaceName: 'Acme Studio' });
+    const switching = authStore().switchManagedWorkspace({ kind: 'personal' }, 'Personal');
+    await vi.waitFor(() => expect(getUserInfo).toHaveBeenCalledTimes(2));
+    expect(authStore().managedUserInfo).toEqual(profile);
+    answer({ kind: 'ok', userInfo: profile });
+    await expect(switching).resolves.toMatchObject({ ok: true });
+  });
+
+  it('knows the user is signed out right after signing out, and says so when signing out fails', async () => {
+    let signedIn = true;
+    const logout = vi.fn().mockRejectedValueOnce(new Error('offline')).mockImplementation(async () => {
+      signedIn = false;
+      return { loggedOut: true };
+    });
+    initClientApi(createFakeKimiWebApi({
+      getAuth: vi.fn().mockImplementation(async () => (signedIn ? AUTHENTICATED : ANONYMOUS)),
+      getUserInfo: vi.fn().mockResolvedValue({ kind: 'ok', userInfo: profile }),
+      logout,
+    } as never));
+    await authStore().checkAuth();
+    await flushUserInfo();
+
+    await authStore().logout();
+    expect(authStore().signedIn).toBe(true);
+    await authStore().logout();
+    expect(authStore()).toMatchObject({ authChecked: true, signedIn: false, managedUserInfo: null });
+  });
+
   it('resolves probeMembership as soon as getUserInfo finishes without waiting on a slow listManagedWorkspaces call', async () => {
     let resolveWorkspaces!: (value: ManagedWorkspacesResult) => void;
     initClientApi(createFakeKimiWebApi({

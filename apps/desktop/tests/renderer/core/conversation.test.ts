@@ -1521,6 +1521,22 @@ describe('user bubbles', () => {
     }
   });
 
+  it.each([
+    { name: 'a link before a picture', text: (link: string) => `${link} ![a](b.png)`, linked: true },
+    { name: 'a link after a picture', text: (link: string) => `![a](b.png) ${link}`, linked: true },
+    { name: 'a link inside a picture', text: (link: string) => `![${link}](b.png)`, linked: false },
+    { name: 'a link behind a picture inside a picture', text: (link: string) => `![a ![b](c.png) ${link}](d.png)`, linked: false },
+    { name: 'a link inside a picture whose text has an escaped bracket', text: (link: string) => `![a \\] ${link}](b.png)`, linked: false },
+    { name: 'a link inside what is no picture because its mark is escaped', text: (link: string) => `\\![a ${link}](b.png)`, linked: true },
+    { name: 'a link behind a picture without an address', text: (link: string) => `![a]${link}`, linked: true },
+    { name: 'a link behind a picture whose address never ends', text: (link: string) => `![a](b ${link}`, linked: true },
+    { name: 'a link whose closing bracket is escaped', text: (link: string) => link.replace(']', '\\]'), linked: false },
+  ])('takes $name for a mention of the file: $linked', ({ text, linked }) => {
+    const attachments = [{ kind: 'file', file_id: 'f1', name: 'f1', ordinal: 1 } as const];
+    const [bubble] = project([turn(0, [opener('p0', text('[x](kimi-code-composer://attachments/1)'), { attachments })])]);
+    expect(bubble?.attachments === undefined).toBe(linked);
+  });
+
   it('shows the attachments it can open and leaves out the rest', () => {
     const [user] = project([turn(0, [opener('p0', 'look', { attachments: [
       { kind: 'audio', file_id: 'f_voice', ordinal: 1 },

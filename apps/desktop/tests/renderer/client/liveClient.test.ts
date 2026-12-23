@@ -206,11 +206,21 @@ describe('what the open session is waiting for', () => {
       sessionId: 'waits',
       approval: { approvalId: 'a9', sessionId: 'waits', agentId: 'main', toolCallId: 'c9', toolName: 'Bash', action: 'run', display: null },
     }, { sessionId: 'waits' } as never);
+    show('waits', {
+      type: 'turns', has_more: false,
+      turns: [{
+        turn_id: 't9', ordinal: 0, turn_number: 1, kind: 'agent', status: 'running', started_at: AT, steps: [],
+        items: [{ type: 'tool_call', item_id: 'c9', status: 'running', stage: 'awaiting_approval', interaction_id: 'a9', name: 'Bash', created_at: AT, started_at: AT }],
+      }],
+    });
     respondApproval.mockRejectedValueOnce(refusal(50001, 'disk full'));
     await answer('a9', { decision: 'approved', scope: 'session' });
     expect(client.pendingApprovals.value.map((approval) => approval.approvalId)).toEqual(['a9']);
+    events.onConnectionChange(true);
+    expect(client.getSessionExecutionState('waits')).toEqual({ turnId: 't9', status: 'paused' });
     respondApproval.mockResolvedValueOnce({ outcome: 'rejected', endedAt: AT });
     await answer('a9', { decision: 'rejected', feedback: 'use pnpm' });
+    expect(client.getSessionExecutionState('waits')).toEqual({ turnId: 't9', status: 'paused', resolving: true });
     expect(client.pendingApprovals.value).toEqual([]);
     expect(respondApproval).toHaveBeenLastCalledWith('waits', 'a9', {
       decision: 'rejected', scope: undefined, feedback: 'use pnpm', selectedLabel: undefined,

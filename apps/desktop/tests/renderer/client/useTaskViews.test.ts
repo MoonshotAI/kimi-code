@@ -123,6 +123,12 @@ describe('useTaskViews', () => {
     ]);
   });
 
+  it('lists running subagents before the conversation that started them has been read', () => {
+    sessionsStore().setActiveSessionId(SID);
+    tasksStore().upsertTask(SID, 'main', subagent('early', { parentToolCallId: 'call-one' }));
+    expect(useTaskViews().tasks.value).toMatchObject([{ id: 'early', name: 'early', state: 'run', meta: undefined }]);
+  });
+
   it('numbers background subagents in the order they started and keeps the number for later ones', () => {
     vi.useFakeTimers({ now: new Date('2026-01-01T00:02:05.000Z') });
     sessionsStore().setActiveSessionId(SID);

@@ -102,6 +102,8 @@ describe('the files of a project', () => {
 
     const found = await api.searchFiles(workspace!.id, { query: 'app', limit: 1 });
     expect(found.items).toMatchObject([{ path: 'src/app.ts', name: 'app.ts', kind: 'file', matchPositions: expect.any(Array) }]);
+    expect((await api.searchFiles(workspace!.id, { query: 's' })).items.length).toBeGreaterThan(1);
+    expect((await api.searchFiles(workspace!.id, { query: 's', limit: 1 })).items).toHaveLength(1);
   });
 });
 
@@ -423,6 +425,7 @@ describe('a plugin with its own pages', () => {
     expect(await api.pluginNetFetch('board-tools', {
       url: `${site.origin}/cards`, method: 'POST', headers: { 'content-type': 'text/plain' }, body: 'new card', timeoutMs: 2_000, redirect: 'manual',
     })).toMatchObject({ status: 201, statusText: 'Created', bodyText: 'new card', headers: { 'x-method': 'POST' } });
+    expect(await api.pluginNetFetch('board-tools', { url: `${site.origin}/cards` })).toMatchObject({ status: 201, headers: { 'x-method': 'GET' } });
     await expect(api.pluginNetFetch('board-tools', { url: 'https://other.example.com/' })).rejects.toMatchObject({ code: expect.any(Number) });
 
     const branch = await projectFolder('merged-branch', { 'a.txt': 'a' });
@@ -465,6 +468,7 @@ describe('the live connection', () => {
       events: [] as AppEvent[], conversation: [] as string[], states: [] as AppAgentState[], usage: [] as AppAgentUsage[],
       goals: [] as (AppGoal | null)[], todos: [] as (readonly AppTodoItem[])[], queues: [] as string[][],
       taskLists: [] as (readonly SessionTask[])[], tasks: [] as SessionTask[], output: '', failures: [] as string[], connected: [] as boolean[],
+      agents: new Set<string>(),
     };
     const connection = api.connectEvents({
       onEvent: (event) => seen.events.push(event),
@@ -474,7 +478,10 @@ describe('the live connection', () => {
       onConversationFailed: (sessionId, code) => seen.failures.push(`${sessionId} ${code}`),
       onTaskList: (_sessionId, _agentId, tasks) => seen.taskLists.push(tasks),
       onTask: (_sessionId, _agentId, task) => seen.tasks.push(task),
-      onAgentState: (_sessionId, _agentId, state) => seen.states.push(state),
+      onAgentState: (sessionId, agentId, state) => {
+        seen.agents.add(`${sessionId} ${agentId}`);
+        seen.states.push(state);
+      },
       onAgentUsage: (_sessionId, _agentId, usage) => seen.usage.push(usage),
       onAgentGoal: (_sessionId, _agentId, goal) => seen.goals.push(goal),
       onAgentTodos: (_sessionId, _agentId, todos) => seen.todos.push(todos),
@@ -511,6 +518,9 @@ describe('the live connection', () => {
     expect(seen.queues.at(-1)).toEqual([]);
     await until(() => expect(seen.usage.at(-1)?.contextTokens).toBeGreaterThan(0));
     expect(seen.usage.at(-1)?.contextLimit).toBe(262144);
+    expect(seen.usage.filter((usage) => usage.contextTokens === undefined)).toEqual([]);
+    expect(seen.todos.filter((todos) => !Array.isArray(todos))).toEqual([]);
+    expect([...seen.agents]).toEqual([`${id} main`]);
     expect(seen.conversation.join('\n')).toContain('We sail at dawn.');
 
     await ask(other, 'Anyone there?');
@@ -534,6 +544,7 @@ describe('the live connection', () => {
     const { connection, seen } = connect();
     connection.subscribeConversation(id, 'main');
     await until(() => expect(seen.states).not.toEqual([]));
+    expect(seen.events).toContainEqual({ type: 'interactionsReset', sessionId: id });
     model.script(createGoal('Reach the harbor'), updateGoal('complete'), say('We are there.'));
     await kap.prompt(id, 'Reach the harbor');
     await until(() => expect(seen.events).toContainEqual(expect.objectContaining({ type: 'approvalRequested', sessionId: id })));
