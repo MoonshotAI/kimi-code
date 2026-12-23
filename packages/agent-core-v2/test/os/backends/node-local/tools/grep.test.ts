@@ -728,6 +728,17 @@ describe('GrepTool', () => {
     expect(result.output).toBe('src/a.ts');
   });
 
+  it('keeps the results when the listing of allowed files is cut short', async () => {
+    const tool = new GrepTool(createFakeKaos({
+      exec: async () => processWithOutput(nullRecord('/workspace/src/a.ts')),
+      listAllowedFiles: async () => processWithOutput('/workspace/other.ts\0/workspace/sr'),
+    }), workspace);
+
+    const result = await executeTool(tool, context({ pattern: 'hit', glob: '*.ts' }));
+
+    expect(result.output).toBe('src/a.ts');
+  });
+
   it('passes public ripgrep flags through argv', async () => {
     const exec = vi.fn().mockResolvedValue(processWithOutput('/workspace/src/a.ts\n'));
     const tool = new GrepTool(createFakeKaos({ exec }), workspace);

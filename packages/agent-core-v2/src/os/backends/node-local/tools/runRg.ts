@@ -104,9 +104,9 @@ export async function runRgOnce(
   try {
     const isTerminating = (): boolean => timedOut || aborted || killed;
     const [stdoutResult, stderrResult, code] = await Promise.all([
-      readStreamWithCap(proc.stdout, MAX_OUTPUT_BYTES, isTerminating, () => {
-        void killProc();
-      }, options?.onStdout),
+      options?.onStdout === undefined
+        ? readStreamWithCap(proc.stdout, MAX_OUTPUT_BYTES, isTerminating, () => void killProc())
+        : forwardStream(proc.stdout, options.onStdout, isTerminating, () => void killProc()),
       readStreamWithCap(proc.stderr, MAX_OUTPUT_BYTES, isTerminating),
       proc.wait(),
     ]);
@@ -171,7 +171,6 @@ async function readStreamWithCap(
   maxBytes: number,
   suppressPrematureClose?: () => boolean,
   onLimit?: () => void,
-  onChunk?: (chunk: Buffer) => boolean,
 ): Promise<CappedStreamResult> {
   const chunks: Buffer[] = [];
   let total = 0;
@@ -181,13 +180,6 @@ async function readStreamWithCap(
       const buf: Buffer =
         typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : (chunk as Buffer);
       if (truncated) continue;
-      if (onChunk !== undefined) {
-        if (!onChunk(buf)) {
-          truncated = true;
-          onLimit?.();
-        }
-        continue;
-      }
       if (total + buf.length > maxBytes) {
         const remaining = maxBytes - total;
         if (remaining > 0) chunks.push(buf.subarray(0, remaining));
@@ -205,4 +197,23 @@ async function readStreamWithCap(
     }
   }
   return { text: Buffer.concat(chunks).toString('utf8'), truncated };
+}
+
+async function forwardStream(
+  stream: Readable,
+  onChunk: (chunk: Buffer) => boolean,
+  isTerminating: () => boolean,
+  stop: () => void,
+): Promise<CappedStreamResult> {
+  let stopped = false;
+  try {
+    for await (const chunk of stream) {
+      if (stopped || onChunk(Buffer.from(chunk as Buffer | string))) continue;
+      stopped = true;
+      stop();
+    }
+  } catch (error) {
+    if (!isPrematureCloseError(error) || !isTerminating()) throw error;
+  }
+  return { text: '', truncated: stopped };
 }

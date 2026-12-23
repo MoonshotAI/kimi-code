@@ -285,7 +285,8 @@ export async function findIgnoredPaths(
   }
   if (run.kind === 'aborted') return undefined;
   if (unseen.size === 0) return unseen;
-  const complete = !run.timedOut && (run.exitCode === 0 || run.exitCode === 1 || describeSkippedPaths(run.stderrText) !== undefined);
+  // Every listed path ends with a NUL, so leftover text means that the list was cut short.
+  const complete = pending === '' && !run.timedOut && (run.exitCode === 0 || run.exitCode === 1 || describeSkippedPaths(run.stderrText) !== undefined);
   return complete ? unseen : undefined;
 }
 
