@@ -326,7 +326,9 @@
         "apps/desktop/tests/renderer/ui/**/*.ts",
         "apps/desktop/tests/renderer/ui/**/*.tsx",
         "apps/desktop/tests/renderer/i18n/**/*.ts",
-        "apps/desktop/tests/renderer/i18n/**/*.tsx"
+        "apps/desktop/tests/renderer/i18n/**/*.tsx",
+        "apps/desktop/tests/renderer/core/**/*.ts",
+        "apps/desktop/tests/renderer/core/**/*.tsx"
       ],
       "plugins": ["vitest"],
       "rules": {

@@ -43,7 +43,7 @@ const layerProjects = [
   layerProject('desktop-editor', 'editor'),
   layerProject('desktop-ui', 'ui'),
   layerProject('desktop-i18n', 'i18n', [], configDefaults.include),
-  layerProject('desktop-core', 'core'),
+  layerProject('desktop-core', 'core', [], configDefaults.include),
 ];
 
 export const desktopProjects = [
