@@ -1,4 +1,4 @@
-vi.mock('@moonshot-ai/app-components', async () => ({ PanelContextMenu: (await import('../../../../packages/app-components/src/panel/PanelContextMenu.vue')).default, PanelTabLabel: (await import('../../../../packages/app-components/src/panel/PanelTabLabel.vue')).default }));
+vi.mock('../../src/renderer/features', async () => ({ PanelContextMenu: (await import('../../src/renderer/features/panel/PanelContextMenu.vue')).default, PanelTabLabel: (await import('../../src/renderer/features/panel/PanelTabLabel.vue')).default }));
 import { afterEach, expect, it, vi } from 'vitest';
 import { createSSRApp, defineComponent, h } from 'vue';
 import { renderToString } from 'vue/server-renderer';
@@ -9,7 +9,7 @@ import { browserPageDialogs } from '../../src/renderer/lib/browserPageDialogs';
 
 vi.mock('../../src/renderer/composables/useShortcuts', () => ({ resolvedBindingKeys: () => [] }));
 vi.mock('../../src/renderer/lib/browserOverlayMenu', () => ({ registerBrowserOverlayMenu: () => ({ available: false, dispose() {}, close() {} }) }));
-vi.mock('@moonshot-ai/app-ui', () => {
+vi.mock('../../src/renderer/ui', () => {
   const passthrough = defineComponent({ setup: (_, { slots, attrs }) => () => h('span', attrs, slots.default?.()) });
   return { Icon: passthrough, IconButton: passthrough, Kbd: passthrough, Menu: passthrough, MenuItem: passthrough, Spinner: passthrough, Tooltip: passthrough };
 });

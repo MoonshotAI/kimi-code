@@ -67,6 +67,13 @@ describe('ThinkingComponent', () => {
     expect(lines).toEqual(['', '● Thinking', '  line2', '  line3']);
   });
 
+  it('takes a bare carriage return as a line break when it leaves out trailing blank lines', () => {
+    const component = new ThinkingComponent('line1\nline2\r', true, 'live');
+    const lines = component.render(80).map((line) => strip(line).trimEnd());
+
+    expect(lines).toEqual(['', '● Thinking', '  line1', '  line2']);
+  });
+
   it('shows elapsed seconds after two seconds of thinking', () => {
     vi.useFakeTimers();
     vi.setSystemTime(100_000);
@@ -224,6 +231,20 @@ describe('ThinkingComponent', () => {
     expect(component.hasHiddenContent()).toBe(false);
   });
 
+  it('shows a thought with only blank text like an empty one, with nothing to expand', () => {
+    const empty = new ThinkingComponent('', true, 'finalized');
+    for (const text of ['   ', '\n\n\n\n\n']) {
+      const blank = new ThinkingComponent(text, true, 'finalized');
+      expect(blank.render(80)).toEqual(empty.render(80));
+      expect(blank.renderRowDetail(80)).toEqual(empty.renderRowDetail(80));
+      expect(blank.hasHiddenContent()).toBe(false);
+
+      const updated = new ThinkingComponent('step', true, 'finalized');
+      updated.setText(text);
+      expect(updated.render(80)).toEqual(empty.render(80));
+    }
+  });
+
   it('collapses once folding saves at least one row', () => {
     const component = new ThinkingComponent(
       ['line1', 'line2', 'line3', 'line4'].join('\n'),
@@ -238,5 +259,42 @@ describe('ThinkingComponent', () => {
     expect(out).not.toContain('line3');
     expect(out).toContain('… (2 more lines, ctrl+o to expand)');
     expect(component.hasHiddenContent()).toBe(true);
+  });
+
+  it('handles 350KB streaming setText and live folded preview in constant time while preserving exact finalized and expanded output', () => {
+    const multiLineChunk = '检查节点布局与平仄韵脚 CJK 👨‍👩‍👧‍👦 alpha_beta_gamma_0123456789\n';
+    const baseMultiLine = multiLineChunk.repeat(Math.ceil(350_000 / multiLineChunk.length));
+    const noNewlineChunk = '单段极长无换行思考文本宽度判定测试 alpha_beta_gamma_delta_0123456789 ';
+    const baseNoNewline = noNewlineChunk.repeat(Math.ceil(350_000 / noNewlineChunk.length));
+
+    const groupedFolded = new ThinkingComponent(baseMultiLine, true, 'live');
+    const singleLineFolded = new ThinkingComponent(baseNoNewline, true, 'live');
+
+    const started = performance.now();
+    for (let step = 0; step < 20; step++) {
+      groupedFolded.setText(`${baseMultiLine}tail line A ${String(step)}\ntail line B ${String(step)}\n\n`);
+      singleLineFolded.setText(`${baseNoNewline}suffix_${String(step)}`);
+      expect(groupedFolded.hasHiddenContent()).toBe(true);
+      expect(singleLineFolded.hasHiddenContent()).toBe(true);
+    }
+    const liveLines = groupedFolded.render(80).map((line) => strip(line).trimEnd());
+    expect(performance.now() - started).toBeLessThan(80);
+
+    expect(liveLines).toEqual([
+      '',
+      '● Thinking',
+      '  tail line A 19',
+      '  tail line B 19',
+    ]);
+
+    groupedFolded.finalize({ known: true, ms: 4_000 });
+    const finalizedOut = strip(groupedFolded.render(80).join('\n'));
+    expect(finalizedOut).toContain('检查节点布局与平仄韵脚');
+    expect(finalizedOut).toMatch(/… \(\d+ more lines, ctrl\+o to expand\)/);
+
+    groupedFolded.setExpanded(true);
+    const expandedOut = strip(groupedFolded.render(80).join('\n'));
+    expect(expandedOut).toContain('检查节点布局与平仄韵脚');
+    expect(expandedOut).toContain('tail line B 19');
   });
 });

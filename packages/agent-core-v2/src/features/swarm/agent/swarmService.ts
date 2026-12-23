@@ -38,25 +38,29 @@ export class AgentSwarmService extends Service implements IAgentSwarmService {
         },
       }),
     );
-    this._register(loop.registerToolBatchStarting((event) => {
-      if (!this.isActive) return undefined;
-      const agentSwarmCount = event.toolCalls.filter(
-        (toolCall) => toolCall.name === 'AgentSwarm',
-      ).length;
-      if (agentSwarmCount === 0 || (agentSwarmCount === 1 && event.toolCalls.length === 1)) {
-        return undefined;
-      }
-      return {
-        blocked: {
-          by: 'swarm',
-          reason: 'agent_swarm_batch',
-          message: this.toolApproval.formatDenyMessage(
-            agentSwarmCount > 1
-              ? multipleAgentSwarmDeniedMessage(event.toolCalls.length > agentSwarmCount)
-              : mixedAgentSwarmDeniedMessage(),
-          ),
-        },
-      };
+    this._register(loop.addLoopHook({
+      id: 'swarm',
+      point: 'tool.batch-starting',
+      hook: (event) => {
+        if (!this.isActive) return undefined;
+        const agentSwarmCount = event.toolCalls.filter(
+          (toolCall) => toolCall.name === 'AgentSwarm',
+        ).length;
+        if (agentSwarmCount === 0 || (agentSwarmCount === 1 && event.toolCalls.length === 1)) {
+          return undefined;
+        }
+        return {
+          blocked: {
+            by: 'swarm',
+            reason: 'agent_swarm_batch',
+            message: this.toolApproval.formatDenyMessage(
+              agentSwarmCount > 1
+                ? multipleAgentSwarmDeniedMessage(event.toolCalls.length > agentSwarmCount)
+                : mixedAgentSwarmDeniedMessage(),
+            ),
+          },
+        };
+      },
     }));
   }
 

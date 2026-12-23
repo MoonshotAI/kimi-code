@@ -22,16 +22,16 @@
 | S2 | 确定性测试造不出来：要真实模型、真实的第三方服务或人的判断；或者根因在流程上 | 在 PR 中说明原因；需要人工判断的行为放进[评审清单](../contributing/skills/review-pr/surfaces.md)；流程问题改对应流程。 |
 | S3 | 权限和安全：某种模式、工具、目标的组合该问没问、该拒没拒，或者鉴权被绕过 | 走真实规则和策略链的测试，表驱动列出对抗变体：`packages/agent-core-v2/test/agent/` 下的 `permissionRules/`、`permissionPolicy/`、`toolApproval/`；服务端鉴权在 `packages/kap-server/test/` |
 | S4 | 要已发布版本写的数据、迁移，或者进程被强杀 | 已发布版本写的会话 `tests/scenarios/released-sessions.test.ts`，新语料用 `pnpm qa:capture-released <版本>` 生成；冷恢复 `tests/scenarios/cold-recovery.test.ts`；或者用 `KapProcess` 起真进程的 KAP 场景。同一版本的正常重启不算，走第二步 |
-| S5 | 要多个客户端、断线重连，或者比较实时和回放 | `tests/scenarios/replay.test.ts`、`packages/app-core/test/replay/`、`packages/app-core/test/reconnect/` |
+| S5 | 要多个客户端、断线重连，或者比较实时和回放 | `tests/scenarios/replay.test.ts`、`apps/desktop/tests/renderer/core/replay/`、`apps/desktop/tests/renderer/core/reconnect/` |
 | S6 | 规模、长时间运行 | 确定性的计数或预算，不用墙钟时间，例如 `pnpm qa:history-perf` |
-| S7 | 纯视觉、文案 | 组件测试或截图，不进 E2E：`packages/app-components/test/` |
+| S7 | 纯视觉、文案 | 组件测试或截图，不进 E2E：`apps/desktop/tests/renderer/features/` |
 
 ### 第二步：按实现在哪选层
 
 | # | 实现在哪 | 放哪 |
 |---|---|---|
-| L1 | 每个面各自实现的部分：TUI 的事件处理和渲染、`packages/app-core` 和 `packages/app-client` 的状态、ACP 的事件映射；或者宿主的接线：配置怎么读进来、agent 按什么顺序建起来、恢复时先做什么（TUI 经 SDK，Desktop 和 Web 经 kap-server，ACP 经 acp-server，各有一份） | 满足下面「进新 E2E 的条件」时放新 E2E：`tests/e2e/scenarios/<业务>/<行为>.spec.ts`。进不了的放那个宿主自己的测试：`apps/kimi-code/test/tui/`、`packages/app-core/test/`、`packages/app-client/test/`、`packages/node-sdk/test/`、`packages/kap-server/test/`、`packages/acp-server/test/`。不放 L5：引擎会话测试用 testkit 自己的引导，恰好绕过了宿主的接线 |
-| L2 | 只有一个面有，或只在一个面上出错（渲染、布局、按键） | 那个面上看得到问题的最低一层：`apps/kimi-code/test/tui/`、`packages/app-client/test/`、`packages/app-components/test/`、`apps/desktop/tests/`。必须经过真窗口或真终端才看得到的，写新 E2E 的 `onlyOn` 场景 |
+| L1 | 每个面各自实现的部分：TUI 的事件处理和渲染、`apps/desktop/src/renderer/core` 和 `apps/desktop/src/renderer/client` 的状态、ACP 的事件映射；或者宿主的接线：配置怎么读进来、agent 按什么顺序建起来、恢复时先做什么（TUI 经 SDK，Desktop 和 Web 经 kap-server，ACP 经 acp-server，各有一份） | 满足下面「进新 E2E 的条件」时放新 E2E：`tests/e2e/scenarios/<业务>/<行为>.spec.ts`。进不了的放那个宿主自己的测试：`apps/kimi-code/test/tui/`、`apps/desktop/tests/renderer/core/`、`apps/desktop/tests/renderer/client/`、`packages/node-sdk/test/`、`packages/kap-server/test/`、`packages/acp-server/test/`。不放 L5：引擎会话测试用 testkit 自己的引导，恰好绕过了宿主的接线 |
+| L2 | 只有一个面有，或只在一个面上出错（渲染、布局、按键） | 那个面上看得到问题的最低一层：`apps/kimi-code/test/tui/`、`apps/desktop/tests/renderer/client/`、`apps/desktop/tests/renderer/features/`、`apps/desktop/tests/`。必须经过真窗口或真终端才看得到的，写新 E2E 的 `onlyOn` 场景 |
 | L3 | 四个面之外的入口：VS Code 扩展、`kimi -p`、SDK | `apps/vscode/test/`、`apps/kimi-code/test/cli/`、`packages/node-sdk/test/` |
 | L4 | 协议服务端：KAP 的字段、错误码、帧，ACP 的消息 | `packages/kap-server/test/apiSurface.test.ts`、`tests/scenarios/`、`packages/acp-server/test/` |
 | L5 | 引擎的回合编排或工具，结果是模型收到的请求或回合的结局 | 引擎会话测试 `packages/agent-core-v2/test/integration/conversation/`：经会话 RPC 驱动（`testkitAgentFixtures()`），断言下一次模型请求和回合结果，不断言内部事件名；要精确交错时用 `held` 等待点先卡住。对引擎来说「模块公开接口」就是会话 RPC，内部服务的单测只用来列变体 |
@@ -49,7 +49,7 @@
 
 ### 修 bug：交回归守卫
 
-一个主守卫，加零到几个追加守卫。守卫不一定是测试，也可以是 lint、类型、收尾检查或评审清单条目。测试标题写用户行为，不写 bug 编号；它守的是哪个 bug，靠 PR 的 Tests 一节和 git 历史追溯。
+一个主守卫，加零到几个追加守卫。守卫不一定是测试，也可以是 lint、类型、收尾检查或评审清单条目。测试标题写用户行为，不写 bug 编号；它守的是哪个 bug，靠 PR 的“测试与验证”一节和 git 历史追溯。
 
 - 主守卫按上面两步选。缺动作的不在修复 PR 里顺手加：每加一个动作，每个面都要补正例和反例，单独提。
 - 追加守卫，逐条看：
@@ -66,8 +66,8 @@
 
   | 守卫 | 怎么证明 |
   |---|---|
-  | 测试 | 撤回修复改的源码、保留测试，跑这条测试，把失败的几行贴进 PR。新 E2E 撤回后要重新构建，因为 Desktop 和 Web 跑的是构建产物。撤回后仍然是绿的，说明它没复现原来的故障 |
-  | lint、类型 | 在修复前的代码上跑检查，贴出报错 |
+  | 测试 | 撤回修复改的源码、保留测试，跑这条测试，在 PR 里写明哪条测试失败。新 E2E 撤回后要重新构建，因为 Desktop 和 Web 跑的是构建产物。撤回后仍然是绿的，说明它没复现原来的故障 |
+  | lint、类型 | 在修复前的代码上跑检查，在 PR 里写明报了什么错 |
   | 收尾检查 | 在修复前的代码上，至少有一个现有场景因它变红 |
   | 测试工具的反例 | 旧工具上反例通过，即复现了假绿；新工具上它报错 |
   | 评审清单条目 | 没有能运行的证明。写明从原来那个 PR 的 diff 里，能不能读出触发条件 |

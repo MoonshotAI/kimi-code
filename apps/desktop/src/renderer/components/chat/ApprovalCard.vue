@@ -3,25 +3,25 @@ import { computed, inject, nextTick, onActivated, onDeactivated, onMounted, onUn
 import { useI18n } from 'vue-i18n';
 import type { ApprovalBlock } from '../../types';
 import type { ApprovalDecision } from '../../api/types';
-import { useAppearance } from '@moonshot-ai/app-core/composables';
-import { Markdown } from '@moonshot-ai/app-markdown';
-import { panelApiKey } from '@moonshot-ai/app-client/panel';
-import { Badge, Button, Icon, IconButton, isImeKeyEvent, Link, openDialogCount, Spinner, Textarea, Tooltip } from '@moonshot-ai/app-ui';
+import { useAppearance } from '../../core/composables';
+import { Markdown } from '../../markdown';
+import { panelApiKey } from '../../client/panel';
+import { Badge, Button, Icon, IconButton, isImeKeyEvent, Link, openDialogCount, Spinner, Textarea, Tooltip } from '../../ui';
 import {
   browserApprovalPresentation,
   HighlightedCode,
   StatusGlyph,
   createCwdAssumedResolver,
   type StatusGlyphStatus,
-} from '@moonshot-ai/app-components';
-import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { basename, isApplePlatform } from '@moonshot-ai/app-core/lib';
+} from '../../features';
+import { useKimiWebClient } from '../../client/client';
+import { basename, isApplePlatform } from '../../core/lib';
 import {
   approvalDecisionName,
   type ApprovalTelemetryAction,
   type ApprovalVia,
 } from '../../lib/approvalTelemetry';
-import { track } from '@moonshot-ai/app-client/contracts';
+import { track } from '../../client/contracts';
 
 const props = defineProps<{
   block: ApprovalBlock;
@@ -150,7 +150,7 @@ function expandFromBar(): void {
   if (minimized.value) minimized.value = false;
 }
 
-const titleKinds = ['shell', 'diff', 'file', 'fileop', 'url', 'search', 'invocation', 'todo', 'plan_review', 'browser', 'generic'];
+const titleKinds = ['shell', 'diff', 'file', 'fileop', 'url', 'search', 'invocation', 'goal', 'todo', 'plan_review', 'browser', 'generic'];
 
 function safeKind(): string {
   return titleKinds.includes(props.block.kind) ? props.block.kind : 'generic';
@@ -185,6 +185,8 @@ const peek = computed<string>(() => {
       return b.query;
     case 'invocation':
       return b.name;
+    case 'goal':
+      return b.objective;
     case 'browser':
       return browserApproval.value?.label ?? '';
     case 'generic':
@@ -402,6 +404,11 @@ onUpdated(updateScrollSeams);
 
     <div v-if="paneMounted" ref="paneEl" class="apane" :inert="minimized">
       <div class="ab" :class="{ 'has-feedback': feedbackOpen }">
+        <div v-if="block.review" class="review-detail" :class="{ 'is-failed': block.review.outcome === 'failed' }">
+          <div v-if="block.review.outcome === 'failed'" class="review-title">{{ t('approval.reviewFailed') }}</div>
+          <div class="review-body">{{ block.review.reason }}</div>
+        </div>
+
         <Tooltip v-if="block.kind === 'plan_review' && block.path" :text="block.path">
           <button
             type="button"
@@ -448,9 +455,14 @@ onUpdated(updateScrollSeams);
         </div>
 
         <div v-else-if="block.kind === 'invocation'" class="body-chip">
-          <span class="chip-label">{{ block.kind2 }}</span>
+          <span class="chip-label">{{ t(`approval.invocationTarget.${block.target}`) }}</span>
           <span class="chip-value">{{ block.name }}</span>
           <span v-if="block.description" class="chip-detail">{{ block.description }}</span>
+        </div>
+
+        <div v-else-if="block.kind === 'goal'" class="body-goal">
+          <div>{{ block.objective }}</div>
+          <div v-if="block.completionCriterion" class="chip-detail">{{ t('approval.goalDoneWhen', { value: block.completionCriterion }) }}</div>
         </div>
 
         <ul v-else-if="block.kind === 'todo'" class="body-todo">
@@ -533,7 +545,7 @@ onUpdated(updateScrollSeams);
   </div>
 </template>
 
-<style scoped src="@moonshot-ai/app-components/dock-card.css"></style>
+<style scoped src="../../features/lib/dock-card.css"></style>
 <style scoped>
 .apane {
   display: flex;
@@ -644,18 +656,37 @@ onUpdated(updateScrollSeams);
   color: var(--color-text-faint);
   margin-top: var(--space-2);
 }
+.shell-danger,
+.review-detail {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  font: var(--text-sm)/var(--leading-normal) var(--font-ui);
+}
+.shell-danger,
+.review-detail.is-failed {
+  color: var(--color-danger);
+  background: var(--color-danger-soft);
+}
 .shell-danger {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   margin-top: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-md);
-  color: var(--color-danger);
-  font: var(--text-sm)/var(--leading-normal) var(--font-ui);
-  background: var(--color-danger-soft);
 }
 .shell-danger-ic { flex: none; }
+.review-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: var(--space-2);
+  color: var(--color-warning);
+  background: var(--color-warning-soft);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.review-title {
+  font-weight: var(--weight-medium);
+}
 
 .body-fields {
   display: flex;
@@ -669,7 +700,7 @@ onUpdated(updateScrollSeams);
 
 .body-chip {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: var(--space-2);
   flex-wrap: wrap;
   font: var(--text-base)/var(--leading-normal) var(--font-ui);
@@ -689,7 +720,23 @@ onUpdated(updateScrollSeams);
   color: var(--color-text);
   word-break: break-all;
 }
-.chip-detail { font: var(--text-xs) var(--font-ui); color: var(--color-text-muted); }
+.chip-detail {
+  font: var(--text-xs) var(--font-ui);
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.body-goal {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  font: var(--text-base)/var(--leading-normal) var(--font-ui);
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  overflow-y: auto;
+}
 
 .body-todo {
   margin: 0;
@@ -718,7 +765,6 @@ onUpdated(updateScrollSeams);
 
 .browser-approval { display: flex; flex-direction: column; gap: var(--space-2); }
 .browser-approval-action { display: flex; align-items: center; gap: var(--space-2); }
-.browser-approval .chip-detail { overflow-wrap: anywhere; white-space: pre-wrap; }
 .browser-approval > .ui-button { align-self: flex-start; }
 .body-generic {
   font: var(--text-base)/var(--leading-normal) var(--font-ui);

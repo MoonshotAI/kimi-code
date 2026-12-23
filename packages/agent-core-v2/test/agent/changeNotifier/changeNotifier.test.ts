@@ -40,7 +40,7 @@ import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import type { SkillCatalog, SkillDefinition } from '#/features/skill/catalog/types';
 import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
 import type { AgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
-import type { SecondaryModelConfig } from '#/session/subagent/configSection';
+import type { SecondaryModelConfig } from '#/features/subagent/session/configSection';
 import { normalizeAgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { IAgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifier';
 import { AgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifierService';
@@ -760,7 +760,7 @@ describe('seedBeliefs', () => {
     const h = createHarness({
       profile: makeProfileData({ profileName: 'default' }),
     });
-    h.secondaryModel.value = { defaultModel: 'k1', models: { k1: '' } };
+    h.secondaryModel.value = { models: { k1: '' } };
 
     await h.notifier.seedBeliefs({ agentsMd: '', agentsMdPaths: [], skillsListing: '' });
 
@@ -1384,6 +1384,22 @@ describe('notifySubagentChanges', () => {
 
     await h.notifier.notifySubagentChanges({ previousSubagentNames: ['default'] });
     expect(h.reminders).toHaveLength(1);
+  });
+
+  it('tells the model which subagent the user deleted, so that it stops asking for it', async () => {
+    const h = createHarness({
+      profile: makeProfileData({ profileName: 'default' }),
+    });
+    h.profileNames.value = ['default', 'deploy', 'reviewer'];
+    await h.notifier.notifySubagentChanges({ previousSubagentNames: ['default', 'deploy', 'reviewer'] });
+    expect(h.reminders).toHaveLength(0);
+
+    h.profileNames.value = ['default', 'reviewer'];
+    await h.notifier.notifySubagentChanges();
+
+    expect(h.reminders).toHaveLength(1);
+    expect(h.reminders[0]?.content).toContain('Profiles removed: deploy');
+    expect(h.reminders[0]?.content).not.toContain('Profiles added');
   });
 
   it('diffs profiles against persisted beliefs when the pre-reload capture is already current', async () => {

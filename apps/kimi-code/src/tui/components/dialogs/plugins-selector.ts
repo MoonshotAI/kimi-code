@@ -6,7 +6,10 @@ import {
   truncateToWidth,
   visibleWidth,
   type Focusable,
+  type TuiMouseEvent,
+  type TuiMouseEventResult,
 } from '@moonshot-ai/pi-tui';
+import { Box, Span, themeColor } from '@moonshot-ai/pi-tui/dom';
 import {
   marketplaceEntryVisibleOnHost,
   type CapabilityStatus,
@@ -17,19 +20,32 @@ import {
 import chalk from 'chalk';
 
 import { SELECT_POINTER } from '#/tui/constant/symbols';
-import { currentTheme } from '#/tui/theme';
+import { currentTheme, type ColorToken } from '#/tui/theme';
 import type { ColorPalette } from '#/tui/theme/colors';
 import {
   capabilityIdForMarketplaceEntry,
   dedupeCapabilityMarketplaceEntries,
   installedPluginForMarketplaceEntry,
 } from '#/tui/utils/capability-marketplace';
+import { focusOnUnfocusedMouse } from '#/tui/utils/mouse-hit-test';
 import { formatPluginSourceLabel, pluginTrustLabel } from '#/tui/utils/plugin-source-label';
 import { printableChar } from '#/tui/utils/printable-key';
 import { renderTabStrip } from '#/tui/utils/tab-strip';
 import { computeUpdateStatus, pluginMarketplaceCliDescription, type PluginMarketplaceEntry } from '#/utils/plugin-marketplace';
 
 import { ChoicePickerComponent } from './choice-picker';
+import {
+  blankRow,
+  choiceLine,
+  ElementDialog,
+  indented,
+  PointerPressTracker,
+  ruledFrame,
+  showChoice,
+  singleLine,
+  span,
+  wrappedText,
+} from './dialog-elements';
 
 const MCP_SERVER_PREFIX = 'mcp:';
 
@@ -38,6 +54,7 @@ const REMOVE_CONFIRM_REMOVE = 'remove';
 const INSTALL_TRUST_EXIT = 'exit';
 const INSTALL_TRUST_TRUST = 'trust';
 const ELLIPSIS = '…';
+const NO_MCP_SERVERS = 'No MCP servers declared.';
 
 interface PluginsOverviewItem {
   readonly value: string;
@@ -62,12 +79,23 @@ export interface PluginMcpSelectorOptions {
   readonly onCancel: () => void;
 }
 
-export class PluginMcpSelectorComponent extends Container implements Focusable {
-  focused = false;
+interface McpItemRow {
+  readonly element: Box;
+  readonly pointer: Span;
+  readonly label: Span;
+}
 
+interface McpSelectorElements {
+  readonly root: Box;
+  readonly rows: readonly McpItemRow[];
+}
+
+export class PluginMcpSelectorComponent extends ElementDialog<McpSelectorElements> {
   private readonly opts: PluginMcpSelectorOptions;
   private readonly items: readonly PluginsOverviewItem[];
   private selectedIndex = 0;
+  private readonly shownAt = Date.now();
+  private readonly press = new PointerPressTracker();
 
   constructor(opts: PluginMcpSelectorOptions) {
     super();
@@ -79,7 +107,12 @@ export class PluginMcpSelectorComponent extends Container implements Focusable {
     this.selectedIndex = Math.max(0, selectedIndex);
   }
 
-  handleInput(data: string): void {
+  handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+    if (this.elements?.root.isConnected !== true) return undefined;
+    return this.focused ? undefined : focusOnUnfocusedMouse(event);
+  }
+
+  protected applyInput(data: string): void {
     if (matchesKey(data, Key.escape)) {
       this.opts.onCancel();
       return;
@@ -93,44 +126,43 @@ export class PluginMcpSelectorComponent extends Container implements Focusable {
       return;
     }
     if (matchesKey(data, Key.enter) || matchesKey(data, Key.space) || printableChar(data) === ' ') {
-      const chosen = this.items[this.selectedIndex];
-      if (chosen === undefined) return;
-      if (chosen.value === 'back') {
-        this.opts.onSelect({ kind: 'back', pluginId: this.opts.info.id });
-        return;
-      }
-      const serverName = mcpItemServerName(chosen);
-      if (serverName === undefined) return;
-      const server = this.opts.info.mcpServers.find((item) => item.name === serverName);
-      if (server === undefined || this.opts.info.managed === true) return;
-      this.opts.onSelect({
-        kind: 'toggle',
-        pluginId: this.opts.info.id,
-        server: server.name,
-        enabled: !server.enabled,
-      });
+      this.activateSelected();
     }
   }
 
-  override render(width: number): string[] {
-    const { info } = this.opts;
+  private activateSelected(): void {
+    const chosen = this.items[this.selectedIndex];
+    if (chosen === undefined) return;
+    if (chosen.value === 'back') {
+      this.opts.onSelect({ kind: 'back', pluginId: this.opts.info.id });
+      return;
+    }
+    const serverName = mcpItemServerName(chosen);
+    if (serverName === undefined) return;
+    const server = this.opts.info.mcpServers.find((item) => item.name === serverName);
+    if (server === undefined || this.opts.info.managed === true) return;
+    this.opts.onSelect({
+      kind: 'toggle',
+      pluginId: this.opts.info.id,
+      server: server.name,
+      enabled: !server.enabled,
+    });
+  }
+
+  render(width: number): string[] {
     const colors = currentTheme.palette;
     const serverItems = this.items.filter((item) => item.kind === 'plugin');
     const actionItems = this.items.filter((item) => item.kind === 'action');
-    const hint =
-      info.managed === true
-        ? ' ↑↓ navigate · Managed by organization (read-only) · Esc cancel'
-        : ' ↑↓ navigate · Enter/Space enable/disable · Esc cancel';
     const lines: string[] = [
       chalk.hex(colors.primary)('─'.repeat(width)),
-      chalk.hex(colors.primary).bold(` MCP servers · ${info.displayName}`),
-      mutedHintLine(hint, colors),
+      chalk.hex(colors.primary).bold(` ${this.title()}`),
+      mutedHintLine(` ${this.hint()}`, colors),
       '',
-      sectionLabel(`MCP servers (${info.enabledMcpServerCount}/${info.mcpServerCount} enabled)`, colors),
+      sectionLabel(this.serversLabel(), colors),
     ];
 
     if (serverItems.length === 0) {
-      lines.push(chalk.hex(colors.textMuted)('  No MCP servers declared.'));
+      lines.push(chalk.hex(colors.textMuted)(`  ${NO_MCP_SERVERS}`));
     } else {
       for (let i = 0; i < serverItems.length; i++) {
         lines.push(...this.renderItem(serverItems[i]!, i, width));
@@ -158,9 +190,9 @@ export class PluginMcpSelectorComponent extends Container implements Focusable {
     if (item.status !== undefined) {
       line += '  ' + statusStyle(item, colors)(item.status);
     }
-    const serverName = mcpItemServerName(item);
-    if (serverName !== undefined && this.opts.serverHint?.server === serverName) {
-      line += '  ' + chalk.hex(colors.warning)(this.opts.serverHint.text);
+    const hint = this.serverHint(item);
+    if (hint !== undefined) {
+      line += '  ' + chalk.hex(colors.warning)(hint);
     }
     const descriptionWidth = Math.max(1, width - 4);
     const lines = [line];
@@ -169,6 +201,91 @@ export class PluginMcpSelectorComponent extends Container implements Focusable {
     }
     return lines;
   }
+
+  private title(): string {
+    return `MCP servers · ${this.opts.info.displayName}`;
+  }
+
+  private hint(): string {
+    return this.opts.info.managed === true
+      ? '↑↓ navigate · Managed by organization (read-only) · Esc cancel'
+      : '↑↓ navigate · Enter/Space enable/disable · Esc cancel';
+  }
+
+  private serversLabel(): string {
+    const { info } = this.opts;
+    return `MCP servers (${info.enabledMcpServerCount}/${info.mcpServerCount} enabled)`;
+  }
+
+  private serverHint(item: PluginsOverviewItem): string | undefined {
+    const serverName = mcpItemServerName(item);
+    const hint = this.opts.serverHint;
+    return serverName !== undefined && hint?.server === serverName ? hint.text : undefined;
+  }
+
+  protected createElements(): McpSelectorElements {
+    const rows = this.items.map((item) => this.itemRow(item));
+    const servers = rows.filter((_, index) => this.items[index]!.kind === 'plugin');
+    const actions = rows.filter((_, index) => this.items[index]!.kind === 'action');
+    const root = ruledFrame();
+    this.press.watch(root);
+    rows.forEach((row, index) => {
+      this.press.bind(row.element, {
+        active: () => this.focused,
+        shownAt: this.shownAt,
+        select: () => {
+          if (this.selectedIndex !== index) {
+            this.selectedIndex = index;
+            this.updateElements();
+          }
+        },
+        activate: () => {
+          this.activateSelected();
+          this.updateElements();
+        },
+      });
+    });
+    root.append(
+      indented(1, singleLine(this.title(), { color: themeColor('primary'), bold: true })),
+      indented(1, singleLine(this.hint(), { color: themeColor('textMuted') })),
+      blankRow(),
+      sectionElement(this.serversLabel()),
+      ...(servers.length === 0
+        ? [indented(2, singleLine(NO_MCP_SERVERS, { color: themeColor('textMuted') }))]
+        : servers.map((row) => row.element)),
+      blankRow(),
+      sectionElement('Actions'),
+      ...actions.map((row) => row.element),
+      blankRow(),
+    );
+    return { root, rows };
+  }
+
+  private itemRow(item: PluginsOverviewItem): McpItemRow {
+    const { line: head, pointer, label } = choiceLine(item.label);
+    if (item.status !== undefined) {
+      head.append(span(`  ${item.status}`, { color: themeColor(itemStatusTone(item)) }));
+    }
+    const hint = this.serverHint(item);
+    if (hint !== undefined) head.append(span(`  ${hint}`, { color: themeColor('warning') }));
+    const element = new Box();
+    element.append(head, ...wrappedText(4, item.description, 'textMuted'));
+    return { element, pointer, label };
+  }
+
+  protected syncElements(elements: McpSelectorElements): void {
+    elements.rows.forEach(({ pointer, label }, index) => {
+      showChoice(pointer, label, index === this.selectedIndex);
+    });
+  }
+}
+
+function sectionElement(label: string): Box {
+  return indented(1, singleLine(label, { color: themeColor('textDim'), bold: true }));
+}
+
+function itemStatusTone(item: PluginsOverviewItem): ColorToken {
+  return item.kind === 'plugin' && item.status === 'enabled' ? 'success' : 'textDim';
 }
 
 export type PluginRemoveConfirmResult =
@@ -186,7 +303,6 @@ export class PluginRemoveConfirmComponent extends ChoicePickerComponent {
     super({
       title: `Remove ${opts.displayName} (${opts.id})?`,
       hint: '↑↓ navigate · Enter/Space select · ←/Esc cancel',
-      formatHint: mutedHintLine,
       options: [
         {
           value: REMOVE_CONFIRM_CANCEL,
@@ -247,7 +363,6 @@ export class PluginInstallTrustConfirmComponent extends ChoicePickerComponent {
         ? `Install plugin ${opts.label}?`
         : `Install third-party plugin ${opts.label}?`,
       hint: '↑↓ navigate · Enter/Space select · ←/Esc cancel',
-      formatHint: mutedHintLine,
       notice,
       noticeTone: 'warning',
       options: [
@@ -280,7 +395,6 @@ export class PluginStopProcessesConfirmComponent extends ChoicePickerComponent {
     super({
       title: `Stop running processes for ${opts.label}?`,
       hint: '↑↓ navigate · Enter select · Esc cancel',
-      formatHint: mutedHintLine,
       notice:
         'Continuing will stop the running plugin processes and interrupt any computer operations in progress.',
       noticeTone: 'warning',

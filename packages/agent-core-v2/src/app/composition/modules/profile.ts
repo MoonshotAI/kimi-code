@@ -5,14 +5,8 @@ import { IAgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifi
 import { AgentChangeNotifierService } from '#/agent/changeNotifier/changeNotifierService';
 import { IAgentCommandService } from '#/agent/command/agentCommand';
 import { AgentCommandService } from '#/agent/command/agentCommandService';
-import { IAgentPluginService } from '#/agent/plugin/agentPlugin';
-import { AgentPluginService } from '#/agent/plugin/agentPluginService';
-import { IAgentPluginCommandService } from '#/agent/pluginCommand/pluginCommand';
-import { AgentPluginCommandService } from '#/agent/pluginCommand/pluginCommandService';
 import { IAgentProfileService } from '#/agent/profile/profile';
 import { AgentProfileService } from '#/agent/profile/profileService';
-import { IAgentSubagentModelsReminderService } from '#/agent/subagentModelsReminder/subagentModelsReminder';
-import { AgentSubagentModelsReminderService } from '#/agent/subagentModelsReminder/subagentModelsReminderService';
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';
 import { AgentIdentityService } from '#/app/agentIdentity/agentIdentityService';
 import { IAgentProfileRegistry } from '#/app/agentProfileCatalog/agentProfileRegistry';
@@ -22,6 +16,10 @@ import { BuiltinAgentProfileLoaderService } from '#/app/agentProfileCatalog/buil
 import { IBusinessSystemPromptService } from '#/app/businessSystemPrompt/businessSystemPrompt';
 import { BusinessSystemPromptService } from '#/app/businessSystemPrompt/businessSystemPromptService';
 import type { CompositionModule } from '#/app/composition/module';
+import { IKimiCodeClientConfigService } from '#/app/kimiCodeClientConfig/kimiCodeClientConfig';
+import { KimiCodeClientConfigService } from '#/app/kimiCodeClientConfig/kimiCodeClientConfigService';
+import { IModelSystemPromptService } from '#/app/modelSystemPrompt/modelSystemPrompt';
+import { ModelSystemPromptService } from '#/app/modelSystemPrompt/modelSystemPromptService';
 import { IFileEditService } from '#/app/edit/fileEdit';
 import { FileEditService } from '#/app/edit/fileEditService';
 import { IFileService } from '#/app/file/fileService';
@@ -48,7 +46,9 @@ export function profileModule(): CompositionModule {
       add(IAgentProfileRegistry, AgentProfileRegistryService, ScopeActivation.OnScopeCreated, 'agentProfileCatalog');
       add(IBuiltinAgentProfileLoader, BuiltinAgentProfileLoaderService, ScopeActivation.OnScopeCreated, 'agentProfileCatalog');
       add(ISkillDiscovery, InMemorySkillDiscovery, ScopeActivation.OnScopeCreated, 'skillCatalog');
+      add(IKimiCodeClientConfigService, KimiCodeClientConfigService, ScopeActivation.OnScopeCreated, 'kimiCodeClientConfig');
       add(IBusinessSystemPromptService, BusinessSystemPromptService, ScopeActivation.OnScopeCreated, 'businessSystemPrompt');
+      add(IModelSystemPromptService, ModelSystemPromptService, ScopeActivation.OnScopeCreated, 'modelSystemPrompt');
       add(IFileService, FileServiceImpl, ScopeActivation.OnScopeCreated, 'file');
       add(IFileEditService, FileEditService, ScopeActivation.OnScopeCreated, 'edit');
     },
@@ -60,10 +60,7 @@ export function profileModule(): CompositionModule {
     agent: (add) => {
       add(IAgentCommandService, AgentCommandService, ScopeActivation.OnScopeCreated, 'command');
       add(IAgentAgentsMdReminderService, AgentAgentsMdReminderService, ScopeActivation.OnScopeCreated, 'agentsMdReminder');
-      add(IAgentSubagentModelsReminderService, AgentSubagentModelsReminderService, ScopeActivation.OnScopeCreated, 'subagent');
-      add(IAgentPluginService, AgentPluginService, ScopeActivation.OnScopeCreated, 'agentPlugin');
       add(IAgentChangeNotifierService, AgentChangeNotifierService, ScopeActivation.OnScopeCreated, 'changeNotifier');
-      add(IAgentPluginCommandService, AgentPluginCommandService, ScopeActivation.OnScopeCreated, 'pluginCommand');
       add(IAgentProfileService, AgentProfileService, ScopeActivation.OnScopeCreated, 'profile');
     },
   };

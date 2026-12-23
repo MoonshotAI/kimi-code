@@ -3,6 +3,16 @@ import { describe, it } from "node:test";
 import { KeybindingsManager, TUI_KEYBINDINGS } from "../src/keybindings.ts";
 
 describe("KeybindingsManager", () => {
+	it("binds undo to Ctrl+- and redo to Ctrl+. only", () => {
+		const keybindings = new KeybindingsManager(TUI_KEYBINDINGS);
+
+		assert.deepStrictEqual(keybindings.getKeys("tui.editor.undo"), ["ctrl+-"]);
+		assert.deepStrictEqual(keybindings.getKeys("tui.editor.redo"), ["ctrl+."]);
+		assert.strictEqual(keybindings.matches("\x1f", "tui.editor.undo"), true);
+		assert.strictEqual(keybindings.matches("\x1b[46;5u", "tui.editor.redo"), true);
+		assert.strictEqual(keybindings.matches("\x1b[27;5;46~", "tui.editor.redo"), true);
+	});
+
 	it("binds Ctrl+J as a default newline alias", () => {
 		const keybindings = new KeybindingsManager(TUI_KEYBINDINGS);
 

@@ -48,6 +48,7 @@ selfTest('queue', {
         await product.queue(QUEUED);
         model.hold('first').release();
         await model.hold('long').reached();
+        await product.expectTranscript('Paragraph number 40.');
         await product.queue(QUEUED);
         model.hold('long').release();
         await product.waitIdle();

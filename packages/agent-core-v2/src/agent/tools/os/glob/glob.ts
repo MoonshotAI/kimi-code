@@ -1,7 +1,8 @@
 import { z } from 'zod';
 
 import { createDecorator } from '#/_base/di/instantiation';
-import { type AgentTool } from '#/tool/toolContract';
+import { type NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
+import type { GlobPrepared } from './globTool';
 
 export const GlobInputSchema = z.object({
   pattern: z.string().describe('Glob pattern to match files.'),
@@ -51,5 +52,5 @@ export const WINDOWS_PATH_HINT =
   'returned in Windows backslash form; convert them to forward slashes before ' +
   'using them in a Bash command.';
 
-export interface IGlobTool extends AgentTool<GlobInput> { readonly _serviceBrand: undefined }
+export interface IGlobTool extends NativeAgentTool<GlobInput, GlobPrepared> { readonly _serviceBrand: undefined }
 export const IGlobTool = createDecorator<IGlobTool>('globTool');

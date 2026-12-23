@@ -37,6 +37,13 @@ export const providerCatalogItemSchema = z.object({
   has_api_key: z.boolean(),
   status: providerCatalogStatusSchema,
   models: z.array(z.string().min(1)).optional(),
+  registry: z
+    .object({
+      id: z.string().min(1),
+      url: z.string().min(1),
+      excluded: z.array(z.string()),
+    })
+    .optional(),
 });
 export type ProviderCatalogItem = z.infer<typeof providerCatalogItemSchema>;
 
@@ -109,6 +116,7 @@ export const createProviderModelSchema = z.object({
   protocol: z.enum(['anthropic', 'openai', 'openai_responses']).optional(),
   max_output_size: z.number().int().min(1).optional(),
   support_efforts: z.array(z.string().min(1)).optional(),
+  off_effort: z.string().min(1).optional(),
   adaptive_thinking: z.boolean().optional(),
 });
 export type CreateProviderModel = z.infer<typeof createProviderModelSchema>;
@@ -186,6 +194,9 @@ export const catalogModelItemSchema = z.object({
   max_context_size: z.number().int().min(1),
   capabilities: z.array(z.string()).optional(),
   reasoning: z.boolean(),
+  max_output_size: z.number().int().min(1).optional(),
+  support_efforts: z.array(z.string()).optional(),
+  off_effort: z.string().optional(),
 });
 export type CatalogModelItem = z.infer<typeof catalogModelItemSchema>;
 

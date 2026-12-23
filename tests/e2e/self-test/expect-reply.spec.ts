@@ -4,7 +4,7 @@ import { expect, selfTest, selfTestCase } from '../support/scenario';
 
 const QUESTION = 'Which database should we use?';
 const ASK = askUserQuestion({ questions: [{ question: QUESTION, header: 'Database', options: [{ label: 'Postgres' }, { label: 'SQLite' }], multi_select: false }] });
-const ONE_PROMPT_AT_A_TIME_ON_ACP = 'ACP has no way to send a message while a turn runs, so a turn there never holds more than one user message.';
+const ONE_PROMPT_AT_A_TIME_ON_ACP = 'ACP has no way to queue a message for the next turn while one runs, so a turn there never holds more than one user message.';
 const NO_AGENT_OPENED_TURN_ON_ACP =
   'An ACP editor sees no start of a turn the agent opens on its own, only the usage_update at its end, so expectReply cannot wait for the reply of a report turn; turn/background-task-reply-reaches-acp-editor covers that delivery with waitForUsageUpdates.';
 const COUNT = { prompt: 'Count the workspace files and report the number', description: 'Count files' };
