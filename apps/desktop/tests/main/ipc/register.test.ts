@@ -552,7 +552,7 @@ describe('open-in remote IPC', () => {
   it('passes validated target fields to openRemoteInApp and tracks success only', async () => {
     const event = useMainSender();
     await expect(
-      handler(IPC.openInRemote)(event, { ...validPayload, isDirectory: true, extra: 'drop-me' }),
+      handler(IPC.openInRemote)(event, { ...validPayload, extra: 'drop-me' }),
     ).resolves.toEqual({ ok: true });
     expect(mocks.openRemoteInApp).toHaveBeenCalledExactlyOnceWith(validPayload);
     expect(mocks.trackDesktopEvent).toHaveBeenCalledExactlyOnceWith('native_ipc_used', { channel: 'open-in' });

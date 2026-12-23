@@ -25,19 +25,19 @@ describe('buildRemoteOpenInUrl', () => {
       'cursor://vscode-remote/ssh-remote+alice%40dev.example.com/home/alice/%E7%A4%BA%E4%BE%8B%20%E7%9B%AE%E5%BD%95/%E5%AD%A3%E5%BA%A6%20%E8%A7%84%E5%88%92%20notes.md:12:1',
     ],
     [
-      'vscode folder opens a new window',
-      { appId: 'vscode', host: 'sample-remote-box', path: '/srv/sample-notes-app', isDirectory: true },
-      'vscode://vscode-remote/ssh-remote+sample-remote-box/srv/sample-notes-app?windowId=_blank',
+      'ssh:// address with user and port',
+      { appId: 'vscode', host: 'ssh://alice@example.com:2222', path: '/srv/a.md', line: 5 },
+      'vscode://vscode-remote/ssh-remote+alice%40example.com%3A2222/srv/a.md:5:1',
     ],
     [
-      'cursor folder opens a new window',
-      { appId: 'cursor', host: 'sample-remote-box', path: '/srv/sample-notes-app', isDirectory: true, line: 9 },
-      'cursor://vscode-remote/ssh-remote+sample-remote-box/srv/sample-notes-app?windowId=_blank',
+      'ssh:// address without user or port',
+      { appId: 'cursor', host: 'ssh://example.com', path: '/srv/a.md' },
+      'cursor://vscode-remote/ssh-remote+example.com/srv/a.md:1:1',
     ],
     [
-      'vscode-insiders folder opens a new window',
-      { appId: 'vscode-insiders', host: 'sample-remote-box', path: '/srv/sample-notes-app', isDirectory: true },
-      'vscode-insiders://vscode-remote/ssh-remote+sample-remote-box/srv/sample-notes-app?windowId=_blank',
+      'bare user@host:port',
+      { appId: 'vscode', host: 'alice@example.com:2222', path: '/srv/a.md' },
+      'vscode://vscode-remote/ssh-remote+alice%40example.com%3A2222/srv/a.md:1:1',
     ],
     [
       'plus in user@host uses hex JSON authority',
@@ -48,6 +48,11 @@ describe('buildRemoteOpenInUrl', () => {
       'plus in bare alias without user uses hex JSON authority',
       { appId: 'vscode', host: 'dev+box', path: '/srv/a.md', line: 2 },
       'vscode://vscode-remote/ssh-remote+7b22686f73744e616d65223a226465762b626f78227d/srv/a.md:2:1',
+    ],
+    [
+      'plus in ssh:// host with port includes port in hex JSON authority',
+      { appId: 'vscode', host: 'ssh://alice@dev+box:2222', path: '/srv/a.md' },
+      'vscode://vscode-remote/ssh-remote+7b22686f73744e616d65223a226465762b626f78222c2275736572223a22616c696365222c22706f7274223a323232327d/srv/a.md:1:1',
     ],
     [
       'backslash Windows path becomes rooted slash path',
@@ -79,6 +84,21 @@ describe('buildRemoteOpenInUrl', () => {
       { appId: 'zed', host: 'alice@win-box', path: 'C:\\work\\a.md' },
       'zed://ssh/alice@win-box/work/a.md',
     ],
+    [
+      'zed Windows path on non-C drive omits drive prefix',
+      { appId: 'zed', host: 'win-box', path: 'D:\\work\\a.md' },
+      'zed://ssh/win-box/work/a.md',
+    ],
+    [
+      'zed ssh:// address keeps literal port colon',
+      { appId: 'zed', host: 'ssh://alice@example.com:2222', path: '/srv/a.md' },
+      'zed://ssh/alice@example.com:2222/srv/a.md',
+    ],
+    [
+      'linux path keeps backslash in file name',
+      { appId: 'vscode', host: 'sample-remote-box', path: '/srv/foo\\bar.md' },
+      'vscode://vscode-remote/ssh-remote+sample-remote-box/srv/foo%5Cbar.md:1:1',
+    ],
   ])('builds exact URL for %s', (_name, input, expected) => {
     expect(buildRemoteOpenInUrl(input)).toEqual({ ok: true, url: expected });
   });
@@ -94,6 +114,13 @@ describe('buildRemoteOpenInUrl', () => {
     ['host with CR', { appId: 'vscode', host: 'alice@dev\rbox', path: '/work/a.md' }],
     ['host with NUL', { appId: 'vscode', host: 'dev\0box', path: '/work/a.md' }],
     ['host over 512 chars', { appId: 'vscode', host: 'a'.repeat(513), path: '/work/a.md' }],
+    ['host with space', { appId: 'vscode', host: 'alice@dev box', path: '/work/a.md' }],
+    ['empty user', { appId: 'vscode', host: '@example.com', path: '/work/a.md' }],
+    ['ssh:// with empty host', { appId: 'vscode', host: 'ssh://', path: '/work/a.md' }],
+    ['ssh:// host starting with dash', { appId: 'vscode', host: 'ssh://-oProxyCommand=evil', path: '/work/a.md' }],
+    ['ssh:// host with path', { appId: 'vscode', host: 'ssh://example.com/etc', path: '/work/a.md' }],
+    ['port zero', { appId: 'vscode', host: 'example.com:0', path: '/work/a.md' }],
+    ['port over 65535', { appId: 'vscode', host: 'ssh://example.com:70000', path: '/work/a.md' }],
     ['empty path', { appId: 'vscode', host: 'sol', path: '' }],
     ['path with LF', { appId: 'vscode', host: 'sol', path: '/work/a\nb.md' }],
     ['path with CR', { appId: 'vscode', host: 'sol', path: '/work/a\rb.md' }],

@@ -611,53 +611,70 @@ const REMOTE_OPEN_SCHEMES: Record<RemoteOpenInAppId, string> = {
 };
 
 const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]/;
+const WINDOWS_REMOTE_PATH_RE = /^(?:[A-Za-z]:[\\/]|\\\\)/;
 
 function isRemoteOpenInAppId(value: string): value is RemoteOpenInAppId {
   return (REMOTE_OPEN_IN_APP_IDS as readonly string[]).includes(value);
 }
 
+function parseSshDestination(host: string): { user?: string; hostName: string; port?: number } | null {
+  const raw = host.replace(/^ssh:\/\//i, '');
+  if (raw === '' || raw.startsWith('-') || /[\s/\\]/.test(raw)) return null;
+  const at = raw.lastIndexOf('@');
+  if (at === 0) return null;
+  const user = at > 0 ? raw.slice(0, at) : undefined;
+  let hostName = at > 0 ? raw.slice(at + 1) : raw;
+  if (hostName === '' || hostName.startsWith('-')) return null;
+  const portMatch = /^(?:\[[^\]]+\]|[^:]+):(\d+)$/.exec(hostName);
+  if (portMatch === null) return { user, hostName };
+  const portDigits = portMatch[1] ?? '';
+  const port = Number(portDigits);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+  hostName = hostName.slice(0, hostName.length - portDigits.length - 1);
+  return { user, hostName, port };
+}
+
 export function buildRemoteOpenInUrl(
   input: RemoteOpenInRequest,
 ): { ok: true; url: string } | { ok: false; error: string } {
-  const { appId, host, path, line, isDirectory } = input;
+  const { appId, host, path, line } = input;
   if (!isRemoteOpenInAppId(appId)) return { ok: false, error: `unsupported remote open-in app: ${appId}` };
-  if (host === '' || host.trim() === '' || host.length > 512 || host.startsWith('-') || CONTROL_CHARS_RE.test(host)) {
-    return { ok: false, error: 'invalid ssh destination' };
-  }
+  if (host.length > 512 || CONTROL_CHARS_RE.test(host)) return { ok: false, error: 'invalid ssh destination' };
+  const destination = parseSshDestination(host);
+  if (destination === null) return { ok: false, error: 'invalid ssh destination' };
   if (path === '' || CONTROL_CHARS_RE.test(path)) return { ok: false, error: 'invalid remote path' };
   if (line !== undefined && (!Number.isInteger(line) || line < 1)) {
     return { ok: false, error: 'invalid line number' };
   }
 
-  const posixPath = path.replaceAll('\\', '/');
+  const isWindowsPath = WINDOWS_REMOTE_PATH_RE.test(path);
+  const posixPath = isWindowsPath ? path.replaceAll('\\', '/') : path;
   const rootedPath = posixPath.startsWith('/') ? posixPath : `/${posixPath}`;
   const scheme = REMOTE_OPEN_SCHEMES[appId];
-  const at = host.lastIndexOf('@');
-  const hasUser = at > 0 && at < host.length - 1;
-  const user = hasUser ? host.slice(0, at) : undefined;
-  const hostName = hasUser ? host.slice(at + 1) : host;
+  const { user, hostName, port } = destination;
 
   if (scheme === 'zed') {
-    const zedPath = /^[Cc]:\//.test(posixPath) ? rootedPath.slice(3) : rootedPath;
+    const zedPath = isWindowsPath && /^[A-Za-z]:\//.test(posixPath) ? rootedPath.slice(3) : rootedPath;
     const encodedZedPath = zedPath.split('/').map(encodeURIComponent).join('/');
-    const destination =
-      user === undefined
-        ? encodeURIComponent(hostName)
-        : `${encodeURIComponent(user)}@${encodeURIComponent(hostName)}`;
-    return { ok: true, url: `zed://ssh/${destination}${encodedZedPath}` };
+    const zedDestination =
+      `${user === undefined ? '' : `${encodeURIComponent(user)}@`}${encodeURIComponent(hostName)}` +
+      (port === undefined ? '' : `:${port}`);
+    return { ok: true, url: `zed://ssh/${zedDestination}${encodedZedPath}` };
   }
 
   const encodedPath = rootedPath.split('/').map(encodeURIComponent).join('/');
-  const destination = host.includes('+')
+
+  const plainDestination =
+    `${user === undefined ? '' : `${user}@`}${hostName}` + (port === undefined ? '' : `:${port}`);
+  const authority = hostName.includes('+')
     ? Array.from(
-        new TextEncoder().encode(JSON.stringify({ hostName, user })),
+        new TextEncoder().encode(JSON.stringify({ hostName, user, port })),
         (byte) => byte.toString(16).padStart(2, '0'),
       ).join('')
-    : host;
-  const suffix = isDirectory === true ? '?windowId=_blank' : `:${line ?? 1}:1`;
+    : plainDestination;
   return {
     ok: true,
-    url: `${scheme}://vscode-remote/ssh-remote+${encodeURIComponent(destination)}${encodedPath}${suffix}`,
+    url: `${scheme}://vscode-remote/ssh-remote+${encodeURIComponent(authority)}${encodedPath}:${line ?? 1}:1`,
   };
 }
 

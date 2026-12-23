@@ -7,5 +7,4 @@ export interface RemoteOpenInRequest {
   host: string;
   path: string;
   line?: number;
-  isDirectory?: boolean;
 }

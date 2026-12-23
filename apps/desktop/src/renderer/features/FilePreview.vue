@@ -351,10 +351,13 @@ const openInService: OpenInService = {
 };
 provide(OpenInServiceKey, openInService);
 
+const ABSOLUTE_REMOTE_PATH_RE = /^(?:\/|[A-Za-z]:[\\/]|\\\\)/;
 const showOpenInMenu = computed(() =>
   localFiles.value
     ? parentOpenInService !== undefined
-    : remoteSshHost.value !== undefined && remoteApps.value.length > 0,
+    : remoteSshHost.value !== undefined &&
+      remoteApps.value.length > 0 &&
+      ABSOLUTE_REMOTE_PATH_RE.test(openTargetPath.value),
 );
 const canOpenInDefaultApp = computed(
   () => openWithDefaultApp !== undefined && isOfficeDocumentPath(openTargetPath.value),
@@ -384,6 +387,7 @@ const hasMenuItems = computed(
     (props.file != null && !props.file.isBinary && contentKind.value !== 'image') ||
     Boolean(props.downloadUrl),
 );
+const showMoreMenu = computed(() => hasMenuItems.value && !(localFiles.value && showOpenInMenu.value));
 
 function onMenuDocClick(e: MouseEvent): void {
   const target = e.target as Node;
@@ -528,8 +532,9 @@ function menuDownload(): void {
             <IconButton v-if="hostActions" size="sm" :label="t('filePreview.reveal')" :tooltip="t('filePreview.reveal')" @click="emit('reveal')">
               <Icon name="folder" size="md" />
             </IconButton>
+          </template>
+          <template v-if="showMoreMenu">
             <IconButton
-              v-if="hasMenuItems"
               ref="menuTriggerRef"
               size="sm"
               :label="t('filePreview.moreActions')"

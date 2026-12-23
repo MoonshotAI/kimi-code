@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { computed, createApp, h, nextTick, type App } from 'vue';
+import { computed, createApp, h, nextTick, ref, unref, type App, type Ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '../../../src/renderer/i18n';
 import { OpenInServiceKey, type OpenInService } from '../../../src/renderer/client/contracts';
@@ -67,7 +67,15 @@ function localService(): OpenInService & { catalog: ReturnType<typeof vi.fn>; op
   };
 }
 
-async function mountPreview(options: { local: boolean; line?: number; service?: OpenInService }) {
+async function mountPreview(options: {
+  local: boolean;
+  line?: number;
+  service?: OpenInService;
+  file?: FileData | null;
+  loading?: boolean;
+  displayPath?: string | Ref<string>;
+  downloadUrl?: string;
+}) {
   fakes.localFiles = options.local;
   fakes.hostId = options.local ? undefined : 'host-ssh-1';
   host = document.createElement('div');
@@ -76,9 +84,10 @@ async function mountPreview(options: { local: boolean; line?: number; service?: 
   app = createApp({
     render: () =>
       h(FilePreview, {
-        file: TEXT_FILE,
-        loading: false,
-        displayPath: REMOTE_FILE,
+        file: options.file === undefined ? TEXT_FILE : options.file,
+        loading: options.loading ?? false,
+        displayPath: unref(options.displayPath) ?? REMOTE_FILE,
+        downloadUrl: options.downloadUrl,
         line: options.line,
         externalActions: options.local,
       }),
@@ -218,5 +227,50 @@ describe('FilePreview Open in for SSH workspaces', () => {
         message: 'Failed to open URI',
       }),
     );
+  });
+
+  it('keeps copy content and download in the more-actions menu alongside Open in for SSH previews', async () => {
+    bridge.listOpenInApps.mockResolvedValue([{ id: 'vscode', label: 'VS Code' }]);
+    const { host: root } = await mountPreview({
+      local: false,
+      downloadUrl: 'http://127.0.0.1:58627/files/notes.md',
+    });
+
+    await vi.waitFor(() => expect(root.querySelector('.open-in')).not.toBeNull());
+    const moreButton = root.querySelector<HTMLButtonElement>('button[aria-label="More actions"]');
+    expect(moreButton).not.toBeNull();
+    moreButton!.click();
+    await nextTick();
+
+    const labels = Array.from(root.querySelectorAll('.fp-menu button')).map((el) => el.textContent?.trim());
+    expect(labels).toEqual(['Copy', 'Download']);
+  });
+
+  it('keeps the more-actions menu hidden for local desktop previews with Open in', async () => {
+    const { host: root } = await mountPreview({
+      local: true,
+      downloadUrl: 'http://127.0.0.1:58627/files/notes.md',
+    });
+
+    await vi.waitFor(() => expect(root.querySelector('.open-in-main')).not.toBeNull());
+    expect(root.querySelector('button[aria-label="More actions"]')).toBeNull();
+  });
+
+  it('hides Open in for SSH previews when the target path is relative', async () => {
+    bridge.listOpenInApps.mockResolvedValue([{ id: 'vscode', label: 'VS Code' }]);
+    const displayPath = ref(REMOTE_FILE);
+    const { host: root } = await mountPreview({
+      local: false,
+      file: null,
+      loading: true,
+      displayPath,
+    });
+
+    await vi.waitFor(() => expect(root.querySelector('.open-in')).not.toBeNull());
+    displayPath.value = 'notes.md';
+    await nextTick();
+
+    expect(root.querySelector('.open-in')).toBeNull();
+    expect(root.querySelector('button[aria-label="Copy path"]')).not.toBeNull();
   });
 });
