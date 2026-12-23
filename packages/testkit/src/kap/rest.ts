@@ -1,4 +1,5 @@
 import { TestkitError } from '#/errors';
+import type { KapTrace } from '#/kap/trace';
 
 export type QueryValue = string | number | boolean | undefined;
 
@@ -39,23 +40,37 @@ export class KapRest {
     private readonly token: () => string | undefined,
     private readonly fetchImpl: typeof fetch = globalThis.fetch,
     private readonly onExchange?: KapExchangeRecorder,
+    private readonly trace?: KapTrace,
   ) {}
 
   async raw(path: string, request: KapRequest = {}): Promise<Response> {
     const headers: Record<string, string> = { ...request.headers };
     const token = this.token();
     if (token !== undefined && headers['authorization'] === undefined) headers['authorization'] = `Bearer ${token}`;
-    let body: string | undefined;
-    if (request.body !== undefined) {
+    let body: string | FormData | undefined;
+    if (request.body instanceof FormData) {
+      body = request.body;
+    } else if (request.body !== undefined) {
       headers['content-type'] ??= 'application/json';
       body = JSON.stringify(request.body);
     }
     const fetchImpl = this.fetchImpl;
     const url = this.url(path, request.query);
     const method = request.method ?? (request.body === undefined ? 'GET' : 'POST');
-    const response = await fetchImpl(url, { method, headers, body, signal: request.signal });
-    this.onExchange?.(exchangeOf(method, new URL(url).pathname, response));
-    return response;
+    const pathName = new URL(url).pathname;
+    this.trace?.request(method, pathName, request.body);
+    try {
+      const response = await fetchImpl(url, { method, headers, body, signal: request.signal });
+      if (this.onExchange || this.trace) {
+        const exchange = exchangeOf(method, pathName, response);
+        this.onExchange?.(exchange);
+        this.trace?.response(exchange);
+      }
+      return response;
+    } catch (error) {
+      this.trace?.failed(method, pathName);
+      throw error;
+    }
   }
 
   async request<T>(path: string, request: KapRequest = {}): Promise<T> {

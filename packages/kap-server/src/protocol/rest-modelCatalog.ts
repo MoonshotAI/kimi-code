@@ -37,6 +37,13 @@ export const providerCatalogItemSchema = z.object({
   has_api_key: z.boolean(),
   status: providerCatalogStatusSchema,
   models: z.array(z.string().min(1)).optional(),
+  registry: z
+    .object({
+      id: z.string().min(1),
+      url: z.string().min(1),
+      excluded: z.array(z.string()),
+    })
+    .optional(),
 });
 export type ProviderCatalogItem = z.infer<typeof providerCatalogItemSchema>;
 

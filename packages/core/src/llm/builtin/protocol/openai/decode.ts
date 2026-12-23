@@ -13,6 +13,7 @@ import {
   toLlmStreamErrorMessage,
   isUnreachableConnection,
   toLlmTransportErrorMessage,
+  toLlmUnparsedStatusErrorMessage,
 } from '#/llm/protocol/rules/status';
 import {
   type LlmRemoteErrorMessage,
@@ -33,7 +34,7 @@ export type RawUsage = {
   prompt_tokens?: number;
   completion_tokens?: number;
   cached_tokens?: number;
-  prompt_tokens_details?: { cached_tokens?: number } | null;
+  prompt_tokens_details?: { cached_tokens?: number; cache_write_tokens?: number } | null;
 };
 
 export type RawStreamToolCallDelta = {
@@ -247,11 +248,12 @@ export function parseUsage(usage: RawUsage | null | undefined): Partial<TokenUsa
   }
   const promptTokens = usage.prompt_tokens ?? 0;
   const cached = usage.cached_tokens ?? usage.prompt_tokens_details?.cached_tokens;
+  const cacheWrite = usage.prompt_tokens_details?.cache_write_tokens ?? 0;
   return {
-    inputOther: promptTokens - (cached ?? 0),
+    inputOther: promptTokens - (cached ?? 0) - cacheWrite,
     output: usage.completion_tokens ?? 0,
     inputCacheRead: cached,
-    inputCacheCreation: 0,
+    inputCacheCreation: cacheWrite,
     raw: usage as Record<string, unknown>,
   };
 }
@@ -481,6 +483,8 @@ export function decodeError(error: unknown, source?: 'stream'): LlmRemoteErrorMe
     };
   }
   if (error instanceof RawOpenAISDKAPIError) {
+    const unparsed = source === 'stream' ? undefined : toLlmUnparsedStatusErrorMessage(error);
+    if (unparsed !== undefined) return unparsed;
     const body = error.error as
       | { code?: unknown; message?: unknown; type?: unknown }
       | undefined;

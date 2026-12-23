@@ -1,6 +1,4 @@
-import { createServer, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
-
+import { startHttpFixture, type HttpEndpoint } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { urlMetadataResponseSchema } from '../src/protocol/rest-url-metadata';
@@ -14,11 +12,11 @@ interface Envelope<T> {
 }
 
 describe('server-v2 /api/v1/url-metadata', () => {
-  let upstream: Server;
+  let upstream: HttpEndpoint;
   let upstreamBase: string;
 
   beforeEach(async () => {
-    upstream = createServer((req, res) => {
+    upstream = await startHttpFixture((req, res) => {
       if (req.url === '/pr') {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
         res.end('<html><head><meta property="og:title" content="Add link pills &amp; titles" /><meta property="og:site_name" content="Example" /><title>Fallback</title></head><body></body></html>');
@@ -37,13 +35,10 @@ describe('server-v2 /api/v1/url-metadata', () => {
       res.writeHead(404, { 'content-type': 'text/html' });
       res.end('<title>Not found</title>');
     });
-    await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve));
-    upstreamBase = `http://127.0.0.1:${(upstream.address() as AddressInfo).port}`;
+    upstreamBase = upstream.origin;
   });
 
-  afterEach(async () => {
-    await new Promise<void>((resolve, reject) => upstream.close((err) => err ? reject(err) : resolve()));
-  });
+  afterEach(() => upstream.close());
 
   async function getJson(rawUrl: string): Promise<Envelope<unknown>> {
     const res = await fetch(`${sharedServer().base}/api/v1/url-metadata?url=${encodeURIComponent(rawUrl)}`, {

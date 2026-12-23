@@ -15,8 +15,14 @@ import {
 } from '@moonshot-ai/agent-core-v2/features/auth/oauthProtocol';
 import {
   oauthManagedWorkspacesResultSchema,
+  oauthQuotaResetCardEligibilityResultSchema,
+  oauthQuotaResetCardsResultSchema,
+  oauthQuotaResetCardUseResultSchema,
   oauthWorkspaceSwitchResponseSchema,
   type OAuthManagedWorkspacesResult,
+  type OAuthQuotaResetCardEligibilityResult,
+  type OAuthQuotaResetCardsResult,
+  type OAuthQuotaResetCardUseResult,
   type OAuthWorkspaceSwitchResponse,
 } from '../src/protocol/rest-oauth';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -73,6 +79,9 @@ describe('server-v2 GET /api/v1/oauth/usage', () => {
       getManagedUserInfo: async () => ({ kind: 'error' as const, message: 'unused' }),
       listManagedWorkspaces: async () => ({ kind: 'error' as const, message: 'unused' }),
       switchManagedWorkspace: async () => ({ kind: 'error' as const, message: 'unused' }),
+      listQuotaResetCards: async () => ({ kind: 'error' as const, message: 'unused' }),
+      getQuotaResetCardEligibility: async () => ({ kind: 'error' as const, message: 'unused' }),
+      useQuotaResetCard: async () => ({ kind: 'error' as const, message: 'unused' }),
       resolveTokenProvider: () => undefined,
       getCachedAccessToken: async () => undefined,
       getTelemetryIdentity: async () => null,
@@ -202,6 +211,9 @@ describe('server-v2 GET /api/v1/oauth/userinfo', () => {
       getManagedUserInfo,
       listManagedWorkspaces: async () => ({ kind: 'error' as const, message: 'unused' }),
       switchManagedWorkspace: async () => ({ kind: 'error' as const, message: 'unused' }),
+      listQuotaResetCards: async () => ({ kind: 'error' as const, message: 'unused' }),
+      getQuotaResetCardEligibility: async () => ({ kind: 'error' as const, message: 'unused' }),
+      useQuotaResetCard: async () => ({ kind: 'error' as const, message: 'unused' }),
       resolveTokenProvider: () => undefined,
       getCachedAccessToken: async () => undefined,
       getTelemetryIdentity: async () => null,
@@ -336,6 +348,23 @@ describe('server-v2 /api/v1/oauth/workspaces and /switch', () => {
         kind: 'ok' as const,
         provider: 'managed:kimi-code',
         target: { kind: 'personal' as const },
+      }),
+      listQuotaResetCards: async () => ({
+        kind: 'ok' as const,
+        available_cards: [],
+        history_cards: [],
+      }),
+      getQuotaResetCardEligibility: async () => ({
+        kind: 'ok' as const,
+        usable: true,
+        reason: 'none' as const,
+        is_legacy_plan: false,
+        reset_code_5h: true,
+        reset_code_7d: false,
+      }),
+      useQuotaResetCard: async () => ({
+        kind: 'error' as const,
+        message: 'unused',
       }),
       resolveTokenProvider: () => undefined,
       getCachedAccessToken: async () => undefined,
@@ -514,5 +543,145 @@ describe('server-v2 /api/v1/oauth/workspaces and /switch', () => {
       error_code: 'REASON_BUSINESS_MEMBER_REMOVED',
       message: 'Removed from business workspace.',
     });
+  });
+
+  it('lists, checks eligibility, and redeems quota reset cards via /api/v1/oauth/quota-reset-cards', async () => {
+    const listQuotaResetCards = vi.fn<IOAuthServiceType['listQuotaResetCards']>(async () => ({
+      kind: 'ok',
+      available_cards: [
+        {
+          id: '1a250950-2e02-8d79-8000-0000f59eb4ef',
+          card_name: '额度重置卡 · 25%',
+          status: 'available',
+          expired_at: '2026-12-27T12:57:52Z',
+        },
+      ],
+      history_cards: [
+        {
+          id: '1a250950-2e02-8d79-8000-00009e0b88e9',
+          card_name: '额度重置卡 · 25%',
+          status: 'used',
+          expired_at: '2026-12-27T12:57:52Z',
+          used_at: '2026-12-17T06:21:58Z',
+        },
+      ],
+      next_page_token: 'next_tok_1',
+    }));
+    const getQuotaResetCardEligibility = vi.fn<
+      IOAuthServiceType['getQuotaResetCardEligibility']
+    >(async () => ({
+      kind: 'ok',
+      usable: true,
+      reason: 'none',
+      is_legacy_plan: true,
+      reset_code_5h: true,
+      reset_code_7d: true,
+    }));
+    const useQuotaResetCard = vi.fn<IOAuthServiceType['useQuotaResetCard']>(async () => ({
+      kind: 'ok',
+      card: {
+        id: '1a250950-2e02-8d79-8000-0000f59eb4ef',
+        card_name: '额度重置卡 · 25%',
+        status: 'used',
+        expired_at: '2026-12-27T12:57:52Z',
+        used_at: '2026-12-21T09:00:00Z',
+      },
+      quota_refreshed: false,
+    }));
+
+    await boot(
+      [
+        [
+          IOAuthService,
+          oauthStub({
+            listQuotaResetCards,
+            getQuotaResetCardEligibility,
+            useQuotaResetCard,
+          }),
+        ],
+      ] as unknown as ScopeSeed,
+    );
+
+    const listRes = await fetch(
+      `${base}/api/v1/oauth/quota-reset-cards?page_size=20&page_token=tok_0&language=zh-CN`,
+      { headers: authHeaders(server as RunningServer) } as never,
+    );
+    expect(listRes.status).toBe(200);
+    const listBody = (await listRes.json()) as Envelope<OAuthQuotaResetCardsResult>;
+    expect(oauthQuotaResetCardsResultSchema.parse(listBody.data)).toEqual({
+      kind: 'ok',
+      available_cards: [
+        {
+          id: '1a250950-2e02-8d79-8000-0000f59eb4ef',
+          card_name: '额度重置卡 · 25%',
+          status: 'available',
+          expired_at: '2026-12-27T12:57:52Z',
+        },
+      ],
+      history_cards: [
+        {
+          id: '1a250950-2e02-8d79-8000-00009e0b88e9',
+          card_name: '额度重置卡 · 25%',
+          status: 'used',
+          expired_at: '2026-12-27T12:57:52Z',
+          used_at: '2026-12-17T06:21:58Z',
+        },
+      ],
+      next_page_token: 'next_tok_1',
+    });
+    expect(listQuotaResetCards).toHaveBeenCalledWith({
+      provider: undefined,
+      language: 'zh-CN',
+      pageSize: 20,
+      pageToken: 'tok_0',
+    });
+
+    const eligRes = await fetch(
+      `${base}/api/v1/oauth/quota-reset-cards/1a250950-2e02-8d79-8000-0000f59eb4ef/eligibility?language=zh-CN`,
+      { headers: authHeaders(server as RunningServer) } as never,
+    );
+    expect(eligRes.status).toBe(200);
+    const eligBody = (await eligRes.json()) as Envelope<OAuthQuotaResetCardEligibilityResult>;
+    expect(oauthQuotaResetCardEligibilityResultSchema.parse(eligBody.data)).toEqual({
+      kind: 'ok',
+      usable: true,
+      reason: 'none',
+      is_legacy_plan: true,
+      reset_code_5h: true,
+      reset_code_7d: true,
+    });
+    expect(getQuotaResetCardEligibility).toHaveBeenCalledWith(
+      '1a250950-2e02-8d79-8000-0000f59eb4ef',
+      { provider: undefined, language: 'zh-CN' },
+    );
+
+    const useRes = await fetch(
+      `${base}/api/v1/oauth/quota-reset-cards/1a250950-2e02-8d79-8000-0000f59eb4ef/use`,
+      {
+        method: 'POST',
+        headers: {
+          ...authHeaders(server as RunningServer),
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ language: 'zh-CN' }),
+      } as never,
+    );
+    expect(useRes.status).toBe(200);
+    const useBody = (await useRes.json()) as Envelope<OAuthQuotaResetCardUseResult>;
+    expect(oauthQuotaResetCardUseResultSchema.parse(useBody.data)).toEqual({
+      kind: 'ok',
+      card: {
+        id: '1a250950-2e02-8d79-8000-0000f59eb4ef',
+        card_name: '额度重置卡 · 25%',
+        status: 'used',
+        expired_at: '2026-12-27T12:57:52Z',
+        used_at: '2026-12-21T09:00:00Z',
+      },
+      quota_refreshed: false,
+    });
+    expect(useQuotaResetCard).toHaveBeenCalledWith(
+      '1a250950-2e02-8d79-8000-0000f59eb4ef',
+      { provider: undefined, language: 'zh-CN' },
+    );
   });
 });

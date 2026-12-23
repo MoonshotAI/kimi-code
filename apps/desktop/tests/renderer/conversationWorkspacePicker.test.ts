@@ -1,19 +1,21 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, h, nextTick, ref, type App } from 'vue';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
-import type { AppHost, AppWorkspace, WorkspaceGitBranches } from '@moonshot-ai/app-core/api';
-import { ModelDisplayKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
-import { hostsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
-import { useNewSessionEnvironment } from '@moonshot-ai/app-client/composables';
-import { initClientApi } from '../../../../packages/app-client/src/client/api';
-import { createFakeKimiWebApi } from '../../../../packages/app-client/src/testing/fakeKimiWebApi';
+import { createKimiI18n } from '../../src/renderer/i18n';
+import { IconResolverKey } from '../../src/renderer/ui';
+import type { AppHost, AppWorkspace, WorkspaceGitBranches } from '../../src/renderer/core/api';
+import { ModelDisplayKey, SubagentEffortKey } from '../../src/renderer/client/contracts';
+import { hostsStore, workspacesStore } from '../../src/renderer/client/stores';
+import { useNewSessionEnvironment } from '../../src/renderer/client/composables';
+import { initClientApi } from '../../src/renderer/client/client/api';
+import { createFakeKimiWebApi } from '../../src/renderer/client/testing/fakeKimiWebApi';
 
 const mockEnvironment = ref<'local' | 'worktree' | 'settingUp' | 'invalid'>('local');
 const mockTrustReadPending = ref(false);
+const mockTurnEnd = ref<{ outcome: string; end_reason?: string } | null>(null);
+const mockTurnError = ref<{ code?: string; message?: string; endReason?: string } | null>(null);
 
-vi.mock('@moonshot-ai/app-client/client', () => ({
+vi.mock('../../src/renderer/client/client', () => ({
   sessionObservationOptions: () => ({}),
   turnFileChangesFetcher: () => async () => [],
   useKimiWebClient: () => ({
@@ -36,9 +38,9 @@ vi.mock('@moonshot-ai/app-client/client', () => ({
     draftEntry: ref('newChat'),
     draftEntryNonce: ref(0),
     status: ref({ cwd: '/work/local', modelId: 'k2', contextUsage: 0, tokenUsage: { input: 0, output: 0 } }),
-    activeTurnError: ref(null),
+    activeTurnError: mockTurnError,
     activeTurnRetry: ref(null),
-    activeTurnEnd: ref(null),
+    activeTurnEnd: mockTurnEnd,
     recentSessionsForWorkspace: () => [],
     activeSessionId: ref(undefined),
     activeSessionWorktree: ref(undefined),
@@ -51,8 +53,8 @@ vi.mock('@moonshot-ai/app-client/client', () => ({
   }),
 }));
 
-vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/composables')>();
+vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/client/composables')>();
   return {
     ...actual,
     useComposerAutoFocus: vi.fn(),
@@ -69,12 +71,12 @@ vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
   };
 });
 
-vi.mock('@moonshot-ai/app-markdown', () => ({
+vi.mock('../../src/renderer/markdown', () => ({
   Markdown: { render: () => null },
 }));
 
-vi.mock('@moonshot-ai/app-components', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-components')>();
+vi.mock('../../src/renderer/features', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/features')>();
   const stub = { render: () => null };
   return {
     ...actual,
@@ -103,6 +105,8 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });
   mockEnvironment.value = 'local';
   mockTrustReadPending.value = false;
+  mockTurnEnd.value = null;
+  mockTurnError.value = null;
   workspacesStore().workspaces = [];
   workspacesStore().storedActiveWorkspaceId = null;
   useNewSessionEnvironment().reset();
@@ -295,5 +299,43 @@ describe('desktop ConversationPane worktree create flow', () => {
     expect(onInterrupt).not.toHaveBeenCalled();
     pressEscape();
     expect(onInterrupt).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('desktop ConversationPane blocked first prompt', () => {
+  const reason = '当前分支禁止直接提交生产配置，请走审批流程。';
+
+  it('shows the hook-blocked card between the project row and the empty composer', async () => {
+    showLocalProject();
+    mockTurnEnd.value = { outcome: 'failed', end_reason: 'blocked' };
+    mockTurnError.value = { code: 'prompt.blocked', message: reason, endReason: 'blocked' };
+
+    const { el } = mountPane(DesktopConversationPane);
+    await nextTick();
+
+    const card = el.querySelector<HTMLElement>('.empty-turn-failed');
+    expect(card?.getAttribute('role')).toBe('alert');
+    expect(card?.previousElementSibling?.classList.contains('ws-pill-row')).toBe(true);
+    expect(card?.nextElementSibling?.hasAttribute('data-test-composer')).toBe(true);
+    expect(card?.querySelector('.tf-title')?.textContent).toBe('提示词已被 Hook 拦截');
+    expect(card?.querySelector('.tf-sub')?.textContent).toBe(reason);
+    expect(card?.querySelector('.tf-meta')?.textContent).toBe('prompt.blocked');
+    expect(card?.querySelector('button')).toBeNull();
+  });
+
+  it.each([
+    ['no ended turn', null, null],
+    ['a failed turn that was not blocked', { outcome: 'failed', end_reason: 'error' }, { code: 'provider.api_error', message: 'boom' }],
+    ['a completed turn', { outcome: 'completed' }, null],
+  ])('keeps the empty state without a card after %s', async (_case, end, error) => {
+    showLocalProject();
+    mockTurnEnd.value = end;
+    mockTurnError.value = error;
+
+    const { el } = mountPane(DesktopConversationPane);
+    await nextTick();
+
+    expect(el.querySelector('.turn-failed')).toBeNull();
+    expect(el.querySelector('[data-test-composer]')).not.toBeNull();
   });
 });

@@ -178,3 +178,96 @@ export const oauthWorkspaceSwitchRequestSchema = z.object({
   target: oauthWorkspaceTargetSchema,
 });
 export type OAuthWorkspaceSwitchRequest = z.infer<typeof oauthWorkspaceSwitchRequestSchema>;
+
+export const oauthQuotaResetCardStatusSchema = z.enum(['available', 'used', 'expired']);
+export type OAuthQuotaResetCardStatus = z.infer<typeof oauthQuotaResetCardStatusSchema>;
+
+export const oauthQuotaResetCardSchema = z.object({
+  id: z.string().min(1),
+  card_name: z.string().min(1),
+  status: oauthQuotaResetCardStatusSchema,
+  expired_at: z.string().min(1),
+  used_at: z.string().min(1).optional(),
+});
+export type OAuthQuotaResetCard = z.infer<typeof oauthQuotaResetCardSchema>;
+
+export const oauthQuotaResetIneligibleReasonSchema = z.enum([
+  'none',
+  'not_paid_member',
+  'no_quota_used',
+  'card_expired',
+  'card_used',
+  'processing',
+  'unspecified',
+]);
+export type OAuthQuotaResetIneligibleReason = z.infer<
+  typeof oauthQuotaResetIneligibleReasonSchema
+>;
+
+const oauthQuotaResetCardsErrorSchema = z.object({
+  kind: z.literal('error'),
+  message: z.string(),
+  status: z.number().int().optional(),
+  error_code: z.string().optional(),
+});
+
+export const oauthQuotaResetCardsResultSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('ok'),
+    available_cards: z.array(oauthQuotaResetCardSchema),
+    history_cards: z.array(oauthQuotaResetCardSchema),
+    next_page_token: z.string().min(1).optional(),
+  }),
+  oauthQuotaResetCardsErrorSchema,
+]);
+export type OAuthQuotaResetCardsResult = z.infer<typeof oauthQuotaResetCardsResultSchema>;
+
+export const oauthQuotaResetCardEligibilityResultSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('ok'),
+    usable: z.boolean(),
+    reason: oauthQuotaResetIneligibleReasonSchema,
+    is_legacy_plan: z.boolean(),
+    reset_code_5h: z.boolean(),
+    reset_code_7d: z.boolean(),
+  }),
+  oauthQuotaResetCardsErrorSchema,
+]);
+export type OAuthQuotaResetCardEligibilityResult = z.infer<
+  typeof oauthQuotaResetCardEligibilityResultSchema
+>;
+
+export const oauthQuotaResetCardUseResultSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('ok'),
+    card: oauthQuotaResetCardSchema,
+    quota_refreshed: z.boolean(),
+  }),
+  oauthQuotaResetCardsErrorSchema,
+]);
+export type OAuthQuotaResetCardUseResult = z.infer<typeof oauthQuotaResetCardUseResultSchema>;
+
+export const oauthQuotaResetCardsQuerySchema = z.object({
+  provider: z.string().min(1).optional(),
+  language: z.string().min(1).optional(),
+  page_size: z.coerce.number().int().min(0).max(100).optional(),
+  page_token: z.string().min(1).optional(),
+});
+export type OAuthQuotaResetCardsQuery = z.infer<typeof oauthQuotaResetCardsQuerySchema>;
+
+export const oauthQuotaResetCardParamsSchema = z.object({
+  card_id: z.string().trim().min(1),
+});
+export type OAuthQuotaResetCardParams = z.infer<typeof oauthQuotaResetCardParamsSchema>;
+
+export const oauthQuotaResetCardActionQuerySchema = z.object({
+  provider: z.string().min(1).optional(),
+  language: z.string().min(1).optional(),
+});
+export type OAuthQuotaResetCardActionQuery = z.infer<typeof oauthQuotaResetCardActionQuerySchema>;
+
+export const oauthQuotaResetCardUseRequestSchema = z.object({
+  provider: z.string().min(1).optional(),
+  language: z.string().min(1).optional(),
+});
+export type OAuthQuotaResetCardUseRequest = z.infer<typeof oauthQuotaResetCardUseRequestSchema>;

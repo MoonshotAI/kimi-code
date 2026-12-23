@@ -12,6 +12,7 @@ export interface PromptSegment {
   readonly label: string;
   readonly text: string;
   readonly fromModel?: boolean;
+  readonly toolResultFor?: string;
 }
 
 export interface PromptPrefix {
@@ -30,13 +31,15 @@ export interface ObservedRequest {
   readonly compacts?: boolean;
 }
 
+export type PromptBoundary = string | { readonly toolResultFor: string };
+
 export interface CacheBreakOptions {
   readonly at?: CacheBreakPart;
-  readonly keepsBefore?: string;
+  readonly keepsBefore?: PromptBoundary;
 }
 
 export interface PromptDifferenceOptions {
-  readonly keepsBefore?: string;
+  readonly keepsBefore?: PromptBoundary;
 }
 
 export interface PromptCacheLedgerOptions {
@@ -86,7 +89,7 @@ interface Comparison {
 interface Expectation {
   readonly reason: string;
   readonly at?: CacheBreakPart;
-  readonly keepsBefore?: string;
+  readonly keepsBefore?: PromptBoundary;
   readonly declaredAfter: number;
 }
 
@@ -112,9 +115,16 @@ const UNKEYED_REQUIRED = 'A provider reuses a cached prefix only under the key i
 const EXCERPT_BEFORE = 24;
 const EXCERPT_AFTER = 48;
 
-export function promptSegment(region: PromptRegion, label: string, value: unknown, fromModel = false): PromptSegment {
+export function promptSegment(
+  region: PromptRegion,
+  label: string,
+  value: unknown,
+  fromModel = false,
+  toolResultFor?: string,
+): PromptSegment {
   const text = JSON.stringify(value) ?? '';
-  return fromModel ? { region, label, text, fromModel } : { region, label, text };
+  if (fromModel) return { region, label, text, fromModel };
+  return toolResultFor === undefined ? { region, label, text } : { region, label, text, toolResultFor };
 }
 
 export function pickedFields(record: Readonly<Record<string, unknown>>, keys: readonly string[]): Record<string, unknown> {
@@ -167,7 +177,7 @@ export class PromptCacheLedger {
     if (before.model !== after.model) return `the model changed from ${String(before.model)} to ${String(after.model)}`;
     const found = breakBetween(before.segments, after.segments);
     if (options.keepsBefore !== undefined) {
-      const kept = lastMessageWith(before.segments, options.keepsBefore);
+      const kept = historyBoundary(before.segments, options.keepsBefore);
       if (kept === -1) return `request #${String(first)} has no history message with ${JSON.stringify(options.keepsBefore)}`;
       return found !== undefined && found.index < kept ? found.detail : undefined;
     }
@@ -445,8 +455,12 @@ function countIn(segments: readonly PromptSegment[], region: PromptRegion): numb
   return segments.filter((segment) => segment.region === region).length;
 }
 
-function lastMessageWith(segments: readonly PromptSegment[], text: string): number {
-  const needle = JSON.stringify(text).slice(1, -1);
+function historyBoundary(segments: readonly PromptSegment[], boundary: PromptBoundary): number {
+  if (typeof boundary !== 'string') {
+    if (!boundary.toolResultFor) return -1;
+    return segments.findLastIndex((segment) => segment.region === 'messages' && segment.toolResultFor === boundary.toolResultFor);
+  }
+  const needle = JSON.stringify(boundary).slice(1, -1);
   const found = segments.findLastIndex((segment) => segment.region === 'messages' && segment.text.includes(needle));
   const label = segments[found]?.label;
   if (label === undefined) return found;
@@ -454,9 +468,9 @@ function lastMessageWith(segments: readonly PromptSegment[], text: string): numb
   return message === -1 ? found : message;
 }
 
-function breaksTooEarly(comparison: Comparison, found: PromptCacheBreak, keepsBefore: string): string | undefined {
+function breaksTooEarly(comparison: Comparison, found: PromptCacheBreak, keepsBefore: PromptBoundary): string | undefined {
   const { observation, previous, baseline } = comparison;
-  const kept = lastMessageWith(previous?.segments ?? [], keepsBefore);
+  const kept = historyBoundary(previous?.segments ?? [], keepsBefore);
   const head = `request #${observation.source.request} (${observation.source.lane}) breaks the prompt cache of request #${baseline}`;
   if (kept === -1) return `${head}, but request #${baseline} has no history message with ${JSON.stringify(keepsBefore)}, so the break cannot be checked against it.`;
   if (found.index >= kept) return undefined;

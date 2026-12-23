@@ -85,6 +85,7 @@ export type {
   McpTestResult,
 } from '#/mcp';
 export type {
+  AutoReviewConfig,
   BackgroundConfig,
   ConfigDiagnostics,
   EnvironmentsConfig,
@@ -329,7 +330,6 @@ export interface PromptSubmissionResult {
   readonly promptId: string;
   readonly createdAt: string;
   readonly state: 'running' | 'queued' | 'blocked';
-  readonly turnId?: number;
   readonly steered: boolean;
 }
 

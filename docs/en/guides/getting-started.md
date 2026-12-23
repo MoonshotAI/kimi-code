@@ -56,6 +56,8 @@ pnpm add -g @moonshot-ai/kimi-code
 
 :::
 
+If you previously installed the Python CLI, run `kimi --version` first. If you see an old version, a retirement notice or a missing command, [repair the npm command](#check-the-npm-command).
+
 ## First launch
 
 Move into your project directory and run `kimi` to start the interactive UI:
@@ -154,7 +156,9 @@ After installation, verify that the executable is ready:
 kimi --version
 ```
 
-**Upgrade**: run `kimi upgrade` — the CLI checks for the latest version and presents update options. Choose `Install update now` to upgrade based on your current install source. You can also upgrade directly via the package manager:
+**Upgrade**: run `kimi upgrade` — the CLI checks for the latest version and presents update options. Choose `Install update now` to upgrade based on your current install source. You can also upgrade directly with npm.
+
+If you replaced npm’s `bin/kimi` with your own file or link, back it up first. A direct npm upgrade can overwrite it.
 
 ```sh
 npm install -g @moonshot-ai/kimi-code@latest
@@ -165,6 +169,19 @@ npm install -g @moonshot-ai/kimi-code@latest
 ```sh
 npm uninstall -g @moonshot-ai/kimi-code
 ```
+
+### Check the npm command
+
+npm may have skipped migration, or your shell may remember an old path. You can fix this without reinstalling.
+
+In Bash or Zsh on macOS or Linux, paste both lines together. This runs the [path check](../reference/kimi-command.md#kimi-doctor) directly from the npm package. It saves a single standard user-wide Python launcher as `kimi-legacy` only if the npm installation is next and the backup name is free. It then prints the new version.
+
+```sh
+hash -r && node "$(npm root -g)/@moonshot-ai/kimi-code/dist/main.mjs" doctor path --fix \
+  "$(command -v kimi)" "$(command -v kimi-legacy)" && hash -r && kimi --version
+```
+
+For conflicts, use `type -a kimi kimi-legacy` to check for aliases, functions and other executables. Leave any active Python virtual environment and try again. To start the npm version immediately, including versions without `doctor path`, run `node "$(npm root -g)/@moonshot-ai/kimi-code/dist/main.mjs"`.
 
 ## Next steps
 

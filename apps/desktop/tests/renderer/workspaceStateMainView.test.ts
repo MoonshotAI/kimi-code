@@ -1,26 +1,28 @@
 // @vitest-environment jsdom
-import { beforeEach, afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import { computed, ref } from 'vue';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { computed, nextTick, ref } from 'vue';
 
-import { DaemonApiError, type AppSession } from '@moonshot-ai/app-core/api';
-import { filesStore, promptStore, sessionListStore, sessionShellStore, sessionsStore, warningsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { DaemonApiError, type AppSession } from '../../src/renderer/core/api';
+import { filesStore, promptStore, sessionListStore, sessionShellStore, sessionsStore, warningsStore, workspacesStore } from '../../src/renderer/client/stores';
 import {
   resetKimiClientDeps,
   setKimiClientDeps, initClientApi, resetClientApi, getClientApi,
-} from '@moonshot-ai/app-client/client';
-import { createFakeKimiWebApi, createWorkspaceRig } from '@moonshot-ai/app-client/testing';
-import { useWorkspaceViews } from '@moonshot-ai/app-client/composables';
+} from '../../src/renderer/client/client';
+import { checkOperationFailures, createFakeKimiWebApi, createWorkspaceRig } from '../../src/renderer/client/testing';
+import { useExtensionsNavigation, useWorkspaceViews } from '../../src/renderer/client/composables';
 
 
 beforeEach(() => {
+  checkOperationFailures(warningsStore());
   sessionsStore().setSessions([]);
   sessionsStore().setActiveSessionId(undefined);
   warningsStore().resetWarnings();
   setKimiClientDeps({ t: (key) => key });
-});
-afterEach(() => {
-  resetClientApi();
-  resetKimiClientDeps();
+  onTestFinished(async () => {
+    await nextTick();
+    resetClientApi();
+    resetKimiClientDeps();
+  });
 });
 
 function startAt(initialPath: string) {
@@ -655,5 +657,147 @@ describe('load() deep links', () => {
     expect(sessionsStore().activeSessionId).toBe('s1');
     expect(url.path()).toBe('/sessions/s1');
     expect(url.added()).toBe(0);
+  });
+});
+
+describe('session admin on mobile devices', () => {
+  const IPHONE_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
+  const IPAD_UA = 'Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
+
+  function stubDevice(userAgent: string, maxTouchPoints: number): void {
+    vi.stubGlobal('navigator', Object.create(navigator, {
+      userAgent: { value: userAgent, configurable: true },
+      maxTouchPoints: { value: maxTouchPoints, configurable: true },
+    }));
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('lands an iPhone on the session list root instead of /admin/sessions when loaded via deep link', async () => {
+    stubDevice(IPHONE_UA, 5);
+    const { url, ws } = createState({
+      initialPath: '/admin/sessions',
+      sessions: [pooledSession('s1'), pooledSession('s2')],
+    });
+
+    await ws.load();
+
+    expect(sessionShellStore().mainView).toBe('chat');
+    expect(sessionsStore().activeSessionId).toBeUndefined();
+    expect(url.path()).toBe('/');
+    expect(url.added()).toBe(0);
+  });
+
+  it('keeps an iPhone on its current chat session when openSessionAdmin is invoked', async () => {
+    stubDevice(IPHONE_UA, 5);
+    const { url, ws } = await createBoundState({
+      initialPath: '/sessions/s1',
+      sessions: [pooledSession('s1')],
+      activeSessionId: 's1',
+    });
+
+    ws.openSessionAdmin();
+    await Promise.resolve();
+
+    expect(sessionShellStore().mainView).toBe('chat');
+    expect(sessionsStore().activeSessionId).toBe('s1');
+    expect(url.path()).toBe('/sessions/s1');
+    expect(url.added()).toBe(0);
+  });
+
+  it('redirects an iPhone back to the current session on external navigation to /admin/sessions', async () => {
+    stubDevice(IPHONE_UA, 5);
+    const { url, ws } = await createBoundState({
+      initialPath: '/sessions/s1',
+      sessions: [pooledSession('s1')],
+      activeSessionId: 's1',
+    });
+
+    await ws.sessionRouter().push('/admin/sessions');
+
+    await vi.waitFor(() => expect(url.path()).toBe('/sessions/s1'));
+    expect(sessionShellStore().mainView).toBe('chat');
+    expect(sessionsStore().activeSessionId).toBe('s1');
+  });
+
+  it('still opens /admin/sessions via deep link on an iPad', async () => {
+    stubDevice(IPAD_UA, 5);
+    const { url, ws } = createState({
+      initialPath: '/admin/sessions',
+      sessions: [pooledSession('s1'), pooledSession('s2')],
+    });
+
+    await ws.load();
+
+    expect(sessionShellStore().mainView).toBe('sessionAdmin');
+    expect(url.path()).toBe('/admin/sessions');
+    expect(url.added()).toBe(0);
+  });
+});
+
+describe('extensions main view', () => {
+  it('openMainView(extensions) pushes /extensions and closeMainView restores the chat URL', () => {
+    const { url, ws } = createState({
+      initialPath: '/sessions/s1',
+      sessions: [pooledSession('s1')],
+      activeSessionId: 's1',
+    });
+
+    ws.openMainView('extensions');
+    expect(sessionShellStore().mainView).toBe('extensions');
+    expect(url.path()).toBe('/extensions');
+
+    ws.closeMainView();
+    expect(sessionShellStore().mainView).toBe('chat');
+    expect(url.path()).toBe('/sessions/s1');
+  });
+
+  it('selecting a session leaves the extensions view and pushes the session URL', async () => {
+    const { url, ws } = await createBoundState({
+      initialPath: '/',
+      sessions: [pooledSession('s1')],
+    });
+    ws.openMainView('extensions');
+
+    await ws.selectSession('s1');
+
+    expect(sessionShellStore().mainView).toBe('chat');
+    expect(url.path()).toBe('/sessions/s1');
+  });
+
+  it('load() deep link /extensions opens the extensions view and keeps the URL', async () => {
+    const { url, ws } = createState({
+      initialPath: '/extensions',
+      sessions: [pooledSession('s1')],
+    });
+
+    await ws.load();
+
+    expect(sessionShellStore().mainView).toBe('extensions');
+    expect(sessionsStore().activeSessionId).toBe('s1');
+    expect(url.path()).toBe('/extensions');
+    expect(url.added()).toBe(0);
+  });
+
+  it('useExtensionsNavigation opens /extensions and closes back to the active session', () => {
+    const { url } = createState({
+      initialPath: '/sessions/s1',
+      sessions: [pooledSession('s1')],
+      activeSessionId: 's1',
+    });
+    const { openExtensions, closeExtensions } = useExtensionsNavigation();
+
+    closeExtensions();
+    expect(sessionShellStore().mainView).toBe('chat');
+
+    openExtensions();
+    expect(sessionShellStore().mainView).toBe('extensions');
+    expect(url.path()).toBe('/extensions');
+
+    closeExtensions();
+    expect(sessionShellStore().mainView).toBe('chat');
+    expect(url.path()).toBe('/sessions/s1');
   });
 });

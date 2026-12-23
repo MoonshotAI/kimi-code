@@ -6,8 +6,10 @@ import { ScrollView as LegacyScrollView, type ScrollViewOptions } from "../src/c
 import { Markdown } from "../src/components/markdown.ts";
 import { VStack } from "../src/components/v-stack.ts";
 import { AnsiComponentElement, DOM_ELEMENT, type DomComponent } from "../src/dom/ansi-component-element.ts";
+import { Dialog } from "../src/dom/dialog.ts";
 import { Box, type BoxStyle, type Element, ensureExtras, layoutSymbol, type UserSelect } from "../src/dom/element.ts";
 import { setLegacyUserSelect } from "../src/dom/legacy-bridge.ts";
+import { Popover } from "../src/dom/popover.ts";
 import { Span, TextBlock } from "../src/dom/text.ts";
 import { resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.ts";
 import type { Component } from "../src/tui.ts";
@@ -409,6 +411,62 @@ describe("TuiDomScreen text selection", () => {
 		}
 	});
 
+	it("selects, highlights and copies the text of absolutely positioned elements in tree order, unless it is set to userSelect none", async () => {
+		const screen = new Screen(20, 3);
+		try {
+			const badge = block("badge");
+			Object.assign(badge.style, { position: "absolute", top: 0, left: 10 });
+			const frame = box({}, block("before"), badge, block("after"));
+			assert.deepStrictEqual(await screen.show(frame), ["before    badge", "after", ""]);
+			assert.strictEqual(await screen.select([0, 0], [19, 1]), "before\nbadge\nafter");
+			assert.deepStrictEqual(screen.highlighted(), ["beforebadge", "after", ""]);
+			assert.strictEqual(await screen.select([11, 0], [13, 0]), "adg");
+
+			badge.style.userSelect = "none";
+			assert.strictEqual(await screen.select([0, 0], [19, 1]), "before\nafter");
+			assert.deepStrictEqual(screen.highlighted(), ["before", "after", ""]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("selects the text of an element moved by its insets where the element shows", async () => {
+		const screen = new Screen(20, 3);
+		try {
+			const moved = block("moved");
+			moved.style.left = 4;
+			assert.deepStrictEqual(await screen.show(block("first"), moved, block("last")), ["first", "    moved", "last"]);
+			assert.strictEqual(await screen.select([4, 1], [8, 1]), "moved");
+			assert.deepStrictEqual(screen.highlighted(), ["", "moved", ""]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("leaves text set to userSelect none on a border out of what it highlights and copies", async () => {
+		const screen = new Screen(20, 5);
+		try {
+			const title = block(" Title ");
+			Object.assign(title.style, { position: "absolute", top: 0, left: 2, userSelect: "none" });
+			const hint = block(" esc ");
+			Object.assign(hint.style, { position: "absolute", bottom: 0, right: 2, userSelect: "none" });
+			const frame = box({}, box({ borderStyle: "rounded" }, block("one"), block("two")), title, hint);
+			assert.deepStrictEqual(await screen.show(frame, block("after")), [
+				"╭─ Title ──────────╮",
+				"│one               │",
+				"│two               │",
+				"╰──────────── esc ─╯",
+				"after",
+			]);
+			await screen.input(press([1, 1]), drag([19, 3]));
+			assert.deepStrictEqual(screen.highlighted(), ["", "one", "two", "", ""]);
+			await screen.input(release([19, 3]));
+			assert.strictEqual(await screen.copy(), "one\ntwo");
+		} finally {
+			screen.stop();
+		}
+	});
+
 	it("keeps the marker of a list item whose first block holds another list", async () => {
 		const screen = new Screen(40, 4);
 		try {
@@ -501,6 +559,27 @@ describe("TuiDomScreen text selection", () => {
 		}
 	});
 
+	it("adds no tab before a child of a row whose text starts with a space", async () => {
+		const screen = new Screen(20, 2);
+		try {
+			await screen.show(box({ flexDirection: "row" }, block("Title"), block("  just now"), block("On")));
+			assert.strictEqual(await screen.select([0, 0], [19, 0]), "Title  just now\tOn");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("adds no tab after a child of a row whose text ends in a space, also where the next one wrapped", async () => {
+		const screen = new Screen(20, 4);
+		try {
+			const row = box({ flexDirection: "row", flexWrap: "wrap" }, block("Low  "), block("Medium  "), block("High  "), block("Max"), block("On"));
+			assert.deepStrictEqual((await screen.show(row)).slice(0, 2), ["Low  Medium  High", "MaxOn"]);
+			assert.strictEqual(await screen.select([0, 0], [19, 1]), "Low  Medium  High  Max\tOn");
+		} finally {
+			screen.stop();
+		}
+	});
+
 	it("copies an empty table cell as an empty column, at the start, middle or end of its row", async () => {
 		const screen = new Screen(40, 10);
 		try {
@@ -527,6 +606,38 @@ describe("TuiDomScreen text selection", () => {
 				"Name\tNote\tValue\nfoo\t\t42\n\tbar\t\nbaz\tqux\t7",
 			);
 			assert.strictEqual(await screen.select([2, 3], [39, 5]), "foo\t\t42\n\tbar");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("copies cells that start or end with a space, or follow one that does, as columns of their own", async () => {
+		const screen = new Screen(40, 12);
+		try {
+			const rows = [
+				["pad", " foo", "ok"],
+				["trail", "bar ", "ok"],
+				["last", "", "z "],
+				["", "bar", "7"],
+			];
+			await screen.show(table([5, 4, 2], rows, [1, 1, 1, 1]));
+			assert.strictEqual(await screen.select([0, 1], [39, 7]), "pad\t foo\tok\ntrail\tbar \tok\nlast\t\tz \n\tbar\t7");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("adds a tab after a space between children of a row with a gap or an empty child between them", async () => {
+		const screen = new Screen(20, 3);
+		try {
+			await screen.show(
+				box(
+					{},
+					box({ flexDirection: "row", columnGap: 1 }, block("a "), block("b")),
+					box({ flexDirection: "row" }, block("a "), block(""), block("b")),
+				),
+			);
+			assert.strictEqual(await screen.select([0, 0], [39, 1]), "a \tb\na \t\tb");
 		} finally {
 			screen.stop();
 		}
@@ -957,6 +1068,48 @@ describe("TuiDomScreen text selection", () => {
 		}
 	});
 
+	it("selects nothing with a click whose listener changes the text under the pointer", async () => {
+		const screen = new Screen(20, 6);
+		try {
+			const title = block("Edit file.ts");
+			const row = box({}, title);
+			row.addEventListener("click", () => {
+				title.replaceChildren("Edit file.ts, opened");
+				row.replaceChildren(title, block("- old line"), block("+ new line"));
+			});
+			await screen.show(box({}, block("question"), row, block("answer")));
+			await screen.click([6, 1]);
+			assert.deepStrictEqual(await screen.tui.draw(), [
+				"question",
+				"Edit file.ts, opened",
+				"- old line",
+				"+ new line",
+				"answer",
+				"",
+			]);
+			assert.deepStrictEqual(screen.highlighted(), ["", "", "", "", "", ""]);
+			assert.deepStrictEqual(screen.copied, []);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("selects nothing with a click under which text moved while the button was held", async () => {
+		const screen = new Screen(20, 6);
+		try {
+			const above = box({}, block("question"));
+			await screen.show(box({}, above, block("first answer"), block("second answer")));
+			await screen.input(press([2, 1]));
+			above.append(block("one"), block("two"));
+			await screen.tui.draw();
+			await screen.input(release([2, 1]));
+			assert.deepStrictEqual(screen.highlighted(), ["", "", "", "", "", ""]);
+			assert.deepStrictEqual(screen.copied, []);
+		} finally {
+			screen.stop();
+		}
+	});
+
 	it("opens the link under a click on native text and in a legacy component, but not after a drag", async () => {
 		const screen = new Screen(40, 4);
 		try {
@@ -1153,6 +1306,158 @@ describe("TuiDomScreen text selection", () => {
 			await screen.tui.draw();
 			assert.deepStrictEqual(screen.tui.screen().slice(0, 2), ["seleOVERLAYxt under", "an overlay box"]);
 			assert.deepStrictEqual(screen.highlighted().slice(0, 2), ["selext under", "an overlay box"]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("copies the text around an open popover as if the popover were not there", async () => {
+		const screen = new Screen(20, 6);
+		try {
+			const below = new Popover();
+			below.append(block("under the first"));
+			const between = new Popover();
+			between.append(block("between"));
+			Object.assign(between.style, { top: 5, left: 10 });
+			const first = block("Alpha");
+			await screen.show(below, first, between, block("Beta"));
+			below.anchor = first;
+			below.show();
+			between.show();
+			assert.deepStrictEqual((await screen.tui.draw()).slice(0, 2), ["Alpha", "under the first"]);
+			assert.strictEqual(await screen.select([0, 0], [4, 0]), "Alpha");
+			below.close();
+			await screen.tui.draw();
+			assert.strictEqual(await screen.select([0, 0], [3, 1]), "Alpha\nBeta");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("selects the text beside a block cut short with an ellipsis", async () => {
+		const screen = new Screen(20, 2);
+		try {
+			const cut = block("hello wide world");
+			Object.assign(cut.style, { width: 8, flexShrink: 0, textWrap: "nowrap", textOverflow: "ellipsis" });
+			await screen.show(box({ flexDirection: "row", gap: 2 }, cut, block("RIGHT")));
+			assert.strictEqual(screen.tui.screen()[0], "hello w…  RIGHT");
+			assert.strictEqual(await screen.select([9, 0], [15, 0]), "RIGHT");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("selects the text of a dialog from a press in it, ending at its edge, and paints the selection over it", async (t) => {
+		const screen = new Screen(30, 8);
+		try {
+			const dialog = new Dialog();
+			dialog.append(block("first line"), block("second line"));
+			await screen.show(...lineTexts(1, 12).map((text) => block(text)), dialog);
+			dialog.showModal();
+			assert.deepStrictEqual((await screen.tui.draw()).slice(3, 5), ["line 4   first line", "line 5   second line"]);
+
+			assert.strictEqual(await screen.select([11, 3], [29, 7]), "rst line\nsecond line");
+			assert.deepStrictEqual(screen.highlighted(), ["", "", "", "rst line", "second line", "", "", ""]);
+			assert.strictEqual(await screen.select([12, 4], [0, 0]), "first line\nseco");
+			assert.strictEqual(await screen.click([16, 3], 2), "line");
+			assert.strictEqual(await screen.click([10, 3], 3), "first line");
+
+			t.mock.timers.enable({ apis: ["setInterval"] });
+			await screen.input(press([11, 3]), drag([11, 7]));
+			t.mock.timers.tick(200);
+			await screen.tui.draw();
+			assert.strictEqual(screen.tui.host.viewportTop, 0);
+			await screen.input(release([11, 7]));
+			assert.strictEqual(screen.copied.at(-1), "rst line\nsec");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("ends the selection with a press on a dialog's backdrop and opens no link under it, and starts no selection there, in a popover, or from a press a pointerdown listener cancelled", async () => {
+		const screen = new Screen(30, 8);
+		try {
+			const popover = new Popover();
+			Object.assign(popover.style, { top: 0, left: 20 });
+			popover.append(block("popover"));
+			await screen.show(block("page ", link("text", "https://example.com/page")), popover);
+			popover.show();
+			await screen.tui.draw();
+			assert.strictEqual(await screen.select([21, 0], [26, 0]), undefined);
+
+			popover.close();
+			const dialog = new Dialog();
+			dialog.append(block("dialog text"));
+			screen.root.append(dialog);
+			dialog.showModal();
+			assert.strictEqual((await screen.tui.draw())[3], "         dialog text");
+			assert.strictEqual(await screen.select([9, 3], [14, 3]), "dialog");
+			assert.strictEqual(await screen.select([0, 0], [15, 3]), undefined);
+			assert.strictEqual(screen.tui.host.hasActiveSelection(), false);
+			assert.deepStrictEqual(screen.highlighted(), Array(8).fill(""));
+			await screen.click([6, 0]);
+			assert.deepStrictEqual([screen.opened, dialog.open], [[], true]);
+			dialog.addEventListener("pointerdown", (event) => event.preventDefault(), { once: true });
+			assert.strictEqual(await screen.select([9, 3], [14, 3]), undefined);
+			assert.deepStrictEqual(screen.highlighted(), Array(8).fill(""));
+			assert.strictEqual(await screen.select([9, 3], [14, 3]), "dialog");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("sends a click in a dialog to its elements and to none of the components under it", async () => {
+		const screen = new Screen(30, 8);
+		try {
+			const clicks: string[] = [];
+			const page = box({}, ...lineTexts(1, 8).map((text) => block(text)));
+			const dialog = new Dialog();
+			dialog.append(block("dialog text"));
+			dialog.addEventListener("click", () => clicks.push("dialog"));
+			page.append(dialog);
+			const component: DomComponent = {
+				[DOM_ELEMENT]: () => page,
+				render: () => [],
+				invalidate: () => {},
+				handleMouse: (event) => {
+					if (event.type === "click") clicks.push("component");
+					return undefined;
+				},
+			};
+			screen.tui.host.setLayoutRoot(component);
+			await screen.tui.start();
+			dialog.showModal();
+			await screen.tui.draw();
+			await screen.click([12, 3]);
+			assert.deepStrictEqual(clicks, ["dialog"]);
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("drops the selection in a dialog that closes, also when the dialog stays in the document to open again", async () => {
+		const screen = new Screen(30, 8);
+		try {
+			const dialog = new Dialog();
+			dialog.append(block("dialog text"));
+			await screen.show(block("page text"), dialog);
+			dialog.showModal();
+			assert.strictEqual((await screen.tui.draw())[3], "         dialog text");
+			assert.strictEqual(await screen.select([9, 3], [14, 3]), "dialog");
+			dialog.close();
+			await screen.tui.draw();
+			assert.strictEqual(screen.tui.host.hasActiveSelection(), false);
+			dialog.showModal();
+			await screen.tui.draw();
+			assert.deepStrictEqual(screen.highlighted(), Array(8).fill(""));
+			assert.strictEqual(await screen.copy(), undefined);
+
+			await screen.click([10, 3]);
+			dialog.close();
+			await screen.tui.draw();
+			dialog.showModal();
+			await screen.tui.draw();
+			assert.strictEqual(await screen.click([10, 3]), undefined);
 		} finally {
 			screen.stop();
 		}

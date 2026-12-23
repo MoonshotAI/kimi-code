@@ -112,6 +112,7 @@ export class BrowserAutomationError extends Error {
 interface RequestContext {
   sessionId?: string;
   run?: DesktopBrowserSubagentRun;
+  mainTurnNumber?: number;
   revision?: number;
   workspaceRoot?: string | null;
   permissionMode?: BrowserUploadPermissionMode;
@@ -235,6 +236,7 @@ function requestBrowserUi(command: BrowserUiCommand, signal?: AbortSignal, refre
       requestId,
       command,
       sessionId: context?.sessionId,
+      ...(context?.mainTurnNumber === undefined ? {} : { mainTurnNumber: context.mainTurnNumber }),
       ...(controller === undefined ? {} : { controller: {
         run: controller.run,
         ...(controller.profile === undefined ? {} : { profile: controller.profile }),
@@ -437,10 +439,11 @@ export function runBrowserAutomation(
   request: BrowserRunRequest,
   signal?: AbortSignal,
   sessionId?: string,
-  run?: DesktopBrowserSubagentRun,
+  caller?: DesktopBrowserSubagentRun | { mainTurnNumber: number },
   imageMaxEdgePx?: number,
 ): Promise<BrowserRunResult> {
-  return requestSession.run({ sessionId, run, imageMaxEdgePx }, () => executeBrowserAutomation(request, signal));
+  const identity = caller && 'mainTurnNumber' in caller ? { mainTurnNumber: caller.mainTurnNumber } : { run: caller };
+  return requestSession.run({ sessionId, ...identity, imageMaxEdgePx }, () => executeBrowserAutomation(request, signal));
 }
 
 export async function browserTakeoverRefusal(

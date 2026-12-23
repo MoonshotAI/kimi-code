@@ -26,6 +26,18 @@ const success = {
   ...failure, attempt: 2, results: { passed: [id], failed: [], reason: 'passed' },
 };
 
+await test('diagnosis keeps job errors separate from missing, duplicate and incomplete case annotations', () => {
+  const diagnose = (results, rows = [first]) => classify(rows, [{ ...failure, results }]).jobs[0];
+  assert.match(diagnose(undefined).evidence, /缺少用例结果/);
+  const crash = diagnose({ ...success.results, unhandled: 2, exitCode: 1, counts: { failed: 0 } });
+  assert.equal(crash.diagnostics, 'conflict');
+  assert.match(crash.evidence, /未记录失败用例 · 未处理异常 2 个 · 进程退出 1/);
+  assert.match(diagnose(success.results).evidence, /请查作业日志/);
+  const partial = diagnose({ ...failure.results, failed: [id, caseId('other')], counts: { failed: 3 } }, [first, first]);
+  assert.match(partial.evidence, /用例失败 3 项，其中 1 项无独立标识 · 1 个失败用例 ID 没有匹配注解/);
+  assert.doesNotMatch(partial.evidence, /fixture|example|other/);
+});
+
 await test('a workflow or PR head going green cannot stand in for a rerun of the same case', () => {
   for (const other of [
     { ...success, sha: first.sha }, { ...success, shard: 2 }, { ...success, runId: 12 },
@@ -104,6 +116,22 @@ await test('unavailable counters stay null and duplicate or skipped identities c
     { passed: [], failed: [], timings: {}, ambiguous: 1 });
 });
 
+await test('colliding case titles drop timings as well as outcomes and identify the affected file once', () => {
+  const task = state => ({ fullName: 'same', result: () => ({ state }), diagnostic: () => ({ startTime: 100, duration: 4 }) });
+  const module = (relativeModuleId, ...states) => ({
+    project: { name: 'p' }, relativeModuleId, children: { allTests: () => states.map(task) },
+  });
+  const files = [];
+  const single = caseId('[p] single.test.ts > same');
+  const results = outcomes([
+    module('first.test.ts', 'failed', 'passed', 'failed'),
+    module('second.test.ts', 'skipped', 'failed'),
+    module('single.test.ts', 'failed'),
+  ], file => files.push(file));
+  assert.deepEqual(results, { passed: [], failed: [single], timings: { [single]: [100, 4] }, ambiguous: 2 });
+  assert.deepEqual(files, ['first.test.ts', 'second.test.ts']);
+});
+
 await test('a real Vitest run matches Actions titles, omits test data and preserves exit codes', t => {
   assert.ok(select(['scripts/vitest-ci-evidence.mjs']).drivers);
   const root = mkdtempSync(join(tmpdir(), 'ci-evidence-'));
@@ -157,4 +185,81 @@ await test('a green rerun does not hide failed attempts, missing annotations or 
   assert.deepEqual(rows.map(row => [row.jobId, row.attempt, row.title, row.line]), [[101, 1, title, 12], [102, 1, null, null]]);
   assert.equal(classify(rows).summary.withLaterRunAttempt, 2);
   assert.throws(() => annotations('8', () => [{ ...run, status: 'in_progress' }]), /completed CI run/);
+});
+
+await test('a failed job cannot be diagnosed as passed from an old empty result', () => {
+  const empty = { ...failure, results: { passed: [], failed: [], reason: 'passed', unhandled: 0 } };
+  const { summary, jobs: [job] } = classify([{ ...first, title: null, message: null }], [empty, success]);
+  assert.equal(job.diagnostics, 'conflict');
+  assert.equal(job.reportedReason, 'passed');
+  assert.equal(job.category, 'unknown');
+  assert.equal(job.comparableReports, 0);
+  assert.equal(summary.conflictingDiagnostics, 1);
+  assert.equal(summary.withCaseComparison, 0);
+  assert.equal(summary.withCaseFlip, 0);
+});
+
+await test('missing and empty rerun data cannot stand in for a comparable report', () => {
+  for (const results of [undefined, { passed: [], failed: [], reason: 'passed' }]) {
+    const { jobs: [job] } = classify([first], [failure, { ...success, results }]);
+    assert.equal(job.rerunReports, 1);
+    assert.equal(job.comparableReports, 0);
+    assert.equal(job.failures[0].observed, true);
+    assert.deepEqual(job.failures[0].comparedOn, []);
+  }
+});
+
+await test('a later process failure cannot erase the observed pass of a specific case', () => {
+  const late = { ...success, results: { ...success.results, reason: 'failed', vitestReason: 'passed', exitCode: 7 } };
+  const { summary, jobs: [job] } = classify([first], [failure, late]);
+  assert.equal(summary.withCaseFlip, 1);
+  assert.equal(job.comparableReports, 1);
+  assert.deepEqual(job.failures[0].passedOn, [2]);
+});
+
+await test('PR summaries count repeated titles and excluded results without publishing titles or changing exits', t => {
+  const root = mkdtempSync(join(tmpdir(), 'ci-summary-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const config = join(root, 'vitest.config.mjs');
+  writeFileSync(config, "export default { test: { globals: true, name: 'fixture' } };");
+  writeFileSync(join(root, 'cases.test.mjs'), `
+    test.each([1, 2, 3])('private-title', n => {
+      if (n === 2 && process.env.FAIL_CASE === 'yes') throw new Error('secret-message');
+    });
+    test('other-private-title', () => {});
+    test.skip('other-private-title', () => {});
+    test('unique', () => {});
+  `);
+  const reporter = fileURLToPath(new URL('../vitest-ci-evidence.mjs', import.meta.url));
+  const vitest = join(dirname(createRequire(import.meta.url).resolve('vitest/package.json')), 'vitest.mjs');
+  const summary = join(root, 'summary.md');
+  const evidence = join(root, 'evidence.json');
+  function run(enabled, fail, destination = summary) {
+    const child = spawnSync(process.execPath, [vitest, 'run', '--root', root, '--config', config,
+      '--shard=1/1', '--reporter=default', `--reporter=${reporter}`], {
+      env: {
+        ...process.env, CI_TEST_EVIDENCE: evidence, CI_TEST_SUMMARY: String(enabled),
+        GITHUB_STEP_SUMMARY: destination, FAIL_CASE: fail ? 'yes' : 'no',
+        GITHUB_RUN_ID: '1', GITHUB_RUN_ATTEMPT: '1',
+      },
+      encoding: 'utf8', timeout: 30000,
+    });
+    assert.equal(child.status, fail ? 1 : 0, child.stdout + child.stderr);
+    const { results } = JSON.parse(readFileSync(evidence, 'utf8'));
+    assert.equal(results.ambiguous, 2);
+    assert.equal(results.passed.length, 1);
+    assert.equal(results.failed.length, 0);
+    assert.equal(results.counts.failed, fail ? 1 : 0);
+    assert.equal(results.exitCode, child.status);
+    return child;
+  }
+  writeFileSync(summary, 'earlier results\n');
+  run(false, false);
+  assert.equal(readFileSync(summary, 'utf8'), 'earlier results\n');
+  run(true, true);
+  const output = readFileSync(summary, 'utf8');
+  assert.match(output, /^earlier results\n/);
+  assert.match(output, /fixture.*cases\.test\.mjs.*\| 2 \| 5 \| 4 \|/);
+  assert.doesNotMatch(output, /private-title|secret-message|unique/);
+  assert.match(run(true, false, join(root, 'missing', 'report')).stderr, /summary unavailable/);
 });

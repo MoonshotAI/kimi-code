@@ -18,7 +18,7 @@ const invalid: readonly [string, unknown, string][] = [
   ['rejected command', { ...command, status: 'rejected', output: 'ready' }, 'it never ran'],
   ['running edit', { name: 'Edit', target: 'b.txt', status: 'running', output: 'ready' }, bashOnly],
   ['finished edit', { name: 'Edit', target: 'b.txt', status: 'done', output: 'ready' }, bashOnly],
-  ['wait with command output', { name: 'WaitFor', status: 'running', output: 'ready' }, bashOnly],
+  ['wait with command output', { name: 'TaskOutput', status: 'running', output: 'ready' }, bashOnly],
 ];
 
 for (const [label, value, reason] of invalid) {
@@ -34,8 +34,8 @@ test('expectTool accepts observable commands, file tools and waits after validat
     { ...command, status: 'failed', output: 'failed' },
     { ...command, status: 'rejected' },
     { name: 'Read', target: 'b.txt', status: 'done' },
-    { name: 'WaitFor', status: 'running' },
-    { name: 'WaitFor', status: 'done', outcome: 'finished' },
+    { name: 'TaskOutput', status: 'running' },
+    { name: 'TaskOutput', status: 'done', outcome: 'finished' },
   ];
   for (const input of valid) expect(() => checkActionArguments('expectTool', [input])).not.toThrow();
 });

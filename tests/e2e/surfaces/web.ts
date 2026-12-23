@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 
-import { FAKE_MCP_OAUTH_APPROVE, kimiCliCommand, repoPath, TIMEOUTS, until, type TestHome } from '@moonshot-ai/testkit/fixtures';
+import { FAKE_MCP_OAUTH_APPROVE, installedKimiCliEntry, kimiCliCommand, repoPath, TIMEOUTS, until, type TestHome } from '@moonshot-ai/testkit/fixtures';
 import { chromium, test, type BrowserContext, type Page } from '@playwright/test';
 
 import type { Diagnostics } from '../support/diagnostics';
@@ -11,7 +11,8 @@ import { productEnv } from './environment';
 import { offlineStubs } from './offline';
 import { LAN_HOSTNAME, LOOPBACK_AND_LAN_HOSTS, OFFLINE_NAMES, OFFLINE_NAMES_WITH_LAN_HOST, PageDriver, reasonOf, SERVER_TOKEN_DIALOG } from './page-driver';
 import { SecondTab } from './second-tab';
-import { holdSessionSubscribe } from './session-load-lag';
+import { PageObserver } from './page-observer';
+import { slowDownSocket } from './session-load-lag';
 import { TerminalProcess } from './terminal-process';
 import { dynamicPorts, workerWebPorts, type PortRange } from './web-port';
 
@@ -104,8 +105,8 @@ class WebDriver extends PageDriver {
   private open = true;
   private size: WindowSize;
 
-  constructor(server: TerminalProcess, context: BrowserContext, private readonly filter: Diagnostics, { size, home, account, port, launch, lastPrompt, workspaceTrust, overLan, typedToken, withoutProject }: WebLaunch) {
-    super(context, home.root, 'web', launch, account, overLan ? LOOPBACK_AND_LAN_HOSTS : undefined);
+  constructor(server: TerminalProcess, context: BrowserContext, private readonly filter: Diagnostics, picture: PageObserver, { size, home, account, port, launch, lastPrompt, workspaceTrust, overLan, typedToken, withoutProject }: WebLaunch) {
+    super(context, home.root, 'web', launch, account, overLan ? LOOPBACK_AND_LAN_HOSTS : undefined, picture);
     this.size = size;
     this.server = server;
     this.home = home;
@@ -297,8 +298,9 @@ class WebDriver extends PageDriver {
 
   async openSecondClient(): Promise<SecondClientDriver> {
     const address = this.shownAddress();
-    const size = await this.window().conversationSize();
-    return SecondTab.open(await this.context.newPage(), address, this.home.workspace, size);
+    const original = this.window();
+    const size = await original.conversationSize();
+    return SecondTab.open(await this.context.newPage(), address, this.home.workspace, size, original);
   }
 
   private async prepare(address: string): Promise<void> {
@@ -414,9 +416,14 @@ function launchPort(reopen: SurfaceLaunch['reopen'], ownPorts: PortRange): strin
   return String(ownPorts.low + ((Number(previous) - ownPorts.low + 1) % count));
 }
 
-export async function startWeb({ home, reopen, workspaceTrust, kimiAccount, variant, serverToken, withoutProject, sessionLoadLagMs }: SurfaceLaunch, diagnostics: Diagnostics, desktop = false): Promise<WebDriver> {
-  const assets = repoPath('apps', 'kimi-code', 'web-dist', 'index.html');
-  if (!existsSync(assets)) throw new Error(`${assets} does not exist; build the web assets first with "pnpm sync:web".`);
+export async function startWeb({ home, reopen, workspaceTrust, kimiAccount, variant, serverToken, withoutProject, sessionLoadLagMs, serverMessageGapMs }: SurfaceLaunch, diagnostics: Diagnostics, desktop = false): Promise<WebDriver> {
+  const installed = installedKimiCliEntry();
+  const root = installed === undefined ? repoPath('apps', 'kimi-code') : dirname(dirname(installed));
+  const assets = join(root, 'web-dist', 'index.html');
+  if (!existsSync(assets)) {
+    if (installed !== undefined) throw new Error(`Installed CLI is missing ${assets}`);
+    throw new Error(`${assets} does not exist; build the web assets first with "pnpm sync:web".`);
+  }
   const ownPorts = workerWebPorts(test.info().parallelIndex);
   const wanted = reopen === undefined ? undefined : launchPort(reopen, ownPorts);
   const overLan = variant === 'insecure-origin';
@@ -446,8 +453,9 @@ export async function startWeb({ home, reopen, workspaceTrust, kimiAccount, vari
       viewport: VIEWPORTS[size],
       ...(recordMode() === 'on' ? { recordVideo: { dir: join(home.root, `web-${reopen?.launch ?? 1}-video`), size: VIEWPORTS[size] } } : {}),
     });
-    holdSessionSubscribe(context, sessionLoadLagMs);
-    driver = new WebDriver(server, context, diagnostics, { size, home, account: kimiAccount, port, launch: reopen?.launch ?? 1, lastPrompt: reopen?.lastPrompt, workspaceTrust, overLan, typedToken: serverToken, withoutProject: withoutProject === true });
+    slowDownSocket(context, { subscribeLagMs: sessionLoadLagMs, serverMessageGapMs });
+    const picture = await PageObserver.attach(context);
+    driver = new WebDriver(server, context, diagnostics, picture, { size, home, account: kimiAccount, port, launch: reopen?.launch ?? 1, lastPrompt: reopen?.lastPrompt, workspaceTrust, overLan, typedToken: serverToken, withoutProject: withoutProject === true });
     await driver.ready(overLan ? onLanHost(address) : address);
     return driver;
   } catch (error) {

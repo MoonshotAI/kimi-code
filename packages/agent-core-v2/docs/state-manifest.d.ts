@@ -27,7 +27,7 @@
 // references become '(circular)', and class instances collapse to a '(ClassName)'
 // marker — the wire shape of an entry is the JSON projection of the type here.
 //
-// Index (App: 0 keys · Workspace: 8 keys · Session: 9 keys · Agent: 62 keys)
+// Index (App: 0 keys · Workspace: 8 keys · Session: 9 keys · Agent: 64 keys)
 //   App
 //   Workspace
 //     workspaceDirs.ephemeralDirs          src/project/projectDirs/projectDirsService.ts
@@ -53,6 +53,8 @@
 //     agentsMdReminder.cwd                            src/agent/agentsMdReminder/agentsMdReminderService.ts
 //     agentsMdReminder.known                          src/agent/agentsMdReminder/agentsMdReminderService.ts
 //     agentsMdReminder.seeded                         src/agent/agentsMdReminder/agentsMdReminderService.ts
+//     autoReview.ancestry                             src/features/autoReview/autoReviewEvents.ts
+//     autoReview.callDecisions                        src/features/autoReview/autoReviewEvents.ts
 //     changeNotifier.snapshot                         src/agent/changeNotifier/changeNotifierOps.ts
 //     contextProjector.lastRepairSignature            src/agent/loop/requestObservation.ts
 //     environmentBinding                              src/agent/environmentBinding/environmentBindingOps.ts
@@ -1046,8 +1048,13 @@ export interface AgentStateSnapshot {
   'agentsMdReminder.known': Set<string>;
   'agentsMdReminder.seeded': boolean;
   // src/agent/changeNotifier/changeNotifierOps.ts
-  // replayable · durable · undoable — folds: ContextClear, ContextApplyCompaction, ChangeNotifierSnapshotEvent
+  // replayable · durable · undoable — folds: ContextClear, ContextApplyCompaction, ContextAppendMessage, ChangeNotifierSnapshotEvent
   'changeNotifier.snapshot': /* ChangeNotifierSnapshotState — packages/agent-core-v2/src/agent/changeNotifier/changeNotifierOps.ts */ {
+    readonly pendingChanges?: readonly {
+      id: string;
+      variant: 'agents_md_change' | 'subagents_change' | 'workspace_dirs_change';
+      content: string;
+    }[];
     readonly agentsMdHash?: string;
     readonly agentsMdFiles?: Readonly<Record<string, string>>;
     readonly skillsHash?: string;
@@ -1111,6 +1118,7 @@ export interface AgentStateSnapshot {
       readonly turnId: number;
       readonly reason: 'completed' | 'cancelled' | 'failed' | 'blocked';
       readonly durationMs?: number;
+      readonly endedAt?: number;
     };
   };
   // src/agent/loop/turnProjection.ts
@@ -1132,6 +1140,7 @@ export interface AgentStateSnapshot {
     type: 'think';
     think: string;
     encrypted?: string;
+    redacted?: boolean;
     detailsIndex?: number;
     hidden?: boolean;
     reasoningKey?: string;
@@ -1242,6 +1251,37 @@ export interface AgentStateSnapshot {
     readonly parameters: Record<string, unknown>;
     readonly disclosure?: 'deferred' | 'inline';
   }>;
+  // src/features/autoReview/autoReviewEvents.ts
+  // replayable · durable — folds: AutoReviewAncestryRecorded
+  'autoReview.ancestry': /* AutoReviewAncestry — packages/agent-core-v2/src/features/autoReview/autoReviewEvents.ts */ {
+    readonly authorization: readonly /* ReviewText — packages/agent-core-v2/src/features/autoReview/context.ts */ {
+      readonly role: 'human-instruction' | 'direct-parent-instruction' | 'constraint' | 'fact';
+      readonly replyTo?: string;
+      readonly content: readonly /* TextPart — packages/core/src/llm/message.ts */ {
+        type: 'text';
+        text: string;
+        contentType?: string;
+        meta?: /* ContentPartMeta — packages/core/src/llm/message.ts */ {
+          readonly kind?: string;
+          [key: string]: unknown;
+        };
+        passthrough?: /* PassthroughFields — packages/core/src/llm/message.ts */ {
+          [key: string]: Record<string, unknown>;
+        };
+      }[];
+    }[];
+    readonly callDecisions: Readonly<Record<string, /* ReviewCallDecision — packages/agent-core-v2/src/features/autoReview/context.ts */ {
+      readonly decision: 'approved' | 'rejected' | 'review-denied' | 'review-escalated';
+      readonly scope?: 'session';
+      readonly feedback?: string;
+    }>>;
+  } | undefined;
+  // replayable · durable · undoable — folds: ContextClear, PermissionRecordApprovalResult, AutoReviewCompleted
+  'autoReview.callDecisions': Record<string, /* ReviewCallDecision — packages/agent-core-v2/src/features/autoReview/context.ts */ {
+    readonly decision: 'approved' | 'rejected' | 'review-denied' | 'review-escalated';
+    readonly scope?: 'session';
+    readonly feedback?: string;
+  }>;
   // src/features/compaction/compactionOps.ts
   // replayable · durable — folds: FullCompactionBegin, FullCompactionCancel, FullCompactionComplete
   'fullCompaction': /* CompactionState — packages/agent-core-v2/src/features/compaction/compactionOps.ts */ {
@@ -1339,6 +1379,7 @@ export interface AgentStateSnapshot {
     readonly command: string;
     readonly pid: number;
     readonly exitCode: number | null;
+    readonly outputMayGrow?: boolean;
     readonly stopCode?: string;
     readonly parentToolCallId?: string;
     readonly taskId: string;

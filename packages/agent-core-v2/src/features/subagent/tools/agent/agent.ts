@@ -51,7 +51,7 @@ export const SubagentToolInputSchema = z.preprocess(
       .string()
       .optional()
       .describe(
-        'Model alias to run the subagent on, chosen from the available subagent models announced in <system-reminder>. When omitted, the default subagent model is used. Cannot be set when resuming — resumed subagents keep their own model.',
+        'Model alias to run the subagent on. Required when the latest subagent model notice in <system-reminder> lists several models: pass one of the listed aliases. Omit it when there is no such notice or the notice says to omit it. Cannot be set when resuming — resumed subagents keep their own model.',
       ),
   }),
 );
@@ -72,8 +72,6 @@ export const SubagentToolOutputSchema = z.object({
 
 export type SubagentToolOutput = z.infer<typeof SubagentToolOutputSchema>;
 
-export const BACKGROUND_AGENT_UNAVAILABLE =
-  'Background agent execution is not available for this agent because TaskList, TaskOutput, and TaskStop are not enabled.';
 export const RESUME_WITH_TYPE_UNAVAILABLE =
   'Cannot set subagent_type when resuming an existing agent. Resume by agent id only.';
 export const RESUME_WITH_MODEL_UNAVAILABLE =

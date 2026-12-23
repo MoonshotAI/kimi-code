@@ -17,6 +17,7 @@ import type { AgentTaskOutputSnapshot, AgentTaskOutputTail } from './task';
 import type { ToolOutput, ToolOutputStore } from '@moonshot-ai/core/tool/types';
 
 const QUESTION_ANSWER_INLINE_BYTES = 16_000;
+export const INLINE_OUTPUT_BYTES = 2_048;
 
 export interface AgentTaskNotification extends Record<string, unknown> {
   readonly id: string;
@@ -142,7 +143,7 @@ export class AgentTaskOutputService implements IAgentTaskOutputService {
       const output = await this.readTaskOutputSnapshot(info.taskId, QUESTION_ANSWER_INLINE_BYTES);
       return output === undefined ? emptyOutputSnapshot() : { ...output, fullOutputAvailable: true };
     }
-    const persisted = await this.readTaskOutputSnapshot(info.taskId, 0);
+    const persisted = await this.readTaskOutputSnapshot(info.taskId, INLINE_OUTPUT_BYTES);
     if (persisted !== undefined) return { ...persisted, fullOutputAvailable: true };
     return emptyOutputSnapshot();
   }
@@ -231,6 +232,19 @@ function agentTaskNotificationChildren(
   if (inlinesQuestionAnswer(info, output)) {
     return output.preview.length === 0 ? undefined : [renderAnswerBlock(output.preview)];
   }
+  if (info.kind === 'process' && info.outputMayGrow) {
+    const blocks = ['Output captured at stop. The process may still be writing to the log.'];
+    if (output.preview.length > 0) {
+      blocks.push(`<output-preview bytes="${String(output.previewBytes)}">\n${escapeXml(output.preview)}\n</output-preview>`);
+    }
+    if (output.fullOutputAvailable && output.outputPath !== undefined) {
+      blocks.push(renderOutputFileBlock(output.outputPath, output.outputSizeBytes));
+    }
+    return blocks;
+  }
+  if (output.preview.length > 0 && !output.truncated && output.previewBytes <= INLINE_OUTPUT_BYTES) {
+    return [renderInlineOutputBlock(output)];
+  }
   if (output.fullOutputAvailable && output.outputPath !== undefined) {
     return [renderOutputFileBlock(output.outputPath, output.outputSizeBytes)];
   }
@@ -279,6 +293,15 @@ function renderOutputFileBlock(outputPath: string, outputSizeBytes: number): str
     `<output-file path="${escapeXmlAttr(outputPath)}" bytes="${String(outputSizeBytes)}">`,
     `Read the output file to retrieve the result: ${escapeXml(outputPath)}`,
     '</output-file>',
+  ].join('\n');
+}
+
+function renderInlineOutputBlock(output: AgentTaskOutputSnapshot): string {
+  return [
+    `<output-preview bytes="${String(output.previewBytes)}" total_bytes="${String(output.outputSizeBytes)}" truncated="false">`,
+    'Complete task output:',
+    escapeXml(output.preview),
+    '</output-preview>',
   ].join('\n');
 }
 

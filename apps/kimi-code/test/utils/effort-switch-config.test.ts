@@ -102,6 +102,28 @@ describe('effort switch config', () => {
     expect(matchEffortSwitchRule(config, 'low', 'high', 'old')?.hint?.en).toBe('second');
   });
 
+  it('filters effort rules by model_id', async () => {
+    await refreshEffortSwitchConfig({
+      fetchImpl: vi.fn(async () =>
+        response({
+          descriptions: { enable: false, items: {} },
+          confirm: {
+            enable: true,
+            rules: [
+              { from: 'low', to: 'high', session_type: 'all', model_id: 'k2', hint: { en: 'k2 only' } },
+              { from: 'low', to: 'high', session_type: 'all', hint: { en: 'any model' } },
+            ],
+          },
+        }),
+      ) as typeof fetch,
+    });
+
+    const config = peekEffortSwitchConfig();
+    expect(matchEffortSwitchRule(config, 'low', 'high', 'old', 'k2')?.hint?.en).toBe('k2 only');
+    expect(matchEffortSwitchRule(config, 'low', 'high', 'old', 'k3')?.hint?.en).toBe('any model');
+    expect(matchEffortSwitchRule(config, 'low', 'high', 'old')?.hint?.en).toBe('any model');
+  });
+
   it('does not automatically retry a settled empty or failed load', async () => {
     const missing = vi.fn(async () => new Response(JSON.stringify({ name: 'other', config: null })));
     expect(needsEffortSwitchConfigRefresh()).toBe(true);

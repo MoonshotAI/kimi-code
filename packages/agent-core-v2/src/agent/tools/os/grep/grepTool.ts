@@ -230,7 +230,7 @@ export class GrepTool implements IGrepTool {
       orderedLines =
         mode === 'files_with_matches' && !timedOut
           ? await this.sortFilesWithMatchesByMtime(fs, keptLines, signal)
-          : keptLines;
+          : sortByPath(keptLines, mode, pathClass);
     } catch (error) {
       if (error instanceof GrepAbortedError) {
         return failedToolReturn('Grep aborted');
@@ -319,21 +319,21 @@ export class GrepTool implements IGrepTool {
       lines,
       MTIME_STAT_CONCURRENCY,
       signal,
-      async (line, index) => {
+      async (line) => {
         const path =
-          line.kind === 'record' ? line.filePath : line.kind === 'legacy' ? line.text : undefined;
+          line.kind === 'record' ? line.filePath : line.kind === 'legacy' ? line.text : '';
         let mtime = 0;
-        if (path !== undefined) {
+        if (path !== '') {
           try {
             const mtimeMs = (await fs.stat(path)).mtimeMs ?? 0;
             mtime = Math.trunc(mtimeMs / 1000);
           } catch {
           }
         }
-        return { line, mtime, index };
+        return { line, mtime, path };
       },
     );
-    entries.sort((a, b) => b.mtime - a.mtime || a.index - b.index);
+    entries.sort((a, b) => b.mtime - a.mtime || comparePaths(a.path, b.path));
     return entries.map((entry) => entry.line);
   }
 }
@@ -645,6 +645,48 @@ function normalizeContextSeparators(lines: readonly ParsedGrepLine[]): ParsedGre
     normalized.pop();
   }
   return normalized;
+}
+
+const PATH_COLLATOR = new Intl.Collator('en', { numeric: true });
+
+function comparePaths(a: string, b: string): number {
+  return PATH_COLLATOR.compare(a, b) || (a < b ? -1 : a > b ? 1 : 0);
+}
+
+// ripgrep searches files in parallel, so their order changes from run to run and
+// `offset` would page through a different list each time. Lines of one file stay in order.
+function sortByPath(
+  lines: readonly ParsedGrepLine[],
+  mode: GrepMode,
+  pathClass: PathClass,
+): ParsedGrepLine[] {
+  const files = new Map<string, ParsedGrepLine[]>();
+  let current: ParsedGrepLine[] | undefined;
+  let separator: ParsedGrepLine | undefined;
+  let fileSeparator: ParsedGrepLine | undefined;
+  for (const line of lines) {
+    if (line.kind === 'separator') {
+      separator = line;
+      continue;
+    }
+    const path = parsedFilePath(line, mode, pathClass);
+    let file = path === undefined ? current : files.get(path);
+    if (file === undefined) {
+      file = [];
+      files.set(path ?? '', file);
+    }
+    if (separator !== undefined) {
+      if (file === current) file.push(separator);
+      else fileSeparator = separator;
+      separator = undefined;
+    }
+    file.push(line);
+    current = file;
+  }
+  const sorted = [...files].toSorted(([a], [b]) => comparePaths(a, b));
+  return sorted.flatMap(([, file], index) =>
+    index > 0 && fileSeparator !== undefined ? [fileSeparator, ...file] : file,
+  );
 }
 
 function parsedFilePath(

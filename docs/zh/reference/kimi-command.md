@@ -305,6 +305,12 @@ kimi doctor config
 kimi doctor tui ./tui.toml
 ```
 
+在 [macOS 和 Linux 的 npm 全局安装](../guides/getting-started.md#检查-npm-安装的命令)中，`kimi doctor path` 按顺序查找 `PATH` 中的可执行文件，默认只读。第一个 `kimi` 指向这份安装时返回 `0`，否则返回 `1`。
+
+使用入门指南中的恢复命令时，`doctor path --fix` 会核对 Bash 或 Zsh 中的 `kimi` 和 `kimi-legacy`。仅当终端与 PATH 一致、旧命令是标准的用户级 Python 启动器、下一条命令指向这份全局安装且备份名空闲时，才将旧入口保留为 `kimi-legacy`。切换后会再次核对两个命令。冲突时保留原文件。
+
+在 macOS 和 Linux 上，`kimi upgrade` 和后台 npm 更新会在安装前检查写入位置，安装后核对版本和命令。它们不会移动 Python 启动器。
+
 ### `kimi export`
 
 把一个会话打包成 ZIP 文件，便于分享、归档或提交问题反馈。
@@ -405,7 +411,7 @@ kimi provider <action> [options]
 
 #### `kimi provider add <url>`
 
-从自定义 registry（`api.json`）批量导入所有供应商。命令会拉取 registry，为每个条目创建 `[providers.<id>]` 和 `[models.<alias>]`，并写入 `source` 元数据，使 TUI 下次启动时自动刷新同一 registry 地址下的供应商和模型。当 registry 条目声明了 `env` 字段时，命令会打印一条提示，指明声明的变量名——想用就在 `config.toml` 里设置 `api_key_env`，详见[平台与模型](../configuration/providers.md)。
+从自定义 registry（`api.json`）批量导入所有供应商。命令会拉取 registry，把它的地址和密钥存进 `[provider_registries.<id>]`，再为每个条目创建指向它的 `[providers.<id>]` 和 `[models.<alias>]`，使 TUI 下次启动时自动刷新同一 registry 下的供应商和模型。用同一个地址再次导入时复用这一项，传了 `--api-key` 就替换其中的密钥。当 registry 条目声明了 `env` 字段时，命令会打印一条提示，指明声明的变量名——想用就在 `config.toml` 里给这个 registry 条目设置 `api_key_env`，详见[平台与模型](../configuration/providers.md)。
 
 | 参数 / 选项 | 说明 |
 | --- | --- |

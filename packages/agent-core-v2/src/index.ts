@@ -232,12 +232,19 @@ export { parseAgentFileText } from '#/project/projectAgentProfileLoader/internal
 export { resolveAgentPath } from '#/project/projectAgentProfileLoader/internal/paths';
 export * from '#/project/projectAgentProfileLoader/userAgentProfileLoader';
 export * from '#/project/projectAgentProfileLoader/userAgentProfileLoaderService';
+export * from '#/features/plugin/app/flag';
+import '#/features/plugin/app/flag';
+export * from '#/features/plugin/app/uiContract';
+export * from '#/features/plugin/app/uiGovernance';
+export * from '#/features/plugin/app/runtimeTools';
 export * from '#/features/plugin/app/types';
 export * from '#/features/plugin/app/availability';
 export * from '#/features/plugin/app/commands';
 export * from '#/features/plugin/app/manifest';
 export * from '#/features/plugin/app/store';
+export * from '#/features/plugin/app/subpath';
 export * from '#/features/plugin/app/source';
+export * from '#/features/plugin/app/git-resolver';
 export * from '#/features/plugin/app/github-resolver';
 export * from '#/features/plugin/app/archive';
 export * from '#/features/plugin/app/manager';
@@ -329,10 +336,17 @@ export * from '#/features/plan/planService';
 export * from '#/features/fileHistory/fileHistory';
 export * from '#/features/fileHistory/fileHistoryOps';
 export * from '#/features/fileHistory/fileHistoryService';
+export {
+  HOOK_EVENT_TYPES,
+  type HookEventType,
+  type HookDef,
+  type HookResult as ExternalHookResult,
+} from '#/features/externalHooks/internal/types';
 export * from '#/features/externalHooks/configSection';
 export * from '#/features/externalHooks/hookConfig';
 export * from '#/features/externalHooks/app/externalHooksRunner';
 export * from '#/features/externalHooks/app/externalHooksRunnerService';
+export { isSafeLinearHookMatcher, MAX_HOOK_MATCHER_LENGTH } from '#/features/externalHooks/internal/matchHooks';
 export * from '#/features/externalHooks/session/sessionExternalHooks';
 export * from '#/features/externalHooks/session/sessionExternalHooksService';
 export * from '#/features/externalHooks/agent/agentExternalHooks';
@@ -446,7 +460,6 @@ export * from '#/project/projectMcp/projectMcpService';
 export * from '#/features/subagent/session/subagent';
 export * from '#/features/subagent/session/subagentService';
 export * from '#/features/subagent/session/spawn';
-export * from '#/features/subagent/session/subagentModelsValidation';
 export { AGENT_RUN_PROMPT_ORIGIN } from '#/features/subagent/session/runAgentTurn';
 export * from '#/features/subagent/session/mirrorAgentRun';
 export * from '#/features/subagent/session/subagentScopeCache';
@@ -477,9 +490,11 @@ export * from '#/session/sessionContext/sessionContext';
 
 export * from '#/features/interaction/question';
 export {
+  formatApprovalReviewTitle,
   type ApprovalDecision,
   type ApprovalRequest as SessionApprovalRequest,
   type ApprovalResponse as SessionApprovalResponse,
+  type ApprovalResult as SessionApprovalResult,
 } from '#/features/interaction/approval';
 export * from '#/features/interaction/tools/ask-user-question/ask-user-question';
 export * from '#/app/gateway/gateway';
@@ -681,6 +696,7 @@ export * from '#/agent/permissionRules/projectPermissionRules';
 export * from '#/agent/permissionRules/projectPermissionRulesService';
 export * from '#/features/plugin/agent/pluginCommand/pluginCommand';
 export * from '#/features/plugin/agent/pluginCommand/pluginCommandService';
+export * from '#/features/plugin/agent/pluginDevMode';
 export * from '#/agent/profile/errors';
 export * from '#/agent/profile/missingModel';
 export * from '#/agent/profile/profile';
@@ -706,6 +722,9 @@ export * from '#/features/todo/todoItem';
 export * from '#/features/todo/todoListReminder';
 export * from '#/features/todo/todoService';
 export * from '#/features/todo/tools/todo-list/todo-list';
+export * from '#/features/autoReview/flag';
+export * from '#/features/autoReview/configSection';
+export * from '#/features/autoReview/autoReviewEvents';
 export * from '#/features/notify/flag';
 export * from '#/features/notify/notifyUserAvailability';
 export * from '#/features/notify/tools/notify-user/notify-user';

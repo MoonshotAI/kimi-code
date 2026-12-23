@@ -1,3 +1,4 @@
+import cacheWrite from './cache-write';
 import functionCallFragments from './function-call-fragments';
 import incomplete from './incomplete';
 import invalidFunctionArguments from './invalid-function-arguments';
@@ -7,6 +8,7 @@ import textAndReasoning from './text-and-reasoning';
 
 export const openAIResponsesDecodeFixtures = [
   textAndReasoning,
+  ...cacheWrite,
   functionCallFragments,
   multipleFunctionCalls,
   incomplete,

@@ -1,5 +1,6 @@
 import type { ServiceClassRecipe } from '#/_base/di/fiber';
 import { AuthFeature } from '#/features/auth/authFeature';
+import { AutoReviewFeature } from '#/features/autoReview/autoReviewFeature';
 import { BtwFeature } from '#/features/btw/btwFeature';
 import { CompactionFeature } from '#/features/compaction/compactionFeature';
 import { CronFeature } from '#/features/cron/cronFeature';
@@ -67,6 +68,7 @@ export const defaultFeatures: readonly ServiceClassRecipe[] = [
   SessionInitFeature,
   TodoFeature,
   NotifyFeature,
+  AutoReviewFeature,
   CompactionFeature,
   McpFeature,
 ];

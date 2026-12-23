@@ -10,10 +10,11 @@ export function createBrowserUiCommandQueue() {
 }
 
 export function createBrowserUiRequestTracker() {
-  const live = new Set<number>();
+  const live = new Map<number, AbortController>();
   return {
-    accept: (requestId: number): void => { live.add(requestId); },
-    cancel: (requestId: number): void => { live.delete(requestId); },
+    accept: (requestId: number): void => { live.set(requestId, new AbortController()); },
+    signal: (requestId: number): AbortSignal | undefined => live.get(requestId)?.signal,
+    cancel: (requestId: number): void => { live.get(requestId)?.abort(); live.delete(requestId); },
     isLive: (requestId: number): boolean => live.has(requestId),
   };
 }

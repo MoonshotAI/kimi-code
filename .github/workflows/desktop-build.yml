@@ -258,6 +258,9 @@ jobs:
       - name: Build & package desktop app
         shell: bash
         env:
+          # macos-15 runner 仅 7 GB 内存，Node 24 默认 V8 堆上限约 2 GB，
+          # vite build 打 renderer 峰值踩线会 OOM（exit 134），macOS 打包提到 4 GB。
+          NODE_OPTIONS: ${{ runner.os == 'macOS' && '--max-old-space-size=4096' || '' }}
           CSC_IDENTITY_AUTO_DISCOVERY: ${{ runner.os == 'macOS' && 'true' || 'false' }}
           CSC_KEYCHAIN: ${{ env.APPLE_KEYCHAIN_PATH }}
           KIMI_DESKTOP_NOTARIZE: ${{ runner.os == 'macOS' && 'true' || 'false' }}

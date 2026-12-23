@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'pathe';
@@ -12,6 +12,11 @@ import { ExternalFileBody } from '@moonshot-ai/core/tool/output-store';
 import { createMapFs, stubPlanEnvironment } from '../../features/plan/stubs';
 import { IAgentTaskService, type AgentTaskInfo } from '#/features/task/agent/task';
 import { TaskOutputTool } from '#/features/task/tools/task-output/taskOutputTool';
+import { FileStorageService } from '#/persistence/backends/node-fs/fileStorageService';
+import { AgentTaskOutputService } from '#/features/task/agent/taskOutput';
+import type { ProcessTaskInfo } from '#/features/task/agent/types';
+import { ILogService } from '#/_base/log/log';
+import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import {
   AgentTaskRequestService,
   AgentTaskService,
@@ -33,6 +38,9 @@ import {
   toolResultText,
   type TestNativeToolContext,
 } from '../../tools/fixtures/execute-tool';
+
+const loopStub = { history: () => [] };
+const reminderStub = { register: () => ({ dispose: () => {} }) };
 
 interface TaskServiceFixture {
   readonly channel: TaskChannel;
@@ -58,7 +66,7 @@ function restoredTaskService(channel: TaskChannel, infos: readonly AgentTaskInfo
   };
   return {
     history,
-    manager: new AgentTaskRequestService(channel.toolExecutor, history, channel.outputs),
+    manager: new AgentTaskRequestService(channel.toolExecutor, history, channel.outputs, loopStub as never, reminderStub as never),
   };
 }
 
@@ -249,7 +257,13 @@ describe('AgentTaskService — readOutput / getOutputSnapshot', () => {
     const freshFixture = createTaskService(sessionDir);
     const fresh = restoredTaskService(freshFixture.channel, [info]);
     const result = await runNativeTool(
-      new TaskOutputTool(freshFixture.channel.toolExecutor, fresh.history, freshFixture.channel.outputs),
+      new TaskOutputTool(
+        freshFixture.channel.toolExecutor,
+        fresh.manager,
+        { track2: () => {} } as never,
+        { getGoal: () => ({ goal: null }) } as never,
+        { agentId: 'main' } as never,
+      ),
       toolContext('task_output_restored', { task_id: taskId }),
     );
     const output = outputString(result);
@@ -258,6 +272,41 @@ describe('AgentTaskService — readOutput / getOutputSnapshot', () => {
     expect(output).toContain('status: completed');
     expect(output).toContain('output_path:');
     expect(output).toContain('persisted output');
+
+    const logPath = freshFixture.channel.outputs.taskOutputPhysicalPath(taskId);
+    const emoji = Buffer.from('🙂', 'utf8');
+    appendFileSync(logPath, emoji.subarray(0, 2));
+    const partial = await fresh.manager.readIncrementalOutput(taskId);
+    expect(partial).toBeDefined();
+    expect(partial!.newOutput).not.toContain('\uFFFD');
+    expect(partial!.newOutput).toBe('');
+
+    appendFileSync(logPath, emoji.subarray(2));
+    appendFileSync(logPath, Buffer.from(' done\n', 'utf8'));
+    const completed = await fresh.manager.readIncrementalOutput(taskId);
+    expect(completed).toBeDefined();
+    expect(completed!.newOutput).toBe('🙂 done\n');
+    expect(completed!.newOutput).not.toContain('\uFFFD');
+    expect(completed!.oldOutput).toContain('persisted output');
+  });
+
+  it('counts the full unread prefix as omitted on the first incremental read of a large persisted log', async () => {
+    const taskId = await registerProcess(fixture.channel, 'seed\n', 'large persisted log');
+    await waitForOutput(manager, taskId, 'seed');
+    const info = await manager.wait(taskId);
+    if (info === undefined) throw new Error('missing completed task');
+
+    const freshFixture = createTaskService(sessionDir);
+    const fresh = restoredTaskService(freshFixture.channel, [info]);
+    const logPath = freshFixture.channel.outputs.taskOutputPhysicalPath(taskId);
+    const totalBytes = 100 * 1024;
+    writeFileSync(logPath, `${'x'.repeat(totalBytes - 5)}TAIL\n`);
+
+    const first = await fresh.manager.readIncrementalOutput(taskId);
+    expect(first).toBeDefined();
+    expect(first!.newStartBytes).toBe(totalBytes - 32 * 1024);
+    expect(first!.omittedBytes).toBe(totalBytes - 32 * 1024);
+    expect(first!.newOutput).toContain('TAIL\n');
   });
 
   it('handler observation reports contiguous UTF-8 byte offsets', async () => {
@@ -453,3 +502,85 @@ async function startExternalFileTask(
   const taskId = await ready;
   return { taskId, logPath: fixture.persistence.taskOutputPhysicalPath(taskId), release };
 }
+
+
+describe('completion notification inline output', () => {
+  const taskId = 'bash-a1b2c3d4';
+  const cases: ReadonlyArray<{
+    readonly label: string;
+    readonly payload: string;
+    readonly contains: readonly string[];
+    readonly absent: readonly string[];
+  }> = [
+    {
+      label: 'small text',
+      payload: 'small result value\n',
+      contains: ['<output-preview', 'truncated="false"', 'small result value'],
+      absent: ['<output-file', 'Read the output file'],
+    },
+    {
+      label: 'xml special chars',
+      payload: 'a < b & c\n',
+      contains: ['<output-preview', 'a &lt; b &amp; c'],
+      absent: ['<output-file'],
+    },
+    {
+      label: 'exactly 2048 bytes',
+      payload: 'x'.repeat(2_048),
+      contains: ['<output-preview'],
+      absent: ['<output-file'],
+    },
+    {
+      label: '2049 bytes',
+      payload: 'x'.repeat(2_049),
+      contains: ['<output-file'],
+      absent: ['<output-preview', 'x'.repeat(64)],
+    },
+    {
+      label: 'multibyte text over 2048 bytes',
+      payload: '字'.repeat(683),
+      contains: ['<output-file'],
+      absent: ['<output-preview', '字字'],
+    },
+    {
+      label: 'empty output',
+      payload: '',
+      contains: ['task.completed'],
+      absent: ['<output-preview'],
+    },
+  ];
+
+  it.each(cases)('$label chooses inline vs file for completion notification', async ({ payload, contains, absent }) => {
+    const dir = mkdtempSync(join(tmpdir(), 'task-notify-inline-'));
+    try {
+      const service = new AgentTaskOutputService(
+        new FileStorageService(dir),
+        { sessionDir: dir, scope: () => 'session' } as unknown as ISessionContext,
+        { agentId: 'main', scope: () => 'agent' } as unknown as IAgentScopeContext,
+        undefined,
+        { error: vi.fn() } as unknown as ILogService,
+      );
+      await service.appendTaskOutput(taskId, payload);
+      const info: ProcessTaskInfo = {
+        kind: 'process',
+        taskId,
+        description: 'test task',
+        status: 'completed',
+        detached: true,
+        startedAt: 100,
+        endedAt: 200,
+        command: 'echo test',
+        pid: 42,
+        exitCode: 0,
+        parentToolCallId: 'call-1',
+      };
+      const entry = await service.createCompletion(info, 'call-1');
+      const text = entry.content.map((part) => ('text' in part ? part.text : '')).join('');
+      expect(text).toContain('task.completed');
+      expect(contains.every((snippet) => text.includes(snippet))).toBe(true);
+      expect(absent.every((snippet) => !text.includes(snippet))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

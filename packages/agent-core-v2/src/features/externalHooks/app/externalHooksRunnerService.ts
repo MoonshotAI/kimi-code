@@ -1,11 +1,17 @@
-import { Disposable } from '#/_base/di/lifecycle';
+import { type LiveRef, ref } from '#/_base/di/instantiation';
+import { Disposable, type IDisposable, toDisposable } from '#/_base/di/lifecycle';
 import { Emitter, type Event } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
+import { IFlagService } from '#/app/flag/flag';
 import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
+import { UI_PLUGINS_FLAG_ID } from '#/features/plugin/app/flag';
 import { IPluginService } from '#/features/plugin/app/plugin';
+import { normalizePluginId } from '#/features/plugin/app/types';
+import { IPluginUiGovernanceService } from '#/features/plugin/app/uiGovernance';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
+import { Error2, ErrorCodes } from '#/errors';
 import { IHostProcessService } from '#/os/interface/hostProcess';
 
 import { HOOKS_SECTION } from '../configSection';
@@ -14,15 +20,35 @@ import {
   type HookExecutionError,
   IExternalHooksRunnerService,
   type ExternalHooksRunnerTriggerArgs,
+  RUNTIME_JS_HOOK_TIMEOUT_MS,
+  type RuntimeJsHookRegistrationInput,
 } from './externalHooksRunner';
-import { blockDecision, indexHooks, runMatchedHooks } from '../internal/matchHooks';
+import {
+  blockDecision,
+  extractMatcherValueText,
+  formatHookInputData,
+  indexHooks,
+  isSafeLinearHookMatcher,
+  matchesHookPattern,
+  runMatchedHooks,
+} from '../internal/matchHooks';
 import type { HookRunCallbacks } from '../internal/matchHooks';
-import type { HookBlockDecision, HookDef, HookResult } from '../internal/types';
+import {
+  HOOK_EVENT_TYPES,
+  type HookBlockDecision,
+  type HookDef,
+  type HookResult,
+} from '../internal/types';
 
 export class ExternalHooksRunnerService extends Disposable implements IExternalHooksRunnerService {
   declare readonly _serviceBrand: undefined;
 
   private byEvent = new Map<string, HookDef[]>();
+  private readonly runtimeHooks = new Map<
+    string,
+    RuntimeJsHookRegistrationInput & { readonly seq: number }
+  >();
+  private runtimeHookSeq = 0;
   private reloadTail: Promise<void>;
   readonly ready: Promise<void>;
 
@@ -32,6 +58,10 @@ export class ExternalHooksRunnerService extends Disposable implements IExternalH
   private readonly _onDidHookError = this._register(new Emitter<HookExecutionError>());
   readonly onDidHookError: Event<HookExecutionError> = this._onDidHookError.event;
 
+  private readonly callbacks: HookRunCallbacks;
+  private readonly flagsRef: LiveRef<IFlagService> | undefined;
+  private readonly governanceRef: LiveRef<IPluginUiGovernanceService> | undefined;
+
   constructor(
     @IConfigService private readonly config: IConfigService,
     @IPluginService private readonly plugins: IPluginService,
@@ -40,16 +70,45 @@ export class ExternalHooksRunnerService extends Disposable implements IExternalH
     @ILogService private readonly log: ILogService,
     @IManagedPolicyService private readonly managedPolicy: IManagedPolicyService,
     @ITelemetryService private readonly telemetry: ITelemetryService = noopTelemetryService,
-    private readonly callbacks: HookRunCallbacks = {},
+    @ref(IFlagService) callbacksOrFlagsRef: HookRunCallbacks | LiveRef<IFlagService> = {},
+    @ref(IPluginUiGovernanceService)
+    governanceRef?: LiveRef<IPluginUiGovernanceService>,
   ) {
     super();
+    if (isLiveRef<IFlagService>(callbacksOrFlagsRef)) {
+      this.callbacks = {};
+      this.flagsRef = callbacksOrFlagsRef;
+    } else {
+      this.callbacks = callbacksOrFlagsRef;
+      this.flagsRef = undefined;
+    }
+    this.governanceRef = governanceRef;
     this.ready = this.loadSafe();
     this.reloadTail = this.ready;
     this._register(
       this.plugins.onDidReload(() => {
+        void this.pruneInactiveRuntimeHooks();
         void this.reloadSafe();
       }),
     );
+    if (this.governance !== undefined) {
+      this._register(
+        this.governance.onDidChange((event) => {
+          if (event.kind === 'governance' || event.kind === 'remove') {
+            void this.pruneInactiveRuntimeHooks();
+          }
+        }),
+      );
+    }
+    if (typeof this.flags?.onDidChangeFlags === 'function') {
+      this._register(
+        this.flags.onDidChangeFlags(() => {
+          if (!this.flags!.enabled(UI_PLUGINS_FLAG_ID)) {
+            this.clearAllRuntimeHooks();
+          }
+        }),
+      );
+    }
     if (this.config.onDidSectionChange !== undefined) {
       this._register(
         this.config.onDidSectionChange((event) => {
@@ -65,6 +124,14 @@ export class ExternalHooksRunnerService extends Disposable implements IExternalH
         }),
       );
     }
+  }
+
+  private get flags(): IFlagService | undefined {
+    return this.flagsRef?.current;
+  }
+
+  private get governance(): IPluginUiGovernanceService | undefined {
+    return this.governanceRef?.current;
   }
 
   get summary(): Record<string, number> {
@@ -102,7 +169,96 @@ export class ExternalHooksRunnerService extends Disposable implements IExternalH
   }
 
   hasHooksFor(event: string): boolean {
-    return (this.byEvent.get(event)?.length ?? 0) > 0;
+    if ((this.byEvent.get(event)?.length ?? 0) > 0) return true;
+    for (const hook of this.runtimeHooks.values()) {
+      if (hook.event === event) return true;
+    }
+    return false;
+  }
+
+  async registerRuntimeHook(input: RuntimeJsHookRegistrationInput): Promise<IDisposable> {
+    if (this.flags !== undefined && !this.flags.enabled(UI_PLUGINS_FLAG_ID)) {
+      throw new Error2(
+        ErrorCodes.VALIDATION_FAILED,
+        'UI plugins experimental flag "ui_plugins" is disabled',
+      );
+    }
+    if (!(HOOK_EVENT_TYPES as readonly string[]).includes(input.event)) {
+      throw new Error2(
+        ErrorCodes.VALIDATION_FAILED,
+        `Unsupported hook event "${input.event}"`,
+      );
+    }
+    if (input.matcher !== undefined && input.matcher !== '' && !isSafeLinearHookMatcher(input.matcher)) {
+      throw new Error2(
+        ErrorCodes.VALIDATION_FAILED,
+        `Hook matcher "${input.matcher}" is invalid or uses disallowed non-linear regular expression constructs`,
+      );
+    }
+    const pluginId = normalizePluginId(input.pluginId.trim());
+    const pluginInfo = await this.plugins.getPluginInfo({ id: pluginId });
+    if (!pluginInfo.enabled || pluginInfo.state !== 'ok') {
+      throw new Error2(ErrorCodes.VALIDATION_FAILED, `Plugin "${pluginId}" is not enabled`);
+    }
+    if (this.governance !== undefined) {
+      const allowed = await this.governance.hasActiveScope(
+        pluginId,
+        pluginInfo.manifest?.ui,
+        'hooks:register',
+      );
+      if (!allowed) {
+        throw new Error2(
+          ErrorCodes.VALIDATION_FAILED,
+          `Plugin "${pluginId}" does not have active "hooks:register" permission`,
+        );
+      }
+    }
+    const normalized = {
+      ...input,
+      pluginId,
+      seq: ++this.runtimeHookSeq,
+    };
+    this.runtimeHooks.set(normalized.id, normalized);
+    this._onDidReload.fire();
+    return toDisposable(() => {
+      if (this.runtimeHooks.delete(normalized.id)) {
+        this._onDidReload.fire();
+      }
+    });
+  }
+
+  unregisterRuntimeHook(id: string, connectionId?: string): boolean {
+    const existing = this.runtimeHooks.get(id);
+    if (existing === undefined) return false;
+    if (connectionId !== undefined && existing.connectionId !== connectionId) return false;
+    this.runtimeHooks.delete(id);
+    this._onDidReload.fire();
+    return true;
+  }
+
+  unregisterConnectionHooks(connectionId: string): number {
+    let removed = 0;
+    for (const [id, entry] of this.runtimeHooks) {
+      if (entry.connectionId === connectionId) {
+        this.runtimeHooks.delete(id);
+        removed += 1;
+      }
+    }
+    if (removed > 0) this._onDidReload.fire();
+    return removed;
+  }
+
+  unregisterPluginHooks(pluginId: string): number {
+    const normalized = normalizePluginId(pluginId);
+    let removed = 0;
+    for (const [id, entry] of this.runtimeHooks) {
+      if (entry.pluginId === normalized) {
+        this.runtimeHooks.delete(id);
+        removed += 1;
+      }
+    }
+    if (removed > 0) this._onDidReload.fire();
+    return removed;
   }
 
   settled(): Promise<void> {
@@ -129,29 +285,34 @@ export class ExternalHooksRunnerService extends Disposable implements IExternalH
     args: ExternalHooksRunnerTriggerArgs,
   ): Promise<HookResult[]> {
     await this.reloadTail;
-    const results = await runMatchedHooks(
-      this.hostProcess,
-      this.byEvent,
-      event,
-      {
-        cwd: args.cwd ?? this.bootstrap.cwd,
-        ...args,
-        inputData: {
-          clientType: this.bootstrap.clientIdentity.platform,
-          ...args.inputData,
-        },
+    const normalizedArgs: ExternalHooksRunnerTriggerArgs = {
+      cwd: args.cwd ?? this.bootstrap.cwd,
+      ...args,
+      inputData: {
+        clientType: this.bootstrap.clientIdentity.platform,
+        ...args.inputData,
       },
-      {
-        onTriggered: this.callbacks.onTriggered,
-        onResolved: this.callbacks.onResolved,
-        onError: (failedEvent, hook, message) => {
-          try {
-            this.callbacks.onError?.(failedEvent, hook, message);
-          } catch {}
-          this.reportFailure(failedEvent, hook, message, args.sessionId);
+    };
+    const [shellResults, jsResults] = await Promise.all([
+      runMatchedHooks(
+        this.hostProcess,
+        this.byEvent,
+        event,
+        normalizedArgs,
+        {
+          onTriggered: this.callbacks.onTriggered,
+          onResolved: this.callbacks.onResolved,
+          onError: (failedEvent, hook, message) => {
+            try {
+              this.callbacks.onError?.(failedEvent, hook, message);
+            } catch {}
+            this.reportFailure(failedEvent, hook, message, args.sessionId);
+          },
         },
-      },
-    );
+      ),
+      this.runMatchedRuntimeHooks(event, normalizedArgs),
+    ]);
+    const results = [...shellResults, ...jsResults];
     if (results.length > 0) {
       this.telemetry.track2('external_hook_resolved', {
         event,
@@ -163,6 +324,143 @@ export class ExternalHooksRunnerService extends Disposable implements IExternalH
       });
     }
     return results;
+  }
+
+  private async runMatchedRuntimeHooks(
+    event: string,
+    args: ExternalHooksRunnerTriggerArgs,
+  ): Promise<HookResult[]> {
+    if (this.runtimeHooks.size === 0) return [];
+    if (this.flags !== undefined && !this.flags.enabled(UI_PLUGINS_FLAG_ID)) return [];
+    const policy = this.managedPolicy?.policy?.hooks;
+    if (policy?.allowManagedOnly === true) return [];
+    if ((policy?.disabled ?? []).includes(event as never)) return [];
+
+    const matcherValue = extractMatcherValueText(args.matcherValue);
+    const matched: Array<RuntimeJsHookRegistrationInput & { readonly seq: number }> = [];
+    for (const hook of this.runtimeHooks.values()) {
+      if (hook.event !== event) continue;
+      if (hook.sessionId !== undefined && hook.sessionId !== args.sessionId) continue;
+      if (!matchesHookPattern(hook.matcher ?? '', matcherValue)) continue;
+      matched.push(hook);
+    }
+    if (matched.length === 0) return [];
+
+    matched.sort((a, b) => {
+      const cmp = a.pluginId.localeCompare(b.pluginId);
+      return cmp !== 0 ? cmp : a.seq - b.seq;
+    });
+
+    const cwd = args.cwd ?? '';
+    let currentInputData = formatHookInputData({
+      hookEventName: event,
+      sessionId: args.sessionId ?? '',
+      cwd,
+      ...args.inputData,
+    });
+
+    const results: HookResult[] = [];
+    for (const hook of matched) {
+      if (args.signal?.aborted === true) break;
+      const singleResult = await this.invokeSingleRuntimeHook(hook, currentInputData, args.signal);
+      results.push(singleResult);
+      if (singleResult.action === 'block') {
+        break;
+      }
+      if (singleResult.updatedInput !== undefined) {
+        currentInputData = Object.assign({}, currentInputData, {
+          tool_input: singleResult.updatedInput,
+        });
+      }
+    }
+    return results;
+  }
+
+  private async invokeSingleRuntimeHook(
+    hook: RuntimeJsHookRegistrationInput,
+    inputData: Record<string, unknown>,
+    outerSignal?: AbortSignal,
+  ): Promise<HookResult> {
+    if (!(await this.isRuntimeHookActive(hook.pluginId))) {
+      return { action: 'allow' };
+    }
+    if (outerSignal?.aborted === true) {
+      return { action: 'allow' };
+    }
+
+    const timeoutMs = Math.min(
+      Math.max(1, hook.timeoutMs ?? RUNTIME_JS_HOOK_TIMEOUT_MS),
+      RUNTIME_JS_HOOK_TIMEOUT_MS,
+    );
+    const timeoutController = new AbortController();
+    const signal =
+      outerSignal === undefined
+        ? timeoutController.signal
+        : AbortSignal.any([outerSignal, timeoutController.signal]);
+
+    return new Promise<HookResult>((resolve) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        timeoutController.abort(new Error(`Runtime JS hook timed out after ${timeoutMs}ms`));
+        settle({ action: 'allow', timedOut: true });
+      }, timeoutMs);
+      timer.unref?.();
+
+      const onAbort = (): void => {
+        settle({ action: 'allow' });
+      };
+
+      const settle = (result: HookResult): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        outerSignal?.removeEventListener('abort', onAbort);
+        resolve(result);
+      };
+
+      outerSignal?.addEventListener('abort', onAbort, { once: true });
+
+      void hook.invoke(inputData, signal).then(
+        (raw) => {
+          settle(parseRuntimeJsHookOutput(raw));
+        },
+        (error: unknown) => {
+          const msg = error instanceof Error ? error.message : String(error);
+          settle({ action: 'allow', errored: true, error: msg });
+        },
+      );
+    });
+  }
+
+  private async isRuntimeHookActive(pluginId: string): Promise<boolean> {
+    try {
+      const info = await this.plugins.getPluginInfo({ id: pluginId });
+      if (!info.enabled || info.state !== 'ok') return false;
+      if (this.governance === undefined) return true;
+      return await this.governance.hasActiveScope(
+        pluginId,
+        info.manifest?.ui,
+        'hooks:register',
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  private clearAllRuntimeHooks(): void {
+    if (this.runtimeHooks.size === 0) return;
+    this.runtimeHooks.clear();
+    this._onDidReload.fire();
+  }
+
+  private async pruneInactiveRuntimeHooks(): Promise<void> {
+    if (this.runtimeHooks.size === 0) return;
+    const pluginIds = new Set([...this.runtimeHooks.values()].map((h) => h.pluginId));
+    for (const pluginId of pluginIds) {
+      if (!(await this.isRuntimeHookActive(pluginId))) {
+        this.unregisterPluginHooks(pluginId);
+      }
+    }
   }
 
   private async loadSafe(): Promise<void> {
@@ -202,4 +500,87 @@ export class ExternalHooksRunnerService extends Disposable implements IExternalH
     this.byEvent = indexHooks([...managedLayer, ...userAndPlugin]);
     this._onDidReload.fire();
   }
+}
+
+function isLiveRef<T>(value: unknown): value is LiveRef<T> {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'current' in value &&
+    typeof (value as { onDidChange?: unknown }).onDidChange === 'function'
+  );
+}
+
+function isPlainHookObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function nonEmptyText(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim().length > 0 ? value : undefined;
+}
+
+export function parseRuntimeJsHookOutput(raw: unknown): HookResult {
+  if (!isPlainHookObject(raw)) {
+    return { action: 'allow' };
+  }
+  const specific = isPlainHookObject(raw['hookSpecificOutput'])
+    ? raw['hookSpecificOutput']
+    : undefined;
+  const message = nonEmptyText(raw['message']) ?? nonEmptyText(specific?.['message']);
+  const reason =
+    nonEmptyText(raw['reason']) ??
+    nonEmptyText(raw['permissionDecisionReason']) ??
+    nonEmptyText(specific?.['permissionDecisionReason']);
+
+  const blocked =
+    raw['action'] === 'block' ||
+    raw['block'] === true ||
+    raw['permissionDecision'] === 'deny' ||
+    specific?.['permissionDecision'] === 'deny';
+
+  if (blocked) {
+    return {
+      action: 'block',
+      message: message ?? reason,
+      reason,
+      structuredOutput: true,
+    };
+  }
+
+  const additionalContext =
+    nonEmptyText(raw['additionalContext']) ?? nonEmptyText(specific?.['additionalContext']);
+
+  const rawUpdatedInput =
+    raw['updatedInput'] !== undefined ? raw['updatedInput'] : specific?.['updatedInput'];
+  let updatedInput: Record<string, unknown> | undefined;
+  let invalidUpdatedInput: string | undefined;
+  if (rawUpdatedInput !== undefined) {
+    if (isPlainHookObject(rawUpdatedInput)) updatedInput = rawUpdatedInput;
+    else invalidUpdatedInput = 'updatedInput must be an object';
+  }
+
+  const rawUpdatedToolOutput =
+    raw['updatedToolOutput'] !== undefined
+      ? raw['updatedToolOutput']
+      : specific?.['updatedToolOutput'];
+  let updatedToolOutput: string | readonly unknown[] | undefined;
+  let invalidUpdatedToolOutput: string | undefined;
+  if (rawUpdatedToolOutput !== undefined) {
+    if (typeof rawUpdatedToolOutput === 'string' || Array.isArray(rawUpdatedToolOutput)) {
+      updatedToolOutput = rawUpdatedToolOutput as string | readonly unknown[];
+    } else {
+      invalidUpdatedToolOutput = 'updatedToolOutput must be a string or an array of content parts';
+    }
+  }
+
+  return {
+    action: 'allow',
+    message,
+    additionalContext,
+    updatedInput,
+    invalidUpdatedInput,
+    updatedToolOutput,
+    invalidUpdatedToolOutput,
+    structuredOutput: true,
+  };
 }

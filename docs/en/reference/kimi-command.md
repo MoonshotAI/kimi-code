@@ -305,6 +305,12 @@ kimi doctor config
 kimi doctor tui ./tui.toml
 ```
 
+For [global npm installs on macOS and Linux](../guides/getting-started.md#check-the-npm-command), `kimi doctor path` checks the executable files on `PATH` in order without writing. It returns `0` if the first `kimi` points to this installation and `1` otherwise.
+
+The recovery command in Getting Started passes the Bash or Zsh lookup results for `kimi` and `kimi-legacy` to `doctor path --fix`. It saves one standard user-wide Python launcher as `kimi-legacy` only if the shell and PATH agree, this global installation is next and the backup name is free. It checks both names again after switching. Conflicts leave existing files in place.
+
+On macOS and Linux, `kimi upgrade` and background npm updates check the destination before installing and verify the version and command afterward. Neither moves Python launchers.
+
 ### `kimi export`
 
 Package a session into a ZIP file for sharing, archiving, or submitting bug reports.
@@ -405,7 +411,7 @@ Five actions are available:
 
 #### `kimi provider add <url>`
 
-Bulk-import all providers from a custom registry (`api.json`). The command fetches the registry, creates a `[providers.<id>]` and `[models.<alias>]` entry for each item, and writes `source` metadata so the TUI refreshes providers and models from the same registry URL automatically on next startup. When a registry entry declares the `env` field, the command prints a hint naming the declared variable — set `api_key_env` in `config.toml` to use it; see [Providers and models](../configuration/providers.md).
+Bulk-import all providers from a custom registry (`api.json`). The command fetches the registry, stores its URL and key in a `[provider_registries.<id>]` entry, and creates a `[providers.<id>]` and `[models.<alias>]` entry for each item pointing at it, so the TUI refreshes providers and models from the same registry automatically on next startup. Importing the same URL again reuses the entry and replaces its key when `--api-key` is given. When a registry entry declares the `env` field, the command prints a hint naming the declared variable — set `api_key_env` on the registry entry in `config.toml` to use it; see [Providers and models](../configuration/providers.md).
 
 | Parameter / Option | Description |
 | --- | --- |

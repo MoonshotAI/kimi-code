@@ -15,6 +15,7 @@ import {
   type Hold,
   type BuiltInLaneName,
   type CacheBreakPart,
+  type PromptBoundary,
   type Lane,
   type ModelRequest,
   type RequestFacts,
@@ -424,7 +425,14 @@ function problemsOf(error: unknown): readonly string[] {
   return [error instanceof Error ? error.message : String(error)];
 }
 
-export async function checkSeed<S extends object>(seed: number, setup: SequenceSetup<S>, parameters: fc.Parameters<[Sequence<S>]>): Promise<SeedCheck<S>> {
+export async function checkSeed<S extends object>(
+  seed: number,
+  setup: SequenceSetup<S>,
+  parameters: fc.Parameters<[Sequence<S>]>,
+  onHistory?: (records: readonly WireRecord[], reminders: ReadonlyMap<number, string>) => void,
+): Promise<SeedCheck<S>> {
+  let history: readonly WireRecord[] | undefined;
+  let reminders = new Map<number, string>();
   let failure: FailedSequence<S> | undefined;
   let accepting = true;
   const running = new Map<Conversation, SequenceConfig>();
@@ -444,6 +452,12 @@ export async function checkSeed<S extends object>(seed: number, setup: SequenceS
       try {
         await fc.asyncModelRun(() => ({ model: setup.state(config), real: conversation }), commands);
         fc.pre(conversation.model.requests().length > 0);
+        // finish() sends comparison prompts. Take the prefix before them, and only
+        // release it after the original sequence (including its checks) succeeds.
+        if (onHistory) {
+          history = await conversation.agent.persistedWireRecords();
+          reminders = new Map(conversation.reportedLeftovers);
+        }
         await conversation.finish();
       } catch (error) {
         if (accepting && !fc.PreconditionFailure.isFailure(error)) {
@@ -474,6 +488,7 @@ export async function checkSeed<S extends object>(seed: number, setup: SequenceS
   } catch {
     notes.push(`${String(running.size)} sequence(s) that a time limit cut off were still running ${String(SEQUENCE_DRAIN_TIMEOUT_MS)} ms later`);
   }
+  if (!details.failed && history) onHistory?.(history, reminders);
   return failure === undefined ? { details, notes } : { details, failure, notes };
 }
 
@@ -548,9 +563,10 @@ export class Conversation {
   readonly executed: unknown[] = [];
   readonly compactedTools = new Map<number, CompactedTools>();
   private readonly answers: ApprovalAnswer[] = [];
+  private readonly endedTurns = new Set<number>();
   private readonly lanes = new Map<number, Lane>();
   private readonly keptReminders = new Set<string>();
-  private readonly reportedLeftovers = new Set<number>();
+  readonly reportedLeftovers = new Map<number, string>();
   private cursor = 0;
   private requestsChecked = 0;
   private breakpointsChecked = 0;
@@ -1076,7 +1092,7 @@ export class Conversation {
     });
   }
 
-  private compactionCutoff(baseline: ModelRequest, prefix: readonly ContextMessage[]): { readonly position: number; readonly kept?: string } | undefined {
+  private compactionCutoff(baseline: ModelRequest, prefix: readonly ContextMessage[]): { readonly position: number; readonly kept?: PromptBoundary } | undefined {
     const last = prefix.at(-1);
     if (last?.role !== 'assistant' && last?.role !== 'tool') return undefined;
     const messages = baseline.view.messages;
@@ -1101,7 +1117,7 @@ export class Conversation {
     const omitted = messages[position];
     if (omitted === undefined) return undefined;
     if (omitted.role === 'tool' && omitted.callId && anchor.toolCalls.some(call => (call.rawId ?? call.id) === omitted.callId)) {
-      return { position, kept: omitted.callId };
+      return { position, kept: { toolResultFor: omitted.callId } };
     }
     for (const part of omitted.parts) {
       if (part.type === 'text' && part.text !== '' && !messages.some((message, offset) => offset !== position && message.text.includes(part.text))) {
@@ -1167,6 +1183,7 @@ export class Conversation {
     if (entry === undefined) return false;
     this.cursor += 1;
     if (entry.type === '[wire]') this.trackSettledTools(entry.event);
+    if (entry.type === '[wire]' && entry.event === 'turn.ended') this.endedTurns.add((entry.args as { readonly turnId: number }).turnId);
     if (entry.type === '[rpc]' && entry.event === 'requestApproval') this.answerApproval(entry);
     if (entry.type === '[rpc]' && entry.event === 'requestQuestion') this.agent.snapshots.respond(entry, questionAnswer(entry.args as QuestionRequest));
     return true;
@@ -1180,6 +1197,11 @@ export class Conversation {
   }
 
   private answerApproval(entry: RecordedEventEntry): void {
+    const { turnId } = entry.args as { readonly turnId: number };
+    if (this.endedTurns.has(turnId)) {
+      this.log.push(`  turn ${String(turnId)} asked for an approval after it ended; no answer of a later prompt is spent on it`);
+      return;
+    }
     const answer = this.answers.shift() ?? 'approve';
     if (answer === 'stop') {
       this.stopAnswers += 1;
@@ -1232,7 +1254,7 @@ export class Conversation {
     const reminders = remindersIn(text);
     if (withoutReminders(text) !== '' || reminders.length === 0 || !reminders.every((reminder) => this.keptReminders.has(reminder))) return false;
     if (!this.reportedLeftovers.has(Number(at))) {
-      this.reportedLeftovers.add(Number(at));
+      this.reportedLeftovers.set(Number(at), text);
       this.log.push(`  request #${String(request.index)}: messages[${at}] repeats a reminder that undo left behind; not reported because of ${UNDO_KEEPS_TURN_REMINDERS.issue} ${UNDO_KEEPS_TURN_REMINDERS.title}`);
     }
     return true;

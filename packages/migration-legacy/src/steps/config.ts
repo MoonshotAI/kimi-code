@@ -37,6 +37,8 @@ import '@moonshot-ai/agent-core-v2/project/projectAgentProfileLoader/configSecti
 import '@moonshot-ai/agent-core-v2/project/projectTrust/configSection';
 import '@moonshot-ai/agent-core-v2/remote/declaration/configSection';
 import '@moonshot-ai/agent-core-v2/features/subagent/session/configSection';
+import '@moonshot-ai/agent-core-v2/features/autoReview/configSection';
+import '@moonshot-ai/agent-core-v2/app/modelSystemPrompt/configSection';
 
 import { atomicWrite } from '../atomic-write.js';
 import { DEFAULT_CONFIG_FILE_TEXT, isTuiStubOrMissing } from '../stub-detect.js';

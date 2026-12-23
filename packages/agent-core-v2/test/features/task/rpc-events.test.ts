@@ -20,7 +20,6 @@ import { ISessionRunGate } from '#/session/sessionActivity/sessionRunGate';
 import { interactions } from '#/human/interaction/facade';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionSubagentService } from '#/features/subagent/session/subagent';
-import type { AgentRunHandle } from '#/features/subagent/session/subagent';
 import type { WireRecord } from '#/wire/record';
 import {
   InMemoryWireRecordPersistence,
@@ -126,7 +125,6 @@ async function agentContext(
   const ctx = await trackedAgent();
   vi.spyOn(ctx.get(ISessionSubagentService), 'run').mockImplementation(async (agent) => ({
     agentId: agent.agentId,
-    turn: {} as AgentRunHandle['turn'],
     completion: completion.then(({ result }) => ({ summary: result })),
     partialOutput: () => partialOutput,
   }));
@@ -414,7 +412,9 @@ describe('AgentTaskService — notification delivery', () => {
     completion.resolve({ result: 'final agent output' });
     await handler.wait();
     await drain(ctx, handler.taskId);
-    expect(JSON.stringify(taskNotifications(ctx, handler.taskId))).toContain('<output-file');
+    const agentNotice = JSON.stringify(taskNotifications(ctx, handler.taskId));
+    expect(agentNotice).toContain('<output-preview');
+    expect(agentNotice).not.toContain('<output-file');
     expect(await ctx.get(IAgentTaskService).readOutput(handler.taskId)).toContain('final agent output');
   });
 
@@ -480,7 +480,9 @@ describe('AgentTaskService — notification delivery', () => {
     sh.finish(0);
     await handler.wait();
     await drain(ctx, handler.taskId);
-    expect(JSON.stringify(taskNotifications(ctx, handler.taskId))).toContain('<output-file');
+    const processNotice = JSON.stringify(taskNotifications(ctx, handler.taskId));
+    expect(processNotice).toContain('<output-preview');
+    expect(processNotice).not.toContain('<output-file');
     expect(await ctx.get(IAgentTaskService).readOutput(handler.taskId)).toContain('process output');
   });
 
@@ -596,10 +598,11 @@ describe('AgentTaskService — notification delivery', () => {
     expect(modelOf(ctx).requests()).toEqual([]);
     expect(taskNotifications(ctx, info.taskId)).toEqual([]);
     expect((await ctx.persistedWireRecords()).filter((record) => record.type === 'turn.prompt')).toEqual([]);
-    await expect(loop.submit({
-      input: [{ type: 'text', text: 'continue' }],
-      promptId: 'occupied-prompt',
-    })).rejects.toMatchObject({ code: ErrorCodes.SESSION_OCCUPIED });
+    expect(() => loop.submit({
+      role: 'user',
+      content: [{ type: 'text', text: 'continue' }],
+      attributes: { promptId: 'occupied-prompt', origin: { kind: 'user' } },
+    })).toThrow(expect.objectContaining({ code: ErrorCodes.SESSION_OCCUPIED }));
     expect((await ctx.persistedWireRecords()).filter((record) => record.type === 'turn.prompt')).toEqual([]);
   });
 
@@ -629,10 +632,11 @@ describe('AgentTaskService — notification delivery', () => {
     expect(modelOf(ctx).requests()).toEqual([]);
     expect(taskNotifications(ctx, info.taskId)).toEqual([]);
     expect((await ctx.persistedWireRecords()).filter((record) => record.type === 'turn.prompt')).toEqual([]);
-    await expect(loop.submit({
-      input: [{ type: 'text', text: 'continue' }],
-      promptId: 'occupied-prompt',
-    })).rejects.toMatchObject({ code: ErrorCodes.SESSION_OCCUPIED });
+    expect(() => loop.submit({
+      role: 'user',
+      content: [{ type: 'text', text: 'continue' }],
+      attributes: { promptId: 'occupied-prompt', origin: { kind: 'user' } },
+    })).toThrow(expect.objectContaining({ code: ErrorCodes.SESSION_OCCUPIED }));
   });
 
   it('starts an occupied loop read-only after a prompt-only crash and replays notifications once when reloaded with the lock', async () => {
@@ -685,10 +689,11 @@ describe('AgentTaskService — notification delivery', () => {
     expect(taskNotifications(readOnlyCtx, info.taskId)).toEqual([]);
     expect(modelOf(readOnlyCtx).requests()).toEqual([]);
     expect((await readOnlyCtx.persistedWireRecords()).filter((record) => record.type === 'turn.prompt')).toEqual([]);
-    await expect(readOnlyLoop.submit({
-      input: [{ type: 'text', text: 'blocked' }],
-      promptId: 'blocked-prompt',
-    })).rejects.toMatchObject({ code: ErrorCodes.SESSION_OCCUPIED });
+    expect(() => readOnlyLoop.submit({
+      role: 'user',
+      content: [{ type: 'text', text: 'blocked' }],
+      attributes: { promptId: 'blocked-prompt', origin: { kind: 'user' } },
+    })).toThrow(expect.objectContaining({ code: ErrorCodes.SESSION_OCCUPIED }));
     expect((await readOnlyCtx.persistedWireRecords()).filter((record) => record.type === 'turn.prompt')).toEqual([]);
 
     const release = vi.fn();
@@ -740,7 +745,7 @@ describe('AgentTaskService — notification delivery', () => {
       'bash-done0000',
       'output.log',
     );
-    await ctx.get(IAgentTaskOutputService).appendTaskOutput('bash-done0000', 'restored shell output');
+    await ctx.get(IAgentTaskOutputService).appendTaskOutput('bash-done0000', 'x'.repeat(3_000));
     await restoreTaskHistory(ctx, [processInfo()]);
     await ctx.get(IAgentLoopService).settled();
     expect(modelOf(ctx).requests()).toEqual([]);
@@ -752,15 +757,15 @@ describe('AgentTaskService — notification delivery', () => {
     expect(text).not.toContain('restored shell output');
   });
 
-  it('references persisted output without inlining a restored process output tail', async () => {
+  it('references persisted output larger than 2 KiB via output-file instead of inlining it', async () => {
     const ctx = await trackedAgent(taskServices());
-    await ctx.get(IAgentTaskOutputService).appendTaskOutput('bash-done0000', 'secret full output');
+    await ctx.get(IAgentTaskOutputService).appendTaskOutput('bash-done0000', 'x'.repeat(2_049));
     await restoreTaskHistory(ctx, [processInfo()]);
     await ctx.get(IAgentLoopService).settled();
     expect(modelOf(ctx).requests()).toEqual([]);
     const text = JSON.stringify(taskNotifications(ctx, 'bash-done0000'));
-    expect(text).toContain('output-file');
-    expect(text).not.toContain('secret full output');
+    expect(text).toContain('<output-file');
+    expect(text).not.toContain('x'.repeat(64));
   });
 
   it('does not replay restored notifications already present in history', async () => {

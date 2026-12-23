@@ -1,5 +1,5 @@
 
-import { isLinuxDesktop, isMacosDesktop, isWindowsDesktop } from '@moonshot-ai/app-core/lib';
+import { isLinuxDesktop, isMacosDesktop, isWindowsDesktop } from '../core/lib';
 import { track } from './track';
 
 import iconVscode from '../assets/app-icons/vscode.png';

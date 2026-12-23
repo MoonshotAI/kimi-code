@@ -1,9 +1,25 @@
+import type { AltScreenSearchComponent } from "./alt-screen-search.ts";
 import { TextSelection } from "./alt-screen-selection.ts";
+import type { TerminalColorMode } from "./colors.ts";
+import type { ScrollView } from "./components/scroll-view.ts";
 import { applyEscapeCodes, type ParsedLine, type Pen, parseAnsiLine } from "./dom/ansi-line.ts";
 import { CellBuffer, CONTINUATION, SPACE } from "./dom/cell-buffer.ts";
-import { paintDocument, TuiDocument } from "./dom/document.ts";
+import { Dialog } from "./dom/dialog.ts";
+import {
+	endDocumentFrame,
+	paintTopLayer,
+	paintTree,
+	setTerminalColors,
+	TuiDocument,
+	topLayerRects,
+} from "./dom/document.ts";
+import { type Element, type Rect, topLayerOf } from "./dom/element.ts";
+import type { TuiPointerEvent } from "./dom/events.ts";
 import { FramePresenter } from "./dom/frame-presenter.ts";
+import { paintHighlights, setHighlights } from "./dom/highlight.ts";
+import { type FrameLayer, type ImagePlacement, placeImageLine, uncoveredImages } from "./dom/image-placement.ts";
 import { LegacyComponentBridge } from "./dom/legacy-bridge.ts";
+import { DocumentPointer, type PointerRoute } from "./dom/pointer.ts";
 import { type ElementPoint, ElementSelectionModel } from "./dom/selection.ts";
 import {
 	getScrollbarPaint,
@@ -14,27 +30,44 @@ import {
 	type ScrollbarPaint,
 	scrollbarGlyph,
 } from "./layout.ts";
-import { isImageLine } from "./terminal-image.ts";
+import type { TerminalColors } from "./terminal-colors.ts";
+import { getTerminalColorMode, isImageLine } from "./terminal-image.ts";
 import type { Terminal } from "./terminal.ts";
-import { type Component, CURSOR_MARKER, hideImagesUnderOverlay, type ScreenPatch } from "./tui.ts";
+import { type Component, CURSOR_MARKER, type ScreenPatch, type TuiMouseEvent, type TuiStopOptions } from "./tui.ts";
 import {
 	AltScreenTuiBase,
+	canScrollSidewaysSymbol,
+	clickCancelledSymbol,
+	createSearchIndexSymbol,
+	openedSearchSymbol,
 	type ScreenFrame,
-	type SearchHighlightRange,
+	scrollSidewaysSymbol,
+	type SearchBox,
+	type SearchBoxActions,
+	type SearchIndex,
+	showSearchBoxSymbol,
 	type TuiAltScreenOptions,
 } from "./tui-alt-screen.ts";
+import { ElementSearchIndex, SearchBoxElement, type SearchBoxPart } from "./tui-dom-search.ts";
 import { ansiCodeLength } from "./utils.ts";
 
-export type TuiDomScreenOptions = Pick<
-	TuiAltScreenOptions,
-	| "openUrl"
-	| "refocusMouseGuardMs"
-	| "copyOnSelect"
-	| "wheelScrollLines"
-	| "onRightClickPaste"
-	| "scrollToEndIndicator"
-	| "copySelection"
->;
+export interface TuiDomScreenOptions
+	extends Pick<
+		TuiAltScreenOptions,
+		| "openUrl"
+		| "refocusMouseGuardMs"
+		| "copyOnSelect"
+		| "wheelScrollLines"
+		| "onRightClickPaste"
+		| "scrollToEndIndicator"
+		| "copySelection"
+	> {
+	/** The colors the terminal shows, which colors are written down to. Defaults to what the environment reports. */
+	colorMode?: TerminalColorMode;
+}
+
+/** How long a terminal has to report its colors before frames are painted without the ones it has not reported. */
+const TERMINAL_COLORS_TIMEOUT_MS = 1000;
 
 class StyleCodes {
 	private readonly codes: string;
@@ -70,6 +103,19 @@ interface ScrollbarGlyph {
 	readonly style: StyleCodes;
 }
 
+/** A scroll bar a frame drew, in the rows of the document, with the view it scrolls. */
+interface DrawnScrollbar extends ScrollbarPaint {
+	readonly view: ScrollView;
+}
+
+/** What a frame drew over the elements of the document that takes the pointer there in their place. */
+interface DrawnCovers {
+	/** The overlays and the jump-to-end label, in the rows of the screen. */
+	readonly overlays: readonly ScreenPatch[];
+	readonly indicator: ScreenPatch | undefined;
+	readonly scrollbars: readonly DrawnScrollbar[];
+}
+
 class FrameCache<T> {
 	private readonly create: (key: string) => T;
 	private current = new Map<string, T>();
@@ -101,14 +147,23 @@ class FrameCache<T> {
  *
  * The component tree the TUI itself holds - the layout root, or its children inside a scrolling viewport - is
  * projected onto elements of the document, which lay it out into the frame TuiAltScreen lays out for the same tree.
- * Everything else works as in TuiAltScreen, on that frame, except text selection: it selects the text of the elements,
- * as a browser selects the text of a page. Each frame paints the rows of the components, then the document's own
- * elements over them, then the scroll bars, search highlights and selection, and then the jump-to-end label, overlays
- * and flash messages over all of them.
+ * Everything else works as in TuiAltScreen, on that frame, except text selection and search. Selection selects the
+ * text of the elements, as a browser selects the text of a page, and of a dialog. Search finds matches in the text of
+ * the elements in the primary scroll view and highlights them where the elements show that text, and its box is an
+ * element of the top layer, above all else there. Each frame paints the rows of the components, then the document's
+ * own elements over them and the search highlights on their text, then the scroll bars and selection, then the
+ * jump-to-end label and overlays, then the document's top layer, with the selection in a dialog right over the
+ * dialog, and the flash messages over all of them. Pointer events go to the element under the pointer: in the top
+ * layer first; then the root under an overlay, the scrolling element under the jump-to-end label, and a scroll view's
+ * element under its scroll bar, where TuiAltScreen gives the event to them; then the rest of the document. Those over
+ * the rest then go on as in TuiAltScreen, unless a listener cancelled them: a press selects text and goes to the
+ * components, a click opens a link, and the wheel scrolls up and down. In the top layer or not, a press on the scroll
+ * bar of a view of the document drags the bar instead, unless a listener cancelled its pointerdown, and over a view
+ * that scrolls sideways, the sideways wheel and the wheel with Shift held scroll it sideways.
  */
 export class TuiDomScreen extends AltScreenTuiBase {
 	readonly document: TuiDocument;
-	private readonly presenter = new FramePresenter();
+	private readonly presenter: FramePresenter;
 	private readonly bridge = new LegacyComponentBridge({ requestViewRender: () => this.requestViewRender() });
 	private buffer: CellBuffer | undefined;
 	private previousBuffer: CellBuffer | undefined;
@@ -117,23 +172,121 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	private contentRows = new FrameCache(parseAnsiLine);
 	private readonly patchLines = new FrameCache(parseWithPaddingCell);
 	private readonly scrollbarGlyphs = new FrameCache(parseScrollbarGlyph);
-	private searchStyles: { readonly match: StyleCodes; readonly current: StyleCodes } | undefined;
-	private imageRows: readonly string[] = [];
+	private images: readonly ImagePlacement[] = [];
+	private contentOffset = 0;
+	private covers: DrawnCovers = { overlays: [], indicator: undefined, scrollbars: [] };
+	/** Counts the layouts that read the content anew, rather than the output of the frame before. */
+	private contentLayouts = 0;
+	private searchBox: SearchBoxElement | undefined;
 	private readonly selectionModel: ElementSelectionModel;
+	private readonly pointer: DocumentPointer;
 	protected override readonly textSelection: TextSelection<ElementPoint>;
 
 	constructor(terminal: Terminal, options: TuiDomScreenOptions = {}) {
 		super(terminal, undefined, undefined, options);
-		this.document = new TuiDocument({ requestRender: () => this.requestRender() });
+		const colorMode = options.colorMode ?? getTerminalColorMode();
+		this.presenter = new FramePresenter(colorMode);
+		this.document = new TuiDocument({ requestRender: () => this.requestRender(), colorMode });
+		this.onTerminalColorSchemeChange(() => this.queryDocumentColors());
 		this.selectionModel = new ElementSelectionModel(this.document, () => this.buffer);
 		this.textSelection = new TextSelection(this.selectionModel);
+		this.pointer = new DocumentPointer(this.document, (x, y) => this.coverAt(x, y));
+	}
+
+	/**
+	 * The element that shows a component of the layout in the last frame, so that elements of the document, such as a
+	 * Popover, can be placed against components that are not elements yet.
+	 */
+	elementOf(component: Component): Element | undefined {
+		return this.bridge.elementOf(component);
+	}
+
+	/** Closes the open modal dialogs first, top one first: they make the page inert, and the search is for the page. */
+	override openSearch(query?: string): void {
+		for (const element of topLayerOf(this.document.root).toReversed()) {
+			if (element instanceof Dialog) element.close();
+		}
+		super.openSearch(query);
+	}
+
+	protected override handleDocumentPointer(event: TuiMouseEvent, hostBusy: boolean): PointerRoute {
+		if (event.type === "click") return "host";
+		return this.pointer.handle(
+			{
+				type: event.type,
+				x: event.screenX,
+				y: event.screenY + this.contentOffset,
+				button: event.button,
+				shift: event.shift,
+				alt: event.alt,
+				ctrl: event.ctrl,
+				...(event.wheelDelta === undefined ? {} : { wheelDelta: event.wheelDelta }),
+			},
+			hostBusy,
+		);
+	}
+
+	/**
+	 * @internal Whether a pointer event at the cell goes to a view of the document that can scroll sideways, and still
+	 * has room in `direction` when given, rather than to what the host draws over the views there.
+	 */
+	override [canScrollSidewaysSymbol](x: number, y: number, direction?: -1 | 1): boolean {
+		return this.pointer.canScrollSidewaysAt(x, y + this.contentOffset, direction);
+	}
+
+	/** @internal Sends a turn of the wheel `deltaX` columns sideways to the document, which scrolls what is under it. */
+	override [scrollSidewaysSymbol](event: TuiMouseEvent, deltaX: number, hostBusy: boolean): PointerRoute {
+		const { screenX: x, screenY, button, shift, alt, ctrl } = event;
+		const y = screenY + this.contentOffset;
+		return this.pointer.handle({ type: "wheel", x, y, button, shift, alt, ctrl, wheelDeltaX: deltaX }, hostBusy);
+	}
+
+	protected override pointerLeftTerminal(): void {
+		this.pointer.leave();
+	}
+
+	/** @internal Whether a listener cancelled the click the document sent for the release being handled. */
+	override [clickCancelledSymbol](): boolean {
+		return this.pointer.clickCancelled;
+	}
+
+	/**
+	 * The element that takes the pointer at a cell of the document where the last frame drew over the elements: the
+	 * root under an overlay, the scrolling element under the jump-to-end label, and a scroll view's element under its
+	 * scroll bar, which TuiAltScreen leaves to the content while an overlay is shown.
+	 */
+	private coverAt(x: number, y: number): Element | undefined {
+		const { root, scrollingElement } = this.document;
+		const { overlays, indicator, scrollbars } = this.covers;
+		const row = y - this.contentOffset;
+		if (overlays.some((patch) => patchCovers(patch, x, row))) return root;
+		if (indicator && patchCovers(indicator, x, row)) return scrollingElement ?? root;
+		if (this.hasOverlay()) return undefined;
+		const bar = scrollbarAt(scrollbars, y, x);
+		return bar && (this.bridge.elementOf(bar.view) ?? root);
+	}
+
+	protected override afterTerminalStart(): void {
+		super.afterTerminalStart();
+		this.queryDocumentColors();
+	}
+
+	/** Asks the terminal for the colors that colors with an opacity are mixed with. */
+	private queryDocumentColors(): void {
+		const update = (colors: TerminalColors) => setTerminalColors(this.document, colors);
+		void this.queryTerminalColors({ timeoutMs: TERMINAL_COLORS_TIMEOUT_MS, onLateReply: update }).then(update);
+	}
+
+	protected override beforeTerminalStop(options: TuiStopOptions): void {
+		super.beforeTerminalStop(options);
+		this.bridge.detach(this.document);
 	}
 
 	protected override resetRenderState(): void {
 		super.resetRenderState();
 		this.presentedWidth = 0;
 		this.presentedHeight = 0;
-		this.imageRows = [];
+		this.images = [];
 	}
 
 	protected override layoutFrame(
@@ -142,8 +295,88 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		height: number,
 		reusableOutput: LayoutRenderCache | undefined,
 	): LayoutFrame {
+		if (reusableOutput === undefined) this.contentLayouts++;
+		this.searchBox?.raise();
 		const projected = this.getLayoutRoot() === undefined && this.children.length === 0 ? undefined : root;
 		return this.bridge.layout(this.document, projected, width, height, reusableOutput);
+	}
+
+	/** @internal Searches the text of the elements in the primary scroll view, rather than lines rendered for it. */
+	override [createSearchIndexSymbol](): SearchIndex {
+		return new ElementSearchIndex(this.document, () => this.contentLayouts);
+	}
+
+	/**
+	 * @internal Shows the search box in the document's top layer, above what the top layer shows after it. The search
+	 * component keeps its place in the overlay stack, where it takes the keyboard focus and gives it back as an overlay
+	 * does, but renders no lines there.
+	 */
+	override [showSearchBoxSymbol](component: AltScreenSearchComponent, actions: SearchBoxActions): SearchBox {
+		const box = new SearchBoxElement(
+			component,
+			(width) => this.resolveFakeCursors([component.renderInput(width)])[0]!,
+			(event, part) => this.pressSearchBox(box, component, actions, event, part),
+		);
+		component.rendersBox = false;
+		const overlay = super[showSearchBoxSymbol](component, actions);
+		this.searchBox = box;
+		box.show(this.document);
+		return {
+			focus: () => {
+				box.raise();
+				overlay.focus();
+			},
+			isFocused: () => overlay.isFocused(),
+			hide: () => {
+				box.hide();
+				if (this.searchBox === box) this.searchBox = undefined;
+				overlay.hide();
+			},
+			getBounds: () => undefined,
+			update: () => box.update(Math.max(1, this.terminal.columns)),
+		};
+	}
+
+	/**
+	 * Does what a press on the search box overlay of TuiAltScreen does: the buttons go to the next or previous match,
+	 * the query takes the caret and the focus, the main button anywhere else on the box ends the selection, and the
+	 * right button pastes where TuiAltScreen pastes on a right click.
+	 */
+	private pressSearchBox(
+		box: SearchBoxElement,
+		component: AltScreenSearchComponent,
+		actions: SearchBoxActions,
+		event: TuiPointerEvent,
+		part: SearchBoxPart,
+	): void {
+		if (event.button === "right") {
+			if (!event.shiftKey && !event.altKey && !event.ctrlKey) actions.pasteOnRightClick();
+			return;
+		}
+		if (event.button !== "left") return;
+		if (part === "previous" || part === "next") {
+			actions.navigate(part === "previous" ? -1 : 1);
+			return;
+		}
+		if (part === "input") {
+			const rect = box.getBoundingClientRect();
+			const result = component.handleMouse({
+				type: "press",
+				button: "left",
+				x: event.x - rect.x,
+				y: event.y - rect.y,
+				screenX: event.x,
+				screenY: event.y - this.contentOffset,
+				width: rect.width,
+				height: rect.height,
+				shift: event.shiftKey,
+				alt: event.altKey,
+				ctrl: event.ctrlKey,
+			});
+			if (result?.focus) this.setFocus(component);
+		}
+		actions.clearSelection();
+		this.requestRender();
 	}
 
 	protected override drawFrame(frame: ScreenFrame): void {
@@ -152,78 +385,114 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		if (fullRedraw) this.fullRedrawCount += 1;
 		if (width !== this.presentedWidth) this.contentRows = new FrameCache((line) => parseAnsiLine(line, width));
 		const buffer = this.nextBuffer(width, height);
-		const content = withoutImagesUnderOverlays(frame);
-		const imageRows = new Array<string>(height).fill("");
 		const scrollbars = collectScrollbars(frame.layout.root, height, []);
+		const contentImages: ImagePlacement[] = [];
 
 		for (let row = 0; row < height; row++) {
-			const line = content[row] ?? "";
-			if (line.length === 0) continue;
+			let line = frame.content[row] ?? "";
 			if (isImageLine(line)) {
-				if (row >= contentOffset) imageRows[row - contentOffset] = line;
-				continue;
+				const placed = placeImageLine(line, row - contentOffset, 0, width);
+				if (row >= contentOffset) contentImages.push(...placed.images);
+				line = placed.text;
 			}
+			if (line.length === 0) continue;
 			const cells = this.contentRows.get(line);
 			buffer.writeLine(cells, 0, row, 0, width);
-			if (cells.chars[width] === CONTINUATION && !scrollbarCovers(scrollbars, row, width - 1)) {
+			if (cells.chars[width] === CONTINUATION && !scrollbarAt(scrollbars, row, width - 1)) {
 				unstyleCutGrapheme(buffer, cells, row);
 			}
 		}
-		const documentCursor = paintDocument(this.document, buffer);
-		for (const paint of scrollbars) this.paintScrollbar(buffer, paint, frame.content);
-		if (frame.overlays.some((overlay) => overlay.lines.some(isImageLine))) {
-			const rows = frame.content.map((line, row) => withScrollbars(line, row, scrollbars, width));
-			this.composeScreen(frame, rows).forEach((line, row) => {
-				imageRows[row] = isImageLine(line) ? line : "";
-			});
+		const treeImages: ImagePlacement[] = [];
+		const documentCursor = paintTree(this.document, buffer, treeImages);
+		for (const image of treeImages) {
+			if (image.row < contentOffset) continue;
+			const { covers } = image;
+			const row = image.row - contentOffset;
+			contentImages.push({ ...image, row, covers: { ...covers, y: covers.y - contentOffset } });
 		}
+		const search = this[openedSearchSymbol]();
+		const index = search?.index;
+		setHighlights(
+			this.document,
+			search && index instanceof ElementSearchIndex ? index.highlights(search.matches, search.current) : undefined,
+		);
+		paintHighlights(this.document, buffer);
+		for (const paint of scrollbars) this.paintScrollbar(buffer, paint, frame.content);
 
 		moveRowsUp(buffer, contentOffset);
-		this.highlightSearchCells(buffer, frame.searchHighlights);
 		const selected = this.textSelection.range();
-		if (selected) this.selectionModel.highlight(selected, buffer, contentOffset);
-		if (frame.scrollToEndIndicator) this.drawPatch(buffer, frame.scrollToEndIndicator, imageRows);
-		for (const overlay of frame.overlays) this.drawPatch(buffer, overlay, imageRows);
-		for (const flash of frame.flashes) this.drawPatch(buffer, flash, imageRows);
+		const selectedLayer = selected && this.selectionModel.layerOf(selected);
+		if (selected && !selectedLayer) this.selectionModel.highlight(selected, buffer, contentOffset);
+		const layers: FrameLayer[] = [{ images: contentImages, boxes: [] }];
+		if (frame.scrollToEndIndicator) this.drawPatch(buffer, frame.scrollToEndIndicator);
+		for (const overlay of frame.overlays) layers.push(this.drawPatch(buffer, overlay));
+		const screen = { x: 0, y: 0, width, height };
+		const popovers = topLayerRects(this.document, contentOffset).map(({ rect, modal }) => (modal ? screen : rect));
+		const topLayerCursor = paintTopLayer(this.document, buffer, contentOffset, layers, (element) => {
+			if (selected && element === selectedLayer) this.selectionModel.highlight(selected, buffer, contentOffset);
+		});
+		endDocumentFrame(this.document);
+		for (const flash of frame.flashes) this.drawPatch(buffer, flash);
+		const images = uncoveredImages(layers);
 
 		const shiftedDocumentCursor =
 			documentCursor && documentCursor.row >= contentOffset
 				? { row: documentCursor.row - contentOffset, col: documentCursor.col }
 				: null;
-		const cursor = this.findCursor(frame, scrollbars) ?? shiftedDocumentCursor;
-		const previousBuffer = this.previousBuffer;
-		const previousImageRows = this.imageRows;
-		const images = this.prepareImageFrame(imageRows, previousImageRows, fullRedraw, {
-			any: true,
-			has: (row) =>
-				imageRows[row] !== previousImageRows[row] ||
-				previousBuffer?.width !== width ||
-				previousBuffer.height !== height ||
-				!rowsEqual(previousBuffer, buffer, row),
-		});
-		const rawLines = new Map<number, string>();
-		if (images.rewriteRows) {
-			images.lines.forEach((line, row) => {
-				if (isImageLine(line)) rawLines.set(row, line);
-			});
-		}
+		const underneath = this.findCursor(frame, scrollbars) ?? shiftedDocumentCursor;
+		const cursor = topLayerCursor ?? (underneath && !covers(popovers, underneath) ? underneath : null);
+		const imageFrame = this.imageFrame(
+			images.map(({ sequence }) => sequence),
+			fullRedraw,
+			this.imagesNeedRedraw(images, buffer),
+		);
 		this.terminal.write(
 			this.presenter.present(buffer, {
 				fullRedraw,
-				rewriteRows: images.rewriteRows,
-				before: images.before,
-				rawLines,
-				rawLinesLast: images.drawImagesLast,
+				rewriteRows: imageFrame.rewriteRows,
+				before: imageFrame.before,
+				images: imageFrame.rewriteRows
+					? images.map(({ row, column }, index) => ({ row, column, sequence: imageFrame.lines[index]! }))
+					: [],
+				imagesLast: imageFrame.drawImagesLast,
 				cursor,
 				showHardwareCursor: this.getShowHardwareCursor(),
 			}),
 		);
 		this.presentedWidth = width;
 		this.presentedHeight = height;
-		this.imageRows = imageRows;
+		this.images = images;
+		this.contentOffset = contentOffset;
+		this.covers = { overlays: frame.overlays, indicator: frame.scrollToEndIndicator, scrollbars };
 		this.contentRows.endFrame();
 		this.patchLines.endFrame();
 		this.scrollbarGlyphs.endFrame();
+		this.pointer.afterFrame();
+	}
+
+	private imagesNeedRedraw(images: readonly ImagePlacement[], buffer: CellBuffer): boolean {
+		const previous = this.images;
+		const moved =
+			images.length !== previous.length ||
+			images.some(
+				(image, index) =>
+					image.row !== previous[index]!.row ||
+					image.column !== previous[index]!.column ||
+					image.sequence !== previous[index]!.sequence,
+			);
+		if (moved) return true;
+		const previousBuffer = this.previousBuffer;
+		if (previousBuffer?.width !== buffer.width || previousBuffer.height !== buffer.height) return true;
+		const rowChanged = (row: number): boolean =>
+			row >= 0 && row < buffer.height && !rowsEqual(previousBuffer, buffer, row);
+		return images.some(({ row, covers }) => {
+			if (this.imageProtocol !== "kitty") return rowChanged(row);
+			// Some terminals keep a Kitty image in the cells it covers, and writing such a row erases that part of it.
+			for (let covered = covers.y; covered < covers.y + covers.height; covered++) {
+				if (rowChanged(covered)) return true;
+			}
+			return false;
+		});
 	}
 
 	private nextBuffer(width: number, height: number): CellBuffer {
@@ -255,31 +524,20 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		}
 	}
 
-	private highlightSearchCells(
-		buffer: CellBuffer,
-		highlights: ReadonlyMap<number, readonly SearchHighlightRange[]>,
-	): void {
-		if (highlights.size === 0) return;
-		this.searchStyles ??= {
-			match: new StyleCodes(leadingCodes(this.searchMatchStyle("x"))),
-			current: new StyleCodes(leadingCodes(this.searchCurrentMatchStyle("x"))),
-		};
-		for (const [row, ranges] of highlights) {
-			for (const range of ranges) {
-				const style = range.current ? this.searchStyles.current : this.searchStyles.match;
-				const base = row * buffer.width;
-				const end = base + Math.min(range.endCol, buffer.width);
-				for (let index = base + Math.max(0, range.startCol); index < end; index++) style.restyle(buffer, index);
-			}
-		}
-	}
-
-	private drawPatch(buffer: CellBuffer, patch: ScreenPatch, imageRows: readonly string[]): void {
+	private drawPatch(buffer: CellBuffer, patch: ScreenPatch): FrameLayer {
+		const images: ImagePlacement[] = [];
 		patch.lines.forEach((line, index) => {
 			const row = patch.row + index;
-			if (row < 0 || row >= buffer.height || imageRows[row]) return;
-			this.drawPatchLine(buffer, line, patch.col, row, patch.width);
+			if (row < 0 || row >= buffer.height) return;
+			let text = line;
+			if (isImageLine(line)) {
+				const placed = placeImageLine(line, row, patch.col, buffer.width);
+				images.push(...placed.images);
+				text = placed.text;
+			}
+			this.drawPatchLine(buffer, text, patch.col, row, patch.width);
 		});
+		return { images, boxes: [{ x: patch.col, y: patch.row, width: patch.width, height: patch.lines.length }] };
 	}
 
 	private drawPatchLine(buffer: CellBuffer, line: string, col: number, row: number, width: number): void {
@@ -349,15 +607,20 @@ function unstyleCutGrapheme(buffer: CellBuffer, cells: ParsedLine, row: number):
 	}
 }
 
-function collectScrollbars(box: LayoutBox, height: number, paints: ScrollbarPaint[]): ScrollbarPaint[] {
+function collectScrollbars(box: LayoutBox, height: number, paints: DrawnScrollbar[]): DrawnScrollbar[] {
 	for (const child of box.children) collectScrollbars(child, height, paints);
-	const paint = box.scrollView ? getScrollbarPaint(box, height) : undefined;
-	if (paint && paint.firstRow < paint.endRow) paints.push(paint);
+	const view = box.scrollView;
+	const paint = view ? getScrollbarPaint(box, height) : undefined;
+	if (view && paint && paint.firstRow < paint.endRow) paints.push({ ...paint, view });
 	return paints;
 }
 
-function scrollbarCovers(scrollbars: readonly ScrollbarPaint[], row: number, column: number): boolean {
-	return scrollbars.some((paint) => paint.column === column && row >= paint.firstRow && row < paint.endRow);
+function patchCovers(patch: ScreenPatch, x: number, row: number): boolean {
+	return row >= patch.row && row < patch.row + patch.lines.length && x >= patch.col && x < patch.col + patch.width;
+}
+
+function scrollbarAt<T extends ScrollbarPaint>(scrollbars: readonly T[], row: number, column: number): T | undefined {
+	return scrollbars.find((paint) => paint.column === column && row >= paint.firstRow && row < paint.endRow);
 }
 
 function withScrollbars(line: string, row: number, scrollbars: readonly ScrollbarPaint[], width: number): string {
@@ -368,14 +631,8 @@ function withScrollbars(line: string, row: number, scrollbars: readonly Scrollba
 	return result;
 }
 
-function withoutImagesUnderOverlays(frame: ScreenFrame): readonly string[] {
-	const { content, overlays, contentOffset } = frame;
-	if (overlays.length === 0 || !content.some(isImageLine)) return content;
-	const rows = [...content];
-	for (const { row, col, width, lines } of overlays) {
-		hideImagesUnderOverlay(rows, { row, col, width, height: lines.length }, contentOffset);
-	}
-	return rows;
+function covers(rects: readonly Rect[], { row, col }: { readonly row: number; readonly col: number }): boolean {
+	return rects.some(({ x, y, width, height }) => col >= x && col < x + width && row >= y && row < y + height);
 }
 
 function graphemeCells(buffer: CellBuffer, row: number, column: number): { start: number; end: number } {

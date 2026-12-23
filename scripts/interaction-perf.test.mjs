@@ -1,0 +1,96 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { scorecard, scorecardMarkdown } from './nightly-scorecard.mjs';
+import { checkMeasurements, indicators, interactionJobs, interactionProblems, interactionSummary } from './interaction-evidence.mjs';
+
+await test('runs the daily comparison on every UTC day and covers all profiles in any week', () => {
+  const names = offset => Array.from({ length: 7 }, (_, index) => interactionJobs(offset + index));
+  for (const offset of [0, 1, 31]) {
+    const days = names(offset);
+    for (const day of days) assert.equal(day[0].name, 'daily');
+    assert.deepEqual(new Set(days.flat().map(job => job.name)), new Set(interactionJobs(0, 'all').map(job => job.name)));
+  }
+  assert.throws(() => interactionJobs(-1));
+  assert.throws(() => interactionJobs(9, 'bad'));
+});
+
+await test('requires unskipped results and current measurements even for a successful performance job', () => {
+  const results = {
+    suite: 'perf', platform: 'linux', status: 'passed',
+    files: ['stream', 'terminal', 'continuation', 'worktree'].map(name => ({ file: name + '.perf.ts', project: 'interaction-perf-daily', passed: 1, failed: 0, skipped: 0 })),
+  };
+  const documents = ['stream', 'terminal', 'continuation'].map(name => ({
+    source: 'perf', platform: 'linux', commit: 'today',
+    metrics: indicators[name].flatMap(key => ['', '.hits', '.ratio', '.delta', '.stalls'].map(suffix => ({
+      name: `interaction.${name}.${key}${suffix}`, kind: suffix ? 'ratio' : 'wallclock',
+      baseline: 10, value: suffix ? 1 : 11,
+      labels: { mode: 'compare', profile: 'daily', pairs: '4', reference: 'base', candidate: 'head' },
+    }))),
+  }));
+  const labels = { mode: 'budget', profile: 'daily', surface: 'web', samples: '4', candidate: 'head' };
+  const worktree = ['echo', 'dispatch'].flatMap(key => {
+    const name = 'interaction.worktree.' + key;
+    return [
+      { name, value: 90, kind: 'wallclock', unit: 'ms', baseline: key === 'echo' ? 500 : 1000, labels },
+      { name: name + '.over', value: 0, kind: 'count', unit: 'samples', labels },
+      { name: name + '.stalls', value: 0, kind: 'count', unit: 'samples', labels },
+    ];
+  });
+  documents.push({ source: 'perf', platform: 'linux', commit: 'today', metrics: worktree });
+  const verify = () => checkMeasurements('daily', 'today', results, { documents, problems: [] }, 'linux');
+  assert.equal(verify().length, indicators.stream.length + indicators.terminal.length + 4);
+  const record = {
+    run: { sha: 'today' }, jobs: [{ name: 'Performance (interaction) / Performance (daily)', conclusion: 'success' }],
+    results: [{ ...results, source: 'e2e-results-interaction-daily' }],
+  };
+  assert.deepEqual(interactionProblems(record, documents), []);
+  assert.match(interactionProblems(record, documents.slice(1))[0], /stream/);
+  assert.match(interactionProblems({ ...record, results: [] }, documents)[0], /daily/);
+  const summary = interactionSummary(documents.flatMap(doc => doc.metrics)).join(' ');
+  assert.match(summary, /疑似回归 无/);
+  assert.match(summary, /stream.dispatch 1\/4/);
+  assert.match(summary, /worktree.echo 0\/4/);
+  assert.match(interactionProblems(record, documents.slice(0, -1))[0], /worktree/);
+  assert.match(interactionProblems(record, documents.filter((_, i) => i !== 2))[0], /continuation/);
+  labels.samples = '3';
+  assert.throws(verify, /worktree/);
+  labels.samples = '4';
+  worktree[0].value = 500;
+  assert.throws(verify, /worktree.echo/);
+  worktree[0].value = 90;
+  worktree[2].value = 1;
+  assert.throws(verify, /worktree.echo/);
+  worktree[2].value = 0;
+  worktree[1].value = 3;
+  assert.throws(verify, /worktree.echo/);
+  worktree[1].value = 0;
+  const last = worktree.pop();
+  assert.throws(verify, /worktree/);
+  worktree.push(last);
+  const completed = {
+    ...record,
+    run: { ...record.run, id: 1, createdAt: '2026-12-19T20:07:00Z', url: 'https://example.org/1' },
+    results: record.results.map(row => ({ ...row, failures: [], errors: [] })),
+  };
+  const merged = scorecard({ record: completed, history: [], metricDocuments: documents });
+  assert.ok(!merged.problems.some(p => p.includes('交互性能')));
+  assert.match(scorecardMarkdown(merged), /交互性能/);
+  const missing = scorecard({ record: completed, history: [], metricDocuments: documents.slice(1) });
+  assert.ok(missing.problems.some(p => p.includes('证据不完整')));
+  assert.doesNotMatch(scorecardMarkdown(missing), /疑似回归 无/);
+  results.files[0].skipped++;
+  assert.throws(verify, /stream/);
+  results.files[0].skipped--;
+  documents[0].commit = 'yesterday';
+  assert.throws(verify, /stream/);
+  documents[0].commit = 'today';
+  const metric = documents[0].metrics[0];
+  documents[0].metrics.push(metric);
+  assert.throws(verify, /ready/);
+  documents[0].metrics.pop();
+  documents[0].metrics.splice(0, 5);
+  assert.throws(verify, /ready/);
+  documents.splice(1, 1);
+  assert.throws(verify, /terminal/);
+});
