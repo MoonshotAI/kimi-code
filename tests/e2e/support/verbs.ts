@@ -135,8 +135,8 @@ const ONLY_THE_APP_SHOWS_SUBAGENTS = {
   acp: 'ACP has no request that lists the background agents or opens the conversation of one.',
 };
 const ONLY_THE_APP_DRAWS_THE_SWARM_CARD = {
-  tui: 'The driver does not drive Swarm in the terminal UI yet: /swarm asks its own start question, and the members show in an animated progress grid rather than as rows with a status.',
-  acp: 'ACP has no request that turns Swarm mode on, and an editor sees AgentSwarm as one tool call without a row per member.',
+  tui: 'The terminal UI shows Swarm members in an animated progress grid rather than as rows with a status.',
+  acp: 'An editor sees AgentSwarm as one tool call without a row per member.',
 };
 const ONLY_THE_APP_KEEPS_A_TASK_OPEN = {
   tui: "The terminal UI shows a task's output only in its /tasks dialog, which the user closes before going on with the conversation; nothing stays open beside the conversation or comes back after a restart.",
@@ -229,7 +229,7 @@ export const VERBS = {
   openTask: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_KEEPS_A_TASK_OPEN, checksInterface: false },
   expectTaskPanel: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_KEEPS_A_TASK_OPEN, checksInterface: true },
   expectSubagents: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_SUBAGENTS, checksInterface: true },
-  setSwarmMode: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_DRAWS_THE_SWARM_CARD, checksInterface: false },
+  setSwarmMode: { on: ['tui', 'desktop', 'web'], absentBecause: { acp: 'ACP has no request that turns Swarm mode on.' }, checksInterface: false },
   expectSwarm: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_DRAWS_THE_SWARM_CARD, checksInterface: true },
   expectSubagentConversation: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_SUBAGENTS, checksInterface: true },
   expectComposerLayout: { on: ['desktop', 'web'], absentBecause: ONLY_THE_DOCK_HAS_WORK_PILLS, checksInterface: true },

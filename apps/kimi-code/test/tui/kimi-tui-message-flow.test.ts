@@ -3735,6 +3735,28 @@ command = "vim"
     expect(harness.track).not.toHaveBeenCalledWith('yolo_toggle', expect.anything());
   });
 
+  it('keeps showing the old permission mode when the session refuses the new one', async () => {
+    const session = makeSession({
+      setPermission: vi.fn(async () => {
+        throw new Error('the session is closing');
+      }),
+    });
+    const { driver } = await makeDriver(session);
+
+    driver.handleUserInput('/yolo');
+    await vi.waitFor(() => {
+      expect(driver.state.editorContainer.children[0]).toBeInstanceOf(PermissionSelectorComponent);
+    });
+    (driver.state.editorContainer.children[0] as PermissionSelectorComponent).handleInput('\r');
+
+    await vi.waitFor(() => {
+      expect(stripSgr(renderTranscript(driver))).toContain('Failed to set permission mode: the session is closing');
+    });
+    expect(session.setPermission).toHaveBeenCalledWith('yolo');
+    expect(driver.state.appState.permissionMode).toBe('manual');
+    expect(stripSgr(renderTranscript(driver))).not.toContain('Permission mode: YOLO');
+  });
+
   it('hydrates MCP server status after subscribing to session events', async () => {
     const session = makeSession({
       listMcpServers: vi.fn(async () => [
@@ -15503,6 +15525,49 @@ max_context_size = 262144
     });
     expect(setConfig).not.toHaveBeenCalled();
     expect(session.setThinking).not.toHaveBeenCalled();
+  });
+
+  it('applies /effort to the session only on Alt+S without persisting', async () => {
+    const session = makeSession();
+    const setConfig = vi.fn(async () => ({ providers: {} }));
+    const { driver } = await makeDriver(session, {
+      getConfig: vi.fn(async () => ({
+        models: {
+          k2: {
+            provider: 'managed:kimi-code',
+            model: 'kimi-k2',
+            maxContextSize: 100,
+            displayName: 'Kimi K2',
+            capabilities: ['thinking'],
+            supportEfforts: ['low', 'high', 'max'],
+            defaultEffort: 'high',
+          },
+        },
+        defaultModel: 'k2',
+        thinking: { enabled: true, effort: 'low' },
+      })),
+      setConfig,
+    });
+
+    driver.handleUserInput('/effort high');
+    await vi.waitFor(() => {
+      expect(setConfig).toHaveBeenCalledOnce();
+    });
+    setConfig.mockClear();
+    driver.handleUserInput('/effort');
+    await vi.waitFor(() => {
+      expect(driver.state.editorContainer.children[0]).toBeInstanceOf(EffortSelectorComponent);
+    });
+    const picker = driver.state.editorContainer.children[0] as EffortSelectorComponent;
+    picker.handleInput(`${ESC}[C`);
+    picker.handleInput(`${ESC}s`);
+
+    await vi.waitFor(() => {
+      expect(stripSgr(renderTranscript(driver))).toContain('Thinking set to max for this session only.');
+    });
+    expect(session.setThinking).toHaveBeenLastCalledWith('max');
+    expect(driver.state.appState.thinkingEffort).toBe('max');
+    expect(setConfig).not.toHaveBeenCalled();
   });
 
   it('persists the effort together with the model when a switch keeps the same effort', async () => {

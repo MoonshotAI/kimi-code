@@ -62,6 +62,7 @@ import {
   type SurfaceDriver,
   StartupFailure,
   type SurfaceLaunch,
+  type SwarmModeState,
   type ToolExpectation,
   type ToolName,
   type ToolStatus,
@@ -408,6 +409,10 @@ const NOTHING_TO_LOG_OUT = 'Nothing to logout.';
 const ALREADY_LOGGED_IN = 'Already logged in.';
 const PLAN_SET: Readonly<Record<PlanModeState, string>> = { on: 'Plan mode: ON', off: 'Plan mode: OFF' };
 const GOAL_COMMAND = '/goal';
+const SWARM_COMMAND = '/swarm';
+const SWARM_START = 'Start a swarm task with approvals on?';
+const SWARM_KEEP_MODE = 'Start in Always Ask';
+const SWARM_MARKERS: Record<SwarmModeState, string> = { on: 'Swarm activated', off: 'Swarm deactivated' };
 const GOAL_START_TITLES = ['Start a goal with approvals on?', 'Start a goal in Ask When Needed mode?'];
 const GOAL_START_CHOICES = ['Switch to Never Ask and start', 'Switch to Ask When Needed and start', 'Keep Ask When Needed and start', 'Start in Always Ask', 'Do not start'];
 const GOAL_KEEP_MODE = ['Start in Always Ask', 'Keep Ask When Needed and start'];
@@ -3748,6 +3753,30 @@ export class TuiDriver implements SurfaceDriver<'tui'> {
     if (!notice.startsWith(`${EFFORT_SET}${effort}.`)) {
       throw this.failure(`setThinkingEffort() chose ${JSON.stringify(effort)}, but the transcript recorded ${JSON.stringify(notice)}.`, await this.read());
     }
+  }
+
+  async setSwarmMode(state: SwarmModeState): Promise<void> {
+    const verb = 'setSwarmMode()';
+    const before = await this.idleScreen(verb);
+    this.assertEmptyInput(verb, before);
+    await this.command(`${SWARM_COMMAND} ${state}`);
+    const marked = (shown: Screen): number => shown.transcript.filter((row) => row.trimEnd().endsWith(SWARM_MARKERS[state])).length;
+    const unchanged = `Swarm mode is already ${state}`;
+    const answered = (screen: Screen) => {
+      if (this.appeared(before, screen, (shown) => statusLines(shown, unchanged))) return { problem: unchanged, screen };
+      const failure = lastCommandFailure(screen, before);
+      if (failure !== undefined) return { problem: failure, screen };
+      return this.turnOver(screen) && this.appeared(before, screen, marked) ? { problem: undefined, screen } : undefined;
+    };
+    const label = `the transcript to record ${JSON.stringify(SWARM_MARKERS[state])}`;
+    let outcome = await this.wait(`${label}, or the CLI to ask before turning Swarm mode on`, (screen) =>
+      choiceCursor(screen, SWARM_START) === undefined ? answered(screen) : ('asked' as const),
+    );
+    if (outcome === 'asked') {
+      await this.choose(SWARM_START, SWARM_KEEP_MODE);
+      outcome = await this.wait(label, answered);
+    }
+    if (outcome.problem !== undefined) throw this.failure(`${verb} asked to turn Swarm mode ${state}, but the CLI answered: ${outcome.problem}.`, outcome.screen);
   }
 
   async startGoal(objective: string): Promise<void> {
