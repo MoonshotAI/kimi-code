@@ -82,6 +82,7 @@ import {
   type ScopeSeed,
 } from '@moonshot-ai/agent-core-v2';
 import { ISessionLockService } from '@moonshot-ai/agent-core-v2/persistence/interface/sessionLock';
+import { ISessionTakeoverService } from '@moonshot-ai/agent-core-v2/app/sessionTakeover/sessionTakeover';
 import { IAtomicDocumentStore } from '@moonshot-ai/agent-core-v2/persistence/interface/atomicDocumentStore';
 import { drainSessionMetadataWrites } from '@moonshot-ai/agent-core-v2/session/sessionMetadata/sessionMetadataService';
 import { IHostProcessService, type IHostProcess } from '@moonshot-ai/agent-core-v2/os/interface/hostProcess';
@@ -2096,28 +2097,61 @@ describe('server-v2 /api/v1/sessions', () => {
     }
   });
 
-  it('takes over the session lock via :takeover', async () => {
+  it('takes over the session lock via negotiated :takeover action', async () => {
     const created = await postJson<SessionWire>('/api/v1/sessions', {
       metadata: { cwd: home as string },
     });
     const id = created.body.data.id;
-    const takeover = vi.spyOn(
-      (server as RunningServer).core.accessor.get(ISessionLockService),
-      'takeover',
-    );
+    const takeover = vi
+      .spyOn((server as RunningServer).core.accessor.get(ISessionTakeoverService), 'takeover')
+      .mockResolvedValueOnce({ status: 'accepted', sessionId: id })
+      .mockResolvedValueOnce({ status: 'declined', sessionId: id, reason: 'busy' });
     try {
-      const taken = await postJson<{ taken_over: boolean }>(`/api/v1/sessions/${id}:takeover`);
+      const taken = await postJson<{ taken_over: boolean; status: string }>(`/api/v1/sessions/${id}:takeover`);
       expect(taken.body.code).toBe(0);
-      expect(taken.body.data).toEqual({ taken_over: true });
-      expect(takeover).toHaveBeenCalledWith(id);
+      expect(taken.body.data).toEqual({ taken_over: true, status: 'accepted' });
+      expect(takeover).toHaveBeenCalledTimes(1);
+      expect(takeover.mock.calls[0]?.[0]).toBe(id);
+
+      const declined = await postJson<{
+        taken_over: boolean;
+        status: string;
+        reason?: string;
+      }>(`/api/v1/sessions/${id}:takeover`, { mode: 'graceful' });
+      expect(declined.body.code).toBe(0);
+      expect(declined.body.data).toMatchObject({ taken_over: false, status: 'declined', reason: 'busy' });
 
       const missing = await postJson<null>('/api/v1/sessions/sess_missing_takeover:takeover');
       expect(missing.body.code).toBe(40401);
-      expect(takeover).toHaveBeenCalledTimes(1);
+      expect(takeover).toHaveBeenCalledTimes(2);
     } finally {
       takeover.mockRestore();
     }
   });
+
+  it('passes kill_background mode and request_id through HTTP :takeover route without stripping', async () => {
+    const created = await postJson<SessionWire>('/api/v1/sessions', {
+      metadata: { cwd: home as string },
+    });
+    const id = created.body.data.id;
+    const takeover = vi
+      .spyOn((server as RunningServer).core.accessor.get(ISessionTakeoverService), 'takeover')
+      .mockResolvedValueOnce({ status: 'accepted', sessionId: id });
+    try {
+      const taken = await postJson<{ taken_over: boolean; status: string }>(`/api/v1/sessions/${id}:takeover`, {
+        mode: 'kill_background',
+        request_id: 'req-kill-bg-1',
+      });
+      expect(taken.body.code).toBe(0);
+      expect(taken.body.data).toEqual({ taken_over: true, status: 'accepted' });
+      expect(takeover).toHaveBeenCalledTimes(1);
+      expect(takeover.mock.calls[0]?.[0]).toBe(id);
+      expect(takeover.mock.calls[0]?.[1]).toMatchObject({ mode: 'kill_background', requestId: 'req-kill-bg-1' });
+    } finally {
+      takeover.mockRestore();
+    }
+  });
+
 
   it('archives a session, force-kills a SIGTERM-ignoring baseline MCP, and reacquires the workspace', async () => {
     const cwd = await mkdtemp(join(tmpdir(), 'kimi-server-v2-session-archive-mcp-'));

@@ -51,7 +51,6 @@ export interface ISessionLockService {
   release(sessionId: string): void;
   lease(sessionId: string): SessionLockLease;
   held(sessionId: string): boolean;
-  takeover(sessionId: string): void;
   peekHolder(sessionId: string): SessionLockHolder | undefined;
   releaseForHandoff(sessionId: string): boolean;
 }
@@ -96,7 +95,6 @@ export abstract class SessionLockHolds extends Disposable implements ISessionLoc
   protected isCurrent?(sessionId: string, token: string): boolean;
   protected isTokenOnDisk?(sessionId: string, token: string): boolean;
   protected abstract unpublish(sessionId: string, token: string): void;
-  protected abstract evict(sessionId: string): void;
 
   hold(sessionId: string, options?: { required?: boolean }): void {
     this.stateFor(sessionId, options?.required === true).held = true;
@@ -136,11 +134,6 @@ export abstract class SessionLockHolds extends Disposable implements ISessionLoc
 
   held(sessionId: string): boolean {
     return this.currentState(sessionId) !== undefined;
-  }
-
-  takeover(sessionId: string): void {
-    if (this.currentState(sessionId) !== undefined) return;
-    this.evict(sessionId);
   }
 
   peekHolder(_sessionId: string): SessionLockHolder | undefined {

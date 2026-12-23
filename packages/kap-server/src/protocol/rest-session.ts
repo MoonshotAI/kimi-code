@@ -492,8 +492,50 @@ export const archiveSessionResponseSchema = z.object({
 });
 export type ArchiveSessionResponse = z.infer<typeof archiveSessionResponseSchema>;
 
+export const sessionLockHolderSchema = z.object({
+  pid: z.number().int(),
+  hostname: z.string(),
+  client_identity: z.string(),
+  client_display_name: z.string().optional(),
+  started_at: z.number(),
+});
+export type SessionLockHolderWire = z.infer<typeof sessionLockHolderSchema>;
+
+export const sessionTakeoverReasonSchema = z.enum([
+  'busy',
+  'background_tasks',
+  'compacting',
+  'awaiting_interaction',
+  'flush_failed',
+  'quiescence_timeout',
+]);
+export type SessionTakeoverReasonWire = z.infer<typeof sessionTakeoverReasonSchema>;
+
+export const takeoverSessionBodySchema = z.object({
+  mode: z.enum(['graceful', 'kill_background', 'cancel']).optional(),
+  request_id: z.string().min(1).optional(),
+});
+export const takeoverSessionRequestSchema = z.preprocess(
+  (value) => (value === undefined ? {} : value),
+  takeoverSessionBodySchema,
+);
+export type TakeoverSessionRequest = z.infer<typeof takeoverSessionRequestSchema>;
+
 export const takeoverSessionResponseSchema = z.object({
-  taken_over: z.literal(true),
+  taken_over: z.boolean(),
+  status: z.enum(['accepted', 'already_writable', 'declined', 'timeout', 'cancelled']),
+  reason: sessionTakeoverReasonSchema.optional(),
+  background_tasks: z
+    .array(
+      z.object({
+        task_id: z.string(),
+        tool_name: z.string().optional(),
+        description: z.string().optional(),
+        started_at: z.number().optional(),
+      }),
+    )
+    .optional(),
+  holder: sessionLockHolderSchema.optional(),
 });
 export type TakeoverSessionResponse = z.infer<typeof takeoverSessionResponseSchema>;
 

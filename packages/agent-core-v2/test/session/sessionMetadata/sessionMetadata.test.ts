@@ -1,3 +1,5 @@
+import { unlinkSync } from 'node:fs';
+import { join } from 'node:path';
 import { createTestHome, deferred } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -1147,7 +1149,8 @@ describe('SessionMetadata', () => {
       const archive = meta.setArchived(true);
       try {
         await paused.started;
-        other.takeover('s1');
+        unlinkSync(join(home.dataDir, 'locks', 'sessions', 's1.lock'));
+        other.hold('s1');
         await remote.setTitle('Chosen on the other client');
         other.release('s1');
         if (reacquire) locks.hold('s1');

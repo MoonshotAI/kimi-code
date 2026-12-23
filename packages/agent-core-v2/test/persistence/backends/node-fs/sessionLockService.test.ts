@@ -222,79 +222,13 @@ describe('SessionLockService', () => {
     serviceA.release(SID);
   });
 
-  it('takeover evicts a live holder and leaves the new lock alone when the old holder releases', () => {
+  it('does not expose a force-evict or takeover API on the lock service', () => {
+    expect('takeover' in serviceA).toBe(false);
+    expect('evict' in serviceA).toBe(false);
     serviceB.hold(SID);
-    expect(() => serviceA.hold(SID)).toThrowError(/in use by another Kimi Code process/);
-    serviceA.takeover(SID);
-    serviceA.hold(SID);
-    const token = readLockFile(homeDir, SID).token;
-    serviceB.release(SID);
-    expect(readLockFile(homeDir, SID).token).toBe(token);
-    expect(() => serviceB.hold(SID)).toThrowError(/in use by another Kimi Code process/);
-    serviceA.release(SID);
-  });
-
-  it('takeover evicts a lock from another hostname', () => {
-    serviceA.hold('warmup');
-    serviceA.release('warmup');
-    writeFileSync(
-      lockPath(homeDir, SID),
-      JSON.stringify({
-        version: 1,
-        token: 'foreign-token',
-        pid: 1,
-        hostname: 'definitely-not-this-host',
-        startedAt: 0,
-        clientIdentity: 'ghost',
-      } satisfies SessionLockHolder),
-      { mode: 0o600 },
-    );
-    serviceA.takeover(SID);
-    expect(existsSync(lockPath(homeDir, SID))).toBe(false);
-    expect(() => serviceA.hold(SID)).not.toThrow();
-    serviceA.release(SID);
-  });
-
-  it('takeover evicts the lock even when a stale reclaim marker is left behind', () => {
-    const foreign = JSON.stringify({
-      version: 1,
-      token: 'foreign-token',
-      pid: 1,
-      hostname: 'definitely-not-this-host',
-      startedAt: 0,
-      clientIdentity: 'ghost',
-    } satisfies SessionLockHolder);
-    serviceA.hold('warmup');
-    serviceA.release('warmup');
-    writeFileSync(lockPath(homeDir, SID), foreign, { mode: 0o600 });
-    writeFileSync(`${lockPath(homeDir, SID)}.reclaim`, foreign, { mode: 0o600 });
-    serviceA.takeover(SID);
-    expect(existsSync(lockPath(homeDir, SID))).toBe(false);
-    expect(() => serviceA.hold(SID)).not.toThrow();
-    serviceA.release(SID);
-  });
-
-  it('takeover reports a lock file it cannot remove', () => {
-    serviceB.hold(SID);
-    const denied = Object.assign(new Error('operation not permitted'), { code: 'EPERM' });
-    const unlinkSpy = vi.spyOn(fs, 'unlinkSync').mockImplementation(() => {
-      throw denied;
-    });
-    try {
-      expect(() => serviceA.takeover(SID)).toThrow(denied);
-    } finally {
-      unlinkSpy.mockRestore();
-    }
+    expect(serviceB.held(SID)).toBe(true);
     expect(existsSync(lockPath(homeDir, SID))).toBe(true);
     serviceB.release(SID);
-  });
-
-  it('takeover keeps a lock this service already holds', () => {
-    serviceA.hold(SID);
-    const token = readLockFile(homeDir, SID).token;
-    serviceA.takeover(SID);
-    expect(readLockFile(homeDir, SID).token).toBe(token);
-    serviceA.release(SID);
   });
 
   it('skips the lock file when KIMI_CODE_SESSION_LOCK is off', () => {

@@ -99,18 +99,6 @@ export class SessionLockService extends SessionLockHolds {
     }
   }
 
-  protected evict(sessionId: string): void {
-    const lockPath = this.lockPath(sessionId);
-    const holder = this.readHolder(lockPath);
-    if (holder === undefined) return;
-    this.log.warn('taking over session lock', { sessionId, holder });
-    try {
-      fs.unlinkSync(lockPath);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    }
-  }
-
   override peekHolder(sessionId: string): SessionLockHolder | undefined {
     if (this.disabled) return undefined;
     try {

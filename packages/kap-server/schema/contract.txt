@@ -4341,9 +4341,26 @@ POST /api/v1/sessions/{session_id}:restore response 200<code=40940>: shape b0ef3
 POST /api/v1/sessions/{session_id}:restore response 200<code=40943>: shape 43377fc6
 POST /api/v1/sessions/{session_id}:restore: operation
 POST /api/v1/sessions/{session_id}:takeover param path:session_id: string minLength=1
+POST /api/v1/sessions/{session_id}:takeover request.mode: enum "cancel"|"graceful"|"kill_background" optional
+POST /api/v1/sessions/{session_id}:takeover request.request_id: string minLength=1 optional
+POST /api/v1/sessions/{session_id}:takeover request: object optional
 POST /api/v1/sessions/{session_id}:takeover response 200: oneOf
 POST /api/v1/sessions/{session_id}:takeover response 200<code=0>.code: enum 0
-POST /api/v1/sessions/{session_id}:takeover response 200<code=0>.data.taken_over: enum true
+POST /api/v1/sessions/{session_id}:takeover response 200<code=0>.data.background_tasks: array optional
+POST /api/v1/sessions/{session_id}:takeover response 200<code=0>.data.background_tasks[].description: string optional
+POST /api/v1/sessions/{session_id}:takeover response 200<code=0>.data.background_tasks[].started_at: number optional
+POST /api/v1/sessions/{session_id}:takeover response 200<code=0>.data.background_tasks[].task_id: string
+POST /api/v1/sessions/{session_id}:takeover response 200<code=0>.data.background_tasks[].tool_name: string optional
+POST /api/v1/sessions/{session_id}:takeover response 200<code=0>.data.background_tasks[]: object closed
+POST /api/v1/sessions/{session_id}:takeover response 200<code=0>.data.holder.client_display_name: string optional
+POST /api/v1/sessions/{session_id}:takeover response 200<code=0>.data.holder.client_identity: string
+POST /api/v1/sessions/{session_id}:takeover response 200<code=0>.data.holder.hostname: string
+POST /api/v1/sessions/{session_id}:takeover response 200<code=0>.data.holder.pid: integer minimum=-9007199254740991 maximum=9007199254740991
+POST /api/v1/sessions/{session_id}:takeover response 200<code=0>.data.holder.started_at: number
+POST /api/v1/sessions/{session_id}:takeover response 200<code=0>.data.holder: object closed optional
+POST /api/v1/sessions/{session_id}:takeover response 200<code=0>.data.reason: enum "awaiting_interaction"|"background_tasks"|"busy"|"compacting"|"flush_failed"|"quiescence_timeout" optional
+POST /api/v1/sessions/{session_id}:takeover response 200<code=0>.data.status: enum "accepted"|"already_writable"|"cancelled"|"declined"|"timeout"
+POST /api/v1/sessions/{session_id}:takeover response 200<code=0>.data.taken_over: boolean
 POST /api/v1/sessions/{session_id}:takeover response 200<code=0>.data: object closed
 POST /api/v1/sessions/{session_id}:takeover response 200<code=0>.details: any optional
 POST /api/v1/sessions/{session_id}:takeover response 200<code=0>.msg: string

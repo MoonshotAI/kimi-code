@@ -151,7 +151,7 @@ import type { FsSuggestRequest, FsSuggestResponse, FsSuggestStreamEvent } from '
 import { ProjectFsService } from '@moonshot-ai/agent-core-v2/project/projectFs/fsService';
 import { ILogService } from '@moonshot-ai/agent-core-v2/_base/log/log';
 import { IAppendLogStore } from '@moonshot-ai/agent-core-v2/persistence/interface/appendLogStore';
-import { ISessionLockService } from '@moonshot-ai/agent-core-v2/persistence/interface/sessionLock';
+import { ISessionLockService, sessionOccupiedError } from '@moonshot-ai/agent-core-v2/persistence/interface/sessionLock';
 import { ISessionRunGate } from '@moonshot-ai/agent-core-v2/session/sessionActivity/sessionRunGate';
 import { IWireService } from '@moonshot-ai/agent-core-v2/wire/wire';
 import {
@@ -261,6 +261,9 @@ import {
   type ProjectInstanceLease,
   type ClientKind,
   IImageLimitsService,
+  ISessionTakeoverService,
+  type SessionTakeoverMode,
+  type SessionTakeoverResult,
 } from '@moonshot-ai/agent-core-v2';
 import {
   RPCError,
@@ -1439,8 +1442,14 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   /** The live session handle, or the error v1 raises for a non-active session. */
   private requireLiveSession(sessionId: string): ISessionScopeHandle {
     const handle = this.liveSession(sessionId);
-    if (handle === undefined) throw SDKRpcClientV2.sessionNotFound(sessionId);
-    return handle;
+    if (handle !== undefined) return handle;
+    const takeoverService = this.engineAccessor.get(ISessionTakeoverService);
+    if (takeoverService.wasTakenOverLocally(sessionId)) {
+      const { holder } = takeoverService.sessionAccess(sessionId);
+      const occupied = sessionOccupiedError(sessionId, holder);
+      throw new KimiError(ErrorCodes.SESSION_OCCUPIED, occupied.message, { details: occupied.details });
+    }
+    throw SDKRpcClientV2.sessionNotFound(sessionId);
   }
 
   /**
@@ -2566,8 +2575,12 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     );
   }
 
-  override async takeOverSessionLock(input: SessionIdRpcInput): Promise<void> {
-    this.engineAccessor.get(ISessionLockService).takeover(input.sessionId);
+  override async takeOverSessionLock(
+    input: SessionIdRpcInput & { mode?: SessionTakeoverMode },
+  ): Promise<SessionTakeoverResult> {
+    return this.engineAccessor
+      .get(ISessionTakeoverService)
+      .takeover(input.sessionId, { mode: input.mode });
   }
 
   /**

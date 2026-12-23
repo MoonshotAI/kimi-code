@@ -46,7 +46,7 @@ import {
 } from '@moonshot-ai/agent-core-v2';
 import type { ServerResponse } from 'node:http';
 import { sameDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
-import { ISessionLockService } from '@moonshot-ai/agent-core-v2/persistence/interface/sessionLock';
+import { ISessionTakeoverService } from '@moonshot-ai/agent-core-v2/app/sessionTakeover/sessionTakeover';
 import { IAtomicDocumentStore } from '@moonshot-ai/agent-core-v2/persistence/interface/atomicDocumentStore';
 import { ISessionRunGate } from '@moonshot-ai/agent-core-v2/session/sessionActivity/sessionRunGate';
 import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/history';
@@ -84,6 +84,8 @@ import {
   sessionContinueResponseSchema,
   sessionWarningsResponseSchema,
   startBtwSessionResponseSchema,
+  takeoverSessionBodySchema,
+  takeoverSessionRequestSchema,
   takeoverSessionResponseSchema,
   undoSessionRequestSchema,
   undoSessionResponseSchema,
@@ -93,6 +95,7 @@ import {
   waitSessionResponseSchema,
   type SessionAction,
 } from '../protocol/rest-session';
+import { toWireTakeoverResponse } from '../transport/sessionLockWire';
 import {
   sessionSchema,
   type Session,
@@ -175,6 +178,7 @@ const sessionActionRequestSchema = z.preprocess(
     reason: cancelPromptPredictionRequestSchema.shape.reason,
     remove_worktree: z.boolean().optional(),
     delete_branch: z.boolean().optional(),
+    ...takeoverSessionBodySchema.shape,
   }),
 );
 
@@ -681,7 +685,7 @@ const sessionActions: ActionTable<SessionAction, SessionActionExtra> = {
   archive: { handle: archiveSessionAction },
   delete: { body: deleteSessionRequestSchema, handle: deleteSessionAction },
   reload: { handle: reloadSessionAction },
-  takeover: { handle: takeoverSessionAction },
+  takeover: { body: takeoverSessionRequestSchema, handle: takeoverSessionAction },
 };
 
 async function readWaitSnapshot(
@@ -1189,15 +1193,34 @@ async function archiveSessionAction(ctx: SessionActionCtx): Promise<void> {
   reply.send(okEnvelope({ archived: true }, req.id));
 }
 
-async function takeoverSessionAction(ctx: SessionActionCtx): Promise<void> {
-  const { core, req, reply, id } = ctx;
+async function takeoverSessionAction(
+  ctx: SessionActionCtx<z.infer<typeof takeoverSessionRequestSchema>>,
+): Promise<void> {
+  const { core, req, reply, id, body } = ctx;
   const summary = await core.accessor.get(ISessionManager).status(id);
   if (summary === undefined) {
     throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${id} does not exist`);
   }
-  core.accessor.get(ISessionLockService).takeover(id);
-  requestLog(req)?.info({ session_id: id, action: 'takeover' }, 'session action completed');
-  reply.send(okEnvelope({ taken_over: true }, req.id));
+  const abort = new AbortController();
+  const onAborted = () => abort.abort();
+  req.raw?.once('aborted', onAborted);
+  try {
+    const result = await core.accessor.get(ISessionTakeoverService).takeover(id, {
+      mode: body.mode,
+      ...(body.request_id === undefined ? {} : { requestId: body.request_id }),
+      signal: abort.signal,
+    });
+    const access = core.accessor.get(ISessionTakeoverService).sessionAccess(id);
+    requestLog(req)?.info({ session_id: id, action: 'takeover', status: result.status }, 'session action completed');
+    reply.send(
+      okEnvelope(
+        takeoverSessionResponseSchema.parse(toWireTakeoverResponse(result, access.holder)),
+        req.id,
+      ),
+    );
+  } finally {
+    req.raw?.off('aborted', onAborted);
+  }
 }
 
 async function deleteSessionAction(
