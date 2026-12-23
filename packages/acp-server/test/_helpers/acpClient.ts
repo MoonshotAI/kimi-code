@@ -23,6 +23,7 @@ export type RequestHandler = (params: unknown) => unknown | Promise<unknown>;
 export interface TestClient {
   send(method: string, params?: unknown): Promise<unknown>;
   notify(method: string, params?: unknown): void;
+  cancelRequest(method: string): void;
   readonly received: readonly RpcMessage[];
   sessionUpdates(): readonly RpcMessage[];
   waitForSessionUpdate(sessionUpdate: string, timeoutMs?: number): Promise<RpcMessage>;
@@ -141,6 +142,12 @@ export async function createTestClient(opts: {
     toAgent.write(`${JSON.stringify(notification)}\n`);
   }
 
+  function cancelRequest(method: string): void {
+    const running = [...pending].findLast(([, request]) => request.method === method);
+    if (running === undefined) throw new Error(`TestClient: no ${method} request is running`);
+    notify('$/cancel_request', { requestId: running[0] });
+  }
+
   function sessionUpdates(): readonly RpcMessage[] {
     return received.filter((m) => m.method === 'session/update');
   }
@@ -192,5 +199,5 @@ export async function createTestClient(opts: {
     requestHandlers.set(method, handler);
   }
 
-  return { send, notify, received, sessionUpdates, waitForSessionUpdate, waitForLoadCommands, onRequest, server, close };
+  return { send, notify, cancelRequest, received, sessionUpdates, waitForSessionUpdate, waitForLoadCommands, onRequest, server, close };
 }
