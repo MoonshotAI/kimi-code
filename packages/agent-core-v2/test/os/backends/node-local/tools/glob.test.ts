@@ -100,8 +100,17 @@ function createTestEnv(opts: { home?: string; pathClass?: PathClass } = {}): IHo
   };
 }
 
+// The ignore-rules listing of a glob search. It fails here, so every result of the main search is kept.
+function listsAllowedFiles(args: readonly string[]): boolean {
+  return args.includes('--files') && args.includes('--null');
+}
+
 function createTestProcessService(spawn: ReturnType<typeof vi.fn>): IHostProcessService {
-  return { _serviceBrand: undefined, spawn } as unknown as IHostProcessService;
+  return {
+    _serviceBrand: undefined,
+    spawn: async (command: string, args: readonly string[], options?: Parameters<IHostProcessService['spawn']>[2]) =>
+      listsAllowedFiles(args) ? fakeProcess('', '', 2) : (spawn as unknown as IHostProcessService['spawn'])(command, args, options),
+  } as unknown as IHostProcessService;
 }
 
 function createEnvironment(

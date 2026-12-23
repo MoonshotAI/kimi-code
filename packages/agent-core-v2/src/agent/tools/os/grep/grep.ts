@@ -16,7 +16,7 @@ export const GrepInputSchema = z.object({
     .string()
     .optional()
     .describe(
-      "Optional glob filter for which files to search, e.g. `*.ts`. Matched against each file's full absolute path, so a path-anchored pattern like `src/**/*.ts` silently matches nothing — use a basename pattern (`*.ts`), or anchor with `**/` (`**/src/**/*.ts`). To scope the search to a directory, use `path` instead.",
+      "Optional glob filter for which files to search. `*.ts` matches at any depth; a pattern with a slash, such as `src/**/*.ts`, is relative to `path` (or to the current working directory when `path` is omitted). Start with `!` to exclude files.",
     ),
   type: z
     .string()

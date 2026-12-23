@@ -193,7 +193,7 @@ it('the model can read a saved result to its end without running the tool again'
   await open({ list: { text: 'Found 700 rows.', structuredContent } });
   const files = Array.from({ length: 500 }, (_, index) => `file-${index}-${'n'.repeat(100)}.ts`);
   printed = { stdout: files.map((name) => `./${name}\n`).join('') };
-  await ask([batch(call('Glob', { pattern: '*.ts', head_limit: 0 }, { id: 'glob' }), report('list')), say('Done.')]);
+  await ask([batch(call('Glob', { pattern: '*', head_limit: 0 }, { id: 'glob' }), report('list')), say('Done.')]);
   const [glob, list] = [textOf('glob'), textOf('list')];
 
   const found = await readToTheEnd({ path: savedPath(glob), max_chars: 20_000 });

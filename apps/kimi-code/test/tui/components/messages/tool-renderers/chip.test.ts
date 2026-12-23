@@ -480,6 +480,26 @@ describe('chips and the per-line spill pointer', () => {
   });
 });
 
+describe('chips of a search that left files out', () => {
+  const ignored = '2 matching files are excluded by ignore files such as .gitignore; set include_ignored to include them.';
+  const skipped = 'rg: ./locked: Permission denied (os error 13)\n(+2 more)';
+
+  it.each([
+    ['Grep', `a.ts\nb.ts\n${ignored}`, '2 files'],
+    ['Glob', `a.ts\nb.ts\n${ignored}`, '2 files'],
+    ['Glob', `No matches found\n${ignored}`, 'no files'],
+  ])('counts only the files that %s lists', (name, output, expected) => {
+    expect(chipFor(name, { pattern: '*.ts' }, result(output))).toBe(expected);
+  });
+
+  it.each([
+    ['Grep', `a.ts\nb.ts\nSome paths could not be read and were not searched:\n${skipped}`],
+    ['Glob', `Glob completed with warnings; some directories could not be read: ${skipped}\nShowing matches 1–2 of 2 collected matches (partial result set).\na.ts\nb.ts`],
+  ])('marks the count as partial when %s could not read some paths', (name, output) => {
+    expect(chipFor(name, { pattern: '*.ts' }, result(output))).toBe('2+ files');
+  });
+});
+
 describe('chips when every match was a filtered sensitive file', () => {
   it('stay silent so the notice row explains the empty listing', () => {
     expect(
