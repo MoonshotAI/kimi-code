@@ -55,6 +55,18 @@ function gif(width: number, height: number): Uint8Array {
   return bytes;
 }
 
+function webp(chunk: string, fill: (body: Buffer) => void): Uint8Array {
+  const body = Buffer.alloc(10);
+  fill(body);
+  const head = Buffer.alloc(20);
+  head.write('RIFF', 0, 'latin1');
+  head.writeUInt32LE(4 + 8 + body.length, 4);
+  head.write('WEBP', 8, 'latin1');
+  head.write(chunk, 12, 'latin1');
+  head.writeUInt32LE(body.length, 16);
+  return Buffer.concat([head, body]);
+}
+
 describe('parseImageMeta', () => {
   it('recognises PNG with correct dimensions', () => {
     const meta = parseImageMeta(png(640, 480));
@@ -102,6 +114,56 @@ describe('parseImageMeta', () => {
     bytes[4] = 0x37;
     const meta = parseImageMeta(bytes);
     expect(meta).toEqual({ mime: 'image/gif', width: 50, height: 75 });
+  });
+
+  it.each([
+    { kind: 'lossy', bytes: webp('VP8 ', (body) => {
+      body.set([0x9d, 0x01, 0x2a], 3);
+      body.writeUInt16LE(1920 | (1 << 14), 6);
+      body.writeUInt16LE(1080 | (2 << 14), 8);
+    }) },
+    { kind: 'lossless', bytes: webp('VP8L', (body) => {
+      body.writeUInt8(0x2f, 0);
+      body.writeUInt32LE((1920 - 1) + (1080 - 1) * 2 ** 14, 1);
+    }) },
+    { kind: 'extended', bytes: webp('VP8X', (body) => {
+      body.writeUIntLE(1920 - 1, 4, 3);
+      body.writeUIntLE(1080 - 1, 7, 3);
+    }) },
+  ])('recognises $kind WebP with correct dimensions', ({ bytes }) => {
+    expect(parseImageMeta(bytes)).toEqual({ mime: 'image/webp', width: 1920, height: 1080 });
+  });
+
+  it('reads the size of an extended WebP wider than 65535 pixels', () => {
+    const bytes = webp('VP8X', (body) => {
+      body.writeUIntLE(70_000 - 1, 4, 3);
+      body.writeUIntLE(66_000 - 1, 7, 3);
+    });
+    expect(parseImageMeta(bytes)).toEqual({ mime: 'image/webp', width: 70_000, height: 66_000 });
+  });
+
+  it.each([
+    { damage: 'cut off in the header', bytes: webp('VP8 ', () => {}).subarray(0, 29) },
+    { damage: 'of an unknown kind', bytes: webp('ANIM', () => {}) },
+    { damage: 'without a lossless signature', bytes: webp('VP8L', () => {}) },
+    { damage: 'with no size', bytes: webp('VP8 ', () => {}) },
+  ])('returns null for a WebP $damage', ({ bytes }) => {
+    expect(parseImageMeta(bytes)).toBeNull();
+  });
+
+  it('finds the size of a JPEG with padding before it and with EXIF that names no orientation', () => {
+    const raw = Buffer.from(jpeg(120, 80));
+    const exif = (tiff: readonly number[]): Buffer => {
+      const body = Buffer.concat([Buffer.from('Exif\0\0', 'latin1'), Buffer.from(tiff)]);
+      return Buffer.concat([Buffer.from([0xff, 0xe1, 0, body.length + 2]), body]);
+    };
+    const cameraMakeOnly = exif([0x4d, 0x4d, 0, 0x2a, 0, 0, 0, 8, 0, 1, 0x01, 0x0f, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0]);
+    const unknownByteOrder = exif([0x58, 0x58, 0, 0x2a, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0]);
+
+    for (const middle of [cameraMakeOnly, unknownByteOrder, Buffer.concat([cameraMakeOnly, Buffer.from([0x00, 0x00])])]) {
+      const bytes = Buffer.concat([raw.subarray(0, 2), middle, raw.subarray(2)]);
+      expect(parseImageMeta(bytes)).toEqual({ mime: 'image/jpeg', width: 120, height: 80 });
+    }
   });
 
   it('returns null for non-image bytes', () => {

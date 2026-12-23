@@ -707,3 +707,59 @@ describe('KimiAuthFacade inside the harness', () => {
     }
   });
 });
+
+describe('the signed-in account', () => {
+  async function openAccount(options: { readonly signedIn: boolean }) {
+    const homeDir = await mkdtemp(join(tmpdir(), 'kimi-auth-account-'));
+    const services = createKimiServices({ accessToken: 'first-access', refreshToken: 'refresh' });
+    const oauthKey = resolveKimiCodeOAuthKey({ baseUrl: services.baseUrl });
+    const configPath = join(homeDir, 'config.toml');
+    await writeFile(
+      configPath,
+      `[providers."${KIMI_CODE_PROVIDER_NAME}"]\ntype = "kimi"\nbase_url = "${services.baseUrl}"\noauth = { storage = "file", key = "${oauthKey}" }\n`,
+    );
+    if (options.signedIn) {
+      await new FileTokenStorage(join(homeDir, 'credentials')).save(
+        resolveKimiTokenStorageName({ providerName: KIMI_CODE_PROVIDER_NAME, oauthKey }),
+        { accessToken: 'first-access', refreshToken: 'refresh', expiresAt: 1, scope: '', tokenType: 'Bearer', expiresIn: 3600 },
+      );
+    }
+    const fetched = vi.fn(services.fetch);
+    vi.stubGlobal('fetch', fetched);
+    onTestFinished(async () => {
+      vi.unstubAllGlobals();
+      await services.close();
+      await rm(homeDir, { recursive: true, force: true });
+    });
+    const addresses = () => fetched.mock.calls.map(([input]) => (input instanceof Request ? input.url : String(input)));
+    return { services, addresses, facade: new KimiAuthFacade({ homeDir, configPath, identity: TEST_IDENTITY }) };
+  }
+
+  it('answers usage, user info, workspaces and profile from the endpoint in config.toml with a renewed token', async () => {
+    const { addresses, facade, services } = await openAccount({ signedIn: true });
+
+    expect(await facade.status()).toEqual({ providers: [expect.objectContaining({ providerName: KIMI_CODE_PROVIDER_NAME, hasToken: true })] });
+    expect(await facade.getManagedUsage()).toMatchObject({ kind: 'ok' });
+    expect(await facade.getManagedUserInfo()).toMatchObject({ kind: 'ok', userInfo: { nickname: services.nickname } });
+    expect(await facade.listWorkspaces()).toMatchObject({ kind: 'ok', workspaces: [expect.objectContaining({ kind: 'personal', name: services.nickname })] });
+    expect(await facade.getAccountProfile()).toMatchObject({ kind: 'ok' });
+
+    const asked = services.requests().filter(({ endpoint }) => endpoint !== 'refresh');
+    expect(new Set(asked.map(({ accessToken }) => accessToken))).toEqual(new Set([services.accessToken]));
+    expect(services.accessToken).not.toBe('first-access');
+    expect(services.requests('refresh')).toHaveLength(1);
+    expect(addresses().filter((address) => address.startsWith(`${services.baseUrl}/`))).toHaveLength(asked.length);
+    await expect(facade.resolveOAuthTokenProvider(KIMI_CODE_PROVIDER_NAME).getAccessToken()).resolves.toBe(services.accessToken);
+  });
+
+  it('tells a program to sign in when nobody is, and sends no request', async () => {
+    const { facade, services } = await openAccount({ signedIn: false });
+
+    expect(await facade.status()).toEqual({ providers: [expect.objectContaining({ providerName: KIMI_CODE_PROVIDER_NAME, hasToken: false })] });
+    await expect(facade.resolveOAuthTokenProvider(KIMI_CODE_PROVIDER_NAME).getAccessToken()).rejects.toMatchObject({
+      name: 'KimiError',
+      code: 'auth.login_required',
+    });
+    expect(services.requests()).toEqual([]);
+  });
+});
