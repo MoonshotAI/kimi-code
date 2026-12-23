@@ -274,6 +274,10 @@ export function main(): void {
     }
   });
 
+  app.on('quit', () => {
+    killServerChildProcessesSync();
+  });
+
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') {
       app.quit();

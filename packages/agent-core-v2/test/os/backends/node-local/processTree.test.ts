@@ -4,7 +4,7 @@ import { PassThrough } from 'node:stream';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { killProcessTree, killProcessTreeSync } from '#/os/backends/node-local/processTree';
+import { killProcessTree, killProcessTreeSync, killRecordedProcessTree, killRecordedProcessTreeSync } from '#/os/backends/node-local/processTree';
 import type { ProcessTree } from '#/os/interface/processTree';
 
 function isAlive(pid: number): boolean {
@@ -59,6 +59,43 @@ describe.skipIf(process.platform === 'win32')('killing a process tree another pr
     expect([isAlive(tree.pid), isAlive(child)]).toEqual([true, true]);
     killProcessTreeSync(tree);
   });
+
+  it.each([
+    ['killRecordedProcessTree', killRecordedProcessTree],
+    ['killRecordedProcessTreeSync', killRecordedProcessTreeSync],
+  ] as const)('%s ends a recorded process that is still running, and its children', async (_name, kill) => {
+    const { tree, child, exited } = await startShell('sleep 60 & echo $!; wait');
+
+    await kill(tree);
+    await exited;
+
+    await expect.poll(() => isAlive(child)).toBe(false);
+  });
+
+  it.each([
+    ['killRecordedProcessTree', killRecordedProcessTree],
+    ['killRecordedProcessTreeSync', killRecordedProcessTreeSync],
+  ] as const)('%s ends what a recorded process left behind after it exited', async (_name, kill) => {
+    const { tree, child, exited } = await startShell('sleep 60 & echo $!');
+    await exited;
+    expect(isAlive(child)).toBe(true);
+
+    await kill(tree);
+
+    await expect.poll(() => isAlive(child)).toBe(false);
+  });
+
+  it.each([
+    ['killRecordedProcessTree', killRecordedProcessTree],
+    ['killRecordedProcessTreeSync', killRecordedProcessTreeSync],
+  ] as const)('%s spares a process that started long after the recorded one', async (_name, kill) => {
+    const { tree, child } = await startShell('sleep 60 & echo $!; wait');
+
+    await kill({ ...tree, startedAtMs: tree.startedAtMs - 3_600_000 });
+
+    expect([isAlive(tree.pid), isAlive(child)]).toEqual([true, true]);
+    killProcessTreeSync(tree);
+  });
 });
 
 describe('killing a Git Bash command another process started on Windows', () => {
@@ -69,21 +106,23 @@ describe('killing a Git Bash command another process started on Windows', () => 
     `SUCCESS: The process with PID 4242 (child process of PID ${ENGINE_PID}) has been terminated.\r\n`;
   const savedPlatform = process.platform;
   let commands: { command: string; args: readonly string[] }[];
+  let statuses: number[];
 
   beforeEach(() => {
     Object.defineProperty(process, 'platform', { value: 'win32' });
     commands = [];
+    statuses = [];
     vi.doMock('node:child_process', () => ({
       spawnSync: (command: string, args: readonly string[]) => {
         commands.push({ command, args });
-        return { status: 0, stdout: OUTPUT };
+        return { status: statuses.shift() ?? 0, stdout: OUTPUT };
       },
       spawn: (command: string, args: readonly string[]) => {
         commands.push({ command, args });
         const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), kill: vi.fn(), unref: vi.fn() });
         queueMicrotask(() => {
           child.stdout.emit('data', Buffer.from(OUTPUT));
-          child.emit('close', 0);
+          child.emit('close', statuses.shift() ?? 0);
         });
         return child;
       },
@@ -106,5 +145,42 @@ describe('killing a Git Bash command another process started on Windows', () => 
     expect(commands[0]!.args).toContain('KIMI_CODE_SHELL_ID=shell-1');
     const killed = /\$killed = @\(([\d,]+)\)/.exec(commands[1]!.args.join(' '))![1]!.split(',').map(Number);
     expect(killed.toSorted((a, b) => a - b)).toEqual([4242, 5001]);
+  });
+
+  it.each(['killRecordedProcessTree', 'killRecordedProcessTreeSync'] as const)('%s stops the marked shell by its mark alone', async (name) => {
+    const processTree = await import('#/os/backends/node-local/processTree');
+
+    await processTree[name](BASH);
+
+    expect(commands.map(({ command }) => command)).toEqual(['C:\\Git\\bin\\bash.exe', 'powershell.exe']);
+    expect(commands[0]!.args.slice(-2)).toEqual(['KIMI_CODE_SHELL_ID=shell-1', '']);
+  });
+
+  it.each(['killRecordedProcessTree', 'killRecordedProcessTreeSync'] as const)('%s ends a recorded shell nothing carries the mark of only while it is still the process that was started', async (name) => {
+    statuses = [1, 0, 0];
+    const processTree = await import('#/os/backends/node-local/processTree');
+
+    await processTree[name](BASH);
+
+    expect(commands.map(({ command }) => command)).toEqual(['C:\\Git\\bin\\bash.exe', 'powershell.exe', 'powershell.exe']);
+    expect(commands[1]!.args.at(-1)).toBe(
+      '$root = Get-CimInstance Win32_Process -Filter "ProcessId = 4242"; ' +
+      '$until = [DateTimeOffset]::FromUnixTimeMilliseconds(11000).LocalDateTime; ' +
+      'if ($root -and $root.ParentProcessId -eq 4000 -and $root.CreationDate -le $until) { taskkill /T /F /PID 4242 }',
+    );
+  });
+
+  it.each(['killRecordedProcessTree', 'killRecordedProcessTreeSync'] as const)('%s ends a recorded process without a shell only while it is still the process that was started', async (name) => {
+    const processTree = await import('#/os/backends/node-local/processTree');
+
+    await processTree[name]({ pid: 4300, parentPid: ENGINE_PID, startedAtMs: 2_000 });
+
+    expect(commands).toEqual([{
+      command: 'powershell.exe',
+      args: ['-NoProfile', '-NonInteractive', '-Command',
+        '$root = Get-CimInstance Win32_Process -Filter "ProcessId = 4300"; ' +
+        '$until = [DateTimeOffset]::FromUnixTimeMilliseconds(12000).LocalDateTime; ' +
+        'if ($root -and $root.ParentProcessId -eq 4000 -and $root.CreationDate -le $until) { taskkill /T /F /PID 4300 }'],
+    }]);
   });
 });

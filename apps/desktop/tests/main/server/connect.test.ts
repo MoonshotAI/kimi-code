@@ -703,6 +703,20 @@ describe('engine restarts', () => {
     expect(win.loadURL).toHaveBeenCalledOnce();
   });
 
+  it('restores Remote Control when the engine comes back on its old address', async () => {
+    const { connect } = await importConnect();
+    const engine = restartableHandle('http://127.0.0.1:54321');
+    mocks.startDesktopServer.mockResolvedValue(engine.handle);
+    const win = fakeWindow();
+    mocks.getMainWindow.mockReturnValue(win);
+    await connect(win as unknown as MainWindow);
+    mocks.restoreRemoteControlOnStartup.mockClear();
+
+    engine.restart('http://127.0.0.1:54321');
+
+    expect(mocks.restoreRemoteControlOnStartup).toHaveBeenCalledExactlyOnceWith('http://127.0.0.1:54321', 'launch-secret', fetch, expect.any(Function));
+  });
+
   it('loads the window from the new address when the engine comes back on another port', async () => {
     const { connect } = await importConnect();
     const engine = restartableHandle('http://127.0.0.1:54321');

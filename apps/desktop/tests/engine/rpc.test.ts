@@ -41,12 +41,16 @@ afterEach(() => {
 function connect(engine: RpcHandlers<EngineSide>, main: RpcHandlers<MainSide> = { requests: { lines: () => [] }, notifications: {} }, versions: readonly [number, number] = [1, 1]): {
   toEngine: RpcEndpoint<EngineSide>;
   toMain: RpcEndpoint<MainSide>;
+  mainErrors: unknown[];
+  engineErrors: unknown[];
 } {
   const channel = new MessageChannel();
   opened.push(channel);
-  const toEngine = createRpcEndpoint<MainSide, EngineSide>(nodeMessagePort(channel.port1), main, versions[0]);
-  const toMain = createRpcEndpoint<EngineSide, MainSide>(nodeMessagePort(channel.port2), engine, versions[1]);
-  return { toEngine, toMain };
+  const mainErrors: unknown[] = [];
+  const engineErrors: unknown[] = [];
+  const toEngine = createRpcEndpoint<MainSide, EngineSide>(nodeMessagePort(channel.port1), main, (error) => { mainErrors.push(error); }, versions[0]);
+  const toMain = createRpcEndpoint<EngineSide, MainSide>(nodeMessagePort(channel.port2), engine, (error) => { engineErrors.push(error); }, versions[1]);
+  return { toEngine, toMain, mainErrors, engineErrors };
 }
 
 function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
@@ -166,5 +170,95 @@ describe('createRpcEndpoint', () => {
 
     await expect(engineClosed.promise).resolves.toMatchObject({ name: 'RpcClosedError' });
     await expect(mainClosed.promise).resolves.toMatchObject({ name: 'RpcClosedError' });
+  });
+
+  it('rejects the caller when a handler returns a value that cannot cross the channel', async () => {
+    const { toEngine } = connect({
+      requests: {
+        add: (_signal, a, b) => a + b,
+        fail: () => { throw new Error('unused'); },
+        wait: () => (() => 'a function') as unknown as string,
+      },
+      notifications: { log: () => {} },
+    });
+
+    await expect(toEngine.request('wait', [])).rejects.toMatchObject({ name: 'DataCloneError' });
+    await expect(toEngine.request('add', [1, 2])).resolves.toBe(3);
+  });
+
+  it('rejects the caller when a handler throws a value that has no string form', async () => {
+    const { toEngine } = connect({
+      requests: {
+        add: () => 0,
+        fail: () => { throw Object.create(null); },
+        wait: () => 'unused',
+      },
+      notifications: { log: () => {} },
+    });
+
+    await expect(toEngine.request('fail', ['unused'])).rejects.toMatchObject({ name: 'Error', message: '[object Object]' });
+  });
+
+  it('rejects a request whose arguments cannot cross the channel and sends nothing for it', async () => {
+    const sent: unknown[] = [];
+    const endpoint = createRpcEndpoint<MainSide, EngineSide>({
+      postMessage: (message) => { sent.push(structuredClone(message)); },
+      onMessage: () => () => {},
+      onClose: () => () => {},
+      close: () => {},
+    }, { requests: { lines: () => [] }, notifications: {} }, () => {});
+    const controller = new AbortController();
+
+    const sum = endpoint.request('add', [(() => 1) as unknown as number, 2], controller.signal);
+    await expect(sum).rejects.toMatchObject({ name: 'DataCloneError' });
+    controller.abort();
+    const next = endpoint.request('add', [1, 2]);
+    endpoint.close();
+
+    await expect(next).rejects.toBeInstanceOf(RpcClosedError);
+    expect(sent).toEqual([
+      { t: 'hello', version: 1 },
+      { t: 'req', id: 2, method: 'add', args: [1, 2] },
+    ]);
+  });
+
+  it('reports a notification handler that throws and keeps delivering later messages', async () => {
+    const seen: string[] = [];
+    const broken = new Error('log sink is full');
+    const { toEngine, engineErrors } = connect({
+      requests: { add: (_signal, a, b) => a + b, fail: () => { throw new Error('unused'); }, wait: () => 'unused' },
+      notifications: {
+        log: (line) => {
+          if (line === 'first') throw broken;
+          seen.push(line);
+        },
+      },
+    });
+
+    toEngine.notify('log', 'first');
+    toEngine.notify('log', 'second');
+
+    await expect(toEngine.request('add', [2, 2])).resolves.toBe(4);
+    expect(seen).toEqual(['second']);
+    expect(engineErrors).toEqual([broken]);
+  });
+
+  it('tells every close listener and closes the port when one of them throws', () => {
+    const broken = new Error('listener failed');
+    const errors: unknown[] = [];
+    const calls: string[] = [];
+    const endpoint = createRpcEndpoint<MainSide, EngineSide>({
+      postMessage: () => {},
+      onMessage: () => () => {},
+      onClose: () => () => {},
+      close: () => { calls.push('port closed'); },
+    }, { requests: { lines: () => [] }, notifications: {} }, (error) => { errors.push(error); });
+    endpoint.onDidClose(() => { throw broken; });
+    endpoint.onDidClose(() => { calls.push('second listener'); });
+
+    endpoint.close();
+
+    expect(calls).toEqual(['second listener', 'port closed']);
+    expect(errors).toEqual([broken]);
   });
 });
