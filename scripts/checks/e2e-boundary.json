@@ -1,6 +1,30 @@
 {
   "exceptions": [
     {
+      "file": "tests/e2e/surfaces/page-observer.ts",
+      "rule": "backdoor",
+      "pattern": ".exposeBinding(",
+      "reason": "PageObserver watches what each Web page paints while a scenario acts as the user, because a flash, a jump or a blank conversation is over before a driver that asks the page now and then can see it. The script only reads the document after each frame and reports it; it never changes the page, calls the product or answers for it, and no driver action or wait uses what it reports. Its findings can only turn a scenario red."
+    },
+    {
+      "file": "tests/e2e/surfaces/page-observer.ts",
+      "rule": "backdoor",
+      "pattern": ".addInitScript(",
+      "reason": "PageObserver watches what each Web page paints while a scenario acts as the user, because a flash, a jump or a blank conversation is over before a driver that asks the page now and then can see it. The script only reads the document after each frame and reports it; it never changes the page, calls the product or answers for it, and no driver action or wait uses what it reports. Its findings can only turn a scenario red."
+    },
+    {
+      "file": "tests/e2e/surfaces/reach.ts",
+      "rule": "backdoor",
+      "pattern": ".evaluate(",
+      "reason": "reach() scrolls a control into view right before a driver clicks or hovers it, which Playwright would otherwise do by itself, and says so in the same step with an event only PageObserver listens to. Without that, a frame painted between Playwright's scroll and its click looks like a page that jumped by itself. It calls the browser's own scrollIntoViewIfNeeded() and nothing of the product, and the click or hover that follows is still a real one that Playwright checks."
+    },
+    {
+      "file": "tests/e2e/surfaces/reach.ts",
+      "rule": "backdoor",
+      "pattern": ".dispatchEvent(",
+      "reason": "reach() scrolls a control into view right before a driver clicks or hovers it, which Playwright would otherwise do by itself, and says so in the same step with an event only PageObserver listens to. Without that, a frame painted between Playwright's scroll and its click looks like a page that jumped by itself. It calls the browser's own scrollIntoViewIfNeeded() and nothing of the product, and the click or hover that follows is still a real one that Playwright checks."
+    },
+    {
       "file": "tests/e2e/surfaces/web.ts",
       "rule": "backdoor",
       "pattern": "KIMI_CODE_CORS_ORIGINS",
@@ -34,19 +58,19 @@
       "file": "tests/e2e/surfaces/session-load-lag.ts",
       "rule": "backdoor",
       "pattern": ".routeWebSocket(",
-      "reason": "holdSessionSubscribe() relays the browser's WebSocket to the local server unchanged except for holding each subscribe frame by the sessionLoadLagMs a scenario gives, the way a loaded machine answers a reopened session late. It never fakes, edits or answers protocol frames: the real product and server still produce and consume every message, and only scenarios limited to Web can set the option."
+      "reason": "slowDownSocket() relays the browser's WebSocket to the local server unchanged and in order except for holding each subscribe frame by the sessionLoadLagMs a scenario gives, the way a loaded machine answers a reopened session late, and for keeping the serverMessageGapMs a scenario gives between two messages to the page, the way a slow connection delivers them one by one. It never fakes, edits or answers protocol frames: the real product and server still produce and consume every message, and only scenarios limited to Web can set the options."
     },
     {
       "file": "tests/e2e/surfaces/session-load-lag.ts",
       "rule": "backdoor",
       "pattern": "WebSocket",
-      "reason": "holdSessionSubscribe() relays the browser's WebSocket to the local server unchanged except for holding each subscribe frame by the sessionLoadLagMs a scenario gives, the way a loaded machine answers a reopened session late. It never fakes, edits or answers protocol frames: the real product and server still produce and consume every message, and only scenarios limited to Web can set the option."
+      "reason": "slowDownSocket() relays the browser's WebSocket to the local server unchanged and in order except for holding each subscribe frame by the sessionLoadLagMs a scenario gives, the way a loaded machine answers a reopened session late, and for keeping the serverMessageGapMs a scenario gives between two messages to the page, the way a slow connection delivers them one by one. It never fakes, edits or answers protocol frames: the real product and server still produce and consume every message, and only scenarios limited to Web can set the options."
     },
     {
       "file": "tests/e2e/surfaces/session-load-lag.ts",
       "rule": "no-flake-masking",
       "pattern": "setTimeout(",
-      "reason": "holdSessionSubscribe() postpones forwarding each subscribe frame by the sessionLoadLagMs a scenario gives, the way a loaded machine answers a reopened session late. No test or driver waits on this timer: the delay only makes a driver read that leans on timing instead of waiting for the loaded conversation fail, so it uncovers flakiness instead of hiding it. Only scenarios limited to Web can set the option."
+      "reason": "slowDownSocket() postpones forwarding each subscribe frame by the sessionLoadLagMs a scenario gives, the way a loaded machine answers a reopened session late, and spaces the messages to the page by its serverMessageGapMs, the way a slow connection does. No test or driver waits on these timers: the delays only make a driver read that leans on timing instead of waiting for the loaded conversation fail, or a picture that depends on two messages arriving together, so it uncovers flakiness instead of hiding it. Only scenarios limited to Web can set the option."
     }
   ],
   "testSwitches": [
