@@ -133,6 +133,16 @@ describe('acp-server skills / available commands', () => {
     return client;
   }
 
+  async function bootWithLaunchOptions(launch: {
+    skillDirs?: string[];
+    agentFiles?: string[];
+    agentProfile?: string;
+  }): Promise<TestClient> {
+    client = await createTestClient({ homeDir: homeDir!, ...launch });
+    await client.send('initialize', { protocolVersion: 1, clientCapabilities: {} });
+    return client;
+  }
+
   async function newSession(c: TestClient): Promise<string> {
     const created = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as {
       sessionId: string;
@@ -179,6 +189,41 @@ describe('acp-server skills / available commands', () => {
     const commands = commandsOf(notification);
     const fixture = commands.find((command) => command.name === 'skill:acp-fixture');
     expect(fixture?.description).toBe('ACP fixture skill');
+  }, 30_000);
+
+  it('offers the skills of the directories given at launch instead of the discovered ones', async () => {
+    const launchedElsewhere = await bootWithFixtureSkill();
+    await launchedElsewhere.close();
+    const teamSkills = join(homeDir!, 'team-skills');
+    await mkdir(join(teamSkills, 'team-review'), { recursive: true });
+    await writeFile(
+      join(teamSkills, 'team-review', 'SKILL.md'),
+      '---\nname: team-review\ndescription: Team review skill\n---\n\nReview it.\n',
+    );
+    const c = await bootWithLaunchOptions({ skillDirs: [teamSkills] });
+    await c.send('session/new', { cwd: homeDir, mcpServers: [] });
+
+    const names = commandsOf(await c.waitForSessionUpdate('available_commands_update', 10_000)).map(
+      (command) => command.name,
+    );
+    expect(names).toContain('skill:team-review');
+    expect(names).not.toContain('skill:acp-fixture');
+  }, 30_000);
+
+  it('starts new sessions with the agent file given at launch', async () => {
+    const launchedElsewhere = await bootWithFixtureSkill();
+    await launchedElsewhere.close();
+    const agentFile = join(homeDir!, 'reviewer.md');
+    await writeFile(
+      agentFile,
+      '---\nname: reviewer\ndescription: Review changes\n---\nYou only review changes.\n',
+    );
+    const c = await bootWithLaunchOptions({ agentFiles: [agentFile], agentProfile: 'reviewer' });
+    model!.script(say('reviewed'));
+    const sessionId = await newSession(c);
+    await c.send('session/prompt', { sessionId, prompt: [{ type: 'text', text: 'hi' }] });
+
+    expect(model!.requests()[0]?.rawBody).toContain('You only review changes.');
   }, 30_000);
 
   it('/skill:acp-fixture activates the skill and drives a normal turn', async () => {

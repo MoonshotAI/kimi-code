@@ -8,6 +8,14 @@ kimi acp
 
 启动后命令不会打印任何 banner，立刻等待 ACP 客户端在 stdin 上发出 `initialize` 请求。日志会写到标准错误（以及 `~/.kimi-code/logs/` 下的诊断日志），所以 ACP 通道本身保持干净。
 
+要为每个新会话指定 Agent 或 Skills 目录，把全局选项写在 `acp` 前面：
+
+```sh
+kimi --agent-file ./reviewer.md --skills-dir ./team-skills acp
+```
+
+`--agent` 和 `--agent-file` 只对 `session/new` 创建的会话生效；加载、恢复和 fork 的会话沿用创建时的 Agent。Agent 文件读不到或内容无效时，命令会输出错误并以退出码 `1` 退出。
+
 客户端关闭 stdin 时命令退出。收到 `SIGINT`、`SIGTERM` 或 `SIGHUP` 时，命令会关闭会话以及它拉起的 MCP 服务和命令，然后以 `128` 加信号编号的退出码退出（例如 `SIGTERM` 为 `143`），最多等 8 秒。再收到一次信号会立即退出，这些进程同样会被结束。
 
 Kimi 自己发起回合时（汇报已完成的后台任务、`Stop` hook 拦截后续跑、执行定时任务），`kimi acp` 会通过 `session/update` 把回复和工具调用发送给 IDE，即使上一次 `session/prompt` 已经结束。这时提交新消息会收到 `turn.agent_busy`，可以等这个回合结束后重发。

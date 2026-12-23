@@ -91,6 +91,7 @@ export interface AcpServerOptions {
   readonly resolveSessionMode?: (sessionId: string) => AcpModeId | undefined;
   readonly resolveMainAgentBus: (sessionId: string) => IEventBus | undefined;
   readonly slashCommands?: SlashCommandsResolver;
+  readonly agentProfile?: string;
 }
 
 export class AcpServer {
@@ -105,6 +106,7 @@ export class AcpServer {
   private readonly resolveSlashCommands: (
     session: SessionHandle,
   ) => Promise<ReadonlyArray<AvailableCommand> | SlashCommandsSnapshot>;
+  private readonly agentProfile: string | undefined;
   private readonly sessions = new Map<string, AcpSession>();
 
   constructor(
@@ -120,6 +122,7 @@ export class AcpServer {
     this.resolveMediaStore = opts.resolveMediaStore;
     this.resolveSessionMode = opts.resolveSessionMode;
     this.resolveMainAgentBus = opts.resolveMainAgentBus;
+    this.agentProfile = opts.agentProfile;
     const slashCommands = opts.slashCommands;
     this.resolveSlashCommands =
       typeof slashCommands === 'function'
@@ -183,6 +186,7 @@ export class AcpServer {
       additionalDirs: params.additionalDirectories,
       mcpServers: acpMcpServersToConfigRecord(params.mcpServers),
       environmentId: 'local',
+      agentProfile: this.agentProfile,
     });
     return { sessionId: meta.id, ...(await this.activateSession(meta.id)) };
   }

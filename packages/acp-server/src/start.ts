@@ -48,6 +48,8 @@ export interface RunAcpServerOptions extends Omit<AcpServerOptions, 'resolveSess
   readonly output?: NodeJS.WritableStream;
   readonly extraSeeds?: ScopeSeed;
   readonly signal?: AbortSignal;
+  readonly skillDirs?: readonly string[];
+  readonly agentFiles?: readonly string[];
 }
 
 export interface RunningAcpServer {
@@ -86,6 +88,8 @@ export async function runAcpServerWithStream(
       },
       args: {
         clientKind: ACP_CLIENT_KIND,
+        skillDirs: opts.skillDirs,
+        agentFiles: opts.agentFiles,
       },
     },
     [
@@ -119,6 +123,7 @@ export async function runAcpServerWithStream(
     terminalAuthEnv: opts.terminalAuthEnv,
     terminalAuthLegacyCommand: opts.terminalAuthLegacyCommand,
     slashCommands: opts.slashCommands,
+    agentProfile: opts.agentProfile,
     resolveSessionMode: (sessionId) => {
       const session = getLiveSessionById(core.accessor, sessionId);
       const main = session?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
