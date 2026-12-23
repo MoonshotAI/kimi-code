@@ -31,7 +31,8 @@ export type {
   TokenInfoWire,
 } from './types';
 export { tokenFromWire, tokenToWire } from './types';
-export { isCompleteIdentity } from './token-identity';
+export { isCompleteIdentity, workspaceKindOf } from './token-identity';
+export type { KimiWorkspaceKind } from './token-identity';
 
 export type { TokenStorage } from './storage';
 export { FileTokenStorage } from './storage';

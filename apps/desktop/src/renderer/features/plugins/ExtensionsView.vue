@@ -31,7 +31,9 @@ import {
   useMcpPanelActions,
   useMcpAuthorization,
   useSectionExpansion,
+  clearMarketplaceFocus,
   clearPluginsInstalledListFocus,
+  getRequestedMarketplaceFocus,
   getRequestedPluginDetailsFocus,
   getRequestedPluginsInstalledListFocus,
   requestPluginDetailsFocus,
@@ -211,6 +213,21 @@ function openPluginById(pluginId: string): void {
 
 const requestedDetailsId = getRequestedPluginDetailsFocus();
 const requestedInstalledList = getRequestedPluginsInstalledListFocus();
+const requestedMarketplace = getRequestedMarketplaceFocus();
+
+watch(
+  requestedMarketplace,
+  (wantMarketplace) => {
+    if (!wantMarketplace) return;
+    clearMarketplaceFocus();
+    addPluginOpen.value = false;
+    closeMcpDialog();
+    clearDetails();
+    selectedSkillKey.value = null;
+    selectTopTab('marketplace');
+  },
+  { immediate: true },
+);
 
 watch(
   requestedInstalledList,
