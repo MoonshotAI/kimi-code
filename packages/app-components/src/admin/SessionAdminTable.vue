@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Checkbox, Icon, IconButton, Spinner } from '@moonshot-ai/app-ui';
+import { Button, Checkbox, Icon, IconButton, isImeKeyEvent, Spinner } from '@moonshot-ai/app-ui';
 import { basename } from '@moonshot-ai/app-core/lib';
 import type { AppSession } from '@moonshot-ai/app-core/api';
 import type { WorkspaceView } from '@moonshot-ai/app-core/client';
@@ -103,6 +103,7 @@ async function commitRename(s: AppSession): Promise<void> {
 
 function onRenameKeydown(e: KeyboardEvent, s: AppSession): void {
   e.stopPropagation();
+  if (isImeKeyEvent(e)) return;
   if (e.key === 'Enter') void commitRename(s);
   else if (e.key === 'Escape') renamingId.value = null;
 }

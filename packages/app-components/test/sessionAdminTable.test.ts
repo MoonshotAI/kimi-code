@@ -170,6 +170,18 @@ describe('renaming a session in the session list', () => {
     expect(nameField()).toBeNull();
   });
 
+  it.each(['Enter', 'Escape'])('keeps the name field open when %s goes to the input method', async (key) => {
+    const field = await startRenaming('open-2', 'Release notes');
+    field.dispatchEvent(new KeyboardEvent('keydown', { key, isComposing: true, bubbles: true, cancelable: true }));
+    await settle();
+    expect(nameField()?.value).toBe('Release notes');
+    expect(fake.renameSession).not.toHaveBeenCalled();
+
+    press(field, 'Enter');
+    await settle();
+    expect(fake.renameSession).toHaveBeenCalledExactlyOnceWith('open-2', 'Release notes');
+  });
+
   it.each([
     ['Escape is pressed', 'Release notes', 'Escape'],
     ['the name is empty', '   ', 'Enter'],
