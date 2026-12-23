@@ -38,6 +38,7 @@ export function panelLauncherShortcutKeys(type: PanelLauncherType): string[] {
 export interface PanelLauncherItem {
   type: PanelLauncherType;
   icon: string;
+  iconUrl?: string;
   label: string;
   keys: string[];
   disabled: boolean;

@@ -26,11 +26,15 @@ import {
   pluginUnsupportedTooltip,
   usePluginInstallFlow,
 } from '../../client/composables';
+import { openPluginDebugWindow, reloadPluginSandbox } from '../../client/plugins';
+import { hasDeclaredPluginUiPermissions } from '@moonshot-ai/app-core/lib';
+import type { AppPluginTrustLevel } from '@moonshot-ai/app-core/api';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 import ConfirmDialog from '../dialogs/ConfirmDialog.vue';
 import EnableSwitch from './EnableSwitch.vue';
 import ItemIcon from './ItemIcon.vue';
 import PluginOverwriteDialog from './PluginOverwriteDialog.vue';
+import PluginPermissionDialog from './PluginPermissionDialog.vue';
 import './pluginsMenu.css';
 import './pluginsRow.css';
 
@@ -43,16 +47,25 @@ const props = withDefaults(defineProps<{
   hasAction: false,
 });
 const emit = defineEmits<{ installed: [row: PluginViewModel]; details: [] }>();
-const { t } = useI18n();
-const plugins = usePlugins();
-const { state, remove, setEnabled, busyKey } = plugins;
+const { t, locale } = useI18n();
+const plugins = usePlugins({ locale });
+const { state, remove, setEnabled, reinstallPlugin, approvePendingPermissions, busyKey } = plugins;
 const { authorizePlugin } = useMcpAuthorization();
 const membership = useCodeMembership();
 
 const menuRef = ref<InstanceType<typeof Menu> | null>(null);
 const { open, menuStyle, toggleMenu, onMenuKeydown, restoreFocus, close } = useAnchoredMenu(menuRef);
 
-const installBusy = computed(() => isBusy(props.row.installId, 'install'));
+const installBusy = computed(() =>
+  isBusy(props.row.installId, 'install') ||
+  (props.row.installedPlugin !== undefined && isBusy(props.row.installedPlugin.id, 'install')),
+);
+const reloadBusy = computed(() =>
+  props.row.installedPlugin === undefined ? false : isBusy(props.row.installedPlugin.id, 'reload'),
+);
+const governanceBusy = computed(() =>
+  props.row.installedPlugin === undefined ? false : isBusy(props.row.installedPlugin.id, 'governance'),
+);
 const removeBusy = computed(() =>
   props.row.installedPlugin === undefined ? false : isBusy(props.row.installedPlugin.id, 'remove'),
 );
@@ -65,7 +78,49 @@ const broken = computed(() => props.row.installedPlugin?.state === 'error');
 const reinstallable = computed(() => canReinstallBrokenPlugin(props.row));
 const repairNeeded = computed(() => isCapabilityRepairNeeded(props.row));
 const rowBusy = computed(() =>
-  installBusy.value || removeBusy.value || toggleBusy.value || running.value,
+  installBusy.value ||
+  reloadBusy.value ||
+  removeBusy.value ||
+  toggleBusy.value ||
+  governanceBusy.value ||
+  running.value,
+);
+const isLocalPathPlugin = computed(() =>
+  !managed.value &&
+  props.row.installedPlugin?.source === 'local-path' &&
+  Boolean(props.row.installedPlugin.originalSource),
+);
+const canManageUiRuntime = computed(() =>
+  props.row.installedPlugin !== undefined &&
+  !managed.value &&
+  !props.row.capabilityRequired,
+);
+const canMenuReload = computed(() =>
+  canManageUiRuntime.value && (state.uiPluginsEnabled || isLocalPathPlugin.value),
+);
+const canOpenDebugWindow = computed(() => canManageUiRuntime.value && state.uiPluginsEnabled);
+const canReinstall = computed(() =>
+  canManageUiRuntime.value && Boolean(props.row.installedPlugin?.originalSource),
+);
+const showInlineReload = computed(() =>
+  canManageUiRuntime.value &&
+  props.surface !== 'marketplace' &&
+  (isLocalPathPlugin.value || props.row.installedPlugin?.locallyModified === true),
+);
+const installedTrustLevel = computed<AppPluginTrustLevel | undefined>(() =>
+  props.row.installedPlugin?.trustLevel ??
+  props.row.installedPlugin?.uiGovernance?.trustLevel ??
+  props.row.installedPlugin?.ui?.trustLevel,
+);
+const needsLocalProcessTrust = computed(() =>
+  !managed.value &&
+  installedTrustLevel.value === 'local-process' &&
+  props.row.installedPlugin?.uiGovernance?.localProcessTrusted !== true,
+);
+const hasPendingPermissions = computed(() =>
+  !managed.value &&
+  props.row.installedPlugin !== undefined &&
+  (props.row.installedPlugin.uiGovernance?.hasPendingPermissions === true || needsLocalProcessTrust.value),
 );
 const showInstall = computed(() =>
   !managed.value &&
@@ -137,6 +192,11 @@ const {
   overwriteComparison,
   confirmOverwrite,
   cancelOverwrite,
+  permissionProbePending,
+  permissionDialog,
+  openPermissionDialog,
+  closePermissionDialog,
+  confirmPermissionInstall,
 } = usePluginInstallFlow({
   row: toRef(props, 'row'),
   installDisabled,
@@ -149,6 +209,107 @@ const {
 });
 
 const removeConfirmOpen = ref(false);
+const deleteDataOnRemove = ref(false);
+
+const permissionDialogConfirmLabel = computed(() => {
+  if (permissionDialog.mode === 'reinstall') return t('settings.plugins.reinstall');
+  if (permissionDialog.mode === 'install') {
+    if (
+      permissionDialog.overwriteWarning &&
+      !hasDeclaredPluginUiPermissions(permissionDialog.permissions) &&
+      permissionDialog.trustLevel !== 'local-process'
+    ) {
+      return t('settings.plugins.update');
+    }
+    return t('settings.plugins.permissionConfirmAction');
+  }
+  return t('settings.plugins.permissionApproveAction');
+});
+
+function openApprovePendingDialog(): void {
+  const installed = props.row.installedPlugin;
+  if (installed === undefined) return;
+  openPermissionDialog('approve', {
+    permissions: installed.uiGovernance?.pendingPermissions ?? {},
+    ui: installed.ui,
+    trustLevel: needsLocalProcessTrust.value ? 'local-process' : 'sandbox',
+  });
+}
+
+async function executeReinstall(id: string): Promise<void> {
+  const updated = await reinstallPlugin(id);
+  if (updated === undefined) return;
+  const updatedTrust = updated.trustLevel ?? updated.uiGovernance?.trustLevel ?? updated.ui?.trustLevel;
+  const needsTrust = updatedTrust === 'local-process' && updated.uiGovernance?.localProcessTrusted !== true;
+  if (updated.uiGovernance?.hasPendingPermissions === true || needsTrust) {
+    openPermissionDialog('approve', {
+      permissions: updated.uiGovernance?.pendingPermissions ?? {},
+      ui: updated.ui,
+      trustLevel: needsTrust ? 'local-process' : 'sandbox',
+    });
+  }
+}
+
+async function confirmPermissionDialog(payload?: { trustLocalProcess: boolean }): Promise<void> {
+  const trustLocal = payload?.trustLocalProcess === true;
+  const id = props.row.installedPlugin?.id;
+  if (permissionDialog.mode === 'install') {
+    await confirmPermissionInstall(payload);
+    return;
+  }
+  if (permissionDialog.mode === 'reinstall') {
+    closePermissionDialog();
+    if (id) await executeReinstall(id);
+    return;
+  }
+  if (!id) return;
+  if (permissionDialog.mode === 'approve') {
+    const updated = await approvePendingPermissions(id, trustLocal ? { localProcessTrusted: true } : undefined);
+    if (updated) closePermissionDialog();
+    return;
+  }
+  const updated = await approvePendingPermissions(id, { localProcessTrusted: trustLocal });
+  if (updated === undefined) return;
+  closePermissionDialog();
+  await onToggle(true);
+}
+
+async function requestReload(): Promise<void> {
+  const id = props.row.installedPlugin?.id;
+  if (!id || rowBusy.value) return;
+  close();
+  await reloadPluginSandbox(id);
+}
+
+async function requestOpenDebugWindow(): Promise<void> {
+  const id = props.row.installedPlugin?.id;
+  if (!id || rowBusy.value) return;
+  close();
+  await openPluginDebugWindow({ pluginId: id, pluginName: props.row.displayName });
+}
+
+async function requestReinstall(): Promise<void> {
+  const id = props.row.installedPlugin?.id;
+  if (!id || rowBusy.value) return;
+  close();
+  if (props.row.installedPlugin?.locallyModified === true) {
+    openPermissionDialog('reinstall', { overwriteWarning: true });
+    return;
+  }
+  await executeReinstall(id);
+}
+
+function onSwitchChange(enabled: boolean): void {
+  if (enabled && needsLocalProcessTrust.value) {
+    openPermissionDialog('enable', {
+      permissions: props.row.installedPlugin?.uiGovernance?.pendingPermissions ?? {},
+      ui: props.row.installedPlugin?.ui,
+      trustLevel: 'local-process',
+    });
+    return;
+  }
+  void onToggle(enabled);
+}
 
 function viewDetails(): void {
   close();
@@ -172,6 +333,7 @@ function requestRemove(): void {
   if (props.row.installedPlugin === undefined) return;
   close();
   restoreFocus();
+  deleteDataOnRemove.value = false;
   removeConfirmOpen.value = true;
 }
 
@@ -184,7 +346,8 @@ async function removePlugin(): Promise<void> {
   const id = props.row.installedPlugin?.id;
   if (id === undefined || removeBusy.value) return;
   try {
-    await remove(id);
+    if (deleteDataOnRemove.value) await remove(id, { deleteData: true });
+    else await remove(id);
     const error = state.rowErrors[id];
     trackExtensionManageItemAction({
       objectType: 'plugin',
@@ -208,7 +371,7 @@ async function removePlugin(): Promise<void> {
 <template>
   <div class="plugin-actions" :class="`plugin-actions--${surface}`" @click.stop>
     <span
-      v-if="surface === 'marketplace' && (installing || creditProbePending)"
+      v-if="surface === 'marketplace' && (installing || creditProbePending || permissionProbePending)"
       class="plugin-actions__installing"
       role="status"
       :aria-label="t('settings.plugins.installing')"
@@ -216,6 +379,45 @@ async function removePlugin(): Promise<void> {
       <Spinner size="sm" />
     </span>
     <template v-else-if="row.installedPlugin && !installing">
+      <span v-if="hasPendingPermissions && surface !== 'marketplace'" class="plugin-actions__item plugin-actions__slot">
+        <Button
+          size="xs"
+          variant="secondary"
+          class="plugin-actions__authorize"
+          :disabled="rowBusy"
+          data-testid="plugin-row-authorize-btn"
+          @click="openApprovePendingDialog"
+        >
+          {{ t('settings.plugins.authorizePermissions') }}
+        </Button>
+      </span>
+      <span
+        v-if="showInlineReload"
+        :class="surface === 'detail' ? 'plugin-actions__item plugin-actions__slot' : 'ext-reveal'"
+      >
+        <Button
+          v-if="surface === 'detail'"
+          size="xs"
+          variant="secondary"
+          :loading="reloadBusy"
+          :disabled="rowBusy"
+          data-testid="plugin-reload-btn"
+          @click="requestReload"
+        >
+          {{ reloadBusy ? t('settings.plugins.reloadingPlugin') : t('settings.plugins.reloadPlugin') }}
+        </Button>
+        <IconButton
+          v-else
+          size="sm"
+          :label="t('settings.plugins.reloadPlugin')"
+          :tooltip="t('settings.plugins.reloadPlugin')"
+          :disabled="rowBusy"
+          data-testid="plugin-reload-btn"
+          @click="requestReload"
+        >
+          <Icon name="refresh" size="md" />
+        </IconButton>
+      </span>
       <span
         v-if="!managed || surface !== 'detail'"
         :class="surface === 'detail' ? undefined : 'ext-reveal'"
@@ -276,7 +478,7 @@ async function removePlugin(): Promise<void> {
           :disabled="switchDisabled"
           :label="t('settings.plugins.enabled')"
           :tooltip="switchTooltip"
-          @update:model-value="onToggle"
+          @update:model-value="onSwitchChange"
         />
       </span>
       <span
@@ -338,7 +540,7 @@ async function removePlugin(): Promise<void> {
         v-else-if="surface !== 'marketplace' && showInstall"
         size="xs"
         :variant="surface === 'detail' ? 'primary' : 'secondary'"
-        :loading="installBusy || running || creditProbePending"
+        :loading="installBusy || running || creditProbePending || permissionProbePending"
         :disabled="installDisabled"
         :aria-label="installBusy || running ? installLabel : undefined"
         @click="requestInstall"
@@ -380,6 +582,29 @@ async function removePlugin(): Promise<void> {
           </MenuItem>
           <template v-if="!managed">
             <MenuItem v-if="surface !== 'detail'" separator />
+            <MenuItem
+              v-if="canMenuReload"
+              :disabled="rowBusy"
+              data-testid="plugin-menu-reload"
+              @click="requestReload"
+            >
+              <Icon name="refresh" size="sm" />
+              {{ t('settings.plugins.reloadPlugin') }}
+            </MenuItem>
+            <MenuItem
+              v-if="canOpenDebugWindow"
+              :disabled="rowBusy"
+              data-testid="plugin-menu-debug-window"
+              @click="requestOpenDebugWindow"
+            >
+              <Icon name="terminal" size="sm" />
+              {{ t('settings.plugins.openDebugWindow') }}
+            </MenuItem>
+            <MenuItem v-if="canReinstall" :disabled="rowBusy" @click="requestReinstall">
+              <Icon name="refresh" size="sm" />
+              {{ t('settings.plugins.reinstall') }}
+            </MenuItem>
+            <MenuItem v-if="canMenuReload || canOpenDebugWindow || canReinstall" separator />
             <MenuItem danger :disabled="rowBusy" @click="requestRemove">
               <Icon name="trash" size="sm" />
               {{ t('plugins.uninstallPlugin') }}
@@ -426,13 +651,29 @@ async function removePlugin(): Promise<void> {
       :title="t('settings.plugins.removeConfirmTitle')"
       :message="t('settings.plugins.removeConfirmMessage', { name: row.displayName })"
       :confirm-label="t('settings.plugins.remove')"
+      :checkbox-label="state.uiPluginsEnabled ? t('settings.plugins.removeDeleteDataCheck') : undefined"
+      :checked="deleteDataOnRemove"
       :loading="removeBusy"
       variant="danger"
       panel-class="ext-dialog"
       initial-focus="cancel"
       @update:open="removeConfirmOpen = $event"
+      @update:checked="deleteDataOnRemove = $event"
       @confirm="removePlugin"
       @cancel="cancelRemove"
+    />
+    <PluginPermissionDialog
+      :open="permissionDialog.open"
+      :plugin-name="row.displayName"
+      :icon-url="row.iconUrl"
+      :permissions="permissionDialog.permissions"
+      :ui="permissionDialog.ui"
+      :trust-level="permissionDialog.trustLevel"
+      :overwrite-warning="permissionDialog.overwriteWarning"
+      :confirm-label="permissionDialogConfirmLabel"
+      :loading="installBusy || governanceBusy"
+      @confirm="confirmPermissionDialog"
+      @cancel="closePermissionDialog"
     />
     <PluginOverwriteDialog
       :open="overwriteDialogOpen"

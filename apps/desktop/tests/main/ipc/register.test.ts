@@ -1608,3 +1608,67 @@ describe('quitConfirmResponse', () => {
     expect(mocks.resolveQuitConfirmResponse).not.toHaveBeenCalled();
   });
 });
+
+describe('plugin debug IPC sender gating', () => {
+  it('allows main and registered plugin debug renderers for base IPC and toggleDevTools while rejecting unregistered senders', async () => {
+    const { registerAppWebContents } = await import('../../../src/main/server/server-auth');
+    const { EventEmitter } = await import('node:events');
+    let devToolsOpened = false;
+    const debugSender = Object.assign(new EventEmitter(), {
+      id: 777,
+      isDestroyed: () => false,
+      isDevToolsOpened: () => devToolsOpened,
+      openDevTools: vi.fn(() => {
+        devToolsOpened = true;
+      }),
+      closeDevTools: vi.fn(() => {
+        devToolsOpened = false;
+      }),
+    });
+    const foreignSender = {
+      id: 999,
+      isDestroyed: () => false,
+      isDevToolsOpened: () => false,
+      openDevTools: vi.fn(),
+      closeDevTools: vi.fn(),
+    };
+    registerAppWebContents(debugSender as never);
+
+    expect(await handler(IPC.pluginDebugToggleDevTools)({ sender: foreignSender })).toEqual({
+      opened: false,
+    });
+    expect(foreignSender.openDevTools).not.toHaveBeenCalled();
+
+    expect(await handler(IPC.pluginDebugToggleDevTools)({ sender: debugSender })).toEqual({
+      opened: true,
+    });
+    expect(debugSender.openDevTools).toHaveBeenCalledWith({ mode: 'right' });
+
+    expect(await handler(IPC.pluginDebugToggleDevTools)({ sender: debugSender })).toEqual({
+      opened: false,
+    });
+    expect(debugSender.closeDevTools).toHaveBeenCalledOnce();
+
+    expect(handler(IPC.writeClipboardText)({ sender: foreignSender }, 'secret')).toBe(false);
+    expect(handler(IPC.writeClipboardText)({ sender: debugSender }, 'copied-text')).toBe(true);
+    expect(mocks.clipboardWriteText).toHaveBeenCalledWith('copied-text');
+
+    expect(() => handler(IPC.openExternal)({ sender: foreignSender }, 'https://example.com')).toThrow(
+      'openExternal: unknown sender',
+    );
+    await handler(IPC.openExternal)({ sender: debugSender }, 'https://example.com');
+    expect(mocks.openExternal).toHaveBeenCalledWith('https://example.com');
+
+    expect(await handler(IPC.pluginDebugOpenWindow)({ sender: foreignSender }, { pluginId: 'demo' })).toEqual({
+      opened: false,
+    });
+    expect(await handler(IPC.pluginDebugOpenWindow)({ sender: debugSender }, { pluginId: '   ' })).toEqual({
+      opened: false,
+    });
+
+    debugSender.emit('destroyed');
+    expect(await handler(IPC.pluginDebugToggleDevTools)({ sender: debugSender })).toEqual({
+      opened: false,
+    });
+  });
+});

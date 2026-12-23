@@ -11,6 +11,11 @@ import { resolveUpgradeRegion } from '@moonshot-ai/app-core/lib';
 import type { AttachmentEntry } from '../../editor/features/attachment';
 import { hostsStore } from '../stores/hosts';
 import { uiPreferencesStore } from '../stores/uiPreferences';
+import {
+  requestPluginDetailsFocus,
+  requestPluginsInstalledListFocus,
+} from './plugins/pluginDetailsFocus';
+import { getStandaloneMainViewRoute } from '../client/sessionRoute';
 
 export type PendingWorkspaceSubmit = {
   prompt: PromptEnvelope;
@@ -150,6 +155,26 @@ export function openHostSettings(hostId?: string, options?: { addIfEmpty?: boole
   } else {
     showSettings.value = true;
   }
+}
+
+function openExtensionsPage(): void {
+  dialogOpenSeq += 1;
+  showSettings.value = false;
+  showMobileSettings.value = false;
+  settingsHighlightKey.value = undefined;
+  settingsInitialTab.value = undefined;
+  getStandaloneMainViewRoute()?.open('extensions');
+}
+
+export function openPluginSettings(pluginId?: string): void {
+  if (pluginId) requestPluginDetailsFocus(pluginId);
+  else requestPluginsInstalledListFocus();
+  openExtensionsPage();
+}
+
+export function openAllPluginsManager(): void {
+  requestPluginsInstalledListFocus();
+  openExtensionsPage();
 }
 
 export function useAppDialogs(dialogDeps?: AppDialogsDeps) {
@@ -313,6 +338,8 @@ export function useAppDialogs(dialogDeps?: AppDialogsDeps) {
     openProviderSettings,
     openArchivedSettings,
     openHostSettings,
+    openPluginSettings,
+    openAllPluginsManager,
     openAgentSettings: () => openAgentSettings(isMobile.value),
     dropPendingWorkspaceSubmit,
     completeWorkspaceCreation,

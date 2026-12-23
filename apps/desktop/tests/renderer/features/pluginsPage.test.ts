@@ -10,11 +10,14 @@ import type {
   AppPluginSummary,
 } from '@moonshot-ai/app-core/api';
 import {
+  requestPluginDetailsFocus,
+  requestPluginsInstalledListFocus,
   usePlugins,
   useSkills,
   useMcpAuthorization,
   type McpAuthorizationViewState,
   type PluginsShelfState,
+  type PluginCustomMarketplaceGroup,
   type PluginViewModel,
 } from '../../../src/renderer/client/composables';
 import { onToast } from '../../../src/renderer/client/client';
@@ -123,6 +126,7 @@ let app: App | null = null;
 let host: HTMLDivElement;
 let plugins: ReturnType<typeof usePlugins>;
 let rowData: PluginViewModel[];
+let customGroupData: PluginCustomMarketplaceGroup[];
 const membershipState = reactive({ signedIn: true, hasCodeMembership: true });
 
 function entry(
@@ -227,6 +231,7 @@ function makePlugins(rows: PluginViewModel[]): ReturnType<typeof usePlugins> {
   const installedRows = computed(() =>
     allRows.value.filter((item) => item.installedPlugin !== undefined),
   );
+  const customGroups = customGroupData;
   const installedGroup = (item: PluginViewModel): 'custom' | 'managed' | 'marketplace' => {
     if (item.installedPlugin?.managed === true) return 'managed';
     const origin = item.installedPlugin?.origin;
@@ -240,6 +245,8 @@ function makePlugins(rows: PluginViewModel[]): ReturnType<typeof usePlugins> {
     officialRows: computed(() => marketplaceRows.value.filter((item) => item.official)),
     curatedRows: computed(() => marketplaceRows.value.filter((item) => !item.official)),
     capabilityRows: computed(() => marketplaceRows.value.filter((item) => item.capabilityRequired)),
+    customMarketplaceGroups: computed(() => customGroups),
+    customMarketplaceRows: computed(() => customGroups.flatMap((group) => group.rows)),
     installedRows,
     installedGroups: computed(() => ({
       custom: installedRows.value.filter((item) => installedGroup(item) === 'custom'),
@@ -291,6 +298,7 @@ beforeEach(() => {
   host = document.createElement('div');
   document.body.append(host);
   rowData = reactive<PluginViewModel[]>([]);
+  customGroupData = reactive<PluginCustomMarketplaceGroup[]>([]);
   fakes.isMacosDesktop = false;
   membershipState.signedIn = true;
   membershipState.hasCodeMembership = true;
@@ -447,6 +455,95 @@ describe('ExtensionsView', () => {
     expect(host.querySelector('.plugin-details__tagline')?.textContent?.trim()).toBe('Organization standards');
     const detailsToggle = host.querySelector<HTMLButtonElement>('.plugin-details .plugin-actions [role="switch"]');
     expect(detailsToggle?.disabled).toBe(true);
+  });
+
+  it('adds marketplace category pills for plugin-provided marketplaces and filters by source', async () => {
+    rowData.push(
+      row('vercel', { catalogEntry: entry('vercel', 'Vercel'), displayName: 'Vercel' }),
+      row('superpowers', {
+        catalogEntry: entry('superpowers', 'Superpowers', { tier: 'curated' }),
+        displayName: 'Superpowers',
+        official: false,
+      }),
+    );
+    await mountPanel();
+    expect(host.querySelector('.ext-subbar')).toBeNull();
+    app?.unmount();
+
+    customGroupData.push(
+      {
+        key: 'custom:acme-catalog:acme-internal',
+        id: 'acme-internal',
+        pluginId: 'acme-catalog',
+        title: 'Acme Internal',
+        rows: [
+          row('acme-notes', {
+            installId: 'custom:acme-catalog:acme-internal:acme-notes',
+            displayName: 'Acme Notes',
+            official: false,
+            customMarketplaceId: 'acme-internal',
+            customMarketplaceTitle: 'Acme Internal',
+            customInstallSource: 'https://plugins.example.com/acme-notes-1.2.0.zip',
+            customVersion: '1.2.0',
+          }),
+        ],
+      },
+      {
+        key: 'custom:acme-catalog:acme-down',
+        id: 'acme-down',
+        pluginId: 'acme-catalog',
+        title: 'Acme Down',
+        error: 'HTTP 503',
+        rows: [],
+      },
+    );
+    await mountPanel();
+    const pills = [...host.querySelectorAll<HTMLButtonElement>('.ext-subbar .ext-kind-tab')];
+    expect(pills.map((pill) => pill.textContent?.trim())).toEqual([
+      'All',
+      'Acme Internal',
+      'Acme Down',
+      'Official',
+      'Curated',
+    ]);
+    expect(pills[0]?.getAttribute('aria-selected')).toBe('true');
+    const visibleSectionTitles = [...host.querySelectorAll<HTMLElement>('.pp-section')]
+      .filter((section) => section.style.display !== 'none')
+      .map((section) => section.querySelector('.ext-group-title')?.textContent?.trim());
+    expect(visibleSectionTitles).toEqual([
+      'Acme Internal',
+      'Official',
+      'Curated',
+    ]);
+    expect(host.querySelectorAll('.ext-item')).toHaveLength(3);
+
+    pills[1]!.click();
+    await settle();
+    expect([...host.querySelectorAll('.ext-item')].map((item) => item.textContent)).toEqual([
+      expect.stringContaining('Acme Notes'),
+    ]);
+
+    pills[2]!.click();
+    await settle();
+    expect(host.querySelectorAll('.ext-item')).toHaveLength(0);
+    expect(host.querySelector('.ui-empty__title')?.textContent).toBe('This marketplace source is unreachable');
+    expect(host.querySelector('.ui-empty__hint')?.textContent).toBe('HTTP 503');
+
+    pills[3]!.click();
+    await settle();
+    expect([...host.querySelectorAll('.ext-item')].map((item) => item.textContent)).toEqual([
+      expect.stringContaining('Vercel'),
+    ]);
+
+    pills[0]!.click();
+    await settle();
+    const search = host.querySelector<HTMLInputElement>('.ext-search input')!;
+    await setInput(search, 'acme');
+    await settle();
+    expect(host.querySelector('.ext-search__suggestion-title')?.textContent).toBe('Acme Notes');
+    await submitSearch(search, 'acme');
+    await settle();
+    expect(host.querySelector('.plugin-details__name')?.textContent).toBe('Acme Notes');
   });
 
   it('shows marketplace suggestions first and filters rows on Enter', async () => {
@@ -3824,6 +3921,27 @@ describe('ExtensionsView', () => {
     const items = [...host.querySelectorAll<HTMLElement>('.plugin-details .plugin-actions__menu .ui-menu-item')]
       .map((item) => item.textContent?.trim());
     expect(items).toEqual(['卸载插件']);
+  });
+
+  it('focuses a specific plugin details view and returns to the installed plugins list on requestPluginsInstalledListFocus', async () => {
+    rowData.push(
+      row('usage-board', {
+        installedPlugin: installed('usage-board', 'custom'),
+        displayName: 'Usage Board',
+      }),
+    );
+    await mountPanel();
+
+    requestPluginDetailsFocus('usage-board');
+    await settle();
+    expect(host.querySelector('.plugin-details')).not.toBeNull();
+    expect(host.querySelector('.plugin-details__name')?.textContent).toBe('Usage Board');
+
+    requestPluginsInstalledListFocus();
+    await settle();
+    expect(host.querySelector('.plugin-details')).toBeNull();
+    expect(host.querySelector('.ext-page-tab.is-active')?.textContent?.trim()).toBe('Installed');
+    expect(host.textContent).toContain('Usage Board');
   });
 
 });
