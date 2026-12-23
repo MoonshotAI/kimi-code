@@ -7,7 +7,7 @@ vi.mock('@moonshot-ai/app-client/client', () => ({ useKimiWebClient: () => clien
 
 import type { AppSession } from '@moonshot-ai/app-core/api';
 import SessionAdminTable from '../src/admin/SessionAdminTable.vue';
-import { cleanup, getByRole, msg, render, screen, settle } from './helpers/dom';
+import { cleanup, getByRole, msg, press, queryByRole, render, screen, settle, typeInto } from './helpers/dom';
 
 const session = (id: string, archived = false): AppSession =>
   ({
@@ -38,6 +38,8 @@ function makeClient() {
     selectSession: vi.fn(async () => {}),
     forkSession: vi.fn(async () => {}),
     exportSession: vi.fn(async () => {}),
+    renameSession: vi.fn(async () => {}),
+    refreshSessionAdminSessions: vi.fn(async () => {}),
   };
 }
 
@@ -137,5 +139,45 @@ describe('right-clicking several selected sessions', () => {
     await rightClick('open-2');
     await choose('admin.markDone');
     expect(archiveSessions).toHaveBeenCalledExactlyOnceWith(['open-2']);
+  });
+});
+
+describe('renaming a session in the session list', () => {
+  const nameField = (): HTMLInputElement | null => queryByRole(document.body, 'textbox') as HTMLInputElement | null;
+  const startRenaming = async (id: string, title: string): Promise<HTMLInputElement> => {
+    await openMore(id);
+    await choose('admin.rename');
+    const field = nameField();
+    if (field === null) throw new Error('The name field did not open');
+    expect(field.value).toBe(`Title of ${id}`);
+    typeInto(field, title);
+    return field;
+  };
+
+  it('puts the cursor in the name field with the current name selected', async () => {
+    await openMore('open-2');
+    await choose('admin.rename');
+    const field = nameField();
+    expect(document.activeElement).toBe(field);
+    expect(field?.value.slice(field.selectionStart ?? 0, field.selectionEnd ?? 0)).toBe('Title of open-2');
+  });
+
+  it('saves the trimmed name for that session on Enter and refreshes the list', async () => {
+    press(await startRenaming('open-2', '  Release notes '), 'Enter');
+    await settle();
+    expect(fake.renameSession).toHaveBeenCalledExactlyOnceWith('open-2', 'Release notes');
+    expect(fake.refreshSessionAdminSessions).toHaveBeenCalledTimes(1);
+    expect(nameField()).toBeNull();
+  });
+
+  it.each([
+    ['Escape is pressed', 'Release notes', 'Escape'],
+    ['the name is empty', '   ', 'Enter'],
+    ['the name is unchanged', 'Title of open-2', 'Enter'],
+  ])('keeps the old name when %s', async (_case, title, key) => {
+    press(await startRenaming('open-2', title), key);
+    await settle();
+    expect(nameField()).toBeNull();
+    expect(fake.renameSession).not.toHaveBeenCalled();
   });
 });

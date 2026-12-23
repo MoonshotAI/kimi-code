@@ -80,14 +80,15 @@ function togglePageSelection(): void {
 
 const renamingId = ref<string | null>(null);
 const renameValue = ref('');
-const renameInputRef = ref<HTMLInputElement | null>(null);
+const renameInputRefs = ref<HTMLInputElement[]>([]);
 
 function startRename(s: AppSession): void {
   renamingId.value = s.id;
   renameValue.value = titleOf(s);
   void nextTick(() => {
-    renameInputRef.value?.focus();
-    renameInputRef.value?.select();
+    const [input] = renameInputRefs.value;
+    input?.focus();
+    input?.select();
   });
 }
 
@@ -262,7 +263,7 @@ function onMenuAction(action: SessionAdminMenuAction): void {  if (menuMode.valu
           <td>
             <input
               v-if="renamingId === s.id"
-              ref="renameInputRef"
+              ref="renameInputRefs"
               v-model="renameValue"
               class="sa-rename"
               type="text"

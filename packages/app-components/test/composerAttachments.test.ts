@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const client = vi.hoisted(() => ({
   session: 0,
+  notify: vi.fn(),
   uploadImage: vi.fn<(file: Blob, name?: string) => Promise<{ fileId: string; mediaType: string } | null>>(),
 }));
 
@@ -39,7 +40,7 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
       acceptPromptPrediction: vi.fn(() => null),
       handlePromptPredictionInput: vi.fn(),
       handlePromptPredictionSubmit: vi.fn(),
-      notify: vi.fn(),
+      notify: client.notify,
       toggleGoalMode: vi.fn(),
       togglePlanMode: vi.fn(),
       toggleSwarmMode: vi.fn(),
@@ -55,7 +56,7 @@ import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
 import { createFakeKimiWebApi, showOnlyWorkspace } from '@moonshot-ai/app-client/testing';
 import type { TurnAttachment } from '@moonshot-ai/app-core/client/types';
 import Composer, { type ComposerSubmitPayload } from '../src/composer/Composer.vue';
-import { cleanup, press, render, settle } from './helpers/dom';
+import { cleanup, msg, press, render, settle } from './helpers/dom';
 
 const onSubmit = vi.fn<(payload: ComposerSubmitPayload) => void>();
 let composer: InstanceType<typeof Composer>;
@@ -77,8 +78,8 @@ const recall = async (text: string, attachments: TurnAttachment[]): Promise<void
 const sentFiles = (): (string | undefined)[] | undefined =>
   onSubmit.mock.lastCall?.[0].attachments?.map((attachment) => attachment.fileId);
 
-function mount(): void {
-  showOnlyWorkspace('ws-1');
+function mount(workspace: Parameters<typeof showOnlyWorkspace>[1] = {}): void {
+  showOnlyWorkspace('ws-1', workspace);
   render(Composer, {
     onSubmit,
     ref: (value: unknown) => {
@@ -89,6 +90,7 @@ function mount(): void {
 
 beforeEach(() => {
   client.session += 1;
+  client.notify.mockReset();
   onSubmit.mockReset();
   client.uploadImage.mockReset().mockResolvedValue({ fileId: 'uploaded-again', mediaType: 'image/png' });
   const storage = new Map<string, string>();
@@ -180,11 +182,9 @@ describe('editing a message that had attachments', () => {
 });
 
 describe('dropping a folder on the message field', () => {
-  it('puts the folder into the message and sends its path', async () => {
-    const folder = new File([], 'shared-assets');
-    vi.stubGlobal('kimiDesktop', { getPathForFile: () => '/work/shared-assets' });
-    mount();
-    await settle();
+  const drop = async (path: string): Promise<void> => {
+    const folder = new File([], path.split('/').pop()!);
+    vi.stubGlobal('kimiDesktop', { getPathForFile: () => path });
     const event = new MouseEvent('drop', { bubbles: true, cancelable: true });
     Object.defineProperty(event, 'dataTransfer', {
       value: {
@@ -194,10 +194,25 @@ describe('dropping a folder on the message field', () => {
     });
     input().closest('.composer')!.dispatchEvent(event);
     await settle();
+  };
+
+  it('puts the folder into the message and sends its path', async () => {
+    mount();
+    await settle();
+    await drop('/work/shared-assets');
     expect(input().textContent).toContain('shared-assets');
 
     await send();
     expect(onSubmit).toHaveBeenCalledTimes(1);
     expect(onSubmit.mock.lastCall![0].text).toContain('/work/shared-assets');
+  });
+
+  it('warns instead of adding a local folder to a project on another host', async () => {
+    mount({ hostId: 'build-server' });
+    await settle();
+    await drop('/work/shared-assets');
+
+    expect(client.notify).toHaveBeenCalledExactlyOnceWith({ severity: 'warning', title: msg('composer.localFolderOnRemote') });
+    expect(input().textContent).not.toContain('shared-assets');
   });
 });
