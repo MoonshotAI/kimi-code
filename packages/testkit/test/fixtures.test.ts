@@ -417,6 +417,7 @@ describe('child process environment', () => {
   });
 
   it('runs the CLI from source unless the built bundle is asked for', () => {
+    onTestFinished(isolateProcessEnv({ set: { [CLI_BUILD_ENV]: undefined } }));
     expect(kimiCliBuild(undefined)).toBe('source');
     expect(kimiCliBuild('')).toBe('source');
     expect(kimiCliBuild('source')).toBe('source');
@@ -433,6 +434,7 @@ describe('child process environment', () => {
   });
 
   it('runs an installed CLI package from outside the repository when its entry is given', async () => {
+    onTestFinished(isolateProcessEnv({ set: { [CLI_BUILD_ENV]: undefined } }));
     const installed = await mkdtemp(join(tmpdir(), 'testkit-installed-cli-'));
     onTestFinished(() => rm(installed, { recursive: true, force: true }));
     const entry = join(installed, 'main.mjs');

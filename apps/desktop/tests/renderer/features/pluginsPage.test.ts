@@ -10,6 +10,7 @@ import type {
   AppPluginSummary,
 } from '../../../src/renderer/core/api';
 import {
+  requestMarketplaceFocus,
   requestPluginDetailsFocus,
   requestPluginsInstalledListFocus,
   usePlugins,
@@ -339,8 +340,12 @@ async function hoverTooltipText(target: Element | null): Promise<string | undefi
   return document.querySelector('.ui-tip__bubble')?.textContent ?? undefined;
 }
 
-async function mountPanel(locale: 'en' | 'zh' = 'en'): Promise<void> {
+async function mountPanel(
+  locale: 'en' | 'zh' = 'en',
+  setup: (shelf: ReturnType<typeof usePlugins>) => void = () => {},
+): Promise<void> {
   plugins = makePlugins(rowData);
+  setup(plugins);
   authorization = makeAuthorization();
   fakes.current = plugins;
   fakes.skills = makeSkills();
@@ -414,6 +419,36 @@ async function openAddPluginDialog(label = 'Add plugin'): Promise<void> {
 }
 
 describe('ExtensionsView', () => {
+  it('opens on the marketplace tab by default and switches to installed or marketplace on focus requests', async () => {
+    await mountPanel('en');
+    expect(host.querySelector('.ext-page-tab.is-active')?.textContent?.trim()).toBe('Marketplace');
+
+    requestPluginsInstalledListFocus();
+    await settle();
+    expect(host.querySelector('.ext-page-tab.is-active')?.textContent?.trim()).toBe('Installed');
+
+    requestMarketplaceFocus();
+    await settle();
+    expect(host.querySelector('.ext-page-tab.is-active')?.textContent?.trim()).toBe('Marketplace');
+  });
+
+  it('opens a plugin detail once the marketplace finishes loading', async () => {
+    requestPluginDetailsFocus('cloudbase');
+    await mountPanel('en', (shelf) => {
+      shelf.state.loaded = false;
+      shelf.state.loading = false;
+      (shelf.state as { catalogLoaded: boolean }).catalogLoaded = false;
+    });
+    expect(host.querySelector('.plugin-details')).toBeNull();
+
+    rowData.push(row('cloudbase', { catalogEntry: entry('cloudbase', 'CloudBase'), displayName: 'CloudBase' }));
+    plugins.state.loaded = true;
+    await settle();
+
+    expect(host.querySelector('.plugin-details')).not.toBeNull();
+    expect(host.querySelector('.plugin-details__name')?.textContent).toBe('CloudBase');
+  });
+
   it('renders managed plugins as read-only in the installed list and details', async () => {
     rowData.push(
       row('acme-org', {
