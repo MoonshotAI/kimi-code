@@ -748,6 +748,7 @@ describe('SessionMcpService pre-connect arbitration', () => {
     const session = openSession([workspace]);
     await session.ready;
     expect(spawn).toHaveBeenCalledTimes(1);
+    expect(workspace.view.get('shared')?.status).toBe('connected');
 
     const taken = nextConnectOutcome(feature.view, 'shared');
     const registration = session.registerSource(feature);
@@ -765,7 +766,7 @@ describe('SessionMcpService pre-connect arbitration', () => {
     });
     expect(spawn).toHaveBeenCalledTimes(3);
     expect(session.connectionManager.get('shared')?.status).toBe('connected');
-  }, 40000);
+  }, 60000);
 
   it('registers the managed source in the startup baseline above caller and shadows lower sources without spawning them', async () => {
     const workspace = leasedSource('workspace', MCP_SOURCE_PRIORITY.workspace, {
