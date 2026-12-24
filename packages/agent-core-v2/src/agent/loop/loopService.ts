@@ -1011,6 +1011,10 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     return this.prompts.snapshot(id);
   }
 
+  hasRestoredPrompt(id: string): boolean {
+    return this.journal.hasRestoredPrompt(id);
+  }
+
   notify(input: LoopNotifyMessage): LoopSubmitResult;
   notify(note?: LoopNotify): LoopNotifyHandle;
   notify(note: LoopNotify | LoopNotifyMessage = {}): LoopSubmitResult | LoopNotifyHandle {

@@ -130,6 +130,8 @@ function toWireThreadCounts(counts: CoreProjectThreadCounts): ProjectThreadCount
     idle: counts.idle,
     done: counts.done,
     failed: counts.failed,
+    stopped: counts.stopped,
+    interrupted: counts.interrupted,
   };
 }
 
@@ -331,6 +333,7 @@ export function toWireMessageReport(
     reason: report.reason,
     step_index: report.stepIndex,
     step_count: report.stepCount,
+    turn_number: report.turnNumber,
     branch: report.branch,
   };
 }

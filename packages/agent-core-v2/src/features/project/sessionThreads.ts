@@ -84,7 +84,8 @@ export interface ISessionThreadsService {
     status: ProjectThreadStatus,
     opts?: { readonly statusNote?: string | null; readonly lastSummary?: string },
   ): Promise<void>;
-  hasThread(threadId: string): boolean;
+  /** The thread that an agent works for: the thread itself, or the one whose helper it is. */
+  threadIdOf(agentId: string): string | undefined;
   getSync(threadId: string): ProjectThreadRecord | undefined;
 
   /** Messages between the coordinator and its threads that no turn has picked up yet. */

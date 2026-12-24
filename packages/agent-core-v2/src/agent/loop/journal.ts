@@ -49,6 +49,8 @@ export interface LoopJournalSnapshot {
   readonly input: LoopInput;
   readonly profile?: ProfileBindingSnapshot;
   readonly profileBound: boolean;
+  /** Every prompt in the records that was not undone, also those a compaction took out of the messages. */
+  readonly promptIds: ReadonlySet<string>;
 }
 
 export interface LoopJournalCommitOptions {
@@ -153,8 +155,12 @@ export function restoreLoopJournal(records: readonly WireRecord[]): LoopJournalS
   let profileBound = false;
   let settledTools: readonly ToolDescription[] | undefined;
   let requestingStep: LoopRecordedEvent | undefined;
+  const promptIds = new Set<string>();
   for (const record of contextRecords) {
     switch (record.type) {
+      case 'turn.prompt':
+        if (typeof record['promptId'] === 'string') promptIds.add(record['promptId']);
+        break;
       case 'profile.bind':
         profile = reduceLoopProfileBind(profile, record as never);
         profileBound = true;
@@ -175,6 +181,7 @@ export function restoreLoopJournal(records: readonly WireRecord[]): LoopJournalS
       }
       case 'context.append_message':
         context = foldAppendMessage(context, record['message'] as ContextMessage, true);
+        addPromptId(promptIds, record['message'] as ContextMessage);
         break;
       case 'context.append_loop_event': {
         const event = record['event'] as LoopRecordedEvent;
@@ -201,6 +208,7 @@ export function restoreLoopJournal(records: readonly WireRecord[]): LoopJournalS
   return {
     profile,
     profileBound,
+    promptIds,
     input: {
       profile: systemPrompt === undefined && tools === undefined
         ? undefined
@@ -215,6 +223,10 @@ export function restoreLoopJournal(records: readonly WireRecord[]): LoopJournalS
       nextTurnId: clock.nextTurnId,
     },
   };
+}
+
+function addPromptId(promptIds: Set<string>, { role, id, origin }: ContextMessage): void {
+  if (role === 'user' && id !== undefined && origin?.kind !== 'injection') promptIds.add(id);
 }
 
 function stepKey(turnId: number, step: number): string {
@@ -285,6 +297,7 @@ export class LoopJournal implements IDisposable {
   private turn: PendingTurn | undefined;
   private requestingStep: { readonly turnId: number; readonly step: number } | undefined;
   private settledToolsJson: string | undefined;
+  private restoredPromptIds: ReadonlySet<string> = new Set();
 
   constructor(
     private readonly wire: IWireService,
@@ -545,7 +558,12 @@ export class LoopJournal implements IDisposable {
     const snapshot = restoreLoopJournal(this.wire.readLoopChain().map(({ record }) => record));
     const tools = snapshot.input.profile?.tools;
     this.settledToolsJson = tools === undefined ? undefined : JSON.stringify(tools);
+    this.restoredPromptIds = snapshot.promptIds;
     return snapshot;
+  }
+
+  hasRestoredPrompt(promptId: string): boolean {
+    return this.restoredPromptIds.has(promptId);
   }
 
   settled(): Promise<void> {

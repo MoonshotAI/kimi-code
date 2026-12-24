@@ -118,6 +118,8 @@ export const projectThreadCountsSchema = z.object({
   idle: z.number().int().nonnegative(),
   done: z.number().int().nonnegative(),
   failed: z.number().int().nonnegative(),
+  stopped: z.number().int().nonnegative(),
+  interrupted: z.number().int().nonnegative(),
 });
 export type ProjectThreadCounts = z.infer<typeof projectThreadCountsSchema>;
 
@@ -614,6 +616,7 @@ export const projectMessageReportSchema = z.object({
   reason: z.string().optional(),
   step_index: z.number().int().nonnegative().optional(),
   step_count: z.number().int().nonnegative().optional(),
+  turn_number: z.number().int().nonnegative().optional(),
   branch: z.string().optional(),
 });
 export type ProjectMessageReport = z.infer<typeof projectMessageReportSchema>;

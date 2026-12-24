@@ -265,6 +265,8 @@ export interface ThreadTurnEnd {
   readonly by?: 'user' | 'coordinator' | 'app';
   readonly stepIndex?: number;
   readonly stepCount?: number;
+  /** The number of the turn in the thread's transcript. */
+  readonly turnNumber?: number;
   readonly at: number;
 }
 
@@ -308,6 +310,8 @@ export interface ProjectThreadCounts {
   readonly idle: number;
   readonly done: number;
   readonly failed: number;
+  readonly stopped: number;
+  readonly interrupted: number;
 }
 
 export interface ProjectUsage {
@@ -375,6 +379,7 @@ export interface ProjectMessageReport {
   readonly reason?: string;
   readonly stepIndex?: number;
   readonly stepCount?: number;
+  readonly turnNumber?: number;
   readonly branch?: string;
 }
 

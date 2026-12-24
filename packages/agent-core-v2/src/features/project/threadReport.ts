@@ -36,6 +36,7 @@ export function threadReportOf(thread: ProjectThreadRecord, turn: ThreadTurnEnd)
     ...(turn.reason === undefined ? {} : { reason: turn.reason }),
     ...(turn.stepIndex === undefined ? {} : { stepIndex: turn.stepIndex }),
     ...(turn.stepCount === undefined ? {} : { stepCount: turn.stepCount }),
+    ...(turn.turnNumber === undefined ? {} : { turnNumber: turn.turnNumber }),
     ...(branch === undefined ? {} : { branch }),
   };
 }
@@ -56,7 +57,7 @@ export function formatThreadTurnReport(
     result = `It could not finish${step}${reason}`;
     lines.push(result);
     if (thread.waitReason?.kind === 'usage_limit') {
-      lines.push('It reached a usage limit and waits. The user can start it again once the limit resets.');
+      lines.push('It reached a usage limit and waits. It goes on when the user starts it again or sends it a message, or when you message it after the limit has reset.');
     }
   } else if (turn.outcome === 'stopped') {
     result = `It was stopped${turn.by === 'user' ? ' by the user' : ''}${step}${reason}`;

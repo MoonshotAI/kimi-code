@@ -1,8 +1,10 @@
 import type { ProjectThreadRecord, ProjectWorktreeMode, ThreadWaitReason } from './projectTypes';
+import { shorten } from './threadOverview';
 
 export interface CoordinatorState {
   readonly mode: ProjectWorktreeMode;
   readonly canUseWorktrees: boolean;
+  readonly continuesAfterLimit?: boolean;
   readonly threads: readonly ProjectThreadRecord[];
   readonly readyToMerge: readonly string[];
 }
@@ -25,7 +27,7 @@ export function formatCoordinatorState(state: CoordinatorState): string {
       (thread.status === 'working' || thread.status === 'waiting_on_you'),
   );
   const unfinished = threads.flatMap((thread) => {
-    const text = unfinishedText(thread);
+    const text = unfinishedText(thread, state.continuesAfterLimit === true);
     return text === undefined ? [] : [`- ${nameOf(thread)}: ${text}`];
   });
   const mainFolderNames = inMainFolder.map(
@@ -85,7 +87,7 @@ export function formatThreadState(
   return lines.join('\n');
 }
 
-function unfinishedText(thread: ProjectThreadRecord): string | undefined {
+function unfinishedText(thread: ProjectThreadRecord, continuesAfterLimit: boolean): string | undefined {
   const reason = thread.lastTurn?.reason;
   switch (thread.status) {
     case 'failed':
@@ -97,6 +99,9 @@ function unfinishedText(thread: ProjectThreadRecord): string | undefined {
     case 'interrupted':
       return 'interrupted when the app closed';
     case 'queued':
+      if (thread.waitReason?.kind === 'usage_limit' && !continuesAfterLimit) {
+        return 'reached a usage limit and does not go on by itself';
+      }
       return `waits ${waitText(thread.waitReason)}`;
     case 'working':
     case 'waiting_on_you':
@@ -118,7 +123,7 @@ function newest(entries: readonly string[], prefix = ''): readonly string[] {
 
 function reasonText(reason: string | undefined): string {
   if (reason === undefined) return '';
-  return ` (${reason.length > MAX_REASON_CHARS ? `${reason.slice(0, MAX_REASON_CHARS - 1)}…` : reason})`;
+  return ` (${shorten(reason, MAX_REASON_CHARS)})`;
 }
 
 function waitText(reason: ThreadWaitReason | undefined): string {

@@ -152,7 +152,7 @@ describe('what agents of a project are told and can do with roles', () => {
       - Title e (e): stopped by the user
       - Title f (f): interrupted when the app closed
       - Title g (g): waits for a free place, because the limit of threads at once is reached
-      - Title h (h): waits until the usage limit resets at 1970-01-01T00:00:00.000Z
+      - Title h (h): reached a usage limit and does not go on by itself
       1 thread is ready to merge: Import. Merging is up to the user.
       </project_state>"
     `);

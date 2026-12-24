@@ -48,7 +48,7 @@ export function projectThread(patch: Partial<ProjectThreadRecord> & Pick<Project
   return { title: patch.id, brief: 'Do it.', status: 'idle', createdAt: AT, updatedAt: AT, ...patch };
 }
 
-export const NO_COUNTS: ProjectThreadCounts = { waitingOnYou: 0, working: 0, queued: 0, idle: 0, done: 0, failed: 0 };
+export const NO_COUNTS: ProjectThreadCounts = { waitingOnYou: 0, working: 0, queued: 0, idle: 0, done: 0, failed: 0, stopped: 0, interrupted: 0 };
 
 export class FakeProjectStore {
   metas: KimiProjectMeta[] = [];

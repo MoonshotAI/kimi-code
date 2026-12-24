@@ -263,7 +263,8 @@ describe('usage limits', () => {
     await until('the limit is hit', () => engine.thread(id).waitReason?.kind === 'usage_limit');
     expect(engine.thread(id)).toMatchObject({ status: 'queued', lastTurn: { outcome: 'failed' } });
     expect(engine.thread(id).waitReason).toEqual({ kind: 'usage_limit' });
-    expect(await engine.prompt(id, 'hello?')).toMatchObject({ acceptedAs: 'queue' });
+    await engine.messaging.sendMessage({ fromAgentId: MAIN_AGENT_ID, to: id, summary: 'Hello', content: 'hello?' });
+    expect(engine.thread(id)).toMatchObject({ status: 'queued', waitReason: { kind: 'usage_limit' } });
     await engine.restart();
     await until('the coordinator is live', () => engine.threads.getSync(id) !== undefined);
     expect(engine.thread(id)).toMatchObject({ status: 'queued', waitReason: { kind: 'usage_limit' } });
@@ -272,6 +273,45 @@ describe('usage limits', () => {
     model.hold('back').release();
     await engine.untilStatus(id, 'idle');
     expect(engine.lane('Alpha').requests().at(-1)?.rawBody).toContain('hello?');
+    await allSettled(engine);
+  });
+
+  test('a message of the user makes the thread try at once; if the limit still holds it waits again', async ({ open, model }) => {
+    const engine = await open(oneAttempt);
+    const lane = engine.lane('Alpha');
+    lane.script(httpError(429, { ...quota, retryAfterSeconds: 3600 }), httpError(429, { ...quota, retryAfterSeconds: 3600 }), say('Finished.'));
+    model.lane('main').unscripted({ reply: say('Noted.') });
+    const { id } = await engine.create('Alpha');
+    await until('the limit is hit', () => engine.thread(id).waitReason?.kind === 'usage_limit');
+    await engine.prompt(id, 'try now');
+    await until('the second try fails', () => lane.requests().length === 2 && engine.thread(id).waitReason?.kind === 'usage_limit');
+    await allSettled(engine);
+    expect(engine.thread(id).status).toBe('queued');
+    expect(lane.requests()).toHaveLength(2);
+    await engine.threads.retry(id);
+    await engine.untilStatus(id, 'idle');
+    expect(lane.requests()).toHaveLength(3);
+    expect(lane.requests()[2]!.rawBody.split('try now')).toHaveLength(2);
+    await allSettled(engine);
+  });
+
+  test('a message of the coordinator starts the thread only after the reset', async ({ open, model }) => {
+    const engine = await open(oneAttempt);
+    const lane = engine.lane('Alpha');
+    lane.script(httpError(429, { ...quota, retryAfterSeconds: 1 }), say('One.'), say('Two.'));
+    model.lane('main').unscripted({ reply: say('Noted.') });
+    const { id } = await engine.create('Alpha');
+    await until('the limit is hit', () => engine.thread(id).waitReason?.kind === 'usage_limit');
+    const { resumeAt } = engine.thread(id).waitReason as { resumeAt: number };
+    const tell = (content: string) => engine.messaging.sendMessage({ fromAgentId: MAIN_AGENT_ID, to: id, summary: content, content });
+    await tell('early');
+    expect(engine.thread(id).status).toBe('queued');
+    await until('the limit resets', () => Date.now() > resumeAt);
+    expect(lane.requests()).toHaveLength(1);
+    await tell('late');
+    await until('both messages ran', () => lane.requests().length === 3);
+    await engine.untilStatus(id, 'idle');
+    expect(lane.requests()[1]!.rawBody).toContain('early');
     await allSettled(engine);
   });
 

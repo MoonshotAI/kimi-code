@@ -1,0 +1,38 @@
+import type { ProjectThreadRecord, ProjectThreadStatus } from './projectTypes';
+
+/** What needs attention first comes first. */
+export const THREAD_STATUS_ORDER = [
+  'waiting_on_you',
+  'failed',
+  'interrupted',
+  'stopped',
+  'queued',
+  'working',
+  'idle',
+  'done',
+] as const satisfies readonly ProjectThreadStatus[];
+
+/** Newest first among equals; the time of the last change would move threads between two pages of a list. */
+export function sortByAttention(threads: readonly ProjectThreadRecord[]): readonly ProjectThreadRecord[] {
+  const rank = (thread: ProjectThreadRecord): number => THREAD_STATUS_ORDER.indexOf(thread.status);
+  return threads.toSorted((a, b) => rank(a) - rank(b) || b.createdAt - a.createdAt || a.id.localeCompare(b.id));
+}
+
+export function countByStatus(
+  threads: readonly ProjectThreadRecord[],
+): Partial<Record<ProjectThreadStatus, number>> {
+  return Object.fromEntries(
+    THREAD_STATUS_ORDER.flatMap((status) => {
+      const count = threads.filter((thread) => thread.status === status).length;
+      return count === 0 ? [] : [[status, count]];
+    }),
+  );
+}
+
+export function mayBeChangingFiles(thread: ProjectThreadRecord): boolean {
+  return thread.readOnly !== true && (thread.status === 'working' || thread.status === 'waiting_on_you');
+}
+
+export function shorten(text: string, maxChars: number): string {
+  return text.length > maxChars ? `${text.slice(0, maxChars - 1).trimEnd()}…` : text;
+}

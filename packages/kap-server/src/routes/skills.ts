@@ -449,6 +449,11 @@ export async function runSkillActivation(
   const activateOnce = async (): Promise<unknown> => {
     const resolved = await resolveActivatedSession(core, session_id, context.requestId);
     if ('envelope' in resolved) throw new Error2(ErrorCodes.SESSION_NOT_FOUND, resolved.envelope.msg);
+    const { prompt_id } = body;
+    if (prompt_id !== undefined) {
+      const loop = (await ensureMainAgentHandle(resolved.handle)).accessor.get(IAgentLoopService);
+      if (loop.hasRestoredPrompt(prompt_id)) return { activated: true, skill_name: skillId, prompt_id };
+    }
 
     let preparedMedia: PromptMediaPreparation | undefined;
     try {
