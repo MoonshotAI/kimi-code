@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import { join } from 'node:path';
@@ -24,6 +24,13 @@ import { IWireService } from '#/wire/wire';
 import { SessionLockService } from '#/persistence/backends/node-fs/sessionLockService';
 import type { ILogService } from '#/_base/log/log';
 import type { ISessionScopeHandle } from '#/_base/di/scope';
+
+vi.mock('node:child_process', async (importOriginal) => {
+  const original = await importOriginal<typeof import('node:child_process')>();
+  return { ...original, execFileSync: vi.fn(original.execFileSync) };
+});
+
+const { execFileSync: originalExecFileSync } = await vi.importActual<typeof import('node:child_process')>('node:child_process');
 
 const SID = 'session-takeover-test';
 
@@ -938,6 +945,43 @@ describe('SessionTakeoverService', () => {
       expect(b.locks.held(SID)).toBe(true);
     } finally {
       signalChild('SIGKILL');
+    }
+  }, 15_000);
+
+  it('stops a leftover command on Windows with the taskkill of the system', async () => {
+    const home = tempHome();
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000);'], { stdio: 'ignore' });
+    const pid = child.pid!;
+    const exited = new Promise((resolve) => { child.once('exit', resolve); });
+    const platform = process.platform;
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    vi.stubEnv('SystemRoot', 'C:\\Windows');
+    const started: unknown[][] = [];
+    vi.mocked(execFileSync).mockImplementation(((program: string, args: string[], options: object) => {
+      if (!program.includes('taskkill')) return originalExecFileSync(program, args, options);
+      started.push([program, args]);
+      child.kill('SIGKILL');
+      return '';
+    }) as typeof execFileSync);
+    try {
+      const spec: FakeSessionSpec = {
+        stopSetsTerminal: false,
+        tasks: [{ taskId: 'leftover', kind: 'process', description: 'leftover', status: 'running', startedAt: Date.now(), pid }],
+      };
+      const a = createInstance(home, 'kimi_code_desktop', new Map([[SID, makeLiveWithLockRef(SID, spec, home)]]));
+      a.locks.hold(SID);
+      const b = createInstance(home, 'kimi_code_cli', new Map());
+
+      await expect(b.service.takeover(SID, { mode: 'kill_background' })).resolves.toEqual({ status: 'accepted', sessionId: SID });
+      expect(started).toEqual([
+        ['C:\\Windows\\System32\\taskkill.exe', ['/T', '/F', '/PID', String(pid)]],
+      ]);
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform });
+      vi.unstubAllEnvs();
+      vi.mocked(execFileSync).mockImplementation(originalExecFileSync);
+      child.kill('SIGKILL');
+      await exited;
     }
   }, 15_000);
 });

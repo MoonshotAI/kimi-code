@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { join as nativeJoin } from 'node:path';
 
 import { create as createTar } from 'tar';
 import { ZipFile } from 'yazl';
@@ -264,6 +265,22 @@ describe('ensureFdPath probing and platform downloads', () => {
       'fd is not available',
     );
     expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+
+  it('runs the fd on PATH by its full path on Windows, so one in the project folder is not picked up', async () => {
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    vi.stubEnv('PATHEXT', '.EXE');
+    const tools = nativeJoin(fakeShare, 'tools');
+    const installed = nativeJoin(tools, 'fd.exe');
+    mkdirSync(tools);
+    writeFileSync(installed, '', { mode: 0o755 });
+    vi.stubEnv('PATH', tools);
+    const probe = probeWith((args) => (args[0] === join(fakeShare, 'bin', 'fd.exe') ? -1 : 0));
+
+    await expect(ensureFdPath(probe, { shareDir: fakeShare })).resolves.toEqual({ path: installed, source: 'system-path' });
+
+    vi.stubEnv('PATH', '');
+    await expect(ensureFdPath(probe, { shareDir: fakeShare })).rejects.toThrow('fd is not available');
   });
 
   it('uses resolveSystemCandidate absolute paths when provided', async () => {

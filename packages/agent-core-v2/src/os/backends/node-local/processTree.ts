@@ -1,5 +1,6 @@
 import { spawn as nodeSpawn, spawnSync, type SpawnSyncOptions } from 'node:child_process';
 
+import { windowsSystemProgram } from '#/environment/programPath';
 import type { ProcessTree, WindowsShell } from '#/os/interface/processTree';
 
 const isWindows: boolean = process.platform === 'win32';
@@ -177,7 +178,7 @@ export async function killProcessTree(tree: ProcessTree): Promise<void> {
   }
   const taskkillArgs = ['/T', '/F', '/PID', String(tree.pid)];
   if (tree.shell === undefined) {
-    await runBounded('taskkill', taskkillArgs);
+    await runBounded(windowsSystemProgram('taskkill.exe'), taskkillArgs);
     return;
   }
   let output = '';
@@ -186,9 +187,9 @@ export async function killProcessTree(tree: ProcessTree): Promise<void> {
   };
   const { args, env } = stopShellCommand(tree.shell, tree.pid);
   if ((await runBounded(tree.shell.path, args, onOutput, env)) !== 0) {
-    await runBounded('taskkill', taskkillArgs, onOutput);
+    await runBounded(windowsSystemProgram('taskkill.exe'), taskkillArgs, onOutput);
   }
-  await runBounded('powershell.exe', orphanSweepArgs(killedPidsFrom(output, tree), tree.startedAtMs));
+  await runBounded(windowsSystemProgram('WindowsPowerShell', 'v1.0', 'powershell.exe'), orphanSweepArgs(killedPidsFrom(output, tree), tree.startedAtMs));
 }
 
 export function killProcessTreeSync(tree: ProcessTree): void {
@@ -196,15 +197,15 @@ export function killProcessTreeSync(tree: ProcessTree): void {
     const taskkillArgs = ['/T', '/F', '/PID', String(tree.pid)];
     const options: SpawnSyncOptions = { windowsHide: true, timeout: TASKKILL_TIMEOUT_MS };
     if (tree.shell === undefined) {
-      spawnSync('taskkill', taskkillArgs, { ...options, stdio: 'ignore' });
+      spawnSync(windowsSystemProgram('taskkill.exe'), taskkillArgs, { ...options, stdio: 'ignore' });
       return;
     }
     const captured: SpawnSyncOptions = { ...options, stdio: ['ignore', 'pipe', 'ignore'] };
     const { args, env } = stopShellCommand(tree.shell, tree.pid);
     const stopped = spawnSync(tree.shell.path, args, { ...captured, env });
     let output = String(stopped.stdout ?? '');
-    if (stopped.status !== 0) output += String(spawnSync('taskkill', taskkillArgs, captured).stdout ?? '');
-    spawnSync('powershell.exe', orphanSweepArgs(killedPidsFrom(output, tree), tree.startedAtMs), {
+    if (stopped.status !== 0) output += String(spawnSync(windowsSystemProgram('taskkill.exe'), taskkillArgs, captured).stdout ?? '');
+    spawnSync(windowsSystemProgram('WindowsPowerShell', 'v1.0', 'powershell.exe'), orphanSweepArgs(killedPidsFrom(output, tree), tree.startedAtMs), {
       ...options,
       stdio: 'ignore',
     });
@@ -236,14 +237,14 @@ export async function killRecordedProcessTree(tree: ProcessTree): Promise<void> 
     return;
   }
   if (tree.shell === undefined) {
-    await runBounded('powershell.exe', recordedTaskkillArgs(tree));
+    await runBounded(windowsSystemProgram('WindowsPowerShell', 'v1.0', 'powershell.exe'), recordedTaskkillArgs(tree));
     return;
   }
   const { args, env } = stopShellCommand(tree.shell, undefined);
   if ((await runBounded(tree.shell.path, args, onOutput, env)) !== 0) {
-    await runBounded('powershell.exe', recordedTaskkillArgs(tree), onOutput);
+    await runBounded(windowsSystemProgram('WindowsPowerShell', 'v1.0', 'powershell.exe'), recordedTaskkillArgs(tree), onOutput);
   }
-  await runBounded('powershell.exe', orphanSweepArgs(killedPidsFrom(output, tree), tree.startedAtMs));
+  await runBounded(windowsSystemProgram('WindowsPowerShell', 'v1.0', 'powershell.exe'), orphanSweepArgs(killedPidsFrom(output, tree), tree.startedAtMs));
 }
 
 export function killRecordedProcessTreeSync(tree: ProcessTree): void {
@@ -259,14 +260,14 @@ export function killRecordedProcessTreeSync(tree: ProcessTree): void {
     return;
   }
   if (tree.shell === undefined) {
-    spawnSync('powershell.exe', recordedTaskkillArgs(tree), { ...options, stdio: 'ignore' });
+    spawnSync(windowsSystemProgram('WindowsPowerShell', 'v1.0', 'powershell.exe'), recordedTaskkillArgs(tree), { ...options, stdio: 'ignore' });
     return;
   }
   const { args, env } = stopShellCommand(tree.shell, undefined);
   const stopped = spawnSync(tree.shell.path, args, { ...captured, env });
   let output = String(stopped.stdout ?? '');
-  if (stopped.status !== 0) output += String(spawnSync('powershell.exe', recordedTaskkillArgs(tree), captured).stdout ?? '');
-  spawnSync('powershell.exe', orphanSweepArgs(killedPidsFrom(output, tree), tree.startedAtMs), {
+  if (stopped.status !== 0) output += String(spawnSync(windowsSystemProgram('WindowsPowerShell', 'v1.0', 'powershell.exe'), recordedTaskkillArgs(tree), captured).stdout ?? '');
+  spawnSync(windowsSystemProgram('WindowsPowerShell', 'v1.0', 'powershell.exe'), orphanSweepArgs(killedPidsFrom(output, tree), tree.startedAtMs), {
     ...options,
     stdio: 'ignore',
   });

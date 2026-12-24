@@ -238,11 +238,15 @@ describe('resolveWindowsBashEnv', () => {
           await writeFile(join(inactive, 'source-manifest.json'), '{}');
           await writeFile(join(inactive, 'usr', 'bin', 'msys-2.0.dll'), '');
           await symlink(join(scratch, '用户 one'), join(inactive, 'usr', 'share'), 'junction');
+          const leftover = join(cache, '.retired-' + 'b'.repeat(64));
+          await mkdir(join(leftover, 'usr', 'bin'), { recursive: true });
+          await writeFile(join(leftover, 'usr', 'bin', 'msys-2.0.dll'), '');
           const old = new Date(0);
           for (const dir of [inactive, win32.resolve(one.exe, '../../..'), win32.resolve(two.exe, '../../..')]) await utimes(dir, old, old);
           try {
             await pruneUnusedWindowsBashRuntimes({ ...host, packaged: true }, two.exe);
             expect(existsSync(inactive)).toBe(false);
+            expect(existsSync(leftover)).toBe(false);
             expect(await readFile(join(scratch, '用户 one', 'marker'), 'utf8')).toBe('one');
           } finally {
             vi.restoreAllMocks();

@@ -456,6 +456,19 @@ describe('filesStore resolveImageUrl', () => {
     expect(apiMock.readHostFileContent).toHaveBeenCalledWith('/Users/alice/My Cat.png');
   });
 
+  it('reads an image written with a Windows home path from the home directory', async () => {
+    initClientApi(createFakeKimiWebApi({
+      ...apiMock,
+      getFsHome: async () => ({ home: 'C:\\Users\\me', recentRoots: [] }),
+    } as unknown as KimiWebApi));
+    sessionsStore().setSessions([{ id: 's1', cwd: 'D:\\work' } as never]);
+    sessionsStore().setActiveSessionId('s1');
+    apiMock.readHostFileContent.mockResolvedValue({ isBinary: true, encoding: 'base64', mime: 'image/png', content: 'QUJD' });
+
+    expect(await resolveImageUrl('~\\Pictures\\cat.png')).toBe('data:image/png;base64,QUJD');
+    expect(apiMock.readHostFileContent).toHaveBeenCalledWith('C:\\Users\\me\\Pictures\\cat.png');
+  });
+
   it('keeps literal percent names and Windows file URLs intact when reading from the host', async () => {
     sessionsStore().setSessions([{ id: 's1', cwd: '/repo/app' } as never]);
     sessionsStore().setActiveSessionId('s1');
