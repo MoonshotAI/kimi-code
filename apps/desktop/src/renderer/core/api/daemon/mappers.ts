@@ -1140,6 +1140,7 @@ export function toAppCustomPluginMarketplace(
       version: entry.version,
       iconUrl: entry.icon_url,
       homepage: entry.homepage,
+      shareUrl: entry.share_url,
       sha256sum: entry.sha256sum,
       installSource: entry.install_source,
     })),

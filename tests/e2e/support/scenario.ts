@@ -649,6 +649,10 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
     promptCheck('send')(text);
   },
   followSessionLink: promptCheck('openSession'),
+  commentOnReply: (word, comment) => {
+    promptCheck('send')(word);
+    promptCheck('send')(comment);
+  },
   quoteReply: (word, text) => {
     promptCheck('send')(word);
     promptCheck('send')(text);
@@ -1415,7 +1419,7 @@ class ScenarioSession {
     if (verb === 'quoteReply' || verb === 'pasteSessionLink') this.conversation.lastPrompt = String(args[1]);
     if (verb === 'pasteWindowsImage') this.conversation.lastPrompt = String(args[0]);
     if (verb === 'mention' || verb === 'attach' || verb === 'pasteImage' || verb === 'sendTreeFile') this.conversation.lastPrompt = String(args[1]);
-    if (verb === 'undo') this.conversation.lastPrompt = undefined;
+    if (verb === 'undo' || verb === 'commentOnReply') this.conversation.lastPrompt = undefined;
     if (verb === 'renameListedSession') {
       this.conversation = this.conversations.find((conversation) => conversation.title === args[0]) ?? {};
       this.conversation.title = String(args[1]);
