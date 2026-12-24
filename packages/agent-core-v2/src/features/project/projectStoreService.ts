@@ -49,12 +49,15 @@ import {
   type ProjectOutputEntry,
   type ProjectPathAccessInspection,
   type ProjectRoleEntry,
+  type ProjectScriptAuthor,
+  type ProjectScriptChange,
   type ProjectSnapshot,
   type ProjectThreadCounts,
   type ProjectUsage,
   type RoleFieldChange,
   type WriteProjectRoleResult,
 } from './projectTypes';
+import type { ProjectScriptKind } from './projectWorktrees';
 
 const PROJECTS_DIR_NAME = 'projects';
 const PROJECT_META_FILE = 'project.json';
@@ -63,6 +66,11 @@ const MEMORY_DIR_NAME = 'memory';
 const FILES_DIR_NAME = 'files';
 const OUTPUTS_DIR_NAME = 'outputs';
 const ROLES_DIR_NAME = 'roles';
+const SETUP_SCRIPT_FILE = 'setup.sh';
+const CLEANUP_SCRIPT_FILE = 'cleanup.sh';
+const WORKTREES_FILE = 'worktrees.json';
+const APPROVALS_DIR_NAME = 'approvals';
+const SCRIPT_CHANGES_FILE = 'changed-by.json';
 const OUTPUT_FILE_ID_PREFIX = 'output:';
 const WATCH_DEBOUNCE_MS = 150;
 const PROJECT_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/;
@@ -155,6 +163,10 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
       filesDir: join(rootDir, FILES_DIR_NAME),
       outputsDir: join(rootDir, OUTPUTS_DIR_NAME),
       rolesDir: join(rootDir, ROLES_DIR_NAME),
+      setupScriptFile: join(rootDir, SETUP_SCRIPT_FILE),
+      cleanupScriptFile: join(rootDir, CLEANUP_SCRIPT_FILE),
+      worktreesFile: join(rootDir, WORKTREES_FILE),
+      approvalsDir: join(this.projectsDir, '..', APPROVALS_DIR_NAME, PROJECTS_DIR_NAME, projectId),
     };
   }
 
@@ -872,6 +884,32 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
     }
   }
 
+  async recordScriptChange(
+    projectId: string,
+    kind: ProjectScriptKind,
+    by: ProjectScriptAuthor | undefined,
+  ): Promise<void> {
+    await this.withProjectLock(projectId, async () => {
+      const file = join(this.pathsOf(projectId).approvalsDir, SCRIPT_CHANGES_FILE);
+      const { [kind]: _previous, ...others } = await readScriptChanges(file);
+      const next =
+        by === undefined
+          ? others
+          : { ...others, [kind]: { threadId: by.threadId, title: by.title, at: Date.now() } };
+      await atomicWriteText(file, `${JSON.stringify(next, null, 2)}\n`);
+    });
+  }
+
+  async scriptChangedBy(
+    projectId: string,
+  ): Promise<Partial<Record<ProjectScriptKind, ProjectScriptChange>>> {
+    return readScriptChanges(join(this.pathsOf(projectId).approvalsDir, SCRIPT_CHANGES_FILE));
+  }
+
+  notifyChange(projectId: string, areas: readonly ProjectChangeArea[]): void {
+    this.emitChange(projectId, areas);
+  }
+
   watchProject(projectId: string): IDisposable {
     assertValidProjectId(projectId);
     const existing = this.watchers.get(projectId);
@@ -889,6 +927,9 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
         paths.filesDir,
         paths.outputsDir,
         paths.rolesDir,
+        paths.setupScriptFile,
+        paths.cleanupScriptFile,
+        paths.worktreesFile,
       ],
       {
         recursive: true,
@@ -1243,6 +1284,9 @@ function classifyProjectChangePath(
   if (isSameOrInside(normalized, paths.filesDir)) return 'files';
   if (isSameOrInside(normalized, paths.outputsDir)) return 'outputs';
   if (isSameOrInside(normalized, paths.rolesDir)) return 'roles';
+  if (normalized === normalize(paths.setupScriptFile)) return 'scripts';
+  if (normalized === normalize(paths.cleanupScriptFile)) return 'scripts';
+  if (normalized === normalize(paths.worktreesFile)) return 'worktrees';
   return undefined;
 }
 
@@ -1419,6 +1463,29 @@ export function inferMimeType(fileName: string): string {
 
 function sha256(content: string): string {
   return createHash('sha256').update(content).digest('hex');
+}
+
+async function readScriptChanges(
+  file: string,
+): Promise<Partial<Record<ProjectScriptKind, ProjectScriptChange>>> {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(await readFile(file, 'utf8'));
+  } catch {
+    return {};
+  }
+  if (raw === null || typeof raw !== 'object') return {};
+  const changes: Partial<Record<ProjectScriptKind, ProjectScriptChange>> = {};
+  for (const kind of ['setup', 'cleanup'] as const) {
+    const entry = (raw as Record<string, Partial<ProjectScriptChange> | undefined>)[kind];
+    if (typeof entry?.threadId !== 'string' || typeof entry.title !== 'string') continue;
+    changes[kind] = {
+      threadId: entry.threadId,
+      title: entry.title,
+      at: typeof entry.at === 'number' ? entry.at : 0,
+    };
+  }
+  return changes;
 }
 
 async function readTextOrEmpty(filePath: string): Promise<string> {

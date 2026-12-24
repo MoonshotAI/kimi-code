@@ -3,6 +3,7 @@ import { isModelSupportedImageMime } from '../lib/mediaMime';
 import { normalizeToolName } from '../lib/normalizeToolName';
 import { isNotifyUserTool } from '../lib/notifyUser';
 import { isSwarmRejection } from '../lib/parseSwarmResult';
+import { projectMessageReport } from '../lib/projectMessageReport';
 import type {
   CompactionItem,
   ConversationAttachment,
@@ -348,6 +349,8 @@ function projectTurns(
             ...(origin.delivery !== undefined ? { delivery: origin.delivery } : {}),
             ...(origin.forwarded === true ? { forwarded: true } : {}),
             ...(origin.note !== undefined ? { note: origin.note } : {}),
+            ...(origin.report !== undefined ? { report: projectMessageReport(origin.report) } : {}),
+            ...(origin.recipients !== undefined ? { recipients: [...origin.recipients] } : {}),
           },
         };
         out.push(chat);
