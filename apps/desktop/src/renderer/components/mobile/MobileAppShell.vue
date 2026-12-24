@@ -1070,7 +1070,7 @@ body.m-duo-wide .app.mobile :is(.con.mobile, .global-preview.mobile) .composer {
 }
 
 .app.mobile .con.mobile .panes:not(.is-transcript) .content-wrap {
-  padding-bottom: calc(4px + var(--safe-bottom, 0px)) !important;
+  padding-bottom: 0 !important;
 }
 .app.mobile .con.mobile .panes:not(.is-transcript) .empty-spacer:not(.empty-tail) {
   order: 0;
