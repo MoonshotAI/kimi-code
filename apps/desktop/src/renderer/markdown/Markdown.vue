@@ -223,21 +223,26 @@ const htmlImages = new Map<HTMLImageElement, { token: string; url: string; relea
 
 function processHtmlImages(): void {
   if (!mdRef.value) return;
-  for (const [img, shown] of htmlImages) {
-    if (mdRef.value.contains(img)) continue;
-    shown.release?.();
-    htmlImages.delete(img);
-  }
   for (const img of mdRef.value.querySelectorAll('img')) {
     if (img.closest('.image-node-container')) continue;
     const src = img.getAttribute('src') ?? '';
     const shown = htmlImages.get(img);
     const token = shown?.url === src ? shown.token : src;
     const url = directImage(token)?.url;
-    if (url === undefined || url === src) continue;
-    htmlImages.set(img, { token, url, release: retainImageObjectUrl(url) });
-    img.setAttribute('src', url);
+    if (url === src) continue;
+    if (url !== undefined) {
+      htmlImages.set(img, { token, url, release: retainImageObjectUrl(url) });
+      img.setAttribute('src', url);
+    } else if (shown !== undefined) {
+      htmlImages.delete(img);
+      if (token !== src) img.setAttribute('src', token);
+    }
     shown?.release?.();
+  }
+  for (const [img, { release }] of htmlImages) {
+    if (mdRef.value.contains(img)) continue;
+    release?.();
+    htmlImages.delete(img);
   }
 }
 
@@ -809,6 +814,7 @@ let codeScrollbars: ReturnType<typeof createCodeScrollbars> | null = null;
 let observer: MutationObserver | null = null;
 let tableWideResizeObserver: ResizeObserver | null = null;
 onMounted(() => {
+  processHtmlImages();
   ensureCodeTooltip();
   ensureLinkTooltip({
     openExternalLabel: () => t('conversation.openLinkExternally'),
