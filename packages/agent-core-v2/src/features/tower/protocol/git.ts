@@ -2,6 +2,8 @@ import { execFile } from 'node:child_process';
 import { realpath } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 
+import { installedProgram } from '#/environment/programPath';
+
 const GIT_TIMEOUT_MS = 60_000;
 export const GIT_SLOW_TIMEOUT_MS = 300_000;
 
@@ -39,9 +41,12 @@ export async function git(
   if (options.signal?.aborted === true) {
     throw new GitError(args, signalReason(options.signal));
   }
+  // Node cannot start a git.bat, such as the one of depot_tools, without a shell.
+  const program = installedProgram(process.platform === 'win32' ? 'git.exe' : 'git', options.env?.['PATH']);
+  if (program === undefined) throw new GitError(args, 'git was not found on PATH');
   return new Promise((resolve, reject) => {
     const child = execFile(
-      'git',
+      program,
       [...args],
       {
         cwd,

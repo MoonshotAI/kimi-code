@@ -1,8 +1,17 @@
-import { describe, expect, it } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import { copyFileSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { getAgentProfileContributions } from '#/app/agentProfileCatalog/contribution';
 import '#/features/plan/profile/plan';
+import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
 import '#/session/agentLifecycle/profile/profiles';
+
+import { installGitInProject } from '../../../environment/projectGit';
 
 function profile(name: string) {
   const found = getAgentProfileContributions().find((p) => p.name === name);
@@ -11,6 +20,10 @@ function profile(name: string) {
 }
 
 describe('builtin agent profiles', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it('allows TowerExec and its sandbox ops to execute under the default profile', () => {
     const agent = profile('agent');
     expect(agent.tools).toContain('TowerExec');
@@ -48,6 +61,28 @@ describe('builtin agent profiles', () => {
       expect(prompt).toContain('# Project information');
       expect(prompt).toContain('AGENTS');
     }
+  });
+
+  it('describes the repository to explore with the installed Git, even when the folder holds its own git.exe', async () => {
+    const repo = mkdtempSync(join(tmpdir(), 'explore-git-'));
+    onTestFinished(() => removeDirectory(repo));
+    execFileSync('git', ['init', '-q', '-b', 'review'], { cwd: repo });
+    if (process.platform === 'win32') copyFileSync(join(process.env['SystemRoot']!, 'System32', 'hostname.exe'), join(repo, 'git.exe'));
+
+    const prefix = await profile('explore').promptPrefix!({ cwd: repo, process: new HostProcessService(), environmentId: 'local' });
+
+    expect(prefix).toContain('Branch: review');
+  });
+
+  it('describes the repository to explore with a Git that is installed inside it', async () => {
+    const repo = mkdtempSync(join(tmpdir(), 'explore-git-'));
+    onTestFinished(() => removeDirectory(repo));
+    execFileSync('git', ['init', '-q', '-b', 'review'], { cwd: repo });
+    vi.stubEnv('PATH', installGitInProject(repo));
+
+    const prefix = await profile('explore').promptPrefix!({ cwd: repo, process: new HostProcessService(), environmentId: 'local' });
+
+    expect(prefix).toContain('Branch: review');
   });
 
   it('renders the explore subagent role once', () => {

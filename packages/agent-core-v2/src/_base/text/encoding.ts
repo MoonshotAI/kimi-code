@@ -20,6 +20,10 @@ const UTF16BE_BOM = [0xfe, 0xff] as const;
 const UTF16LE_BOM = [0xff, 0xfe] as const;
 const UTF8_BOM = [0xef, 0xbb, 0xbf] as const;
 
+export function withoutByteOrderMark(text: string): string {
+  return text.startsWith('\uFEFF') ? text.slice(1) : text;
+}
+
 function sniffTextEncoding(sample: Uint8Array): TextEncodingDetection {
   if (sample.length >= 2) {
     const b0 = sample[0]!;

@@ -1071,10 +1071,11 @@ if (mode === 'remote-ready') {
 } else {
   const server = createServer((request, response) => {
     if (request.headers.authorization !== 'Bearer ' + token) return response.writeHead(401).end();
-    if (request.method !== 'POST' || request.url !== '/api/v1/shutdown') return response.writeHead(404).end();
+    if (request.method !== 'POST' || request.url !== '/api/v1/shutdown' || mode === 'signal-only') return response.writeHead(404).end();
     response.writeHead(200, { 'content-type': 'application/json' });
     response.end(JSON.stringify({ code: 0, msg: 'ok', data: {} }), () => process.exit(0));
   });
+  if (mode === 'signal-only') process.on('SIGTERM', () => process.exit(0));
   server.listen(Number(process.argv[process.argv.indexOf('--port') + 1]), '127.0.0.1', async () => {
     if (mode === 'leaky') {
       await new Promise((resolve) => {
@@ -1109,6 +1110,16 @@ describe('KapProcess', () => {
     expect(server.token).toBe('stub-token');
     await server.close();
     await expect(server.close()).resolves.toBeUndefined();
+  }, 20_000);
+
+  it.skipIf(process.platform === 'win32')('stops the server with a signal, and fails when the signal kills it instead of letting it exit', async () => {
+    const server = await startStub('signal-only');
+    await expect(server.close({ signal: 'SIGTERM' })).resolves.toBeUndefined();
+    const unprepared = await startStub('normal');
+    await expect(unprepared.close({ signal: 'SIGTERM' })).rejects.toMatchObject({
+      message: expect.stringContaining('exit=null signal=SIGTERM'),
+      cause: expect.objectContaining({ message: expect.stringContaining('ended unexpectedly') }),
+    });
   }, 20_000);
 
   it('kills the process tree when a test simulates a crash', async () => {
