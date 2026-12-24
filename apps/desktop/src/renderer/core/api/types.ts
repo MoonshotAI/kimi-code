@@ -1791,6 +1791,11 @@ export interface AppPluginDiagnostic {
   message: string;
 }
 
+export interface AppPluginMaintainerProfile {
+  readonly name: string;
+  readonly avatarUrl?: string;
+}
+
 export interface AppPluginSummary {
   id: string;
   displayName: string;
@@ -1799,6 +1804,7 @@ export interface AppPluginSummary {
   longDescription?: string;
   version?: string;
   maintainers?: readonly string[];
+  maintainerProfiles?: readonly AppPluginMaintainerProfile[];
   enabled: boolean;
   state: 'ok' | 'error';
   skillCount: number;
@@ -1996,6 +2002,7 @@ export interface AppPluginMarketplaceEntry {
   keywords?: string[];
   version?: string;
   maintainers?: readonly string[];
+  maintainerProfiles?: readonly AppPluginMaintainerProfile[];
   sha256sum?: string;
   source: string;
   capabilityId?: string;
@@ -2022,6 +2029,7 @@ export interface AppCustomPluginMarketplaceEntry {
   longDescription?: string;
   version?: string;
   maintainers?: readonly string[];
+  maintainerProfiles?: readonly AppPluginMaintainerProfile[];
   iconUrl?: string;
   homepage?: string;
   shareUrl?: string;

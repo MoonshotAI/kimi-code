@@ -1484,7 +1484,11 @@ describe('PluginManager', () => {
         JSON.stringify({
           id: 'sprint-board',
           name: 'Sprint Board',
-          maintainers: [' alice ', 'bob', 'alice'],
+          maintainers: [
+            { name: ' alice ', avatar: 'https://avatars.example.com/alice.png' },
+            'bob',
+            'alice',
+          ],
           author: { name: 'carol' },
         }),
         'utf8',
@@ -1516,10 +1520,20 @@ describe('PluginManager', () => {
 
       const byId = new Map(manager.summaries().map((item) => [item.id, item]));
       expect(byId.get('sprint-board')?.maintainers).toEqual(['alice', 'bob']);
+      expect(byId.get('sprint-board')?.maintainerProfiles).toEqual([
+        { name: 'alice', avatarUrl: 'https://avatars.example.com/alice.png' },
+        { name: 'bob' },
+      ]);
       expect(byId.get('release-notes')?.maintainers).toEqual(['carol']);
+      expect(byId.get('release-notes')?.maintainerProfiles).toEqual([{ name: 'carol' }]);
       expect(byId.get('schema-guard')?.maintainers).toEqual(['dave']);
+      expect(byId.get('schema-guard')?.maintainerProfiles).toEqual([{ name: 'dave' }]);
       expect(byId.get('demo')?.maintainers).toBeUndefined();
-      expect(manager.info('sprint-board')?.maintainers).toEqual(['alice', 'bob']);
+      expect(byId.get('demo')?.maintainerProfiles).toBeUndefined();
+      expect(manager.info('sprint-board')?.maintainerProfiles).toEqual([
+        { name: 'alice', avatarUrl: 'https://avatars.example.com/alice.png' },
+        { name: 'bob' },
+      ]);
     } finally {
       await rm(explicitDir, { recursive: true, force: true });
       await rm(authorDir, { recursive: true, force: true });

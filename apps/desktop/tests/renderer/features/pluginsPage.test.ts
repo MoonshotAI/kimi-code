@@ -4225,17 +4225,27 @@ describe('ExtensionsView', () => {
     ).toBe(nearLimitDataUri);
   });
 
-  it('renders maintainers in plugin details only when present and keeps list rows minimal', async () => {
+  it('renders circular maintainer avatars with initial fallback in both list rows and details, and hides maintainers when absent', async () => {
+    const svgAvatar =
+      'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxNiAxNiI+PGNpcmNsZSBjeD0iOCIgY3k9IjgiIHI9IjgiIGZpbGw9IiM2MzY2ZjEiLz48L3N2Zz4=';
+    const profiles = [
+      { name: 'alice', avatarUrl: svgAvatar },
+      { name: 'bob', avatarUrl: 'https://avatars.example.com/bob.png' },
+      { name: 'carol', avatarUrl: 'javascript:alert(1)' },
+      { name: 'dave' },
+    ];
     rowData.push(
       row('sprint-board', {
         installedPlugin: installed('sprint-board', 'custom', {
           displayName: 'Sprint Board',
           version: '1.2.0',
-          maintainers: ['alice', 'bob'],
+          maintainers: ['alice', 'bob', 'carol', 'dave'],
+          maintainerProfiles: profiles,
         }),
         displayName: 'Sprint Board',
         shortDescription: 'Track sprint tasks across active sessions',
-        maintainers: ['alice', 'bob'],
+        maintainers: ['alice', 'bob', 'carol', 'dave'],
+        maintainerProfiles: profiles,
       }),
       row('plain-notes', {
         installedPlugin: installed('plain-notes', 'custom', {
@@ -4251,7 +4261,31 @@ describe('ExtensionsView', () => {
     clickButton('已安装');
     await settle();
 
-    expect(host.querySelector('.ext-item')?.textContent).not.toContain('alice, bob');
+    const rows = [...host.querySelectorAll('.ext-item')];
+    const sprintRow = rows.find((el) => el.textContent?.includes('Sprint Board'))!;
+    const plainRow = rows.find((el) => el.textContent?.includes('Plain Notes'))!;
+
+    expect(plainRow.querySelector('.plugin-maintainers')).toBeNull();
+    const rowImages = [...sprintRow.querySelectorAll<HTMLImageElement>('.plugin-maintainers__avatar-img')];
+    expect(rowImages.map((img) => img.getAttribute('src'))).toEqual([
+      svgAvatar,
+      'https://avatars.example.com/bob.png',
+    ]);
+    expect(rowImages.every((img) => img.getAttribute('referrerpolicy') === 'no-referrer')).toBe(true);
+    expect(
+      [...sprintRow.querySelectorAll('.plugin-maintainers__avatar-initial')].map((el) =>
+        el.textContent?.trim(),
+      ),
+    ).toEqual(['C']);
+    expect(sprintRow.querySelector('.plugin-maintainers__overflow')?.textContent?.trim()).toBe('+1');
+
+    rowImages[1]!.dispatchEvent(new Event('error'));
+    await settle();
+    expect(
+      [...sprintRow.querySelectorAll('.plugin-maintainers__avatar-initial')].map((el) =>
+        el.textContent?.trim(),
+      ),
+    ).toEqual(['B', 'C']);
 
     clickButton('Sprint Board');
     await settle();
@@ -4261,9 +4295,11 @@ describe('ExtensionsView', () => {
         el.textContent?.trim(),
       ),
     ).toContain('维护者');
-    expect(detailsWithMaintainers.querySelector('.plugin-details__maintainers')?.textContent?.trim()).toBe(
-      'alice, bob',
-    );
+    expect(
+      [...detailsWithMaintainers.querySelectorAll('.plugin-maintainers__name')].map((el) =>
+        el.textContent?.trim(),
+      ),
+    ).toEqual(['alice', 'bob', 'carol', 'dave']);
     expect(detailsWithMaintainers.querySelector('.plugin-details__current-version')?.textContent?.trim()).toBe(
       'v1.2.0',
     );

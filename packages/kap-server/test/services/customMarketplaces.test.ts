@@ -197,7 +197,8 @@ describe('normalizeCustomMarketplaceEntry', () => {
     }
   });
 
-  it('normalizes maintainers with deduplication, length and control-character limits, 20-item cap, and author fallback', () => {
+  it('normalizes maintainers and maintainerProfiles with avatar safety checks, 20-item cap, and author fallback', () => {
+    const svgAvatar = 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4=';
     const many = Array.from({ length: 25 }, (_, index) => `maintainer-${index + 1}`);
     const parsed = normalizeCustomMarketplaceEntry(
       {
@@ -205,7 +206,9 @@ describe('normalizeCustomMarketplaceEntry', () => {
         source: 'https://plugins.example.com/sprint-board.zip',
         maintainers: [
           ' alice ',
-          'bob',
+          { name: 'bob', avatar: 'https://avatars.example.com/bob.png' },
+          { name: 'carol', avatarUrl: 'javascript:alert(1)' },
+          { name: 'dave', avatar_url: 'https://user:secret@avatars.example.com/dave.png' },
           'alice',
           '',
           '   ',
@@ -215,16 +218,37 @@ describe('normalizeCustomMarketplaceEntry', () => {
           42,
           ...many,
         ],
+        maintainerProfiles: [
+          { id: 'alice', name: 'alice', displayName: 'Alice', avatarUrl: svgAvatar },
+        ],
         author: 'ignored-when-maintainers-present',
       },
       MARKETPLACE_URL,
     );
     expect(parsed?.maintainers).toHaveLength(20);
-    expect(parsed?.maintainers?.slice(0, 4)).toEqual([
-      'alice',
-      'bob',
-      'maintainer-1',
-      'maintainer-2',
+    expect(parsed?.maintainers?.slice(0, 4)).toEqual(['Alice', 'bob', 'carol', 'dave']);
+    expect(parsed?.maintainer_profiles?.slice(0, 4)).toEqual([
+      { name: 'Alice', avatar_url: svgAvatar },
+      { name: 'bob', avatar_url: 'https://avatars.example.com/bob.png' },
+      { name: 'carol' },
+      { name: 'dave' },
+    ]);
+
+    const profilesOnly = normalizeCustomMarketplaceEntry(
+      {
+        id: 'profiles-only-plugin',
+        source: 'https://plugins.example.com/profiles-only.zip',
+        maintainerProfiles: [
+          { id: 'u1', name: 'alice', avatarUrl: 'https://avatars.example.com/alice.png' },
+          { name: 'bob', avatarUrl: 'data:text/html,<script>alert(1)</script>' },
+        ],
+      },
+      MARKETPLACE_URL,
+    );
+    expect(profilesOnly?.maintainers).toEqual(['alice', 'bob']);
+    expect(profilesOnly?.maintainer_profiles).toEqual([
+      { name: 'alice', avatar_url: 'https://avatars.example.com/alice.png' },
+      { name: 'bob' },
     ]);
 
     expect(
@@ -235,8 +259,11 @@ describe('normalizeCustomMarketplaceEntry', () => {
           author: ' alice ',
         },
         MARKETPLACE_URL,
-      )?.maintainers,
-    ).toEqual(['alice']);
+      ),
+    ).toMatchObject({
+      maintainers: ['alice'],
+      maintainer_profiles: [{ name: 'alice' }],
+    });
 
     expect(
       normalizeCustomMarketplaceEntry(
@@ -246,8 +273,11 @@ describe('normalizeCustomMarketplaceEntry', () => {
           author: { name: ' bob ', email: 'bob@example.com' },
         },
         MARKETPLACE_URL,
-      )?.maintainers,
-    ).toEqual(['bob']);
+      ),
+    ).toMatchObject({
+      maintainers: ['bob'],
+      maintainer_profiles: [{ name: 'bob' }],
+    });
 
     const invalidAuthor = normalizeCustomMarketplaceEntry(
       {
@@ -259,5 +289,6 @@ describe('normalizeCustomMarketplaceEntry', () => {
       MARKETPLACE_URL,
     );
     expect(invalidAuthor).not.toHaveProperty('maintainers');
+    expect(invalidAuthor).not.toHaveProperty('maintainer_profiles');
   });
 });

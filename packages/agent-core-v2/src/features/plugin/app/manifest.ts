@@ -22,6 +22,7 @@ import {
 import {
   CURRENT_PLUGIN_API_VERSION,
   isCredentialFreeHttpUrl,
+  normalizePluginMaintainerProfiles,
   normalizeUiPermissions,
   PluginApiVersionSchema,
   PluginContributedMarketplaceSchema,
@@ -65,6 +66,20 @@ const BUILTIN_ICON_NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 const relativePathListSchema = z.union([z.string(), z.array(z.string())]);
 
+const PluginManifestMaintainerObjectSchema = z.object({
+  id: z.string().trim().min(1).optional(),
+  name: z.string().trim().min(1),
+  displayName: z.string().trim().min(1).optional(),
+  avatar: z.string().optional(),
+  avatarUrl: z.string().optional(),
+  avatar_url: z.string().optional(),
+});
+
+const PluginManifestMaintainerEntrySchema = z.union([
+  z.string().trim().min(1),
+  PluginManifestMaintainerObjectSchema,
+]);
+
 const PluginManifestFileBaseSchema = z.object({
   id: z.string().trim().min(1).regex(PLUGIN_NAME_REGEX).optional(),
   name: z.string().optional(),
@@ -78,9 +93,18 @@ const PluginManifestFileBaseSchema = z.object({
     .union([z.string(), z.object({ name: z.string().optional(), email: z.string().optional() })])
     .optional(),
   maintainers: z
-    .array(z.string().trim().min(1))
-    .transform((entries) => [...new Set(entries)])
+    .array(PluginManifestMaintainerEntrySchema)
+    .transform((entries) => {
+      const seen = new Set<string>();
+      return entries.filter((entry) => {
+        const key = typeof entry === 'string' ? entry : entry.name;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+    })
     .optional(),
+  maintainerProfiles: z.array(PluginManifestMaintainerObjectSchema).optional(),
   homepage: z.string().optional(),
   license: z.string().optional(),
   main: PluginMainEntrySchema.optional(),
@@ -332,7 +356,10 @@ export async function parseManifest(pluginRoot: string): Promise<ParsedManifestR
         }
       : baseInterface;
 
-  const maintainers = readMaintainers(raw['maintainers']);
+  const resolvedMaintainers = normalizePluginMaintainerProfiles({
+    maintainers: raw['maintainers'],
+    maintainerProfiles: raw['maintainerProfiles'] ?? raw['maintainer_profiles'],
+  });
 
   const manifest: PluginManifest = {
     id,
@@ -346,7 +373,12 @@ export async function parseManifest(pluginRoot: string): Promise<ParsedManifestR
     homepage: stringField(raw, 'homepage'),
     license: stringField(raw, 'license'),
     author: readAuthor(raw['author']),
-    ...(maintainers !== undefined ? { maintainers } : {}),
+    ...(resolvedMaintainers !== undefined
+      ? {
+          maintainers: resolvedMaintainers.maintainers,
+          maintainerProfiles: resolvedMaintainers.maintainerProfiles,
+        }
+      : {}),
     skills,
     rootSkillFallback,
     agents,
@@ -1194,20 +1226,6 @@ function readAuthor(raw: unknown): PluginManifest['author'] {
   const email = stringField(raw, 'email');
   if (name === undefined && email === undefined) return undefined;
   return { name, email };
-}
-
-function readMaintainers(raw: unknown): readonly string[] | undefined {
-  if (!Array.isArray(raw)) return undefined;
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const entry of raw) {
-    if (typeof entry !== 'string') continue;
-    const trimmed = entry.trim();
-    if (trimmed.length === 0 || seen.has(trimmed)) continue;
-    seen.add(trimmed);
-    out.push(trimmed);
-  }
-  return out.length === 0 ? undefined : out;
 }
 
 function readInterface(raw: unknown): PluginInterface | undefined {

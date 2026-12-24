@@ -24,6 +24,11 @@ export interface PluginAuthor {
   readonly email?: string;
 }
 
+export interface PluginMaintainerProfile {
+  readonly name: string;
+  readonly avatarUrl?: string;
+}
+
 export interface PluginSessionStart {
   readonly skill: string;
 }
@@ -86,6 +91,7 @@ export interface PluginManifest {
   readonly keywords?: readonly string[];
   readonly author?: PluginAuthor;
   readonly maintainers?: readonly string[];
+  readonly maintainerProfiles?: readonly PluginMaintainerProfile[];
   readonly homepage?: string;
   readonly license?: string;
   readonly skills?: readonly string[];
@@ -245,6 +251,7 @@ export interface PluginSummary {
   readonly longDescription?: string;
   readonly version?: string;
   readonly maintainers?: readonly string[];
+  readonly maintainerProfiles?: readonly PluginMaintainerProfile[];
   readonly enabled: boolean;
   readonly state: PluginState;
   readonly skillCount: number;

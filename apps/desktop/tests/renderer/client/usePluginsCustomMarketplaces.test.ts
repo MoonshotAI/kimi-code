@@ -436,7 +436,7 @@ describe('usePlugins custom marketplaces', () => {
     expect(plugins.state.catalogLoaded).toBe(true);
   });
 
-  it('merges maintainers preferring catalog and custom marketplace entries over installed plugin summaries', async () => {
+  it('merges maintainers and maintainerProfiles while backfilling avatar URLs across sources', async () => {
     apiMock.listCustomPluginMarketplaces.mockResolvedValueOnce([
       {
         ...acmeInternal,
@@ -446,6 +446,10 @@ describe('usePlugins custom marketplaces', () => {
             displayName: 'Acme Notes',
             version: '1.2.0',
             maintainers: ['alice', 'bob'],
+            maintainerProfiles: [
+              { name: 'alice', avatarUrl: 'https://avatars.example.com/alice.png' },
+              { name: 'bob' },
+            ],
             installSource: 'https://catalog.example.com/packages/acme-notes-1.2.0.zip',
           },
           {
@@ -466,7 +470,11 @@ describe('usePlugins custom marketplaces', () => {
     ]);
     apiMock.listPluginsState.mockResolvedValueOnce({
       plugins: [
-        { ...installed('acme-notes', '1.0.0'), maintainers: ['legacy-owner'] },
+        {
+          ...installed('acme-notes', '1.0.0'),
+          maintainers: ['bob'],
+          maintainerProfiles: [{ name: 'bob', avatarUrl: 'https://avatars.example.com/bob.png' }],
+        },
         { ...installed('acme-board', '2.0.0'), maintainers: ['carol'] },
       ],
       uiPluginsEnabled: true,
@@ -477,11 +485,18 @@ describe('usePlugins custom marketplaces', () => {
 
     const customById = new Map(plugins.customMarketplaceRows.value.map((row) => [row.id, row]));
     expect(customById.get('acme-notes')?.maintainers).toEqual(['alice', 'bob']);
-    expect(customById.get('acme-board')?.maintainers).toEqual(['carol']);
-    expect(customById.get('acme-lint')?.maintainers).toEqual(['dave']);
+    expect(customById.get('acme-notes')?.maintainerProfiles).toEqual([
+      { name: 'alice', avatarUrl: 'https://avatars.example.com/alice.png' },
+      { name: 'bob', avatarUrl: 'https://avatars.example.com/bob.png' },
+    ]);
+    expect(customById.get('acme-board')?.maintainerProfiles).toEqual([{ name: 'carol' }]);
+    expect(customById.get('acme-lint')?.maintainerProfiles).toEqual([{ name: 'dave' }]);
 
     const installedById = new Map(plugins.installedRows.value.map((row) => [row.id, row]));
-    expect(installedById.get('acme-notes')?.maintainers).toEqual(['alice', 'bob']);
-    expect(installedById.get('acme-board')?.maintainers).toEqual(['carol']);
+    expect(installedById.get('acme-notes')?.maintainerProfiles).toEqual([
+      { name: 'alice', avatarUrl: 'https://avatars.example.com/alice.png' },
+      { name: 'bob', avatarUrl: 'https://avatars.example.com/bob.png' },
+    ]);
+    expect(installedById.get('acme-board')?.maintainerProfiles).toEqual([{ name: 'carol' }]);
   });
 });

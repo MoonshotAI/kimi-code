@@ -31,6 +31,7 @@ import type {
   AppCustomPluginMarketplaceEntry,
   AppPluginCapabilities,
   AppPluginListState,
+  AppPluginMaintainerProfile,
   AppPluginMarketplaceEntry,
   AppPluginSummary,
   AppPluginUiGovernance,
@@ -87,6 +88,7 @@ export interface PluginViewModel {
   shortDescription?: string;
   longDescription?: string;
   maintainers?: readonly string[];
+  maintainerProfiles?: readonly AppPluginMaintainerProfile[];
   iconUrl?: string;
   shareLink?: string;
   updateAvailable: boolean;
@@ -991,17 +993,79 @@ function resolvePluginShareUrl(shareUrl?: string): string | undefined {
     : undefined;
 }
 
-function resolvePluginMaintainers(
-  ...candidates: Array<readonly string[] | undefined>
-): readonly string[] | undefined {
-  for (const candidate of candidates) {
-    if (candidate === undefined || candidate.length === 0) continue;
-    const normalized = [
-      ...new Set(candidate.map((item) => item.trim()).filter((item) => item.length > 0)),
-    ];
-    if (normalized.length > 0) return normalized;
+interface MaintainerCandidateSource {
+  readonly maintainers?: readonly string[];
+  readonly maintainerProfiles?: readonly AppPluginMaintainerProfile[];
+}
+
+export function normalizeViewMaintainerProfiles(
+  profiles: readonly AppPluginMaintainerProfile[] | undefined,
+  names: readonly string[] | undefined,
+): readonly AppPluginMaintainerProfile[] | undefined {
+  if (profiles !== undefined && profiles.length > 0) {
+    const seen = new Set<string>();
+    const out: AppPluginMaintainerProfile[] = [];
+    for (const item of profiles) {
+      const name = item.name.trim();
+      if (name.length === 0 || seen.has(name)) continue;
+      seen.add(name);
+      const avatarUrl = nonEmptyString(item.avatarUrl)?.trim();
+      out.push(avatarUrl !== undefined ? { name, avatarUrl } : { name });
+    }
+    if (out.length > 0) return out;
+  }
+  if (names !== undefined && names.length > 0) {
+    const seen = new Set<string>();
+    const out: AppPluginMaintainerProfile[] = [];
+    for (const raw of names) {
+      const name = raw.trim();
+      if (name.length === 0 || seen.has(name)) continue;
+      seen.add(name);
+      out.push({ name });
+    }
+    if (out.length > 0) return out;
   }
   return undefined;
+}
+
+function candidateMaintainerProfiles(
+  source: MaintainerCandidateSource | undefined,
+): readonly AppPluginMaintainerProfile[] | undefined {
+  return source === undefined
+    ? undefined
+    : normalizeViewMaintainerProfiles(source.maintainerProfiles, source.maintainers);
+}
+
+function resolvePluginMaintainerData(
+  ...sources: Array<MaintainerCandidateSource | undefined>
+):
+  | {
+      readonly maintainers: readonly string[];
+      readonly maintainerProfiles: readonly AppPluginMaintainerProfile[];
+    }
+  | undefined {
+  const lists = sources
+    .map((source) => candidateMaintainerProfiles(source))
+    .filter((list): list is readonly AppPluginMaintainerProfile[] => list !== undefined);
+  if (lists.length === 0) return undefined;
+  const [primary, ...fallbacks] = lists;
+  const avatarByLowerName = new Map<string, string>();
+  for (const fallback of fallbacks) {
+    for (const item of fallback) {
+      if (item.avatarUrl === undefined) continue;
+      const key = item.name.toLowerCase();
+      if (!avatarByLowerName.has(key)) avatarByLowerName.set(key, item.avatarUrl);
+    }
+  }
+  const merged = primary!.map((item) => {
+    if (item.avatarUrl !== undefined) return item;
+    const fallbackAvatar = avatarByLowerName.get(item.name.toLowerCase());
+    return fallbackAvatar !== undefined ? { name: item.name, avatarUrl: fallbackAvatar } : item;
+  });
+  return {
+    maintainers: merged.map((item) => item.name),
+    maintainerProfiles: merged,
+  };
 }
 
 function makeRow(
@@ -1025,11 +1089,7 @@ function makeRow(
     installedPlugin === undefined || installedPlugin.origin === 'custom'
       ? resolvePluginShareUrl(customEntry?.shareUrl)
       : undefined;
-  const maintainers = resolvePluginMaintainers(
-    catalogEntry?.maintainers,
-    customEntry?.maintainers,
-    installedPlugin?.maintainers,
-  );
+  const resolvedMaintainers = resolvePluginMaintainerData(catalogEntry, customEntry, installedPlugin);
   return {
     id,
     installId: catalogEntry?.capabilityId ?? capability?.id ?? catalogEntry?.id ?? installedPlugin?.id ?? id,
@@ -1058,7 +1118,12 @@ function makeRow(
       nonEmptyString(installedPlugin?.longDescription) ??
       nonEmptyString(installedPlugin?.description) ??
       nonEmptyString(capability?.description),
-    ...(maintainers !== undefined ? { maintainers } : {}),
+    ...(resolvedMaintainers !== undefined
+      ? {
+          maintainers: resolvedMaintainers.maintainers,
+          maintainerProfiles: resolvedMaintainers.maintainerProfiles,
+        }
+      : {}),
     iconUrl:
       nonEmptyString(catalogEntry?.iconUrl) ??
       nonEmptyString(customEntry?.iconUrl) ??
@@ -1077,7 +1142,7 @@ function makeCustomRow(
   installedPlugin: AppPluginSummary | undefined,
 ): PluginViewModel {
   const shareLink = resolvePluginShareUrl(entry.shareUrl);
-  const maintainers = resolvePluginMaintainers(entry.maintainers, installedPlugin?.maintainers);
+  const resolvedMaintainers = resolvePluginMaintainerData(entry, installedPlugin);
   return {
     id: entry.id,
     installId: `${key}:${entry.id}`,
@@ -1096,7 +1161,12 @@ function makeCustomRow(
       nonEmptyString(entry.longDescription) ??
       nonEmptyString(installedPlugin?.longDescription) ??
       nonEmptyString(installedPlugin?.description),
-    ...(maintainers !== undefined ? { maintainers } : {}),
+    ...(resolvedMaintainers !== undefined
+      ? {
+          maintainers: resolvedMaintainers.maintainers,
+          maintainerProfiles: resolvedMaintainers.maintainerProfiles,
+        }
+      : {}),
     iconUrl:
       nonEmptyString(entry.iconUrl) ??
       nonEmptyString(installedPlugin?.icon) ??
@@ -1484,17 +1554,22 @@ export function usePlugins(options: { locale?: MaybeRefOrGetter<string> } = {}) 
           const nextIconUrl = nonEmptyString(existing.iconUrl) ?? nonEmptyString(entry.iconUrl);
           const nextShareUrl =
             resolvePluginShareUrl(existing.shareUrl) ?? resolvePluginShareUrl(entry.shareUrl);
-          const nextMaintainers = resolvePluginMaintainers(existing.maintainers, entry.maintainers);
+          const nextMaintainers = resolvePluginMaintainerData(existing, entry);
           if (
             nextIconUrl !== existing.iconUrl ||
             nextShareUrl !== existing.shareUrl ||
-            nextMaintainers !== existing.maintainers
+            nextMaintainers !== undefined
           ) {
             customEntriesById.set(key, {
               ...existing,
               ...(nextIconUrl !== undefined ? { iconUrl: nextIconUrl } : {}),
               ...(nextShareUrl !== undefined ? { shareUrl: nextShareUrl } : {}),
-              ...(nextMaintainers !== undefined ? { maintainers: nextMaintainers } : {}),
+              ...(nextMaintainers !== undefined
+                ? {
+                    maintainers: nextMaintainers.maintainers,
+                    maintainerProfiles: nextMaintainers.maintainerProfiles,
+                  }
+                : {}),
             });
           }
         }

@@ -1027,6 +1027,14 @@ export function toAppPluginSummary(wire: WirePluginSummary): AppPluginSummary {
     longDescription: wire.long_description,
     version: wire.version,
     ...(wire.maintainers !== undefined ? { maintainers: wire.maintainers } : {}),
+    ...(wire.maintainer_profiles !== undefined
+      ? {
+          maintainerProfiles: wire.maintainer_profiles.map((profile) => ({
+            name: profile.name,
+            ...(profile.avatar_url !== undefined ? { avatarUrl: profile.avatar_url } : {}),
+          })),
+        }
+      : {}),
     enabled: wire.enabled,
     state: wire.state,
     skillCount: wire.skill_count,
@@ -1205,6 +1213,14 @@ export function toAppCustomPluginMarketplace(
       longDescription: entry.long_description,
       version: entry.version,
       ...(entry.maintainers !== undefined ? { maintainers: entry.maintainers } : {}),
+      ...(entry.maintainer_profiles !== undefined
+        ? {
+            maintainerProfiles: entry.maintainer_profiles.map((profile) => ({
+              name: profile.name,
+              ...(profile.avatar_url !== undefined ? { avatarUrl: profile.avatar_url } : {}),
+            })),
+          }
+        : {}),
       iconUrl: entry.icon_url,
       homepage: entry.homepage,
       shareUrl: entry.share_url,

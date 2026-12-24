@@ -399,12 +399,27 @@ describe('plugin manifest parser', () => {
     expect((await parseWith({ name: 'demo', keywords: ['finance', 3] })).manifest?.keywords).toBeUndefined();
   });
 
-  it('trims, filters, and deduplicates optional maintainers in the manifest parser and file schema', async () => {
+  it('trims, filters, and deduplicates optional maintainers and avatar URLs in the manifest parser and file schema', async () => {
+    const inlineSvgAvatar = 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4=';
     const parsed = await parseWith({
       name: 'sprint-board',
-      maintainers: [' alice ', 'bob', 'alice', '   ', ''],
+      maintainers: [
+        ' alice ',
+        { name: 'bob', avatar: 'https://avatars.example.com/bob.png' },
+        { name: 'alice', avatarUrl: inlineSvgAvatar },
+        { name: 'carol', avatar_url: 'javascript:alert(1)' },
+        { name: 'dave', avatar: 'https://user:secret@avatars.example.com/dave.png' },
+        '   ',
+        '',
+      ],
     });
-    expect(parsed.manifest?.maintainers).toEqual(['alice', 'bob']);
+    expect(parsed.manifest?.maintainers).toEqual(['alice', 'bob', 'carol', 'dave']);
+    expect(parsed.manifest?.maintainerProfiles).toEqual([
+      { name: 'alice', avatarUrl: inlineSvgAvatar },
+      { name: 'bob', avatarUrl: 'https://avatars.example.com/bob.png' },
+      { name: 'carol' },
+      { name: 'dave' },
+    ]);
     expect(parsed.diagnostics).toEqual([]);
 
     expect((await parseWith({ name: 'sprint-board', maintainers: ['   '] })).manifest?.maintainers)
@@ -415,9 +430,13 @@ describe('plugin manifest parser', () => {
       PluginManifestFileSchema.parse({
         id: 'sprint-board',
         name: 'Sprint Board',
-        maintainers: [' alice ', 'bob', 'alice'],
+        maintainers: [
+          ' alice ',
+          { name: ' bob ', avatar: 'https://avatars.example.com/bob.png' },
+          'alice',
+        ],
       }).maintainers,
-    ).toEqual(['alice', 'bob']);
+    ).toEqual(['alice', { name: 'bob', avatar: 'https://avatars.example.com/bob.png' }]);
   });
 
   it('names every runtime field a plugin declares that Kimi plugins do not support', async () => {

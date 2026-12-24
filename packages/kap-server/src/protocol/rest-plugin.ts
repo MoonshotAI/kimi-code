@@ -57,6 +57,17 @@ export const pluginStaticAgentInfoSchema = z.object({
 });
 export type PluginStaticAgentInfoWire = z.infer<typeof pluginStaticAgentInfoSchema>;
 
+export const pluginMaintainerProfileWireSchema = z.object({
+  name: z.string(),
+  avatar_url: z.string().optional(),
+});
+export type PluginMaintainerProfileWire = z.infer<typeof pluginMaintainerProfileWireSchema>;
+
+const pluginMaintainersWireFields = {
+  maintainers: z.array(z.string()).optional(),
+  maintainer_profiles: z.array(pluginMaintainerProfileWireSchema).optional(),
+};
+
 export const pluginSandboxPermissionWireSchema = z.enum(PLUGIN_SANDBOX_PERMISSIONS_WIRE);
 export const pluginPermissionScopeWireSchema = z.enum(PLUGIN_PERMISSION_SCOPES_WIRE);
 export const pluginUiKimiPermissionWireSchema = pluginPermissionScopeWireSchema;
@@ -157,7 +168,7 @@ export const pluginSummarySchema = z.object({
   short_description: z.string().optional(),
   long_description: z.string().optional(),
   version: z.string().optional(),
-  maintainers: z.array(z.string()).optional(),
+  ...pluginMaintainersWireFields,
   enabled: z.boolean(),
   state: z.enum(['ok', 'error']),
   skill_count: z.number(),
@@ -387,7 +398,7 @@ export const pluginCustomMarketplaceEntrySchema = z.object({
   short_description: z.string().optional(),
   long_description: z.string().optional(),
   version: z.string().optional(),
-  maintainers: z.array(z.string()).optional(),
+  ...pluginMaintainersWireFields,
   icon_url: z.string().optional(),
   homepage: z.string().optional(),
   share_url: z.string().optional(),

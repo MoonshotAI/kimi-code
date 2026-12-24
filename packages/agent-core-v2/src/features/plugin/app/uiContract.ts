@@ -708,3 +708,200 @@ export function isPluginNetworkFetchUrlAllowed(
   const origins = normalizeUiPermissions(effectivePermissions).network;
   return isUrlAllowedAgainstOriginList(targetUrl, origins);
 }
+
+export const PLUGIN_MAX_MAINTAINERS = 20;
+export const PLUGIN_MAINTAINER_NAME_MAX_LENGTH = 128;
+const PLUGIN_AVATAR_HTTP_MAX_LENGTH = 2048;
+const PLUGIN_AVATAR_DATA_MAX_BYTES = 256 * 1024;
+const SAFE_MAINTAINER_DATA_AVATAR_RE =
+  /^data:image\/(?:svg\+xml|png|jpeg|jpg|gif|webp|avif|x-icon|vnd\.microsoft\.icon);(?:base64,[A-Za-z0-9+/=]+|utf8,.+)$/;
+
+export interface NormalizedPluginMaintainerProfile {
+  readonly name: string;
+  readonly avatarUrl?: string;
+}
+
+export interface NormalizedPluginMaintainers {
+  readonly maintainers: readonly string[];
+  readonly maintainerProfiles: readonly NormalizedPluginMaintainerProfile[];
+}
+
+export interface NormalizePluginMaintainersInput {
+  readonly maintainers?: unknown;
+  readonly maintainerProfiles?: unknown;
+  readonly fallbackAuthor?: unknown;
+  readonly fallbackDeveloperName?: unknown;
+}
+
+function isMaintainerRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export function normalizePluginMaintainerName(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (
+    trimmed.length === 0 ||
+    trimmed.length > PLUGIN_MAINTAINER_NAME_MAX_LENGTH ||
+    hasAsciiControlCharacter(trimmed)
+  ) {
+    return undefined;
+  }
+  return trimmed;
+}
+
+export function normalizePluginMaintainerAvatarUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (trimmed.length === 0 || hasAsciiControlCharacter(trimmed)) return undefined;
+  if (trimmed.startsWith('data:')) {
+    if (
+      trimmed.length > PLUGIN_AVATAR_DATA_MAX_BYTES ||
+      Buffer.byteLength(trimmed, 'utf8') > PLUGIN_AVATAR_DATA_MAX_BYTES
+    ) {
+      return undefined;
+    }
+    return SAFE_MAINTAINER_DATA_AVATAR_RE.test(trimmed) ? trimmed : undefined;
+  }
+  if (trimmed.length > PLUGIN_AVATAR_HTTP_MAX_LENGTH) return undefined;
+  return isCredentialFreeHttpUrl(trimmed) ? trimmed : undefined;
+}
+
+export function normalizePluginMaintainerProfiles(
+  input: NormalizePluginMaintainersInput,
+): NormalizedPluginMaintainers | undefined {
+  interface PoolProfile {
+    readonly name: string;
+    readonly avatarUrl?: string;
+    readonly keys: readonly string[];
+    consumed: boolean;
+  }
+
+  const profilePool: PoolProfile[] = [];
+  if (Array.isArray(input.maintainerProfiles)) {
+    for (const item of input.maintainerProfiles) {
+      if (typeof item === 'string') {
+        const name = normalizePluginMaintainerName(item);
+        if (name !== undefined) {
+          profilePool.push({ name, keys: [name], consumed: false });
+        }
+        continue;
+      }
+      if (!isMaintainerRecord(item)) continue;
+      const id = normalizePluginMaintainerName(item['id']);
+      const rawName = normalizePluginMaintainerName(item['name']);
+      const displayName =
+        normalizePluginMaintainerName(item['displayName']) ??
+        normalizePluginMaintainerName(item['display_name']);
+      const name = displayName ?? rawName ?? id;
+      if (name === undefined) continue;
+      const avatarUrl = normalizePluginMaintainerAvatarUrl(
+        item['avatarUrl'] ?? item['avatar_url'] ?? item['avatar'],
+      );
+      const keys = [id, rawName, displayName].filter((v): v is string => v !== undefined);
+      profilePool.push({
+        name,
+        ...(avatarUrl !== undefined ? { avatarUrl } : {}),
+        keys,
+        consumed: false,
+      });
+    }
+  }
+
+  const findMatchingProfile = (candidates: readonly (string | undefined)[]): PoolProfile | undefined => {
+    const valid = candidates.filter((v): v is string => v !== undefined);
+    if (valid.length === 0) return undefined;
+    for (const candidate of valid) {
+      const exact = profilePool.find((entry) => entry.keys.includes(candidate));
+      if (exact !== undefined) return exact;
+    }
+    for (const candidate of valid) {
+      const lower = candidate.toLowerCase();
+      const ci = profilePool.find((entry) => entry.keys.some((key) => key.toLowerCase() === lower));
+      if (ci !== undefined) return ci;
+    }
+    return undefined;
+  };
+
+  const out: Array<{ name: string; avatarUrl?: string }> = [];
+  const indexByName = new Map<string, number>();
+
+  const appendOrMerge = (name: string, avatarUrl: string | undefined): void => {
+    const existingIndex = indexByName.get(name);
+    if (existingIndex !== undefined) {
+      const existing = out[existingIndex]!;
+      if (existing.avatarUrl === undefined && avatarUrl !== undefined) {
+        out[existingIndex] = { name: existing.name, avatarUrl };
+      }
+      return;
+    }
+    if (out.length >= PLUGIN_MAX_MAINTAINERS) return;
+    indexByName.set(name, out.length);
+    out.push(avatarUrl !== undefined ? { name, avatarUrl } : { name });
+  };
+
+  if (Array.isArray(input.maintainers)) {
+    for (const item of input.maintainers) {
+      if (typeof item === 'string') {
+        const rawName = normalizePluginMaintainerName(item);
+        if (rawName === undefined) continue;
+        const matched = findMatchingProfile([rawName]);
+        if (matched !== undefined) {
+          matched.consumed = true;
+          appendOrMerge(matched.name, matched.avatarUrl);
+        } else {
+          appendOrMerge(rawName, undefined);
+        }
+        continue;
+      }
+      if (!isMaintainerRecord(item)) continue;
+      const id = normalizePluginMaintainerName(item['id']);
+      const rawName = normalizePluginMaintainerName(item['name']);
+      const displayName =
+        normalizePluginMaintainerName(item['displayName']) ??
+        normalizePluginMaintainerName(item['display_name']);
+      const candidateName = displayName ?? rawName ?? id;
+      if (candidateName === undefined) continue;
+      const inlineAvatar = normalizePluginMaintainerAvatarUrl(
+        item['avatar'] ?? item['avatarUrl'] ?? item['avatar_url'],
+      );
+      const matched = findMatchingProfile([id, rawName, displayName]);
+      if (matched !== undefined) {
+        matched.consumed = true;
+        appendOrMerge(displayName ?? matched.name, inlineAvatar ?? matched.avatarUrl);
+      } else {
+        appendOrMerge(candidateName, inlineAvatar);
+      }
+    }
+  }
+
+  for (const entry of profilePool) {
+    if (entry.consumed) continue;
+    appendOrMerge(entry.name, entry.avatarUrl);
+  }
+
+  if (out.length === 0) {
+    const rawAuthor = input.fallbackAuthor;
+    if (typeof rawAuthor === 'string') {
+      const authorName = normalizePluginMaintainerName(rawAuthor);
+      if (authorName !== undefined) appendOrMerge(authorName, undefined);
+    } else if (isMaintainerRecord(rawAuthor)) {
+      const authorName = normalizePluginMaintainerName(rawAuthor['name']);
+      const authorAvatar = normalizePluginMaintainerAvatarUrl(
+        rawAuthor['avatar'] ?? rawAuthor['avatarUrl'] ?? rawAuthor['avatar_url'],
+      );
+      if (authorName !== undefined) appendOrMerge(authorName, authorAvatar);
+    }
+  }
+
+  if (out.length === 0) {
+    const devName = normalizePluginMaintainerName(input.fallbackDeveloperName);
+    if (devName !== undefined) appendOrMerge(devName, undefined);
+  }
+
+  if (out.length === 0) return undefined;
+  return {
+    maintainers: out.map((entry) => entry.name),
+    maintainerProfiles: out,
+  };
+}

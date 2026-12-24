@@ -12,6 +12,7 @@ import {
 import ItemIcon from './ItemIcon.vue';
 import PluginActions from './PluginActions.vue';
 import PluginCapabilities from './PluginCapabilities.vue';
+import PluginMaintainersInline from './PluginMaintainersInline.vue';
 import PluginMembershipBadge from './PluginMembershipBadge.vue';
 import PluginStatus from './PluginStatus.vue';
 import PluginUiGovernanceSection from './PluginUiGovernanceSection.vue';
@@ -67,10 +68,9 @@ const {
   onRequestCuPermissions: () => emit('requestCuPermissions'),
 });
 
-const maintainersLabel = computed(() =>
-  props.row.maintainers && props.row.maintainers.length > 0
-    ? props.row.maintainers.join(', ')
-    : '',
+const hasMaintainers = computed(
+  () =>
+    (props.row.maintainerProfiles?.length ?? 0) > 0 || (props.row.maintainers?.length ?? 0) > 0,
 );
 </script>
 <template>
@@ -147,14 +147,19 @@ const maintainersLabel = computed(() =>
           <Icon name="external-link" size="sm" />
         </Link>
       </section>
-      <div v-if="currentVersionLabel || maintainersLabel" class="plugin-details__meta-row">
+      <div v-if="currentVersionLabel || hasMaintainers" class="plugin-details__meta-row">
         <section v-if="currentVersionLabel" class="plugin-details__section">
           <h4 class="plugin-details__section-title">{{ t('settings.plugins.version') }}</h4>
           <p class="plugin-details__description plugin-details__current-version">{{ currentVersionLabel }}</p>
         </section>
-        <section v-if="maintainersLabel" class="plugin-details__section">
+        <section v-if="hasMaintainers" class="plugin-details__section">
           <h4 class="plugin-details__section-title">{{ t('settings.plugins.maintainers') }}</h4>
-          <p class="plugin-details__description plugin-details__maintainers">{{ maintainersLabel }}</p>
+          <PluginMaintainersInline
+            class="plugin-details__maintainers"
+            :profiles="row.maintainerProfiles"
+            :names="row.maintainers"
+            variant="detail"
+          />
         </section>
       </div>
       <PluginUiGovernanceSection v-if="row.installedPlugin && !row.installedPlugin.managed" :row="row" />

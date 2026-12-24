@@ -5,6 +5,7 @@ import { isMembershipCreditPlugin, type PluginViewModel, type PluginRowStatusBad
 import ExtensionRow from './ExtensionRow.vue';
 import McpAuthActions from './McpAuthActions.vue';
 import PluginActions from './PluginActions.vue';
+import PluginMaintainersInline from './PluginMaintainersInline.vue';
 import PluginMembershipBadge from './PluginMembershipBadge.vue';
 import PluginStatus from './PluginStatus.vue';
 import StatusBadge from './StatusBadge.vue';
@@ -35,6 +36,10 @@ const version = computed(() =>
 );
 const description = computed(() =>
   props.row.shortDescription && props.row.shortDescription !== '-' ? props.row.shortDescription : '',
+);
+const hasMaintainers = computed(
+  () =>
+    (props.row.maintainerProfiles?.length ?? 0) > 0 || (props.row.maintainers?.length ?? 0) > 0,
 );
 const membershipPlugin = computed(() => isMembershipCreditPlugin(props.row));
 const hasTrailingAction = computed(() =>
@@ -70,6 +75,13 @@ const actionsSurface = computed(() => (props.marketplace === true ? 'marketplace
         :tone="statusBadge.tone"
         :text="statusBadge.text"
         :loading="statusBadge.loading"
+      />
+    </template>
+    <template v-if="hasMaintainers" #meta>
+      <PluginMaintainersInline
+        :profiles="row.maintainerProfiles"
+        :names="row.maintainers"
+        variant="row"
       />
     </template>
     <template #actions>

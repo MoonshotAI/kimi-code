@@ -2180,20 +2180,31 @@ describe('server-v2 /api/v1 plugins', () => {
       expect(await listCustom()).toBeUndefined();
       expect(catalogFetches()).toBe(0);
 
-      const installedResult = await call<{ plugins: Array<{ id: string; maintainers?: string[] }> }>(
-        'GET',
-        '/api/v1/plugins',
-      );
+      const installedResult = await call<{
+        plugins: Array<{
+          id: string;
+          maintainers?: string[];
+          maintainer_profiles?: Array<{ name: string; avatar_url?: string }>;
+        }>;
+      }>('GET', '/api/v1/plugins');
       expect(installedResult.body.code).toBe(0);
       expect(
-        installedResult.body.data.plugins.find((item) => item.id === 'acme-catalog')?.maintainers,
-      ).toEqual(['alice', 'bob']);
-      const detailResult = await call<{ id: string; maintainers?: string[] }>(
-        'GET',
-        '/api/v1/plugins/acme-catalog',
-      );
+        installedResult.body.data.plugins.find((item) => item.id === 'acme-catalog'),
+      ).toMatchObject({
+        maintainers: ['alice', 'bob'],
+        maintainer_profiles: [{ name: 'alice' }, { name: 'bob' }],
+      });
+      const detailResult = await call<{
+        id: string;
+        maintainers?: string[];
+        maintainer_profiles?: Array<{ name: string; avatar_url?: string }>;
+      }>('GET', '/api/v1/plugins/acme-catalog');
       expect(detailResult.body.code).toBe(0);
       expect(detailResult.body.data.maintainers).toEqual(['alice', 'bob']);
+      expect(detailResult.body.data.maintainer_profiles).toEqual([
+        { name: 'alice' },
+        { name: 'bob' },
+      ]);
 
       await putGovernance({ approve_permissions: true });
       const approved = await listCustom('?locale=zh-CN');
@@ -2210,6 +2221,7 @@ describe('server-v2 /api/v1 plugins', () => {
           long_description: 'Team notes',
           version: '1.2.0',
           maintainers: ['alice', 'bob'],
+          maintainer_profiles: [{ name: 'alice' }, { name: 'bob' }],
           install_source: new URL('./packages/acme-notes-1.2.0.zip', teamCatalogUrl).href,
         },
         {

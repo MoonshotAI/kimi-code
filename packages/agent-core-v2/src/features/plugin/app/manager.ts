@@ -73,6 +73,7 @@ import {
 } from './types';
 import {
   isPluginApiVersionSupported,
+  normalizePluginMaintainerProfiles,
   type PluginTrustLevel,
   type PluginUiManifest,
 } from './uiContract';
@@ -2073,32 +2074,15 @@ function isMcpServerAllowedByLocalTrust(config: McpServerConfig, localTrusted: b
   return localTrusted;
 }
 
-function resolvePluginMaintainers(
-  manifest: PluginRecord['manifest'],
-  localized: PluginLocaleEntry | undefined,
-): readonly string[] | undefined {
-  const declared = manifest?.maintainers;
-  if (declared !== undefined && declared.length > 0) {
-    const seen = new Set<string>();
-    const out: string[] = [];
-    for (const entry of declared) {
-      const trimmed = entry.trim();
-      if (trimmed.length === 0 || seen.has(trimmed)) continue;
-      seen.add(trimmed);
-      out.push(trimmed);
-    }
-    if (out.length > 0) return out;
-  }
-  const fallback =
-    manifest?.author?.name?.trim() ||
-    localized?.developerName?.trim() ||
-    manifest?.interface?.developerName?.trim();
-  return fallback !== undefined && fallback.length > 0 ? [fallback] : undefined;
-}
-
 function recordToSummary(record: PluginRecord, locale?: string): PluginSummary {
   const localized = pluginInterfaceForLocale(record, locale);
-  const maintainers = resolvePluginMaintainers(record.manifest, localized);
+  const resolvedMaintainers = normalizePluginMaintainerProfiles({
+    maintainers: record.manifest?.maintainers,
+    maintainerProfiles: record.manifest?.maintainerProfiles,
+    fallbackAuthor: record.manifest?.author,
+    fallbackDeveloperName:
+      localized?.developerName ?? record.manifest?.interface?.developerName,
+  });
   return {
     id: record.id,
     managed: record.managed,
@@ -2115,7 +2099,12 @@ function recordToSummary(record: PluginRecord, locale?: string): PluginSummary {
     shortDescription: localized?.shortDescription ?? record.manifest?.interface?.shortDescription,
     longDescription: localized?.longDescription ?? record.manifest?.interface?.longDescription,
     version: record.manifest?.version,
-    ...(maintainers !== undefined ? { maintainers } : {}),
+    ...(resolvedMaintainers !== undefined
+      ? {
+          maintainers: resolvedMaintainers.maintainers,
+          maintainerProfiles: resolvedMaintainers.maintainerProfiles,
+        }
+      : {}),
     enabled: record.enabled,
     state: record.state,
     skillCount: record.skillCount,

@@ -3379,6 +3379,9 @@
                   "long_description": {
                     "type": "string"
                   },
+                  "maintainer_profiles": {
+                    "$ref": "#/components/schemas/GetPluginsResponseOkMaintainerProfiles"
+                  },
                   "maintainers": {
                     "items": {
                       "type": "string"
@@ -3498,6 +3501,24 @@
           "ref"
         ],
         "type": "object"
+      },
+      "GetPluginsResponseOkMaintainerProfiles": {
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "avatar_url": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "type": "array"
       },
       "GetPluginsResponseOkMcpServers": {
         "items": {
@@ -3983,6 +4004,9 @@
           },
           "long_description": {
             "type": "string"
+          },
+          "maintainer_profiles": {
+            "$ref": "#/components/schemas/GetPluginsResponseOkMaintainerProfiles"
           },
           "maintainers": {
             "items": {
@@ -17373,6 +17397,9 @@
                             },
                             "long_description": {
                               "type": "string"
+                            },
+                            "maintainer_profiles": {
+                              "$ref": "#/components/schemas/GetPluginsResponseOkMaintainerProfiles"
                             },
                             "maintainers": {
                               "items": {

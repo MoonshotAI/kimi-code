@@ -677,6 +677,10 @@ GET /api/v1/plugins response 200.data.plugins[].id: string
 GET /api/v1/plugins response 200.data.plugins[].installed_at: string
 GET /api/v1/plugins response 200.data.plugins[].locally_modified: boolean optional
 GET /api/v1/plugins response 200.data.plugins[].long_description: string optional
+GET /api/v1/plugins response 200.data.plugins[].maintainer_profiles: array optional
+GET /api/v1/plugins response 200.data.plugins[].maintainer_profiles[].avatar_url: string optional
+GET /api/v1/plugins response 200.data.plugins[].maintainer_profiles[].name: string
+GET /api/v1/plugins response 200.data.plugins[].maintainer_profiles[]: object closed
 GET /api/v1/plugins response 200.data.plugins[].maintainers: array optional
 GET /api/v1/plugins response 200.data.plugins[].maintainers[]: string
 GET /api/v1/plugins response 200.data.plugins[].managed: boolean optional
@@ -713,6 +717,10 @@ GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces[].
 GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces[].entries[].id: string
 GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces[].entries[].install_source: string
 GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces[].entries[].long_description: string optional
+GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces[].entries[].maintainer_profiles: array optional
+GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces[].entries[].maintainer_profiles[].avatar_url: string optional
+GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces[].entries[].maintainer_profiles[].name: string
+GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces[].entries[].maintainer_profiles[]: object closed
 GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces[].entries[].maintainers: array optional
 GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces[].entries[].maintainers[]: string
 GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces[].entries[].sha256sum: string optional
@@ -742,6 +750,10 @@ GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces[].entries[
 GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces[].entries[].id: string
 GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces[].entries[].install_source: string
 GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces[].entries[].long_description: string optional
+GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces[].entries[].maintainer_profiles: array optional
+GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces[].entries[].maintainer_profiles[].avatar_url: string optional
+GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces[].entries[].maintainer_profiles[].name: string
+GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces[].entries[].maintainer_profiles[]: object closed
 GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces[].entries[].maintainers: array optional
 GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces[].entries[].maintainers[]: string
 GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces[].entries[].sha256sum: string optional
@@ -880,6 +892,10 @@ GET /api/v1/plugins/{tail} response 200<code=0>.data.id: string
 GET /api/v1/plugins/{tail} response 200<code=0>.data.installed_at: string
 GET /api/v1/plugins/{tail} response 200<code=0>.data.locally_modified: boolean optional
 GET /api/v1/plugins/{tail} response 200<code=0>.data.long_description: string optional
+GET /api/v1/plugins/{tail} response 200<code=0>.data.maintainer_profiles: array optional
+GET /api/v1/plugins/{tail} response 200<code=0>.data.maintainer_profiles[].avatar_url: string optional
+GET /api/v1/plugins/{tail} response 200<code=0>.data.maintainer_profiles[].name: string
+GET /api/v1/plugins/{tail} response 200<code=0>.data.maintainer_profiles[]: object closed
 GET /api/v1/plugins/{tail} response 200<code=0>.data.maintainers: array optional
 GET /api/v1/plugins/{tail} response 200<code=0>.data.maintainers[]: string
 GET /api/v1/plugins/{tail} response 200<code=0>.data.managed: boolean optional
@@ -2873,6 +2889,10 @@ POST /api/v1/plugins response 200<code=0>.data.id: string
 POST /api/v1/plugins response 200<code=0>.data.installed_at: string
 POST /api/v1/plugins response 200<code=0>.data.locally_modified: boolean optional
 POST /api/v1/plugins response 200<code=0>.data.long_description: string optional
+POST /api/v1/plugins response 200<code=0>.data.maintainer_profiles: array optional
+POST /api/v1/plugins response 200<code=0>.data.maintainer_profiles[].avatar_url: string optional
+POST /api/v1/plugins response 200<code=0>.data.maintainer_profiles[].name: string
+POST /api/v1/plugins response 200<code=0>.data.maintainer_profiles[]: object closed
 POST /api/v1/plugins response 200<code=0>.data.maintainers: array optional
 POST /api/v1/plugins response 200<code=0>.data.maintainers[]: string
 POST /api/v1/plugins response 200<code=0>.data.managed: boolean optional

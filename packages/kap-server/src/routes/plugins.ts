@@ -336,6 +336,14 @@ function toPluginSummaryWire(
     ...(summary.maintainers !== undefined && summary.maintainers.length > 0
       ? { maintainers: [...summary.maintainers] }
       : {}),
+    ...(summary.maintainerProfiles !== undefined && summary.maintainerProfiles.length > 0
+      ? {
+          maintainer_profiles: summary.maintainerProfiles.map((profile) => ({
+            name: profile.name,
+            ...(profile.avatarUrl !== undefined ? { avatar_url: profile.avatarUrl } : {}),
+          })),
+        }
+      : {}),
     enabled: summary.enabled,
     state: summary.state,
     skill_count: summary.skillCount,
