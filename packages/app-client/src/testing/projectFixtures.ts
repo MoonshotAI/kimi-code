@@ -411,7 +411,7 @@ function textOf(name: string): string {
   if (name.endsWith('.json')) return '{\n  "papers": 200,\n  "p50": 4.1,\n  "p95": 9.8,\n  "failed": 0\n}';
   if (name.endsWith('.bib')) return '@article{small2026,\n  title = {Reading on\n    small screens},\n  year = {2026}\n}';
   if (name.endsWith('.png')) {
-    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 100"><rect width="160" height="100" fill="#d5dae1"/></svg>';
+    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 100"><rect width="160" height="100" fill="currentColor"/></svg>';
   }
   return `# ${name.replace(/\.\w+$/, '').replaceAll('-', ' ')}\n`;
 }
