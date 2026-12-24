@@ -3,6 +3,7 @@ import { mkdir, readdir, rmdir } from 'node:fs/promises';
 
 import { isAbsolute, join } from 'pathe';
 
+import { EnvironmentError } from '#/environment/environmentRegistry';
 import { Error2, ErrorCodes } from '#/errors';
 import { generateWorktreeName } from '#/features/worktree/app/worktreeName';
 
@@ -275,6 +276,7 @@ export async function rollBackCreation(
     await dropRecord(host, projectId, record.id);
   } catch (error) {
     host.warn(`could not undo the unfinished worktree at ${path}`, error);
+    if (host.isClosing() || error instanceof EnvironmentError) return;
     await host.records
       .mutate(projectId, (records) => ({
         records: records.map((candidate) =>
