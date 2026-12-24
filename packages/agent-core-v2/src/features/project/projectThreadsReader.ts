@@ -10,6 +10,7 @@ import {
   THREADS_FILE_VERSION,
   type ThreadUsage,
 } from './projectTypes';
+import { usageLimitResetOf } from './threadUsageLimit';
 import { THREADS_FILE_NAME as THREADS_FILE, type StoredThreadsFile } from './threadsFile';
 
 const SESSION_META_FILE = 'state.json';
@@ -47,6 +48,14 @@ export class ProjectThreadsReader {
     const session = sessionId === undefined ? undefined : await this.readSession(sessionId);
     for (const thread of session?.threads ?? []) counts[countOf(thread.status)] += 1;
     return counts;
+  }
+
+  async usageLimitResetsAt(sessionId: string | undefined): Promise<number | undefined> {
+    const session = sessionId === undefined ? undefined : await this.readSession(sessionId);
+    const times = (session?.threads ?? []).flatMap((thread) =>
+      thread.status === 'queued' && thread.waitReason?.kind === 'usage_limit' ? [usageLimitResetOf(thread)] : [],
+    );
+    return times.length === 0 ? undefined : Math.min(...times);
   }
 
   async usage(

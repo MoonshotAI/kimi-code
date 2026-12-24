@@ -1,6 +1,8 @@
 import { isProviderRateLimitError } from '#/features/providerCatalog/catalog/errors';
 import { readTowerWakeFailure } from '#/features/tower/wakeBackoff';
 
+import type { ProjectThreadRecord } from './projectTypes';
+
 export const USAGE_LIMIT_FIRST_RETRY_MS = 15 * 60_000;
 export const USAGE_LIMIT_MAX_RETRY_MS = 2 * 60 * 60_000;
 
@@ -14,6 +16,12 @@ export function readUsageLimit(error: unknown): { readonly retryAfterMs?: number
 
 export function usageLimitBackoffMs(hits: number): number {
   return Math.min(USAGE_LIMIT_FIRST_RETRY_MS * 2 ** Math.max(0, hits - 1), USAGE_LIMIT_MAX_RETRY_MS);
+}
+
+/** The time the provider named, or the one the app chooses when it named none. */
+export function usageLimitResetOf(thread: ProjectThreadRecord, hits = 1): number {
+  const known = thread.waitReason?.kind === 'usage_limit' ? thread.waitReason.resumeAt : undefined;
+  return known ?? (thread.lastTurn?.at ?? thread.updatedAt) + usageLimitBackoffMs(hits);
 }
 
 /** The least time to wait when the limit still held at the reset time that the provider had named. */

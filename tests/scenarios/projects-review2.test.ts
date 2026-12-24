@@ -31,7 +31,7 @@ describe('Projects, second review', () => {
     }
   });
 
-  test.fails('a thread out of quota goes on after a restart without opening the project', async ({ kap, model }) => {
+  test('a thread out of quota goes on after a restart without opening the project', async ({ kap, model }) => {
     const scenario = await startProject(kap);
     await kap.rest.patch(scenario.projectPath, { continue_after_limit_reset: true });
     model.lane('main').unscripted({ reply: say('Noted.') });

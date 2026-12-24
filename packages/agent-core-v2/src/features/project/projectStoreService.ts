@@ -872,6 +872,10 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
     return this.threadsReader.counts((await this.requireMeta(projectId)).coordinatorSessionId);
   }
 
+  async usageLimitResetsAt(projectId: string): Promise<number | undefined> {
+    return this.threadsReader.usageLimitResetsAt((await this.requireMeta(projectId)).coordinatorSessionId);
+  }
+
   async usage(projectId: string): Promise<ProjectUsage> {
     const meta = await this.requireMeta(projectId);
     const outputs = await this.listOutputsUnchecked(this.pathsOf(projectId));
