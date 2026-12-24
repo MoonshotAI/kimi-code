@@ -450,7 +450,9 @@ describe('deleting the project', () => {
     render(DeleteProjectDialog, { projectId: 'atlas', onDeleted: deleted });
     await settle(12);
     const losses = [...document.querySelectorAll('[data-loss]')].map((item) => item.getAttribute('data-loss'));
-    expect(losses).toEqual(['instructions', 'roles', 'outputs', 'uploads', 'scripts']);
+    expect(losses).toEqual(['instructions', 'memory', 'roles', 'outputs', 'uploads', 'scripts']);
+    expect(textOf(field('[data-loss="outputs"]'))).toContain(`${atlas().detail.outputs.length} files the threads made`);
+    expect(textOf(field('[data-loss="memory"]'))).toContain('Memory, 3 notes');
     expect(textOf(field('[data-loss="outputs"]'))).toContain(atlas().detail.outputs[0]!.name);
     expect(screen.queryByText(msg('projectSettings.danger.chat'))).not.toBeNull();
     expect(remove).not.toHaveBeenCalled();
@@ -458,6 +460,19 @@ describe('deleting the project', () => {
     await settle(12);
     expect(remove).toHaveBeenCalledWith('atlas');
     expect(deleted).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['no files made', { outputs: [] }, ['instructions', 'memory', 'roles', 'uploads', 'scripts']],
+    ['an empty MEMORY.md only', { memory: [{ file: 'MEMORY.md', isIndex: true, size: 0, updatedAt: '2026-12-24T00:00:00.000Z' }] }, ['instructions', 'roles', 'outputs', 'uploads', 'scripts']],
+    ['nothing at all', { instructions: ' ', memory: [], roles: [], outputs: [], files: [] }, ['settings']],
+  ])('lists only what exists: %s', async (_name, patch, expected) => {
+    Object.assign(atlas().detail, patch);
+    if (expected.length === 1) atlas().scripts = [];
+    start();
+    render(DeleteProjectDialog, { projectId: 'atlas' });
+    await settle(12);
+    expect([...document.querySelectorAll('[data-loss]')].map((item) => item.getAttribute('data-loss'))).toEqual(expected);
   });
 
   it('cannot be confirmed when it is not known what would be lost', async () => {
