@@ -34,6 +34,14 @@ export const projectWorktreeSetupSchema = z.object({
 });
 export type ProjectWorktreeSetup = z.infer<typeof projectWorktreeSetupSchema>;
 
+export const projectWorktreeCleanupSchema = z.object({
+  status: z.enum(['ok', 'failed']),
+  exit_code: z.number().int().optional(),
+  output_tail: z.string().optional(),
+  at: isoDateTimeSchema,
+});
+export type ProjectWorktreeCleanup = z.infer<typeof projectWorktreeCleanupSchema>;
+
 export const projectWorktreeSchema = z.object({
   id: z.string().min(1),
   project_id: z.string().min(1),
@@ -55,6 +63,7 @@ export const projectWorktreeSchema = z.object({
   left_on_branch: z.boolean().optional(),
   attention: worktreeAttentionSchema.optional(),
   setup: projectWorktreeSetupSchema.optional(),
+  cleanup: projectWorktreeCleanupSchema.optional(),
   included_files: z.array(z.object({ path: z.string().min(1), sha256: z.string() })).optional(),
   size_bytes: z.number().int().nonnegative().optional(),
   loss: worktreeLossCheckSchema.optional(),
@@ -78,6 +87,7 @@ export type ProjectRepoInfo = z.infer<typeof projectRepoInfoSchema>;
 export const projectWorktreesResponseSchema = z.object({
   repo: projectRepoInfoSchema,
   settings: projectWorktreeSettingsSchema,
+  default_dir: z.string().min(1).optional(),
   items: z.array(projectWorktreeSchema),
   free_bytes: z.number().int().nonnegative().optional(),
   low_disk: z.boolean(),
@@ -151,6 +161,8 @@ export const projectMergePreviewSchema = z.object({
       files_changed: z.number().int().nonnegative(),
       ready: z.boolean(),
       blocked_by: z.enum(['working', 'uncommitted', 'conflict', 'main_dirty']).optional(),
+      conflict_files: z.array(z.string()).optional(),
+      log: z.array(z.object({ sha: z.string().min(1), subject: z.string() })).max(20).optional(),
     }),
   ),
 });
@@ -209,6 +221,7 @@ export const projectScriptStateSchema = z.object({
   approved_content: z.string().optional(),
   status: z.enum(['none', 'approved', 'needs_review']),
   path: z.string().min(1),
+  changed_at: isoDateTimeSchema.optional(),
   changed_by: z.object({ thread_id: z.string().min(1), title: z.string() }).optional(),
 });
 export type ProjectScriptState = z.infer<typeof projectScriptStateSchema>;

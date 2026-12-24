@@ -1,4 +1,3 @@
-import type { ToolDescription as KosongTool } from '@moonshot-ai/core/llm/message';
 import type { ITelemetryService } from '#/app/telemetry/telemetry';
 import { Error2, ErrorCodes, toErrorMessage } from '#/errors';
 import { isAbortError } from '#/_base/utils/abort';
@@ -11,7 +10,7 @@ import {
 import { mcpResultToToolReturn } from '#/features/mcp/agent/output';
 import type { ISessionMediaStore } from '#/agent/media/sessionMediaStore';
 import { qualifyMcpToolName, rememberMcpToolServer } from '#/mcpCore/tool-naming';
-import type { MCPClient, MCPToolResult } from '#/mcpCore/types';
+import type { MCPClient, MCPTool, MCPToolResult } from '#/mcpCore/types';
 import {
   isMcpConnectionClosedError,
   isMcpTransportFailure,
@@ -38,7 +37,7 @@ export function mcpToolRemovedMessage(qualifiedName: string): string {
 
 export function createMcpTool(
   qualifiedName: string,
-  tool: KosongTool,
+  tool: MCPTool,
   client: MCPClient,
   options: McpToolOptions,
 ): AgentCoreTool {
@@ -50,7 +49,10 @@ export function createMcpTool(
     parameters: tool.parameters,
     prepare: () => ({
       type: 'execute',
-      prepared: { approvalRule: qualifiedName },
+      prepared: {
+        approvalRule: qualifiedName,
+        ...(tool.readOnlyHint === true ? { readOnlyHint: true as const } : {}),
+      },
     }),
     execute: async (ctx) => {
       const { args, signal } = ctx;
