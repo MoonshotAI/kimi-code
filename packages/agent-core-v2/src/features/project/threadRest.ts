@@ -25,16 +25,8 @@ export function isParkedStatus(status: ProjectThreadStatus): boolean {
 
 /** Without a word of the thread or the coordinator about it, the last turn decides. */
 export function statusAfterTurn(turn: ThreadTurnEnd | undefined): ProjectThreadStatus {
-  switch (turn?.outcome) {
-    case 'failed':
-    case 'stopped':
-    case 'interrupted':
-      return turn.outcome;
-    case 'blocked':
-      return 'waiting_on_you';
-    default:
-      return 'idle';
-  }
+  if (turn === undefined || turn.outcome === 'completed') return 'idle';
+  return turn.outcome === 'blocked' ? 'waiting_on_you' : turn.outcome;
 }
 
 /**

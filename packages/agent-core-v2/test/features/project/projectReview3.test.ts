@@ -26,7 +26,12 @@ async function idleThread(engine: ProjectEngine, model: FakeModel, title: string
   return { id, lane };
 }
 
-const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+/** Threads start oldest first: once a new one has run, an older one that wanted to start has started too. */
+async function runAnother(engine: ProjectEngine): Promise<void> {
+  engine.lane('Probe').script(say('Probe is ready.'));
+  const { id } = await engine.create('Probe');
+  await engine.untilStatus(id, 'idle');
+}
 
 test('the sidebar counts a thread that asked when the app quit the way the opened project does', async ({ open, model }) => {
   const engine = await open();
@@ -57,8 +62,9 @@ test('a skill that waits when the user stops the thread still shows in its queue
   const shown = async () => (await engine.loop(id)).loop.state.inbox.normal.map((entry) => entry.attributes?.promptId);
   expect(await shown()).toEqual(['skill-1', 'plain']);
   await engine.threads.stop(id, { by: 'user' });
-  await engine.untilStatus(id, 'stopped');
-  await pause(200);
+  const { loop } = await engine.loop(id);
+  await until('its turn is over', () => loop.state.turn === undefined);
+  expect(engine.thread(id).status).toBe('stopped');
   const waiting = await shown();
   await engine.prompt(id, 'go on');
   await engine.untilStatus(id, 'idle');
@@ -76,7 +82,7 @@ test('a message withdrawn during a compaction starts nothing after a restart', a
   await until('it is withdrawn', async () => (await engine.stored()).queuedPrompts?.length === 0);
   await engine.restart();
   await getOrRestoreAgent(engine.session, MAIN_AGENT_ID);
-  await pause(1500);
+  await runAnother(engine);
   expect(lane.requests()).toHaveLength(2);
   expect(engine.thread(id).status).toBe('idle');
 });
@@ -110,7 +116,8 @@ test('a helper in the background that asks does not make a thread forget that it
   const status = engine.thread(id).status;
   const retried = (await engine.threads.retry(id)).status;
   model.hold('end').release();
-  await pause(300);
+  await until('it heard of the end of its helper', () => lane.requests().length === 4);
+  await engine.untilStatus(id, 'idle');
   expect({ status, retried }).toEqual({ status: 'queued', retried: 'working' });
 });
 
@@ -154,7 +161,7 @@ test('after a restart no thread waits for an answer to a question that is gone',
   await engine.restart();
   await getOrRestoreAgent(engine.session, MAIN_AGENT_ID);
   await engine.threads.list();
-  await pause(1500);
+  await runAnother(engine);
   const pending = interactions.findAll({ resolved: false, tags: { [INTERACTION_TAG_SESSION_ID]: engine.sessionId } });
   expect(pending).toHaveLength(0);
   expect(engine.thread(id).status).not.toBe('waiting_on_you');
@@ -202,7 +209,7 @@ test('a message withdrawn during a compaction leaves a done thread done', async 
   (await engine.loop(id)).loop.cancel('never mind');
   model.hold('summary').release();
   await until('it is compacted', () => !engine.threads.isCompacting(id));
-  await pause(200);
+  await runAnother(engine);
   expect(engine.thread(id).status).toBe('done');
 });
 
@@ -234,8 +241,10 @@ test('a failed turn is reported although a helper of the thread waits for an ans
   await engine.untilStatus(id, 'failed');
   interactions.respond(request.id, { decision: 'rejected' });
   await model.hold('end').reached();
-  await pause(200);
-  const reports = (await engine.messaging.listMessages()).filter((message) => message.report !== undefined);
+  const reported = async () => (await engine.messaging.listMessages()).filter((message) => message.report !== undefined);
+  await until('it is reported', async () => (await reported()).length > 0);
+  await runAnother(engine);
+  const reports = (await reported()).filter((message) => message.from === id);
   expect({ status: engine.thread(id).status, reports: reports.length }).toEqual({ status: 'failed', reports: 1 });
 });
 
@@ -250,7 +259,7 @@ test('a thread does not wait for a place after its only message was withdrawn', 
   (await engine.loop(id)).loop.cancel('never mind');
   model.hold('beta').release();
   await engine.untilStatus(beta.id, 'idle');
-  await pause(300);
+  await runAnother(engine);
   expect(engine.thread(id).status).toBe('idle');
   expect(lane.requests()).toHaveLength(1);
 });
@@ -271,6 +280,6 @@ test('a thread out of quota can be retried after a message to it was withdrawn',
   model.hold('beta').release();
   await engine.untilStatus(beta.id, 'idle');
   await engine.threads.retry(id);
-  await pause(500);
+  await engine.untilStatus(id, 'idle');
   expect({ status: engine.thread(id).status, requests: lane.requests().length }).toEqual({ status: 'idle', requests: 2 });
 });
