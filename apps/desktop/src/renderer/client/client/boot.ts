@@ -15,6 +15,7 @@ import { configStore } from '../stores/config';
 import { modelsStore } from '../stores/models';
 import { modelSwitchConfirmStore } from '../stores/modelSwitchConfirm';
 import { effortSwitchStore } from '../stores/effortSwitch';
+import { refreshClientConfigs } from '../stores/clientConfigLoader';
 import { sessionListStore, type FiredSessionGroupPage } from '../stores/sessionList';
 import { sessionViewsStore } from '../stores/sessionViews';
 import { sessionsStore } from '../stores/sessions';
@@ -196,8 +197,9 @@ export function createWorkspaceBoot(deps: WorkspaceBootDeps) {
       bootStage.value = 'server';
       void modelsStore().loadCatalogProviders();
       void deps.modelProvider.loadProviders();
-      void modelSwitchConfirmStore().refresh({ signal: run.signal });
-      void effortSwitchStore().refresh({ signal: run.signal });
+      void refreshClientConfigs([modelSwitchConfirmStore(), effortSwitchStore()], {
+        signal: run.signal,
+      });
       await Promise.all([
         trace('server', 'health', () => api.getHealth()).catch(() => null),
         trace('server', 'server-meta', (reportError) => configStore().refreshServerMeta(reportError)),

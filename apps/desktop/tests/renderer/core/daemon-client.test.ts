@@ -1736,6 +1736,7 @@ const BACKGROUND_READS: Array<{
 }> = [
   { name: 'warnings', call: (api, options) => api.getSessionWarnings('sess/1', options), data: { warnings: [] }, path: '/sessions/sess%2F1/warnings' },
   { name: 'client config', call: (api, options) => api.getClientConfig('model_switch_confirm', options), data: { name: 'model_switch_confirm', config: null }, path: '/client-configs/model_switch_confirm' },
+  { name: 'client config batch POST', call: (api, options) => api.getClientConfigs(['model_switch_confirm', 'effort_switch_confirm'], options), data: { configs: { model_switch_confirm: null, effort_switch_confirm: null } }, path: '/client-configs/batch', method: 'POST', body: { names: ['model_switch_confirm', 'effort_switch_confirm'] } },
   { name: 'resource config item', call: (api, options) => api.getResourceConfigItem('desktop_announcement', '1.7.1', options), data: { name: 'desktop_announcement', item: null }, path: '/resource-configs/desktop_announcement?client_version=1.7.1' },
   { name: 'skills', call: (api, options) => api.listSkills('sess/1', options), data: { skills: [] }, path: '/sessions/sess%2F1/skills' },
   { name: 'workspace skills', call: (api, options) => api.listSkillsForWorkspace('ws/1', options), data: { skills: [] }, path: '/workspaces/ws%2F1/skills' },

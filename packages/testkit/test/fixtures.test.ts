@@ -409,6 +409,7 @@ describe('child process environment', () => {
       expect(existsSync(repoPath('apps', 'kimi-code', 'src', 'main.ts'))).toBe(true);
       expect(kimiServiceStubs()).toEqual([
         { method: 'POST', url: `${KIMI_SERVICE_URL}/client_configs`, status: 404 },
+        { method: 'POST', url: `${KIMI_SERVICE_URL}/client_configs/batch`, status: 404 },
         { method: 'POST', url: `${KIMI_SERVICE_URL}/resource_configs`, status: 404 },
       ]);
     } finally {

@@ -54,9 +54,11 @@ import { copyTextToClipboard } from '#/utils/clipboard/clipboard-text';
 import { appendInputHistory, inputHistoryEntryEquals, loadInputHistory, type InputHistoryEntry } from '#/utils/history/input-history';
 import { openUrl } from '#/utils/open-url';
 import { getInputHistoryFile } from '#/utils/paths';
-import { refreshModelSwitchConfirmConfig } from '#/utils/model-switch-confirm-config';
 import { applyRecommendedEffort } from '#/utils/recommended-effort';
-import { getRecommendedEffortConfig } from '#/utils/recommended-effort-config';
+import {
+  refreshClientConfigs,
+  STARTUP_CLIENT_CONFIG_NAMES,
+} from '#/utils/switch-confirm-configs';
 import { migrateLegacySurveySetting } from '#/utils/survey-setting';
 import { detectFdPath, ensureFdPath } from '#/utils/process/fd-detect';
 import { resumeInDirectoryCommand } from '#/utils/resume-command';
@@ -1033,8 +1035,7 @@ export class KimiTUI {
     void this.loadPersistedInputHistory();
     setEditorSlot(this.state, this.state.editor);
     this.state.ui.setFocus(this.state.editor);
-    this.applyRecommendedEffortInBackground();
-    this.refreshModelSwitchConfirmConfigInBackground();
+    this.prefetchClientConfigsInBackground();
     return shouldReplayHistory;
   }
 
@@ -1091,27 +1092,19 @@ export class KimiTUI {
       .catch(() => {});
   }
 
-  private applyRecommendedEffortInBackground(): void {
-    void this.backgroundRefreshPromise?.then(async () => {
-      await applyRecommendedEffort({
-        fetchConfig: async () =>
-          getRecommendedEffortConfig({
-            accessToken: await this.harness.auth.getCachedAccessToken(),
-          }),
-        getConfig: () => this.harness.getConfig(),
-        setConfig: (patch) => this.harness.setConfig(patch),
-        track: (event, properties) => {
-          this.track(event, properties);
-        },
-      });
-    });
-  }
-
-  private refreshModelSwitchConfirmConfigInBackground(): void {
+  private prefetchClientConfigsInBackground(): void {
     void (async () => {
       try {
-        await refreshModelSwitchConfirmConfig({
-          accessToken: await this.harness.auth.getCachedAccessToken(),
+        const accessToken = await this.harness.auth.getCachedAccessToken();
+        const configs = await refreshClientConfigs(STARTUP_CLIENT_CONFIG_NAMES, { accessToken });
+        await this.backgroundRefreshPromise;
+        await applyRecommendedEffort({
+          fetchConfig: async () => configs.recommended_effort,
+          getConfig: () => this.harness.getConfig(),
+          setConfig: (patch) => this.harness.setConfig(patch),
+          track: (event, properties) => {
+            this.track(event, properties);
+          },
         });
       } catch {}
     })();

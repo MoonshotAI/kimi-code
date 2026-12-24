@@ -7,7 +7,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { KimiRegion } from '@moonshot-ai/kimi-code-account';
 import { z } from 'zod';
 
-import { ClientConfigClient } from '#/client-configs/node/client-configs';
+import {
+  ClientConfigClient,
+  CLIENT_CONFIG_REGISTRY,
+  getClientConfig,
+  getClientConfigs,
+  peekClientConfig,
+  requestClientConfigs,
+} from '#/client-configs/node/index';
 import { clientUpgradePolicySchema, isUpgradeRequired, resolveUpgradeMinimumVersion } from '#/client-configs/node/upgrade-policy';
 
 let region: KimiRegion = 'mainland-cn';
@@ -580,5 +587,192 @@ describe('client config fetch timeout', () => {
     } finally {
       timeout.mockRestore();
     }
+  });
+});
+
+describe('getMany', () => {
+  const confirmSchema = z.object({ enable: z.boolean() });
+
+  it('batches misses into one POST /client_configs/batch and treats null as missing', async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({
+        model_switch_confirm: { enable: true, rules: [] },
+        effort_switch_confirm: null,
+      }),
+    );
+
+    const [model, effort] = await client.getMany(
+      [
+        { name: 'model_switch_confirm', schema: confirmSchema, cache: 'memory' },
+        { name: 'effort_switch_confirm', schema: confirmSchema, cache: 'memory' },
+      ],
+      { fetchImpl: fetchImpl as typeof fetch, cacheFile: null },
+    );
+
+    expect(model).toEqual({ enable: true });
+    expect(effort).toBeUndefined();
+    expect(fetchImpl).toHaveBeenCalledExactlyOnceWith(
+      expect.stringMatching(/\/client_configs\/batch$/),
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ names: ['model_switch_confirm', 'effort_switch_confirm'] }),
+      }),
+    );
+    expect(client.peek('model_switch_confirm', confirmSchema)).toEqual({ enable: true });
+    expect(client.peek('effort_switch_confirm', confirmSchema)).toBeUndefined();
+  });
+
+  it('serves cached entries first and sends only the misses', async () => {
+    const now = Date.now();
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({ name: 'model_switch_confirm', config: { enable: true } }),
+    );
+    await client.get('estimated_cache_duration', configSchema, {
+      fetchImpl: vi.fn(async () => jsonResponse(ENVELOPE)) as typeof fetch,
+      now,
+      cacheFile: null,
+    });
+
+    const [cached, fresh] = await client.getMany(
+      [
+        { name: 'estimated_cache_duration', schema: configSchema, cache: 'disk' },
+        { name: 'model_switch_confirm', schema: confirmSchema, cache: 'none' },
+      ],
+      { fetchImpl: fetchImpl as typeof fetch, now: now + 1000, cacheFile: null },
+    );
+
+    expect(cached).toEqual(CONFIG);
+    expect(fresh).toEqual({ enable: true });
+    expect(fetchImpl).toHaveBeenCalledExactlyOnceWith(
+      expect.stringMatching(/\/client_configs$/),
+      expect.objectContaining({ body: JSON.stringify({ name: 'model_switch_confirm' }) }),
+    );
+    expect(client.peek('model_switch_confirm', confirmSchema, now + 1000)).toBeUndefined();
+  });
+
+  it('memory policy does not write disk files', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'client-configs-'));
+    cacheDir = dir;
+    try {
+      const fetchImpl = vi.fn(async () => jsonResponse({ name: 'model_switch_confirm', config: { enable: true } }));
+      await client.getMany([{ name: 'model_switch_confirm', schema: confirmSchema, cache: 'memory' }], {
+        fetchImpl: fetchImpl as typeof fetch,
+      });
+      expect(client.peek('model_switch_confirm', confirmSchema)).toEqual({ enable: true });
+      expect(await readdir(dir)).toEqual([]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('does not cache responses whose caller signal aborted', async () => {
+    const controller = new AbortController();
+    const fetchImpl = vi.fn(async () => {
+      controller.abort();
+      return jsonResponse({ name: 'model_switch_confirm', config: { enable: true } });
+    });
+
+    await client.getMany([{ name: 'model_switch_confirm', schema: confirmSchema, cache: 'memory' }], {
+      fetchImpl: fetchImpl as typeof fetch,
+      signal: controller.signal,
+      cacheFile: null,
+    });
+
+    expect(client.peek('model_switch_confirm', confirmSchema)).toBeUndefined();
+  });
+
+  it('forwards custom headers alongside the bearer token', async () => {
+    const fetchImpl = vi.fn(async () => jsonResponse({ a: 1, b: 2 }));
+    const result = await requestClientConfigs('https://example.com/coding/v1/', ['a', 'b'], {
+      accessToken: 'tok',
+      headers: { 'x-client': 'cli' },
+      fetchImpl: fetchImpl as typeof fetch,
+    });
+
+    expect(result).toEqual({ ok: true, configs: { a: 1, b: 2 } });
+    expect(fetchImpl).toHaveBeenCalledWith(
+      'https://example.com/coding/v1/client_configs/batch',
+      expect.objectContaining({
+        headers: expect.objectContaining({ 'x-client': 'cli', authorization: 'Bearer tok' }),
+      }),
+    );
+  });
+
+  it('classifies transport and payload failures', async () => {
+    const cases: [() => Promise<Response>, string][] = [
+      [async () => jsonResponse('no', 503), 'http_error'],
+      [async () => jsonResponse('not-an-object'), 'invalid_schema'],
+      [async () => { throw new Error('offline'); }, 'network_error'],
+      [async () => { throw new DOMException('slow', 'TimeoutError'); }, 'timeout'],
+    ];
+    for (const [impl, kind] of cases) {
+      await expect(
+        requestClientConfigs('https://example.com', ['a'], { fetchImpl: impl as typeof fetch }),
+      ).resolves.toEqual({ ok: false, kind });
+    }
+  });
+});
+
+describe('client config registry', () => {
+  async function fetchRegistered(name: 'model_switch_confirm' | 'effort_switch_confirm', config: unknown) {
+    const fetchImpl = vi.fn(async () => jsonResponse({ name, config }));
+    return getClientConfig(client, name, { fetchImpl: fetchImpl as typeof fetch, cache: 'none' });
+  }
+
+  it('drops malformed model_switch_confirm rules and falls back to disabled', async () => {
+    await expect(
+      fetchRegistered('model_switch_confirm', {
+        enable: 'yes',
+        rules: [
+          { session_type: 'old', from: 'a' },
+          { session_type: 'old', from: 'a', to: 'b' },
+          { session_type: 'old', from: ['a', 'c'], to: ['d'] },
+          { session_type: 'old', from: [], to: 'g' },
+          { session_type: 'old', from: ['a', 1], to: 'c' },
+          'junk',
+        ],
+      }),
+    ).resolves.toEqual({
+      enable: false,
+      rules: [
+        { session_type: 'old', from: 'a', to: 'b' },
+        { session_type: 'old', from: ['a', 'c'], to: ['d'] },
+      ],
+    });
+    await expect(fetchRegistered('model_switch_confirm', 42)).resolves.toEqual({ enable: false, rules: [] });
+  });
+
+  it('turns effort_switch_confirm off when the cloud sends something other than settings', async () => {
+    for (const reply of ['soon', null, 7]) {
+      await expect(fetchRegistered('effort_switch_confirm', reply)).resolves.toEqual({
+        descriptions: { enable: false, items: {} },
+        confirm: { enable: false, rules: [] },
+      });
+    }
+  });
+
+  it('fetches several registered configs by name in one batch and serves peek from memory', async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({
+        model_switch_confirm: { enable: true, rules: [] },
+        client_upgrade_policy: { cli_min_version: '0.6.0', desktop_min_version: '1.2.0' },
+      }),
+    );
+
+    const values = await getClientConfigs(client, ['model_switch_confirm', 'client_upgrade_policy'], {
+      fetchImpl: fetchImpl as typeof fetch,
+      cache: 'none',
+    });
+
+    expect(values.model_switch_confirm).toEqual({ enable: true, rules: [] });
+    expect(values.client_upgrade_policy).toEqual({
+      cliMinVersion: '0.6.0',
+      desktopMinVersion: '1.2.0',
+      channels: {},
+    });
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect(CLIENT_CONFIG_REGISTRY.model_switch_confirm.cache).toBe('memory');
+    expect(CLIENT_CONFIG_REGISTRY.client_upgrade_policy.cache).toBe('none');
+    expect(peekClientConfig(client, 'model_switch_confirm')).toBeUndefined();
   });
 });

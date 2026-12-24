@@ -2833,6 +2833,18 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return data.config ?? null;
   }
 
+  async getClientConfigs(
+    names: readonly string[],
+    options?: ReadRequestOptions,
+  ): Promise<Record<string, unknown>> {
+    const data = await this.http.post<{ configs: Record<string, unknown> }>(
+      '/client-configs/batch',
+      { names: [...names] },
+      { ...options, background: options?.background ?? true },
+    );
+    return data.configs;
+  }
+
   async getResourceConfigItem(
     name: string,
     clientVersion: string,

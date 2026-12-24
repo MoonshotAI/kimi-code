@@ -20,8 +20,10 @@ export interface EffortSwitchConfirmRequest {
 
 export const useEffortSwitchStore = defineStore('kimi.effortSwitch', () => {
   const {
+    name,
     value: config,
     refresh,
+    accept,
     needsLoad,
     reset: resetConfig,
   } = createClientConfigLoader<EffortSwitchConfig>(
@@ -54,9 +56,11 @@ export const useEffortSwitchStore = defineStore('kimi.effortSwitch', () => {
   }
 
   return {
+    name,
     config,
     pending,
     refresh,
+    accept,
     needsLoad,
     peek,
     requestConfirm,

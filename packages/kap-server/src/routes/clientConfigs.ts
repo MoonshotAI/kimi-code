@@ -1,35 +1,18 @@
-import { IBootstrapService, IOAuthService, type Scope } from '@moonshot-ai/agent-core-v2';
-import { z } from 'zod';
+import type { Scope } from '@moonshot-ai/agent-core-v2';
 
 import { okEnvelope } from '../envelope';
-import { defineRoute } from '../middleware/defineRoute';
+import { defineRoute, type GetRouteHost, type PostRouteHost } from '../middleware/defineRoute';
 import {
-  clientConfigsBaseUrl,
-  fetchClientConfig,
-  isRegisteredClientConfig,
-} from '../services/clientConfigs';
+  clientConfigBatchRequestSchema,
+  clientConfigBatchResultSchema,
+  clientConfigParamsSchema,
+  clientConfigResultSchema,
+} from '../protocol/rest-client-configs';
+import { createClientConfigsService } from '../services/clientConfigs';
 
-interface RouteHost {
-  get(
-    path: string,
-    options: { preHandler?: unknown[]; schema?: Record<string, unknown> },
-    handler: (
-      req: { id: string; params: unknown },
-      reply: { send(payload: unknown): void },
-    ) => Promise<void> | void,
-  ): unknown;
-}
+export function registerClientConfigsRoutes(app: GetRouteHost & PostRouteHost, core: Scope): void {
+  const service = createClientConfigsService(core);
 
-const clientConfigParamsSchema = z.object({
-  name: z.string().min(1),
-});
-
-const clientConfigResultSchema = z.object({
-  name: z.string(),
-  config: z.unknown().nullable(),
-});
-
-export function registerClientConfigsRoutes(app: RouteHost, core: Scope): void {
   const route = defineRoute(
     {
       method: 'GET',
@@ -42,20 +25,30 @@ export function registerClientConfigsRoutes(app: RouteHost, core: Scope): void {
     },
     async (req, reply) => {
       const { name } = req.params;
-      if (!isRegisteredClientConfig(name)) {
-        reply.send(okEnvelope({ name, config: null }, req.id));
-        return;
-      }
-      const bootstrap = core.accessor.get(IBootstrapService);
-      const config = await fetchClientConfig(
-        name,
-        clientConfigsBaseUrl(
-          bootstrap.getEnv('KIMI_CODE_BASE_URL') ?? process.env['KIMI_CODE_BASE_URL'],
-          core.accessor.get(IOAuthService).getRegion(),
-        ),
-      );
-      reply.send(okEnvelope({ name, config: config ?? null }, req.id));
+      reply.send(okEnvelope({ name, config: (await service.get(name)) ?? null }, req.id));
     },
   );
-  app.get(route.path, route.options, route.handler as Parameters<RouteHost['get']>[2]);
+  app.get(route.path, route.options, route.handler as Parameters<GetRouteHost['get']>[2]);
+
+  const batchRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/client-configs/batch',
+      body: clientConfigBatchRequestSchema,
+      success: { data: clientConfigBatchResultSchema },
+      description: 'Fetch several cloud-controlled client configurations in one request',
+      tags: ['config'],
+      hide: true,
+    },
+    async (req, reply) => {
+      const values = await service.getMany(req.body.names);
+      const configs = Object.fromEntries(req.body.names.map((name) => [name, values[name] ?? null]));
+      reply.send(okEnvelope({ configs }, req.id));
+    },
+  );
+  app.post(
+    batchRoute.path,
+    batchRoute.options,
+    batchRoute.handler as Parameters<PostRouteHost['post']>[2],
+  );
 }

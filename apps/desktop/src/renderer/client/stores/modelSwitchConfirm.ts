@@ -22,8 +22,10 @@ export type ModelSwitchCompactionOutcome = 'completed' | 'cancelled' | 'timeout'
 
 export const useModelSwitchConfirmStore = defineStore('kimi.modelSwitchConfirm', () => {
   const {
+    name,
     value: config,
     refresh,
+    accept,
     needsLoad,
     reset: resetConfig,
   } = createClientConfigLoader<ModelSwitchConfirmConfig>(
@@ -116,9 +118,11 @@ export const useModelSwitchConfirmStore = defineStore('kimi.modelSwitchConfirm',
   }
 
   return {
+    name,
     config,
     pending,
     refresh,
+    accept,
     needsLoad,
     peek,
     requestConfirm,
