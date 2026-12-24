@@ -48,13 +48,12 @@ export class AgentOutputAuthorService extends Disposable implements IAgentOutput
           this.running.set(call.id, { projectId, startedAt: Date.now(), before });
           await before;
         },
-      }),
-    );
-    this._register(
-      toolExecutor.registerResultSettler(async ({ call }) => {
-        const running = this.running.get(call.id);
-        this.running.delete(call.id);
-        if (running !== undefined) await this.recordNew(running);
+        observe: (event) => {
+          if (event.type !== 'change' || event.snapshot.status === 'running') return;
+          const running = this.running.get(event.call.id);
+          this.running.delete(event.call.id);
+          if (running !== undefined) void this.recordNew(running);
+        },
       }),
     );
   }

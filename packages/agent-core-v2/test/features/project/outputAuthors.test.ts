@@ -52,6 +52,7 @@ test('a file in outputs/ names the thread that made it, however it was made, and
     'by-command.md': alpha.id,
     'by-helper.md': alpha.id,
   };
+  await until('the last file has its author', async () => (await authors())['by-helper.md'] !== undefined);
   expect(await authors()).toEqual(expected);
   await engine.restart();
   expect(await authors()).toEqual(expected);
