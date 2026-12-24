@@ -541,6 +541,25 @@ describe('window lifecycle telemetry', () => {
     expect(win.hide).toHaveBeenCalledOnce();
   });
 
+  it('leaves full screen before hiding on close, and stays when the user opened it again meanwhile', async () => {
+    const { showMainWindow } = await import('../../../src/main/window/main-window');
+    showMainWindow();
+    const win = lastWindow() as FakeWindowHandle & { isFullScreen(): boolean; setFullScreen: ReturnType<typeof vi.fn> };
+    vi.spyOn(win, 'isFullScreen').mockReturnValue(true);
+    const event = { preventDefault: vi.fn() };
+    win.emit('close', event);
+    expect(event.preventDefault).toHaveBeenCalledOnce();
+    expect(win.setFullScreen).toHaveBeenCalledExactlyOnceWith(false);
+    expect(win.hide).not.toHaveBeenCalled();
+    win.emit('leave-full-screen');
+    expect(win.hide).toHaveBeenCalledOnce();
+
+    win.emit('close', event);
+    showMainWindow();
+    win.emit('leave-full-screen');
+    expect(win.hide).toHaveBeenCalledOnce();
+  });
+
   it("tracks 'hidden' with reason 'deactivate' on minimize", async () => {
     const { showMainWindow } = await import('../../../src/main/window/main-window');
     showMainWindow();

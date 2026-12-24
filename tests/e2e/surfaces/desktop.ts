@@ -10,7 +10,9 @@ import { ShutdownObserver } from '../support/desktop-shutdown';
 import { recordMode } from '../support/replay';
 import { StartupFailure, type BrowserControl, type Diagnostic, type KimiAccount, type PageDialogAnswerer, type ReopenState, type SitePermissionSetting, type SurfaceDriver, type SurfaceLaunch, type TerminalCloseAnswer } from '../support/verbs';
 import type { DesktopServer } from './web';
+import { DesktopNotices } from './desktop-notices';
 import { productEnv } from './environment';
+import type { NoticeWindow } from './notices';
 import { offlineStubs } from './offline';
 import { OFFLINE_NAMES, PageDriver, reasonOf } from './page-driver';
 import { approveAuthorizationPage, authorizationPageTitle, browserLogOf, loadSignInPage, openedIn } from './system-browser';
@@ -22,6 +24,10 @@ const RETRY_CONNECTION = 'Retry connection';
 const MENU_OVERLAY = 'app://renderer/browser-overlay.html';
 const AUXILIARY_PAGES = /^app:\/\/renderer\/(?:browser-overlay|browser-control|screenshot|pin|capture-host)\b/;
 const OUTPUT_TAIL = 64 * 1024;
+
+export function findMenuOverlayWindow<T extends { isClosed(): boolean; url(): string }>(windows: readonly T[]): T | undefined {
+  return windows.find((candidate) => !candidate.isClosed() && candidate.url() === MENU_OVERLAY);
+}
 
 interface DesktopLaunch {
   readonly launch: number;
@@ -46,6 +52,7 @@ class DesktopDriver extends PageDriver {
   private readonly browserLog: string;
   private readonly serverFolderTaken: boolean;
   private readonly external: DesktopServer | undefined;
+  private readonly notices: DesktopNotices;
   private failurePage: Page | undefined;
   private output = '';
   private shutdown: ShutdownObserver | undefined;
@@ -62,6 +69,7 @@ class DesktopDriver extends PageDriver {
     this.serverFolderTaken = serverFolderTaken;
     this.external = external;
     this.app = app;
+    this.notices = new DesktopNotices(app);
     this.child = app.process();
     this.workspace = home.workspace;
     this.networkLog = networkLog;
@@ -171,7 +179,7 @@ class DesktopDriver extends PageDriver {
       const expected = `bundled=${expectedBash === 'fallback'} source=${expectedBash} `;
       if (!selection.includes(expected)) throw new Error(`Expected Windows Bash ${expected.trim()}, got ${selection}`);
     }
-    this.show(page, this.workspace, () => this.wait('the window that shows menus', () => this.app.windows().find((candidate) => candidate.url().startsWith(MENU_OVERLAY))));
+    this.show(page, this.workspace, () => this.wait('the window that shows menus', () => findMenuOverlayWindow(this.app.windows())));
     await page.waitForLoadState('domcontentloaded', { timeout: TIMEOUTS.server });
     if (!this.reopening) {
       if (this.external) await this.enterServerToken(page, this.external.credential, this.external.corrected);
@@ -191,6 +199,10 @@ class DesktopDriver extends PageDriver {
     await page.getByRole('status', { name: 'Connecting…' }).first().waitFor({ state: 'hidden', timeout: TIMEOUTS.server });
     await page.getByRole('combobox', { name: 'Message input' }).waitFor({ state: 'visible', timeout: TIMEOUTS.server });
     if (this.reopening) await this.awaitResumed(this.lastPrompt);
+  }
+
+  protected override noticeWindows(): Promise<readonly NoticeWindow[]> {
+    return this.notices.windows();
   }
 
   protected openedInBrowser(): readonly string[] {

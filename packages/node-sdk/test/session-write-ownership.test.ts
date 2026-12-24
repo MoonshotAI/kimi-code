@@ -331,21 +331,29 @@ it('rejects a failed model save and records a subsequently confirmed selection j
   model.verify();
 });
 
-it('revokes the old client on explicit takeover even before the new owner changes the journal', async () => {
-  const { a, observer, rpc, reader, closeOwner, model } = await clients();
+it('hands over a writable session via negotiated takeover and keeps the old client from writing while the new owner holds the lock', async () => {
+  const { a, owner, observer, rpc, reader, closeOwner, model } = await clients();
   await a.getStatus();
   await rpc.engineAccessor.get(IAppendLogStore).flush();
   const journal = mainScope(rpc, a.id);
   const before = await journal.read();
   const b = await observer.resumeSession({ id: a.id });
-  await b.takeOverLock();
+  const taken = await b.takeOverLock();
+  expect(taken.status).toBe('accepted');
+  expect(rpc.engineAccessor.get(ISessionLockService).held(a.id)).toBe(false);
+  expect(rpc.engineAccessor.get(ISessionLockService).tryHold(a.id)).toBe(false);
+  expect(reader.engineAccessor.get(ISessionLockService).held(a.id)).toBe(true);
   const lease = reader.engineAccessor.get(ISessionLockService).lease(a.id);
   try {
     await expect(a.setModel('selected')).rejects.toMatchObject({ code: ErrorCodes.SESSION_OCCUPIED });
-    await closeOwner();
+    await a.close();
+    const aReopened = await owner.resumeSession({ id: a.id });
+    await expect(aReopened.setModel('selected')).rejects.toMatchObject({ code: ErrorCodes.SESSION_OCCUPIED });
+    await aReopened.close();
     expect(await journal.read()).toEqual(before);
   } finally {
     lease.release();
   }
+  void closeOwner;
   model.verify();
 });

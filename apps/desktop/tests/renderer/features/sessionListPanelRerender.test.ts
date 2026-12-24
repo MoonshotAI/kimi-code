@@ -36,6 +36,7 @@ const fakes = vi.hoisted(() => ({
 
 vi.mock('../../../src/renderer/client/stores', () => ({
   sessionViewsStore: () => fakes.views,
+  configStore: () => ({ config: null }),
   sessionsStore: () => fakes.sessions,
   workspacesStore: () => fakes.workspaces,
   hostsStore: () => ({ displayState: () => 'local', unavailable: () => false, blocked: () => false }),
@@ -830,5 +831,89 @@ describe('SessionListPanel re-render scope', () => {
     await nextTick();
     expect(sessionsEl.classList.contains('sessions--collapsed')).toBe(false);
     expect(emittedStatusTabs).toEqual([]);
+  });
+});
+
+describe('SessionListPanel menu actions', () => {
+  const PLACES = ['pinned', 'grouped', 'flat', 'grouped done', 'flat done'] as const;
+
+  async function mountPanel(statusTab: 'open' | 'done' = 'open'): Promise<void> {
+    app?.unmount();
+    document.body.replaceChildren(host);
+    app = installTestPlugins(createApp(SessionListPanel, { statusTab }));
+    app.mount(host);
+    await nextTick();
+  }
+
+  async function chooseFor(title: string, label: string): Promise<void> {
+    const row = [...host.querySelectorAll('*')].find((el) => el.children.length === 0 && el.textContent?.trim() === title);
+    if (row === undefined) throw new Error(`No session titled ${title}`);
+    row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 100 }));
+    const item = await vi.waitFor(() => {
+      const found = [...document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((el) => el.textContent?.trim() === label);
+      if (found === undefined) throw new Error(`No menu item ${label}`);
+      return found;
+    });
+    item.click();
+    await nextTick();
+  }
+
+  async function show(place: (typeof PLACES)[number]): Promise<Session> {
+    const target = session(0, 0);
+    if (place === 'pinned') {
+      fakes.views.pinnedSessions = [target];
+      fakes.views.workspaceGroups = [group(1)];
+      fakes.views.unpinnedWorkspaceGroups = fakes.views.workspaceGroups;
+    } else if (place === 'flat') {
+      saveSidebarViewMode('flat');
+      fakes.client.flatSessions = ref([target]);
+    } else if (place !== 'grouped') {
+      if (place === 'flat done') saveSidebarViewMode('flat');
+      fakes.client.doneSessions = ref([target]);
+    }
+    await mountPanel(place.endsWith('done') ? 'done' : 'open');
+    return target;
+  }
+
+  it.each(PLACES)('saves the new name of a session renamed in the %s list', async (place) => {
+    fakes.client.renameSession = vi.fn(async () => {});
+    const { id, title } = await show(place);
+
+    await chooseFor(title, 'Rename');
+    const input = host.querySelector<HTMLInputElement>('.rename-input')!;
+    input.value = 'Release checklist';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    await nextTick();
+
+    expect(fakes.client.renameSession).toHaveBeenCalledExactlyOnceWith(id, 'Release checklist');
+  });
+
+  it.each(PLACES)('forks the session chosen in the %s list', async (place) => {
+    fakes.client.forkSession = vi.fn(async () => {});
+    const { id, title } = await show(place);
+
+    await chooseFor(title, 'Fork session');
+
+    expect(fakes.client.forkSession).toHaveBeenCalledExactlyOnceWith(id);
+  });
+
+  it('copies the full path of a project, not its name', async () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    await mountPanel();
+
+    headerOf('ws-3').querySelector<HTMLButtonElement>('.gh-more')!.click();
+    const item = await vi.waitFor(() => {
+      const found = [...host.querySelectorAll<HTMLButtonElement>('.workspace-menu [role="menuitem"]')].find((el) => el.textContent?.trim() === 'Copy path');
+      if (found === undefined) throw new Error('No Copy path item');
+      return found;
+    });
+    item.click();
+
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith('/repo/3'));
   });
 });

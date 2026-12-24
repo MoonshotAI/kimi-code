@@ -64,7 +64,8 @@ import { acknowledgeModelMigration } from '#/utils/model-migration-state';
 import { appendInputHistory, loadInputHistory } from '#/utils/history/input-history';
 import { getCacheDir, getInputHistoryFile } from '#/utils/paths';
 import { mountFooter } from '#/tui/tui-state';
-import { quoteShellArg } from '#/utils/shell-quote';
+import { resumeInDirectoryCommand } from '#/utils/resume-command';
+import { resumeElsewhereHint } from '#/utils/session-directory';
 import { getBuiltInPalette } from '#/tui/theme';
 
 import { decodeOsc7577Writes } from '../helpers/osc7577';
@@ -2583,15 +2584,15 @@ describe('KimiTUI startup', () => {
     picker.handleInput('\u001B[B');
     picker.handleInput('\r');
 
-    const expectedResumeCmd = `cd ${quoteShellArg(otherDir)} && kimi --resume ${quoteShellArg('ses-other-cwd')}`;
+    const expectedResume = resumeInDirectoryCommand(otherDir, 'ses-other-cwd');
     await vi.waitFor(() => {
-      expect(copyTextToClipboardMock).toHaveBeenCalledWith(expectedResumeCmd);
+      expect(copyTextToClipboardMock).toHaveBeenCalledWith(expectedResume.clipboard);
     });
     expect(resumeSession).not.toHaveBeenCalled();
     expect(driver.state.activeDialog).toBeNull();
-    const transcript = driver.state.transcriptContainer.render(160 + expectedResumeCmd.length).join('\n');
+    const transcript = driver.state.transcriptContainer.render(160 + expectedResume.clipboard.length).join('\n');
     expect(transcript).toContain('Current session is in a different working directory.');
-    expect(transcript).toContain(`To resume, run: ${expectedResumeCmd}`);
+    for (const line of `To resume, run:${expectedResume.shown}`.split('\n')) expect(transcript).toContain(line);
     expect(transcript).toContain('Command copied to clipboard');
   });
 
@@ -2623,13 +2624,13 @@ describe('KimiTUI startup', () => {
     picker.handleInput('\u001B[B');
     picker.handleInput('\r');
 
-    const expectedResumeCmd = `cd ${quoteShellArg(otherDir)} && kimi --resume ${quoteShellArg('ses-other-cwd')}`;
+    const expectedResume = resumeInDirectoryCommand(otherDir, 'ses-other-cwd');
     await vi.waitFor(() => {
-      expect(copyTextToClipboardMock).toHaveBeenCalledWith(expectedResumeCmd);
+      expect(copyTextToClipboardMock).toHaveBeenCalledWith(expectedResume.clipboard);
     });
     expect(resumeSession).not.toHaveBeenCalled();
-    const transcript = driver.state.transcriptContainer.render(160 + expectedResumeCmd.length).join('\n');
-    expect(transcript).toContain(`To resume, run: ${expectedResumeCmd}`);
+    const transcript = driver.state.transcriptContainer.render(160 + expectedResume.clipboard.length).join('\n');
+    for (const line of `To resume, run:${expectedResume.shown}`.split('\n')) expect(transcript).toContain(line);
   });
 
   it('exits after picking another cwd from the startup picker', async () => {
@@ -2666,8 +2667,8 @@ describe('KimiTUI startup', () => {
       expect(stop).toHaveBeenCalledWith(0);
     });
     expect(resumeSession).not.toHaveBeenCalled();
-    const expectedResumeCmd = `cd ${quoteShellArg(otherDir)} && kimi --resume ${quoteShellArg('ses-other-cwd')}`;
-    expect(copyTextToClipboardMock).toHaveBeenCalledWith(expectedResumeCmd);
+    const expectedResume = resumeInDirectoryCommand(otherDir, 'ses-other-cwd');
+    expect(copyTextToClipboardMock).toHaveBeenCalledWith(expectedResume.clipboard);
     expect(stop).toHaveBeenCalledOnce();
   });
 
@@ -4605,6 +4606,40 @@ describe('KimiTUI startup', () => {
     expect(onExit).toHaveBeenCalledWith(0);
   });
 
+  it.each([null, MIGRATION_PLAN])('ends startup when the user declines to trust the workspace and exiting returns, as on Windows', async (migrationPlan) => {
+    const getWorkspaceTrustInfo = vi.fn(async () => ({
+      trusted: false,
+      projectRoot: '/tmp/proj-a',
+      gatedMcpServers: [],
+      gatedAdditionalDirs: [], additionalDirSources: [], warnings: [],
+      instructionSources: { agentsMdPaths: [], skills: [], agentProfiles: [], paths: [] },
+    }));
+    const harness = makeHarness(makeSession(), { getWorkspaceTrustInfo });
+    const driver = makeDriver(harness, { ...makeStartupInput(), migrationPlan }) as unknown as MigrateExitDriver & {
+      mountEditorReplacement(panel: { handleInput(data: string): void }): void;
+      initMainTui(): Promise<boolean>;
+    };
+    vi.spyOn(driver.state.ui, 'start').mockImplementation(() => {});
+    vi.spyOn(driver.state.ui, 'stop').mockImplementation(() => {});
+    vi.spyOn(driver.state.terminal, 'write').mockImplementation(() => {});
+    const migration = vi.spyOn(driver, 'runMigrationScreen').mockResolvedValue({ decision: 'later' });
+    const initMainTui = vi.spyOn(driver, 'initMainTui').mockRejectedValue(new Error('InstantiationService has been disposed'));
+    const mountSpy = vi.spyOn(driver, 'mountEditorReplacement');
+    const onExit = vi.fn(async () => {});
+    driver.onExit = onExit;
+
+    const started = driver.start();
+    await vi.waitFor(() => {
+      expect(mountSpy).toHaveBeenCalled();
+    });
+    mountSpy.mock.calls[0]![0].handleInput('\u001B');
+    await started;
+
+    expect(onExit).toHaveBeenCalledTimes(1);
+    expect(migration).not.toHaveBeenCalled();
+    expect(initMainTui).not.toHaveBeenCalled();
+  });
+
   it('prompts for workspace trust when trust info cannot be read', async () => {
     const getWorkspaceTrustInfo = vi.fn(async () => ({
       trusted: false,
@@ -5039,7 +5074,7 @@ describe('KimiTUI startup', () => {
     try {
       await expect(driver.init()).rejects.toThrow('Session "ses-other" was created under a different directory.');
       expect(stderr.mock.calls.map(([chunk]) => String(chunk)).join('')).toContain(
-        `  cd "${otherDir}" && kimi -r ses-other`,
+        resumeElsewhereHint('ses-other', otherDir).detail,
       );
     } finally {
       stderr.mockRestore();
@@ -5204,7 +5239,7 @@ describe('KimiTUI resume location and sessions tabs', () => {
       'Session "ses-other" was created under a different directory.',
     );
 
-    expect(String(stderrWrite.mock.calls[0]?.[0])).toContain(`cd "${project}" && kimi -r ses-other`);
+    expect(String(stderrWrite.mock.calls[0]?.[0])).toContain(resumeElsewhereHint('ses-other', project).detail);
     expect(harness.resumeSession).not.toHaveBeenCalled();
     expect(driver.state.appState.workDir).toBe(elsewhere);
   });

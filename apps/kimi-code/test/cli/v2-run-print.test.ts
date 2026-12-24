@@ -61,6 +61,7 @@ import {
 } from '@moonshot-ai/kimi-code-sdk';
 
 import { CLI_SHUTDOWN_TIMEOUT_MS, CLI_USER_AGENT_PRODUCT } from '#/constant/app';
+import { resumeElsewhereHint } from '#/utils/session-directory';
 
 import { runV2Print } from '../../src/cli/v2/run-v2-print';
 import { resetKimiRegionCache } from '../../src/utils/region';
@@ -1061,6 +1062,7 @@ describe('runV2Print', () => {
 
     mocks.bootstrap.mockReturnValue({ app });
 
+    const expectedHint = resumeElsewhereHint('ses_other', otherDir).detail;
     try {
       await expect(
         runV2Print(opts({ session: 'ses_other' }) as never, '1.2.3-test', { stdout, stderr }),
@@ -1069,7 +1071,7 @@ describe('runV2Print', () => {
       await rm(otherDir, { recursive: true, force: true });
     }
 
-    expect(stderr.text()).toContain(`  cd "${otherDir}" && kimi -r ses_other`);
+    expect(stderr.text()).toContain(expectedHint);
     expect(sessions.resume).not.toHaveBeenCalled();
   });
 

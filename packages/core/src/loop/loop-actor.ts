@@ -77,7 +77,8 @@ type LoopCommand =
   | { type: 'input.abort_tool'; toolCallId: string }
   | { type: 'input.detach_tool'; toolCallId: string }
   | { type: 'input.set_context'; messages: Message[]; checkpoint?: ContextCheckpoint }
-  | { type: 'input.set_system_prompt'; systemPrompt: string };
+  | { type: 'input.set_system_prompt'; systemPrompt: string }
+  | { type: 'input.set_tools'; tools: ToolDescription[] };
 
 interface Deferred<T> {
   readonly promise: Promise<T>;
@@ -1064,6 +1065,15 @@ class LoopActor implements Loop {
     return this.actor.act(() => {
       if (!this.open()) return undefined;
       return this.record({ type: 'system_prompt.settled', systemPrompt });
+    });
+  }
+
+  setTools(tools: readonly ToolDescription[]): LoopAck<'tools.settled'> | undefined {
+    this.check({ type: 'input.set_tools', tools: [...tools] });
+    if (!this.open()) return undefined;
+    return this.actor.act(() => {
+      if (!this.open()) return undefined;
+      return this.record({ type: 'tools.settled', tools: [...tools] });
     });
   }
 
@@ -2148,6 +2158,8 @@ function commandError(command: LoopCommand): string | undefined {
     }
     case 'input.set_system_prompt':
       return typeof command.systemPrompt === 'string' ? undefined : 'systemPrompt must be a string';
+    case 'input.set_tools':
+      return arrayOf(command.tools, isToolDescription) ? undefined : 'tools must be an array of tool descriptions';
     default:
       return undefined;
   }
