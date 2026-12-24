@@ -1851,6 +1851,7 @@ GET /api/v1/sessions/{session_id}/context/summary response 200<code=40931>: shap
 GET /api/v1/sessions/{session_id}/context/summary response 200<code=40932>: shape e9b3b59d
 GET /api/v1/sessions/{session_id}/context/summary: operation
 GET /api/v1/sessions/{session_id}/file-history/changes param path:session_id: string minLength=1
+GET /api/v1/sessions/{session_id}/file-history/changes param query:agent_id: string minLength=1 pattern="^[^/\\\\]+$" optional
 GET /api/v1/sessions/{session_id}/file-history/changes param query:turn_number: integer minimum=0 maximum=9007199254740991
 GET /api/v1/sessions/{session_id}/file-history/changes response 200: oneOf
 GET /api/v1/sessions/{session_id}/file-history/changes response 200<code=0>.code: enum 0
@@ -1872,6 +1873,7 @@ GET /api/v1/sessions/{session_id}/file-history/changes response 200<code=40401>:
 GET /api/v1/sessions/{session_id}/file-history/changes response 200<code=40930>: shape 9d70335c
 GET /api/v1/sessions/{session_id}/file-history/changes: operation
 GET /api/v1/sessions/{session_id}/file-history/content param path:session_id: string minLength=1
+GET /api/v1/sessions/{session_id}/file-history/content param query:agent_id: string minLength=1 pattern="^[^/\\\\]+$" optional
 GET /api/v1/sessions/{session_id}/file-history/content param query:path: string minLength=1
 GET /api/v1/sessions/{session_id}/file-history/content param query:phase: enum "end"|"start" optional
 GET /api/v1/sessions/{session_id}/file-history/content param query:turn_number: integer minimum=0 maximum=9007199254740991

@@ -5411,6 +5411,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     );
     if (outcome === 'asked') await this.allowFolder(verb, folder, ask);
     await this.wait(`the folder ${JSON.stringify(folder)} in Associated Files`, async () => ((await listed.isVisible()) ? true : undefined));
+    await this.wait('the hint about dropping files to go away', async () => ((await this.page.locator('.drop-overlay.show').count()) === 0 ? true : undefined));
   }
 
   private async allowFolder(verb: string, folder: string, ask: Locator): Promise<void> {
