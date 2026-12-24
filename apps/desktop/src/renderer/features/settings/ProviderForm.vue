@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
+import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import type { AppCatalogProvider, AppProvider } from '../../core/api';
-import { useKimiWebClient } from '../../client/client';
-import { useConfirmDialog, useProviderRegistryActions } from '../../client/composables';
+import { useConfirmDialog, useProviderRegistryActions, useModelProvider } from '../../client/composables';
+import { configStore, warningsStore, modelsStore } from '../../client/stores';
 import {
   adaptBaseUrlForType,
   applyCatalogDefaults,
@@ -51,7 +52,21 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
-const client = useKimiWebClient();
+const {
+  providers,
+  addProvider,
+  updateProvider,
+  getProvider,
+  deleteProvider,
+  loadCatalogProviders,
+  importCatalogProvider,
+  importCustomRegistry,
+  fetchProviderModels,
+} = useModelProvider();
+const { catalogProviders: catalogItems, catalogState } = storeToRefs(modelsStore());
+const { loadCatalogProviders: loadPresetCatalog } = modelsStore();
+const { config } = storeToRefs(configStore());
+const { pushWarning } = warningsStore();
 const { confirm } = useConfirmDialog();
 const { deleteProviderRegistry } = useProviderRegistryActions();
 
@@ -68,12 +83,12 @@ const registryHost = computed(() =>
 );
 const registryProviders = computed(() => {
   const id = registry.value?.id;
-  return id === undefined ? [] : client.providers.value.filter((p) => p.registry?.id === id);
+  return id === undefined ? [] : providers.value.filter((p) => p.registry?.id === id);
 });
 const isLastOfRegistry = computed(() => registry.value !== undefined && registryProviders.value.length <= 1);
 const registryModelCount = computed(() =>
   registryProviders.value.reduce(
-    (total, p) => total + providerModelRows(p, client.config.value?.models).length,
+    (total, p) => total + providerModelRows(p, config.value?.models).length,
     0,
   ),
 );
@@ -82,11 +97,9 @@ const hiddenOpen = ref(false);
 
 /* ================= preset 元信息（新建预填 + 页头） ================= */
 
-const catalogItems = computed(() => client.presetCatalogProviders.value);
-const catalogState = computed(() => client.presetCatalogState.value);
 
 async function loadCatalog(): Promise<void> {
-  await client.loadPresetCatalog();
+  await loadPresetCatalog();
 }
 
 const editPresetMatch = computed(() => {
@@ -117,7 +130,7 @@ const catalogModels = computed(() =>
 );
 
 async function loadAllCatalogProviders(): Promise<void> {
-  const result = await client.loadCatalogProviders();
+  const result = await loadCatalogProviders();
   if (result.kind === 'ok') allCatalogProviders.value = result.items;
 }
 
@@ -138,7 +151,7 @@ const idEdited = ref(false);
 
 const existingProvider = computed(() => {
   const id = form.id.trim();
-  return client.providers.value.find((p) => p.id === id);
+  return providers.value.find((p) => p.id === id);
 });
 
 function onIdEdited(): void {
@@ -151,7 +164,7 @@ function onNameInput(): void {
   if (props.mode === 'add' && !idEdited.value) {
     form.id = providerIdFromName(
       form.displayName ?? '',
-      new Set(client.providers.value.map((p) => p.id)),
+      new Set(providers.value.map((p) => p.id)),
     );
   }
 }
@@ -181,7 +194,7 @@ function fill(): void {
     form.type = p.type;
     form.apiKey = '';
     form.baseUrl = p.baseUrl ?? '';
-    const rows = providerModelRows(p, client.config.value?.models);
+    const rows = providerModelRows(p, config.value?.models);
     form.models = rows.length > 0 ? rows : [emptyModelRow()];
   } else {
     form.id = '';
@@ -231,7 +244,7 @@ async function loadApiKey(): Promise<void> {
   const p = props.provider;
   if (props.mode !== 'edit' || p === undefined || managed.value || p.hasApiKey !== true) return;
   try {
-    const detail = await client.getProvider(p.id);
+    const detail = await getProvider(p.id);
     if (detail.apiKey !== undefined && detail.apiKey !== '') {
       form.apiKey = detail.apiKey;
       loadedApiKey.value = detail.apiKey;
@@ -243,13 +256,13 @@ async function loadApiKey(): Promise<void> {
 }
 
 watch(
-  () => [registry.value, props.provider, client.config.value?.models] as const,
+  () => [registry.value, props.provider, config.value?.models] as const,
   () => {
     const p = props.provider;
     if (registry.value === undefined || p === undefined) return;
     form.type = p.type;
     form.baseUrl = p.baseUrl ?? '';
-    const rows = providerModelRows(p, client.config.value?.models);
+    const rows = providerModelRows(p, config.value?.models);
     form.models = rows.length > 0 ? rows : [emptyModelRow()];
   },
 );
@@ -298,7 +311,7 @@ async function runFetchModels(): Promise<void> {
   const seq = ++fetchSeq;
   fetchingModels.value = true;
   try {
-    const result = await client.fetchProviderModels({
+    const result = await fetchProviderModels({
       type: form.type,
       baseUrl: form.baseUrl,
       apiKey: form.apiKey,
@@ -308,7 +321,7 @@ async function runFetchModels(): Promise<void> {
     });
     if (seq !== fetchSeq) return;
     if (!result.ok) {
-      client.notify({
+      pushWarning({
         severity: 'error',
         title:
           result.kind === 'http'
@@ -323,7 +336,7 @@ async function runFetchModels(): Promise<void> {
       return;
     }
     if (result.models.length === 0) {
-      client.notify({ severity: 'info', title: t('providers.fetchModels.empty') });
+      pushWarning({ severity: 'info', title: t('providers.fetchModels.empty') });
       return;
     }
     const existing = new Set(
@@ -331,7 +344,7 @@ async function runFetchModels(): Promise<void> {
     );
     const adding = result.models.filter((m) => !existing.has(m.id));
     if (adding.length === 0) {
-      client.notify({ severity: 'info', title: t('providers.fetchModels.noNew') });
+      pushWarning({ severity: 'info', title: t('providers.fetchModels.noNew') });
       return;
     }
     const kept = form.models.filter(
@@ -352,7 +365,7 @@ async function runFetchModels(): Promise<void> {
       }),
     ];
     contentTouched.value = true;
-    client.notify({
+    pushWarning({
       severity: 'success',
       title: t('providers.fetchModels.done', { count: adding.length }),
     });
@@ -403,7 +416,7 @@ async function submit(): Promise<void> {
           existing: existingProvider.value !== undefined,
           nameEdited: nameEdited.value,
         });
-        const message = await client.importCatalogProvider({
+        const message = await importCatalogProvider({
           catalogId: presetCatalogId(p, catalogItems.value),
           apiKey: form.apiKey.trim(),
           ...(id === p.catalogId ? {} : { id }),
@@ -411,24 +424,24 @@ async function submit(): Promise<void> {
         });
         if (message !== null) return showError(message);
       } else {
-        const message = await client.addProvider(buildAddProviderInput(form));
+        const message = await addProvider(buildAddProviderInput(form));
         if (message !== null) return showError(message);
       }
-      client.notify({ severity: 'success', title: t('providers.added') });
+      pushWarning({ severity: 'success', title: t('providers.added') });
       emit('added', id);
       return;
     }
     if (props.mode === 'add') {
-      const message = await client.addProvider(buildAddProviderInput(form));
+      const message = await addProvider(buildAddProviderInput(form));
       if (message !== null) return showError(message);
-      client.notify({ severity: 'success', title: t('providers.added') });
+      pushWarning({ severity: 'success', title: t('providers.added') });
       emit('added', form.id.trim());
       return;
     }
     const p = props.provider;
     if (p === undefined) return;
-    const configuredDefault = client.config.value?.providers?.[p.id]?.defaultModel;
-    const message = await client.updateProvider(
+    const configuredDefault = config.value?.providers?.[p.id]?.defaultModel;
+    const message = await updateProvider(
       p.id,
       buildUpdateProviderInput(form, p, {
         includeBlankApiKey: keyLoaded.value,
@@ -437,7 +450,7 @@ async function submit(): Promise<void> {
     );
     if (message !== null) return showError(message);
     const keyChanged = registry.value !== undefined && form.apiKey.trim() !== loadedApiKey.value;
-    client.notify({
+    pushWarning({
       severity: 'success',
       title: keyChanged
         ? t('providers.registry.keySaved', { count: registryProviders.value.length })
@@ -474,7 +487,7 @@ async function confirmDelete(): Promise<void> {
   deleting.value = true;
   emit('deleting');
   try {
-    const result = await client.deleteProvider(p.id);
+    const result = await deleteProvider(p.id);
     if (result === null) {
       confirmingDelete.value = false;
       return;
@@ -500,7 +513,7 @@ async function confirmRemoveRegistry(): Promise<void> {
   emit('deleting');
   try {
     if (!(await deleteProviderRegistry(r.id))) return;
-    client.notify({ severity: 'success', title: t('providers.registry.removed', { host: registryHost.value }) });
+    pushWarning({ severity: 'success', title: t('providers.registry.removed', { host: registryHost.value }) });
     emit('deleted', p.id);
   } finally {
     deleting.value = false;
@@ -512,9 +525,9 @@ async function restoreRegistry(): Promise<void> {
   if (r === undefined || restoring.value) return;
   restoring.value = true;
   try {
-    const result = await client.importCustomRegistry({ url: r.url });
+    const result = await importCustomRegistry({ url: r.url });
     if (typeof result === 'string') return showError(result);
-    client.notify({ severity: 'success', title: t('providers.registry.restored', { count: r.excluded.length }) });
+    pushWarning({ severity: 'success', title: t('providers.registry.restored', { count: r.excluded.length }) });
   } finally {
     restoring.value = false;
   }
@@ -523,7 +536,7 @@ async function restoreRegistry(): Promise<void> {
 const persistedModelCount = computed(() => {
   const p = props.provider;
   if (p === undefined) return 0;
-  return providerModelRows(p, client.config.value?.models).length;
+  return providerModelRows(p, config.value?.models).length;
 });
 </script>
 

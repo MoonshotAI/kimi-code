@@ -5,6 +5,7 @@ import BrowserReferenceDetails from '../composer/BrowserReferenceDetails.vue';
 import { useBrowserReferenceDetails } from '../composer/browserReferenceDetails';
 import { composerSnapshotFromMetadata, rebindComposerSnapshotMedia } from '../../client/lib';
 import { computed, inject, nextTick, onMounted, onUnmounted, provide, reactive, ref, watch, watchSyncEffect, type Component } from 'vue';
+import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import type { ChatTurn, ApprovalBlock, OpenMediaRequest, ToolMedia, QueuedPromptView, TurnAttachment, UIQuestion } from '../../core/client/types';
 import type { ModelContextSnapshot } from '../../core/conversation';
@@ -29,7 +30,6 @@ import BrowserSources from './tool-calls/browser/BrowserSources.vue';
 import NotificationCard from './NotificationCard.vue';
 import { createHistoryImageCache, HistoryImageCacheKey, Markdown, tableSelectionContextText } from '../../markdown';
 import { FetchTurnFileChangesKey, LatestNotifyToolCallIdKey, NotifyUserEnabledKey, SelectionContextMenuKey, SessionRatingKey } from '../../client/contracts';
-import { useKimiWebClient } from '../../client/client';
 import { useTurnFileStats } from './useTurnFileStats';
 import { editedFileCount } from '../lib/fileStaleness';
 import type { TurnFileChange } from '../../core/client/types';
@@ -50,11 +50,12 @@ import { retryDelayLabel, retryRawReason, retryTooltipText, type ChatTurnRetry }
 import SelectionActionBubble from './SelectionActionBubble.vue';
 import TableSelectionContextMenu from './TableSelectionContextMenu.vue';
 import { Icon, IconButton, Spinner, Button, Tooltip } from '../../ui';
-import { useActivityRunFolding, useConfirmDialog, useDebugContextOverlay, useIsMobile, useTaskActions, useTurnFolding } from '../../client/composables';
+import { useActivityRunFolding, useConfirmDialog, useDebugContextOverlay, useIsMobile, useTaskActions, useTurnFolding, useWorkspaceFiles, useActiveSkills, usePromptPipeline, useActiveSession } from '../../client/composables';
 import { panelApiKey } from '../../client/panel';
 import { copyTextToClipboard, formatMessageTime, formatTokens, sessionWorktreeHoldsPrompts } from '../../core/lib';
 import { editRefillAttachments } from '../../client/lib';
 import { SELECTION_QUOTE_ENABLED, isContextClick, selectionHitByPointer, selectionOwnedByRoot, selectionQuoteAnchor, type SelectionActionPayload, type SelectionQuoteAnchor } from '../../client/lib';
+import { configStore, warningsStore } from '../../client/stores';
 import { parseAttachmentLinks, serializeMention, stripAttachmentLinks } from '../../editor/model';
 import { attachmentIconSvg, attachmentTargetFor, buildMessageCopyFlavor } from '../../editor/features/attachment';
 import { canUndoSkillActivation, canUndoSkillActivations, skillActivationEditText, skillActivationsBubbleText, skillActivationsEditText, skillSnapshotWithVariantPaths, skillActivationHasPill, startMentionSelectionSync, truncateMentionName } from '../../editor/features/mention';
@@ -93,8 +94,12 @@ const pastedTextMeta = (lineCount: number): string => t('composer.pastedTextLine
 
 const isMobile = useIsMobile();
 const queueSteerLabel = computed(() => t(isMobile.value ? 'composer.queueSteerMobile' : 'composer.queueSteer'));
-
-const client = useKimiWebClient();
+const { activeSessionId } = useActiveSession();
+const { cancelScheduledCompaction, unqueue } = usePromptPipeline();
+const { skills } = useActiveSkills();
+const { resolveImageUrl } = useWorkspaceFiles();
+const { experimentalFlags } = storeToRefs(configStore());
+const { pushWarning } = warningsStore();
 const { detachTask } = useTaskActions();
 const browserReferenceHost = useComposerBrowserReferenceHost();
 
@@ -586,7 +591,7 @@ provide(BrowserToolContextKey, computed(() => browserToolContexts(props.turns)))
 provide(CronToolContextKey, computed(() => cronToolContexts(props.turns)));
 provide(LatestNotifyToolCallIdKey, computed(() => latestNotifyToolCallId(props.turns)));
 const notifyUserEnabled = computed(
-  () => client.experimentalFlags.value['notify_user'] === true,
+  () => experimentalFlags.value['notify_user'] === true,
 );
 provide(NotifyUserEnabledKey, notifyUserEnabled);
 
@@ -747,7 +752,7 @@ function onTableSelectionQuote(markdown: string): void {
 const draggedId = ref<string | null>(null);
 const dragOver = ref<{ index: number; position: 'before' | 'after' } | null>(null);
 
-const browserDetails = useBrowserReferenceDetails(() => JSON.stringify([client.activeSessionId.value, props.cwd, props.turns[0]?.sessionId]));
+const browserDetails = useBrowserReferenceDetails(() => JSON.stringify([activeSessionId.value, props.cwd, props.turns[0]?.sessionId]));
 const turnSnapshotCache = new WeakMap<ChatTurn, ComposerDocumentSnapshot | null>();
 const queueSnapshotCache = new WeakMap<QueuedPromptView, ComposerDocumentSnapshot | null>();
 
@@ -822,7 +827,7 @@ function turnResolvers(turn: ChatTurn): TurnResolvers {
   const fn = createChatFilePathResolver(turn, cwd);
   const imageFn = (src: string): Promise<string> => {
     const resolved = fn(src);
-    return resolved !== null && !resolved.assumed ? client.resolveImageUrl(resolved.path) : client.resolveImageUrl(src);
+    return resolved !== null && !resolved.assumed ? resolveImageUrl(resolved.path) : resolveImageUrl(src);
   };
   const entry = { key, fn, imageFn };
   turnResolverCache.set(id, entry);
@@ -847,14 +852,14 @@ async function openTurnBrowserReference(turn: ChatTurn, id: string, anchor?: HTM
   const snapshot = turnSnapshot(turn);
   const reference = snapshot?.browserReferences?.find((entry) => entry.id === id);
   const capture = snapshot?.browserCaptures?.find((entry) => entry.id === reference?.captureId);
-  if (reference === undefined || capture === undefined) { client.notify({ severity: 'warning', title: t('browserReference.missing') }); return; }
+  if (reference === undefined || capture === undefined) { pushWarning({ severity: 'warning', title: t('browserReference.missing') }); return; }
   const thumbnail = snapshot?.attachments.find((entry) => entry.attId === capture.screenshot?.attachmentId)?.thumbnailUrl;
   if (browserReferenceHost === null) {
     await browserDetails.open({ reference, capture, thumbnail, readOnly: true });
     return;
   }
   const response = await browserReferenceHost.edit(reference, capture, thumbnail, true, undefined, browserReferenceAnchor(anchor));
-  if (response?.locate && !(await browserReferenceHost.locate(capture))) client.notify({ severity: 'warning', title: t('browserReference.stale') });
+  if (response?.locate && !(await browserReferenceHost.locate(capture))) pushWarning({ severity: 'warning', title: t('browserReference.stale') });
 }
 
 function queueMediaAttachments(item: QueuedPromptView): TurnAttachment[] {
@@ -955,7 +960,7 @@ const undoableTurnIds = computed(() => {
 });
 
 function defaultSkillPath(name: string): string | undefined {
-  return client.skills.value.find((skill) => skill.name.toLowerCase() === name.toLowerCase())?.path;
+  return skills.value.find((skill) => skill.name.toLowerCase() === name.toLowerCase())?.path;
 }
 
 function canEditTurn(turn: ChatTurn): boolean {
@@ -1558,7 +1563,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
         :compacting="isCompacting"
         :instruction="pendingCompaction?.instruction"
         :started-at="compaction?.startedAt"
-        @cancel="void client.cancelScheduledCompaction()"
+        @cancel="void cancelScheduledCompaction()"
       />
       <div class="chat-row" :data-row-kind="turn.role" :data-row-key="windowHistory ? undefined : turn.id">
       <SessionContextPrelude v-if="ti === 0 && !hasMoreMessages && contextPrelude" :snapshot="contextPrelude" />
@@ -1914,7 +1919,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
       :compacting="isCompacting"
       :instruction="pendingCompaction?.instruction"
       :started-at="compaction?.startedAt"
-      @cancel="void client.cancelScheduledCompaction()"
+      @cancel="void cancelScheduledCompaction()"
     />
 
     <!-- Inline queue — pending user messages shown after the running turn.
@@ -2027,7 +2032,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
             tone="danger"
             :label="t('composer.remove')"
             :disabled="item.sending === true"
-            @click.stop="void client.unqueue(item.id)"
+            @click.stop="void unqueue(item.id)"
           >
             <Icon name="close" size="sm" />
           </IconButton>

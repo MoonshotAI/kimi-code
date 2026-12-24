@@ -36,8 +36,8 @@ import {
   getRequestedPluginDetailsFocus,
   getRequestedPluginsInstalledListFocus,
   requestPluginDetailsFocus,
+  useKimiConnection,
 } from '../../client/composables';
-import { connectEventsIfNeeded } from '../../client/client';
 import { workspacesStore } from '../../client/stores';
 import ConfirmDialog from '../dialogs/ConfirmDialog.vue';
 import { shortenHomePath } from '../worktree/sessionDirectoryDisplay';
@@ -108,6 +108,7 @@ onBeforeUnmount(() => {
 });
 
 const addPluginOpen = ref(false);
+const { connectEventsIfNeeded } = useKimiConnection();
 
 const {
   topTab,

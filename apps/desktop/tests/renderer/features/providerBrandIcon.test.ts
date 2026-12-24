@@ -3,8 +3,19 @@ import { createApp, h, ref, type App } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const client = vi.hoisted(() => ({ current: undefined as unknown }));
-vi.mock('../../../src/renderer/client/client', () => ({
-  useKimiWebClient: () => client.current,
+vi.mock('../../../src/renderer/client/stores', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/stores')>()),
+    modelsStore: () => vue.reactive({
+      catalogProviders: client.current.presetCatalogProviders,
+      loadCatalogProviders: client.current.loadPresetCatalog,
+    }),
+  };
+});
+vi.mock('../../../src/renderer/client/composables', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../src/renderer/client/composables')>()),
+  useModelProvider: () => ({ providers: client.current.providers }),
 }));
 
 import { MANAGED_KIMI_CODE_PROVIDER_ID } from '../../../src/renderer/core/api';

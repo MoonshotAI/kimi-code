@@ -5,29 +5,13 @@ import { createKimiI18n } from '../../src/renderer/i18n';
 import { IconResolverKey } from '../../src/renderer/ui';
 import type { SessionPlan } from '../../src/renderer/core/api';
 
-vi.mock('../../src/renderer/client/client', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../src/renderer/client/client')>();
-  return {
-    ...actual,
-    useKimiWebClient: () => ({
-      goal: ref(null),
-      planMode: ref(false),
-      planArmed: ref(false),
-      status: ref({ cwd: '/workspace' }),
-      activeSessionId: ref('s1'),
-      activeSessionWorktree: ref(undefined),
-      controlGoal: vi.fn(),
-      togglePlanMode: vi.fn(),
-    }),
-  };
-});
-
 vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/renderer/client/composables')>();
   return {
     ...actual,
     useConfirmDialog: () => ({ confirm: vi.fn(), isConfirmOpen: ref(false) }),
     useAppDialogs: () => ({ anyOverlayOpen: ref(false) }),
+    useActiveSession: () => ({ activeSessionId: ref('s1'), activeSessionWorktree: ref(undefined) }),
   };
 });
 

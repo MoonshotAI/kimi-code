@@ -9,9 +9,9 @@ import { useSidebarTabs } from '../../core/composables';
 import { isMacosDesktop, sessionLinksSupported } from '../../core/lib';
 import { OpenInMenu } from '../../features';
 import { track } from '../../client/contracts';
-import { useKimiWebClient } from '../../client/client';
+import { useSessionViews, useWorkspaceViews, useSessionActions, useSessionToasts, useActiveSession } from '../../client/composables';
+import { sessionListStore } from '../../client/stores';
 import { sessionAccessStore } from '../../client/stores/sessionAccess';
-import { useSessionViews, useWorkspaceViews } from '../../client/composables';
 import { hostsStore } from '../../client/stores/hosts';
 import { Icon, IconButton, isImeKeyEvent, Kbd, Menu, MenuItem, placeAnchoredMenu, Tooltip } from '../../ui';
 import { resolvedBindingKeys } from '../../composables/useShortcuts';
@@ -21,8 +21,10 @@ const { t } = useI18n();
 
 const { sidebarTabs } = useSidebarTabs();
 const sessionLinkCopyable = sessionLinksSupported();
-
-const client = useKimiWebClient();
+const { activeSessionEnvironment, activeSessionId } = useActiveSession();
+const { forkSession: forkSessionById, reloadSession: reloadSessionById } = useSessionActions();
+const { renameSession } = sessionListStore();
+const { archiveSessionWithToast, restoreSessionWithToast, exportSessionWithToast } = useSessionToasts();
 
 const props = withDefaults(defineProps<{
   sessionInfoEnabled?: boolean;
@@ -42,7 +44,7 @@ const emit = defineEmits<{
   toggleDebugContext: [];
 }>();
 
-const sessionId = computed(() => client.activeSessionId.value);
+const sessionId = computed(() => activeSessionId.value);
 const { visibleWorkspace, activePanelRoot: panelRoot, isLocalWorkspace } = useWorkspaceViews();
 const remoteSshHost = computed(() => {
   const hostId = visibleWorkspace.value?.hostId;
@@ -51,12 +53,15 @@ const remoteSshHost = computed(() => {
 const showOpenInMenu = computed(
   () =>
     Boolean(panelRoot.value) &&
-    client.activeSessionEnvironment.value !== 'invalid' &&
+    activeSessionEnvironment.value !== 'invalid' &&
     (isLocalWorkspace.value || (remoteSshHost.value !== undefined && panelRoot.value.startsWith('/'))),
 );
 const workspaceName = computed(() => visibleWorkspace.value?.name);
-const { activeSessionTitle: sessionTitle, activeSessionPinned: pinned } = useSessionViews();
-const archived = client.activeSessionArchived;
+const {
+  activeSessionTitle: sessionTitle,
+  activeSessionPinned: pinned,
+  activeSessionArchived: archived,
+} = useSessionViews();
 const readOnlyBadgeVisible = computed(() => sessionAccessStore().isReadOnly(sessionId.value));
 const sessionInfoTooltip = computed(() =>
   props.sessionInfoEnabled ? t('header.hideSessionInfo') : t('header.showSessionInfo'),
@@ -270,7 +275,7 @@ function commitRename(): void {
   if (!renaming.value) return;
   const newTitle = renameValue.value.trim();
   if (newTitle && sessionId.value && newTitle !== sessionTitle.value.trim()) {
-    void client.renameSession(sessionId.value, newTitle);
+    void renameSession(sessionId.value, newTitle);
   }
   renaming.value = false;
 }
@@ -295,35 +300,35 @@ function forkSession(): void {
   if (!sessionId.value) return;
   track('session_menu_action', { action: 'fork' });
   closeMenu();
-  void client.forkSession(sessionId.value);
+  void forkSessionById(sessionId.value);
 }
 
 function exportSession(): void {
   if (!sessionId.value) return;
   track('session_menu_action', { action: 'export' });
   closeMenu();
-  void client.exportSessionWithToast(sessionId.value);
+  void exportSessionWithToast(sessionId.value);
 }
 
 function reloadSession(): void {
   if (!sessionId.value) return;
   track('session_menu_action', { action: 'reload' });
   closeMenu();
-  void client.reloadSession(sessionId.value);
+  void reloadSessionById(sessionId.value);
 }
 
 function startArchive(): void {
   if (!sessionId.value) return;
   track('session_menu_action', { action: 'archive' });
   closeMenu();
-  void client.archiveSessionWithToast(sessionId.value);
+  void archiveSessionWithToast(sessionId.value);
 }
 
 function startRestore(): void {
   if (!sessionId.value) return;
   track('session_menu_action', { action: 'restore' });
   closeMenu();
-  void client.restoreSessionWithToast(sessionId.value);
+  void restoreSessionWithToast(sessionId.value);
 }
 
 const isDev = import.meta.env.DEV;
