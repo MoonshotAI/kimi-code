@@ -9,6 +9,7 @@ import type { KimiProjectMeta, ProjectWorktreeSettings } from '../projectTypes';
 import type { ProjectWorktreeOperation, ProjectWorktreeRecord } from '../projectWorktrees';
 import type { LossReport } from './lossCheck';
 import type { ProjectGit } from './projectGit';
+import type { ProjectScripts } from './projectScripts';
 import type { WorktreeRecords } from './worktreeRecords';
 
 export const DEFAULT_WORKTREE_SETTINGS: ProjectWorktreeSettings = {
@@ -22,6 +23,7 @@ export interface WorktreeHost {
   readonly git: ProjectGit;
   readonly records: WorktreeRecords;
   readonly worktrees: IWorktreeService;
+  readonly scriptFiles: ProjectScripts;
   now(): number;
   requireProject(projectId: string): Promise<KimiProjectMeta>;
   mainFolder(meta: KimiProjectMeta, sessionId?: string): string | undefined;
@@ -45,7 +47,7 @@ export function operationAlive(operation: ProjectWorktreeOperation | undefined):
 
 export function startOperation(
   kind: ProjectWorktreeOperation['kind'],
-  extra: Pick<ProjectWorktreeOperation, 'removal' | 'keepBranch' | 'startCommit'> = {},
+  extra: Pick<ProjectWorktreeOperation, 'removal' | 'keepBranch' | 'startCommits'> = {},
 ): ProjectWorktreeOperation {
   const token = randomUUID();
   const liveness = currentProcessLiveness();

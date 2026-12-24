@@ -69,7 +69,7 @@ export class WorktreeRecords {
   }
 
   async mutate<T>(projectId: string, mutation: RecordsMutation<T>): Promise<T> {
-    const run = async (): Promise<T> => {
+    const run = async (): Promise<{ readonly result: T; readonly announce: boolean }> => {
       await mkdir(this.projectsDir, { recursive: true });
       const release = await lockfile.lock(join(this.projectsDir, `${LOCK_NAME}-${projectId}`), {
         realpath: false,
@@ -78,9 +78,11 @@ export class WorktreeRecords {
       });
       try {
         const file = await this.currentFile(projectId);
-        const { records, result } = mutation(await readRecords(file));
-        if (records !== undefined) await writeRecords(file, records);
-        return result;
+        const before = await readRecords(file);
+        const { records, result } = mutation(before);
+        if (records === undefined) return { result, announce: false };
+        await writeRecords(file, records);
+        return { result, announce: visibleState(before) !== visibleState(records) };
       } finally {
         await release();
       }
@@ -95,9 +97,9 @@ export class WorktreeRecords {
     void settled.then(() => {
       if (this.queues.get(projectId) === settled) this.queues.delete(projectId);
     });
-    const value = await next;
-    this.onDidWrite(projectId);
-    return value;
+    const { result, announce } = await next;
+    if (announce) this.onDidWrite(projectId);
+    return result;
   }
 
   private async currentFile(projectId: string): Promise<string> {
@@ -111,6 +113,10 @@ export class WorktreeRecords {
     );
     return exists ? live : this.deletedFile(projectId);
   }
+}
+
+function visibleState(records: readonly ProjectWorktreeRecord[]): string {
+  return JSON.stringify(records.map(({ operation: _operation, updatedAt: _updatedAt, ...visible }) => visible));
 }
 
 async function readRecords(file: string): Promise<readonly ProjectWorktreeRecord[]> {

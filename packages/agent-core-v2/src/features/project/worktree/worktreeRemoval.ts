@@ -15,6 +15,7 @@ import {
   type LossReport,
   type WorktreeRegistration,
 } from './lossCheck';
+import { cleanUp } from './worktreeCleanup';
 import { saveCopies } from './savedCopies';
 import { createBranch, freeBranchName } from './worktreeBranches';
 import {
@@ -33,7 +34,7 @@ export interface RemoveWorktreeRequest {
   readonly worktreeId: string;
   readonly allow: WorktreeRemovalAllowance;
   readonly saveCopies: boolean;
-  readonly cleanup?: (record: ProjectWorktreeRecord) => Promise<string | undefined>;
+  readonly automatic?: boolean;
 }
 
 export async function removeWorktree(
@@ -48,6 +49,7 @@ export async function removeWorktree(
     claimed = await claimRecord(host, projectId, worktreeId, operation, (record) =>
       record.state === 'in_use' || record.state === 'preparing' ? new Error(IN_USE) : {},
     );
+    const cleanedBefore = claimed.cleanup?.at;
     const first = await host.report(claimed);
     const refusal = (await host.usedByOthers(claimed)) ? IN_USE : refusalOf(claimed, first, allow);
     if (refusal !== undefined) throw new Error(refusal);
@@ -67,8 +69,12 @@ export async function removeWorktree(
       state: 'removing',
       operation: { ...operation, removal: { allow, files, ...(savedTo === undefined ? {} : { savedTo }) } },
     });
-    const cleanupError = await request.cleanup?.(claimed);
-    if (cleanupError !== undefined) throw new Error(cleanupError);
+    if (first.folder === 'ok') {
+      claimed = await cleanUp(host, claimed, request.automatic === true ? 'automatic' : 'requested');
+      if (claimed.cleanup?.status === 'failed' && claimed.cleanup.at !== cleanedBefore) {
+        throw new Error('The cleanup script failed, so the worktree was kept.');
+      }
+    }
     await deleteChecked(host, claimed, allow, files);
     await dropRecord(host, projectId, worktreeId);
     return { worktreeId, removed: true, ...(savedTo === undefined ? {} : { savedTo }) };

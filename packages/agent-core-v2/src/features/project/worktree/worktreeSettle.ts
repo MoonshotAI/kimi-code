@@ -27,10 +27,11 @@ export async function settle(
   const branch = await letGoOfBranch(host.git, record, report);
   const keptReason = reasonToKeep(record, report);
   if (keptReason !== undefined) return { ...released, ...branch, state: 'kept', keptReason };
+  const idle = record.cleanup?.status === 'failed' ? 'kept' : 'spare';
   if (await deleteMergedBranch(host.git, { ...record, ...branch }, report)) {
-    return { ...released, state: 'spare', branch: undefined, branchCreatedByApp: false };
+    return { ...released, state: idle, branch: undefined, branchCreatedByApp: false };
   }
-  return { ...released, ...branch, state: 'spare' };
+  return { ...released, ...branch, state: idle };
 }
 
 function reasonToKeep(record: ProjectWorktreeRecord, report: LossReport): WorktreeKeptReason | undefined {
