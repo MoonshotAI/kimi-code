@@ -25,7 +25,7 @@ import {
 import type { InstalledFile, InstalledRecord } from '#/features/plugin/app/store';
 import * as pluginStore from '#/features/plugin/app/store';
 import type { PluginMutationSummary, ReloadSummary } from '#/features/plugin/app/types';
-import { IRegionService } from '#/app/region/region';
+import { IRegionService } from '#/features/serviceRegion/serviceRegion';
 import {
     ITelemetryService,
     noopTelemetryService,

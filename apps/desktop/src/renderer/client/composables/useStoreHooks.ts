@@ -12,7 +12,7 @@ import { useModelProvider } from './useModelProvider';
 import { useSessionAdmin } from './useSessionAdmin';
 import { useSessionCleanup } from './useSessionCleanup';
 import { useSessionProfile } from './useSessionProfile';
-import { useSessionNavigation, useSessionRoute } from './useSessionSelection';
+import { useSessionRoute } from './useSessionSelection';
 import { useWarningActions } from './useWarningActions';
 import { useWorkspaceBoot } from './useWorkspaceBoot';
 import { useWorkspaceLifecycle } from './useWorkspaceLifecycle';
@@ -22,7 +22,7 @@ function installStoreHooks(): () => void {
   const { persistSessionProfile } = useSessionProfile();
   const { pushOperationFailure } = useWarningActions();
   const { load } = useWorkspaceBoot();
-  const { removeHostWorkspaces, handleUnavailableHosts } = useWorkspaceLifecycle(useSessionNavigation());
+  const { removeHostWorkspaces, handleUnavailableHosts } = useWorkspaceLifecycle();
   const { forgetWorkspaceSkillRoots } = useWorkspaceSkillsRefresh();
   const { invalidateSkillsForWorkspace, invalidateSkillsForSession } = useModelProvider();
   const { forgetSession } = useSessionCleanup();

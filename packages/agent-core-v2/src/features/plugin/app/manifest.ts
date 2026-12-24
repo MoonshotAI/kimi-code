@@ -20,6 +20,7 @@ import {
 } from './types';
 import {
   CURRENT_PLUGIN_API_VERSION,
+  isCredentialFreeHttpUrl,
   normalizeUiPermissions,
   PluginApiVersionSchema,
   PluginContributedMarketplaceSchema,
@@ -63,8 +64,9 @@ const BUILTIN_ICON_NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 const relativePathListSchema = z.union([z.string(), z.array(z.string())]);
 
-export const PluginManifestFileSchema = z.object({
-  name: z.string().trim().min(1).regex(PLUGIN_NAME_REGEX),
+const PluginManifestFileBaseSchema = z.object({
+  id: z.string().trim().min(1).regex(PLUGIN_NAME_REGEX).optional(),
+  name: z.string().optional(),
   displayName: z.string().trim().min(1).optional(),
   icon: z.string().trim().min(1).optional(),
   version: z.string().optional(),
@@ -91,10 +93,35 @@ export const PluginManifestFileSchema = z.object({
   hooks: z.array(HookDefSchema).optional(),
   commands: relativePathListSchema.optional(),
   locales: z.string().optional(),
-  interface: z.object({ locales: z.string().optional() }).optional(),
+  interface: z
+    .object({
+      locales: z.string().optional(),
+      iconUrl: z.string().trim().min(1).optional(),
+    })
+    .optional(),
   skillInstructions: z.string().optional(),
   systemPrompt: z.string().optional(),
   systemPromptPath: z.string().optional(),
+});
+
+export const PluginManifestFileSchema = PluginManifestFileBaseSchema.superRefine((val, ctx) => {
+  if (val.id !== undefined) return;
+  const legacyId = val.name?.trim() ?? '';
+  if (legacyId.length === 0) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['name'],
+      message: '"name" is required',
+    });
+    return;
+  }
+  if (!PLUGIN_NAME_REGEX.test(legacyId)) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['name'],
+      message: `"name" must match ${PLUGIN_NAME_REGEX} (got "${legacyId}")`,
+    });
+  }
 });
 
 export type PluginManifestFile = z.infer<typeof PluginManifestFileSchema>;
@@ -193,18 +220,38 @@ export async function parseManifest(pluginRoot: string): Promise<ParsedManifestR
   }
 
   const diagnostics: PluginDiagnostic[] = [];
+  const hasExplicitId = raw['id'] !== undefined;
+  let id: string;
+  let name: string;
 
-  const name = typeof raw['name'] === 'string' ? raw['name'].trim() : '';
-  if (name.length === 0) {
-    diagnostics.push({ severity: 'error', message: '"name" is required' });
-    return { manifestKind, manifestPath, shadowedManifestPath, diagnostics };
-  }
-  if (!PLUGIN_NAME_REGEX.test(name)) {
-    diagnostics.push({
-      severity: 'error',
-      message: `"name" must match ${PLUGIN_NAME_REGEX} (got "${name}")`,
-    });
-    return { manifestKind, manifestPath, shadowedManifestPath, diagnostics };
+  if (hasExplicitId) {
+    id = typeof raw['id'] === 'string' ? raw['id'].trim() : '';
+    if (id.length === 0) {
+      diagnostics.push({ severity: 'error', message: '"id" is required' });
+      return { manifestKind, manifestPath, shadowedManifestPath, diagnostics };
+    }
+    if (!PLUGIN_NAME_REGEX.test(id)) {
+      diagnostics.push({
+        severity: 'error',
+        message: `"id" must match ${PLUGIN_NAME_REGEX} (got "${id}")`,
+      });
+      return { manifestKind, manifestPath, shadowedManifestPath, diagnostics };
+    }
+    name = stringField(raw, 'name') ?? stringField(raw, 'displayName') ?? id;
+  } else {
+    name = typeof raw['name'] === 'string' ? raw['name'].trim() : '';
+    if (name.length === 0) {
+      diagnostics.push({ severity: 'error', message: '"name" is required' });
+      return { manifestKind, manifestPath, shadowedManifestPath, diagnostics };
+    }
+    if (!PLUGIN_NAME_REGEX.test(name)) {
+      diagnostics.push({
+        severity: 'error',
+        message: `"name" must match ${PLUGIN_NAME_REGEX} (got "${name}")`,
+      });
+      return { manifestKind, manifestPath, shadowedManifestPath, diagnostics };
+    }
+    id = name;
   }
 
   const apiVersion = readApiVersionField(raw['apiVersion'], diagnostics);
@@ -238,8 +285,28 @@ export async function parseManifest(pluginRoot: string): Promise<ParsedManifestR
   const hooks = readHooks(raw['hooks'], diagnostics);
   const commands = await readCommands(pluginRoot, raw['commands'], diagnostics);
   const trustLevel = computePluginTrustLevel(mcpServers, hooks);
-  const displayName = stringField(raw, 'displayName');
-  const icon = await readIconField(pluginRoot, raw['icon'], diagnostics);
+  const baseInterface = readInterface(raw['interface']);
+  const displayName = hasExplicitId
+    ? (stringField(raw, 'displayName') ??
+        stringField(raw, 'name') ??
+        baseInterface?.displayName ??
+        id)
+    : stringField(raw, 'displayName');
+  const topLevelIcon = await readIconField(pluginRoot, raw['icon'], diagnostics, 'icon', {
+    allowHttpUrl: true,
+  });
+  const rawInterface = isObject(raw['interface']) ? raw['interface'] : undefined;
+  const interfaceIconUrl =
+    rawInterface?.['iconUrl'] !== undefined
+      ? await readIconField(
+          pluginRoot,
+          rawInterface['iconUrl'],
+          diagnostics,
+          'interface.iconUrl',
+          { allowHttpUrl: true },
+        )
+      : undefined;
+  const icon = topLevelIcon ?? interfaceIconUrl;
   const ui = await readExtensionManifest({
     pluginRoot,
     raw,
@@ -249,13 +316,19 @@ export async function parseManifest(pluginRoot: string): Promise<ParsedManifestR
     trustLevel,
     diagnostics,
   });
-  const baseInterface = readInterface(raw['interface']);
   const mergedInterface =
-    displayName !== undefined
-      ? { ...baseInterface, displayName: displayName ?? baseInterface?.displayName }
+    displayName !== undefined || interfaceIconUrl !== undefined
+      ? {
+          ...baseInterface,
+          ...(displayName !== undefined
+            ? { displayName: displayName ?? baseInterface?.displayName }
+            : {}),
+          ...(interfaceIconUrl !== undefined ? { iconUrl: interfaceIconUrl } : {}),
+        }
       : baseInterface;
 
   const manifest: PluginManifest = {
+    id,
     name,
     displayName,
     icon,
@@ -332,11 +405,26 @@ function recordUnsupportedRuntimeFields(
   }
 }
 
+function isBareRelativeIconPath(value: string): boolean {
+  if (
+    value.startsWith('./') ||
+    value.startsWith('../') ||
+    value.startsWith('..\\') ||
+    value.startsWith('data:') ||
+    path.isAbsolute(value) ||
+    /^[A-Za-z][A-Za-z0-9+.-]*:/.test(value)
+  ) {
+    return false;
+  }
+  return PLUGIN_ICON_MIME_BY_EXT[path.extname(value).toLowerCase()] !== undefined;
+}
+
 async function readIconField(
   pluginRoot: string,
   rawIcon: unknown,
   diagnostics: PluginDiagnostic[],
   field = 'icon',
+  options?: { readonly allowHttpUrl?: boolean },
 ): Promise<string | undefined> {
   if (rawIcon === undefined) return undefined;
   if (typeof rawIcon !== 'string' || rawIcon.trim().length === 0) {
@@ -344,7 +432,12 @@ async function readIconField(
     return undefined;
   }
   const trimmed = rawIcon.trim();
-  if (trimmed.startsWith('./')) {
+  const localRelative = trimmed.startsWith('./')
+    ? trimmed
+    : isBareRelativeIconPath(trimmed)
+      ? `./${trimmed}`
+      : undefined;
+  if (localRelative !== undefined) {
     if (/[\0?#]/.test(trimmed)) {
       diagnostics.push({
         severity: 'warn',
@@ -352,7 +445,7 @@ async function readIconField(
       });
       return undefined;
     }
-    const requestedExt = path.extname(trimmed).toLowerCase();
+    const requestedExt = path.extname(localRelative).toLowerCase();
     if (PLUGIN_ICON_MIME_BY_EXT[requestedExt] === undefined) {
       diagnostics.push({
         severity: 'warn',
@@ -361,7 +454,7 @@ async function readIconField(
       return undefined;
     }
     const lexicalRoot = path.resolve(pluginRoot);
-    const lexicalTarget = path.resolve(pluginRoot, trimmed);
+    const lexicalTarget = path.resolve(pluginRoot, localRelative);
     if (lexicalTarget === lexicalRoot || !isWithin(lexicalTarget, lexicalRoot)) {
       diagnostics.push({
         severity: 'warn',
@@ -460,6 +553,16 @@ async function readIconField(
       diagnostics.push({
         severity: 'warn',
         message: `"${field}" data URI must be a safe data:image/*;base64,... or data:image/*;utf8,... URI`,
+      });
+      return undefined;
+    }
+    return trimmed;
+  }
+  if (options?.allowHttpUrl === true && /^https?:\/\//i.test(trimmed)) {
+    if (!isCredentialFreeHttpUrl(trimmed)) {
+      diagnostics.push({
+        severity: 'warn',
+        message: `"${field}" HTTP(S) icon URL must be valid and must not contain credentials (${trimmed})`,
       });
       return undefined;
     }
@@ -1184,11 +1287,20 @@ async function readInterfaceLocales(
 function readLocaleEntry(raw: unknown): PluginLocaleEntry | undefined {
   if (!isObject(raw)) return undefined;
   const base = readInterface(raw);
+  const localizedDisplayName = stringField(raw, 'displayName') ?? stringField(raw, 'name');
   const description = stringField(raw, 'description');
   const ui = readUiLocaleOverrides(raw);
-  if (base === undefined && description === undefined && ui === undefined) return undefined;
+  if (
+    base === undefined &&
+    localizedDisplayName === undefined &&
+    description === undefined &&
+    ui === undefined
+  ) {
+    return undefined;
+  }
   return {
     ...base,
+    ...(localizedDisplayName !== undefined ? { displayName: localizedDisplayName } : {}),
     ...(description !== undefined ? { description } : {}),
     ...(ui !== undefined ? { ui } : {}),
   };

@@ -2,7 +2,7 @@
 import { Blob } from 'node:buffer';
 import { deferred } from '@moonshot-ai/testkit/fixtures';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { computed, ref } from 'vue';
+import { ref } from 'vue';
 import { DaemonApiError, FileTooLargeError, type FsEntry } from '../../src/renderer/core/api';
 import type { ChatTurn, ToolCall } from '../../src/renderer/core/client';
 import { OpenMarkdownImageKey, ResolveImageKey } from '../../src/renderer/core/contracts';
@@ -15,11 +15,12 @@ import { filesStore, sessionsStore, warningsStore } from '../../src/renderer/cli
 import { appSession, checkOperationFailures, createFakeKimiWebApi, showOnlyWorkspace } from '../../src/renderer/client/testing';
 import { cleanup, getByRole, pointerDown, press, render, screen, settle, textOf, typeInto, within } from './features/helpers/dom';
 
-const page = vi.hoisted(() => ({ client: null as unknown }));
+const page = vi.hoisted(() => ({ status: null as unknown, turns: null as unknown }));
 
-vi.mock('../../src/renderer/client/client', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../src/renderer/client/client')>()),
-  useKimiWebClient: () => page.client,
+vi.mock('../../src/renderer/client/composables', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/renderer/client/composables')>()),
+  useConversationStatus: () => ({ status: page.status }),
+  useMainTranscript: () => ({ turns: page.turns }),
 }));
 
 vi.mock('shiki', () => ({
@@ -198,11 +199,8 @@ beforeEach(() => {
   sessionsStore().sessions = [appSession({ id: 's1', cwd: PROJECT, workspaceId: 'w1' }), appSession({ id: 's2', cwd: PROJECT, workspaceId: 'w1' })];
   sessionsStore().activeSessionId = 's1';
   turns = ref<ChatTurn[]>([]);
-  page.client = {
-    activeSessionId: computed(() => sessionsStore().activeSessionId ?? null),
-    status: ref({ cwd: PROJECT }),
-    turns,
-  };
+  page.status = ref({ cwd: PROJECT });
+  page.turns = turns;
   expectFailure = checkOperationFailures(warningsStore());
 });
 

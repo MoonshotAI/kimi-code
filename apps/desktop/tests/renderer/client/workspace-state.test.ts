@@ -36,7 +36,7 @@ import { useConfirmDialog } from '../../../src/renderer/client/composables/useCo
 import { useOptimisticPrompts } from '../../../src/renderer/client/composables/useOptimisticPrompts';
 import { useSessionActivity } from '../../../src/renderer/client/composables/useSessionActivity';
 import { useWorkspaceFiles } from '../../../src/renderer/client/composables/useWorkspaceFiles';
-import { useWorkspaceActions } from '../../../src/renderer/client/composables/useWorkspaceActions';
+import { createWorkspaceActions } from '../../../src/renderer/client/composables/useWorkspaceActions';
 import { createWorkspaceNavigationStub } from '../../../src/renderer/client/testing/workspaceNavigation';
 
 const { resetFilesSearch, searchFiles } = useWorkspaceFiles();
@@ -94,7 +94,7 @@ function sentPromptId(index = 0): string {
 
 const i18n = createKimiI18n({ locale: 'en' });
 const t: Translator = (key, params) => (params === undefined ? i18n.global.t(key) : i18n.global.t(key, params));
-const { addWorkspaceByPath, createWorkspace, renameWorkspace } = useWorkspaceActions({
+const { addWorkspaceByPath, createWorkspace, renameWorkspace } = createWorkspaceActions({
   t,
   refreshWorkspaceSkills: vi.fn(),
   navigation: createWorkspaceNavigationStub(),

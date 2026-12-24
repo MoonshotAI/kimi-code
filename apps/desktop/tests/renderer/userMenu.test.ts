@@ -34,28 +34,41 @@ const mockSetColorScheme = vi.fn();
 const mockNotify = vi.fn();
 const mockLogout = vi.fn().mockResolvedValue(undefined);
 
+vi.mock('../../src/renderer/core/composables', async (importOriginal) => {
+  return {
+    ...(await importOriginal<typeof import('../../src/renderer/core/composables')>()),
+    useAppearance: () => ({
+      get colorScheme() {
+        return mockColorScheme;
+      },
+      setColorScheme: (scheme: string) => mockSetColorScheme(scheme),
+    }),
+  };
+});
+vi.mock('../../src/renderer/client/stores', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../src/renderer/client/stores')>()),
+    warningsStore: () => vue.reactive({ pushWarning: mockNotify }),
+    authStore: () => vue.reactive({
+      managedProviderStatus: mockManagedProviderStatus,
+      managedUserInfo: mockManagedUserInfo,
+      managedMembership: mockManagedMembership,
+      managedWorkspaces: mockManagedWorkspaces,
+      managedWorkspacesLoading: mockManagedWorkspacesLoading,
+      managedWorkspacesError: mockManagedWorkspacesError,
+      hasBusinessWorkspace: mockHasBusinessWorkspace,
+      recentWorkspaceKeys: mockRecentWorkspaceKeys,
+      switchingWorkspaceKey: mockSwitchingWorkspaceKey,
+      businessMembershipRevokedOpen: mockBusinessMembershipRevokedOpen,
+      probeMembership: mockProbeManagedMembership,
+      reloadManagedWorkspaces: mockReloadManagedWorkspaces,
+      logout: mockLogout,
+    }),
+  };
+});
 vi.mock('../../src/renderer/client/client', () => ({
   toast: (...args: unknown[]) => mockToast(...args),
-  useKimiWebClient: () => ({
-    managedProviderStatus: mockManagedProviderStatus,
-    managedUserInfo: mockManagedUserInfo,
-    managedMembership: mockManagedMembership,
-    managedWorkspaces: mockManagedWorkspaces,
-    managedWorkspacesLoading: mockManagedWorkspacesLoading,
-    managedWorkspacesError: mockManagedWorkspacesError,
-    hasBusinessWorkspace: mockHasBusinessWorkspace,
-    recentWorkspaceKeys: mockRecentWorkspaceKeys,
-    switchingWorkspaceKey: mockSwitchingWorkspaceKey,
-    businessMembershipRevokedOpen: mockBusinessMembershipRevokedOpen,
-    colorScheme: mockColorScheme,
-    probeManagedMembership: mockProbeManagedMembership,
-    reloadManagedWorkspaces: mockReloadManagedWorkspaces,
-    switchManagedWorkspace: mockSwitchManagedWorkspace,
-    getUsage: mockGetUsage,
-    setColorScheme: mockSetColorScheme,
-    notify: mockNotify,
-    logout: mockLogout,
-  }),
 }));
 
 vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
@@ -63,6 +76,7 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
   return {
     ...actual,
     useConfirmDialog: () => ({ confirm: vi.fn() }),
+    useManagedAccount: () => ({ switchManagedWorkspace: mockSwitchManagedWorkspace, getUsage: mockGetUsage }),
   };
 });
 

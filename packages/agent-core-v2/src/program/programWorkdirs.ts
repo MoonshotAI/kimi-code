@@ -58,12 +58,15 @@ export interface ProgramDirs {
   readonly dirs: IProjectDirs;
 }
 
+type ProjectRoots = Pick<IProjectDirs, 'primary' | 'additionalDirs'>;
+
 export interface ProgramView {
   readonly localConfig: FileProjectLocalConfigService;
   readonly hostFs: IHostFileSystem;
   readonly dirs: IProjectDirs;
   readonly git: IProjectGitService;
   readonly fs: IProjectFsService;
+  readonly fsWithin: (roots: ProjectRoots) => IProjectFsService;
   readonly instructions: IProjectInstructionsService;
   readonly skills: IProjectSkillCatalog;
   readonly agentProfiles: IProjectAgentProfileLoader;
@@ -77,6 +80,7 @@ export interface ProgramWorkdir {
   readonly dirs: IProjectDirs;
   readonly git: IProjectGitService;
   readonly fs: IProjectFsService;
+  readonly fsWithin: (roots: ProjectRoots) => IProjectFsService;
   readonly instructions: IProjectInstructionsService;
   readonly skills: IProjectSkillCatalog;
   readonly agentProfiles: IProjectAgentProfileLoader;
@@ -199,6 +203,7 @@ export class ProgramWorkdirs {
       dirs: acquired.view.dirs,
       git: acquired.view.git,
       fs: acquired.view.fs,
+      fsWithin: acquired.view.fsWithin,
       instructions: acquired.view.instructions,
       skills: acquired.view.skills,
       agentProfiles: acquired.view.agentProfiles,
@@ -292,7 +297,9 @@ export class ProgramWorkdirs {
   ): ProgramView {
     const state = own(new ProjectStateService(this.dependencies.appState));
     const git = new ProjectGitService(dirs, input.git);
-    const fs = new ProjectFsService(input.context, dirs, input.hostFs, this.environments, this.dependencies.telemetry, git, input.environmentId);
+    const fsWithin = (roots: ProjectRoots): IProjectFsService =>
+      new ProjectFsService(input.context, roots, input.hostFs, this.environments, this.dependencies.telemetry, git, input.environmentId);
+    const fs = fsWithin(dirs);
     const instructions = own(new ProjectInstructionsService(dirs, input.hostFs, input.instructionsHost, this.dependencies.bootstrap, this.dependencies.log, state, input.personalFs, input.watch));
     const agentProfiles: IProjectAgentProfileLoader = input.projectAgentProfiles
       ? own(new ProjectAgentProfileLoaderService(input.context, input.hostFs, dirs, this.dependencies.log, input.userAgentProfiles, agentProfileRegistryInContext(this.dependencies.agentProfiles, input.contextKey), input.watch))
@@ -300,7 +307,7 @@ export class ProgramWorkdirs {
     const configuredSources = launchSources ?? this.buildConfiguredSources(own, input, dirs);
     const workspaceSkills = own(new ProjectRootSkillSource(new EnvironmentSkillDiscovery(this.dependencies.log, input.hostFs), input.context, this.dependencies.config, this.dependencies.bootstrap, dirs, input.hostFs, this.dependencies.log, input.watch));
     const skills = own(new ProjectSkillCatalogService(this.dependencies.builtinSkills, this.dependencies.userSkills, configuredSources.explicitSkills, configuredSources.extraSkills, workspaceSkills, input.pluginSkills, state, this.dependencies.config, input.hostFs, this.dependencies.log, input.managedPluginSkills));
-    return { localConfig, hostFs: input.hostFs, dirs, git, fs, instructions, skills, agentProfiles, configuredSources };
+    return { localConfig, hostFs: input.hostFs, dirs, git, fs, fsWithin, instructions, skills, agentProfiles, configuredSources };
   }
 
   private buildConfiguredSources(own: Own, input: ProgramViewInput, dirs: IProjectDirs): ProgramConfiguredSources {

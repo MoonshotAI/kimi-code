@@ -4095,6 +4095,25 @@ describe('SDKRpcClientV2 workspace trust', () => {
     }
   });
 
+  it('names the directories a session saved among the ones that trusting its project opens', async () => {
+    const { harness } = await makeHarness();
+    const { main } = await gitWorktreeLayout();
+    const kept = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-extra-'));
+    const gone = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-extra-'));
+    tempDirs.push(kept, gone);
+    await writeFile(join(main, '.mcp.json'), JSON.stringify({ mcpServers: { server: { command: 'cmd' } } }), 'utf-8');
+    try {
+      const { id } = await harness.createSession({ workDir: main, additionalDirs: [kept, gone] });
+      await harness.closeSession(id);
+      await rm(gone, { recursive: true });
+
+      expect((await harness.getWorkspaceTrustInfo(main, { sessionId: id })).gatedAdditionalDirs).toEqual([await realpath(kept)]);
+      expect((await harness.getWorkspaceTrustInfo(main)).gatedAdditionalDirs).toEqual([]);
+    } finally {
+      await harness.close();
+    }
+  });
+
   it.each([
     ['an environment that cannot be reached', { environmentId: 'box', additionalDirs: ['shared'] }],
     ['an environment that is not declared', { environmentId: 'typo' }],
@@ -4401,21 +4420,63 @@ describe('SDKRpcClientV2 workspace trust', () => {
     }
   });
 
-  it('answers directory queries at the project root from the view the sessions there run in', async () => {
+  it('answers directory queries with the directories the project shares, not the ones of a session', async () => {
     const { harness } = await makeHarness();
     const { main, worktree } = await gitWorktreeLayout();
     const sessionOnly = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-extra-'));
-    tempDirs.push(sessionOnly);
+    const remembered = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-extra-'));
+    tempDirs.push(sessionOnly, remembered);
     try {
       const session = await harness.createSession({ workDir: main });
-      await harness.createSession({ workDir: worktree });
 
       const added = await session.addAdditionalDir(sessionOnly, { persist: false });
+      const kept = await session.addAdditionalDir(remembered);
 
-      expect(added.additionalDirs).toEqual([slashPathOf(sessionOnly)]);
-      expect(await harness.getWorkspaceAdditionalDirs(main)).toEqual([slashPathOf(sessionOnly)]);
-      expect(await harness.getWorkspaceAdditionalDirs(`${main}/`)).toEqual([slashPathOf(sessionOnly)]);
-      expect(await harness.getWorkspaceAdditionalDirs(worktree)).toEqual([]);
+      expect(added).toEqual({
+        additionalDirs: [slashPathOf(sessionOnly)],
+        sessionAdditionalDirs: [slashPathOf(sessionOnly)],
+        persisted: false,
+      });
+      expect(kept).toEqual({
+        additionalDirs: [slashPathOf(remembered), slashPathOf(sessionOnly)],
+        sessionAdditionalDirs: [slashPathOf(sessionOnly)],
+        persisted: true,
+      });
+      expect(session.summary).toMatchObject({
+        additionalDirs: kept.additionalDirs,
+        sessionAdditionalDirs: kept.sessionAdditionalDirs,
+      });
+      expect(await harness.getWorkspaceAdditionalDirs(main)).toEqual([slashPathOf(remembered)]);
+      expect(await harness.getWorkspaceAdditionalDirs(`${main}/`)).toEqual([slashPathOf(remembered)]);
+      expect(await harness.getWorkspaceAdditionalDirs(worktree)).toEqual([slashPathOf(remembered)]);
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it('keeps the directories of a session across resume and reload, and warns about one that is gone', async () => {
+    const { harness } = await makeHarness();
+    const { main } = await gitWorktreeLayout();
+    const kept = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-extra-'));
+    const gone = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-extra-'));
+    tempDirs.push(kept, gone);
+    try {
+      const { id } = await harness.createSession({ workDir: main, additionalDirs: [kept, gone] });
+      const sibling = await harness.createSession({ workDir: main });
+      expect(sibling.summary?.additionalDirs).toEqual([]);
+      await harness.closeSession(id);
+      await rm(gone, { recursive: true });
+
+      const resumed = await harness.resumeSession({ id });
+
+      expect(resumed.summary?.additionalDirs).toEqual([slashPathOf(kept)]);
+      expect(await resumed.getSessionWarnings()).toContainEqual({
+        code: 'additional-dirs-missing',
+        message: expect.stringContaining(slashPathOf(gone)),
+        severity: 'warning',
+      });
+      await resumed.reloadSession();
+      expect(resumed.summary?.additionalDirs).toEqual([slashPathOf(kept)]);
     } finally {
       await harness.close();
     }

@@ -45,6 +45,7 @@ export interface StartDesktopServerOptions {
   readonly webAssetsDir?: string;
   readonly extraCorsOrigins?: readonly string[];
   readonly logger?: ReturnType<typeof createServerLogger>;
+  readonly port?: number;
 }
 
 export async function startDesktopServer(
@@ -65,7 +66,7 @@ export async function startDesktopServer(
   try {
     handle = await startServer({
       host: '127.0.0.1',
-      port: 0,
+      port: opts.port ?? 0,
       logger: opts.logger ?? createDesktopServerLogger(),
       webAssetsDir: opts.webAssetsDir,
       env: { ...process.env },

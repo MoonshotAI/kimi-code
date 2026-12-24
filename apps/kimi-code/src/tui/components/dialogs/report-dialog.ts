@@ -21,7 +21,7 @@ import { BRAILLE_SPINNER_FRAMES } from '#/tui/constant/rendering';
 import type { ColorToken } from '#/tui/theme';
 import { POINTER_TEXT_ALPHA } from '#/tui/theme/theme';
 import type { TUIState } from '#/tui/tui-state';
-import { copySelection } from '#/tui/utils/copy-selection';
+import { copySelectionWithToast } from '#/tui/utils/copy-selection';
 import { SpinnerTicker } from '#/tui/utils/spinner-ticker';
 
 const TITLE_LEFT = 2;
@@ -33,7 +33,6 @@ const PADDING_X = 2;
 const PADDING_Y = 1;
 const HOVER_BACKGROUND = withAlpha(themeColor('text'), POINTER_TEXT_ALPHA.hovered);
 const PRESSED_BACKGROUND = withAlpha(themeColor('text'), POINTER_TEXT_ALPHA.pressed);
-const COPY_ERROR_FLASH_MS = 5000;
 
 const CONTROL: Partial<TextBlockStyle> = { color: themeColor('textMuted'), bold: false };
 const CONTROL_HOVERED: Partial<TextBlockStyle> = { color: themeColor('text') };
@@ -268,7 +267,9 @@ export class ReportDialog {
       tab.addEventListener('click', () => this.selectTab(index));
     });
     this.view.addEventListener('click', ({ target }) => {
-      if (target instanceof CopyText && !this.host.hasActiveSelection()) void this.copy(target.copy);
+      if (target instanceof CopyText && !this.host.hasActiveSelection()) {
+        void copySelectionWithToast(this.host, target.copy);
+      }
     });
     this.dialog.addEventListener('keydown', (event) => this.handleKeyDown(event));
     this.dialog.addEventListener('close', () => this.dispose());
@@ -338,12 +339,6 @@ export class ReportDialog {
     this.view.scrollTop = 0;
     for (const listener of this.tabListeners) listener();
     this.host.requestRender();
-  }
-
-  private async copy(text: string): Promise<void> {
-    const result = await copySelection(text);
-    if (result === true) this.host.flash('Copied!');
-    else this.host.flash(result, COPY_ERROR_FLASH_MS);
   }
 
   private styleTabs(): void {

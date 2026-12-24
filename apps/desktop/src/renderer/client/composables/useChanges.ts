@@ -1,5 +1,6 @@
 import {
   isDaemonApiError,
+  isGitMissingError,
   type GitChangeScope,
   type GitFileChange,
   type GitFileStatusCode,
@@ -289,7 +290,7 @@ export function useChanges() {
     } catch (error) {
       if (isAbort(error) || signal.aborted || !store.isViewSeqCurrent(key, seq)) return;
       logWarn('[useChanges] loadChanges failed', error);
-      store.failViewLoad(key, seq, errorMessage(error));
+      store.failViewLoad(key, seq, errorMessage(error), isGitMissingError(error));
     }
   }
 
