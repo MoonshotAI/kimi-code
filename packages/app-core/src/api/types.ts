@@ -2356,6 +2356,7 @@ export interface KimiWebApi {
   getProjectWorktrees(projectId: string, options?: ReadRequestOptions): Promise<AppProjectWorktreeInventory>;
   inspectProjectWorktrees(projectId: string, worktreeIds: string[]): Promise<AppWorktreeLossCheck[]>;
   removeProjectWorktrees(projectId: string, input: RemoveProjectWorktreesInput): Promise<AppProjectWorktreeRemoval[]>;
+  forgetProjectWorktrees(projectId: string, worktreeIds: string[]): Promise<AppProjectWorktreeForgetResult[]>;
   leaveProjectWorktreesOnBranch(projectId: string, worktreeIds: string[]): Promise<AppProjectWorktree[]>;
   getProjectMergePreview(projectId: string, threadIds?: string[]): Promise<AppProjectMergePreview>;
   mergeProjectThreads(projectId: string, threadIds: string[]): Promise<AppProjectMergeResult[]>;
@@ -3212,6 +3213,13 @@ export interface AppProjectWorktreeRemoval {
   worktreeId: string;
   removed: boolean;
   savedTo?: string;
+  error?: string;
+}
+
+export interface AppProjectWorktreeForgetResult {
+  worktreeId: string;
+  forgotten: boolean;
+  path?: string;
   error?: string;
 }
 

@@ -583,6 +583,9 @@ export type WireProjectWorktreesResponse = z.infer<typeof projectWorktreesRespon
 export type WireWorktreeLossCheck = z.infer<typeof worktreeLossCheckSchema>;
 export type WireInspectProjectWorktreesResponse = z.infer<typeof inspectProjectWorktreesResponseSchema>;
 export type WireRemoveProjectWorktreesResponse = z.infer<typeof removeProjectWorktreesResponseSchema>;
+export interface WireForgetProjectWorktreesResponse {
+  results: { worktree_id: string; forgotten: boolean; path?: string; error?: string }[];
+}
 export type WireLeaveProjectWorktreesOnBranchResponse = z.infer<typeof leaveProjectWorktreesOnBranchResponseSchema>;
 export type WireProjectMergePreview = z.infer<typeof projectMergePreviewSchema>;
 export type WireMergeProjectThreadsResponse = z.infer<typeof mergeProjectThreadsResponseSchema>;

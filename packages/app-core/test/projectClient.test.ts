@@ -371,6 +371,24 @@ describe('project worktree responses', () => {
     ]);
   });
 
+  it('stops tracking a worktree', async () => {
+    fetchMock.mockImplementation(async () =>
+      Response.json({
+        code: 0,
+        msg: '',
+        data: { results: [{ worktree_id: 'wt-1', forgotten: true, path: '/wt/1' }] },
+      }),
+    );
+    await expect(api().forgetProjectWorktrees('p1', ['wt-1'])).resolves.toEqual([
+      { worktreeId: 'wt-1', forgotten: true, path: '/wt/1' },
+    ]);
+    expect(lastRequest()).toEqual({
+      method: 'POST',
+      path: '/projects/p1/worktrees:forget',
+      body: { worktree_ids: ['wt-1'] },
+    });
+  });
+
   it('names the owning project in the global list', () => {
     const list = toWorktreeList({
       items: [
