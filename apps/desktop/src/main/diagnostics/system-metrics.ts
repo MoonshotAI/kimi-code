@@ -9,6 +9,8 @@ import type { SystemMetricsEvent } from './telemetry-events';
 import { trackDesktopEvent } from './track';
 import { descendantsOf, readUnixProcessMemory, type ProcessMemoryEntry } from '../terminal/processes';
 import { getMainWindow } from '../window/window-registry';
+import { monitorEventLoop, type EventLoopDelay, type EventLoopDelayMonitor } from '../../engine/event-loop';
+import { ENGINE_SERVICE_NAME, type EngineProcessMode } from '../server/engine-mode';
 
 const INTERVAL_MS = 300_000;
 const WARMUP_SAMPLE_MS = 1_500;
@@ -21,6 +23,7 @@ export interface ChromiumProcessMetrics {
   renderer_process_count: number;
   renderer_working_set_bytes?: number;
   gpu_working_set_bytes?: number;
+  engine_working_set_bytes?: number;
   other_working_set_bytes?: number;
   renderer_cpu_seconds?: number;
   gpu_cpu_seconds?: number;
@@ -61,6 +64,7 @@ export function aggregateProcessMetrics(
 ): ChromiumProcessMetrics {
   const renderer = createProcessMetricGroup();
   const gpu = createProcessMetricGroup();
+  const engine = createProcessMetricGroup();
   const other = createProcessMetricGroup();
   for (const metric of metrics) {
     if (metric.type === 'Browser') {
@@ -69,6 +73,8 @@ export function aggregateProcessMetrics(
       addProcessMetric(renderer, metric);
     } else if (metric.type === 'GPU') {
       addProcessMetric(gpu, metric);
+    } else if (metric.type === 'Utility' && metric.name === ENGINE_SERVICE_NAME) {
+      addProcessMetric(engine, metric);
     } else {
       addProcessMetric(other, metric);
     }
@@ -81,6 +87,9 @@ export function aggregateProcessMetrics(
   }
   if (gpu.count === 0 || gpu.memoryComplete) {
     result.gpu_working_set_bytes = gpu.workingSetBytes;
+  }
+  if (engine.count > 0 && engine.memoryComplete) {
+    result.engine_working_set_bytes = engine.workingSetBytes;
   }
   if (other.count === 0 || other.memoryComplete) {
     result.other_working_set_bytes = other.workingSetBytes;
@@ -126,14 +135,23 @@ let previousHrtime: bigint | null = null;
 let processStartedAtSeconds = 0;
 let sampleInFlight = false;
 let sessionCountProvider: (() => Promise<number>) | null = null;
+let engineProcess: EngineProcessMode | undefined;
+let engineEventLoopDelayProvider: (() => Promise<EventLoopDelay | undefined>) | null = null;
+let mainEventLoop: EventLoopDelayMonitor | null = null;
 
 export interface DesktopSystemMetricsOptions {
   sessionCount?: () => Promise<number>;
+  engineProcess?: EngineProcessMode;
+  engineEventLoopDelay?: () => Promise<EventLoopDelay | undefined>;
+  mainEventLoop?: EventLoopDelayMonitor;
 }
 
 export function startDesktopSystemMetrics(options: DesktopSystemMetricsOptions = {}): void {
   if (intervalTimer !== null) return;
   sessionCountProvider = options.sessionCount ?? null;
+  engineProcess = options.engineProcess;
+  engineEventLoopDelayProvider = options.engineEventLoopDelay ?? null;
+  mainEventLoop = options.mainEventLoop ?? monitorEventLoop();
   previousCpuUsage = process.cpuUsage();
   previousHrtime = process.hrtime.bigint();
   processStartedAtSeconds = Math.floor(Date.now() / 1000 - process.uptime());
@@ -158,6 +176,10 @@ export function stopDesktopSystemMetrics(): void {
     intervalTimer = null;
   }
   sessionCountProvider = null;
+  engineProcess = undefined;
+  engineEventLoopDelayProvider = null;
+  mainEventLoop?.dispose();
+  mainEventLoop = null;
 }
 
 async function sampleSafely(): Promise<void> {
@@ -203,6 +225,17 @@ async function sample(): Promise<void> {
   };
   const constrainedMemory = getConstrainedMemoryBytes();
   if (constrainedMemory !== undefined) properties.constrained_memory_bytes = constrainedMemory;
+  if (engineProcess !== undefined) properties.engine_process = engineProcess;
+  const mainDelay = mainEventLoop?.take();
+  if (mainDelay !== undefined) {
+    properties.main_event_loop_delay_p99_ms = mainDelay.p99Ms;
+    properties.main_event_loop_delay_max_ms = mainDelay.maxMs;
+  }
+  const engineDelay = await readEngineEventLoopDelay();
+  if (engineDelay !== undefined) {
+    properties.engine_event_loop_delay_p99_ms = engineDelay.p99Ms;
+    properties.engine_event_loop_delay_max_ms = engineDelay.maxMs;
+  }
 
   const descendants = await readDescendantProcessMetrics();
   if (descendants !== undefined) Object.assign(properties, descendants);
@@ -223,6 +256,15 @@ export interface RendererJsHeap {
   used: number;
   total: number;
   limit: number;
+}
+
+async function readEngineEventLoopDelay(): Promise<EventLoopDelay | undefined> {
+  if (engineEventLoopDelayProvider === null) return undefined;
+  try {
+    return await engineEventLoopDelayProvider();
+  } catch {
+    return undefined;
+  }
 }
 
 async function readSessionCount(): Promise<number | undefined> {
