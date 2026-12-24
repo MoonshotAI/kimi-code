@@ -102,29 +102,63 @@ afterEach(() => {
 });
 
 describe('messages as the server sends them', () => {
-  it.fails('shows a report without its envelope when the title or the summary has a square bracket', () => {
+  it('shows a report without its envelope when the title or the summary has a square bracket', () => {
     const { host } = mount(ChatPane, { turns: turnsOf(recorded.main), sessionId: SESSION });
     expect(words(messageIn(host, reportIds[0]!).querySelector('.md'))).toBe('Changed [login.ts](src/login.ts) and items[0] so that login works.');
   });
 
-  it.fails('shows a forwarded message without its envelope when the note has a square bracket', () => {
+  it('shows a forwarded message without its envelope when the note has a square bracket', () => {
     const thread = recorded.threads.a;
     const { host } = mount(ChatPane, { turns: turnsOf(thread.turns), sessionId: SESSION, threadId: thread.id });
     expect(words(host.querySelector('.pm-forwarded .pm-bubble'))).toBe('@North Look here please');
   });
 
-  it.fails('leads from a report in the chat to the same report in the thread, also after a failed and a stopped turn', async () => {
+  it.each([
+    [0, 1],
+    [1, 2],
+    [2, 4],
+    [3, 6],
+  ])('leads from report %i in the chat to the same turn in the thread, among completed, failed and stopped ones', async (at, turn) => {
     const chat = mount(ChatPane, { turns: turnsOf(recorded.main), sessionId: SESSION });
     const thread = mount(ChatPane, { turns: turnsOf(login.turns), sessionId: SESSION, threadId: login.id });
-    messageIn(chat.host, reportIds[2]!).querySelector<HTMLElement>('.pm-name')!.click();
+    messageIn(chat.host, reportIds[at]!).querySelector<HTMLElement>('.pm-name, .act-name')!.click();
     const [threadId, reference] = links[0]!;
     expect(threadId).toBe(login.id);
     expect(await thread.instance.value.revealMessage(reference)).toBe(true);
     await nextTick();
-    expect(words(thread.host.querySelector('.is-marked')?.closest('[data-turn-id]'))).toContain('Second completed turn.');
+    const marked = [...thread.host.querySelectorAll('.is-marked')].map((item) => item.closest('[data-turn-id]'));
+    expect(marked).toEqual([thread.host.querySelectorAll('[data-turn-id]')[turn]]);
   });
 
-  it.fails('says once, and in the language of the app, why a thread was stopped', async () => {
+  it.each([
+    [0, 1],
+    [1, 2],
+    [2, 4],
+    [3, 6],
+  ])('finds the turn of report %i by its number when later turns sent no report, and the way back', async (at, turn) => {
+    const main = structuredClone(recorded.main);
+    const origins = main.flatMap((item) => item.items as { origin?: { from_agent_id?: string; report?: Record<string, unknown> } }[])
+      .flatMap(({ origin }) => (origin?.from_agent_id === login.id ? [origin] : []));
+    for (const [number, origin] of origins.entries()) origin.report!['turn_number'] = number;
+    const silent = { ...structuredClone(login.turns[2]!), turn_id: 'silent', turn_number: 4, outcome: 'interrupted' };
+    for (const [index, item] of silent.items.entries()) (item as { item_id: string }).item_id = `silent-${index}`;
+
+    const chat = mount(ChatPane, { turns: turnsOf(main), sessionId: SESSION });
+    const thread = mount(ChatPane, { turns: turnsOf([...login.turns, silent]), sessionId: SESSION, threadId: login.id });
+    messageIn(chat.host, reportIds[at]!).querySelector<HTMLElement>('.pm-name, .act-name')!.click();
+    expect(await thread.instance.value.revealMessage(links[0]![1])).toBe(true);
+    await nextTick();
+    const marked = [...thread.host.querySelectorAll('.is-marked')].map((item) => item.closest('[data-turn-id]'));
+    expect(marked).toEqual([thread.host.querySelectorAll('[data-turn-id]')[turn]]);
+    for (const back of thread.host.querySelectorAll<HTMLElement>('.is-marked.a-sent button')) {
+      back.click();
+      expect(await chat.instance.value.revealMessage(links[1]![1])).toBe(true);
+      await nextTick();
+      expect(messageIn(chat.host, reportIds[at]!).className).toContain('is-marked');
+    }
+  });
+
+  it('says once, and in the language of the app, why a thread was stopped', async () => {
     const turns = turnsOf(recorded.main);
     const { host } = mount(ChatPane, { turns, sessionId: SESSION }, 'zh');
     const line = messageIn(host, reportIds[3]!);
@@ -141,52 +175,61 @@ describe('what the coordinator decided for a thread', () => {
     return words(mount(ProjectThreadTool, { tool }).host);
   };
 
-  it.fails.each([
+  it.each([
     ['approved', 'The coordinator approved a request from Guide'],
     ['rejected', 'The coordinator turned down a request from Guide'],
   ])('says that a request was %s', (decision, text) => {
     expect(resolve({ interaction_id: 'a1', decision }, { resolved: true, already_resolved: false, thread_id: guide.id, thread_title: 'Guide', kind: 'approval' })).toBe(text);
   });
 
-  it.fails('does not claim an answer that came too late, without a name', () => {
+  it('does not claim an answer that came too late, without a name', () => {
     const late = recorded.main.flatMap((turn) => turn.items as { name?: string; output?: string; input?: object }[])
       .filter((item) => item.name === 'ResolveThreadInteraction')[1]!;
-    expect(resolve(late.input!, JSON.parse(late.output!) as object)).not.toBe('The coordinator answered');
+    expect(resolve(late.input!, JSON.parse(late.output!) as object)).toMatch(/^The coordinator’s answer came too late/);
   });
 });
 
 describe('a thread that reached a usage limit', () => {
   const view = (thread: AppProjectThread) => mount(ThreadView, { sessionId: SESSION, thread, expanded: false, turns: [], running: false }).host;
 
-  it.fails('can be started again from the thread', () => {
+  it('can be started again from the thread', () => {
     expect([...view(guide).querySelectorAll('.thread-notice button')].map(words)).toContain('Try again');
   });
 
-  it.fails('can be started again from its menu', async () => {
+  it('can be started again from its menu', async () => {
     const { instance } = mount(ThreadMenu, {});
     await instance.value.show(guide, new MouseEvent('contextmenu'));
     await nextTick();
     expect(words(document.body)).toMatch(/Try again|Continue/);
   });
 
-  it.fails('does not promise to go on when the project does not allow that', () => {
-    projectsStore().projects = [{ id: 'atlas', coordinatorSessionId: SESSION, continueAfterLimitReset: false }] as never;
+  it('promises to go on only when the project allows that', () => {
+    const project = (continueAfterLimitReset: boolean): void => {
+      projectsStore().projects = [{ id: 'atlas', coordinatorSessionId: SESSION, continueAfterLimitReset }] as never;
+    };
+    project(false);
     expect(words(view(guide))).not.toContain('Continues');
+    expect(words(view(guide))).toContain('Usage limit reached');
+    project(true);
+    expect(words(view(guide))).toContain('Continues');
   });
 
-  it.fails('names the day when the limit does not reset today', () => {
+  it('names the day when the limit does not reset today', () => {
     const t = ((key: string, params?: Record<string, string>) => `${key} ${params?.['time'] ?? ''}`) as never;
     const at = (resumeAt: string) => waitReasonText(t, 'en', { ...guide, waitReason: { kind: 'usage_limit', resumeAt } });
     expect(at('2026-12-31T04:00:00.000Z')).not.toBe(at('2026-12-25T04:00:00.000Z'));
   });
 });
 
-it.fails('shows in the thread the approval that a helper of this thread asks for', async () => {
+it.each([
+  ['named by the request', { threadId: atlasProjectFixture().threads[0]!.id }, []],
+  ['known from the running tasks', {}, [{ id: 'task', agentId: 'helper-1' }]],
+])('shows in the thread the approval that a helper of this thread asks for, with the thread %s', async (_, request, tasks) => {
   const thread = atlasProjectFixture().threads[0]!;
   projectsStore().setSessionThreads(SESSION, [thread]);
-  tasksStore().tasksBySession = { [SESSION]: { [thread.id]: [{ id: 'task', agentId: 'helper-1' }] } } as never;
+  tasksStore().tasksBySession = { [SESSION]: { [thread.id]: tasks } } as never;
   approvalsStore().approvalsBySession = { [SESSION]: [{
-    approvalId: 'a1', sessionId: SESSION, agentId: 'helper-1', toolCallId: 'c1', toolName: 'Bash', action: 'run', createdAt: '2026-12-24T10:00:00.000Z',
+    approvalId: 'a1', sessionId: SESSION, agentId: 'helper-1', ...request, toolCallId: 'c1', toolName: 'Bash', action: 'run', createdAt: '2026-12-24T10:00:00.000Z',
     toolInputDisplay: { kind: 'command', command: 'rm -rf /cache' },
   }] } as never;
   const { host } = mount(ThreadView, { sessionId: SESSION, thread: { ...thread, status: 'working' }, expanded: true, turns: [], running: true });
@@ -194,10 +237,14 @@ it.fails('shows in the thread the approval that a helper of this thread asks for
   expect(host.querySelector('.approval-stub')).not.toBeNull();
 });
 
-it.fails('marks a project in the sidebar whose threads were interrupted', () => {
-  const row = (failed: number): string => {
-    projectsStore().projects = [{ id: 'atlas', name: 'Atlas', coordinatorSessionId: SESSION, threadCounts: { waitingOnYou: 0, working: 0, queued: 0, idle: 0, done: 0, failed } }] as never;
-    return mount(ProjectRows, { projects: projectsStore().sidebarProjects }).host.innerHTML.replaceAll(/v-\d+/g, '');
+it('marks a project in the sidebar whose threads were interrupted', () => {
+  const mark = (waitingOnYou: number, interrupted: number): Element | null => {
+    projectsStore().projects = [{ id: 'atlas', name: 'Atlas', coordinatorSessionId: SESSION, threadCounts: { waitingOnYou, working: 0, queued: 0, idle: 0, done: 0, failed: 0, interrupted } }] as never;
+    return mount(ProjectRows, { projects: projectsStore().sidebarProjects }).host.querySelector('.project-waiting');
   };
-  expect(row(2)).not.toBe(row(0));
+  expect(mark(0, 0)).toBeNull();
+  expect(words(mark(0, 2))).toBe('2');
+  expect(mark(0, 2)!.getAttribute('aria-label')).toBe('2 threads were interrupted');
+  expect(words(mark(1, 2))).toBe('3');
+  expect(mark(1, 2)!.getAttribute('aria-label')).toBe('1 thread is waiting on you\n2 threads were interrupted');
 });

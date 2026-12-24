@@ -668,6 +668,7 @@ export interface AppApprovalRequest {
   approvalId: string;
   sessionId: string;
   agentId?: string;
+  threadId?: string;
   turnId?: number;
   toolCallId: string;
   toolName: string;
@@ -699,6 +700,7 @@ export interface AppQuestionRequest {
   questionId: string;
   sessionId: string;
   agentId?: string;
+  threadId?: string;
   turnId?: number;
   toolCallId?: string;
   questions: QuestionItem[];
@@ -2767,6 +2769,8 @@ export interface AppProjectThreadCounts {
   idle: number;
   done: number;
   failed: number;
+  stopped?: number;
+  interrupted?: number;
 }
 
 export interface AppProjectPaths {
@@ -3057,6 +3061,7 @@ export interface AppProjectMessageReport {
   reason?: string;
   stepIndex?: number;
   stepCount?: number;
+  turnNumber?: number;
   branch?: string;
 }
 

@@ -8,7 +8,7 @@ import ActivityLine, { type ActivityKind } from '../ActivityLine.vue';
 import { useHistoryState } from '../historyState';
 import { useProjectChatContext } from '../projectChatContext';
 import { THREAD_BRIEF_REF } from '../projectMessageView';
-import { projectToolKind, toolThread } from '../projectTools';
+import { projectToolKind, projectToolResult, toolThread } from '../projectTools';
 import { parseArgRecord, str } from './toolArgs';
 import ToolDisclosure from './ToolDisclosure.vue';
 
@@ -33,6 +33,10 @@ const first = computed(() => threads.value[0]!);
 const many = computed(() => threads.value.length > 1);
 const target = computed(() => (context.linked.value && !many.value ? first.value.id : undefined));
 
+const tooLate = computed(() => {
+  const { resolved, already_resolved: alreadyResolved } = projectToolResult(props.tool);
+  return kind.value === 'resolvethreadinteraction' && resolved === false && alreadyResolved === true;
+});
 const line = computed<{ kind: ActivityKind; title: string } | undefined>(() => {
   switch (kind.value) {
     case 'threadcreate':
@@ -41,16 +45,15 @@ const line = computed<{ kind: ActivityKind; title: string } | undefined>(() => {
     case 'threadstop':
       return { kind: 'stopped', title: 'projects.activity.stopped' };
     case 'resolvethreadinteraction':
-      return { kind: 'answered', title: answerTitle(str(args.value.decision)) };
+      return { kind: 'answered', title: tooLate.value ? 'projects.activity.answeredTooLate' : answerTitle(str(args.value.decision)) };
     default:
       return undefined;
   }
 });
 
 function answerTitle(decision: string | undefined): string {
-  if (decision === 'approve') return 'projects.activity.approvedByCoordinator';
-  if (decision === 'reject') return 'projects.activity.rejectedByCoordinator';
-  if (decision === 'dismiss') return 'projects.activity.dismissedByCoordinator';
+  if (decision === 'approved') return 'projects.activity.approvedByCoordinator';
+  if (decision === 'rejected') return 'projects.activity.rejectedByCoordinator';
   return 'projects.activity.answeredByCoordinator';
 }
 

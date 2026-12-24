@@ -36,6 +36,8 @@ export function useProjectTranscript(options: {
   turns: () => readonly ChatTurn[];
   threadId: () => string | undefined;
   enabled: () => boolean;
+  running: () => boolean;
+  complete: () => boolean;
   visibleBlocks: (turn: ChatTurn) => readonly AssistantRenderBlock[];
 }) {
   const relevant = computed(options.enabled);
@@ -82,39 +84,70 @@ export function useProjectTranscript(options: {
     const counts = new Map<string, number>();
     if (!relevant.value) return refs;
     for (const turn of options.turns().toReversed()) {
-      if (turn.role !== 'project_message' || projectMessageReportOf(turn) === undefined) continue;
+      const found = turn.role === 'project_message' ? projectMessageReportOf(turn) : undefined;
+      if (found === undefined) continue;
       const threadId = turn.projectMessage!.fromAgentId;
       const fromEnd = counts.get(threadId) ?? 0;
       counts.set(threadId, fromEnd + 1);
-      refs[turn.projectMessage!.messageId ?? turn.id] = reportRef(threadId, fromEnd);
+      refs[turn.projectMessage!.messageId ?? turn.id] = reportRef(threadId, fromEnd, found.report.turnNumber);
     }
     return refs;
   });
 
-  const sent = computed(() => {
-    const refs = new Map<string, string>();
-    const threadId = options.threadId();
-    if (threadId === undefined) return refs;
-    const byDaemonTurn = new Map<string, ChatTurn[]>();
+  const runs = computed(() => {
+    const list: ChatTurn[][] = [];
+    if (options.threadId() === undefined) return list;
     for (const turn of options.turns()) {
+      if (turn.projectMessage?.pending === true || turn.steered === true || turn.projectMessage?.delivery === 'steer') continue;
+      if (turn.role === 'user' || turn.role === 'project_message') {
+        list.push([turn]);
+        continue;
+      }
       if (turn.role !== 'assistant') continue;
-      const key = turn.daemonTurnId === undefined ? turn.id : String(turn.daemonTurnId);
-      const list = byDaemonTurn.get(key);
-      if (list === undefined) byDaemonTurn.set(key, [turn]);
-      else list.push(turn);
+      const current = list.at(-1);
+      const before = current?.findLast((item) => item.role === 'assistant');
+      const sameTurn = before === undefined || (before.daemonTurnId !== undefined && before.daemonTurnId === turn.daemonTurnId);
+      if (current !== undefined && sameTurn) current.push(turn);
+      else list.push([turn]);
     }
-    let fromEnd = 0;
-    for (const turns of [...byDaemonTurn.values()].toReversed()) {
-      const last = turns.at(-1)!;
-      if (last.daemonTurnState !== 'completed' || last.daemonTurnContinuation === 'turn') continue;
-      const tools = turns.flatMap(toolsOf);
-      if (tools.some(reportsToCoordinator)) continue;
-      if (!turns.some((turn) => turn.text.trim() !== '') && !tools.some((tool) => projectToolKind(tool) === 'wrapup')) continue;
-      refs.set(last.id, reportRef(threadId, fromEnd));
-      fromEnd += 1;
-    }
-    return refs;
+    return list;
   });
+
+  const reported = computed(() => {
+    const list: { turn: ChatTurn; ref: string; hasText: boolean }[] = [];
+    const threadId = options.threadId();
+    if (threadId === undefined) return list;
+    for (const [at, run] of [...runs.value.entries()].toReversed()) {
+      const last = run.at(-1)!;
+      const unanswered = last.role !== 'assistant';
+      if (unanswered && at === runs.value.length - 1 && options.running()) continue;
+      const state = unanswered ? 'failed' : last.daemonTurnState;
+      if (state !== 'completed' && state !== 'failed' && state !== 'cancelled') continue;
+      const tools = run.flatMap(toolsOf);
+      if (state === 'completed' && (last.daemonTurnContinuation === 'turn' || tools.some(reportsToCoordinator))) continue;
+      const answers = run.filter((turn) => turn.role === 'assistant');
+      const hasText = state === 'completed'
+        && (answers.some((turn) => turn.text.trim() !== '') || tools.some((tool) => projectToolKind(tool) === 'wrapup'));
+      list.push({ turn: last, ref: reportRef(threadId, list.length, last.forkTurnIndex), hasText });
+    }
+    return list;
+  });
+  const sent = computed(() => new Map(reported.value.filter((item) => item.hasText).map((item) => [item.turn.id, item.ref])));
+
+  function runOf(turnNumber: number): ChatTurn | undefined {
+    const numbered = (run: ChatTurn[]) => run.findLast((turn) => turn.role === 'assistant' && turn.daemonTurnId !== undefined);
+    const lastNumber = (run: ChatTurn[]): number | undefined => {
+      const turn = numbered(run);
+      return turn?.forkTurnIndex ?? turn?.daemonTurnId;
+    };
+    const next = runs.value.findIndex((run) => (lastNumber(run) ?? -1) >= turnNumber);
+    const previous = runs.value.slice(0, next < 0 ? undefined : next).findLastIndex((run) => lastNumber(run) !== undefined);
+    const covers = next >= 0 && numbered(runs.value[next]!)!.daemonTurnId! <= turnNumber;
+    if (covers) return runs.value[next]!.at(-1);
+    if (previous < 0 && !options.complete()) return undefined;
+    const since = turnNumber - (previous < 0 ? -1 : lastNumber(runs.value[previous]!)!);
+    return runs.value[Math.min(previous + since, next < 0 ? runs.value.length - 1 : next)]?.at(-1);
+  }
 
   const isMerged = (turn: ChatTurn): boolean => groups.value.merged.has(turn);
 
@@ -160,10 +193,20 @@ export function useProjectTranscript(options: {
     }
     const report = parseReportRef(reference);
     if (report !== undefined && report.threadId === options.threadId()) {
-      const turnId = [...sent.value].find(([, ref]) => ref === reference)?.[0];
-      return turnId === undefined ? undefined : { turnId, messageId: reference };
+      const turn = report.turnNumber === undefined
+        ? reported.value.find((item) => parseReportRef(item.ref)?.fromEnd === report.fromEnd)?.turn
+        : runOf(report.turnNumber);
+      if (turn === undefined) return undefined;
+      return { turnId: turn.id, messageId: sent.value.get(turn.id) ?? turn.projectMessage?.messageId ?? turn.id };
     }
-    const id = report === undefined ? reference : Object.entries(reportRefs.value).find(([, ref]) => ref === reference)?.[0];
+    const refs = report === undefined ? [] : Object.entries(reportRefs.value).flatMap(([id, ref]) => {
+      const parsed = parseReportRef(ref);
+      return parsed?.threadId === report.threadId ? [{ ...parsed, id }] : [];
+    });
+    const exact = report?.turnNumber === undefined ? undefined : refs.find((ref) => ref.turnNumber === report.turnNumber);
+    const canCount = report?.turnNumber === undefined || options.complete() || refs.every((ref) => ref.turnNumber === undefined);
+    const counted = canCount ? refs.find((ref) => ref.fromEnd === report?.fromEnd) : undefined;
+    const id = report === undefined ? reference : (exact ?? counted)?.id;
     if (id === undefined) return undefined;
     for (const turn of turns) {
       if (turn.projectMessage?.messageId === id || turn.id === id) {
