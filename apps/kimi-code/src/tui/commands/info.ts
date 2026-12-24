@@ -18,9 +18,14 @@ import {
   type UsageReportView,
 } from '../components/dialogs/report-content';
 import { ReportDialog, type ReportAction } from '../components/dialogs/report-dialog';
-import { buildMcpStatusReportLines, sortedServers } from '../components/messages/mcp-status-panel';
-import { buildStatusReportLines } from '../components/messages/status-panel';
-import { buildUsageReportLines, UsagePanelComponent, type ManagedUsageReport } from '../components/messages/usage-panel';
+import { mcpStatusReportParts, sortedServers } from '../components/messages/mcp-status-panel';
+import { statusReportParts } from '../components/messages/status-panel';
+import {
+  usageReportParts,
+  UsagePanelComponent,
+  type ManagedUsageReport,
+  type PanelLine,
+} from '../components/messages/usage-panel';
 import type { AppState, ManagedWorkspaceSummary } from '../types';
 import { isExperimentalFlagEnabled } from './experimental-flags';
 import { LiveReport, type Resource } from './live-report';
@@ -192,7 +197,7 @@ export async function showUsage(host: SlashCommandHost): Promise<void> {
     managedUsage: managedUsage?.usage,
     managedUsageError: managedUsage?.error,
   };
-  appendReportCard(host, ' Usage ', () => buildUsageReportLines(reportArgs));
+  appendReportCard(host, ' Usage ', () => usageReportParts(reportArgs));
 }
 
 export async function showStatusReport(host: SlashCommandHost): Promise<void> {
@@ -222,7 +227,7 @@ export async function showStatusReport(host: SlashCommandHost): Promise<void> {
       : undefined,
     managedWorkspaceError: managedWorkspace?.error,
   };
-  appendReportCard(host, ' Status ', () => buildStatusReportLines(reportArgs));
+  appendReportCard(host, ' Status ', () => statusReportParts(reportArgs));
 }
 
 export async function showMcpServers(host: SlashCommandHost): Promise<void> {
@@ -247,10 +252,10 @@ export async function showMcpServers(host: SlashCommandHost): Promise<void> {
   }
 
   const title = servers.length > 0 ? ` MCP (${servers.length}) ` : ' MCP ';
-  appendReportCard(host, title, () => buildMcpStatusReportLines({ servers }));
+  appendReportCard(host, title, () => mcpStatusReportParts({ servers }));
 }
 
-function appendReportCard(host: SlashCommandHost, title: string, lines: () => readonly string[]): void {
+function appendReportCard(host: SlashCommandHost, title: string, lines: () => readonly PanelLine[]): void {
   host.state.transcriptContainer.addChild(new UsagePanelComponent(lines, 'primary', title));
   host.state.ui.requestRender();
 }

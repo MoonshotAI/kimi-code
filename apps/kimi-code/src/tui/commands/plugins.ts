@@ -9,7 +9,6 @@ import {
   type PluginSummary,
   type Session,
 } from '@moonshot-ai/kimi-code-sdk/lite';
-import { Spacer } from '@moonshot-ai/pi-tui';
 
 import { Markdown } from '#/tui/components/markdown/markdown';
 
@@ -26,9 +25,10 @@ import {
   type PluginsPanelSelection,
   type PluginsPanelTabId,
 } from '../components/dialogs/plugins-selector';
+import { BlankLineComponent } from '../components/messages/blank-line';
 import {
-  buildPluginsInfoLines,
-  buildPluginsListLines,
+  pluginsInfoParts,
+  pluginsListParts,
 } from '../components/messages/plugins-status-panel';
 import { UsagePanelComponent } from '../components/messages/usage-panel';
 import { createMarkdownTheme } from '../theme/pi-tui-theme';
@@ -587,7 +587,7 @@ async function installCapabilityFromPanel(
   }
   if (capabilityId === 'kimi-webbridge') {
     host.showNotice(`${label} is installed.`);
-    host.state.transcriptContainer.addChild(new Spacer(1));
+    host.state.transcriptContainer.addChild(new BlankLineComponent());
     host.state.transcriptContainer.addChild(
       new Markdown(WEBBRIDGE_POST_INSTALL_MARKDOWN, 2, 0, createMarkdownTheme(), undefined, {
         ...createMarkdownOptions(),
@@ -812,7 +812,7 @@ async function renderPluginsList(
   const currentPlugins = plugins ?? (await (await resolvePluginApi(host)).listPlugins());
   const title = ` Plugins (${currentPlugins.length}) `;
   const panel = new UsagePanelComponent(
-    () => buildPluginsListLines({ plugins: currentPlugins }),
+    () => pluginsListParts({ plugins: currentPlugins }),
     'primary',
     title,
   );
@@ -823,7 +823,7 @@ async function renderPluginsList(
 async function renderPluginInfo(host: SlashCommandHost, id: string): Promise<void> {
   const info = await (await resolvePluginApi(host)).getPluginInfo(id);
   const panel = new UsagePanelComponent(
-    () => buildPluginsInfoLines({ info }),
+    () => pluginsInfoParts({ info }),
     'primary',
     ` ${info.id} `,
   );
