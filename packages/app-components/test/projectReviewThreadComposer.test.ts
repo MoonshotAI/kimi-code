@@ -96,7 +96,7 @@ afterEach(() => {
   host?.remove();
   approvalsStore().questionsBySession = {};
   projectsStore().resetProjects();
-  sessionsStore().activeSessionId = null;
+  sessionsStore().activeSessionId = undefined;
   resetClientApi();
   vi.restoreAllMocks();
   vi.clearAllMocks();

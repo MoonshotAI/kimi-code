@@ -45,7 +45,7 @@ afterEach(() => {
   scope?.stop();
   approvalsStore().approvalsBySession = {};
   sessionsStore().sessions = [];
-  sessionsStore().activeSessionId = null;
+  sessionsStore().activeSessionId = undefined;
   projectsStore().resetProjects();
   resetProjectPanes();
   resetClientApi();
