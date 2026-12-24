@@ -6,7 +6,7 @@ import { isAbsolute, join } from 'pathe';
 import { Error2, ErrorCodes } from '#/errors';
 import { generateWorktreeName } from '#/features/worktree/app/worktreeName';
 
-import type { ThreadWorkspace } from '../projectTypes';
+import type { ThreadWaitReason, ThreadWorkspace } from '../projectTypes';
 import type {
   AcquireWorktreeInput,
   AcquireWorktreeOptions,
@@ -48,8 +48,9 @@ export interface PlacementContext {
   readonly dir: string;
   readonly signal?: AbortSignal;
   readonly onStep?: AcquireWorktreeOptions['onStep'];
-  readonly runSetup?: (record: ProjectWorktreeRecord) => Promise<WorktreeScriptRun | undefined>;
 }
+
+export type RepositoryHead = Pick<PlacementContext, 'repoRoot' | 'headBranch' | 'headCommit'>;
 
 export interface Placement {
   readonly record: ProjectWorktreeRecord;
@@ -128,11 +129,12 @@ export async function createWorktree(
   start: StartPoint,
 ): Promise<Placement> {
   const { input, repoRoot, mainPath, signal, onStep } = context;
+  throwIfCancelled(signal);
   const parent = await prepareParent(context.dir);
   const name = await freeName(host, repoRoot, parent, start.branch === undefined);
   const branch = start.branch ?? `kimi/${name}`;
   const operation = startOperation('create', {
-    startCommit: start.commit,
+    startCommits: [start.commit],
     ...(start.existingBranch === true ? { keepBranch: true } : {}),
   });
   const now = host.now();
@@ -176,25 +178,7 @@ export async function createWorktree(
       await attachHead(host.git, record.path, branch);
     }
     await lockWorktree(host, record);
-    let carried: readonly string[] = [];
-    if (start.carry) {
-      const outcome = await carryUncommitted(host.git, mainPath, record.path);
-      carried = outcome.files;
-      notes.push(
-        outcome.applied
-          ? `The main folder's uncommitted changes (${files(outcome.files.length)}) were copied into this worktree. The main folder still has them too.`
-          : `The main folder's uncommitted changes do not fit on ${start.baseRef} at ${start.baseCommit.slice(0, 7)} and were not copied.`,
-      );
-    }
-    const setup = await runSetup(context, record, notes);
-    if (signal?.aborted === true) throw new Error2(ErrorCodes.WORKTREE_CANCELLED, 'Worktree operation cancelled.');
-    const includedFiles = await filesFromSetup(host, record.path, carried);
-    record = await updateClaimed(host, input.projectId, record, {
-      state: 'in_use',
-      operation: undefined,
-      includedFiles,
-      setup,
-    });
+    record = await prepareContents(host, context, start, record, notes, false);
     return { record, notes };
   } catch (error) {
     await rollBackCreation(host, input.projectId, record);
@@ -204,21 +188,52 @@ export async function createWorktree(
   }
 }
 
-export async function runSetup(
+export async function prepareContents(
+  host: WorktreeHost,
   context: PlacementContext,
+  start: StartPoint,
   record: ProjectWorktreeRecord,
   notes: string[],
-): Promise<WorktreeScriptRun | undefined> {
-  if (context.runSetup === undefined) return undefined;
-  const setup = await context.runSetup(record);
-  if (setup?.status === 'failed') {
-    const code = setup.exitCode === undefined ? '' : ` (exit code ${setup.exitCode})`;
-    notes.push(`The project's setup script failed in this worktree${code}. The end of its output:\n${setup.outputTail ?? ''}`);
+  reused: boolean,
+): Promise<ProjectWorktreeRecord> {
+  const { mainPath, signal, onStep, input } = context;
+  let carried: readonly string[] = [];
+  if (start.carry) {
+    const outcome = await carryUncommitted(host.git, mainPath, record.path);
+    carried = outcome.files;
+    notes.push(
+      outcome.applied
+        ? `The main folder's uncommitted changes (${files(outcome.files.length)}) were copied into this worktree. The main folder still has them too.`
+        : `The main folder's uncommitted changes do not fit on ${start.baseRef} at ${start.baseCommit.slice(0, 7)} and were not copied.`,
+    );
   }
-  return setup;
+  if ((await host.scriptFiles.approved(input.projectId, 'setup')).status === 'approved') onStep?.('setup');
+  const setup = await host.scriptFiles.run(record, 'setup', {
+    mainPath,
+    reused,
+    ...(signal === undefined ? {} : { signal }),
+  });
+  if (setup?.status === 'failed') notes.push(setupFailureNote(setup));
+  throwIfCancelled(signal);
+  const includedFiles = await filesFromSetup(host, record.path, carried);
+  return updateClaimed(host, input.projectId, record, {
+    state: 'in_use',
+    operation: undefined,
+    includedFiles,
+    setup,
+  });
 }
 
-export async function filesFromSetup(
+function setupFailureNote(setup: WorktreeScriptRun): string {
+  const code = setup.exitCode === undefined ? '' : ` (exit code ${setup.exitCode})`;
+  return `The project's setup script failed in this worktree${code}. The end of its output:\n${setup.outputTail ?? '(none)'}`;
+}
+
+export function throwIfCancelled(signal: AbortSignal | undefined): void {
+  if (signal?.aborted === true) throw new Error2(ErrorCodes.WORKTREE_CANCELLED, 'Worktree operation cancelled.');
+}
+
+async function filesFromSetup(
   host: WorktreeHost,
   path: string,
   carried: readonly string[],
@@ -239,11 +254,11 @@ export async function rollBackCreation(
   record: ProjectWorktreeRecord,
 ): Promise<void> {
   const { repoRoot, path, branch } = record;
-  const startCommit = record.operation?.startCommit ?? record.baseCommit;
+  const startCommits = record.operation?.startCommits ?? [record.baseCommit];
   try {
     const registration = await findRegistration(host.git, record);
     if (registration !== undefined) {
-      if (registration.head !== undefined && registration.head !== startCommit) {
+      if (registration.head !== undefined && !startCommits.includes(registration.head)) {
         throw new Error('It has commits of its own.');
       }
       await host.git.run(['worktree', 'unlock', path], repoRoot);
@@ -255,7 +270,7 @@ export async function rollBackCreation(
     }
     if (branch !== undefined && record.operation?.keepBranch !== true) {
       const tip = await host.git.branchCommit(branch, repoRoot);
-      if (tip !== undefined && tip === startCommit) await deleteBranch(host.git, repoRoot, branch, tip);
+      if (tip !== undefined && startCommits.includes(tip)) await deleteBranch(host.git, repoRoot, branch, tip);
     }
     await dropRecord(host, projectId, record.id);
   } catch (error) {
@@ -281,7 +296,8 @@ export async function reopenWorktree(
   host: WorktreeHost,
   context: PlacementContext,
   previous: WorktreeWorkspace,
-): Promise<Placement> {
+  makeRoom: () => Promise<ThreadWaitReason | undefined>,
+): Promise<Placement | ThreadWaitReason> {
   const { input } = context;
   const records = await host.records.read(input.projectId);
   const record = records.find((candidate) => candidate.id === previous.worktreeId && belongsTo(candidate, input));
@@ -289,7 +305,8 @@ export async function reopenWorktree(
     const continued = await continueInPlace(host, context, record);
     if (continued !== undefined) return continued;
   }
-  return createWorktree(host, context, await reopenedStartPoint(host, context, previous, record));
+  const wait = await makeRoom();
+  return wait ?? createWorktree(host, context, await reopenedStartPoint(host, context, previous, record));
 }
 
 function belongsTo(record: ProjectWorktreeRecord, input: AcquireWorktreeInput): boolean {
@@ -353,13 +370,13 @@ async function continueInPlace(
   }
 }
 
-type BranchPatch = Partial<
+export type BranchPatch = Partial<
   Pick<ProjectWorktreeRecord, 'branch' | 'branchCreatedByApp' | 'baseRef' | 'baseCommit'>
 >;
 
-async function reattachBranch(
+export async function reattachBranch(
   host: WorktreeHost,
-  context: PlacementContext,
+  context: RepositoryHead,
   record: ProjectWorktreeRecord,
   report: LossReport,
 ): Promise<BranchPatch> {
@@ -448,7 +465,7 @@ async function reopenedStartPoint(
 
 async function targetOf(
   host: WorktreeHost,
-  context: PlacementContext,
+  context: RepositoryHead,
   targetBranch: string,
 ): Promise<{ readonly ref: string; readonly commit: string }> {
   const commit = targetBranch === '' ? undefined : await host.git.branchCommit(targetBranch, context.repoRoot);

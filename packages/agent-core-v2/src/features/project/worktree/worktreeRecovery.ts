@@ -38,7 +38,7 @@ async function recoverRecord(
   const operation = startOperation(interrupted?.kind ?? 'release', {
     ...(interrupted?.removal === undefined ? {} : { removal: interrupted.removal }),
     ...(interrupted?.keepBranch === undefined ? {} : { keepBranch: interrupted.keepBranch }),
-    ...(interrupted?.startCommit === undefined ? {} : { startCommit: interrupted.startCommit }),
+    ...(interrupted?.startCommits === undefined ? {} : { startCommits: interrupted.startCommits }),
   });
   try {
     let changedMeanwhile = false;

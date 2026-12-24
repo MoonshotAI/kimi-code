@@ -59,7 +59,7 @@ export interface ProjectWorktreeOperation extends ProcessStamp {
   readonly token: string;
   readonly kind: 'create' | 'attach' | 'release' | 'remove' | 'merge';
   readonly keepBranch?: boolean;
-  readonly startCommit?: string;
+  readonly startCommits?: readonly string[];
   readonly removal?: {
     readonly allow: WorktreeRemovalAllowance;
     readonly files: readonly WorktreeFileStamp[];

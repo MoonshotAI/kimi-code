@@ -39,6 +39,8 @@ export interface LossReport {
   readonly checked: boolean;
   readonly error?: string;
   readonly files: readonly ChangedFile[];
+  readonly harmlessFiles: readonly ChangedFile[];
+  readonly submodulesPresent: boolean;
   readonly commits: CommitCheck;
   readonly mergeInProgress: boolean;
   readonly submoduleWork: boolean;
@@ -69,6 +71,8 @@ export async function checkLoss(
     checked: false,
     error,
     files: [],
+    harmlessFiles: [],
+    submodulesPresent: false,
     commits: NO_COMMITS,
     mergeInProgress: false,
     submoduleWork: false,
@@ -102,6 +106,8 @@ export async function checkLoss(
       folder,
       checked: true,
       files,
+      harmlessFiles: changed.filter((file) => !files.includes(file)),
+      submodulesPresent: submodules.present,
       commits,
       mergeInProgress: present && (await operationInProgress(registration!.adminDir)),
       submoduleWork: submodules.work,
