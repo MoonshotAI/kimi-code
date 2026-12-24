@@ -313,7 +313,7 @@ describe('project permissions through the real policy chain', () => {
       ['sed -i s/a/b/ app.ts', 'This thread is read-only.'],
       ['node -e "require(\'fs\').writeFileSync(\'f\',\'\')"', 'This thread is read-only.'],
     ])('Bash `%s`: %s', async (command, expected) => {
-      expect(await chainOf(agentId)(bash(command))).toBe(expected);
+      expect(await chainOf(agentId)(bash(command))).toContain(expected);
     });
 
     it('runs MCP tools only when their server marks them read-only', async () => {

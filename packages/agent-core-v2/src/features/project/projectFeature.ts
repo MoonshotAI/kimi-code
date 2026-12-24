@@ -34,6 +34,8 @@ import {
   IResolveThreadInteractionTool,
   ResolveThreadInteractionTool,
 } from './tools/resolveThreadInteractionTool';
+import { IRoleDeleteTool, RoleDeleteTool } from './tools/roleDeleteTool';
+import { IRoleWriteTool, RoleWriteTool } from './tools/roleWriteTool';
 import { ISendMessageTool, SendMessageTool } from './tools/sendMessageTool';
 import { IThreadConfigureTool, ThreadConfigureTool } from './tools/threadConfigureTool';
 import { IThreadCreateTool, ThreadCreateTool } from './tools/threadCreateTool';
@@ -129,6 +131,9 @@ export class ProjectFeature extends Feature {
       'ForwardMessage',
       isProjectCoordinator,
     );
+
+    this.registerProjectTool(IRoleWriteTool, RoleWriteTool, 'RoleWrite', isProjectCoordinator);
+    this.registerProjectTool(IRoleDeleteTool, RoleDeleteTool, 'RoleDelete', isProjectCoordinator);
 
     this.registerProjectTool(ISendMessageTool, SendMessageTool, 'SendMessage', isProjectAgent);
     this.registerProjectTool(ITurnProgressTool, TurnProgressTool, 'TurnProgress', isProjectAgent);

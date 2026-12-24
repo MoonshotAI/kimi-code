@@ -24,20 +24,35 @@ function snapshot(meta: { name: string; description?: string }, instructions = '
   };
 }
 
-const ZH_GREETING = '欢迎来到项目';
+const ZH_GREETING = '欢迎来到';
 const EN_GREETING = 'Welcome to';
 
 describe('buildCoordinatorOpeningMessage', () => {
-  it('follows a Chinese app locale for a project with an English name', () => {
-    const text = buildCoordinatorOpeningMessage(snapshot({ name: 'Launch Plan', description: 'Ship v2' }), 'zh');
-    expect(text.startsWith(`${ZH_GREETING} **Launch Plan**`)).toBe(true);
-    expect(text).toContain('「添加角色」');
+  it('is three short paragraphs with the name and the folder, whatever else the project has', () => {
+    const project = snapshot({ name: 'Launch Plan', description: 'Ship v2' }, 'Keep it brief');
+    expect(buildCoordinatorOpeningMessage(project, 'en')).toBe(
+      [
+        "Welcome to **Launch Plan**. I'm the coordinator of this project, and I work in `app`.",
+        "Tell me what you want done. I'll split the work into threads that run in parallel. They open at the side, and you can write to one from here by typing @ and its name. Files and instructions you add are shared with every thread.",
+        'What should we work on first?',
+      ].join('\n\n'),
+    );
+    expect(buildCoordinatorOpeningMessage(project, 'zh')).toBe(
+      [
+        '欢迎来到 **Launch Plan**。我是这个项目的协调者，在 `app` 里工作。',
+        '告诉我你想完成什么。我会把工作拆成多个并行的线程。线程会在旁边打开，你也可以在这里输入 @ 和线程名称直接给它发消息。你添加的文件和指令会共享给所有线程。',
+        '我们先从哪里开始？',
+      ].join('\n\n'),
+    );
   });
 
-  it('follows an English app locale for a project with a Chinese name', () => {
-    const text = buildCoordinatorOpeningMessage(snapshot({ name: '发布计划', description: '上线第二版' }, '保持简洁'), 'en');
-    expect(text.startsWith(`${EN_GREETING} **发布计划**`)).toBe(true);
-    expect(text).toContain('**Add role**');
+  it('follows the app language, not the language of the project', () => {
+    expect(
+      buildCoordinatorOpeningMessage(snapshot({ name: 'Launch Plan' }), 'zh').startsWith(ZH_GREETING),
+    ).toBe(true);
+    expect(
+      buildCoordinatorOpeningMessage(snapshot({ name: '发布计划' }, '保持简洁'), 'en').startsWith(EN_GREETING),
+    ).toBe(true);
   });
 
   it('treats regional tags by their language', () => {

@@ -31,6 +31,8 @@ import type { ProjectScriptKind } from './projectWorktrees';
 import { ISessionThreadsService } from './sessionThreads';
 
 const FILE_MUTATION_TOOLS: ReadonlySet<string> = new Set(['Write', 'Edit', 'NotebookEdit']);
+const READ_ONLY_CALL_MESSAGE =
+  'This thread is read-only. Run only commands that change nothing (for example ls, cat, git log), or use Write for notes in memory/ and deliverables in outputs/.';
 const BUILT_IN_BROWSER_TOOL = 'mcp__desktop_browser__run';
 const MAX_AGENT_DEPTH = 16;
 
@@ -164,7 +166,7 @@ export class AgentProjectGuardService extends Disposable implements IAgentProjec
       )
     ) {
       return this.deny(
-        'Project configuration, instructions, roles, and reference files cannot be edited directly. The coordinator changes roles with RoleWrite and RoleDelete. Write shared notes to memory/ or deliverables to outputs/ instead.',
+        'Project configuration, instructions, roles, and reference files are read-only. The coordinator changes roles with RoleWrite and RoleDelete. Write shared notes to memory/ or deliverables to outputs/ instead.',
       );
     }
 
@@ -203,11 +205,11 @@ export class AgentProjectGuardService extends Disposable implements IAgentProjec
       toolName !== BUILT_IN_BROWSER_TOOL &&
       context.prepared?.readOnlyHint !== true
     ) {
-      return this.deny('This thread is read-only.');
+      return this.deny(READ_ONLY_CALL_MESSAGE);
     }
     if (toolName === 'Bash') {
       const verdict = await this.bashReadOnly.evaluate(toPermissionPolicyContext(context));
-      if (verdict?.kind !== 'approve') return this.deny('This thread is read-only.');
+      if (verdict?.kind !== 'approve') return this.deny(READ_ONLY_CALL_MESSAGE);
     }
     return undefined;
   }

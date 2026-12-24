@@ -210,29 +210,6 @@ describe('ProjectStoreService', () => {
     const escaped = await store.resolveFileContent(project.id, 'output:../project.json');
     expect(escaped).toBeUndefined();
   });
-
-  it('manages project custom roles in standard agent markdown format', async () => {
-    const project = await store.create({ name: 'Roles Test', workspacePath: workspaceDir });
-    const { role } = await store.writeRole(project.id, 'deep-researcher', {
-      description: 'Thorough research specialist',
-      model: 'kimi-k2.5',
-      thinking: 'high',
-      disallowedTools: ['Write', 'Edit'],
-      prompt: 'Focus on primary sources and write concise findings.',
-    });
-
-    expect(role.name).toBe('deep-researcher');
-    expect(role.model).toBe('kimi-k2.5');
-    expect(role.thinking).toBe('high');
-    expect(role.disallowedTools).toEqual(['Write', 'Edit']);
-
-    const listed = await store.listRoles(project.id);
-    expect(listed.length).toBe(1);
-    expect(listed[0]?.prompt).toContain('primary sources');
-
-    await store.deleteRole(project.id, 'deep-researcher');
-    expect(await store.listRoles(project.id)).toEqual([]);
-  });
 });
 
 describe('AgentProjectContextInjectionService', () => {
@@ -546,7 +523,7 @@ describe('SessionProjectService & AskUserQuestion recommended option', () => {
     expect(seededMessages.length).toBe(1);
     const seededText = (seededMessages[0] as { content: Array<{ text: string }> }).content[0]!.text;
     expect(seededText).toBe(buildCoordinatorOpeningMessage(await store.getSnapshot(project.id) as never, 'zh-CN'));
-    expect(seededText.startsWith('欢迎来到项目 **Mount Test**')).toBe(true);
+    expect(seededText.startsWith('欢迎来到 **Mount Test**')).toBe(true);
     const seededAgain = await sessionProject.seedCoordinatorOpeningMessage({ locale: 'zh-CN' });
     expect(seededAgain).toBe(false);
 

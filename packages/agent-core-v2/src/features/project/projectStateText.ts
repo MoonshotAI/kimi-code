@@ -1,0 +1,119 @@
+import type { ProjectThreadRecord, ProjectWorktreeMode, ThreadWaitReason } from './projectTypes';
+
+export interface CoordinatorState {
+  readonly mode: ProjectWorktreeMode;
+  readonly canUseWorktrees: boolean;
+  readonly threads: readonly ProjectThreadRecord[];
+  readonly readyToMerge: readonly string[];
+}
+
+const MODE_TEXT: Readonly<Record<ProjectWorktreeMode, string>> = {
+  never: 'off. Every thread works in the main folder.',
+  coordinator:
+    'you decide. Pass worktree: true to ThreadCreate when a thread changes files that another thread may change at the same time; without it the thread works in the main folder.',
+  always: 'on. Every thread that may change files gets its own worktree.',
+};
+
+export function formatCoordinatorState(state: CoordinatorState): string {
+  const threads = state.threads.toSorted((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+  const inMainFolder = threads.filter(
+    (thread) =>
+      thread.workspace?.kind !== 'worktree' &&
+      (thread.status === 'working' || thread.status === 'waiting_on_you'),
+  );
+  const unfinished = threads.flatMap((thread) => {
+    const text = unfinishedText(thread);
+    return text === undefined ? [] : [`- ${nameOf(thread)}: ${text}`];
+  });
+  const lines = [
+    '<project_state>',
+    `Worktrees: ${
+      state.canUseWorktrees
+        ? MODE_TEXT[state.mode]
+        : 'not available in the project folder. Every thread works in the main folder.'
+    }`,
+    `Working in the main folder: ${
+      inMainFolder.length === 0
+        ? 'nobody'
+        : inMainFolder
+            .map((thread) => `${nameOf(thread)}${thread.readOnly === true ? ', read-only' : ''}`)
+            .join('; ')
+    }`,
+  ];
+  if (unfinished.length > 0) lines.push('Threads that did not finish or wait:', ...unfinished);
+  const ready = state.readyToMerge.length;
+  if (ready > 0) {
+    lines.push(
+      `${String(ready)} ${ready === 1 ? 'thread is' : 'threads are'} ready to merge: ${state.readyToMerge.join('; ')}. Merging is up to the user.`,
+    );
+  }
+  lines.push('</project_state>');
+  return lines.join('\n');
+}
+
+export function formatThreadState(
+  thread: ProjectThreadRecord | undefined,
+  mainFolder: string | undefined,
+): string {
+  const workspace = thread?.workspace;
+  const lines = ['<project_state>'];
+  if (workspace?.kind === 'worktree') {
+    const branch = workspace.branch === undefined ? '' : ` on the branch ${workspace.branch}`;
+    lines.push(
+      `You work in your own git worktree: ${workspace.path}${branch}. Read and change files there.`,
+    );
+    if (mainFolder !== undefined) {
+      lines.push(`Do not change files in the project's main folder: ${mainFolder}`);
+    }
+  } else {
+    lines.push(
+      `You work in the project's main folder${mainFolder === undefined ? '' : `: ${mainFolder}`}. Other threads may work there at the same time.`,
+    );
+  }
+  lines.push(
+    thread?.readOnly === true
+      ? 'You may not change files there: write only to memory/ and outputs/, and run only shell commands that read.'
+      : 'You may change files there.',
+    '</project_state>',
+  );
+  return lines.join('\n');
+}
+
+function unfinishedText(thread: ProjectThreadRecord): string | undefined {
+  const reason = thread.lastTurn?.reason;
+  switch (thread.status) {
+    case 'failed':
+      return `failed${reason === undefined ? '' : ` (${reason})`}`;
+    case 'stopped': {
+      const by = thread.lastTurn?.by;
+      return `stopped${by === undefined ? '' : ` by the ${by}`}${reason === undefined ? '' : ` (${reason})`}`;
+    }
+    case 'interrupted':
+      return 'interrupted when the app closed';
+    case 'queued':
+      return `waits ${waitText(thread.waitReason)}`;
+    default:
+      return undefined;
+  }
+}
+
+function waitText(reason: ThreadWaitReason | undefined): string {
+  switch (reason?.kind) {
+    case 'slot':
+      return 'for a free place, because the limit of threads at once is reached';
+    case 'disk':
+      return 'for free disk space';
+    case 'usage_limit':
+      return `until the usage limit resets${
+        reason.resumeAt === undefined ? '' : ` at ${new Date(reason.resumeAt).toISOString()}`
+      }`;
+    case 'worktree':
+      return 'until its folder is ready';
+    case undefined:
+      return 'to start';
+  }
+}
+
+function nameOf(thread: ProjectThreadRecord): string {
+  return `${thread.title} (${thread.id})`;
+}
