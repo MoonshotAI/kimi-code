@@ -387,6 +387,16 @@ describe('ExtensionsView MCP tab', () => {
     expect(group('managed')?.textContent).toContain('org-policy');
   });
 
+  it('shows plugin MCP entries as ordinary source labels without override or coexist hints', async () => {
+    await mountView();
+    await openMcpTab();
+
+    const tools = rowByTitle('tools');
+    expect(tools.querySelector('.ext-status-badge--muted')).toBeNull();
+    expect(tools.querySelector('.ext-source--hint')).toBeNull();
+    expect(tools.querySelector('.ext-source')?.textContent).toContain('来自 Acme Tools');
+  });
+
   it('toggles a custom server', async () => {
     await mountView();
     await openMcpTab();

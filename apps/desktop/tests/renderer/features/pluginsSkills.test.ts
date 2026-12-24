@@ -267,6 +267,16 @@ describe('ExtensionsView skills tab', () => {
     expect(rowByTitle('write-goal').querySelector('[role="switch"]')).toBeNull();
   });
 
+  it('shows plugin skills as ordinary source labels without override or coexist hints', async () => {
+    await mountView();
+    await openSkillsTab();
+
+    const row = rowByTitle('acme-helper');
+    expect(row.querySelector('.ext-status-badge--muted')).toBeNull();
+    expect(row.querySelector('.ext-source--hint')).toBeNull();
+    expect(row.querySelector('.ext-source')?.textContent).toContain('来自 Acme Tools');
+  });
+
   it('collapses groups over five skills, keeps expansion across tabs and search, and resets after leaving the page', async () => {
     const customSkills = Array.from({ length: 5 }, (_, index) =>
       skill({ name: `custom-${index + 1}`, description: 'Custom', path: `/skills/custom-${index + 1}/SKILL.md` }),
