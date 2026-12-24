@@ -13,7 +13,7 @@ import type {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Error2 } from '#/errors';
-import { HttpMcpClient } from '#/mcpCore/client-http';
+import { ReplaceableHttpMcpClient } from '#/mcpCore/client-http-replaceable';
 import {
   KIMI_MCP_CLIENT_NAME,
   McpReplacedConnectionTimeoutError,
@@ -198,11 +198,11 @@ describe('McpConnectionManager', () => {
       .mockImplementation((listener) => {
         notify = listener;
       });
-    const connect = vi.spyOn(HttpMcpClient.prototype, 'connect').mockResolvedValue();
+    const connect = vi.spyOn(ReplaceableHttpMcpClient.prototype, 'connect').mockResolvedValue();
     const echo = { name: 'echo', description: 'Echo', inputSchema: { type: 'object' as const } };
     const added = { name: 'added', description: 'Added', inputSchema: { type: 'object' as const } };
     let currentTools = [echo];
-    const listTools = vi.spyOn(HttpMcpClient.prototype, 'listTools').mockImplementation(async () => {
+    const listTools = vi.spyOn(ReplaceableHttpMcpClient.prototype, 'listTools').mockImplementation(async () => {
       const discovered = currentTools;
       if (discovered.length > 1) return discovered;
       currentTools = [...discovered, added];
@@ -234,16 +234,16 @@ describe('McpConnectionManager', () => {
         notify = listener;
       });
     const sessionEvidence = vi
-      .spyOn(HttpMcpClient.prototype, 'onSessionEvidence')
+      .spyOn(ReplaceableHttpMcpClient.prototype, 'onSessionEvidence')
       .mockImplementation((listener) => {
         emitEvidence = listener;
       });
-    const connect = vi.spyOn(HttpMcpClient.prototype, 'connect').mockResolvedValue();
+    const connect = vi.spyOn(ReplaceableHttpMcpClient.prototype, 'connect').mockResolvedValue();
     let releaseProbe = (): void => {};
     const probeGate = new Promise<void>((resolve) => {
       releaseProbe = resolve;
     });
-    const ping = vi.spyOn(HttpMcpClient.prototype, 'ping').mockImplementation(() => probeGate);
+    const ping = vi.spyOn(ReplaceableHttpMcpClient.prototype, 'ping').mockImplementation(() => probeGate);
     const echo = { name: 'echo', description: 'Echo', inputSchema: { type: 'object' as const } };
     const added = { name: 'added', description: 'Added', inputSchema: { type: 'object' as const } };
     let currentTools = [echo];
@@ -256,7 +256,7 @@ describe('McpConnectionManager', () => {
       markRefreshStarted = resolve;
     });
     let listCalls = 0;
-    const listTools = vi.spyOn(HttpMcpClient.prototype, 'listTools').mockImplementation(async () => {
+    const listTools = vi.spyOn(ReplaceableHttpMcpClient.prototype, 'listTools').mockImplementation(async () => {
       listCalls += 1;
       if (listCalls === 1) return currentTools;
       markRefreshStarted();
@@ -304,7 +304,7 @@ describe('McpConnectionManager', () => {
       .mockImplementation((listener) => {
         notify = listener;
       });
-    const connect = vi.spyOn(HttpMcpClient.prototype, 'connect').mockResolvedValue();
+    const connect = vi.spyOn(ReplaceableHttpMcpClient.prototype, 'connect').mockResolvedValue();
     const echo = { name: 'echo', description: 'Echo', inputSchema: { type: 'object' as const } };
     const added = { name: 'added', description: 'Added', inputSchema: { type: 'object' as const } };
     const third = { name: 'third', description: 'Third', inputSchema: { type: 'object' as const } };
@@ -326,7 +326,7 @@ describe('McpConnectionManager', () => {
       markTrailingStarted = resolve;
     });
     let listCalls = 0;
-    const listTools = vi.spyOn(HttpMcpClient.prototype, 'listTools').mockImplementation(async () => {
+    const listTools = vi.spyOn(ReplaceableHttpMcpClient.prototype, 'listTools').mockImplementation(async () => {
       listCalls += 1;
       if (listCalls === 1) return currentTools;
       if (listCalls === 2) {

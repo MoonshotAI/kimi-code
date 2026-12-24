@@ -6,7 +6,7 @@ import { HostProcessError, HostProcessErrorCode } from '#/os/interface/hostProce
 import { McpError } from '@modelcontextprotocol/sdk/types.js';
 
 import { abortable } from '#/_base/utils/abort';
-import { HttpMcpClient } from './client-http';
+import { ReplaceableHttpMcpClient } from './client-http-replaceable';
 import { classifyRemoteDiscoveryError, isRemoteMcpConfig } from './client-remote';
 import { SseMcpClient } from './client-sse';
 import {
@@ -95,7 +95,7 @@ const MAX_FAILURE_STREAK = 31;
 const STABLE_CONNECTION_MS = 60_000;
 const REPLACED_CALL_LIMIT_MS = 5_000;
 
-type RuntimeMcpClient = StdioMcpClient | HttpMcpClient | SseMcpClient;
+type RuntimeMcpClient = StdioMcpClient | ReplaceableHttpMcpClient | SseMcpClient;
 const defaultLog: Logger = {
   error: () => {},
   warn: () => {},
@@ -187,7 +187,7 @@ export class McpConnectionManager implements McpConnectionView {
   private readonly entries = new Map<string, InternalEntry>();
   private readonly listeners = new Set<McpStatusListener>();
   private readonly operationTails = new Map<string, Promise<void>>();
-  private readonly finishingClients = new Map<HttpMcpClient, string>();
+  private readonly finishingClients = new Map<ReplaceableHttpMcpClient, string>();
   private readonly needsAuthTransitions = new Map<InternalEntry, NeedsAuthTransition>();
   private readonly pendingNeedsAuthTransitions = new Set<Promise<boolean>>();
   private reconcileTimer: ReturnType<typeof setTimeout> | undefined;
@@ -516,7 +516,7 @@ export class McpConnectionManager implements McpConnectionView {
       const client = entry.client;
       entry.client = undefined;
       const replaced = event.type === 'kick' || event.type === 'probeFailed';
-      if (replaced && client instanceof HttpMcpClient && client.hasActiveCalls) {
+      if (replaced && client instanceof ReplaceableHttpMcpClient && client.hasActiveCalls) {
         void this.finishCallsAndClose(entry, client);
       } else if (client !== undefined) {
         this.closeForLifecycle(entry, client);
@@ -731,7 +731,7 @@ export class McpConnectionManager implements McpConnectionView {
     return operation;
   }
 
-  private async finishCallsAndClose(entry: InternalEntry, client: HttpMcpClient): Promise<void> {
+  private async finishCallsAndClose(entry: InternalEntry, client: ReplaceableHttpMcpClient): Promise<void> {
     this.finishingClients.set(client, entry.name);
     await client.finishActiveCalls(REPLACED_CALL_LIMIT_MS);
     this.finishingClients.delete(client);
@@ -930,7 +930,7 @@ export class McpConnectionManager implements McpConnectionView {
         clientName,
       });
     }
-    return new HttpMcpClient(config, {
+    return new ReplaceableHttpMcpClient(config, {
       startupTimeoutMs,
       toolCallTimeoutMs,
       envLookup: this.options.envLookup,

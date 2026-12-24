@@ -7,6 +7,7 @@ import {
   isSseReconnectionExhaustedError,
   isUnauthorizedTransportError,
 } from '#/mcpCore/client-http';
+import { ReplaceableHttpMcpClient } from '#/mcpCore/client-http-replaceable';
 
 import { deferred } from '@moonshot-ai/testkit/fixtures';
 
@@ -243,7 +244,7 @@ describe('HttpMcpClient', () => {
         return undefined;
       },
     });
-    const client = new HttpMcpClient({ transport: 'http', url: server.url });
+    const client = new ReplaceableHttpMcpClient({ transport: 'http', url: server.url });
     try {
       await client.connect();
       const caller = new AbortController();
