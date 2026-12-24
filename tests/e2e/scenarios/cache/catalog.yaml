@@ -776,6 +776,11 @@ sources:
     entries: [B6]
 
   - kind: record
+    name: hook.executed
+    affects: nothing
+    reason: Audit record of which hooks a turn ran, kept for clients to display; what a hook adds to the conversation reaches the model only through context records.
+
+  - kind: record
     name: interaction.request
     affects: nothing
     reason: Keeps a pending approval or question for clients; the answer reaches the model only through the tool result that context.append_loop_event records.
