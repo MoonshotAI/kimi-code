@@ -1,0 +1,230 @@
+import type {
+  AppProjectRole,
+  AppProjectThread,
+  AppProjectThreadStatus,
+  AppProjectWorktree,
+} from '@moonshot-ai/app-core/api';
+
+export type ThreadTranslator = (key: string, params?: Record<string, unknown>, plural?: number) => string;
+
+export const THREAD_GROUPS = ['waitingOnYou', 'working', 'idle', 'done'] as const;
+export type ThreadGroup = (typeof THREAD_GROUPS)[number];
+export type ThreadListFold = Record<string, boolean>;
+
+export const GROUP_PREVIEW = 8;
+
+const GROUP_OF_STATUS: Record<AppProjectThreadStatus, ThreadGroup> = {
+  waiting_on_you: 'waitingOnYou',
+  working: 'working',
+  queued: 'working',
+  idle: 'idle',
+  failed: 'idle',
+  stopped: 'idle',
+  interrupted: 'idle',
+  done: 'done',
+};
+
+const STATUS_KEY: Record<AppProjectThreadStatus, string> = {
+  waiting_on_you: 'projects.status.waitingOnYou',
+  working: 'projects.status.working',
+  queued: 'projects.status.queued',
+  idle: 'projects.status.idle',
+  failed: 'projects.status.failed',
+  stopped: 'projects.status.stopped',
+  interrupted: 'projects.status.interrupted',
+  done: 'projects.status.done',
+};
+
+export function threadGroupOf(status: AppProjectThreadStatus): ThreadGroup {
+  return GROUP_OF_STATUS[status] ?? 'idle';
+}
+
+export function threadStatusLabel(t: ThreadTranslator, status: AppProjectThreadStatus): string {
+  return t(STATUS_KEY[status] ?? STATUS_KEY.idle);
+}
+
+function byRecent(a: AppProjectThread, b: AppProjectThread): number {
+  return a.updatedAt === b.updatedAt ? 0 : a.updatedAt < b.updatedAt ? 1 : -1;
+}
+
+export function groupThreads(threads: readonly AppProjectThread[]): Record<ThreadGroup, AppProjectThread[]> {
+  const groups: Record<ThreadGroup, AppProjectThread[]> = { waitingOnYou: [], working: [], idle: [], done: [] };
+  for (const thread of threads) groups[threadGroupOf(thread.status)].push(thread);
+  for (const group of THREAD_GROUPS) groups[group].sort(byRecent);
+  return groups;
+}
+
+function roleSlug(name: string): string {
+  return name.trim().toLowerCase().replaceAll(/[\s_]+/g, '-');
+}
+
+export function threadRole(
+  thread: Pick<AppProjectThread, 'role' | 'roleName'>,
+  roles: readonly AppProjectRole[],
+): AppProjectRole | undefined {
+  const { role } = thread;
+  if (!role) return undefined;
+  const slug = roleSlug(role);
+  return roles.find((item) => item.id === role) ?? roles.find((item) => item.name === role || roleSlug(item.name) === slug);
+}
+
+export function threadRoleName(
+  thread: Pick<AppProjectThread, 'role' | 'roleName'>,
+  roles: readonly AppProjectRole[],
+): string {
+  return threadRole(thread, roles)?.name ?? thread.roleName ?? thread.role ?? '';
+}
+
+export function searchThreads(
+  threads: readonly AppProjectThread[],
+  roles: readonly AppProjectRole[],
+  query: string,
+): AppProjectThread[] {
+  const needle = query.trim().toLowerCase();
+  const matching = needle === ''
+    ? threads
+    : threads.filter((thread) =>
+        thread.title.toLowerCase().includes(needle) || threadRoleName(thread, roles).toLowerCase().includes(needle));
+  const groups = groupThreads(matching);
+  return THREAD_GROUPS.flatMap((group) => groups[group]);
+}
+
+export interface TextPart {
+  text: string;
+  match: boolean;
+}
+
+export function matchParts(text: string, query: string): TextPart[] {
+  const needle = query.trim().toLowerCase();
+  const at = needle === '' ? -1 : text.toLowerCase().indexOf(needle);
+  if (at < 0) return [{ text, match: false }];
+  return [
+    { text: text.slice(0, at), match: false },
+    { text: text.slice(at, at + needle.length), match: true },
+    { text: text.slice(at + needle.length), match: false },
+  ].filter((part) => part.text !== '');
+}
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
+export function threadTime(t: ThreadTranslator, locale: string, iso: string, now: number): string {
+  const at = Date.parse(iso);
+  if (Number.isNaN(at)) return '';
+  const age = now - at;
+  if (age < MINUTE) return t('sessions.justNow');
+  if (age < HOUR) return `${Math.floor(age / MINUTE)}m`;
+  if (age < DAY) return `${Math.floor(age / HOUR)}h`;
+  if (age < 7 * DAY) return `${Math.floor(age / DAY)}d`;
+  return new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric' }).format(at);
+}
+
+export function clockTime(locale: string, iso: string): string {
+  const at = Date.parse(iso);
+  if (Number.isNaN(at)) return '';
+  return new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', hour12: false }).format(at);
+}
+
+export interface ThreadNote {
+  text: string;
+  tone: 'quiet' | 'warning';
+}
+
+export function waitReasonText(t: ThreadTranslator, locale: string, thread: AppProjectThread): string {
+  const reason = thread.waitReason;
+  switch (reason?.kind) {
+    case 'slot':
+      return t('projects.wait.slot');
+    case 'disk':
+      return t('projects.wait.disk');
+    case 'usage_limit':
+      return reason.resumeAt === undefined
+        ? t('projects.wait.usageLimit')
+        : t('projects.wait.usageLimitAt', { time: clockTime(locale, reason.resumeAt) });
+    case 'worktree':
+      return t(reason.step === 'setup' ? 'projects.wait.worktreeSetup' : 'projects.wait.worktreeCreating');
+    default:
+      return t('projects.status.queued');
+  }
+}
+
+function worktreeProblem(t: ThreadTranslator, thread: AppProjectThread, worktree: AppProjectWorktree | undefined): string | undefined {
+  if (thread.workspace?.kind !== 'worktree') return undefined;
+  if (thread.workspace.link === 'missing' || worktree?.attention === 'missing') return t('projects.place.folderDeleted');
+  switch (worktree?.attention) {
+    case 'moved':
+      return t('projects.place.folderMoved');
+    case 'offline':
+      return t('projects.place.offline');
+    case 'broken':
+      return t('projects.place.broken');
+    default:
+      return undefined;
+  }
+}
+
+export function threadNote(
+  t: ThreadTranslator,
+  locale: string,
+  thread: AppProjectThread,
+  worktree?: AppProjectWorktree,
+): ThreadNote | undefined {
+  if (thread.status === 'queued') {
+    return { text: waitReasonText(t, locale, thread), tone: thread.waitReason?.kind === 'disk' ? 'warning' : 'quiet' };
+  }
+  const problem = worktreeProblem(t, thread, worktree);
+  if (problem !== undefined) return { text: problem, tone: 'warning' };
+  if (thread.status === 'failed') return { text: t('projects.status.failed'), tone: 'warning' };
+  if (thread.status === 'interrupted') return { text: t('projects.status.interrupted'), tone: 'warning' };
+  if (thread.status === 'stopped') return { text: t('projects.status.stopped'), tone: 'quiet' };
+  if (worktree?.setup?.status === 'failed') return { text: t('projects.place.setupFailed'), tone: 'warning' };
+  if (worktree?.state === 'kept' && worktree.leftOnBranch !== true) {
+    const files = worktree.loss?.uncommittedFiles.length ?? 0;
+    if (worktree.keptReason === 'uncommitted' && files > 0) {
+      return { text: t('projects.place.filesLeft', { n: files }, files), tone: 'warning' };
+    }
+    if (worktree.keptReason === 'unmerged') return { text: t('projects.place.notMerged'), tone: 'warning' };
+  }
+  return undefined;
+}
+
+export interface ThreadPlace {
+  icon: 'git-branch' | 'folder' | 'eye';
+  text: string;
+  detail?: string;
+  tone: 'quiet' | 'warning';
+}
+
+export function threadPlace(
+  t: ThreadTranslator,
+  locale: string,
+  thread: AppProjectThread,
+  context: { worktree?: AppProjectWorktree; mainFolderUsers?: readonly { threadId: string; title: string }[] } = {},
+): ThreadPlace {
+  const { workspace } = thread;
+  if (thread.waitReason?.kind === 'worktree' || thread.waitReason?.kind === 'disk') {
+    const disk = thread.waitReason.kind === 'disk';
+    return { icon: 'git-branch', text: waitReasonText(t, locale, thread), tone: disk ? 'warning' : 'quiet' };
+  }
+  if (workspace?.kind === 'worktree') {
+    const problem = worktreeProblem(t, thread, context.worktree);
+    if (problem !== undefined) return { icon: 'git-branch', text: problem, detail: workspace.path, tone: 'warning' };
+    const branch = workspace.branch ?? t('projects.place.worktree');
+    return thread.readOnly === true
+      ? { icon: 'eye', text: t('projects.place.readOnlyWorktree', { branch }), detail: workspace.path, tone: 'quiet' }
+      : { icon: 'git-branch', text: branch, detail: workspace.path, tone: 'quiet' };
+  }
+  if (thread.readOnly === true) return { icon: 'eye', text: t('projects.place.readOnly'), detail: workspace?.path, tone: 'quiet' };
+  const users = context.mainFolderUsers ?? [];
+  const others = users.filter((user) => user.threadId !== thread.id);
+  if (others.length === 0 || others.length === users.length) {
+    return { icon: 'folder', text: t('projects.place.mainFolder'), detail: workspace?.path, tone: 'quiet' };
+  }
+  return {
+    icon: 'folder',
+    text: t('projects.place.sharedWith', { n: users.length }),
+    detail: t('projects.place.sharedWithNames', { names: new Intl.ListFormat(locale).format(others.map((user) => user.title)) }),
+    tone: 'quiet',
+  };
+}
