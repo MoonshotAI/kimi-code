@@ -23,7 +23,7 @@ const told = (engine: ProjectEngine, title: string, words: readonly string[]) =>
     .requests()
     .map((request) => words.filter((word) => request.userTextsSinceReply.join('\n').includes(word)));
 
-test('prompts and a message waiting for a thread survive a restart and are delivered once, in order', async ({ open, model }) => {
+test('prompts and a message waiting for a thread survive restarts and are delivered once, in the order the user gave them', async ({ open, model }) => {
   const engine = await open();
   model.lane('main').unscripted({ reply: say('Noted.') });
   engine.lane('Alpha').script(held('alpha', say('Lost.')), say('One.'), say('Two.'), say('Three.'));
@@ -37,14 +37,18 @@ test('prompts and a message waiting for a thread survive a restart and are deliv
   expect(await engine.threads.list()).toMatchObject([{ id, status: 'interrupted' }]);
   expect(engine.messaging.listPendingMessages(id)).toMatchObject([{ content: 'then-message' }]);
   expect((await engine.loop(id)).snapshot().queue).toHaveLength(3);
+  await engine.stored();
+  expect(engine.thread(id).status).toBe('interrupted');
   expect(engine.lane('Alpha').requests()).toHaveLength(1);
 
+  const [, middle, last] = (await engine.loop(id)).snapshot().queue.map((entry) => entry.attributes!.promptId!);
+  (await engine.loop(id)).moveQueued(last!, middle);
   await engine.restart();
   await engine.threads.continueInterrupted();
   await until('everything is answered', () => engine.lane('Alpha').requests().length === 4);
   await engine.untilStatus(id, 'idle');
   const words = ['first-prompt', 'then-message', 'last-prompt'];
-  expect(told(engine, 'Alpha', words).slice(1)).toEqual([['first-prompt'], ['then-message'], ['last-prompt']]);
+  expect(told(engine, 'Alpha', words).slice(1)).toEqual([['first-prompt'], ['last-prompt'], ['then-message']]);
   await idle(engine);
   await until('nothing waits in the file', async () => {
     const { queuedPrompts, pendingMessages } = await engine.stored();
