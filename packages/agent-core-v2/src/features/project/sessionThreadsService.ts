@@ -1,27 +1,48 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'pathe';
+
+import type { UserMessage } from '@moonshot-ai/core/llm/message';
+import type { LoopEmitted, TurnOutcome } from '@moonshot-ai/core/loop/index';
 
 import { ref, type LiveRef } from '#/_base/di/instantiation';
 import { Disposable } from '#/_base/di/lifecycle';
 import type { IAgentScopeHandle } from '#/_base/di/scope';
 import { Emitter, type Event } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
-import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
+import { abortError, isUserCancellation, userCancellationReason } from '#/_base/utils/abort';
+import type { PromptOrigin } from '#/agent/contextMemory/types';
+import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
+import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
+import { LoopErrors } from '#/agent/loop/errors';
+import { historyEntryFromContext } from '#/agent/loop/history';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { ISessionEventBus } from '#/app/event/eventBus';
-import { Error2, ErrorCodes, NotImplementedError } from '#/errors';
+import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
+import { Error2, ErrorCodes } from '#/errors';
 import type { ModelCatalogItem } from '#/features/providerCatalog/catalog/model/catalog';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
+import { wrapSystemReminder } from '#/features/reminder/systemReminder';
+import { IAgentTaskService } from '#/features/task/agent/task';
+import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 import { interactions } from '#/human/interaction/facade';
 import {
   INTERACTION_TAG_AGENT_ID,
   INTERACTION_TAG_SESSION_ID,
 } from '#/human/interaction/interaction';
-import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
+import { ISessionLockService } from '#/persistence/interface/sessionLock';
+import {
+  IAgentLifecycleService,
+  MAIN_AGENT_ID,
+  type AgentScopeCreatedEvent,
+} from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
+import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
+import { trackPendingWrite } from '#/session/sessionMetadata/sessionMetadataService';
 
+import { AgentQueues, type QueuedAgentInput } from './agentQueues';
+import { ISessionMainFolderWatch } from './mainFolderWatch';
+import { projectMessageEntry } from './projectMessages';
 import { ISessionProjectService } from './projectSession';
 import { IProjectStoreService } from './projectStore';
 import {
@@ -30,27 +51,72 @@ import {
   PROJECT_THREAD_PROFILE,
   PROJECT_THREAD_READ_ONLY_LABEL_KEY,
   PROJECT_THREAD_TITLE_LABEL_KEY,
+  PROJECT_THREAD_WORKTREE_LABEL_KEY,
+  THREADS_FILE_VERSION,
+  type KimiProjectMeta,
+  type PendingProjectMessage,
+  type ProjectChangeArea,
   type ProjectThreadRecord,
   type ProjectThreadsChangedEvent,
   type ProjectThreadStatus,
+  type ThreadTurnEnd,
+  type ThreadUsage,
+  type ThreadWaitReason,
+  type ThreadWorkspace,
   type ThreadWrapUp,
   type TurnProgressItem,
 } from './projectTypes';
+import {
+  IProjectWorktreeService,
+  type AcquireWorktreeInput,
+  type AcquireWorktreeResult,
+} from './projectWorktrees';
 import { ISessionMessagingService } from './sessionMessaging';
 import {
   ISessionThreadsService,
   type ConfigureProjectThreadInput,
   type CreateProjectThreadInput,
+  type DeliveredAs,
 } from './sessionThreads';
+import { formatThreadTurnReport, threadReportOf, turnStepOf } from './threadReport';
+import {
+  readThreadsFile,
+  THREADS_FILE_NAME,
+  writeThreadsFile,
+  type StoredThreadsFile,
+  type ThreadPlacement,
+} from './threadsFile';
+import { readUsageLimit, usageLimitBackoffMs } from './threadUsageLimit';
 
-const THREADS_FILE_NAME = 'threads.json';
+export { formatThreadTurnReportHeadline } from './threadReport';
 
-interface ThreadsFilePayload {
-  readonly version: 1;
-  readonly threads: readonly ProjectThreadRecord[];
-}
+const FOLDER_TOOLS: ReadonlySet<string> = new Set([
+  'Read',
+  'Write',
+  'Edit',
+  'Bash',
+  'Glob',
+  'Grep',
+  'Agent',
+]);
+
+const STORED_PROMPT_ORIGINS: ReadonlySet<PromptOrigin['kind']> = new Set([
+  'user',
+  'skill_activation',
+  'plugin_command',
+]);
+
+const DISK_RETRY_MS = 60_000;
+const USAGE_FLUSH_MS = 5_000;
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+const NO_DISK_MESSAGE =
+  'This thread has no folder to work in yet: there is not enough disk space for its worktree.';
+const INTERRUPTED_REMINDER =
+  'The app was closed while you were working, so your last turn stopped in the middle. Check what is already done, then continue the task.';
 
 export interface ResolvedRoleConfig {
+  readonly id: string;
   readonly name: string;
   readonly prompt: string;
   readonly model?: string;
@@ -58,17 +124,36 @@ export interface ResolvedRoleConfig {
   readonly disallowedTools?: readonly string[];
 }
 
-/**
- * First line of the auto-report a thread sends the coordinator when its turn ends.
- * The model reads this English text as is; the desktop UI recognises this exact shape
- * and shows a translated line instead (app-components `chat/projectThreadReport.ts`).
- */
-export function formatThreadTurnReportHeadline(thread: {
-  readonly title: string;
-  readonly id: string;
-  readonly status: ProjectThreadStatus;
-}): string {
-  return `Thread "${thread.title}" (${thread.id}) finished its turn (status: ${thread.status}).`;
+interface StopRequest {
+  readonly turnId: number;
+  readonly by: 'user' | 'coordinator';
+}
+
+/** In-memory side of a thread. `phase` says whether it holds one of the project's running slots. */
+interface ThreadRuntime {
+  phase: 'idle' | 'starting' | 'running';
+  /** Held while the thread must not start a turn; prompts wait in its loop meanwhile. */
+  gate?: { dispose(): void };
+  turnId?: number;
+  promptOnly?: boolean;
+  explicitTurnId?: number;
+  stop?: StopRequest;
+  /** Interrupted, stopped or done with work left: nothing starts until a new message, a retry or "Continue". */
+  parked?: boolean;
+  /** Go on with the conversation as it is, without a new message. */
+  continueTurn?: 'interrupted' | 'retry';
+  /** Changes whenever a start in progress must be given up. */
+  epoch: number;
+  preparing?: AbortController;
+  started?: Promise<void>;
+  startError?: unknown;
+  live?: Promise<IAgentScopeHandle>;
+  notes: string[];
+  folderNotes?: readonly string[];
+  /** The turn in which the worktree was last confirmed to still belong to this thread. */
+  folderTurnId?: number;
+  limitHits: number;
+  retryTimer?: ReturnType<typeof setTimeout>;
 }
 
 export class SessionThreadsService extends Disposable implements ISessionThreadsService {
@@ -77,11 +162,35 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   readonly ready: Promise<void>;
   private readonly _onDidChangeThreads = this._register(new Emitter<ProjectThreadsChangedEvent>());
   readonly onDidChangeThreads: Event<ProjectThreadsChangedEvent> = this._onDidChangeThreads.event;
+  private readonly _onDidChangePendingMessages = this._register(new Emitter<void>());
+  readonly onDidChangePendingMessages: Event<void> = this._onDidChangePendingMessages.event;
 
   private readonly threadsById = new Map<string, ProjectThreadRecord>();
+  private readonly runtimes = new Map<string, ThreadRuntime>();
+  private readonly queues = new AgentQueues();
+  private readonly placements = new Map<string, ThreadPlacement>();
+  private readonly parentAgents = new Map<string, string>();
+  private readonly folderWork = new Map<string, Promise<unknown>>();
+  private readonly deleting = new Set<string>();
   private readonly threadsFilePath: string;
-  private writeQueue: Promise<unknown> = Promise.resolve();
-  private readonly turnHadExplicitStatus = new Map<string, number>();
+
+  private project: KimiProjectMeta | undefined;
+  private coordinatorUsage: ThreadUsage | undefined;
+  /** False until what an earlier run left waiting was put back; nothing starts before that. */
+  private open = false;
+  private opening: Promise<void> | undefined;
+  private closing = false;
+  private disposed = false;
+  private saveRequested = false;
+  /** False while another process has the session open; its threads.json is not ours to write then. */
+  private ownsSession = false;
+  private saving: Promise<void> | undefined;
+  private readonly changedThreads = new Set<string>();
+  private queueChanged = false;
+  private announceScheduled = false;
+  private lastCounts = '';
+  private usageTimer: ReturnType<typeof setTimeout> | undefined;
+  private diskTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
     @ISessionContext private readonly sessionCtx: ISessionContext,
@@ -92,22 +201,75 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     @ISessionAgentProfileCatalog private readonly profileCatalog: ISessionAgentProfileCatalog,
     @ISessionEventBus eventBus: ISessionEventBus,
     @ILogService private readonly log: ILogService,
+    @IProjectWorktreeService private readonly worktrees: IProjectWorktreeService,
+    @ISessionMetadata private readonly sessionMetadata: ISessionMetadata,
+    @ISessionUsageService sessionUsage: ISessionUsageService,
+    @ISessionMainFolderWatch private readonly mainFolderWatch: ISessionMainFolderWatch,
+    @ISessionLockService private readonly sessionLocks: ISessionLockService,
     @ref(ISessionMessagingService) private readonly messagingRef: LiveRef<ISessionMessagingService>,
   ) {
     super();
     this.threadsFilePath = join(this.sessionCtx.sessionDir, THREADS_FILE_NAME);
-    this.ready = this.loadFromDisk();
+    this.ready = this.load();
+    this.ready.catch((error: unknown) => {
+      this.log.warn('failed to load session threads.json', {
+        sessionId: this.sessionCtx.sessionId,
+        error: errorText(error),
+      });
+    });
 
-    this._register(
-      onCoreTurnLifecycle(eventBus, {
-        onStarted: (turnId, envelope) => {
-          void this.handleTurnStarted(envelope.agentId, turnId);
-        },
-        onEnded: (event, envelope) => {
-          void this.handleTurnEnded(envelope.agentId, event.turnId);
-        },
-      }),
-    );
+    this._register(eventBus.subscribe(CoreLoopEvent, ({ agentId, event }) => {
+      if (this.sessionProject.projectId !== undefined) this.handleLoopEvent(agentId, event);
+    }));
+    this._register(this.agentLifecycle.onDidCreateScope((created) => this.handleAgentCreated(created)));
+    this._register(this.agentLifecycle.onWillClose(({ agentId }) => {
+      if (this.deleting.has(agentId) || !this.isProjectAgent(agentId)) return;
+      this.closing = true;
+      this.open = false;
+      void this.save();
+    }));
+    this._register(this.agentLifecycle.onDidClose(({ agentId }) => {
+      this.parentAgents.delete(agentId);
+      const runtime = this.runtimes.get(agentId);
+      if (runtime === undefined) return;
+      runtime.gate = undefined;
+      runtime.live = undefined;
+      if (this.closing) void this.save();
+      else runtime.phase = 'idle';
+    }));
+    this._register(sessionUsage.onDidRecord(({ agent, usage }) => {
+      if (this.sessionProject.projectId === undefined) return;
+      this.recordUsage(agent.agentId, {
+        input: usage.inputOther,
+        output: usage.output,
+        cacheRead: usage.inputCacheRead ?? 0,
+        cacheCreation: usage.inputCacheCreation,
+        turns: 0,
+      });
+    }));
+    this._register(this.projectStore.onDidChangeProject((event) => {
+      if (event.projectId !== this.sessionProject.projectId || !event.areas.includes('meta')) return;
+      void this.refreshProject();
+    }));
+    this._register(this.sessionProject.onDidChangeProjectBinding(() => void this.refreshProject()));
+    this._register(this.worktrees.onDidChange((event) => {
+      if (event.projectId !== this.sessionProject.projectId) return;
+      this.retryDiskWaits();
+      void this.noteReleasedWorktrees(event.projectId);
+    }));
+    this._register({
+      dispose: () => {
+        if (this.usageTimer !== undefined) void this.save();
+        this.disposed = true;
+        clearTimeout(this.usageTimer);
+        clearTimeout(this.diskTimer);
+        for (const runtime of this.runtimes.values()) {
+          clearTimeout(runtime.retryTimer);
+          runtime.preparing?.abort(abortError('Session closed'));
+        }
+      },
+    });
+    if (this.agentLifecycle.handleOf(MAIN_AGENT_ID) !== undefined) this.opening = this.openQueues();
   }
 
   hasThread(threadId: string): boolean {
@@ -139,115 +301,73 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       throw new Error2(ErrorCodes.REQUEST_INVALID, 'Thread brief must not be empty');
     }
 
-    const projectId = this.sessionProject.projectId;
-    const projectMeta = projectId !== undefined ? await this.projectStore.get(projectId) : undefined;
-    if (projectMeta?.maxConcurrentThreads !== undefined) {
-      const workingCount = [...this.threadsById.values()].filter(
-        (item) => item.status === 'working',
-      ).length;
-      if (workingCount >= projectMeta.maxConcurrentThreads) {
-        throw new Error2(
-          ErrorCodes.REQUEST_INVALID,
-          `Project reached maxConcurrentThreads limit (${String(projectMeta.maxConcurrentThreads)}). Stop or finish a working thread first.`,
-        );
-      }
-    }
-
+    await this.whenOpen();
+    await this.refreshProject();
+    const role = normalizeOptionalString(input.role);
     const resolvedRole =
-      input.role !== undefined && input.role.trim().length > 0
-        ? await this.resolveCustomRole(projectId, input.role.trim())
-        : undefined;
-
-    const mainHandle = this.agentLifecycle.handleOf(MAIN_AGENT_ID);
-    const mainData = mainHandle?.accessor.get(IAgentLoopService).data();
-    const desiredModel =
+      role === undefined ? undefined : await this.resolveCustomRole(this.sessionProject.projectId, role);
+    const coordinator = this.agentLifecycle.handleOf(MAIN_AGENT_ID)?.accessor.get(IAgentLoopService).data();
+    const { modelId, thinking } = await this.resolveModelAndThinking(
       normalizeOptionalString(input.model) ??
-      resolvedRole?.model ??
-      projectMeta?.defaultThreadModel ??
-      mainData?.modelAlias;
-    const desiredThinking =
+        resolvedRole?.model ??
+        this.project?.defaultThreadModel ??
+        coordinator?.modelAlias,
       normalizeOptionalString(input.thinking) ??
-      resolvedRole?.thinking ??
-      projectMeta?.defaultThreadThinking;
-
-    const { modelId, thinking } = await this.resolveModelAndThinking(desiredModel, desiredThinking);
+        resolvedRole?.thinking ??
+        this.project?.defaultThreadThinking,
+    );
 
     const threadId = createThreadId(title, this.threadsById);
-    const mergedDisallowed = mergeStringLists(resolvedRole?.disallowedTools, input.disallowedTools);
-    const combinedRolePrompt = combineRolePrompts(resolvedRole?.prompt, input.rolePrompt);
+    const disallowedTools = mergeStringLists(resolvedRole?.disallowedTools, input.disallowedTools);
+    const rolePrompt = combineRolePrompts(resolvedRole?.prompt, input.rolePrompt);
     const readOnly = input.readOnly === true;
-
-    const labels: Record<string, string> = {
-      [PROJECT_THREAD_LABEL_KEY]: PROJECT_THREAD_LABEL_VALUE,
-      [PROJECT_THREAD_TITLE_LABEL_KEY]: title,
-      ...(readOnly ? { [PROJECT_THREAD_READ_ONLY_LABEL_KEY]: 'true' } : {}),
-      ...(resolvedRole !== undefined ? { project_role: resolvedRole.name } : {}),
-    };
-
-    await this.agentLifecycle.create({
-      agentId: threadId,
-      type: 'independent',
-      parentAgentId: null,
-      binding: {
-        profile: PROJECT_THREAD_PROFILE,
-        ...(modelId === undefined ? {} : { model: modelId }),
-        ...(thinking === undefined ? {} : { thinking }),
-      },
-      labels,
-    });
-
-    const handle = this.agentLifecycle.handleOf(threadId);
-    if (handle !== undefined) {
-      const loop = handle.accessor.get(IAgentLoopService);
-      if (mergedDisallowed !== undefined && mergedDisallowed.length > 0) {
-        loop.update({ disallowedTools: mergedDisallowed });
-      }
-      await loop.ready();
-    }
-
-    const effectiveLoopData = handle?.accessor.get(IAgentLoopService).data();
-    const now = Date.now();
     const autoStart = input.autoStart !== false;
-    const record: ProjectThreadRecord = {
+    const now = Date.now();
+    this.threadsById.set(threadId, {
       id: threadId,
       title,
       brief,
-      ...(resolvedRole === undefined ? {} : { role: resolvedRole.name }),
-      ...(combinedRolePrompt === undefined ? {} : { rolePrompt: combinedRolePrompt }),
+      ...(resolvedRole === undefined ? {} : { role: resolvedRole.id, roleName: resolvedRole.name }),
+      ...(rolePrompt === undefined ? {} : { rolePrompt }),
       ...(readOnly ? { readOnly: true } : {}),
-      ...(mergedDisallowed === undefined || mergedDisallowed.length === 0
-        ? {}
-        : { disallowedTools: mergedDisallowed }),
-      status: autoStart ? 'working' : 'idle',
-      ...(effectiveLoopData?.modelAlias ?? modelId
-        ? { model: effectiveLoopData?.modelAlias ?? modelId }
-        : {}),
-      ...(thinking ?? effectiveLoopData?.thinkingLevel
-        ? { thinking: thinking ?? effectiveLoopData?.thinkingLevel }
-        : {}),
+      ...(disallowedTools === undefined ? {} : { disallowedTools }),
+      ...(modelId === undefined ? {} : { model: modelId }),
+      ...(thinking === undefined ? {} : { thinking }),
+      ...(autoStart ? { status: 'queued', waitReason: { kind: 'slot' } } : { status: 'idle' }),
       createdAt: now,
       updatedAt: now,
-    };
-
-    await this.mutateThreads(() => {
-      this.threadsById.set(threadId, record);
-    }, threadId);
-
-    if (autoStart) {
-      const initialContent = formatInitialThreadPrompt(title, brief, combinedRolePrompt, readOnly);
-      const messaging = this.messagingRef.current;
-      if (messaging !== undefined) {
-        await messaging.sendMessage({
+    });
+    this.placements.set(threadId, {
+      threadId,
+      ...(input.worktree === undefined ? {} : { request: input.worktree }),
+      ...(input.base === undefined ? {} : { base: input.base }),
+      ...(input.branch === undefined ? {} : { branch: input.branch }),
+      ...(input.includeUncommitted === undefined ? {} : { includeUncommitted: input.includeUncommitted }),
+    });
+    const runtime = this.runtimeOf(threadId);
+    try {
+      if (autoStart) {
+        await this.requireMessaging().sendMessage({
           fromAgentId: MAIN_AGENT_ID,
           to: threadId,
           summary: title,
-          content: initialContent,
+          content: formatInitialThreadPrompt(title, brief, rolePrompt, readOnly),
           delivery: 'turn',
+          isThreadBrief: true,
         });
+        await runtime.started;
+        if (runtime.startError !== undefined) throw toError(runtime.startError);
+      } else {
+        await this.prepareThread(threadId, runtime.epoch);
       }
+    } catch (error) {
+      await this.forget(threadId);
+      await this.save();
+      throw error;
     }
-
-    return this.threadsById.get(threadId) ?? record;
+    this.touch(threadId);
+    await this.save();
+    return this.requireThread(threadId);
   }
 
   async configure(
@@ -256,144 +376,1180 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   ): Promise<ProjectThreadRecord> {
     await this.ready;
     const existing = this.requireThread(threadId);
-    const nextTitle =
-      patch.title === undefined ? existing.title : patch.title.trim();
-    if (nextTitle.length === 0) {
+    const title = patch.title === undefined ? existing.title : patch.title.trim();
+    if (title.length === 0) {
       throw new Error2(ErrorCodes.REQUEST_INVALID, 'Thread title must not be empty');
     }
 
-    let nextModel = existing.model;
-    let nextThinking = existing.thinking;
+    let model = existing.model;
+    let thinking = existing.thinking;
     if (patch.model !== undefined || patch.thinking !== undefined) {
       const resolved = await this.resolveModelAndThinking(
         patch.model ?? existing.model,
         patch.thinking ?? existing.thinking,
       );
-      nextModel = resolved.modelId ?? nextModel;
-      nextThinking = resolved.thinking ?? nextThinking;
+      model = resolved.modelId ?? model;
+      thinking = resolved.thinking ?? thinking;
+    }
+    const role =
+      patch.role === undefined
+        ? undefined
+        : await this.resolveCustomRole(this.sessionProject.projectId, patch.role);
+    const rolePrompt =
+      role === undefined && patch.rolePrompt === undefined
+        ? existing.rolePrompt
+        : combineRolePrompts(role?.prompt, patch.rolePrompt);
+    const disallowedTools =
+      role === undefined && patch.disallowedTools === undefined
+        ? undefined
+        : (mergeStringLists(role?.disallowedTools, patch.disallowedTools) ?? []);
+
+    const loop = this.agentLifecycle.handleOf(threadId)?.accessor.get(IAgentLoopService);
+    if (loop !== undefined) {
+      if (patch.model !== undefined && model !== undefined && model !== existing.model) {
+        await loop.setModel(model);
+      }
+      if (patch.thinking !== undefined && thinking !== undefined) loop.setThinking(thinking);
+      if (disallowedTools !== undefined) loop.update({ disallowedTools: [...disallowedTools] });
+    }
+    const runtime = this.runtimeOf(threadId);
+    if (rolePrompt !== existing.rolePrompt) {
+      this.tellThread(
+        threadId,
+        rolePrompt === undefined
+          ? 'Your role was removed. Work without a special role from now on.'
+          : `Your role changed. Follow this from now on:\n<thread_role>\n${rolePrompt}\n</thread_role>`,
+      );
+    }
+    if (patch.readOnly !== undefined && patch.readOnly !== (existing.readOnly === true)) {
+      this.tellThread(
+        threadId,
+        patch.readOnly
+          ? 'You may no longer change files of the workspace; it is read-only for you now.'
+          : 'You may change files of the workspace now.',
+      );
+      if (!patch.readOnly && !this.placements.has(threadId) && existing.workspace?.kind !== 'worktree') {
+        this.placements.set(threadId, { threadId, lazy: true });
+      }
     }
 
-    const handle = this.agentLifecycle.handleOf(threadId);
-    if (handle !== undefined) {
-      const loop = handle.accessor.get(IAgentLoopService);
-      if (patch.model !== undefined && nextModel !== undefined && nextModel !== existing.model) {
-        await loop.setModel(nextModel);
-      }
-      if (patch.thinking !== undefined && nextThinking !== undefined) {
-        loop.setThinking(nextThinking);
-      }
-      if (patch.disallowedTools !== undefined) {
-        loop.update({ disallowedTools: [...patch.disallowedTools] });
-      }
-    }
-
-    const nextStatusNote =
-      patch.statusNote === undefined
-        ? existing.statusNote
-        : patch.statusNote === null || patch.statusNote.trim().length === 0
-          ? undefined
-          : patch.statusNote.trim();
-
-    const updated: ProjectThreadRecord = {
-      ...existing,
-      title: nextTitle,
-      ...(nextModel === undefined ? {} : { model: nextModel }),
-      ...(nextThinking === undefined ? {} : { thinking: nextThinking }),
-      ...(patch.rolePrompt === undefined ? {} : { rolePrompt: patch.rolePrompt.trim() || undefined }),
+    this.update(threadId, (current) => ({
+      ...current,
+      title,
+      ...(role === undefined ? {} : { role: role.id, roleName: role.name }),
+      ...(model === undefined ? {} : { model }),
+      ...(thinking === undefined ? {} : { thinking }),
+      rolePrompt,
       ...(patch.readOnly === undefined ? {} : { readOnly: patch.readOnly }),
-      ...(patch.disallowedTools === undefined ? {} : { disallowedTools: [...patch.disallowedTools] }),
-      ...(patch.status === undefined ? {} : { status: patch.status }),
-      statusNote: nextStatusNote,
-      updatedAt: Date.now(),
-    };
-
-    await this.mutateThreads(() => {
-      this.threadsById.set(threadId, updated);
-    }, threadId);
-
-    return updated;
+      ...(disallowedTools === undefined ? {} : { disallowedTools }),
+      ...(patch.status === undefined
+        ? {}
+        : { status: patch.status, ...(patch.status === 'queued' ? {} : { waitReason: undefined }) }),
+      statusNote: nextNote(current.statusNote, patch.statusNote),
+    }));
+    if (patch.status !== undefined) {
+      if (runtime.phase === 'idle') {
+        clearTimeout(runtime.retryTimer);
+        runtime.continueTurn = undefined;
+        runtime.parked = patch.status === 'done';
+        if (patch.status === 'done') await this.giveBackFolder(threadId, 'done');
+      } else if (patch.status !== 'working') {
+        runtime.explicitTurnId = runtime.turnId;
+      }
+    }
+    this.pump();
+    await this.save();
+    return this.requireThread(threadId);
   }
 
   async stop(
     threadId: string,
-    opts?: { readonly reason?: string; readonly markDone?: boolean },
+    opts: {
+      readonly reason?: string;
+      readonly markDone?: boolean;
+      readonly by?: 'user' | 'coordinator';
+    } = {},
   ): Promise<ProjectThreadRecord> {
     await this.ready;
     const existing = this.requireThread(threadId);
-    const handle = this.agentLifecycle.handleOf(threadId);
-    if (handle !== undefined) {
-      handle.accessor.get(IAgentLoopService).cancel(undefined, opts?.reason ?? 'Stopped by coordinator');
-    }
-    const nextStatus: ProjectThreadStatus = opts?.markDone === true ? 'done' : 'idle';
-    const updated: ProjectThreadRecord = {
-      ...existing,
-      status: nextStatus,
-      statusNote: undefined,
-      turnProgress: undefined,
-      updatedAt: Date.now(),
+    const runtime = this.runtimeOf(threadId);
+    const by = opts.by ?? 'user';
+    const reason = normalizeOptionalString(opts.reason);
+    const loop = this.agentLifecycle.handleOf(threadId)?.accessor.get(IAgentLoopService);
+    const turnId = loop?.loop.state.turn?.id;
+    const hadWork =
+      turnId !== undefined ||
+      runtime.phase !== 'idle' ||
+      existing.status === 'working' ||
+      existing.status === 'queued';
+    if (!hadWork && opts.markDone !== true) return existing;
+
+    runtime.epoch += 1;
+    runtime.preparing?.abort(abortError('Thread stopped'));
+    clearTimeout(runtime.retryTimer);
+    runtime.continueTurn = undefined;
+    runtime.parked = true;
+    this.closeGate(threadId);
+    const turn: ThreadTurnEnd = {
+      outcome: 'stopped',
+      by,
+      ...(reason === undefined ? {} : { reason }),
+      ...turnStepOf(existing.turnProgress),
+      at: Date.now(),
     };
-    await this.mutateThreads(() => {
-      this.threadsById.set(threadId, updated);
-    }, threadId);
-    return updated;
+    this.update(threadId, (current) => ({
+      ...current,
+      status: opts.markDone === true ? 'done' : 'stopped',
+      statusNote: undefined,
+      waitReason: undefined,
+      turnProgress: undefined,
+      ...(hadWork ? { lastTurn: turn } : {}),
+    }));
+    if (loop !== undefined && turnId !== undefined) {
+      runtime.stop = { turnId, by };
+      const waiting = this.queues.of(threadId);
+      loop.cancel(undefined, by === 'user' ? userCancellationReason() : abortError(reason ?? 'Stopped by the coordinator'), {
+        continue: false,
+      });
+      this.queues.drop(threadId);
+      for (const item of waiting) this.queues.add(threadId, item);
+    } else {
+      runtime.phase = 'idle';
+      if (hadWork && by !== 'coordinator') void this.report(threadId, turn);
+      if (opts.markDone === true) await this.giveBackFolder(threadId, 'done');
+    }
+    this.pump();
+    await this.save();
+    return this.requireThread(threadId);
   }
 
   async continueInterrupted(
-    _threadIds?: readonly string[],
+    threadIds?: readonly string[],
   ): Promise<readonly ProjectThreadRecord[]> {
-    throw new NotImplementedError('ISessionThreadsService.continueInterrupted');
+    await this.whenOpen();
+    const targets =
+      threadIds?.map((id) => this.requireThread(id)) ??
+      [...this.threadsById.values()].toSorted((a, b) => a.createdAt - b.createdAt);
+    const interrupted = targets.filter((thread) => thread.status === 'interrupted');
+    for (const thread of interrupted) this.goOn(thread.id, 'interrupted');
+    this.pump();
+    await this.save();
+    return interrupted.map((thread) => this.requireThread(thread.id));
   }
 
-  async retry(_threadId: string): Promise<ProjectThreadRecord> {
-    throw new NotImplementedError('ISessionThreadsService.retry');
+  async retry(threadId: string): Promise<ProjectThreadRecord> {
+    await this.whenOpen();
+    const thread = this.requireThread(threadId);
+    const waitsForLimit = thread.status === 'queued' && thread.waitReason?.kind === 'usage_limit';
+    const ended = ['failed', 'stopped', 'interrupted'].includes(thread.status);
+    if (this.runtimeOf(threadId).phase === 'running' || (!ended && !waitsForLimit)) return thread;
+    this.goOn(threadId, thread.status === 'interrupted' ? 'interrupted' : 'retry');
+    this.pump();
+    await this.save();
+    return this.requireThread(threadId);
   }
 
   async setBrowserState(
-    _threadId: string,
-    _state: ProjectThreadRecord['browser'] | undefined,
+    threadId: string,
+    state: ProjectThreadRecord['browser'] | undefined,
   ): Promise<void> {
-    throw new NotImplementedError('ISessionThreadsService.setBrowserState');
+    await this.ready;
+    this.requireThread(threadId);
+    this.update(threadId, (current) => ({ ...current, browser: state }), { keepTime: true });
+    await this.save();
   }
 
   async delete(threadId: string): Promise<void> {
     await this.ready;
     this.requireThread(threadId);
-    const existingAgent = this.agentLifecycle.get(threadId);
-    if (existingAgent !== undefined) {
-      const handle = this.agentLifecycle.handleOf(threadId);
-      handle?.accessor.get(IAgentLoopService).cancel(undefined, 'Thread deleted');
-      await this.agentLifecycle.remove(existingAgent);
-    }
-    await this.mutateThreads(() => {
-      this.threadsById.delete(threadId);
-    }, threadId);
+    await this.forget(threadId);
+    this.pump();
+    await this.save();
   }
 
-  async ensureLiveAgent(threadId: string): Promise<IAgentScopeHandle> {
-    await this.ready;
-    const existingHandle = this.agentLifecycle.handleOf(threadId);
-    if (existingHandle !== undefined) return existingHandle;
-
-    const record = this.requireThread(threadId);
-    const labels: Record<string, string> = {
-      [PROJECT_THREAD_LABEL_KEY]: PROJECT_THREAD_LABEL_VALUE,
-      [PROJECT_THREAD_TITLE_LABEL_KEY]: record.title,
-      ...(record.readOnly === true ? { [PROJECT_THREAD_READ_ONLY_LABEL_KEY]: 'true' } : {}),
-      ...(record.role !== undefined ? { project_role: record.role } : {}),
-    };
-
-    await this.agentLifecycle.create({
-      agentId: threadId,
-      type: 'independent',
-      parentAgentId: null,
-      binding: {
-        profile: PROJECT_THREAD_PROFILE,
-        ...(record.model === undefined ? {} : { model: record.model }),
-        ...(record.thinking === undefined ? {} : { thinking: record.thinking }),
-      },
-      labels,
+  ensureLiveAgent(threadId: string): Promise<IAgentScopeHandle> {
+    const runtime = this.runtimeOf(threadId);
+    runtime.live ??= this.startAgent(threadId).catch((error: unknown) => {
+      runtime.live = undefined;
+      throw error;
     });
+    return runtime.live;
+  }
 
+  async updateTurnProgress(threadId: string, items: readonly TurnProgressItem[]): Promise<void> {
+    await this.ready;
+    this.update(threadId, (current) => ({
+      ...current,
+      turnProgress: items.map((item) => ({ content: item.content, status: item.status })),
+    }));
+    await this.save();
+  }
+
+  async recordWrapUp(
+    threadId: string,
+    wrapUp: ThreadWrapUp,
+    status?: ProjectThreadStatus,
+  ): Promise<void> {
+    await this.ready;
+    const runtime = this.runtimeOf(threadId);
+    if (status !== undefined) runtime.explicitTurnId = runtime.turnId;
+    this.update(threadId, (current) => ({
+      ...current,
+      wrapUp,
+      lastSummary: wrapUp.recap,
+      ...(status === undefined ? {} : { status }),
+      ...(status === 'done' || status === 'idle' ? { statusNote: undefined } : {}),
+    }));
+    if (status === 'done' && runtime.phase === 'idle') await this.giveBackFolder(threadId, 'done');
+    await this.save();
+  }
+
+  async updateStatus(
+    threadId: string,
+    status: ProjectThreadStatus,
+    opts?: { readonly statusNote?: string | null; readonly lastSummary?: string },
+  ): Promise<void> {
+    await this.ready;
+    const before = this.threadsById.get(threadId)?.status;
+    this.update(threadId, (current) => ({
+      ...current,
+      status,
+      statusNote: nextNote(current.statusNote, opts?.statusNote),
+      ...(opts?.lastSummary === undefined ? {} : { lastSummary: opts.lastSummary }),
+    }));
+    if (before === 'working' && status === 'waiting_on_you') this.pump();
+    await this.save();
+  }
+
+  pendingMessages(targetAgentId?: string): readonly PendingProjectMessage[] {
+    return this.queues.messages(targetAgentId);
+  }
+
+  async deliver(message: PendingProjectMessage): Promise<DeliveredAs> {
+    await this.whenOpen();
+    if (this.disposed) throw abortError('Session closed');
+    const target = message.to;
+    const runtime = target === MAIN_AGENT_ID ? undefined : this.runtimeOf(target);
+    if (runtime !== undefined) this.requireThread(target);
+    const loop = this.readyLoopOf(target);
+    const item = queuedMessage(message);
+
+    if (message.delivery === 'steer' && loop !== undefined && this.canSteer(target, loop)) {
+      this.addToQueue(target, { ...item, steered: true });
+      loop.sendNow(projectMessageEntry(message, { steer: true }));
+      return 'steer';
+    }
+    this.addToQueue(target, item);
+    if (runtime !== undefined) runtime.parked = false;
+    const wasIdle = runtime === undefined ? loop?.canDispatchImmediately() === true : runtime.phase === 'idle';
+    loop?.submit(item.entry);
+    this.pump();
+    return wasIdle && (runtime === undefined || runtime.phase !== 'idle') ? 'turn' : 'queue';
+  }
+
+  async deliverNow(messageId: string): Promise<void> {
+    await this.ready;
+    const waiting = this.queues.find(messageId).filter(({ item }) => item.message !== undefined);
+    if (waiting.length === 0) {
+      throw new Error2(ErrorCodes.PROMPT_NOT_FOUND, `message ${messageId} is not waiting`);
+    }
+    const ready = waiting.flatMap(({ agentId, item }) => {
+      const loop = this.readyLoopOf(agentId);
+      return loop !== undefined && this.canSteer(agentId, loop) ? [{ agentId, item, loop }] : [];
+    });
+    if (ready.length === 0) {
+      throw new Error2(LoopErrors.codes.TURN_NOT_FOUND, 'The receiver has no running turn');
+    }
+    for (const { agentId, item, loop } of ready) {
+      loop.loop.cancel(item.id);
+      this.addToQueue(agentId, { ...item, steered: true });
+      loop.sendNow(projectMessageEntry(item.message!, { steer: true }));
+    }
+  }
+
+  folderSummary(threadId: string): string {
+    const thread = this.threadsById.get(threadId);
+    if (thread === undefined) return '';
+    const notes = this.runtimeOf(threadId).folderNotes ?? [];
+    const suffix = notes.length === 0 ? '' : ` ${notes.join(' ')}`;
+    const workspace = thread.workspace;
+    if (this.placements.get(threadId)?.lazy !== true && this.placements.has(threadId)) {
+      return 'not decided yet, chosen when the thread starts';
+    }
+    if (workspace?.kind === 'worktree') {
+      const branch = workspace.branch === undefined ? 'no branch' : workspace.branch;
+      const state = workspace.link === 'attached' ? '' : '; folder given back, prepared again when it needs files';
+      return `${workspace.path} (worktree on ${branch}, from ${workspace.baseRef} at ${workspace.baseCommit.slice(0, 7)}${state})${suffix}`;
+    }
+    const others = [...this.threadsById.values()].filter(
+      (other) =>
+        other.id !== threadId &&
+        other.status !== 'done' &&
+        other.workspace?.kind !== 'worktree' &&
+        !this.placements.has(other.id),
+    );
+    const names = others.length === 0 ? 'nobody' : others.map((other) => other.title).join(', ');
+    return `the main folder, shared with: ${names}${suffix}`;
+  }
+
+  private async load(): Promise<void> {
+    const file = await readThreadsFile(this.threadsFilePath);
+    const copied = file.sessionId !== undefined && file.sessionId !== this.sessionCtx.sessionId;
+    this.coordinatorUsage = file.coordinatorUsage;
+    for (const stored of file.threads) {
+      const wasOpen = !copied && (stored.status === 'working' || file.running.has(stored.id));
+      const cannotGoOn = copied && ['working', 'queued'].includes(stored.status);
+      const interrupted = wasOpen || cannotGoOn;
+      const workspace = stored.workspace;
+      this.threadsById.set(stored.id, {
+        ...stored,
+        ...(interrupted
+          ? {
+              status: 'interrupted',
+              statusNote: undefined,
+              waitReason: undefined,
+              lastTurn: {
+                outcome: 'interrupted',
+                by: 'app',
+                ...turnStepOf(stored.turnProgress),
+                at: stored.updatedAt,
+              },
+            }
+          : {}),
+        ...(copied && workspace?.kind === 'worktree' ? { workspace: { ...workspace, link: 'released' } } : {}),
+        turnProgress: undefined,
+        browser: undefined,
+      });
+    }
+    if (copied) return;
+    for (const placement of file.placements) {
+      if (this.threadsById.has(placement.threadId)) this.placements.set(placement.threadId, placement);
+    }
+    for (const prompt of file.queuedPrompts) {
+      this.queues.add(prompt.agentId, {
+        id: prompt.promptId,
+        createdAt: prompt.createdAt,
+        entry: prompt.prompt as UserMessage,
+      });
+    }
+    for (const message of file.pendingMessages) this.queues.add(message.to, queuedMessage(message));
+    for (const [agentId, ids] of Object.entries(file.queueOrder)) this.queues.reorder(agentId, ids);
+    for (const thread of this.threadsById.values()) {
+      const runtime = this.runtimeOf(thread.id);
+      const waiting = this.queues.of(thread.id).length > 0;
+      runtime.parked = ['interrupted', 'stopped', 'done'].includes(thread.status);
+      if (thread.status === 'queued' && !waiting) runtime.continueTurn = 'retry';
+    }
+  }
+
+  /** Starts what was left waiting; called once the coordinator is live again. */
+  private async openQueues(): Promise<void> {
+    try {
+      await this.ready;
+      await this.sessionProject.ready;
+      const projectId = this.sessionProject.projectId;
+      if (projectId === undefined || this.open) return;
+      await this.agentLifecycle.whenCreateSettled?.(MAIN_AGENT_ID);
+      await this.refreshProject();
+      if (this.disposed || !this.sessionLocks.tryHold(this.sessionCtx.sessionId)) return;
+      if (this.threadsById.size > 0) {
+        await this.worktrees.recover(projectId).catch((error: unknown) => {
+          this.log.warn('failed to recover project worktrees', { projectId, error: errorText(error) });
+        });
+      }
+      const loop = this.agentLifecycle.handleOf(MAIN_AGENT_ID)?.accessor.get(IAgentLoopService);
+      await loop?.ready();
+      if (this.disposed || this.closing) return;
+      this.open = true;
+      if (loop !== undefined) this.replay(MAIN_AGENT_ID, loop);
+      for (const thread of this.threadsById.values()) {
+        const workspace = thread.workspace;
+        if (thread.status === 'done' && workspace?.kind === 'worktree' && workspace.link === 'attached') {
+          void this.giveBackFolder(thread.id, 'done');
+        }
+        this.armUsageLimit(thread.id);
+      }
+      this.retryDiskWaits();
+      this.pump();
+      if (this.threadsById.size > 0) void this.save();
+    } catch (error) {
+      this.log.warn('failed to reopen project threads', { error: errorText(error) });
+    }
+  }
+
+  private async whenOpen(): Promise<void> {
+    await this.ready;
+    await this.opening;
+    if (this.open || this.closing || this.disposed) return;
+    this.sessionLocks.hold(this.sessionCtx.sessionId);
+    await this.refreshProject();
+    this.open = true;
+  }
+
+  private async refreshProject(): Promise<void> {
+    const projectId = this.sessionProject.projectId;
+    if (projectId === undefined) return;
+    this.project = await this.projectStore.get(projectId).catch(() => this.project);
+    if (!this.open || this.disposed) return;
+    for (const threadId of this.threadsById.keys()) this.armUsageLimit(threadId);
+    this.pump();
+  }
+
+  private handleAgentCreated({ context, handle, meta }: AgentScopeCreatedEvent): void {
+    const agentId = context.agentId;
+    const parent = meta?.labels?.['parentAgentId'] ?? meta?.parentAgentId ?? undefined;
+    if (parent !== undefined) this.parentAgents.set(agentId, parent);
+    if (agentId === MAIN_AGENT_ID) {
+      this.closing = false;
+      this.opening = this.openQueues();
+      return;
+    }
+    if (this.sessionProject.projectId === undefined || !this.threadsById.has(agentId)) return;
+    this.closing = false;
+    const runtime = this.runtimeOf(agentId);
+    if (runtime.phase === 'running') runtime.phase = 'idle';
+    this.closeGate(agentId);
+    handle.accessor.get(IAgentLoopService).addLoopHook({
+      id: 'project-thread-folder',
+      point: 'tool.batch-starting',
+      hook: async (event, signal) => {
+        if (!event.toolCalls.some((call) => FOLDER_TOOLS.has(call.name))) return undefined;
+        const message = await this.ensureFolder(agentId, signal).catch(
+          (error: unknown) => `This thread's folder could not be prepared: ${errorText(error)}`,
+        );
+        if (message === undefined) return undefined;
+        return {
+          blocked: { by: 'project', reason: 'thread_folder_unavailable', message },
+          result: { content: [{ type: 'text', text: message }], isError: true },
+        };
+      },
+    });
+  }
+
+  private handleLoopEvent(agentId: string, event: LoopEmitted): void {
+    if (!this.isProjectAgent(agentId) || this.isClosing(agentId)) return;
+    const mayComeFromClosing =
+      event.type === 'prompt.canceled' || (event.type === 'turn.ended' && event.outcome.type === 'aborted');
+    if (mayComeFromClosing && this.isLoopClosing(agentId)) return;
+    switch (event.type) {
+      case 'prompt.submitted':
+      case 'prompt.notified':
+        this.trackPrompt(agentId, event.message);
+        this.noteWork(agentId);
+        return;
+      case 'prompt.steered':
+        this.noteQueueChange();
+        return;
+      case 'prompt.canceled':
+        if (!event.canceled) return;
+        this.removeFromQueue(agentId, [event.promptId]);
+        if (event.startingTurnId !== undefined) this.afterRetractedTurn(agentId);
+        return;
+      case 'message.appended':
+        if (event.promptId !== undefined) this.removeFromQueue(agentId, [event.promptId]);
+        return;
+      case 'turn.started':
+        this.removeFromQueue(agentId, event.promptIds);
+        if (agentId !== MAIN_AGENT_ID) this.handleTurnStarted(agentId, event.turnId, event.promptOnly === true);
+        return;
+      case 'turn.ended':
+        if (agentId === MAIN_AGENT_ID) this.handleCoordinatorTurnEnded();
+        else this.handleTurnEnded(agentId, event.turnId, event.outcome);
+        return;
+      default:
+        return;
+    }
+  }
+
+  private handleCoordinatorTurnEnded(): void {
+    this.addUsage(MAIN_AGENT_ID, { input: 0, output: 0, cacheRead: 0, cacheCreation: 0, turns: 1 });
+    void this.save();
+    const loop = this.agentLifecycle.handleOf(MAIN_AGENT_ID)?.accessor.get(IAgentLoopService);
+    if (loop !== undefined && loop.loop.state.held && loop.loop.state.inbox.normal.length > 0) loop.loop.start();
+  }
+
+  private handleTurnStarted(threadId: string, turnId: number, promptOnly: boolean): void {
+    const runtime = this.runtimeOf(threadId);
+    runtime.phase = 'running';
+    runtime.turnId = turnId;
+    runtime.promptOnly = promptOnly;
+    this.closeGate(threadId);
+    if (promptOnly) return;
+    runtime.explicitTurnId = undefined;
+    runtime.continueTurn = undefined;
+    if (runtime.stop?.turnId === turnId) return;
+    runtime.stop = undefined;
+    runtime.parked = false;
+    clearTimeout(runtime.retryTimer);
+    this.update(threadId, (current) => ({
+      ...current,
+      status: 'working',
+      statusNote: undefined,
+      waitReason: undefined,
+      turnProgress: undefined,
+      wrapUp: undefined,
+    }));
+    void this.mainFolderWatch.turnStarted(this.requireThread(threadId));
+    this.updateGates();
+    void this.save();
+  }
+
+  private handleTurnEnded(threadId: string, turnId: number, outcome: TurnOutcome): void {
+    const runtime = this.runtimeOf(threadId);
+    const loop = this.agentLifecycle.handleOf(threadId)?.accessor.get(IAgentLoopService);
+    const inbox = loop?.loop.state.inbox;
+    for (const message of [...(inbox?.notify ?? []), ...(inbox?.normal ?? [])]) this.trackPrompt(threadId, message);
+    const promptOnly = runtime.promptOnly === true;
+    const stop = runtime.stop?.turnId === turnId ? runtime.stop : undefined;
+    runtime.phase = 'idle';
+    runtime.turnId = undefined;
+    runtime.promptOnly = undefined;
+    runtime.stop = undefined;
+
+    const steered = outcome.type === 'done' && ['notify', 'steered'].includes(outcome.cause?.reason ?? '');
+    if (promptOnly || (steered && stop === undefined)) {
+      const waiting = loop !== undefined && (this.hasInboxWork(loop) || loop.loop.state.completionPending);
+      if (waiting && runtime.parked !== true) {
+        runtime.phase = 'starting';
+        const { epoch } = runtime;
+        // The loop schedules nothing while it still delivers this event.
+        queueMicrotask(() => {
+          if (runtime.epoch !== epoch || this.isClosing(threadId)) return;
+          this.openGate(threadId);
+          if (loop.loop.state.held) loop.loop.start();
+        });
+        return;
+      }
+      if (promptOnly) {
+        this.pump();
+        return;
+      }
+    }
+
+    this.addUsage(threadId, { input: 0, output: 0, cacheRead: 0, cacheCreation: 0, turns: 1 });
+    const turn = this.settleTurn(threadId, turnId, outcome, stop);
+    this.pump();
+    void this.save();
+    void this.finishTurn(threadId, turnId, turn, stop);
+  }
+
+  /** Applies the status rules of a finished turn (contracts 1.3) and returns what is recorded about it. */
+  private settleTurn(
+    threadId: string,
+    turnId: number,
+    outcome: TurnOutcome,
+    stop: StopRequest | undefined,
+  ): ThreadTurnEnd {
+    const runtime = this.runtimeOf(threadId);
+    const thread = this.requireThread(threadId);
+    const steps = turnStepOf(thread.turnProgress);
+    const at = Date.now();
+    if (stop !== undefined) {
+      const turn = thread.lastTurn ?? { outcome: 'stopped', by: stop.by, at };
+      this.update(threadId, (current) => ({ ...current, turnProgress: undefined }));
+      return turn;
+    }
+
+    let status: ProjectThreadStatus;
+    let waitReason: ThreadWaitReason | undefined;
+    let turn: ThreadTurnEnd;
+    if (outcome.type === 'done') {
+      const explicit = runtime.explicitTurnId === turnId && thread.status !== 'working';
+      status = this.hasOpenQuestion(threadId) ? 'waiting_on_you' : explicit ? thread.status : 'idle';
+      turn = { outcome: 'completed', at };
+      runtime.limitHits = 0;
+    } else if (outcome.type === 'failed') {
+      turn = { outcome: 'failed', reason: errorText(outcome.error ?? 'Unknown error'), ...steps, at };
+      const limit = readUsageLimit(outcome.error);
+      status = limit === undefined ? 'failed' : 'queued';
+      if (limit !== undefined) {
+        runtime.limitHits += 1;
+        runtime.continueTurn = 'retry';
+        const wait = limit.retryAfterMs ?? this.backoffWhenContinuing(runtime);
+        waitReason = { kind: 'usage_limit', ...(wait === undefined ? {} : { resumeAt: at + wait }) };
+      }
+    } else if (outcome.type === 'aborted') {
+      const byUser = isUserCancellation(outcome.reason);
+      status = 'stopped';
+      turn = {
+        outcome: 'stopped',
+        by: byUser ? 'user' : 'app',
+        ...(byUser || outcome.reason === undefined ? {} : { reason: errorText(outcome.reason) }),
+        ...steps,
+        at,
+      };
+    } else {
+      status = 'waiting_on_you';
+      turn = { outcome: 'blocked', reason: outcome.cause.message ?? outcome.cause.reason, ...steps, at };
+    }
+    this.update(threadId, (current) => ({
+      ...current,
+      status,
+      waitReason,
+      lastTurn: turn,
+      turnProgress: undefined,
+    }));
+    if (status === 'done') runtime.parked = this.queues.of(threadId).length === 0;
+    if (waitReason !== undefined) this.armUsageLimit(threadId);
+    return turn;
+  }
+
+  private async finishTurn(
+    threadId: string,
+    turnId: number,
+    turn: ThreadTurnEnd,
+    stop: StopRequest | undefined,
+  ): Promise<void> {
+    await this.noteReadOnlyViolation(threadId);
+    const messaging = this.messagingRef.current;
+    const alreadyReported = messaging?.hasSentToCoordinatorInTurn(threadId, turnId) === true;
+    messaging?.clearTurnTracking(threadId, turnId);
+    const thread = this.threadsById.get(threadId);
+    if (thread === undefined) return;
+    const waitsForUser = turn.outcome === 'blocked' || this.hasOpenQuestion(threadId);
+    const goesOnByItself =
+      thread.waitReason?.kind === 'usage_limit' && this.project?.continueAfterLimitReset === true;
+    const skip =
+      stop?.by === 'coordinator' ||
+      waitsForUser ||
+      goesOnByItself ||
+      (turn.outcome === 'completed' && alreadyReported && thread.readOnlyViolation === undefined);
+    if (!skip) await this.report(threadId, turn);
+    if (this.threadsById.get(threadId)?.status === 'done' && this.runtimeOf(threadId).phase === 'idle') {
+      await this.giveBackFolder(threadId, 'done');
+    }
+  }
+
+  private async noteReadOnlyViolation(threadId: string): Promise<void> {
+    const thread = this.threadsById.get(threadId);
+    if (thread === undefined) return;
+    const violation = await this.mainFolderWatch.turnEnded(thread);
+    if (violation === undefined && thread.readOnlyViolation === undefined) return;
+    this.update(threadId, (current) => ({ ...current, readOnlyViolation: violation }));
+    void this.save();
+  }
+
+  private async report(threadId: string, turn: ThreadTurnEnd): Promise<void> {
+    const thread = this.threadsById.get(threadId);
+    const messaging = this.messagingRef.current;
+    if (thread === undefined || messaging === undefined || this.closing || this.disposed) return;
+    const recap =
+      thread.wrapUp?.recap ?? extractLastAssistantSummary(this.agentLifecycle.handleOf(threadId));
+    const ended = { ...thread, status: reportedStatus(thread, turn) };
+    const { summary, content } = formatThreadTurnReport(ended, turn, recap);
+    await messaging
+      .sendMessage({
+        fromAgentId: threadId,
+        to: 'coordinator',
+        summary,
+        content,
+        delivery: 'turn',
+        isSystemFallback: true,
+        report: threadReportOf(ended, turn),
+      })
+      .catch((error: unknown) => {
+        this.log.warn('a thread report did not reach the coordinator', { threadId, error: errorText(error) });
+      });
+  }
+
+  private trackPrompt(agentId: string, entry: UserMessage): void {
+    const id = entry.attributes?.promptId;
+    const origin = (entry.attributes?.origin as PromptOrigin | undefined) ?? { kind: 'user' };
+    if (id === undefined || !STORED_PROMPT_ORIGINS.has(origin.kind) || this.queues.has(agentId, id)) return;
+    const createdAt = Date.parse(entry.attributes?.createdAt ?? '');
+    this.addToQueue(agentId, { id, createdAt: Number.isNaN(createdAt) ? Date.now() : createdAt, entry });
+    if (agentId === MAIN_AGENT_ID) queueMicrotask(() => this.putUserPromptFirst(id));
+  }
+
+  /** A user prompt to the coordinator goes before the reports of threads that wait there. */
+  private putUserPromptFirst(promptId: string): void {
+    if (this.closing || this.disposed) return;
+    const loop = this.agentLifecycle.handleOf(MAIN_AGENT_ID)?.accessor.get(IAgentLoopService);
+    const waiting = loop?.loop.state.inbox.normal ?? [];
+    const own = waiting.findIndex((item) => item.attributes?.promptId === promptId);
+    const report = waiting.findIndex(
+      (item) => (item.attributes?.origin as PromptOrigin | undefined)?.kind === 'project_message',
+    );
+    if (own === -1 || report === -1 || own < report) return;
+    loop?.moveQueued(promptId, waiting[report]!.attributes!.promptId);
+    this.noteQueueChange();
+  }
+
+  /** A prompt reached a thread's loop. With its gate open the turn starts right now and takes a slot. */
+  private noteWork(agentId: string): void {
+    if (agentId === MAIN_AGENT_ID) return;
+    const runtime = this.runtimeOf(agentId);
+    if (runtime.phase !== 'idle') {
+      if (runtime.stop !== undefined) runtime.parked = false;
+      return;
+    }
+    if (runtime.gate === undefined) {
+      runtime.phase = 'starting';
+      this.updateGates();
+      return;
+    }
+    runtime.parked = false;
+    queueMicrotask(() => this.pump());
+  }
+
+  private afterRetractedTurn(agentId: string): void {
+    if (agentId === MAIN_AGENT_ID) return;
+    queueMicrotask(() => {
+      const runtime = this.runtimes.get(agentId);
+      const loop = this.agentLifecycle.handleOf(agentId)?.accessor.get(IAgentLoopService);
+      if (runtime === undefined || loop?.loop.state.turn !== undefined) return;
+      const stop = runtime.stop;
+      runtime.phase = 'idle';
+      runtime.stop = undefined;
+      this.closeGate(agentId);
+      const thread = this.threadsById.get(agentId);
+      if (stop === undefined && thread?.status === 'working') {
+        this.update(agentId, (current) => ({ ...current, status: 'idle' }));
+      }
+      if (stop !== undefined && stop.by !== 'coordinator' && thread?.lastTurn !== undefined) {
+        void this.report(agentId, thread.lastTurn);
+      }
+      if (thread?.status === 'done') void this.giveBackFolder(agentId, 'done');
+      this.pump();
+      void this.save();
+    });
+  }
+
+  private addToQueue(agentId: string, item: QueuedAgentInput): void {
+    if (this.queues.add(agentId, item)) this.noteQueueChange();
+  }
+
+  private removeFromQueue(agentId: string, ids: readonly string[]): void {
+    if (this.queues.remove(agentId, ids)) this.noteQueueChange();
+  }
+
+  private noteQueueChange(): void {
+    this.queueChanged = true;
+    this.scheduleAnnounce();
+    void this.save();
+  }
+
+  /** Hands the agent every queued input that its loop does not know and that has not run yet. */
+  private replay(agentId: string, loop: IAgentLoopService): void {
+    const { inbox, turn } = loop.loop.state;
+    const known = new Set<string | undefined>(
+      [...inbox.normal, ...inbox.notify, ...loop.snapshot().queue].map((entry) => entry.attributes?.promptId),
+    );
+    if (turn !== undefined) known.add(loop.snapshot().activePromptId);
+    const done = new Set<string | undefined>(loop.history().map((message) => message.id));
+    for (const item of this.queues.of(agentId)) {
+      if (known.has(item.id)) continue;
+      if (done.has(item.id)) this.removeFromQueue(agentId, [item.id]);
+      else loop.submit(item.entry);
+    }
+  }
+
+  private goOn(threadId: string, how: 'interrupted' | 'retry'): void {
+    const runtime = this.runtimeOf(threadId);
+    clearTimeout(runtime.retryTimer);
+    runtime.parked = false;
+    if (runtime.phase === 'idle') {
+      const hasNewInput = this.queues.of(threadId).length > 0;
+      runtime.continueTurn = hasNewInput ? undefined : how;
+      if (hasNewInput && how === 'interrupted') runtime.notes.push(INTERRUPTED_REMINDER);
+    }
+    this.update(threadId, (current) => ({
+      ...current,
+      status: 'queued',
+      statusNote: undefined,
+      waitReason: { kind: 'slot' },
+    }));
+  }
+
+  /** Starts waiting threads, oldest first, as long as "threads at once" allows. */
+  private pump(): void {
+    if (!this.open || this.closing || this.disposed || this.sessionProject.projectId === undefined) return;
+    const limit = this.project?.maxConcurrentThreads ?? Infinity;
+    const waiting = [...this.threadsById.values()]
+      .filter((thread) => this.wantsToStart(thread))
+      .toSorted((a, b) => this.waitingSince(a) - this.waitingSince(b));
+    let used = this.usedSlots();
+    for (const thread of waiting) {
+      if (used < limit) {
+        used += 1;
+        this.startThread(thread.id);
+      } else if (thread.status !== 'queued' || thread.waitReason?.kind !== 'slot') {
+        this.update(thread.id, (current) => ({
+          ...current,
+          status: 'queued',
+          statusNote: undefined,
+          waitReason: { kind: 'slot' },
+        }));
+        void this.save();
+      }
+    }
+    this.updateGates();
+  }
+
+  private wantsToStart(thread: ProjectThreadRecord): boolean {
+    const runtime = this.runtimeOf(thread.id);
+    if (runtime.phase !== 'idle' || runtime.parked === true || this.deleting.has(thread.id)) return false;
+    if (isBlocked(thread)) return false;
+    return this.hasWork(thread.id);
+  }
+
+  private hasWork(threadId: string): boolean {
+    if (this.queues.of(threadId).length > 0 || this.runtimeOf(threadId).continueTurn !== undefined) return true;
+    const loop = this.readyLoopOf(threadId);
+    return loop !== undefined && this.hasInboxWork(loop);
+  }
+
+  private hasInboxWork(loop: IAgentLoopService): boolean {
+    const { normal, notify } = loop.loop.state.inbox;
+    return normal.length > 0 || notify.some((entry) => entry.attributes?.promptOnly !== true);
+  }
+
+  private waitingSince(thread: ProjectThreadRecord): number {
+    return this.queues.of(thread.id)[0]?.createdAt ?? thread.lastTurn?.at ?? thread.createdAt;
+  }
+
+  private usedSlots(): number {
+    let used = 0;
+    for (const [threadId, runtime] of this.runtimes) {
+      if (runtime.phase !== 'idle' && this.threadsById.get(threadId)?.status !== 'waiting_on_you') used += 1;
+    }
+    return used;
+  }
+
+  /** An idle thread with nothing to do may start at once when a prompt arrives, if a slot is free. */
+  private updateGates(): void {
+    const free = this.usedSlots() < (this.project?.maxConcurrentThreads ?? Infinity);
+    for (const thread of this.threadsById.values()) {
+      const runtime = this.runtimeOf(thread.id);
+      if (runtime.phase !== 'idle') continue;
+      const live = this.readyLoopOf(thread.id) !== undefined;
+      if (live && free && !isBlocked(thread) && !this.placementPending(thread.id) && !this.hasWork(thread.id)) {
+        this.openGate(thread.id);
+      } else {
+        this.closeGate(thread.id);
+      }
+    }
+  }
+
+  private openGate(threadId: string): void {
+    const runtime = this.runtimeOf(threadId);
+    const gate = runtime.gate;
+    runtime.gate = undefined;
+    gate?.dispose();
+  }
+
+  private closeGate(threadId: string): void {
+    const runtime = this.runtimeOf(threadId);
+    if (runtime.gate !== undefined) return;
+    runtime.gate = this.agentLifecycle.handleOf(threadId)?.accessor.get(IAgentLoopService).acquireGate();
+  }
+
+  private placementPending(threadId: string): boolean {
+    const placement = this.placements.get(threadId);
+    return placement !== undefined && placement.lazy !== true;
+  }
+
+  private startThread(threadId: string): void {
+    const runtime = this.runtimeOf(threadId);
+    const epoch = runtime.epoch;
+    runtime.phase = 'starting';
+    runtime.startError = undefined;
+    if (!this.placementPending(threadId)) this.markWorking(threadId);
+    runtime.started = this.runThread(threadId, epoch).catch((error: unknown) => {
+      if (runtime.epoch !== epoch || this.closing || this.disposed) return;
+      runtime.phase = 'idle';
+      runtime.startError = error;
+      runtime.parked = true;
+      this.failToStart(threadId, error);
+    });
+  }
+
+  private async runThread(threadId: string, epoch: number): Promise<void> {
+    const runtime = this.runtimeOf(threadId);
+    const reason = await this.prepareThread(threadId, epoch);
+    if (runtime.epoch !== epoch) return;
+    if (reason !== undefined) {
+      runtime.phase = 'idle';
+      this.update(threadId, (current) => ({ ...current, status: 'queued', waitReason: reason }));
+      this.armDiskRetry();
+      this.pump();
+      void this.save();
+      return;
+    }
+    const loop = (await this.ensureLiveAgent(threadId)).accessor.get(IAgentLoopService);
+    await loop.ready();
+    if (runtime.epoch !== epoch || this.closing || this.disposed) return;
+    this.markWorking(threadId);
+    this.replay(threadId, loop);
+    this.openTurn(threadId, loop);
+  }
+
+  private markWorking(threadId: string): void {
+    this.update(threadId, (current) => ({
+      ...current,
+      status: 'working',
+      statusNote: undefined,
+      waitReason: undefined,
+    }));
+    void this.save();
+  }
+
+  private openTurn(threadId: string, loop: IAgentLoopService): void {
+    const runtime = this.runtimeOf(threadId);
+    runtime.phase = 'starting';
+    const notes = runtime.notes.splice(0).map(reminderEntry);
+    if (!this.hasInboxWork(loop)) {
+      if (runtime.continueTurn === undefined) {
+        if (notes.length > 0) loop.remind(...notes);
+        runtime.phase = 'idle';
+        this.update(threadId, (current) => ({ ...current, status: 'idle' }));
+        return;
+      }
+      if (loop.history().length === 0) {
+        const thread = this.requireThread(threadId);
+        loop.submit({
+          role: 'user',
+          content: [
+            {
+              type: 'text',
+              text: formatInitialThreadPrompt(
+                thread.title,
+                thread.brief,
+                thread.rolePrompt,
+                thread.readOnly === true,
+              ),
+            },
+          ],
+        });
+      } else {
+        if (runtime.continueTurn === 'interrupted') notes.push(reminderEntry(INTERRUPTED_REMINDER));
+        this.openGate(threadId);
+        loop.continueTurn(notes);
+        return;
+      }
+    }
+    if (notes.length > 0) loop.remind(...notes);
+    this.openGate(threadId);
+    if (loop.loop.state.held) loop.loop.start();
+  }
+
+  private failToStart(threadId: string, error: unknown): void {
+    const turn: ThreadTurnEnd = { outcome: 'failed', reason: errorText(error), at: Date.now() };
+    this.update(threadId, (current) => ({
+      ...current,
+      status: 'failed',
+      waitReason: undefined,
+      lastTurn: turn,
+    }));
+    const isNew = this.placementPending(threadId);
+    if (!isNew) void this.report(threadId, turn);
+    this.pump();
+    void this.save();
+  }
+
+  /** Gives a thread its folder if it has none yet, then its agent. Returns why it has to wait, if it has to. */
+  private async prepareThread(threadId: string, epoch: number): Promise<ThreadWaitReason | undefined> {
+    const runtime = this.runtimeOf(threadId);
+    if (this.placementPending(threadId)) {
+      const { status } = this.requireThread(threadId);
+      const showStep = (step: 'creating' | 'setup'): void => {
+        if (runtime.epoch !== epoch || status === 'idle') return;
+        this.update(threadId, (current) => ({
+          ...current,
+          status: 'queued',
+          waitReason: { kind: 'worktree', step },
+        }));
+      };
+      showStep('creating');
+      const preparing = new AbortController();
+      runtime.preparing = preparing;
+      try {
+        const reason = await this.serializeFolderWork(threadId, () =>
+          this.takeFolder(threadId, preparing.signal, showStep),
+        );
+        if (reason !== undefined) return reason;
+      } catch (error) {
+        if (runtime.epoch !== epoch) return undefined;
+        throw error;
+      } finally {
+        if (runtime.preparing === preparing) runtime.preparing = undefined;
+      }
+    }
+    if (runtime.epoch === epoch) await this.ensureLiveAgent(threadId);
+    return undefined;
+  }
+
+  /** Called before a tool that touches files runs. Returns a message when there is no folder to work in. */
+  private async ensureFolder(threadId: string, signal: AbortSignal): Promise<string | undefined> {
+    return this.serializeFolderWork(threadId, async () => {
+      const thread = this.threadsById.get(threadId);
+      if (thread === undefined) return undefined;
+      const runtime = this.runtimeOf(threadId);
+      const unconfirmed =
+        thread.workspace?.kind === 'worktree' &&
+        (thread.workspace.link !== 'attached' || runtime.folderTurnId !== runtime.turnId);
+      if (!unconfirmed && !this.placements.has(threadId)) return undefined;
+      const turnId = runtime.turnId;
+      const reason = await this.takeFolder(threadId, signal);
+      if (reason === undefined) runtime.folderTurnId = turnId;
+      await this.save();
+      return reason === undefined ? undefined : NO_DISK_MESSAGE;
+    });
+  }
+
+  private async takeFolder(
+    threadId: string,
+    signal: AbortSignal,
+    onStep?: (step: 'creating' | 'setup') => void,
+  ): Promise<ThreadWaitReason | undefined> {
+    const thread = this.requireThread(threadId);
+    const placement = this.placements.get(threadId);
+    const placed = await this.acquireFolder(
+      {
+        threadId,
+        threadTitle: thread.title,
+        readOnly: thread.readOnly === true,
+        ...(placement?.request === undefined ? {} : { request: placement.request }),
+        ...(placement?.base === undefined ? {} : { base: placement.base }),
+        ...(placement?.branch === undefined ? {} : { branch: placement.branch }),
+        ...(placement?.includeUncommitted === undefined ? {} : { includeUncommitted: placement.includeUncommitted }),
+        ...(thread.workspace === undefined ? {} : { reopenOf: thread.workspace }),
+      },
+      { signal, ...(onStep === undefined ? {} : { onStep }) },
+    );
+    if (placed.kind === 'wait') return placed.reason;
+    await this.runtimeOf(threadId).live?.catch(() => undefined);
+    if (!this.threadsById.has(threadId)) return undefined;
+    this.placements.delete(threadId);
+    this.update(threadId, (current) => ({ ...current, workspace: placed.workspace }));
+    const previousPath = thread.workspace?.path ?? this.sessionCtx.cwd;
+    const loop = this.readyLoopOf(threadId);
+    if (loop !== undefined && placed.workspace.path !== previousPath) {
+      await this.moveLiveAgent(threadId, placed.workspace);
+      this.tellThread(threadId, `Your working folder is now ${placed.workspace.path}. Do not use the folder you worked in before.`);
+    }
+    this.runtimeOf(threadId).folderNotes = placed.notes;
+    for (const note of placed.notes) this.tellThread(threadId, note);
+    return undefined;
+  }
+
+  private acquireFolder(
+    input: Omit<AcquireWorktreeInput, 'projectId' | 'sessionId'>,
+    opts: { readonly signal: AbortSignal; readonly onStep?: (step: 'creating' | 'setup') => void },
+  ): Promise<AcquireWorktreeResult> {
+    const projectId = this.sessionProject.projectId;
+    if (projectId === undefined) {
+      return Promise.resolve({
+        kind: 'ready',
+        workspace: { kind: 'main', path: this.sessionCtx.cwd },
+        notes: [],
+      });
+    }
+    return this.worktrees.acquire({ ...input, projectId, sessionId: this.sessionCtx.sessionId }, opts);
+  }
+
+  private async giveBackFolder(threadId: string, reason: 'done' | 'deleted'): Promise<void> {
+    const options = { reason, sessionId: this.sessionCtx.sessionId };
+    await this.serializeFolderWork(threadId, async () => {
+      if (reason === 'done' && this.threadsById.get(threadId)?.status !== 'done') return;
+      await this.stopBackgroundTasks(threadId);
+      const released = await this.worktrees.release(threadId, options);
+      this.update(threadId, (current) =>
+        current.workspace?.kind === 'worktree'
+          ? {
+              ...current,
+              workspace: {
+                ...current.workspace,
+                branch: released?.branch ?? current.workspace.branch,
+                link: 'released',
+              },
+            }
+          : current,
+      );
+      await this.save();
+    }).catch((error: unknown) => {
+      this.log.warn('failed to release a project thread folder', { threadId, reason, error: errorText(error) });
+    });
+  }
+
+  /** A merge or "Remove" gives a worktree back without this service; its thread then has no folder any more. */
+  private async noteReleasedWorktrees(projectId: string): Promise<void> {
+    const holdsWorktree = (threadId: string): boolean => {
+      const workspace = this.threadsById.get(threadId)?.workspace;
+      return workspace?.kind === 'worktree' && workspace.link === 'attached' && !this.folderWork.has(threadId);
+    };
+    const holders = [...this.threadsById.keys()].filter(holdsWorktree);
+    if (holders.length === 0) return;
+    const records = await this.worktrees.list(projectId).catch(() => undefined);
+    if (records === undefined || this.disposed) return;
+    const { sessionId } = this.sessionCtx;
+    for (const threadId of holders) {
+      const held = records.some((record) => record.threadId === threadId && record.sessionId === sessionId);
+      if (held || !holdsWorktree(threadId)) continue;
+      this.update(threadId, (current) =>
+        current.workspace?.kind === 'worktree'
+          ? { ...current, workspace: { ...current.workspace, link: 'released' } }
+          : current,
+      );
+    }
+    await this.save();
+  }
+
+  private async stopBackgroundTasks(threadId: string): Promise<void> {
+    if (this.threadsById.get(threadId)?.workspace?.kind !== 'worktree') return;
+    const tasks = this.agentLifecycle.handleOf(threadId)?.accessor.get(IAgentTaskService);
+    if (tasks === undefined) return;
+    await Promise.allSettled(tasks.list(true).map((task) => tasks.stop(task.taskId, 'Thread is done')));
+  }
+
+  private serializeFolderWork<T>(threadId: string, work: () => Promise<T>): Promise<T> {
+    const previous = this.folderWork.get(threadId) ?? Promise.resolve();
+    const next = previous.then(work, work);
+    this.folderWork.set(threadId, next);
+    const settle = (): void => {
+      if (this.folderWork.get(threadId) === next) this.folderWork.delete(threadId);
+    };
+    next.then(settle, settle);
+    return next;
+  }
+
+  private async moveLiveAgent(threadId: string, workspace: ThreadWorkspace): Promise<void> {
+    const handle = this.agentLifecycle.handleOf(threadId);
+    if (handle === undefined) return;
+    await handle.accessor.get(IAgentEnvironmentBindingService).rebindLocalWorkDir({ cwd: workspace.path });
+    const meta = (await this.sessionMetadata.read()).agents?.[threadId];
+    if (meta === undefined) return;
+    const { [PROJECT_THREAD_WORKTREE_LABEL_KEY]: _previous, ...labels } = meta.labels ?? {};
+    await this.sessionMetadata.registerAgent(threadId, {
+      ...meta,
+      labels: { ...labels, ...worktreeLabels(workspace) },
+    });
+  }
+
+  private async startAgent(threadId: string): Promise<IAgentScopeHandle> {
+    await this.ready;
+    await this.opening;
+    const record = this.requireThread(threadId);
+    if (this.agentLifecycle.handleOf(threadId) === undefined) {
+      await this.agentLifecycle.create({
+        agentId: threadId,
+        type: 'independent',
+        parentAgentId: null,
+        binding: {
+          profile: PROJECT_THREAD_PROFILE,
+          ...(record.model === undefined ? {} : { model: record.model }),
+          ...(record.thinking === undefined ? {} : { thinking: record.thinking }),
+        },
+        labels: {
+          [PROJECT_THREAD_LABEL_KEY]: PROJECT_THREAD_LABEL_VALUE,
+          [PROJECT_THREAD_TITLE_LABEL_KEY]: record.title,
+          ...(record.readOnly === true ? { [PROJECT_THREAD_READ_ONLY_LABEL_KEY]: 'true' } : {}),
+          ...(record.role === undefined ? {} : { project_role: record.role }),
+          ...worktreeLabels(record.workspace),
+        },
+        ...workspaceEnvironment(record.workspace),
+      });
+    }
     const handle = this.agentLifecycle.handleOf(threadId);
     if (handle === undefined) {
       throw new Error2(ErrorCodes.AGENT_NOT_FOUND, `Failed to restore thread agent "${threadId}"`);
@@ -403,164 +1559,197 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       loop.update({ disallowedTools: [...record.disallowedTools] });
     }
     await loop.ready();
+    if (!this.threadsById.has(threadId)) {
+      const agent = this.agentLifecycle.get(threadId);
+      if (agent !== undefined) await this.agentLifecycle.remove(agent);
+      throw new Error2(ErrorCodes.THREAD_NOT_FOUND, `Thread "${threadId}" was deleted`);
+    }
+    const { modelAlias, thinkingLevel } = loop.data();
+    this.update(
+      threadId,
+      (current) => ({
+        ...current,
+        ...(current.model === undefined && modelAlias !== undefined ? { model: modelAlias } : {}),
+        ...(current.thinking === undefined && thinkingLevel !== undefined ? { thinking: thinkingLevel } : {}),
+      }),
+      { keepTime: true },
+    );
+    this.replay(threadId, loop);
+    this.pump();
     return handle;
   }
 
-  async updateTurnProgress(
-    threadId: string,
-    items: readonly TurnProgressItem[],
-  ): Promise<void> {
-    await this.ready;
-    const existing = this.threadsById.get(threadId);
-    if (existing === undefined) return;
-    const updated: ProjectThreadRecord = {
-      ...existing,
-      turnProgress: items.map((item) => ({ content: item.content, status: item.status })),
-      updatedAt: Date.now(),
-    };
-    await this.mutateThreads(() => {
-      this.threadsById.set(threadId, updated);
-    }, threadId);
-  }
-
-  async recordWrapUp(
-    threadId: string,
-    wrapUp: ThreadWrapUp,
-    status?: ProjectThreadStatus,
-  ): Promise<void> {
-    await this.ready;
-    const existing = this.threadsById.get(threadId);
-    if (existing === undefined) return;
-    const handle = this.agentLifecycle.handleOf(threadId);
-    const activeTurnId = handle?.accessor.get(IAgentLoopService).snapshot().activeTurnId;
-    if (status !== undefined && activeTurnId !== undefined) {
-      this.turnHadExplicitStatus.set(threadId, activeTurnId);
+  private async forget(threadId: string): Promise<void> {
+    const runtime = this.runtimeOf(threadId);
+    this.deleting.add(threadId);
+    try {
+      runtime.epoch += 1;
+      runtime.preparing?.abort(abortError('Thread deleted'));
+      clearTimeout(runtime.retryTimer);
+      await runtime.live?.catch(() => undefined);
+      const agent = this.agentLifecycle.get(threadId);
+      if (agent !== undefined) {
+        this.agentLifecycle
+          .handleOf(threadId)
+          ?.accessor.get(IAgentLoopService)
+          .cancel(undefined, abortError('Thread deleted'), { continue: false });
+        await this.agentLifecycle.remove(agent);
+      }
+      await this.giveBackFolder(threadId, 'deleted');
+      this.threadsById.delete(threadId);
+      this.placements.delete(threadId);
+      this.queues.drop(threadId);
+      this.queueChanged = true;
+      this.touch(threadId);
+    } finally {
+      this.runtimes.delete(threadId);
+      this.deleting.delete(threadId);
     }
-    const updated: ProjectThreadRecord = {
-      ...existing,
-      wrapUp,
-      lastSummary: wrapUp.recap,
-      ...(status === undefined ? {} : { status }),
-      ...(status === 'done' || status === 'idle' ? { statusNote: undefined } : {}),
-      updatedAt: Date.now(),
-    };
-    await this.mutateThreads(() => {
-      this.threadsById.set(threadId, updated);
-    }, threadId);
   }
 
-  async updateStatus(
-    threadId: string,
-    status: ProjectThreadStatus,
-    opts?: { readonly statusNote?: string | null; readonly lastSummary?: string },
-  ): Promise<void> {
-    await this.ready;
-    const existing = this.threadsById.get(threadId);
-    if (existing === undefined) return;
-    const nextStatusNote =
-      opts?.statusNote === undefined
-        ? existing.statusNote
-        : opts.statusNote === null || opts.statusNote.trim().length === 0
-          ? undefined
-          : opts.statusNote.trim();
-    const updated: ProjectThreadRecord = {
-      ...existing,
-      status,
-      statusNote: nextStatusNote,
-      ...(opts?.lastSummary === undefined ? {} : { lastSummary: opts.lastSummary }),
-      updatedAt: Date.now(),
-    };
-    await this.mutateThreads(() => {
-      this.threadsById.set(threadId, updated);
-    }, threadId);
+  private backoffWhenContinuing(runtime: ThreadRuntime): number | undefined {
+    if (this.project?.continueAfterLimitReset !== true) return undefined;
+    return usageLimitBackoffMs(runtime.limitHits);
   }
 
-  private async handleTurnStarted(agentId: string, _turnId: number): Promise<void> {
-    if (agentId === MAIN_AGENT_ID) return;
-    await this.ready;
-    const existing = this.threadsById.get(agentId);
-    if (existing === undefined) return;
-    const updated: ProjectThreadRecord = {
-      ...existing,
-      status: 'working',
-      statusNote: undefined,
-      turnProgress: undefined,
-      updatedAt: Date.now(),
-    };
-    await this.mutateThreads(() => {
-      this.threadsById.set(agentId, updated);
-    }, agentId);
-  }
-
-  private async handleTurnEnded(agentId: string, turnId: number): Promise<void> {
-    if (agentId === MAIN_AGENT_ID) return;
-    await this.ready;
-    const existing = this.threadsById.get(agentId);
-    if (existing === undefined) return;
-
-    const hadPending = interactions.findAll({
-      resolved: false,
-      tags: {
-        [INTERACTION_TAG_SESSION_ID]: this.sessionCtx.sessionId,
-        [INTERACTION_TAG_AGENT_ID]: agentId,
-      },
-    }).length > 0;
-
-    const explicitTurn = this.turnHadExplicitStatus.get(agentId);
-    const keepExplicitStatus = explicitTurn === turnId;
-    if (keepExplicitStatus) {
-      this.turnHadExplicitStatus.delete(agentId);
+  private armUsageLimit(threadId: string): void {
+    const thread = this.threadsById.get(threadId);
+    const runtime = this.runtimeOf(threadId);
+    clearTimeout(runtime.retryTimer);
+    runtime.retryTimer = undefined;
+    if (thread?.waitReason?.kind !== 'usage_limit' || this.project?.continueAfterLimitReset !== true) return;
+    const resumeAt = thread.waitReason.resumeAt ?? Date.now() + usageLimitBackoffMs(runtime.limitHits);
+    if (thread.waitReason.resumeAt === undefined) {
+      this.update(threadId, (current) => ({ ...current, waitReason: { kind: 'usage_limit', resumeAt } }));
+      void this.save();
     }
+    const delay = Math.min(Math.max(0, resumeAt - Date.now()), MAX_TIMER_MS);
+    runtime.retryTimer = setTimeout(() => {
+      if (this.disposed || this.closing) return;
+      if (Date.now() < resumeAt) {
+        this.armUsageLimit(threadId);
+        return;
+      }
+      if (this.threadsById.get(threadId)?.waitReason?.kind !== 'usage_limit') return;
+      this.goOn(threadId, 'retry');
+      this.pump();
+      void this.save();
+    }, delay);
+    runtime.retryTimer.unref?.();
+  }
 
-    const nextStatus: ProjectThreadStatus = hadPending
-      ? 'waiting_on_you'
-      : keepExplicitStatus
-        ? existing.status
-        : existing.status === 'working'
-          ? 'idle'
-          : existing.status;
+  private armDiskRetry(): void {
+    if (this.diskTimer !== undefined || this.disposed) return;
+    this.diskTimer = setTimeout(() => {
+      this.diskTimer = undefined;
+      this.retryDiskWaits();
+    }, DISK_RETRY_MS);
+    this.diskTimer.unref?.();
+  }
 
-    const updated: ProjectThreadRecord = {
-      ...existing,
-      status: nextStatus,
-      turnProgress: undefined,
-      updatedAt: Date.now(),
-    };
-    await this.mutateThreads(() => {
-      this.threadsById.set(agentId, updated);
-    }, agentId);
+  private retryDiskWaits(): void {
+    if (!this.open || this.disposed || this.closing) return;
+    for (const thread of this.threadsById.values()) {
+      if (thread.waitReason?.kind !== 'disk') continue;
+      this.update(thread.id, (current) => ({ ...current, waitReason: { kind: 'slot' } }));
+    }
+    this.pump();
+  }
 
+  private recordUsage(agentId: string, added: Omit<ThreadUsage, 'updatedAt'>): void {
+    this.addUsage(agentId, added);
+    if (this.usageTimer !== undefined || this.disposed) return;
+    this.usageTimer = setTimeout(() => {
+      this.usageTimer = undefined;
+      void this.save();
+      this.scheduleAnnounce();
+      this.announceProject('usage');
+    }, USAGE_FLUSH_MS);
+    this.usageTimer.unref?.();
+  }
+
+  private addUsage(agentId: string, added: Omit<ThreadUsage, 'updatedAt'>): void {
+    let owner = agentId;
+    const seen = new Set<string>();
+    while (owner !== MAIN_AGENT_ID && !this.threadsById.has(owner) && !seen.has(owner)) {
+      seen.add(owner);
+      owner = this.parentAgents.get(owner) ?? MAIN_AGENT_ID;
+    }
+    if (owner === MAIN_AGENT_ID) {
+      this.coordinatorUsage = sumUsage(this.coordinatorUsage, added);
+      return;
+    }
+    this.update(owner, (current) => ({ ...current, usage: sumUsage(current.usage, added) }), { keepTime: true });
+  }
+
+  /** Tells a thread something at its next step, or at the start of its next turn when it is idle. */
+  private tellThread(threadId: string, note: string): void {
+    const runtime = this.runtimeOf(threadId);
+    const loop = this.readyLoopOf(threadId);
+    if (loop !== undefined && runtime.phase === 'running') loop.remind(reminderEntry(note));
+    else runtime.notes.push(note);
+  }
+
+  private hasOpenQuestion(threadId: string): boolean {
+    return (
+      interactions.findAll({
+        resolved: false,
+        tags: {
+          [INTERACTION_TAG_SESSION_ID]: this.sessionCtx.sessionId,
+          [INTERACTION_TAG_AGENT_ID]: threadId,
+        },
+      }).length > 0
+    );
+  }
+
+  private canSteer(agentId: string, loop: IAgentLoopService): boolean {
+    return loop.loop.state.turn !== undefined && this.runtimes.get(agentId)?.stop === undefined;
+  }
+
+  /** The loop of a live agent that has finished starting. */
+  private readyLoopOf(agentId: string): IAgentLoopService | undefined {
+    const loop = this.agentLifecycle.handleOf(agentId)?.accessor.get(IAgentLoopService);
+    return loop !== undefined && loop.loop.baseRequester !== undefined ? loop : undefined;
+  }
+
+  private isProjectAgent(agentId: string): boolean {
+    return agentId === MAIN_AGENT_ID || this.threadsById.has(agentId);
+  }
+
+  private isClosing(agentId: string): boolean {
+    return this.closing || this.disposed || this.agentLifecycle.handleOf(agentId) === undefined;
+  }
+
+  /** A closing loop cancels its turn and its queue; both must be there again when the session is reopened. */
+  private isLoopClosing(agentId: string): boolean {
+    const gate = this.agentLifecycle.handleOf(agentId)?.accessor.get(IAgentLoopService).acquireGate();
+    gate?.dispose();
+    return gate === undefined;
+  }
+
+  private runtimeOf(threadId: string): ThreadRuntime {
+    let runtime = this.runtimes.get(threadId);
+    if (runtime === undefined) {
+      runtime = { phase: 'idle', epoch: 0, notes: [], limitHits: 0 };
+      this.runtimes.set(threadId, runtime);
+    }
+    return runtime;
+  }
+
+  private requireMessaging(): ISessionMessagingService {
     const messaging = this.messagingRef.current;
-    if (messaging === undefined) return;
-    const alreadyReported = messaging.hasSentToCoordinatorInTurn(agentId, turnId);
-    messaging.clearTurnTracking(agentId, turnId);
-    if (alreadyReported || hadPending) return;
+    if (messaging === undefined) {
+      throw new Error2(ErrorCodes.INTERNAL, 'Project messaging is not available');
+    }
+    return messaging;
+  }
 
-    const recap = updated.wrapUp?.recap ?? extractLastAssistantSummary(this.agentLifecycle.handleOf(agentId));
-    if (recap === undefined || recap.length === 0) return;
-
-    const summary = recap.length > 80 ? `${recap.slice(0, 77)}...` : recap;
-    const body = [
-      formatThreadTurnReportHeadline(updated),
-      '',
-      recap,
-    ].join('\n');
-
-    await messaging
-      .sendMessage({
-        fromAgentId: agentId,
-        to: 'coordinator',
-        summary,
-        content: body,
-        delivery: 'turn',
-        isSystemFallback: true,
-      })
-      .catch((error: unknown) => {
-        this.log.debug('auto-report fallback skipped', {
-          threadId: agentId,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      });
+  private requireThread(threadId: string): ProjectThreadRecord {
+    const record = this.threadsById.get(threadId);
+    if (record === undefined) {
+      throw new Error2(ErrorCodes.THREAD_NOT_FOUND, `Thread "${threadId}" was not found in this session`);
+    }
+    return record;
   }
 
   private async resolveCustomRole(
@@ -571,6 +1760,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       const projectRole = await this.projectStore.readRole(projectId, roleName).catch(() => undefined);
       if (projectRole !== undefined) {
         return {
+          id: projectRole.id,
           name: projectRole.name,
           prompt: projectRole.prompt,
           model: projectRole.model,
@@ -583,6 +1773,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     const catalogProfile = this.profileCatalog.get(roleName);
     if (catalogProfile !== undefined) {
       return {
+        id: catalogProfile.name,
         name: catalogProfile.name,
         prompt: catalogProfile.description ?? '',
         disallowedTools: catalogProfile.disallowedTools,
@@ -633,72 +1824,173 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     };
   }
 
-  private requireThread(threadId: string): ProjectThreadRecord {
-    const record = this.threadsById.get(threadId);
-    if (record === undefined) {
-      throw new Error2(ErrorCodes.AGENT_NOT_FOUND, `Thread "${threadId}" was not found in this session`);
-    }
-    return record;
+  private update(
+    threadId: string,
+    change: (current: ProjectThreadRecord) => ProjectThreadRecord,
+    opts?: { readonly keepTime: boolean },
+  ): void {
+    const current = this.threadsById.get(threadId);
+    if (current === undefined) return;
+    const updatedAt = opts?.keepTime === true ? current.updatedAt : Date.now();
+    this.threadsById.set(threadId, { ...change(current), updatedAt });
+    this.touch(threadId);
   }
 
-  private async loadFromDisk(): Promise<void> {
-    try {
-      const raw = await readFile(this.threadsFilePath, 'utf8');
-      const parsed = JSON.parse(raw) as { threads?: unknown };
-      if (!Array.isArray(parsed.threads)) return;
-      for (const rawEntry of parsed.threads as unknown[]) {
-        if (rawEntry === null || typeof rawEntry !== 'object') continue;
-        const entry = rawEntry as Partial<ProjectThreadRecord>;
-        if (typeof entry.id !== 'string' || typeof entry.title !== 'string') continue;
-        const rawStatus = entry.status;
-        const status: ProjectThreadStatus =
-          rawStatus === 'working' || rawStatus === undefined ? 'idle' : rawStatus;
-        const normalized: ProjectThreadRecord = {
-          ...(entry as ProjectThreadRecord),
-          id: entry.id,
-          title: entry.title,
-          status,
-          turnProgress: undefined,
-        };
-        this.threadsById.set(entry.id, normalized);
-      }
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') {
-        this.log.warn('failed to load session threads.json', {
-          sessionId: this.sessionCtx.sessionId,
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
-    }
+  private touch(threadId: string): void {
+    this.changedThreads.add(threadId);
+    this.scheduleAnnounce();
   }
 
-  private mutateThreads(mutator: () => void, changedThreadId?: string): Promise<void> {
-    const work = async (): Promise<void> => {
-      mutator();
-      await this.persistThreads();
-      this._onDidChangeThreads.fire({
-        sessionId: this.sessionCtx.sessionId,
-        ...(changedThreadId === undefined ? {} : { threadId: changedThreadId }),
+  private scheduleAnnounce(): void {
+    if (this.announceScheduled) return;
+    this.announceScheduled = true;
+    queueMicrotask(() => {
+      this.announceScheduled = false;
+      if (this.disposed) return;
+      const changed = [...this.changedThreads];
+      this.changedThreads.clear();
+      const { sessionId } = this.sessionCtx;
+      for (const threadId of changed) this._onDidChangeThreads.fire({ sessionId, threadId });
+      if (this.queueChanged) {
+        this.queueChanged = false;
+        this._onDidChangePendingMessages.fire();
+      }
+      const counts = [...this.threadsById.values()].map((thread) => thread.status).toSorted().join();
+      if (counts === this.lastCounts) return;
+      this.lastCounts = counts;
+      this.announceProject('threads');
+    });
+  }
+
+  private announceProject(area: ProjectChangeArea): void {
+    const projectId = this.sessionProject.projectId;
+    if (projectId === undefined || this.disposed) return;
+    this.projectStore.notifyChange(projectId, [area]);
+  }
+
+  private save(): Promise<void> {
+    this.saveRequested = true;
+    if (this.saving === undefined) {
+      this.saving = this.writePending().finally(() => {
+        this.saving = undefined;
       });
-    };
-    const next = this.writeQueue.then(work, work);
-    this.writeQueue = next.then(
-      () => undefined,
-      () => undefined,
-    );
-    return next;
+      void trackPendingWrite(this.saving);
+    }
+    const saving = this.saving;
+    saving.catch((error: unknown) => {
+      this.log.warn('failed to save session threads.json', {
+        sessionId: this.sessionCtx.sessionId,
+        error: errorText(error),
+      });
+    });
+    return saving;
   }
 
-  private async persistThreads(): Promise<void> {
-    const payload: ThreadsFilePayload = {
-      version: 1,
-      threads: [...this.threadsById.values()],
-    };
-    await mkdir(this.sessionCtx.sessionDir, { recursive: true });
-    const tempPath = join(this.sessionCtx.sessionDir, `.tmp-threads-${randomUUID()}`);
-    await writeFile(tempPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
-    await rename(tempPath, this.threadsFilePath);
+  private async writePending(): Promise<void> {
+    await this.ready;
+    this.ownsSession ||= !this.disposed && this.sessionLocks.tryHold(this.sessionCtx.sessionId);
+    if (!this.ownsSession) {
+      this.saveRequested = false;
+      return;
+    }
+    while (this.saveRequested) {
+      await Promise.resolve();
+      this.saveRequested = false;
+      await writeThreadsFile(this.threadsFilePath, this.fileContent());
+    }
   }
+
+  private fileContent(): StoredThreadsFile {
+    for (const agentId of this.disposed ? [] : [MAIN_AGENT_ID, ...this.threadsById.keys()]) {
+      const inbox = this.readyLoopOf(agentId)?.loop.state.inbox;
+      if (inbox === undefined) continue;
+      const ids = [...inbox.notify, ...inbox.normal].flatMap((entry) => entry.attributes?.promptId ?? []);
+      this.queues.reorder(agentId, ids);
+    }
+    return {
+      version: THREADS_FILE_VERSION,
+      sessionId: this.sessionCtx.sessionId,
+      threads: [...this.threadsById.values()],
+      ...(this.coordinatorUsage === undefined ? {} : { coordinatorUsage: this.coordinatorUsage }),
+      pendingMessages: this.queues.allMessages(),
+      queuedPrompts: this.queues.prompts(),
+      queueOrder: this.queues.order(),
+      placements: [...this.placements.values()],
+      running: [...this.runtimes]
+        .filter(([, runtime]) => runtime.phase === 'running' && runtime.promptOnly !== true && runtime.stop === undefined)
+        .map(([threadId]) => threadId),
+    };
+  }
+}
+
+function queuedMessage(message: PendingProjectMessage): QueuedAgentInput {
+  return {
+    id: message.id,
+    createdAt: message.createdAt,
+    entry: projectMessageEntry(message, { steer: false }),
+    message,
+  };
+}
+
+function reminderEntry(text: string): UserMessage {
+  return historyEntryFromContext({
+    role: 'user',
+    content: [{ type: 'text', text: wrapSystemReminder(text) }],
+    origin: { kind: 'injection', variant: 'project_thread' },
+  }) as UserMessage;
+}
+
+/** A thread that cannot run even if a slot is free. */
+function isBlocked(thread: ProjectThreadRecord): boolean {
+  return (
+    thread.status === 'queued' &&
+    (thread.waitReason?.kind === 'usage_limit' || thread.waitReason?.kind === 'disk')
+  );
+}
+
+/** The status the turn left behind, also when the thread is already busy with its next message. */
+function reportedStatus(thread: ProjectThreadRecord, turn: ThreadTurnEnd): ProjectThreadStatus {
+  if (thread.status !== 'working' && thread.waitReason?.kind !== 'slot') return thread.status;
+  return turn.outcome === 'failed' ? 'failed' : turn.outcome === 'stopped' ? 'stopped' : 'idle';
+}
+
+function sumUsage(current: ThreadUsage | undefined, added: Omit<ThreadUsage, 'updatedAt'>): ThreadUsage {
+  return {
+    input: (current?.input ?? 0) + added.input,
+    output: (current?.output ?? 0) + added.output,
+    cacheRead: (current?.cacheRead ?? 0) + added.cacheRead,
+    cacheCreation: (current?.cacheCreation ?? 0) + added.cacheCreation,
+    turns: (current?.turns ?? 0) + added.turns,
+    updatedAt: Date.now(),
+  };
+}
+
+function nextNote(current: string | undefined, next: string | null | undefined): string | undefined {
+  if (next === undefined) return current;
+  return next === null ? undefined : normalizeOptionalString(next);
+}
+
+function toError(error: unknown): Error {
+  return error instanceof Error ? error : new Error(String(error));
+}
+
+function errorText(error: unknown): string {
+  if (typeof error === 'object' && error !== null && 'message' in error && typeof error.message === 'string') {
+    return error.message;
+  }
+  return String(error);
+}
+
+function worktreeLabels(workspace: ThreadWorkspace | undefined): Record<string, string> {
+  if (workspace?.kind !== 'worktree' || workspace.link !== 'attached') return {};
+  return { [PROJECT_THREAD_WORKTREE_LABEL_KEY]: workspace.worktreeId };
+}
+
+function workspaceEnvironment(
+  workspace: ThreadWorkspace | undefined,
+): { readonly environmentId?: string; readonly environmentCwd?: string } {
+  if (workspace?.kind !== 'worktree' || workspace.link !== 'attached') return {};
+  return { environmentId: LOCAL_ENVIRONMENT_ID, environmentCwd: workspace.path };
 }
 
 function matchCatalogModel(
@@ -790,6 +2082,7 @@ function extractLastAssistantSummary(handle: IAgentScopeHandle | undefined): str
   const history = handle.accessor.get(IAgentLoopService).history();
   for (let index = history.length - 1; index >= 0; index -= 1) {
     const entry = history[index];
+    if (entry?.role === 'user' && entry.origin?.kind !== 'injection') return undefined;
     if (entry === undefined || entry.role !== 'assistant') continue;
     const text = entry.content
       .filter((part): part is { readonly type: 'text'; readonly text: string } => part.type === 'text')

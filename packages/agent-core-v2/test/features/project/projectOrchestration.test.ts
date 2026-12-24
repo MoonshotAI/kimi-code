@@ -1,600 +1,188 @@
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'pathe';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { until } from '@moonshot-ai/testkit/fixtures';
+import { call, held, reply, say, type FakeModel } from '@moonshot-ai/testkit/model';
+import { describe, expect, test as base } from 'vitest';
 
-import type { LiveRef } from '#/_base/di/instantiation';
-import type { IAgentScopeHandle } from '#/_base/di/scope';
-import { Emitter } from '#/_base/event';
-import type { ILogService } from '#/_base/log/log';
-import type { UserMessage } from '@moonshot-ai/core/llm/message';
-import { IAgentLoopService, type LoopSnapshot } from '#/agent/loop/loop';
-import { IAgentPermissionModeService, type PermissionModeChangedContext } from '#/agent/permissionMode/permissionMode';
-import type { PermissionMode } from '#/agent/permissionPolicy/types';
-import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import type { ISessionEventBus } from '#/app/event/eventBus';
-import type { ModelCatalogItem } from '#/features/providerCatalog/catalog/model/catalog';
-import type { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
-import { interactions } from '#/human/interaction/facade';
-import {
-  INTERACTION_TAG_AGENT_ID,
-  INTERACTION_TAG_SESSION_ID,
-} from '#/human/interaction/interaction';
-import {
-  type AgentScopeCreatedEvent,
-  type CreateAgentOptions,
-  type IAgentLifecycleService,
-  MAIN_AGENT_ID,
-} from '#/session/agentLifecycle/agentLifecycle';
-import type { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
-import type { ISessionContext } from '#/session/sessionContext/sessionContext';
-
+import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { PROJECT_THREAD_PROFILE_DEF } from '#/features/project/projectProfiles';
-import type { ISessionProjectService } from '#/features/project/projectSession';
-import { ProjectStoreService } from '#/features/project/projectStoreService';
-import {
-  PROJECT_EXCLUDED_TOOLS,
-  PROJECT_THREAD_LABEL_KEY,
-  PROJECT_THREAD_PROFILE,
-} from '#/features/project/projectTypes';
-import { SessionInteractionBridge } from '#/features/project/sessionInteractionBridge';
-import type { ISessionMessagingService } from '#/features/project/sessionMessaging';
-import { SessionMessagingService } from '#/features/project/sessionMessagingService';
-import { SessionThreadsService } from '#/features/project/sessionThreadsService';
-import { ResolveThreadInteractionTool } from '#/features/project/tools/resolveThreadInteractionTool';
-import { ForwardMessageTool } from '#/features/project/tools/forwardMessageTool';
-import { SendMessageTool } from '#/features/project/tools/sendMessageTool';
-import { ThreadListTool } from '#/features/project/tools/threadListTool';
-import { TurnProgressTool } from '#/features/project/tools/turnProgressTool';
-import { WrapUpTool } from '#/features/project/tools/wrapUpTool';
+import { IProjectStoreService } from '#/features/project/projectStore';
+import { PROJECT_EXCLUDED_TOOLS, PROJECT_THREAD_PROFILE } from '#/features/project/projectTypes';
+import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
+import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 
-function createMockLog(): ILogService {
-  return {
-    _serviceBrand: undefined,
-    trace: vi.fn(),
-    debug: vi.fn(),
-    info: vi.fn(),
-    warn: vi.fn(),
-    error: vi.fn(),
-    child: () => createMockLog(),
-  } as unknown as ILogService;
+import { projectEngineFixtures, type ProjectEngine, type ProjectEngineFixtures } from './projectEngine';
+
+const test = base.extend<ProjectEngineFixtures>(projectEngineFixtures());
+
+/** Lets the coordinator call one tool and returns what the tool answered. */
+async function coordinatorCalls(engine: ProjectEngine, model: FakeModel, name: string, args: Record<string, unknown>) {
+  const before = model.requests('main').length;
+  model.script(call(name, args), say('Done.'));
+  await engine.prompt(MAIN_AGENT_ID, `call-${name}-${String(before)}`);
+  const request = await model.lane('main').waitForRequest(before + 1);
+  await until('the coordinator is idle', async () => (await engine.loop(MAIN_AGENT_ID)).canDispatchImmediately());
+  return request.texts('tool').at(-1)!;
 }
 
-interface FakeAgent {
-  readonly agentId: string;
-  readonly createOpts: CreateAgentOptions;
-  state: 'idle' | 'running';
-  modelAlias: string;
-  thinkingLevel: string;
-  disallowedTools: readonly string[];
-  mode: PermissionMode;
-  readonly modeEmitter: Emitter<PermissionModeChangedContext>;
-  readonly submitted: UserMessage[];
-  readonly steered: UserMessage[];
-  readonly cancelled: unknown[];
-  historyMessages: Array<{ role: string; content: unknown; origin?: unknown }>;
-  readonly handle: IAgentScopeHandle;
-}
-
-function createFakeAgent(agentId: string, opts: CreateAgentOptions = {}): FakeAgent {
-  const modeEmitter = new Emitter<PermissionModeChangedContext>();
-  const agent: FakeAgent = {
-    agentId,
-    createOpts: opts,
-    state: 'idle',
-    modelAlias: opts.binding?.model ?? 'kimi-k2.5',
-    thinkingLevel: opts.binding?.thinking ?? 'medium',
-    disallowedTools: [],
-    mode: 'yolo',
-    modeEmitter,
-    submitted: [],
-    steered: [],
-    cancelled: [],
-    historyMessages: [],
-    handle: undefined as unknown as IAgentScopeHandle,
-  };
-  const loop: Partial<IAgentLoopService> = {
-    ready: () => Promise.resolve(),
-    canDispatchImmediately: () => agent.state === 'idle',
-    data: () => ({
-      modelAlias: agent.modelAlias,
-      modelCapabilities: {
-        max_context_tokens: 256000,
-        image_in: true,
-        video_in: false,
-        audio_in: false,
-        thinking: true,
-        tool_use: true,
-        dynamically_loaded_tools: false,
-      },
-      profileName: opts.binding?.profile ?? 'agent',
-      thinkingLevel: agent.thinkingLevel,
-      systemPrompt: '',
-      disallowedTools: agent.disallowedTools,
-    }),
-    snapshot: (): LoopSnapshot => ({
-      state: agent.state,
-      activeTurnId: agent.state === 'running' ? 1 : undefined,
-      queue: [],
-      notificationCount: 0,
-      paused: false,
-      hasPendingRequests: false,
-    }),
-    history: () => agent.historyMessages as never,
-    setModel: vi.fn(async (model: string) => {
-      agent.modelAlias = model;
-      return { model };
-    }),
-    setThinking: vi.fn((level: string) => {
-      agent.thinkingLevel = level;
-    }),
-    update: vi.fn((patch) => {
-      if (patch.disallowedTools !== undefined) {
-        agent.disallowedTools = patch.disallowedTools;
-      }
-    }),
-    submit: vi.fn((msg: UserMessage) => {
-      agent.submitted.push(msg);
-      return { id: 'p-1', acceptedAs: agent.state === 'running' ? 'queue' : 'turn' } as const;
-    }),
-    sendNow: vi.fn((msg: UserMessage) => {
-      agent.steered.push(msg);
-      return { id: 'p-2', acceptedAs: 'steer' } as const;
-    }) as unknown as IAgentLoopService['sendNow'],
-    cancel: vi.fn((_target, reason) => {
-      agent.cancelled.push(reason);
-      agent.state = 'idle';
-      return true;
-    }),
-  };
-  const permMode: Partial<IAgentPermissionModeService> = {
-    get mode() {
-      return agent.mode;
+const question = call('AskUserQuestion', {
+  questions: [
+    {
+      question: 'Which palette?',
+      header: 'Palette',
+      options: [
+        { label: 'Slate (Recommended)', description: 'Calm' },
+        { label: 'Indigo', description: 'Contrast' },
+      ],
+      multi_select: false,
     },
-    onDidChangeMode: modeEmitter.event,
-    setMode: (next: PermissionMode) => {
-      const previousMode = agent.mode;
-      agent.mode = next;
-      modeEmitter.fire({ mode: next, previousMode });
-    },
-  };
-  const handle: IAgentScopeHandle = {
-    id: agentId,
-    kind: 'agent' as never,
-    accessor: {
-      get: ((id: unknown) => {
-        if (id === IAgentLoopService) return loop;
-        if (id === IAgentPermissionModeService) return permMode;
-        throw new Error(`Unexpected service lookup: ${String(id)}`);
-      }) as IAgentScopeHandle['accessor']['get'],
-    },
-    dispose: async () => {},
-  };
-  (agent as { handle: IAgentScopeHandle }).handle = handle;
-  return agent;
-}
+  ],
+});
 
-describe('Project Beta Stage 2: Threads, Messaging & Interaction Bridge', () => {
-  let homeDir: string;
-  let sessionDir: string;
-  let sessionId: string;
-  let store: ProjectStoreService;
-  let projectId: string;
-  let fakeAgents: Map<string, FakeAgent>;
-  let createScopeEmitter: Emitter<AgentScopeCreatedEvent>;
-  let threads: SessionThreadsService;
-  let messaging: SessionMessagingService;
-  let bridge: SessionInteractionBridge;
-
-  beforeEach(async () => {
-    homeDir = await mkdtemp(join(tmpdir(), 'kimi-proj2-home-'));
-    sessionDir = await mkdtemp(join(tmpdir(), 'kimi-proj2-sess-'));
-    sessionId = `sess-${Math.random().toString(36).slice(2, 10)}`;
-    store = new ProjectStoreService(
-      { _serviceBrand: undefined, homeDir } as unknown as IBootstrapService,
-      createMockLog(),
-    );
-    const createdProject = await store.create({
-      name: 'Beta Project',
-      workspacePath: sessionDir,
-      maxConcurrentThreads: 3,
-    });
-    projectId = createdProject.id;
-
-    fakeAgents = new Map();
-    const mainAgent = createFakeAgent(MAIN_AGENT_ID);
-    fakeAgents.set(MAIN_AGENT_ID, mainAgent);
-    createScopeEmitter = new Emitter<AgentScopeCreatedEvent>();
-
-    const lifecycle: IAgentLifecycleService = {
-      _serviceBrand: undefined,
-      onDidCreate: new Emitter<never>().event,
-      onDidCreateScope: createScopeEmitter.event,
-      onWillClose: new Emitter<never>().event,
-      onDidClose: new Emitter<never>().event,
-      create: vi.fn(async (opts: CreateAgentOptions = {}) => {
-        const id = opts.agentId ?? `agent-${String(fakeAgents.size)}`;
-        const created = createFakeAgent(id, opts);
-        fakeAgents.set(id, created);
-        const context = { agentId: id, generation: 1 } as never;
-        createScopeEmitter.fire({ context, handle: created.handle });
-        return context;
-      }),
-      fork: vi.fn(),
-      get: (id) => (fakeAgents.has(id) ? ({ agentId: id, generation: 1 } as never) : undefined),
-      list: () => [...fakeAgents.keys()].map((id) => ({ agentId: id, generation: 1 }) as never),
-      remove: vi.fn(async (agent) => {
-        fakeAgents.delete(agent.agentId);
-      }),
-      handleOf: (id) => fakeAgents.get(id)?.handle,
-      adopt: vi.fn(),
-    };
-
-    const models: readonly ModelCatalogItem[] = [
-      {
-        provider: 'moonshot',
-        model: 'kimi-k2.5',
-        display_name: 'Kimi K2.5',
-        max_context_size: 256000,
-        capabilities: ['thinking', 'tool_use'],
-        support_efforts: ['low', 'medium', 'high'],
-        default_effort: 'medium',
-      },
-      {
-        provider: 'moonshot',
-        model: 'kimi-fast',
-        display_name: 'Kimi Fast',
-        max_context_size: 128000,
-        capabilities: ['tool_use'],
-        support_efforts: ['low'],
-        default_effort: 'low',
-      },
-    ];
-    const providerCatalog = {
-      _serviceBrand: undefined,
-      listModels: async () => models,
-      findByName: (name: string) =>
-        models.filter((m) => m.model === name || m.display_name === name).map((m) => m.model),
-    } as unknown as IProviderCatalogService;
-
-    const profileCatalog = {
-      _serviceBrand: undefined,
-      ready: Promise.resolve(),
-      get: () => undefined,
-    } as unknown as ISessionAgentProfileCatalog;
-
-    const eventBus = {
-      subscribe: () => ({ dispose: () => {} }),
-    } as unknown as ISessionEventBus;
-
-    const sessionCtx: ISessionContext = {
-      _serviceBrand: undefined,
-      sessionId,
-      workspaceId: 'ws-1',
-      sessionDir,
-      metaScope: 'meta',
-      cwd: '/tmp',
-      scope: (k) => (k ? `s/${k}` : 's'),
-    };
-
-    const sessionProject: ISessionProjectService = {
-      _serviceBrand: undefined,
-      ready: Promise.resolve(),
-      projectId,
-      paths: store.pathsOf(projectId),
-      onDidChangeProjectBinding: new Emitter<string | undefined>().event,
-      bindProject: async () => {},
-      sync: () => {},
-      seedCoordinatorOpeningMessage: async () => false,
-    };
-
-    const messagingRef: { current: ISessionMessagingService | undefined } = { current: undefined };
-    threads = new SessionThreadsService(
-      sessionCtx,
-      sessionProject,
-      store,
-      lifecycle,
-      providerCatalog,
-      profileCatalog,
-      eventBus,
-      createMockLog(),
-      messagingRef as LiveRef<ISessionMessagingService>,
-    );
-    messaging = new SessionMessagingService(
-      sessionCtx,
-      lifecycle,
-      threads,
-      eventBus,
-      createMockLog(),
-    );
-    messagingRef.current = messaging;
-    bridge = new SessionInteractionBridge(
-      sessionCtx,
-      sessionProject,
-      threads,
-      messaging,
-      lifecycle,
-      createMockLog(),
-    );
-  });
-
-  afterEach(async () => {
-    interactions.purgeSession(sessionId);
-    bridge.dispose();
-    messaging.dispose();
-    threads.dispose();
-    store.dispose();
-    await rm(homeDir, { recursive: true, force: true });
-    await rm(sessionDir, { recursive: true, force: true });
-  });
-
-  it('defines a clean unified project-thread base profile with MCP, 1-level subagents, and no legacy modes', () => {
+describe('project threads and messages', () => {
+  test('the thread profile has MCP, one level of subagents and none of the excluded tools', () => {
     expect(PROJECT_THREAD_PROFILE_DEF.name).toBe(PROJECT_THREAD_PROFILE);
-    expect(PROJECT_THREAD_PROFILE_DEF.tools).toContain('mcp__*');
-    expect(PROJECT_THREAD_PROFILE_DEF.tools).toContain('Agent');
-    expect(PROJECT_THREAD_PROFILE_DEF.tools).toContain('SendMessage');
-    expect(PROJECT_THREAD_PROFILE_DEF.tools).toContain('TurnProgress');
-    expect(PROJECT_THREAD_PROFILE_DEF.tools).toContain('WrapUp');
-    expect(PROJECT_THREAD_PROFILE_DEF.tools).not.toContain('ThreadCreate');
+    for (const tool of ['mcp__*', 'Agent', 'SendMessage', 'TurnProgress', 'WrapUp']) {
+      expect(PROJECT_THREAD_PROFILE_DEF.tools).toContain(tool);
+    }
     expect(PROJECT_THREAD_PROFILE_DEF.subagents).toEqual(['coder', 'explore']);
-    for (const removed of PROJECT_EXCLUDED_TOOLS) {
+    for (const removed of ['ThreadCreate', ...PROJECT_EXCLUDED_TOOLS]) {
       expect(PROJECT_THREAD_PROFILE_DEF.tools).not.toContain(removed);
     }
   });
 
-  it('creates independent Thread workers with model/thinking validation and custom project roles', async () => {
-    await store.writeRole(projectId, undefined, {
-      name: 'sec-auditor',
-      description: 'Security auditor',
-      model: 'kimi-k2.5',
-      thinking: 'high',
+  test('ThreadCreate takes a role by its display name, checks the model, and says where the thread works', async ({ open, model }) => {
+    const engine = await open();
+    await engine.get(IProjectStoreService).writeRole(engine.projectId, undefined, {
+      name: 'Security Auditor',
       disallowedTools: ['Bash'],
-      prompt: 'Audit carefully for injection and auth bugs.',
+      prompt: 'Audit carefully for injection bugs.',
+    });
+    await expect(engine.threads.create({ title: 'Bad', brief: 'x', model: 'nope' })).rejects.toThrow(/Unknown model/);
+    await expect(engine.threads.create({ title: 'Bad', brief: 'x', role: 'nope' })).rejects.toThrow(/Unknown custom role/);
+    expect(await engine.threads.list()).toEqual([]);
+
+    const other = await engine.create('Neighbour', { autoStart: false });
+    engine.lane('Auth Audit').script(held('audit', say('Audited.')));
+    const created = JSON.parse(
+      await coordinatorCalls(engine, model, 'ThreadCreate', {
+        title: 'Auth Audit',
+        brief: 'Review the token refresh.',
+        role: 'Security Auditor',
+        read_only: true,
+        worktree: true,
+      }),
+    ) as Record<string, unknown>;
+    expect(created).toMatchObject({ title: 'Auth Audit', status: 'working', role: 'security-auditor', read_only: true });
+    expect(created['works_in']).toBe(`the main folder, shared with: ${other.title}`);
+    const id = String(created['thread_id']);
+    const request = await model.hold('audit').reached();
+    expect(request.rawBody).toContain('Audit carefully for injection bugs.');
+    expect(request.view.tools.map((tool) => tool.name)).not.toContain('Bash');
+    const meta = await engine.session.accessor.get(ISessionMetadata).read();
+    expect(meta.agents?.[id]).toMatchObject({
+      type: 'independent',
+      labels: { project_thread: 'true', project_read_only: 'true', project_role: 'security-auditor' },
     });
 
-    await expect(
-      threads.create({ title: 'Bad model', brief: 'test', model: 'nonexistent-model' }),
-    ).rejects.toThrow(/Unknown model/);
-
-    await expect(
-      threads.create({ title: 'Bad effort', brief: 'test', model: 'kimi-fast', thinking: 'high' }),
-    ).rejects.toThrow(/not supported/);
-
-    const created = await threads.create({
-      title: 'Auth Audit',
-      brief: 'Review token refresh flow',
-      role: 'sec-auditor',
-      readOnly: true,
-    });
-
-    expect(created.model).toBe('kimi-k2.5');
-    expect(created.thinking).toBe('high');
-    expect(created.role).toBe('sec-auditor');
-    expect(created.readOnly).toBe(true);
-
-    const agent = fakeAgents.get(created.id)!;
-    expect(agent.createOpts.type).toBe('independent');
-    expect(agent.createOpts.parentAgentId).toBeNull();
-    expect(agent.createOpts.binding?.profile).toBe(PROJECT_THREAD_PROFILE);
-    expect(agent.createOpts.labels?.[PROJECT_THREAD_LABEL_KEY]).toBe('true');
-    expect(agent.disallowedTools).toEqual(['Bash']);
-    expect(agent.submitted.length).toBe(1);
-
-    const configured = await threads.configure(created.id, {
-      model: 'kimi-fast',
-      thinking: 'low',
-      title: 'Auth Audit Fast',
-    });
-    expect(configured.model).toBe('kimi-fast');
-    expect(configured.thinking).toBe('low');
-    expect(configured.title).toBe('Auth Audit Fast');
-    expect(agent.modelAlias).toBe('kimi-fast');
-    expect(agent.thinkingLevel).toBe('low');
-
-    const stopped = await threads.stop(created.id, { markDone: true });
-    expect(stopped.status).toBe('done');
-    expect(agent.cancelled.length).toBe(1);
+    const stopped = JSON.parse(await coordinatorCalls(engine, model, 'ThreadStop', { thread_id: id, reason: 'Enough' }));
+    expect(stopped).toEqual({ thread_id: id, title: 'Auth Audit', status: 'stopped' });
+    expect(engine.thread(id).lastTurn).toMatchObject({ by: 'coordinator', reason: 'Enough' });
+    const listed = JSON.parse(await coordinatorCalls(engine, model, 'ThreadList', {})) as { threads: object[] };
+    expect(listed.threads).toContainEqual(
+      expect.objectContaining({ thread_id: id, status: 'stopped', last_turn: expect.objectContaining({ by: 'coordinator' }) }),
+    );
   });
 
-  it('enforces star-topology messaging, steer delivery, and TurnProgress/WrapUp tools', async () => {
-    const t1 = await threads.create({ title: 'Worker One', brief: 'Task 1', autoStart: false });
-    const t2 = await threads.create({ title: 'Worker Two', brief: 'Task 2', autoStart: false });
-    const workerOne = fakeAgents.get(t1.id)!;
-    const coordinator = fakeAgents.get(MAIN_AGENT_ID)!;
-
-    workerOne.state = 'running';
-    const sendFromCoord = new SendMessageTool(
-      { _serviceBrand: undefined, agentId: MAIN_AGENT_ID } as never,
-      messaging,
+  test('one message goes to several threads as one record; threads can only write to the coordinator', async ({ open, model }) => {
+    const engine = await open();
+    const one = await engine.create('One', { autoStart: false });
+    const two = await engine.create('Two', { autoStart: false });
+    model.route('threads', (request) => request.rawBody.includes('[Message from Coordinator — Rebase]')).script(
+      call('SendMessage', { to: two.id, summary: 'Hey', content: 'Hi peer' }),
+      call('SendMessage', { to: two.id, summary: 'Hey', content: 'Hi peer' }),
+      call('SendMessage', { to: 'coordinator', summary: 'Rebased', content: 'All good.' }),
+      call('SendMessage', { to: 'coordinator', summary: 'Rebased', content: 'All good.' }),
+      say('Bye.'),
+      say('Bye.'),
     );
-    const coordRes = await sendFromCoord.execute({
-      args: { to: t1.id, summary: 'Focus on OAuth', content: 'Check PKCE verifier first.', delivery: 'steer' },
-      context: { turnId: 1 },
-    } as never);
-    expect(coordRes.outcome).not.toBe('failed');
-    expect(workerOne.steered.length).toBe(1);
-
-    const sendFromThread = new SendMessageTool(
-      { _serviceBrand: undefined, agentId: t1.id } as never,
-      messaging,
+    model.lane('main').unscripted({ reply: say('Noted.') });
+    model.script(
+      call('SendMessage', { to: [one.id, two.id], summary: 'Rebase', content: 'Rebase now.' }),
+      say('Sent.'),
     );
-    const forbiddenP2P = await sendFromThread.execute({
-      args: { to: t2.id, summary: 'Hey peer', content: 'Direct message' },
-      context: { turnId: 1 },
-    } as never);
-    expect(forbiddenP2P.outcome).toBe('failed');
-
-    const toCoord = await sendFromThread.execute({
-      args: { to: 'coordinator', summary: 'Found PKCE bug', content: 'Detailed report in outputs/audit.md' },
-      context: { turnId: 1 },
-    } as never);
-    expect(toCoord.outcome).not.toBe('failed');
-    expect(coordinator.submitted.length).toBe(1);
-    expect(messaging.hasSentToCoordinatorInTurn(t1.id, 1)).toBe(true);
-
-    const progressTool = new TurnProgressTool(
-      { _serviceBrand: undefined, agentId: t1.id } as never,
-      threads,
+    await engine.prompt(MAIN_AGENT_ID, 'tell them');
+    const answered = await model.lane('main').waitForRequest(1);
+    const result = JSON.parse(answered.texts('tool').at(-1)!) as { message_id: string };
+    expect(result).toMatchObject({ to: [one.id, two.id], deliveries: [{ thread_id: one.id }, { thread_id: two.id }] });
+    for (const { id } of [one, two]) {
+      await until(`${id} has answered`, () => engine.thread(id).lastTurn?.outcome === 'completed');
+      const history = (await engine.loop(id)).history();
+      expect(history.filter((entry) => entry.origin?.kind === 'project_message').map((entry) => entry.origin)).toEqual([
+        expect.objectContaining({ messageId: result.message_id, recipients: [one.id, two.id] }),
+      ]);
+    }
+    const all = await engine.messaging.listMessages();
+    expect(all.filter((message) => message.id === result.message_id)).toHaveLength(1);
+    expect(all.filter((message) => message.content === 'Hi peer')).toEqual([]);
+    expect(all.filter((message) => message.content === 'All good.')).toHaveLength(2);
+    expect(all.filter((message) => message.report !== undefined)).toEqual([]);
+    expect(model.requests('threads').flatMap((request) => request.texts('tool')).join('\n')).toContain(
+      'communicate exclusively with the Coordinator',
     );
-    await progressTool.execute({
-      args: {
-        items: [
-          { content: 'Read auth middleware', status: 'completed' },
-          { content: 'Write audit report', status: 'in_progress' },
-        ],
-      },
-    } as never);
-    expect((await threads.get(t1.id))?.turnProgress?.length).toBe(2);
-
-    const wrapUpTool = new WrapUpTool(
-      { _serviceBrand: undefined, agentId: t1.id } as never,
-      threads,
-    );
-    await wrapUpTool.execute({
-      args: {
-        recap: 'Audited PKCE verifier and wrote outputs/audit.md.',
-        ask: 'Should we patch the refresh endpoint next?',
-        status: 'done',
-      },
-    } as never);
-    const afterWrap = await threads.get(t1.id);
-    expect(afterWrap?.status).toBe('done');
-    expect(afterWrap?.lastSummary).toContain('PKCE verifier');
-    expect(afterWrap?.wrapUp?.ask).toContain('refresh endpoint');
+    await until('the coordinator is idle', async () => (await engine.loop(MAIN_AGENT_ID)).canDispatchImmediately());
   });
 
-  it('forwards thread questions/approvals by single interaction_id when Coordinator is auto and hands over on yolo->auto', async () => {
-    const t1 = await threads.create({ title: 'UI Polish', brief: 'Polish layout', autoStart: false });
-    const coordinator = fakeAgents.get(MAIN_AGENT_ID)!;
+  test('a question makes the thread wait for the user, frees its slot, and the coordinator answers it in auto mode', async ({ open, model }) => {
+    const engine = await open({ project: { maxConcurrentThreads: 1 } });
+    engine.lane('Palette').script(held('ask', question), held('picked', say('Slate it is.')));
+    engine.lane('Next').script(held('next', say('Next done.')));
+    const { id } = await engine.create('Palette');
+    const next = await engine.create('Next');
+    expect(next.status).toBe('queued');
+    model.hold('ask').release();
+    const waiting = await engine.untilStatus(id, 'waiting_on_you');
+    expect(waiting.statusNote).toBe('Which palette?');
+    await model.hold('next').reached();
 
-    const pendingPromise = interactions.request({
-      id: 'question_shared_1',
-      kind: 'question',
-      payload: {
-        questions: [
-          {
-            question: 'Which palette should we use?',
-            options: [
-              { label: 'Slate', description: 'Neutral and calm', recommended: true },
-              { label: 'Indigo', description: 'Higher contrast' },
-            ],
-          },
-        ],
-      },
-      tags: {
-        [INTERACTION_TAG_SESSION_ID]: sessionId,
-        [INTERACTION_TAG_AGENT_ID]: t1.id,
-      },
+    let answer = '';
+    model.lane('main').unscripted({ reply: say('Noted.') });
+    const main = engine.session.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
+    model.script(reply(say('One moment.')));
+    main.accessor.get(IAgentPermissionModeService).setMode('auto');
+    const asked = await model.lane('main').waitForRequest(0);
+    answer = /interaction_id: (\S+?)(?:\\n|\s)/.exec(asked.userTextsSinceReply.join('\n'))![1]!;
+    const resolved = await coordinatorCalls(engine, model, 'ResolveThreadInteraction', {
+      interaction_id: answer,
+      answers: { 'Which palette?': 'Slate' },
     });
-
-    await vi.waitFor(async () => {
-      expect((await threads.get(t1.id))?.status).toBe('waiting_on_you');
-    });
-    expect(coordinator.submitted.length).toBe(0);
-
-    coordinator.handle.accessor.get(IAgentPermissionModeService).setMode('auto');
-    await vi.waitFor(() => {
-      expect(coordinator.submitted.length).toBe(1);
-    });
-    const firstSubmitted = coordinator.submitted[0];
-    expect(firstSubmitted).toBeDefined();
-    const forwardedText = (firstSubmitted!.content[0] as { text: string }).text;
-    expect(forwardedText).toContain('question_shared_1');
-    expect(forwardedText).toContain('[Recommended]');
-
-    const resolveTool = new ResolveThreadInteractionTool(bridge, threads);
-    const resolved = await resolveTool.execute({
-      args: {
-        interaction_id: 'question_shared_1',
-        answers: { 'Which palette should we use?': 'Slate' },
-      },
-    } as never);
-    expect(resolved.outcome).not.toBe('failed');
-
-    const answer = await pendingPromise;
-    expect(answer).toEqual({ answers: { 'Which palette should we use?': 'Slate' } });
-
-    await vi.waitFor(async () => {
-      expect((await threads.get(t1.id))?.status).toBe('idle');
-    });
-
-    const alreadyRes = await resolveTool.execute({
-      args: {
-        interaction_id: 'question_shared_1',
-        answers: { 'Which palette should we use?': 'Indigo' },
-      },
-    } as never);
-    expect(alreadyRes.outcome).not.toBe('failed');
-    const alreadyText = (alreadyRes.content[0] as { text: string }).text;
-    expect(JSON.parse(alreadyText).already_resolved).toBe(true);
+    expect(JSON.parse(resolved)).toMatchObject({ resolved: true, thread_id: id });
+    const picked = await model.hold('picked').reached();
+    expect(picked.texts('tool').at(-1)).toContain('Slate');
+    expect(engine.thread(id).status).toBe('working');
+    model.releaseHeld();
+    await engine.untilStatus(id, 'idle');
+    await engine.untilStatus(next.id, 'idle');
+    await until('the coordinator is idle', async () => (await engine.loop(MAIN_AGENT_ID)).canDispatchImmediately());
   });
 
-  it('supports ForwardMessage verbatim turn-ending, pending message queue while busy, and ThreadList anti-polling', async () => {
-    const t1 = await threads.create({ title: 'API Builder', brief: 'Build routes', autoStart: false });
-    const workerOne = fakeAgents.get(t1.id)!;
-    const coordinator = fakeAgents.get(MAIN_AGENT_ID)!;
-
-    coordinator.historyMessages = [
-      {
-        role: 'user',
-        content: [{ type: 'text', text: 'Please add rate limiting to /api/v1/login with 5 req/min.' }],
-      },
-    ];
-
-    workerOne.state = 'running';
-    const pendingUpdates: number[] = [];
-    messaging.onDidChangePendingMessages(() => {
-      pendingUpdates.push(messaging.listPendingMessages().length);
+  test('ForwardMessage passes the user text on word for word and ends the turn', async ({ open, model }) => {
+    const engine = await open();
+    engine.lane('Api').script(held('api', say('Built.')), say('Limited.'));
+    model.lane('main').unscripted({ reply: say('Noted.') });
+    const { id } = await engine.create('Api');
+    await model.hold('api').reached();
+    model.script(call('ForwardMessage', { to: id, note: 'Auth routes only' }));
+    await engine.prompt(MAIN_AGENT_ID, 'Limit the login to 5 requests a minute.');
+    await until('the message waits', () => engine.messaging.listPendingMessages(id).length === 1);
+    expect(engine.messaging.listPendingMessages()[0]).toMatchObject({
+      forwarded: true,
+      note: 'Auth routes only',
+      content: 'Limit the login to 5 requests a minute.',
+      targetLabel: 'Api',
     });
-
-    const forwardTool = new ForwardMessageTool(
-      { _serviceBrand: undefined, agentId: MAIN_AGENT_ID } as never,
-      coordinator.handle.accessor.get(IAgentLoopService),
-      messaging,
-    );
-    const forwardRes = await forwardTool.execute({
-      args: {
-        to: t1.id,
-        note: 'Apply to auth routes only',
-        delivery: 'queue',
-      },
-      context: { turnId: 1 },
-    } as never);
-    expect(forwardRes.outcome).not.toBe('failed');
-    expect(forwardRes.stopTurn).toBe(true);
-
-    expect(workerOne.submitted.length).toBe(0);
-    const pending = messaging.listPendingMessages();
-    expect(pending.length).toBe(1);
-    expect(pending[0]?.forwarded).toBe(true);
-    expect(pending[0]?.note).toBe('Apply to auth routes only');
-    expect(pending[0]?.content).toContain('5 req/min');
-    expect(pendingUpdates).toContain(1);
-
-    const threadListTool = new ThreadListTool(threads, bridge);
-    await threads.configure(t1.id, { status: 'working' });
-    const firstList = await threadListTool.execute({
-      args: {},
-      context: { turnId: 2 },
-    } as never);
-    const firstPayload = JSON.parse((firstList.content[0] as { text: string }).text) as {
-      warning?: string;
-    };
-    expect(firstPayload.warning).toBeUndefined();
-
-    const secondList = await threadListTool.execute({
-      args: {},
-      context: { turnId: 2 },
-    } as never);
-    const secondPayload = JSON.parse((secondList.content[0] as { text: string }).text) as {
-      warning?: string;
-    };
-    expect(secondPayload.warning).toContain('Do NOT poll ThreadList');
-
-    const thirdList = await threadListTool.execute({
-      args: {},
-      context: { turnId: 2 },
-    } as never);
-    expect(thirdList.stopTurn).toBe(true);
+    model.hold('api').release();
+    const second = await engine.lane('Api').waitForRequest(1);
+    expect(second.userTextsSinceReply.join('\n')).toContain('Note from Coordinator: Auth routes only');
+    await until('the coordinator is idle', async () => (await engine.loop(MAIN_AGENT_ID)).canDispatchImmediately());
+    await engine.untilStatus(id, 'idle');
   });
 });

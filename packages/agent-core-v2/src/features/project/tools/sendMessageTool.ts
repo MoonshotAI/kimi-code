@@ -11,9 +11,8 @@ import { ISessionMessagingService } from '../sessionMessaging';
 
 export const SendMessageInputSchema = z.object({
   to: z
-    .string()
-    .min(1)
-    .describe('Target recipient: a thread_id (when called by Coordinator) or "coordinator" (when called by a Thread).'),
+    .union([z.string().min(1), z.array(z.string().min(1)).min(1)])
+    .describe('Recipient: a thread_id, or an array of thread_ids to send the same message to several threads (Coordinator only); "coordinator" when called by a Thread.'),
   summary: z
     .string()
     .min(1)
@@ -52,7 +51,7 @@ export class SendMessageTool implements ISendMessageTool {
     return {
       type: 'execute',
       prepared: {
-        description: `Sending message to ${args.to}: ${args.summary}`,
+        description: `Sending message to ${typeof args.to === 'string' ? args.to : `${String(args.to.length)} threads`}: ${args.summary}`,
         concurrencySafe: false,
         approvalRule: this.name,
       },
@@ -76,11 +75,19 @@ export class SendMessageTool implements ISendMessageTool {
         JSON.stringify({
           ok: true,
           message_id: sent.message.id,
-          to: sent.targetAgentId,
-          target_label: sent.targetLabel,
+          to: sent.message.recipients ?? sent.targetAgentId,
+          target_label: sent.deliveries.map((item) => item.targetLabel).join(', '),
           summary: sent.message.summary,
           delivery: sent.message.delivery,
           accepted_as: sent.acceptedAs,
+          ...(sent.deliveries.length > 1
+            ? {
+                deliveries: sent.deliveries.map((item) => ({
+                  thread_id: item.targetAgentId,
+                  accepted_as: item.acceptedAs,
+                })),
+              }
+            : {}),
           note:
             sent.targetAgentId !== 'main'
               ? 'Thread will process this asynchronously and report back automatically. Do not poll ThreadList.'

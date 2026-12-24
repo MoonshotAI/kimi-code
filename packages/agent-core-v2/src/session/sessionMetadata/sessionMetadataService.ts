@@ -40,7 +40,8 @@ export async function drainSessionMetadataWrites(): Promise<void> {
   await Promise.all(pendingWrites);
 }
 
-function trackPendingWrite(write: Promise<unknown>): Promise<void> {
+/** Makes a write of a session file part of what `drainSessionMetadataWrites` waits for at shutdown. */
+export function trackPendingWrite(write: Promise<unknown>): Promise<void> {
   const tracked = write.then(
     () => undefined,
     () => undefined,

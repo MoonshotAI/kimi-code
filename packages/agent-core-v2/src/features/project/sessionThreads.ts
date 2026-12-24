@@ -3,6 +3,7 @@ import type { IAgentScopeHandle } from '#/_base/di/scope';
 import type { Event } from '#/_base/event';
 
 import type {
+  PendingProjectMessage,
   ProjectThreadRecord,
   ProjectThreadsChangedEvent,
   ProjectThreadStatus,
@@ -37,6 +38,8 @@ export interface ConfigureProjectThreadInput {
   readonly status?: ProjectThreadStatus;
   readonly statusNote?: string | null;
 }
+
+export type DeliveredAs = 'turn' | 'steer' | 'queue';
 
 export interface ISessionThreadsService {
   readonly _serviceBrand: undefined;
@@ -75,6 +78,16 @@ export interface ISessionThreadsService {
   ): Promise<void>;
   hasThread(threadId: string): boolean;
   getSync(threadId: string): ProjectThreadRecord | undefined;
+
+  /** Messages between the coordinator and its threads that no turn has picked up yet. */
+  readonly onDidChangePendingMessages: Event<void>;
+  pendingMessages(targetAgentId?: string): readonly PendingProjectMessage[];
+  /** Queues a message for `message.to` and starts the receiver as soon as it may run. */
+  deliver(message: PendingProjectMessage): Promise<DeliveredAs>;
+  /** Puts a waiting message into the receiver's running turn. */
+  deliverNow(messageId: string): Promise<void>;
+  /** For the coordinator: where the thread works and who shares the main folder. */
+  folderSummary(threadId: string): string;
 }
 
 export const ISessionThreadsService: ServiceIdentifier<ISessionThreadsService> =

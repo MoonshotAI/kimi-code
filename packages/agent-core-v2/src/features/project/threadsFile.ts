@@ -1,0 +1,157 @@
+import { randomUUID } from 'node:crypto';
+import { copyFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'pathe';
+
+import { Error2, ErrorCodes } from '#/errors';
+
+import {
+  THREADS_FILE_VERSION,
+  type PendingProjectMessage,
+  type PersistedQueuedPrompt,
+  type ProjectThreadRecord,
+  type ThreadsFileV2,
+  type ThreadUsage,
+} from './projectTypes';
+
+export const THREADS_FILE_NAME = 'threads.json';
+
+/** Folder choices of a thread that has not been given its folder yet. */
+export interface ThreadPlacement {
+  readonly threadId: string;
+  readonly request?: boolean;
+  readonly base?: string;
+  readonly branch?: string;
+  readonly includeUncommitted?: boolean;
+  /** true: ask for the folder at the first tool that needs one, not before the turn. */
+  readonly lazy?: boolean;
+}
+
+/** `threads.json` as written; the fields added here are private to the thread service. */
+export interface StoredThreadsFile extends ThreadsFileV2 {
+  /** Owner of the file. A forked session starts with a copy that names the source session. */
+  sessionId?: string;
+  /** Delivery order of queued prompts and messages, per agent. */
+  queueOrder?: Record<string, string[]>;
+  placements?: ThreadPlacement[];
+  /** Threads that had a turn open when the file was written. */
+  running?: string[];
+}
+
+export interface LoadedThreadsFile {
+  readonly sessionId?: string;
+  readonly threads: readonly ProjectThreadRecord[];
+  readonly coordinatorUsage?: ThreadUsage;
+  readonly pendingMessages: readonly PendingProjectMessage[];
+  readonly queuedPrompts: readonly PersistedQueuedPrompt[];
+  readonly queueOrder: Readonly<Record<string, readonly string[]>>;
+  readonly placements: readonly ThreadPlacement[];
+  readonly running: ReadonlySet<string>;
+}
+
+const EMPTY_FILE: LoadedThreadsFile = {
+  threads: [],
+  pendingMessages: [],
+  queuedPrompts: [],
+  queueOrder: {},
+  placements: [],
+  running: new Set(),
+};
+
+const activeWrites = new Map<string, Promise<unknown>>();
+
+export async function readThreadsFile(filePath: string): Promise<LoadedThreadsFile> {
+  await activeWrites.get(filePath)?.catch(() => undefined);
+  let raw: string;
+  try {
+    raw = await readFile(filePath, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return EMPTY_FILE;
+    throw error;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    await copyFile(filePath, `${filePath}.unreadable`);
+    return EMPTY_FILE;
+  }
+  return parseThreadsFile(parsed);
+}
+
+export function parseThreadsFile(parsed: unknown): LoadedThreadsFile {
+  if (!isRecord(parsed)) return EMPTY_FILE;
+  const version = parsed['version'] ?? 1;
+  if (typeof version !== 'number' || version > THREADS_FILE_VERSION) {
+    throw new Error2(
+      ErrorCodes.PROJECT_STATE_INVALID,
+      `threads.json has version ${String(version)}; this app reads up to version ${String(THREADS_FILE_VERSION)}`,
+    );
+  }
+  const file = parsed as Partial<StoredThreadsFile>;
+  const threads = listOf<ProjectThreadRecord>(
+    file.threads,
+    (entry) => typeof entry['id'] === 'string' && typeof entry['title'] === 'string',
+  ).map((entry) => ({
+    ...entry,
+    ...(version < 2 && entry.role !== undefined
+      ? { role: kebabRole(entry.role), roleName: entry.role }
+      : {}),
+    status: entry.status ?? 'idle',
+  }));
+  return {
+    sessionId: typeof file.sessionId === 'string' ? file.sessionId : undefined,
+    threads,
+    coordinatorUsage: isRecord(file.coordinatorUsage) ? file.coordinatorUsage : undefined,
+    pendingMessages: listOf<PendingProjectMessage>(
+      file.pendingMessages,
+      (entry) => typeof entry['id'] === 'string' && typeof entry['to'] === 'string',
+    ),
+    queuedPrompts: listOf<PersistedQueuedPrompt>(
+      file.queuedPrompts,
+      (entry) => typeof entry['promptId'] === 'string' && typeof entry['agentId'] === 'string',
+    ),
+    queueOrder: isRecord(file.queueOrder) ? file.queueOrder : {},
+    placements: listOf<ThreadPlacement>(
+      file.placements,
+      (entry) => typeof entry['threadId'] === 'string',
+    ),
+    running: new Set(Array.isArray(file.running) ? file.running : []),
+  };
+}
+
+export async function writeThreadsFile(filePath: string, content: StoredThreadsFile): Promise<void> {
+  const text = `${JSON.stringify(content, null, 2)}\n`;
+  const previous = activeWrites.get(filePath) ?? Promise.resolve();
+  const next = previous
+    .catch(() => undefined)
+    .then(async () => {
+      await mkdir(dirname(filePath), { recursive: true });
+      const tempPath = join(dirname(filePath), `.tmp-threads-${randomUUID()}`);
+      await writeFile(tempPath, text, 'utf8');
+      await rename(tempPath, filePath);
+    });
+  activeWrites.set(filePath, next);
+  try {
+    await next;
+  } finally {
+    if (activeWrites.get(filePath) === next) activeWrites.delete(filePath);
+  }
+}
+
+export function kebabRole(name: string): string {
+  const slug = name
+    .trim()
+    .toLowerCase()
+    .replaceAll(/[^\p{L}\p{N}]+/gu, '-')
+    .replaceAll(/^-+|-+$/g, '');
+  return slug.length > 0 ? slug : name;
+}
+
+function listOf<T>(value: unknown, accepts: (entry: Record<string, unknown>) => boolean): readonly T[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((entry) => isRecord(entry) && accepts(entry)) as T[];
+}
+
+function isRecord(value: unknown): value is Record<string, never> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
