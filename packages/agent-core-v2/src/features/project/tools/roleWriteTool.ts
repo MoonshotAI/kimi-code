@@ -20,7 +20,7 @@ export const RoleWriteInputSchema = z.object({
     .array(
       z.object({
         model: z.string().min(1).describe('Model id from ListModels.'),
-        from: z.string().min(1).optional().describe('Lowest thinking effort a thread may use with this model.'),
+        from: z.string().min(1).optional().describe('Lowest thinking effort a thread may use with this model; "off" is below all others where the model can do without thinking.'),
         to: z.string().min(1).optional().describe('Highest one. The same as `from` fixes it; leave both out for the default of the model.'),
       }),
     )
