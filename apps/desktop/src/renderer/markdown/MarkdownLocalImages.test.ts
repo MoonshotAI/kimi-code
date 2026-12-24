@@ -136,3 +136,17 @@ it('keeps the working preview when another file is missing and retries it with a
   await vi.waitFor(() => expect(source('Details')).toBe(details));
   expect(source('Cover')).toBe(cover);
 });
+
+it.each(['~/shot.png', '~\\shot.png'])('does not offer %s, which is in the home directory, as a file of the project', async (src) => {
+  const open = vi.fn<OpenMarkdownImage>();
+  const url = 'data:image/png;base64,Zm9v';
+  app = createApp({ render: () => h(Markdown, { text: `![Shot](<${src}>)`, resolveImage: async () => url }) });
+  app.use(createKimiI18n({ locale: 'en' }));
+  app.provide(OpenMarkdownImageKey, open);
+  app.mount(host);
+  await vi.waitFor(() => expect(host.querySelector('img')?.getAttribute('src')).toBe(url));
+
+  host.querySelector('img')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+
+  expect(open.mock.calls.map(([payload]) => payload.path)).toEqual([undefined]);
+});
