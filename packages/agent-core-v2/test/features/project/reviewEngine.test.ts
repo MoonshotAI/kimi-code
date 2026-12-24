@@ -114,7 +114,7 @@ test.fails('C: model steps of a thread do not each rewrite threads.json', async 
   expect(writes).toBeLessThanOrEqual(2);
 });
 
-test.fails('D: an ordinary session gets no threads.json', async ({ open }) => {
+test('D: an ordinary session gets no threads.json', async ({ open }) => {
   const engine = await open();
   const session = await ordinarySession(engine);
   const file = join(session.accessor.get(ISessionContext).sessionDir, 'threads.json');

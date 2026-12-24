@@ -53,6 +53,7 @@ export class SessionMessagingService extends Disposable implements ISessionMessa
     this._register(
       onCoreTurnLifecycle(eventBus, {
         onStarted: (_turnId, envelope) => {
+          if (this.unattendedBounces === 0) return;
           const handle = this.agentLifecycle.handleOf(envelope.agentId);
           const history = handle?.accessor.get(IAgentLoopService).history();
           const lastUser = history?.findLast((msg) => msg.role === 'user');

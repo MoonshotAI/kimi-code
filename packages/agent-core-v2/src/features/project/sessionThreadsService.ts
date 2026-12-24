@@ -231,6 +231,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     }));
     this._register(this.agentLifecycle.onDidCreateScope((created) => this.handleAgentCreated(created)));
     this._register(this.agentLifecycle.onWillClose(({ agentId }) => {
+      if (this.sessionProject.projectId === undefined) return;
       if (this.deleting.has(agentId) || !this.isProjectAgent(agentId)) return;
       this.closing = true;
       this.open = false;
@@ -1914,6 +1915,10 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
 
   private async writePending(): Promise<void> {
     await this.ready;
+    if (this.sessionProject.projectId === undefined && this.threadsById.size === 0) {
+      this.saveRequested = false;
+      return;
+    }
     this.ownsSession ||= !this.disposed && this.sessionLocks.tryHold(this.sessionCtx.sessionId);
     if (!this.ownsSession) {
       this.saveRequested = false;
