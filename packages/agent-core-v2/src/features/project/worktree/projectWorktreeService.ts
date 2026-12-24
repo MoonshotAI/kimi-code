@@ -1,21 +1,25 @@
 import { statfs } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import { join, normalize } from 'pathe';
 
 import { ref, type LiveRef } from '#/_base/di/instantiation';
 import { Disposable } from '#/_base/di/lifecycle';
+import type { ISessionScopeHandle } from '#/_base/di/scope';
 import { Emitter, type Event } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IEnvironmentService } from '#/app/environment/environment';
 import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { ISessionPresence } from '#/app/sessionPresence/sessionPresence';
-import { Error2, ErrorCodes, NotImplementedError } from '#/errors';
+import { IAgentLoopService } from '#/agent/loop/loop';
+import { Error2, ErrorCodes } from '#/errors';
 import { IWorktreeService } from '#/features/worktree/app/worktree';
+import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 
 import { IProjectStoreService } from '../projectStore';
-import type { KimiProjectMeta } from '../projectTypes';
+import type { KimiProjectMeta, ProjectWorktreeSettings, ThreadWaitReason } from '../projectTypes';
 import type {
   AcquireWorktreeInput,
   AcquireWorktreeOptions,
@@ -33,10 +37,12 @@ import type {
   WorktreeLossCheck,
   WorktreeRemovalAllowance,
 } from '../projectWorktrees';
+import { ISessionMessagingService, type SendProjectMessageInput } from '../sessionMessaging';
 import { ISessionThreadsService } from '../sessionThreads';
 import { checkLoss, toWorktreeLossCheck, type LossReport } from './lossCheck';
 import { ProjectWorktreeOwners } from './ownership';
 import { ProjectGit } from './projectGit';
+import { PROJECT_SCRIPT_KINDS, ProjectScripts } from './projectScripts';
 import { readRepoInfo } from './repoInfo';
 import {
   claimRecord,
@@ -46,33 +52,47 @@ import {
   startOperation,
   updateClaimed,
   worktreeNotFound,
-  type WorktreeHost,
 } from './worktreeHost';
 import { containsPath, pathKey, resolveExisting } from './worktreePaths';
 import {
   createWorktree,
   newStartPoint,
   reopenWorktree,
+  throwIfCancelled,
   workspaceOf,
   type Placement,
   type PlacementContext,
 } from './worktreePlacement';
+import {
+  mergeCandidate,
+  previewMerge,
+  threadOf,
+  type MergeCandidate,
+  type MergeContext,
+} from './worktreeMerge';
 import { WorktreeRecords } from './worktreeRecords';
 import { recoverWorktrees } from './worktreeRecovery';
 import { removeWorktree } from './worktreeRemoval';
+import { reuseSpare, trimSpares } from './worktreeReuse';
 import { settle } from './worktreeSettle';
+import { isDiskFull, makeRoom, measure, planFreeSpace, type SpaceHost } from './worktreeSpace';
 import { exists } from './worktreeSubmodules';
 
 const PROJECTS_DIR = 'projects';
+const BUSY_POLL_MS = 200;
 
-export class ProjectWorktreeService extends Disposable implements IProjectWorktreeService, WorktreeHost {
+export class ProjectWorktreeService extends Disposable implements IProjectWorktreeService, SpaceHost {
   declare readonly _serviceBrand: undefined;
 
   readonly git: ProjectGit;
   readonly records: WorktreeRecords;
+  readonly scriptFiles: ProjectScripts;
   private readonly changed = this._register(new Emitter<{ projectId: string }>());
   readonly onDidChange: Event<{ projectId: string }> = this.changed.event;
   private readonly startedAt = Date.now();
+  private readonly shutdown = new AbortController();
+  private readonly merging = new Set<string>();
+  private readonly upkeep = new Set<Promise<void>>();
   private readonly acquiring = new Map<string, Promise<AcquireWorktreeResult>>();
 
   constructor(
@@ -87,8 +107,19 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
     super();
     this.git = new ProjectGit(environments);
     this.records = new WorktreeRecords(join(normalize(bootstrap.homeDir), PROJECTS_DIR), (projectId) => {
-      this.changed.fire({ projectId });
+      this.announce(projectId, 'worktrees');
     });
+    this.scriptFiles = new ProjectScripts(environments, normalize(bootstrap.homeDir), () => this.now());
+  }
+
+  private announce(projectId: string, area: 'worktrees' | 'scripts'): void {
+    this.changed.fire({ projectId });
+    this.store.notifyChange(projectId, [area]);
+  }
+
+  override dispose(): void {
+    this.shutdown.abort();
+    super.dispose();
   }
 
   now(): number {
@@ -134,7 +165,7 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
     if (created.exitCode !== 0) {
       throw new Error2(ErrorCodes.FS_GIT_UNAVAILABLE, `git init failed in ${folder!}: ${created.stderr.trim()}`);
     }
-    this.changed.fire({ projectId });
+    this.announce(projectId, 'worktrees');
   }
 
   async report(
@@ -165,7 +196,8 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
     const key = `${input.sessionId}\0${input.threadId}`;
     const running = this.acquiring.get(key);
     if (running !== undefined) return running;
-    const acquired = this.place(input, opts).finally(() => this.acquiring.delete(key));
+    const signals = [this.shutdown.signal, ...(opts.signal === undefined ? [] : [opts.signal])];
+    const acquired = this.place(input, { ...opts, signal: AbortSignal.any(signals) }).finally(() => this.acquiring.delete(key));
     this.acquiring.set(key, acquired);
     return acquired;
   }
@@ -181,6 +213,7 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
       workspace: { kind: 'main', path: mainPath },
       notes,
     });
+    await this.waitUntilFree(input, opts.signal);
     const attached = await this.attachedTo(input);
     if (attached !== undefined) return { kind: 'ready', workspace: workspaceOf(attached), notes: [] };
 
@@ -201,20 +234,51 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
       ...(info.headBranch === undefined ? {} : { headBranch: info.headBranch }),
       headCommit: (await this.git.commitOf('HEAD', mainPath))!,
       dirtyFiles: info.dirtyFiles,
-      dir: settings.dir ?? this.worktrees.worktreesDir(info.repoRoot),
+      dir: this.worktreesDir(settings, info.repoRoot),
       ...(opts.signal === undefined ? {} : { signal: opts.signal }),
       ...(opts.onStep === undefined ? {} : { onStep: opts.onStep }),
     };
-    const placement = await this.findPlace(context, previous);
-    return { kind: 'ready', workspace: workspaceOf(placement.record), notes: placement.notes };
+    try {
+      const placement = await this.findPlace(context, settings, previous);
+      if ('kind' in placement) return { kind: 'wait', reason: placement };
+      return { kind: 'ready', workspace: workspaceOf(placement.record), notes: placement.notes };
+    } catch (error) {
+      if (!isDiskFull(error)) throw error;
+      this.warn(`the disk is full, so thread ${input.threadId} waits`, error);
+      return { kind: 'wait', reason: { kind: 'disk' } };
+    }
+  }
+
+  private worktreesDir(settings: ProjectWorktreeSettings, repoRoot: string): string {
+    const chosen = settings.dir?.trim();
+    return chosen === undefined || chosen === '' ? this.worktrees.worktreesDir(repoRoot) : chosen;
   }
 
   private async findPlace(
     context: PlacementContext,
+    settings: ProjectWorktreeSettings,
     previous: Parameters<typeof reopenWorktree>[2] | undefined,
-  ): Promise<Placement> {
-    if (previous !== undefined) return reopenWorktree(this, context, previous);
-    return createWorktree(this, context, await newStartPoint(this, context));
+  ): Promise<Placement | ThreadWaitReason> {
+    const makeSpace = () => makeRoom(this, context.input.projectId, context.dir);
+    if (previous !== undefined) return reopenWorktree(this, context, previous, makeSpace);
+    const start = await newStartPoint(this, context);
+    const spare = settings.reuse ? await reuseSpare(this, context, start) : undefined;
+    return spare ?? (await makeSpace()) ?? createWorktree(this, context, start);
+  }
+
+  private async waitUntilFree(input: AcquireWorktreeInput, signal: AbortSignal | undefined): Promise<void> {
+    const worktreeId = input.reopenOf?.kind === 'worktree' ? input.reopenOf.worktreeId : undefined;
+    for (;;) {
+      const records = await this.records.read(input.projectId);
+      const busy = records.some(
+        (record) =>
+          operationAlive(record.operation) &&
+          (record.id === worktreeId || (record.threadId === input.threadId && record.sessionId === input.sessionId)),
+      );
+      if (!busy) return;
+      throwIfCancelled(signal);
+      await delay(BUSY_POLL_MS);
+    }
   }
 
   private async attachedTo(input: AcquireWorktreeInput): Promise<ProjectWorktreeRecord | undefined> {
@@ -250,7 +314,23 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
       );
     }
     const { projectId, record } = held[0]!;
-    return this.releaseRecord(projectId, record.id);
+    const released = await this.releaseRecord(projectId, record.id);
+    this.keepUp(async () => {
+      if (released.state !== 'attention') await measure(this, released);
+      await trimSpares(this, projectId);
+    });
+    return released;
+  }
+
+  private keepUp(work: () => Promise<void>): void {
+    const running = work()
+      .catch((error: unknown) => this.warn('could not look after the finished worktrees', error))
+      .finally(() => this.upkeep.delete(running));
+    this.upkeep.add(running);
+  }
+
+  async whenIdle(): Promise<void> {
+    await Promise.all(this.upkeep);
   }
 
   async releaseRecord(projectId: string, worktreeId: string): Promise<ProjectWorktreeRecord> {
@@ -321,6 +401,7 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
   async recover(projectId: string): Promise<void> {
     await this.requireProject(projectId);
     await recoverWorktrees(this, projectId, (record) => this.isOrphan(record));
+    await trimSpares(this, projectId);
   }
 
   private async isOrphan(record: ProjectWorktreeRecord): Promise<boolean> {
@@ -345,43 +426,161 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
   }
 
   capabilities(): readonly ProjectWorktreeCapability[] {
-    return [];
+    return ['scripts', 'reuse', 'merge', 'space'];
   }
 
-  async leaveOnBranch(_projectId: string, _worktreeIds: readonly string[]): Promise<void> {
-    throw new NotImplementedError('IProjectWorktreeService.leaveOnBranch');
+  async leaveOnBranch(projectId: string, worktreeIds: readonly string[]): Promise<void> {
+    await this.requireProject(projectId);
+    const records = await this.records.read(projectId);
+    for (const id of worktreeIds) {
+      if (!records.some((record) => record.id === id)) throw worktreeNotFound(id);
+    }
+    for (const id of worktreeIds) {
+      const operation = startOperation('release');
+      try {
+        const claimed = await claimRecord(this, projectId, id, operation, () => ({ leftOnBranch: true }));
+        const settled =
+          claimed.state === 'in_use' ? { operation: undefined } : await settle(this, claimed, await this.report(claimed));
+        await updateClaimed(this, projectId, claimed, settled);
+      } finally {
+        endOperation(operation);
+      }
+    }
+    this.keepUp(() => trimSpares(this, projectId));
   }
 
-  async mergePreview(_projectId: string): Promise<ProjectMergePreview> {
-    throw new NotImplementedError('IProjectWorktreeService.mergePreview');
+  async mergePreview(projectId: string, threadIds?: readonly string[]): Promise<ProjectMergePreview> {
+    const candidates = await this.mergeCandidates(projectId, threadIds);
+    const info = await this.repoInfo(projectId);
+    if (candidates.size === 0 || info.unavailableReason !== undefined) {
+      return { targetBranch: info.headBranch ?? '', mainFolderDirtyFiles: [], items: [] };
+    }
+    const context = await this.mergeContext(projectId);
+    return previewMerge(this, context, [...candidates.values()]);
   }
 
-  async merge(_projectId: string, _threadIds: readonly string[]): Promise<readonly ProjectMergeResult[]> {
-    throw new NotImplementedError('IProjectWorktreeService.merge');
+  async merge(projectId: string, threadIds: readonly string[]): Promise<readonly ProjectMergeResult[]> {
+    if (this.merging.has(projectId)) {
+      throw new Error2(ErrorCodes.PROJECT_MERGE_BLOCKED, 'Another merge of this project is still running.');
+    }
+    this.merging.add(projectId);
+    try {
+      const candidates = await this.mergeCandidates(projectId, threadIds);
+      const results = new Map<string, ProjectMergeResult>();
+      for (const candidate of candidates.values()) {
+        const { result, message } = await mergeCandidate(this, await this.mergeContext(projectId), candidate);
+        results.set(candidate.threadId, message === undefined ? result : await this.askToResolve(projectId, result, message));
+      }
+      this.keepUp(() => trimSpares(this, projectId));
+      return threadIds.map(
+        (threadId) =>
+          results.get(threadId) ?? { threadId, status: 'failed', error: 'This thread has no worktree to merge.' },
+      );
+    } finally {
+      this.merging.delete(projectId);
+    }
   }
 
-  async freeSpacePlan(_projectId: string): Promise<ProjectFreeSpacePlan> {
-    throw new NotImplementedError('IProjectWorktreeService.freeSpacePlan');
+  private async askToResolve(
+    projectId: string,
+    result: ProjectMergeResult,
+    message: SendProjectMessageInput,
+  ): Promise<ProjectMergeResult> {
+    try {
+      const { coordinatorSessionId } = await this.requireProject(projectId);
+      const sessions = this.sessions.current;
+      const session =
+        coordinatorSessionId === undefined
+          ? undefined
+          : (sessions?.get(coordinatorSessionId) ?? (await sessions?.resume(coordinatorSessionId)));
+      if (session === undefined) throw new Error("the coordinator's session is not available");
+      await session.accessor.get(ISessionMessagingService).sendMessage(message);
+      return result;
+    } catch (error) {
+      this.warn(`could not ask thread ${result.threadId} to resolve the conflict`, error);
+      const reason = error instanceof Error ? error.message : String(error);
+      return { ...result, error: `The thread could not be asked to resolve the conflict: ${reason}` };
+    }
   }
 
-  async scripts(_projectId: string): Promise<readonly ProjectScriptState[]> {
-    throw new NotImplementedError('IProjectWorktreeService.scripts');
+  private async mergeContext(projectId: string): Promise<MergeContext> {
+    const meta = await this.requireProject(projectId);
+    const mainPath = this.mainFolder(meta);
+    const info = await readRepoInfo(this.git, this.worktrees, mainPath);
+    if (mainPath === undefined || info.repoRoot === undefined || info.unavailableReason !== undefined) {
+      throw new Error2(ErrorCodes.PROJECT_MERGE_BLOCKED, 'The project folder is not a usable Git repository.', {
+        details: { reason: info.unavailableReason ?? 'not_a_repo' },
+      });
+    }
+    const agents = this.coordinatorSession(meta)?.accessor.get(IAgentLifecycleService);
+    return {
+      projectId,
+      mainPath,
+      repoRoot: info.repoRoot,
+      ...(info.headBranch === undefined ? {} : { headBranch: info.headBranch }),
+      headCommit: (await this.git.commitOf('HEAD', mainPath))!,
+      isWorking: (threadId) => {
+        if (agents === undefined) return true;
+        const loop = agents.handleOf(threadId)?.accessor.get(IAgentLoopService);
+        return loop?.snapshot().activeTurnId !== undefined;
+      },
+    };
   }
 
-  async writeScript(
-    _projectId: string,
-    _kind: ProjectScriptKind,
-    _content: string,
-  ): Promise<ProjectScriptState> {
-    throw new NotImplementedError('IProjectWorktreeService.writeScript');
+  private coordinatorSession(meta: KimiProjectMeta): ISessionScopeHandle | undefined {
+    return meta.coordinatorSessionId === undefined ? undefined : this.sessions.current?.get(meta.coordinatorSessionId);
   }
 
-  async approveScript(
-    _projectId: string,
-    _kind: ProjectScriptKind,
-    _sha256: string,
-  ): Promise<ProjectScriptState> {
-    throw new NotImplementedError('IProjectWorktreeService.approveScript');
+  private async mergeCandidates(
+    projectId: string,
+    threadIds: readonly string[] | undefined,
+  ): Promise<ReadonlyMap<string, MergeCandidate>> {
+    const meta = await this.requireProject(projectId);
+    const threads = await this.coordinatorSession(meta)?.accessor.get(ISessionThreadsService).list();
+    const known = new Map(threads?.map((thread) => [thread.id, thread]));
+    const candidates: MergeCandidate[] = [];
+    for (const record of await this.records.read(projectId)) {
+      const threadId = threadOf(record);
+      if (threadId === undefined) continue;
+      if (threadIds === undefined ? record.state !== 'kept' : !threadIds.includes(threadId)) continue;
+      if (record.sessionId !== undefined && record.sessionId !== meta.coordinatorSessionId) continue;
+      candidates.push({ threadId, title: known.get(threadId)?.title ?? record.lastThreadTitle ?? threadId, record });
+    }
+    const age = ({ threadId, record }: MergeCandidate): number => known.get(threadId)?.createdAt ?? record.createdAt;
+    const sorted = candidates.toSorted((a, b) => age(a) - age(b));
+    return new Map(sorted.map((candidate) => [candidate.threadId, candidate]));
+  }
+
+  async freeSpacePlan(projectId: string): Promise<ProjectFreeSpacePlan> {
+    const meta = await this.requireProject(projectId);
+    const info = await readRepoInfo(this.git, this.worktrees, this.mainFolder(meta));
+    const dir = info.repoRoot === undefined ? this.bootstrap.homeDir : this.worktreesDir(settingsOf(meta), info.repoRoot);
+    return planFreeSpace(this, projectId, dir);
+  }
+
+  async scripts(projectId: string): Promise<readonly ProjectScriptState[]> {
+    await this.requireProject(projectId);
+    return Promise.all(PROJECT_SCRIPT_KINDS.map((kind) => this.scriptState(projectId, kind)));
+  }
+
+  async writeScript(projectId: string, kind: ProjectScriptKind, content: string): Promise<ProjectScriptState> {
+    await this.requireProject(projectId);
+    await this.scriptFiles.write(projectId, kind, content);
+    await this.store.recordScriptChange(projectId, kind, undefined);
+    this.announce(projectId, 'scripts');
+    return this.scriptState(projectId, kind);
+  }
+
+  async approveScript(projectId: string, kind: ProjectScriptKind, sha256: string): Promise<ProjectScriptState> {
+    await this.requireProject(projectId);
+    await this.scriptFiles.approve(projectId, kind, sha256);
+    this.announce(projectId, 'scripts');
+    return this.scriptState(projectId, kind);
+  }
+
+  private async scriptState(projectId: string, kind: ProjectScriptKind): Promise<ProjectScriptState> {
+    const changedBy = await this.store.scriptChangedBy(projectId);
+    return this.scriptFiles.state(projectId, kind, changedBy[kind]);
   }
 }
 

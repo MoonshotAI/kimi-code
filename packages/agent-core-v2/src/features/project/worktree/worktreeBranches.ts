@@ -17,6 +17,10 @@ export async function freeBranchName(git: ProjectGit, repoRoot: string, name: st
   }
 }
 
+export async function newBranchName(git: ProjectGit, repoRoot: string): Promise<string> {
+  return freeBranchName(git, repoRoot, generateWorktreeName());
+}
+
 export async function createBranch(git: ProjectGit, repoRoot: string, branch: string, commit: string): Promise<void> {
   await git.read(['update-ref', `refs/heads/${branch}`, commit, ''], repoRoot);
 }

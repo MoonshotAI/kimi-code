@@ -2,6 +2,8 @@ import { writeFile } from 'node:fs/promises';
 
 import { join } from 'pathe';
 
+import { splitNul } from '#/features/worktree/app/worktreePorcelain';
+
 import type {
   ProjectWorktreeRecord,
   ProjectWorktreeRemoval,
@@ -15,6 +17,7 @@ import {
   type LossReport,
   type WorktreeRegistration,
 } from './lossCheck';
+import { cleanUp } from './worktreeCleanup';
 import { saveCopies } from './savedCopies';
 import { createBranch, freeBranchName } from './worktreeBranches';
 import {
@@ -33,7 +36,7 @@ export interface RemoveWorktreeRequest {
   readonly worktreeId: string;
   readonly allow: WorktreeRemovalAllowance;
   readonly saveCopies: boolean;
-  readonly cleanup?: (record: ProjectWorktreeRecord) => Promise<string | undefined>;
+  readonly automatic?: boolean;
 }
 
 export async function removeWorktree(
@@ -48,6 +51,7 @@ export async function removeWorktree(
     claimed = await claimRecord(host, projectId, worktreeId, operation, (record) =>
       record.state === 'in_use' || record.state === 'preparing' ? new Error(IN_USE) : {},
     );
+    const cleanedBefore = claimed.cleanup?.at;
     const first = await host.report(claimed);
     const refusal = (await host.usedByOthers(claimed)) ? IN_USE : refusalOf(claimed, first, allow);
     if (refusal !== undefined) throw new Error(refusal);
@@ -67,8 +71,12 @@ export async function removeWorktree(
       state: 'removing',
       operation: { ...operation, removal: { allow, files, ...(savedTo === undefined ? {} : { savedTo }) } },
     });
-    const cleanupError = await request.cleanup?.(claimed);
-    if (cleanupError !== undefined) throw new Error(cleanupError);
+    if (first.folder === 'ok') {
+      claimed = await cleanUp(host, claimed, request.automatic === true ? 'automatic' : 'requested');
+      if (claimed.cleanup?.status === 'failed' && claimed.cleanup.at !== cleanedBefore) {
+        throw new Error('The cleanup script failed, so the worktree was kept.');
+      }
+    }
     await deleteChecked(host, claimed, allow, files);
     await dropRecord(host, projectId, worktreeId);
     return { worktreeId, removed: true, ...(savedTo === undefined ? {} : { savedTo }) };
@@ -91,7 +99,10 @@ export async function finishRemoval(host: WorktreeHost, projectId: string, claim
     if (removal === undefined) throw new Error('The removal had not started.');
     const registration = await findRegistration(host.git, claimed);
     const present = await exists(claimed.path);
-    if (present && registration !== undefined) await restoreGitFile(claimed.path, registration);
+    if (present && registration !== undefined) {
+      await restoreGitFile(claimed.path, registration);
+      await restoreIgnoreRules(host, claimed.path);
+    }
     await deleteChecked(host, claimed, removal.allow, removal.files, true);
     await dropRecord(host, projectId, claimed.id);
   } catch (error) {
@@ -189,4 +200,10 @@ async function giveUp(host: WorktreeHost, projectId: string, claimed: ProjectWor
 async function restoreGitFile(path: string, registration: WorktreeRegistration): Promise<void> {
   if (await exists(join(path, '.git'))) return;
   await writeFile(join(path, '.git'), `gitdir: ${registration.adminDir}\n`);
+}
+
+async function restoreIgnoreRules(host: WorktreeHost, path: string): Promise<void> {
+  const deleted = splitNul(await host.git.read(['ls-files', '-d', '-z', '--', ':(glob)**/.gitignore'], path));
+  if (deleted.length === 0) return;
+  await host.git.read(['checkout', '-q', 'HEAD', '--', ...deleted.map((file) => `:(literal)${file}`)], path);
 }
