@@ -795,7 +795,6 @@
     "apps/desktop/src/main/browser/browser-overlay.ts": 1,
     "apps/desktop/src/main/browser/browser-page-dialogs.ts": 8,
     "apps/desktop/src/main/screenshot/controller.ts": 1,
-    "apps/desktop/src/main/server/embedded-server.ts": 1,
     "apps/desktop/src/renderer/client/client/boot.ts": 1,
     "apps/desktop/src/renderer/client/client/sessionActions.ts": 1,
     "apps/desktop/src/renderer/client/composables/usePanelTabs.ts": 2,
