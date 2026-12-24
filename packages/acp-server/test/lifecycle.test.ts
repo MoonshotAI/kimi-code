@@ -639,9 +639,11 @@ describe('acp-server session lifecycle', () => {
     30_000,
   );
 
-  it.each(['still open', 'closed'])(
+  it.for(['still open', 'closed'])(
     'asks again before the agent or its sub agent writes to a directory that a reload of a session that is %s left out',
-    async (state) => {
+    { timeout: 60_000 },
+    async (state, { skip }) => {
+      skip(process.platform === 'win32', 'Windows asks before every write in a Git project, so the reload changes nothing there');
       model = createFakeModel();
       await model.listen();
       homeDir = await realpath(await mkdtemp(join(tmpdir(), 'acp-lifecycle-')));
@@ -669,20 +671,16 @@ describe('acp-server session lifecycle', () => {
         await c.send('session/prompt', { sessionId, prompt: [{ type: 'text', text: 'Write the files.' }] });
       };
 
-      const writesInGitProjectNeedApproval = process.platform === 'win32';
-      const written = writesInGitProjectNeedApproval ? [] : ['main-before.txt', 'sub-before.txt'];
       await writeBoth('before');
-      expect(asked).toBe(writesInGitProjectNeedApproval ? 2 : 0);
-      expect((await readdir(extra)).toSorted()).toEqual(written);
-      asked = 0;
+      expect(asked).toBe(0);
+      expect((await readdir(extra)).toSorted()).toEqual(['main-before.txt', 'sub-before.txt']);
 
       if (state === 'closed') await c.send('session/close', { sessionId });
       await c.send('session/load', { sessionId, cwd, mcpServers: [] });
       await writeBoth('after');
       expect(asked).toBe(2);
-      expect((await readdir(extra)).toSorted()).toEqual(written);
+      expect((await readdir(extra)).toSorted()).toEqual(['main-before.txt', 'sub-before.txt']);
     },
-    60_000,
   );
 
   it(

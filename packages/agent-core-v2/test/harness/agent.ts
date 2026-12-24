@@ -1,8 +1,6 @@
-import { execFile } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { isAbsolute, relative, resolve } from 'node:path';
 import { Readable, type Writable } from 'node:stream';
-import { promisify } from 'node:util';
 import { appendContext } from '../agent/contextMemory/stubs';
 
 import { createControlledPromise } from '@antfu/utils';
@@ -703,12 +701,7 @@ export function homeDirServices(homeDir: string | undefined): TestAgentServiceOv
 export async function realHostServices(): Promise<TestAgentServiceOverride> {
   const host = new HostEnvironmentService();
   await host.ready;
-  if (host.osKind === 'Windows') await recreateSharedShellTemp(host.shellPath);
   return appService(IHostEnvironment, host);
-}
-
-async function recreateSharedShellTemp(shellPath: string): Promise<void> {
-  await promisify(execFile)(shellPath, ['-c', 'mkdir -p /tmp']);
 }
 
 function agentProcessRunner(host: IHostEnvironment, runner: IHostProcessService): IHostProcessService {
