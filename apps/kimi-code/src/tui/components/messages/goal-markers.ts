@@ -1,12 +1,15 @@
-import { truncateToWidth, type Component } from '@moonshot-ai/pi-tui';
+import { truncateToWidth } from '@moonshot-ai/pi-tui';
+import { Box, DOM_ELEMENT, type DomComponent, type Span, themeColor } from '@moonshot-ai/pi-tui/dom';
 import type { GoalChange } from '@moonshot-ai/kimi-code-sdk';
 
+import { indented, multiLine, singleLine, span } from '#/tui/components/dialogs/dialog-elements';
 import { STATUS_BULLET } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
 import type { ColorToken } from '#/tui/theme';
 
 const HEAD_INDENT = '  ';
 const DETAIL_INDENT = '    ';
+const EXPAND_HINT = '(ctrl+o)';
 
 type GoalMarkerActor = 'user' | 'model' | 'runtime' | 'system';
 
@@ -18,13 +21,15 @@ interface GoalMarkerOptions {
   readonly leadingBlank?: boolean;
 }
 
-export class GoalMarkerComponent implements Component {
+export class GoalMarkerComponent extends Box implements DomComponent {
   private expanded = false;
   private readonly marker: string;
   private readonly textToken: ColorToken;
   private readonly expandable: boolean;
   private readonly indent: string;
   private readonly leadingBlank: boolean;
+  private readonly hint: Span;
+  private readonly detailRow: Box;
 
   constructor(
     private readonly headline: string,
@@ -32,17 +37,35 @@ export class GoalMarkerComponent implements Component {
     private readonly accentToken: ColorToken,
     options: GoalMarkerOptions = {},
   ) {
+    super();
     this.marker = options.marker ?? '◦';
     this.textToken = options.textToken ?? 'textDim';
     this.expandable = options.expandable ?? true;
     this.indent = options.indent ?? HEAD_INDENT;
     this.leadingBlank = options.leadingBlank ?? false;
+    this.hint = span(' ', { userSelect: 'none' });
+    this.hint.append(span(EXPAND_HINT, { color: themeColor('textMuted') }));
+    const head = singleLine('');
+    head.append(
+      span(this.marker, { color: themeColor(accentToken), userSelect: 'none' }),
+      span(' ', { userSelect: 'none' }),
+      span(headline, { color: themeColor(this.textToken) }),
+      this.hint,
+    );
+    this.detailRow = indented(
+      DETAIL_INDENT.length,
+      multiLine(collapseWhitespace(detail ?? ''), { color: themeColor('textDim') }),
+    );
+    this.style.paddingTop = this.leadingBlank ? 1 : 0;
+    this.append(indented(this.indent.length, head), this.detailRow);
+    this.showExpansion();
   }
 
   invalidate(): void {}
 
   setExpanded(expanded: boolean): void {
     this.expanded = expanded;
+    this.showExpansion();
   }
 
   hasHiddenContent(): boolean {
@@ -60,15 +83,10 @@ export class GoalMarkerComponent implements Component {
   render(width: number): string[] {
     const dot = currentTheme.fg(this.accentToken, this.marker);
     const head = currentTheme.fg(this.textToken, this.headline);
-    const hasDetail = this.detail !== undefined && this.detail.length > 0;
-    if (!hasDetail) return this.clampToWidth([`${this.indent}${dot} ${head}`], width);
-
-    if (!this.expandable) {
-      return this.clampToWidth([`${this.indent}${dot} ${head}`], width);
-    }
+    if (!this.hasHiddenContent()) return this.clampToWidth([`${this.indent}${dot} ${head}`], width);
     if (!this.expanded) {
       return this.clampToWidth(
-        [`${this.indent}${dot} ${head} ${currentTheme.fg('textMuted', '(ctrl+o)')}`],
+        [`${this.indent}${dot} ${head} ${currentTheme.fg('textMuted', EXPAND_HINT)}`],
         width,
       );
     }
@@ -78,6 +96,16 @@ export class GoalMarkerComponent implements Component {
       out.push(DETAIL_INDENT + currentTheme.fg('textDim', line));
     }
     return this.clampToWidth(out, width);
+  }
+
+  [DOM_ELEMENT](): Box {
+    return this;
+  }
+
+  private showExpansion(): void {
+    const hidesDetail = this.hasHiddenContent();
+    this.hint.hidden = !hidesDetail || this.expanded;
+    this.detailRow.hidden = !hidesDetail || !this.expanded;
   }
 
   private clampToWidth(lines: string[], width: number): string[] {
@@ -166,8 +194,12 @@ function lowercaseFirst(text: string): string {
   return text.length === 0 ? text : `${text[0]!.toLowerCase()}${text.slice(1)}`;
 }
 
+function collapseWhitespace(text: string): string {
+  return text.replaceAll(/\s+/g, ' ').trim();
+}
+
 function wrap(text: string, width: number): string[] {
-  const words = text.replaceAll(/\s+/g, ' ').trim().split(' ');
+  const words = collapseWhitespace(text).split(' ');
   const lines: string[] = [];
   let current = '';
   for (const word of words) {

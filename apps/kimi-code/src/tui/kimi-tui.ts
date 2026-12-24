@@ -106,6 +106,7 @@ import {
 } from './components/editor/file-mention-provider';
 import { AssistantMessageComponent } from './components/messages/assistant-message';
 import { BackgroundAgentStatusComponent } from './components/messages/background-agent-status';
+import { BlankLineComponent } from './components/messages/blank-line';
 import { CronMessageComponent } from './components/messages/cron-message';
 import { buildGoalMarker } from './components/messages/goal-markers';
 import {
@@ -626,6 +627,7 @@ export class KimiTUI {
       },
     });
     this.uninstallRainbowDance = installRainbowDance(() => {
+      this.refreshWelcome();
       this.state.ui.requestRender();
     });
 
@@ -3296,6 +3298,7 @@ export class KimiTUI {
       !sameStringArrays(this.state.appState.additionalDirs, patch.additionalDirs ?? []);
     const busyChanged = 'streamingPhase' in patch || 'isCompacting' in patch;
     Object.assign(this.state.appState, patch);
+    this.refreshWelcome();
     if ('sessionId' in patch || 'workDir' in patch || 'isReplaying' in patch) {
       this.programResume.refresh();
     }
@@ -4436,6 +4439,12 @@ export class KimiTUI {
     });
   }
 
+  private refreshWelcome(): void {
+    this.state.transcriptContainer.children
+      .find((child): child is WelcomeComponent => child instanceof WelcomeComponent)
+      ?.refresh();
+  }
+
   private renderWelcome(): void {
     if (
       this.state.transcriptContainer.children.some((child) => child instanceof WelcomeComponent)
@@ -4749,7 +4758,7 @@ export class KimiTUI {
   showProgressSpinner(label: string): LoginProgressSpinnerHandle & { dismiss(): void } {
     const tint = (s: string): string => currentTheme.fg('primary', s);
     const spinner = new MoonLoader(this.state.ui, 'braille', tint, label);
-    const spacer = new Spacer(1);
+    const spacer = new BlankLineComponent();
     this.state.transcriptContainer.addChild(spacer);
     this.state.transcriptContainer.addChild(spinner);
     this.state.ui.requestRender();
