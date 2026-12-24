@@ -40,6 +40,10 @@ export function canMerge(worktree: AppProjectWorktree): boolean {
   return worktree.state === 'kept' && worktree.keptReason === 'unmerged' && threadOf(worktree) !== undefined;
 }
 
+export function canStopTracking(worktree: AppProjectWorktree): boolean {
+  return (worktree.attention === 'broken' || worktree.attention === 'moved') && worktree.threadId === undefined;
+}
+
 function idleDays(context: WorktreeStatusContext): number {
   const { thread, now } = context;
   if (thread === undefined || thread.status === 'working' || thread.status === 'queued') return 0;

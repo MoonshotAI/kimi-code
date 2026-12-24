@@ -9,12 +9,13 @@ import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 import FreeSpaceDialog from './FreeSpaceDialog.vue';
 import MergeDialog from './MergeDialog.vue';
 import RemoveWorktreeDialog from './RemoveWorktreeDialog.vue';
+import StopTrackingDialog from './StopTrackingDialog.vue';
 import SettingsSection from './settings/SettingsSection.vue';
 import WorktreeLogDialog from './settings/WorktreeLogDialog.vue';
 import WorktreeRow from './settings/WorktreeRow.vue';
 import { pathText, revealLabelKey, sizeText } from './settings/format';
 import { useLossChecks } from './settings/useLossChecks';
-import { canMerge, threadOf, worktreeStatus, worktreeTitle, type WorktreeGroup, type WorktreeStatus } from './settings/worktreeView';
+import { canMerge, canStopTracking, threadOf, worktreeStatus, worktreeTitle, type WorktreeGroup, type WorktreeStatus } from './settings/worktreeView';
 
 interface Entry {
   worktree: AppProjectWorktree;
@@ -22,7 +23,7 @@ interface Entry {
 }
 
 type OpenDialog =
-  | { what: 'remove' | 'log'; worktree: AppProjectWorktree }
+  | { what: 'remove' | 'log' | 'forget'; worktree: AppProjectWorktree }
   | { what: 'space' }
   | { what: 'merge'; threadIds: string[] };
 
@@ -133,7 +134,7 @@ function openThreadOf(worktree: AppProjectWorktree): void {
   if (threadId !== undefined) emit('openThread', threadId);
 }
 
-function act(what: 'thread' | 'reveal' | 'merge' | 'remove'): void {
+function act(what: 'thread' | 'reveal' | 'merge' | 'remove' | 'forget'): void {
   const worktree = target.value;
   closeMenu();
   if (worktree === undefined) return;
@@ -249,7 +250,12 @@ function leaveTo(where: 'openThread' | 'viewChanges', threadId: string): void {
         {{ t('projectWorktrees.list.merge') }}
       </MenuItem>
       <MenuItem separator />
+      <MenuItem v-if="canStopTracking(target)" data-item="forget" @click="act('forget')">
+        <template #icon><Icon name="link-off" size="md" /></template>
+        {{ t('projectWorktrees.list.stopTracking') }}
+      </MenuItem>
       <MenuItem
+        v-else
         data-item="remove"
         danger
         :disabled="!removable"
@@ -268,6 +274,12 @@ function leaveTo(where: 'openThread' | 'viewChanges', threadId: string): void {
     :worktree="dialog.worktree"
     @close="dialog = null"
     @done="onRemoved(dialog.worktree, $event)"
+  />
+  <StopTrackingDialog
+    v-if="dialog?.what === 'forget'"
+    :project-id="projectId"
+    :worktree="dialog.worktree"
+    @close="dialog = null"
   />
   <WorktreeLogDialog v-if="dialog?.what === 'log'" :worktree="dialog.worktree" @close="dialog = null" />
   <FreeSpaceDialog

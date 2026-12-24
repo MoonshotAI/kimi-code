@@ -278,6 +278,57 @@ describe('removing one worktree', () => {
   });
 });
 
+describe('stopping to track a worktree', () => {
+  const openMenu = async (patch: Partial<AppProjectWorktree>) => {
+    Object.assign(worktreeOf('d1'), { state: 'attention', keptReason: undefined, ...patch });
+    const { id } = worktreeOf('d1');
+    await mount(ProjectSettings, { tab: 'worktrees' });
+    await press(`[data-worktree="${id}"] [aria-haspopup="menu"]`);
+    return id;
+  };
+
+  it.each(['broken', 'moved'] as const)('says nothing is deleted, then shows where a %s folder is', async (attention) => {
+    const remove = spy('removeProjectWorktrees');
+    const forget = spy('forgetProjectWorktrees', async (_id: string, ids: string[]) =>
+      ids.map((worktreeId) => ({ worktreeId, forgotten: true, path: '/Volumes/new/1224-0f3c' })),
+    );
+    const id = await openMenu({ attention });
+    expect(document.querySelector('[data-item="remove"]')).toBeNull();
+    await press('[data-item="forget"]');
+    expect(document.body.textContent).toContain(msg('projectWorktrees.forget.stays'));
+    expect(forget).not.toHaveBeenCalled();
+    await press('[data-action="forget"]');
+    expect(forget).toHaveBeenCalledWith('atlas', [id]);
+    expect(document.body.textContent).toContain('/Volumes/new/1224-0f3c');
+    await press('[data-action="reveal"]');
+    expect(reveal).toHaveBeenCalledWith('/Volumes/new/1224-0f3c');
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it('shows the reason and reloads the list when the engine refuses', async () => {
+    spy('forgetProjectWorktrees', async (_id: string, ids: string[]) =>
+      ids.map((worktreeId) => ({ worktreeId, forgotten: false, error: 'a thread holds it' })),
+    );
+    const list = spy('getProjectWorktrees');
+    await openMenu({ attention: 'broken' });
+    await press('[data-item="forget"]');
+    const before = list.mock.calls.length;
+    await press('[data-action="forget"]');
+    expect(textOf(screen.getByRole('alert'))).toContain('a thread holds it');
+    expect(list.mock.calls.length).toBeGreaterThan(before);
+  });
+
+  it.each([
+    [{ attention: 'broken', threadId: 'd1' }],
+    [{ attention: 'missing' }],
+    [{ attention: 'offline' }],
+  ] as const)('is not offered for %o', async (patch) => {
+    await openMenu(patch as Partial<AppProjectWorktree>);
+    expect(document.querySelector('[data-item="forget"]')).toBeNull();
+    expect(document.querySelector('[data-item="remove"]')).not.toBeNull();
+  });
+});
+
 describe('free up space', () => {
   it('groups by loss, lists the files, and sends one call per kind of loss', async () => {
     const remove = spy('removeProjectWorktrees');
