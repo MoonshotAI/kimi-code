@@ -326,7 +326,7 @@ export function createFakeProjects(
       }
       const after = { ...before, ...input, ...roleModelsOf(before, input), updatedAt: now() };
       const fields = ['name', 'whenToUse', 'prompt', 'icon', 'color'] as const;
-      const texts = (role: AppProjectRole): Record<AppRoleFieldChange['field'], string | undefined> => ({
+      const texts = (role: AppProjectRole): Partial<Record<AppRoleFieldChange['field'], string>> => ({
         ...role,
         models: role.models.length === 0 ? undefined : JSON.stringify(role.models),
         tools: role.access === undefined ? undefined : JSON.stringify(snakeKeys({ access: role.access })['access']),
