@@ -3,6 +3,7 @@ import type { IDisposable } from '#/_base/di/lifecycle';
 import type { Event } from '#/_base/event';
 
 import type {
+  ProjectChangeArea,
   ProjectChangedEvent,
   ProjectColor,
   ProjectContentFingerprint,
@@ -16,12 +17,15 @@ import type {
   ProjectOutputEntry,
   ProjectPathAccessInspection,
   ProjectRoleEntry,
+  ProjectScriptAuthor,
+  ProjectScriptChange,
   ProjectSnapshot,
   ProjectThreadCounts,
   ProjectUsage,
   ProjectWorktreeSettings,
   WriteProjectRoleResult,
 } from './projectTypes';
+import type { ProjectScriptKind } from './projectWorktrees';
 
 export interface CreateProjectInput {
   readonly name: string;
@@ -187,6 +191,16 @@ export interface IProjectStoreService {
     fileId: string,
   ): Promise<ResolvedProjectFileContent | undefined>;
 
+  recordScriptChange(
+    projectId: string,
+    kind: ProjectScriptKind,
+    by: ProjectScriptAuthor | undefined,
+  ): Promise<void>;
+  scriptChangedBy(
+    projectId: string,
+  ): Promise<Partial<Record<ProjectScriptKind, ProjectScriptChange>>>;
+
+  notifyChange(projectId: string, areas: readonly ProjectChangeArea[]): void;
   watchProject(projectId: string): IDisposable;
   computeContentFingerprint(projectId: string): Promise<ProjectContentFingerprint | undefined>;
 }
