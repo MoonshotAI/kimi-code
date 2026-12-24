@@ -383,6 +383,22 @@ describe('project routes', () => {
       });
     });
 
+    it.each([
+      ['model', 'planner', undefined],
+      ['thinking', 'high', undefined],
+      ['prompt', 'Check every claim.', ''],
+    ] as const)('clears the %s of a role with an empty string', async (field, value, cleared) => {
+      const { data } = await call<{ id: string }>('POST', '/projects', { name: 'Clear', workspace_path: folder });
+      const role = `/projects/${data.id}/roles/reviewer`;
+      const read = async () => (await call('GET', role)).data[field];
+      expect((await call('PUT', role, { [field]: value })).code).toBe(0);
+      expect(await read()).toBe(value);
+      const saved = await call<{ changes: unknown[] }>('PUT', role, { [field]: '' });
+      expect(saved.code, saved.msg).toBe(0);
+      expect(saved.data.changes).toMatchObject([{ field, before: value }]);
+      expect(await read()).toBe(cleared);
+    });
+
     it('answers 40427 for an unknown role and changes nothing', async () => {
       const store = useFakeProjectStore(server);
       store.metas = [projectMeta({ id: 'p' })];
