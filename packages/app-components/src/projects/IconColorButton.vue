@@ -64,7 +64,7 @@ onBeforeUnmount(() => {
       :aria-expanded="open"
       @click="toggle"
     >
-      <RoleIcon :icon="icon" :color="color" :size="20" />
+      <slot><RoleIcon :icon="icon" :color="color" :size="20" /></slot>
     </button>
     <IconColorPicker
       v-if="open"

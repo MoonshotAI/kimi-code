@@ -191,6 +191,14 @@ describe('general', () => {
     expect(save).toHaveBeenCalledWith('atlas', 'Mine');
   });
 
+  it('shows a folder for a project without an icon of its own', async () => {
+    atlas().detail.icon = undefined;
+    start();
+    await open();
+    expect(field('.icb-button .folder')).toBeTruthy();
+    expect(document.querySelector('.icb-button .role-icon')).toBeNull();
+  });
+
   it('saves models, limits, switches and the icon through the store', async () => {
     const save = spy('updateProject');
     start();
