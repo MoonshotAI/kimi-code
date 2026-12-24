@@ -406,3 +406,26 @@ it('a rule just saved already applies to the next message, the next command and 
   loading.resolve();
   expect(names(await notes(5))).toEqual(['UserPromptSubmit', 'PreToolUse', 'PreToolUse', 'PostToolUse', 'Stop']);
 });
+
+it('each script that ran is written down with the turn it ran for, also one that ran after the turn ended, and a rule that matched nothing leaves no trace', async () => {
+  const rules = [
+    hook('UserPromptSubmit'), hook('TurnStarted'), hook('PreToolUse', '', '^Bash$'), hook('PreToolUse', `refuse('Never.');`, '^Write$'), hook('PostToolUse'),
+    hook('Stop', `if (/draft/.test(input.response_text)) refuse('Write the tests first.');`),
+  ];
+  await open(rules);
+  await ask('Write it.', bash('ls'), say('A draft.'), say('Tests written.'));
+  await notes(7);
+
+  const ran = (rule: Hook) => (rule.matcher === undefined ? { source: 'command', command: rule.command } : { source: 'command', command: rule.command, matcher: rule.matcher });
+  const written = () => session.wire.readJournalChain()
+    .filter((record) => record.type === 'hook.executed')
+    .map((record) => [record['turnId'], record['hookEvent'], record['hooks']] as const)
+    .toSorted((one, other) => Number(one[0]) - Number(other[0]) || String(one[1]).localeCompare(String(other[1])));
+  await vi.waitFor(() => {
+    expect(written()).toEqual([
+      [0, 'PostToolUse', [ran(rules[4]!)]], [0, 'PreToolUse', [ran(rules[2]!)]], [0, 'Stop', [ran(rules[5]!)]], [0, 'TurnStarted', [ran(rules[1]!)]], [0, 'UserPromptSubmit', [ran(rules[0]!)]],
+      [1, 'Stop', [ran(rules[5]!)]], [1, 'TurnStarted', [ran(rules[1]!)]],
+    ]);
+  }, WAIT);
+  expect(session.wire.readJournalChain().filter((record) => record.type === 'hook.executed').every((record) => record['agentId'] === 'main')).toBe(true);
+});

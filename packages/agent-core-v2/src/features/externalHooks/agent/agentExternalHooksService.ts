@@ -59,7 +59,12 @@ import { IWireService } from '#/wire/wire';
 
 import { wrapSystemReminder } from '#/features/reminder/systemReminder';
 import { IAgentExternalHooksService } from './agentExternalHooks';
-import { IExternalHooksRunnerService, type HookExecutionError } from '../app/externalHooksRunner';
+import {
+  IExternalHooksRunnerService,
+  type ExternalHooksRunnerTriggerArgs,
+  type HookExecutionError,
+  type HookExecutionInfo,
+} from '../app/externalHooksRunner';
 import {
   blockDecision,
   collectAdditionalContext,
@@ -74,6 +79,7 @@ import {
   type RenderedHookResult,
 } from '../internal/userPrompt';
 import { ISessionExternalHooksService } from '../session/sessionExternalHooks';
+import { HookExecuted } from './hookExecuted';
 
 export interface HookResultPayload {
   readonly agentId: string;
@@ -140,6 +146,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
     super();
     this._register({
       dispose: () => {
+        this.closed = true;
         this.stopHookAbortController.abort();
         this.stepFactsByTurn.clear();
         this.stopHookContinuationTurnIds.clear();
@@ -200,6 +207,37 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
 
   private hookFailureWarned = false;
 
+  private closed = false;
+
+  private activeTurnId(): number | undefined {
+    try {
+      return this.loop.snapshot().activeTurnId;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private recordingExecuted(
+    event: string,
+    turnId: number | undefined,
+  ): NonNullable<ExternalHooksRunnerTriggerArgs['onExecuted']> {
+    return (hooks: readonly HookExecutionInfo[]) => {
+      if (this.closed || hooks.length === 0) return;
+      try {
+        void this.dispatcher
+          .dispatch(
+            new HookExecuted({
+              agentId: this.scopeContext.agentId,
+              ...(turnId === undefined ? {} : { turnId }),
+              hookEvent: event,
+              hooks: hooks.map((hook) => ({ ...hook })),
+            }),
+          )
+          .catch(() => undefined);
+      } catch {}
+    };
+  }
+
   private withSessionFacts(inputData: Record<string, unknown>): Record<string, unknown> {
     return { sessionTitle: this.sessionTitle, agentId: this.scopeContext.agentId, ...inputData };
   }
@@ -214,8 +252,10 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
     inputData: Record<string, unknown>,
     matcherValue?: HookMatcherValue,
     signal?: AbortSignal,
+    turnId: number | undefined = this.activeTurnId(),
   ): void {
     try {
+      const onExecuted = this.recordingExecuted(event, turnId);
       void this.hookCwd()
         .then((cwd) =>
           this.runner.fireAndForgetTrigger(event, {
@@ -224,6 +264,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
             cwd,
             sessionId: this.sessionContext.sessionId,
             inputData: this.withSessionFacts(inputData),
+            onExecuted,
           }),
         )
         .catch(() => undefined);
@@ -302,7 +343,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
         if (message === undefined || !isUserPrompt(message) || signal.aborted) return undefined;
         const steered = this.steeredPrompts.get(message.attributes?.promptId);
         const block = await (steered === undefined
-          ? this.runUserPromptSubmit(message, false, signal)
+          ? this.runUserPromptSubmit(message, false, signal, event.turnId)
           : abortable(steered.block, signal).catch(() => undefined));
         if (signal.aborted || block === undefined) return undefined;
         return {
@@ -351,13 +392,16 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
     message: UserMessage,
     isSteer: boolean,
     signal: AbortSignal,
+    turnId: number | undefined = this.activeTurnId(),
   ): Promise<RenderedHookResult | undefined> {
     const input = message.content;
+    const onExecuted = this.recordingExecuted('UserPromptSubmit', turnId);
     const results = await this.runner.trigger('UserPromptSubmit', {
       matcherValue: input,
       signal,
       cwd: await this.hookCwd(),
       sessionId: this.sessionContext.sessionId,
+      onExecuted,
       inputData: this.withSessionFacts({
         prompt: input.map((part) => fromCorePart(part)),
         isSteer,
@@ -442,6 +486,8 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
         prompt,
       },
       origin.kind,
+      undefined,
+      turnId,
     );
   }
 
@@ -485,6 +531,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
       signal,
       cwd: await this.hookCwd(),
       sessionId: this.sessionContext.sessionId,
+      onExecuted: this.recordingExecuted('PostToolBatch', turnId),
       inputData: this.withSessionFacts({
         turnId,
         step,
@@ -557,6 +604,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
   private async notifyTaskNotification(origin: TaskOrigin): Promise<void> {
     const task = this.states.get(taskKey).get(origin.taskId);
     if (task === undefined) return;
+    const turnId = this.activeTurnId();
     const answer = task.kind === 'question'
       ? await this.taskOutputs.readTaskOutputSnapshot(task.taskId, QUESTION_ANSWER_INLINE_BYTES)
       : undefined;
@@ -576,12 +624,15 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
         sourceId: notification.source_id,
       },
       notification.type,
+      undefined,
+      turnId,
     );
   }
 
   private async runPreToolUse(
     context: ToolPrepareContext<unknown, AgentToolContext>,
   ): Promise<ToolDecision | void> {
+    const onExecuted = this.recordingExecuted('PreToolUse', this.activeTurnId());
     await this.runner.settled();
     if (!this.runner.hasHooksFor('PreToolUse')) return;
     context.signal.throwIfAborted();
@@ -591,6 +642,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
       signal: context.signal,
       cwd: await this.hookCwd(),
       sessionId: this.sessionContext.sessionId,
+      onExecuted,
       inputData: this.withSessionFacts({
         toolName: context.call.name,
         toolInput,
@@ -620,6 +672,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
     const output = toolOutputText(ctx.result.output);
     const isError = ctx.result.isError === true;
     const event = isError ? 'PostToolUseFailure' : 'PostToolUse';
+    const turnId = this.activeTurnId();
     await this.runner.settled();
     if (!this.runner.hasHooksFor(event)) return undefined;
     const payload = {
@@ -630,7 +683,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
       toolOutput: isError ? undefined : output.slice(0, 2000),
     };
     if (isError) {
-      this.fireAndForget(event, payload, ctx.toolCall.name, ctx.signal);
+      this.fireAndForget(event, payload, ctx.toolCall.name, ctx.signal, turnId);
       return undefined;
     }
     const signal = steerSignal === undefined
@@ -641,6 +694,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
       signal,
       cwd: await this.hookCwd(),
       sessionId: this.sessionContext.sessionId,
+      onExecuted: this.recordingExecuted(event, turnId),
       inputData: this.withSessionFacts(payload),
     });
     const mutation = updatedToolOutputDecision(results);
@@ -671,10 +725,10 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
     const facts = this.stepFactsByTurn.get(turnId);
     this.stepFactsByTurn.delete(turnId);
     if (result.reason === 'failed' && result.error !== undefined) {
-      this.notifyStopFailure(result.error, new AbortController().signal);
+      this.notifyStopFailure(result.error, new AbortController().signal, turnId);
     }
     if (result.reason === 'cancelled') {
-      this.fireAndForget('Interrupt', { turnId, reason: 'cancelled' });
+      this.fireAndForget('Interrupt', { turnId, reason: 'cancelled' }, undefined, undefined, turnId);
     }
     if (result.reason !== 'completed' || facts === undefined) return;
     if (this.loop.loop?.state?.hasPendingWork) {
@@ -714,7 +768,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
       });
   }
 
-  private notifyStopFailure(error: unknown, signal: AbortSignal): void {
+  private notifyStopFailure(error: unknown, signal: AbortSignal, turnId: number): void {
     const payload = toKimiErrorPayload(error);
     this.fireAndForget(
       'StopFailure',
@@ -724,6 +778,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
       },
       payload.name,
       signal,
+      turnId,
     );
   }
 
@@ -742,6 +797,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
       signal,
       cwd: await this.hookCwd(),
       sessionId: this.sessionContext.sessionId,
+      onExecuted: this.recordingExecuted('Stop', facts.turnId),
       inputData: this.withSessionFacts({
         turnId: facts.turnId,
         step: facts.step,
@@ -769,11 +825,13 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
   private async runPreCompact(ctx: FullCompactionTask): Promise<void> {
     const signal = ctx.abortController.signal;
     signal.throwIfAborted();
+    const onExecuted = this.recordingExecuted('PreCompact', this.activeTurnId());
     await this.runner.trigger('PreCompact', {
       matcherValue: ctx.trigger,
       signal,
       cwd: await this.hookCwd(),
       sessionId: this.sessionContext.sessionId,
+      onExecuted,
       inputData: this.withSessionFacts({
         trigger: ctx.trigger,
         tokenCount: ctx.tokenCount,

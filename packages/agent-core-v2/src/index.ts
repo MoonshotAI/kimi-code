@@ -354,6 +354,7 @@ export * from '#/features/externalHooks/session/sessionExternalHooks';
 export * from '#/features/externalHooks/session/sessionExternalHooksService';
 export * from '#/features/externalHooks/agent/agentExternalHooks';
 export * from '#/features/externalHooks/agent/agentExternalHooksService';
+export * from '#/features/externalHooks/agent/hookExecuted';
 export * from '#/features/debugEvents/debugEvents';
 export * from '#/features/debugEvents/debugEventsService';
 export * from '#/features/swarm/configSection';
