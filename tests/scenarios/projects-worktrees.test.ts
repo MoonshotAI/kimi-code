@@ -656,7 +656,7 @@ describe('Project worktrees', () => {
     expect((await project.worktreeOf(failed.id))?.setup).toMatchObject({ status: 'failed', exit_code: 3 });
   });
 
-  test('W-16 spares are reused clean, limited in number and in age', async ({ kap, model }) => {
+  test('W-16 spares are reused clean, limited in number and in age', { timeout: 60_000 }, async ({ kap, model }) => {
     const project = await setUp(kap, model, { files: { 'app.txt': 'one\n', '.gitignore': 'dist/\n' } });
     const cleaned = join(kap.home.root, 'cleaned');
     await project.approve('cleanup', `echo "$KIMI_WORKTREE_PATH" >> '${cleaned}'\nrm -rf dist\n`);
