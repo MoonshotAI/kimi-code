@@ -6,13 +6,14 @@ import { isPlainRecord } from '#/_base/utils/canonical-args';
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
-import { USER_PROMPT_ORIGIN, type ContextMessage, type PromptOrigin } from '#/agent/contextMemory/types';
+import { USER_PROMPT_ORIGIN, type ContextMessage, type PromptOrigin, type TaskOrigin } from '#/agent/contextMemory/types';
 import {
   IAgentFullCompactionService,
   type FullCompactionTask,
 } from '#/features/compaction/fullCompaction';
 import type { CompactionResult } from '#/features/compaction/types';
 import {
+  onCoreLoopEvent,
   onCoreTurnLifecycle,
   type CoreTurnEndResult,
   type CoreTurnStart,
@@ -27,7 +28,12 @@ import type { FinishReason } from '@moonshot-ai/core/llm/response';
 import { emptyUsage, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { PromptAborted, PromptCompleted, PromptQueued } from '#/agent/prompt/promptEvents';
 import type { AgentTaskInfo } from '#/features/task/agent/task';
-import { TaskStarted } from '#/features/task/agent/taskOps';
+import { taskKey, TaskStarted } from '#/features/task/agent/taskOps';
+import {
+  buildAgentTaskNotification,
+  IAgentTaskOutputService,
+  QUESTION_ANSWER_INLINE_BYTES,
+} from '#/features/task/agent/taskOutput';
 import {
   PermissionApprovalRequested,
   PermissionApprovalResolved,
@@ -127,6 +133,7 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
     @IWireService private readonly wire: IWireService,
     @ISessionExternalHooksService private readonly sessionHooks: ISessionExternalHooksService,
+    @IAgentTaskOutputService private readonly taskOutputs: IAgentTaskOutputService,
     @ref(IAgentEnvironmentBindingService)
     private readonly environmentBindingRef?: LiveRef<IAgentEnvironmentBindingService>,
   ) {
@@ -524,6 +531,12 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
     this._register(
       this.eventBus.subscribe(TaskStarted, (e) => this.notifyTaskStarted(e.info)),
     );
+    this._register(
+      onCoreLoopEvent(this.eventBus, 'message.appended', ({ message }) => {
+        const origin = message?.role === 'user' ? (message.attributes?.origin as PromptOrigin | undefined) : undefined;
+        if (origin?.kind === 'task') void this.notifyTaskNotification(origin).catch(() => undefined);
+      }),
+    );
   }
 
   private notifyTaskStarted(info: AgentTaskInfo): void {
@@ -538,6 +551,31 @@ export class AgentExternalHooksService extends Service implements IAgentExternal
         startedAt: info.startedAt,
       },
       info.kind,
+    );
+  }
+
+  private async notifyTaskNotification(origin: TaskOrigin): Promise<void> {
+    const task = this.states.get(taskKey).get(origin.taskId);
+    if (task === undefined) return;
+    const answer = task.kind === 'question'
+      ? await this.taskOutputs.readTaskOutputSnapshot(task.taskId, QUESTION_ANSWER_INLINE_BYTES)
+      : undefined;
+    const notification = buildAgentTaskNotification(
+      { ...task, status: origin.status },
+      answer === undefined ? undefined : { ...answer, fullOutputAvailable: true },
+    );
+    this.fireAndForget(
+      'Notification',
+      {
+        sink: 'context',
+        notificationType: notification.type,
+        title: notification.title,
+        body: notification.body,
+        severity: notification.severity,
+        sourceKind: notification.source_kind,
+        sourceId: notification.source_id,
+      },
+      notification.type,
     );
   }
 

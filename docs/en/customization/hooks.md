@@ -147,7 +147,7 @@ Only **blockable events** (`PreToolUse`, `Stop`, `UserPromptSubmit`) can block t
 | `Interrupt` | Empty string | — | Triggered when the user interrupts the turn (e.g. pressing Esc); not fired for timeouts or programmatic aborts; fires in place of `Stop`; payload includes `reason` |
 | `PreCompact` | `manual` or `auto` | — | Triggered before context compaction begins; return values are completely ignored |
 | `PostCompact` | `manual` or `auto` | — | Triggered after context compaction completes |
-| `Notification` | Notification type (e.g. `task.completed`) | — | Triggered when a background task status changes |
+| `Notification` | Notification type (e.g. `task.completed`) | — | Triggered once when a background task ends and the agent is notified, for example when it completes, fails, times out, or is stopped; payload includes `notification_type`, `title`, `body`, `severity`, `source_kind`, `source_id` |
 
 ## Example: Blocking Dangerous Shell Commands
 

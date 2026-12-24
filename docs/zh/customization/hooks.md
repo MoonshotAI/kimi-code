@@ -147,7 +147,7 @@ Hook 命令始终在运行 Kimi Code 的机器上执行，工作目录是当前�
 | `Interrupt` | 空字符串 | — | 用户中断本轮时触发（如按 Esc）；超时等程序性中断不触发，此时 `Stop` 由本事件替代；payload 含 `reason` |
 | `PreCompact` | `manual` 或 `auto` | — | 上下文压缩开始前触发；返回值被完全忽略 |
 | `PostCompact` | `manual` 或 `auto` | — | 上下文压缩完成后触发 |
-| `Notification` | 通知类型（如 `task.completed`） | — | 后台任务状态变化时触发 |
+| `Notification` | 通知类型（如 `task.completed`） | — | 后台任务结束并通知 Agent 时触发一次，例如完成、失败、超时或被停止；payload 含 `notification_type`、`title`、`body`、`severity`、`source_kind`、`source_id` |
 
 ## 示例：阻断危险 Shell 命令
 
