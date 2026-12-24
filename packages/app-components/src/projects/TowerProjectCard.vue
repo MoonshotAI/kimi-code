@@ -44,7 +44,7 @@ const news = computed(() => {
   if (props.waiting > 0) return t('projects.page.waiting', { n: props.waiting }, props.waiting);
   return props.finished > 0 ? t('projects.page.finished', { n: props.finished }, props.finished) : '';
 });
-const time = computed(() => threadTime(t, locale.value, props.project.lastActivityAt ?? props.project.updatedAt, props.now));
+const time = computed(() => threadTime(t, locale.value, props.project.lastActivityAt, props.now));
 
 watch(() => props.renaming, async (renaming) => {
   if (!renaming) return;

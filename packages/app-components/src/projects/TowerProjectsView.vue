@@ -4,25 +4,28 @@ import { useI18n } from 'vue-i18n';
 import type { AppProjectSummary } from '@moonshot-ai/app-core/api';
 import { basename, isMacosDesktop, nativePath } from '@moonshot-ai/app-core/lib';
 import {
-  PROJECT_PAGE_ORDERS,
   projectNewsStore,
   projectsStore,
   sidebarOrderStore,
   sortProjects,
+  type ProjectNews,
+  type ProjectOrder,
   type ProjectPageOrder,
 } from '@moonshot-ai/app-client/stores';
-import { Button, Icon, IconButton, Menu, MenuItem, Spinner, StatusDot } from '@moonshot-ai/app-ui';
+import { Button, Icon, IconButton, Menu, Spinner } from '@moonshot-ai/app-ui';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 import ProjectMenu from '../sidebar/ProjectMenu.vue';
-import EmptyFigure from './EmptyFigure.vue';
+import SortMenuItems from '../sidebar/SortMenuItems.vue';
+import ProjectEmpty from './empty/ProjectEmpty.vue';
 import TowerProjectCard from './TowerProjectCard.vue';
 
 const TOOLS_FROM = 4;
 const CLOCK_MS = 30_000;
-const ORDER_ICONS: Record<Exclude<ProjectPageOrder, 'waiting'>, string> = {
-  recent: 'clock',
-  name: 'typography',
-  created: 'calendar-todo',
+const ORDER_LABELS: Record<ProjectPageOrder, string> = {
+  recent: 'sidebar.sortRecent',
+  waiting: 'sidebar.sortWaiting',
+  name: 'sidebar.sortName',
+  created: 'sidebar.sortCreated',
 };
 
 const props = defineProps<{ active: boolean }>();
@@ -37,7 +40,7 @@ const emit = defineEmits<{
   delete: [projectId: string];
 }>();
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const store = projectsStore();
 const news = projectNewsStore();
 const orders = sidebarOrderStore();
@@ -65,11 +68,10 @@ const all = computed(() => (archive.value ? archived.value : current.value));
 const shown = computed(() => {
   if (!props.active) return [];
   if (archive.value) {
-    return matching(archived.value).toSorted((a, b) => (b.archivedAt ?? '').localeCompare(a.archivedAt ?? ''));
+    return withNews(matching(archived.value)).toSorted((a, b) => (b.archivedAt ?? '').localeCompare(a.archivedAt ?? ''));
   }
-  return sortProjects(matching(current.value), orders.pageOrder, [], hasNews);
+  return sortProjects(withNews(matching(current.value)), orders.pageOrder, [], locale.value);
 });
-const cards = computed(() => shown.value.map((project) => ({ project, ...news.projectNews(project) })));
 const archivedMatches = computed(() => (archive.value ? 0 : matching(archived.value).length));
 const hasTools = computed(() => all.value.length >= TOOLS_FROM || query.value !== '');
 
@@ -80,9 +82,8 @@ function matching(list: AppProjectSummary[]): AppProjectSummary[] {
       .some((text) => text.toLowerCase().includes(needle.value)));
 }
 
-function hasNews(project: AppProjectSummary): boolean {
-  const { waiting, finished } = news.projectNews(project);
-  return waiting + finished > 0;
+function withNews(list: AppProjectSummary[]): (AppProjectSummary & ProjectNews)[] {
+  return list.map((project) => ({ ...project, ...news.projectNews(project) }));
 }
 
 async function load(): Promise<void> {
@@ -148,8 +149,8 @@ function onEscape(event: KeyboardEvent): void {
   if (archive.value && !event.isComposing && !event.defaultPrevented) void show('all');
 }
 
-function chooseOrder(order: ProjectPageOrder): void {
-  orders.setPageOrder(order);
+function chooseOrder(order: ProjectOrder): void {
+  if (order !== 'manual') orders.setPageOrder(order);
   closeSort();
   restoreFocus();
 }
@@ -206,55 +207,51 @@ watch(() => archive.value && archived.value.length === 0 && query.value === '', 
             type="button"
             class="sort"
             :class="{ on: sortOpen }"
-            :aria-label="`${t('projects.page.sort')}: ${t(`projects.page.order.${orders.pageOrder}`)}`"
-            :title="t('projects.page.sort')"
+            :aria-label="`${t('sidebar.sortProjects')}: ${t(ORDER_LABELS[orders.pageOrder])}`"
+            :title="t('sidebar.sortProjects')"
             aria-haspopup="menu"
             :aria-expanded="sortOpen"
             @click.stop="toggleSort"
           >
-            {{ t(`projects.page.order.${orders.pageOrder}`) }}
+            {{ t(ORDER_LABELS[orders.pageOrder]) }}
             <Icon name="chevron-down" size="sm" />
           </button>
         </div>
 
         <div class="list">
-          <ul v-if="cards.length > 0" class="grid">
+          <ul v-if="shown.length > 0" class="grid">
             <TowerProjectCard
-              v-for="card in cards"
-              :key="card.project.id"
-              :project="card.project"
+              v-for="project in shown"
+              :key="project.id"
+              :project="project"
               :query="query"
               :now="now"
-              :waiting="card.waiting"
-              :finished="card.finished"
-              :renaming="renamingId === card.project.id"
-              :menu-open="openMenuId === card.project.id"
-              @open="emit('open', card.project.id)"
-              @menu="menuRef?.toggle($event, card.project.id)"
-              @context-menu="menuRef?.openContext($event, card.project.id)"
-              @start-rename="renamingId = card.project.id"
-              @end-rename="endRename(card.project.id, $event)"
-              @restore="emit('restore', card.project.id)"
+              :waiting="project.waiting"
+              :finished="project.finished"
+              :renaming="renamingId === project.id"
+              :menu-open="openMenuId === project.id"
+              @open="emit('open', project.id)"
+              @menu="menuRef?.toggle($event, project.id)"
+              @context-menu="menuRef?.openContext($event, project.id)"
+              @start-rename="renamingId = project.id"
+              @end-rename="endRename(project.id, $event)"
+              @restore="emit('restore', project.id)"
             />
           </ul>
-          <div v-else-if="needle !== ''" class="empty search-empty" role="status">
-            <EmptyFigure kind="projects-search" />
-            <p>{{ t('projects.page.noMatch', { query: query.trim() }) }}</p>
-            <button type="button" class="quiet" @click="clearSearch">{{ t('projects.page.clearSearch') }}</button>
-          </div>
+          <ProjectEmpty
+            v-else-if="needle !== ''"
+            class="nothing-found"
+            kind="projects-search"
+            size="lg"
+            :query="query.trim()"
+            @act="clearSearch"
+          />
           <div v-else-if="!store.listLoaded && failed" class="empty" role="alert">
             <p>{{ t('projects.page.loadFailed') }}</p>
             <button type="button" class="quiet" @click="load">{{ t('projects.page.retry') }}</button>
           </div>
           <div v-else-if="!store.listLoaded" class="empty"><Spinner size="sm" /></div>
-          <div v-else class="empty first">
-            <EmptyFigure kind="tower" />
-            <div class="words">
-              <p>{{ t('projects.page.emptyTitle') }}</p>
-              <p class="hint">{{ t('projects.page.emptyHint') }}</p>
-            </div>
-            <Button @click="emit('new')">{{ t('projects.sidebar.new') }}</Button>
-          </div>
+          <ProjectEmpty v-else class="first" kind="tower" size="xl" @act="emit('new')" />
           <button v-if="archivedMatches > 0" type="button" class="archived-link" @click="show('archive')">
             <template v-if="needle !== ''">{{ t('projects.page.archivedMatch', { n: archivedMatches }, archivedMatches) }}</template>
             <template v-else>{{ t('projects.page.archived') }}<span class="count">{{ archivedMatches }}</span></template>
@@ -281,30 +278,17 @@ watch(() => archive.value && archived.value.length === 0 && query.value === '', 
           v-if="sortOpen"
           ref="sortMenuRef"
           class="ui-menu-floating"
-          :aria-label="t('projects.page.sort')"
+          :aria-label="t('sidebar.sortProjects')"
           :style="sortStyle"
           @keydown="onMenuKeydown"
         >
-          <MenuItem
-            v-for="order in PROJECT_PAGE_ORDERS"
-            :key="order"
-            role="menuitemradio"
-            :selected="orders.pageOrder === order"
-            :data-order="order"
-            @click="chooseOrder(order)"
-          >
-            <span v-if="order === 'waiting'" class="order-dot"><StatusDot status="unread" /></span>
-            <Icon v-else :name="ORDER_ICONS[order]" size="sm" />
-            {{ t(`projects.page.order.${order}`) }}
-            <span class="anchored-menu-check"><Icon v-if="orders.pageOrder === order" name="check" size="sm" /></span>
-          </MenuItem>
+          <SortMenuItems :title="t('sidebar.sortProjects')" :order="orders.pageOrder" without-manual @choose="chooseOrder" />
         </Menu>
       </Transition>
     </Teleport>
   </section>
 </template>
 
-<style scoped src="../lib/anchored-menu.css"></style>
 <style scoped>
 .projects-page {
   display: flex;
@@ -404,14 +388,9 @@ watch(() => archive.value && archived.value.length === 0 && query.value === '', 
   text-align: center;
 }
 .empty p { max-width: 320px; margin: 0; overflow-wrap: anywhere; text-wrap: balance; }
-.empty :deep(.empty-figure) { width: 180px; height: 120px; }
-.search-empty { flex: none; padding: 36px 24px 24px; }
-.search-empty + .archived-link { align-self: center; margin: 0 0 48px; }
+.first { flex: 1; }
+.nothing-found { flex: none; min-height: 0; padding-bottom: 24px; }
+.nothing-found + .archived-link { align-self: center; margin: 0 0 48px; }
 .quiet { height: 28px; margin-top: -6px; padding: 0 12px; background: var(--color-fill-1); color: var(--color-text); font-weight: var(--weight-medium); }
 .quiet:hover { background: var(--color-fill-2); }
-.first { gap: 24px; padding: 32px 32px 72px; }
-.first :deep(.empty-figure) { width: 320px; height: 192px; }
-.first p { max-width: 440px; color: var(--color-text); font-size: var(--text-lg); font-weight: var(--weight-medium); line-height: 24px; }
-.first .hint { margin-top: 8px; color: var(--color-text-muted); font-size: var(--text-sm); font-weight: var(--weight-regular); line-height: 20px; }
-.order-dot { display: inline-flex; align-items: center; justify-content: center; width: 14px; }
 </style>

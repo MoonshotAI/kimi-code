@@ -6,6 +6,7 @@ import type { AppProjectWorktree, AppProjectWorktreeRemoval } from '@moonshot-ai
 import { RevealInFolderKey } from '@moonshot-ai/app-client/contracts';
 import { projectWorktreesStore, projectsStore } from '@moonshot-ai/app-client/stores';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
+import ProjectEmpty from './empty/ProjectEmpty.vue';
 import FreeSpaceDialog from './FreeSpaceDialog.vue';
 import MergeDialog from './MergeDialog.vue';
 import RemoveWorktreeDialog from './RemoveWorktreeDialog.vue';
@@ -41,6 +42,11 @@ const reveal = inject(RevealInFolderKey, undefined);
 const losses = useLossChecks(props.projectId);
 
 const query = ref('');
+const searchInput = ref<HTMLInputElement | null>(null);
+function clearSearch(): void {
+  query.value = '';
+  searchInput.value?.focus();
+}
 const showAll = ref(false);
 const done = ref('');
 const dialog = ref<OpenDialog | null>(null);
@@ -189,11 +195,16 @@ function leaveTo(where: 'openThread' | 'viewChanges', threadId: string): void {
     <div class="ps-group">
       <label v-if="items.length > SEARCH_FROM" class="find">
         <Icon name="search" size="sm" />
-        <input v-model="query" :placeholder="t('projectWorktrees.list.search', { n: items.length })" :aria-label="t('projectWorktrees.list.searchLabel')" />
+        <input ref="searchInput" v-model="query" :placeholder="t('projectWorktrees.list.search', { n: items.length })" :aria-label="t('projectWorktrees.list.searchLabel')" />
       </label>
-      <div v-if="groups.length === 0" class="ps-none">
-        {{ query.trim() ? t('projectWorktrees.list.noMatch', { q: query.trim() }) : t('projectWorktrees.list.empty') }}
-      </div>
+      <ProjectEmpty
+        v-if="groups.length === 0"
+        :key="query.trim() === '' ? 'none' : 'search'"
+        class="ps-empty"
+        :kind="query.trim() === '' ? 'worktrees' : 'worktrees-search'"
+        :query="query.trim()"
+        @act="clearSearch"
+      />
       <div v-for="group in groups" :key="group.id" class="group" :data-group="group.id">
         <div class="group-head">
           <span>{{ t(`projectWorktrees.list.${group.id}`) }}</span>

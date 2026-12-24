@@ -1,5 +1,5 @@
 
-import { camelKeys } from '../../lib/caseKeys';
+import { camelKeys, snakeKeys } from '../../lib/caseKeys';
 import type {
   AppCapabilityInstallProgress,
   AppCapabilityStatus,
@@ -29,8 +29,11 @@ import type {
   AppProjectFile,
   AppProjectMemoryDetail,
   AppProjectMemoryEntry,
+  AppProjectRole,
+  AppProjectRoleAccess,
   AppProjectSummary,
   AppProjectThread,
+  PutProjectRoleInput,
   PutProjectRoleResult,
   SessionThreadsSnapshot,
   AppPluginUiGovernance,
@@ -98,6 +101,7 @@ import type {
   WireProjectFile,
   WireProjectMemoryDetail,
   WireProjectMemoryEntry,
+  WireProjectRole,
   WireProjectSummary,
   WireProjectThread,
   WireListSessionThreadsResponse,
@@ -1489,12 +1493,29 @@ export function toAppProjectMemoryDetail(wire: WireProjectMemoryDetail): AppProj
   return camelKeys(wire);
 }
 
-export function toPutProjectRoleResult(wire: WirePutProjectRoleResponse): PutProjectRoleResult {
-  const { role, created, changes } = camelKeys(wire);
+function toAppProjectRole(wire: WireProjectRole): AppProjectRole {
+  const { access, ...role } = wire;
+  return { ...camelKeys(role), ...(access === undefined ? {} : { access: toAppRoleAccess(access) }) };
+}
+
+function toAppRoleAccess(wire: NonNullable<WireProjectRole['access']>): AppProjectRoleAccess {
+  return { off: wire.off, servers: wire.servers, newServers: wire.new_servers };
+}
+
+export function toWireProjectRoleInput(input: PutProjectRoleInput): Record<string, unknown> {
+  const { access, ...fields } = input;
+  if (access === undefined || access === null) return { ...snakeKeys(fields), ...(access === null ? { access } : {}) };
   return {
-    role,
-    created,
-    changes: changes.map((change) => ({
+    ...snakeKeys(fields),
+    access: { off: access.off, servers: access.servers, new_servers: access.newServers },
+  };
+}
+
+export function toPutProjectRoleResult(wire: WirePutProjectRoleResponse): PutProjectRoleResult {
+  return {
+    role: toAppProjectRole(wire.role),
+    created: wire.created,
+    changes: wire.changes.map((change) => ({
       ...change,
       field: change.field === 'when_to_use' ? 'whenToUse' : change.field,
     })),
@@ -1506,7 +1527,8 @@ export function toAppProjectSummary(wire: WireProjectSummary): AppProjectSummary
 }
 
 export function toAppProjectDetail(wire: WireProjectDetail): AppProjectDetail {
-  return camelKeys(wire);
+  const { roles, ...detail } = wire;
+  return { ...camelKeys(detail), roles: roles.map(toAppProjectRole) };
 }
 
 export function toAppProjectThread(wire: WireProjectThread): AppProjectThread {

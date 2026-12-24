@@ -49,6 +49,7 @@ export function useFileAdding(projectId: () => string): {
   request: Ref<AddRequest | undefined>;
   busy: Ref<boolean>;
   add: (kind: AddKind) => Promise<void>;
+  keep: (path: string) => Promise<boolean>;
   locate: (file: AppProjectFile) => Promise<void>;
   answer: (value: AddAnswer) => Promise<boolean>;
   drop: (event: DragEvent) => Promise<void>;
@@ -152,6 +153,10 @@ export function useFileAdding(projectId: () => string): {
     await run(async () => addPaths(await pick(pathKind, { many: true }), pathKind));
   }
 
+  function keep(path: string): Promise<boolean> {
+    return run(() => addPaths([path], 'file'));
+  }
+
   async function locate(file: AppProjectFile): Promise<void> {
     if (openDialogBridge() === undefined) {
       request.value = { form: 'locate', file };
@@ -229,5 +234,5 @@ export function useFileAdding(projectId: () => string): {
     await run(() => (files.length > 0 ? addLoose(files) : addText(text)));
   }
 
-  return { request, busy, add, locate, answer, drop, paste };
+  return { request, busy, add, keep, locate, answer, drop, paste };
 }

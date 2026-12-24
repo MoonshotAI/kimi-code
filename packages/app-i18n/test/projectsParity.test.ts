@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import enDetails from '../src/locales/en/projectDetails';
+import enEmpty from '../src/locales/en/projectEmpty';
 import enSettings from '../src/locales/en/projectSettings';
 import enWorktrees from '../src/locales/en/projectWorktrees';
 import enProjects from '../src/locales/en/projects';
 import zhDetails from '../src/locales/zh/projectDetails';
+import zhEmpty from '../src/locales/zh/projectEmpty';
 import zhSettings from '../src/locales/zh/projectSettings';
 import zhWorktrees from '../src/locales/zh/projectWorktrees';
 import zhProjects from '../src/locales/zh/projects';
@@ -26,6 +28,7 @@ function placeholders(text: string): string[] {
 const NAMESPACES: [string, Messages, Messages][] = [
   ['projects', enProjects, zhProjects],
   ['projectDetails', enDetails, zhDetails],
+  ['projectEmpty', enEmpty, zhEmpty],
   ['projectSettings', enSettings, zhSettings],
   ['projectWorktrees', enWorktrees, zhWorktrees],
 ];

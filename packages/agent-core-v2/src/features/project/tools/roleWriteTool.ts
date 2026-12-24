@@ -7,16 +7,43 @@ import { failedToolReturn, textToolReturn, type AgentToolPrepared } from '#/agen
 import { toInputJsonSchema } from '#/tool/input-schema';
 
 import { PROJECT_COLORS } from '../projectRoles';
+import { MAX_ROLE_MODELS, PROJECT_TOOL_GROUPS } from '../roleFields';
 import { ISessionProjectService } from '../projectSession';
 import { IProjectStoreService } from '../projectStore';
-import type { ProjectColor, RoleFieldChange } from '../projectTypes';
+import type { ProjectColor, ProjectToolGroup, RoleFieldChange } from '../projectTypes';
 
 export const RoleWriteInputSchema = z.object({
   role: z.string().min(1).optional().describe('Id or name of the role to change. Omit it to create a new role.'),
   name: z.string().min(1).max(60).optional().describe('Name shown to the user, e.g. "Code reviewer". Required for a new role.'),
   when_to_use: z.string().max(500).optional().describe('One sentence that says for which work to choose this role.'),
-  model: z.string().optional().describe('Preferred model id. Call ListModels first. An empty string returns to the project default.'),
-  thinking: z.string().optional().describe('Preferred thinking effort. An empty string returns to the project default.'),
+  models: z
+    .array(
+      z.object({
+        model: z.string().min(1).describe('Model id from ListModels.'),
+        from: z.string().min(1).optional().describe('Lowest thinking effort a thread may use with this model.'),
+        to: z.string().min(1).optional().describe('Highest one. The same as `from` fixes it; leave both out for the default of the model.'),
+      }),
+    )
+    .max(MAX_ROLE_MODELS)
+    .optional()
+    .describe('Models in the order they are tried: a thread takes the first one it can use and moves to the next when a model is out of quota, not available or does not answer. Replaces the whole list. Call ListModels first. An empty list returns to the project default.'),
+  model: z.string().optional().describe('Short for `models` with one entry. An empty string returns to the project default.'),
+  thinking: z.string().optional().describe('The one thinking effort for `model`. An empty string returns to the default.'),
+  tools: z
+    .object({
+      off: z
+        .array(z.enum(PROJECT_TOOL_GROUPS as [ProjectToolGroup, ...ProjectToolGroup[]]))
+        .default([])
+        .describe('What threads with this role may not do. With both "edit" and "commands" off they are read-only.'),
+      servers: z
+        .record(z.string(), z.union([z.enum(['all', 'none']), z.array(z.string())]))
+        .default({})
+        .describe('By MCP server name: "all", "none" or the names of the allowed tools.'),
+      new_servers: z.boolean().default(false).describe('Whether MCP servers that are not named may be used.'),
+    })
+    .nullable()
+    .optional()
+    .describe('What threads with this role may use, only when the user wants to limit it. Replaces the present choice; null allows everything.'),
   instructions: z
     .string()
     .optional()
@@ -34,7 +61,7 @@ export interface IRoleWriteTool extends NativeAgentTool<RoleWriteInput> {
 export const IRoleWriteTool = createDecorator<IRoleWriteTool>('projectRoleWriteTool');
 
 const DESCRIPTION =
-  'Create a project role, or change one. Only the fields you pass change. The user sees each change with its text before and after. Threads created later with this role get the new text; existing threads keep theirs.';
+  'Create a project role, or change one. Only the fields you pass change. The user sees each change with its text before and after. Threads created later with this role get the new text; existing threads keep theirs. A change of `tools` also applies to existing threads, from their next turn.';
 
 export class RoleWriteTool implements IRoleWriteTool {
   declare readonly _serviceBrand: undefined;
@@ -71,8 +98,11 @@ export class RoleWriteTool implements IRoleWriteTool {
       const { role, created, changes } = await this.store.writeRole(projectId, args.role, {
         name: args.name,
         whenToUse: args.when_to_use,
+        models: args.models,
         model: args.model,
         thinking: args.thinking,
+        access:
+          args.tools && { off: args.tools.off, servers: args.tools.servers, newServers: args.tools.new_servers },
         prompt: args.instructions,
         icon: args.icon,
         color: args.color,

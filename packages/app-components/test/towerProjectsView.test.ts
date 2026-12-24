@@ -134,7 +134,7 @@ it('finds projects by name, folder and goal, points to matches in the archive, a
   await search('/work');
   expect(ids()).toEqual([]);
   await search('winter');
-  expect(host.querySelector('.search-empty')?.textContent).toContain('No projects match “winter”.');
+  expect(host.querySelector('.nothing-found')?.textContent).toContain('No projects match “winter”.');
   host.querySelector<HTMLButtonElement>('.archived-link')!.click();
   await nextTick();
   expect(ids()).toEqual(['winter']);
@@ -150,8 +150,8 @@ it('sorts the way you choose and remembers it', async () => {
     host.querySelector<HTMLButtonElement>('.sort')!.click();
     await nextTick();
     const items = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')];
-    expect(items.map((item) => item.dataset['order'])).toEqual(['recent', 'waiting', 'name', 'created']);
-    items.find((item) => item.dataset['order'] === order)!.click();
+    expect(items.map((item) => item.dataset['sort'])).toEqual(['recent', 'waiting', 'name', 'created']);
+    items.find((item) => item.dataset['sort'] === order)!.click();
     await nextTick();
   };
   await choose('waiting');

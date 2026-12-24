@@ -2,6 +2,7 @@
 .ps-group { border-radius: var(--radius-xl); background: var(--color-well); }
 .ps-group > * + * { border-top: var(--p-hairline) solid var(--color-line); }
 .ps-none { display: flex; align-items: center; min-height: 52px; padding: 10px var(--space-4); font-size: var(--text-sm); color: var(--color-text-muted); }
+.ps-empty { --figure-behind: var(--color-well); padding: 14px var(--space-4); }
 .ps-under { margin: var(--space-2) var(--space-4) 0; }
 .ps-under:empty { display: none; }
 .ps-mono { font-family: var(--font-mono); font-variant-ligatures: none; font-size: 11.5px; }

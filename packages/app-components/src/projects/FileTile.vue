@@ -13,18 +13,22 @@ const { t } = useI18n();
 const menuOpen = ref(false);
 const meta = computed(() => metaOf(props.item, (key, named, plural) => t(key, named, plural)));
 const under = computed(() => (props.item.parents?.length ? props.item.parents.join(' / ') : meta.value));
+const maker = computed(() => props.item.maker?.title);
+const label = computed(() =>
+  [props.item.name, under.value, maker.value && t('projectDetails.files.madeBy', { thread: maker.value })].filter(Boolean).join(', '));
 </script>
 
 <template>
   <div class="file-tile" :class="{ 'is-active': menuOpen }" :title="item.name">
     <FileThumb class="file-tile-thumb" :project-id="projectId" :item="item" />
-    <button type="button" class="dt-main" :aria-label="[item.name, under].filter(Boolean).join(', ')" @click="emit('open')">
+    <button type="button" class="dt-main" :aria-label="label" @click="emit('open')">
       <MiddleName :name="item.name" />
     </button>
-    <span class="file-tile-meta">
-      {{ under }}
+    <span class="file-tile-meta" :class="{ 'has-maker': maker }">
+      <span class="file-tile-under">{{ under }}</span>
+      <span v-if="maker" class="file-tile-maker" :title="maker">{{ maker }}</span>
       <template v-if="item.missing && item.top && !item.made">
-        · <button type="button" class="dt-more" @click="emit('locate')">{{ t('projectDetails.files.locate') }}</button>
+        <span> · </span><button type="button" class="dt-more" @click="emit('locate')">{{ t('projectDetails.files.locate') }}</button>
       </template>
     </span>
     <span v-if="menu.length > 0" class="file-tile-acts">
@@ -44,7 +48,7 @@ const under = computed(() => (props.item.parents?.length ? props.item.parents.jo
 .file-tile {
   position: relative;
   min-width: 0;
-  padding-bottom: 12px;
+  padding-bottom: var(--tile-gap, 12px);
   border-radius: var(--radius-md);
   font-size: var(--text-sm);
   line-height: 18px;
@@ -61,6 +65,9 @@ const under = computed(() => (props.item.parents?.length ? props.item.parents.jo
   line-height: 16px;
   color: var(--color-text-muted);
 }
+.file-tile-maker { display: none; }
+.file-tile:is(:hover, :focus-within, .is-active) .has-maker > .file-tile-under { display: none; }
+.file-tile:is(:hover, :focus-within, .is-active) .file-tile-maker { display: inline; }
 .file-tile-meta .dt-more { font-size: var(--text-xs); }
 .file-tile-acts {
   position: absolute;
@@ -77,5 +84,7 @@ const under = computed(() => (props.item.parents?.length ? props.item.parents.jo
 .file-tile:is(:hover, :focus-within, .is-active) .file-tile-acts { opacity: 1; pointer-events: auto; }
 @media (hover: none) {
   .file-tile .file-tile-acts { opacity: 1; pointer-events: auto; }
+  .file-tile .has-maker > .file-tile-under { display: none; }
+  .file-tile .file-tile-maker { display: inline; }
 }
 </style>

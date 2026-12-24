@@ -50,6 +50,7 @@ import {
 import {
   PROJECT_MEMORY_INDEX_FILE,
   PROJECT_META_VERSION,
+  type ProjectActivity,
   type ProjectChangeArea,
   type ProjectChangedEvent,
   type ProjectContentFingerprint,
@@ -871,6 +872,10 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
 
   async threadCounts(projectId: string): Promise<ProjectThreadCounts> {
     return this.threadsReader.counts((await this.requireMeta(projectId)).coordinatorSessionId);
+  }
+
+  async activity(projectId: string): Promise<ProjectActivity> {
+    return this.threadsReader.activity((await this.requireMeta(projectId)).coordinatorSessionId);
   }
 
   async usageLimitResetsAt(projectId: string): Promise<number | undefined> {

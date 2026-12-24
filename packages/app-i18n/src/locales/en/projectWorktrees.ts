@@ -26,9 +26,6 @@ export default {
     many: 'They work at the same time and see each other’s changes: {names}.',
   },
   off: {
-    not_a_repo: 'Worktrees need a Git repository',
-    not_a_repoText: 'This folder isn’t one, so every thread works in the main folder.',
-    not_a_repoButton: 'Create a repository',
     no_commits: 'Worktrees start after the first commit',
     no_commitsText: 'Until then, every thread works in the main folder.',
     nested_in_repo: 'The project folder is inside a repository',
@@ -104,8 +101,6 @@ export default {
     freeUp: 'Free up space',
     search: 'Search {n} worktrees',
     searchLabel: 'Search worktrees',
-    noMatch: 'No worktrees match “{q}”',
-    empty: 'No worktrees yet. They appear here when threads start.',
     showAll: 'Show all {n}',
     more: 'More',
     attention: 'Waiting on you',

@@ -1,19 +1,22 @@
 <script setup lang="ts">
 import { nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Textarea } from '@moonshot-ai/app-ui';
+import { Button, Icon, IconButton, Textarea } from '@moonshot-ai/app-ui';
 import { projectsStore } from '@moonshot-ai/app-client/stores';
 import ConflictChoice from './ConflictChoice.vue';
+import DetailsSection from './DetailsSection.vue';
+import ProjectEmpty from './empty/ProjectEmpty.vue';
 import { reportFailure } from './reportFailure';
 import { useSharedText } from './useSharedText';
 
-const props = defineProps<{ projectId: string; instructions: string }>();
+const props = defineProps<{ projectId: string; instructions: string; folded?: boolean }>();
+const emit = defineEmits<{ toggle: [] }>();
 
 const { t } = useI18n();
 const store = projectsStore();
 const editing = ref(false);
 const area = ref<InstanceType<typeof Textarea> | null>(null);
-const editButton = ref<HTMLButtonElement | null>(null);
+const root = ref<InstanceType<typeof DetailsSection> | null>(null);
 
 const { text, dirty, theirs, undecided, saving, failure, input, discard, keepMine, save } = useSharedText({
   target: () => props.projectId,
@@ -37,6 +40,7 @@ watch(
 
 async function edit(): Promise<void> {
   editing.value = true;
+  if (props.folded) emit('toggle');
   await nextTick();
   area.value?.el?.focus();
 }
@@ -46,7 +50,7 @@ async function close(): Promise<void> {
   discard();
   editing.value = false;
   await nextTick();
-  editButton.value?.focus();
+  (root.value?.$el as HTMLElement | undefined)?.querySelector<HTMLElement>('[data-edit], .project-empty-action')?.focus();
 }
 
 async function submit(): Promise<void> {
@@ -63,13 +67,19 @@ function onEscape(event: KeyboardEvent): void {
 </script>
 
 <template>
-  <section class="dt-section">
-    <div class="dt-head">
-      <h3 class="dt-title">{{ t('projectDetails.instructions.title') }}</h3>
-      <button v-if="!editing" ref="editButton" type="button" class="dt-quiet" @click="edit">
-        {{ instructions ? t('projectDetails.instructions.edit') : t('projectDetails.instructions.add') }}
-      </button>
-    </div>
+  <DetailsSection ref="root" :title="t('projectDetails.instructions.title')" :folded="folded" @toggle="emit('toggle')">
+    <template v-if="instructions && !editing" #add>
+      <IconButton
+        class="dt-icon"
+        size="sm"
+        data-edit
+        :label="t('projectDetails.instructions.edit')"
+        :title="t('projectDetails.instructions.edit')"
+        @click="edit"
+      >
+        <Icon name="pencil" size="sm" />
+      </IconButton>
+    </template>
     <template v-if="editing">
       <Textarea
         ref="area"
@@ -92,7 +102,8 @@ function onEscape(event: KeyboardEvent): void {
     <div v-else-if="instructions" class="ins-text">
       <p v-for="(line, index) in instructions.split('\n')" :key="index">{{ line }}</p>
     </div>
-  </section>
+    <ProjectEmpty v-else kind="instructions" @act="edit" />
+  </DetailsSection>
 </template>
 
 <style scoped src="./details-common.css"></style>

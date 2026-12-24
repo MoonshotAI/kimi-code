@@ -50,6 +50,7 @@ import { armProjectWelcomeReveal } from '../composables/useProjectWelcomeReveal'
 import { createKeyedRefetch } from '../lib/keyedRefetch';
 import { movedQueue } from '../lib/queueOrder';
 import { clientPinia } from './pinia';
+import { projectNewsStore, type ProjectThreadFinish } from './projectNews';
 
 const LIST = 'list';
 const LIST_AREAS: readonly AppProjectChangeArea[] = ['created', 'meta', 'files', 'threads'];
@@ -69,9 +70,16 @@ export interface SidebarProject {
   icon?: AppProjectIconId;
   color?: AppProjectColor;
   waiting: number;
-  interrupted: number;
+  finished: number;
+  createdAt: string;
+  lastActivityAt: string;
   archived: boolean;
   coordinatorSessionId?: string;
+}
+
+interface ProjectActivity {
+  lastActivityAt?: string;
+  recentFinishes?: ProjectThreadFinish[];
 }
 
 interface LoadOptions {
@@ -137,13 +145,14 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
   );
 
   const sidebarProjects = computed<SidebarProject[]>(() =>
-    projects.value.map((project) => ({
+    projects.value.map((project: AppProjectSummary & ProjectActivity) => ({
       id: project.id,
       name: project.name,
       icon: project.icon,
       color: project.color,
-      waiting: project.threadCounts?.waitingOnYou ?? 0,
-      interrupted: project.threadCounts?.interrupted ?? 0,
+      ...projectNewsStore().projectNews(project),
+      createdAt: project.createdAt,
+      lastActivityAt: project.lastActivityAt ?? project.updatedAt,
       archived: project.archivedAt !== undefined,
       coordinatorSessionId: project.coordinatorSessionId,
     })),

@@ -4,7 +4,7 @@ import { onPanelContextDestroyed } from '../panel/panelPersistence';
 
 export type ProjectDetailsPath =
   | { section: 'files'; fileId?: string; path?: string }
-  | { section: 'files-all' };
+  | { section: 'files-all'; kind?: 'made' };
 
 export interface ProjectPaneState {
   view: 'threads' | 'details';
@@ -55,7 +55,7 @@ function textOf(value: unknown): string | undefined {
 
 function detailsPathOf(value: unknown): ProjectDetailsPath | undefined {
   if (!isRecord(value)) return undefined;
-  if (value['section'] === 'files-all') return { section: 'files-all' };
+  if (value['section'] === 'files-all') return { section: 'files-all', ...(value['kind'] === 'made' ? { kind: 'made' } : {}) };
   if (value['section'] !== 'files') return undefined;
   return { section: 'files', fileId: textOf(value['fileId']), path: textOf(value['path']) };
 }

@@ -97,6 +97,7 @@ import type {
   putProjectRoleResponseSchema,
   projectFolderEntrySchema,
   listProjectFileEntriesResponseSchema,
+  listProjectToolsResponseSchema,
   searchProjectFilesResponseSchema,
   projectUsageSchema,
   continueSessionThreadsResponseSchema,
@@ -579,6 +580,7 @@ export type WireCheckProjectPathAccessResponse = z.infer<typeof checkProjectPath
 export type WireRoleFieldChange = z.infer<typeof roleFieldChangeSchema>;
 export type WirePutProjectRoleResponse = z.infer<typeof putProjectRoleResponseSchema>;
 export type WireProjectFolderEntry = z.infer<typeof projectFolderEntrySchema>;
+export type WireListProjectToolsResponse = z.infer<typeof listProjectToolsResponseSchema>;
 export type WireListProjectFileEntriesResponse = z.infer<typeof listProjectFileEntriesResponseSchema>;
 export type WireSearchProjectFilesResponse = z.infer<typeof searchProjectFilesResponseSchema>;
 export type WireProjectUsage = z.infer<typeof projectUsageSchema>;
