@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { spawn as nodeSpawn, spawnSync, type ChildProcess, type SpawnOptions, type SpawnSyncOptions } from 'node:child_process';
+import { spawn as nodeSpawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import { mkdir, open, stat } from 'node:fs/promises';
 import { dirname, isAbsolute } from 'node:path';
 import { Readable, type Writable } from 'node:stream';
@@ -7,7 +7,13 @@ import { Readable, type Writable } from 'node:stream';
 import spawn from 'cross-spawn';
 
 import { BufferedReadable } from '#/_base/execEnv/bufferedReadable';
-import { windowsSystemProgram } from '#/environment/programPath';
+import {
+  killProcessTree,
+  killProcessTreeSync,
+  SHELL_ID_ENV,
+  signalLeftoverGroup,
+} from '#/os/backends/node-local/processTree';
+import type { ProcessTree, WindowsShell } from '#/os/interface/processTree';
 
 import {
   HostProcessError,
@@ -18,97 +24,8 @@ import {
 } from '#/os/interface/hostProcess';
 
 const isWindows: boolean = process.platform === 'win32';
-const TASKKILL_TIMEOUT_MS = 5_000;
 const WINDOWS_BINARY_EXTENSION = /\.(?:com|exe)$/i;
 const WINDOWS_POSIX_SHELL = /(?:^|[\\/])(?:ba)?sh(?:\.exe)?$/i;
-
-const SHELL_ID_ENV = 'KIMI_CODE_SHELL_ID';
-
-// `taskkill /T` alone cannot stop a Git Bash command. It ends the running program before the shell,
-// which then starts the next part of the command, and it misses the MSYS programs the shell started:
-// their Windows parent is already gone. So the MSYS processes carrying the shell's id are ended from
-// the top down, each shell confirmed gone before its children. Prints the Windows ids it ended.
-const STOP_SHELL_SCRIPT = `
-taskkill=$SYSTEMROOT/System32/taskkill.exe
-ended=
-for pass in 1 2 3 4 5; do
-  members= parents=
-  for dir in /proc/[0-9]*; do
-    while IFS= read -r -d '' entry; do
-      [ "$entry" = "$1" ] || continue
-      pid=\${dir#/proc/} parent=
-      read -r parent < "$dir/ppid"
-      read -r winpid < "$dir/winpid" && echo "$winpid"
-      members="$members $pid" parents="$parents $parent"
-      eval "parent_$pid=\\$parent"
-      break
-    done < "$dir/environ"
-  done
-  [ -n "$members" ] || break
-  ended=1 level= leaves= trees=
-  for pid in $members; do
-    eval "parent=\\$parent_$pid"
-    case "$members " in *" $parent "*) ;; *) level="$level $pid" ;; esac
-  done
-  while [ -n "$level" ]; do
-    shells= next=
-    for pid in $level; do
-      case "$parents " in *" $pid "*) shells="$shells $pid" ;; *) leaves="$leaves $pid" ;; esac
-    done
-    for pid in $members; do
-      eval "parent=\\$parent_$pid"
-      case "$level " in *" $parent "*) next="$next $pid" ;; esac
-    done
-    if [ -n "$shells" ]; then
-      kill -KILL $shells
-      limit=$((SECONDS + 3))
-      while kill -0 $shells && [ $SECONDS -lt $limit ]; do :; done
-    fi
-    level=$next
-  done
-  for pid in $leaves; do
-    winpid=
-    read -r winpid < "/proc/$pid/winpid" && trees="$trees /PID $winpid"
-  done
-  [ -z "$trees" ] || "$taskkill" /T /F $trees
-  [ -z "$leaves" ] || kill -KILL $leaves
-done
-[ -n "$ended" ] || exec "$taskkill" /T /F /PID "$2"
-exit 0`;
-
-interface WindowsShell {
-  readonly path: string;
-  readonly id: string;
-}
-
-function stopShellCommand(shell: WindowsShell, pid: number): { args: string[]; env: NodeJS.ProcessEnv } {
-  return {
-    args: ['-c', STOP_SHELL_SCRIPT, 'stop', `${SHELL_ID_ENV}=${shell.id}`, String(pid)],
-    // Keep MSYS from rewriting `/T` into a path, and the user's startup file from running.
-    env: { ...process.env, MSYS2_ARG_CONV_EXCL: '*', MSYS_NO_PATHCONV: '1', BASH_ENV: '' },
-  };
-}
-
-// MSYS creates a forked child suspended and resumes it from the parent. A child that
-// was not visible yet when its parent ended stays suspended for good.
-function orphanSweepArgs(killedPids: readonly number[], startedAtMs: number): string[] {
-  const script = [
-    `$killed = @(${killedPids.join(',')})`,
-    `$since = [DateTimeOffset]::FromUnixTimeMilliseconds(${startedAtMs}).LocalDateTime`,
-    '$all = Get-CimInstance Win32_Process',
-    '$live = @($all | ForEach-Object { $_.ProcessId })',
-    '$all | Where-Object { $killed -contains $_.ParentProcessId -and $live -notcontains $_.ParentProcessId -and $_.CreationDate -ge $since } | ForEach-Object { taskkill /T /F /PID $_.ProcessId }',
-  ].join('; ');
-  return ['-NoProfile', '-NonInteractive', '-Command', script];
-}
-
-function killedPidsFrom(output: string, rootPid: number): number[] {
-  const pids = new Set((output.match(/\d+/g) ?? []).map(Number));
-  // The root's parent is this process, and its other children must survive.
-  pids.delete(process.pid);
-  pids.add(rootPid);
-  return [...pids];
-}
 
 function usesCrossSpawn(command: string, options: HostProcessOptions): boolean {
   if (!isWindows || options.shell !== undefined) return false;
@@ -204,50 +121,6 @@ function spawnFailedError(
   );
 }
 
-async function runBounded(
-  command: string,
-  args: readonly string[],
-  onOutput?: (chunk: string) => void,
-  env?: NodeJS.ProcessEnv,
-): Promise<number | null> {
-  const child = nodeSpawn(command, args, {
-    stdio: onOutput === undefined ? 'ignore' : ['ignore', 'pipe', 'ignore'],
-    windowsHide: true,
-    env,
-  });
-  if (onOutput !== undefined) child.stdout?.on('data', (data: Buffer) => onOutput(data.toString()));
-  let timeout: ReturnType<typeof setTimeout> | undefined;
-  const exitCode = await Promise.race([
-    new Promise<number | null>((resolve) => {
-      child.once('error', () => {
-        resolve(null);
-      });
-      child.once('close', resolve);
-    }),
-    new Promise<undefined>((resolve) => {
-      timeout = setTimeout(() => {
-        resolve(undefined);
-      }, TASKKILL_TIMEOUT_MS);
-      timeout.unref?.();
-    }),
-  ]);
-  clearTimeout(timeout);
-  if (exitCode !== undefined) return exitCode;
-  child.stdout?.destroy();
-  child.unref();
-  child.kill();
-  return null;
-}
-
-function signalReaches(pid: number, signal: NodeJS.Signals | 0): boolean {
-  try {
-    process.kill(pid, signal);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
-  }
-}
-
 class HostProcess implements IHostProcess {
   declare readonly _serviceBrand: undefined;
 
@@ -256,18 +129,18 @@ class HostProcess implements IHostProcess {
   readonly stderr: Readable;
   readonly pid: number;
   readonly outputFile: string | undefined;
+  readonly processTree: ProcessTree | undefined;
 
   private readonly _child: ChildProcess;
   private _exitCode: number | null = null;
   private readonly _exitPromise: Promise<number>;
   private _disposed = false;
-  private readonly _startedAtMs = Date.now() - 1_000;
 
   constructor(
     child: ChildProcess,
     mergeStderr: boolean,
     outputFile?: string,
-    private readonly _shell?: WindowsShell,
+    shell?: WindowsShell,
   ) {
     if (child.stdin === null || (outputFile === undefined && child.stdout === null)) {
       throw new HostProcessError(
@@ -292,6 +165,9 @@ class HostProcess implements IHostProcess {
         : new BufferedReadable(child.stderr);
     this.pid = child.pid ?? -1;
     this.outputFile = outputFile;
+    this.processTree = this.pid <= 0
+      ? undefined
+      : { pid: this.pid, parentPid: process.pid, startedAtMs: Date.now() - 1_000, ...(shell === undefined ? {} : { shell }) };
 
     this._exitPromise = new Promise<number>((resolve, reject) => {
       child.on('exit', (code: number | null) => {
@@ -318,21 +194,7 @@ class HostProcess implements IHostProcess {
     }
 
     if (isWindows) {
-      if (this._exitCode !== null) return;
-      const taskkillArgs = ['/T', '/F', '/PID', String(this.pid)];
-      if (this._shell === undefined) {
-        await runBounded(windowsSystemProgram('taskkill.exe'), taskkillArgs);
-        return;
-      }
-      let output = '';
-      const onOutput = (chunk: string): void => {
-        output += chunk;
-      };
-      const { args, env } = stopShellCommand(this._shell, this.pid);
-      if ((await runBounded(this._shell.path, args, onOutput, env)) !== 0) {
-        await runBounded(windowsSystemProgram('taskkill.exe'), taskkillArgs, onOutput);
-      }
-      await runBounded(windowsSystemProgram('WindowsPowerShell', 'v1.0', 'powershell.exe'), orphanSweepArgs(killedPidsFrom(output, this.pid), this._startedAtMs));
+      if (this._exitCode === null && this.processTree !== undefined) await killProcessTree(this.processTree);
       return;
     }
 
@@ -360,33 +222,8 @@ class HostProcess implements IHostProcess {
   }
 
   forceKillSync(): void {
-    if (this.pid <= 0 || this._exitCode !== null) return;
-    if (isWindows) {
-      const taskkillArgs = ['/T', '/F', '/PID', String(this.pid)];
-      const options: SpawnSyncOptions = { windowsHide: true, timeout: TASKKILL_TIMEOUT_MS };
-      if (this._shell === undefined) {
-        spawnSync(windowsSystemProgram('taskkill.exe'), taskkillArgs, { ...options, stdio: 'ignore' });
-        return;
-      }
-      const captured: SpawnSyncOptions = { ...options, stdio: ['ignore', 'pipe', 'ignore'] };
-      const { args, env } = stopShellCommand(this._shell, this.pid);
-      const stopped = spawnSync(this._shell.path, args, { ...captured, env });
-      let output = String(stopped.stdout ?? '');
-      if (stopped.status !== 0) output += String(spawnSync(windowsSystemProgram('taskkill.exe'), taskkillArgs, captured).stdout ?? '');
-      spawnSync(windowsSystemProgram('WindowsPowerShell', 'v1.0', 'powershell.exe'), orphanSweepArgs(killedPidsFrom(output, this.pid), this._startedAtMs), {
-        ...options,
-        stdio: 'ignore',
-      });
-      return;
-    }
-    try {
-      process.kill(-this.pid, 'SIGKILL');
-    } catch {
-      try {
-        this._child.kill('SIGKILL');
-      } catch {
-      }
-    }
+    if (this.processTree === undefined || this._exitCode !== null) return;
+    killProcessTreeSync(this.processTree);
   }
 
   isProcessGroupAlive(): boolean {
@@ -402,10 +239,7 @@ class HostProcess implements IHostProcess {
 
   signalLeftovers(signal: NodeJS.Signals | 0): boolean {
     if (isWindows || this.pid <= 0 || this._exitCode === null) return false;
-    // The system never reuses a pid while a group of that id has members, so a running
-    // process with this pid means the group is gone and the id belongs to someone else.
-    if (signalReaches(this.pid, 0)) return false;
-    return signalReaches(-this.pid, signal);
+    return signalLeftoverGroup(this.pid, signal);
   }
 
   unref(): void {

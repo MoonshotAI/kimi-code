@@ -1,7 +1,4 @@
 import { createServerLogger } from '@moonshot-ai/kap-server';
-import { app } from 'electron';
-
-import { createRendererLogWriter, type RendererLogWriter } from '../diagnostics/renderer-log';
 
 const PINO_WARN = 40;
 const PINO_ERROR = 50;
@@ -37,8 +34,10 @@ export function serverLogPayload(chunk: string): ServerLogPayload | null {
   return payload;
 }
 
+export type ServerLogForward = (payload: ServerLogPayload) => void;
+
 export function createServerLogStream(
-  forward: RendererLogWriter = createRendererLogWriter(undefined, undefined, 'server'),
+  forward: ServerLogForward,
   mirror?: (chunk: string) => void,
 ): { write(chunk: string): void } {
   return {
@@ -58,10 +57,9 @@ function mirrorToStdout(chunk: string): void {
   }
 }
 
-export function createDesktopServerLogger(): ReturnType<typeof createServerLogger> {
-  const packaged = app.isPackaged;
+export function createEngineServerLogger(packaged: boolean, forward: ServerLogForward): ReturnType<typeof createServerLogger> {
   return createServerLogger({
     level: packaged ? 'warn' : 'info',
-    stream: createServerLogStream(undefined, packaged ? undefined : mirrorToStdout),
+    stream: createServerLogStream(forward, packaged ? undefined : mirrorToStdout),
   });
 }

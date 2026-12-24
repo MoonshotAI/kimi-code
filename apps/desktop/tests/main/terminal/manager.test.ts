@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { resolveWindowsBashEnv } from '../../../src/main/server/windows-bash-runtime';
+import { resolveWindowsBashEnv } from '../../../src/engine/windows-bash-runtime';
 import {
   createTerminalManager,
   defaultShellEnv,
@@ -138,6 +138,8 @@ describe('createTerminalManager', () => {
       const { deps, spawns } = makeDeps({ platform: 'win32', env, pathExists: path => path === shell });
       const terminal = createTerminalManager(deps);
       const runtime = await resolveWindowsBashEnv({
+        packaged: false, version: 'test', appPath: 'D:\\App', resourcesPath: 'D:\\App\\resources', userDataPath: 'D:\\App\\user-data', singleInstance: true,
+      }, {
         platform: 'win32', runtimeRoot: 'D:\\App\\windows-bash', env, fileExists: path => path.startsWith('D:\\App\\windows-bash\\'),
       });
       expect(runtime?.['Path']).toBe(`D:\\App\\windows-bash\\usr\\bin;${original.Path}`);
