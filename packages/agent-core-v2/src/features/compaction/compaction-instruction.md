@@ -3,6 +3,8 @@ model that will resume this task after the earlier conversation is cleared.
 
 --- This message is a direct task, not part of the above conversation ---
 
+CRITICAL: Respond with TEXT ONLY wrapped in <summary>...</summary> tags. Do NOT call any tools — tool calls are disabled during compaction and will be rejected. Even if the last message above is an unanswered user question or an unfinished step, do NOT answer or execute it; your only job right now is to summarize the conversation state.
+
 Do not impose rigid section headings; let the shape follow the task. Write it
 in the same language the conversation has been using — do not switch to English
 just because these instructions happen to be in English.
@@ -68,7 +70,6 @@ sentence or two — do not pad it out. Include the critical data, identifiers, a
 references needed to continue, and omit anything that does not change the next
 move.
 
-Respond with text only. Do not call any tools — you already have everything you
-need in the conversation history.
+Wrap your entire handoff summary inside <summary>...</summary> tags and output nothing outside those tags. Respond with text only — do NOT call any tools; you already have everything you need in the conversation history.
 
 ${custom_instruction_block}

@@ -9,7 +9,13 @@ import { contextFromHistoryEntry, historyFromContextPreservingToolNotes } from '
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import type { LLMRequestTrace } from '#/agent/loop/requestObservation';
-import { llmErrorName, llmErrorRequestId, type LlmErrorMessage, type LlmOutcome } from '@moonshot-ai/core/llm/response';
+import {
+  llmErrorName,
+  llmErrorRequestId,
+  type FinishInfo,
+  type LlmErrorMessage,
+  type LlmOutcome,
+} from '@moonshot-ai/core/llm/response';
 import type { LlmResponseValidator } from '@moonshot-ai/core/llm/policy/policy';
 import type { LlmRecovery } from '@moonshot-ai/core/llm/policy/recovery';
 import { onAbort } from '@moonshot-ai/core/utils/abort';
@@ -36,7 +42,14 @@ import {
   isLlmErrorMessage,
   isRetryableGenerateError,
 } from '#/features/providerCatalog/catalog/errors';
-import { createToolMessage, createUserMessage, type Message, type ToolMessage } from '@moonshot-ai/core/llm/message';
+import {
+  createToolMessage,
+  createUserMessage,
+  isVacuousContentPart,
+  type AssistantMessage,
+  type Message,
+  type ToolMessage,
+} from '@moonshot-ai/core/llm/message';
 import { grandTotal, inputTotal, usageSourceOf, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { IEventBus } from '#/app/event/eventBus';
 import type { CompactionFailedEvent, CompactionFinishedEvent } from '#/app/telemetry/events';
@@ -84,6 +97,12 @@ const OVERFLOW_CONTEXT_SAFETY_RATIO = 0.85;
 const OVERFLOW_STATUS_RECOVERY_RATIO = 0.5;
 const MAX_COMPACTION_OVERFLOW_SHRINK_ATTEMPTS = 3;
 const COMPACTION_OVERFLOW_SHRINK_RATIOS = [0.7, 0.5, 0.35] as const;
+const MAX_COMPACTION_SUMMARY_CORRECTIONS = 1;
+const MAX_SUMMARY_WRAPPER_OVERHEAD_CHARS = 32;
+const COMPACTION_TOOL_CALL_REJECTION_TEXT =
+  '<system>ERROR: Tool execution is disabled during context compaction.</system>\nDo NOT call any tools. Every message before the compaction prompt is historical conversation to summarize — do NOT answer or execute it. Output ONLY the complete handoff summary wrapped in <summary>...</summary> tags.';
+const COMPACTION_INVALID_SUMMARY_RETRY_TEXT =
+  'Your previous reply did not contain a valid <summary>...</summary> block. Every message before the compaction prompt is historical conversation to summarize — do NOT answer or execute it, and do NOT call any tools. Output ONLY the complete handoff summary wrapped in <summary>...</summary> tags.';
 
 type CompactionTelemetryProperties = Pick<
   CompactionFinishedEvent,
@@ -125,6 +144,13 @@ class CompactionTruncatedError extends Error {
   constructor() {
     super('Compaction response was truncated before producing a complete summary.');
     this.name = 'CompactionTruncatedError';
+  }
+}
+
+class CompactionInvalidSummaryError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'CompactionInvalidSummaryError';
   }
 }
 
@@ -1033,22 +1059,40 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
         retryable: false,
       };
       const rejections = new WeakSet<LlmErrorMessage>();
+      const invalidResponses = new WeakMap<
+        LlmErrorMessage,
+        {
+          readonly message: AssistantMessage;
+          readonly reason: 'tool_calls' | 'malformed_summary';
+        }
+      >();
+      let correctionCount = 0;
       const validate: LlmResponseValidator = ({ message, finish }) => {
         if (finish?.finishReason === 'truncated') return truncation;
-        const text = message.content
-          .flatMap((part) => (part.type === 'text' ? [part.text] : []))
-          .join('')
-          .trim();
-        if (text.length > 0) return undefined;
-        const empty: LlmErrorMessage = {
-          kind: 'empty_response',
-          message: 'The compaction response did not contain a non-empty summary.',
-          finishReason: null,
-          rawFinishReason: null,
-          retryable: true,
+        const parsed = parseCompactionSummary(message, finish);
+        if (parsed.ok) return undefined;
+        if (parsed.reason === 'empty') {
+          const empty: LlmErrorMessage = {
+            kind: 'empty_response',
+            message: 'The compaction response did not contain a non-empty summary.',
+            finishReason: null,
+            rawFinishReason: null,
+            retryable: true,
+          };
+          rejections.add(empty);
+          return empty;
+        }
+        const invalid: LlmErrorMessage = {
+          kind: 'provider',
+          name: 'CompactionInvalidSummaryError',
+          message:
+            parsed.reason === 'tool_calls'
+              ? 'Compaction response attempted to call tools instead of producing a summary.'
+              : 'Compaction response did not contain a valid <summary>...</summary> block.',
+          retryable: false,
         };
-        rejections.add(empty);
-        return empty;
+        invalidResponses.set(invalid, { message, reason: parsed.reason });
+        return invalid;
       };
       const recovery: LlmRecovery = {
         propose: (ctx) => {
@@ -1080,6 +1124,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
             shrinkCount += 1;
             attemptsUsed += 1;
             retryCount = 0;
+            correctionCount = 0;
             summaryRequest = measureSummaryRequest(historyForModel);
             const next = summaryRequest;
             const nextDroppedCount = droppedCount;
@@ -1092,6 +1137,57 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
                 attributes: {
                   ...request.attributes,
                   logFields: { ...request.attributes?.logFields, droppedCount: nextDroppedCount },
+                },
+              }),
+            };
+          }
+          const invalidResponse = invalidResponses.get(error);
+          if (invalidResponse !== undefined) {
+            if (
+              correctionCount >= MAX_COMPACTION_SUMMARY_CORRECTIONS ||
+              attemptsUsed >= maxAttempts
+            ) {
+              return undefined;
+            }
+            const followUpMessages = buildCompactionCorrectionMessages(
+              invalidResponse.message,
+              invalidResponse.reason,
+            );
+            const followUpTokens = this.tokenCounting.estimateMessages(followUpMessages);
+            const nextEstimatedTokens = summaryRequest.estimatedTokens + followUpTokens;
+            const nextUsedTokens =
+              summaryRequest.usedTokens === undefined
+                ? undefined
+                : summaryRequest.usedTokens + followUpTokens;
+            const nextSqueezedByWindow =
+              maxContextTokens > 0 &&
+              nextUsedTokens !== undefined &&
+              compactionMaxOutputSize !== undefined &&
+              maxContextTokens - nextUsedTokens < compactionMaxOutputSize;
+            summaryRequest = {
+              messages: [...summaryRequest.messages, ...followUpMessages],
+              estimatedTokens: nextEstimatedTokens,
+              usedTokens: nextUsedTokens,
+              squeezedByWindow: nextSqueezedByWindow,
+            };
+            correctionCount += 1;
+            attemptsUsed += 1;
+            retryCount += 1;
+            return {
+              strategy: 'compaction',
+              action:
+                invalidResponse.reason === 'tool_calls'
+                  ? 'reject_tool_calls'
+                  : 'reject_invalid_summary',
+              rewrite: (request) => ({
+                ...request,
+                content: {
+                  ...request.content,
+                  messages: [...request.content.messages, ...followUpMessages],
+                  usedTokens:
+                    request.content.usedTokens === undefined
+                      ? nextUsedTokens
+                      : request.content.usedTokens + followUpTokens,
                 },
               }),
             };
@@ -1127,6 +1223,9 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
       active.trace = { requestId: outcome.requestId ?? active.trace?.requestId };
       if (outcome.type === 'failed') {
         if (outcome.error === truncation) throw new CompactionTruncatedError();
+        if (invalidResponses.has(outcome.error)) {
+          throw new CompactionInvalidSummaryError(outcome.error.message);
+        }
         throw errorFromLlmMessage(outcome.error, outcome.diagnostics);
       }
       if (outcome.type === 'aborted') {
@@ -1223,6 +1322,7 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
           source: data.source,
           tokens_before: result.tokensBefore,
           tokens_after: result.tokensAfter,
+          summary_chars: attempt.summary.length,
           duration_ms: Date.now() - startedAt,
           compacted_count: result.compactedCount,
           dropped_count: result.droppedCount,
@@ -1475,6 +1575,82 @@ function findRequestId(error: unknown): string | undefined {
   return findAPIStatusError(error)?.requestId ?? undefined;
 }
 
+type ParsedCompactionSummary =
+  | { readonly ok: true; readonly summary: string; readonly rawText: string }
+  | { readonly ok: false; readonly reason: 'empty' | 'tool_calls' | 'malformed_summary' };
+
+function parseCompactionSummary(
+  message: AssistantMessage,
+  finish: FinishInfo | undefined,
+): ParsedCompactionSummary {
+  if (message.toolCalls.length > 0 || finish?.finishReason === 'tool_calls') {
+    return { ok: false, reason: 'tool_calls' };
+  }
+  const rawText = message.content
+    .flatMap((part) => (part.type === 'text' ? [part.text] : []))
+    .join('')
+    .trim();
+  if (rawText.length === 0) {
+    return { ok: false, reason: 'empty' };
+  }
+  const leadingOpen = /^<summary>\s*/i.exec(rawText);
+  if (leadingOpen !== null) {
+    const lastClose = findLastClosingSummaryTag(rawText, leadingOpen[0].length);
+    if (lastClose < 0) return { ok: false, reason: 'malformed_summary' };
+    const summary = rawText.slice(leadingOpen[0].length, lastClose).trim();
+    if (summary.length === 0) return { ok: false, reason: 'malformed_summary' };
+    return { ok: true, summary, rawText };
+  }
+  const trailingClose = /<\/summary>$/i.exec(rawText);
+  if (trailingClose !== null) {
+    const lineOpen = /(?:^|\r?\n)[ \t]*<summary>\s*/i.exec(rawText);
+    if (lineOpen !== null && lineOpen.index + lineOpen[0].length <= trailingClose.index) {
+      const summary = rawText
+        .slice(lineOpen.index + lineOpen[0].length, trailingClose.index)
+        .trim();
+      if (summary.length === 0) return { ok: false, reason: 'malformed_summary' };
+      return { ok: true, summary, rawText };
+    }
+  }
+  const standaloneOpen = /\r?\n<summary>[ \t]*(?:\r?\n|$)/i.exec(rawText);
+  if (
+    standaloneOpen !== null &&
+    !isInsideMarkdownFence(rawText, standaloneOpen.index) &&
+    findLastClosingSummaryTag(rawText, standaloneOpen.index + standaloneOpen[0].length) < 0
+  ) {
+    return { ok: false, reason: 'malformed_summary' };
+  }
+  return { ok: true, summary: rawText, rawText };
+}
+
+function findLastClosingSummaryTag(text: string, fromIndex: number): number {
+  const index = text.toLowerCase().lastIndexOf('</summary>');
+  return index >= fromIndex ? index : -1;
+}
+
+function isInsideMarkdownFence(text: string, position: number): boolean {
+  const fences = text.slice(0, position).match(/^ {0,3}(?:```|~~~)/gm);
+  return fences !== null && fences.length % 2 === 1;
+}
+
+function buildCompactionCorrectionMessages(
+  message: AssistantMessage,
+  reason: 'tool_calls' | 'malformed_summary',
+): Message[] {
+  if (reason === 'tool_calls' && message.toolCalls.length > 0) {
+    return [
+      message,
+      ...message.toolCalls.map((call) =>
+        createToolMessage(call.id, COMPACTION_TOOL_CALL_REJECTION_TEXT, { isError: true }),
+      ),
+    ];
+  }
+  const hasAssistantContent = message.content.some((part) => !isVacuousContentPart(part));
+  return hasAssistantContent
+    ? [message, createUserMessage(COMPACTION_INVALID_SUMMARY_RETRY_TEXT)]
+    : [createUserMessage(COMPACTION_INVALID_SUMMARY_RETRY_TEXT)];
+}
+
 function collectSummary(
   outcome: Extract<LlmOutcome, { type: 'done' }>,
   thinkingEffort: ProfileModelContext['thinkingLevel'],
@@ -1482,13 +1658,15 @@ function collectSummary(
   const hasThinking =
     thinkingEffort !== 'off' ||
     outcome.message.content.some((part) => part.type === 'think');
-  const summary = outcome.message.content
-    .filter((part) => part.type === 'text')
-    .map((part) => part.text)
-    .join('')
-    .trim();
+  const parsed = parseCompactionSummary(outcome.message, outcome.finish);
+  const summary = parsed.ok ? parsed.summary : '';
+  const wrapperOverheadChars = parsed.ok ? parsed.rawText.length - parsed.summary.length : 0;
   const summaryOutputTokens =
-    !hasThinking && usageSourceOf(outcome.usage) === 'remote' ? outcome.usage.output : undefined;
+    !hasThinking &&
+    usageSourceOf(outcome.usage) === 'remote' &&
+    wrapperOverheadChars <= MAX_SUMMARY_WRAPPER_OVERHEAD_CHARS
+      ? outcome.usage.output
+      : undefined;
 
   return {
     summary,
