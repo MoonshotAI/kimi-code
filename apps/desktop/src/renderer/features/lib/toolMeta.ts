@@ -3,17 +3,15 @@ import {
   computerUseArgFields as computerUseArgFieldsBase,
   computerUseToolName,
   normalizeToolName,
-  toolChip as toolChipBase,
   toolLabel as toolLabelBase,
   toolSummary as toolSummaryBase,
   type ToolArgField,
-  type ToolChipInput,
 } from '../../core/lib';
 import type { Translator } from '../../core/contracts';
 import { iconSvg, type IconName } from '../../ui/icons/icons';
 
 export { normalizeToolName };
-export type { ToolArgField, ToolChipInput };
+export type { ToolArgField };
 
 export function toolLabel(t: Translator, name: string, arg?: string): string {
   return toolLabelBase(t, name, arg);
@@ -25,10 +23,6 @@ export function toolSummary(t: Translator, name: string, arg: string, full = fal
 
 export function computerUseArgFields(t: Translator, name: string, arg: string): ToolArgField[] {
   return computerUseArgFieldsBase(t, name, arg);
-}
-
-export function toolChip(t: Translator, tool: ToolChipInput): string {
-  return toolChipBase(t, tool);
 }
 
 const TOOL_GLYPH: Record<string, IconName> = {
