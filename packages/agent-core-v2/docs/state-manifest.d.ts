@@ -27,10 +27,9 @@
 // references become '(circular)', and class instances collapse to a '(ClassName)'
 // marker — the wire shape of an entry is the JSON projection of the type here.
 //
-// Index (App: 0 keys · Workspace: 8 keys · Session: 9 keys · Agent: 64 keys)
+// Index (App: 0 keys · Workspace: 7 keys · Session: 9 keys · Agent: 64 keys)
 //   App
 //   Workspace
-//     workspaceDirs.ephemeralDirs          src/project/projectDirs/projectDirsService.ts
 //     workspaceDirs.fileDirs               src/project/projectDirs/projectDirsService.ts
 //     workspaceDirs.primaryByWorkspace     src/project/projectDirs/projectDirsService.ts
 //     workspaceDirs.registryDirs           src/project/projectDirs/projectDirsService.ts
@@ -543,7 +542,6 @@ export interface WorkspaceStateSnapshot {
     getModelSkillListing: () => string;
   };
   // src/project/projectDirs/projectDirsService.ts
-  'workspaceDirs.ephemeralDirs': readonly string[];
   'workspaceDirs.fileDirs': readonly string[];
   'workspaceDirs.primaryByWorkspace': Readonly<Record<string, string>>;
   'workspaceDirs.registryDirs': readonly string[];
@@ -1013,6 +1011,7 @@ export interface SessionStateSnapshot {
     readonly cwd?: string;
     readonly environmentId?: string;
     readonly environmentCwd?: string;
+    readonly additionalDirs?: readonly string[];
     readonly forkedFrom?: string;
     readonly agents?: Readonly<Record<string, /* AgentMeta — packages/agent-core-v2/src/session/sessionMetadata/sessionMetadata.ts */ {
       readonly homedir?: string;

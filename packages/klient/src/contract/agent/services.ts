@@ -123,6 +123,8 @@ export const agentFullCompactionContract = {
     input: z.tuple([submitManualCompactionInputSchema.optional()]),
     output: submitManualCompactionAckSchema,
   },
+  cancel: { input: z.tuple([]), output: z.boolean() },
+  settled: { input: z.tuple([]), output: z.void() },
 } satisfies ServiceContract;
 
 export const agentTaskContract = {

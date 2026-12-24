@@ -185,17 +185,15 @@ export function tryHandleDanceCommand(host: SlashCommandHost, parsed: ParsedSlas
   if (parsed.name !== 'dance') return false;
   if (currentDanceController === undefined) return false;
 
-  const cmd = (text: string): string => currentTheme.boldFg('primary', text);
-
   const sub = parsed.args.trim().toLowerCase();
   if (sub === 'off') {
     currentDanceController.stop();
   } else if (sub === 'on') {
     currentDanceController.start({ hold: true });
-    host.showStatus(`Dancing — use ${cmd('/dance off')} to turn it off.`);
+    host.showStatus(['Dancing — use ', { command: '/dance off' }, ' to turn it off.']);
   } else {
     currentDanceController.start({ hold: false });
-    host.showStatus(`Use ${cmd('/dance on')} to keep the rainbow on.`);
+    host.showStatus(['Use ', { command: '/dance on' }, ' to keep the rainbow on.']);
   }
   return true;
 }

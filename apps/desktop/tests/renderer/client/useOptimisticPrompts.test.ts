@@ -164,7 +164,7 @@ describe('useOptimisticPrompts', () => {
     expect(optimisticIds()).toEqual(['p1', 'p3', 'p4', 'p5']);
   });
 
-  it('keeps only the prompts still waiting in a queue or for the agent to start', () => {
+  it('keeps only the prompts still waiting in a queue or for the agent to start, and accepted steers', () => {
     showTranscript([agentTurn('p1', 'ended')]);
     promptStore().setOptimisticMessages(SID, [
       bubble('p1'),
@@ -173,13 +173,14 @@ describe('useOptimisticPrompts', () => {
       bubble('p4', { 'kimiWeb.queued': true }),
       bubble('p5'),
       bubble('p6', { 'kimiWeb.agentRan': true }),
+      bubble('p7', { 'kimiWeb.steered': true, 'kimiWeb.steerPhase': 'accepted', 'kimiWeb.agentRan': true }),
     ]);
     queue('p2');
     const { keepQueuedOptimisticPrompts } = useOptimisticPrompts();
 
     keepQueuedOptimisticPrompts(SID);
 
-    expect(optimisticIds()).toEqual(['p2', 'p4', 'p5']);
+    expect(optimisticIds()).toEqual(['p2', 'p4', 'p5', 'p7']);
   });
 
   it('aborts the running turn opener, otherwise the latest unqueued pending prompt', () => {

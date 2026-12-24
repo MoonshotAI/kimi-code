@@ -14,8 +14,8 @@ import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
 import { warningsStore } from '../../../src/renderer/client/stores/warnings';
 import { useFlatSessions } from '../../../src/renderer/client/composables/useFlatSessions';
 import { useWorkspaceFiles } from '../../../src/renderer/client/composables/useWorkspaceFiles';
-import { useWorkspaceActions } from '../../../src/renderer/client/composables/useWorkspaceActions';
-import { useWorkspaceLifecycle } from '../../../src/renderer/client/composables/useWorkspaceLifecycle';
+import { createWorkspaceActions } from '../../../src/renderer/client/composables/useWorkspaceActions';
+import { createWorkspaceLifecycle } from '../../../src/renderer/client/composables/useWorkspaceLifecycle';
 import { useWorkspaceViews } from '../../../src/renderer/client/composables/useWorkspaceViews';
 import { createWorkspaceNavigationStub } from '../../../src/renderer/client/testing/workspaceNavigation';
 
@@ -540,12 +540,12 @@ describe('session directories after a project moves', () => {
   const listDirectory = vi.fn();
   const getGitStatus = vi.fn();
   const setWorkspacePrimary = vi.fn();
-  const { setWorkspacePrimary: promoteWorkspacePrimary } = useWorkspaceActions({
+  const { setWorkspacePrimary: promoteWorkspacePrimary } = createWorkspaceActions({
     t: (key) => key,
     refreshWorkspaceSkills: vi.fn(),
     navigation: createWorkspaceNavigationStub(),
   });
-  const { applyWorkspaceEvent } = useWorkspaceLifecycle(createWorkspaceNavigationStub());
+  const { applyWorkspaceEvent } = createWorkspaceLifecycle(createWorkspaceNavigationStub());
   const { activePanelRoots } = useWorkspaceViews();
   let stopObserving: (() => void) | undefined;
 
@@ -677,34 +677,35 @@ describe('facade bridge (rawState accessors → sessionList store)', () => {
     vi.resetModules();
     const { initClientApi: initFreshClientApi } = await import('../../../src/renderer/client/client/api');
     initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
-    const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+    const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
     startKimiClient();
     const { sessionListStore: freshSessionListStore } = await import('../../../src/renderer/client/stores/sessionList');
-    const client = useKimiWebClient();
+    const stores = await import('../../../src/renderer/client/stores');
+    const hooks = await import('../../../src/renderer/client/composables');
 
-    expect(client.flatSessionsHasMore.value).toBe(true);
-    expect(client.flatSessionsLoadingMore.value).toBe(false);
+    expect(hooks.useSidebarSessionLists().flatSessionsHasMore.value).toBe(true);
+    expect(stores.sessionListStore().flatSessionsLoadingMore).toBe(false);
 
     freshSessionListStore().flatSessionsHasMore = false;
     freshSessionListStore().flatSessionsLoadingMore = true;
 
-    expect(client.flatSessionsHasMore.value).toBe(false);
-    expect(client.flatSessionsLoadingMore.value).toBe(true);
+    expect(hooks.useSidebarSessionLists().flatSessionsHasMore.value).toBe(false);
+    expect(stores.sessionListStore().flatSessionsLoadingMore).toBe(true);
   });
 
   it('facade renameSession writes doneSessions through to the store (write direction)', async () => {
     vi.resetModules();
     const { initClientApi: initFreshClientApi } = await import('../../../src/renderer/client/client/api');
     initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
-    const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+    const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
     startKimiClient();
     const { sessionListStore: freshSessionListStore } = await import('../../../src/renderer/client/stores/sessionList');
-    const client = useKimiWebClient();
+    const stores = await import('../../../src/renderer/client/stores');
 
     clientApiMock.updateSession = vi.fn().mockResolvedValue({});
     freshSessionListStore().doneSessions = [makeSession('a', '2026-01-01T00:00:00.000Z')];
 
-    await client.renameSession('a', 'new title');
+    await stores.sessionListStore().renameSession('a', 'new title');
     expect(freshSessionListStore().doneSessions[0]!.title).toBe('new title');
   });
 });

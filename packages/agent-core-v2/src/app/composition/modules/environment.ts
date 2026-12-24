@@ -18,8 +18,8 @@ import { IEnvironmentDeclarationService } from '#/app/environmentDeclaration/env
 import { EnvironmentDeclarationService } from '#/app/environmentDeclaration/environmentDeclarationService';
 import { IHostFolderBrowser } from '#/app/hostFolderBrowser/hostFolderBrowser';
 import { HostFolderBrowser } from '#/app/hostFolderBrowser/hostFolderBrowserService';
-import { IRegionService } from '#/app/region/region';
-import { RegionService } from '#/app/region/regionService';
+import { IRegionService } from '#/features/serviceRegion/serviceRegion';
+import { RegionService } from '#/features/serviceRegion/service';
 import { HostClockService } from '#/os/backends/node-local/hostClockService';
 import { HostEnvironmentService } from '#/os/backends/node-local/hostEnvironmentService';
 import { HostFileSystem } from '#/os/backends/node-local/hostFsService';

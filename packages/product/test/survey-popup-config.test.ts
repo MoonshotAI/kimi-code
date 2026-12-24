@@ -20,7 +20,7 @@ import {
 
 const client = new ClientConfigClient({
   region: () => 'mainland-cn',
-  baseUrlOverride: () => undefined,
+  baseUrlFor: () => 'https://api.example.test/coding/v1',
   cacheDir: () => undefined,
 });
 

@@ -261,11 +261,15 @@ function questionForm(params: CreateElicitationRequest): Pick<QuestionForm, 'mes
   return { sessionId, toolCallId, message, fields };
 }
 
-function filledForm({ fields }: QuestionForm, picked: readonly string[] | undefined): CreateElicitationResponse {
-  const [field] = fields;
-  if (picked === undefined || field === undefined) return { action: 'cancel' };
-  const values = field.choices.filter(({ title }) => picked.includes(title)).map(({ value }) => value);
-  return { action: 'accept', content: { [field.key]: field.several ? values : (values[0] ?? '') } };
+function filledForm({ fields }: QuestionForm, answers: readonly (readonly string[])[] | undefined): CreateElicitationResponse {
+  if (answers === undefined || fields.length === 0) return { action: 'cancel' };
+  const content = answers.flatMap((picked, index) => {
+    const field = fields[index];
+    if (field === undefined) return [];
+    const values = field.choices.filter(({ title }) => picked.includes(title)).map(({ value }) => value);
+    return [[field.key, field.several ? values : (values[0] ?? '')] as const];
+  });
+  return { action: 'accept', content: Object.fromEntries(content) };
 }
 
 function asksQuestion(pending: PendingPermission): boolean {
@@ -793,7 +797,7 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     if (pending.form?.fields[0]?.several === true) {
       throw new Error(`answer() picks one option, but the form lets the user pick several options; use answerSeveral().\n${this.describe()}`);
     }
-    await this.answerQuestion(pending, choice.optionId, [option]);
+    await this.answerQuestion(pending, choice.optionId, [[option]]);
   }
 
   async answerSeveral(options: readonly string[]): Promise<void> {
@@ -807,7 +811,23 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
         throw new Error(`answerSeveral() found no option ${JSON.stringify(option)}. The question offers: ${field.choices.map(({ title }) => JSON.stringify(title)).join(', ')}.\n${this.describe()}`);
       }
     }
-    await this.answerQuestion(pending, '', options);
+    await this.answerQuestion(pending, '', [options]);
+  }
+
+  async answerEach(options: readonly string[]): Promise<void> {
+    const pending = await this.pendingQuestion('answerEach()');
+    const fields = pending.form?.fields;
+    if (fields === undefined) throw new Error(`answerEach() needs an editor that shows forms; a permission request carries a single question.\n${this.describe()}`);
+    if (this.askedQuestions(pending).length !== options.length || fields.length !== options.length) {
+      throw new Error(`answerEach() got ${options.length} answers, but the model asked ${this.askedQuestions(pending).length} questions and the form has ${fields.length}; give one answer for each question.\n${this.describe()}`);
+    }
+    for (const [index, option] of options.entries()) {
+      const { several, choices } = fields[index]!;
+      if (several || !choices.some(({ title }) => title === option)) {
+        throw new Error(`answerEach() found no single choice ${JSON.stringify(option)} at question ${index + 1}. It offers: ${choices.map(({ title }) => JSON.stringify(title)).join(', ')}.\n${this.describe()}`);
+      }
+    }
+    await this.answerQuestion(pending, '', options.map((option) => [option]));
   }
 
   async dismissQuestion(): Promise<void> {
@@ -1646,11 +1666,11 @@ export class AcpDriver implements SurfaceDriver<'acp'> {
     return asked;
   }
 
-  private async answerQuestion(pending: PendingPermission, optionId: string, picked: readonly string[] | undefined): Promise<void> {
+  private async answerQuestion(pending: PendingPermission, optionId: string, answers: readonly (readonly string[])[] | undefined): Promise<void> {
     this.permissions.shift();
     this.questionReplies.set(pending.params.toolCall.toolCallId, pending.requestId);
     if (pending.form === undefined) pending.answer({ outcome: { outcome: 'selected', optionId } });
-    else pending.form.submit(filledForm(pending.form, picked));
+    else pending.form.submit(filledForm(pending.form, answers));
     await this.wait('the answer to the question to be sent', () => (this.answered.has(pending.requestId) ? true : undefined));
   }
 

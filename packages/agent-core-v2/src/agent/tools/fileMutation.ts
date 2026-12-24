@@ -3,6 +3,8 @@ import {
   type IAgentEnvironmentService,
   withPinnedGenerationFs,
 } from '#/agent/environmentBinding/agentEnvironment';
+import { resolveRuledPath } from '#/agent/tools/ruledPath';
+import type { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
 import { failedToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
 import { abortable } from '#/_base/utils/abort';
 import { type Environment, realpathExistingPrefix } from '#/environment/environment';
@@ -11,7 +13,6 @@ import type { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { isHostFsNotFound } from '#/os/interface/hostFsErrors';
 import type { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
-import { resolvePathAccessPath } from '#/tool/path-access';
 import { literalRulePattern, matchesPathRuleSubject } from '#/tool/rule-match';
 import type { ToolAccesses } from '#/tool/toolContract';
 import type { ToolInputDisplay } from '#/tool/toolInputDisplay';
@@ -41,6 +42,7 @@ export async function prepareFileMutation(
   workspaceCtx: ISessionWorkspaceContext,
   skillCatalog?: ISessionSkillCatalog,
   planService?: IAgentPlanService,
+  permissionRules?: IAgentPermissionRulesService,
 ): Promise<ToolPreparation<FileMutationPrepared>> {
   const planTarget = await planService?.resolveFile(rawPath);
   if (planTarget !== undefined) {
@@ -52,35 +54,24 @@ export async function prepareFileMutation(
         description: metadata.description,
         display: metadata.display(path),
         approvalRule: literalRulePattern(toolName, path),
-        matchesRule: (ruleArgs) => matchesPathRuleSubject(ruleArgs, path, {
+        matchesRule: (ruleArgs, decision) => matchesPathRuleSubject(ruleArgs, path, {
           cwd: planTarget.environmentPath.dirname(path),
           pathClass: planTarget.pathClass,
-        }),
+        }, decision),
         path,
         planFile: true,
       },
     };
   }
-  return withToolWorkspace(environment, workspaceCtx, skillCatalog, ({ expectedGeneration, view, env, workspace }) => {
-    const path = resolvePathAccessPath(rawPath, {
-      env,
-      shellPathBridge: view.shellPathBridge,
-      workspace,
-      operation: 'write',
-    });
+  return withToolWorkspace(environment, workspaceCtx, skillCatalog, async ({ environment: inspected, expectedGeneration, view }) => {
+    const { path, permission } = await resolveRuledPath(toolName, rawPath, 'write', inspected, view, permissionRules);
     return {
       type: 'execute',
       prepared: {
         accesses: metadata.accesses(path),
         description: metadata.description,
         display: metadata.display(path),
-        approvalRule: literalRulePattern(toolName, path),
-        matchesRule: (ruleArgs) =>
-          matchesPathRuleSubject(ruleArgs, path, {
-            cwd: workspace.workspaceDir,
-            pathClass: env.pathClass,
-            homeDir: env.homeDir,
-          }),
+        ...permission,
         path,
         planFile: false,
         expectedGeneration,

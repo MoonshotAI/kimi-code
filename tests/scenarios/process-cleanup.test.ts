@@ -133,6 +133,7 @@ async function withTickingCommand(
   model: ModelFixtures['model'],
   keepAlive: boolean,
   run: (running: { readonly home: TestHome; readonly server: KapProcess; readonly id: string; readonly pid: number; readonly ticks: () => Promise<number> }) => Promise<void>,
+  command = TICKING_COMMAND,
 ): Promise<void> {
   await model.listen();
   const home = await createTestHome('background-command');
@@ -147,7 +148,7 @@ async function withTickingCommand(
     const server = await KapProcess.start({ home });
     try {
       const { id } = await server.createSession();
-      model.script(bash({ command: TICKING_COMMAND, run_in_background: true, description: 'Serve requests' }), say('Started.'));
+      model.script(bash({ command, run_in_background: true, description: 'Serve requests' }), say('Started.'));
       await server.prompt(id, 'Start the server.');
       await expect.poll(ticks, { timeout: TIMEOUTS.server }).toBeGreaterThan(1);
       pid = await numberIn('server.pid');
@@ -192,6 +193,25 @@ test('a reopened session tells the model which kept command is still running', {
     expect(seen).toContain('Background process lost');
     expect(seen).toContain(process.platform === 'win32' ? 'left this command running. It is no longer tracked.' : `left this command running (pid ${pid})`);
   });
+});
+
+test.skipIf(process.platform === 'win32').for([false, true])('stopping the server with a signal waits for a background command to end and saves how it ended, with keep_alive_on_exit=%s', { timeout: 3 * TIMEOUTS.server }, async (keepAlive, { model }) => {
+  const cleansUp = `trap 'echo done > cleanup; exit 0' TERM; ${TICKING_COMMAND}`;
+  await withTickingCommand(model, keepAlive, async ({ home, server, id, pid }) => {
+    await expect.poll(async () => (await server.session(id)).last_turn_outcome, { timeout: TIMEOUTS.server }).toBe('completed');
+    await server.close({ signal: 'SIGTERM', keepsRunning: keepAlive ? [pid] : [] });
+    expect(await readFile(join(home.workspace, 'cleanup'), 'utf8').catch(() => 'not run')).toBe(keepAlive ? 'not run' : 'done\n');
+    const reopened = await KapProcess.start({ home });
+    try {
+      model.script(say('Checked.'));
+      await reopened.prompt(id, 'What happened to the server?');
+      await reopened.waitIdle(id);
+    } finally {
+      await reopened.close();
+    }
+    const seen = model.requests('main').at(-1)?.view.messages.map((message) => message.text).join('\n');
+    expect(seen).toContain(keepAlive ? `left this command running (pid ${pid})` : 'Background process killed');
+  }, cleansUp);
 });
 
 test.for([true, false])('a background command after kimi -p exits without waiting for it, with keep_alive_on_exit=%s', { timeout: 3 * TIMEOUTS.server }, async (keepAlive, { model }) => {

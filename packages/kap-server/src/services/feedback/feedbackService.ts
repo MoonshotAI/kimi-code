@@ -27,22 +27,26 @@ import {
   UploadPartTimeoutError,
 } from '@moonshot-ai/agent-core-v2/features/feedback/upload';
 import {
+  KIMI_CODE_PROVIDER_NAME,
+  OAuthUnauthorizedError,
+  resolveKimiCodeRuntimeAuth,
+  type ManagedKimiOAuthRef,
+} from '@moonshot-ai/kimi-code-account';
+import {
   FEEDBACK_COMPLETE_TIMEOUT_MS,
+  fetchCompleteFeedbackUpload,
+  fetchCreateFeedbackUploadUrl,
+} from '@moonshot-ai/agent-core-v2/features/feedback/feedbackUploadClient';
+import {
   FEEDBACK_PRESIGN_TIMEOUT_MS,
   FEEDBACK_REQUEST_TIMEOUT_MS,
   feedbackActionUrl,
-  fetchCompleteFeedbackUpload,
-  fetchCreateFeedbackUploadUrl,
   fetchSubmitFeedback,
   fetchUpdateFeedback,
-  KIMI_CODE_PROVIDER_NAME,
   kimiCodeFeedbackUrl,
-  OAuthUnauthorizedError,
-  resolveKimiCodeRuntimeAuth,
   type FetchSubmitFeedbackError,
-  type ManagedKimiOAuthRef,
   type SubmitFeedbackBody,
-} from '@moonshot-ai/kimi-code-account';
+} from '@moonshot-ai/agent-core-v2/features/feedback/feedbackClient';
 import type { z } from 'zod';
 
 import { ErrorCode, type ErrorCode as FeedbackErrorCode } from '../../protocol/error-codes';

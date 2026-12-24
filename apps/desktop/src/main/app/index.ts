@@ -1,7 +1,8 @@
 import { app } from 'electron';
 
 import { startCrashReporter } from '../diagnostics/crash-reporter';
-import { initMainLogging, log, logLaunchBanner } from '../diagnostics/log';
+import { initMainLogging, log, logLaunchBanner, onStartupStep } from '../diagnostics/log';
+import { enableMainCompileCache } from './compile-cache';
 import { e2eWindowMode } from './e2e-mode';
 import { registerAppSchemes } from './protocol';
 import { startShellEnvProbe } from '../system/shell-env';
@@ -48,6 +49,12 @@ if (process.platform === 'win32' && process.argv.includes('--restore-lid-sleep-o
   if (!bootActivePrPreview()) {
     applyRuntimeEnvironmentOverrides();
     initMainLogging();
+    enableMainCompileCache({
+      userDataDir: app.getPath('userData'),
+      version: app.getVersion(),
+      packaged: app.isPackaged,
+      log,
+    })?.flushSoonAfter(onStartupStep);
     logRuntimeEnvironmentBootIssue(log);
     logLaunchBanner();
     logPrPreviewBootOutcome(log);

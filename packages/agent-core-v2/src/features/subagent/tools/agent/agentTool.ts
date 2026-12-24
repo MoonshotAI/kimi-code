@@ -171,7 +171,7 @@ export class SubagentTool implements ISubagentTool {
           background: args.run_in_background,
         },
         approvalRule: this.name,
-        matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, profileNameForDisplay),
+        matchesRule: (ruleArgs, decision) => matchesGlobRuleSubject(ruleArgs, profileNameForDisplay, decision),
       },
     };
   }
@@ -639,7 +639,8 @@ function formatBackgroundAgentResult(
   description: string,
   detachedByUser: boolean,
 ): string {
-  const nextStep = `next_step: The completion arrives automatically in a later turn — do NOT wait or poll it with TaskOutput right after starting; continue with other work or hand back to the user. (If you have nothing to do until it finishes, run such tasks in the foreground next time.)`;
+  const nextStep =
+    'next_step: The completion notification is returned after the subagent finishes.';
   return [
     `task_id: ${taskId}`,
     'status: running',
