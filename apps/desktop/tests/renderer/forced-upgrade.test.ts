@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { nextTick, ref } from 'vue';
-import type { UpdateStatus } from '@moonshot-ai/app-client/composables';
+import type { UpdateStatus } from '../../src/renderer/client/composables';
 
 const mocks = vi.hoisted(() => ({ track: vi.fn() }));
 vi.mock('../../src/renderer/lib/track', () => ({ track: mocks.track }));

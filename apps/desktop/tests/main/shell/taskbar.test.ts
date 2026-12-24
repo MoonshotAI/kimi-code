@@ -1,12 +1,16 @@
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import type { NativeImage } from 'electron';
 
 import {
   badgePixels,
   badgeText,
   createTaskbarAttention,
+  setTaskbarAttention,
   type TaskbarWindowLike,
 } from '../../../src/main/shell/taskbar';
+
+const mainWindow = vi.hoisted(() => ({ current: null as unknown }));
+vi.mock('../../../src/main/window/window-registry', () => ({ getMainWindow: () => mainWindow.current }));
 
 const BADGE = { id: 'badge' } as unknown as NativeImage;
 const badgeFactory = () => BADGE;
@@ -182,5 +186,24 @@ describe('createTaskbarAttention', () => {
     controller.update(1, '1 unread');
     expect(calls.overlays).toEqual([]);
     expect(calls.flashes).toEqual([]);
+  });
+});
+
+describe('setTaskbarAttention', () => {
+  const platform = process.platform;
+  afterEach(() => {
+    Object.defineProperty(process, 'platform', { value: platform });
+    mainWindow.current = null;
+  });
+
+  it.each([
+    ['win32', 1],
+    ['darwin', 0],
+  ] as const)('on %s updates the overlay of the main window %i time(s)', (value, updates) => {
+    Object.defineProperty(process, 'platform', { value });
+    const { win, calls } = mockWindow();
+    mainWindow.current = win;
+    setTaskbarAttention(0, 'nothing pending');
+    expect(calls.overlays).toHaveLength(updates);
   });
 });

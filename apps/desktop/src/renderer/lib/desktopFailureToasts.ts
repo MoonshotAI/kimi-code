@@ -1,4 +1,4 @@
-import type { AppNotice } from '@moonshot-ai/app-core/api';
+import type { AppNotice } from '../core/api';
 import type { DesktopFailureKind } from '../../shared/failure-feedback';
 
 interface DesktopFailureBridge {

@@ -1268,7 +1268,11 @@ export abstract class TuiBase extends Container implements TUI {
 		process.nextTick(() => this.scheduleRender());
 	}
 
-	private requestImmediateRender(): void {
+	protected dispatchKeyboardInput(_data: string): boolean {
+		return false;
+	}
+
+	protected requestImmediateRender(): void {
 		this.contentChanged = true;
 		this.cancelRenderTimer();
 		this.renderRequested = true;
@@ -1347,6 +1351,10 @@ export abstract class TuiBase extends Container implements TUI {
 		// Global debug key handler (Shift+Ctrl+D)
 		if (matchesKey(data, "shift+ctrl+d") && this.onDebug) {
 			this.onDebug();
+			return;
+		}
+
+		if (this.dispatchKeyboardInput(data)) {
 			return;
 		}
 

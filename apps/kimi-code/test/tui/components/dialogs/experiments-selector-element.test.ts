@@ -201,7 +201,26 @@ describe('ExperimentsSelectorComponent on the new host', () => {
     ]);
   });
 
-  it('ends a cut heading with one … and breaks a word too long for a row, where the lines cut both', async () => {
+  it.each([80, 60, 44])('shows the end of every row beside the scroll bar of a list that does not fit in %i columns', async (width) => {
+    const screen = await showOnDomHost(lab(FEATURES), { width, height: 20 });
+    try {
+      const barColumn = width - 2;
+      const rows = screen.vt.getViewport();
+      expect(rows.some((row) => row[barColumn] === '┃')).toBe(true);
+      const shown = rows.map((row) => row.slice(0, barColumn).trim());
+      expect(shown.join(' ')).toContain('Turn on all Beta features at once without overwriting individual settings.');
+      const ids = shown.filter((row) => row.startsWith('id '));
+      expect(ids.length).toBeGreaterThan(1);
+      const variables = ['KIMI_CODE_EXPERIMENTAL_FLAG', ...FEATURES.map(({ env }) => env)];
+      for (const id of ids) {
+        expect(id.endsWith('…') || variables.some((name) => id.includes(name)), id).toBe(true);
+      }
+    } finally {
+      screen.state.ui.stop();
+    }
+  });
+
+  it('wraps a heading and breaks a word too long for a row, where the lines cut both', async () => {
     const features = [feature({ description: `See ${'p'.repeat(70)}` })];
     const shown = await Promise.all(
       [true, false].map((linesOnly) => {
@@ -211,7 +230,7 @@ describe('ExperimentsSelectorComponent on the new host', () => {
     );
     try {
       const [before, after] = shown.map((screen) =>
-        screen.vt.getViewport().filter((row) => /Experimental|See|pppp/.test(row)),
+        screen.vt.getViewport().filter((row) => /Experimental|and enable as needed|See|pppp/.test(row)),
       );
       expect(before).toEqual([
         '  Experimental  Agent explorations — still evolving, rev...',
@@ -219,7 +238,8 @@ describe('ExperimentsSelectorComponent on the new host', () => {
         `     ${'p'.repeat(53)}…`,
       ]);
       expect(after).toEqual([
-        '  Experimental  Agent explorations — still evolving, revie…',
+        '  Experimental  Agent explorations — still evolving, review',
+        '  and enable as needed',
         '     See',
         `     ${'p'.repeat(54)}`,
         `     ${'p'.repeat(16)}`,

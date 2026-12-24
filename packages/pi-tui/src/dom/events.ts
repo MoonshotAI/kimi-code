@@ -128,15 +128,70 @@ export class TuiWheelEvent<out TCurrent = Element> extends TuiPointerEvent<TCurr
 	}
 }
 
-export type CancelReason = "outside";
+export type CancelReason = "escape" | "outside";
 
-/** Sent before a popover or a dialog closes because of a click outside it; cancelling it keeps it open. */
+/** Sent before a popover or a dialog closes because of Escape or a click outside it; cancelling it keeps it open. */
 export class TuiCancelEvent<out TCurrent = Element> extends TuiEvent<TCurrent, TCurrent> {
 	readonly reason: CancelReason;
 
 	constructor(reason: CancelReason) {
 		super("cancel", { cancelable: true });
 		this.reason = reason;
+	}
+}
+
+export interface KeyboardEventInit {
+	readonly key: string;
+	readonly sequence: string;
+	readonly repeat?: boolean;
+	readonly shiftKey?: boolean;
+	readonly altKey?: boolean;
+	readonly ctrlKey?: boolean;
+	readonly metaKey?: boolean;
+}
+
+/**
+ * A keyboard press sent to the focused element: `key` uses Web KeyboardEvent.key names, while `sequence` holds what
+ * the terminal sent, for matchesKey() and KeybindingsManager.
+ */
+export class TuiKeyboardEvent<out TCurrent = Element> extends TuiEvent<TCurrent, Element> {
+	readonly key: string;
+	readonly sequence: string;
+	readonly repeat: boolean;
+	readonly shiftKey: boolean;
+	readonly altKey: boolean;
+	readonly ctrlKey: boolean;
+	readonly metaKey: boolean;
+
+	constructor(type: string, init: KeyboardEventInit, options: { readonly cancelable?: boolean } = { cancelable: true }) {
+		super(type, options);
+		this.key = init.key;
+		this.sequence = init.sequence;
+		this.repeat = init.repeat ?? false;
+		this.shiftKey = init.shiftKey ?? false;
+		this.altKey = init.altKey ?? false;
+		this.ctrlKey = init.ctrlKey ?? false;
+		this.metaKey = init.metaKey ?? false;
+	}
+}
+
+/** Bracketed paste delivered to the focused element; preventDefault() suppresses built-in text insertion. */
+export class TuiPasteEvent<out TCurrent = Element> extends TuiEvent<TCurrent, Element> {
+	readonly text: string;
+
+	constructor(text: string, options: { readonly cancelable?: boolean } = { cancelable: true }) {
+		super("paste", options);
+		this.text = text;
+	}
+}
+
+/** Sent when an element gains or loses focus; relatedTarget is the element losing or receiving focus. */
+export class TuiFocusEvent<out TCurrent = Element> extends TuiEvent<TCurrent, Element> {
+	readonly relatedTarget: Element | null;
+
+	constructor(type: "focus" | "blur" | "focusin" | "focusout", relatedTarget: Element | null = null) {
+		super(type, { cancelable: false });
+		this.relatedTarget = relatedTarget;
 	}
 }
 
@@ -148,6 +203,12 @@ export interface ElementEventMap<TSelf = Element> {
 	pointerenter: TuiPointerEvent<TSelf>;
 	pointerleave: TuiPointerEvent<TSelf>;
 	wheel: TuiWheelEvent<TSelf>;
+	keydown: TuiKeyboardEvent<TSelf>;
+	paste: TuiPasteEvent<TSelf>;
+	focus: TuiFocusEvent<TSelf>;
+	blur: TuiFocusEvent<TSelf>;
+	focusin: TuiFocusEvent<TSelf>;
+	focusout: TuiFocusEvent<TSelf>;
 }
 
 interface Listener {

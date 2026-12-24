@@ -21,6 +21,7 @@ import {
 import { LegacyComponentBridge } from "../src/dom/legacy-bridge.ts";
 import { Popover } from "../src/dom/popover.ts";
 import { TextBlock } from "../src/dom/text.ts";
+import { Input } from "../src/dom/text-control.ts";
 import { getScrollViewBox } from "../src/layout.ts";
 import { resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.ts";
 import type { Component, TuiMouseEvent, TuiMouseEventResult } from "../src/tui.ts";
@@ -976,7 +977,7 @@ describe("TuiDomScreen search", () => {
 		assert.deepStrictEqual(boxes(), [{ x: 27, y: 1, width: 32, height: 3 }]);
 		assert.deepStrictEqual(tui.screen()[1], `${" ".repeat(27)}┌${"─".repeat(30)}┐`);
 		const [layer] = topLayerOf(tui.document.root);
-		assert.ok(layer && descendants(layer).some((element) => element instanceof AnsiComponentElement));
+		assert.ok(layer && descendants(layer).some((element) => element instanceof Input));
 
 		await tui.resize(80, 8);
 		assert.deepStrictEqual(boxes(), [{ x: 47, y: 1, width: 32, height: 3 }]);
@@ -1020,7 +1021,7 @@ describe("TuiDomScreen search", () => {
 		tui.stop();
 	});
 
-	it("keeps the search box over a dialog and a popover shown after it", async () => {
+	it("stacks dialogs and popovers shown after the search box over it, and restores focus to search when a modal dialog closes", async () => {
 		const mounted = new Mounted();
 		mounted.box.append(new TextBlock("needle one"), new TextBlock("needle two"));
 		const tui = new TestTui(80, 12);
@@ -1032,6 +1033,8 @@ describe("TuiDomScreen search", () => {
 		const box = () => tui.screen().slice(1, 4).map((line) => line.slice(47));
 		const shown = box();
 		assert.match(shown[1] ?? "", / 1\/2 │$/);
+		const searchInput = tui.document.activeElement;
+		assert.ok(searchInput instanceof Input);
 
 		const dialog = new Dialog();
 		Object.assign(dialog.style, { width: 76, height: 10 });
@@ -1039,7 +1042,15 @@ describe("TuiDomScreen search", () => {
 		mounted.box.append(dialog);
 		dialog.showModal();
 		await tui.flush();
-		assert.deepStrictEqual(box(), shown);
+		assert.strictEqual(tui.document.activeElement, dialog);
+		assert.notDeepStrictEqual(box(), shown);
+
+		const nextCol = 47 + (shown[2] ?? "").indexOf("↓ Next");
+		await click(tui, nextCol, 3);
+		dialog.close();
+		await tui.flush();
+		assert.strictEqual(tui.document.activeElement, searchInput);
+		assert.match(box()[1] ?? "", / 1\/2 │$/);
 
 		const popover = new Popover();
 		Object.assign(popover.style, { top: 0, right: 0, width: 50, height: 6 });
@@ -1047,10 +1058,12 @@ describe("TuiDomScreen search", () => {
 		mounted.box.append(popover);
 		popover.show();
 		await tui.flush();
-		assert.deepStrictEqual(box(), shown);
+		assert.notDeepStrictEqual(box(), shown);
 
-		const next = (tui.screen()[3] ?? "").indexOf("↓ Next");
-		await click(tui, next, 3);
+		tui.host.openSearch();
+		await tui.flush();
+		assert.deepStrictEqual(box(), shown);
+		await click(tui, nextCol, 3);
 		assert.match(box()[1] ?? "", / 2\/2 │$/);
 		tui.stop();
 	});

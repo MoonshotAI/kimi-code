@@ -6,6 +6,29 @@ outline: 2
 
 本页记录 Kimi Code CLI 每个版本的变更内容。
 
+## 2.11.0（2026-12-23）
+
+### 优化
+
+- 优化子智能体模型配置规则和交互，可用 /secondary-model 命令配置
+- kimi -p 新增 --stdin 和 --file 参数，支持从标准输入或 UTF-8 文件读取提示词
+- /plugins install 支持从 Git 仓库地址或 GitHub、GitLab 仓库子目录安装插件
+- kimi acp 支持在回合运行期间接收并插入后续消息
+- 后台 Bash 任务取消默认 10 分钟超时
+- theme = auto 时终端界面跟随终端深浅色切换自动更换主题
+- /goal resume 支持在回合或前台 ! 命令运行期间执行，待其结束后继续目标
+- config.toml 支持通过 [model_overrides] stream = false 开启非流式模型请求
+- 减少长会话大量工具流式输出时的内存占用
+- 实验性：新增「工具审批复核」，在「必要时询问」和「完全自动」模式下由独立模型审核 Bash 和 MCP 工具调用
+- 实验性：在 /lab 开启 New fullscreen renderer（Beta），提供弹窗式模型与状态面板并改进鼠标交互与图片预览
+
+### 修复
+
+- 修复 MCP 工具分页加载不全，以及回复丢失或结果异常时工具被重复调用的问题
+- 修复工具调用中断后触发压缩的会话在重开或分叉时丢失最新指令的问题
+- 修复网关返回非 JSON 错误页时报错为空及请求过大未自动精简图片重发的问题
+- 修复 Windows 下回复刚结束退出 CLI 偶发崩溃与 Alt+V 粘贴图片像素错位的问题
+- 修复了一些已知问题，并做了若干细节优化。更详细的变更记录见 [GitHub](https://github.com/MoonshotAI/kimi-code/blob/main/apps/kimi-code/CHANGELOG.md)
 ## 2.10.2（2026-12-21）
 
 ### 修复

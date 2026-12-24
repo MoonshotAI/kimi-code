@@ -192,7 +192,9 @@ kimi -S "$SID" -p "运行单测，如果有失败请一并修掉"
 | --- | --- |
 | `0` | 任务正常完成 |
 | `1` | 命令行参数错误、模型鉴权未就绪或执行出错 |
+| `3` | `kimi -p "/goal …"`：目标被阻塞 |
 | `4` | `-S` / `-c` 指定的会话正被另一个进程占用 |
+| `6` | `kimi -p "/goal …"`：目标暂停，或运行结束时仍未完成 |
 
 ## 子命令
 
@@ -309,7 +311,7 @@ kimi doctor tui ./tui.toml
 
 使用入门指南中的恢复命令时，`doctor path --fix` 会核对 Bash 或 Zsh 中的 `kimi` 和 `kimi-legacy`。仅当终端与 PATH 一致、旧命令是标准的用户级 Python 启动器、下一条命令指向这份全局安装且备份名空闲时，才将旧入口保留为 `kimi-legacy`。切换后会再次核对两个命令。冲突时保留原文件。
 
-在 macOS 和 Linux 上，`kimi upgrade` 和后台 npm 更新会在安装前检查写入位置，安装后核对版本和命令。它们不会移动 Python 启动器。
+`kimi upgrade` 和后台 npm 更新会在安装前检查写入位置，安装后核对版本和命令。在 macOS 和 Linux 上，它们不会移动 Python 启动器。
 
 ### `kimi export`
 
@@ -435,7 +437,7 @@ kimi provider add https://registry.example.com/v1/models/api.json
 删除指定供应商及其所有模型 alias。如果被删除的供应商正好是 `default_model` 所属，则同时清空 `default_model`。
 
 ```sh
-kimi provider remove kohub
+kimi provider remove acme
 ```
 
 #### `kimi provider list`

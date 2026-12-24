@@ -1,15 +1,15 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, h, nextTick, type App } from 'vue';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
-import type { AppModel } from '@moonshot-ai/app-core/api';
+import { createKimiI18n } from '../../src/renderer/i18n';
+import { IconResolverKey } from '../../src/renderer/ui';
+import type { AppModel } from '../../src/renderer/core/api';
 import BrowserOverlayMenu from '../../src/renderer/components/browser-overlay/BrowserOverlayMenu.vue';
 import type { BrowserOverlayConfig, BrowserOverlayShown } from '../../src/shared/browser-overlay';
 
 const modelMenuProps: { hostFrame?: { x: number; y: number; viewportWidth: number; viewportHeight: number } }[] = [];
 
-vi.mock('@moonshot-ai/app-components', async () => {
+vi.mock('../../src/renderer/features', async () => {
   const { ref } = await import('vue');
   return {
     ModelSelectMenu: defineComponent({

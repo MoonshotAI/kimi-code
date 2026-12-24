@@ -1,6 +1,6 @@
 import type { IDisposable } from '#/_base/di/lifecycle';
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import type { ContentPart, ToolDescription as Tool } from '@moonshot-ai/core/llm/message';
+import type { ContentPart, Message, ToolDescription as Tool } from '@moonshot-ai/core/llm/message';
 
 export interface ContextInjectionContext<D = unknown> {
   readonly injectedPositions: readonly number[];
@@ -43,3 +43,13 @@ export interface ReminderNotification {
   readonly disclosure?: unknown;
   readonly ownerPromptId?: string;
 }
+
+export interface ReminderFold<S> {
+  initial(): S;
+  reduce(state: S, message: Message): S;
+}
+
+export type StateReminderCompute<S> = (
+  state: S,
+  context: { readonly signal?: AbortSignal },
+) => ContextInjectionResult | undefined | Promise<ContextInjectionResult | undefined>;

@@ -61,6 +61,7 @@ export class SessionAgentFeed implements IDisposable {
     onDidPolicyChange: Event<void> = Event.None as Event<void>,
     private readonly contextIntervalMs = CONTEXT_FRAME_INTERVAL_MS,
     private readonly logger?: AgentFeedLogger,
+    private readonly isRegistered: (agentId: string) => boolean = () => false,
   ) {
     for (const agent of agents.list()) this.watch(agent.agentId, false);
     this.lifecycleWatches = [
@@ -71,7 +72,7 @@ export class SessionAgentFeed implements IDisposable {
         this.watches.get(agent.agentId)?.captureBeforeClose();
       }),
       agents.onDidClose((agent) => {
-        this.close(agent.agentId);
+        this.close(agent.agentId, agent.agentId !== MAIN_AGENT_ID && this.isRegistered(agent.agentId));
       }),
       onDidPolicyChange(() => {
         this.refresh();
@@ -115,11 +116,11 @@ export class SessionAgentFeed implements IDisposable {
     );
   }
 
-  private close(agentId: string): void {
+  private close(agentId: string, unloaded = false): void {
     const watch = this.watches.get(agentId);
     if (watch === undefined) return;
     this.watches.delete(agentId);
-    watch.close();
+    watch.close(unloaded);
   }
 }
 
@@ -232,14 +233,14 @@ class AgentWatch implements IDisposable {
     this.schedule();
   }
 
-  close(): void {
+  close(unloaded = false): void {
     this.dispose();
     const { pending_compaction: _pendingCompaction, ...restState } = this.lastState;
     this.send(this.agentId, {
       type: 'agent',
       ...this.frameFields(),
       ...restState,
-      status: 'ended',
+      status: unloaded ? 'idle' : 'ended',
       compacting: false,
       compacting_started_at: undefined,
     });
