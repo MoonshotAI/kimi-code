@@ -1,41 +1,7 @@
 <script lang="ts">
-import type { PromptAttachment } from '../../client/client';
-import type { AttachmentEntry } from '../../editor/features/attachment';
-import type { ComposerDocumentSnapshot } from '../../editor/model';
+import type { ComposerCommandPayload, ComposerSteerPayload, ComposerSubmitPayload } from '../../client/composables';
 
-export interface ComposerSubmitPayload {
-  text: string;
-  restoreText: string;
-  editText: string;
-  attachments: PromptAttachment[];
-  restoreEntries: AttachmentEntry[];
-  snapshot?: ComposerDocumentSnapshot;
-  skills?: { name: string; path?: string }[];
-  forceQueue?: boolean;
-}
-
-export interface ComposerSteerPayload {
-  text: string;
-  restoreText: string;
-  editText: string;
-  attachments: PromptAttachment[];
-  restoreEntries: AttachmentEntry[];
-  snapshot?: ComposerDocumentSnapshot;
-  skills?: { name: string; path?: string }[];
-}
-
-export interface ComposerCommandPayload {
-  cmd: string;
-  attachments: PromptAttachment[];
-  restoreText?: string;
-  skillName?: string;
-  skillPath?: string;
-  restoreEntries?: AttachmentEntry[];
-  snapshot?: ComposerDocumentSnapshot;
-  editText?: string;
-  delivery?: 'steer' | 'queue';
-  preserveDraft?: boolean;
-}
+export type { ComposerCommandPayload, ComposerSteerPayload, ComposerSubmitPayload };
 
 export type ComposerEmits = {
   submit: [payload: ComposerSubmitPayload];
@@ -59,11 +25,10 @@ import BrowserReferenceDetails from './BrowserReferenceDetails.vue';
 import { resolveContextUsageParts } from './ContextComposition.vue';
 import ContextSummaryBody, { resolveCompactPhase } from './ContextSummaryBody.vue';
 import { useBrowserReferenceDetails } from './browserReferenceDetails';
-import { BrowserScreenshotRecovery } from '../../client/lib';
 import { useComposerBrowserReferenceHost, restoreBrowserCaptureBookmark, browserMentionReference, browserReferenceAnchor, type BrowserCaptureResource } from './browserReferences';
 import type { BrowserCapture, BrowserReference } from '../../core/browserReference';
-import { newAttId } from '../../editor/features/attachment';
-import { composerSnapshotDocument, docToText } from '../../editor/model';
+import { newAttId, type AttachmentEntry } from '../../editor/features/attachment';
+import { composerSnapshotDocument, docToText, type ComposerDocumentSnapshot } from '../../editor/model';
 import type { NativeMenuItem } from '../../core/nativeMenu';
 import { measureNaturalWidth, prepareWithSegments } from '@chenglou/pretext';
 import { v4 as randomUUID } from 'uuid';
@@ -76,7 +41,7 @@ import { analyzeLeadingSlashCommand, basename, buildSlashItems, formatShortcutTe
 import { placeholderText } from '../../core/lib';
 import { useAppearance, useContextInspector } from '../../core/composables';
 import type { IconName } from '../../ui/icons/icons';
-import type { PermissionMode, ToolMedia, TurnAttachment } from '../../core/client/types';
+import type { PermissionMode } from '../../core/client/types';
 import {
   commitLevel,
   effectiveThinkingLevel,
@@ -90,51 +55,25 @@ import { openAgentSettings, openHostSettings, useInlineSlashTrigger, useInputHis
 import { useMentionMenu, type MentionEntry } from '../../client/composables';
 import { useUiPlugins } from '../../client/plugins';
 import { useComposerDraft } from '../../client/composables';
-import { useAttachmentUpload, usePasteImageAutoMention } from '../../client/composables';
+import { useAttachmentPreview, useAttachmentUpload, useComposerAttachments, useComposerSubmit, useSubmitDecision } from '../../client/composables';
 import { effortSwitchStore, hostsStore, sessionsStore, modelsStore, configStore, warningsStore, modeStore } from '../../client/stores';
 import {
   createComposerEditor,
   discardStashedEditorState,
-  liveComposerEditorFor,
   registerLiveComposerEditor,
   type ComposerEditorApi,
 } from '../../editor/runtime';
-import {
-  adoptAttachment,
-  attachmentReferenceName,
-  rebaseAttachmentMediaOrdinals,
-  type AttachmentInventoryState,
-} from '../../editor/features/attachment';
 import { startMentionSelectionSync } from '../../editor/features/mention';
 import { resolveComposerLinkTitle } from './linkTitleResolver';
-import { mayStartWithSlashCommand, parseAttachmentLinks, removeAttachmentLinks, rewriteAttachmentLinksForSubmit, serializeAttachment, stripAttachmentLinks, submitNormalizedText } from '../../editor/model';
+import { mayStartWithSlashCommand, submitNormalizedText } from '../../editor/model';
 import {
-  applyEntryPatch,
   attachmentKind,
-  buildSubmitPayload,
   composerAttachmentStore,
-  createVideoThumbnail,
   orderedModelProviders,
   providerModelsForMenu,
   recentModelsForMenu,
-  insertsAttachmentReference,
-  mediaReorderTargetIndex,
-  mergePatchedDraftEntries,
-  pillSubmitBlockers,
-  decideComposerSubmit,
-  decideSubmitKind,
   commandNeedsProjectTrust,
-  isSessionBoundSubmit,
-  planFileAttachment,
   planFolderAttachment,
-  resetComposerAfterDispatch,
-  retainAttachmentsForDeparture,
-  rewriteInlineLinksForSubmit,
-  seedEntriesForTurnAttachments,
-  snapshotAttachmentEntries,
-  unreferencedSeedFiles,
-  type SubmitDecision,
-  type AttachmentInputSource,
 } from '../../client/lib';
 import { getClientApi, sessionObservationOptions } from '../../client/client';
 import { composerSessionScope } from '../../core/lib';
@@ -279,20 +218,6 @@ const builtinPluginDevCommands = computed<readonly SlashCommand[]>(() =>
   uiPluginsEnabled.value ? [{ name: '/plugin-dev', desc: 'commands.pluginDev.desc', noArgs: true }] : [],
 );
 
-const attachmentEntries = ref<AttachmentEntry[]>([]);
-const attachmentInventoryState = shallowRef<AttachmentInventoryState>({
-  orderedIds: [],
-  activeIds: new Set(),
-  refCounts: new Map(),
-  resourceRevision: 0,
-});
-const activeAttachmentEntries = computed(() => {
-  const byAttId = new Map(attachmentEntries.value.map((entry) => [entry.attId, entry] as const));
-  return attachmentInventoryState.value.orderedIds
-    .map((attId) => byAttId.get(attId))
-    .filter((entry): entry is AttachmentEntry => entry !== undefined);
-});
-
 const promptPredictionIdle = computed(() =>
   experimentalFlags.value['prompt_prediction'] === true &&
   promptPredictionHasTurn.value === true &&
@@ -341,6 +266,69 @@ const { text, editorRef, loadForEdit: loadTextForEdit, clearDraft, loadDraftAtta
   },
 });
 
+let inventoryReady = false;
+const {
+  attachmentEntries,
+  inventoryState,
+  activeEntries: activeAttachmentEntries,
+  attachmentMentionCandidates,
+  pillGate,
+  scopeOf: attachmentScope,
+  referenceName,
+  bindAttachmentStore,
+  releaseStore: releaseAttachmentStore,
+  resetInventory,
+  editorBindings,
+  handleInventoryChange,
+  watchForeignEntries,
+  clearDraftAttachments,
+  insertFileAttachments,
+  insertFileAttachment,
+  insertScreenshotAnnotation,
+  adoptFileAttachment,
+  adoptMediaAttachment,
+  loadAttachmentsForEdit,
+  restoreDraftEntries,
+  stageEntries,
+  takeStagedEntries,
+  resetHistoryBrowse,
+  rememberEntriesForHistory,
+  takeEntriesForHistory,
+  forgetEntriesForHistory,
+  submitAssembly,
+  rewriteForSubmit,
+  preserveAttachmentPills,
+  persistPillsForDeparture,
+  canRecoverScreenshot,
+  recoverScreenshot,
+  remintPreviews,
+} = useComposerAttachments({
+  uploadImage,
+  text,
+  sessionId: () => sessionId.value,
+  scopeId: () => scopeId.value,
+  editor: () => editor,
+  editorScope: () => editorSessionScope,
+  inventoryReady: () => inventoryReady,
+  isMobile: () => isMobile.value,
+  mediaLabel: (kind) => t(kind === 'video' ? 'composer.attachmentVideo' : 'composer.attachmentImage'),
+  draft: { loadDraftAttachments, saveDraftAttachments, loadRestorableDraftSnapshot, saveDraftSnapshot },
+  resetHistoryBrowsing: () => history.resetBrowsing(),
+  readScreenshotAsset: browserReferenceHost === null ? undefined : (id) => browserReferenceHost.readAsset(id),
+});
+const {
+  activeMediaEntries,
+  previewAttachmentImg,
+  previewMedia,
+  previewImages,
+  previewIndex,
+  openMediaAttachment,
+  closeMediaAttachment,
+  removeMediaAttachment,
+  reorderMediaAttachment,
+  mentionMediaAttachment,
+} = useAttachmentPreview({ editor: () => editor, activeEntries: activeAttachmentEntries, inventoryState, referenceName });
+
 let insertedPromptPredictionRevision: string | undefined;
 watch(promptPredictionSuggestion, (suggestion) => {
   if (suggestion?.accepted !== true) return;
@@ -375,255 +363,14 @@ const commandArgumentDescription = computed(() => {
 
 const commandArgumentDescriptionId = useId();
 
-let releaseAttachmentStore: (() => void) | null = null;
-let inventoryReady = false;
-
-function attachmentScope(sid = scopeId.value): string {
-  return composerSessionScope(sid);
-}
-
-const activeMediaEntries = computed(() =>
-  activeAttachmentEntries.value.filter(
-    (entry): entry is AttachmentEntry & { kind: 'image' | 'video' } =>
-      (entry.kind === 'image' || entry.kind === 'video') && entry.purpose !== 'browser-screenshot',
-  ),
-);
-function referenceNameForAttachment(entry: AttachmentEntry): string {
-  return attachmentReferenceName(entry, {
-    image: t('composer.attachmentImage'),
-    video: t('composer.attachmentVideo'),
-  });
-}
-const attachmentMentionCandidates = computed(() =>
-  activeAttachmentEntries.value.filter((entry) => entry.purpose !== 'browser-screenshot').map((entry) => ({
-    entry,
-    label: referenceNameForAttachment(entry),
-  })),
-);
-const previewAttachmentId = ref<string | null>(null);
-const previewAttachmentImg = ref<HTMLImageElement | null>(null);
-function entryPreviewMedia(entry: AttachmentEntry & { kind: 'image' | 'video' }): ToolMedia {
-  const local = entry.previewUrl?.startsWith('blob:') === true;
-  return {
-    kind: entry.kind,
-    url: entry.previewUrl ?? '',
-    name: entry.name,
-    mimeType: entry.mediaType,
-    bytes: entry.size,
-    fileId: local ? undefined : entry.fileId,
-    sessionId: local ? undefined : entry.sessionId,
-  };
-}
-const previewMedia = computed<ToolMedia | null>(() => {
-  const entry = activeMediaEntries.value.find((candidate) => candidate.attId === previewAttachmentId.value);
-  return entry === undefined ? null : entryPreviewMedia(entry);
-});
-const previewImages = computed<ToolMedia[]>(() =>
-  activeMediaEntries.value.filter((entry) => entry.kind === 'image').map(entryPreviewMedia),
-);
-const previewIndex = computed(() => {
-  const entries = activeMediaEntries.value.filter((entry) => entry.kind === 'image');
-  const index = entries.findIndex((entry) => entry.attId === previewAttachmentId.value);
-  return index === -1 ? undefined : index;
-});
-
-function openMediaAttachment(entry: AttachmentEntry, img: HTMLImageElement | null): void {
-  previewAttachmentId.value = entry.attId;
-  previewAttachmentImg.value = img;
-}
-
-function closeMediaAttachment(): void {
-  previewAttachmentId.value = null;
-  previewAttachmentImg.value = null;
-}
-
-function removeMediaAttachment(attId: string): void {
-  if (previewAttachmentId.value === attId) closeMediaAttachment();
-  editor?.deactivateAttachment(attId);
-}
-
-function reorderMediaAttachment(attId: string, to: number): void {
-  const mediaIds = activeMediaEntries.value.map((entry) => entry.attId);
-  const targetIndex = mediaReorderTargetIndex(
-    attachmentInventoryState.value.orderedIds,
-    mediaIds,
-    attId,
-    to,
-  );
-  if (targetIndex !== null) editor?.reorderAttachment(attId, targetIndex);
-}
-
-function mentionMediaAttachment(entry: AttachmentEntry): void {
-  const name = referenceNameForAttachment(entry);
-  editor?.insertAttachment({
-    attId: entry.attId,
-    name,
-    kind: entry.kind,
-  });
-}
-
-function bindAttachmentStore(sid: string | undefined): AttachmentEntry[] {
-  releaseAttachmentStore?.();
-  const scope = attachmentScope(sid);
-  const snapshot = loadRestorableDraftSnapshot(sid);
-  const draft = snapshot?.attachments ?? loadDraftAttachments(sid);
-  composerAttachmentStore.restore(scope, () => draft);
-  releaseAttachmentStore = composerAttachmentStore.subscribe(scope, (entries) => {
-    attachmentEntries.value = [...entries];
-    if (!inventoryReady) return;
-    const active = attachmentInventoryState.value.orderedIds
-      .map((attId) => entries.find((entry) => entry.attId === attId))
-      .filter((entry): entry is AttachmentEntry => entry !== undefined);
-    saveDraftAttachments(sid, active);
-    if (editor !== null && editorSessionScope === scope) saveDraftSnapshot(sid, editor.getSnapshot());
-  });
-  return draft.flatMap(({ attId }) => {
-    const entry = composerAttachmentStore.entry(scope, attId);
-    return entry === undefined ? [] : [entry];
-  });
-}
-
-let historyEntrySnapshot: AttachmentEntry[] | null = null;
 let restoringInputHistory = false;
-
-function resetHistoryBrowse(): void {
-  history.resetBrowsing();
-  historyEntrySnapshot = null;
-}
 
 function restoreBrowsingDraftForDeparture(sid: string | undefined): void {
   history.restoreDraft(sid);
-  if (historyEntrySnapshot !== null) {
-    saveDraft(sid, text.value);
-    saveDraftAttachments(sid, historyEntrySnapshot);
-    historyEntrySnapshot = null;
-  }
-}
-
-function handleInventoryChange(inventory: AttachmentInventoryState): void {
-  if (editorSessionScope !== attachmentScope()) return;
-  const previous = attachmentInventoryState.value;
-  attachmentInventoryState.value = inventory;
-  for (const attId of previous.activeIds) {
-    if (!inventory.activeIds.has(attId)) composerAttachmentStore.abortUpload(attachmentScope(), attId);
-  }
-  let entries = composerAttachmentStore.entries(attachmentScope()).map((entry) => ({
-    ...entry,
-    refCount: inventory.refCounts.get(entry.attId) ?? 0,
-  }));
-  const rebasedEntries = rebaseAttachmentMediaOrdinals(entries, inventory.orderedIds);
-  const mediaOrdinalsChanged = rebasedEntries.some(
-    (entry, index) => entry.mediaOrdinal !== entries[index]?.mediaOrdinal,
-  );
-  entries = rebasedEntries;
-  composerAttachmentStore.sync(attachmentScope(), entries);
-  if (mediaOrdinalsChanged) queueMicrotask(() => editor?.refreshAttachmentLabels());
-  composerAttachmentStore.releaseInactiveResources(attachmentScope(), inventory.activeIds);
-  const activated = inventory.orderedIds.filter((attId) => !previous.activeIds.has(attId));
-  if (activated.length > 0) {
-    const activationScope = attachmentScope();
-    queueMicrotask(() => {
-      const ed = editor;
-      if (ed === null || attachmentScope() !== activationScope) return;
-      for (const attId of activated) {
-        if (!ed.getAttachmentInventory().activeIds.has(attId)) continue;
-        const entry = composerAttachmentStore.entry(attachmentScope(), attId);
-        if (entry === undefined) continue;
-        if (!ed.getAttachmentEntries().some((candidate) => candidate.attId === attId)) {
-          ed.upsertAttachmentEntry(entry);
-        }
-        const source = composerAttachmentStore.source(attachmentScope(), attId);
-        const remoteSource = composerAttachmentStore.remoteSource(attachmentScope(), attId);
-        if (entry.fileId === undefined && source === undefined && remoteSource !== undefined && !composerAttachmentStore.uploadRunning(attachmentScope(), attId)) {
-          upsertEditorAttachmentEntry({ ...entry, ...remoteSource });
-          continue;
-        }
-        if (entry.purpose === 'browser-screenshot' && entry.fileId === undefined) {
-          void recoverBrowserScreenshot(attId, true);
-          continue;
-        }
-        if (entry.kind === 'video' && entry.thumbnailUrl === undefined && source !== undefined) {
-          void mintVideoThumbnail(source, scopeId.value, attId, entry);
-        }
-        if (
-          entry.uploading &&
-          source !== undefined &&
-          !composerAttachmentStore.uploadRunning(attachmentScope(), attId)
-        ) {
-          drivePillUpload(source, entry.name, scopeId.value, attId, uploadImage);
-        }
-      }
-      remintMediaPreviews();
-    });
-  }
-}
-
-function upsertEditorAttachmentEntry(entry: AttachmentEntry): void {
-  const destinationSid = scopeId.value;
-  const destinationScope = attachmentScope(destinationSid);
-  const foreignSession =
-    entry.sessionId !== undefined && entry.sessionId !== destinationSid && entry.fileId !== undefined;
-  if (!foreignSession) {
-    composerAttachmentStore.upsert(destinationScope, entry);
-    return;
-  }
-  const sourceSessionId = entry.sessionId!;
-  const sourceFileId = entry.fileId!;
-  const adopted: AttachmentEntry = {
-    ...entry,
-    uploading: true,
-    uploadProgress: undefined,
-    fileId: undefined,
-    sessionId: undefined,
-    error: undefined,
-    previewUrl: undefined,
-  };
-  composerAttachmentStore.upsert(destinationScope, adopted);
-  composerAttachmentStore.setRemoteSource(destinationScope, entry.attId, {
-    sessionId: sourceSessionId, fileId: sourceFileId,
-  });
-  const adoptionTask = composerAttachmentStore.beginUpload(destinationScope, entry.attId);
-  if (adoptionTask === null) return;
-  const isCurrent = (): boolean =>
-    composerAttachmentStore.uploadIsCurrent(destinationScope, entry.attId, adoptionTask.generation);
-  const adoptionEntry = (): AttachmentEntry | undefined => {
-    const current = composerAttachmentStore.entry(destinationScope, entry.attId);
-    return current?.key === adopted.key && current.uploading === true ? current : undefined;
-  };
-  void getClientApi().getSessionMediaBlob(sourceSessionId, sourceFileId, { signal: adoptionTask.signal })
-    .then((blob) => {
-      if (!isCurrent() || adoptionEntry() === undefined) return;
-      composerAttachmentStore.setSource(destinationScope, entry.attId, blob);
-      patchPillEntry(destinationSid, entry.attId, {
-        size: blob.size || entry.size,
-        mediaType: entry.mediaType || blob.type || undefined,
-        previewUrl: URL.createObjectURL(blob),
-      });
-      if (entry.kind === 'video') {
-        const current = composerAttachmentStore.entry(destinationScope, entry.attId);
-        if (current !== undefined && current.thumbnailUrl === undefined) {
-          void mintVideoThumbnail(blob, destinationSid, entry.attId, current);
-        }
-      }
-      if (isCurrent()) drivePillUpload(blob, entry.name, destinationSid, entry.attId, uploadImage);
-    })
-    .catch(() => {
-      if (!isCurrent() || adoptionEntry() === undefined) return;
-      patchPillEntry(destinationSid, entry.attId, {
-        uploading: false,
-        error: 'upload-interrupted',
-      });
-      if (isCurrent()) {
-        composerAttachmentStore.settleUpload(destinationScope, entry.attId, adoptionTask.generation);
-      }
-    });
-}
-
-function clearDraftAttachments(): void {
-  saveDraftAttachments(scopeId.value, []);
-  composerAttachmentStore.clear(attachmentScope());
-  editor?.setText('', { entries: [] });
-  if (editor !== null) handleInventoryChange(editor.getAttachmentInventory());
+  const entries = takeEntriesForHistory();
+  if (entries === null) return;
+  saveDraft(sid, text.value);
+  saveDraftAttachments(sid, entries);
 }
 
 const editorHostRef = ref<HTMLElement | null>(null);
@@ -655,11 +402,11 @@ async function showBrowserReference(id: string, anchor?: HTMLElement): Promise<v
   const image = attachmentEntries.value.find((entry) => entry.attId === capture.screenshot?.attachmentId);
   const screenshotState = capture.screenshot === undefined ? undefined : image?.uploading ? 'uploading' : image?.fileId === undefined || image.error !== undefined ? 'failed' : undefined;
   const result = browserReferenceHost === null
-    ? await browserDetails.open({ reference, capture, thumbnail: image?.thumbnailUrl, screenshotState, canRetry: image !== undefined && browserScreenshotRecovery.canRecover(originScope, image.attId, { readRemote: readRemoteBrowserScreenshot }) })
+    ? await browserDetails.open({ reference, capture, thumbnail: image?.thumbnailUrl, screenshotState, canRetry: image !== undefined && canRecoverScreenshot(originScope, image.attId) })
     : await browserReferenceHost.edit(reference, capture, image?.thumbnailUrl, false, screenshotState, browserReferenceAnchor(anchor));
   if (result === null || editor !== ed || originScope !== attachmentScope() || activeWorkspaceId.value !== originWorkspace) return;
   ed?.updateBrowserReference(id, result.comment, result.includeScreenshot);
-  if (result.retryScreenshot && image !== undefined) await recoverBrowserScreenshot(image.attId, true);
+  if (result.retryScreenshot && image !== undefined) await recoverScreenshot(image.attId, true);
   if (result.locate && browserReferenceHost !== null && !(await browserReferenceHost.locate(capture))) pushWarning({ severity: 'warning', title: t('browserReference.stale') });
 }
 
@@ -691,7 +438,6 @@ let releaseBrowserTarget: (() => void) | undefined;
 onMounted(() => {
   const host = editorHostRef.value;
   if (!host) return;
-  window.addEventListener('online', recoverOnlineMedia);
   editorSessionScope = attachmentScope();
   const initialEntries = bindAttachmentStore(scopeId.value);
   editor = createComposerEditor(host, {
@@ -720,16 +466,7 @@ onMounted(() => {
     },
     recognizeSlashCommands: !isSideChat.value,
     slashCommands: highlightCommands.value,
-    attachments: {
-      initialEntries,
-      onInventoryChange: handleInventoryChange,
-      getEntries: () => composerAttachmentStore.entries(attachmentScope()),
-      upsertEntry: upsertEditorAttachmentEntry,
-      patchEntry: (attId, patch) => {
-        composerAttachmentStore.patch(attachmentScope(), attId, patch);
-      },
-      referenceName: referenceNameForAttachment,
-    },
+    attachments: editorBindings(initialEntries),
   });
   inventoryReady = true;
   refreshBrowserReferences();
@@ -760,12 +497,7 @@ onMounted(() => {
   function restoreSessionState(sid: string | undefined): void {
     if (!editor) return;
     inventoryReady = false;
-    attachmentInventoryState.value = {
-      orderedIds: [],
-      activeIds: new Set(),
-      refCounts: new Map(),
-      resourceRevision: 0,
-    };
+    resetInventory();
     const scope = composerSessionScope(sid);
     const entries = bindAttachmentStore(sid);
     const snapshot = loadRestorableDraftSnapshot(sid);
@@ -781,13 +513,13 @@ onMounted(() => {
     inventoryReady = true;
     refreshBrowserReferences();
     handleInventoryChange(editor.getAttachmentInventory());
-    remintMediaPreviews();
+    remintPreviews();
     releaseLiveRegistration?.();
     releaseLiveRegistration = registerLiveComposerEditor(scope, editor);
   }
 
   restoreSessionState(scopeId.value);
-  remintMediaPreviews();
+  remintPreviews();
   adoptStoredDrafts();
 
   watch(
@@ -803,8 +535,7 @@ onMounted(() => {
 
   watch(text, (value) => {
     if (editor && value !== editor.getText()) {
-      const staged = pendingSeedEntries;
-      pendingSeedEntries = null;
+      const staged = takeStagedEntries();
       const entries = staged !== null
         ? staged
         : history.isBrowsing()
@@ -814,18 +545,7 @@ onMounted(() => {
     }
   });
 
-  watch(
-    attachmentEntries,
-    () => {
-      const sid = sessionId.value;
-      for (const entry of attachmentEntries.value) {
-        if (entry.sessionId !== undefined && entry.sessionId !== sid && entry.error === undefined) {
-          patchPillEntry(scopeId.value, entry.attId, { error: 'upload-interrupted' });
-        }
-      }
-    },
-    { deep: true },
-  );
+  watchForeignEntries();
 
   watch(
     () => starting.value,
@@ -857,10 +577,6 @@ onMounted(() => {
 
 onUnmounted(() => {
   releaseBrowserTarget?.();
-  window.removeEventListener('online', recoverOnlineMedia);
-  for (const timer of remintRetryTimers.values()) window.clearTimeout(timer);
-  remintRetryTimers.clear();
-  remintFailures.clear();
   const liveScope = attachmentScope();
   if (editorSessionScope === liveScope) restoreBrowsingDraftForDeparture(scopeId.value);
   if (editor && editorSessionScope === liveScope) {
@@ -872,8 +588,7 @@ onUnmounted(() => {
   }
   releaseLiveRegistration?.();
   releaseLiveRegistration = null;
-  releaseAttachmentStore?.();
-  releaseAttachmentStore = null;
+  releaseAttachmentStore();
   stopMentionSelectionSync?.();
   editor?.destroy();
   editor = null;
@@ -929,7 +644,7 @@ const history = useInputHistory({
         composerAttachmentStore.load(scope, snapshot.attachments);
         ed.setSnapshot(snapshot);
       }
-      if (scope === attachmentScope()) remintMediaPreviews();
+      if (scope === attachmentScope()) remintPreviews();
     } finally {
       restoringInputHistory = false;
     }
@@ -1262,417 +977,6 @@ function insertPathMention(path: string, kind: 'file' | 'folder'): void {
   ed.focus({ preventScroll: true });
 }
 
-function drivePillUpload(
-  file: Blob,
-  name: string,
-  sid: string | undefined,
-  attId: string,
-  upload: typeof uploadImage,
-): void {
-  const scope = attachmentScope(sid);
-  composerAttachmentStore.setSource(scope, attId, file);
-  const task = composerAttachmentStore.beginUpload(scope, attId);
-  if (task === null) return;
-  const isCurrent = (): boolean =>
-    composerAttachmentStore.uploadIsCurrent(scope, attId, task.generation);
-  let lastPercent = -1;
-  let lastProgressAt = 0;
-  const onProgress = (loaded: number, total: number): void => {
-    if (!isCurrent()) return;
-    if (total <= 0) return;
-    const percent = Math.floor((loaded / total) * 100);
-    const now = Date.now();
-    if (percent === lastPercent) return;
-    if (loaded < total && now - lastProgressAt < 120) return;
-    lastPercent = percent;
-    lastProgressAt = now;
-    patchPillEntry(sid, attId, { uploadProgress: loaded / total });
-  };
-  void upload(file, name, onProgress, task.signal).then((result) => {
-    if (!isCurrent()) return;
-    patchPillEntry(sid, attId, result ? { fileId: result.fileId, mediaType: result.mediaType, uploading: false, error: undefined, uploadProgress: undefined } : { uploading: false, error: 'upload-failed', uploadProgress: undefined });
-    composerAttachmentStore.settleUpload(scope, attId, task.generation);
-  }).catch(() => {
-    if (!isCurrent()) return;
-    patchPillEntry(sid, attId, { uploading: false, error: 'upload-failed', uploadProgress: undefined });
-    composerAttachmentStore.settleUpload(scope, attId, task.generation);
-  });
-}
-
-function mintVideoThumbnail(
-  source: Blob,
-  sid: string | undefined,
-  attId: string,
-  expected: Pick<AttachmentEntry, 'key' | 'size' | 'lastModified'>,
-): Promise<void> {
-  const scope = attachmentScope(sid);
-  return createVideoThumbnail(source).then((thumbnailUrl) => {
-    if (thumbnailUrl === undefined) return;
-    const current = composerAttachmentStore.entry(scope, attId);
-    const active = liveComposerEditorFor(scope)?.getAttachmentInventory().activeIds.has(attId) === true;
-    if (
-      !active ||
-      current?.kind !== 'video' ||
-      current.key !== expected.key ||
-      current.size !== expected.size ||
-      current.lastModified !== expected.lastModified
-    ) return;
-    patchPillEntry(sid, attId, { thumbnailUrl });
-  });
-}
-
-function insertFileAttachments(
-  files: readonly { file: File; path: string | null }[],
-  context: {
-    source: AttachmentInputSource;
-    at?: { clientX: number; clientY: number };
-  },
-): boolean[] {
-  const ed = editor;
-  const upload = uploadImage;
-  if (!ed || !upload) return files.map(() => false);
-  const { pasteImageAutoMention } = usePasteImageAutoMention();
-  const items: { attrs: { attId: string; name: string; kind: 'file' | 'image' | 'video' }; pos?: number; reference: boolean }[] = [];
-  const uploads: { file: File; attId: string }[] = [];
-  let dropPointAvailable = context.at !== undefined;
-  let referenceTaken = false;
-  for (const { file, path } of files) {
-    const kind = attachmentKind(file.type);
-    const reference = insertsAttachmentReference(kind, context.source, pasteImageAutoMention.value);
-    let pos: number | undefined;
-    if (reference) {
-      if (dropPointAvailable && context.at !== undefined) {
-        pos = ed.textOffsetAtCoords({ left: context.at.clientX, top: context.at.clientY }) ?? ed.getText().length;
-        dropPointAvailable = false;
-      } else if (!referenceTaken) {
-        pos = document.activeElement === ed.dom ? (ed.selectionStart ?? undefined) : ed.getText().length;
-      }
-      referenceTaken = true;
-    }
-    const plan = planFileAttachment(attachmentEntries.value, { name: file.name, size: file.size, path, mediaType: file.type || undefined, lastModified: file.lastModified || undefined, kind });
-    const previewUrl = kind !== 'file' ? URL.createObjectURL(file) : undefined;
-    if (plan.entry) {
-      const entry = previewUrl !== undefined ? { ...plan.entry, previewUrl } : plan.entry;
-      composerAttachmentStore.upsert(attachmentScope(), entry, file);
-      ed.upsertAttachmentEntry(entry);
-    } else if (plan.startUpload) {
-      const existing = attachmentEntries.value.find((entry) => entry.attId === plan.attId);
-      const entry = {
-        ...existing!,
-        key: existing!.path !== undefined ? existing!.key : `blob:${plan.attId}`,
-        uploading: true,
-        error: undefined,
-        uploadProgress: undefined,
-        fileId: plan.resetRemoteIdentity ? undefined : existing!.fileId,
-        sessionId: undefined,
-        thumbnailUrl: plan.resetRemoteIdentity ? undefined : existing!.thumbnailUrl,
-        size: file.size,
-        mediaType: file.type || undefined,
-        lastModified: file.lastModified || undefined,
-        ...(previewUrl !== undefined ? { previewUrl } : {}),
-      };
-      composerAttachmentStore.upsert(attachmentScope(), entry, file);
-      ed.upsertAttachmentEntry(entry);
-    } else if (previewUrl !== undefined) {
-      URL.revokeObjectURL(previewUrl);
-    }
-    const storedEntry = composerAttachmentStore.entry(attachmentScope(), plan.attId);
-    if (kind === 'video' && storedEntry !== undefined && storedEntry.thumbnailUrl === undefined) {
-      void mintVideoThumbnail(file, scopeId.value, plan.attId, storedEntry);
-    }
-    const referenceName = storedEntry === undefined ? file.name : referenceNameForAttachment(storedEntry);
-    items.push({
-      attrs: {
-        attId: plan.attId,
-        name: referenceName,
-        kind,
-      },
-      pos,
-      reference,
-    });
-    if (plan.startUpload) uploads.push({ file, attId: plan.attId });
-  }
-  ed.insertAttachments(items, { focus: !isMobile.value });
-  for (const item of uploads) {
-    drivePillUpload(item.file, item.file.name, scopeId.value, item.attId, upload);
-  }
-  return files.map(() => true);
-}
-
-function insertFileAttachment(
-  file: File,
-  path: string | null,
-  context: {
-    source: AttachmentInputSource;
-    at?: { clientX: number; clientY: number };
-  },
-): boolean {
-  return insertFileAttachments([{ file, path }], context)[0] ?? false;
-}
-
-const browserScreenshotRecovery = new BrowserScreenshotRecovery(composerAttachmentStore);
-
-function readRemoteBrowserScreenshot(source: { sessionId: string; fileId: string }, signal: AbortSignal): Promise<Blob> {
-  return getClientApi().getSessionMediaBlob(source.sessionId, source.fileId, { signal });
-}
-
-function recoverBrowserScreenshot(attId: string, retry = false): Promise<boolean> {
-  const sid = scopeId.value;
-  const host = browserReferenceHost;
-  return browserScreenshotRecovery.recover({
-    scope: attachmentScope(sid), attId, retry,
-    readAsset: host === null ? undefined : (id) => host.readAsset(id),
-    readRemote: readRemoteBrowserScreenshot,
-    patch: (patch) => patchPillEntry(sid, attId, patch),
-    upload: (blob, name) => drivePillUpload(blob, name, sid, attId, uploadImage),
-  });
-}
-
-function recoverOnlineMedia(): void {
-  browserScreenshotRecovery.resetAttempts();
-  remintMediaPreviews();
-}
-
-function insertScreenshotAnnotation(file: File, comment: string): boolean {
-  const ed = editor;
-  const upload = uploadImage;
-  if (!ed || !upload) return false;
-  const pos = document.activeElement === ed.dom ? (ed.selectionStart ?? undefined) : ed.getText().length;
-  const kind = attachmentKind(file.type);
-  const plan = planFileAttachment(attachmentEntries.value, {
-    name: file.name,
-    size: file.size,
-    path: null,
-    mediaType: file.type || undefined,
-    lastModified: file.lastModified || undefined,
-    kind,
-  });
-  const previewUrl = URL.createObjectURL(file);
-  const entry = plan.entry === null
-    ? undefined
-    : { ...plan.entry, previewUrl };
-  ed.insertAttachmentWithText(
-    { attId: plan.attId, name: file.name, kind },
-    comment,
-    pos,
-    entry,
-  );
-  if (entry === undefined) URL.revokeObjectURL(previewUrl);
-  if (plan.startUpload) drivePillUpload(file, file.name, sessionId.value, plan.attId, upload);
-  return true;
-}
-
-const remintInflight = new Set<string>();
-const remintFailures = new Map<string, number>();
-const remintRetryTimers = new Map<string, number>();
-const MAX_REMINT_ATTEMPTS = 3;
-
-function scheduleRemintRetry(inflightKey: string, destinationScope: string): void {
-  const failures = (remintFailures.get(inflightKey) ?? 0) + 1;
-  if (failures >= MAX_REMINT_ATTEMPTS) {
-    remintFailures.delete(inflightKey);
-    return;
-  }
-  remintFailures.set(inflightKey, failures);
-  if (remintRetryTimers.has(inflightKey)) return;
-  const timer = window.setTimeout(() => {
-    remintRetryTimers.delete(inflightKey);
-    if (editor !== null && attachmentScope() === destinationScope) remintMediaPreviews();
-  }, 250 * (2 ** (failures - 1)));
-  remintRetryTimers.set(inflightKey, timer);
-}
-
-function remintMediaPreviews(): void {
-  if (editor === null) return;
-  const api = getClientApi();
-  const destinationSid = scopeId.value;
-  const destinationScope = attachmentScope(destinationSid);
-  const activeIds = new Set(attachmentInventoryState.value.activeIds);
-  for (const entry of composerAttachmentStore.entries(destinationScope)) {
-    if (activeIds.has(entry.attId) && entry.purpose === 'browser-screenshot' && entry.fileId === undefined) {
-      void recoverBrowserScreenshot(entry.attId);
-      continue;
-    }
-    const missingImagePreview = entry.kind === 'image' && entry.previewUrl === undefined;
-    const missingVideoThumbnail = entry.kind === 'video' && entry.thumbnailUrl === undefined;
-    if (!activeIds.has(entry.attId) || entry.fileId === undefined || (!missingImagePreview && !missingVideoThumbnail)) continue;
-    const { attId, fileId, sessionId: resourceSessionId } = entry;
-    const inflightKey = `${destinationScope} ${resourceSessionId ?? ''} ${attId} ${fileId}`;
-    if (remintInflight.has(inflightKey)) continue;
-    remintInflight.add(inflightKey);
-    const remintTask = composerAttachmentStore.beginUpload(destinationScope, attId);
-    if (remintTask === null) {
-      remintInflight.delete(inflightKey);
-      continue;
-    }
-    const isCurrent = (): boolean =>
-      composerAttachmentStore.uploadIsCurrent(destinationScope, attId, remintTask.generation);
-    const readOptions = {
-      signal: remintTask.signal,
-      ...(entry.kind === 'video' ? { prefixBytes: 2 * 1024 * 1024 } : {}),
-    };
-    const request = resourceSessionId !== undefined
-      ? api.getSessionMediaBlob(resourceSessionId, fileId, readOptions)
-      : api.getFileBlob(fileId, readOptions);
-    void request
-      .then(async (blob) => {
-        if (!isCurrent()) return;
-        const current = composerAttachmentStore.entry(destinationScope, attId);
-        if (
-          current === undefined ||
-          current.fileId !== fileId ||
-          current.sessionId !== resourceSessionId
-        ) return;
-        if (current.kind === 'image' && current.previewUrl === undefined) {
-          patchPillEntry(destinationSid, attId, { previewUrl: URL.createObjectURL(blob) });
-        } else if (current.kind === 'video' && current.thumbnailUrl === undefined) {
-          await mintVideoThumbnail(blob, destinationSid, attId, current);
-        }
-        remintFailures.delete(inflightKey);
-      })
-      .catch(() => {
-        if (isCurrent()) scheduleRemintRetry(inflightKey, destinationScope);
-      })
-      .finally(() => {
-        const stale = !isCurrent();
-        if (isCurrent()) {
-          composerAttachmentStore.settleUpload(destinationScope, attId, remintTask.generation);
-        }
-        remintInflight.delete(inflightKey);
-        if (stale) {
-          queueMicrotask(() => {
-            const target = liveComposerEditorFor(destinationScope);
-            const current = composerAttachmentStore.entry(destinationScope, attId);
-            if (
-              target?.getAttachmentInventory().activeIds.has(attId) === true &&
-              current?.fileId === fileId &&
-              current.sessionId === resourceSessionId &&
-              current.previewUrl === undefined &&
-              !composerAttachmentStore.uploadRunning(destinationScope, attId)
-            ) remintMediaPreviews();
-          });
-        }
-      });
-  }
-}
-
-let pendingSeedEntries: AttachmentEntry[] | null = null;
-
-const pendingFileAdoptions: TurnAttachment[] = [];
-
-function adoptFileAttachment(att: TurnAttachment, at?: number): void {
-  const ed = editor;
-  if (!att.fileId) return;
-  if (!ed) {
-    pendingFileAdoptions.push(att);
-    return;
-  }
-  resetHistoryBrowse();
-  adoptAttachment(ed, {
-    kind: 'file',
-    name: att.name ?? 'file',
-    size: att.size,
-    mediaType: att.mediaType,
-    uploading: false,
-    fileId: att.fileId,
-  }, at);
-}
-
-function adoptMediaAttachment(att: TurnAttachment, at?: number): void {
-  const ed = editor;
-  if (!att.fileId || !ed) return;
-  history.resetBrowsing();
-  const kind = att.kind === 'video' ? 'video' : 'image';
-  adoptAttachment(ed, {
-    kind,
-    name: att.name ?? kind,
-    size: att.size,
-    mediaType: att.mediaType,
-    uploading: false,
-    fileId: att.fileId,
-    sessionId: att.sessionId,
-    mediaName: (ordinal) => `${t(kind === 'video' ? 'composer.attachmentVideo' : 'composer.attachmentImage')} ${ordinal}`,
-  }, at);
-  remintMediaPreviews();
-}
-
-function fetchAndHydrateUnbackedMedia(att: TurnAttachment, attId: string): void {
-  const ed = editor;
-  const upload = uploadImage;
-  if (!ed || !upload) return;
-  history.resetBrowsing();
-  const destinationSid = scopeId.value;
-  const destinationScope = attachmentScope(destinationSid);
-  const kind = att.kind === 'video' ? 'video' : 'image';
-  if (att.url === '') {
-    patchPillEntry(destinationSid, attId, { uploading: false, error: 'upload-interrupted' });
-    return;
-  }
-  const adoptionKey = composerAttachmentStore.entry(destinationScope, attId)?.key;
-  const adoptionTask = composerAttachmentStore.beginUpload(destinationScope, attId);
-  if (adoptionKey === undefined || adoptionTask === null) return;
-  const isCurrent = (): boolean =>
-    composerAttachmentStore.uploadIsCurrent(destinationScope, attId, adoptionTask.generation);
-  const adoptionEntry = (): AttachmentEntry | undefined => {
-    const current = composerAttachmentStore.entry(destinationScope, attId);
-    return current?.key === adoptionKey && current.uploading === true ? current : undefined;
-  };
-  const superseded = (): boolean =>
-    !isCurrent() && composerAttachmentStore.uploadRunning(destinationScope, attId);
-  void fetch(att.url)
-    .then((res) => (res.ok ? res.blob() : Promise.reject(new Error(`media fetch ${res.status}`))))
-    .then((blob) => {
-      if (superseded() || adoptionEntry() === undefined) return;
-      composerAttachmentStore.setSource(destinationScope, attId, blob);
-      patchPillEntry(destinationSid, attId, {
-        size: blob.size || att.size,
-        mediaType: att.mediaType || blob.type || undefined,
-        previewUrl: URL.createObjectURL(blob),
-      });
-      if (kind === 'video') {
-        const current = composerAttachmentStore.entry(destinationScope, attId);
-        if (current !== undefined && current.thumbnailUrl === undefined) {
-          void mintVideoThumbnail(blob, destinationSid, attId, current);
-        }
-      }
-      const target = liveComposerEditorFor(destinationScope);
-      const targetInventory = target?.getAttachmentInventory();
-      const active = targetInventory?.activeIds.has(attId) === true;
-      if (isCurrent() || active) {
-        drivePillUpload(blob, att.name ?? kind, destinationSid, attId, upload);
-      } else {
-        composerAttachmentStore.releaseInactiveResources(
-          destinationScope,
-          targetInventory?.activeIds ?? new Set(),
-        );
-      }
-    })
-    .catch(() => {
-      if (superseded() || adoptionEntry() === undefined) return;
-      patchPillEntry(destinationSid, attId, { uploading: false, error: 'upload-interrupted' });
-      if (isCurrent()) {
-        composerAttachmentStore.settleUpload(destinationScope, attId, adoptionTask.generation);
-      }
-    });
-}
-
-function patchPillEntry(
-  sid: string | undefined,
-  attId: string,
-  patch: Parameters<ComposerEditorApi['updateAttachmentEntry']>[1],
-): void {
-  const scope = attachmentScope(sid);
-  const live = liveComposerEditorFor(scope);
-  if (live !== undefined) live.updateAttachmentEntry(attId, patch);
-  else {
-    const patched = composerAttachmentStore.patch(scope, attId, patch);
-    saveDraftAttachments(sid, mergePatchedDraftEntries(loadDraftAttachments(sid), attId, patch, patched));
-  }
-  if (historyEntrySnapshot !== null && scope === attachmentScope()) {
-    historyEntrySnapshot = applyEntryPatch(historyEntrySnapshot, attId, patch);
-  }
-}
-
 const {
   fileInputRef,
   isDragOver,
@@ -1684,7 +988,6 @@ const {
   handleDrop,
   adoptStoredDrafts,
 } = useAttachmentUpload({
-  api: getClientApi(),
   uploadImage: () => uploadImage,
   sessionId: () => scopeId.value,
   windowDrop: () => !isSideChat.value,
@@ -1722,58 +1025,6 @@ function insertQuote(quote: string, comment?: string, source?: string): void {
   editor?.insertQuote({ text: quote, ...(source !== undefined && source.length > 0 ? { source } : {}) }, comment);
 }
 
-function loadAttachmentsForEdit(atts: TurnAttachment[]): void {
-  const seedEntries = seedEntriesForTurnAttachments(atts);
-  pendingSeedEntries = seedEntries;
-  void nextTick(() => {
-    const stagedEntries = pendingSeedEntries;
-    pendingSeedEntries = null;
-    const ed = editor;
-    if (!ed) return;
-    if (stagedEntries !== null) {
-      ed.setText(text.value, {
-        entries: stagedEntries,
-      });
-    }
-    const referenced = new Set(ed.getOrderedAttachmentIds());
-    const linkNames = new Map(parseAttachmentLinks(ed.getText()).map((link) => [link.attrs.attId, link.attrs.name] as const));
-    for (const entry of seedEntries) {
-      const linkedName = linkNames.get(entry.attId);
-      ed.upsertAttachmentEntry(
-        referenced.has(entry.attId) && linkedName !== undefined
-          ? entry.kind === 'image' || entry.kind === 'video'
-            ? entry
-            : { ...entry, name: linkedName }
-          : entry,
-      );
-    }
-    remintMediaPreviews();
-    const unreferencedFiles = new Map(unreferencedSeedFiles(atts, referenced).map(({ att, ordinal }) => [att, ordinal] as const));
-    let mediaOrdinal = 0;
-    for (const att of atts) {
-      if (att.kind === 'image' || att.kind === 'video') {
-        mediaOrdinal += 1;
-        if (att.fileId === undefined) fetchAndHydrateUnbackedMedia(att, `m${mediaOrdinal}`);
-        continue;
-      }
-      const ordinal = unreferencedFiles.get(att);
-      if (ordinal !== undefined) {
-        const anchor = parseAttachmentLinks(ed.getText()).find((link) => {
-          const attIndex = Number(link.attrs.attId);
-          return Number.isInteger(attIndex) && attIndex > ordinal;
-        });
-        const entry = seedEntries.find((candidate) => candidate.attId === String(ordinal));
-        if (entry !== undefined) {
-          ed.insertAttachment(
-            { attId: entry.attId, name: entry.name, kind: entry.kind },
-            anchor?.start,
-          );
-        }
-      }
-    }
-  });
-}
-
 function loadForEdit(value: string, snapshot?: ComposerDocumentSnapshot): void {
   discardStashedEditorState(attachmentScope());
   if (snapshot === undefined) {
@@ -1788,200 +1039,11 @@ function loadForEdit(value: string, snapshot?: ComposerDocumentSnapshot): void {
     return;
   }
   editor.setSnapshot(snapshot);
-  remintMediaPreviews();
+  remintPreviews();
   void nextTick(() => editor?.focus());
 }
 
-function restoreDraftEntries(entries: AttachmentEntry[]): void {
-  const restoredEntries = snapshotAttachmentEntries(entries);
-  const ed = editor;
-  if (!ed) {
-    pendingSeedEntries = restoredEntries;
-    return;
-  }
-  composerAttachmentStore.load(attachmentScope(), restoredEntries);
-  ed.setText(text.value, { entries: restoredEntries });
-  remintMediaPreviews();
-}
-
-const pillGate = computed(() => {
-  void text.value;
-  return pillSubmitBlockers(
-    activeAttachmentEntries.value,
-    editor?.getOrderedAttachmentIds() ?? [],
-    { sessionId: sessionId.value },
-  );
-});
-
-function submitAssembly(): { promptAttachments: PromptAttachment[]; fileAttIds: string[]; mediaAttIds: string[] } {
-  const submit = buildSubmitPayload(
-    attachmentInventoryState.value.orderedIds,
-    activeAttachmentEntries.value,
-    { sessionId: sessionId.value },
-  );
-  return {
-    promptAttachments: submit.promptAttachments,
-    fileAttIds: submit.fileAttIds,
-    mediaAttIds: submit.mediaAttIds,
-  };
-}
-
-function rewriteForSubmit(trimmed: string, indexes: { fileAttIds: readonly string[]; mediaAttIds: readonly string[] }): string {
-  return rewriteAttachmentLinksForSubmit(trimmed, indexes, {
-    resolveFolder: (attId) => attachmentEntries.value.find((e) => e.attId === attId)?.path,
-    resolveMediaName: (attId, ordinal) => {
-      const entry = attachmentEntries.value.find((candidate) => candidate.attId === attId);
-      return entry === undefined ? undefined : referenceNameForAttachment({ ...entry, mediaOrdinal: ordinal });
-    },
-  });
-}
-
-function preserveAttachmentPills(): () => void {
-  const ed = editor;
-  if (!ed) return () => {};
-  const byAttId = new Map(attachmentEntries.value.map((entry) => [entry.attId, entry] as const));
-  const sequence = parseAttachmentLinks(ed.getText()).map((match) => match.attrs);
-  if (sequence.length === 0) return () => {};
-  return () => {
-    void nextTick(() => {
-      const target = editor;
-      if (!target) return;
-      const upserted = new Set<string>();
-      for (const attrs of sequence) {
-        const entry = byAttId.get(attrs.attId);
-        if (entry === undefined) continue;
-        target.insertAttachment({ ...attrs, attId: entry.attId, kind: entry.kind });
-        if (!upserted.has(attrs.attId)) {
-          target.upsertAttachmentEntry(entry);
-          upserted.add(attrs.attId);
-        }
-      }
-    });
-  };
-}
-
-type AttachmentLinkAttrs = ReturnType<typeof parseAttachmentLinks>[number]['attrs'];
-
-function persistPillsForDeparture(
-  entries: readonly AttachmentEntry[],
-  sequence: readonly AttachmentLinkAttrs[],
-): void {
-  const byAttId = new Map(entries.map((entry) => [entry.attId, entry] as const));
-  const links: string[] = [];
-  for (const attrs of sequence) {
-    const entry = byAttId.get(attrs.attId);
-    if (entry === undefined) continue;
-    links.push(serializeAttachment({ ...attrs, attId: entry.attId, kind: entry.kind }));
-  }
-  const kept = retainAttachmentsForDeparture(entries, sequence.map((attrs) => attrs.attId));
-  if (links.length === 0 && kept.length === 0) return;
-  saveDraftAttachments(scopeId.value, kept);
-  text.value = links.join(' ');
-}
-
-function submitCommandContext() {
-  return {
-    skillMentions: editor?.getSkillMentions() ?? [],
-    skills: skills.value,
-    skillsLoaded: skillsLoaded.value,
-    working: working.value,
-    running: running.value,
-    queueLength: queued.value.length,
-    goalMode: goalMode.value,
-    towerEnabled: towerEnabled.value,
-    extraBuiltins: [...(props.extraBuiltinCommands ?? []), ...builtinPluginDevCommands.value],
-  };
-}
-
-function currentSubmitDecision(): SubmitDecision {
-  if (props.submitDisabled === true) return { kind: 'noop' };
-  const trimmed = text.value.trim();
-  const assembly = submitAssembly();
-  if (isSideChat.value) {
-    if (!trimmed && assembly.promptAttachments.length === 0) return { kind: 'noop' };
-    if (pillGate.value.uploading || pillGate.value.errored || pillGate.value.missing) return { kind: 'noop' };
-    const rewritten = rewriteForSubmit(trimmed, assembly);
-    const historyText = trimmed !== '' && removeAttachmentLinks(trimmed).trim() === '' ? '' : stripAttachmentLinks(rewritten);
-    return { kind: 'submit', text: rewriteInlineLinksForSubmit(rewritten).trim(), restoreText: trimmed, editText: rewritten, attachments: assembly.promptAttachments, historyText };
-  }
-  return decideComposerSubmit({
-    text: trimmed,
-    rewritten: rewriteForSubmit(trimmed, assembly),
-    blocked: pillGate.value.uploading || pillGate.value.errored || pillGate.value.missing,
-    assembly,
-    ...submitCommandContext(),
-  });
-}
-
-function isBlockedByProjectTrust(decision: SubmitDecision): boolean {
-  return props.sessionSubmitBlockedReason !== undefined &&
-    (isSessionBoundSubmit(decision) ||
-      (decision.kind === 'builtin-command' && commandNeedsProjectTrust(decision.cmd)));
-}
-
-const canSend = computed(() => {
-  if (props.submitDisabled === true) return false;
-  const trimmed = text.value.trim();
-  if (!isSideChat.value && findPluginSlashCommand(trimmed) !== undefined) {
-    return true;
-  }
-  if (props.sessionSubmitBlockedReason !== undefined) {
-    const decision = currentSubmitDecision();
-    return decision.kind !== 'noop' && !isBlockedByProjectTrust(decision);
-  }
-  const assembly = submitAssembly();
-  const blocked = pillGate.value.uploading || pillGate.value.errored || pillGate.value.missing;
-  if (isSideChat.value) return (trimmed !== '' || assembly.promptAttachments.length > 0) && !blocked;
-  return decideSubmitKind({
-    text: trimmed,
-    blocked,
-    assembly,
-    ...submitCommandContext(),
-  }).kind !== 'noop';
-});
-
-const clearDispatchPolicy = {
-  attachments: 'clear',
-  mentionMenu: 'close',
-} as const;
-const preserveDispatchPolicy = {
-  attachments: 'preserve',
-  mentionMenu: 'preserve',
-} as const;
-
-function resetAfterDispatch(
-  policy: typeof clearDispatchPolicy | typeof preserveDispatchPolicy,
-): void {
-  resetComposerAfterDispatch(
-    {
-      setText: (value) => {
-        text.value = value;
-      },
-      clearDraft,
-      clearDraftAttachments,
-      closeSlashMenu,
-      closeMentionMenu,
-      collapse: collapseAndRefit,
-    },
-    policy,
-  );
-}
-
-function clearAfterDispatch(expectedSnapshot?: ComposerDocumentSnapshot): void {
-  if (props.deferSubmitReset === true && expectedSnapshot !== undefined) {
-    const current = editor?.getSnapshot();
-    if (
-      current === undefined ||
-      docToText(composerSnapshotDocument(current)) !== docToText(composerSnapshotDocument(expectedSnapshot)) ||
-      JSON.stringify(current.attachmentOrder) !== JSON.stringify(expectedSnapshot.attachmentOrder) ||
-      JSON.stringify(current.browserReferences ?? []) !== JSON.stringify(expectedSnapshot.browserReferences ?? [])
-    ) return;
-  }
-  resetAfterDispatch(clearDispatchPolicy);
-}
-
-function passSubmitGate(): boolean {
-  if (props.sessionSubmitBlockedReason !== undefined) return false;
+function passHostGate(): boolean {
   if (props.beforeSubmit !== undefined && props.beforeSubmit() === false) return false;
   if (hostSetupId.value !== undefined) {
     openHostSetup();
@@ -1990,190 +1052,68 @@ function passSubmitGate(): boolean {
   return true;
 }
 
-function dispatchBuiltinCommand(
-  decision: Extract<SubmitDecision, { kind: 'builtin-command' }>,
-  snapshot: ComposerDocumentSnapshot | undefined,
-  restoreEntries: AttachmentEntry[],
-): void {
-  const departurePills = decision.leave
-    ? parseAttachmentLinks(editor?.getText() ?? '').map((match) => match.attrs)
-    : [];
-  resetAfterDispatch(preserveDispatchPolicy);
-  if (decision.leave) {
-    persistPillsForDeparture(restoreEntries, departurePills);
-    emit('command', { cmd: decision.cmd, attachments: [], restoreText: decision.restoreText, restoreEntries, snapshot });
-    return;
-  }
-  const restorePills = preserveAttachmentPills();
-  restorePills();
-  if (decision.cmd === '/plugin-dev') {
-    togglePluginDevMode();
-    return;
-  }
-  emit('command', { cmd: decision.cmd, attachments: [], restoreText: decision.restoreText, restoreEntries, snapshot, editText: decision.editText });
+function enterMode(mode: 'plan' | 'goal' | 'swarm' | 'tower'): void {
+  if (mode === 'plan') armPlanMode();
+  else if (mode === 'goal') armGoalMode();
+  else if (mode === 'swarm') {
+    if (!swarmOn.value) void toggleSwarmMode();
+  } else if (!towerOn.value) void toggleTowerMode();
 }
 
-function executeInstantPluginCommandIfMatched(): boolean {
-  if (isSideChat.value) return false;
-  const trimmed = text.value.trim();
-  if (findPluginSlashCommand(trimmed) === undefined) return false;
-  const snapshot = editor?.getSnapshot();
-  history.push(trimmed, snapshot);
-  historyEntrySnapshot = null;
-  const restorePills = preserveAttachmentPills();
-  resetAfterDispatch(preserveDispatchPolicy);
-  restorePills();
-  void runPluginSlashCommand(trimmed).catch((error: unknown) => {
-    pushWarning({
-      severity: 'warning',
-      title: error instanceof Error ? error.message : String(error),
-    });
-  });
-  return true;
-}
-
-function handleRunningSend(delivery: 'steer' | 'queue'): void {
-  if (executeInstantPluginCommandIfMatched()) return;
-  if (sending.value) return;
-  const decision = currentSubmitDecision();
-  const isCompact = decision.kind === 'builtin-command' && (decision.cmd === '/compact' || decision.cmd.startsWith('/compact '));
-  const isPluginDevToggle = decision.kind === 'builtin-command' && decision.cmd === '/plugin-dev';
-  if (
-    !isCompact &&
-    !isPluginDevToggle &&
-    decision.kind !== 'submit' &&
-    decision.kind !== 'multi-skill-activation' &&
-    !(decision.kind === 'prompt-command' && decision.target === 'main')
-  ) {
-    return;
-  }
-  if (isBlockedByProjectTrust(decision) || !passSubmitGate()) return;
-  const snapshot = editor?.getSnapshot();
-  const restoreEntries = snapshotAttachmentEntries(activeAttachmentEntries.value);
-  history.push(decision.historyText, snapshot);
-  historyEntrySnapshot = null;
-  if (props.deferSubmitReset !== true || decision.kind === 'prompt-command') clearAfterDispatch();
-  if (decision.kind === 'builtin-command') {
-    dispatchBuiltinCommand(decision, snapshot, restoreEntries);
-    return;
-  }
-  if (decision.kind === 'prompt-command') {
-    emit('command', { cmd: decision.cmd, attachments: decision.attachments, restoreText: decision.restoreText, restoreEntries, snapshot, editText: decision.editText, delivery });
-    return;
-  }
-  if (delivery === 'steer') {
-    emit('steer', { text: decision.text, restoreText: decision.restoreText, editText: decision.editText, attachments: decision.attachments, restoreEntries, snapshot, ...(decision.kind === 'multi-skill-activation' ? { skills: decision.skills } : {}) });
-    return;
-  }
-  emit('submit', { text: decision.text, restoreText: decision.restoreText, editText: decision.editText, attachments: decision.attachments, restoreEntries, snapshot, ...(decision.kind === 'multi-skill-activation' ? { skills: decision.skills } : {}), forceQueue: true });
-}
-
-function handleSteer(): void {
-  handleRunningSend('steer');
-}
-
-function handleQueue(): void {
-  handleRunningSend('queue');
-}
-
-function handleSubmit(): void {
-  if (executeInstantPluginCommandIfMatched()) return;
-  const decision = currentSubmitDecision();
-  if (decision.kind === 'noop' || isBlockedByProjectTrust(decision)) return;
-  if (decision.kind === 'invalid-command') {
-    pushWarning({ severity: 'warning', title: t('composer.noArgCommand', { cmd: decision.cmd }) });
-    return;
-  }
-  if (isSessionBoundSubmit(decision) && !passSubmitGate()) return;
-  if (!isSideChat.value) handlePromptPredictionSubmit(text.value);
-  const snapshot = editor?.getSnapshot();
-  const restoreEntries = snapshotAttachmentEntries(activeAttachmentEntries.value);
-  history.push(decision.historyText, snapshot);
-  historyEntrySnapshot = null;
-
-  switch (decision.kind) {
-    case 'mode': {
-      const restorePills = preserveAttachmentPills();
-      resetAfterDispatch(preserveDispatchPolicy);
-      if (decision.mode === 'plan') armPlanMode();
-      else if (decision.mode === 'goal') armGoalMode();
-      else if (decision.mode === 'swarm') {
-        if (!swarmOn.value) void toggleSwarmMode();
-      } else if (decision.mode === 'tower') {
-        if (!towerOn.value) void toggleTowerMode();
-      }
-      restorePills();
-      return;
-    }
-
-    case 'skill-activation':
-    case 'skill-command':
-    case 'unresolved-skill-command': {
-      resetAfterDispatch(clearDispatchPolicy);
-      const skillName = decision.kind === 'unresolved-skill-command'
-        ? undefined
-        : decision.skillName;
-      emit('command', {
-        cmd: decision.cmd,
-        attachments: decision.attachments,
-        restoreText: decision.restoreText,
-        ...(skillName !== undefined ? { skillName } : {}),
-        skillPath: decision.kind === 'skill-activation' ? decision.skillPath : undefined,
-        restoreEntries, snapshot,
-      });
-      return;
-    }
-
-    case 'prompt-command': {
-      resetAfterDispatch(clearDispatchPolicy);
-      const delivery =
-        !isSideChat.value && running.value && decision.target === 'main'
-          ? runningSendMode.value
-          : undefined;
-      if (delivery === 'steer') noteDefaultRunningSteerTriggered();
-      emit('command', {
-        cmd: decision.cmd,
-        attachments: decision.attachments,
-        restoreText: decision.restoreText,
-        restoreEntries,
-        snapshot,
-        editText: decision.editText,
-        ...(delivery !== undefined ? { delivery } : {}),
-      });
-      return;
-    }
-
-    case 'builtin-command': {
-      dispatchBuiltinCommand(decision, snapshot, restoreEntries);
-      return;
-    }
-
-    case 'submit':
-    case 'multi-skill-activation': {
-      const payload = {
-        text: decision.text,
-        restoreText: decision.restoreText,
-        editText: decision.editText,
-        attachments: decision.attachments,
-        restoreEntries,
-        snapshot,
-        ...(decision.kind === 'multi-skill-activation' ? { skills: decision.skills } : {}),
-      };
-      if (props.deferSubmitReset !== true) clearAfterDispatch();
-      if (!isSideChat.value && running.value) {
-        if (runningSendMode.value === 'steer') {
-          noteDefaultRunningSteerTriggered();
-          emit('steer', payload);
-          return;
-        }
-        emit('submit', { ...payload, forceQueue: true });
-        return;
-      }
-      emit('submit', payload);
-      return;
-    }
-  }
-}
+const { currentSubmitDecision, isBlockedByProjectTrust, canSend } = useSubmitDecision({
+  text,
+  editor: () => editor,
+  isSideChat: () => isSideChat.value,
+  submitDisabled: () => props.submitDisabled === true,
+  sessionBlocked: () => props.sessionSubmitBlockedReason !== undefined,
+  context: () => ({
+    skills: skills.value,
+    skillsLoaded: skillsLoaded.value,
+    working: working.value,
+    running: running.value,
+    queueLength: queued.value.length,
+    goalMode: goalMode.value,
+    towerEnabled: towerEnabled.value,
+    extraBuiltins: [...(props.extraBuiltinCommands ?? []), ...builtinPluginDevCommands.value],
+  }),
+  findPluginSlashCommand,
+  pillGate,
+  submitAssembly,
+  rewriteForSubmit,
+});
+const { submitComposer, sendWhileRunning, clearAfterDispatch } = useComposerSubmit({
+  text,
+  editor: () => editor,
+  isSideChat: () => isSideChat.value,
+  running: () => running.value,
+  sending: () => sending.value,
+  runningSendMode: () => runningSendMode.value,
+  sessionBlocked: () => props.sessionSubmitBlockedReason !== undefined,
+  deferReset: () => props.deferSubmitReset === true,
+  beforeDispatch: passHostGate,
+  resetEffects: { clearDraft, closeSlashMenu, closeMentionMenu, collapse: collapseAndRefit },
+  pushHistory: (entry, snapshot) => history.push(entry, snapshot),
+  notePredictionSubmit: handlePromptPredictionSubmit,
+  noteDefaultRunningSteerTriggered,
+  enterMode,
+  togglePluginDevMode,
+  findPluginSlashCommand,
+  runPluginSlashCommand,
+  pushWarning,
+  invalidCommandMessage: (cmd) => t('composer.noArgCommand', { cmd }),
+  dispatch: {
+    submit: (payload) => emit('submit', payload),
+    steer: (payload) => emit('steer', payload),
+    command: (payload) => emit('command', payload),
+  },
+  activeEntries: activeAttachmentEntries,
+  clearDraftAttachments,
+  forgetEntriesForHistory,
+  persistPillsForDeparture,
+  preserveAttachmentPills,
+  currentSubmitDecision,
+  isBlockedByProjectTrust,
+});
 
 let isComposingText = false;
 let compositionEndTimer: ReturnType<typeof setTimeout> | null = null;
@@ -2353,7 +1293,7 @@ function handleKeydown(e: KeyboardEvent): boolean {
     if (!isSideChat.value && !e.repeat && running.value) {
       const head = queued.value.find((item) => item.sending !== true);
       if (head !== undefined) emit('steerQueued', head.id);
-      else handleSteer();
+      else sendWhileRunning('steer');
     }
     return true;
   }
@@ -2361,8 +1301,8 @@ function handleKeydown(e: KeyboardEvent): boolean {
   if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && running.value && !isSideChat.value) {
     e.preventDefault();
     if (!e.repeat) {
-      if (runningSendMode.value === 'steer') handleQueue();
-      else handleSteer();
+      if (runningSendMode.value === 'steer') sendWhileRunning('queue');
+      else sendWhileRunning('steer');
     }
     return true;
   }
@@ -2373,10 +1313,7 @@ function handleKeydown(e: KeyboardEvent): boolean {
     if (e.key === 'ArrowUp' && history.canRecallOlder()) {
       e.preventDefault();
       if (!browsing) {
-        historyEntrySnapshot = activeAttachmentEntries.value.map((entry) => {
-          const { previewUrl: _dropped, ...rest } = entry;
-          return rest;
-        });
+        rememberEntriesForHistory();
       }
       history.recallOlder();
       closeSlashMenu();
@@ -2387,11 +1324,10 @@ function handleKeydown(e: KeyboardEvent): boolean {
       history.recallNewer();
       closeSlashMenu();
       if (!history.isBrowsing()) {
-        const snapshot = historyEntrySnapshot;
-        historyEntrySnapshot = null;
+        const snapshot = takeEntriesForHistory();
         if (snapshot !== null && snapshot.length > 0) {
-          pendingSeedEntries = snapshot;
-          void nextTick(remintMediaPreviews);
+          stageEntries(snapshot);
+          void nextTick(remintPreviews);
         }
       }
       return true;
@@ -2408,7 +1344,7 @@ function handleKeydown(e: KeyboardEvent): boolean {
   const sendBinding = resolveComposerBinding('send', keyCtx);
   if (sendBinding !== null && sendBinding.matches(e)) {
     e.preventDefault();
-    handleSubmit();
+    submitComposer();
     return true;
   }
   const swallowBinding = resolveComposerBinding('swallow', keyCtx);
@@ -4111,7 +3047,7 @@ watch(sessionId, () => { closeDropdown(); closePermDropdown(); });
             :class="{ 'is-starting': starting }"
             :aria-label="sendLabel"
             :disabled="starting || !canSend"
-            @click="handleSubmit()"
+            @click="submitComposer()"
           >
             <Spinner v-if="starting" size="sm" />
             <Icon v-else name="send" size="sm" />

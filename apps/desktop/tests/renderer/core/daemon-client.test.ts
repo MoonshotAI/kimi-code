@@ -2109,6 +2109,113 @@ describe('DaemonKimiWebApi.mkdirFs', () => {
   });
 });
 
+describe('DaemonKimiWebApi changes review queries', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn());
+  });
+
+  it('serializes detailed git status options and maps file, commit, ref and revision payloads', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(envelope({
+      branch: 'feat/changes',
+      ahead: 1,
+      behind: 0,
+      entries: { 'a.ts': 'modified' },
+      additions: 3,
+      deletions: 1,
+      pullRequest: null,
+      files: [{
+        path: 'a.ts',
+        index_status: 'modified',
+        worktree_status: 'modified',
+        renamed_from: 'old.ts',
+        staged_stats: { additions: 2, deletions: 1 },
+        unstaged_stats: { additions: 1, deletions: 0 },
+      }],
+      operation: { kind: 'rebase', step: 2, total: 5 },
+      commits: [{
+        sha: 'a'.repeat(40),
+        short_sha: 'aaaaaaa',
+        parents: ['b'.repeat(40)],
+        author: 'Ada',
+        email: 'ada@example.com',
+        date: '2026-12-01T00:00:00Z',
+        subject: 'feat: panel',
+        body: 'details',
+        local: true,
+      }],
+      refs: [{ name: 'main', full_name: 'refs/heads/main', kind: 'local', sha: 'b'.repeat(40), is_head: false }],
+      default_branch: 'origin/main',
+      revision: {
+        files: [{ path: 'a.ts', index_status: 'added', worktree_status: 'unchanged' }],
+        additions: 4,
+        deletions: 0,
+        merge_base: 'c'.repeat(40),
+        base: 'origin/main',
+      },
+    }));
+
+    const api = createApi();
+    const status = await api.getGitStatus('sess/1', {
+      root: '/repo',
+      includePullRequest: false,
+      includeFileDetails: true,
+      includeRepoOperation: true,
+      commitLimit: 50,
+      includeRefs: true,
+      revision: { scope: 'branch', base: 'origin/main' },
+    });
+
+    expect(vi.mocked(fetch).mock.calls[0]?.[1]).toMatchObject({
+      method: 'POST',
+      body: JSON.stringify({
+        root: '/repo',
+        include_pull_request: false,
+        include_file_details: true,
+        include_repo_operation: true,
+        commit_limit: 50,
+        include_refs: true,
+        revision: { scope: 'branch', base: 'origin/main' },
+      }),
+    });
+    expect(status.files?.[0]).toEqual({
+      path: 'a.ts',
+      indexStatus: 'modified',
+      worktreeStatus: 'modified',
+      renamedFrom: 'old.ts',
+      stagedStats: { additions: 2, deletions: 1 },
+      unstagedStats: { additions: 1, deletions: 0 },
+    });
+    expect(status.operation).toEqual({ kind: 'rebase', step: 2, total: 5 });
+    expect(status.commits?.[0]).toMatchObject({ shortSha: 'aaaaaaa', author: 'Ada', local: true });
+    expect(status.refs?.[0]).toMatchObject({ name: 'main', fullName: 'refs/heads/main', isHead: false });
+    expect(status.defaultBranch).toBe('origin/main');
+    expect(status.revision).toMatchObject({
+      mergeBase: 'c'.repeat(40),
+      base: 'origin/main',
+      files: [{ path: 'a.ts', indexStatus: 'added', worktreeStatus: 'unchanged' }],
+    });
+  });
+
+  it('serializes scoped diff options and preserves the binary flag', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(envelope({ path: 'logo.png', diff: 'Binary files differ\n', truncated: false, binary: true }));
+
+    const api = createApi();
+    const result = await api.getFileDiff('sess/1', 'logo.png', {
+      root: '/repo',
+      scope: 'commit',
+      ref: 'abc1234',
+      contextLines: 0,
+      originalPath: 'old-logo.png',
+    });
+
+    expect(vi.mocked(fetch).mock.calls[0]?.[1]).toMatchObject({
+      method: 'POST',
+      body: JSON.stringify({ path: 'logo.png', root: '/repo', scope: 'commit', ref: 'abc1234', context_lines: 0, original_path: 'old-logo.png' }),
+    });
+    expect(result).toEqual({ path: 'logo.png', diff: 'Binary files differ\n', truncated: false, binary: true });
+  });
+});
+
 describe('DaemonKimiWebApi while the server is out of reach', () => {
   const offline = new TypeError('fetch failed');
 

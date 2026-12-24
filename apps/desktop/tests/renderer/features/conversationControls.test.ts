@@ -14,7 +14,7 @@ import { composerSessionScope } from '../../../src/renderer/core/lib';
 import { openDialogCount } from '../../../src/renderer/ui';
 import type { AppApprovalRequest, AppGoal } from '../../../src/renderer/core/api';
 import { cleanup, containing, getByRole, msg, nextMillisecond, pointerDown, press, queryByRole, screen, settle, textOf } from './helpers/dom';
-import { addSession, appSessionOf, eventually, exchange, openConversation, reply, restoreLayout, stackMessages, stubBrowser, turnOf, userMessage } from './helpers/conversationRig';
+import { addSession, appSessionOf, eventually, exchange, openConversation, reply, restoreLayout, stackMessages, stubBrowser, turnOf, userMessage, watchContinue, watchInterrupt, watchSubmit } from './helpers/conversationRig';
 
 const talk = [exchange(0, 'Which port does it use?', 'It listens on 8080.')];
 const composer = (): HTMLElement => document.querySelector<HTMLElement>('[contenteditable="true"]')!;
@@ -558,8 +558,8 @@ describe('writing from outside the composer', () => {
   });
 
   it('sends what was written with Enter', async () => {
-    const onSubmit = vi.fn();
-    const rig = await openConversation({ turns: talk, on: { onSubmit } });
+    const onSubmit = watchSubmit();
+    const rig = await openConversation({ turns: talk });
     rig.pane.fillComposerDraft('Run the tests');
     await settle();
     press(composer(), 'Enter');
@@ -568,8 +568,8 @@ describe('writing from outside the composer', () => {
   });
 
   it('keeps a file added to an earlier question that was called back with the arrow keys', async () => {
-    const onSubmit = vi.fn();
-    const rig = await openConversation({ turns: talk, on: { onSubmit } });
+    const onSubmit = watchSubmit();
+    const rig = await openConversation({ turns: talk });
     rig.pane.fillComposerDraft('Run the tests');
     await settle();
     press(composer(), 'Enter');
@@ -589,9 +589,9 @@ describe('writing from outside the composer', () => {
   });
 
   it('is not sent, and not lost, while the project is not trusted', async () => {
-    const onSubmit = vi.fn();
+    const onSubmit = watchSubmit();
     const getWorkspaceTrust = vi.fn(async () => ({ trusted: false }));
-    const rig = await openConversation({ turns: talk, on: { onSubmit }, session: { workspaceId: 'workspace-2', cwd: '/elsewhere' }, api: { getWorkspaceTrust } });
+    const rig = await openConversation({ turns: talk, session: { workspaceId: 'workspace-2', cwd: '/elsewhere' }, api: { getWorkspaceTrust } });
     await eventually(() => expect(getWorkspaceTrust).toHaveBeenCalled());
     await settle();
     rig.pane.fillComposerDraft('Run the tests');
@@ -665,8 +665,8 @@ describe('choosing the project of a new conversation', () => {
 describe('stopping a running reply with Escape', () => {
   const again = () => screen.queryByRole('button', { name: msg('composer.interruptConfirm') }) !== null;
   const start = async () => {
-    const onInterrupt = vi.fn();
-    const rig = await openConversation({ turns: talk, on: { onInterrupt } });
+    const onInterrupt = watchInterrupt();
+    const rig = await openConversation({ turns: talk });
     rig.startTurn(1, [userMessage('u1', 'Move it to 9090')]);
     await settle();
     return { rig, onInterrupt };
@@ -735,8 +735,8 @@ describe('stopping a running reply with Escape', () => {
 describe('a reply that broke off', () => {
   const resume = () => screen.queryByRole('button', { name: containing(msg('conversation.turnFailedResume')) });
   const breakOff = async (options: Parameters<typeof openConversation>[0] = {}) => {
-    const onContinue = vi.fn();
-    const rig = await openConversation({ turns: talk, on: { onContinue }, ...options });
+    const onContinue = watchContinue();
+    const rig = await openConversation({ turns: talk, ...options });
     rig.startTurn(1, [userMessage('u1', 'Move it to 9090'), reply('a1', 'Moving')]);
     rig.endTurn(1, 'failed');
     await eventually(() => expect(resume()).not.toBeNull());

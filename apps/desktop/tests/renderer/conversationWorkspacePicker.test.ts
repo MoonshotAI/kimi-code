@@ -6,7 +6,7 @@ import { IconResolverKey } from '../../src/renderer/ui';
 import type { AppHost, AppWorkspace, WorkspaceGitBranches } from '../../src/renderer/core/api';
 import { ModelDisplayKey, SubagentEffortKey } from '../../src/renderer/client/contracts';
 import { hostsStore, workspacesStore } from '../../src/renderer/client/stores';
-import { useNewSessionEnvironment } from '../../src/renderer/client/composables';
+import { useNewSessionEnvironment, usePromptPipeline } from '../../src/renderer/client/composables';
 import { initClientApi } from '../../src/renderer/client/client/api';
 import { createFakeKimiWebApi } from '../../src/renderer/client/testing/fakeKimiWebApi';
 
@@ -119,6 +119,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   app?.unmount();
   host?.remove();
   app = undefined;
@@ -133,7 +134,7 @@ function sshHost(id: string, extra: Partial<AppHost> = {}): AppHost {
 function mountPane(component: unknown) {
   const onSelectWorkspace = vi.fn();
   const onAddWorkspace = vi.fn();
-  const onInterrupt = vi.fn();
+  const onInterrupt = vi.spyOn(usePromptPipeline(), 'abortCurrentPrompt').mockResolvedValue(true);
   host = document.createElement('div');
   document.body.append(host);
   app = createApp({
@@ -144,7 +145,6 @@ function mountPane(component: unknown) {
         working: false,
         onSelectWorkspace,
         onAddWorkspace,
-        onInterrupt,
       }),
   });
   app.use(createKimiI18n({ locale: 'zh' }));

@@ -10,6 +10,8 @@ import {
   NETWORK_GUARD_PRELOAD,
   networkGuardEnv,
   readNetworkViolations,
+  STALL_PRELOAD,
+  stallWatchEnv,
   TIMEOUTS,
   until,
   WaitTimeoutError,
@@ -5161,7 +5163,7 @@ export async function startTui({ home, reopen, variant, workspaceTrust, kimiAcco
   const launch = secondTerminal === undefined ? (reopen?.launch ?? 1) : 'second-terminal';
   const networkLog = join(home.root, `tui-network-${launch}.log`);
   const launcher = join(home.root, `tui-launch-${launch}.sh`);
-  const preloads = [...(command.imports ?? []), NETWORK_GUARD_PRELOAD.href].flatMap((specifier) => ['--import', specifier]);
+  const preloads = [...(command.imports ?? []), NETWORK_GUARD_PRELOAD.href, STALL_PRELOAD.href].flatMap((specifier) => ['--import', specifier]);
   const cliArgs = reopen === undefined ? given : reopenArgs(reopen);
   const args = [...preloads, command.entry, ...cliArgs];
   const { spawn } = await loadNodePty();
@@ -5185,7 +5187,7 @@ export async function startTui({ home, reopen, variant, workspaceTrust, kimiAcco
     cols: TERMINAL_SIZES[size].columns,
     rows: TERMINAL_SIZES[size].rows,
     cwd: home.workspace,
-    env: { ...env, ...command.env, ...networkGuardEnv(networkLog, offlineStubs()) },
+    env: { ...env, ...command.env, ...networkGuardEnv(networkLog, offlineStubs()), ...stallWatchEnv(home.root, 'terminal') },
   };
   const cast = recordMode() === 'off' ? undefined : new CastRecorder({ cols: options.cols, rows: options.rows, type: TERMINAL_NAME });
   let exitMarker: string | undefined;

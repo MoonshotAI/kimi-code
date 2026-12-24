@@ -6,7 +6,7 @@ import {
   formatQuotaResetCardRowTitle,
   formatQuotaResetTimestamp,
 } from '../../core/lib';
-import { SettingsSubpage } from '../../features';
+import SettingsSubpage from '../../features/settings/SettingsSubpage.vue';
 import { Button, Spinner, StatusDot } from '../../ui';
 
 withDefaults(
