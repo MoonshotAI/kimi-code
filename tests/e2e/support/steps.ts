@@ -302,6 +302,8 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   reviewSetupScript: (review, choice) => `用户查看${quote(review.changedBy)}对准备脚本的改动，${choice === 'use' ? '批准新版本' : '保留旧版本'}`,
   forwardToThread: (title, text) => `用户在项目对话里用 @ 选中线程${quote(title)}，写${quote(text)}并发送`,
   queueInThread: (title, text) => `线程${quote(title)}还在工作时，用户给它发${quote(text)}，消息排队`,
+  commandInThread: (title, command) => `用户在线程${quote(title)}的输入框里执行${quote(command)}`,
+  expectThreadCommands: (title, names) => `用户在线程${quote(title)}的输入框里输入 /，菜单里除了技能只有${names.map(quote).join('、')}`,
   sendNowInThread: (title, text) => `用户在线程${quote(title)}里对排队的${quote(text)}点 Send now`,
   expectThreadAt: (title, text) => `线程${quote(title)}打开着，停在${quote(text)}这条消息上`,
   returnToProjectChat: (title, text) => `用户在线程${quote(title)}里从${quote(text)}这条消息回到项目对话，停在同一条消息上`,

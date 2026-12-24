@@ -5730,6 +5730,37 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.wait(`the message ${JSON.stringify(text)} to wait in the thread ${title}`, async () => ((await this.queuedInThread(view, text).count()) === 1 ? true : undefined));
   }
 
+  async commandInThread(title: string, command: string): Promise<void> {
+    const verb = 'commandInThread()';
+    const view = await this.openThreadView(verb, title);
+    const input = view.locator('[contenteditable="true"]').first();
+    await input.click({ timeout: TIMEOUTS.wait });
+    const [name = '', ...rest] = command.split(' ');
+    await this.page.keyboard.type(name);
+    const known = view.locator('.slash-item').filter({ has: this.page.locator('.slash-name').filter({ hasText: exactly(name.slice(1)) }) });
+    await this.wait(`the menu of the thread ${title} to offer ${name}`, async () => ((await known.count()) === 1 ? true : undefined));
+    await this.page.keyboard.type(` ${rest.join(' ')}`);
+    await this.page.keyboard.press('Enter');
+    await this.wait(`the command ${JSON.stringify(command)} to leave the message box of ${title}`, async () => ((await input.innerText()).trim() === '' ? true : undefined));
+  }
+
+  async expectThreadCommands(title: string, names: readonly string[], control?: Control<readonly string[]>): Promise<void> {
+    const view = await this.openThreadView('expectThreadCommands()', title);
+    await view.locator('[contenteditable="true"]').first().click({ timeout: TIMEOUTS.wait });
+    await this.page.keyboard.type('/');
+    try {
+      await observe(`the commands in the message box of the thread ${title}`, {
+        read: async () => (await view.locator('.slash-item:not(.is-skill) .slash-name').allInnerTexts()).map((text) => text.trim()),
+        matches: (shown) => sameRows(shown, names),
+        alternative: control && ((shown) => sameRows(shown, control.against)),
+        difference: async (shown) => `The thread ${JSON.stringify(title)} offers the commands ${JSON.stringify(shown)} instead of ${JSON.stringify(names)}.\n${await this.describe()}`,
+      });
+      await this.pictureOnce('thread-commands');
+    } finally {
+      await this.page.keyboard.press('Backspace');
+    }
+  }
+
   async sendNowInThread(title: string, text: string): Promise<void> {
     const verb = 'sendNowInThread()';
     const view = await this.openThreadView(verb, title);

@@ -222,6 +222,14 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().queueInThread(title, text);
   }
 
+  commandInThread(title: string, command: string): Promise<void> {
+    return this.window().commandInThread(title, command);
+  }
+
+  expectThreadCommands(title: string, names: readonly string[], control?: Control<readonly string[]>): Promise<void> {
+    return this.window().expectThreadCommands(title, names, control);
+  }
+
   sendNowInThread(title: string, text: string): Promise<void> {
     return this.window().sendNowInThread(title, text);
   }

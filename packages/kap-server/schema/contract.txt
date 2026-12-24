@@ -1171,11 +1171,13 @@ GET /api/v1/projects/{project_id}/usage response 200<code=0>.data.coordinator: s
 GET /api/v1/projects/{project_id}/usage response 200<code=0>.data.files_made: integer minimum=0 maximum=9007199254740991
 GET /api/v1/projects/{project_id}/usage response 200<code=0>.data.roles: array
 GET /api/v1/projects/{project_id}/usage response 200<code=0>.data.roles[].role: string nullable
+GET /api/v1/projects/{project_id}/usage response 200<code=0>.data.roles[].role_name: string optional
 GET /api/v1/projects/{project_id}/usage response 200<code=0>.data.roles[].threads: integer minimum=0 maximum=9007199254740991
 GET /api/v1/projects/{project_id}/usage response 200<code=0>.data.roles[].usage: shape d9a78454
 GET /api/v1/projects/{project_id}/usage response 200<code=0>.data.roles[]: object closed
 GET /api/v1/projects/{project_id}/usage response 200<code=0>.data.threads: array
 GET /api/v1/projects/{project_id}/usage response 200<code=0>.data.threads[].role: string optional
+GET /api/v1/projects/{project_id}/usage response 200<code=0>.data.threads[].role_name: string optional
 GET /api/v1/projects/{project_id}/usage response 200<code=0>.data.threads[].session_id: string minLength=1
 GET /api/v1/projects/{project_id}/usage response 200<code=0>.data.threads[].status: enum "done"|"failed"|"idle"|"interrupted"|"queued"|"stopped"|"waiting_on_you"|"working"
 GET /api/v1/projects/{project_id}/usage response 200<code=0>.data.threads[].thread_id: string minLength=1
@@ -2020,6 +2022,7 @@ GET /api/v1/sessions/{session_id}/skills: operation
 GET /api/v1/sessions/{session_id}/threads param path:session_id: string minLength=1
 GET /api/v1/sessions/{session_id}/threads response 200: oneOf
 GET /api/v1/sessions/{session_id}/threads response 200<code=0>.code: enum 0
+GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.main_folder_others: integer minimum=0 maximum=9007199254740991 optional
 GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.main_folder_users: array optional
 GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.main_folder_users[].thread_id: string minLength=1
 GET /api/v1/sessions/{session_id}/threads response 200<code=0>.data.main_folder_users[].title: string

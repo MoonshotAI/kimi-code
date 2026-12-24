@@ -21828,6 +21828,9 @@
                                     "nullable": true,
                                     "type": "string"
                                   },
+                                  "role_name": {
+                                    "type": "string"
+                                  },
                                   "threads": {
                                     "maximum": 9007199254740991,
                                     "minimum": 0,
@@ -21851,6 +21854,9 @@
                                 "additionalProperties": false,
                                 "properties": {
                                   "role": {
+                                    "type": "string"
+                                  },
+                                  "role_name": {
                                     "type": "string"
                                   },
                                   "session_id": {
@@ -29213,6 +29219,11 @@
                         "data": {
                           "additionalProperties": false,
                           "properties": {
+                            "main_folder_others": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
                             "main_folder_users": {
                               "items": {
                                 "$ref": "#/components/schemas/GetSessionsThreadsResponseOkMainFolderUser"

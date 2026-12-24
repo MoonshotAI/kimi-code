@@ -52,6 +52,34 @@ describe('Commands and context of project threads', () => {
     await expect(compact({ agent_id: 'thread-nobody' })).rejects.toMatchObject({ code: 40401 });
   });
 
+  test('S-20 a compaction that waits for the turn can be cancelled, and one that runs can be stopped', async ({ kap, model }) => {
+    const scenario = await startProject(kap);
+    model.lane('main').unscripted({ reply: say('Noted.') });
+    const lane = model.scriptFor('Count the stamps.', held('counting', say('Forty stamps.')), held('summary', say('Never said.')), say('Still forty.'));
+    const thread = await scenario.createThread({ title: 'Stamps', brief: 'Count the stamps.' });
+    await model.hold('counting').reached();
+    const compact = (promptId: string) =>
+      kap.rest.post<{ readonly accepted_as: string }>(`${scenario.sessionPath}:compact`, { agent_id: thread.id, prompt_id: promptId });
+    const abort = (promptId: string) => kap.rest.post(`${scenario.sessionPath}/agents/${thread.id}/queue/${promptId}:abort`);
+    expect(await compact('later')).toMatchObject({ accepted_as: 'queue' });
+    expect(await abort('later')).toEqual({ aborted: true });
+    await expect(abort('later')).rejects.toMatchObject({ code: 40402 });
+    model.hold('counting').release();
+    await scenario.waitForThreads({ Stamps: 'idle' });
+    await kap.waitIdle(scenario.sessionId);
+    expect(lane.requests()).toHaveLength(1);
+
+    expect(await compact('now')).toMatchObject({ accepted_as: 'compact' });
+    await model.hold('summary').reached();
+    await scenario.patchThread(thread.id, { action: 'stop' });
+    expect(await scenario.thread('Stamps')).toMatchObject({ status: 'idle' });
+    await scenario.promptThread(thread.id, 'Count them again.');
+    await until('the answer', () => lane.requests().length === 3);
+    await scenario.waitForThreads({ Stamps: 'idle' });
+    expect(lane.requests()[2]!.rawBody).toContain('Forty stamps.');
+    await kap.waitIdle(scenario.sessionId);
+  });
+
   test('S-21 a skill only the user may start waits for the working thread, survives a restart and shows there as a skill', async ({ kap, model }) => {
     await addSkill(kap, 'stamp', 'disable-model-invocation: true\n', 'Put a stamp on every letter. $ARGUMENTS');
     await addSkill(kap, 'route', 'type: flow\n', 'Plan the way of the letters.');

@@ -441,6 +441,8 @@ export const VERBS = {
   deleteProject: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
   forwardToThread: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
   queueInThread: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
+  commandInThread: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
+  expectThreadCommands: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
   sendNowInThread: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
   expectThreadAt: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
   returnToProjectChat: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
@@ -1033,6 +1035,8 @@ interface VerbSignatures {
   reviewSetupScript(review: ScriptReview, choice: 'use' | 'keep'): Promise<void>;
   forwardToThread(title: string, text: string): Promise<void>;
   queueInThread(title: string, text: string): Promise<void>;
+  commandInThread(title: string, command: string): Promise<void>;
+  expectThreadCommands(title: string, names: readonly string[], control?: Control<readonly string[]>): Promise<void>;
   sendNowInThread(title: string, text: string): Promise<void>;
   expectThreadAt(title: string, text: string): Promise<void>;
   returnToProjectChat(title: string, text: string): Promise<void>;
