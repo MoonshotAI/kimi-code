@@ -58,7 +58,7 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
 import type { KimiWebApi } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
 import { approvalsStore, projectsStore, sessionsStore, warningsStore } from '@moonshot-ai/app-client/stores';
-import { liveComposerEditorFor } from '@moonshot-ai/app-composer/runtime';
+import { discardStashedEditorState, liveComposerEditorFor } from '@moonshot-ai/app-composer/runtime';
 import ThreadView from '../src/projects/ThreadView.vue';
 
 const fixture = atlasProjectFixture();
@@ -69,6 +69,7 @@ let api: KimiWebApi;
 
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });
+  Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [new DOMRect()] });
   Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
     configurable: true,
     value: () => ({ font: '', measureText: (text: string) => ({ width: text.length * 8 }) }),
@@ -91,8 +92,10 @@ beforeEach(() => {
   document.body.append(host);
 });
 
-afterEach(() => {
+afterEach(async () => {
   app?.unmount();
+  await nextTick();
+  discardStashedEditorState(`project-thread:${sessionId}:tests`);
   host?.remove();
   approvalsStore().questionsBySession = {};
   projectsStore().resetProjects();
@@ -139,14 +142,38 @@ describe('review: typing in the composer of a thread', () => {
     expect(composer.text()).toBe('');
   });
 
-  it.fails('keeps the text, or gives it back, when sending fails', async () => {
+  it('keeps the text, or gives it back, when sending fails', async () => {
     vi.spyOn(api, 'submitPrompt').mockRejectedValue(new Error('offline'));
     const composer = await openThread('tests');
     await composer.send('a long answer I do not want to type again');
     expect(composer.text()).toBe('a long answer I do not want to type again');
   });
 
-  it.fails('says that sending failed', async () => {
+  it('gives the text back next to what was typed in the meantime', async () => {
+    let fail!: (error: Error) => void;
+    vi.spyOn(api, 'submitPrompt').mockReturnValue(new Promise((_, reject) => { fail = reject; }));
+    const composer = await openThread('tests');
+    await composer.send('first message');
+    expect(composer.text()).toBe('');
+    liveComposerEditorFor(`project-thread:${sessionId}:tests`)!.insertTextAt(0, 'second thought');
+    await nextTick();
+    fail(new Error('offline'));
+    await vi.waitFor(() => expect(composer.text()).toMatch(/^second thought\s+first message$/));
+  });
+
+  it('keeps the text for later when the thread was closed before sending failed', async () => {
+    let fail!: (error: Error) => void;
+    vi.spyOn(api, 'submitPrompt').mockReturnValue(new Promise((_, reject) => { fail = reject; }));
+    await (await openThread('tests')).send('first message');
+    const before = warningsStore().warnings.length;
+    app!.unmount();
+    fail(new Error('offline'));
+    await vi.waitFor(() => expect(warningsStore().warnings.length).toBeGreaterThan(before));
+    const composer = await openThread('tests');
+    expect(composer.text()).toBe('first message');
+  });
+
+  it('says that sending failed', async () => {
     vi.spyOn(api, 'submitPrompt').mockRejectedValue(new Error('offline'));
     const before = warningsStore().warnings.length;
     const composer = await openThread('tests');

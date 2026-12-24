@@ -14,8 +14,9 @@ import type { ChatTurn, OpenMediaRequest } from '@moonshot-ai/app-core/client/ty
 import { OpenThreadLinkKey } from '@moonshot-ai/app-core/contracts';
 import type { ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
 import type { PromptAttachment } from '@moonshot-ai/app-client/client';
-import { buildPromptContent } from '@moonshot-ai/app-client/lib';
-import { useApprovalActions, useEscInterrupt, usePanelScroll } from '@moonshot-ai/app-client/composables';
+import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
+import { buildPromptContent, restoreSendDraftAtOrigin } from '@moonshot-ai/app-client/lib';
+import { useApprovalActions, useEscInterrupt, usePanelScroll, useWarningActions } from '@moonshot-ai/app-client/composables';
 import { agentStatesStore, approvalsStore, projectsStore } from '@moonshot-ai/app-client/stores';
 import { Icon, IconButton } from '@moonshot-ai/app-ui';
 import ActivityLine from '../chat/ActivityLine.vue';
@@ -65,8 +66,10 @@ const approvals = approvalsStore();
 const approvalCard = inject(ThreadApprovalCardKey, undefined);
 const { respondQuestion, respondApproval, dismissQuestion } = useApprovalActions();
 const actions = useThreadActions(() => props.sessionId);
+const { pushOperationFailure } = useWarningActions();
 
 const threadId = computed(() => props.thread.id);
+const draftScope = computed(() => `project-thread:${props.sessionId}:${threadId.value}`);
 const threads = computed(() => store.threadsFor(props.sessionId));
 const roles = computed(() => props.roles ?? []);
 const agentState = computed(() => agentStatesStore().stateOf(props.sessionId, threadId.value));
@@ -176,7 +179,37 @@ function onKeydown(event: KeyboardEvent): void {
   pressEsc();
 }
 
-type ComposerPayload = { text: string; attachments: PromptAttachment[]; snapshot?: ComposerDocumentSnapshot };
+type ComposerPayload = {
+  text: string;
+  attachments: PromptAttachment[];
+  restoreText?: string;
+  restoreEntries?: AttachmentEntry[];
+  snapshot?: ComposerDocumentSnapshot;
+};
+
+function giveBack(scope: string, payload: ComposerPayload): void {
+  const composer = composerRef.value;
+  const text = payload.restoreText ?? payload.text;
+  if (composer && scope === draftScope.value && !composer.isEmpty() && payload.attachments.length === 0) {
+    composer.fillDraft(`\n\n${text}`, 'append');
+    return;
+  }
+  restoreSendDraftAtOrigin(scope, { text, attachments: payload.attachments, restoreEntries: payload.restoreEntries, snapshot: payload.snapshot }, {
+    activeSessionId: () => (composerRef.value ? draftScope.value : undefined),
+    composer: () => {
+      const current = composerRef.value;
+      if (!current) return null;
+      return {
+        isComposerEmpty: () => current.isEmpty(),
+        loadRecoveredDraft: (draft) => {
+          current.loadForEdit(draft.text, draft.snapshot);
+          if (draft.snapshot === undefined && draft.restoreEntries !== undefined) current.restoreDraftEntries(draft.restoreEntries);
+          return true;
+        },
+      };
+    },
+  });
+}
 
 async function send(payload: ComposerPayload, delivery: 'queue' | 'steer'): Promise<void> {
   const asked = question.value;
@@ -188,14 +221,22 @@ async function send(payload: ComposerPayload, delivery: 'queue' | 'steer'): Prom
   if (content.length === 0) return;
   panelScroll.follow();
   const untouched = props.turns.length === 0 && props.thread.title === t('projects.list.newTitle');
+  const { sessionId } = props;
   const target = threadId.value;
-  await store.submitThreadPrompt(props.sessionId, {
-    promptId: `thread_${randomUUID()}`,
-    agentId: target,
-    delivery,
-    content,
-    ...(payload.snapshot !== undefined ? { metadata: { kimi_code_composer: payload.snapshot } } : {}),
-  });
+  const scope = draftScope.value;
+  try {
+    await store.submitThreadPrompt(sessionId, {
+      promptId: `thread_${randomUUID()}`,
+      agentId: target,
+      delivery,
+      content,
+      ...(payload.snapshot !== undefined ? { metadata: { kimi_code_composer: payload.snapshot } } : {}),
+    });
+  } catch (error) {
+    giveBack(scope, payload);
+    pushOperationFailure('submitPrompt', error, { sessionId });
+    return;
+  }
   const title = untouched ? titleFrom(payload.text) : '';
   if (title !== '') void actions.rename(target, title);
 }
@@ -303,7 +344,7 @@ defineExpose({ focusComposer });
         ref="composerRef"
         variant="thread"
         :target-agent-id="thread.id"
-        :draft-scope-key="`project-thread:${sessionId}:${thread.id}`"
+        :draft-scope-key="draftScope"
         :placeholder-text="question && acceptsOwnAnswer ? t('projects.thread.ownAnswer') : t('projects.thread.message', { title: thread.title })"
         :working-override="working"
         :interrupt-armed="escArmed"
