@@ -2,6 +2,7 @@ import type { ProjectWorktreeForgotten, ProjectWorktreeRecord } from '../project
 import {
   findMoved,
   findRegistration,
+  madeByApp,
   operationInProgress,
   repositoryState,
   WORKTREE_LOCK_REASON,
@@ -43,7 +44,7 @@ export async function forgetWorktree(
         : await findRegistration(host.git, claimed);
     const path = registration?.path ?? claimed.path;
     if (await host.usedByOthers({ ...claimed, path })) throw new Error(IN_USE);
-    if (registration !== undefined) {
+    if (registration !== undefined && madeByApp(claimed, registration)) {
       await keepLooseCommits(host, claimed, registration);
       await unlockIfSafe(host, claimed, registration);
     }

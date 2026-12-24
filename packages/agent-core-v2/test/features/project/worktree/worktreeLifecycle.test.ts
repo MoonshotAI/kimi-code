@@ -9,6 +9,8 @@ import { agentsInOwnWorktree } from '#/features/project/worktree/threadBinding';
 import { branches, commit, git, initRepo, registeredPaths, write } from './gitRepo';
 import { DEAD_PROCESS, PROJECT_ID, ServiceHarness, SESSION_ID } from './serviceHarness';
 
+const LOCK = ['--lock', '--reason', 'Kimi Code project worktree'];
+
 describe('thread worktrees', () => {
   let h: ServiceHarness;
 
@@ -385,12 +387,36 @@ describe('thread worktrees', () => {
       expect(existsSync(join(path, 'lib/lib.txt'))).toBe(true);
     });
 
+    it('deletes a worktree with a clean submodule, but not one that got work at the last moment', async () => {
+      const library = join(h.env.root, 'library');
+      initRepo(library);
+      commit(library, 'lib.txt', 'lib\n');
+      git(h.repo, 'submodule', '-q', 'add', library, 'lib');
+      git(h.repo, 'commit', '-q', '-m', 'add lib');
+      const { worktreeId, path } = await finished('t1', (dir) => {
+        git(dir, 'submodule', '-q', 'update', '--init');
+      });
+      expect(await h.record(worktreeId)).toMatchObject({ state: 'spare' });
+      const rename = vi.spyOn(h.service, 'usedByOthers').mockImplementation(async () => {
+        if (rename.mock.calls.length === 2) write(path, 'lib/late.txt', 'mine\n');
+        return false;
+      });
+      expect(await remove(worktreeId, 'nothing')).toMatchObject({ removed: false, error: expect.stringContaining('submodule') });
+      expect(readFileSync(join(path, 'lib/late.txt'), 'utf8')).toBe('mine\n');
+      expect(git(path, 'status', '--porcelain')).toContain('lib');
+      rename.mockRestore();
+      rmSync(join(path, 'lib/late.txt'));
+      expect(await remove(worktreeId, 'nothing')).toMatchObject({ removed: true });
+      expect(registeredPaths(h.repo)).toEqual([h.repo]);
+    });
+
     it('forgets a worktree whose folder is gone, and keeps its branch', async () => {
       const { worktreeId, branch, path } = await finished('t1', (dir) => commit(dir, 'a.txt', 'a\n'));
       rmSync(path, { recursive: true });
       expect(await h.record(worktreeId)).toMatchObject({ state: 'attention', attention: 'missing' });
       expect(await remove(worktreeId, 'unmerged')).toMatchObject({ removed: true });
-      expect(registeredPaths(h.repo)).toEqual([h.repo]);
+      expect(h.storedRecords()).toEqual([]);
+      expect(registeredPaths(h.repo)).toEqual([h.repo, path]);
       expect(branches(h.repo)).toContain(branch);
     });
   });
@@ -476,7 +502,10 @@ describe('thread worktrees', () => {
       expect(again.worktreeId).not.toBe(first.worktreeId);
       expect(again.branch).toBe(first.branch);
       expect(git(again.path, 'rev-parse', 'HEAD')).toBe(tip);
-      expect(h.storedRecords().map((record) => record.id)).toEqual([again.worktreeId]);
+      expect(h.storedRecords()).toMatchObject([
+        { id: first.worktreeId, state: 'attention', attention: 'missing' },
+        { id: again.worktreeId, state: 'in_use' },
+      ]);
     });
 
     it('does not take a worktree that another thread uses now', async () => {
@@ -497,10 +526,9 @@ describe('thread worktrees', () => {
           mkdirSync(path, { recursive: true });
           git(h.repo, 'branch', 'kimi/1224-half');
         },
-        (path) => git(h.repo, 'worktree', 'add', '-q', '-b', 'kimi/1224-half', path),
+        (path) => git(h.repo, 'worktree', 'add', '-q', ...LOCK, '-b', 'kimi/1224-half', path),
         (path) => {
-          git(h.repo, 'worktree', 'add', '-q', '-b', 'kimi/1224-half', path);
-          git(h.repo, 'worktree', 'lock', '--reason', 'Kimi Code project worktree', path);
+          git(h.repo, 'worktree', 'add', '-q', ...LOCK, '-b', 'kimi/1224-half', path);
           write(path, 'node_modules/half/installed.js', 'x\n');
         },
       ];
@@ -528,7 +556,7 @@ describe('thread worktrees', () => {
 
       const createdBranch = { name: 'kimi/1224-half', commit: git(h.repo, 'rev-parse', 'HEAD') };
       writeRecord(path, { state: 'preparing', operation: { ...DEAD_PROCESS, kind: 'create', createdBranch } });
-      git(h.repo, 'worktree', 'add', '-q', path, 'kimi/1224-half');
+      git(h.repo, 'worktree', 'add', '-q', ...LOCK, path, 'kimi/1224-half');
       write(path, 'notes.md', 'mine\n');
       await h.service.recover(PROJECT_ID);
       expect(h.storedRecords()).toMatchObject([{ state: 'kept', keptReason: 'uncommitted' }]);
@@ -538,7 +566,7 @@ describe('thread worktrees', () => {
 
     it('does not undo a creation that already has commits, or that another process is making', async () => {
       const path = join(h.env.home, 'worktrees', 'x', '1224-half');
-      git(h.repo, 'worktree', 'add', '-q', '-b', 'kimi/1224-half', path);
+      git(h.repo, 'worktree', 'add', '-q', ...LOCK, '-b', 'kimi/1224-half', path);
       writeRecord(path, {
         state: 'preparing',
         operation: { kind: 'create', token: 'other', pid: process.ppid, startedAt: Date.now() },
@@ -553,39 +581,66 @@ describe('thread worktrees', () => {
       expect(h.storedRecords()[0]).toMatchObject({ state: 'kept', keptReason: 'unmerged' });
     });
 
-    it('finishes a removal that stopped halfway, or before its record was dropped', async () => {
-      const removal = { ...DEAD_PROCESS, kind: 'remove', removal: { allow: 'nothing', files: [] } } as const;
-      const half = await h.worktree('t1');
-      await h.finish('t1');
-      h.editRecords((record) => ({ ...record, state: 'removing', operation: removal }));
-      rmSync(join(half.path, '.git'));
-      rmSync(join(half.path, 'README.md'));
-      await h.service.recover(PROJECT_ID);
-      expect(existsSync(half.path)).toBe(false);
-      expect(registeredPaths(h.repo)).toEqual([h.repo]);
-      expect(h.storedRecords()).toEqual([]);
+    describe('during a removal', () => {
+      async function crashed(discarded: boolean, prepare: (trash: string, path: string) => void = () => {}) {
+        const { path, worktreeId } = await h.worktree('t1');
+        write(path, 'node_modules/x/index.js', 'x\n');
+        await h.finish('t1');
+        const trash = `${path}.removing`;
+        renameSync(path, trash);
+        prepare(trash, path);
+        h.editRecords((record) => ({
+          ...record,
+          state: 'removing',
+          operation: { ...DEAD_PROCESS, kind: 'remove', trash, discarded, removal: { allow: 'nothing', files: [] } },
+        }));
+        await h.service.recover(PROJECT_ID);
+        return { path, trash, worktreeId };
+      }
 
+      it.each([
+        ['before the second check', false, () => {}],
+        ['while files were deleted', true, (trash: string) => rmSync(join(trash, 'README.md'))],
+        [
+          'after the .git file and the ignore rules were deleted',
+          true,
+          (trash: string) => {
+            rmSync(join(trash, '.git'));
+            rmSync(join(trash, '.gitignore'));
+          },
+        ],
+        ['after the folder was deleted', true, (trash: string) => rmSync(trash, { recursive: true })],
+      ])('finishes it %s', async (_name, discarded, prepare) => {
+        const { path, trash } = await crashed(discarded, prepare);
+        expect([existsSync(path), existsSync(trash)]).toEqual([false, false]);
+        expect(registeredPaths(h.repo)).toEqual([h.repo]);
+        expect(h.storedRecords()).toEqual([]);
+      });
+
+      it('puts the folder back when a file is in it that nobody agreed to lose', async () => {
+        const { path, trash, worktreeId } = await crashed(true, (dir) => write(dir, '.env', 'mine\n'));
+        expect(readFileSync(join(path, '.env'), 'utf8')).toBe('mine\n');
+        expect(existsSync(trash)).toBe(false);
+        expect(await h.record(worktreeId)).toMatchObject({ state: 'kept', keptReason: 'uncommitted' });
+      });
+
+      it('touches nothing when something new is in the old place', async () => {
+        const { path, trash } = await crashed(true, (dir, old) => {
+          write(dir, '.env', 'mine\n');
+          write(old, 'new.txt', 'new\n');
+        });
+        expect(readFileSync(join(trash, '.env'), 'utf8')).toBe('mine\n');
+        expect(readFileSync(join(path, 'new.txt'), 'utf8')).toBe('new\n');
+      });
+    });
+
+    it('finishes a removal whose record was not dropped yet', async () => {
       const gone = await h.worktree('t2');
       await h.finish('t2');
       git(h.repo, 'worktree', 'remove', '--force', '--force', gone.path);
-      h.editRecords((record) => ({ ...record, state: 'removing', operation: removal }));
+      const removal = { allow: 'nothing', files: [] } as const;
+      h.editRecords((record) => ({ ...record, state: 'removing', operation: { ...DEAD_PROCESS, kind: 'remove', removal } }));
       await h.service.recover(PROJECT_ID);
-      expect(h.storedRecords()).toEqual([]);
-    });
-
-    it('finishes a removal that had already deleted the ignore rules', async () => {
-      const { path } = await h.worktree('t1');
-      write(path, 'node_modules/x/index.js', 'x\n');
-      await h.finish('t1');
-      h.editRecords((record) => ({
-        ...record,
-        state: 'removing',
-        operation: { ...DEAD_PROCESS, kind: 'remove', removal: { allow: 'nothing', files: [] } },
-      }));
-      rmSync(join(path, '.git'));
-      rmSync(join(path, '.gitignore'));
-      await h.service.recover(PROJECT_ID);
-      expect(existsSync(path)).toBe(false);
       expect(h.storedRecords()).toEqual([]);
     });
 

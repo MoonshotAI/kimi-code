@@ -19,7 +19,7 @@ export const DEFAULT_WORKTREE_SETTINGS: ProjectWorktreeSettings = {
   spareTtlDays: 7,
 };
 
-export type ReportOptions = Pick<LossCheckOptions, 'ignoreDeletions' | 'mainCopiesAreHarmless'>;
+export type ReportOptions = Pick<LossCheckOptions, 'ignoreDeletions' | 'mainCopiesAreHarmless' | 'at'>;
 
 export interface WorktreeHost {
   readonly git: ProjectGit;
@@ -50,7 +50,7 @@ export function operationAlive(operation: ProjectWorktreeOperation | undefined):
 
 export function startOperation(
   kind: ProjectWorktreeOperation['kind'],
-  extra: Pick<ProjectWorktreeOperation, 'removal' | 'createdBranch' | 'startCommits'> = {},
+  extra: Pick<ProjectWorktreeOperation, 'removal' | 'createdBranch' | 'startCommits' | 'trash' | 'discarded'> = {},
 ): ProjectWorktreeOperation {
   const token = randomUUID();
   const liveness = currentProcessLiveness();

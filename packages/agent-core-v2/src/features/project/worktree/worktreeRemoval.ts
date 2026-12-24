@@ -1,4 +1,4 @@
-import { writeFile } from 'node:fs/promises';
+import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 
 import { join } from 'pathe';
 
@@ -12,6 +12,7 @@ import type {
 } from '../projectWorktrees';
 import {
   findRegistration,
+  operationInProgress,
   unmergedCommits,
   WORKTREE_LOCK_REASON,
   type LossReport,
@@ -100,13 +101,8 @@ export async function finishRemoval(host: WorktreeHost, projectId: string, claim
   const removal = claimed.operation?.removal;
   try {
     if (removal === undefined) throw new Error('The removal had not started.');
-    const registration = await findRegistration(host.git, claimed);
-    const present = await exists(claimed.path);
-    if (present && registration !== undefined) {
-      await restoreGitFile(claimed.path, registration);
-      await restoreIgnoreRules(host, claimed.path);
-    }
-    await deleteChecked(host, claimed, { allow: removal.allow, files: removal.files, ignoreDeletions: true });
+    const { allow, files } = removal;
+    await deleteChecked(host, claimed, { allow, files, ignoreDeletions: await finishDiscard(host, claimed) });
     await dropRecord(host, projectId, claimed.id);
   } catch (error) {
     host.warn(`could not finish removing the worktree at ${claimed.path}`, error);
@@ -123,7 +119,7 @@ export function refusalOf(
 ): string | undefined {
   if (!report.checked) return `Could not check this worktree. ${report.error ?? ''}`.trim();
   if (report.lockedByOthers) return 'This worktree is locked by another program.';
-  if (report.submoduleWork) return 'A submodule in this worktree has changes or commits that exist nowhere else.';
+  if (report.submoduleWork && report.folder !== 'missing') return 'A submodule in this worktree has changes or commits that exist nowhere else.';
   if (allow === 'files') return undefined;
   if (report.mergeInProgress) return 'A merge, rebase or similar is in progress in this worktree.';
   if (report.files.length > 0) return `This worktree has ${report.files.length} uncommitted file(s).`;
@@ -150,31 +146,24 @@ export async function deleteChecked(
     report = await host.report(record, options);
     if (report.commits.orphaned > 0) throw new Error('Commits were added while the worktree was being removed.');
   }
-  const refusal = refusalOf(record, report, allow);
-  if (refusal !== undefined) throw new Error(refusal);
   const allowed = new Set(allowedFiles.map((file) => `${file.sha256}\0${file.path}`));
-  const surprise = report.files.find((file) => !allowed.has(`${file.sha256}\0${file.path}`));
-  if (surprise !== undefined) throw new Error(`${surprise.path} changed while the worktree was being removed.`);
+  const judge = (checked: LossReport): void => {
+    const refusal = refusalOf(record, checked, allow);
+    if (refusal !== undefined) throw new Error(refusal);
+    const surprise = checked.files.find((file) => !allowed.has(`${file.sha256}\0${file.path}`));
+    if (surprise !== undefined) throw new Error(`${surprise.path} changed while the worktree was being removed.`);
+  };
+  judge(report);
   if (await host.usedByOthers(record)) throw new Error(IN_USE);
 
-  if (report.registration !== undefined) {
-    await unlock(host, record, report.registration);
-    try {
-      await host.worktrees.remove({
-        repoRoot: record.repoRoot,
-        path: record.path,
-        deleteBranch: false,
-        discard: { uncommittedFiles: report.gitVisibleChanges, uniqueCommits: Number.MAX_SAFE_INTEGER },
-        force: report.gitNeedsForce,
-        ownerProjectId: record.projectId,
-      });
-    } catch (error) {
-      await lockWorktree(host, record).catch(() => {});
-      throw error;
-    }
+  const { registration } = report;
+  if (registration !== undefined && report.folder === 'missing') {
+    if (record.operation?.discarded === true) await unregister(host, record);
+    else await releaseMissingBranch(host, record, registration);
   }
-  if ((await findRegistration(host.git, record)) !== undefined || (await exists(record.path))) {
-    throw new Error(`The folder ${record.path} could not be removed completely.`);
+  if (registration !== undefined && report.folder === 'ok') {
+    await discardFolder(host, record, registration, (at) => host.report(record, { ...options, at }), judge);
+    await unregister(host, record);
   }
   if (keepBranch === true) return;
   await deleteMergedBranch(host.git, record, report).catch((error: unknown) => {
@@ -182,17 +171,80 @@ export async function deleteChecked(
   });
 }
 
-export async function lockWorktree(host: WorktreeHost, record: ProjectWorktreeRecord): Promise<void> {
-  await host.git.read(['worktree', 'lock', '--reason', WORKTREE_LOCK_REASON, record.path], record.repoRoot);
-}
-
-async function unlock(
+async function discardFolder(
   host: WorktreeHost,
   record: ProjectWorktreeRecord,
-  registration: WorktreeRegistration,
+  { adminDir, head }: WorktreeRegistration,
+  check: (at: string) => Promise<LossReport>,
+  judge: (report: LossReport) => void,
 ): Promise<void> {
-  if (registration.lockReason !== WORKTREE_LOCK_REASON) return;
-  await host.git.read(['worktree', 'unlock', record.path], record.repoRoot);
+  const { projectId, path } = record;
+  const trash = `${path}.removing`;
+  if (await exists(trash)) throw new Error(`The folder ${trash} is in the way.`);
+  const claimed = await updateClaimed(host, projectId, record, { operation: { ...record.operation!, trash } });
+  const pointer = await readFile(join(adminDir, 'gitdir'));
+  await rename(path, trash);
+  try {
+    const report = await check(trash);
+    await writeFile(join(adminDir, 'gitdir'), pointer);
+    judge(report);
+    if (report.registration?.head !== head) throw new Error('Commits were added while the worktree was being removed.');
+    await updateClaimed(host, projectId, claimed, { operation: { ...claimed.operation!, discarded: true } });
+  } catch (error) {
+    await writeFile(join(adminDir, 'gitdir'), pointer);
+    await putBack(trash, path);
+    throw error;
+  }
+  await rm(trash, { recursive: true, force: true, maxRetries: 10, retryDelay: 150 });
+}
+
+async function putBack(trash: string, path: string): Promise<void> {
+  if (await exists(path)) throw new Error(`Something new is at ${path}. The worktree is now at ${trash}.`);
+  await rename(trash, path);
+}
+
+export async function finishDiscard(host: WorktreeHost, claimed: ProjectWorktreeRecord): Promise<boolean> {
+  const stored = (await host.records.read(claimed.projectId)).find((candidate) => candidate.id === claimed.id);
+  const operation = (stored ?? claimed).operation;
+  const discarded = operation?.discarded === true;
+  if (operation?.trash === undefined || !(await exists(operation.trash))) return discarded;
+  await putBack(operation.trash, claimed.path);
+  if (!discarded) return false;
+  const registration = await findRegistration(host.git, claimed);
+  if (registration === undefined) return true;
+  await restoreGitFile(claimed.path, registration);
+  await restoreIgnoreRules(host, claimed.path);
+  return true;
+}
+
+async function unregister(host: WorktreeHost, record: ProjectWorktreeRecord): Promise<void> {
+  await host.worktrees.remove({
+    repoRoot: record.repoRoot,
+    path: record.path,
+    deleteBranch: false,
+    discard: { uncommittedFiles: 0, uniqueCommits: Number.MAX_SAFE_INTEGER },
+    force: true,
+    ownerProjectId: record.projectId,
+  });
+  if ((await findRegistration(host.git, record)) !== undefined || (await exists(record.path))) {
+    throw new Error(`The folder ${record.path} could not be removed completely.`);
+  }
+}
+
+export async function releaseMissingBranch(
+  host: WorktreeHost,
+  record: ProjectWorktreeRecord,
+  { adminDir, head, branch }: WorktreeRegistration,
+): Promise<void> {
+  if (branch === undefined || head === undefined || (await operationInProgress(adminDir))) return;
+  await host.git.read(
+    ['--git-dir', adminDir, 'update-ref', '--no-deref', '-m', 'kimi: release', 'HEAD', head],
+    record.repoRoot,
+  );
+}
+
+export async function lockWorktree(host: WorktreeHost, record: ProjectWorktreeRecord): Promise<void> {
+  await host.git.read(['worktree', 'lock', '--reason', WORKTREE_LOCK_REASON, record.path], record.repoRoot);
 }
 
 async function giveUp(host: WorktreeHost, projectId: string, claimed: ProjectWorktreeRecord): Promise<void> {
@@ -201,6 +253,8 @@ async function giveUp(host: WorktreeHost, projectId: string, claimed: ProjectWor
       await updateClaimed(host, projectId, claimed, { operation: undefined });
       return;
     }
+    if (host.isClosing()) return;
+    await finishDiscard(host, claimed);
     const report = await host.report(claimed);
     if (host.isClosing() || !report.folderKnown) return;
     await updateClaimed(host, projectId, claimed, await settle(host, claimed, report));

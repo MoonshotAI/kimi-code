@@ -40,14 +40,18 @@ export async function stampOf(root: string, path: string): Promise<string> {
   return hash.digest('hex');
 }
 
-export async function readChangedFiles(git: ProjectGit, root: string): Promise<readonly ChangedFile[]> {
+export async function readChangedFiles(
+  git: ProjectGit,
+  root: string,
+  options: { readonly skipSubmodules?: boolean } = {},
+): Promise<readonly ChangedFile[]> {
   const args = [
     'status',
     '--porcelain=v1',
     '-z',
     '--untracked-files=all',
     '--ignored=matching',
-    '--ignore-submodules=none',
+    `--ignore-submodules=${options.skipSubmodules === true ? 'all' : 'none'}`,
     '--no-renames',
   ];
   const status = await git.run(['--no-optional-locks', ...args], root);

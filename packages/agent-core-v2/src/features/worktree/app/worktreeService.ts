@@ -75,6 +75,7 @@ interface CreationPlan {
   readonly branch: string | undefined;
   readonly sourceDirty: boolean;
   readonly managed: boolean;
+  readonly lockReason: string | undefined;
 }
 
 export interface RunOptions {
@@ -376,6 +377,7 @@ export class WorktreeService implements IWorktreeService {
       commit,
       branch,
       sourceDirty: status.stdout !== '',
+      lockReason: nonEmpty(input.lockReason),
       managed: sameDir(parent, await canonicalPath(this.fs, this.worktreesDir(repo.root))),
     };
   }
@@ -424,10 +426,11 @@ export class WorktreeService implements IWorktreeService {
     signal: AbortSignal | undefined,
     onOutput: (text: string) => void,
   ): Promise<void> {
+    const lock = plan.lockReason === undefined ? [] : ['--lock', '--reason', plan.lockReason];
     const args =
       plan.branch === undefined
-        ? ['worktree', 'add', '--detach', '--', plan.path, plan.commit]
-        : ['worktree', 'add', '--', plan.path, plan.branch];
+        ? ['worktree', 'add', ...lock, '--detach', '--', plan.path, plan.commit]
+        : ['worktree', 'add', ...lock, '--', plan.path, plan.branch];
     const added = await this.git(args, plan.sourceRoot, {
       signal,
       onOutput,

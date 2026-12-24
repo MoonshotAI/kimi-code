@@ -19,7 +19,8 @@ describe('worktree loss check', () => {
   beforeEach(() => {
     env = createTestRepo();
     worktree = join(env.home, 'worktrees', '1224-abcd');
-    git(env.repo, 'worktree', 'add', '-q', '-b', 'kimi/1224-abcd', worktree);
+    const lock = ['--lock', '--reason', 'Kimi Code project worktree'];
+    git(env.repo, 'worktree', 'add', '-q', ...lock, '-b', 'kimi/1224-abcd', worktree);
     record = recordOf(env.repo, worktree);
   });
 

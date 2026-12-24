@@ -1,4 +1,4 @@
-import { lstat, readdir, readFile } from 'node:fs/promises';
+import { lstat, readdir, readFile, writeFile } from 'node:fs/promises';
 
 import { dirname, isAbsolute, join, resolve } from 'pathe';
 
@@ -12,6 +12,8 @@ import { comparablePath, isMissingError, pathKey } from './worktreePaths';
 import { checkSubmodules, exists } from './worktreeSubmodules';
 
 export const WORKTREE_LOCK_REASON = 'Kimi Code project worktree';
+
+const MARKER_FILE = 'kimi-project-worktree';
 
 const IN_PROGRESS_ENTRIES = [
   'MERGE_HEAD',
@@ -31,6 +33,7 @@ export interface WorktreeRegistration {
   readonly head?: string;
   readonly branch?: string;
   readonly lockReason?: string;
+  readonly marker?: string;
 }
 
 export interface LossReport {
@@ -57,6 +60,7 @@ export interface LossCheckOptions {
   readonly homeDir: string;
   readonly ignoreDeletions?: boolean;
   readonly mainCopiesAreHarmless?: boolean;
+  readonly at?: string;
 }
 
 const NO_COMMITS: CommitCheck = { unmerged: 0, orphaned: 0, branchMerged: false };
@@ -66,6 +70,7 @@ export async function checkLoss(
   record: ProjectWorktreeRecord,
   options: LossCheckOptions,
 ): Promise<LossReport> {
+  const location = options.at ?? record.path;
   let folder: WorktreeFolder | undefined;
   let registration: WorktreeRegistration | undefined;
   const unchecked = (error: string): LossReport => ({
@@ -92,15 +97,20 @@ export async function checkLoss(
       return unchecked(repository === 'gone' ? REPOSITORY_GONE : FOLDER_ERRORS.offline);
     }
     registration = await findRegistration(git, record);
-    folder = await probeFolder(git, record, registration, options.homeDir);
+    folder = await probeFolder(git, { ...record, path: location }, registration, options.homeDir);
+    if (registration !== undefined && (folder === 'ok' || folder === 'missing') && !madeByApp(record, registration)) {
+      folder = 'broken';
+      return unchecked('The app did not make this worktree.');
+    }
     if (folder !== 'ok' && folder !== 'missing') return unchecked(FOLDER_ERRORS[folder]);
     const present = folder === 'ok';
-    const changed = present ? await readChangedFiles(git, record.path) : [];
+    const moved = location !== record.path;
+    const changed = present ? await readChangedFiles(git, location, { skipSubmodules: moved }) : [];
     const files = await filesAtRisk(record, changed, options);
     const submodules =
       registration === undefined
         ? { present: false, work: false }
-        : await checkSubmodules(git, present ? record.path : undefined, registration.adminDir);
+        : await checkSubmodules(git, present ? location : undefined, registration.adminDir);
     const commits = await checkCommits(git, {
       repoRoot: record.repoRoot,
       head: registration?.head,
@@ -175,16 +185,29 @@ export async function findRegistration(
     for (const entry of entries) {
       if ((await pathKey(entry.path)) !== key) continue;
       const lockReason = await readOptional(join(adminDir, 'locked'));
+      const marker = (await readOptional(join(adminDir, MARKER_FILE)))?.trim();
       return {
         path: entry.path,
         adminDir,
         ...(entry.head === undefined ? {} : { head: entry.head }),
         ...(entry.branch === undefined ? {} : { branch: entry.branch }),
         ...(lockReason === undefined ? {} : { lockReason: lockReason.trim() }),
+        ...(marker === undefined ? {} : { marker }),
       };
     }
   }
   return undefined;
+}
+
+export function madeByApp(record: ProjectWorktreeRecord, registration: WorktreeRegistration): boolean {
+  const { marker, lockReason } = registration;
+  return marker === undefined ? lockReason === WORKTREE_LOCK_REASON : marker === record.id;
+}
+
+export async function markWorktree(git: ProjectGit, record: ProjectWorktreeRecord): Promise<void> {
+  const registration = await findRegistration(git, record);
+  if (registration === undefined) throw new Error(`Git does not know the worktree at ${record.path}.`);
+  await writeFile(join(registration.adminDir, MARKER_FILE), `${record.id}\n`);
 }
 
 export async function checkoutOfBranch(
@@ -254,7 +277,7 @@ export async function findMoved(
   if (record.branch === undefined) return undefined;
   const path = await checkoutOfBranch(git, record.repoRoot, record.branch);
   const moved = path === undefined ? undefined : await findRegistration(git, { ...record, path });
-  return moved?.lockReason === WORKTREE_LOCK_REASON ? moved : undefined;
+  return moved?.marker === record.id ? moved : undefined;
 }
 
 async function adminDirectories(git: ProjectGit, repoRoot: string): Promise<ReadonlyMap<string, string>> {

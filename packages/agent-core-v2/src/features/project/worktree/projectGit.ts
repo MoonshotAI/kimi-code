@@ -13,7 +13,14 @@ export interface GitRunOptions {
 }
 
 export class ProjectGit {
-  constructor(private readonly environments: IEnvironmentService) {}
+  constructor(
+    private readonly environments: IEnvironmentService,
+    private readonly globalArgs: readonly string[] = SAFE_CONFIG,
+  ) {}
+
+  with(...args: readonly string[]): ProjectGit {
+    return new ProjectGit(this.environments, [...this.globalArgs, ...args]);
+  }
 
   available(cwd: string): boolean {
     return localProgram('git', cwd) !== undefined;
@@ -24,7 +31,7 @@ export class ProjectGit {
     if (program === undefined) {
       throw new Error2(ErrorCodes.WORKTREE_GIT_FAILED, 'git was not found on PATH.', { details: { stderr: '' } });
     }
-    return this.spawn(program, [...SAFE_CONFIG, ...args], cwd, options);
+    return this.spawn(program, [...this.globalArgs, ...args], cwd, options);
   }
 
   async read(args: readonly string[], cwd: string, options: GitRunOptions = {}): Promise<string> {

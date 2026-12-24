@@ -1,7 +1,7 @@
 import { lstat, readdir } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 
-import { submodulePaths } from '#/features/worktree/app/worktreePorcelain';
+import { splitNul, submodulePaths } from '#/features/worktree/app/worktreePorcelain';
 
 import type { ProjectGit } from './projectGit';
 import { readChangedFiles } from './worktreeFiles';
@@ -22,7 +22,7 @@ export async function checkSubmodules(
   const stores = await moduleStores(modules);
   for (const store of stores) {
     const mainStore = join(mainModules, relative(modules, store));
-    if (await holdsLocalCommits(git, ['--git-dir', store], store, mainStore)) return { present: true, work: true };
+    if (await holdsLocalCommits(git, ['--git-dir', store, '--work-tree', store], store, mainStore)) return { present: true, work: true };
   }
   const checkouts = root === undefined ? [] : await initializedSubmodules(git, root);
   for (const checkout of checkouts) {
@@ -32,15 +32,34 @@ export async function checkSubmodules(
 }
 
 async function checkoutHoldsWork(git: ProjectGit, root: string, modules: string): Promise<boolean> {
-  if ((await readChangedFiles(git, root)).length > 0) return true;
-  const store = await git.line(['rev-parse', '--absolute-git-dir'], root);
+  const inside = git.with('--work-tree', root);
+  if ((await readChangedFiles(inside, root, { skipSubmodules: true })).length > 0) return true;
+  const store = await inside.line(['rev-parse', '--absolute-git-dir'], root);
   if (store === undefined) return true;
   const checkedAlready = containsPath(await pathKey(modules), await pathKey(store));
-  if (!checkedAlready && (await holdsLocalCommits(git, [], root))) return true;
-  for (const nested of await initializedSubmodules(git, root)) {
+  if (!checkedAlready && (await holdsLocalCommits(inside, [], root))) return true;
+  if (await pointsElsewhere(inside, root)) return true;
+  for (const nested of await initializedSubmodules(inside, root)) {
     if (await checkoutHoldsWork(git, nested, modules)) return true;
   }
   return false;
+}
+
+async function pointsElsewhere(git: ProjectGit, root: string): Promise<boolean> {
+  for (const [path, recorded] of submoduleCommits(await git.read(['ls-files', '-s', '-z'], root))) {
+    if (!(await exists(join(root, path, '.git')))) continue;
+    const nested = join(root, path);
+    if ((await git.with('--work-tree', nested).commitOf('HEAD', nested)) !== recorded) return true;
+  }
+  return false;
+}
+
+function submoduleCommits(output: string): readonly (readonly [string, string])[] {
+  return splitNul(output).flatMap((field) => {
+    const tab = field.indexOf('\t');
+    const [mode, commit = ''] = field.slice(0, tab).split(' ');
+    return mode === '160000' ? [[field.slice(tab + 1), commit] as const] : [];
+  });
 }
 
 async function holdsLocalCommits(
@@ -64,7 +83,7 @@ async function allReachableIn(
   commits: readonly string[],
 ): Promise<boolean> {
   if (store === undefined || !(await exists(join(store, 'HEAD')))) return false;
-  const missing = await git.run(['--git-dir', store, 'rev-list', '--stdin'], store, {
+  const missing = await git.run(['--git-dir', store, '--work-tree', store, 'rev-list', '--stdin'], store, {
     stdin: [...commits, '--not', '--branches', '--tags', '--remotes', ''].join('\n'),
   });
   return missing.exitCode === 0 && missing.stdout.trim() === '';

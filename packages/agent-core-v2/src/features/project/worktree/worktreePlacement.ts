@@ -15,7 +15,13 @@ import type {
   WorktreeFileStamp,
   WorktreeScriptRun,
 } from '../projectWorktrees';
-import { checkoutOfBranch, findRegistration, type LossReport } from './lossCheck';
+import {
+  checkoutOfBranch,
+  findRegistration,
+  markWorktree,
+  WORKTREE_LOCK_REASON,
+  type LossReport,
+} from './lossCheck';
 import { carryUncommitted } from './savedCopies';
 import { attachHead, createBranch, deleteBranch, freeBranchName, isAppBranch } from './worktreeBranches';
 import { checkCommits } from './worktreeCommits';
@@ -30,7 +36,7 @@ import {
   type WorktreeHost,
 } from './worktreeHost';
 import { resolveExisting } from './worktreePaths';
-import { deleteChecked, lockWorktree, removeWorktree } from './worktreeRemoval';
+import { deleteChecked, finishDiscard, releaseMissingBranch } from './worktreeRemoval';
 import { settle } from './worktreeSettle';
 import { exists } from './worktreeSubmodules';
 
@@ -200,12 +206,15 @@ export async function createWorktree(
     if (!recorded) return await createWorktree(host, context, await withOwnBranch(host, context, start));
     onStep?.('creating');
     if (start.existingBranch !== true) record = await ownNewBranch(host, record, start.commit);
-    await host.worktrees.create({ cwd: mainPath, dir: parent, name, base: start.commit }, { signal });
+    await host.worktrees.create(
+      { cwd: mainPath, dir: parent, name, base: start.commit, lockReason: WORKTREE_LOCK_REASON },
+      { signal },
+    );
+    await markWorktree(host.git, record);
     if ((await host.git.branchCommit(branch, repoRoot)) !== start.commit) {
       throw new Error(`The branch ${branch} moved while its worktree was being made.`);
     }
     await attachHead(host.git, record.path, branch);
-    await lockWorktree(host, record);
     record = await prepareContents(host, context, start, record, notes, false);
     return { record, notes };
   } catch (error) {
@@ -306,6 +315,7 @@ export async function rollBackCreation(
   try {
     const stored = (await host.records.read(projectId)).find((candidate) => candidate.id === claimed.id);
     record = stored ?? claimed;
+    const discarded = await finishDiscard(host, record);
     const startCommits = record.operation?.startCommits ?? [record.baseCommit];
     const registration = await findRegistration(host.git, record);
     if (registration === undefined) {
@@ -317,7 +327,7 @@ export async function rollBackCreation(
       if (registration.head !== undefined && !startCommits.includes(registration.head)) {
         throw new Error('It has commits of its own.');
       }
-      await deleteChecked(host, record, { allow: 'unmerged', files: [], keepBranch: true, mainCopiesAreHarmless: true });
+      await deleteChecked(host, record, { allow: 'unmerged', files: [], keepBranch: true, mainCopiesAreHarmless: true, ignoreDeletions: discarded });
     }
     await deleteCreatedBranch(host, projectId, record);
     await dropRecord(host, projectId, record.id);
@@ -331,6 +341,7 @@ export async function rollBackCreation(
 }
 
 async function keepUnfinished(host: WorktreeHost, projectId: string, record: ProjectWorktreeRecord): Promise<void> {
+  await finishDiscard(host, record);
   const settled = await settle(host, record, await host.report(record));
   await updateClaimed(host, projectId, record, settled);
 }
@@ -392,12 +403,7 @@ async function continueInPlace(
     }
     if (report.folder === 'missing') {
       await updateClaimed(host, input.projectId, claimed, await settle(host, claimed, report));
-      await removeWorktree(host, {
-        projectId: input.projectId,
-        worktreeId: claimed.id,
-        allow: 'unmerged',
-        saveCopies: false,
-      });
+      if (report.registration !== undefined) await releaseMissingBranch(host, claimed, report.registration);
       return undefined;
     }
     if (report.folder !== 'ok') {

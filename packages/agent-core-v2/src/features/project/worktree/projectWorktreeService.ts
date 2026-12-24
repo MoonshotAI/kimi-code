@@ -557,7 +557,7 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
     const candidates: MergeCandidate[] = [];
     for (const record of await this.records.read(projectId)) {
       const threadId = threadOf(record);
-      if (threadId === undefined) continue;
+      if (threadId === undefined || record.state === 'attention') continue;
       if (threadIds === undefined ? record.state !== 'kept' : !threadIds.includes(threadId)) continue;
       if (record.sessionId !== undefined && record.sessionId !== meta.coordinatorSessionId) continue;
       candidates.push({ threadId, title: known.get(threadId)?.title ?? record.lastThreadTitle ?? threadId, record });

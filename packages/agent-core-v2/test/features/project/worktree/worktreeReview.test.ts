@@ -76,7 +76,7 @@ describe('worktree review: work that can be lost', () => {
     expect(existsSync(join(path, 'notes.md'))).toBe(true);
   });
 
-  it.fails('does not delete a file that appears after the last check', async () => {
+  it('does not delete a file that appears after the last check', async () => {
     const { path, worktreeId } = await h.worktree('t1');
     await h.finish('t1');
     const real = h.service.worktrees.remove.bind(h.service.worktrees);
@@ -134,7 +134,7 @@ describe('worktree review: work that can be lost', () => {
     expect({ state, removed: result.removed }).toEqual({ state: 'kept', removed: false });
   });
 
-  it.fails('keeps a folder that the user moved a working Git worktree', async () => {
+  it('keeps a folder that the user moved a working Git worktree', async () => {
     const workspace = await h.worktree('t1');
     const { path } = workspace;
     write(path, 'README.md', 'staged version\n');
@@ -146,7 +146,7 @@ describe('worktree review: work that can be lost', () => {
     expect(git(moved, 'show', ':README.md')).toBe('staged version');
   });
 
-  it.fails('leaves a worktree alone that the user made, when a record names its path', async () => {
+  it('leaves a worktree alone that the user made, when a record names its path', async () => {
     const own = join(h.env.root, 'my-own-worktree');
     git(h.repo, 'worktree', 'add', '-q', '-b', 'mine', own);
     await h.worktree('t1');
