@@ -39,4 +39,11 @@ export default {
   sessionInfoAvailableTabs: '可打开',
   sessionInfoMore: '查看更多（{count}）',
   debugContextMenu: '显示隐藏上下文',
+  customizeSessionInfo: '自定义侧栏…',
+  sessionInfoFolders: '目录与改动',
+  sessionInfoLayoutTitle: '显示与排序',
+  sessionInfoMoveUp: '上移',
+  sessionInfoMoveDown: '下移',
+  sessionInfoResetLayout: '恢复默认',
+  sessionInfoResetLayoutHint: '恢复默认顺序与显示，不改变上下文开关',
 };

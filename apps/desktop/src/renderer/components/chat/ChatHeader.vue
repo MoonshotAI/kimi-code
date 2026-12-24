@@ -42,6 +42,7 @@ const emit = defineEmits<{
   togglePin: [id: string];
   toggleSessionInfo: [];
   toggleDebugContext: [];
+  customizeSessionInfo: [anchor?: HTMLElement, returnFocus?: HTMLElement];
 }>();
 
 const sessionId = computed(() => activeSessionId.value);
@@ -70,6 +71,7 @@ const debugContextShortcutKeys = computed(() => resolvedBindingKeys('toggleDebug
 
 const menuOpen = ref(false);
 const kebabRef = ref<InstanceType<typeof IconButton> | null>(null);
+const sessionInfoBtnRef = ref<InstanceType<typeof IconButton> | null>(null);
 const menuRef = ref<InstanceType<typeof Menu> | null>(null);
 const menuStyle = ref<Record<string, string>>({});
 
@@ -117,6 +119,10 @@ const nativeMenu = registerBrowserOverlayMenu({
         shortcut: debugContextShortcutKeys.value,
       },
     ] : []),
+    ...(sessionId.value ? [
+      { kind: 'separator' as const },
+      { kind: 'item' as const, id: 'customize-session-info', label: t('header.customizeSessionInfo'), icon: 'sliders' },
+    ] : []),
     ];
     return items.map(item => item.kind === 'item' ? { ...item, id: `${menuContext}:${item.id}` } : item);
   },
@@ -129,6 +135,7 @@ const nativeMenu = registerBrowserOverlayMenu({
       pin: togglePin, rename: () => { void startRename(); }, fork: forkSession,
       export: exportSession, reload: reloadSession, restore: startRestore, archive: startArchive,
       'toggle-debug-context': onToggleDebugContext,
+      'customize-session-info': onCustomizeSessionInfo,
     };
     actions[action]?.();
   },
@@ -250,6 +257,16 @@ function copySessionLink(): void {
 function onToggleDebugContext(): void {
   closeMenu();
   emit('toggleDebugContext');
+}
+
+function onCustomizeSessionInfo(): void {
+  closeMenu();
+  emit('customizeSessionInfo', sessionInfoBtnRef.value?.el, kebabRef.value?.el);
+}
+
+function onSessionInfoContextMenu(event: MouseEvent): void {
+  const buttonEl = event.currentTarget instanceof HTMLElement ? event.currentTarget : sessionInfoBtnRef.value?.el;
+  emit('customizeSessionInfo', buttonEl, buttonEl);
 }
 
 const renaming = ref(false);
@@ -444,6 +461,13 @@ const isDev = import.meta.env.DEV;
             <Kbd v-if="debugContextShortcutKeys.length" :keys="debugContextShortcutKeys" />
           </MenuItem>
         </template>
+        <template v-if="sessionId">
+          <MenuItem separator />
+          <MenuItem data-session-info-layout-trigger @click="onCustomizeSessionInfo">
+            <Icon name="sliders" size="sm" />
+            <span class="ch-menu-grow">{{ t('header.customizeSessionInfo') }}</span>
+          </MenuItem>
+        </template>
       </Menu>
     </Transition>
 
@@ -459,12 +483,14 @@ const isDev = import.meta.env.DEV;
     />
 
     <IconButton
+      ref="sessionInfoBtnRef"
       class="ch-session-info"
       :class="{ open: sessionInfoEnabled }"
       :label="sessionInfoTooltip"
       :tooltip="sessionInfoTooltip"
       :aria-pressed="sessionInfoEnabled"
       @click="emit('toggleSessionInfo')"
+      @contextmenu.prevent="onSessionInfoContextMenu"
     >
       <Icon name="session-info" size="sm" />
     </IconButton>

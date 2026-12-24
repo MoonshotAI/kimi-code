@@ -39,4 +39,11 @@ export default {
   sessionInfoAvailableTabs: 'Available to open',
   sessionInfoMore: 'View more ({count})',
   debugContextMenu: 'Show hidden context',
+  customizeSessionInfo: 'Customize sidebar…',
+  sessionInfoFolders: 'Folders & changes',
+  sessionInfoLayoutTitle: 'Display and order',
+  sessionInfoMoveUp: 'Move up',
+  sessionInfoMoveDown: 'Move down',
+  sessionInfoResetLayout: 'Reset to default',
+  sessionInfoResetLayoutHint: 'Restore default order and visibility without changing Context',
 };

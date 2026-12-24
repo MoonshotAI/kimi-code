@@ -16,6 +16,7 @@ import { Composer } from '../../features';
 import { WorkspaceTrustDialog } from '../../features';
 import ChatDock from './ChatDock.vue';
 import SessionInfoPanel from './SessionInfoPanel.vue';
+import SessionInfoLayoutMenu from './SessionInfoLayoutMenu.vue';
 import { useSessionInfoLayout, useSessionInfoMotion } from '../../composables/useSessionInfoLayout';
 import { toHtmlEl, useTranscriptScrollBinding } from '../../composables/useTranscriptScroll';
 import { useTranscriptStabilityProbe } from '../../composables/useTranscriptStabilityProbe';
@@ -219,6 +220,13 @@ const {
   rightPanelOpen,
   eligible: sessionInfoEligible,
 });
+const sessionInfoLayoutMenuRef = ref<InstanceType<typeof SessionInfoLayoutMenu> | null>(null);
+
+async function onCustomizeSessionInfo(anchor?: HTMLElement, returnFocus?: HTMLElement): Promise<void> {
+  if (!sessionInfoVisible.value) toggleSessionInfo();
+  await nextTick();
+  sessionInfoLayoutMenuRef.value?.openMenu({ anchor, returnFocus });
+}
 
 function onRejectTrust(): void {
   trustGateOpen.value = false;
@@ -940,6 +948,7 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
       @toggle-pin="(id) => emit('togglePin', id)"
       @toggle-session-info="toggleSessionInfo"
       @toggle-debug-context="toggleDebugContext"
+      @customize-session-info="onCustomizeSessionInfo"
     />
     <div
       v-else-if="!mobile"
@@ -1225,6 +1234,8 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
       />
       </Transition>
     </div>
+
+    <SessionInfoLayoutMenu ref="sessionInfoLayoutMenuRef" />
 
     <WorkspaceTrustDialog
       :open="showTrustDialog"

@@ -2,7 +2,9 @@
 import { computed, onMounted, onScopeDispose, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useContextInspector } from '../../core/composables';
-import { setSessionInfoPanelOpen } from '../../client/plugins';
+import { useSessionInfoItemLayout } from '../../core/composables/useSessionInfoItemLayout';
+import { sessionInfoCardKeyFromItem } from '../../core/lib/sessionInfoLayout';
+import { setSessionInfoPanelOpen, useUiPlugins } from '../../client/plugins';
 import { sessionsStore, workspacesStore } from '../../client/stores';
 import { SessionInfoPluginCards } from '../../features';
 import { sessionWorktreeDisplay, type CompactPhase } from '../../features/support';
@@ -46,6 +48,18 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 const { contextInspectorEnabled } = useContextInspector();
+const { sessionCards } = useUiPlugins();
+const sessionInfoItemLayout = useSessionInfoItemLayout();
+const cardKeys = computed(() => sessionCards.value.map(card => card.key));
+const orderedKeys = sessionInfoItemLayout.orderedKeys(cardKeys);
+const panelItems = computed(() =>
+  orderedKeys.value
+    .filter(key => !sessionInfoItemLayout.isItemHidden(key))
+    .map((key) => {
+      const cardKey = sessionInfoCardKeyFromItem(key);
+      return cardKey === undefined ? { key } : { key, cardKey, onlyKeys: [cardKey] };
+    }),
+);
 const {
   rows: sessionInfoRows,
   contextState: sessionInfoContextState,
@@ -147,40 +161,61 @@ watch(
 <template>
   <aside class="session-info" :class="`is-${mode}`" role="complementary" :aria-label="t('header.sessionInfo')">
     <div class="si-body">
-      <div v-if="showFolders" class="si-folders">
-        <SessionInfoFolder
-          v-for="row in rows"
-          :key="row.path"
-          :row="row"
-          :show-primary-badge="rows.length > 1"
-          :worktree="worktree"
-          :label="row.primary ? projectName : null"
-          :refreshing="refreshing"
-          @open-pr="(url) => emit('openPr', url)"
-          @open-diff="(root) => emit('openDiff', root)"
-          @retry="refresh"
+      <template v-for="item in panelItems" :key="item.key">
+        <div v-if="item.key === 'folders' && showFolders" class="si-folders" data-session-info-item="folders">
+          <SessionInfoFolder
+            v-for="row in rows"
+            :key="row.path"
+            :row="row"
+            :show-primary-badge="rows.length > 1"
+            :worktree="worktree"
+            :label="row.primary ? projectName : null"
+            :refreshing="refreshing"
+            @open-pr="(url) => emit('openPr', url)"
+            @open-diff="(root) => emit('openDiff', root)"
+            @retry="refresh"
+          />
+        </div>
+        <SessionInfoContext
+          v-else-if="item.key === 'context' && sessionId && contextInspectorEnabled"
+          :state="contextState"
+          :ctx-used="ctxUsed"
+          :ctx-max="ctxMax"
+          :loop-control="loopControl"
+          :can-compact="Boolean(sessionId) && hasMessages"
+          :compact-phase="compactPhase"
+          :data-session-info-item="item.key"
+          @compact="emit('compact')"
+          @cancel-compact="emit('cancelCompact')"
         />
-      </div>
-      <SessionInfoContext
-        v-if="sessionId && contextInspectorEnabled"
-        :state="contextState"
-        :ctx-used="ctxUsed"
-        :ctx-max="ctxMax"
-        :loop-control="loopControl"
-        :can-compact="Boolean(sessionId) && hasMessages"
-        :compact-phase="compactPhase"
-        @compact="emit('compact')"
-        @cancel-compact="emit('cancelCompact')"
-      />
-      <SessionInfoPluginCards />
-      <SessionInfoTabs
-        :tabs="tabs"
-        :available="available"
-        :browser-only="primaryMissing"
-        @activate="(id) => emit('activate', id)"
-        @open="(type) => emit('open', type)"
-        @show-tabs="emit('showTabs')"
-      />
+        <SessionInfoPluginCards
+          v-else-if="item.cardKey !== undefined"
+          :only-keys="item.onlyKeys"
+          :data-session-info-item="item.key"
+        />
+        <SessionInfoTabs
+          v-else-if="item.key === 'opened-tabs'"
+          section="opened"
+          :tabs="tabs"
+          :available="available"
+          :browser-only="primaryMissing"
+          :data-session-info-item="item.key"
+          @activate="(id) => emit('activate', id)"
+          @open="(type) => emit('open', type)"
+          @show-tabs="emit('showTabs')"
+        />
+        <SessionInfoTabs
+          v-else-if="item.key === 'available-tabs'"
+          section="available"
+          :tabs="tabs"
+          :available="available"
+          :browser-only="primaryMissing"
+          :data-session-info-item="item.key"
+          @activate="(id) => emit('activate', id)"
+          @open="(type) => emit('open', type)"
+          @show-tabs="emit('showTabs')"
+        />
+      </template>
     </div>
   </aside>
 </template>
@@ -210,16 +245,15 @@ watch(
   box-shadow: var(--shadow-menu, var(--shadow-sm));
 }
 .si-folders { position: relative; min-height: 0; padding: var(--space-3) 0 var(--space-4); }
-  .si-folders::after,
-  .session-info :deep(.si-context:has(+ .sit .sit-section))::after,
-  .session-info :deep(.si-context:has(+ .sipc))::after,
-  .session-info :deep(.sipc:has(+ .sit .sit-section) > .sipc-section:last-child)::after {
-    content: "";
-    position: absolute;
-    right: var(--space-4);
-    bottom: 0;
-    left: var(--space-4);
-    height: var(--p-hairline);
-    background: var(--color-line);
-  }
+.si-body > * + * { position: relative; }
+.si-body > * + *::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: var(--space-4);
+  left: var(--space-4);
+  height: var(--p-hairline);
+  background: var(--color-line);
+  pointer-events: none;
+}
 </style>
