@@ -103,7 +103,7 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.thread-switcher { width: min(480px, calc(100vw - 32px)); padding: 6px; font-weight: var(--weight-regular); }
+.thread-switcher { width: min(480px, calc(100vw - 32px)); padding: 6px; background: var(--color-surface-raised); font-weight: var(--weight-regular); }
 .thread-switcher-find {
   display: flex;
   align-items: center;

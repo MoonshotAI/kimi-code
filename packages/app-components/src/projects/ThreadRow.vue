@@ -86,7 +86,7 @@ const name = computed(() =>
         :tabindex="focusable ? 0 : -1"
         @click="emit('openBrowser', browser.browserId)"
       ><Icon name="globe" size="sm" /></button>
-      <span v-else-if="sharedCount > 1" class="thread-row-side is-still" :title="sharedLabel"><Icon name="folder" size="sm" /></span>
+      <span v-else-if="sharedCount > 1" class="thread-row-side is-still" :title="sharedLabel"><Icon name="folder-closed" size="sm" /></span>
       <span v-else />
     </template>
     <span v-if="note" class="thread-row-role is-note" :class="{ 'is-warning': note.tone === 'warning' }" :title="note.text" aria-hidden="true"><span>{{ note.text }}</span></span>
@@ -169,7 +169,7 @@ button.thread-row-side:hover, .is-menu-open .thread-row-more { background: var(-
   min-width: 0;
   color: var(--color-text-muted);
 }
-.thread-row-role.is-note { margin-left: -8px; }
+.thread-row-role.is-note { margin-right: -8px; }
 .thread-row-role.is-warning { color: var(--color-warning); }
 .thread-row-role > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .thread-row-end { display: flex; align-items: center; justify-content: flex-end; }

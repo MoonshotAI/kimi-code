@@ -297,7 +297,7 @@ defineExpose({ focusComposer });
         <ThreadQuestion :key="question.questionId" :question="question" :busy="questionBusy" @answer="onAnswer" />
         <IconButton size="sm" class="thread-view-dismiss" :label="t('projects.question.dismiss')" :tooltip="t('projects.question.dismiss')" :disabled="questionBusy" @click="dismissQuestion(question.questionId)"><Icon name="close" size="sm" /></IconButton>
       </div>
-      <component :is="approvalCard" v-else-if="approval && approvalCard" :key="approval.id" :block="approval.block" :request-id="approval.id" :busy="approvalBusy" @decide="onDecide" />
+      <component :is="approvalCard" v-else-if="approval && approvalCard" :key="approval.id" :block="approval.block" :request-id="approval.id" :busy="approvalBusy" class="dock-approval" @decide="onDecide" />
       <ThreadSteps v-if="steps.length > 0" :steps="steps" />
       <Composer
         ref="composerRef"
@@ -371,7 +371,8 @@ defineExpose({ focusComposer });
 .thread-view-line { margin-top: 14px; }
 .thread-view-empty { margin: 16px 14px; color: var(--color-text-muted); }
 .thread-view-jump { position: relative; display: flex; justify-content: center; height: 0; }
-.thread-view-dock { flex: none; width: 100%; max-width: 792px; margin: 0 auto; padding: 0 16px 16px; }
+.thread-view-dock { flex: none; width: 100%; max-width: 792px; margin: 0 auto; padding: 0 2px 2px; }
+.thread-view-dock > :deep(:is(.thread-notice, .thread-steps, .thread-view-card, .dock-approval)) { margin-inline: 14px; }
 .thread-view-card { position: relative; margin-bottom: var(--space-2); border: var(--p-hairline) solid var(--color-text-quaternary); border-radius: var(--radius-2xl); background: var(--color-composer-bg); box-shadow: var(--shadow-input); }
 .thread-view-card :deep(.tq-text) { padding-right: 44px; }
 .thread-view-dismiss { position: absolute; top: 11px; right: 10px; }
