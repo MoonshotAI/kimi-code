@@ -13,12 +13,19 @@ import ProviderModelAdvancedDialog from './ProviderModelAdvancedDialog.vue';
 
 const CATALOG_FILL_DELAY_MS = 300;
 
+interface ModelTableError {
+  row: number;
+  field: 'model' | 'maxContextSize';
+  message: string;
+}
+
 const props = withDefaults(
   defineProps<{
     managed?: boolean;
     catalogModels?: readonly AppCatalogModel[];
+    error?: ModelTableError | null;
   }>(),
-  { managed: false, catalogModels: () => [] },
+  { managed: false, catalogModels: () => [], error: null },
 );
 
 const rows = defineModel<ModelRow[]>({ required: true });
@@ -115,55 +122,60 @@ function confirmAdvanced(
       <span>{{ t('providers.colDisplayName') }}</span>
       <span />
     </div>
-    <div v-for="row in rows" :key="rowKey(row)" class="pmt-grid">
-      <Input
-        v-model="row.model"
-        size="sm"
-        :placeholder="t('providers.modelIdPlaceholder')"
-        :disabled="managed"
-        autocomplete="off"
-        spellcheck="false"
-        @input="onModelInput(row)"
-      />
-      <Input
-        v-model="row.maxContextSize"
-        size="sm"
-        inputmode="numeric"
-        :placeholder="t('providers.modelContextPlaceholder')"
-        :disabled="managed"
-        autocomplete="off"
-        spellcheck="false"
-        @input="emit('change')"
-      />
-      <Input
-        v-model="row.displayName"
-        size="sm"
-        :placeholder="t('providers.modelNamePlaceholder')"
-        :disabled="managed"
-        autocomplete="off"
-        spellcheck="false"
-        @input="emit('change')"
-      />
-      <span v-if="!managed" class="pmt-actions">
-        <IconButton
+    <div v-for="(row, index) in rows" :key="rowKey(row)" class="pmt-row">
+      <div class="pmt-grid">
+        <Input
+          v-model="row.model"
           size="sm"
-          :label="t('providers.advanced.button')"
-          :tooltip="t('providers.advanced.button')"
-          @click="openAdvanced(row)"
-        >
-          <Icon name="sliders" size="sm" />
-        </IconButton>
-        <IconButton
+          :placeholder="t('providers.modelIdPlaceholder')"
+          :disabled="managed"
+          :error="error?.row === index && error.field === 'model'"
+          autocomplete="off"
+          spellcheck="false"
+          @input="onModelInput(row)"
+        />
+        <Input
+          v-model="row.maxContextSize"
           size="sm"
-          :label="t('providers.removeModel')"
-          :tooltip="t('providers.removeModel')"
-          :disabled="rows.length <= 1"
-          @click="removeRow(row)"
-        >
-          <Icon name="trash" size="sm" />
-        </IconButton>
-      </span>
-      <span v-else />
+          inputmode="numeric"
+          :placeholder="t('providers.modelContextPlaceholder')"
+          :disabled="managed"
+          :error="error?.row === index && error.field === 'maxContextSize'"
+          autocomplete="off"
+          spellcheck="false"
+          @input="emit('change')"
+        />
+        <Input
+          v-model="row.displayName"
+          size="sm"
+          :placeholder="t('providers.modelNamePlaceholder')"
+          :disabled="managed"
+          autocomplete="off"
+          spellcheck="false"
+          @input="emit('change')"
+        />
+        <span v-if="!managed" class="pmt-actions">
+          <IconButton
+            size="sm"
+            :label="t('providers.advanced.button')"
+            :tooltip="t('providers.advanced.button')"
+            @click="openAdvanced(row)"
+          >
+            <Icon name="sliders" size="sm" />
+          </IconButton>
+          <IconButton
+            size="sm"
+            :label="t('providers.removeModel')"
+            :tooltip="t('providers.removeModel')"
+            :disabled="rows.length <= 1"
+            @click="removeRow(row)"
+          >
+            <Icon name="trash" size="sm" />
+          </IconButton>
+        </span>
+        <span v-else />
+      </div>
+      <p v-if="error?.row === index" class="pmt-error">{{ error.message }}</p>
     </div>
     <div v-if="!managed">
       <Button variant="outline" size="xs" @click="addRow">
@@ -182,6 +194,11 @@ function confirmAdvanced(
 
 <style scoped>
 .pmt { display: flex; flex-direction: column; gap: var(--space-2); }
+.pmt-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
 .pmt-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.4fr) minmax(0, 0.7fr) minmax(0, 1fr) auto;
@@ -191,6 +208,12 @@ function confirmAdvanced(
 .pmt-head {
   font-size: var(--text-xs);
   color: var(--color-text-muted);
+}
+.pmt-error {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: 18px;
+  color: var(--color-danger);
 }
 .pmt-actions {
   display: inline-flex;

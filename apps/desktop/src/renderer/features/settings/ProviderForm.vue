@@ -29,13 +29,16 @@ import {
   providerModelRows,
   providerRegistryHost,
   validateProviderForm,
+  type ProviderFormError,
   type ProviderFormState,
   type ProviderPreset,
 } from '../../core/lib';
-import { Badge, Banner, Button, Icon, IconButton, Input, Link, Select, Spinner } from '../../ui';
+import { Badge, Banner, Button, Dialog, Icon, IconButton, Input, Select, Spinner } from '../../ui';
 import ProviderBrandIcon from './ProviderBrandIcon.vue';
 import ProviderIdField from './ProviderIdField.vue';
 import ProviderModelTable from './ProviderModelTable.vue';
+import SettingsSubpage from './SettingsSubpage.vue';
+import { ExpandToggle } from './ui';
 
 const props = defineProps<{
   mode: 'preset' | 'edit' | 'add';
@@ -377,6 +380,7 @@ async function runFetchModels(): Promise<void> {
 /* ================= 提交 / 删除 ================= */
 
 const error = ref('');
+const validationError = ref<ProviderFormError | null>(null);
 const submitting = ref(false);
 const confirmingDelete = ref(false);
 const deleting = ref(false);
@@ -384,10 +388,31 @@ const restoring = ref(false);
 const showApiKey = ref(false);
 
 const errorBox = ref<HTMLElement>();
-function showError(message: string): void {
+function showError(message: string, code: ProviderFormError | null = null): void {
   error.value = message;
+  validationError.value = code;
   void nextTick(() => errorBox.value?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
 }
+
+const modelTableError = computed(() => {
+  const code = validationError.value;
+  if (code !== 'modelRequired' && code !== 'contextSizeRequired' && code !== 'contextSizeInvalid') {
+    return null;
+  }
+  const index = form.models.findIndex((row) => {
+    if (code === 'modelRequired') return row.model.trim() === '';
+    if (row.model.trim() === '') return false;
+    const size = row.maxContextSize.trim();
+    if (code === 'contextSizeRequired') return size === '';
+    return size !== '' && (!/^\d+$/.test(size) || Number(size) < 1);
+  });
+  if (index < 0) return null;
+  return {
+    row: index,
+    field: code === 'modelRequired' ? ('model' as const) : ('maxContextSize' as const),
+    message: t(`providers.error.${code}`),
+  };
+});
 
 const apiKeyPlaceholder = computed(() => {
   if (managed.value) return t('providers.apiKeyManaged');
@@ -402,9 +427,10 @@ async function submit(): Promise<void> {
     requireBaseUrl: true,
     editing: props.mode === 'edit',
   });
-  if (invalid !== null) return showError(t(`providers.error.${invalid}`));
+  if (invalid !== null) return showError(t(`providers.error.${invalid}`), invalid);
 
   error.value = '';
+  validationError.value = null;
   submitting.value = true;
   try {
     if (props.mode === 'preset') {
@@ -538,177 +564,190 @@ const persistedModelCount = computed(() => {
   if (p === undefined) return 0;
   return providerModelRows(p, config.value?.models).length;
 });
+
+const editTitle = computed(() =>
+  props.provider === undefined ? '' : providerDisplayName(props.provider.id, t, [props.provider]),
+);
 </script>
 
 <template>
-  <div class="pf">
-    <div v-if="error" ref="errorBox">
-      <Banner variant="danger">{{ error }}</Banner>
-    </div>
-
-    <div v-if="preset !== undefined" class="pf-brand" :class="{ 'pf-head-sticky': props.mode === 'edit' }">
-      <IconButton v-if="props.mode === 'edit'" class="pf-nav" size="sm" :label="t('settings.plugins.back')" @click="emit('cancel')">
-        <Icon name="arrow-left" size="sm" />
-      </IconButton>
-      <ProviderBrandIcon :id="preset.catalogId" size="sm" />
-      <span class="pf-brand-name">{{ presetName }}</span>
-      <span class="pf-brand-tag">{{ t(preset.tagKey) }}</span>
-      <Badge v-if="registry !== undefined" variant="neutral" size="sm">{{ t('providers.registry.badge', { host: registryHost }) }}</Badge>
-    </div>
-    <div v-else-if="props.mode === 'edit' && props.provider !== undefined" class="pf-brand pf-head-sticky">
-      <IconButton class="pf-nav" size="sm" :label="t('settings.plugins.back')" @click="emit('cancel')">
-        <Icon name="arrow-left" size="sm" />
-      </IconButton>
+  <component
+    :is="props.mode === 'edit' ? SettingsSubpage : 'div'"
+    v-bind="
+      props.mode === 'edit'
+        ? { parentTitle: t('settings.tabs.providers'), title: editTitle }
+        : {}
+    "
+    @back="emit('cancel')"
+  >
+    <template v-if="props.mode === 'edit' && props.provider !== undefined" #lead>
       <ProviderBrandIcon :id="props.provider.id" :base-url="props.provider.baseUrl" size="sm" />
-      <span class="pf-brand-name">{{ providerDisplayName(props.provider.id, t, [props.provider]) }}</span>
+    </template>
+    <template v-if="props.mode === 'edit' && props.provider !== undefined" #title-trail>
       <Badge variant="neutral" size="sm">{{ props.provider.type }}</Badge>
-      <Badge v-if="registry !== undefined" variant="neutral" size="sm">{{ t('providers.registry.badge', { host: registryHost }) }}</Badge>
-    </div>
+      <Badge v-if="registry !== undefined" variant="neutral" size="sm">
+        {{ t('providers.registry.badge', { host: registryHost }) }}
+      </Badge>
+    </template>
 
-    <Banner v-if="registry !== undefined" variant="info">
-      <span class="pf-registry-banner">
-        <span>{{ t('providers.registry.managedBy', { host: registryHost }) }}</span>
-        <template v-if="registry.excluded.length > 0">
-          <Link class="pf-registry-toggle" :aria-expanded="hiddenOpen" @click="hiddenOpen = !hiddenOpen">
-            {{ t('providers.registry.showHidden', { count: registry.excluded.length }) }}
-            <Icon :name="hiddenOpen ? 'chevron-up' : 'chevron-down'" size="sm" />
-          </Link>
-          <span v-if="hiddenOpen" class="pf-registry-hidden">
-            <span class="pf-registry-hidden-list">
-              <code v-for="id in registry.excluded" :key="id">{{ id }}</code>
+    <div class="pf">
+      <div v-if="error" ref="errorBox">
+        <Banner variant="danger">
+          <template #icon><Icon name="exclamation" size="md" /></template>
+          {{ error }}
+        </Banner>
+      </div>
+
+      <div v-if="preset !== undefined" class="pf-brand">
+        <ProviderBrandIcon :id="preset.catalogId" size="sm" />
+        <span class="pf-brand-name">{{ presetName }}</span>
+        <span class="pf-brand-tag">{{ t(preset.tagKey) }}</span>
+        <Badge v-if="registry !== undefined" variant="neutral" size="sm">{{ t('providers.registry.badge', { host: registryHost }) }}</Badge>
+      </div>
+
+      <Banner v-if="registry !== undefined" variant="info">
+        <span class="pf-registry-banner">
+          <span>{{ t('providers.registry.managedBy', { host: registryHost }) }}</span>
+          <template v-if="registry.excluded.length > 0">
+            <ExpandToggle
+              class="pf-registry-toggle"
+              :expanded="hiddenOpen"
+              :label="t('providers.registry.showHidden', { count: registry.excluded.length })"
+              @update:expanded="hiddenOpen = $event"
+            />
+            <span v-if="hiddenOpen" class="pf-registry-hidden">
+              <span class="pf-registry-hidden-list">
+                <span v-for="id in registry.excluded" :key="id">{{ id }}</span>
+              </span>
+              <Button variant="outline" size="xs" :loading="restoring" @click="restoreRegistry">
+                {{ t('providers.registry.restore') }}
+              </Button>
             </span>
-            <Button variant="outline" size="xs" :loading="restoring" @click="restoreRegistry">
-              {{ t('providers.registry.restore') }}
-            </Button>
-          </span>
-        </template>
-      </span>
-    </Banner>
+          </template>
+        </span>
+      </Banner>
 
-    <div class="pf-field">
-      <label class="pf-label">{{ t('providers.fieldId') }}<span class="req"> *</span></label>
-      <Input
-        v-model="form.displayName"
-        size="sm"
-        placeholder="My OpenAI"
-        :disabled="managed"
-        autocomplete="off"
-        spellcheck="false"
-        @input="onNameInput"
-      />
-      <ProviderIdField
-        v-if="!managed"
-        v-model="form.id"
-        :editable="props.mode !== 'edit'"
-        @edited="onIdEdited"
-      />
-    </div>
-
-    <div class="pf-field">
-      <label class="pf-label">
-        {{ t('providers.fieldType') }}<span class="req"> *</span>
-        <span v-if="registry !== undefined" class="pf-hint-inline">{{ t('providers.registry.lockedHint') }}</span>
-      </label>
-      <Select
-        :model-value="form.type"
-        :options="typeOptions"
-        :disabled="registryLocked"
-        size="sm"
-        @update:model-value="onTypeChange"
-      />
-    </div>
-
-    <div class="pf-field">
-      <label class="pf-label">{{ t('providers.fieldApiKey') }}<span class="req"> *</span></label>
-      <div class="pf-key-wrap">
+      <div class="pf-field">
+        <label class="pf-label">{{ t('providers.fieldId') }}<span class="req"> *</span></label>
         <Input
-          v-model="form.apiKey"
+          v-model="form.displayName"
           size="sm"
-          :type="showApiKey ? 'text' : 'password'"
-          :placeholder="apiKeyPlaceholder"
+          placeholder="My OpenAI"
           :disabled="managed"
+          :error="validationError === 'nameRequired'"
           autocomplete="off"
           spellcheck="false"
+          @input="onNameInput"
         />
-        <IconButton
+        <p v-if="validationError === 'nameRequired'" class="pf-error">{{ t('providers.error.nameRequired') }}</p>
+        <ProviderIdField
           v-if="!managed"
-          class="pf-key-eye"
+          v-model="form.id"
+          :editable="props.mode !== 'edit'"
+          @edited="onIdEdited"
+        />
+        <p v-if="validationError === 'idRequired' || validationError === 'idInvalid'" class="pf-error">
+          {{ t(`providers.error.${validationError}`) }}
+        </p>
+      </div>
+
+      <div class="pf-field">
+        <label class="pf-label">
+          {{ t('providers.fieldType') }}<span class="req"> *</span>
+          <span v-if="registry !== undefined" class="pf-hint-inline">{{ t('providers.registry.lockedHint') }}</span>
+        </label>
+        <Select
+          :model-value="form.type"
+          :options="typeOptions"
+          :disabled="registryLocked"
           size="sm"
-          :label="t(showApiKey ? 'providers.hideApiKey' : 'providers.showApiKey')"
-          :tooltip="t(showApiKey ? 'providers.hideApiKey' : 'providers.showApiKey')"
-          @click="showApiKey = !showApiKey"
-        >
-          <Icon :name="showApiKey ? 'eye-off' : 'eye'" size="sm" />
-        </IconButton>
+          @update:model-value="onTypeChange"
+        />
       </div>
-      <div v-if="registry !== undefined && registryProviders.length > 1" class="pf-help">
-        {{ t('providers.registry.keyShared') }}
-      </div>
-    </div>
 
-    <div class="pf-field">
-      <label class="pf-label">
-        {{ t('providers.fieldBaseUrl') }}<span class="req"> *</span>
-        <span v-if="registry !== undefined" class="pf-hint-inline">{{ t('providers.registry.lockedHint') }}</span>
-      </label>
-      <Input
-        v-model="form.baseUrl"
-        size="sm"
-        :placeholder="t('providers.baseUrlPlaceholder')"
-        :disabled="registryLocked"
-        autocomplete="off"
-        spellcheck="false"
-        @input="contentTouched = true"
-      />
-    </div>
+      <div class="pf-field">
+        <label class="pf-label">{{ t('providers.fieldApiKey') }}<span class="req"> *</span></label>
+        <div class="pf-key-wrap">
+          <Input
+            v-model="form.apiKey"
+            size="sm"
+            :type="showApiKey ? 'text' : 'password'"
+            :placeholder="apiKeyPlaceholder"
+            :disabled="managed"
+            :error="validationError === 'apiKeyRequired'"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <IconButton
+            v-if="!managed"
+            class="pf-key-eye"
+            size="sm"
+            :label="t(showApiKey ? 'providers.hideApiKey' : 'providers.showApiKey')"
+            :tooltip="t(showApiKey ? 'providers.hideApiKey' : 'providers.showApiKey')"
+            @click="showApiKey = !showApiKey"
+          >
+            <Icon :name="showApiKey ? 'eye-off' : 'eye'" size="sm" />
+          </IconButton>
+        </div>
+        <p v-if="validationError === 'apiKeyRequired'" class="pf-error">{{ t('providers.error.apiKeyRequired') }}</p>
+        <div v-if="registry !== undefined && registryProviders.length > 1" class="pf-help">
+          {{ t('providers.registry.keyShared') }}
+        </div>
+      </div>
 
-    <div class="pf-field">
-      <div class="pf-label">
-        {{ t('providers.fieldModels') }}<span class="req"> *</span>
-        <span class="pf-hint-inline">{{ t('providers.modelCount', { count: form.models.length }) }}</span>
-        <span class="spacer" />
-        <Button
-          v-if="!registryLocked"
-          variant="outline"
-          size="xs"
-          :loading="fetchingModels"
-          :disabled="!canFetchModels"
-          :title="form.type === 'vertexai' ? t('providers.fetchModels.unsupportedType') : undefined"
-          @click="runFetchModels"
-        >
-          {{ t('providers.fetchModels.button') }}
-        </Button>
+      <div class="pf-field">
+        <label class="pf-label">
+          {{ t('providers.fieldBaseUrl') }}<span class="req"> *</span>
+          <span v-if="registry !== undefined" class="pf-hint-inline">{{ t('providers.registry.lockedHint') }}</span>
+        </label>
+        <Input
+          v-model="form.baseUrl"
+          size="sm"
+          :placeholder="t('providers.baseUrlPlaceholder')"
+          :disabled="registryLocked"
+          :error="validationError === 'baseUrlRequired'"
+          autocomplete="off"
+          spellcheck="false"
+          @input="contentTouched = true"
+        />
+        <p v-if="validationError === 'baseUrlRequired'" class="pf-error">{{ t('providers.error.baseUrlRequired') }}</p>
       </div>
-      <div v-if="props.mode === 'preset' && catalogState === 'loading'" class="pf-pool-state">
-        <Spinner size="sm" />
-      </div>
-      <div v-else-if="props.mode === 'preset' && catalogState === 'error'" class="pf-pool-state">
-        <Banner variant="danger">{{ t('providers.catalog.loadError') }}</Banner>
-        <Button variant="secondary" @click="loadCatalog">{{ t('providers.catalog.retry') }}</Button>
-      </div>
-      <ProviderModelTable
-        v-else
-        v-model="form.models"
-        :managed="registryLocked"
-        :catalog-models="catalogModels"
-        @change="contentTouched = true"
-      />
-    </div>
 
-    <div class="pf-foot">
-      <template v-if="props.mode === 'edit' && confirmingDelete && props.provider !== undefined">
-        <span class="pf-confirm-msg">
-          {{ t('providers.deleteConfirm', { id: providerDisplayName(props.provider.id, t, [props.provider]), count: persistedModelCount }) }}
-        </span>
-        <span class="spacer" />
-        <Button variant="secondary" :disabled="deleting" @click="confirmingDelete = false">
-          {{ t('common.cancel') }}
-        </Button>
-        <Button variant="primary" danger :disabled="deleting" @click="confirmDelete">
-          {{ t('providers.deleteConfirmYes') }}
-        </Button>
-      </template>
-      <template v-else>
+      <div class="pf-field">
+        <div class="pf-label">
+          {{ t('providers.fieldModels') }}<span class="req"> *</span>
+          <span class="pf-hint-inline">{{ t('providers.modelCount', { count: form.models.length }) }}</span>
+          <span class="spacer" />
+          <Button
+            v-if="!registryLocked"
+            variant="outline"
+            size="xs"
+            :loading="fetchingModels"
+            :disabled="!canFetchModels"
+            :title="form.type === 'vertexai' ? t('providers.fetchModels.unsupportedType') : undefined"
+            @click="runFetchModels"
+          >
+            {{ t('providers.fetchModels.button') }}
+          </Button>
+        </div>
+        <div v-if="props.mode === 'preset' && catalogState === 'loading'" class="pf-pool-state">
+          <Spinner size="sm" />
+        </div>
+        <div v-else-if="props.mode === 'preset' && catalogState === 'error'" class="pf-pool-state">
+          <Banner variant="danger">{{ t('providers.catalog.loadError') }}</Banner>
+          <Button variant="secondary" @click="loadCatalog">{{ t('providers.catalog.retry') }}</Button>
+        </div>
+        <ProviderModelTable
+          v-else
+          v-model="form.models"
+          :managed="registryLocked"
+          :catalog-models="catalogModels"
+          :error="modelTableError"
+          @change="contentTouched = true"
+        />
+      </div>
+
+      <div class="pf-foot">
         <Button v-if="props.mode === 'edit'" variant="secondary" danger :disabled="deleting" @click="requestDelete">
           {{ t('providers.deleteProvider') }}
         </Button>
@@ -720,28 +759,37 @@ const persistedModelCount = computed(() => {
         <Button variant="primary" :disabled="submitting" @click="submit">
           {{ t('providers.save') }}
         </Button>
-      </template>
+      </div>
     </div>
-  </div>
+
+    <Dialog
+      :open="confirmingDelete"
+      :title="t('providers.deleteProvider')"
+      size="sm"
+      @close="confirmingDelete = false"
+    >
+      <p class="pf-delete-msg">
+        {{ t('providers.deleteConfirm', { id: editTitle, count: persistedModelCount }) }}
+      </p>
+      <template #foot>
+        <Button variant="secondary" :disabled="deleting" @click="confirmingDelete = false">
+          {{ t('common.cancel') }}
+        </Button>
+        <Button variant="primary" danger :disabled="deleting" @click="confirmDelete">
+          {{ t('providers.deleteConfirmYes') }}
+        </Button>
+      </template>
+    </Dialog>
+  </component>
 </template>
 
 <style scoped>
-.pf { display: flex; flex-direction: column; gap: var(--space-3); }
+.pf { display: flex; flex-direction: column; gap: var(--space-4); }
 
 .pf-brand {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-}
-.pf-nav { margin-left: calc(-1 * var(--space-2)); }
-.pf-head-sticky {
-  position: sticky;
-  top: calc(-1 * var(--space-2));
-  z-index: 5;
-  margin: calc(-1 * var(--space-2)) 0 0;
-  padding: var(--space-2) 0;
-  background: var(--color-bg);
-  border-bottom: var(--p-hairline) solid var(--color-line);
 }
 .pf-brand-name {
   font-family: var(--font-ui);
@@ -776,6 +824,13 @@ const persistedModelCount = computed(() => {
   color: var(--color-text-faint);
   font-weight: var(--weight-regular);
 }
+.pf-error {
+  margin: 0;
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  line-height: 18px;
+  color: var(--color-danger);
+}
 .pf-key-wrap { position: relative; }
 .pf-key-wrap :deep(.ui-input) { padding-right: calc(var(--icon-button-sm) + var(--space-2)); }
 .pf-key-eye { position: absolute; right: var(--space-1); top: 50%; transform: translateY(-50%); }
@@ -804,15 +859,17 @@ const persistedModelCount = computed(() => {
 }
 .pf-foot .spacer { flex: 1; }
 .pf-foot > * { flex-shrink: 0; }
-.pf-foot > .pf-confirm-msg { flex-shrink: 1; min-width: 0; }
-.pf-confirm-msg {
+.pf-delete-msg {
+  margin: 0;
   font-family: var(--font-ui);
-  font-size: var(--text-sm);
-  color: var(--color-danger);
+  font-size: var(--text-base);
+  line-height: 20px;
+  color: var(--color-text-muted);
 }
 .pf-help {
   font-family: var(--font-ui);
   font-size: var(--text-xs);
+  line-height: 18px;
   color: var(--color-text-faint);
 }
 .pf-registry-banner {
@@ -820,7 +877,7 @@ const persistedModelCount = computed(() => {
   flex-direction: column;
   gap: var(--space-2);
 }
-.pf-registry-toggle { align-self: flex-start; font-size: var(--text-xs); }
+.pf-registry-toggle { align-self: flex-start; }
 .pf-registry-hidden {
   display: flex;
   align-items: center;
@@ -832,7 +889,6 @@ const persistedModelCount = computed(() => {
   flex: 1;
   min-width: 0;
   gap: var(--space-1) var(--space-2);
-  font-family: var(--font-mono);
   font-size: var(--text-xs);
 }
 </style>

@@ -8,7 +8,7 @@ import {
   type ManagedModelCapability,
   type ModelRow,
 } from '../../core/lib';
-import { Banner, Button, Dialog, Field, Icon, IconButton, Input, isImeKeyEvent, Switch } from '../../ui';
+import { Button, Dialog, Field, Icon, IconButton, Input, isImeKeyEvent, Switch } from '../../ui';
 
 type ModelAdvancedPatch = Pick<
   ModelRow,
@@ -43,7 +43,9 @@ const maxContextSize = ref('');
 const maxOutputSize = ref('');
 const efforts = ref<EffortDraft[]>([]);
 const enabled = ref<Set<string>>(new Set());
-const error = ref('');
+const modelError = ref('');
+const contextError = ref('');
+const outputError = ref('');
 const effortInputs = new Map<number, InstanceType<typeof Input>>();
 let effortSeq = 0;
 
@@ -62,7 +64,9 @@ watch(
     maxOutputSize.value = row.maxOutputSize === undefined ? '' : String(row.maxOutputSize);
     efforts.value = row.supportEfforts.map(effortDraft);
     enabled.value = new Set(row.capabilities);
-    error.value = '';
+    modelError.value = '';
+    contextError.value = '';
+    outputError.value = '';
   },
   { immediate: true },
 );
@@ -136,22 +140,25 @@ function setCapability(cap: ManagedModelCapability, on: boolean): void {
 function confirm(): void {
   const row = props.row;
   if (row === null) return;
+  modelError.value = '';
+  contextError.value = '';
+  outputError.value = '';
   if (model.value.trim() === '') {
-    error.value = t('providers.error.modelRequired');
+    modelError.value = t('providers.error.modelRequired');
     return;
   }
   const size = maxContextSize.value.trim();
   if (size === '') {
-    error.value = t('providers.error.contextSizeRequired');
+    contextError.value = t('providers.error.contextSizeRequired');
     return;
   }
   if (!/^\d+$/.test(size) || Number(size) < 1) {
-    error.value = t('providers.error.contextSizeInvalid');
+    contextError.value = t('providers.error.contextSizeInvalid');
     return;
   }
   const output = maxOutputSize.value.trim();
   if (output !== '' && (!/^\d+$/.test(output) || Number(output) < 1)) {
-    error.value = t('providers.error.maxOutputSizeInvalid');
+    outputError.value = t('providers.error.maxOutputSizeInvalid');
     return;
   }
   emit('confirm', {
@@ -173,33 +180,35 @@ function confirm(): void {
     @close="emit('close')"
   >
     <div class="pmad">
-      <Banner v-if="error" variant="danger" role="alert">{{ error }}</Banner>
-      <Field :label="t('providers.colModelId')">
+      <Field :label="t('providers.colModelId')" :error="modelError || undefined">
         <Input
           v-model="model"
           size="sm"
           :placeholder="t('providers.modelIdPlaceholder')"
+          :error="modelError !== ''"
           autocomplete="off"
           spellcheck="false"
         />
       </Field>
       <div class="pmad-grid2">
-        <Field :label="t('providers.colContext')">
+        <Field :label="t('providers.colContext')" :error="contextError || undefined">
           <Input
             v-model="maxContextSize"
             size="sm"
             inputmode="numeric"
             :placeholder="t('providers.modelContextPlaceholder')"
+            :error="contextError !== ''"
             autocomplete="off"
             spellcheck="false"
           />
         </Field>
-        <Field :label="t('providers.advanced.maxOutputSize')">
+        <Field :label="t('providers.advanced.maxOutputSize')" :error="outputError || undefined">
           <Input
             v-model="maxOutputSize"
             size="sm"
             inputmode="numeric"
             :placeholder="t('providers.optional')"
+            :error="outputError !== ''"
             autocomplete="off"
             spellcheck="false"
           />
@@ -328,11 +337,5 @@ function confirm(): void {
   background: var(--color-fill-2);
   color: var(--color-text);
   font-size: var(--text-sm);
-}
-</style>
-
-<style>
-.ui-dialog.pmad-panel {
-  width: min(460px, 100%);
 }
 </style>

@@ -19,6 +19,7 @@ import {
   getByText,
   isHidden,
   msg,
+  queryAllByText,
   queryByRole,
   queryByText,
   render,
@@ -165,7 +166,7 @@ describe('adding a model service by hand', () => {
   it('asks for each missing piece, keeps the form when the server refuses and lists the service once added', async () => {
     const save = async (error: string) => {
       await click(msg('providers.save'));
-      getByText(host, msg(`providers.error.${error}`));
+      expect(queryAllByText(host, msg(`providers.error.${error}`))).toHaveLength(2);
     };
     await save('nameRequired');
     await fill(field('providers.fieldId'), 'My gateway!');
@@ -212,7 +213,7 @@ describe('adding a model service by hand', () => {
     await fill(field('providers.fieldId'), 'Team two');
     expect(id.value).toBe('team/one');
     await click(msg('providers.save'));
-    getByText(host, msg('providers.error.idInvalid'));
+    expect(queryAllByText(host, msg('providers.error.idInvalid'))).toHaveLength(2);
     await fill(id, 'team-one');
     await fill(field('providers.fieldApiKey'), 'sk-1');
     await fill(field('providers.fieldBaseUrl'), 'https://gate.example.test');
@@ -696,7 +697,7 @@ describe('changing a saved model service', () => {
   });
 
   it('leaves the service as it was on Cancel and on Back', async () => {
-    for (const leave of [msg('common.cancel'), msg('settings.plugins.back')]) {
+    for (const leave of [msg('common.cancel'), msg('settings.backTo', { page: msg('settings.tabs.providers') })]) {
       row('Alpha Cloud').click();
       await settle();
       expect(field('providers.fieldId').value).toBe('Alpha Cloud');
@@ -708,22 +709,28 @@ describe('changing a saved model service', () => {
   });
 
   it('asks before deleting, keeps the service when the server refuses and removes only that one', async () => {
+    const confirmDialog = () => getByRole(document.body, 'dialog', { name: msg('providers.deleteProvider') });
+    const pressConfirm = async (name: string) => {
+      (getByRole(confirmDialog(), 'button', { name }) as HTMLButtonElement).click();
+      await settle(8);
+    };
     row('Alpha Cloud').click();
     await settle();
     await click(msg('providers.deleteProvider'));
-    getByText(host, msg('providers.deleteConfirm', { id: 'Alpha Cloud', count: 2 }));
-    await click(msg('common.cancel'));
+    getByText(confirmDialog(), msg('providers.deleteConfirm', { id: 'Alpha Cloud', count: 2 }));
+    await pressConfirm(msg('common.cancel'));
+    expect(queryByRole(document.body, 'dialog', { name: msg('providers.deleteProvider') })).toBeNull();
     expect(deleteProvider).not.toHaveBeenCalled();
 
     deleteProvider.mockRejectedValueOnce(new DaemonApiError({ code: 40901, msg: 'In use by a running session', requestId: 'r1' }));
     await click(msg('providers.deleteProvider'));
-    await click(msg('providers.deleteConfirmYes'));
+    await pressConfirm(msg('providers.deleteConfirmYes'));
     expect(notices()).toEqual([['error', expect.any(String), expect.stringContaining('In use by a running session')]]);
-    expect(queryByText(host, msg('providers.deleteConfirm', { id: 'Alpha Cloud', count: 2 }))).toBeNull();
+    expect(queryByRole(document.body, 'dialog', { name: msg('providers.deleteProvider') })).toBeNull();
     expect(field('providers.fieldId').value).toBe('Alpha Cloud');
 
     await click(msg('providers.deleteProvider'));
-    await click(msg('providers.deleteConfirmYes'));
+    await pressConfirm(msg('providers.deleteConfirmYes'));
     expect(deleteProvider.mock.calls).toEqual([['alpha'], ['alpha']]);
     expect(queryByRole(host, 'button', { name: containing('Alpha Cloud') })).toBeNull();
     row('zeta');
@@ -758,7 +765,7 @@ it('asks for no models when the user leaves the service before its key arrived',
   getProvider.mockReturnValueOnce(new Promise((resolve) => { arrive = resolve; }));
   await click(msg('providers.fetchModels.button'));
   expect(getProvider.mock.calls.map(([id]) => id)).toEqual(['zeta', 'zeta']);
-  await click(msg('settings.plugins.back'));
+  await click(msg('settings.backTo', { page: msg('settings.tabs.providers') }));
   row('zeta');
   arrive({ ...saved('zeta'), apiKey: 'key-of-zeta' });
   await settle(8);
@@ -849,7 +856,7 @@ describe('the Kimi subscription', () => {
     expect(queryByText(host, msg('providers.managedBadge'))).toBeNull();
     await click(msg('providers.loginAction'));
     expect(login).toHaveBeenCalledOnce();
-    await click(msg('settings.plugins.back'));
+    await click(msg('settings.backTo', { page: msg('settings.tabs.providers') }));
     getByText(host, msg('providers.groupCustom'));
   });
 });

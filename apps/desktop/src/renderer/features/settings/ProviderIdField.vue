@@ -16,7 +16,7 @@ const editing = ref(false);
     <span class="pid-label">{{ t('providers.fieldProviderId') }}</span>
     <Tooltip :text="t('providers.providerIdHint')">
       <span class="pid-info" tabindex="0" :aria-label="t('providers.providerIdHint')">
-        <Icon name="info" size="sm" />
+        <Icon name="info" size="md" />
       </span>
     </Tooltip>
     <Input
@@ -29,7 +29,7 @@ const editing = ref(false);
       @input="emit('edited')"
     />
     <template v-else>
-      <code class="pid-value">{{ id }}</code>
+      <span class="pid-value">{{ id }}</span>
       <Link v-if="props.editable" @click="editing = true">
         {{ t('providers.editProviderId') }}
       </Link>
@@ -42,9 +42,10 @@ const editing = ref(false);
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  min-height: 24px;
+  min-height: 18px;
   font-family: var(--font-ui);
   font-size: var(--text-xs);
+  line-height: 18px;
   color: var(--color-text-muted);
 }
 .pid-label { flex: none; }
@@ -58,7 +59,6 @@ const editing = ref(false);
 .pid-info:focus-visible { color: var(--color-text-muted); }
 .pid-input { flex: 1; }
 .pid-value {
-  font-family: var(--font-mono);
   color: var(--color-text);
   word-break: break-all;
 }

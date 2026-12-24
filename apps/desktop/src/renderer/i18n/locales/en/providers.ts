@@ -103,6 +103,8 @@ export default {
   managedOauth: 'Subscription (OAuth)',
   availableModels: 'Available models ({count})',
   availableModelsLabel: 'Available models',
+  expandAllModels: 'Show all',
+  collapseModels: 'Show less',
   managedLoginTitle: 'Sign in to Kimi Subscription',
   managedLoginHint: 'Sign in to use Kimi models with automatic quota sync. Authorization completes in your browser.',
   loginToSeeModels: 'Available after sign-in',

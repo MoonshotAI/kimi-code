@@ -103,6 +103,8 @@ export default {
   managedOauth: '订阅登录（OAuth）',
   availableModels: '可用模型（{count}）',
   availableModelsLabel: '可用模型',
+  expandAllModels: '展开全部',
+  collapseModels: '收起',
   managedLoginTitle: '登录 Kimi 订阅',
   managedLoginHint: '登录后使用 Kimi 系列模型，订阅额度自动同步。将在浏览器中完成授权。',
   loginToSeeModels: '登录后可见',

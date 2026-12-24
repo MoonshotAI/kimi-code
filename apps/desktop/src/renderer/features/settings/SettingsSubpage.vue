@@ -44,6 +44,7 @@ onBeforeUnmount(() => {
         />
         <span v-if="$slots.lead" class="settings-subpage-lead"><slot name="lead" /></span>
         <h3 class="settings-subpage-title settings-heading">{{ title }}</h3>
+        <slot name="title-trail" />
       </div>
       <p v-if="description" class="settings-subpage-desc">{{ description }}</p>
     </header>
