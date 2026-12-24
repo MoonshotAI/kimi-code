@@ -14,7 +14,7 @@ TUI 跑在用户自己的终端里。用户退出之后，终端要回到正常�
 | `restores-terminal-modes-on-exit` | 用户退出后，终端回到正常模式，shell 能正常输入 | #5373 | 契约 |
 | `command-output-cannot-switch-the-terminal-screen` | 命令打印切到备用屏幕的序列时，TUI 的画面不被切走，退出后终端也正常 | #5582；守 #2919、#2863（命令输出把终端切到备用屏幕，退出后切不回来） | 契约 |
 
-后两条都在 Windows 上排除：驱动还读不回 CLI 退出后 Windows 控制台的输入模式（驱动缺口，不是产品缺口）。
+后两条在 Windows 上由 PowerShell 启动 CLI，比较启动前和退出后的控制台输入模式。
 
 ## 不在这里
 
@@ -22,4 +22,4 @@ TUI 跑在用户自己的终端里。用户退出之后，终端要回到正常�
 
 ## 红了先看
 
-- `expectTerminalRestored` 失败：报错里有退出后 `stty -a` 的结果，对比哪个模式没恢复（回显、规范模式等）。
+- `expectTerminalRestored` 失败：macOS 和 Linux 的报错里有退出后 `stty -a` 的结果，对比哪个模式没恢复（回显、规范模式等）。Windows 的报错里有 `modes=启动前,退出后`，两个数应相同。
