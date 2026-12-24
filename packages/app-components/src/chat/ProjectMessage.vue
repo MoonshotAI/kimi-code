@@ -47,7 +47,7 @@ const isReport = computed(() => props.message.report !== undefined && props.repo
 const recipientIds = computed(() => (peer.value.kind === 'threads' && props.reports === undefined ? peer.value.threadIds : []));
 const queuedIds = computed(() => new Set(props.message.queuedThreadIds ?? []));
 const time = computed(() => (props.message.createdAt ? formatMessageTime(props.message.createdAt, t('conversation.yesterday')) : ''));
-const preview = computed(() => (props.open || props.reports !== undefined ? '' : previewText(props.message.body)));
+const preview = computed(() => (props.open || isReport.value || props.reports !== undefined ? '' : previewText(props.message.body)));
 const directionLabel = computed(() => t(props.message.direction === 'to' ? 'projects.message.to' : 'projects.message.from'));
 const marks = computed(() => {
   if (props.message.report !== undefined || props.reports !== undefined) return t('projects.message.finished');
@@ -184,11 +184,13 @@ button.pm-name:hover, .pm-label:not(:disabled):hover { text-decoration: underlin
 .is-open > .pm-head > .pm-toggle { transform: rotate(90deg); }
 .pm-body, .pm .pm-more { grid-column: 2; }
 .pm-body { min-width: 0; padding-bottom: 2px; overflow-wrap: anywhere; }
-.pm :deep(.markdown-body), .pm-body :deep(p) { line-height: 22px; }
+.pm-body :deep(.md .node-slot.node-slot) { padding-top: 8px; }
+.pm-body :deep(.md .node-slot.node-slot:first-of-type) { padding-top: 0; }
+.pm-body :deep(p) { line-height: 22px; }
 .pm-report-body { padding: 0; }
-.pm-report-body.is-cut { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
-.pm-report-body.is-cut :deep(p) { display: inline; }
-.pm-report-body.is-cut :deep(p + p)::before { content: " "; }
+.pm-report-body.is-cut { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; max-height: 66px; overflow: hidden; }
+.pm-report-body.is-cut :deep(:is(.md, .markdown-renderer, .node-slot, .node-content, p)) { display: inline; }
+.pm-report-body.is-cut :deep(.node-slot + .node-slot)::before { content: " "; }
 .pm .pm-more { justify-self: start; color: var(--color-text-muted); font-size: var(--text-sm); }
 .pm .pm-more:hover { color: var(--color-text); }
 .pm-sub { padding: 2px 0; }

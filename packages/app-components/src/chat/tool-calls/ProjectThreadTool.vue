@@ -14,6 +14,8 @@ import ToolDisclosure from './ToolDisclosure.vue';
 
 const props = defineProps<{ tool: ToolCall; tools?: readonly ToolCall[] }>();
 
+const SHOWN_AT_ONCE = 5;
+
 const { t } = useI18n();
 const context = useProjectChatContext();
 
@@ -76,7 +78,7 @@ const quiet = computed(() => {
   return { icon: 'list', text: t('projects.activity.listed') };
 });
 
-const open = useHistoryState(`tool:${props.tool.id}:open`, false);
+const open = useHistoryState(`tool:${props.tool.id}:open`, many.value && threads.value.length <= SHOWN_AT_ONCE);
 
 function openThread(id: string): void {
   context.openPeer(id, kind.value === 'threadcreate' ? THREAD_BRIEF_REF : undefined);

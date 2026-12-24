@@ -1582,7 +1582,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 </script>
 
 <template>
-  <div class="chat" :class="{ 'chat-unwindowed': !windowHistory }" :data-first-kind="turns[0]?.role" ref="chatRootRef" tabindex="-1" @mouseup="onChatMouseup" @keyup="onChatKeyup" @pointerdown="onChatPointerdown" @contextmenu="onChatContextMenu">
+  <div class="chat" :class="{ 'chat-unwindowed': !windowHistory, 'chat--project': isProjectChat }" :data-first-kind="turns[0]?.role" ref="chatRootRef" tabindex="-1" @mouseup="onChatMouseup" @keyup="onChatKeyup" @pointerdown="onChatPointerdown" @contextmenu="onChatContextMenu">
     <BrowserReferenceDetails :state="browserDetails.state.value" @resolve="browserDetails.finish" />
     <div v-if="sessionLoadingVisible" :ref="transcriptAux('loading')" class="chat-loading">
       <Spinner size="sm" />
@@ -3147,11 +3147,6 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   bottom: -5px;
 }
 
-</style>
-
-<style scoped src="./clamp-toggle.css"></style>
-<style scoped src="./markdown-wide-table.css">
-
 .chat-row--none { display: none; }
 .chat-row--lines > .a-msg { width: 100%; max-width: 100%; }
 .a-msg :deep(.project-line) { margin-top: 10px; }
@@ -3159,8 +3154,20 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 .a-msg > :deep(.block-list > .history-row:first-child > .project-line) { margin-top: 0; }
 .a-msg > :deep(.project-line + .project-line),
 .a-msg > :deep(.block-list > .history-row:has(> .project-line) + .history-row > .project-line) { margin-top: 2px; }
-.a-msg > :deep(.project-line + .msg),
-.a-msg > :deep(.block-list > .history-row:has(> .project-line) + .history-row > .msg) { margin-top: 10px; }
+.chat--project .a-msg { position: relative; }
+@media (hover: hover) {
+  .chat--project .chat-row:has(~ .chat-row) .a-msg-ft,
+  .chat--project :deep(.history-row:has(~ .history-row)) .a-msg-ft {
+    position: absolute;
+    z-index: 1;
+    top: 100%;
+    margin-top: -2px;
+    border-radius: var(--radius-sm);
+    background: var(--color-bg);
+    opacity: 0;
+  }
+  .chat--project .a-msg:is(:hover, :focus-within) .a-msg-ft { opacity: 1; }
+}
 .u-bub { transition: background-color .5s; }
 .u-bub.is-marked { background: var(--color-accent-soft); }
 .u-forward {
@@ -3186,4 +3193,8 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 .a-sent { width: fit-content; margin: 2px -8px 0; padding: 4px 8px; border-radius: var(--radius-md); color: var(--color-text-muted); font-size: var(--text-sm); line-height: 20px; transition: background-color .5s; }
 .a-sent.is-marked { background: var(--color-accent-soft); }
 .q-stack--project { gap: 14px; }
+</style>
+
+<style scoped src="./clamp-toggle.css"></style>
+<style scoped src="./markdown-wide-table.css">
 </style>

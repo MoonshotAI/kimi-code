@@ -79,6 +79,8 @@ button.act-name:hover { text-decoration: underline; text-decoration-color: var(-
 .act-toggle :deep(svg) { width: 12px; height: 12px; }
 .is-open > .act-line > .act-toggle { transform: rotate(90deg); }
 .act-body { padding: 2px 0 4px 16px; color: var(--color-text); line-height: var(--leading-prose); overflow-wrap: anywhere; }
+.act-body :deep(.md .node-slot.node-slot) { padding-top: 6px; }
+.act-body :deep(.md .node-slot.node-slot:first-of-type) { padding-top: 0; }
 .act-items { display: flex; flex-direction: column; align-items: flex-start; line-height: 26px; }
 .act-items .act-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .act button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; border-radius: var(--radius-xs); }
