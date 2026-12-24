@@ -148,6 +148,8 @@ describe('pasting on Linux', () => {
     installTools({ wlPaste: { 'image/bmp': 'bitmap' }, xclip: {}, windows: PICTURE });
 
     await expect(paste({ ...WSL, ...WAYLAND, WSLENV: 'WT_SESSION:WT_PROFILE_ID' })).resolves.toEqual(image(PICTURE, 'image/png'));
+    const powershell = vi.mocked(spawnSync).mock.calls.findLast(([command]) => command === 'powershell.exe');
+    expect(powershell?.[2]?.env?.['WSLENV']).toBe('WT_SESSION:WT_PROFILE_ID:KIMI_WSL_CLIPBOARD_IMAGE_PATH/w');
   });
 
   it.each([
