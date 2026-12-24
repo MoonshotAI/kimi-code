@@ -215,6 +215,13 @@ describe('the same messages in the thread', () => {
     expect(words(host.querySelector('.pm-bubble'))).not.toContain('The mock is');
   });
 
+  it("shows only the words of a real first prompt: no role text, limits or title heading, but the brief's own headings", () => {
+    const [first, ...rest] = threadTurns();
+    const prompt = '<thread_role>\nMake the smallest change.\n</thread_role>\n\n<thread_constraints>\nWorkspace access is read-only.\n</thread_constraints>\n\n# Check the routes\n\nLook at every route.\n\n# Output\n\nA list.';
+    const { host } = thread([{ ...first!, text: `[Message from Coordinator]\n${prompt}` }, ...rest]);
+    expect(words(host.querySelector('.pm.is-open .pm-body'))).toMatch(/^Look at every route\. ?(# )?Output ?A list\.$/);
+  });
+
   it('says which answer went to the coordinator, except when the thread wrote itself', () => {
     const { host } = thread();
     const sent = [...host.querySelectorAll('.a-sent')];

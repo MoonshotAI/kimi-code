@@ -11,6 +11,7 @@ import {
   isCoordinatorAgent,
   projectMessageReportOf,
   projectMessageText,
+  threadBriefText,
   type ProjectMessagePeer,
   type ProjectMessageView,
 } from './projectMessageView';
@@ -49,7 +50,7 @@ const view = computed<ProjectMessageView>(() => ({
   id: messageId(props.turn),
   direction: 'from',
   peer: peer.value,
-  body: report.value?.body ?? text.value.body,
+  body: report.value?.body ?? (props.brief ? threadBriefText(text.value.body) : text.value.body),
   ...(report.value !== undefined ? { report: report.value.report } : {}),
   ...(isForwarded.value ? { forwarded: true } : {}),
   queued: message.value?.pending === true || context.queuedFor(messageId(props.turn)).length > 0,

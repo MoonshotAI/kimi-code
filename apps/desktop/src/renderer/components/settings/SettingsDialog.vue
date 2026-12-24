@@ -12,6 +12,7 @@ import type { FontTarget } from '@moonshot-ai/app-core/composables';
 import ShortcutsPanel from './ShortcutsPanel.vue';
 import type { ShortcutActionId } from '../../../shared/action-ids';
 import { ProvidersPanel, HostsPanel, WorktreesPanel } from '@moonshot-ai/app-components';
+import ArchivedProjects from './ArchivedProjects.vue';
 import { canOpenInNative, listNativeOpenInApps, openInAppIcon, openTextFileInNative } from '../../lib/nativeOpenIn';
 import { canPickWorkspaceDirectory, pickNativeFile } from '../../lib/nativeWorkspacePicker';
 import { saveDefaultOpenInTarget, useDefaultOpenInTarget } from '@moonshot-ai/app-components';
@@ -27,7 +28,7 @@ import DockIconPicker from './DockIconPicker.vue';
 import BrowserSettingsTab from '../browser/BrowserSettingsTab.vue';
 import { copyTextToClipboard, hasDesktopBridge, isLinuxDesktop, isMacosDesktop, isRcLocation, prefersNativeTitleBar, providerDisplayName } from '@moonshot-ai/app-core/lib';
 import { useContextInspector, useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core/composables';
-import { configStore, hostsStore, workspacesStore, modelsStore } from '@moonshot-ai/app-client/stores';
+import { configStore, hostsStore, workspacesStore, modelsStore, projectsStore } from '@moonshot-ai/app-client/stores';
 import { runningSendModeOptions, useActivityRunFolding, useInlineSlashTrigger, usePasteImageAutoMention, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client';
 import { useVibrancy } from '../../composables/useVibrancy';
 import { usePreventSystemSleep } from '../../composables/usePreventSystemSleep';
@@ -767,9 +768,9 @@ async function loadAllArchived(): Promise<void> {
 watch(
   activeTab,
   (tab) => {
-    if (tab === 'archived' && !archivedLoaded.value) {
-      void loadAllArchived();
-    }
+    if (tab !== 'archived') return;
+    void projectsStore().loadProjects({ background: true }).catch(() => undefined);
+    if (!archivedLoaded.value) void loadAllArchived();
   },
   { immediate: true },
 );
@@ -811,6 +812,24 @@ const filteredArchived = computed<AppSession[]>(() => {
   }
   return rows;
 });
+
+const archivedProjects = computed(() => {
+  if (archiveWsFilter.value !== 'all') return [];
+  const q = archiveQuery.value.trim().toLowerCase();
+  const list = projectsStore().projects.filter(
+    (project) => project.archivedAt !== undefined && (q === '' || project.name.toLowerCase().includes(q)),
+  );
+  return list.toSorted((a, b) =>
+    archiveSort.value === 'name-asc'
+      ? a.name.localeCompare(b.name, 'zh')
+      : archiveSort.value === 'created-desc'
+        ? b.createdAt.localeCompare(a.createdAt)
+        : (b.archivedAt ?? '').localeCompare(a.archivedAt ?? ''),
+  );
+});
+const nothingArchived = computed(
+  () => archivedItems.value.length === 0 && projectsStore().projects.every((project) => project.archivedAt === undefined),
+);
 
 const groupedArchived = computed<{ id: string; label: string; path?: string; items: AppSession[] }[]>(() => {
   const map = new Map<string, { id: string; label: string; path?: string; items: AppSession[] }>();
@@ -1637,6 +1656,7 @@ defineExpose({ confirmDiscard });
             />
           </div>
 
+          <ArchivedProjects v-if="archivedProjects.length > 0" :projects="archivedProjects" :format-time="archiveTime" />
           <div v-if="archivedLoading" class="archive-empty">
             {{ t('settings.archivedLoadingAll') }}
           </div>
@@ -1668,8 +1688,8 @@ defineExpose({ confirmDiscard });
                 </div>
               </section>
             </div>
-            <div v-else class="archive-empty">
-              {{ archivedItems.length === 0 ? t('settings.archivedEmpty') : t('settings.archivedNoMatch') }}
+            <div v-else-if="archivedProjects.length === 0" class="archive-empty">
+              {{ nothingArchived ? t('settings.archivedEmpty') : t('settings.archivedNoMatch') }}
             </div>
           </template>
         </section>
