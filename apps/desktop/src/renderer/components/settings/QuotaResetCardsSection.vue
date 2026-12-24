@@ -8,7 +8,8 @@ import {
   formatQuotaResetCardRowTitle,
   formatQuotaResetTimestamp,
 } from '../../core/lib';
-import { Button, Dialog, Icon, Spinner, Tooltip } from '../../ui';
+import { BlockState, SettingsRow, SettingsSection } from '../../features/settings/ui';
+import { Button, Dialog, Icon, Link, Tooltip } from '../../ui';
 
 const props = withDefaults(
   defineProps<{
@@ -28,6 +29,12 @@ const { t } = useI18n();
 
 const isPlanUnsupported = computed(
   () => props.planUnsupported || props.controller.eligibilityUnsupported.value,
+);
+
+const availableDescription = computed(() =>
+  props.controller.availableCards.value.length > 0
+    ? t('settings.quotaReset.availableCount', { count: props.controller.availableCards.value.length })
+    : undefined,
 );
 
 const confirmCard = computed(() => props.controller.confirmCard.value);
@@ -77,85 +84,77 @@ function onNoQuotaOpenChange(open: boolean): void {
 </script>
 
 <template>
-  <section class="sec qr-sec">
-    <div class="qr-sec-head">
-      <div class="qr-sec-title-wrap">
-        <h3 class="sec-title qr-sec-title">{{ t('settings.quotaReset.title') }}</h3>
-        <span
-          v-if="controller.availableCards.value.length > 0"
-          class="qr-sec-count"
-        >
-          {{ t('settings.quotaReset.availableCount', { count: controller.availableCards.value.length }) }}
-        </span>
-      </div>
-      <button
-        type="button"
+  <SettingsSection
+    class="qr-sec"
+    :title="t('settings.quotaReset.title')"
+    :description="availableDescription"
+  >
+    <template #action>
+      <Link
+        variant="muted"
         class="qr-history-link"
         data-settings-subpage-origin="quotaResetHistory"
         @click="emit('openHistory', $event.currentTarget)"
       >
         <span>{{ t('settings.quotaReset.historyLink') }}</span>
         <Icon name="chevron-right" size="sm" aria-hidden="true" />
-      </button>
-    </div>
+      </Link>
+    </template>
 
-    <div class="settings-group settings-group-divided">
-      <div v-if="controller.loading.value" class="pu-row pu-state">
-        <Spinner size="sm" />
-      </div>
+    <BlockState v-if="controller.loading.value" state="loading" />
 
-      <div v-else-if="controller.loadError.value !== null" class="pu-row pu-state">
-        <span class="pu-error-text">{{ controller.loadError.value }}</span>
-        <Button variant="secondary" size="xs" @click="void controller.reload()">
-          {{ t('settings.quotaReset.retry') }}
-        </Button>
-      </div>
+    <BlockState
+      v-else-if="controller.loadError.value !== null"
+      state="error"
+      :title="controller.loadError.value"
+      :retry-label="t('settings.quotaReset.retry')"
+      @retry="void controller.reload()"
+    />
 
-      <div
-        v-else-if="controller.availableCards.value.length === 0"
-        class="pu-row pu-state pu-empty"
-      >
-        {{ t('settings.quotaReset.emptyAvailable') }}
-      </div>
+    <BlockState
+      v-else-if="controller.availableCards.value.length === 0"
+      state="empty"
+      :title="t('settings.quotaReset.emptyAvailable')"
+    />
 
-      <div
+    <template v-else>
+      <SettingsRow
         v-for="card in controller.availableCards.value"
-        v-else
         :key="card.id"
-        class="pu-row"
+        :variant="expireHint(card) ? 'two-line' : 'one-line'"
+        :label="rowTitle(card)"
+        :description="expireHint(card)"
       >
-        <span class="pu-main">
-          <span class="pu-label">{{ rowTitle(card) }}</span>
-          <span v-if="expireHint(card)" class="pu-hint">{{ expireHint(card) }}</span>
-        </span>
-        <Tooltip
-          v-if="isPlanUnsupported"
-          :text="t('settings.quotaReset.planUnsupportedTooltip')"
-          placement="left"
-          arrow
-        >
-          <span class="qr-disabled-btn-wrap" tabindex="0">
-            <Button variant="secondary" size="xs" disabled>
-              {{ t('settings.quotaReset.useAction') }}
-            </Button>
-          </span>
-        </Tooltip>
-        <Button
-          v-else
-          variant="secondary"
-          size="xs"
-          :loading="controller.checkingCardId.value === card.id"
-          :disabled="
-            controller.checkingCardId.value !== null &&
-            controller.checkingCardId.value !== card.id
-          "
-          @click="void controller.requestUseCard(card)"
-        >
-          {{ t('settings.quotaReset.useAction') }}
-        </Button>
-      </div>
-    </div>
-  </section>
+        <template #trail>
+          <Tooltip
+            v-if="isPlanUnsupported"
+            :text="t('settings.quotaReset.planUnsupportedTooltip')"
+            placement="left"
+            arrow
+          >
+            <span class="qr-disabled-btn-wrap" tabindex="0">
+              <Button variant="secondary" size="xs" disabled>
+                {{ t('settings.quotaReset.useAction') }}
+              </Button>
+            </span>
+          </Tooltip>
+          <Button
+            v-else
+            variant="secondary"
+            size="xs"
+            :loading="controller.checkingCardId.value === card.id"
+            :disabled="
+              controller.checkingCardId.value !== null &&
+              controller.checkingCardId.value !== card.id
+            "
+            @click="void controller.requestUseCard(card)"
+          >
+            {{ t('settings.quotaReset.useAction') }}
+          </Button>
+        </template>
+      </SettingsRow>
+    </template>
+  </SettingsSection>
 
   <Dialog
     :open="confirmCard !== null"
@@ -215,57 +214,13 @@ function onNoQuotaOpenChange(open: boolean): void {
   </Dialog>
 </template>
 
-<style scoped src="../../features/settings/settings-common.css"></style>
-
-<style scoped src="../../features/settings/plan-usage.css"></style>
-
 <style scoped>
-.qr-sec-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-3);
-  margin-bottom: var(--space-3);
-}
-.qr-sec-title-wrap {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-2);
-  min-width: 0;
-}
-.qr-sec-title {
-  margin: 0;
-}
-.qr-sec-count {
-  font-family: var(--font-ui);
-  font-size: var(--text-xs);
-  color: var(--color-text-faint);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
 .qr-history-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px 0;
-  border: none;
-  border-radius: var(--radius-xs);
-  background: transparent;
-  color: var(--color-text-muted);
-  font-family: var(--font-ui);
+  gap: var(--space-05);
   font-size: var(--text-xs);
-  cursor: pointer;
-  white-space: nowrap;
-  transition: color var(--duration-fast) var(--ease-out);
+  line-height: 18px;
 }
-.qr-history-link:hover {
-  color: var(--color-text);
-}
-.qr-history-link:focus-visible {
-  outline: none;
-  box-shadow: var(--p-focus-ring);
-}
-.pu-hint {
+.qr-sec :deep(.settings-row__hint) {
   font-variant-numeric: tabular-nums;
 }
 .qr-disabled-btn-wrap {
@@ -287,14 +242,14 @@ function onNoQuotaOpenChange(open: boolean): void {
   flex-direction: column;
   gap: var(--space-1-5);
   font-family: var(--font-ui);
-  font-size: var(--text-sm);
-  line-height: var(--leading-relaxed);
+  font-size: var(--text-base);
+  line-height: var(--leading-normal);
   color: var(--color-text-muted);
 }
 .qr-no-quota-msg {
   margin: 0;
   font-family: var(--font-ui);
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
   line-height: var(--leading-normal);
   color: var(--color-text-muted);
 }

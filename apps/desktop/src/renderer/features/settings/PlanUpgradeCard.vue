@@ -2,25 +2,21 @@
 import { useI18n } from 'vue-i18n';
 import { openUpgrade } from '../../core/lib';
 import { Button } from '../../ui';
+import { SettingsRow, SettingsSection } from './ui';
 
 const { t } = useI18n();
 </script>
 
 <template>
-  <section class="sec">
-    <h3 class="sec-title">{{ t('settings.planUsage.title') }}</h3>
-    <div class="settings-group settings-group-divided">
-      <div class="pu-row">
-        <span class="pu-main">
-          <span class="pu-label">{{ t('settings.planUsage.freeTitle') }}</span>
-          <span class="pu-hint">{{ t('settings.planUsage.freeHint') }}</span>
-        </span>
-        <Button variant="primary" @click="openUpgrade()">{{ t('login.upgradeNow') }}</Button>
-      </div>
-    </div>
-  </section>
+  <SettingsSection :title="t('settings.planUsage.title')">
+    <SettingsRow
+      variant="two-line"
+      :label="t('settings.planUsage.freeTitle')"
+      :description="t('settings.planUsage.freeHint')"
+    >
+      <template #trail>
+        <Button variant="primary" size="xs" @click="openUpgrade()">{{ t('login.upgradeNow') }}</Button>
+      </template>
+    </SettingsRow>
+  </SettingsSection>
 </template>
-
-<style scoped src="./settings-common.css"></style>
-
-<style scoped src="./plan-usage.css"></style>
