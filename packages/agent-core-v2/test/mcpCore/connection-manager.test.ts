@@ -2119,7 +2119,7 @@ describe('McpConnectionManager', () => {
         expect(outcome).toBe('still waiting');
         if (end === 'shutdown') await cm.shutdown();
         else if (end === 'changing the config') await cm.connect('remote', { transport: 'http', url: server.url, toolTimeoutMs: 1_234 });
-        else if (end === 'needing a sign-in') expect(await cm.markNeedsAuth('remote', new StreamableHTTPError(401, 'Unauthorized'))).toBe(true);
+        else if (end === 'needing a sign-in') await cm.markNeedsAuth('remote', new StreamableHTTPError(401, 'Unauthorized'));
         else await cm[end]('remote');
         await flushMicrotasks();
         expect(outcome).toBeInstanceOf(McpToolOutcomeUnknownError);

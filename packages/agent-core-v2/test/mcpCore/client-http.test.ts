@@ -247,10 +247,14 @@ describe('HttpMcpClient', () => {
     try {
       await client.connect();
       const caller = new AbortController();
-      const abandoned = client.ping(caller.signal);
+      let abandoned: unknown = 'still waiting';
+      void client.ping(caller.signal).catch((error: unknown) => {
+        abandoned = error;
+      });
       await arrived[0]!.promise;
       caller.abort();
-      await expect(abandoned).rejects.toThrow();
+      for (let turn = 0; turn < 8; turn++) await Promise.resolve();
+      expect(abandoned).toBeInstanceOf(Error);
 
       const replaced = client.ping();
       await arrived[1]!.promise;

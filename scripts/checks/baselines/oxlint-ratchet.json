@@ -127,7 +127,7 @@
     "packages/agent-core-v2/test/harness/agent.ts": 1,
     "packages/agent-core-v2/test/index.test.ts": 2,
     "packages/agent-core-v2/test/mcpCore/client-stdio.test.ts": 1,
-    "packages/agent-core-v2/test/mcpCore/connection-manager.test.ts": 3,
+    "packages/agent-core-v2/test/mcpCore/connection-manager.test.ts": 1,
     "packages/agent-core-v2/test/os/backends/node-local/tools/bash.test.ts": 14,
     "packages/agent-core-v2/test/program/program.test.ts": 1,
     "packages/agent-core-v2/test/project/projectMcp/initialization.test.ts": 1,
