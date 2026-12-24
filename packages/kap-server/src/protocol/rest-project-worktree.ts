@@ -129,6 +129,24 @@ export const removeProjectWorktreesResponseSchema = z.object({
 });
 export type RemoveProjectWorktreesResponse = z.infer<typeof removeProjectWorktreesResponseSchema>;
 
+export const forgetProjectWorktreesRequestSchema = z.object({
+  worktree_ids: worktreeIdsSchema,
+});
+export type ForgetProjectWorktreesRequest = z.infer<typeof forgetProjectWorktreesRequestSchema>;
+
+export const projectWorktreeForgottenSchema = z.object({
+  worktree_id: z.string().min(1),
+  forgotten: z.boolean(),
+  path: z.string().min(1).optional(),
+  error: z.string().optional(),
+});
+export type ProjectWorktreeForgotten = z.infer<typeof projectWorktreeForgottenSchema>;
+
+export const forgetProjectWorktreesResponseSchema = z.object({
+  results: z.array(projectWorktreeForgottenSchema),
+});
+export type ForgetProjectWorktreesResponse = z.infer<typeof forgetProjectWorktreesResponseSchema>;
+
 export const leaveProjectWorktreesOnBranchRequestSchema = z.object({
   worktree_ids: worktreeIdsSchema,
 });
