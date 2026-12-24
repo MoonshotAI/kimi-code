@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, inject, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { PermissionMode } from '../../types';
 import { BottomSheet } from '@moonshot-ai/app-components';
 import { Button, Icon, IconButton, Input } from '@moonshot-ai/app-ui';
+import { ProjectShellKey } from '../projects/useProjectShell';
 
 const props = withDefaults(
   defineProps<{
@@ -37,6 +38,8 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
+const projectShell = inject(ProjectShellKey, null);
+const inProject = computed(() => projectShell?.projectId.value !== undefined);
 
 const PERM_OPTIONS: { mode: PermissionMode; icon: string; labelKey: string; descKey: string }[] = [
   { mode: 'manual', icon: 'hand', labelKey: 'status.permissionManual', descKey: 'status.permissionManualDesc' },
@@ -93,6 +96,16 @@ function submitRename(): void {
     </div>
 
     <div class="mch-right">
+      <IconButton
+        v-if="inProject"
+        class="mch-threads-btn"
+        size="md"
+        :label="t('projects.pane.threads')"
+        data-testid="mobile-project-threads"
+        @click="projectShell?.showThreads()"
+      >
+        <Icon name="list" size="lg" />
+      </IconButton>
       <IconButton
         class="mch-perm-btn"
         :class="`perm-${permission}`"
@@ -210,10 +223,12 @@ function submitRename(): void {
   height: 28px;
   stroke-width: 2.2;
 }
+.mch-threads-btn,
 .mch-more-btn {
   width: 40px;
   height: 44px;
 }
+.mch-threads-btn svg,
 .mch-more-btn svg {
   width: 28px;
   height: 28px;

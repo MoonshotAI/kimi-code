@@ -78,6 +78,10 @@ export function useProjectShell(options: ProjectShellOptions) {
     },
   );
 
+  watch([mobile, () => pane.state.value.expandedThreadId], ([isMobile, expanded]) => {
+    if (isMobile && expanded !== undefined) pane.collapseThread();
+  }, { immediate: true });
+
   function showThreads(): void {
     pane.showThreads();
     panel.openTab('project-threads');
