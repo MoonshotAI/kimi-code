@@ -885,6 +885,7 @@ export class KimiTUI {
       await this.locateStartupSession();
       trustPromptStartedLoop = await this.maybeRunWorkspaceTrustPrompt();
       startupTrace('trustPrompt:end');
+      if (this.isShuttingDown) return;
 
       if (this.migrationPlan !== null) {
         if (!trustPromptStartedLoop) this.startEventLoop();
