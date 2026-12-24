@@ -102,6 +102,28 @@ function isAgentStartedOrigin(origin: unknown): boolean {
   return typeof origin.kind === 'string' && AGENT_STARTED_ORIGIN_KINDS.has(origin.kind);
 }
 
+function parseArgs(args: string | undefined): unknown {
+  if (args === undefined) return undefined;
+  try {
+    return JSON.parse(args);
+  } catch {
+    return undefined;
+  }
+}
+
+export function rethrowSessionOccupied(error: unknown): never {
+  const code = (error as { readonly code?: unknown } | null | undefined)?.code;
+  const details = error instanceof RPCError ? (error.details as { readonly code?: unknown } | undefined) : undefined;
+  if (code !== SESSION_OCCUPIED_CODE && details?.code !== SESSION_OCCUPIED_CODE) throw error;
+  throw RequestError.invalidRequest({ code: SESSION_OCCUPIED_CODE }, error instanceof Error ? error.message : undefined);
+}
+
+const HANDOFF_REASONS = new Set(['notify', 'prompt_only']);
+
+function continuesInNextTurn({ outcome, continuation }: Extract<LoopEmitted, { type: 'turn.ended' }>): boolean {
+  return continuation === 'turn' && outcome.type === 'done' && outcome.cause?.by === 'loop' && HANDOFF_REASONS.has(outcome.cause.reason);
+}
+
 export function mapPromptLaunchError(error: unknown, sessionId: string): RequestError {
   const code = (error as { readonly code?: unknown } | null | undefined)?.code;
   const message = error instanceof Error ? error.message : String(error);
@@ -165,6 +187,8 @@ interface TurnDriver {
   cancelRequested?: boolean;
   awaitingSteer?: boolean;
   deferredEnd?: TurnEndAnswer;
+  handedOffTurnId?: number;
+  awaitingHandoff?: boolean;
   readonly steeredPromptIds: Set<string>;
   readonly pendingSteeredTurnIds: Set<number>;
   early: EarlyDispatch[];
@@ -228,7 +252,7 @@ export class AcpSession {
     this.agent = this.session.agent('main');
     this.interactionBridge = new AcpInteractionBridge(conn, this.session, sessionId, elicitationForm, (dispatch) => {
       this.dispatchUnscoped(dispatch);
-    });
+    }, (turnId, toolCallId) => parseArgs(this.toolCallStreamArgs.get(acpToolCallId(turnId, toolCallId))?.args));
   }
 
   async init(readMode?: () => AcpModeId | undefined): Promise<void> {
@@ -243,6 +267,7 @@ export class AcpSession {
         if (mode !== undefined && mode !== this.currentModeId) void this.publishMode(mode);
       }),
       events.on('turn.started', ({ turnId, origin, promptId }) => {
+        if (this.continueHandedOffTurn(turnId)) return;
         const driver = this.driver;
         if (
           promptId !== undefined &&
@@ -349,6 +374,7 @@ export class AcpSession {
         });
       }),
       onCoreLoopEvent(bus, 'turn.started', (event) => {
+        if (this.continueHandedOffTurn(event.turnId)) return;
         if (event.trigger === 'notify' && event.message?.content.length === 0) {
           this.agentStartedTurnIds.add(event.turnId);
         }
@@ -367,6 +393,7 @@ export class AcpSession {
       }),
       onCoreLoopEvent(bus, 'turn.ended', (event, envelope) => {
         if (envelope.committed === undefined && event.outcome.type !== 'done') this.closeUnfinishedCalls(event.turnId);
+        if (continuesInNextTurn(event) && this.driver !== undefined) this.driver.handedOffTurnId = event.turnId;
         this.handleCoreTurnEnded(event, envelope.committed);
       }),
       onCoreLoopEvent(bus, 'prompt.canceled', (event) => {
@@ -415,8 +442,12 @@ export class AcpSession {
     }
   }
 
+  adoptAgentStartedTurns(previous: AcpSession): void {
+    for (const turnId of previous.agentStartedTurnIds) this.agentStartedTurnIds.add(turnId);
+  }
+
   dispose(): void {
-    this.cancel();
+    this.cancelPrompt();
     const driver = this.driver;
     if (driver !== undefined) {
       this.settleDriver(driver, () => {
@@ -834,7 +865,15 @@ export class AcpSession {
     driver.pendingSteeredTurnIds.add(turnId);
   }
 
+  private continueHandedOffTurn(turnId: number): boolean {
+    const driver = this.driver;
+    if (driver === undefined || driver.settled) return false;
+    if (driver.awaitingHandoff === true) this.assignDriverTurn(driver, turnId);
+    return driver.turnId === turnId;
+  }
+
   private assignDriverTurn(driver: TurnDriver, turnId: number): void {
+    driver.awaitingHandoff = false;
     driver.pendingSteeredTurnIds.delete(turnId);
     this.agentStartedTurnIds.delete(turnId);
     driver.awaitingSteer = false;
@@ -1160,6 +1199,12 @@ export class AcpSession {
       }
       return;
     }
+    if (event.reason === 'completed' && driver.cancelRequested !== true && driver.handedOffTurnId === event.turnId) {
+      driver.turnId = undefined;
+      driver.awaitingHandoff = true;
+      void this.emitUsageUpdate();
+      return;
+    }
     this.finishDriverTurn(driver, answer, error);
   }
 
@@ -1192,7 +1237,7 @@ export class AcpSession {
     void this.emitUsageUpdate();
   }
 
-  private async emitUsageUpdate(): Promise<void> {
+  async emitUsageUpdate(): Promise<void> {
     try {
       const size = (await this.klient.global.kosong.listModels()).find(
         (item) => item.model === this.currentModelId,
@@ -1236,6 +1281,13 @@ export class AcpSession {
   }
 
   cancel(): void {
+    if (this.driver === undefined || this.driver.settled) {
+      for (const turnId of this.agentStartedTurnIds) this.cancelTurn(turnId);
+    }
+    this.cancelPrompt();
+  }
+
+  private cancelPrompt(): void {
     for (const pending of this.pendingPromptAborts) {
       pending.aborted = true;
     }
@@ -1269,14 +1321,16 @@ export class AcpSession {
       });
       return;
     }
-    for (const turnId of turnIds) {
-      void this.agent.cancel({ turnId }).catch((error) => {
-        log.warn('acp: cancel failed', {
-          sessionId: this.sessionId,
-          error: error instanceof Error ? error.message : String(error),
-        });
+    for (const turnId of turnIds) this.cancelTurn(turnId);
+  }
+
+  private cancelTurn(turnId: number): void {
+    void this.agent.cancel({ turnId }).catch((error) => {
+      log.warn('acp: cancel failed', {
+        sessionId: this.sessionId,
+        error: error instanceof Error ? error.message : String(error),
       });
-    }
+    });
   }
 
   private async readModelSelection(): Promise<void> {
@@ -1359,7 +1413,7 @@ export class AcpSession {
     this.modeChangesInFlight += 1;
     try {
       if (plan) {
-        await this.agent.enterPlan();
+        if (this.readMode?.() !== 'plan') await this.agent.enterPlan();
       } else {
         await this.agent.cancelPlan();
       }

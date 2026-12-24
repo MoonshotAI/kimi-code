@@ -921,7 +921,7 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     if (state.status !== 'idle' || state.resetting || state.hold !== undefined || state.quiescing || state.completionPending) {
       return false;
     }
-    if (state.inbox.normal.length > 0 || state.inbox.notify.length > 0) return false;
+    if (state.inbox.normal.length > 0 || (state.inbox.notify.length > 0 && !state.held)) return false;
     for (const barrier of this.suspensionBarriers) {
       if (barrier.hasPendingWork()) return false;
     }
@@ -1272,6 +1272,8 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
       }));
     }
     this.turns.abort(activeTurnId, cancellation);
+    const unappended = isUserCancellation(cancellation) ? this.prompts.unappendedUserPrompt(activeTurnId) : undefined;
+    if (unappended !== undefined && loop.cancel(unappended, { includeStarting: true })?.canceled === true) return true;
     let hasUserContinuation =
       loop.state.inbox.normal.some((entry) => entry.attributes?.origin?.kind === 'user') ||
       loop.state.inbox.notify.some((entry) => entry.attributes?.origin?.kind === 'user');
