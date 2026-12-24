@@ -38,6 +38,7 @@ import {
 import { IRoleDeleteTool, RoleDeleteTool } from './tools/roleDeleteTool';
 import { IRoleWriteTool, RoleWriteTool } from './tools/roleWriteTool';
 import { ISendMessageTool, SendMessageTool } from './tools/sendMessageTool';
+import { IThreadCompactTool, ThreadCompactTool } from './tools/threadCompactTool';
 import { IThreadConfigureTool, ThreadConfigureTool } from './tools/threadConfigureTool';
 import { IThreadCreateTool, ThreadCreateTool } from './tools/threadCreateTool';
 import { IThreadListTool, ThreadListTool } from './tools/threadListTool';
@@ -123,6 +124,7 @@ export class ProjectFeature extends Feature {
     );
     this.registerProjectTool(IThreadListTool, ThreadListTool, 'ThreadList', isProjectCoordinator);
     this.registerProjectTool(IThreadStopTool, ThreadStopTool, 'ThreadStop', isProjectCoordinator);
+    this.registerProjectTool(IThreadCompactTool, ThreadCompactTool, 'ThreadCompact', isProjectCoordinator);
     this.registerProjectTool(
       IResolveThreadInteractionTool,
       ResolveThreadInteractionTool,

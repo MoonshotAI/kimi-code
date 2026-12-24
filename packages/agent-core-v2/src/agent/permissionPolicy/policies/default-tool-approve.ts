@@ -32,6 +32,7 @@ export const DEFAULT_APPROVE_TOOLS: ReadonlySet<string> = new Set([
   'ThreadConfigure',
   'ThreadList',
   'ThreadStop',
+  'ThreadCompact',
   'RoleWrite',
   'RoleDelete',
   'ResolveThreadInteraction',

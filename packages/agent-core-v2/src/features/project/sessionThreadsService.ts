@@ -9,19 +9,26 @@ import { Disposable } from '#/_base/di/lifecycle';
 import type { IAgentScopeHandle } from '#/_base/di/scope';
 import { Emitter, type Event } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
-import { abortError, isUserCancellation, userCancellationReason } from '#/_base/utils/abort';
+import { abortError, isAbortError, isUserCancellation, userCancellationReason } from '#/_base/utils/abort';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
 import { LoopErrors } from '#/agent/loop/errors';
 import { historyEntryFromContext } from '#/agent/loop/history';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { agentContextOf } from '#/agent/scopeContext/scopeContext';
 import { ISessionEventBus } from '#/app/event/eventBus';
 import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
 import { Error2, ErrorCodes } from '#/errors';
+import {
+  IAgentFullCompactionService,
+  type FullCompactionTask,
+  type SubmitManualCompactionAck,
+} from '#/features/compaction/fullCompaction';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 import { wrapSystemReminder } from '#/features/reminder/systemReminder';
 import { IAgentTaskService } from '#/features/task/agent/task';
+import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import { ISessionUsageService } from '#/features/usage/session/sessionUsage';
 import { interactions } from '#/human/interaction/facade';
 import {
@@ -59,6 +66,8 @@ import {
   type ProjectThreadRecord,
   type ProjectThreadsChangedEvent,
   type ProjectThreadStatus,
+  type ThreadCompaction,
+  type ThreadContext,
   type ThreadTurnEnd,
   type ThreadUsage,
   type ThreadWaitReason,
@@ -74,12 +83,13 @@ import {
 import { ISessionMessagingService } from './sessionMessaging';
 import {
   ISessionThreadsService,
+  type CompactProjectThreadInput,
   type ConfigureProjectThreadInput,
   type CreateProjectThreadInput,
   type DeliveredAs,
   type CreatedProjectThread,
 } from './sessionThreads';
-import { mayBeChangingFiles, shorten, sortByAttention } from './threadOverview';
+import { mayBeChangingFiles, percentFull, shorten, sortByAttention } from './threadOverview';
 import { formatThreadTurnReport, threadReportOf, turnStepOf } from './threadReport';
 import {
   readThreadsFile,
@@ -116,6 +126,7 @@ const MAX_FOLDER_NAME_CHARS = 40;
 const DISK_RETRY_MS = 60_000;
 const USAGE_FLUSH_MS = 5_000;
 const MAX_TIMER_MS = 2 ** 31 - 1;
+const MAX_KEPT_COMPACTIONS = 20;
 
 const NO_PROJECT_MESSAGE = 'Threads work only in the chat of a project, and this session does not belong to one.';
 const PROJECT_DELETED = 'Project deleted';
@@ -160,6 +171,8 @@ interface ThreadRuntime {
   creating?: boolean;
   onSetup?: () => void;
   live?: Promise<IAgentScopeHandle>;
+  /** Something already waits for the end of the present compaction. */
+  awaitsCompaction?: boolean;
   notes: string[];
   folderNotes?: readonly string[];
   /** The turn in which the worktree was last confirmed to still belong to this thread. */
@@ -520,9 +533,146 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
         runtime.explicitTurnId = runtime.turnId;
       }
     }
+    if (model !== existing.model) this.noteContext(threadId);
     this.pump();
     await this.save();
     return this.requireThread(threadId);
+  }
+
+  async compact(threadId: string, input: CompactProjectThreadInput): Promise<SubmitManualCompactionAck> {
+    await this.whenOpen();
+    this.requireThread(threadId);
+    if (input.by === 'coordinator') this.assertCoordinatorMayCompact(threadId);
+    const started = (await this.sessionMetadata.read()).agents?.[threadId] !== undefined;
+    if (!started) {
+      throw new Error2(ErrorCodes.COMPACTION_UNABLE, 'No messages to compact in current history.');
+    }
+    const handle = await this.ensureLiveAgent(threadId);
+    await handle.accessor.get(IAgentLoopService).ready();
+    if (this.isClosing(threadId)) throw abortError('Session closed');
+    this.requireThread(threadId);
+    if (input.by === 'coordinator') this.assertCoordinatorMayCompact(threadId);
+    const compaction = handle.accessor.get(IAgentFullCompactionService);
+    let finished: FullCompactionTask | undefined;
+    const listener = compaction.onDidFinishCompaction((task) => {
+      finished = task;
+    });
+    try {
+      const ack = compaction.submitManual({
+        ...(input.promptId === undefined ? {} : { promptId: input.promptId }),
+        ...(input.instruction === undefined ? {} : { instruction: input.instruction }),
+      });
+      this.updateGates();
+      if (input.by === 'coordinator') {
+        this.noteCompaction(threadId, { id: ack.promptId, state: 'running', at: Date.now() });
+        void compaction.settled().then(async () => {
+          listener.dispose();
+          if (this.closing || this.disposed) return;
+          this.noteCompaction(threadId, { id: ack.promptId, at: Date.now(), ...(await outcomeOf(finished)) });
+        });
+      } else {
+        listener.dispose();
+      }
+      return ack;
+    } catch (error) {
+      listener.dispose();
+      throw error;
+    }
+  }
+
+  contextPercent(threadId: string): number | undefined {
+    const working = this.runtimes.get(threadId)?.phase === 'running';
+    const handle = working ? this.agentLifecycle.handleOf(threadId) : undefined;
+    return percentFull(
+      (handle === undefined ? undefined : measureContext(handle)) ?? this.threadsById.get(threadId)?.context,
+    );
+  }
+
+  isCompacting(threadId: string): boolean {
+    const compaction = this.agentLifecycle.handleOf(threadId)?.accessor.get(IAgentFullCompactionService);
+    return compaction !== undefined && compaction.busy && compaction.compacting?.trigger !== 'auto';
+  }
+
+  private assertCoordinatorMayCompact(threadId: string): void {
+    const { title, status } = this.requireThread(threadId);
+    const compaction = this.agentLifecycle.handleOf(threadId)?.accessor.get(IAgentFullCompactionService);
+    const refuse = (why: string): never => {
+      throw new Error2(ErrorCodes.COMPACTION_UNABLE, `"${title}" was not compacted: ${why}`);
+    };
+    if (compaction?.busy === true) {
+      refuse('it is being compacted already. You can give it work now; the work starts when that is finished.');
+    }
+    if (status === 'waiting_on_you') {
+      refuse('it waits for an answer from the user. Compact it after it was answered and finished its turn.');
+    }
+    if (status === 'queued') {
+      refuse('it is about to start or waits to start. Compact it after it reported the end of its turn.');
+    }
+    if (status === 'working' || this.runtimeOf(threadId).phase !== 'idle') {
+      refuse('it is working. Compact it after it reported the end of its turn.');
+    }
+    if (this.placementPending(threadId)) refuse('it has not started yet, so there is nothing to compact.');
+  }
+
+  private noteCompaction(threadId: string, compaction: ThreadCompaction): void {
+    this.update(
+      threadId,
+      (current) => ({
+        ...current,
+        compactions: [...(current.compactions ?? []).filter(({ id }) => id !== compaction.id), compaction].slice(
+          -MAX_KEPT_COMPACTIONS,
+        ),
+      }),
+      { keepTime: true },
+    );
+  }
+
+  /** What waits behind a compaction starts when it is over, however it ends. */
+  private followCompactions(threadId: string, compaction: IAgentFullCompactionService): void {
+    const follow = (): void => {
+      const runtime = this.runtimeOf(threadId);
+      this.updateGates();
+      if (runtime.awaitsCompaction === true) return;
+      runtime.awaitsCompaction = true;
+      void compaction.settled().then(() => {
+        runtime.awaitsCompaction = undefined;
+        if (this.isClosing(threadId) || this.runtimes.get(threadId) !== runtime) return;
+        this.noteContext(threadId);
+        const { status, waitReason } = this.requireThread(threadId);
+        if (status === 'queued' && waitReason === undefined && !this.hasWork(threadId)) {
+          this.update(threadId, (current) => ({ ...current, status: 'idle' }));
+        }
+        this.pump();
+        void this.save();
+      });
+    };
+    compaction.onWillCompact((task) => {
+      if (task.trigger === 'manual') follow();
+    });
+    compaction.onDidChangePendingManual((pending) => {
+      if (pending !== null) follow();
+    });
+  }
+
+  /** Remembers how full a thread is, so that it is known while its agent is not loaded. */
+  private noteContext(threadId: string): void {
+    const thread = this.threadsById.get(threadId);
+    if (thread === undefined) return;
+    const handle = this.readyLoopOf(threadId) === undefined ? undefined : this.agentLifecycle.handleOf(threadId);
+    const context =
+      handle === undefined ? contextWithLimit(thread.context, this.limitOf(thread.model)) : measureContext(handle);
+    if (context?.tokens === thread.context?.tokens && context?.limit === thread.context?.limit) return;
+    this.update(threadId, (current) => ({ ...current, context }), { keepTime: true });
+  }
+
+  private limitOf(model: string | undefined): number | undefined {
+    if (model === undefined) return undefined;
+    try {
+      const { spec } = this.providerCatalog.get(model);
+      return spec.maxInputSize ?? spec.maxContextSize;
+    } catch {
+      return undefined;
+    }
   }
 
   async stop(
@@ -545,6 +695,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       runtime.phase !== 'idle' ||
       existing.status === 'working' ||
       existing.status === 'queued';
+    if (turnId === undefined && this.isCompacting(threadId)) this.cancelCompaction(threadId);
     if (!hadWork && opts.markDone !== true) return existing;
 
     runtime.epoch += 1;
@@ -672,9 +823,14 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     await this.save();
   }
 
+  private cancelCompaction(agentId: string): void {
+    this.agentLifecycle.handleOf(agentId)?.accessor.get(IAgentFullCompactionService).cancel();
+  }
+
   private async endAgentWork(agentId: string): Promise<void> {
     this.queues.drop(agentId);
     this.noteQueueChange();
+    this.cancelCompaction(agentId);
     const handle = this.agentLifecycle.handleOf(agentId);
     if (handle === undefined) return;
     const service = handle.accessor.get(IAgentLoopService);
@@ -869,6 +1025,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
         ...(copied ? { usage: undefined } : {}),
         turnProgress: undefined,
         browser: undefined,
+        compactions: stored.compactions?.map((item) => (item.state === 'running' ? { ...item, state: 'failed' } : item)),
       });
     }
     if (copied) return;
@@ -980,6 +1137,8 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     if (this.sessionProject.projectId === undefined) return;
     this.closing = false;
     const runtime = this.runtimeOf(agentId);
+    runtime.awaitsCompaction = undefined;
+    this.followCompactions(agentId, handle.accessor.get(IAgentFullCompactionService));
     if (runtime.phase === 'running') runtime.phase = 'idle';
     this.closeGate(agentId);
     handle.accessor.get(IAgentLoopService).addLoopHook({
@@ -1097,6 +1256,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     }
 
     this.addUsage(threadId, { input: 0, output: 0, cacheRead: 0, cacheCreation: 0, turns: 1 });
+    this.noteContext(threadId);
     const turn = this.settleTurn(threadId, turnId, outcome, stop);
     this.oweTurnReport(threadId, turnId, turn, stop);
     this.pump();
@@ -1377,6 +1537,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       .filter((thread) => this.wantsToStart(thread))
       .toSorted((a, b) => this.waitingSince(a) - this.waitingSince(b));
     let used = this.usedSlots();
+    for (const thread of this.threadsById.values()) this.showWaitForCompaction(thread);
     for (const thread of waiting) {
       if (used < limit) {
         used += 1;
@@ -1395,10 +1556,26 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   }
 
   private wantsToStart(thread: ProjectThreadRecord): boolean {
+    return this.hasWorkToStart(thread) && !this.isCompacting(thread.id);
+  }
+
+  private hasWorkToStart(thread: ProjectThreadRecord): boolean {
     const runtime = this.runtimeOf(thread.id);
     if (runtime.phase !== 'idle' || runtime.parked === true || this.deleting.has(thread.id)) return false;
     if (isBlocked(thread)) return false;
     return this.hasWork(thread.id);
+  }
+
+  /** Stored as queued, so that the work also starts when the app is closed during the compaction. */
+  private showWaitForCompaction(thread: ProjectThreadRecord): void {
+    if (thread.status === 'queued' || !this.hasWorkToStart(thread) || !this.isCompacting(thread.id)) return;
+    this.update(thread.id, (current) => ({
+      ...current,
+      status: 'queued',
+      statusNote: undefined,
+      waitReason: undefined,
+    }));
+    void this.save();
   }
 
   private hasWork(threadId: string): boolean {
@@ -1431,7 +1608,8 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       const runtime = this.runtimeOf(thread.id);
       if (runtime.phase !== 'idle') continue;
       const live = this.readyLoopOf(thread.id) !== undefined;
-      if (live && free && !isBlocked(thread) && !this.placementPending(thread.id) && !this.hasWork(thread.id)) {
+      const mayStart = live && free && !isBlocked(thread) && !this.isCompacting(thread.id);
+      if (mayStart && !this.placementPending(thread.id) && !this.hasWork(thread.id)) {
         this.openGate(thread.id);
       } else {
         this.closeGate(thread.id);
@@ -1484,8 +1662,10 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       void this.save();
       return;
     }
-    const loop = (await this.ensureLiveAgent(threadId)).accessor.get(IAgentLoopService);
+    const agent = (await this.ensureLiveAgent(threadId)).accessor;
+    const loop = agent.get(IAgentLoopService);
     await loop.ready();
+    if (this.isCompacting(threadId)) await agent.get(IAgentFullCompactionService).settled();
     if (runtime.epoch !== epoch || this.closing || this.disposed) return;
     this.markWorking(threadId);
     this.replay(threadId, loop);
@@ -1792,6 +1972,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       }),
       { keepTime: true },
     );
+    if (this.threadsById.get(threadId)?.context !== undefined) this.noteContext(threadId);
     this.replay(threadId, loop);
     this.pump();
     return handle;
@@ -2123,6 +2304,38 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
         .filter(([, runtime]) => runtime.phase === 'running' && runtime.promptOnly !== true && runtime.stop === undefined)
         .map(([threadId]) => threadId),
     };
+  }
+}
+
+function measureContext(handle: IAgentScopeHandle): ThreadContext | undefined {
+  let limit: number | undefined;
+  try {
+    const { model } = handle.accessor.get(IAgentLoopService).resolveModelContext();
+    limit = model.maxInputSize ?? model.maxContextSize;
+  } catch {
+    return undefined;
+  }
+  const tokens = handle.accessor.get(ISessionTokenCountingService).statusSize(agentContextOf(handle));
+  return tokens > 0 ? contextWithLimit({ tokens }, limit) : undefined;
+}
+
+function contextWithLimit(
+  context: Pick<ThreadContext, 'tokens'> | undefined,
+  limit: number | undefined,
+): ThreadContext | undefined {
+  if (context === undefined || limit === undefined || limit <= 0) return undefined;
+  return { tokens: context.tokens, limit };
+}
+
+/** Without a finished task the compaction was cancelled before it began. */
+async function outcomeOf(task: FullCompactionTask | undefined): Promise<Pick<ThreadCompaction, 'state' | 'reason'>> {
+  if (task === undefined) return { state: 'failed' };
+  try {
+    await task.promise;
+    return { state: 'done' };
+  } catch (error) {
+    const stopped = task.abortController.signal.aborted && isAbortError(error);
+    return stopped ? { state: 'failed' } : { state: 'failed', reason: errorText(error) };
   }
 }
 

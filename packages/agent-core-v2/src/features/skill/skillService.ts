@@ -135,7 +135,7 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
     await this.recordActivation(origin);
     await this.loop.ready();
     options.signal?.throwIfAborted();
-    const running = this.loop.snapshot().state === 'running';
+    const running = input.delivery !== 'queue' && this.loop.snapshot().state === 'running';
     const submission = {
       role: 'user' as const,
       content,

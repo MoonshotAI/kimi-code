@@ -154,6 +154,7 @@ export class ThreadListTool implements IThreadListTool {
       model: thread.model,
       thinking: thread.thinking,
       read_only: thread.readOnly === true ? true : undefined,
+      context: contextText(this.threads.contextPercent(thread.id), this.threads.isCompacting(thread.id)),
       works_in: shorten(this.threads.folderSummary(thread.id), MAX_FOLDER_CHARS),
       last_turn: lastTurn === undefined ? undefined : { ...lastTurn, turnNumber: undefined, reason: textOf(lastTurn.reason) },
       last_summary: textOf(thread.lastSummary),
@@ -163,6 +164,11 @@ export class ThreadListTool implements IThreadListTool {
           : `${String(stepIndex)} of ${String(stepCount)}: ${shorten(turnProgress[stepIndex - 1]?.content ?? '', MAX_TEXT_CHARS)}`,
     };
   }
+}
+
+function contextText(percent: number | undefined, compacting: boolean): string | undefined {
+  const parts = [percent === undefined ? undefined : `${String(percent)}% full`, compacting ? 'being compacted' : undefined];
+  return parts.filter((part) => part !== undefined).join(', ') || undefined;
 }
 
 function textOf(text: string | undefined): string | undefined {

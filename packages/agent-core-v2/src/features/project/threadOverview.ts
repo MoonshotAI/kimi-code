@@ -1,4 +1,4 @@
-import type { ProjectThreadRecord, ProjectThreadStatus } from './projectTypes';
+import type { ProjectThreadRecord, ProjectThreadStatus, ThreadContext } from './projectTypes';
 
 /** What needs attention first comes first. */
 export const THREAD_STATUS_ORDER = [
@@ -31,6 +31,10 @@ export function countByStatus(
 
 export function mayBeChangingFiles(thread: ProjectThreadRecord): boolean {
   return thread.readOnly !== true && (thread.status === 'working' || thread.status === 'waiting_on_you');
+}
+
+export function percentFull(context: ThreadContext | undefined): number | undefined {
+  return context === undefined ? undefined : Math.min(100, Math.round((context.tokens / context.limit) * 100));
 }
 
 export function shorten(text: string, maxChars: number): string {
