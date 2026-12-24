@@ -1189,7 +1189,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       this.noteWork(agentId, event.message);
     } else if (event.type === 'prompt.canceled' && event.canceled) {
       this.removeFromQueue(agentId, [event.promptId]);
-      if (event.startingTurnId !== undefined) this.afterRetractedTurn(agentId);
+      if (event.startingTurnId !== undefined) this.afterRetractedTurn(agentId, event.startingTurnId);
       else if (agentId !== MAIN_AGENT_ID && this.isResting(agentId) && this.restAgain(agentId)) {
         queueMicrotask(() => this.pump());
       }
@@ -1549,12 +1549,17 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     return true;
   }
 
-  private afterRetractedTurn(agentId: string): void {
+  private afterRetractedTurn(agentId: string, turnId: number): void {
     if (agentId === MAIN_AGENT_ID) return;
-    queueMicrotask(() => {
+    const settle = (): void => {
       const runtime = this.runtimes.get(agentId);
       const loop = this.agentLifecycle.handleOf(agentId)?.accessor.get(IAgentLoopService);
-      if (runtime === undefined || loop?.loop.state.turn !== undefined) return;
+      if (runtime?.phase !== 'starting' || loop === undefined || this.isClosing(agentId)) return;
+      if (loop.loop.state.turn !== undefined) {
+        // What prepared the turn is still being given up; the next turn, if there is one, reports itself.
+        if (loop.loop.state.turn.id === turnId) void loop.loop.waitForIdle().then(settle);
+        return;
+      }
       const stop = runtime.stop;
       runtime.phase = 'idle';
       runtime.promptOnly = undefined;
@@ -1569,9 +1574,12 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
         void this.report(agentId, { ...thread.lastTurn, turnNumber: undefined });
       }
       if (!rests && thread?.status === 'done') void this.giveBackFolder(agentId, 'done');
+      // The loop dropped the message that a stop caught at its start; it waits like the rest of the queue.
+      if (stop !== undefined) this.replay(agentId, loop);
       this.pump();
       void this.save();
-    });
+    };
+    queueMicrotask(settle);
   }
 
   private addToQueue(agentId: string, item: QueuedAgentInput): void {
@@ -1592,7 +1600,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     void this.save();
   }
 
-  /** Hands the agent every queued input that its loop does not know and that has not run yet. */
+  /** Hands the agent every queued input that its loop does not know and that has not run yet, each at its place. */
   private replay(agentId: string, loop: IAgentLoopService): void {
     const { inbox, turn } = loop.loop.state;
     const known = new Set<string | undefined>(
@@ -1602,10 +1610,16 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     const done = new Set<string | undefined>(loop.history().map((message) => message.id));
     this.replaying = agentId;
     try {
-      for (const item of this.queues.of(agentId)) {
+      const items = this.queues.of(agentId);
+      for (const [index, item] of items.entries()) {
         if (known.has(item.id)) continue;
-        if (done.has(item.id)) this.removeFromQueue(agentId, [item.id]);
-        else loop.submit(item.entry);
+        if (done.has(item.id)) {
+          this.removeFromQueue(agentId, [item.id]);
+          continue;
+        }
+        loop.submit(item.entry);
+        const next = items.slice(index + 1).find(({ id }) => known.has(id));
+        if (next !== undefined) loop.moveQueued(item.id, next.id);
       }
     } finally {
       this.replaying = undefined;
