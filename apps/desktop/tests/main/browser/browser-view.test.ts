@@ -4625,7 +4625,9 @@ describe('rendering hidden pages for captures', () => {
     const second = keepBrowserPageRendering(view.webContents as never);
     first();
     expect(host.contentView.children).toEqual([renderer, overlay]);
+    expect(view.webContents.endFrameSubscription).not.toHaveBeenCalled();
     second();
+    expect(view.webContents.endFrameSubscription).toHaveBeenCalledTimes(1);
     expect(host.contentView.children).toEqual([renderer, view, overlay]);
     const third = keepBrowserPageRendering(view.webContents as never);
     expect(host.contentView.children).toEqual([renderer, overlay]);

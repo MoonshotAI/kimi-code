@@ -168,8 +168,9 @@ export function holdBrowserPageRendering(
   };
 
   const moveOut = (): void => {
-    if (!isLiveView() || !stack.hasPage(view)) return;
+    if (!isLiveView()) return;
     holdOffscreenFrames();
+    if (!stack.hasPage(view)) return;
     stack.detachPage(view);
     parkInBackgroundWindow(view);
     state.placement = state.displayed ? 'parked-lent' : 'parked';
