@@ -1,9 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('electron', () => ({
-  session: { defaultSession: { resolveProxy: vi.fn(async () => 'DIRECT') } },
-}));
-
 const proxyMocks = vi.hoisted(() => ({
   createPacProxyDispatcher: vi.fn((chain: readonly (string | undefined)[]) =>
     chain.some((entry) => entry !== undefined) ? { kind: 'pac-dispatcher', chain } : undefined,
@@ -17,7 +13,7 @@ vi.mock('@moonshot-ai/agent-core-v2/_base/utils/proxy', () => ({
 import {
   createDesktopFeedbackProxyResolver,
   proxyChainFromPacResult,
-} from '../../../src/main/server/feedback-proxy';
+} from '../../src/engine/feedback-proxy';
 
 beforeEach(() => {
   proxyMocks.createPacProxyDispatcher.mockClear();

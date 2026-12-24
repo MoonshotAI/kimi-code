@@ -12,13 +12,11 @@ import {
 } from '@moonshot-ai/agent-core-v2';
 import { startServer } from '@moonshot-ai/kap-server';
 import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
-import { HOST_BROWSER_DIALOGS_REMINDER_VARIANT } from '../../../src/main/browser/browser-agent-service';
-import { HostBrowserFeature } from '../../../src/main/browser/browser-feature';
-import { IHostBrowser } from '../../../src/main/browser/browser-host-contract';
-import {
-  formatBrowserDialogReminder,
-  registerBrowserDialogCleanup,
-} from '../../../src/main/browser/browser-dialog-reminder';
+import { HOST_BROWSER_DIALOGS_REMINDER_VARIANT } from '../../../src/engine/browser/browser-agent-service';
+import { HostBrowserFeature } from '../../../src/engine/browser/browser-feature';
+import { IHostBrowser } from '../../../src/engine/browser/browser-host-contract';
+import { registerBrowserDialogCleanup } from '../../../src/engine/browser/browser-dialog-cleanup';
+import { formatBrowserDialogReminder } from '../../../src/main/browser/browser-dialog-reminder';
 import { createDesktopBrowserHost } from '../../../src/main/browser/browser-host';
 import {
   configureBrowserDialogs,

@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => {
     })),
     getMainWindow: vi.fn((): unknown => null),
     readDescendantProcesses: vi.fn(async (): Promise<unknown[]> => []),
-    getAppMetrics: vi.fn(() => [
+    getAppMetrics: vi.fn((): Array<{ type: string; name?: string; pid: number; cpu: { percentCPUUsage: number }; memory: { workingSetSize: number } }> => [
       { type: 'Browser', pid: 1, cpu: { percentCPUUsage: 1 }, memory: { workingSetSize: 100_000 } },
       { type: 'Tab', pid: 77, cpu: { percentCPUUsage: 2 }, memory: { workingSetSize: 300 * 1024 } },
       { type: 'Tab', pid: 78, cpu: { percentCPUUsage: 2 }, memory: { workingSetSize: 100 * 1024 } },
@@ -176,7 +176,18 @@ describe('logHealth', () => {
     await logHealth();
     const line = mocks.info.mock.calls[0]?.[0] as string;
     expect(line).toMatch(/^\[health\] uptime=\d+m main_rss=\d+MB main_heap=\d+MB /);
-    expect(line).toContain('ui_renderer=300MB ui_js_heap=120MB/4096MB renderers=2 renderers_total=400MB gpu=50MB');
+    expect(line).toContain('ui_renderer=300MB ui_js_heap=120MB/4096MB renderers=2 renderers_total=400MB gpu=50MB free_mem=');
+  });
+
+  it('adds the engine process memory when the engine runs in its own process', async () => {
+    mocks.getMainWindow.mockReturnValue(null);
+    mocks.getAppMetrics.mockReturnValueOnce([
+      { type: 'Browser', pid: 1, cpu: { percentCPUUsage: 1 }, memory: { workingSetSize: 100_000 } },
+      { type: 'Utility', name: 'kimi-engine', pid: 12, cpu: { percentCPUUsage: 1 }, memory: { workingSetSize: 200 * 1024 } },
+    ]);
+    await logHealth();
+    const line = mocks.info.mock.calls[0]?.[0] as string;
+    expect(line).toContain('gpu=0MB engine=200MB free_mem=');
   });
 
   it('marks values it could not read', async () => {

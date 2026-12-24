@@ -9,7 +9,7 @@ import {
   asBrowserRunRequest,
   type BrowserOperation,
 } from '../../../src/shared/browser-automation';
-import { BROWSER_RUN_TOOL_SCHEMA } from '../../../src/main/browser/browser-tool-schema';
+import { BROWSER_RUN_TOOL_SCHEMA } from '../../../src/engine/browser/browser-tool-schema';
 
 const base = { protocol: BROWSER_AUTOMATION_PROTOCOL } as const;
 

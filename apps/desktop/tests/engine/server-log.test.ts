@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 
-import { createServerLogStream, serverLogPayload } from '../../../src/main/server/server-log';
+import { createServerLogStream, serverLogPayload } from '../../src/engine/server-log';
 
 vi.mock('electron', () => ({ app: { isPackaged: true }, dialog: { showErrorBox: vi.fn() } }));
 vi.mock('@moonshot-ai/kap-server', () => ({ createServerLogger: vi.fn() }));
@@ -51,7 +51,7 @@ describe('createServerLogStream', () => {
   });
 
   it('writes server lines through the sanitizing writer with a [server] prefix', async () => {
-    const { createRendererLogWriter } = await import('../../../src/main/diagnostics/renderer-log');
+    const { createRendererLogWriter } = await import('../../src/main/diagnostics/renderer-log');
     const lines: string[] = [];
     const stream = createServerLogStream(createRendererLogWriter((_level, line) => lines.push(line), Date.now, 'server'));
     stream.write(pinoLine({ level: 40, msg: 'ws upgrade rejected', path: '/api/v1/ws?token=secret-value' }));
