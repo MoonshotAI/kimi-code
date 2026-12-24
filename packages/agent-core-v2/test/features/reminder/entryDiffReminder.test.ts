@@ -25,8 +25,8 @@ function setup(read: () => Promise<string>) {
       return { content, disclosure: { hash: content, full: false, entryHashes: {} } };
     },
   });
-  const run = async (): Promise<unknown> => {
-    const result = await step!(DISCLOSED, { signal: new AbortController().signal } as Parameters<StateReminderCompute<EntryDiffState>>[1]);
+  const run = async (signal = new AbortController().signal): Promise<unknown> => {
+    const result = await step!(DISCLOSED, { signal });
     return typeof result === 'object' && result !== null && 'content' in result ? result.content : result;
   };
   return { control, run };
@@ -43,6 +43,21 @@ describe('registerEntryDiffReminder', () => {
 
     expect(await run()).toBe('two');
     expect(await run()).toBe('three');
+    expect(await run()).toBeUndefined();
+  });
+
+  it('reads again after an interrupted read', async () => {
+    const interrupted = new AbortController();
+    const { run } = setup(async () => {
+      if (!interrupted.signal.aborted) {
+        interrupted.abort();
+        interrupted.signal.throwIfAborted();
+      }
+      return 'two';
+    });
+
+    await expect(run(interrupted.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(await run()).toBe('two');
     expect(await run()).toBeUndefined();
   });
 

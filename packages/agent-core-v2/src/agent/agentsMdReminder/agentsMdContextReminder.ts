@@ -106,6 +106,7 @@ export function registerAgentsMdContextReminder(deps: {
     agentsMdContextFold,
     async (state, { signal }) => {
       if (!dirty && state.fullHash !== undefined) return undefined;
+      if (!deps.environment.isAvailable(['fs'])) return undefined;
       dirty = false;
       try {
         return await computeAgentsMdContext(state, signal, deps);
