@@ -254,7 +254,7 @@ describe('BtwPanelController read-only tool call progress', () => {
     const afterAnswerLines = renderLines(80);
     expect(afterAnswerLines.length).toBeLessThanOrEqual(8);
     const afterAnswer = afterAnswerLines.join('\n');
-    expect(afterAnswer).toContain(`✓ Read ${join('src', 'btw.ts')} · ✗ Bash git status --short (tool disabled)`);
+    expect(afterAnswer).toContain('✓ Read src/btw.ts · ✗ Bash git status --short (tool disabled)');
     expect(afterAnswer).toContain('Only Read, Grep, and Glob are enabled in /btw.');
   });
 
