@@ -12,7 +12,6 @@
     "packages/kap-server/src/routes/files.ts": 3,
     "packages/kap-server/src/routes/fs.ts": 7,
     "packages/kap-server/src/routes/hosts.ts": 3,
-    "packages/kap-server/src/routes/interactions.ts": 1,
     "packages/kap-server/src/routes/mcp.ts": 1,
     "packages/kap-server/src/routes/mcpEntries.ts": 2,
     "packages/kap-server/src/routes/modelCatalog.ts": 15,
