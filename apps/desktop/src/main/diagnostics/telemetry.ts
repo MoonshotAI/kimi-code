@@ -6,7 +6,7 @@ import {
   createCloudAppender,
   IConfigService,
   IOAuthService,
-  IOAuthToolkit,
+  IKimiAccount,
   ITelemetryService,
   type Scope,
   type TelemetryProperties,
@@ -109,7 +109,7 @@ export async function wireDesktopTelemetry(
 
     const telemetry = core.accessor.get(ITelemetryService);
     const startedAt = Date.now();
-    const auth = core.accessor.get(IOAuthToolkit);
+    const auth = core.accessor.get(IKimiAccount);
     const oauth = core.accessor.get(IOAuthService);
     const appender = createCloudAppender(core.accessor, {
       deviceId: identity.deviceId,

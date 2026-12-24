@@ -4,10 +4,10 @@ import { join } from 'node:path';
 
 import {
   KIMI_CODE_PROVIDER_NAME,
-  KimiOAuthToolkit,
+  KimiAccount,
   resolveKimiCodeOAuthKey,
   resolveKimiTokenStorageName,
-  type KimiOAuthToolkitOptions,
+  type KimiAccountOptions,
   type TokenInfo,
   type TokenStorage,
   type WorkspaceTarget,
@@ -22,10 +22,10 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { ManagedAuthFlow } from '#/features/auth/managedAuthFlow';
 
-function managedFlow({ configAdapter, ...options }: KimiOAuthToolkitOptions & {
+function managedFlow({ configAdapter, ...options }: KimiAccountOptions & {
   configAdapter: ManagedKimiConfigAdapter<ManagedKimiConfigShape>;
 }) {
-  return new ManagedAuthFlow(new KimiOAuthToolkit(options), configAdapter);
+  return new ManagedAuthFlow(new KimiAccount(options), configAdapter);
 }
 
 class MemoryTokenStorage implements TokenStorage {
@@ -112,7 +112,7 @@ describe('ManagedAuthFlow login', () => {
     });
     const fetchImpl = accountForTest().fetch;
     const config: ManagedKimiConfigShape = { providers: {} };
-    const toolkit = managedFlow({
+    const flow = managedFlow({
       homeDir: tempHome(),
       identity: TEST_IDENTITY,
       storage,
@@ -135,7 +135,7 @@ describe('ManagedAuthFlow login', () => {
     });
 
     storage.tokens.set('kimi-code', token('access-1'));
-    await expect(toolkit.login(undefined, { onTokenGranted })).resolves.toMatchObject({
+    await expect(flow.login(undefined, { onTokenGranted })).resolves.toMatchObject({
       providerName: KIMI_CODE_PROVIDER_NAME,
       ok: true,
       provision: {
@@ -173,7 +173,7 @@ describe('ManagedAuthFlow login', () => {
         return account.fetch(input, init);
       });
       vi.stubGlobal('fetch', oauthFetch);
-      const toolkit = managedFlow({
+      const flow = managedFlow({
         homeDir: tempHome(),
         identity: TEST_IDENTITY,
         storage,
@@ -200,7 +200,7 @@ describe('ManagedAuthFlow login', () => {
         },
       });
 
-      await expect(toolkit.login(undefined, { onDeviceCode })).resolves.toMatchObject({
+      await expect(flow.login(undefined, { onDeviceCode })).resolves.toMatchObject({
         providerName: KIMI_CODE_PROVIDER_NAME,
         ok: true,
         provision: {
@@ -241,7 +241,7 @@ describe('ManagedAuthFlow login', () => {
     const fetchMock = vi.fn(account.fetch);
     const oauthFetch = deviceLogin(account);
     vi.stubGlobal('fetch', oauthFetch);
-    const toolkit = managedFlow({
+    const flow = managedFlow({
       homeDir: tempHome(),
       identity: TEST_IDENTITY,
       storage,
@@ -259,7 +259,7 @@ describe('ManagedAuthFlow login', () => {
       },
     });
 
-    await expect(toolkit.login(undefined, { baseUrl: devBaseUrl })).resolves.toMatchObject({
+    await expect(flow.login(undefined, { baseUrl: devBaseUrl })).resolves.toMatchObject({
       providerName: KIMI_CODE_PROVIDER_NAME,
       ok: true,
     });
@@ -294,7 +294,7 @@ describe('ManagedAuthFlow login', () => {
     vi.stubGlobal('fetch', oauthFetch);
 
     const config = { providers: {} };
-    const toolkit = managedFlow({
+    const flow = managedFlow({
       homeDir: tempHome(),
       identity: TEST_IDENTITY,
       storage,
@@ -308,7 +308,7 @@ describe('ManagedAuthFlow login', () => {
       },
     });
 
-    await expect(toolkit.login()).resolves.toMatchObject({ ok: true });
+    await expect(flow.login()).resolves.toMatchObject({ ok: true });
     const tokenCalls = account.requests().filter((request) => request.path.endsWith('/api/oauth/token'))
       .map((request) => new URLSearchParams(request.body).get('grant_type'));
     expect(account.requests('models').map((request) => request.authorization)).toEqual(['Bearer removed-access', 'Bearer device-fresh-access']);
@@ -330,7 +330,7 @@ describe('ManagedAuthFlow sign-in recovery', () => {
     });
     vi.stubGlobal('fetch', deviceLogin(account));
     const written: unknown[] = [];
-    const toolkit = managedFlow({
+    const flow = managedFlow({
       homeDir: tempHome(),
       identity: TEST_IDENTITY,
       storage,
@@ -345,7 +345,7 @@ describe('ManagedAuthFlow sign-in recovery', () => {
         apply: applyManagedKimiCodeConfig,
       },
     });
-    return { account, toolkit, written, endpoints: () => account.requests().map(({ endpoint }) => endpoint) };
+    return { account, flow, written, endpoints: () => account.requests().map(({ endpoint }) => endpoint) };
   }
 
   it.each([
@@ -370,7 +370,7 @@ describe('ManagedAuthFlow sign-in recovery', () => {
     arrange(signIn.account);
     const onDeviceCode = vi.fn();
 
-    await expect(signIn.toolkit.login(undefined, { onDeviceCode })).resolves.toMatchObject({
+    await expect(signIn.flow.login(undefined, { onDeviceCode })).resolves.toMatchObject({
       ok: true,
       provision: { defaultModel: 'kimi-code/kimi-for-coding' },
     });
@@ -412,7 +412,7 @@ describe('ManagedAuthFlow sign-in recovery', () => {
     arrange(signIn.account);
     const onDeviceCode = vi.fn();
 
-    await expect(signIn.toolkit.login(undefined, { onDeviceCode })).rejects.toThrow(message);
+    await expect(signIn.flow.login(undefined, { onDeviceCode })).rejects.toThrow(message);
 
     expect(onDeviceCode).not.toHaveBeenCalled();
     expect(signIn.endpoints()).toEqual(endpoints);
@@ -441,7 +441,7 @@ describe('ManagedAuthFlow workspace changes', () => {
     const config = { providers: { [KIMI_CODE_PROVIDER_NAME]: { type: 'kimi' } } };
     const write = vi.fn();
     const remove = vi.fn();
-    const toolkit = managedFlow({
+    const flow = managedFlow({
       homeDir: tempHome(),
       identity: TEST_IDENTITY,
       storage,
@@ -454,7 +454,7 @@ describe('ManagedAuthFlow workspace changes', () => {
       },
     });
 
-    await expect(toolkit.logout()).resolves.toMatchObject({
+    await expect(flow.logout()).resolves.toMatchObject({
       providerName: KIMI_CODE_PROVIDER_NAME,
       ok: true,
     });
@@ -493,7 +493,7 @@ describe('ManagedAuthFlow workspace changes', () => {
     vi.stubGlobal('fetch', fetchImpl);
 
     const config: ManagedKimiConfigShape = { providers: {} };
-    const toolkit = managedFlow({
+    const flow = managedFlow({
       homeDir: tempHome(),
       identity: TEST_IDENTITY,
       storage,
@@ -512,10 +512,10 @@ describe('ManagedAuthFlow workspace changes', () => {
       },
     });
 
-    const pendingSwitch = toolkit.switchWorkspace({ kind: 'business', businessId: 'biz-1' });
+    const pendingSwitch = flow.switchWorkspace({ kind: 'business', businessId: 'biz-1' });
     expect((await gate.reached()).endpoint).toBe('workspace-switch');
 
-    const pendingLogout = toolkit.logout();
+    const pendingLogout = flow.logout();
 
     gate.release();
 
@@ -542,7 +542,7 @@ describe('ManagedAuthFlow workspace changes', () => {
 
     const write = vi.fn();
     const config: ManagedKimiConfigShape = { providers: {} };
-    const toolkit = managedFlow({
+    const flow = managedFlow({
       homeDir: tempHome(),
       identity: TEST_IDENTITY,
       storage,
@@ -558,7 +558,7 @@ describe('ManagedAuthFlow workspace changes', () => {
       },
     });
 
-    const pendingSwitch = toolkit.switchWorkspace({ kind: 'business', businessId: 'biz-a' });
+    const pendingSwitch = flow.switchWorkspace({ kind: 'business', businessId: 'biz-a' });
     expect((await gate.reached()).authorization).toBe('Bearer workspace-a-access');
 
     storage.tokens.set('kimi-code', token('workspace-b-access'));
@@ -590,7 +590,7 @@ describe('ManagedAuthFlow workspace switch', () => {
     const account = accountForTest();
     vi.stubGlobal('fetch', account.fetch);
     const write = vi.fn();
-    const toolkit = managedFlow({
+    const flow = managedFlow({
       homeDir: tempHome(),
       identity: TEST_IDENTITY,
       storage,
@@ -602,18 +602,18 @@ describe('ManagedAuthFlow workspace switch', () => {
       status: 200,
       body: { access_token: access, refresh_token: `refresh-${access}`, expires_in: 3600, scope: '', token_type: 'Bearer' },
     });
-    return { storage, account, toolkit, write, accepted, endpoints: () => account.requests().map(({ endpoint }) => endpoint) };
+    return { storage, account, flow, write, accepted, endpoints: () => account.requests().map(({ endpoint }) => endpoint) };
   }
 
   it('finishes the switch and lists what could not be saved or refreshed', async () => {
-    const { storage, account, toolkit, write, accepted } = switching();
+    const { storage, account, flow, write, accepted } = switching();
     account.accountReply('workspace-switch', accepted('after'));
     account.accountReply('models', { status: 503, body: { error: { message: 'Down for maintenance' } } });
     account.accountReply('user-info', { status: 200, body: profile });
     account.accountReply('workspaces', { status: 200, body: workspaces('business') });
     vi.spyOn(storage, 'save').mockRejectedValueOnce(new Error('disk is full'));
 
-    await expect(toolkit.switchWorkspace(acme)).resolves.toMatchObject({
+    await expect(flow.switchWorkspace(acme)).resolves.toMatchObject({
       ok: true,
       target: acme,
       profile: { activeWorkspaceName: 'Acme' },
@@ -621,18 +621,18 @@ describe('ManagedAuthFlow workspace switch', () => {
         'Workspace switched, but failed to persist credentials: disk is full Failed to refresh model config: Down for maintenance',
     });
     expect(write).not.toHaveBeenCalled();
-    await expect(toolkit.account.getCachedAccessToken()).resolves.toBe('after');
+    await expect(flow.account.getCachedAccessToken()).resolves.toBe('after');
     expect(account.requests('workspaces').map(({ authorization }) => authorization)).toEqual(['Bearer after']);
   });
 
   it('keeps the current session when the account service refuses the switch for its own reasons', async () => {
-    const { storage, account, toolkit, endpoints } = switching();
+    const { storage, account, flow, endpoints } = switching();
     account.accountReply('workspace-switch', {
       status: 403,
       body: { error: 'access_denied', error_description: 'Single sign-on is required' },
     });
 
-    await expect(toolkit.switchWorkspace(acme)).rejects.toMatchObject({
+    await expect(flow.switchWorkspace(acme)).rejects.toMatchObject({
       message: expect.stringContaining('Single sign-on is required'),
       status: 403,
       oauthError: 'access_denied',
@@ -667,7 +667,7 @@ describe('ManagedAuthFlow workspace switch', () => {
       if (gate === undefined) {
         vi.spyOn(run.storage, 'save').mockImplementationOnce(async () => act());
       }
-      const result = run.toolkit.switchWorkspace(acme).catch((error: unknown) => error);
+      const result = run.flow.switchWorkspace(acme).catch((error: unknown) => error);
       await gate?.reached();
       if (gate !== undefined) act();
       gate?.release();

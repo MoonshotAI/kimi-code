@@ -12,7 +12,7 @@ import {
   IEventBus,
   IEventDispatcher,
   IOAuthService,
-  IOAuthToolkit,
+  IKimiAccount,
   ISessionManager,
   ISessionMetadata,
   ISessionTokenCountingService,
@@ -139,7 +139,7 @@ export class SessionRatingHost implements IDisposable {
       this.cooldown = memoryCooldownStore();
     } else {
       const auth = core.accessor.get(IOAuthService);
-      const oauth = core.accessor.get(IOAuthToolkit);
+      const oauth = core.accessor.get(IKimiAccount);
       const client = new ClientConfigClient({
         region: () => auth.getRegion(),
         baseUrlFor: (region) => bootstrap.getEnv('KIMI_CODE_BASE_URL') ?? kimiRegionProfile(region).baseUrl,

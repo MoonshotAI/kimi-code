@@ -8,7 +8,7 @@ import {
   drainSessionIndexMirror,
   type ITelemetryAppender,
   ITelemetryService,
-  IOAuthToolkit,
+  IKimiAccount,
   logSeed,
   resolveConfigPath,
   resolveLoggingConfig,
@@ -114,8 +114,8 @@ describe('server telemetry', () => {
     const auth = {
       _serviceBrand: undefined,
       getCachedAccessToken: () => new Promise<undefined>(() => {}),
-    } as unknown as IOAuthToolkit;
-    const app = await bootCore(undefined, undefined, [[IOAuthToolkit, auth]]);
+    } as unknown as IKimiAccount;
+    const app = await bootCore(undefined, undefined, [[IKimiAccount, auth]]);
     const telemetry = await initializeServerTelemetry(app, home as string);
     app.accessor.get(ITelemetryService).track2('session_ended', { reason: 'exit' });
 

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import {
   createDecorator,
   IBootstrapService,
-  IOAuthToolkit,
+  IKimiAccount,
   ISessionMetadata,
   IAgentEnvironmentBindingService,
   ISessionContext,
@@ -39,25 +39,25 @@ storage = "file"
 key = "test-key"
 `;
 
-function createFakeOAuthToolkit(): {
-  readonly seed: readonly [typeof IOAuthToolkit, IOAuthToolkit];
+function createFakeAccount(): {
+  readonly seed: readonly [typeof IKimiAccount, IKimiAccount];
   hasToken(): boolean;
 } {
   let token: string | undefined = 'fake-token';
   const fake = {
-    login: () => Promise.reject(new Error('fakeOAuthToolkit: login not implemented')),
+    login: () => Promise.reject(new Error('fakeAccount: login not implemented')),
     logout: (providerName?: string) => {
       token = undefined;
       return Promise.resolve({ providerName: providerName ?? 'test-oauth' });
     },
     getCachedAccessToken: () => Promise.resolve(token),
     tokenProvider: () => {
-      throw new Error('fakeOAuthToolkit: tokenProvider not implemented');
+      throw new Error('fakeAccount: tokenProvider not implemented');
     },
-    getManagedUsage: () => Promise.reject(new Error('fakeOAuthToolkit: not implemented')),
-    getManagedUserInfo: () => Promise.reject(new Error('fakeOAuthToolkit: not implemented')),
-  } as unknown as IOAuthToolkit;
-  return { seed: [IOAuthToolkit, fake], hasToken: () => token !== undefined };
+    getManagedUsage: () => Promise.reject(new Error('fakeAccount: not implemented')),
+    getManagedUserInfo: () => Promise.reject(new Error('fakeAccount: not implemented')),
+  } as unknown as IKimiAccount;
+  return { seed: [IKimiAccount, fake], hasToken: () => token !== undefined };
 }
 
 describe('acp-server session lifecycle', () => {
@@ -644,11 +644,11 @@ describe('acp-server session lifecycle', () => {
     async () => {
       homeDir = await mkdtemp(join(tmpdir(), 'acp-logout-'));
       await writeFile(join(homeDir, 'config.toml'), OAUTH_PROVIDER_CONFIG, 'utf8');
-      const toolkit = createFakeOAuthToolkit();
+      const account = createFakeAccount();
       client = await createTestClient({
         homeDir,
         disableAuth: false,
-        extraSeeds: [toolkit.seed],
+        extraSeeds: [account.seed],
       });
       const c = client;
       await c.send('initialize', { protocolVersion: 1, clientCapabilities: {} });
@@ -666,7 +666,7 @@ describe('acp-server session lifecycle', () => {
       expect(created.sessionId).toMatch(/^session_/);
 
       await c.send('logout', {});
-      expect(toolkit.hasToken()).toBe(false);
+      expect(account.hasToken()).toBe(false);
 
       await expect
         .poll(

@@ -28,7 +28,7 @@ vi.mock('@moonshot-ai/agent-core-v2', () => ({
   createCloudAppender: createCloudAppenderMock,
   IConfigService: 'IConfigService',
   IOAuthService: 'IOAuthService',
-  IOAuthToolkit: 'IOAuthToolkit',
+  IKimiAccount: 'IKimiAccount',
   ITelemetryService: 'ITelemetryService',
 }));
 vi.mock('../../../src/main/diagnostics/log', () => ({ log: logMock, launchId: () => 'launch-1', launchChannel: () => 'stable' }));
@@ -74,7 +74,7 @@ function makeCore(configValue: unknown, opts: { getThrows?: boolean } = {}) {
   const services: Record<string, unknown> = {
     IConfigService: configService,
     ITelemetryService: telemetryService,
-    IOAuthToolkit: auth,
+    IKimiAccount: auth,
     IOAuthService: oauth,
   };
   const accessor = { get: vi.fn((token: string) => services[token]) };

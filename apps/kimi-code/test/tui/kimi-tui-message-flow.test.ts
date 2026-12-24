@@ -14991,12 +14991,12 @@ max_context_size = 262144
   });
 
   it('installs default marketplace entries after confirming membership credits', async () => {
-    const { KimiOAuthToolkit } = await import('@moonshot-ai/kimi-code-account');
-    const tokenProvider = vi.spyOn(KimiOAuthToolkit.prototype, 'tokenProvider').mockReturnValue({
+    const { KimiAccount } = await import('@moonshot-ai/kimi-code-account');
+    const tokenProvider = vi.spyOn(KimiAccount.prototype, 'tokenProvider').mockReturnValue({
       getAccessToken: async () => 'managed-token',
     });
     const cachedToken = vi
-      .spyOn(KimiOAuthToolkit.prototype, 'ensureFresh')
+      .spyOn(KimiAccount.prototype, 'ensureFresh')
       .mockResolvedValue('managed-token');
     const services = kimiServices();
     const earlierCatalogRequests = services.requests('plugin-marketplace').length;

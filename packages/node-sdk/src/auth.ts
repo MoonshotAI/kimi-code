@@ -14,7 +14,7 @@ import {
   DeviceCodeTimeoutError,
   resolveAccountIdentity,
   KIMI_CODE_PROVIDER_NAME,
-  KimiOAuthToolkit,
+  KimiAccount,
   OAuthError,
   resolveKimiCodeLoginAuth,
   resolveKimiCodeRuntimeAuth,
@@ -107,7 +107,7 @@ const LOGOUT_TELEMETRY_FLUSH_TIMEOUT_MS = 1_500;
 
 export class KimiAuthFacade {
   private readonly flow: ManagedAuthFlow;
-  private readonly toolkit: KimiOAuthToolkit;
+  private readonly account: KimiAccount;
 
   constructor(private readonly options: KimiAuthFacadeOptions) {
     const store: KimiAuthConfigStore = options.configStore ?? {
@@ -123,16 +123,16 @@ export class KimiAuthFacade {
       apply: applyManagedKimiCodeConfig,
       remove: applyManagedKimiCodeLogoutConfig,
     };
-    this.toolkit = new KimiOAuthToolkit({
+    this.account = new KimiAccount({
       homeDir: options.homeDir,
       identity: options.identity,
       onRefresh: options.onRefresh,
     });
-    this.flow = new ManagedAuthFlow(this.toolkit, configAdapter);
+    this.flow = new ManagedAuthFlow(this.account, configAdapter);
   }
 
   async status(providerName?: string): Promise<AuthStatus> {
-    return this.toolkit.status(providerName, this.resolveRuntimeManagedAuth(providerName).oauthRef);
+    return this.account.status(providerName, this.resolveRuntimeManagedAuth(providerName).oauthRef);
   }
 
   async login(
@@ -219,7 +219,7 @@ export class KimiAuthFacade {
     const telemetry = this.options.telemetry;
     if (
       telemetry !== undefined &&
-      (await this.toolkit.getCachedAccessToken(providerName, oauthRef)) !== undefined
+      (await this.account.getCachedAccessToken(providerName, oauthRef)) !== undefined
     ) {
       telemetry.track('logout', {
         provider: providerName ?? KIMI_CODE_PROVIDER_NAME,
@@ -251,7 +251,7 @@ export class KimiAuthFacade {
 
   async getManagedUsage(providerName?: string): Promise<AuthManagedUsageResult> {
     const auth = this.resolveRuntimeManagedAuth(providerName);
-    return this.toolkit.getManagedUsage(providerName, {
+    return this.account.getManagedUsage(providerName, {
       oauthRef: auth.oauthRef,
       baseUrl: auth.baseUrl,
     });
@@ -259,7 +259,7 @@ export class KimiAuthFacade {
 
   async getManagedUserInfo(providerName?: string): Promise<AuthManagedUserInfoResult> {
     const auth = this.resolveRuntimeManagedAuth(providerName);
-    return this.toolkit.getManagedUserInfo(providerName, {
+    return this.account.getManagedUserInfo(providerName, {
       oauthRef: auth.oauthRef,
       baseUrl: auth.baseUrl,
     });
@@ -267,7 +267,7 @@ export class KimiAuthFacade {
 
   async listWorkspaces(providerName?: string): Promise<ManagedWorkspacesResult> {
     const auth = this.resolveRuntimeManagedAuth(providerName);
-    return this.toolkit.listWorkspaces(providerName, {
+    return this.account.listWorkspaces(providerName, {
       oauthRef: auth.oauthRef,
       ...(auth.baseUrl !== undefined ? { baseUrl: auth.baseUrl } : {}),
     });
@@ -275,7 +275,7 @@ export class KimiAuthFacade {
 
   async getAccountProfile(providerName?: string): Promise<ManagedAccountProfileResult> {
     const auth = this.resolveRuntimeManagedAuth(providerName);
-    return this.toolkit.getAccountProfile(providerName, {
+    return this.account.getAccountProfile(providerName, {
       oauthRef: auth.oauthRef,
       ...(auth.baseUrl !== undefined ? { baseUrl: auth.baseUrl } : {}),
     });
@@ -343,7 +343,7 @@ export class KimiAuthFacade {
     providerName?: string,
     oauthRef?: OAuthRef,
   ): Promise<string | undefined> {
-    return this.toolkit.getCachedAccessToken(
+    return this.account.getCachedAccessToken(
       providerName,
       this.runtimeOAuthRef(providerName, oauthRef),
     );
@@ -355,7 +355,7 @@ export class KimiAuthFacade {
   ): Promise<KimiTokenIdentity | null> {
     if (providerName !== KIMI_CODE_PROVIDER_NAME) return null;
     const auth = this.resolveRuntimeManagedAuth(providerName);
-    return resolveAccountIdentity(this.toolkit, providerName, auth, {
+    return resolveAccountIdentity(this.account, providerName, auth, {
       waitForResolution,
       onResolved: (identity) => this.options.telemetry?.setIdentity?.(identity),
     });
@@ -375,7 +375,7 @@ export class KimiAuthFacade {
     providerName: string,
     oauthRef?: OAuthRef,
   ): BearerTokenProvider => {
-    const provider = this.toolkit.tokenProvider(
+    const provider = this.account.tokenProvider(
       providerName,
       this.runtimeOAuthRef(providerName, oauthRef),
     );

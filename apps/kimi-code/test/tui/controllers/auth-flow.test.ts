@@ -1,6 +1,6 @@
 import { ManagedAuthFlow } from '@moonshot-ai/agent-core-v2/features/auth/managedAuthFlow';
 import { createKimiServices } from '@moonshot-ai/testkit/services';
-import { KimiOAuthToolkit, type TokenInfo, type TokenStorage } from '@moonshot-ai/kimi-code-account';
+import { KimiAccount, type TokenInfo, type TokenStorage } from '@moonshot-ai/kimi-code-account';
 import {
   applyManagedKimiCodeConfig,
   applyManagedKimiCodeLogoutConfig,
@@ -1053,7 +1053,7 @@ describe('managed workspace state sync', () => {
     expect(authFlow.lastBusinessWorkspaceName()).toBe('Gamma Labs');
   });
 
-  it('clears credentials via KimiOAuthToolkit on revocation so auth.status reports hasToken false for re-login', async () => {
+  it('clears credentials via KimiAccount on revocation so auth.status reports hasToken false for re-login', async () => {
     const tokens = new Map<string, TokenInfo>([
       [
         'kimi-code',
@@ -1092,25 +1092,25 @@ describe('managed workspace state sync', () => {
         },
       },
     };
-    const toolkit = new KimiOAuthToolkit({
+    const account = new KimiAccount({
       homeDir: '/tmp/kimi-auth-flow-revocation-test',
       storage,
       now: () => 100,
     });
-    const flow = new ManagedAuthFlow(toolkit, {
+    const flow = new ManagedAuthFlow(account, {
       read: () => persistedConfig,
       write: () => {},
       apply: applyManagedKimiCodeConfig,
       remove: applyManagedKimiCodeLogoutConfig,
     });
 
-    await expect(toolkit.status('managed:kimi-code')).resolves.toEqual({
+    await expect(account.status('managed:kimi-code')).resolves.toEqual({
       providers: [{ providerName: 'managed:kimi-code', hasToken: true }],
     });
 
     const { host, appState } = makeHost();
     host.harness.auth['logout'] = vi.fn((providerName?: string) => flow.logout(providerName));
-    host.harness.auth['status'] = vi.fn((providerName?: string) => toolkit.status(providerName));
+    host.harness.auth['status'] = vi.fn((providerName?: string) => account.status(providerName));
     host.harness.getConfig = vi.fn(async () => ({
       providers: { ...persistedConfig.providers },
       models: { ...persistedConfig.models },
@@ -1131,7 +1131,7 @@ describe('managed workspace state sync', () => {
     void authFlow.handleBusinessMembershipRevoked();
     await authFlow.waitForRevocationLogout();
 
-    await expect(toolkit.status('managed:kimi-code')).resolves.toEqual({
+    await expect(account.status('managed:kimi-code')).resolves.toEqual({
       providers: [{ providerName: 'managed:kimi-code', hasToken: false }],
     });
     expect(persistedConfig.providers).toEqual({});

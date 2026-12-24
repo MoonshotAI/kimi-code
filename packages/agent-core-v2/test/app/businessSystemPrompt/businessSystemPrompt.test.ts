@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   KIMI_CODE_PROVIDER_NAME,
-  KimiOAuthToolkit,
+  KimiAccount,
   resolveKimiCodeRuntimeAuth,
   resolveKimiTokenStorageName,
   type TokenInfo,
@@ -29,7 +29,7 @@ import { IConfigService } from '#/app/config/config';
 import { IKimiCodeClientConfigService } from '#/app/kimiCodeClientConfig/kimiCodeClientConfig';
 import { KimiCodeClientConfigService } from '#/app/kimiCodeClientConfig/kimiCodeClientConfigService';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { IOAuthService, IOAuthToolkit, type OAuthIdentityChange } from '#/features/auth/auth';
+import { IOAuthService, IKimiAccount, type OAuthIdentityChange } from '#/features/auth/auth';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 describe('business_system_prompt config', () => {
@@ -132,8 +132,8 @@ describe('BusinessSystemPromptService', () => {
           getRegion: () => 'global',
         });
         reg.defineInstance(
-          IOAuthToolkit,
-          new KimiOAuthToolkit({ homeDir, storage }) as unknown as IOAuthToolkit,
+          IKimiAccount,
+          new KimiAccount({ homeDir, storage }) as unknown as IKimiAccount,
         );
         reg.definePartialInstance(IBootstrapService, {
           clientIdentity: { productName: 'kimi-code-cli', version: 'test', platform: 'kimi_code_cli' },

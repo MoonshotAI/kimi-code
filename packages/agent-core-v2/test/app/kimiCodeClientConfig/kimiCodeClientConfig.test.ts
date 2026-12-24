@@ -7,7 +7,7 @@ import { z } from 'zod';
 
 import {
   KIMI_CODE_PROVIDER_NAME,
-  KimiOAuthToolkit,
+  KimiAccount,
   OAuthUnauthorizedError,
   resolveKimiCodeRuntimeAuth,
   resolveKimiTokenStorageName,
@@ -28,7 +28,7 @@ import type {
 } from '#/app/kimiCodeClientConfig/kimiCodeClientConfig';
 import { KimiCodeClientConfigService } from '#/app/kimiCodeClientConfig/kimiCodeClientConfigService';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
-import { IOAuthService, IOAuthToolkit, type OAuthIdentityChange } from '#/features/auth/auth';
+import { IOAuthService, IKimiAccount, type OAuthIdentityChange } from '#/features/auth/auth';
 import type { ProviderConfig } from '#/features/providerCatalog/catalog/provider/provider';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
@@ -114,8 +114,8 @@ describe('KimiCodeClientConfigService', () => {
           getRegion: () => 'global',
         });
         reg.defineInstance(
-          IOAuthToolkit,
-          new KimiOAuthToolkit({ homeDir, storage }) as unknown as IOAuthToolkit,
+          IKimiAccount,
+          new KimiAccount({ homeDir, storage }) as unknown as IKimiAccount,
         );
         reg.defineInstance(IBootstrapService, host('kimi_code_cli'));
         reg.definePartialInstance(ILogService, { warn });

@@ -4,7 +4,7 @@ import {
   DeviceCodeTimeoutError,
   describeManagedOAuthFailure,
   KIMI_CODE_PROVIDER_NAME,
-  KimiOAuthToolkit,
+  KimiAccount,
   kimiCodeBaseUrl,
   OAuthError,
   resolveAccountIdentity,
@@ -95,7 +95,7 @@ import {
   type AuthStatus,
   IAuthSummaryService,
   IOAuthService,
-  IOAuthToolkit,
+  IKimiAccount,
   type OAuthIdentityChange,
   type OAuthLoginOptions,
   type OAuthQuotaResetCardsListOptions,
@@ -137,7 +137,7 @@ export class OAuthService extends Disposable implements IOAuthService {
   private refreshChain: Promise<unknown> = Promise.resolve();
 
   constructor(
-    @IOAuthToolkit private readonly toolkit: IOAuthToolkit,
+    @IKimiAccount private readonly account: IKimiAccount,
     @IProviderCatalogService private readonly providerService: IProviderCatalogService,
     @IConfigService private readonly config: IConfigService,
     @ITelemetryService private readonly telemetry: ITelemetryService,
@@ -202,8 +202,8 @@ export class OAuthService extends Disposable implements IOAuthService {
       rejectDevice = reject;
     });
 
-    this.log.info('oauth startLogin: calling toolkit.login', { provider });
-    const loginPromise = this.toolkit.login(provider, {
+    this.log.info('oauth startLogin: calling account.login', { provider });
+    const loginPromise = this.account.login(provider, {
       signal: state.controller.signal,
       oauthRef: loginAuth.oauthRef,
       baseUrl: loginAuth.baseUrl,
@@ -219,7 +219,7 @@ export class OAuthService extends Disposable implements IOAuthService {
     });
     const fastPath: Promise<OAuthFlowStart | undefined> = loginPromise.then(async () => {
       if (state.device !== undefined) return undefined;
-      this.log.info('oauth startLogin: toolkit resolved without device code (already authenticated)', {
+      this.log.info('oauth startLogin: account resolved without device code (already authenticated)', {
         provider,
       });
       await this.completeAlreadyAuthenticatedLogin(state);
@@ -232,7 +232,7 @@ export class OAuthService extends Disposable implements IOAuthService {
 
     loginPromise.then(
       () => {
-        this.log.info('oauth startLogin: toolkit.login resolved', {
+        this.log.info('oauth startLogin: account.login resolved', {
           provider,
           deviceArrived: state.device !== undefined,
         });
@@ -241,7 +241,7 @@ export class OAuthService extends Disposable implements IOAuthService {
         }
       },
       (error) => {
-        this.log.warn('oauth startLogin: toolkit.login rejected', {
+        this.log.warn('oauth startLogin: account.login rejected', {
           provider,
           error: error instanceof Error ? error.message : String(error),
         });
@@ -288,7 +288,7 @@ export class OAuthService extends Disposable implements IOAuthService {
       provider === KIMI_CODE_PROVIDER_NAME
         ? this.resolveRuntimeOAuthRef(provider)
         : this.readOAuthRefOptional(provider);
-    if ((await this.toolkit.getCachedAccessToken(provider, oauthRef)) !== undefined) {
+    if ((await this.account.getCachedAccessToken(provider, oauthRef)) !== undefined) {
       this.telemetry.track2('logout', {
         provider,
         trigger: options?.reason === 'revoked' ? 'revoked' : 'user',
@@ -300,7 +300,7 @@ export class OAuthService extends Disposable implements IOAuthService {
         deadline.clear();
       }
     }
-    const result = await this.toolkit.logout(provider, oauthRef);
+    const result = await this.account.logout(provider, oauthRef);
     if (provider === KIMI_CODE_PROVIDER_NAME) {
       this.telemetry.setIdentity?.(null);
     }
@@ -327,11 +327,11 @@ export class OAuthService extends Disposable implements IOAuthService {
   }
 
   resolveTokenProvider(provider: string, oauthRef?: OAuthRef): BearerTokenProvider | undefined {
-    return this.toolkit.tokenProvider(provider, this.resolveRuntimeOAuthRef(provider, oauthRef));
+    return this.account.tokenProvider(provider, this.resolveRuntimeOAuthRef(provider, oauthRef));
   }
 
   getCachedAccessToken(provider: string, oauthRef?: OAuthRef): Promise<string | undefined> {
-    return this.toolkit.getCachedAccessToken(provider, this.resolveRuntimeOAuthRef(provider, oauthRef));
+    return this.account.getCachedAccessToken(provider, this.resolveRuntimeOAuthRef(provider, oauthRef));
   }
 
   async resolveIdentity(
@@ -344,7 +344,7 @@ export class OAuthService extends Disposable implements IOAuthService {
       configuredBaseUrl: configured?.baseUrl,
       configuredOAuthRef: configured?.oauth,
     });
-    return resolveAccountIdentity(this.toolkit, provider, auth, {
+    return resolveAccountIdentity(this.account, provider, auth, {
       waitForResolution,
       onResolved: (identity) => this.telemetry.setIdentity?.(identity),
     });
@@ -361,7 +361,7 @@ export class OAuthService extends Disposable implements IOAuthService {
       configuredBaseUrl: configured?.baseUrl,
       configuredOAuthRef: configured?.oauth,
     });
-    return this.toolkit.getManagedUsage(provider, {
+    return this.account.getManagedUsage(provider, {
       oauthRef: auth.oauthRef,
       baseUrl: auth.baseUrl,
     });
@@ -373,7 +373,7 @@ export class OAuthService extends Disposable implements IOAuthService {
       configuredBaseUrl: configured?.baseUrl,
       configuredOAuthRef: configured?.oauth,
     });
-    return this.toolkit.getManagedUserInfo(provider, {
+    return this.account.getManagedUserInfo(provider, {
       oauthRef: auth.oauthRef,
       baseUrl: auth.baseUrl,
     });
@@ -387,7 +387,7 @@ export class OAuthService extends Disposable implements IOAuthService {
       configuredBaseUrl: configured?.baseUrl,
       configuredOAuthRef: configured?.oauth,
     });
-    const result = await this.toolkit.listWorkspaces(provider, {
+    const result = await this.account.listWorkspaces(provider, {
       oauthRef: auth.oauthRef,
       baseUrl: auth.baseUrl,
     });
@@ -414,7 +414,7 @@ export class OAuthService extends Disposable implements IOAuthService {
       configuredBaseUrl: configured?.baseUrl,
       configuredOAuthRef: configured?.oauth,
     });
-    const result = await this.toolkit.listQuotaResetCards(provider, {
+    const result = await this.account.listQuotaResetCards(provider, {
       oauthRef: auth.oauthRef,
       baseUrl: auth.baseUrl,
       language: options.language,
@@ -444,7 +444,7 @@ export class OAuthService extends Disposable implements IOAuthService {
       configuredBaseUrl: configured?.baseUrl,
       configuredOAuthRef: configured?.oauth,
     });
-    const result = await this.toolkit.getQuotaResetCardEligibility(cardId, provider, {
+    const result = await this.account.getQuotaResetCardEligibility(cardId, provider, {
       oauthRef: auth.oauthRef,
       baseUrl: auth.baseUrl,
       language: options.language,
@@ -472,7 +472,7 @@ export class OAuthService extends Disposable implements IOAuthService {
       configuredBaseUrl: configured?.baseUrl,
       configuredOAuthRef: configured?.oauth,
     });
-    const result = await this.toolkit.useQuotaResetCard(cardId, provider, {
+    const result = await this.account.useQuotaResetCard(cardId, provider, {
       oauthRef: auth.oauthRef,
       baseUrl: auth.baseUrl,
       language: options.language,
@@ -513,7 +513,7 @@ export class OAuthService extends Disposable implements IOAuthService {
         ? { kind: 'personal' }
         : { kind: 'business', businessId: target.business_id };
     try {
-      const switched = await this.toolkit.switchWorkspace(sdkTarget, provider, {
+      const switched = await this.account.switchWorkspace(sdkTarget, provider, {
         oauthRef: auth.oauthRef,
         baseUrl: auth.baseUrl,
       });
@@ -1112,7 +1112,7 @@ function isOAuthCatalogProvider(
   );
 }
 
-export class OAuthToolkitService extends KimiOAuthToolkit implements IOAuthToolkit {
+export class KimiAccountService extends KimiAccount implements IKimiAccount {
   declare readonly _serviceBrand: undefined;
   constructor(@IBootstrapService bootstrap: IBootstrapService) {
     super({ homeDir: bootstrap.homeDir, identity: bootstrap.clientIdentity });

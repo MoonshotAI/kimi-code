@@ -15,7 +15,7 @@ import {
   IEventBus,
   IEventDispatcher,
   IOAuthService,
-  IOAuthToolkit,
+  IKimiAccount,
   IProjectAliases,
   IProjectService,
   ISessionIndex,
@@ -148,7 +148,7 @@ export async function runV2Print(
     ...launchPaths,
   });
   const services = client.engineAccessor;
-  const auth = services.get(IOAuthToolkit);
+  const auth = services.get(IKimiAccount);
 
   const configService = services.get(IConfigService);
   await configService.ready;

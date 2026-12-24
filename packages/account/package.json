@@ -2,7 +2,7 @@
   "name": "@moonshot-ai/kimi-code-account",
   "version": "0.7.0",
   "private": true,
-  "description": "Kimi OAuth toolkit for managed Kimi Code authentication",
+  "description": "Authentication, identity, workspaces and entitlements for Kimi Code",
   "license": "MIT",
   "author": "Moonshot AI",
   "homepage": "https://github.com/MoonshotAI/kimi-code/tree/main/packages/account#readme",

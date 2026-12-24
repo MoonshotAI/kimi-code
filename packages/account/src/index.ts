@@ -1,4 +1,6 @@
-export { KimiOAuthToolkit, resolveKimiTokenStorageName } from './toolkit';
+export { KimiAccount } from './account';
+export { resolveAccountIdentity } from './account-identity';
+export { resolveKimiTokenStorageName, type KimiAccountOptions } from './credentials';
 export type {
   AuthManagedUsageResult,
   AuthManagedUserInfoResult,
@@ -7,14 +9,11 @@ export type {
   KimiOAuthLoginOptions,
   KimiOAuthLoginResult,
   KimiOAuthLogoutResult,
-  KimiOAuthQuotaResetCardsListOptions,
-  KimiOAuthQuotaResetCardsOptions,
   KimiOAuthTokenRef,
-  KimiOAuthToolkitOptions,
-  KimiOAuthWorkspaceOptions,
+  KimiAccountRequestOptions,
   KimiOAuthWorkspaceSwitchResult,
   LoginGrant,
-} from './toolkit';
+} from './account-types';
 
 export {
   DeviceCodeExpiredError,
@@ -39,7 +38,7 @@ export {
 export { readApiErrorDetails, readApiErrorMessage } from './api-error';
 
 export type { DeviceAuthorization, KimiTokenIdentity, OAuthFlowConfig, TokenInfo } from './types';
-export { resolveAccountIdentity, workspaceKindOf } from './token-identity';
+export { workspaceKindOf } from './token-identity';
 export { FileTokenStorage, type TokenStorage } from './storage';
 export { pollDeviceToken, refreshAccessToken, requestDeviceAuthorization } from './oauth';
 export type { OAuthRefreshOutcome } from './oauth-manager';

@@ -1,6 +1,6 @@
 import {
   KIMI_CODE_PROVIDER_NAME,
-  KimiOAuthToolkit,
+  KimiAccount,
   kimiCodeBaseUrl,
   resolveKimiCodeRuntimeAuth,
   type BearerTokenProvider,
@@ -189,7 +189,7 @@ export class PluginMarketplaceService implements IPluginMarketplaceService {
       },
     });
     const baseUrl = (auth.baseUrl ?? kimiCodeBaseUrl()).trim().replace(/\/+$/, '');
-    const tokenProvider = new KimiOAuthToolkit({ homeDir: this.bootstrap.homeDir }).tokenProvider(
+    const tokenProvider = new KimiAccount({ homeDir: this.bootstrap.homeDir }).tokenProvider(
       KIMI_CODE_PROVIDER_NAME,
       auth.oauthRef,
     );

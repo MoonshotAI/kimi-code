@@ -14,7 +14,7 @@ import {
   IFileSystemStorageService,
   IHostRequestHeaders,
   InMemoryStorageService,
-  IOAuthToolkit,
+  IKimiAccount,
   ITelemetryService,
   noopTelemetryService,
   Scope,
@@ -462,7 +462,7 @@ describe('server-v2 boot', () => {
       getCachedAccessToken: async () => {
         throw new Error('telemetry auth unavailable');
       },
-    } as unknown as IOAuthToolkit;
+    } as unknown as IKimiAccount;
 
     server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,
@@ -473,7 +473,7 @@ describe('server-v2 boot', () => {
       telemetry: true,
       seeds: [
         [IFileSystemStorageService, storage],
-        [IOAuthToolkit, auth],
+        [IKimiAccount, auth],
       ],
     });
     const core = server.core;

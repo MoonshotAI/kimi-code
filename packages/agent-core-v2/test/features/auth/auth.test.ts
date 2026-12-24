@@ -18,7 +18,7 @@ import { clearManagedKimiCodeConfig } from '#/features/providerCatalog/config/ma
 import { DisposableStore } from '#/_base/di/lifecycle';
 import { createServices, type TestInstantiationService } from '#/_base/di/test';
 import { Emitter } from '#/_base/event';
-import { IAuthSummaryService, IOAuthService, IOAuthToolkit } from '#/features/auth/auth';
+import { IAuthSummaryService, IOAuthService, IKimiAccount } from '#/features/auth/auth';
 import { AuthSummaryService, OAuthService } from '#/features/auth/authService';
 import {
   SERVICES_SECTION,
@@ -90,7 +90,7 @@ const OVERSEAS_SCOPED_REF = {
   oauthHost: 'https://auth.kimi.ai',
 } as const;
 
-interface FakeToolkit {
+interface FakeAccount {
   readonly login: Mock<(...args: any[]) => any>;
   readonly logout: ReturnType<typeof vi.fn>;
   readonly switchWorkspace: ReturnType<typeof vi.fn>;
@@ -128,7 +128,7 @@ describe('OAuthService', () => {
   let services: Record<string, unknown> | undefined;
   let defaultModel: string | undefined;
   let thinking: { enabled?: boolean; effort?: string } | undefined;
-  let toolkit: FakeToolkit;
+  let accountClient: FakeAccount;
   let providerSet: ReturnType<typeof vi.fn<(name: string, config: ProviderConfig) => Promise<void>>>;
   let configSet: ReturnType<typeof vi.fn>;
   let configReplace: ReturnType<typeof vi.fn<(domain: string, value: unknown) => Promise<void>>>;
@@ -188,7 +188,7 @@ describe('OAuthService', () => {
       throw new Error(`unexpected config replace: ${domain}`);
     });
     events = [];
-    toolkit = {
+    accountClient = {
       login: vi.fn<(...args: any[]) => any>(),
       logout: vi.fn().mockResolvedValue({ providerName: OAUTH_PROVIDER, ok: true }),
       switchWorkspace: vi.fn().mockResolvedValue({
@@ -241,7 +241,7 @@ describe('OAuthService', () => {
           publish: (event: Event2) => events.push(event),
           subscribe: () => ({ dispose: () => {} }),
         });
-        reg.defineInstance(IOAuthToolkit, toolkit as unknown as IOAuthToolkit);
+        reg.defineInstance(IKimiAccount, accountClient as unknown as IKimiAccount);
         reg.definePartialInstance(ITelemetryService, {
           track2: vi.fn(),
           setIdentity: vi.fn(),
@@ -298,7 +298,7 @@ describe('OAuthService', () => {
 
   it('startLogin resolves a device-code flow and flips to authenticated on success', async () => {
     stubManagedModelsFetch();
-    toolkit.login.mockImplementation((_provider, options) => {
+    accountClient.login.mockImplementation((_provider, options) => {
       options.onDeviceCode(deviceAuth);
       return Promise.resolve({ providerName: OAUTH_PROVIDER, ok: true });
     });
@@ -313,7 +313,7 @@ describe('OAuthService', () => {
       interval: deviceAuth.interval,
       status: 'pending',
     });
-    expect(toolkit.login).toHaveBeenCalledWith(
+    expect(accountClient.login).toHaveBeenCalledWith(
       OAUTH_PROVIDER,
       expect.objectContaining({
         oauthRef: EXAMPLE_COM_SCOPED_REF,
@@ -327,7 +327,7 @@ describe('OAuthService', () => {
 
   it('provisions the managed provider through the provider service after login', async () => {
     stubManagedModelsFetch();
-    toolkit.login.mockImplementation((_provider, options) => {
+    accountClient.login.mockImplementation((_provider, options) => {
       options.onDeviceCode(deviceAuth);
       return Promise.resolve({ providerName: OAUTH_PROVIDER, ok: true });
     });
@@ -349,7 +349,7 @@ describe('OAuthService', () => {
   it('keeps the provider display name a user set when login provisions the managed provider again', async () => {
     providers[OAUTH_PROVIDER] = { type: 'kimi', baseUrl: 'https://api.example.com', displayName: 'Work Kimi' };
     stubManagedModelsFetch();
-    toolkit.login.mockImplementation((_provider, options) => {
+    accountClient.login.mockImplementation((_provider, options) => {
       options.onDeviceCode(deviceAuth);
       return Promise.resolve({ providerName: OAUTH_PROVIDER, ok: true });
     });
@@ -366,14 +366,14 @@ describe('OAuthService', () => {
   it('startLogin resolves an env-scoped oauth ref for the managed provider without oauth config', async () => {
     providers[OAUTH_PROVIDER] = { type: 'kimi', baseUrl: 'https://api.example.com' };
     stubManagedModelsFetch();
-    toolkit.login.mockImplementation((_provider, options) => {
+    accountClient.login.mockImplementation((_provider, options) => {
       options.onDeviceCode(deviceAuth);
       return Promise.resolve({ providerName: OAUTH_PROVIDER, ok: true });
     });
     const svc = createService();
     await svc.startLogin(OAUTH_PROVIDER);
 
-    expect(toolkit.login).toHaveBeenCalledWith(
+    expect(accountClient.login).toHaveBeenCalledWith(
       OAUTH_PROVIDER,
       expect.objectContaining({
         oauthRef: EXAMPLE_COM_SCOPED_REF,
@@ -398,14 +398,14 @@ describe('OAuthService', () => {
       oauth: { storage: 'file', key: 'oauth/kimi-code' },
     };
     stubManagedModelsFetch();
-    toolkit.login.mockImplementation((_provider, options) => {
+    accountClient.login.mockImplementation((_provider, options) => {
       options.onDeviceCode(deviceAuth);
       return Promise.resolve({ providerName: OAUTH_PROVIDER, ok: true });
     });
     const svc = createService();
     await svc.startLogin(OAUTH_PROVIDER);
 
-    expect(toolkit.login).toHaveBeenCalledWith(
+    expect(accountClient.login).toHaveBeenCalledWith(
       OAUTH_PROVIDER,
       expect.objectContaining({
         oauthRef: { storage: 'file', key: 'oauth/kimi-code' },
@@ -418,14 +418,14 @@ describe('OAuthService', () => {
     vi.stubEnv('KIMI_CODE_BASE_URL', 'https://env-api.example.com/coding/v1');
     vi.stubEnv('KIMI_CODE_OAUTH_HOST', 'https://env-auth.example.com');
     stubManagedModelsFetch();
-    toolkit.login.mockImplementation((_provider, options) => {
+    accountClient.login.mockImplementation((_provider, options) => {
       options.onDeviceCode(deviceAuth);
       return Promise.resolve({ providerName: OAUTH_PROVIDER, ok: true });
     });
     const svc = createService();
     await svc.startLogin(OAUTH_PROVIDER);
 
-    expect(toolkit.login).toHaveBeenCalledWith(
+    expect(accountClient.login).toHaveBeenCalledWith(
       OAUTH_PROVIDER,
       expect.objectContaining({
         oauthRef: ENV_SCOPED_REF,
@@ -446,7 +446,7 @@ describe('OAuthService', () => {
 
   it('startLogin without a region resolves the hydrated login environment', async () => {
     stubManagedModelsFetch();
-    toolkit.login.mockImplementation((_provider, options) => {
+    accountClient.login.mockImplementation((_provider, options) => {
       options.onDeviceCode(deviceAuth);
       return Promise.resolve({ providerName: OAUTH_PROVIDER, ok: true });
     });
@@ -458,7 +458,7 @@ describe('OAuthService', () => {
       const svc = createService();
       await svc.startLogin(OAUTH_PROVIDER);
 
-      expect(toolkit.login).toHaveBeenCalledWith(
+      expect(accountClient.login).toHaveBeenCalledWith(
         OAUTH_PROVIDER,
         expect.objectContaining({
           oauthRef: OVERSEAS_SCOPED_REF,
@@ -483,14 +483,14 @@ describe('OAuthService', () => {
   it('startLogin with a region still honors env endpoint overrides', async () => {
     vi.stubEnv('KIMI_CODE_OAUTH_HOST', 'https://env-auth.example.com');
     stubManagedModelsFetch();
-    toolkit.login.mockImplementation((_provider, options) => {
+    accountClient.login.mockImplementation((_provider, options) => {
       options.onDeviceCode(deviceAuth);
       return Promise.resolve({ providerName: OAUTH_PROVIDER, ok: true });
     });
     const svc = createService();
     await svc.startLogin(OAUTH_PROVIDER, { region: 'global' });
 
-    expect(toolkit.login).toHaveBeenCalledWith(
+    expect(accountClient.login).toHaveBeenCalledWith(
       OAUTH_PROVIDER,
       expect.objectContaining({
         oauthHost: 'https://env-auth.example.com',
@@ -568,7 +568,7 @@ describe('OAuthService', () => {
     vi.stubEnv('KIMI_CODE_BASE_URL', 'https://env-api.example.com/coding/v1');
     vi.stubEnv('KIMI_CODE_OAUTH_HOST', 'https://env-auth.example.com');
     stubManagedModelsFetch();
-    toolkit.login.mockImplementation((_provider, options) => {
+    accountClient.login.mockImplementation((_provider, options) => {
       options.onDeviceCode(deviceAuth);
       return Promise.resolve({ providerName: OAUTH_PROVIDER, ok: true });
     });
@@ -577,7 +577,7 @@ describe('OAuthService', () => {
     await vi.waitFor(() => expect(svc.getFlow(OAUTH_PROVIDER)?.status).toBe('authenticated'));
 
     await svc.status(OAUTH_PROVIDER);
-    expect(toolkit.getCachedAccessToken).toHaveBeenCalledWith(
+    expect(accountClient.getCachedAccessToken).toHaveBeenCalledWith(
       OAUTH_PROVIDER,
       expect.objectContaining({
         key: resolveKimiCodeOAuthKey({
@@ -589,7 +589,7 @@ describe('OAuthService', () => {
   });
 
   it('startLogin rejects when the device authorization fails before onDeviceCode', async () => {
-    toolkit.login.mockRejectedValue(new Error('device authorization request failed'));
+    accountClient.login.mockRejectedValue(new Error('device authorization request failed'));
     const svc = createService();
     await expect(svc.startLogin(OAUTH_PROVIDER)).rejects.toThrow(
       'device authorization request failed',
@@ -598,7 +598,7 @@ describe('OAuthService', () => {
 
   it('startLogin returns authenticated when login resolves without issuing a device code (already-authenticated fast path)', async () => {
     const fetchMock = stubManagedModelsFetch();
-    toolkit.login.mockResolvedValue({ providerName: OAUTH_PROVIDER, ok: true });
+    accountClient.login.mockResolvedValue({ providerName: OAUTH_PROVIDER, ok: true });
     const svc = createService();
 
     const start = await svc.startLogin(OAUTH_PROVIDER);
@@ -621,7 +621,7 @@ describe('OAuthService', () => {
 
   it('publishes an authenticated identity change after fast-path provisioning', async () => {
     stubManagedModelsFetch();
-    toolkit.login.mockResolvedValue({ providerName: OAUTH_PROVIDER, ok: true });
+    accountClient.login.mockResolvedValue({ providerName: OAUTH_PROVIDER, ok: true });
     const svc = createService();
     const changed = vi.fn();
     svc.onDidChangeIdentity(changed);
@@ -640,7 +640,7 @@ describe('OAuthService', () => {
 
   it('clears the previous identity when login provisioning fails after token grant', async () => {
     stubManagedModelsFetch();
-    toolkit.login.mockImplementation((_provider, options) => {
+    accountClient.login.mockImplementation((_provider, options) => {
       options.onDeviceCode(deviceAuth);
       return Promise.resolve({ providerName: OAUTH_PROVIDER, ok: true });
     });
@@ -661,7 +661,7 @@ describe('OAuthService', () => {
   it('startLogin returns authenticated when model refresh fails on the already-authenticated fast path', async () => {
     const fetchMock = vi.fn().mockRejectedValue(new Error('network disabled in test'));
     vi.stubGlobal('fetch', fetchMock);
-    toolkit.login.mockResolvedValue({ providerName: OAUTH_PROVIDER, ok: true });
+    accountClient.login.mockResolvedValue({ providerName: OAUTH_PROVIDER, ok: true });
     const svc = createService();
 
     await expect(svc.startLogin(OAUTH_PROVIDER)).resolves.toMatchObject({
@@ -684,7 +684,7 @@ describe('OAuthService', () => {
   it('keeps a device-code login authenticated when model fetch is unavailable after authorization', async () => {
     const fetchMock = vi.fn().mockRejectedValue(new Error('network disabled in test'));
     vi.stubGlobal('fetch', fetchMock);
-    toolkit.login.mockImplementation((_provider, options) => {
+    accountClient.login.mockImplementation((_provider, options) => {
       options.onDeviceCode(deviceAuth);
       return Promise.resolve({ providerName: OAUTH_PROVIDER, ok: true });
     });
@@ -701,7 +701,7 @@ describe('OAuthService', () => {
 
   it('refreshes managed models and sets the default model after a device-code login succeeds', async () => {
     const fetchMock = stubManagedModelsFetch();
-    toolkit.login.mockImplementation((_provider, options) => {
+    accountClient.login.mockImplementation((_provider, options) => {
       options.onDeviceCode(deviceAuth);
       return Promise.resolve({ providerName: OAUTH_PROVIDER, ok: true });
     });
@@ -728,7 +728,7 @@ describe('OAuthService', () => {
   });
 
   it('keeps an in-flight OAuth flow alive when unrelated providers change', async () => {
-    toolkit.login.mockImplementation((_provider, options) => {
+    accountClient.login.mockImplementation((_provider, options) => {
       options.onDeviceCode(deviceAuth);
       return new Promise(() => { });
     });
@@ -742,7 +742,7 @@ describe('OAuthService', () => {
   });
 
   it('aborts an in-flight OAuth flow when its provider is removed from config', async () => {
-    toolkit.login.mockImplementation((_provider, options) => {
+    accountClient.login.mockImplementation((_provider, options) => {
       options.onDeviceCode(deviceAuth);
       return new Promise(() => { });
     });
@@ -758,7 +758,7 @@ describe('OAuthService', () => {
   });
 
   it('marks an in-flight OAuth flow cancelled (not vanished) when its provider config changes', async () => {
-    toolkit.login.mockImplementation((_provider, options) => {
+    accountClient.login.mockImplementation((_provider, options) => {
       options.onDeviceCode(deviceAuth);
       return new Promise(() => { });
     });
@@ -773,9 +773,9 @@ describe('OAuthService', () => {
     expect(flow?.error_message).toBe('Provider configuration changed during login.');
   });
 
-  it('does not finalize a login whose provider changed after toolkit.login resolved', async () => {
+  it('does not finalize a login whose provider changed after accountClient.login resolved', async () => {
     let resolveLogin!: (value: { providerName: string; ok: true }) => void;
-    toolkit.login.mockImplementation((_provider, options) => {
+    accountClient.login.mockImplementation((_provider, options) => {
       options.onDeviceCode(deviceAuth);
       return new Promise((resolve) => {
         resolveLogin = resolve;
@@ -793,7 +793,7 @@ describe('OAuthService', () => {
 
   it('reports pending until provisioning finishes after the grant settles', async () => {
     stubManagedModelsFetch();
-    toolkit.login.mockImplementation((_provider, options) => {
+    accountClient.login.mockImplementation((_provider, options) => {
       options.onDeviceCode(deviceAuth);
       return Promise.resolve({ providerName: OAUTH_PROVIDER, ok: true });
     });
@@ -820,7 +820,7 @@ describe('OAuthService', () => {
 
   it('keeps the login authenticated when its own provisioning fires a provider change', async () => {
     stubManagedModelsFetch();
-    toolkit.login.mockImplementation((_provider, options) => {
+    accountClient.login.mockImplementation((_provider, options) => {
       options.onDeviceCode(deviceAuth);
       return Promise.resolve({ providerName: OAUTH_PROVIDER, ok: true });
     });
@@ -837,7 +837,7 @@ describe('OAuthService', () => {
 
   it('cancelLogin aborts a pending flow and marks it cancelled', async () => {
     let capturedSignal: AbortSignal | undefined;
-    toolkit.login.mockImplementation((_provider, options) => {
+    accountClient.login.mockImplementation((_provider, options) => {
       capturedSignal = options.signal;
       options.onDeviceCode(deviceAuth);
       return new Promise(() => { });
@@ -864,8 +864,8 @@ describe('OAuthService', () => {
     });
   });
 
-  it('logout delegates to the toolkit and clears any pending flow', async () => {
-    toolkit.login.mockImplementation((_provider, options) => {
+  it('logout delegates to the accountClient and clears any pending flow', async () => {
+    accountClient.login.mockImplementation((_provider, options) => {
       options.onDeviceCode(deviceAuth);
       return new Promise(() => { });
     });
@@ -874,7 +874,7 @@ describe('OAuthService', () => {
 
     const result = await svc.logout(OAUTH_PROVIDER);
     expect(result).toEqual({ logged_out: true, provider: OAUTH_PROVIDER });
-    expect(toolkit.logout).toHaveBeenCalledWith(OAUTH_PROVIDER, EXAMPLE_COM_SCOPED_REF);
+    expect(accountClient.logout).toHaveBeenCalledWith(OAUTH_PROVIDER, EXAMPLE_COM_SCOPED_REF);
     expect(configReplace).toHaveBeenCalledWith('providers', {
       [NON_OAUTH_PROVIDER]: { type: 'openai', apiKey: 'sk-test' },
     });
@@ -950,25 +950,25 @@ describe('OAuthService', () => {
     const svc = createService();
 
     await expect(svc.logout(OAUTH_PROVIDER)).rejects.toThrow('config write failed');
-    expect(toolkit.logout).toHaveBeenCalledWith(OAUTH_PROVIDER, EXAMPLE_COM_SCOPED_REF);
+    expect(accountClient.logout).toHaveBeenCalledWith(OAUTH_PROVIDER, EXAMPLE_COM_SCOPED_REF);
   });
 
   it('status reports loggedIn based on the cached access token', async () => {
     const svc = createService();
     expect(await svc.status(OAUTH_PROVIDER)).toEqual({ loggedIn: false });
 
-    toolkit.getCachedAccessToken.mockResolvedValue('cached-token');
+    accountClient.getCachedAccessToken.mockResolvedValue('cached-token');
     expect(await svc.status(OAUTH_PROVIDER)).toEqual({
       loggedIn: true,
       provider: OAUTH_PROVIDER,
     });
   });
 
-  it('resolveTokenProvider delegates to the toolkit', () => {
+  it('resolveTokenProvider delegates to the accountClient', () => {
     const svc = createService();
     const provider = svc.resolveTokenProvider(NON_OAUTH_PROVIDER, { storage: 'file', key: 'k' });
     expect(provider).toEqual({ getAccessToken: expect.any(Function) });
-    expect(toolkit.tokenProvider).toHaveBeenCalledWith(NON_OAUTH_PROVIDER, {
+    expect(accountClient.tokenProvider).toHaveBeenCalledWith(NON_OAUTH_PROVIDER, {
       storage: 'file',
       key: 'k',
     });
@@ -981,25 +981,25 @@ describe('OAuthService', () => {
       configuredBaseUrl: 'https://api.example.com',
       configuredOAuthRef: { storage: 'file', key: 'stale-key' },
     }).oauthRef;
-    expect(toolkit.tokenProvider).toHaveBeenCalledWith(OAUTH_PROVIDER, expectedRef);
+    expect(accountClient.tokenProvider).toHaveBeenCalledWith(OAUTH_PROVIDER, expectedRef);
   });
 
-  it('getManagedUsage resolves the managed runtime auth and delegates to the toolkit', async () => {
+  it('getManagedUsage resolves the managed runtime auth and delegates to the accountClient', async () => {
     const quota = {
       kind: 'ok' as const,
       quota: { usages: {}, extraUsage: null },
     };
-    toolkit.getManagedUsage.mockResolvedValue(quota);
+    accountClient.getManagedUsage.mockResolvedValue(quota);
     const svc = createService();
 
     await expect(svc.getManagedUsage(OAUTH_PROVIDER)).resolves.toBe(quota);
-    expect(toolkit.getManagedUsage).toHaveBeenCalledWith(OAUTH_PROVIDER, {
+    expect(accountClient.getManagedUsage).toHaveBeenCalledWith(OAUTH_PROVIDER, {
       oauthRef: EXAMPLE_COM_SCOPED_REF,
       baseUrl: 'https://api.example.com',
     });
   });
 
-  it('getManagedUserInfo resolves the managed runtime auth and delegates to the toolkit', async () => {
+  it('getManagedUserInfo resolves the managed runtime auth and delegates to the accountClient', async () => {
     const userInfo = {
       kind: 'ok' as const,
       userInfo: {
@@ -1013,11 +1013,11 @@ describe('OAuthService', () => {
         domainName: 'DOMAIN_EXAMPLE',
       },
     };
-    toolkit.getManagedUserInfo.mockResolvedValue(userInfo);
+    accountClient.getManagedUserInfo.mockResolvedValue(userInfo);
     const svc = createService();
 
     await expect(svc.getManagedUserInfo(OAUTH_PROVIDER)).resolves.toBe(userInfo);
-    expect(toolkit.getManagedUserInfo).toHaveBeenCalledWith(OAUTH_PROVIDER, {
+    expect(accountClient.getManagedUserInfo).toHaveBeenCalledWith(OAUTH_PROVIDER, {
       oauthRef: EXAMPLE_COM_SCOPED_REF,
       baseUrl: 'https://api.example.com',
     });
@@ -1032,7 +1032,7 @@ describe('OAuthService', () => {
       unchanged: [],
       failed: [],
     });
-    expect(toolkit.tokenProvider).not.toHaveBeenCalled();
+    expect(accountClient.tokenProvider).not.toHaveBeenCalled();
     expect(events).toEqual([]);
   });
 
@@ -1252,8 +1252,8 @@ describe('OAuthService', () => {
   });
 
   it('surfaces model catalog refresh failures as a warning in switchManagedWorkspace', async () => {
-    toolkit.getCachedAccessToken.mockResolvedValue('switched-token');
-    toolkit.switchWorkspace.mockResolvedValue({
+    accountClient.getCachedAccessToken.mockResolvedValue('switched-token');
+    accountClient.switchWorkspace.mockResolvedValue({
       providerName: OAUTH_PROVIDER,
       ok: true,
       target: { kind: 'business', businessId: 'biz_1' },
@@ -1285,8 +1285,8 @@ describe('OAuthService', () => {
       },
     };
     defaultModel = 'kimi-code/kimi-k2';
-    toolkit.getCachedAccessToken.mockResolvedValue('switched-token');
-    toolkit.switchWorkspace.mockResolvedValue({
+    accountClient.getCachedAccessToken.mockResolvedValue('switched-token');
+    accountClient.switchWorkspace.mockResolvedValue({
       providerName: OAUTH_PROVIDER,
       ok: true,
       target: { kind: 'business', businessId: 'biz_1' },
@@ -1313,7 +1313,7 @@ describe('OAuthService', () => {
   });
 
   it('propagates REASON_BUSINESS_MEMBER_REMOVED from a target-scoped OAuthWorkspaceSwitchError in switchManagedWorkspace', async () => {
-    toolkit.switchWorkspace.mockRejectedValue(
+    accountClient.switchWorkspace.mockRejectedValue(
       new OAuthWorkspaceSwitchError(BUSINESS_MEMBERSHIP_REVOKED_MESSAGE, {
         status: 401,
         oauthError: 'REASON_BUSINESS_MEMBER_REMOVED',
@@ -1337,7 +1337,7 @@ describe('OAuthService', () => {
   });
 
   it('propagates business_workspace_disabled from OAuthWorkspaceSwitchError in switchManagedWorkspace', async () => {
-    toolkit.switchWorkspace.mockRejectedValue(
+    accountClient.switchWorkspace.mockRejectedValue(
       new OAuthWorkspaceSwitchError(BUSINESS_WORKSPACE_DISABLED_MESSAGE, {
         status: 403,
         oauthError: BUSINESS_WORKSPACE_DISABLED_ERROR_CODE,
@@ -1364,7 +1364,7 @@ describe('OAuthService', () => {
     const track2 = ix.get(ITelemetryService).track2 as unknown as Mock;
     const svc = createService();
 
-    toolkit.login.mockImplementation((_provider, options) => {
+    accountClient.login.mockImplementation((_provider, options) => {
       options.onDeviceCode(deviceAuth);
       return Promise.resolve({ providerName: OAUTH_PROVIDER, ok: true });
     });
@@ -1377,7 +1377,7 @@ describe('OAuthService', () => {
       already_logged_in: false,
     });
 
-    toolkit.login.mockResolvedValue({ providerName: OAUTH_PROVIDER, ok: true });
+    accountClient.login.mockResolvedValue({ providerName: OAUTH_PROVIDER, ok: true });
     await svc.startLogin(OAUTH_PROVIDER);
     expect(track2).toHaveBeenLastCalledWith('oauth_login_finished', {
       provider: OAUTH_PROVIDER,
@@ -1392,20 +1392,20 @@ describe('OAuthService', () => {
     const telemetry = ix.get(ITelemetryService);
     const track2 = telemetry.track2 as unknown as Mock;
     const setIdentity = telemetry.setIdentity as unknown as Mock;
-    toolkit.getCachedIdentity.mockResolvedValue({ userId: 'u_1', businessId: undefined });
+    accountClient.getCachedIdentity.mockResolvedValue({ userId: 'u_1', businessId: undefined });
     let releaseIdentity!: (identity: { userId?: string; businessId?: string } | null) => void;
     const identityLookup = new Promise<{ userId?: string; businessId?: string } | null>((resolve) => {
       releaseIdentity = resolve;
     });
-    toolkit.ensureIdentity.mockReturnValue(identityLookup);
-    toolkit.login.mockImplementation((_provider, options) => {
+    accountClient.ensureIdentity.mockReturnValue(identityLookup);
+    accountClient.login.mockImplementation((_provider, options) => {
       options.onDeviceCode(deviceAuth);
       return Promise.resolve({ providerName: OAUTH_PROVIDER, ok: true });
     });
     const svc = createService();
 
     await svc.startLogin(OAUTH_PROVIDER);
-    await vi.waitFor(() => expect(toolkit.ensureIdentity).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(accountClient.ensureIdentity).toHaveBeenCalledOnce());
     await svc.cancelLogin(OAUTH_PROVIDER);
     releaseIdentity({ userId: 'u_1', businessId: 'biz_1' });
     for (let index = 0; index < 10; index += 1) await Promise.resolve();
@@ -1422,7 +1422,7 @@ describe('OAuthService', () => {
     const track2 = ix.get(ITelemetryService).track2 as unknown as Mock;
     const svc = createService();
 
-    toolkit.login.mockImplementation((_provider, options) => {
+    accountClient.login.mockImplementation((_provider, options) => {
       options.onDeviceCode(deviceAuth);
       return Promise.reject(new BusinessMembershipRevokedError('REASON_BUSINESS_MEMBER_REMOVED'));
     });
@@ -1437,7 +1437,7 @@ describe('OAuthService', () => {
       }),
     );
 
-    toolkit.login.mockImplementation((_provider, options) => {
+    accountClient.login.mockImplementation((_provider, options) => {
       options.onDeviceCode(deviceAuth);
       return new Promise(() => {});
     });
@@ -1452,12 +1452,12 @@ describe('OAuthService', () => {
   });
 
   it('tracks and flushes logout before local credentials are removed', async () => {
-    toolkit.getCachedAccessToken.mockResolvedValue('cached-token');
+    accountClient.getCachedAccessToken.mockResolvedValue('cached-token');
     const telemetry = ix.get(ITelemetryService);
     const track2 = telemetry.track2 as unknown as Mock;
     const telemetryFlush = telemetry.flush as unknown as Mock;
     telemetryFlush.mockImplementation(async () => {
-      expect(toolkit.logout).not.toHaveBeenCalled();
+      expect(accountClient.logout).not.toHaveBeenCalled();
     });
     const svc = createService();
 
@@ -1468,15 +1468,15 @@ describe('OAuthService', () => {
       trigger: 'user',
     });
     expect(telemetryFlush).toHaveBeenCalledOnce();
-    expect(toolkit.logout).toHaveBeenCalledOnce();
+    expect(accountClient.logout).toHaveBeenCalledOnce();
   });
 
   it('keeps business identity on logout until credentials are removed', async () => {
     const telemetry = ix.get(ITelemetryService);
     const setIdentity = telemetry.setIdentity as unknown as Mock<(identity: { businessId?: string } | null) => void>;
     const telemetryFlush = telemetry.flush as unknown as Mock;
-    toolkit.getCachedAccessToken.mockResolvedValue('cached-token');
-    toolkit.getCachedIdentity.mockResolvedValue({ userId: 'u_1', businessId: 'biz_1' });
+    accountClient.getCachedAccessToken.mockResolvedValue('cached-token');
+    accountClient.getCachedIdentity.mockResolvedValue({ userId: 'u_1', businessId: 'biz_1' });
     const svc = createService();
     await svc.resolveIdentity?.(OAUTH_PROVIDER);
     setIdentity.mockClear();
@@ -1495,9 +1495,9 @@ describe('OAuthService', () => {
 
     expect(steps).toEqual(['flush', 'identity:null']);
     expect(telemetryFlush.mock.invocationCallOrder[0]).toBeLessThan(
-      toolkit.logout.mock.invocationCallOrder[0]!,
+      accountClient.logout.mock.invocationCallOrder[0]!,
     );
-    expect(toolkit.logout.mock.invocationCallOrder[0]).toBeLessThan(
+    expect(accountClient.logout.mock.invocationCallOrder[0]).toBeLessThan(
       setIdentity.mock.invocationCallOrder[0]!,
     );
   });
@@ -1508,7 +1508,7 @@ describe('OAuthService', () => {
     const telemetryFlush = telemetry.flush as unknown as Mock;
     const svc = createService();
 
-    toolkit.getCachedAccessToken.mockResolvedValue('cached-token');
+    accountClient.getCachedAccessToken.mockResolvedValue('cached-token');
     await svc.logout(OAUTH_PROVIDER, { reason: 'revoked' });
     expect(track2).toHaveBeenCalledWith('logout', {
       provider: OAUTH_PROVIDER,
@@ -1517,17 +1517,17 @@ describe('OAuthService', () => {
 
     track2.mockClear();
     telemetryFlush.mockClear();
-    toolkit.getCachedAccessToken.mockResolvedValue(undefined);
+    accountClient.getCachedAccessToken.mockResolvedValue(undefined);
     await svc.logout(OAUTH_PROVIDER);
     expect(track2).not.toHaveBeenCalledWith('logout', expect.anything());
     expect(telemetryFlush).not.toHaveBeenCalled();
-    expect(toolkit.logout).toHaveBeenCalledTimes(2);
+    expect(accountClient.logout).toHaveBeenCalledTimes(2);
   });
 
   it('reports oauth_workspace_switch_finished outcomes with the target business id', async () => {
     stubManagedModelsFetch();
-    toolkit.getCachedAccessToken.mockResolvedValue('switched-token');
-    toolkit.switchWorkspace.mockResolvedValue({
+    accountClient.getCachedAccessToken.mockResolvedValue('switched-token');
+    accountClient.switchWorkspace.mockResolvedValue({
       providerName: OAUTH_PROVIDER,
       ok: true,
       target: { kind: 'business', businessId: 'biz_1' },
@@ -1553,7 +1553,7 @@ describe('OAuthService', () => {
       duration_ms: expect.any(Number),
     });
 
-    toolkit.switchWorkspace.mockRejectedValue(
+    accountClient.switchWorkspace.mockRejectedValue(
       new OAuthWorkspaceSwitchError(BUSINESS_WORKSPACE_DISABLED_MESSAGE, {
         status: 403,
         oauthError: BUSINESS_WORKSPACE_DISABLED_ERROR_CODE,
@@ -1608,7 +1608,7 @@ describe('OAuthService', () => {
         nickname: 'Ada',
         roles: ['member', 'admin'],
       } as const;
-      toolkit.listWorkspaces.mockResolvedValue({
+      accountClient.listWorkspaces.mockResolvedValue({
         kind: 'ok',
         workspaces: [
           personal,
@@ -1636,12 +1636,12 @@ describe('OAuthService', () => {
           },
         ],
       });
-      expect(toolkit.listWorkspaces).toHaveBeenCalledExactlyOnceWith(OAUTH_PROVIDER, runtimeAuth);
+      expect(accountClient.listWorkspaces).toHaveBeenCalledExactlyOnceWith(OAUTH_PROVIDER, runtimeAuth);
     });
 
     it('lists quota reset cards page by page in the language of the user', async () => {
       const svc = createService();
-      toolkit.listQuotaResetCards
+      accountClient.listQuotaResetCards
         .mockResolvedValueOnce({ kind: 'ok', page: { availableCards: [card], historyCards: [usedCard], nextPageToken: 'p2' } })
         .mockResolvedValueOnce({ kind: 'ok', page: { availableCards: [], historyCards: [usedCard] } });
 
@@ -1656,7 +1656,7 @@ describe('OAuthService', () => {
         available_cards: [],
         history_cards: [usedCardWire],
       });
-      expect(toolkit.listQuotaResetCards.mock.calls).toEqual([
+      expect(accountClient.listQuotaResetCards.mock.calls).toEqual([
         [OAUTH_PROVIDER, { ...runtimeAuth, language: 'zh-CN', pageSize: 1, pageToken: undefined }],
         [OAUTH_PROVIDER, { ...runtimeAuth, language: undefined, pageSize: undefined, pageToken: 'p2' }],
       ]);
@@ -1664,11 +1664,11 @@ describe('OAuthService', () => {
 
     it('checks and uses the chosen quota reset card', async () => {
       const svc = createService();
-      toolkit.getQuotaResetCardEligibility.mockResolvedValue({
+      accountClient.getQuotaResetCardEligibility.mockResolvedValue({
         kind: 'ok',
         eligibility: { usable: false, reason: 'no_quota_used', isLegacyPlan: true, resetCode5h: true, resetCode7d: false },
       });
-      toolkit.useQuotaResetCard.mockResolvedValue({ kind: 'ok', result: { card: usedCard, quotaRefreshed: true } });
+      accountClient.useQuotaResetCard.mockResolvedValue({ kind: 'ok', result: { card: usedCard, quotaRefreshed: true } });
 
       await expect(svc.getQuotaResetCardEligibility('card_1', { language: 'en-US' })).resolves.toStrictEqual({
         kind: 'ok',
@@ -1678,15 +1678,15 @@ describe('OAuthService', () => {
         reset_code_5h: true,
         reset_code_7d: false,
       });
-      expect(toolkit.useQuotaResetCard).not.toHaveBeenCalled();
+      expect(accountClient.useQuotaResetCard).not.toHaveBeenCalled();
       await expect(svc.useQuotaResetCard('card_0', { language: 'en-US' })).resolves.toStrictEqual({
         kind: 'ok',
         card: usedCardWire,
         quota_refreshed: true,
       });
       const options = { ...runtimeAuth, language: 'en-US' };
-      expect(toolkit.getQuotaResetCardEligibility).toHaveBeenCalledExactlyOnceWith('card_1', OAUTH_PROVIDER, options);
-      expect(toolkit.useQuotaResetCard).toHaveBeenCalledExactlyOnceWith('card_0', OAUTH_PROVIDER, options);
+      expect(accountClient.getQuotaResetCardEligibility).toHaveBeenCalledExactlyOnceWith('card_1', OAUTH_PROVIDER, options);
+      expect(accountClient.useQuotaResetCard).toHaveBeenCalledExactlyOnceWith('card_0', OAUTH_PROVIDER, options);
     });
 
     it.each([
@@ -1700,7 +1700,7 @@ describe('OAuthService', () => {
       { action: 'use', call: (svc: IOAuthService) => svc.useQuotaResetCard('card_1'), source: 'useQuotaResetCard' },
     ] as const)('passes on why the account refused $action', async ({ call, source }) => {
       const svc = createService();
-      toolkit[source]
+      accountClient[source]
         .mockResolvedValueOnce({ kind: 'error', message: 'Too many requests', status: 429, errorCode: 'rate_limited' })
         .mockResolvedValueOnce({ kind: 'error', message: 'fetch failed' });
 
@@ -1715,7 +1715,7 @@ describe('OAuthService', () => {
   });
 
   it('answers a workspace switch with 401 when the account was signed out meanwhile', async () => {
-    toolkit.getCachedAccessToken.mockResolvedValue(undefined);
+    accountClient.getCachedAccessToken.mockResolvedValue(undefined);
     const telemetry = ix.get(ITelemetryService);
     const svc = createService();
     const identityChanged = vi.fn();
@@ -1738,8 +1738,8 @@ describe('OAuthService', () => {
   });
 
   it('switches the workspace and reports both an account warning and a settings file it could not write', async () => {
-    toolkit.getCachedAccessToken.mockResolvedValue('switched-token');
-    toolkit.switchWorkspace.mockResolvedValue({
+    accountClient.getCachedAccessToken.mockResolvedValue('switched-token');
+    accountClient.switchWorkspace.mockResolvedValue({
       providerName: OAUTH_PROVIDER,
       ok: true,
       target: { kind: 'personal' },
@@ -1769,9 +1769,9 @@ describe('OAuthService', () => {
   it('returns a partial account identity at once and completes it in the background unless asked to wait', async () => {
     const partial = { userId: 'user_1' };
     const complete = { userId: 'user_1', workspaceType: 'business', businessId: 'biz_1' };
-    toolkit.getCachedIdentity.mockResolvedValue(partial);
+    accountClient.getCachedIdentity.mockResolvedValue(partial);
     let finish = (_identity: unknown): void => {};
-    toolkit.ensureIdentity.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    accountClient.ensureIdentity.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
     const setIdentity = ix.get(ITelemetryService).setIdentity as unknown as Mock;
     const svc = createService();
 
@@ -1780,9 +1780,9 @@ describe('OAuthService', () => {
     finish(complete);
     await vi.waitFor(() => expect(setIdentity).toHaveBeenCalledExactlyOnceWith(complete));
 
-    toolkit.ensureIdentity.mockResolvedValueOnce(complete);
+    accountClient.ensureIdentity.mockResolvedValueOnce(complete);
     await expect(svc.resolveIdentity(OAUTH_PROVIDER, true)).resolves.toBe(complete);
-    toolkit.ensureIdentity.mockRejectedValueOnce(new Error('offline'));
+    accountClient.ensureIdentity.mockRejectedValueOnce(new Error('offline'));
     await expect(svc.resolveIdentity(OAUTH_PROVIDER, true)).resolves.toBe(partial);
     expect(setIdentity).toHaveBeenCalledTimes(1);
   });
@@ -1870,7 +1870,7 @@ describe('OAuthService', () => {
   });
 
   it('reports a provider without a sign-in as a failed refresh', async () => {
-    toolkit.tokenProvider.mockReturnValue(undefined);
+    accountClient.tokenProvider.mockReturnValue(undefined);
 
     await expect(createService().refreshOAuthProviderModels()).resolves.toEqual({
       changed: [],
@@ -1884,7 +1884,7 @@ describe('OAuthService', () => {
     onTestFinished(() => {
       vi.useRealTimers();
     });
-    toolkit.login.mockImplementation((_provider, options) => {
+    accountClient.login.mockImplementation((_provider, options) => {
       options.onDeviceCode(deviceAuth);
       return new Promise(() => {});
     });
@@ -1904,11 +1904,11 @@ describe('OAuthService', () => {
   it('signs in a self-named provider with its own credential slot and no region address', async () => {
     const ownRef = { storage: 'file', key: 'oauth/team' } as const;
     providers = { team: { type: 'kimi', baseUrl: 'https://team.example.com', oauth: ownRef } };
-    toolkit.login.mockResolvedValue({ providerName: 'team', ok: true });
+    accountClient.login.mockResolvedValue({ providerName: 'team', ok: true });
 
     await expect(createService().startLogin('team')).resolves.toMatchObject({ provider: 'team', status: 'authenticated' });
 
-    expect(toolkit.login).toHaveBeenCalledExactlyOnceWith(
+    expect(accountClient.login).toHaveBeenCalledExactlyOnceWith(
       'team',
       expect.objectContaining({ oauthRef: ownRef, baseUrl: undefined, oauthHost: undefined }),
     );
@@ -1916,7 +1916,7 @@ describe('OAuthService', () => {
   });
 
   it('does not report an unreadable credential store as signed out', async () => {
-    toolkit.getCachedAccessToken.mockRejectedValue(new Error('credentials file is not readable'));
+    accountClient.getCachedAccessToken.mockRejectedValue(new Error('credentials file is not readable'));
 
     await expect(createService().status(OAUTH_PROVIDER)).rejects.toThrow('credentials file is not readable');
   });

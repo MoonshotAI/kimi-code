@@ -1,10 +1,10 @@
 import { LifecycleScope } from '#/app/scopes';
 import { Feature } from '#/features/feature';
 
-import { IAuthSummaryService, IOAuthService, IOAuthToolkit } from './auth';
+import { IAuthSummaryService, IOAuthService, IKimiAccount } from './auth';
 import { IAuthLegacyService } from './authLegacy';
 import { AuthLegacyService } from './authLegacyService';
-import { AuthSummaryService, OAuthService, OAuthToolkitService } from './authService';
+import { AuthSummaryService, OAuthService, KimiAccountService } from './authService';
 
 export class AuthFeature extends Feature {
   static override readonly name = 'auth';
@@ -12,7 +12,7 @@ export class AuthFeature extends Feature {
   constructor() {
     super();
     this.contributeService(LifecycleScope.App, IOAuthService, OAuthService);
-    this.contributeService(LifecycleScope.App, IOAuthToolkit, OAuthToolkitService);
+    this.contributeService(LifecycleScope.App, IKimiAccount, KimiAccountService);
     this.contributeService(LifecycleScope.App, IAuthSummaryService, AuthSummaryService);
     this.contributeService(LifecycleScope.App, IAuthLegacyService, AuthLegacyService);
   }

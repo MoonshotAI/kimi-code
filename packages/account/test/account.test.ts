@@ -12,7 +12,7 @@ import {
   BusinessMembershipRevokedError,
   isBusinessMembershipRevokedCode,
   KIMI_CODE_PROVIDER_NAME,
-  KimiOAuthToolkit,
+  KimiAccount,
   OAuthWorkspaceSwitchError,
   resolveKimiCodeOAuthKey,
   resolveKimiTokenStorageName,
@@ -164,47 +164,47 @@ describe('resolveKimiTokenStorageName', () => {
   });
 });
 
-describe('KimiOAuthToolkit', () => {
+describe('KimiAccount', () => {
   it('can be constructed without host identity', async () => {
     const storage = new MemoryTokenStorage();
     storage.tokens.set('kimi-code', token('access-1'));
-    const toolkit = new KimiOAuthToolkit({
-      homeDir: join('/tmp', 'kimi-oauth-toolkit-test'),
+    const client = new KimiAccount({
+      homeDir: join('/tmp', 'kimi-account-test'),
       storage,
       now: () => 100,
     });
 
-    await expect(toolkit.tokenProvider().getAccessToken()).resolves.toBe('access-1');
+    await expect(client.tokenProvider().getAccessToken()).resolves.toBe('access-1');
   });
 
   it('reports status and exposes a bearer token provider', async () => {
     const storage = new MemoryTokenStorage();
     storage.tokens.set('kimi-code', token('access-1'));
-    const toolkit = new KimiOAuthToolkit({
-      homeDir: join('/tmp', 'kimi-oauth-toolkit-test'),
+    const client = new KimiAccount({
+      homeDir: join('/tmp', 'kimi-account-test'),
       identity: TEST_IDENTITY,
       storage,
       now: () => 100,
     });
 
-    await expect(toolkit.status()).resolves.toEqual({
+    await expect(client.status()).resolves.toEqual({
       providers: [{ providerName: KIMI_CODE_PROVIDER_NAME, hasToken: true }],
     });
-    await expect(toolkit.tokenProvider().getAccessToken()).resolves.toBe('access-1');
+    await expect(client.tokenProvider().getAccessToken()).resolves.toBe('access-1');
   });
 
   it('resolves bearer token providers using the configured oauth key', async () => {
     const storage = new MemoryTokenStorage();
     storage.tokens.set('custom-kimi-code', token('custom-access'));
-    const toolkit = new KimiOAuthToolkit({
-      homeDir: join('/tmp', 'kimi-oauth-toolkit-test'),
+    const client = new KimiAccount({
+      homeDir: join('/tmp', 'kimi-account-test'),
       identity: TEST_IDENTITY,
       storage,
       now: () => 100,
     });
 
     await expect(
-      toolkit
+      client
         .tokenProvider(KIMI_CODE_PROVIDER_NAME, { key: 'oauth/custom-kimi-code' })
         .getAccessToken(),
     ).resolves.toBe('custom-access');
@@ -233,8 +233,8 @@ describe('KimiOAuthToolkit', () => {
       return account.fetch(input, init);
     });
     vi.stubGlobal('fetch', fetchImpl);
-    const toolkit = new KimiOAuthToolkit({
-      homeDir: join('/tmp', 'kimi-oauth-toolkit-test'),
+    const client = new KimiAccount({
+      homeDir: join('/tmp', 'kimi-account-test'),
       identity: TEST_IDENTITY,
       storage,
       now: () => 1_000,
@@ -246,7 +246,7 @@ describe('KimiOAuthToolkit', () => {
     });
 
     await expect(
-      toolkit
+      client
         .tokenProvider(KIMI_CODE_PROVIDER_NAME, { key: oauthKey, oauthHost })
         .getAccessToken(),
     ).resolves.toBe('rotated-dev-access');
@@ -271,8 +271,8 @@ describe('KimiOAuthToolkit', () => {
       return account.fetch(input, init);
     });
     vi.stubGlobal('fetch', fetchImpl);
-    const toolkit = new KimiOAuthToolkit({
-      homeDir: join('/tmp', 'kimi-oauth-toolkit-test'),
+    const client = new KimiAccount({
+      homeDir: join('/tmp', 'kimi-account-test'),
       identity: TEST_IDENTITY,
       storage,
       now: () => 1_000,
@@ -284,7 +284,7 @@ describe('KimiOAuthToolkit', () => {
     });
 
     await expect(
-      toolkit
+      client
         .tokenProvider(KIMI_CODE_PROVIDER_NAME, {
           key: 'oauth/custom-kimi-code',
           oauthHost: 'https://auth.one.test/',
@@ -292,7 +292,7 @@ describe('KimiOAuthToolkit', () => {
         .getAccessToken({ force: true }),
     ).resolves.toBe('rotated-1');
     await expect(
-      toolkit
+      client
         .tokenProvider(KIMI_CODE_PROVIDER_NAME, {
           key: 'oauth/custom-kimi-code',
           oauthHost: 'https://auth.two.test',
@@ -312,40 +312,40 @@ describe('KimiOAuthToolkit', () => {
       ...token('cached-access'),
       expiresAt: 1,
     });
-    const toolkit = new KimiOAuthToolkit({
-      homeDir: join('/tmp', 'kimi-oauth-toolkit-test'),
+    const client = new KimiAccount({
+      homeDir: join('/tmp', 'kimi-account-test'),
       identity: TEST_IDENTITY,
       storage,
       now: () => 10_000,
     });
 
-    await expect(toolkit.getCachedAccessToken()).resolves.toBe('cached-access');
+    await expect(client.getCachedAccessToken()).resolves.toBe('cached-access');
   });
 
   it('resolves cached access tokens using the configured oauth key', async () => {
     const storage = new MemoryTokenStorage();
     storage.tokens.set('custom-kimi-code', token('custom-cached-access'));
-    const toolkit = new KimiOAuthToolkit({
-      homeDir: join('/tmp', 'kimi-oauth-toolkit-test'),
+    const client = new KimiAccount({
+      homeDir: join('/tmp', 'kimi-account-test'),
       identity: TEST_IDENTITY,
       storage,
       now: () => 100,
     });
 
     await expect(
-      toolkit.getCachedAccessToken(KIMI_CODE_PROVIDER_NAME, { key: 'oauth/custom-kimi-code' }),
+      client.getCachedAccessToken(KIMI_CODE_PROVIDER_NAME, { key: 'oauth/custom-kimi-code' }),
     ).resolves.toBe('custom-cached-access');
   });
 
   it('returns undefined when no cached access token exists', async () => {
-    const toolkit = new KimiOAuthToolkit({
-      homeDir: join('/tmp', 'kimi-oauth-toolkit-test'),
+    const client = new KimiAccount({
+      homeDir: join('/tmp', 'kimi-account-test'),
       identity: TEST_IDENTITY,
       storage: new MemoryTokenStorage(),
       now: () => 100,
     });
 
-    await expect(toolkit.getCachedAccessToken()).resolves.toBeUndefined();
+    await expect(client.getCachedAccessToken()).resolves.toBeUndefined();
   });
 
   it('derives user_id from the access token and caches business_id by that workspace-scoped id', async () => {
@@ -380,46 +380,46 @@ describe('KimiOAuthToolkit', () => {
       return account.fetch(input, init);
     });
     vi.stubGlobal('fetch', fetchImpl);
-    const createToolkit = (): KimiOAuthToolkit =>
-      new KimiOAuthToolkit({
+    const createClient = (): KimiAccount =>
+      new KimiAccount({
         homeDir,
         identity: TEST_IDENTITY,
         storage,
         fetchImpl,
         now: () => now,
       });
-    const toolkit = createToolkit();
+    const client = createClient();
 
     try {
-      await expect(toolkit.getCachedIdentity()).resolves.toEqual({
+      await expect(client.getCachedIdentity()).resolves.toEqual({
         userId: 'u_biz_1',
         businessId: undefined,
       });
-      await expect(toolkit.ensureIdentity()).resolves.toEqual({
+      await expect(client.ensureIdentity()).resolves.toEqual({
         userId: 'u_biz_1',
         businessId: 'biz_1',
       });
-      await expect(createToolkit().getCachedIdentity()).resolves.toEqual({
+      await expect(createClient().getCachedIdentity()).resolves.toEqual({
         userId: 'u_biz_1',
         businessId: 'biz_1',
       });
 
       now = 20_000;
-      await toolkit.ensureFresh();
-      await expect(toolkit.ensureIdentity()).resolves.toEqual({
+      await client.ensureFresh();
+      await expect(client.ensureIdentity()).resolves.toEqual({
         userId: 'u_biz_1',
         businessId: 'biz_1',
       });
       expect(workspaceLookups).toBe(1);
 
-      await toolkit.switchWorkspace({ kind: 'personal' });
-      await expect(toolkit.getCachedIdentity()).resolves.toEqual({
+      await client.switchWorkspace({ kind: 'personal' });
+      await expect(client.getCachedIdentity()).resolves.toEqual({
         userId: 'u_personal',
         businessId: '',
       });
-      await toolkit.switchWorkspace({ kind: 'business', businessId: 'biz_2' });
+      await client.switchWorkspace({ kind: 'business', businessId: 'biz_2' });
       const lookupsAfterSwitch = workspaceLookups;
-      await expect(toolkit.ensureIdentity()).resolves.toEqual({
+      await expect(client.ensureIdentity()).resolves.toEqual({
         userId: 'u_biz_2',
         businessId: 'biz_2',
       });
@@ -437,33 +437,33 @@ describe('KimiOAuthToolkit', () => {
     account.accountReply('workspaces', { status: 500, text: 'boom' });
     account.accountReply('workspaces', { status: 200, body: workspaces('none') });
     account.accountReply('workspaces', { status: 200, body: workspaces('business') });
-    const toolkit = new KimiOAuthToolkit({
+    const client = new KimiAccount({
       homeDir,
       identity: TEST_IDENTITY,
       storage,
       fetchImpl: account.fetch,
     });
 
-    await expect(toolkit.ensureIdentity()).resolves.toEqual({ userId: 'u_1', businessId: undefined });
-    await expect(toolkit.ensureIdentity()).resolves.toEqual({ userId: 'u_1', businessId: undefined });
+    await expect(client.ensureIdentity()).resolves.toEqual({ userId: 'u_1', businessId: undefined });
+    await expect(client.ensureIdentity()).resolves.toEqual({ userId: 'u_1', businessId: undefined });
     expect(account.requests('workspaces')).toHaveLength(1);
 
     storage.tokens.set('kimi-code', token(jwt({ user_id: 'u_2' })));
-    await expect(toolkit.ensureIdentity()).resolves.toEqual({ userId: 'u_2', businessId: undefined });
+    await expect(client.ensureIdentity()).resolves.toEqual({ userId: 'u_2', businessId: undefined });
 
     storage.tokens.set('kimi-code', token(jwt({ user_id: 'u_3' })));
     const gate = account.holdNext('workspaces');
-    const lookup = toolkit.ensureIdentity();
+    const lookup = client.ensureIdentity();
     await gate.reached();
     expect(account.requests('workspaces')).toHaveLength(3);
-    await toolkit.logout();
+    await client.logout();
     gate.release();
     await expect(lookup).resolves.toBeNull();
     storage.tokens.set('kimi-code', token(jwt({ user_id: 'u_3' })));
-    await expect(toolkit.getCachedIdentity()).resolves.toEqual({ userId: 'u_3', businessId: 'biz_1' });
+    await expect(client.getCachedIdentity()).resolves.toEqual({ userId: 'u_3', businessId: 'biz_1' });
 
     storage.tokens.set('kimi-code', token('opaque-access-token'));
-    await expect(toolkit.ensureIdentity()).resolves.toEqual({});
+    await expect(client.ensureIdentity()).resolves.toEqual({});
     expect(account.requests('workspaces')).toHaveLength(3);
   });
 
@@ -488,8 +488,8 @@ describe('KimiOAuthToolkit', () => {
     });
     const fetchImpl = deviceLogin(account);
     vi.stubGlobal('fetch', fetchImpl);
-    const toolkit = new KimiOAuthToolkit({
-      homeDir: join('/tmp', 'kimi-oauth-toolkit-test'),
+    const client = new KimiAccount({
+      homeDir: join('/tmp', 'kimi-account-test'),
       identity: TEST_IDENTITY,
       storage,
       now: () => 100,
@@ -500,7 +500,7 @@ describe('KimiOAuthToolkit', () => {
       },
     });
 
-    await expect(toolkit.login(undefined, { onDeviceCode })).resolves.toMatchObject({
+    await expect(client.login(undefined, { onDeviceCode })).resolves.toMatchObject({
       providerName: KIMI_CODE_PROVIDER_NAME,
       ok: true,
     });
@@ -535,14 +535,14 @@ describe('KimiOAuthToolkit', () => {
     });
     const fetchImpl = account.fetch;
     vi.stubGlobal('fetch', fetchImpl);
-    const toolkit = new KimiOAuthToolkit({
-      homeDir: join('/tmp', 'kimi-oauth-toolkit-test'),
+    const client = new KimiAccount({
+      homeDir: join('/tmp', 'kimi-account-test'),
       identity: TEST_IDENTITY,
       storage,
       now: () => 100,
     });
 
-    await expect(toolkit.getManagedUsage()).resolves.toMatchObject({
+    await expect(client.getManagedUsage()).resolves.toMatchObject({
       kind: 'ok',
       quota: {
         usages: {
@@ -576,14 +576,14 @@ describe('KimiOAuthToolkit', () => {
     });
     const fetchImpl = account.fetch;
     vi.stubGlobal('fetch', fetchImpl);
-    const toolkit = new KimiOAuthToolkit({
-      homeDir: join('/tmp', 'kimi-oauth-toolkit-test'),
+    const client = new KimiAccount({
+      homeDir: join('/tmp', 'kimi-account-test'),
       identity: TEST_IDENTITY,
       storage,
       now: () => 100,
     });
 
-    await expect(toolkit.getManagedUsage()).resolves.toMatchObject({
+    await expect(client.getManagedUsage()).resolves.toMatchObject({
       kind: 'ok',
       quota: {
         usages: {
@@ -615,14 +615,14 @@ describe('KimiOAuthToolkit', () => {
     });
     const fetchImpl = account.fetch;
     vi.stubGlobal('fetch', fetchImpl);
-    const toolkit = new KimiOAuthToolkit({
-      homeDir: join('/tmp', 'kimi-oauth-toolkit-test'),
+    const client = new KimiAccount({
+      homeDir: join('/tmp', 'kimi-account-test'),
       identity: TEST_IDENTITY,
       storage,
       now: () => 100,
     });
 
-    await expect(toolkit.getManagedUserInfo()).resolves.toMatchObject({
+    await expect(client.getManagedUserInfo()).resolves.toMatchObject({
       kind: 'ok',
       userInfo: {
         userId: 'u_123',
@@ -646,14 +646,14 @@ describe('KimiOAuthToolkit', () => {
     account.accountReply('user-info', { status: 401, text: '' });
     const fetchImpl = account.fetch;
     vi.stubGlobal('fetch', fetchImpl);
-    const toolkit = new KimiOAuthToolkit({
-      homeDir: join('/tmp', 'kimi-oauth-toolkit-test'),
+    const client = new KimiAccount({
+      homeDir: join('/tmp', 'kimi-account-test'),
       identity: TEST_IDENTITY,
       storage,
       now: () => 100,
     });
 
-    await expect(toolkit.getManagedUserInfo()).resolves.toEqual({
+    await expect(client.getManagedUserInfo()).resolves.toEqual({
       kind: 'error',
       status: 401,
       message: 'Authorization failed. Please check your API key (try /login).',
@@ -715,8 +715,8 @@ describe('KimiOAuthToolkit', () => {
       return account.fetch(input, init);
     });
 
-    const toolkit = new KimiOAuthToolkit({
-      homeDir: join('/tmp', 'kimi-oauth-toolkit-test'),
+    const client = new KimiAccount({
+      homeDir: join('/tmp', 'kimi-account-test'),
       identity: TEST_IDENTITY,
       storage,
       fetchImpl,
@@ -724,7 +724,7 @@ describe('KimiOAuthToolkit', () => {
     });
 
     await expect(
-      toolkit.listWorkspaces(undefined, {
+      client.listWorkspaces(undefined, {
         baseUrl: customBaseUrl,
         oauthHost: customOauthHost,
       }),
@@ -734,7 +734,7 @@ describe('KimiOAuthToolkit', () => {
     });
 
     await expect(
-      toolkit.getAccountProfile(undefined, {
+      client.getAccountProfile(undefined, {
         baseUrl: customBaseUrl,
         oauthHost: customOauthHost,
       }),
@@ -774,15 +774,15 @@ describe('KimiOAuthToolkit', () => {
     const fetchImpl = account.fetch;
     vi.stubGlobal('fetch', fetchImpl);
 
-    const toolkit = new KimiOAuthToolkit({
-      homeDir: join('/tmp', 'kimi-oauth-toolkit-test'),
+    const client = new KimiAccount({
+      homeDir: join('/tmp', 'kimi-account-test'),
       identity: TEST_IDENTITY,
       storage,
       fetchImpl,
       now: () => 100,
     });
 
-    const caught = await toolkit
+    const caught = await client
       .switchWorkspace({ kind: 'business', businessId: 'biz-b' })
       .catch((error: unknown) => error);
 
@@ -819,15 +819,15 @@ describe('KimiOAuthToolkit', () => {
       const fetchImpl = account.fetch;
       vi.stubGlobal('fetch', fetchImpl);
 
-      const toolkit = new KimiOAuthToolkit({
-        homeDir: join('/tmp', 'kimi-oauth-toolkit-test'),
+      const client = new KimiAccount({
+        homeDir: join('/tmp', 'kimi-account-test'),
         identity: TEST_IDENTITY,
         storage,
         fetchImpl,
         now: () => 100,
       });
 
-      const caught = await toolkit
+      const caught = await client
         .switchWorkspace(target)
         .catch((error: unknown) => error);
 
@@ -865,15 +865,15 @@ describe('KimiOAuthToolkit', () => {
     const fetchImpl = account.fetch;
     vi.stubGlobal('fetch', fetchImpl);
 
-    const toolkit = new KimiOAuthToolkit({
-      homeDir: join('/tmp', 'kimi-oauth-toolkit-test'),
+    const client = new KimiAccount({
+      homeDir: join('/tmp', 'kimi-account-test'),
       identity: TEST_IDENTITY,
       storage,
       fetchImpl,
       now: () => 100,
     });
 
-    const caught = await toolkit
+    const caught = await client
       .switchWorkspace({ kind: 'business', businessId: 'biz-b' })
       .catch((error: unknown) => error);
 
@@ -914,15 +914,15 @@ describe('KimiOAuthToolkit', () => {
     const fetchImpl = account.fetch;
     vi.stubGlobal('fetch', fetchImpl);
 
-    const toolkit = new KimiOAuthToolkit({
-      homeDir: join('/tmp', 'kimi-oauth-toolkit-test'),
+    const client = new KimiAccount({
+      homeDir: join('/tmp', 'kimi-account-test'),
       identity: TEST_IDENTITY,
       storage,
       fetchImpl,
       now: () => 100,
     });
 
-    const caught = await toolkit
+    const caught = await client
       .switchWorkspace({ kind: 'business', businessId: 'biz-b' })
       .catch((error: unknown) => error);
 
@@ -955,15 +955,15 @@ describe('KimiOAuthToolkit', () => {
     const fetchImpl = account.fetch;
     vi.stubGlobal('fetch', fetchImpl);
 
-    const toolkit = new KimiOAuthToolkit({
-      homeDir: join('/tmp', 'kimi-oauth-toolkit-test'),
+    const client = new KimiAccount({
+      homeDir: join('/tmp', 'kimi-account-test'),
       identity: TEST_IDENTITY,
       storage,
       fetchImpl,
       now: () => 100,
     });
 
-    const caught = await toolkit
+    const caught = await client
       .switchWorkspace({ kind: 'personal' })
       .catch((error: unknown) => error);
 
@@ -992,15 +992,15 @@ describe('KimiOAuthToolkit', () => {
       const fetchImpl = account.fetch;
       vi.stubGlobal('fetch', fetchImpl);
 
-      const toolkit = new KimiOAuthToolkit({
-        homeDir: join('/tmp', 'kimi-oauth-toolkit-test'),
+      const client = new KimiAccount({
+        homeDir: join('/tmp', 'kimi-account-test'),
         identity: TEST_IDENTITY,
         storage,
         fetchImpl,
         now: () => 100,
       });
 
-      const caught = await toolkit
+      const caught = await client
         .switchWorkspace({ kind: 'business', businessId: 'biz-b' })
         .catch((error: unknown) => error);
 
@@ -1040,15 +1040,15 @@ describe('KimiOAuthToolkit', () => {
     const fetchImpl = account.fetch;
     vi.stubGlobal('fetch', fetchImpl);
 
-    const toolkit = new KimiOAuthToolkit({
-      homeDir: join('/tmp', 'kimi-oauth-toolkit-test'),
+    const client = new KimiAccount({
+      homeDir: join('/tmp', 'kimi-account-test'),
       identity: TEST_IDENTITY,
       storage,
       fetchImpl,
       now: () => 1_000,
     });
 
-    const caught = await toolkit
+    const caught = await client
       .switchWorkspace({ kind: 'business', businessId: 'biz-b' })
       .catch((error: unknown) => error);
 
@@ -1065,7 +1065,7 @@ describe('KimiOAuthToolkit', () => {
     expect(workspaceAuthHeaders).toEqual(['Bearer expired-business-a-access']);
     expect(saveSpy).not.toHaveBeenCalled();
     await expect(storage.load('kimi-code')).resolves.toEqual(expiredToken);
-    await expect(toolkit.status()).resolves.toEqual({
+    await expect(client.status()).resolves.toEqual({
       providers: [{ providerName: KIMI_CODE_PROVIDER_NAME, hasToken: true }],
     });
   });
@@ -1078,15 +1078,15 @@ describe('KimiOAuthToolkit', () => {
     const fetchImpl = account.fetch;
     vi.stubGlobal('fetch', fetchImpl);
 
-    const toolkit = new KimiOAuthToolkit({
-      homeDir: join('/tmp', 'kimi-oauth-toolkit-test'),
+    const client = new KimiAccount({
+      homeDir: join('/tmp', 'kimi-account-test'),
       identity: TEST_IDENTITY,
       storage,
       fetchImpl,
       now: () => 100,
     });
 
-    const caught = await toolkit
+    const caught = await client
       .switchWorkspace({ kind: 'business', businessId: 'biz-b' })
       .catch((error: unknown) => error);
 
@@ -1121,15 +1121,15 @@ describe('KimiOAuthToolkit', () => {
       const fetchImpl = account.fetch;
       vi.stubGlobal('fetch', fetchImpl);
 
-      const toolkit = new KimiOAuthToolkit({
-        homeDir: join('/tmp', 'kimi-oauth-toolkit-test'),
+      const client = new KimiAccount({
+        homeDir: join('/tmp', 'kimi-account-test'),
         identity: TEST_IDENTITY,
         storage,
         fetchImpl,
         now: () => 100,
       });
 
-      const caught = await toolkit
+      const caught = await client
         .switchWorkspace(target)
         .catch((error: unknown) => error);
 
@@ -1142,7 +1142,7 @@ describe('KimiOAuthToolkit', () => {
   );
 });
 
-describe('KimiOAuthToolkit quota requests', () => {
+describe('KimiAccount quota requests', () => {
   it('asks the configured address for the quota of the signed-in account', async () => {
     const storage = new MemoryTokenStorage();
     storage.tokens.set('kimi-code', token('access-1'));
@@ -1151,7 +1151,7 @@ describe('KimiOAuthToolkit quota requests', () => {
       status: 200,
       body: { goods_version: 1, usages: { limit_5h: { used_ratio: 0.25, reset_time: '2026-12-22T18:00:00Z' } } },
     });
-    const toolkit = new KimiOAuthToolkit({
+    const client = new KimiAccount({
       homeDir: tempHome(),
       identity: TEST_IDENTITY,
       storage,
@@ -1160,7 +1160,7 @@ describe('KimiOAuthToolkit quota requests', () => {
     });
 
     await expect(
-      toolkit.getManagedUsage(undefined, {
+      client.getManagedUsage(undefined, {
         baseUrl: `${account.origin}/team/coding/v1/`,
         oauthRef: { key: 'oauth/kimi-code' },
       }),
@@ -1172,13 +1172,13 @@ describe('KimiOAuthToolkit quota requests', () => {
   });
 
   it.each([
-    { action: 'lists quota reset cards', run: (toolkit: KimiOAuthToolkit) => toolkit.listQuotaResetCards() },
-    { action: 'checks a quota reset card', run: (toolkit: KimiOAuthToolkit) => toolkit.getQuotaResetCardEligibility('card_1') },
-    { action: 'uses a quota reset card', run: (toolkit: KimiOAuthToolkit) => toolkit.useQuotaResetCard('card_1') },
+    { action: 'lists quota reset cards', run: (client: KimiAccount) => client.listQuotaResetCards() },
+    { action: 'checks a quota reset card', run: (client: KimiAccount) => client.getQuotaResetCardEligibility('card_1') },
+    { action: 'uses a quota reset card', run: (client: KimiAccount) => client.useQuotaResetCard('card_1') },
   ])('answers with an error and sends nothing when a signed-out user $action', async ({ run }) => {
     const account = accountForTest();
     vi.stubGlobal('fetch', account.fetch);
-    const toolkit = new KimiOAuthToolkit({
+    const client = new KimiAccount({
       homeDir: tempHome(),
       identity: TEST_IDENTITY,
       storage: new MemoryTokenStorage(),
@@ -1186,7 +1186,7 @@ describe('KimiOAuthToolkit quota requests', () => {
       fetchImpl: account.fetch,
     });
 
-    await expect(run(toolkit)).resolves.toEqual({
+    await expect(run(client)).resolves.toEqual({
       kind: 'error',
       status: 401,
       message: expect.stringMatching(/^No token for .*Run \/login to authenticate\.$/),
