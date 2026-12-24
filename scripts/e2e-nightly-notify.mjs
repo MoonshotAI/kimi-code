@@ -8,7 +8,7 @@ import { partialEvidence, sourceOf } from './test-infra/shard-progress.mjs';
 import { journeyCatalog, previousCatalog, withHistoricalCatalog } from './test-infra/journey-history.mjs';
 import { kindOf, readCaseCatalog } from './e2e-catalog.mjs';
 import { COVERAGE_NIGHTS, loadRunMap } from './e2e-feature-coverage.mjs';
-import { commitsBetween, newestMainArtifactRun, ranSelfTests, recentRuns } from './main-history.mjs';
+import { commitsBetween, isNightlyRun, newestMainArtifactRun, ranSelfTests, recentRuns } from './main-history.mjs';
 import { crossNight, downloadHistory, EARLIER_NIGHTS, ghDownload, markText, MOST_NIGHTS, nightIndex, nightRecord, resultPart, validCase } from './nightly-history.mjs';
 import { PERF_JOB, readMetricDocuments, REPEAT_JOB, scorecard, scorecardMarkdown } from './nightly-scorecard.mjs';
 
@@ -48,6 +48,9 @@ const SELF_TEST_ACTION = /^(\w+) (?:positive|negative): /;
 const SHARD = /, \d+\/\d+\)$/;
 const PULL_REQUEST = /^(.*?)\s*\(#(\d+)\)$/;
 
+const NEVER_AT_NIGHT = /^(?:Check PR E2E execution|Windows .+ after Linux) \(/;
+const DAYTIME_JOB = /^(?:Build|TUI|ACP|Desktop|Web)(?:\s|\()/;
+
 function settled(conclusion) {
   return conclusion === 'success' || conclusion === 'skipped';
 }
@@ -59,7 +62,7 @@ function brokenStep(job) {
 export function jobReport(jobs) {
   const finished = jobs.filter(job => job.status === 'completed');
   const broken = finished.filter(job => !settled(job.conclusion)).map(job => ({ name: job.name, conclusion: job.conclusion, step: brokenStep(job) }));
-  return { broken, skipped: finished.filter(job => job.conclusion === 'skipped').length };
+  return { broken, skipped: finished.filter(job => job.conclusion === 'skipped' && !NEVER_AT_NIGHT.test(job.name)).length };
 }
 
 export function readResults(dir) {
@@ -427,7 +430,7 @@ function passedIn(candidate, jobs, scenarioOnly) {
 async function basesFor(github, run, names, scenarioOnly) {
   const window = { workflow: run.workflow_id, currentRunId: run.id, createdBefore: run.created_at };
   const pushes = await github.recentRuns({ ...window, event: 'push', status: 'success', most: MOST_PUSHES });
-  const nights = await github.recentRuns({ ...window, event: 'schedule', most: MOST_NIGHTS });
+  const nights = await github.recentRuns({ ...window, event: 'schedule', most: MOST_NIGHTS, match: isNightlyRun });
   const bases = new Map();
   for (const candidate of [...pushes, ...nights].toSorted((a, b) => b.createdAt.localeCompare(a.createdAt))) {
     const pending = names.filter(name => !bases.has(name));
@@ -479,6 +482,43 @@ export async function interruptedShards({ jobs, github, catalog, run }) {
   }));
 }
 
+export function daytimeFailureCard({ run, jobs, results, resultsDownloadFailed = false }) {
+  const broken = jobs.filter(job => DAYTIME_JOB.test(job.name) && job.status === 'completed' && !settled(job.conclusion));
+  const readable = results.filter(result => result.unreadable === undefined && result.platform === 'linux');
+  const groups = new Map();
+  const add = (place, line) => groups.set(place, [...(groups.get(place) ?? []), line]);
+  for (const result of readable) {
+    for (const failure of result.failures) {
+      add(placeOf(result, failure.project), `· ${failure.title}${CASE_STATUSES[failure.status] ?? ''}${failure.note ? `：${shortened(failure.note)}` : ''}`);
+    }
+  }
+  const errors = readable.flatMap(result => result.errors.map(error => `· 用例以外的错误：${shortened(error)}`));
+  const failedCount = readable.reduce((sum, result) => sum + result.failures.length, 0);
+  if (broken.length === 0 && failedCount === 0 && errors.length === 0) return undefined;
+  const elements = [plain([`main@${run.head_sha.slice(0, 9)} · 白天定时 E2E（仅 Linux 用户场景）`])];
+  if (broken.length > 0) elements.push(heading(`没通过的作业（${broken.length} 个）`), plain(broken.map(jobLine)));
+  if (groups.size > 0 || errors.length > 0) {
+    elements.push(heading(failedCount > 0 ? `没通过的用例（${failedCount} 条）` : '用例以外的错误'));
+    elements.push(plain([...caseLines(groups, '运行页的摘要'), ...errors]));
+  }
+  if (resultsDownloadFailed) elements.push(plain(['部分结果文件没读到，完整的失败列表见运行页和作业日志']));
+  elements.push({ tag: 'hr' }, { tag: 'action', actions: [button('查看这次运行', run.html_url, 'primary')] });
+  return {
+    config: { wide_screen_mode: true },
+    header: { template: 'red', title: { tag: 'plain_text', content: `白天定时 E2E 没通过 · ${beijingDate(run.run_started_at ?? run.created_at)}` } },
+    elements,
+  };
+}
+
+export async function notifyDaytime({ runId, resultsDir, resultsDownloadFailed = false, github, post }) {
+  const run = await github.run(runId);
+  const jobs = await github.jobs(runId, run.run_attempt);
+  const card = daytimeFailureCard({ run, jobs, results: readResults(resultsDir), resultsDownloadFailed });
+  if (card === undefined) return 'passed';
+  await post(card);
+  return 'posted';
+}
+
 export async function notify({ runId, runUrl, resultsDir, resultsDownloadFailed = false, triage, rehearsal = false, github, post, loadHistory = async () => ({ history: [], problems: [] }), metrics = { documents: [], problems: [] }, featureMap, mapForRun, catalog, write = () => {} }) {
   let card;
   try {
@@ -517,6 +557,7 @@ async function main() {
       'metrics-dir': { type: 'string' },
       'metrics-download-failed': { type: 'boolean', default: false },
       'case-catalog': { type: 'string' },
+      daytime: { type: 'boolean', default: false },
       'record-out': { type: 'string' },
       'scorecard-out': { type: 'string' },
     },
@@ -529,11 +570,13 @@ async function main() {
     GH_TOKEN: process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN,
     ...(dryRun
       ? {}
-      : {
-          FEISHU_E2E_WEBHOOK: process.env.FEISHU_E2E_WEBHOOK,
-          FEISHU_E2E_SECRET: process.env.FEISHU_E2E_SECRET,
-          FEISHU_E2E_TRIAGE_USER: process.env.FEISHU_E2E_TRIAGE_USER,
-        }),
+      : values.daytime
+        ? { FEISHU_E2E_WEBHOOK: process.env.FEISHU_E2E_WEBHOOK, FEISHU_E2E_SECRET: process.env.FEISHU_E2E_SECRET }
+        : {
+            FEISHU_E2E_WEBHOOK: process.env.FEISHU_E2E_WEBHOOK,
+            FEISHU_E2E_SECRET: process.env.FEISHU_E2E_SECRET,
+            FEISHU_E2E_TRIAGE_USER: process.env.FEISHU_E2E_TRIAGE_USER,
+          }),
   };
   const missing = Object.entries(settings)
     .filter(([, value]) => value === undefined || value === '')
@@ -547,9 +590,15 @@ async function main() {
   const post = dryRun
     ? async card => console.log(JSON.stringify(card, null, 2))
     : card => send({ webhook: settings.FEISHU_E2E_WEBHOOK, secret: settings.FEISHU_E2E_SECRET, card });
+  const resultsDownloadFailed = values['results-download-failed'];
+  if (values.daytime) {
+    const outcome = await notifyDaytime({ runId: settings.GITHUB_RUN_ID, resultsDir: settings['--results-dir'], resultsDownloadFailed, github, post });
+    if (outcome === 'passed') console.log(`Every Linux job of daytime run ${settings.GITHUB_RUN_ID} passed; nothing was sent to Feishu.`);
+    else console.log(dryRun ? 'Printed the daytime Feishu card above instead of sending it (--dry-run).' : 'Posted daytime E2E failures to Feishu.');
+    return;
+  }
   const runUrl = `${process.env.GITHUB_SERVER_URL ?? 'https://github.com'}/${settings.GITHUB_REPOSITORY}/actions/runs/${settings.GITHUB_RUN_ID}`;
   const rehearsal = values.rehearsal;
-  const resultsDownloadFailed = values['results-download-failed'];
   const historyDir = values['history-dir'];
   const loadHistory = async run => {
     if (historyDir === undefined) return { history: [], problems: [] };

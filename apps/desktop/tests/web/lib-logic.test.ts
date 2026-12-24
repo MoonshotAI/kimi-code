@@ -3,22 +3,22 @@ import {
   collectFilePathAliases,
   findFilePathLinks,
   parseFilePathLinkCandidate,
-} from '@moonshot-ai/app-markdown/lib/filePathLinks';
-import { parseDiff } from '@moonshot-ai/app-core/client';
-import { buildDiffLines, buildWholeFileDiffLines, buildVerbatimDiffLines, splitLines } from '@moonshot-ai/app-core/client';
-import { buildEditDiffLines, buildWriteContent, toolFilePath } from '@moonshot-ai/app-core/client';
-import { parseReadOutput } from '@moonshot-ai/app-core/lib';
-import { codeLanguageFromPath } from '@moonshot-ai/app-core/lib';
-import { createCoalescedAsyncRunner } from '@moonshot-ai/app-core/lib';
-import { normalizeToolName, toolSummary } from '@moonshot-ai/app-components';
-import { collapsePrompt } from '@moonshot-ai/app-core/lib';
+} from '../../src/renderer/markdown/lib/filePathLinks';
+import { parseDiff } from '../../src/renderer/core/client';
+import { buildDiffLines, buildWholeFileDiffLines, buildVerbatimDiffLines, splitLines } from '../../src/renderer/core/client';
+import { buildEditDiffLines, buildWriteContent, toolFilePath } from '../../src/renderer/core/client';
+import { parseReadOutput } from '../../src/renderer/core/lib';
+import { codeLanguageFromPath } from '../../src/renderer/core/lib';
+import { createCoalescedAsyncRunner } from '../../src/renderer/core/lib';
+import { normalizeToolName, toolSummary } from '../../src/renderer/features';
+import { collapsePrompt } from '../../src/renderer/core/lib';
 import {
   currentValidatedWorkspacePath,
   isWorkspacePathInput,
   joinWorkspacePathCandidate,
   parseWorkspacePathInput,
-} from '@moonshot-ai/app-core/lib';
-import { normalizeRelativePath, pathRelativeTo } from '@moonshot-ai/app-core/lib';
+} from '../../src/renderer/core/lib';
+import { normalizeRelativePath, pathRelativeTo } from '../../src/renderer/core/lib';
 import {
   commitLevel,
   defaultThinkingLevelFor,
@@ -28,16 +28,16 @@ import {
   segmentsFor,
   thinkingLevelFromConfig,
   thinkingLevelToConfig,
-} from '@moonshot-ai/app-core/lib';
+} from '../../src/renderer/core/lib';
 import type { AppModel } from '../../src/renderer/api/types';
-import { resolveToolRenderer } from '@moonshot-ai/app-components';
-import { AgentTool } from '@moonshot-ai/app-components';
-import { BashTool } from '@moonshot-ai/app-components';
-import { CronTool } from '@moonshot-ai/app-components';
-import { EditTool } from '@moonshot-ai/app-components';
-import { GenericTool } from '@moonshot-ai/app-components';
-import { ReadTool } from '@moonshot-ai/app-components';
-import { SelectToolsTool } from '@moonshot-ai/app-components';
+import { resolveToolRenderer } from '../../src/renderer/features';
+import { AgentTool } from '../../src/renderer/features';
+import { BashTool } from '../../src/renderer/features';
+import { CronTool } from '../../src/renderer/features';
+import { EditTool } from '../../src/renderer/features';
+import { GenericTool } from '../../src/renderer/features';
+import { ReadTool } from '../../src/renderer/features';
+import { SelectToolsTool } from '../../src/renderer/features';
 import type { ToolCall } from '../../src/renderer/types';
 import {
   clearTrace,
@@ -51,7 +51,7 @@ import {
   traceRestRequest,
   traceToJsonl,
   traceWsIn,
-} from '@moonshot-ai/app-client/trace';
+} from '../../src/renderer/client/lib/trace';
 
 describe('bounded Web trace', () => {
   beforeEach(() => {
@@ -218,6 +218,7 @@ describe('workspace path input', () => {
   it('recognizes the supported absolute path forms', () => {
     expect(isWorkspacePathInput('/tmp/project')).toBe(true);
     expect(isWorkspacePathInput('~/project')).toBe(true);
+    expect(isWorkspacePathInput('~\\project')).toBe(true);
     expect(isWorkspacePathInput('C:\\project')).toBe(true);
     expect(isWorkspacePathInput('C:/project')).toBe(true);
     expect(isWorkspacePathInput('\\\\server\\share')).toBe(true);
@@ -230,6 +231,11 @@ describe('workspace path input', () => {
     expect(parseWorkspacePathInput('///tmp//project/', '').target).toBe('/tmp/project');
     expect(parseWorkspacePathInput('/tmp/project\\', '').target).toBe('/tmp/project\\');
     expect(parseWorkspacePathInput('~/project', '/home/alice').target).toBe('/home/alice/project');
+    expect(parseWorkspacePathInput('~\\project', 'C:\\Users\\alice')).toMatchObject({
+      target: 'C:\\Users\\alice\\project',
+      parent: 'C:\\Users\\alice',
+      base: 'project',
+    });
   });
 
   it('preserves Windows root separators in parent paths', () => {

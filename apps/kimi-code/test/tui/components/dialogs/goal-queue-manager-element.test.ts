@@ -1,8 +1,14 @@
-import { DOM_ELEMENT } from '@moonshot-ai/pi-tui/dom';
+import { Text, TuiDomScreen } from '@moonshot-ai/pi-tui';
+import { DOM_ELEMENT, TextArea } from '@moonshot-ai/pi-tui/dom';
 import chalk from 'chalk';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { GoalQueueManagerComponent, type GoalQueueManagerAction } from '#/tui/components/dialogs/goal-queue-manager';
+import {
+  GoalQueueEditDialogComponent,
+  GoalQueueManagerComponent,
+  type GoalQueueEditResult,
+  type GoalQueueManagerAction,
+} from '#/tui/components/dialogs/goal-queue-manager';
 import type { GoalQueueSnapshot, UpcomingGoal } from '#/tui/goal-queue-store';
 import { currentTheme } from '#/tui/theme';
 import { darkColors, lightColors } from '#/tui/theme/colors';
@@ -17,7 +23,9 @@ import {
   key,
   pastClickGuard,
   pointer,
+  settle,
   showOnDomHost,
+  type Screen,
   type Step,
 } from '../../../helpers/element-parity';
 
@@ -162,7 +170,7 @@ describe('GoalQueueManagerComponent on the new host', () => {
     });
   });
 
-  it('cuts a long goal and the hint at the same columns as the lines did', async () => {
+  it('cuts a long goal at the same column as the lines did', async () => {
     expect(DOM_ELEMENT in manager(GOALS, vi.fn()), 'drawn as elements').toBe(true);
     for (const width of [40, 72]) {
       const shown = await Promise.all(
@@ -170,7 +178,11 @@ describe('GoalQueueManagerComponent on the new host', () => {
           const panel = manager(GOALS, vi.fn());
           const screen = await showOnDomHost(asElements ? panel : asLines(panel), { width });
           try {
-            const rows = (): string[] => screen.vt.getViewport().map((row) => row.trimEnd());
+            const rows = (): string[] =>
+              screen.vt
+                .getViewport()
+                .filter((row) => /\d\. /.test(row))
+                .map((row) => row.trimEnd());
             const still = rows();
             for (const step of [key(DOWN), key(DOWN), key(' ')]) step(screen);
             await screen.vt.waitForRender();
@@ -201,5 +213,183 @@ describe('GoalQueueManagerComponent on the new host', () => {
     } finally {
       screen.state.ui.stop();
     }
+  });
+});
+
+async function withGoalEditor(
+  results: GoalQueueEditResult[],
+  run: (editor: {
+    readonly screen: Screen;
+    readonly dialog: GoalQueueEditDialogComponent;
+    readonly area: TextArea;
+  }) => Promise<void>,
+  objective = '',
+): Promise<void> {
+  const dialog = new GoalQueueEditDialogComponent({
+    goal: goal('g-edit', objective),
+    onDone: (res) => results.push(res),
+  });
+  expect(DOM_ELEMENT in dialog).toBe(true);
+  const screen = await showOnDomHost(dialog, { width: 72, height: 26 });
+  try {
+    screen.state.ui.setShowHardwareCursor(true);
+    screen.state.ui.requestRender(true);
+    await settle(screen);
+    const area = (screen.state.ui as TuiDomScreen).document.activeElement as TextArea;
+    await run({ screen, dialog, area });
+  } finally {
+    screen.state.ui.stop();
+  }
+}
+
+describe('GoalQueueEditDialogComponent on TuiDomScreen', () => {
+  it.each(['\u001B[13;2~', '\u001B\r', '\u001B[13;2u', '\u001B[106;5u', '\n'])(
+    'adds a line for %j and saves with Enter',
+    async (key) => {
+      const results: GoalQueueEditResult[] = [];
+      const screen = await showOnDomHost(
+        new GoalQueueEditDialogComponent({
+          goal: goal('g-edit', 'one'),
+          onDone: (result) => results.push(result),
+        }),
+        { width: 72, height: 26 },
+      );
+      try {
+        for (const data of [key, 'two']) screen.vt.sendInput(data);
+        await settle(screen);
+        expect(results).toEqual([]);
+        screen.vt.sendInput('\r');
+        await settle(screen);
+        expect(results).toEqual([{ kind: 'save', goalId: 'g-edit', objective: 'one\ntwo' }]);
+      } finally {
+        screen.state.ui.stop();
+      }
+    },
+  );
+
+  it('says that an empty goal cannot be saved', async () => {
+    const results: GoalQueueEditResult[] = [];
+    await withGoalEditor(results, async ({ screen, area }) => {
+      expect(area).toBeInstanceOf(TextArea);
+      screen.vt.sendInput('\r');
+      await settle(screen);
+      expect(results).toEqual([]);
+      expect(screen.vt.getViewport().join('\n')).toContain('Goal objective cannot be empty.');
+    });
+  });
+
+  it('shows 8 lines of a longer goal, with the title and the keys around them', async () => {
+    const lines = Array.from({ length: 20 }, (_, index) => `step ${String(index + 1)}`);
+    await withGoalEditor(
+      [],
+      async ({ screen, area }) => {
+        const shown = screen.vt.getViewport().join('\n');
+        expect(shown.match(/step \d+/g)).toEqual(lines.slice(-8));
+        expect(shown).toContain('Edit upcoming goal');
+        expect(shown).toContain('Enter submit');
+
+        for (let row = 1; row < lines.length; row++) screen.vt.sendInput(UP);
+        await settle(screen);
+        expect(area.scrollTop).toBe(0);
+        expect(screen.vt.getViewport().join('\n').match(/step \d+/g)).toEqual(lines.slice(0, 8));
+      },
+      lines.join('\n'),
+    );
+  });
+
+  it('moves the cursor with PageUp and PageDown, and leaves the conversation where it is', async () => {
+    const lines = Array.from({ length: 20 }, (_, index) => `step ${String(index + 1)}`);
+    await withGoalEditor(
+      [],
+      async ({ screen, area }) => {
+        const conversationTop = (): number => (screen.state.ui as TuiDomScreen).viewportTop;
+        screen.state.transcriptContainer.addChild(new Text('answer\n'.repeat(60), 0, 0));
+        screen.state.ui.requestRender();
+        await settle(screen);
+        const top = conversationTop();
+        expect(top).toBeGreaterThan(0);
+        const end = area.selectionStart;
+
+        screen.vt.sendInput('\u001B[5~');
+        await settle(screen);
+        expect(area.selectionStart).toBeLessThan(end);
+        expect(conversationTop()).toBe(top);
+
+        screen.vt.sendInput('\u001B[6~');
+        await settle(screen);
+        expect(area.selectionStart).toBe(end);
+        expect(conversationTop()).toBe(top);
+      },
+      lines.join('\n'),
+    );
+  });
+
+  it('says why a goal of more than 4000 characters is not saved', async () => {
+    const results: GoalQueueEditResult[] = [];
+    await withGoalEditor(
+      results,
+      async ({ screen }) => {
+        screen.vt.sendInput('\r');
+        await settle(screen);
+        expect(results).toEqual([]);
+        expect(screen.vt.getViewport().join('\n')).toContain('Goal objective cannot exceed 4000 characters');
+      },
+      'word '.repeat(801),
+    );
+  });
+
+  it('keeps the tabs and the lines of a pasted text, without its terminal colors', async () => {
+    await withGoalEditor([], async ({ screen, area }) => {
+      screen.vt.sendInput('\u001B[200~\u001B[31mred\u001B[0m\r\n\tindented\u0007\u001B[201~');
+      await settle(screen);
+      expect(area.value).toBe('red\n\tindented');
+    });
+  });
+
+  it('moves the cursor to the line Ctrl+J adds, and undoes the text on it first', async () => {
+    const results: GoalQueueEditResult[] = [];
+    await withGoalEditor(results, async ({ screen, area }) => {
+      const start = screen.vt.getCursorPosition()!;
+      for (const data of ['fix ', '你好', '\u001B[106;5u', 'line2']) screen.vt.sendInput(data);
+      await settle(screen);
+      const secondLineY = screen.vt.getViewport().findIndex((r) => r.includes('line2'));
+      expect(secondLineY).toBeGreaterThan(0);
+      expect(screen.vt.getCursorPosition()).toEqual({ x: start.x + 5, y: secondLineY });
+
+      screen.vt.sendInput('\u001Bz');
+      await settle(screen);
+      expect(area.value).toBe('fix 你好\n');
+      screen.vt.sendInput('\u001BZ');
+      await settle(screen);
+      expect(area.value).toBe('fix 你好\nline2');
+
+      screen.vt.sendInput('\u001B[97;9u');
+      await settle(screen);
+      screen.vt.sendInput('\u0003');
+      await settle(screen);
+      expect(copies).toEqual(['fix 你好\nline2']);
+      expect(results).toEqual([]);
+    });
+  });
+
+  it('keeps its colors without the focus, and saves once it has it again', async () => {
+    const results: GoalQueueEditResult[] = [];
+    await withGoalEditor(results, async ({ screen, dialog }) => {
+      screen.vt.sendInput('fix 你好');
+      await settle(screen);
+      const rows = screen.vt.getViewport();
+      const titleY = rows.findIndex((r) => r.includes('Edit upcoming goal'));
+      const titleX = rows[titleY]!.indexOf('Edit');
+      const focusedCell = screen.vt.getCell(titleX, titleY);
+      blurToEditor(screen);
+      await settle(screen);
+      expect(screen.vt.getCell(titleX, titleY)).toEqual(focusedCell);
+
+      screen.state.ui.setFocus(dialog);
+      await settle(screen);
+      screen.vt.sendInput('\r');
+      await settle(screen);
+      expect(results).toEqual([{ kind: 'save', goalId: 'g-edit', objective: 'fix 你好' }]);
+    });
   });
 });

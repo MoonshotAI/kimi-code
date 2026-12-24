@@ -199,6 +199,7 @@ import '#/features/providerCatalog/catalog/model/errors';
 export {
   MODEL_CATALOG_SECTION,
   ModelCatalogConfigSchema,
+  refreshesModelCatalogOnStart,
   type ModelCatalogConfig,
 } from '#/features/providerCatalog/config/configSection';
 export * from '#/features/providerCatalog/config/kosongConfig';
@@ -293,6 +294,8 @@ export * from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
 export * from '#/session/sessionAgentProfileCatalog/agentProfileCatalogSeed';
 export * from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalogService';
 export * from '#/session/sessionInstructions/instructionsProvider';
+export * from '#/session/additionalDirs/additionalDirs';
+export * from '#/session/additionalDirs/sessionWarnings';
 export * from '#/session/projectInfo/projectInfo';
 export * from '#/session/workdir/workdir';
 export * from '#/project/projectDirs/projectDirs';
@@ -520,6 +523,8 @@ export {
   type WorktreeOrigin,
 } from '#/features/worktree/app/worktreeTelemetry';
 export * from '#/app/sessionAdmission/sessionAdmission';
+export * from '#/app/sessionTakeover/sessionTakeover';
+export * from '#/app/sessionTakeover/sessionTakeoverService';
 export * from '#/app/sessionPresence/sessionPresence';
 export * from '#/app/bashParser/bashParser';
 export * from '#/project/projectFs/internal/errors';
@@ -527,7 +532,6 @@ export * from '#/project/projectFs/fs';
 export * from '#/project/projectFs/fsService';
 export * from '#/session/agentLifecycle/profile/gitContext';
 export * from '#/project/projectFs/internal/rgLocator';
-export * from '#/project/projectFs/internal/runRg';
 export * from '#/project/projectGit/projectGit';
 export * from '#/project/projectGit/projectGitService';
 export * from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
@@ -565,8 +569,8 @@ export * from '#/features/auth/authService';
 export * from '#/app/businessSystemPrompt/businessSystemPrompt';
 export * from '#/app/businessSystemPrompt/businessSystemPromptService';
 export * from '#/features/feedback/feedback';
-export * from '#/app/region/region';
-export * from '#/app/region/regionService';
+export * from '#/features/serviceRegion/serviceRegion';
+export * from '#/features/serviceRegion/service';
 export * from '#/features/web/config/configSection';
 export * from '#/features/web/app/webSearch/webSearch';
 export * from '#/features/web/app/webSearch/webSearchService';
@@ -735,7 +739,6 @@ export * from '#/agent/toolExecutor/toolExecutor';
 export * from '#/agent/toolExecutor/toolExecutorService';
 export * from '#/agent/toolExecutor/toolResultPipeline';
 export * from '#/agent/toolExecutor/toolResultPipelineService';
-export * from '#/agent/toolResultTruncation/toolResultTruncation';
 export { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
 export { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 export { AgentToolContribution } from '#/agent/toolRegistry/toolContribution';

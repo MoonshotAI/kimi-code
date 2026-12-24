@@ -10,17 +10,17 @@ import {
   type App,
 } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
-import { getIcon, type IconName } from '@moonshot-ai/app-ui/icons';
-import type { AppPluginSummary } from '@moonshot-ai/app-core/api';
-import type { PluginsShelfState, PluginViewModel } from '@moonshot-ai/app-client/composables';
+import { createKimiI18n } from '../../src/renderer/i18n';
+import { IconResolverKey } from '../../src/renderer/ui';
+import { getIcon, type IconName } from '../../src/renderer/ui/icons/icons';
+import type { AppPluginSummary } from '../../src/renderer/core/api';
+import type { PluginsShelfState, PluginViewModel } from '../../src/renderer/client/composables';
 import type {
   UiPluginDiagnosticEntry,
   UiPluginPageEntry,
   UiPluginPanelEntry,
   UiPluginSessionCardEntry,
-} from '@moonshot-ai/app-client/plugins';
+} from '../../src/renderer/client/plugins';
 
 const fakes = vi.hoisted(() => ({
   shelfState: null as unknown as PluginsShelfState,
@@ -43,8 +43,8 @@ const fakes = vi.hoisted(() => ({
   openAllPluginsManager: vi.fn(),
 }));
 
-vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/composables')>();
+vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/client/composables')>();
   return {
     ...actual,
     openPluginSettings: fakes.openPluginSettings,
@@ -66,11 +66,12 @@ vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
       remove: fakes.remove,
       busyKey: (id: string, action: string) => `${id}:${action}`,
     }),
+    useSidebarSessionLists: () => ({ flatSessions: computed(() => []), doneSessions: computed(() => []) }),
   };
 });
 
-vi.mock('@moonshot-ai/app-client/plugins', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/plugins')>();
+vi.mock('../../src/renderer/client/plugins', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/client/plugins')>();
   return {
     ...actual,
     reloadPluginSandbox: fakes.reloadPluginSandbox,
@@ -100,22 +101,16 @@ vi.mock('@moonshot-ai/app-client/plugins', async (importOriginal) => {
   };
 });
 
-vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/client')>();
+vi.mock('../../src/renderer/client/stores', async (importOriginal) => {
+  const vue = await import('vue');
   return {
-    ...actual,
-    useKimiWebClient: () => ({
-      flatSessions: computed(() => []),
-      doneSessions: computed(() => []),
-      backend: ref('default'),
-      mainView: ref('chat'),
-      loadAllSessions: vi.fn(),
-      ensureDoneSessions: vi.fn(),
-      notify: vi.fn(),
-    }),
+    ...(await importOriginal<typeof import('../../src/renderer/client/stores')>()),
+    sessionListStore: () => vue.reactive({ loadAllSessions: vi.fn(), ensureDoneSessions: vi.fn() }),
+    configStore: () => vue.reactive({ backend: ref('default') }),
+    warningsStore: () => vue.reactive({ pushWarning: vi.fn() }),
+    sessionShellStore: () => vue.reactive({ mainView: vue.ref('chat') }),
   };
 });
-
 vi.mock('../../src/renderer/composables/useShortcuts', () => ({
   resolvedBindingKeys: () => [],
   shortcutTooltip: (text: string) => ({ text, keys: [] }),
@@ -153,8 +148,8 @@ vi.mock('../../src/renderer/components/DebugMenu.vue', () => ({
   default: defineComponent({ name: 'DebugMenuStub', render: () => h('div') }),
 }));
 
-vi.mock('@moonshot-ai/app-components', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-components')>();
+vi.mock('../../src/renderer/features', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/features')>();
   const stub = defineComponent({ name: 'StubBlock', render: () => h('div') });
   return {
     ...actual,
@@ -164,7 +159,7 @@ vi.mock('@moonshot-ai/app-components', async (importOriginal) => {
   };
 });
 
-import { SessionInfoPluginCards } from '@moonshot-ai/app-components';
+import { SessionInfoPluginCards } from '../../src/renderer/features';
 import Sidebar from '../../src/renderer/components/Sidebar.vue';
 import PluginPageView from '../../src/renderer/components/plugins/PluginPageView.vue';
 import PanelTabBar from '../../src/renderer/components/panel/PanelTabBar.vue';
@@ -237,7 +232,9 @@ describe('PluginQuickActionsMenu across 4 host touchpoints', () => {
       catalogLoaded: true,
       loading: false,
       error: null,
+      errorKind: null,
       catalogError: null,
+      catalogErrorKind: null,
       unsupported: false,
       capabilitiesUnsupported: false,
       capabilitiesLoadFailed: false,

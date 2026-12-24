@@ -25,6 +25,7 @@ import {
   singleLine,
   span,
 } from './dialog-elements';
+import { KeyHints } from './key-hints';
 import { paintHoverRow } from './hover-row';
 
 export type StartPermissionChoice = 'auto' | 'yolo' | 'manual' | 'cancel';
@@ -59,7 +60,7 @@ interface OptionElements {
 interface FootElements {
   readonly box: Box;
   readonly options: readonly OptionElements[];
-  readonly hint: TextBlock;
+  readonly hint: KeyHints;
 }
 
 export class StartPermissionPromptComponent<
@@ -86,7 +87,7 @@ export class StartPermissionPromptComponent<
     const changed = super.consumeOverflowChange();
     const foot = this.foot;
     if (changed && foot?.box.isConnected === true) {
-      foot.hint.textContent = footHint(this.bodyOverflows(foot.box.getBoundingClientRect().width));
+      foot.hint.text = footHint(this.bodyOverflows(foot.box.getBoundingClientRect().width));
     }
     return changed;
   }
@@ -237,7 +238,7 @@ export class StartPermissionPromptComponent<
         invalidate: () => {},
       }),
     );
-    const hint = singleLine(footHint(false), { color: themeColor('textMuted') });
+    const hint = new KeyHints('textMuted', { paddingLeft: 1 }, footHint(false));
     const hasArea = this.opts.options.some((option) => option.description.trim() !== '');
     const box = ruledFoot();
     this.press.watch(box);
@@ -257,7 +258,7 @@ export class StartPermissionPromptComponent<
         },
       });
     });
-    box.append(...options.map((option) => option.row), ...(hasArea ? [blankRow(), area] : []), blankRow(), indented(1, hint));
+    box.append(...options.map((option) => option.row), ...(hasArea ? [blankRow(), area] : []), blankRow(), hint.element);
     this.foot = { box, options, hint };
     this.showSelected();
     return box;

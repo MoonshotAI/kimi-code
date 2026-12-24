@@ -6,6 +6,7 @@ import {
   IAgentGoalService,
   IAgentLifecycleService,
   IAgentLoopService,
+  ISessionAdditionalDirs,
   IAgentPermissionModeService,
   IAgentPlanService,
   IAgentTaskService,
@@ -206,7 +207,7 @@ export async function runV2Print(
     telemetryService = services.get(ITelemetryService);
     if (telemetryEnabled) {
       const oauth = services.get(IOAuthService);
-      const getIdentity = () => oauth.getTelemetryIdentity();
+      const getIdentity = () => oauth.resolveIdentity();
       const appender = createCloudAppender(services, {
         deviceId,
         appName: CLI_USER_AGENT_PRODUCT,
@@ -445,10 +446,14 @@ async function resolveNativeSession(
   }
 
   const resumeById = async (id: string): Promise<ISessionScopeHandle> => {
-    const session = await resumeSessionById(services, id);
+    const session = await resumeSessionById(services, id, {
+      additionalDirs: resolveAdditionalDirs(opts.addDirs, workDir),
+    });
     if (session === undefined) {
       throw new Error(`Session "${id}" not found.`);
     }
+    const { missingWarning } = session.accessor.get(ISessionAdditionalDirs);
+    if (missingWarning !== undefined) stderr.write(`Warning: ${missingWarning}\n`);
     return session;
   };
 
@@ -803,7 +808,8 @@ async function runNativeGoalTurn(
       } else {
         stderr.write(`${formatGoalSummaryText(snapshot)}\n`);
       }
-      if (snapshot !== null && snapshot.status !== 'complete') {
+      const failedWhileActive = turnError !== undefined && snapshot?.status === 'active';
+      if (snapshot !== null && snapshot.status !== 'complete' && !failedWhileActive) {
         process.exitCode = goalExitCode(snapshot.status);
       }
     }

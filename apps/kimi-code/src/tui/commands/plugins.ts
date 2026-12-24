@@ -1,6 +1,7 @@
 import { homedir as osHomedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 
+import { homeRelativePath } from '@moonshot-ai/agent-core-v2/_base/utils/paths';
 import {
   isRemoteOrGitPluginSource,
   log,
@@ -58,7 +59,6 @@ import {
   pluginMembershipUpgradeUrl,
   probePluginInstallMembership,
 } from '#/utils/plugin-membership';
-import { toTerminalHyperlink } from '#/utils/terminal-hyperlink';
 import type { SlashCommandHost } from './dispatch';
 
 interface ShowPluginsPickerOptions {
@@ -440,7 +440,7 @@ async function confirmMembershipPluginInstall(
     const url = pluginMembershipUpgradeUrl();
     host.restoreEditor();
     host.showStatus(
-      `Kimi Code membership required. Upgrade: ${toTerminalHyperlink(url, url)}`,
+      ['Kimi Code membership required. Upgrade: ', { text: url, href: url }],
       'warning',
     );
     return 'blocked';
@@ -838,8 +838,10 @@ async function installPluginFromSource(
 ): Promise<void> {
   const session = await resolvePluginApi(host);
   const beforeList = await session.listPlugins();
+  const resolvedSource = resolvePluginInstallSource(source, host.state.appState.workDir);
   const summary = await session.installPlugin({
-    source: resolvePluginInstallSource(source, host.state.appState.workDir),
+    source: resolvedSource,
+    ...(isRemoteOrGitPluginSource(resolvedSource) ? {} : { grantPermissions: true }),
   });
   showPluginInstallResult(host, beforeList, summary);
 }
@@ -954,8 +956,8 @@ async function reloadPlugins(host: SlashCommandHost): Promise<void> {
 function resolvePluginInstallSource(source: string, workDir: string): string {
   const trimmed = source.trim();
   if (isRemoteOrGitPluginSource(trimmed)) return trimmed;
-  if (trimmed === '~') return osHomedir();
-  if (trimmed.startsWith('~/')) return join(osHomedir(), trimmed.slice(2));
+  const inHome = homeRelativePath(trimmed, osHomedir());
+  if (inHome !== undefined) return join(osHomedir(), inHome);
   return isAbsolute(trimmed) ? trimmed : resolve(workDir, trimmed);
 }
 

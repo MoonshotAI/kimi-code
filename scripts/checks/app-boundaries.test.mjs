@@ -5,16 +5,15 @@ import { test } from 'node:test';
 import { compareCounts } from './ratchet.mjs';
 import { countBoundaries, createDiskResolver, extractImports, findRuntimeCycles, formatReport, isCheckedFile, packageOfFile } from './app-boundaries.mjs';
 
-const CHAT_PANE = 'packages/app-components/src/chat/ChatPane.vue';
-const MARKDOWN = 'packages/app-markdown/src/Markdown.vue';
-const TOAST_TYPES = 'packages/app-ui/src/components/ui/toastTypes.ts';
-const SESSIONS_STORE = 'packages/app-client/src/stores/sessions.ts';
-const WORKSPACES_STORE = 'packages/app-client/src/stores/workspaces.ts';
-const PINIA_STORE = 'packages/app-client/src/stores/pinia.ts';
+const CHAT_PANE = 'apps/desktop/src/renderer/features/chat/ChatPane.vue';
+const MARKDOWN = 'apps/desktop/src/renderer/markdown/Markdown.vue';
+const TOAST_TYPES = 'apps/desktop/src/renderer/ui/components/ui/toastTypes.ts';
+const SESSIONS_STORE = 'apps/desktop/src/renderer/client/stores/sessions.ts';
+const WORKSPACES_STORE = 'apps/desktop/src/renderer/client/stores/workspaces.ts';
+const PINIA_STORE = 'apps/desktop/src/renderer/client/stores/pinia.ts';
 const MENU = 'apps/desktop/src/main/shell/menu.ts';
 const BROWSER_TAB = 'apps/desktop/src/renderer/components/browser/PanelBrowserTab.vue';
 const CONVERSATION = 'apps/desktop/src/renderer/components/chat/ConversationPane.vue';
-const CLIENT_FACADE = 'packages/app-client/src/client/useKimiWebClient.ts';
 
 function measure(sources) {
   const files = Object.keys(sources).toSorted();
@@ -22,15 +21,7 @@ function measure(sources) {
     files,
     readText: (file) => sources[file],
     resolveTarget: (specifier, fromFile) => {
-      if (!specifier.startsWith('.')) {
-        const match = /^@moonshot-ai\/(app-[a-z0-9]+)(\/[^'"]*)?$/.exec(specifier);
-        if (!match) return undefined;
-        const targetPkg = match[1];
-        const subpath = match[2]?.slice(1) ?? '';
-        const base = subpath === '' ? `packages/${targetPkg}/src` : `packages/${targetPkg}/src/${subpath}`;
-        const targetFile = [`${base}.ts`, `${base}/index.ts`].find((candidate) => candidate in sources);
-        return { targetFile, targetPkg };
-      }
+      if (!specifier.startsWith('.')) return undefined;
       const fromDir = fromFile.split('/').slice(0, -1);
       const parts = [...fromDir, ...specifier.split('/')];
       const normalized = [];
@@ -49,12 +40,12 @@ function measure(sources) {
 await test('isCheckedFile scopes the check to Desktop and app-* production sources', () => {
   assert.equal(isCheckedFile(CHAT_PANE), true);
   assert.equal(isCheckedFile('apps/desktop/src/main/browser/browser-view.ts'), true);
-  assert.equal(isCheckedFile('packages/app-ui/src/components/ui/Icon.vue'), true);
-  assert.equal(isCheckedFile('packages/app-client/src/client/deps.ts'), true);
-  assert.equal(isCheckedFile('packages/app-client/src/testing/workspaceRig.ts'), false);
-  assert.equal(isCheckedFile('packages/app-client/test/app-dialogs.test.ts'), false);
-  assert.equal(isCheckedFile('packages/app-components/src/chat/historyState.test.ts'), false);
-  assert.equal(isCheckedFile('packages/app-core/src/api/types.d.ts'), false);
+  assert.equal(isCheckedFile('apps/desktop/src/renderer/ui/components/ui/Icon.vue'), true);
+  assert.equal(isCheckedFile('apps/desktop/src/renderer/client/client/deps.ts'), true);
+  assert.equal(isCheckedFile('apps/desktop/src/renderer/client/testing/workspaceRig.ts'), false);
+  assert.equal(isCheckedFile('apps/desktop/tests/renderer/client/app-dialogs.test.ts'), false);
+  assert.equal(isCheckedFile('apps/desktop/src/renderer/features/chat/historyState.test.ts'), false);
+  assert.equal(isCheckedFile('apps/desktop/src/renderer/core/api/types.d.ts'), false);
   assert.equal(isCheckedFile('apps/desktop/e2e/core-turn.spec.ts'), false);
   assert.equal(isCheckedFile('packages/core/src/loop.ts'), false);
   assert.equal(isCheckedFile('scripts/checks/app-boundaries.mjs'), false);
@@ -62,7 +53,7 @@ await test('isCheckedFile scopes the check to Desktop and app-* production sourc
 
 await test('extractImports distinguishes runtime edges from type-only imports and exports', () => {
   const imports = extractImports(
-    'packages/app-components/src/a.ts',
+    'apps/desktop/src/renderer/features/a.ts',
     [
       'import type { A } from "./a";',
       'import { type B } from "./b";',
@@ -94,7 +85,7 @@ await test('extractImports distinguishes runtime edges from type-only imports an
 
 await test('extractImports parses .tsx sources and Vue lang="tsx" blocks with JSX syntax', () => {
   const tsx = 'import { helper } from "./helper";\nexport const Chip = () => <span>{helper()}</span>;';
-  assert.deepEqual(extractImports('packages/app-components/src/Chip.tsx', tsx), [{ specifier: './helper', typeOnly: false }]);
+  assert.deepEqual(extractImports('apps/desktop/src/renderer/features/Chip.tsx', tsx), [{ specifier: './helper', typeOnly: false }]);
 
   const vue = '<script setup lang="tsx">import { helper } from "./helper";\nconst render = () => <div>{helper()}</div>;</script>';
   assert.deepEqual(extractImports(CHAT_PANE, vue), [{ specifier: './helper', typeOnly: false }]);
@@ -105,36 +96,49 @@ await test('extractImports accepts Vue generic script attributes with > inside q
   assert.deepEqual(extractImports(CHAT_PANE, vue), [{ specifier: './helper', typeOnly: false }]);
 });
 
+await test('packageOfFile maps flattened layer directories to their layer before the generic renderer', () => {
+  assert.equal(packageOfFile(CHAT_PANE), 'app-components');
+  assert.equal(packageOfFile('apps/desktop/src/renderer/features/index.ts'), 'app-components');
+  assert.equal(packageOfFile('apps/desktop/src/renderer/featuresExtra.ts'), 'desktop:renderer');
+  assert.equal(packageOfFile(CONVERSATION), 'desktop:renderer');
+  assert.equal(packageOfFile(MENU), 'desktop:main');
+  assert.equal(packageOfFile('apps/desktop/src/renderer/client/client/deps.ts'), 'app-client');
+  assert.equal(packageOfFile('apps/desktop/tests/renderer/features/chatPane.test.ts'), undefined);
+});
+
 await test('packageOfFile recognizes app-i18n and enforces its upward boundary while allowing self-imports', () => {
-  const file = 'packages/app-i18n/src/createKimiI18n.ts';
+  const file = 'apps/desktop/src/renderer/i18n/createKimiI18n.ts';
   assert.equal(packageOfFile(file), 'app-i18n');
   const counts = measure({
-    [file]: 'import { sessionsStore } from "@moonshot-ai/app-client/stores";\nimport { zh } from "@moonshot-ai/app-i18n";',
+    [file]: 'import { sessionsStore } from "../client/stores";\nimport { zh } from "./index";',
+    'apps/desktop/src/renderer/i18n/index.ts': 'export const zh = 1;',
+    'apps/desktop/src/renderer/client/stores/index.ts': 'export const sessionsStore = 1;',
   });
   assert.deepEqual(counts, {
     'upward-package-import': { [file]: 1 },
   });
 });
 
-await test('createDiskResolver resolves package roots and ./subpath exports from real manifests', () => {
+await test('createDiskResolver resolves relative imports on disk to their layer and ignores bare specifiers', () => {
   const root = resolve(import.meta.dirname, '../..');
   const resolveTarget = createDiskResolver(root);
-  assert.deepEqual(resolveTarget('@moonshot-ai/app-client/stores', CHAT_PANE), {
-    targetFile: 'packages/app-client/src/stores/index.ts',
+  assert.deepEqual(resolveTarget('../../client/stores', CHAT_PANE), {
+    targetFile: 'apps/desktop/src/renderer/client/stores/index.ts',
     targetPkg: 'app-client',
   });
-  assert.deepEqual(resolveTarget('@moonshot-ai/app-core/lib', CHAT_PANE), {
-    targetFile: 'packages/app-core/src/lib/index.ts',
+  assert.deepEqual(resolveTarget('../../core/lib', CHAT_PANE), {
+    targetFile: 'apps/desktop/src/renderer/core/lib/index.ts',
     targetPkg: 'app-core',
   });
-  assert.deepEqual(resolveTarget('@moonshot-ai/app-markdown', CHAT_PANE), {
-    targetFile: 'packages/app-markdown/src/index.ts',
+  assert.deepEqual(resolveTarget('../../markdown', CHAT_PANE), {
+    targetFile: 'apps/desktop/src/renderer/markdown/index.ts',
     targetPkg: 'app-markdown',
   });
-  assert.deepEqual(resolveTarget('./tool-calls/toolRegistry', 'packages/app-components/src/chat/ToolCall.vue'), {
-    targetFile: 'packages/app-components/src/chat/tool-calls/toolRegistry.ts',
+  assert.deepEqual(resolveTarget('./tool-calls/toolRegistry', 'apps/desktop/src/renderer/features/chat/ToolCall.vue'), {
+    targetFile: 'apps/desktop/src/renderer/features/chat/tool-calls/toolRegistry.ts',
     targetPkg: 'app-components',
   });
+  assert.equal(resolveTarget('@moonshot-ai/kap-server/contract', CHAT_PANE), undefined);
 });
 
 await test('extractImports reads every Vue script block and ignores template text', () => {
@@ -151,20 +155,25 @@ await test('extractImports reads every Vue script block and ignores template tex
 
 await test('self-package imports and intra-package barrel cycles are allowed', () => {
   const counts = measure({
-    [CHAT_PANE]: '<script setup lang="ts">import { helper } from "@moonshot-ai/app-components";</script>',
-    'packages/app-components/src/index.ts': 'export { helper } from "./chat/helper";\nexport { default as ChatPane } from "./chat/ChatPane.vue";',
-    'packages/app-components/src/chat/helper.ts': 'export const helper = 1;',
+    [CHAT_PANE]: '<script setup lang="ts">import { helper } from "..";</script>',
+    'apps/desktop/src/renderer/features/index.ts': 'export { helper } from "./chat/helper";\nexport { default as ChatPane } from "./chat/ChatPane.vue";',
+    'apps/desktop/src/renderer/features/chat/helper.ts': 'export const helper = 1;',
   });
   assert.deepEqual(counts, {});
 });
 
 await test('lower-level packages and main/shared processes cannot import upper-level packages', () => {
   const counts = measure({
-    [MARKDOWN]: '<script setup lang="ts">import { overlayScrollbarThumb } from "@moonshot-ai/app-client/composables";\nimport { Icon } from "@moonshot-ai/app-ui";</script>',
-    [TOAST_TYPES]: 'import type { AppNoticeDetail } from "@moonshot-ai/app-core/api";\nimport { copyTextToClipboard } from "@moonshot-ai/app-core/lib";',
-    [MENU]: 'import { Composer } from "@moonshot-ai/app-components";',
-    'apps/desktop/src/shared/browser-panel-state.ts': 'import type { BrowserPanelSession } from "@moonshot-ai/app-core/browser-panel-state";',
-    [CHAT_PANE]: '<script setup lang="ts">import { useKimiWebClient } from "@moonshot-ai/app-client/client";\nimport { formatTokens } from "@moonshot-ai/app-core/lib";</script>',
+    [MARKDOWN]: '<script setup lang="ts">import { overlayScrollbarThumb } from "../client/composables";\nimport { Icon } from "../ui";</script>',
+    'apps/desktop/src/renderer/client/composables/index.ts': 'export const overlayScrollbarThumb = 1;',
+    [TOAST_TYPES]: 'import type { AppNoticeDetail } from "../../../core/api";\nimport { copyTextToClipboard } from "../../../core/lib";',
+    'apps/desktop/src/renderer/core/api/index.ts': 'export type AppNoticeDetail = {};',
+    'apps/desktop/src/renderer/core/lib/index.ts': 'export const copyTextToClipboard = 1;',
+    [MENU]: 'import { Composer } from "../../renderer/features";',
+    'apps/desktop/src/renderer/features/index.ts': 'export const Composer = 1;',
+    'apps/desktop/src/shared/browser-panel-state.ts': 'import type { BrowserPanelSession } from "../renderer/core/client/browserPanelState";',
+    [CHAT_PANE]: '<script setup lang="ts">import { useWorkspaceViews } from "../../client/client";\nimport { formatTokens } from "../../core/lib";</script>',
+    'apps/desktop/src/renderer/client/client/index.ts': 'export const useWorkspaceViews = 1;',
   });
   assert.deepEqual(counts, {
     'upward-package-import': {
@@ -180,8 +189,8 @@ await test('stores cannot import each other, while stores/index.ts, stores/pinia
     [SESSIONS_STORE]: 'import { clientPinia } from "./pinia";\nimport { workspacesStore } from "./workspaces";',
     [WORKSPACES_STORE]: 'export const workspacesStore = () => ({});',
     [PINIA_STORE]: 'export const clientPinia = {};',
-    'packages/app-client/src/stores/index.ts': 'export { useSessionsStore } from "./sessions";\nexport { useWorkspacesStore } from "./workspaces";',
-    'packages/app-client/src/client/sessionRoute.ts': 'import { sessionsStore } from "../stores/sessions";',
+    'apps/desktop/src/renderer/client/stores/index.ts': 'export { useSessionsStore } from "./sessions";\nexport { useWorkspacesStore } from "./workspaces";',
+    'apps/desktop/src/renderer/client/client/sessionRoute.ts': 'import { sessionsStore } from "../stores/sessions";',
   });
   assert.deepEqual(counts, { 'store-cross-import': { [SESSIONS_STORE]: 1 } });
 });
@@ -189,9 +198,43 @@ await test('stores cannot import each other, while stores/index.ts, stores/pinia
 await test('a store importing the stores barrel is allowed as an intra-package cycle', () => {
   const counts = measure({
     [SESSIONS_STORE]: 'import "../stores/index";',
-    'packages/app-client/src/stores/index.ts': 'export { useSessionsStore } from "./sessions";',
+    'apps/desktop/src/renderer/client/stores/index.ts': 'export { useSessionsStore } from "./sessions";',
   });
   assert.deepEqual(counts, {});
+});
+
+await test('stores count every direct API call, while type references, other methods and hooks do not count', () => {
+  const counts = measure({
+    [SESSIONS_STORE]: [
+      'const api = getClientApi();',
+      'await getDeviceApi(hostId).getMeta();',
+      'await getKimiWebApi().getConfig();',
+      'await fetch(url);',
+      'type Api = ReturnType<typeof getClientApi>;',
+      'client.fetch(url);',
+    ].join('\n'),
+    [WORKSPACES_STORE]: 'export const workspacesStore = () => ({});',
+    'apps/desktop/src/renderer/client/composables/useSessions.ts': 'await getClientApi().listSessions();',
+  });
+  assert.deepEqual(counts, { 'store-direct-api': { [SESSIONS_STORE]: 4 } });
+});
+
+await test('IPC access counts casted window access and every bridge getter, but not bridge types or presence checks', () => {
+  const counts = measure({
+    [CONVERSATION]: [
+      '<script setup lang="ts">',
+      'const casted = (window as { kimiDesktop?: { show(): void } }).kimiDesktop;',
+      '(window as { kimiDesktop?: { hide(): void } })',
+      '  .kimiDesktop?.hide();',
+      'getNativeBrowserBridge()?.browserClose(id);',
+      'getNativeBrowserAutomationBridge();',
+      'getLocalFileBrowserBridge();',
+      'const desktop = hasDesktopBridge();',
+      'casted.getBridge();',
+      '</script>',
+    ].join('\n'),
+  });
+  assert.deepEqual(counts, { 'view-direct-ipc': { [CONVERSATION]: 5 } });
 });
 
 await test('non-browser Vue components count every direct API call and IPC access site', () => {
@@ -205,13 +248,13 @@ await test('non-browser Vue components count every direct API call and IPC acces
       'window.kimiDesktop?.hide();',
       '</script>',
     ].join('\n'),
-    'packages/app-components/src/chat/AuthMedia.vue': '<script setup lang="ts">await fetch(url); await fetch(other); model.fetch(input); model.getClientApi();</script>',
+    'apps/desktop/src/renderer/features/chat/AuthMedia.vue': '<script setup lang="ts">await fetch(url); await fetch(other); model.fetch(input); model.getClientApi();</script>',
     [BROWSER_TAB]: '<script setup lang="ts">window.kimiDesktop?.browserFocus(id); fetch(url); getClientApi();</script>',
   });
   assert.deepEqual(counts, {
     'view-direct-api': {
       [CONVERSATION]: 3,
-      'packages/app-components/src/chat/AuthMedia.vue': 2,
+      'apps/desktop/src/renderer/features/chat/AuthMedia.vue': 2,
     },
     'view-direct-ipc': {
       [CONVERSATION]: 2,
@@ -228,54 +271,31 @@ await test('runtime cycles only count cross-package cycles and ignore type-only 
   assert.deepEqual(intraPackage, {});
 
   const cyclic = measure({
-    'packages/app-core/src/lib/a.ts': 'import { b } from "@moonshot-ai/app-client/client"; export const a = () => b();',
-    'packages/app-client/src/client/index.ts': 'export { b } from "./b";',
-    'packages/app-client/src/client/b.ts': 'import { ChatPane } from "@moonshot-ai/app-components"; export const b = () => ChatPane;',
-    'packages/app-components/src/index.ts': 'export { a as ChatPane } from "@moonshot-ai/app-core/lib/a";',
+    'apps/desktop/src/renderer/core/lib/a.ts': 'import { b } from "../../client/client"; export const a = () => b();',
+    'apps/desktop/src/renderer/client/client/index.ts': 'export { b } from "./b";',
+    'apps/desktop/src/renderer/client/client/b.ts': 'import { ChatPane } from "../../features"; export const b = () => ChatPane;',
+    'apps/desktop/src/renderer/features/index.ts': 'export { a as ChatPane } from "../core/lib/a";',
   });
   assert.deepEqual(cyclic, {
     'runtime-cycle': {
-      'packages/app-core/src/lib/a.ts': 4,
-      'packages/app-client/src/client/index.ts': 4,
-      'packages/app-client/src/client/b.ts': 4,
-      'packages/app-components/src/index.ts': 4,
+      'apps/desktop/src/renderer/core/lib/a.ts': 4,
+      'apps/desktop/src/renderer/client/client/index.ts': 4,
+      'apps/desktop/src/renderer/client/client/b.ts': 4,
+      'apps/desktop/src/renderer/features/index.ts': 4,
     },
   });
 
   const typeOnly = measure({
-    'packages/app-core/src/lib/a.ts': 'import { b } from "@moonshot-ai/app-client/client"; export const a = () => b();',
-    'packages/app-client/src/client/index.ts': 'import type { a } from "@moonshot-ai/app-core/lib/a"; export const b = () => 1;',
+    'apps/desktop/src/renderer/core/lib/a.ts': 'import { b } from "../../client/client"; export const a = () => b();',
+    'apps/desktop/src/renderer/client/client/index.ts': 'import type { a } from "../../core/lib/a"; export const b = () => 1;',
   });
   assert.deepEqual(typeOnly, {});
 
   const typeStar = measure({
-    'packages/app-core/src/lib/a.ts': 'import { b } from "@moonshot-ai/app-client/client"; export const a = () => b();',
-    'packages/app-client/src/client/index.ts': 'export type * from "@moonshot-ai/app-core/lib/a"; export const b = () => 1;',
+    'apps/desktop/src/renderer/core/lib/a.ts': 'import { b } from "../../client/client"; export const a = () => b();',
+    'apps/desktop/src/renderer/client/client/index.ts': 'export type * from "../../core/lib/a"; export const b = () => 1;',
   });
   assert.deepEqual(typeStar, {});
-});
-
-await test('the legacy client facade counts its lines and the fields useKimiWebClient returns', () => {
-  const counts = measure({
-    [CLIENT_FACADE]: [
-      'const shared = { d: 4 };',
-      'function helper() {',
-      '  return { ignored: true };',
-      '}',
-      'export function useKimiWebClient() {',
-      '  return { a: 1, b, c() {}, ...shared };',
-      '}',
-      '',
-    ].join('\n'),
-    'packages/app-client/src/client/other.ts': 'export function useKimiWebClient() {\n  return { a: 1 };\n}\n',
-  });
-  assert.deepEqual(counts, {
-    'facade-lines': { [CLIENT_FACADE]: 7 },
-    'facade-fields': { [CLIENT_FACADE]: 4 },
-  });
-  const report = formatReport(compareCounts(counts, { ...counts, 'facade-fields': { [CLIENT_FACADE]: 5 } })).join('\n');
-  assert.match(report, /facade-fields in packages\/app-client\/src\/client\/useKimiWebClient\.ts: 4 → 5/);
-  assert.match(report, /let components destructure that hook/);
 });
 
 await test('findRuntimeCycles sorts cycles by size and breaks ties deterministically', () => {
@@ -296,7 +316,7 @@ await test('formatReport explains new violations and asks to lower the baseline 
   const baseline = { 'store-cross-import': { [SESSIONS_STORE]: 1 } };
   const added = formatReport(compareCounts(baseline, { 'store-cross-import': { [SESSIONS_STORE]: 2 } })).join('\n');
   assert.match(added, /new Desktop \/ app-\* boundary violations/);
-  assert.match(added, /store-cross-import in packages\/app-client\/src\/stores\/sessions\.ts: 1 → 2/);
+  assert.match(added, /store-cross-import in apps\/desktop\/src\/renderer\/client\/stores\/sessions\.ts: 1 → 2/);
   assert.match(added, /compose them in business hooks/);
   const removed = formatReport(compareCounts(baseline, {})).join('\n');
   assert.match(removed, /allows more violations than the code has/);

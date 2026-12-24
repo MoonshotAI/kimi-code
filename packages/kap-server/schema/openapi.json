@@ -3353,6 +3353,81 @@
         ],
         "type": "object"
       },
+      "GetPluginsMarketplaceResponseCustomMarketplaces": {
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "entries": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "display_name": {
+                    "type": "string"
+                  },
+                  "homepage": {
+                    "type": "string"
+                  },
+                  "icon_url": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "install_source": {
+                    "type": "string"
+                  },
+                  "long_description": {
+                    "type": "string"
+                  },
+                  "sha256sum": {
+                    "type": "string"
+                  },
+                  "share_url": {
+                    "type": "string"
+                  },
+                  "short_description": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "display_name",
+                  "install_source"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "error": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "plugin_id": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "plugin_id",
+            "title",
+            "url",
+            "entries"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
       "GetPluginsResponseOkDiagnostics": {
         "items": {
           "additionalProperties": false,
@@ -4152,6 +4227,9 @@
             "type": "string"
           },
           "model": {
+            "type": "string"
+          },
+          "protocol": {
             "type": "string"
           },
           "provider": {
@@ -7233,6 +7311,35 @@
         ],
         "type": "object"
       },
+      "PostSessionsTakeoverResponseOkHolder": {
+        "additionalProperties": false,
+        "properties": {
+          "client_display_name": {
+            "type": "string"
+          },
+          "client_identity": {
+            "type": "string"
+          },
+          "hostname": {
+            "type": "string"
+          },
+          "pid": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "started_at": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "pid",
+          "hostname",
+          "client_identity",
+          "started_at"
+        ],
+        "type": "object"
+      },
       "PostSessionsWorktreeRetryResponse": {
         "oneOf": [
           {
@@ -7675,6 +7782,21 @@
               "question"
             ],
             "type": "string"
+          },
+          "session_access": {
+            "additionalProperties": false,
+            "properties": {
+              "holder": {
+                "$ref": "#/components/schemas/PostSessionsTakeoverResponseOkHolder"
+              },
+              "writable": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "writable"
+            ],
+            "type": "object"
           },
           "title": {
             "type": "string"
@@ -15012,6 +15134,72 @@
         ]
       }
     },
+    "/api/v1/plugins/custom-marketplaces": {
+      "get": {
+        "description": "List custom plugin marketplaces contributed by enabled UI plugins",
+        "operationId": "listCustomPluginMarketplaces",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "locale",
+            "required": false,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": [
+                        0
+                      ],
+                      "type": "number"
+                    },
+                    "data": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "custom_marketplaces": {
+                          "$ref": "#/components/schemas/GetPluginsMarketplaceResponseCustomMarketplaces"
+                        }
+                      },
+                      "required": [
+                        "custom_marketplaces"
+                      ],
+                      "type": "object"
+                    },
+                    "details": {},
+                    "msg": {
+                      "type": "string"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "msg",
+                    "data",
+                    "request_id"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
     "/api/v1/plugins/marketplace": {
       "get": {
         "description": "List the plugin marketplace catalog merged with live install state",
@@ -15044,76 +15232,7 @@
                       "additionalProperties": false,
                       "properties": {
                         "custom_marketplaces": {
-                          "items": {
-                            "additionalProperties": false,
-                            "properties": {
-                              "entries": {
-                                "items": {
-                                  "additionalProperties": false,
-                                  "properties": {
-                                    "display_name": {
-                                      "type": "string"
-                                    },
-                                    "homepage": {
-                                      "type": "string"
-                                    },
-                                    "icon_url": {
-                                      "type": "string"
-                                    },
-                                    "id": {
-                                      "type": "string"
-                                    },
-                                    "install_source": {
-                                      "type": "string"
-                                    },
-                                    "long_description": {
-                                      "type": "string"
-                                    },
-                                    "sha256sum": {
-                                      "type": "string"
-                                    },
-                                    "short_description": {
-                                      "type": "string"
-                                    },
-                                    "version": {
-                                      "type": "string"
-                                    }
-                                  },
-                                  "required": [
-                                    "id",
-                                    "display_name",
-                                    "install_source"
-                                  ],
-                                  "type": "object"
-                                },
-                                "type": "array"
-                              },
-                              "error": {
-                                "type": "string"
-                              },
-                              "id": {
-                                "type": "string"
-                              },
-                              "plugin_id": {
-                                "type": "string"
-                              },
-                              "title": {
-                                "type": "string"
-                              },
-                              "url": {
-                                "type": "string"
-                              }
-                            },
-                            "required": [
-                              "id",
-                              "plugin_id",
-                              "title",
-                              "url",
-                              "entries"
-                            ],
-                            "type": "object"
-                          },
-                          "type": "array"
+                          "$ref": "#/components/schemas/GetPluginsMarketplaceResponseCustomMarketplaces"
                         },
                         "entries": {
                           "items": {
@@ -25494,6 +25613,30 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "mode": {
+                    "enum": [
+                      "graceful",
+                      "kill_background",
+                      "cancel"
+                    ],
+                    "type": "string"
+                  },
+                  "request_id": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {
@@ -25512,15 +25655,61 @@
                         "data": {
                           "additionalProperties": false,
                           "properties": {
-                            "taken_over": {
+                            "background_tasks": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "description": {
+                                    "type": "string"
+                                  },
+                                  "started_at": {
+                                    "type": "number"
+                                  },
+                                  "task_id": {
+                                    "type": "string"
+                                  },
+                                  "tool_name": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "task_id"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "holder": {
+                              "$ref": "#/components/schemas/PostSessionsTakeoverResponseOkHolder"
+                            },
+                            "reason": {
                               "enum": [
-                                true
+                                "busy",
+                                "background_tasks",
+                                "compacting",
+                                "awaiting_interaction",
+                                "flush_failed",
+                                "quiescence_timeout"
                               ],
+                              "type": "string"
+                            },
+                            "status": {
+                              "enum": [
+                                "accepted",
+                                "already_writable",
+                                "declined",
+                                "timeout",
+                                "cancelled"
+                              ],
+                              "type": "string"
+                            },
+                            "taken_over": {
                               "type": "boolean"
                             }
                           },
                           "required": [
-                            "taken_over"
+                            "taken_over",
+                            "status"
                           ],
                           "type": "object"
                         },

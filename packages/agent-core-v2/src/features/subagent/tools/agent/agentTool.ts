@@ -1,12 +1,10 @@
-import { type CollectionView } from '#/_base/di/collection';
 import type { IAgentScopeHandle } from '#/_base/di/scope';
-import { IInstantiationService } from '#/_base/di/instantiation';
 import {
   isAbortError,
   isUserCancellation,
   userCancellationReason,
 } from '#/_base/utils/abort';
-import { sliceOnCodePointBoundary } from '#/_base/text/code-points';
+import { sliceOnCodePointBoundary } from '@moonshot-ai/core/utils/code-points';
 import { Error2, ErrorCodes, isError2 } from '#/errors';
 import { REPEAT_BREAKER_STOP_REASON } from '#/agent/toolDedupe/toolDedupe';
 import type { AgentTaskInfo } from '#/features/task/agent/types';
@@ -31,37 +29,13 @@ import {
   type AgentToolPrepared,
 } from '#/agent/toolExecutor/toolPrepared';
 import { resolveAgentTaskConfig } from '#/features/task/agent/configSection';
-import type { ModelCapability } from '@moonshot-ai/core/llm/request';
-import {
-  isToolActive as evaluateToolActive,
-  resolveActiveToolNames,
-} from '#/agent/toolPolicy/evaluate';
-import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
-import { SELECT_TOOLS_TOOL_NAME } from '#/features/toolSelect/toolSelect';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { IAgentLoopService } from '#/agent/loop/loop';
-import { IAgentReadMediaModeService } from '#/agent/media/readMediaMode';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
-import {
-  ToolAccesses,
-  isMcpToolName,
-} from '#/tool/toolContract';
-import {
-  AgentToolContribution,
-  } from '#/agent/toolRegistry/toolContribution';
-import { isToolAvailable } from '#/agent/toolActivation/toolAvailability';
-import { IAgentToolRegistryService, type ToolReference } from '#/agent/toolRegistry/toolRegistry';
-import { type AgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
-import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
-import {
-  subagentAllowlistFor,
-  withoutDelegatingTargets,
-} from '#/app/agentProfileCatalog/profile-shared';
+import { ToolAccesses } from '#/tool/toolContract';
 import { ILogService } from '#/_base/log/log';
 import { hasPinnedPermissionMode } from '#/features/tower/tower';
 import { IConfigService } from '#/app/config/config';
-import { IFlagService } from '#/app/flag/flag';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { createAgentAwaitingClose } from '#/session/agentLifecycle/createAwaitingClose';
 import {
@@ -78,7 +52,6 @@ import { IEventDispatcher } from '#/state/eventDispatcher';
 import { ISessionSubagentService } from '#/features/subagent/session/subagent';
 import {
   formatSubagentTimeoutDescription,
-  resolveSubagentModelPool,
   resolveSubagentTimeoutMs,
   type SubagentModelSource,
 } from '#/features/subagent/session/configSection';
@@ -127,15 +100,8 @@ export interface SubagentPrepared extends AgentToolPrepared {
 
 import AGENT_BACKGROUND_DESCRIPTION from './agent-background-enabled.md?raw';
 import AGENT_DESCRIPTION_BASE from './agent.md?raw';
-import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
 const SUBAGENT_TOOL_PARAMETERS = toInputJsonSchema(SubagentToolInputSchema);
-const READ_MEDIA_FILE_TOOL_NAME = 'ReadMediaFile';
-const MCP_GLOB_MAGIC = /[*?[\]{}!@+()]/;
-
-function isToolNamePattern(name: string): boolean {
-  return isMcpToolName(name) && MCP_GLOB_MAGIC.test(name);
-}
 
 export class SubagentTool implements ISubagentTool {
   declare readonly _serviceBrand: undefined;
@@ -146,129 +112,21 @@ export class SubagentTool implements ISubagentTool {
   }
 
   private readonly callerAgentId: string;
-  private catalogReady = false;
-  private frozenCatalogProfiles: readonly AgentProfile[] | undefined;
 
   constructor(
     @IAgentLifecycleService private readonly agentLifecycle: IAgentLifecycleService,
     @ISessionSubagentService private readonly subagents: ISessionSubagentService,
-    @ISessionAgentProfileCatalog private readonly catalog: ISessionAgentProfileCatalog,
     @IAgentScopeContext scopeContext: IAgentScopeContext,
-    @IInstantiationService private readonly instantiationService: IInstantiationService,
-    @IAgentEnvironmentService private readonly environment: IAgentEnvironmentService,
-    @IAgentLoopService private readonly loop: IAgentLoopService,
-    @IProviderCatalogService private readonly modelCatalog: IProviderCatalogService,
-    @IAgentToolPolicyService private readonly toolPolicy: IAgentToolPolicyService,
-    @IAgentToolRegistryService private readonly toolRegistry: IAgentToolRegistryService,
     @IAgentPermissionModeService private readonly permissionMode: IAgentPermissionModeService,
     @ISessionMetadata private readonly sessionMetadata: ISessionMetadata,
     @ILogService private readonly log: ILogService,
     @IConfigService private readonly config: IConfigService,
-    @IFlagService private readonly flags: IFlagService,
-    @AgentToolContribution private readonly contributions: CollectionView<AgentToolContribution>,
-    @IAgentReadMediaModeService private readonly readMediaMode: IAgentReadMediaModeService,
   ) {
     this.callerAgentId = scopeContext.agentId;
-    void this.catalog.ready.then(() => {
-      this.catalogReady = true;
-    });
   }
 
   get description(): string {
-    let description = `${AGENT_DESCRIPTION_BASE}\n\n${AGENT_BACKGROUND_DESCRIPTION}`;
-    const own = this.loop.data();
-    const catalogProfiles = this.catalogProfiles();
-    const allowlist = this.effectiveAllowlist(own);
-    const profiles =
-      allowlist === undefined
-        ? catalogProfiles
-        : catalogProfiles.filter((profile) => allowlist.includes(profile.name));
-    const knownTools = this.availableToolReferences();
-    const available = new Set(knownTools.map((ref) => ref.name));
-    const typeLines = buildProfileDescriptions(
-      profiles.map((profile) => ({
-        ...profile,
-        tools: profile.tools?.filter(
-          (name) => isToolNamePattern(name) || available.has(name),
-        ),
-      })),
-      knownTools,
-      (profile, name, source) =>
-        this.toolPolicy.isToolActiveForProfile(profile, name, source),
-    );
-    if (typeLines) {
-      description += `\n\nAvailable agent types (pass via subagent_type):\n${typeLines}`;
-    }
-    return description;
-  }
-
-  invalidateProfileDescriptions(): void {
-    this.frozenCatalogProfiles = undefined;
-  }
-
-  private catalogProfiles(): readonly AgentProfile[] {
-    if (this.frozenCatalogProfiles !== undefined) return this.frozenCatalogProfiles;
-    const profiles = this.catalog.list();
-    if (this.catalogReady) this.frozenCatalogProfiles = profiles;
-    return profiles;
-  }
-
-  private effectiveAllowlist(own: {
-    readonly profileName?: string;
-    readonly subagents?: readonly string[];
-  }): readonly string[] | undefined {
-    const allowlist = subagentAllowlistFor(this.catalog, own);
-    if (allowlist === undefined || own.subagents !== undefined) return allowlist;
-    return withoutDelegatingTargets(this.catalog, allowlist);
-  }
-
-  private availableToolReferences(): ToolReference[] {
-    const refs = new Map(this.toolRegistry.listReferences().map((ref) => [ref.name, ref]));
-    this.instantiationService.invokeFunction((accessor) => {
-      for (const { options } of this.contributions.items) {
-        if (refs.get(options.name)?.source === 'user') continue;
-        if (isToolAvailable(options, accessor, this.environment)) {
-          refs.set(options.name, { name: options.name, source: options.source ?? 'builtin' });
-        } else {
-          refs.delete(options.name);
-        }
-      }
-    });
-    if (refs.get(READ_MEDIA_FILE_TOOL_NAME)?.source !== 'user') {
-      if (
-        !this.readMediaMode.merged() &&
-        this.anySubagentModelSupports((capabilities) => capabilities?.image_in === true || capabilities?.video_in === true)
-      ) {
-        refs.set(READ_MEDIA_FILE_TOOL_NAME, { name: READ_MEDIA_FILE_TOOL_NAME, source: 'builtin' });
-      } else {
-        refs.delete(READ_MEDIA_FILE_TOOL_NAME);
-      }
-    }
-    if (
-      !this.anySubagentModelSupports((capabilities) =>
-        capabilities?.dynamically_loaded_tools === true && capabilities.tool_use === true,
-      )
-    ) {
-      refs.delete(SELECT_TOOLS_TOOL_NAME);
-    }
-    return [...refs.values()];
-  }
-
-  private anySubagentModelSupports(
-    supports: (capabilities: ModelCapability | undefined) => boolean,
-  ): boolean {
-    const pool = resolveSubagentModelPool(this.config, this.modelCatalog);
-    const callerCandidate = pool === undefined || pool.followMain === true;
-    if (callerCandidate && supports(this.loop.getModelCapabilities())) return true;
-    if (pool === undefined) return false;
-    for (const alias of Object.keys(pool.models)) {
-      try {
-        const capabilities = this.modelCatalog.get(alias).spec.capability;
-        if (supports(capabilities)) return true;
-      } catch {
-      }
-    }
-    return false;
+    return `${AGENT_DESCRIPTION_BASE}\n\n${AGENT_BACKGROUND_DESCRIPTION}`;
   }
 
   private parseSubagentInput(
@@ -313,7 +171,7 @@ export class SubagentTool implements ISubagentTool {
           background: args.run_in_background,
         },
         approvalRule: this.name,
-        matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, profileNameForDisplay),
+        matchesRule: (ruleArgs, decision) => matchesGlobRuleSubject(ruleArgs, profileNameForDisplay, decision),
       },
     };
   }
@@ -775,51 +633,14 @@ function truncateReason(reason: string): string {
 }
 
 
-function buildProfileDescriptions(
-  profiles: readonly AgentProfile[],
-  tools: readonly ToolReference[],
-  isToolActive: (
-    profile: { readonly tools?: readonly string[]; readonly disallowedTools?: readonly string[] },
-    name: string,
-    source: ToolReference['source'],
-  ) => boolean,
-): string {
-  return profiles
-    .map((profile) => {
-      const details = [profile.description, profile.whenToUse].filter(
-        (part): part is string => part !== undefined && part.length > 0,
-      );
-      const header = details.length === 0 ? `- ${profile.name}` : `- ${profile.name}: ${details.join(' ')}`;
-      const activeTools = resolveActiveToolNames(profile);
-      const externallyRestricted = tools.some(
-        (tool) =>
-          evaluateToolActive(profile, tool.name, tool.source) &&
-          !isToolActive(profile, tool.name, tool.source),
-      );
-      if (externallyRestricted || activeTools === undefined) {
-        const effectiveTools = tools
-          .filter((tool) => isToolActive(profile, tool.name, tool.source))
-          .map((tool) => tool.name);
-        if (effectiveTools.length === 0) {
-          return `${header}\n  Tools: none`;
-        }
-        return `${header}\n  Tools: ${effectiveTools.join(', ')}`;
-      }
-      if (activeTools.length === 0) {
-        return `${header}\n  Tools: none`;
-      }
-      return `${header}\n  Tools: ${activeTools.join(', ')}`;
-    })
-    .join('\n');
-}
-
 function formatBackgroundAgentResult(
   taskId: string,
   handle: SubagentHandle,
   description: string,
   detachedByUser: boolean,
 ): string {
-  const nextStep = `next_step: The completion arrives automatically in a later turn — do NOT wait or poll it with TaskOutput right after starting; continue with other work or hand back to the user. (If you have nothing to do until it finishes, run such tasks in the foreground next time.)`;
+  const nextStep =
+    'next_step: The completion notification is returned after the subagent finishes.';
   return [
     `task_id: ${taskId}`,
     'status: running',

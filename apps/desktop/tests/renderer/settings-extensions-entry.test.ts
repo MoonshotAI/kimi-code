@@ -1,14 +1,25 @@
 // @vitest-environment jsdom
-import { afterEach, beforeAll, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { createApp, defineComponent, h, nextTick, type App } from 'vue';
-import { resetClientApi, resetKimiClientDeps } from '@moonshot-ai/app-client/client';
-import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
+import {
+  initClientApi,
+  resetClientApi,
+  resetKimiClientDeps,
+  setKimiClientDeps,
+  startKimiClient,
+} from '../../src/renderer/client/client';
+import { clientPinia } from '../../src/renderer/client/stores';
+import { createFakeKimiWebApi } from '../../src/renderer/client/testing';
+import { KimiI18nKey } from '../../src/renderer/i18n';
+import { IconResolverKey } from '../../src/renderer/ui';
+import SettingsDialog from '../../src/renderer/components/settings/SettingsDialog.vue';
+import { i18n } from '../../src/renderer/locale';
 import { rendererTrackEventSchema } from '../../src/shared/track-events';
 
 const mocks = vi.hoisted(() => ({ track: vi.fn() }));
 
 vi.mock('../../src/renderer/lib/track', () => ({ track: mocks.track }));
-vi.mock('@moonshot-ai/app-markdown', () => ({
+vi.mock('../../src/renderer/markdown', () => ({
   Markdown: defineComponent({ render: () => h('div') }),
   HistoryImageCacheKey: Symbol('HistoryImageCache'),
   createHistoryImageCache: () => ({}),
@@ -16,37 +27,6 @@ vi.mock('@moonshot-ai/app-markdown', () => ({
 
 let app: App | null = null;
 let stopClient: () => void = () => {};
-let modules: {
-  IconResolverKey: typeof import('@moonshot-ai/app-ui').IconResolverKey;
-  KimiI18nKey: typeof import('@moonshot-ai/app-i18n').KimiI18nKey;
-  initClientApi: typeof import('@moonshot-ai/app-client/client').initClientApi;
-  setKimiClientDeps: typeof import('@moonshot-ai/app-client/client').setKimiClientDeps;
-  startKimiClient: typeof import('@moonshot-ai/app-client/client').startKimiClient;
-  clientPinia: typeof import('@moonshot-ai/app-client/stores').clientPinia;
-  i18n: typeof import('../../src/renderer/i18n').default;
-  SettingsDialog: typeof import('../../src/renderer/components/settings/SettingsDialog.vue').default;
-};
-
-beforeAll(async () => {
-  const [appUi, appI18n, client, stores, i18nModule, settingsDialog] = await Promise.all([
-    import('@moonshot-ai/app-ui'),
-    import('@moonshot-ai/app-i18n'),
-    import('@moonshot-ai/app-client/client'),
-    import('@moonshot-ai/app-client/stores'),
-    import('../../src/renderer/i18n'),
-    import('../../src/renderer/components/settings/SettingsDialog.vue'),
-  ]);
-  modules = {
-    IconResolverKey: appUi.IconResolverKey,
-    KimiI18nKey: appI18n.KimiI18nKey,
-    initClientApi: client.initClientApi,
-    setKimiClientDeps: client.setKimiClientDeps,
-    startKimiClient: client.startKimiClient,
-    clientPinia: stores.clientPinia,
-    i18n: i18nModule.default,
-    SettingsDialog: settingsDialog.default,
-  };
-});
 
 afterEach(() => {
   stopClient();
@@ -63,16 +43,6 @@ async function flush(): Promise<void> {
 }
 
 it('jumps to the main-window extensions page from the settings nav without selecting a tab', async () => {
-  const {
-    IconResolverKey,
-    KimiI18nKey,
-    initClientApi,
-    setKimiClientDeps,
-    startKimiClient,
-    clientPinia,
-    i18n,
-    SettingsDialog,
-  } = modules;
   i18n.global.locale.value = 'zh';
   initClientApi(createFakeKimiWebApi());
   setKimiClientDeps({ t: (key: string) => key } as never);

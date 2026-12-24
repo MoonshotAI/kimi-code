@@ -10,16 +10,18 @@ import { setTimeout as timerPromisesSetTimeout } from 'node:timers/promises';
 import { closeSessionById, IOAuthService, ISessionExportService, ITelemetryService, MAIN_AGENT_ID, sessionDirOf } from '@moonshot-ai/agent-core-v2';
 import { createPacProxyDispatcher } from '@moonshot-ai/agent-core-v2/_base/utils/proxy';
 import {
-  FEEDBACK_COMPLETE_TIMEOUT_MS,
-  FEEDBACK_PRESIGN_TIMEOUT_MS,
-  FEEDBACK_REQUEST_TIMEOUT_MS,
-  fetchSubmitFeedback,
   FileTokenStorage,
   OAuthUnauthorizedError,
   resolveKimiCodeOAuthRef,
   resolveKimiTokenStorageName,
 } from '@moonshot-ai/kimi-code-account';
-import { installNetworkGuard } from '@moonshot-ai/testkit/fixtures';
+import { FEEDBACK_COMPLETE_TIMEOUT_MS } from '@moonshot-ai/agent-core-v2/features/feedback/feedbackUploadClient';
+import {
+  FEEDBACK_PRESIGN_TIMEOUT_MS,
+  FEEDBACK_REQUEST_TIMEOUT_MS,
+  fetchSubmitFeedback,
+} from '@moonshot-ai/agent-core-v2/features/feedback/feedbackClient';
+import { installNetworkGuard, startHttpFixture } from '@moonshot-ai/testkit/fixtures';
 import { agent, createFakeModel, held, say, type ReplyStep } from '@moonshot-ai/testkit/model';
 import { createKimiServices, serviceError, startHttpProxy, startKimiServices } from '@moonshot-ai/testkit/services';
 import { afterAll, afterEach, assert, beforeAll, beforeEach, describe, expect, it, onTestFinished, type TestContext, vi } from 'vitest';
@@ -113,7 +115,7 @@ it('wires feedbackProxy and export lock counters through upload telemetry, keeps
     useQuotaResetCard: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
     resolveTokenProvider: () => ({ getAccessToken: async () => token }),
     getCachedAccessToken: async () => token,
-    getTelemetryIdentity: async () => null,
+    resolveIdentity: async () => null,
     getRegion: () => 'mainland-cn',
     getRegionAsync: async () => 'mainland-cn',
   };
@@ -234,7 +236,7 @@ it('fails closed without direct requests when system proxy resolution rejects', 
     useQuotaResetCard: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
     resolveTokenProvider: () => ({ getAccessToken: async () => token }),
     getCachedAccessToken: async () => token,
-    getTelemetryIdentity: async () => null,
+    resolveIdentity: async () => null,
     getRegion: () => 'mainland-cn',
     getRegionAsync: async () => 'mainland-cn',
   };
@@ -336,7 +338,7 @@ it.each([
       useQuotaResetCard: async () => ({ kind: 'error', message: 'Unavailable in this test.' }),
       resolveTokenProvider: () => ({ getAccessToken: async () => token }),
       getCachedAccessToken: async () => token,
-      getTelemetryIdentity: async () => null,
+      resolveIdentity: async () => null,
       getRegion: () => 'mainland-cn',
       getRegionAsync: async () => 'mainland-cn',
     };
@@ -491,7 +493,7 @@ alternate = ""
         },
       }),
       getCachedAccessToken: async () => signedIn ? token : undefined,
-      getTelemetryIdentity: async () => null,
+      resolveIdentity: async () => null,
       getRegion: () => 'mainland-cn',
       getRegionAsync: async () => 'mainland-cn',
     };
@@ -561,6 +563,34 @@ alternate = ""
     });
   });
 
+  it.each([
+    [400, ErrorCode.VALIDATION_FAILED, 'The feedback service rejected the submitted data.'],
+    [422, ErrorCode.VALIDATION_FAILED, 'The feedback service rejected the submitted data.'],
+    [401, ErrorCode.AUTH_TOKEN_UNAUTHORIZED, 'The feedback service did not authorize this operation.'],
+    [403, ErrorCode.AUTH_TOKEN_UNAUTHORIZED, 'The feedback service did not authorize this operation.'],
+    [409, ErrorCode.FEEDBACK_REJECTED, 'The feedback is unavailable or can no longer be changed.'],
+    [413, ErrorCode.FILE_TOO_LARGE, 'The feedback attachment is too large.'],
+    [500, ErrorCode.INTERNAL_ERROR, 'The feedback service could not complete the request.'],
+  ])('explains why feedback was not accepted when the service answers %i', async (status, code, msg) => {
+    const service = await startHttpFixture((_req, res) => {
+      res.writeHead(status, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ message: 'internal detail' }));
+    });
+    onTestFinished(() => service.close());
+    vi.stubEnv('KIMI_CODE_FEEDBACK_BASE_URL', `${service.origin}/`);
+    const result = await request('POST', '/feedback', { kind: 'global', source: 'sidebar', category: 'bug', content: 'App issue' });
+    expect(result).toMatchObject({ code, msg, data: null });
+  });
+
+  it.each([
+    'http://feedback.example.test/',
+    'https://user:secret@feedback.example.test/',
+  ])('never sends the sign-in token to the unsafe feedback address %s', async (address) => {
+    vi.stubEnv('KIMI_CODE_FEEDBACK_BASE_URL', address);
+    const result = await request('POST', '/feedback', { kind: 'global', source: 'sidebar', category: 'bug', content: 'App issue' });
+    expect(result).toMatchObject({ code: ErrorCode.INTERNAL_ERROR, msg: 'Invalid feedback service URL.', data: null });
+  });
+
   it('records the client and each upload choice without starting an upload', async () => {
     const previousUploads = uploads().length;
     const { code } = await request('POST', '/feedback', {
@@ -570,6 +600,26 @@ alternate = ""
     expect(code).toBe(0);
     expect(created().at(-1)).toMatchObject({ session_id: 'example-session', version: '2.3.4', os: 'Windows', info: { client: 'web', upload_session: true, upload_logs: false } });
     expect(uploads().length).toBe(previousUploads);
+  });
+
+  it('accepts exactly one attachment named file and uploads nothing otherwise', async () => {
+    const { data } = await request<{ feedback_id: number }>('POST', '/feedback', {
+      kind: 'global', source: 'command', category: 'bug', content: 'Wrong attachment',
+    });
+    const image = () => new Blob(['chosen image'], { type: 'image/png' });
+    const forms = [new FormData(), new FormData(), new FormData(), new FormData()] as const;
+    forms[0].append('picture', image(), 'image.png');
+    forms[1].append('file', image(), 'first.png');
+    forms[1].append('file', image(), 'second.png');
+    forms[2].append('file', 'not a file');
+    const before = uploads().length;
+    for (const form of forms) {
+      expect(await request('POST', `/feedback/${data.feedback_id}/attachments?kind=media`, form)).toMatchObject({
+        code: ErrorCode.VALIDATION_FAILED,
+        msg: 'Send exactly one multipart file named file.',
+      });
+    }
+    expect(uploads().length).toBe(before);
   });
 
   it('records menu as a global feedback source', async () => {

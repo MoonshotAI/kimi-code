@@ -1,0 +1,372 @@
+import { deferred, TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
+import { bash, batch, call, createGoal, held, httpError, reply, say, think, thinkSigned, withUsage, type ReplyStep, type Step } from '@moonshot-ai/testkit/model';
+import { afterEach, expect, it, vi } from 'vitest';
+
+import { IAgentLoopService, IEventBus, interactions, subscribeLegacyTurnEvents, type ProjectedTurnEvent } from '#/index';
+
+import {
+  createCommandRunner,
+  execEnvServices,
+  externalHookServices,
+  openTestAgent,
+  permissionModeServices,
+  useTestkitModel,
+  type TestAgentContext,
+  type TestAgentInput,
+} from '../../harness';
+
+const POLL = { timeout: TIMEOUTS.wait, interval: 5 };
+
+type Shown = Partial<Record<string, unknown>> & { readonly type: ProjectedTurnEvent['type'] };
+
+const model = useTestkitModel();
+let session: TestAgentContext;
+let shown: Shown[];
+
+afterEach(async () => {
+  vi.useRealTimers();
+  await session.dispose();
+});
+
+/** Opens a session with a client that shows its turns. */
+async function open(...inputs: TestAgentInput[]): Promise<void> {
+  session = await openTestAgent(permissionModeServices('auto'), ...inputs, { model: model() });
+  await session.restorePersisted();
+  shown = [];
+  subscribeLegacyTurnEvents(session.get(IEventBus), {
+    agentId: 'main',
+    isTurnEnding: () => loop().snapshot().turn?.ending === true,
+    snapshot: () => loop().snapshot(),
+    onEvent: (event) => shown.push({ ...event }),
+  });
+}
+
+const loop = () => session.get(IAgentLoopService);
+const events = (...types: Shown['type'][]) => shown.filter(({ type }) => types.includes(type));
+
+async function send(text: string, ...steps: Step[]): Promise<{ readonly ended: Promise<unknown> }> {
+  model().script(...steps);
+  const ended = session.untilTurnEnd();
+  await session.rpc.prompt({ input: [{ type: 'text', text }], promptId: text });
+  return { ended };
+}
+
+async function ask(text: string, ...steps: Step[]): Promise<void> {
+  await (await send(text, ...steps)).ended;
+}
+
+interface Stop {
+  readonly at?: Shown['type'];
+  readonly shows?: string;
+  readonly arrived?: number;
+  readonly stop?: () => unknown;
+}
+
+/** Sends a message, waits until the client shows the start of the answer (or `shows`), and ends the turn. The last part of the answer never arrives. */
+async function askAndStop(text: string, answer: readonly ReplyStep[], { at = 'assistant.delta', shows = at, arrived = answer.length - 1, stop = () => session.rpc.cancel({}) }: Stop = {}): Promise<void> {
+  const before = events(at).length;
+  const { ended } = await send(text, held(text, reply(...answer), arrived));
+  await expect.poll(() => JSON.stringify(events(at).slice(before)), POLL).toContain(shows);
+  await stop();
+  await ended;
+}
+
+const STOPPED = `user: <system-reminder>
+The previous turn was interrupted by the user before completion; any partial output shown above is incomplete. The user's next message continues the conversation.
+</system-reminder>`;
+/** The conversation in the last request to the model. */
+const received = (): string[] => model().requests('main').at(-1)!.view.messages.map(({ role, text }) => `${role}: ${text}`);
+const stops = async () => (await session.persistedWireRecords()).filter(({ type }) => type === 'turn.cancel');
+
+it('stopping an answer keeps what was written, and tells the model once that it was cut short', async () => {
+  await open();
+  await askAndStop('First', [say('Half an'), say(' answer')]);
+  expect(events('turn.step.completed', 'turn.step.interrupted', 'turn.ended')).toEqual([
+    expect.objectContaining({ type: 'turn.step.interrupted', turnId: 0, step: 1, reason: 'aborted' }),
+    expect.objectContaining({ type: 'turn.ended', turnId: 0, reason: 'cancelled', interruptReason: 'user_cancelled' }),
+  ]);
+  expect(events('turn.step.interrupted')[0]).not.toHaveProperty('message');
+  expect(await stops()).toMatchObject([{ turnId: 0, target: 'active', reason: 'user_cancelled' }]);
+
+  await ask('Second', say('Done.'));
+  const first = ['user: First', 'assistant: Half an', STOPPED, 'user: Second'];
+  expect(received()).toEqual(first);
+  await askAndStop('Third', [say('Half another'), say(' answer')]);
+  await ask('Fourth', say('Done too.'));
+  expect(await session.rpc.cancel({})).toBe(false);
+  const third = [...first, 'assistant: Done.', 'user: Third', 'assistant: Half another', STOPPED];
+  expect(received()).toEqual([...third, 'user: Fourth']);
+
+  model().expectCacheBreak('the message was taken back', { at: 'history' });
+  await session.rpc.undoHistory({ count: 1 });
+  await ask('Instead of the fourth', say('Fine.'));
+  expect(received()).toEqual([...third, 'user: Instead of the fourth']);
+  model().expectCacheBreak('the stopped turn was taken back', { at: 'history' });
+  await session.rpc.undoHistory({ count: 2 });
+  await ask('Instead of the third', say('Good.'));
+  expect(received()).toEqual([...first, 'assistant: Done.', 'user: Instead of the third']);
+});
+
+it('of a stopped answer, only text and the thinking that the model signed before it are kept', async () => {
+  await open();
+  await askAndStop('Think', [think('pondering'), say('never shown')], { at: 'thinking.delta' });
+  await askAndStop('Blank', [say('  '), say('never shown')]);
+  await askAndStop('Unsigned', [think('wondering'), say('Without thoughts'), say('never shown')]);
+  await askAndStop('Signed too early', [thinkSigned('musing', 'signature-0'), say('never shown')], { at: 'thinking.delta' });
+  await askAndStop('Look', [say('Let me look.'), bash('ls')], { at: 'tool.call.delta', arrived: 2 });
+  await askAndStop('Signed', [thinkSigned('reasoning', 'signature-1'), say('With thoughts'), think('on second thought'), say('never shown')], { at: 'thinking.delta', shows: 'on second thought' });
+  await ask('Go on', say('Done.'));
+  expect(received()).toEqual([
+    'user: Think', STOPPED,
+    'user: Blank', STOPPED,
+    'user: Unsigned', 'assistant: Without thoughts', STOPPED,
+    'user: Signed too early', STOPPED,
+    'user: Look', 'assistant: Let me look.', STOPPED,
+    'user: Signed', 'assistant: With thoughts', STOPPED,
+    'user: Go on',
+  ]);
+  const { history } = await session.rpc.getContext({});
+  const kept = history.filter(({ role }) => role === 'assistant').map(({ content }) => content.map((part) => part.type));
+  expect(kept).toEqual([['text'], ['text'], ['think', 'text'], ['text']]);
+  const { view, rawBody } = model().requests('main').at(-1)!;
+  expect(view.messages.filter(({ role }) => role === 'assistant').map(({ reasoning, calls }) => [reasoning, calls])).toEqual([[undefined, []], [undefined, []], ['reasoning', []]]);
+  expect(rawBody).toContain('signature-1');
+});
+
+it('a turn that ends because its goal is cancelled keeps what was written, does not count as interrupted by the user, and lets a scheduled prompt that waits go on', async () => {
+  await open();
+  await session.rpc.createGoal({ objective: 'Finish the work.' });
+  const scheduled = { kind: 'cron_job', jobId: 'daily', cron: '0 9 * * *', recurring: true, coalescedCount: 1, stale: false } as const;
+  await askAndStop('Start', [say('Half an'), say(' answer')], {
+    stop: async () => {
+      model().script(say('Good morning.'));
+      loop().notify({ message: { role: 'user', content: [{ type: 'text', text: 'Say good morning.' }], origin: scheduled } });
+      await session.rpc.cancelGoal({});
+    },
+  });
+  await loop().settled();
+  expect(events('turn.step.completed', 'turn.step.interrupted', 'turn.ended')).toMatchObject([
+    { type: 'turn.step.interrupted', reason: 'aborted', message: 'Goal cancelled' },
+    { type: 'turn.ended', reason: 'cancelled', interruptReason: 'aborted' },
+    { type: 'turn.step.completed' }, { type: 'turn.ended', reason: 'completed' },
+  ]);
+  expect(await stops()).toMatchObject([{ turnId: 0, target: 'active', reason: 'aborted' }]);
+  expect(received()).toEqual(expect.arrayContaining(['user: Start', 'assistant: Half an', 'user: Say good morning.']));
+  expect(received()).not.toContain(STOPPED);
+});
+
+it('stopping twice while a command does not exit ends the turn once, with one result for each call and all usage counted', async () => {
+  const started = deferred();
+  const exit = deferred();
+  const runner = createCommandRunner('checked');
+  await open(execEnvServices({
+    processRunner: {
+      ...runner,
+      spawn: async (...args: Parameters<typeof runner.spawn>) => {
+        if (args[1]!.at(-1)!.includes('build')) {
+          started.resolve();
+          await exit.promise;
+        }
+        return runner.spawn(...args);
+      },
+    },
+  }));
+  const { ended } = await send(
+    'Work',
+    withUsage({ input: 100, output: 50 }, reply(say('Checking.'), createGoal('Build it.'), call('SetGoalBudget', { value: 10, unit: 'tokens' }), bash('check'))),
+    withUsage({ input: 7, output: 11 }, reply(say('Building.'), bash('build'))),
+  );
+  await started.promise;
+  expect([loop().cancel(), loop().cancel()]).toEqual([true, true]);
+  await ended;
+  expect(await stops()).toHaveLength(1);
+  expect(events('turn.step.completed', 'turn.step.interrupted', 'turn.ended')).toMatchObject([
+    { type: 'turn.step.completed', step: 1, finishReason: 'tool_use' },
+    { type: 'turn.step.interrupted', step: 2, reason: 'aborted' },
+    { type: 'turn.ended', reason: 'cancelled', interruptReason: 'user_cancelled' },
+  ]);
+  const usage = { inputOther: 107, output: 61, inputCacheRead: 0, inputCacheCreation: 0 };
+  expect(await session.rpc.getUsage({})).toMatchObject({ total: usage, currentTurn: usage });
+  expect(await session.rpc.getGoal({})).toMatchObject({ goal: { status: 'blocked', tokensUsed: 11, budget: { tokenBudgetReached: true } } });
+  exit.resolve();
+
+  await ask('Again', say('Done.'));
+  expect(received().filter((line) => !/goal/i.test(line))).toEqual([
+    'user: Work',
+    'assistant: Checking.', expect.stringMatching(/^tool: [^]*checked$/),
+    'assistant: Building.', expect.stringMatching(/^tool: [^]*The user manually interrupted "Bash"[^]*Do not retry automatically/),
+    STOPPED,
+    'user: Again',
+  ]);
+});
+
+interface Waiting {
+  readonly steps: readonly Step[];
+  readonly summaries?: readonly Step[];
+  /** Resolves once the turn waits, with what would have ended the waiting, unless it is the clock. */
+  readonly reached: () => Promise<() => unknown>;
+  /** What the model is asked after the stop, beside the last message of the user. */
+  readonly asked: readonly unknown[];
+}
+
+it.each<[string, Waiting]>([
+  ['the user to approve a command', {
+    steps: [bash('deploy')],
+    reached: async () => {
+      const approval = await session.takeApprovalRequest();
+      return () => approval.respond({ decision: 'approved' });
+    },
+    asked: ['user: Work', 'assistant: ', expect.stringContaining('Aborted before command started'), STOPPED],
+  }],
+  ['a summary of the conversation', {
+    steps: [withUsage({ input: 990_000 }, bash('date'))],
+    summaries: [held('summary', say('Never used.')), say('What was done.')],
+    reached: async () => {
+      await model().hold('summary').reached();
+      return () => model().hold('summary').release();
+    },
+    asked: ['user: Work', expect.stringContaining('What was done.'), STOPPED],
+  }],
+  ['the next try', {
+    steps: [httpError(429, { message: 'Slow down.' })],
+    reached: async () => {
+      await expect.poll(() => events('turn.step.retrying').length, POLL).toBe(1);
+      return () => undefined;
+    },
+    asked: ['user: Work', STOPPED],
+  }],
+])('stopping a turn that waits for %s ends it at once, and the next message in the queue is answered', async (_, { steps, summaries = [], reached, asked }) => {
+  const commands: string[] = [];
+  const runner = createCommandRunner('it ran');
+  await open(permissionModeServices('manual'), execEnvServices({
+    processRunner: { ...runner, spawn: (...args: Parameters<typeof runner.spawn>) => { commands.push(args[1]!.at(-1)!); return runner.spawn(...args); } },
+  }));
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  model().lane('compaction').script(...summaries);
+  await send('Work', ...steps);
+  const goOn = await reached();
+  await send('Next', say('Done.'));
+  const before = commands.length;
+  await session.rpc.cancel({});
+  // The timers set so far never fire: the turn has to end without them.
+  vi.useRealTimers();
+  await expect.poll(() => events('turn.started', 'turn.ended').map(({ type, turnId, reason }) => [type, turnId, reason]), POLL).toEqual([
+    ['turn.started', 0, undefined], ['turn.ended', 0, 'cancelled'],
+    ['turn.started', 1, undefined], ['turn.ended', 1, 'completed'],
+  ]);
+  expect(events('turn.ended')).toMatchObject([{ interruptReason: 'user_cancelled', continuation: 'turn' }, { continuation: 'none' }]);
+  expect(received()).toEqual([...asked, 'user: Next']);
+  expect(interactions.findAll({ resolved: false, tags: { agentId: 'main' } })).toEqual([]);
+
+  // What the turn waited for comes too late.
+  const requests = model().requests().length;
+  await goOn();
+  await loop().settled();
+  expect(model().requests()).toHaveLength(requests);
+  expect(commands).toHaveLength(before);
+});
+
+it('a stop does not end background commands: the model waits, and goes on by itself when another one finishes', async () => {
+  const exits = new Map(['build', 'serve'].map((name) => [name, deferred<number>()]));
+  const runner = createCommandRunner('');
+  await open(execEnvServices({
+    processRunner: {
+      ...runner,
+      spawn: async (...args: Parameters<typeof runner.spawn>) => {
+        const exit = exits.get(args[1]!.at(-1)!.split(' ').at(-1)!)!;
+        let exitCode: number | null = null;
+        void exit.promise.then((code) => { exitCode = code; });
+        return { ...await runner.spawn(...args), get exitCode() { return exitCode; }, wait: () => exit.promise, kill: async () => exit.resolve(143) };
+      },
+    },
+  }));
+  const inBackground = (name: string) => call('Bash', { command: name, description: name, run_in_background: true });
+  const running = async () => (await session.rpc.getTasks({ activeOnly: true })).length;
+  const finished = (name: string) => expect.stringMatching(new RegExp(`^user: <notification [^]*${name} completed`));
+  model().script(batch(inBackground('build'), inBackground('serve')));
+  await askAndStop('First', [say('Both are'), say(' running')], {
+    stop: async () => {
+      exits.get('build')!.resolve(0);
+      await expect.poll(running, POLL).toBe(1);
+      await session.rpc.cancel({});
+    },
+  });
+  await loop().settled();
+  expect(model().requests('main')).toHaveLength(2);
+  expect(events('turn.ended')).toMatchObject([{ reason: 'cancelled', continuation: 'background' }]);
+
+  model().script(say('Both are done.'));
+  exits.get('serve')!.resolve(0);
+  await expect.poll(() => received().slice(-4), POLL).toEqual(['assistant: Both are', STOPPED, finished('build'), finished('serve')]);
+  await loop().settled();
+  expect(events('turn.ended').at(-1)).toMatchObject({ reason: 'completed', continuation: 'none' });
+});
+
+it('going on after a stop asks the model again without a new message', async () => {
+  await open();
+  await askAndStop('First', [say('Half an'), say(' answer')]);
+  const said = ['user: First', 'assistant: Half an', STOPPED];
+  for (const answer of ['The rest.', 'And more.']) {
+    model().script(say(answer));
+    expect(await loop().retry()).toMatchObject({ type: 'completed' });
+    expect(received()).toEqual(said);
+    said.push(`assistant: ${answer}`);
+  }
+  model().script(say('The end.'));
+  loop().continueTurn();
+  await loop().settled();
+  expect(received()).toEqual(said);
+  await send('Second', say('Done.'));
+  await loop().settled();
+  expect(received()).toEqual([...said, 'assistant: The end.', 'user: Second']);
+});
+
+it('a late answer to a stopped turn does not reach the next one, and a withdrawn message leaves no trace', async () => {
+  const checking = deferred();
+  const checked = deferred();
+  let answersOfHook: (() => Promise<void>)[] = [];
+  await open(externalHookServices({
+    trigger: async (event) => {
+      if (event === 'UserPromptSubmit') await answersOfHook.shift()?.();
+      return [];
+    },
+    triggerBlock: async () => undefined,
+    fireAndForgetTrigger: async () => [],
+  }));
+  const asked = deferred();
+  const answer = deferred();
+  const answered = deferred();
+  await send('Old', async () => {
+    asked.resolve();
+    await answer.promise;
+    answered.resolve();
+    return say('Too late.');
+  });
+  await asked.promise;
+  model().script(held('next', say('In time.')));
+  await session.rpc.prompt({ input: [{ type: 'text', text: 'Withdrawn' }], promptId: 'Withdrawn' });
+  await session.rpc.prompt({ input: [{ type: 'text', text: 'New' }], promptId: 'New' });
+  expect(loop().cancel({ promptId: 'Withdrawn' })).toBe(true);
+  await session.rpc.cancel({});
+  await model().hold('next').reached();
+  answer.resolve();
+  await answered.promise;
+  expect(model().request(0).state).toBe('aborted');
+  model().hold('next').release();
+  await loop().settled();
+  expect(received()).toEqual(['user: Old', STOPPED, 'user: New']);
+  expect(events('assistant.delta').map(({ delta }) => delta)).toEqual(['In time.']);
+  expect(events('turn.step.completed')).toMatchObject([{ turnId: 1, step: 1, llmFirstTokenLatencyMs: expect.any(Number) }]);
+
+  // This one is taken back while a hook of the user still looks at it.
+  answersOfHook = [() => { checking.resolve(); return checked.promise; }];
+  await session.rpc.prompt({ input: [{ type: 'text', text: 'Too soon' }], promptId: 'Too soon' });
+  await checking.promise;
+  await session.rpc.cancel({});
+  checked.resolve();
+  await loop().settled();
+  await send('Last', say('Done.'));
+  await loop().settled();
+  expect(received()).toEqual(['user: Old', STOPPED, 'user: New', 'assistant: In time.', 'user: Last']);
+  expect(await stops()).toMatchObject([{ turnId: 0, target: 'active' }, { turnId: 2, target: 'queued' }]);
+});

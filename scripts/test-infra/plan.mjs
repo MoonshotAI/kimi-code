@@ -16,7 +16,7 @@ export function repeatPlan(day) {
   };
 }
 
-const extendedRun = "(github.event_name == 'schedule' || inputs.notify || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings'))";
+const extendedRun = "(needs.gate.outputs.nightly == 'true' || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings'))";
 const tuiVariant = "${{ matrix.variant && format(' {0}', matrix.variant) || '' }}";
 
 function jobLimit(job) {
@@ -32,7 +32,7 @@ function pushJob(job, name) {
   return { name, minutes: limit === null ? null : Math.min(limit, suite) };
 }
 
-const shardLists = /^\$\{\{ fromJSON\(needs\.gate\.outputs\.self_tests == 'false' && '(\[[\d, ]+\])' \|\| '(\[[\d, ]+\])'\) \}\}$/;
+const shardLists = /^\$\{\{ fromJSON\(needs\.gate\.outputs\.cases != '' && '\[1\]' \|\| needs\.gate\.outputs\.self_tests == 'false' && '(\[[\d, ]+\])' \|\| '(\[[\d, ]+\])'\) \}\}$/;
 
 function shardsOf(job, selfTests) {
   const shard = job.strategy?.matrix.shard ?? [1];
@@ -63,9 +63,10 @@ export function reportPlan({ macos = true, selfTests = true, yaml = readFileSync
       add('linux', job, projectsOf(suite.run), shard, shards.length, pushJob(jobs[job], name));
     }
   }
+  const lists = jobs.gate.steps.find(step => step.id === 'scope').env;
   for (const os of macos ? ['windows', 'macos'] : ['windows']) {
     const suite = jobs[os].steps.find(step => step.id === 'suite');
-    for (const row of jobs[os].strategy.matrix.include) {
+    for (const row of JSON.parse(lists[`${os.toUpperCase()}_JOBS`])) {
       const command = suite.run.replace(/\$\{\{\s*matrix\.(\w+)\s*\}\}/g, (_, key) => row[key] ?? '');
       add(os === 'windows' ? 'win32' : 'darwin', `${os}-${row.surface}`, projectsOf(command), row.shard, row.shards);
     }
@@ -96,6 +97,7 @@ export function expectedCases(catalog) {
     for (const entry of catalog.cases) {
       if (Object.hasOwn(entry.platforms, platform)) continue;
       if (platform === 'win32' && entry.file === 'surfaces/tui-pty.spec.ts') continue;
+      if (platform === 'win32' && name === 'acp-bare' && entry.kind === 'self-test') continue;
       if (!entry.projects.some(option => option.project === name && option.runs)) continue;
       const key = caseKey(platform, name, entry.file, entry.title);
       if (expected.has(key)) problems.push(`目录重复 ${key}`);

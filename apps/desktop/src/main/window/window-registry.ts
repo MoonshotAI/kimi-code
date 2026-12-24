@@ -3,9 +3,11 @@ import type { WebContents, WebContentsView } from 'electron';
 
 import { e2eWindowMode } from '../app/e2e-mode';
 import type { RendererEventChannel } from '../ipc/ipc-channels';
+import type { WindowViewStack } from './window-view-stack';
 
 export interface MainWindow extends BaseWindow {
   readonly hostView: WebContentsView;
+  readonly viewStack: WindowViewStack;
   readonly webContents: WebContents;
   loadURL(url: string): Promise<void>;
 }

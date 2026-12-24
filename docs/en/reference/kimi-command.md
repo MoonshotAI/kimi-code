@@ -28,7 +28,7 @@ All flags are optional — run `kimi` directly to enter an interactive session:
 | `--skills-dir <dir>` | | Load Skills from the specified directory, replacing the automatically discovered user and project directories. Can be repeated |
 | `--agent <name>` | | Start a new session with the specified agent as the main Agent. Cannot be combined with `--session`/`--continue` |
 | `--agent-file <path>` | | Load a custom agent from a Markdown file for the new session and select it. Cannot be repeated or combined with `--agent`, `--session`, or `--continue` |
-| `--add-dir <dir>` | | Add an extra workspace directory for this session. Relative paths resolve against the current working directory. Can be repeated |
+| `--add-dir <dir>` | | Add an extra workspace directory for this session only. The directory is saved with the session and loads again when you resume it; when used while resuming, it is added to the saved ones. Relative paths resolve against the current working directory. Can be repeated |
 | `--worktree [name]` | `-w` | Start a new session in a fresh [Git worktree](../guides/worktrees.md). Generates a name when omitted |
 | `--worktree-base <ref>` | | Starting commit, branch, or tag for the new worktree. Requires `--worktree` |
 
@@ -192,7 +192,9 @@ kimi -S "$SID" -p "Run the unit tests and fix any failures"
 | --- | --- |
 | `0` | The task completed normally |
 | `1` | Invalid CLI arguments, model authentication not ready, or an execution error |
+| `3` | `kimi -p "/goal …"`: the goal is blocked |
 | `4` | The session specified via `-S` / `-c` is currently held by another process |
+| `6` | `kimi -p "/goal …"`: the goal is paused, or still unfinished when the run ends |
 
 ## Subcommands
 
@@ -309,7 +311,7 @@ For [global npm installs on macOS and Linux](../guides/getting-started.md#check-
 
 The recovery command in Getting Started passes the Bash or Zsh lookup results for `kimi` and `kimi-legacy` to `doctor path --fix`. It saves one standard user-wide Python launcher as `kimi-legacy` only if the shell and PATH agree, this global installation is next and the backup name is free. It checks both names again after switching. Conflicts leave existing files in place.
 
-On macOS and Linux, `kimi upgrade` and background npm updates check the destination before installing and verify the version and command afterward. Neither moves Python launchers.
+`kimi upgrade` and background npm updates check the destination before installing and verify the version and command afterward. On macOS and Linux, neither moves Python launchers.
 
 ### `kimi export`
 
@@ -435,7 +437,7 @@ If a provider ID already exists, it is removed and re-created. The default model
 Remove the specified provider and all its model aliases. If the removed provider is the one referenced by `default_model`, `default_model` is also cleared.
 
 ```sh
-kimi provider remove kohub
+kimi provider remove acme
 ```
 
 #### `kimi provider list`

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { resolveWindowsBashEnv } from '../../../src/main/server/windows-bash-runtime';
+import { resolveWindowsBashEnv } from '../../../src/engine/windows-bash-runtime';
 import {
   createTerminalManager,
   defaultShellEnv,
@@ -138,6 +138,8 @@ describe('createTerminalManager', () => {
       const { deps, spawns } = makeDeps({ platform: 'win32', env, pathExists: path => path === shell });
       const terminal = createTerminalManager(deps);
       const runtime = await resolveWindowsBashEnv({
+        packaged: false, version: 'test', appPath: 'D:\\App', resourcesPath: 'D:\\App\\resources', userDataPath: 'D:\\App\\user-data', singleInstance: true,
+      }, {
         platform: 'win32', runtimeRoot: 'D:\\App\\windows-bash', env, fileExists: path => path.startsWith('D:\\App\\windows-bash\\'),
       });
       expect(runtime?.['Path']).toBe(`D:\\App\\windows-bash\\usr\\bin;${original.Path}`);
@@ -218,6 +220,12 @@ describe('createTerminalManager', () => {
       'ServerAliveCountMax=3',
       '-o',
       'StrictHostKeyChecking=accept-new',
+      '-o',
+      'ControlMaster=auto',
+      '-o',
+      expect.stringMatching(/ControlPath=.*\/cm-%C$/),
+      '-o',
+      'ControlPersist=60',
       '-i',
       '/home/u/.ssh/id_ed25519',
       '-o',
@@ -226,6 +234,17 @@ describe('createTerminalManager', () => {
       'dev@example.com',
       `cd '/remote/it'\\''s/app'; exec "\${SHELL:-/bin/sh}" -l`,
     ]);
+  });
+
+  it('omits ssh connection multiplexing options on Windows', async () => {
+    const { deps, spawns } = makeDeps({
+      platform: 'win32',
+      env: { SystemRoot: 'C:\\Windows', ProgramFiles: 'C:\\Program Files' },
+    });
+    const manager = createTerminalManager(deps);
+    await manager.create({ ssh: { host: 'dev@example.com', identityFile: 'C:\\keys\\id_ed25519' } });
+    const args = spawns[0]!.args;
+    expect(args.some((arg) => arg.includes('ControlMaster') || arg.includes('ControlPath') || arg.includes('ControlPersist'))).toBe(false);
   });
 
   it('routes pty output and exit to the push callbacks', async () => {

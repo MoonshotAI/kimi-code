@@ -4,6 +4,7 @@ import type { ReverseRpcModalOwner } from '../reverse-rpc/modal-coordinator';
 
 import type { KimiHarness, Session, ThinkingEffort } from '@moonshot-ai/kimi-code-sdk';
 
+import type { StatusPart } from '#/tui/components/messages/status-message';
 import type { ColorToken, ThemeName } from '#/tui/theme';
 
 import { LLM_NOT_SET_MESSAGE } from '../constant/kimi-tui';
@@ -123,8 +124,8 @@ export interface SlashCommandHost {
   setAppState(patch: Partial<AppState>): void;
   resetLivePane(): void;
   showError(msg: string): void;
-  showStatus(msg: string, color?: ColorToken): void;
-  showNotice(title: string, detail?: string): void;
+  showStatus(msg: string | readonly StatusPart[], color?: ColorToken): void;
+  showNotice(title: string, detail?: string, detailHref?: string): void;
   appendTranscriptEntry(entry: TranscriptEntry): void;
   replaceTranscriptEntries?(entries: readonly TranscriptEntry[]): void;
   track(event: string, props?: Record<string, unknown>): void;

@@ -5,7 +5,7 @@ import {
   isAllowedRemotePluginInstallSource,
   isValidPluginCatalogId,
   type PluginInstallRequest,
-} from '@moonshot-ai/app-core/plugin-install-source';
+} from '../../renderer/core/lib/pluginInstallSource';
 
 import { e2eWindowMode } from './e2e-mode';
 import { log, redactUrlForLog } from '../diagnostics/log';

@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch, type ComponentPublicInstance } from 'vue';
+import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import FeedbackIcon from '~icons/kimi/feedback';
 import UserMenuWorkspaceItem from './UserMenuWorkspaceItem.vue';
 import type { ManagedQuotaResult, ManagedWorkspace } from '../api/types';
 import { showWorkspaceSwitchFailureToast } from '../lib/workspaceSwitchToast';
-import { toast, useKimiWebClient, type ColorScheme } from '@moonshot-ai/app-client/client';
-import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
-import { availableLocales, setLocale, type LocaleCode } from '../i18n';
+import { toast, type ColorScheme } from '../client/client';
+import { useConfirmDialog, useManagedAccount } from '../client/composables';
+import { availableLocales, setLocale, type LocaleCode } from '../locale';
 import { resolvedBindingKeys } from '../composables/useShortcuts';
 import {
   formatQuotaLabel,
@@ -18,9 +19,11 @@ import {
   resolveSubmenuPlacement,
   shouldShowUpgrade,
   usagePercent,
-} from '@moonshot-ai/app-core/lib';
-import { track } from '@moonshot-ai/app-client/contracts';
-import { openUpgrade } from '@moonshot-ai/app-core/lib';
+} from '../core/lib';
+import { track } from '../client/contracts';
+import { warningsStore, authStore } from '../client/stores';
+import { useAppearance } from '../core/composables';
+import { openUpgrade } from '../core/lib';
 import {
   Avatar,
   Badge,
@@ -33,7 +36,7 @@ import {
   MenuSearch,
   ScrollArea,
   Spinner,
-} from '@moonshot-ai/app-ui';
+} from '../ui';
 
 const INLINE_WORKSPACE_LIMIT = 3;
 
@@ -44,20 +47,27 @@ const emit = defineEmits<{
 }>();
 
 const { t, locale } = useI18n();
-const client = useKimiWebClient();
+const { switchManagedWorkspace, getUsage } = useManagedAccount();
+const {
+  managedProviderStatus,
+  managedUserInfo: userInfo,
+  managedMembership: membership,
+  managedWorkspaces,
+  managedWorkspacesLoading: workspacesLoading,
+  managedWorkspacesError: workspacesError,
+  hasBusinessWorkspace,
+  recentWorkspaceKeys,
+  switchingWorkspaceKey: switchingKey,
+  businessMembershipRevokedOpen,
+} = storeToRefs(authStore());
+const { probeMembership, reloadManagedWorkspaces, logout } = authStore();
+const { colorScheme, setColorScheme } = useAppearance();
+const { pushWarning } = warningsStore();
 const { confirm } = useConfirmDialog();
 
-const signedIn = computed(() => client.managedProviderStatus.value === 'authenticated');
+const signedIn = computed(() => managedProviderStatus.value === 'authenticated');
 const rcMode = isRcLocation(window.location);
-const userInfo = client.managedUserInfo;
-const membership = client.managedMembership;
-const managedWorkspaces = client.managedWorkspaces;
-const workspacesLoading = client.managedWorkspacesLoading;
-const workspacesError = client.managedWorkspacesError;
-const hasBusinessWorkspace = client.hasBusinessWorkspace;
 const showWorkspaceSection = computed(() => signedIn.value && hasBusinessWorkspace.value);
-const recentWorkspaceKeys = client.recentWorkspaceKeys;
-const switchingKey = client.switchingWorkspaceKey;
 const isSwitchingWorkspace = computed(() => switchingKey.value !== null);
 
 const nickname = computed(() => userInfo.value?.nickname || t('sidebar.defaultUserName'));
@@ -142,7 +152,7 @@ async function onSelectWorkspace(ws: ManagedWorkspace): Promise<void> {
     ws.kind === 'personal'
       ? ({ kind: 'personal' } as const)
       : ({ kind: 'business', businessId: ws.businessId } as const);
-  const outcome = await client.switchManagedWorkspace(target, ws.name);
+  const outcome = await switchManagedWorkspace(target, ws.name);
   if (outcome.ok) {
     usageResult.value = null;
     closeMenu();
@@ -152,7 +162,7 @@ async function onSelectWorkspace(ws: ManagedWorkspace): Promise<void> {
       title: t('account.switchSuccessToast', { name: managedWorkspaceDisplayName(ws, t) }),
     });
     if (outcome.warning) {
-      client.notify({ severity: 'warning', title: outcome.warning });
+      pushWarning({ severity: 'warning', title: outcome.warning });
     }
     return;
   }
@@ -164,7 +174,6 @@ function clearWorkspaceSearch(): void {
   void nextTick(() => workspaceSearchRef.value?.focus());
 }
 
-const colorScheme = client.colorScheme;
 const themeLabel = computed(() => t(`theme.${colorScheme.value}`));
 const themeIcon = computed(() =>
   colorScheme.value === 'light' ? 'light-mode' : colorScheme.value === 'dark' ? 'dark-mode' : 'follow-system',
@@ -176,7 +185,7 @@ const themeOptions: readonly { value: ColorScheme; labelKey: string; icon: strin
 ];
 
 function chooseColorScheme(scheme: ColorScheme): void {
-  client.setColorScheme(scheme);
+  setColorScheme(scheme);
   track('settings_changed', { key: 'theme', value: scheme, source_panel: 'user_menu' });
 }
 
@@ -408,7 +417,7 @@ async function loadUsage(): Promise<void> {
   const generation = ++usageFetchGeneration;
   usageLoading.value = true;
   try {
-    const result = await client.getUsage();
+    const result = await getUsage();
     if (generation === usageFetchGeneration) usageResult.value = result;
   } finally {
     if (generation === usageFetchGeneration) usageLoading.value = false;
@@ -424,7 +433,7 @@ watch([usageLoading, usageResult], async () => {
 watch(menuOpen, (open) => {
   workspaceQuery.value = '';
   if (open && signedIn.value && !isSwitchingWorkspace.value) {
-    void client.probeManagedMembership();
+    void probeMembership();
   }
 });
 
@@ -435,7 +444,7 @@ watch(overflowWorkspaces, (items) => {
   }
 });
 
-watch(client.businessMembershipRevokedOpen, (revokedOpen) => {
+watch(businessMembershipRevokedOpen, (revokedOpen) => {
   if (menuOpen.value && revokedOpen) {
     closeMenu();
   }
@@ -494,7 +503,7 @@ async function onLogout(): Promise<void> {
     title: t('sidebar.logoutConfirmTitle'),
     message: t('sidebar.logoutConfirmMessage'),
     variant: 'danger',
-    action: () => client.logout(),
+    action: () => logout(),
   });
 }
 </script>
@@ -546,7 +555,7 @@ async function onLogout(): Promise<void> {
           </div>
           <div v-if="workspacesError && !workspacesLoading" class="user-menu-ws-inline-state user-menu-ws-inline-state--error">
             <span>{{ t('account.loadWorkspacesFailed') }}</span>
-            <Button variant="secondary" size="xs" :disabled="isSwitchingWorkspace" @click="void client.reloadManagedWorkspaces()">
+            <Button variant="secondary" size="xs" :disabled="isSwitchingWorkspace" @click="void reloadManagedWorkspaces()">
               {{ t('account.retryWorkspaces') }}
             </Button>
           </div>
@@ -690,7 +699,7 @@ async function onLogout(): Promise<void> {
             <div v-else-if="workspacesError && overflowWorkspaces.length === 0" class="user-menu-ws-panel-state">
               <Icon name="warning" size="md" />
               <span>{{ t('account.loadWorkspacesFailed') }}</span>
-              <Button variant="secondary" size="xs" :disabled="isSwitchingWorkspace" @click="void client.reloadManagedWorkspaces()">
+              <Button variant="secondary" size="xs" :disabled="isSwitchingWorkspace" @click="void reloadManagedWorkspaces()">
                 {{ t('account.retryWorkspaces') }}
               </Button>
             </div>
@@ -919,4 +928,4 @@ html.macos-desktop.vibrancy .user-menu-trigger :deep(.ui-avatar) {
 }
 </style>
 
-<style scoped src="@moonshot-ai/app-components/sidebar-row-button.css"></style>
+<style scoped src="../features/sidebar/sidebar-row-button.css"></style>

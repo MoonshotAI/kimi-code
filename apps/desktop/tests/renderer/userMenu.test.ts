@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { computed, createApp, defineComponent, h, nextTick, ref, type App } from 'vue';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { IconResolverKey } from '@moonshot-ai/app-ui';
-import type { SwitchManagedWorkspaceOutcome } from '@moonshot-ai/app-client/stores';
-import { BUSINESS_WORKSPACE_DISABLED_ERROR_CODE } from '@moonshot-ai/app-core/api';
+import { createKimiI18n } from '../../src/renderer/i18n';
+import { IconResolverKey } from '../../src/renderer/ui';
+import type { SwitchManagedWorkspaceOutcome } from '../../src/renderer/client/stores';
+import { BUSINESS_WORKSPACE_DISABLED_ERROR_CODE } from '../../src/renderer/core/api';
 import type { ManagedUserInfo, ManagedWorkspace, ManagedWorkspaceTarget } from '../../src/renderer/api/types';
 
 const mockManagedProviderStatus = ref<string | null>('authenticated');
@@ -34,39 +34,53 @@ const mockSetColorScheme = vi.fn();
 const mockNotify = vi.fn();
 const mockLogout = vi.fn().mockResolvedValue(undefined);
 
-vi.mock('@moonshot-ai/app-client/client', () => ({
+vi.mock('../../src/renderer/core/composables', async (importOriginal) => {
+  return {
+    ...(await importOriginal<typeof import('../../src/renderer/core/composables')>()),
+    useAppearance: () => ({
+      get colorScheme() {
+        return mockColorScheme;
+      },
+      setColorScheme: (scheme: string) => mockSetColorScheme(scheme),
+    }),
+  };
+});
+vi.mock('../../src/renderer/client/stores', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../src/renderer/client/stores')>()),
+    warningsStore: () => vue.reactive({ pushWarning: mockNotify }),
+    authStore: () => vue.reactive({
+      managedProviderStatus: mockManagedProviderStatus,
+      managedUserInfo: mockManagedUserInfo,
+      managedMembership: mockManagedMembership,
+      managedWorkspaces: mockManagedWorkspaces,
+      managedWorkspacesLoading: mockManagedWorkspacesLoading,
+      managedWorkspacesError: mockManagedWorkspacesError,
+      hasBusinessWorkspace: mockHasBusinessWorkspace,
+      recentWorkspaceKeys: mockRecentWorkspaceKeys,
+      switchingWorkspaceKey: mockSwitchingWorkspaceKey,
+      businessMembershipRevokedOpen: mockBusinessMembershipRevokedOpen,
+      probeMembership: mockProbeManagedMembership,
+      reloadManagedWorkspaces: mockReloadManagedWorkspaces,
+      logout: mockLogout,
+    }),
+  };
+});
+vi.mock('../../src/renderer/client/client', () => ({
   toast: (...args: unknown[]) => mockToast(...args),
-  useKimiWebClient: () => ({
-    managedProviderStatus: mockManagedProviderStatus,
-    managedUserInfo: mockManagedUserInfo,
-    managedMembership: mockManagedMembership,
-    managedWorkspaces: mockManagedWorkspaces,
-    managedWorkspacesLoading: mockManagedWorkspacesLoading,
-    managedWorkspacesError: mockManagedWorkspacesError,
-    hasBusinessWorkspace: mockHasBusinessWorkspace,
-    recentWorkspaceKeys: mockRecentWorkspaceKeys,
-    switchingWorkspaceKey: mockSwitchingWorkspaceKey,
-    businessMembershipRevokedOpen: mockBusinessMembershipRevokedOpen,
-    colorScheme: mockColorScheme,
-    probeManagedMembership: mockProbeManagedMembership,
-    reloadManagedWorkspaces: mockReloadManagedWorkspaces,
-    switchManagedWorkspace: mockSwitchManagedWorkspace,
-    getUsage: mockGetUsage,
-    setColorScheme: mockSetColorScheme,
-    notify: mockNotify,
-    logout: mockLogout,
-  }),
 }));
 
-vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/composables')>();
+vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/renderer/client/composables')>();
   return {
     ...actual,
     useConfirmDialog: () => ({ confirm: vi.fn() }),
+    useManagedAccount: () => ({ switchManagedWorkspace: mockSwitchManagedWorkspace, getUsage: mockGetUsage }),
   };
 });
 
-vi.mock('@moonshot-ai/app-client/contracts', () => ({
+vi.mock('../../src/renderer/client/contracts', () => ({
   track: vi.fn(),
 }));
 

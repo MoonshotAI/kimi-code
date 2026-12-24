@@ -1,27 +1,27 @@
 // @vitest-environment jsdom
 import { computed, createApp, h, nextTick, ref, type App, type ComponentPublicInstance } from 'vue';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { useSidebarTabs } from '@moonshot-ai/app-core/composables';
-import { ModelDisplayKey, noopProductTracker, setProductTracker, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
-import { panelApiKey } from '@moonshot-ai/app-client/panel';
-import { AgentPanel, DiffView, FilePreview } from '@moonshot-ai/app-components';
-import { saveDiffViewMode } from '@moonshot-ai/app-core/lib';
-import type { FileData } from '@moonshot-ai/app-core/client/types';
+import { createKimiI18n } from '../../src/renderer/i18n';
+import { useSidebarTabs } from '../../src/renderer/core/composables';
+import { ModelDisplayKey, noopProductTracker, setProductTracker, SubagentEffortKey } from '../../src/renderer/client/contracts';
+import { panelApiKey } from '../../src/renderer/client/panel';
+import { AgentPanel, DiffView, FilePreview } from '../../src/renderer/features';
+import { saveDiffViewMode } from '../../src/renderer/core/lib';
+import type { FileData } from '../../src/renderer/core/client/types';
 import ConversationPane from '../../src/renderer/components/chat/ConversationPane.vue';
 import appSource from '../../src/renderer/App.vue?raw';
-import filePreviewSource from '../../../../packages/app-components/src/FilePreview.vue?raw';
-import sideChatPanelSource from '../../../../packages/app-components/src/chat/SideChatPanel.vue?raw';
-import agentDetailPanelSource from '../../../../packages/app-components/src/chat/AgentDetailPanel.vue?raw';
-import compactionPanelSource from '../../../../packages/app-components/src/chat/CompactionPanel.vue?raw';
-import turnDiffPanelSource from '../../../../packages/app-components/src/chat/TurnDiffPanel.vue?raw';
-import diffViewSource from '../../../../packages/app-components/src/chat/DiffView.vue?raw';
-import chatPaneSource from '../../../../packages/app-components/src/chat/ChatPane.vue?raw';
-import turnFailedCardSource from '../../../../packages/app-components/src/chat/TurnFailedCard.vue?raw';
-import workingIndicatorSource from '../../../../packages/app-components/src/chat/WorkingIndicator.vue?raw';
+import filePreviewSource from '../../src/renderer/features/FilePreview.vue?raw';
+import sideChatPanelSource from '../../src/renderer/features/chat/SideChatPanel.vue?raw';
+import agentDetailPanelSource from '../../src/renderer/features/chat/AgentDetailPanel.vue?raw';
+import compactionPanelSource from '../../src/renderer/features/chat/CompactionPanel.vue?raw';
+import turnDiffPanelSource from '../../src/renderer/features/chat/TurnDiffPanel.vue?raw';
+import diffViewSource from '../../src/renderer/features/chat/DiffView.vue?raw';
+import chatPaneSource from '../../src/renderer/features/chat/ChatPane.vue?raw';
+import turnFailedCardSource from '../../src/renderer/features/chat/TurnFailedCard.vue?raw';
+import workingIndicatorSource from '../../src/renderer/features/chat/WorkingIndicator.vue?raw';
 
 const mocks = vi.hoisted(() => ({
-  client: null as unknown,
+  client: {} as Record<string, unknown>,
 }));
 
 let apple = false;
@@ -34,10 +34,20 @@ function setApplePlatform(value: boolean): void {
   });
 }
 
-vi.mock('@moonshot-ai/app-client/client', () => ({
+vi.mock('../../src/renderer/client/composables/useOnboarding', () => ({
+  useOnboarding: () => ({ onboarded: ref(true), setOnboarded: vi.fn() }),
+}));
+vi.mock('../../src/renderer/client/stores', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../src/renderer/client/stores')>()),
+    sessionShellStore: () => vue.reactive({ sessionLoading: mocks.client.sessionLoading }),
+    promptStore: () => vue.reactive({ draftEntryNonce: mocks.client.draftEntryNonce, draftEntry: mocks.client.draftEntry }),
+  };
+});
+vi.mock('../../src/renderer/client/client', () => ({
   sessionObservationOptions: () => ({}),
   turnFileChangesFetcher: () => async () => [],
-  useKimiWebClient: () => mocks.client,
 }));
 
 vi.mock('../../src/renderer/lib/browserOverlayMenu', () => ({
@@ -52,12 +62,12 @@ vi.mock('../../src/renderer/components/chat/ChatDock.vue', () => ({
   default: { render: () => h('div', { class: 'chat-dock' }) },
 }));
 
-vi.mock('@moonshot-ai/app-markdown', () => ({
+vi.mock('../../src/renderer/markdown', () => ({
   Markdown: { template: '<div />' },
 }));
 
-vi.mock('@moonshot-ai/app-components', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@moonshot-ai/app-components')>()),
+vi.mock('../../src/renderer/features', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/renderer/features')>()),
   ChatPane: {
     render: () => h('div', { class: 'chat' }, [h('p', { class: 'msg' }, 'CHAT_TRANSCRIPT_SENTINEL')]),
   },
@@ -68,8 +78,8 @@ vi.mock('@moonshot-ai/app-components', async (importOriginal) => ({
   WorkspaceTrustDialog: { render: () => null },
 }));
 
-vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@moonshot-ai/app-client/composables')>()),
+vi.mock('../../src/renderer/client/composables', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/renderer/client/composables')>()),
   useComposerAutoFocus: vi.fn(),
   useEscInterrupt: () => ({ armed: ref(false), reset: vi.fn() }),
   useWorkspaceTrust: () => ({
@@ -82,6 +92,32 @@ vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => ({
     rejectTrust: vi.fn(),
     gateSubmitForTrust: () => true,
   }),
+  useSidebarSessionLists: () => ({ recentSessionsForWorkspace: mocks.client.recentSessionsForWorkspace }),
+  useConversationStatus: () => ({
+    changes: mocks.client.changes,
+    gitInfo: mocks.client.gitInfo,
+    status: mocks.client.status,
+  }),
+  useCompactionStatus: () => ({ compaction: mocks.client.compaction }),
+  useConversationViews: () => ({
+      loadingMoreMessages: mocks.client.loadingMoreMessages,
+      loadOlderMessages: mocks.client.loadOlderMessages,
+      sessionPlans: mocks.client.sessionPlans,
+      todos: mocks.client.todos,
+      goal: mocks.client.goal,
+      hasMoreMessages: mocks.client.hasMoreMessages,
+    }),
+  usePendingInteractions: () => ({ questions: mocks.client.questions, pendingApprovals: mocks.client.pendingApprovals }),
+  useMainTranscript: () => ({ turns: mocks.client.turns }),
+  useSessionActivity: () => ({
+      turnActive: mocks.client.turnActive,
+      activeTurnEnd: mocks.client.activeTurnEnd,
+      isStartingFirstPrompt: mocks.client.isStartingFirstPrompt,
+      activeTurnRetry: mocks.client.activeTurnRetry,
+      activeTurnError: mocks.client.activeTurnError,
+    }),
+  useTaskViews: () => ({ tasks: mocks.client.tasks }),
+  useActiveSession: () => ({ activeSessionId: mocks.client.activeSessionId }),
 }));
 
 interface ConversationPaneExposed {
@@ -109,8 +145,6 @@ let pane: ConversationPaneExposed;
 function mountWorkspace(renderPanel?: () => ReturnType<typeof h>): void {
   const status = computed(() => ({ cwd: '/workspace' }));
   mocks.client = {
-    onboarded: ref(true),
-    dangerousBypassAuth: ref(false),
     turns: ref([{ id: 'turn-1' }]),
     pendingApprovals: ref([]),
     tasks: ref([]),

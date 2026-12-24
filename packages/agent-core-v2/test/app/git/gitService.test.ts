@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, isAbsolute, join } from 'node:path';
+import { PassThrough } from 'node:stream';
 
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, onTestFinished, vi } from 'vitest';
 
@@ -271,6 +272,23 @@ describe('GitService', () => {
     ])('throws FS_GIT_UNAVAILABLE for $where', async ({ cwd }) => {
       await expect(service.status(cwd())).rejects.toMatchObject({
         code: ErrorCodes.FS_GIT_UNAVAILABLE,
+        details: { reason: 'not_a_repository' },
+      });
+    });
+
+    it.each([
+      { broken: 'index', scopeToCwd: false },
+      { broken: 'index', scopeToCwd: true },
+      { broken: 'config', scopeToCwd: true },
+    ])('says git failed when the $broken of a repository is broken (scopeToCwd $scopeToCwd)', async ({ broken, scopeToCwd }) => {
+      mkdirSync(join(repo, 'sub'));
+      writeFileSync(join(repo, 'sub', 'a.txt'), 'hello\n');
+      commitAll('init');
+      writeFileSync(join(repo, '.git', broken), '[broken');
+
+      await expect(service.status(join(repo, 'sub'), { scopeToCwd })).rejects.toMatchObject({
+        code: ErrorCodes.FS_GIT_UNAVAILABLE,
+        details: { reason: 'git_failed' },
       });
     });
 
@@ -567,6 +585,48 @@ describe('GitService', () => {
       expect(status.pull_request_error).toBe('error' in expected ? expected.error : undefined);
     });
 
+    it('stops a gh that does not answer and says that it timed out', async () => {
+      writeFileSync(join(repo, 'a.txt'), 'hello\n');
+      commitAll('init');
+      installGh('');
+      const realSpawn = HostProcessService.prototype.spawn;
+      const started = deferred();
+      const exited = deferred<number>();
+      const kill = vi.fn(async () => {
+        exited.resolve(1);
+      });
+      vi.spyOn(HostProcessService.prototype, 'spawn').mockImplementation(async function (this: HostProcessService, program, args, options) {
+        if (args?.[0] !== 'pr') return realSpawn.call(this, program, args, options);
+        const [stdout, stderr] = [new PassThrough(), new PassThrough()];
+        void exited.promise.then(() => {
+          stdout.end();
+          stderr.end();
+        });
+        started.resolve();
+        return {
+          _serviceBrand: undefined,
+          pid: 1,
+          exitCode: null,
+          stdin: new PassThrough(),
+          stdout,
+          stderr,
+          wait: () => exited.promise,
+          kill,
+          dispose: () => {},
+        };
+      });
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      onTestFinished(() => { vi.useRealTimers(); });
+
+      const lookup = service.pullRequestLookup(repo);
+      await started.promise;
+      expect(kill).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      await expect(lookup).resolves.toEqual({ pullRequest: null, status: 'failed', error: 'gh pr view timed out' });
+      expect(kill).toHaveBeenCalledOnce();
+    });
+
     it('reports an unavailable lookup when gh is not installed and none on a detached HEAD', async () => {
       writeFileSync(join(repo, 'a.txt'), 'hello\n');
       commitAll('init');
@@ -744,7 +804,10 @@ describe('GitService', () => {
     it('releases the lease when git is missing and status reports git unavailable', async () => {
       const remote = remoteGitService(new Set(['git', 'gh']));
 
-      await expect(remote.service.status(repo)).rejects.toMatchObject({ code: ErrorCodes.FS_GIT_UNAVAILABLE });
+      await expect(remote.service.status(repo)).rejects.toMatchObject({
+        code: ErrorCodes.FS_GIT_UNAVAILABLE,
+        details: { reason: 'git_failed' },
+      });
       expect(remote.activeLeases()).toBe(0);
     });
 
@@ -776,6 +839,27 @@ describe('GitService', () => {
 
       const result = await service.diff(repo, 'b.txt', join(repo, 'b.txt'));
       expect(result.diff).toContain('+brand new');
+    });
+
+    it.each([
+      { command: 'status', edited: true },
+      { command: 'diff-index', edited: true },
+      { command: 'rev-parse', edited: true },
+      { command: 'diff', edited: false },
+    ])('says what git answered when "git $command" fails instead of showing an empty diff', async ({ command, edited }) => {
+      writeFileSync(join(repo, 'a.txt'), 'line1\n');
+      commitAll('init');
+      const file = edited ? 'a.txt' : 'new.txt';
+      writeFileSync(join(repo, file), 'changed\n');
+      const realSpawn = HostProcessService.prototype.spawn;
+      vi.spyOn(HostProcessService.prototype, 'spawn').mockImplementation(function (this: HostProcessService, program, args, options) {
+        return realSpawn.call(this, program, args?.[0] === command ? [command, '--no-such-option'] : args, options);
+      });
+
+      await expect(service.diff(repo, file, join(repo, file))).rejects.toMatchObject({
+        code: ErrorCodes.FS_GIT_UNAVAILABLE,
+        message: expect.stringMatching(/^git unavailable at .+: .+/s),
+      });
     });
 
     it('throws FS_PATH_NOT_FOUND for a missing path', async () => {

@@ -1,10 +1,15 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import type { RcDevice } from '@moonshot-ai/app-core/lib';
-import { deviceUrl, readDeviceIdFromLocation, withRcQuery } from '@moonshot-ai/app-core/lib';
-import { BottomSheet } from '@moonshot-ai/app-components';
-import { Button, Icon, Spinner } from '@moonshot-ai/app-ui';
+import type { RcDevice } from '../../core/lib';
+import {
+  deviceSwitchUrl,
+  isRcLocation,
+  readDeviceIdFromLocation,
+  readReturnOrigin,
+} from '../../core/lib';
+import { BottomSheet } from '../../features';
+import { Button, Icon, Spinner } from '../../ui';
 import type { RemoteControlController } from '../../composables/useRemoteControl';
 import { formatDevicePlatform } from './devicePlatform';
 
@@ -20,10 +25,13 @@ const { t } = useI18n();
 
 const status = computed(() => props.controller.status.value);
 const devices = computed(() => props.controller.devices.value ?? []);
+const rcMode = isRcLocation(window.location);
 const urlDeviceId = readDeviceIdFromLocation(window.location);
+const returnOrigin = readReturnOrigin(window.location);
+const returnOriginHost = returnOrigin === undefined ? '' : new URL(returnOrigin).host;
 
 function isCurrent(deviceId: string): boolean {
-  return deviceId === status.value?.device_id || deviceId === urlDeviceId;
+  return deviceId === status.value?.device_id || (rcMode && deviceId === urlDeviceId);
 }
 
 const currentDevice = computed<RcDevice | undefined>(
@@ -33,7 +41,7 @@ const currentLabel = computed(
   () =>
     currentDevice.value?.alias ||
     status.value?.device_name ||
-    t('mobile.tabDevices'),
+    (rcMode ? t('mobile.tabDevices') : t('mobile.localDevice')),
 );
 const currentOnline = computed(
   () => currentDevice.value?.status !== 'offline',
@@ -51,13 +59,17 @@ const orderedDevices = computed<RcDevice[]>(() =>
 
 const switchSheetOpen = ref(false);
 
-function switchToDevice(device: RcDevice): void {
+async function switchToDevice(device: RcDevice): Promise<void> {
   if (device.status !== 'online' || isCurrent(device.device_id)) return;
   switchSheetOpen.value = false;
-  window.location.assign(withRcQuery(deviceUrl(device.device_id), window.location.search));
+  const relayOrigin = await props.controller.loadRelayOrigin();
+  window.location.assign(deviceSwitchUrl(device.device_id, window.location, relayOrigin));
 }
 
-
+function returnToLocal(): void {
+  if (returnOrigin === undefined) return;
+  window.location.assign(returnOrigin);
+}
 </script>
 
 <template>
@@ -71,14 +83,18 @@ function switchToDevice(device: RcDevice): void {
             <div class="mdv-cur-info">
               <div class="mdv-cur-name">{{ currentLabel }}</div>
               <div class="mdv-cur-sub">
-                <span class="mdv-dot" :class="{ off: !currentOnline }" />
-                <span>{{ currentOnline ? t('remoteControl.online') : t('remoteControl.offline') }}</span>
-                <span>· {{ t('mobile.viewingCurrentDevice') }}</span>
+                <span class="mdv-dot" :class="{ off: rcMode && !currentOnline }" />
+                <template v-if="rcMode">
+                  <span>{{ currentOnline ? t('remoteControl.online') : t('remoteControl.offline') }}</span>
+                  <span>· {{ t('mobile.viewingCurrentDevice') }}</span>
+                </template>
+                <span v-else>{{ t('mobile.localDirectConnection') }}</span>
               </div>
             </div>
           </div>
           <div class="mdv-cur-actions">
             <Button
+              v-if="currentDevice"
               variant="secondary"
               size="md"
               class="mdv-act-btn"
@@ -90,6 +106,15 @@ function switchToDevice(device: RcDevice): void {
               {{ t('mobile.switchDevice') }}
             </Button>
           </div>
+          <Button
+            v-if="returnOrigin"
+            variant="secondary"
+            size="md"
+            class="mdv-act-btn mdv-return-btn"
+            @click="returnToLocal"
+          >
+            {{ t('mobile.returnToLocalDevice', { host: returnOriginHost }) }}
+          </Button>
         </div>
       </section>
 
@@ -144,12 +169,23 @@ function switchToDevice(device: RcDevice): void {
       >
         <div class="mdv-switch-list">
           <button
+            v-if="returnOrigin"
+            type="button"
+            class="mdv-switch-row"
+            @click="returnToLocal"
+          >
+            <Icon name="device-desktop" size="md" />
+            <span class="mdv-switch-name">{{ t('mobile.returnToLocal') }}</span>
+            <span class="mdv-switch-meta">{{ returnOriginHost }}</span>
+          </button>
+          <div v-if="!rcMode" class="mdv-switch-hint">{{ t('mobile.switchRemoteHint') }}</div>
+          <button
             v-for="d in orderedDevices"
             :key="d.device_id"
             type="button"
             class="mdv-switch-row"
             :disabled="d.status !== 'online' || isCurrent(d.device_id)"
-            @click="switchToDevice(d)"
+            @click="void switchToDevice(d)"
           >
             <Icon name="device-desktop" size="md" />
             <span class="mdv-switch-name">{{ d.alias }}</span>
@@ -271,6 +307,16 @@ function switchToDevice(device: RcDevice): void {
   font-size: var(--text-sm);
   line-height: 20px;
   border-radius: var(--radius-lg);
+}
+.mdv .mdv-return-btn {
+  width: 100%;
+  margin-top: var(--space-2);
+}
+.mdv-switch-hint {
+  padding: 0 var(--space-3) var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  line-height: 1.5;
 }
 .mdv-list {
   display: flex;

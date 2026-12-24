@@ -3,8 +3,11 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { KIMI_REGION_PROFILES, OAuthUnauthorizedError } from '@moonshot-ai/kimi-code-account';
+import { OAuthUnauthorizedError, RetryableRefreshError } from '@moonshot-ai/kimi-code-account';
+import { KIMI_REGION_PROFILES } from '#/features/serviceRegion/profile';
 import { gt, valid } from 'semver';
+
+import { homeRelativePath } from '#/_base/utils/paths';
 
 import { isRemoteOrGitPluginSource } from './source';
 
@@ -13,6 +16,49 @@ export function isMissingMarketplaceTokenError(error: unknown): boolean {
     error instanceof OAuthUnauthorizedError &&
     /^No token for ".+"\. Run \/login to authenticate\.$/.test(error.message)
   );
+}
+
+export class MarketplaceHttpError extends Error {
+  readonly status: number;
+
+  constructor(status: number) {
+    super(`Plugin marketplace returned HTTP ${status}`);
+    this.name = 'MarketplaceHttpError';
+    this.status = status;
+  }
+}
+
+const MARKETPLACE_NETWORK_ERROR_CODES = new Set([
+  'EAI_AGAIN',
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'ENOTFOUND',
+  'EPIPE',
+  'ETIMEDOUT',
+  'UND_ERR_BODY_TIMEOUT',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_HEADERS_TIMEOUT',
+  'UND_ERR_SOCKET',
+]);
+
+export function isMarketplaceNetworkError(error: unknown): boolean {
+  let current: unknown = error;
+  for (let depth = 0; depth < 6 && current !== null && typeof current === 'object'; depth += 1) {
+    if (current instanceof MarketplaceHttpError) {
+      if (current.status === 429 || current.status >= 500) return true;
+    } else if (current instanceof RetryableRefreshError) {
+      return true;
+    } else if (current instanceof TypeError && current.message === 'fetch failed') {
+      return true;
+    }
+    const { name, code, cause } = current as { name?: unknown; code?: unknown; cause?: unknown };
+    if (name === 'TimeoutError') return true;
+    if (typeof code === 'string' && MARKETPLACE_NETWORK_ERROR_CODES.has(code)) return true;
+    current = cause;
+  }
+  return false;
 }
 
 export const KIMI_CODE_PLUGIN_MARKETPLACE_URL_ENV = 'KIMI_CODE_PLUGIN_MARKETPLACE_URL';
@@ -229,7 +275,7 @@ async function readMarketplaceText(
   }
   const response = await fetchImpl(location.resolved);
   if (!response.ok) {
-    throw new Error(`Plugin marketplace returned HTTP ${response.status}`);
+    throw new MarketplaceHttpError(response.status);
   }
   return response.text();
 }
@@ -484,7 +530,7 @@ function parseLocale(value: unknown, id: string): PluginMarketplaceLocale | unde
       throw new TypeError(`Plugin marketplace entry ${id} locale "${key}" must be an object.`);
     }
     locale[key] = {
-      displayName: stringField(block, 'displayName'),
+      displayName: stringField(block, 'displayName') ?? stringField(block, 'name'),
       cliDescription: stringField(block, 'cliDescription'),
       longDescription: stringField(block, 'longDescription'),
       shortDescription: stringField(block, 'shortDescription'),
@@ -525,7 +571,7 @@ function resolveEntrySource(source: string, location: MarketplaceLocation): stri
     return trimmed;
   }
   if (trimmed.startsWith('file://')) return fileURLToPath(trimmed);
-  if (trimmed === '~' || trimmed.startsWith('~/')) {
+  if (homeRelativePath(trimmed, homedir()) !== undefined) {
     return resolveLocalPath(trimmed, '');
   }
   if (isAbsolute(trimmed)) return trimmed;
@@ -536,8 +582,8 @@ function resolveEntrySource(source: string, location: MarketplaceLocation): stri
 }
 
 function resolveLocalPath(input: string, workDir: string): string {
-  if (input === '~') return homedir();
-  if (input.startsWith('~/')) return join(homedir(), input.slice(2));
+  const inHome = homeRelativePath(input, homedir());
+  if (inHome !== undefined) return join(homedir(), inHome);
   return isAbsolute(input) ? input : resolve(workDir, input);
 }
 

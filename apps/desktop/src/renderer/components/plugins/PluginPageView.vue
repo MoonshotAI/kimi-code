@@ -1,15 +1,15 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Icon, IconButton } from '@moonshot-ai/app-ui';
-import { PluginQuickActionsMenu } from '@moonshot-ai/app-components';
-import { usePlugins } from '@moonshot-ai/app-client/composables';
+import { Button, Icon, IconButton } from '../../ui';
+import { PluginQuickActionsMenu } from '../../features';
+import { usePlugins } from '../../client/composables';
 import {
   reloadPluginSandbox,
   requestPluginPermissionApproval,
   useUiPlugins,
   type UiPluginPageEntry,
-} from '@moonshot-ai/app-client/plugins';
+} from '../../client/plugins';
 import { resolvePluginIcon, useFailedIconUrls } from '../../composables/usePluginIcons';
 
 const emit = defineEmits<{

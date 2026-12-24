@@ -9,8 +9,8 @@
 | 场景 | 保障什么 | 来源 | 改动须知 |
 |---|---|---|---|
 | `editor-tasks-list-only-live-commands` | 编辑器通过 /tasks 查询两项活动命令，任务逐条结束后列表从两项变一项再变空，条目对应实际启动回执，查询不调用模型 | #6154 功能地图 A24，CLI 2.10.1 | 契约：只列出当前活动任务。现状：命令以文本返回编号、说明和状态，列表顺序不限 |
-| `task-settings-control-foreground-timeout` | 前台命令超时转后台，清单中的任务编号与回执一致，任务结束后只写一次文件并显示通知 | #6154 功能地图 G01/G27/L07，CLI 2.10.1 | [配置测试](../../../../packages/agent-core-v2/test/app/config/config.test.ts)核对继承与覆盖，[会话测试](../../../../packages/agent-core-v2/test/integration/conversation/background-task-tools.test.ts)检查禁止转后台后命令确实终止 |
-| `task-tools-target-the-selected-background-command` | 先拒绝再批准停止北线监视，南线继续完成并显示回复 | #6154 功能地图 L09，CLI 2.10.1 | 拒绝时任务保留。批准后核对所选任务的停止通知、另一任务的完成回复与磁盘结果。[引擎回归](../../../../packages/agent-core-v2/test/integration/conversation/background-task-tools.test.ts)检查任务清单和日志归属 |
+| `task-settings-control-foreground-timeout` | 默认配置下前台命令超时自动转后台，清单中的任务编号与回执一致，任务结束后只写一次文件并显示通知 | #6154 功能地图 G01/G27/L07，CLI 2.10.1 | 契约：前台超时即转后台，不再提供关闭开关 |
+| `task-tools-target-the-selected-background-command` | 先拒绝再批准停止北线监视，南线继续完成并显示回复。重启后再问，模型列得出两个任务各自怎么结束的 | #6154 功能地图 L09，CLI 2.10.1 | 拒绝时任务保留。批准后核对所选任务的停止通知、另一任务的完成回复与磁盘结果。重启后任务清单还在，停掉的带着原因。[引擎回归](../../../../packages/agent-core-v2/test/integration/conversation/background-task-tools.test.ts)检查任务清单和日志归属 |
 | `run-command` | 批准后命令只跑一次，输出交给模型 | #5327，第一期 | 契约：输出里的 `hi` 恰好一行（只跑一次） |
 | `reject-command` | 拒绝后命令不跑，模型知道被拒 | #5327 | 契约。拒绝原文是发给模型的文字 |
 | `failing-command-shows-its-output` | 失败命令打印的内容（含 stderr）在卡片上看得到，模型收到输出和退出码 | #5373 | 契约：`Command failed with exit code: 3.` 是发给模型的文字 |
@@ -25,8 +25,8 @@
 
 - 命令的审批：`approval/`。运行中停止命令：`turn/stop-running-command`。
 - 命令输出里的终端控制序列：`terminal/`。
-- 任务列表里两个任务各自的状态、只停掉点了停止的那个、运行数跟着变：`apps/desktop/tests/renderer/chat-dock-tasks.test.ts`。任务详情里复制命令、复制输出，输出到达后不再显示等待提示：`packages/app-components/test/bashTaskPanel.test.ts`。
-- 转后台之后原来的命令卡片：卡片只显示工具项的结果（`packages/app-core/src/client/conversationToTurns.ts` 的 `toolCallOf`），不接任务后来的输出。工具项的结果停在交接时、命令跑完和重启后都不变，完成通知指向的输出文件里是完整输出：`tests/scenarios/conversation.test.ts` 的 `moves a running command to the background on request, keeps its tool item at the hand-off and points the completion notice at a file with its whole output`。工具返回值的写法（只带交接前的输出、告诉模型不要等）：`packages/agent-core-v2/test/os/backends/node-local/tools/bash.test.ts` 的 `can detach a foreground command through the background service`。
+- 任务列表里两个任务各自的状态、只停掉点了停止的那个、运行数跟着变：`apps/desktop/tests/renderer/chat-dock-tasks.test.ts`。任务详情里复制命令、复制输出，输出到达后不再显示等待提示：`apps/desktop/tests/renderer/features/bashTaskPanel.test.ts`。
+- 转后台之后原来的命令卡片：卡片只显示工具项的结果（`apps/desktop/src/renderer/core/client/conversationToTurns.ts` 的 `toolCallOf`），不接任务后来的输出。工具项的结果停在交接时、命令跑完和重启后都不变，完成通知指向的输出文件里是完整输出：`tests/scenarios/conversation.test.ts` 的 `moves a running command to the background on request, keeps its tool item at the hand-off and points the completion notice at a file with its whole output`。工具返回值的写法（只带交接前的输出、告诉模型不要等）：`packages/agent-core-v2/test/os/backends/node-local/tools/bash.test.ts` 的 `can detach a foreground command through the background service`。
 
 ## 红了先看
 

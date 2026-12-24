@@ -1,5 +1,8 @@
 import type { ProviderConfig } from '@moonshot-ai/kimi-code-sdk';
-import { getOpenPlatformById, isOpenPlatformId } from '@moonshot-ai/kimi-code-account';
+import {
+  getOpenPlatformById,
+  isOpenPlatformId,
+} from '@moonshot-ai/agent-core-v2/features/providerCatalog/config/open-platform';
 import {
   Key,
   matchesKey,
@@ -22,12 +25,17 @@ import {
   choiceLine,
   ElementDialog,
   indented,
+  listView,
+  multiLine,
   PointerPressTracker,
-  ruledFrame,
+  revealRow,
+  RULED_FRAME_STYLE,
   showChoice,
   showText,
   singleLine,
 } from './dialog-elements';
+import { scrollingFrame } from './form-elements';
+import { KeyHints } from './key-hints';
 import { providerDisplayName } from './model-selector';
 
 interface ConfirmState {
@@ -347,11 +355,11 @@ export class ProviderManagerComponent extends ElementDialog<ManagerElements> {
   }
 
   protected createElements(): ManagerElements {
-    const confirm = singleLine('', { color: themeColor('warning'), bold: true });
+    const confirm = multiLine('', { color: themeColor('warning'), bold: true });
     const pageNote = singleLine('', { color: themeColor('textMuted') });
     const elements: ManagerElements = {
-      root: ruledFrame(),
-      rows: new Box(),
+      root: scrollingFrame(RULED_FRAME_STYLE),
+      rows: listView(),
       confirmRow: indented(2, confirm),
       confirm,
       pageRow: indented(1, pageNote),
@@ -361,7 +369,7 @@ export class ProviderManagerComponent extends ElementDialog<ManagerElements> {
     this.press.watch(elements.root);
     elements.root.append(
       indented(1, singleLine('Providers', { color: themeColor('primary'), bold: true })),
-      indented(1, singleLine(HEADER_HINT, { color: themeColor('textMuted') })),
+      new KeyHints('textMuted', { paddingLeft: 1 }, HEADER_HINT).element,
       blankRow(),
       elements.rows,
       blankRow(),
@@ -408,6 +416,7 @@ export class ProviderManagerComponent extends ElementDialog<ManagerElements> {
         item.row.kind === 'add' ? 'primary' : 'text',
       );
     });
+    revealRow(elements.shown[this.selectedIndex - view.start]?.element);
     elements.confirmRow.hidden = this.confirm === undefined;
     showText(elements.confirm, this.confirm === undefined ? '' : this.confirmText());
     const pageNote = this.pageNote();

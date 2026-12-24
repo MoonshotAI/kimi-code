@@ -2,12 +2,18 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { ConversationStatus, PermissionMode, PinnedEntry, Session, WorkspaceGroup } from '../../types';
-import type { FsBrowseResult } from '@moonshot-ai/app-core/api';
-import { copyTextToClipboard, type MainView } from '@moonshot-ai/app-core/lib';
-import { toast } from '@moonshot-ai/app-client/client';
-import { useIsWideMobile } from '@moonshot-ai/app-client/composables';
-import { AddWorkspaceDialog, BottomSheet } from '@moonshot-ai/app-components';
-import { Avatar, Button, Icon, Input } from '@moonshot-ai/app-ui';
+import type { FsBrowseResult } from '../../core/api';
+import {
+  copyTextToClipboard,
+  isRcLocation,
+  readDeviceIdFromLocation,
+  stripRcDevicePrefix,
+  type MainView,
+} from '../../core/lib';
+import { toast } from '../../client/client';
+import { useIsWideMobile } from '../../client/composables';
+import { AddWorkspaceDialog, BottomSheet } from '../../features';
+import { Avatar, Button, Icon, Input, isImeKeyEvent } from '../../ui';
 import { useRemoteControl } from '../../composables/useRemoteControl';
 import MobileTabBar, { type MobileTabKey } from './MobileTabBar.vue';
 import MobileSessionListView from './MobileSessionListView.vue';
@@ -184,6 +190,13 @@ watch(
 onMounted(() => {
   void rc.open();
   if (typeof window !== 'undefined') {
+    if (!isRcLocation(window.location) && readDeviceIdFromLocation(window.location) !== undefined) {
+      window.history.replaceState(
+        { ...window.history.state },
+        '',
+        stripRcDevicePrefix(window.location.pathname) + window.location.search + window.location.hash,
+      );
+    }
     window.addEventListener('popstate', onPopState);
   }
   if (typeof document === 'undefined') return;
@@ -392,6 +405,10 @@ function submitProjectRename(): void {
   if (!wsMenuId.value || !name) return;
   emit('renameWorkspace', wsMenuId.value, name);
   closeProjectMenu();
+}
+function onRenameEnter(event: KeyboardEvent): void {
+  if (isImeKeyEvent(event)) return;
+  submitProjectRename();
 }
 
 async function copyProjectPath(): Promise<void> {
@@ -690,7 +707,7 @@ defineExpose({ openAddProject });
             v-model="wsRenameValue"
             size="md"
             :placeholder="t('sidebar.rename')"
-            @keydown.enter="void submitProjectRename()"
+            @keydown.enter="onRenameEnter"
           />
           <Button
             variant="primary"
@@ -1010,6 +1027,9 @@ defineExpose({ openAddProject });
   left: 280px;
   right: 64px;
 }
+.ms-chrome--wide .ms-rail-avatar {
+  margin-bottom: var(--space-1);
+}
 
 @media (max-height: 700px) {
   .ms-sidebar .ms-big-title {
@@ -1038,13 +1058,19 @@ body.m-disable-zoom {
   z-index: 1;
 }
 
+body.m-duo-wide {
+  --safe-bottom: min(env(safe-area-inset-bottom, 0px), 20px);
+}
 body.m-duo-wide .app.mobile > .con {
   left: 280px;
   right: 64px;
 }
+body.m-duo-wide .app.mobile :is(.con.mobile, .global-preview.mobile) .composer {
+  padding-bottom: var(--safe-bottom, 0px);
+}
 
 .app.mobile .con.mobile .panes:not(.is-transcript) .content-wrap {
-  padding-bottom: calc(4px + var(--safe-bottom, 0px)) !important;
+  padding-bottom: 0 !important;
 }
 .app.mobile .con.mobile .panes:not(.is-transcript) .empty-spacer:not(.empty-tail) {
   order: 0;
@@ -1085,7 +1111,7 @@ body.m-duo-wide .app.mobile > .con {
 .app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card {
   display: grid;
   grid-template-columns: 50px minmax(0, 1fr) 50px;
-  grid-template-rows: auto auto auto;
+  grid-template-rows: auto auto auto auto;
   column-gap: 0;
   row-gap: 0;
   align-items: center;
@@ -1103,7 +1129,7 @@ body.m-duo-wide .app.mobile > .con {
   content: "";
   position: static;
   grid-column: 1 / -1;
-  grid-row: 1 / span 2;
+  grid-row: 1 / span 3;
   align-self: stretch;
   justify-self: stretch;
   width: auto;
@@ -1129,16 +1155,16 @@ body.m-duo-wide .app.mobile > .con {
 }
 .app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .composer-attach {
   grid-column: 1;
-  grid-row: 2;
+  grid-row: 2 / span 2;
   position: relative;
   z-index: 1;
   width: 34px;
   height: 34px;
   min-width: 34px;
   min-height: 34px;
-  margin: 0;
+  margin: 0 0 8px;
   padding: 0;
-  align-self: center;
+  align-self: end;
   justify-self: center;
   justify-content: center;
   border: none;
@@ -1184,16 +1210,16 @@ body.m-duo-wide .app.mobile > .con {
 .app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .send,
 .app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .stop {
   grid-column: 3;
-  grid-row: 2;
+  grid-row: 2 / span 2;
   position: relative;
   z-index: 2;
-  align-self: center;
+  align-self: end;
   justify-self: center;
   width: 34px;
   height: 34px;
   min-width: 34px;
   min-height: 34px;
-  margin: 0;
+  margin: 0 0 8px;
   padding: 0;
   border-radius: var(--radius-full);
 }
@@ -1224,7 +1250,7 @@ body.m-duo-wide .app.mobile > .con {
 }
 .app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .model-pill {
   grid-column: 1 / 3;
-  grid-row: 3;
+  grid-row: 4;
   position: relative;
   z-index: 1;
   justify-self: start;
@@ -1246,7 +1272,7 @@ body.m-duo-wide .app.mobile > .con {
 }
 .app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .ctx-group {
   grid-column: 3;
-  grid-row: 3;
+  grid-row: 4;
   position: relative;
   z-index: 1;
   justify-self: center;
@@ -1261,12 +1287,17 @@ body.m-duo-wide .app.mobile > .con {
   margin: 0;
   padding: var(--space-2) var(--space-2) 0;
 }
-.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .swarm-chip,
-.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .tower-chip {
-  grid-column: 1 / -1;
-  grid-row: 4;
-  justify-self: start;
-  margin: 4px 0 0 6px;
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .mode-chips {
+  grid-column: 2 / 3;
+  grid-row: 3;
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: 0 4px var(--space-2);
 }
 .app.mobile .global-preview.mobile .sc-composer .ph,
 .app.mobile .global-preview.mobile .sc-composer .ph .ProseMirror {

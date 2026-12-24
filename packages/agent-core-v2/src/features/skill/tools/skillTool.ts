@@ -4,9 +4,10 @@ import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolRetur
 import type { ContextMessage, SkillActivationOrigin } from '#/agent/contextMemory/types';
 import { historyEntryFromContext } from '#/agent/loop/history';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import type { AgentToolContext, AgentToolFields } from '#/agent/toolExecutor/toolExecutor';
 import { failedToolReturn, textToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
-import { IAgentToolResultTruncationService } from '#/agent/toolResultTruncation/toolResultTruncation';
+import { defaultToolResultLimiter, preserveInTaskOutputs } from '#/agent/toolExecutor/toolResultLimit';
 import { renderModelToolSkillPrompt } from '#/features/skill/prompt';
 import { IAgentSkillService } from '#/features/skill/skillService';
 import { isInlineSkillType, normalizeSkillName } from '#/features/skill/catalog/types';
@@ -37,7 +38,7 @@ export class SkillTool implements ISkillTool {
     @IAgentSkillService private readonly skill: IAgentSkillService,
     @ISessionContext private readonly sessionContext: ISessionContext,
     @IAgentLoopService private readonly loop: IAgentLoopService,
-    @IAgentToolResultTruncationService private readonly truncation: IAgentToolResultTruncationService,
+    @IAgentTaskOutputService private readonly taskOutputs: IAgentTaskOutputService,
   ) {}
 
   prepare({ args }: ToolPrepareContext<SkillToolInput>): ToolPreparation<SkillPrepared> {
@@ -48,7 +49,7 @@ export class SkillTool implements ISkillTool {
         description: `Invoke skill ${args.skill}`,
         display: { kind: 'skill_call', skill_name: args.skill, args: args.args },
         approvalRule: this.name,
-        matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.skill),
+        matchesRule: (ruleArgs, decision) => matchesGlobRuleSubject(ruleArgs, args.skill, decision),
         workspaceDir: context.workspaceDir,
       },
     };
@@ -63,7 +64,7 @@ export class SkillTool implements ISkillTool {
       this.catalog,
       this.skill,
       this.loop,
-      this.truncation,
+      this.taskOutputs,
       args,
       this.sessionContext.sessionId,
       call.id,
@@ -76,7 +77,7 @@ export async function executeModelSkill(
   catalog: ISessionSkillCatalog,
   skillService: IAgentSkillService,
   loop: IAgentLoopService,
-  truncation: IAgentToolResultTruncationService,
+  taskOutputs: IAgentTaskOutputService,
   args: SkillToolInput,
   sessionId: string,
   toolCallId: string,
@@ -121,11 +122,11 @@ export async function executeModelSkill(
     skillSource: skill.source,
   };
   const skillContent = catalog.catalog.renderSkillPrompt(skill, skillArgs, { sessionId });
-  const truncated = await truncation.truncateForModel({
-    toolName: 'Skill',
-    toolCallId,
-    result: { output: skillContent },
+  const limited = await defaultToolResultLimiter.limit(skillContent, {
+    call: { id: toolCallId, name: 'Skill' },
+    preserve: preserveInTaskOutputs(taskOutputs, 'Skill'),
   });
+  const limitedContent = typeof limited.body === 'string' ? limited.body : skillContent;
   const message: ContextMessage = {
     role: 'user',
     content: [
@@ -134,7 +135,7 @@ export async function executeModelSkill(
         text: renderModelToolSkillPrompt({
           skillName: skill.name,
           skillArgs,
-          skillContent: truncated.output,
+          skillContent: limitedContent,
           skillSource: skill.source,
           skillDir: skill.dir,
         }),
