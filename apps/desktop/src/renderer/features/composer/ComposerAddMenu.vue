@@ -1,5 +1,5 @@
 <script lang="ts">
-export type AddMenuItemId = 'files' | 'screenshot' | 'slash' | 'mention' | 'goal' | 'plan' | 'swarm' | 'tower' | 'plugin-dev';
+export type { AddMenuItemId } from './ComposerAddMenuRow.vue';
 </script>
 
 <script setup lang="ts">
@@ -8,10 +8,9 @@ import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import { useIsMobile } from '../../client/composables';
 import { configStore } from '../../client/stores';
-import { Icon, Kbd, trackMenuSurface } from '../../ui';
-import type { IconName } from '../../ui/icons/icons';
+import { trackMenuSurface } from '../../ui';
 import BottomSheet from '../dialogs/BottomSheet.vue';
-import ComposerScreenshotShortcut from './ComposerScreenshotShortcut.vue';
+import ComposerAddMenuRow, { type AddMenuItem, type AddMenuItemId } from './ComposerAddMenuRow.vue';
 
 const props = defineProps<{
   open: boolean;
@@ -42,7 +41,7 @@ let addScrollObserver: ResizeObserver | null = null;
 trackMenuSurface(open, addMenuRef);
 
 const addItems = computed(() => {
-  const items: { id: AddMenuItemId; icon: IconName; nameKey: string; descKey?: string }[] = [];
+  const items: AddMenuItem[] = [];
   if (props.hasUpload) {
     items.push({ id: 'files', icon: 'attachment', nameKey: 'composer.addFiles', descKey: 'composer.addFilesDesc' });
   }
@@ -105,8 +104,8 @@ function onAddMenuKeydown(e: KeyboardEvent): void {
   const items = Array.from(root?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
   if (items.length === 0) return;
   const index = items.indexOf(document.activeElement as HTMLElement);
-  const next = e.key === 'ArrowDown' ? (index + 1) % items.length : (index - 1 + items.length) % items.length;
-  items[next]?.focus();
+  const step = e.key === 'ArrowDown' ? 1 : -1;
+  items[(index + step + items.length) % items.length]?.focus();
 }
 
 watch(open, async (open) => {
@@ -135,28 +134,18 @@ defineExpose({ el: addMenuRef });
   <Transition name="ui-menu-pop">
     <div v-if="open && !isMobile" ref="addMenuRef" class="add-menu" @click.stop @keydown="onAddMenuKeydown">
       <div ref="addScrollRef" class="am-scroll" role="menu" @scroll="onAddMenuScroll">
-        <div v-for="item in addItems" :key="item.id" class="am-entry">
-          <button
-            type="button"
-            class="am-row"
-            role="menuitem"
-            @mousedown.prevent
-            @click="emit('pick', item.id)"
-          >
-            <span class="am-icon"><Icon :name="item.icon" size="sm" /></span>
-            <span class="am-name">{{ t(item.nameKey) }}</span>
-            <span v-if="item.descKey" class="am-desc">{{ t(item.descKey) }}</span>
-          </button>
-          <ComposerScreenshotShortcut
-            v-if="item.id === 'screenshot' && canConfigureShortcut"
-            class="am-shortcut"
-            :keys="shortcutKeys ?? []"
-            :unavailable="shortcutUnavailable"
-            :failure-reason="shortcutFailureReason"
-            @configure="emit('configureShortcut')"
-          />
-          <Kbd v-else-if="item.id === 'screenshot' && shortcutKeys?.length" class="am-shortcut" :keys="shortcutKeys" />
-        </div>
+        <ComposerAddMenuRow
+          v-for="item in addItems"
+          :key="item.id"
+          :item="item"
+          :keep-focus="true"
+          :can-configure-shortcut="canConfigureShortcut"
+          :shortcut-keys="shortcutKeys"
+          :shortcut-unavailable="shortcutUnavailable"
+          :shortcut-failure-reason="shortcutFailureReason"
+          @pick="emit('pick', item.id)"
+          @configure-shortcut="emit('configureShortcut')"
+        />
       </div>
       <div v-if="addThumb" class="scroll-thumb" :style="{ top: `${addThumb.top}px`, height: `${addThumb.height}px` }" />
     </div>
@@ -168,27 +157,18 @@ defineExpose({ el: addMenuRef });
       @update:model-value="emit('close')"
     >
       <div ref="addSheetRef" class="msheet-add" role="menu" @keydown="onAddMenuKeydown">
-        <div v-for="item in addItems" :key="item.id" class="am-entry">
-          <button
-            type="button"
-            class="am-row"
-            role="menuitem"
-            @click="emit('pick', item.id)"
-          >
-            <span class="am-icon"><Icon :name="item.icon" size="sm" /></span>
-            <span class="am-name">{{ t(item.nameKey) }}</span>
-            <span v-if="item.descKey" class="am-desc">{{ t(item.descKey) }}</span>
-          </button>
-          <ComposerScreenshotShortcut
-            v-if="item.id === 'screenshot' && canConfigureShortcut"
-            class="am-shortcut"
-            :keys="shortcutKeys ?? []"
-            :unavailable="shortcutUnavailable"
-            :failure-reason="shortcutFailureReason"
-            @configure="emit('configureShortcut')"
-          />
-          <Kbd v-else-if="item.id === 'screenshot' && shortcutKeys?.length" class="am-shortcut" :keys="shortcutKeys" />
-        </div>
+        <ComposerAddMenuRow
+          v-for="item in addItems"
+          :key="item.id"
+          :item="item"
+          :keep-focus="false"
+          :can-configure-shortcut="canConfigureShortcut"
+          :shortcut-keys="shortcutKeys"
+          :shortcut-unavailable="shortcutUnavailable"
+          :shortcut-failure-reason="shortcutFailureReason"
+          @pick="emit('pick', item.id)"
+          @configure-shortcut="emit('configureShortcut')"
+        />
       </div>
     </BottomSheet>
   </Teleport>
@@ -244,68 +224,5 @@ defineExpose({ el: addMenuRef });
   gap: var(--menu-rows-seam);
   padding: 0 var(--menu-row-hug);
   font-family: var(--font-ui);
-}
-.am-entry {
-  display: flex;
-  align-items: center;
-  margin: 0 calc(-1 * var(--menu-row-hug));
-  border-radius: var(--radius-menu-row);
-  transition: background var(--duration-base) var(--ease-out);
-}
-.am-entry:hover:not(:has(.am-shortcut button:hover)) { background: var(--color-hover); }
-.am-row {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  align-items: center;
-  gap: var(--menu-row-gap-icon);
-  padding: var(--menu-row-padding-block) var(--menu-row-padding-inline);
-  border: none;
-  border-radius: var(--radius-menu-row);
-  background: none;
-  cursor: pointer;
-  font-size: var(--text-base);
-  color: var(--color-text);
-  text-align: left;
-  transition: background var(--duration-base) var(--ease-out);
-}
-.am-row:focus-visible { background: var(--color-selected); outline: none; }
-@media (hover: none) {
-  .am-row {
-    padding-top: var(--menu-row-touch-padding-block);
-    padding-bottom: var(--menu-row-touch-padding-block);
-  }
-}
-.am-entry:hover:not(:has(.am-shortcut button:hover)) .am-icon,
-.am-row:focus-visible .am-icon { color: var(--color-text); }
-.am-icon {
-  flex: none;
-  width: var(--p-ic-sm);
-  display: flex;
-  justify-content: center;
-  color: var(--color-text-muted);
-  transition: color var(--duration-base) var(--ease-out);
-}
-.am-name {
-  flex: none;
-  font-weight: var(--weight-medium);
-}
-.am-desc {
-  min-width: 0;
-  margin-left: var(--space-1);
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.am-shortcut {
-  flex: none;
-  margin-right: var(--menu-row-padding-inline);
-  color: var(--color-text-muted);
-}
-
-.add-menu {
-  --menu-pop-shift: 2px;
 }
 </style>

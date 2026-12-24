@@ -1665,16 +1665,7 @@ defineExpose({
 }
 
 @media (max-width: 640px) {
-  .send {
-    width: var(--composer-send-size);
-    height: var(--composer-send-size);
-    min-width: var(--composer-send-size);
-    padding: 0;
-    border-radius: var(--radius-full);
-    font-size: 0;
-    align-self: flex-end;
-    position: relative;
-  }
+  .send,
   .stop {
     width: var(--composer-send-size);
     height: var(--composer-send-size);
