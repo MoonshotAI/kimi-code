@@ -775,7 +775,66 @@ describe('Composer recent model menu', () => {
     expect(clientState.setThinking).not.toHaveBeenCalled();
   });
 
-  it('repairs a background session model on blur without switching the active session', async () => {
+  it('previews the picked model default effort on a new-session page and applies a chosen effort equal to the current one', async () => {
+    clientState.activeSessionId!.value = '';
+    await mountComposer(1200, 820);
+
+    host.querySelector<HTMLButtonElement>('.model-pill')!.click();
+    await nextTick();
+    await nextTick();
+
+    const astra = [...host.querySelectorAll<HTMLElement>('.mqm-recent-scroll .mqm-row, .mqm-provider-scroll .mqm-row')].findLast(
+      (row) => row.querySelector('.mqm-name')?.textContent?.trim() === 'GPT-6 Astra',
+    )!;
+    astra.click();
+    await nextTick();
+    expect(host.querySelector('[data-row-key="action:effort"] .mqm-action-value')?.textContent?.trim()).toBe('High');
+
+    host.querySelector<HTMLElement>('[data-row-key="action:effort"]')!.click();
+    await nextTick();
+    [...host.querySelectorAll<HTMLElement>('.mqm-flyout .mqm-row')].find((row) => row.textContent?.trim() === 'Max')!.click();
+    await nextTick();
+
+    document.body.click();
+    await nextTick();
+    await vi.waitFor(() => expect(clientState.selectModel).toHaveBeenCalledWith('gpt-6-astra'));
+    expect(clientState.setThinking).toHaveBeenCalledWith('max');
+  });
+
+  it('previews the picked model default effort when the session model has no thinking support', async () => {
+    const catalog = clientState.models!.value;
+    clientState.models!.value = [
+      ...catalog,
+      { id: 'plain-model', provider: 'openai', model: 'plain-model', displayName: 'Plain Model', maxContextSize: 128000, capabilities: [] },
+    ];
+    clientState.status!.value = { ...clientState.status!.value!, model: 'Plain Model', modelId: 'plain-model' };
+    try {
+      await mountComposer(1200, 820);
+      const { modeStore } = await import('../../../src/renderer/client/stores');
+      modeStore().thinking = 'off';
+      await nextTick();
+
+      host.querySelector<HTMLButtonElement>('.model-pill')!.click();
+      await nextTick();
+      await nextTick();
+
+      const astra = [...host.querySelectorAll<HTMLElement>('.mqm-recent-scroll .mqm-row, .mqm-provider-scroll .mqm-row')].findLast(
+        (row) => row.querySelector('.mqm-name')?.textContent?.trim() === 'GPT-6 Astra',
+      )!;
+      astra.click();
+      await nextTick();
+      expect(host.querySelector('[data-row-key="action:effort"] .mqm-action-value')?.textContent?.trim()).toBe('High');
+
+      document.body.click();
+      await nextTick();
+      await vi.waitFor(() => expect(clientState.selectModel).toHaveBeenCalledWith('gpt-6-astra'));
+      expect(clientState.setThinking).not.toHaveBeenCalled();
+    } finally {
+      clientState.models!.value = catalog;
+    }
+  });
+
+  it('repairs a background session model on blur without switching the active session or choosing its thinking level', async () => {
     await mountComposer(1200, 820);
     const { sessionsStore } = await import('../../../src/renderer/client/stores');
     sessionsStore().sessions = [
@@ -798,7 +857,7 @@ describe('Composer recent model menu', () => {
     await nextTick();
     expect(clientState.activeSessionId!.value).toBe('sess-1');
     expect(clientState.selectModel).not.toHaveBeenCalled();
-    expect(clientState.setSessionModel).toHaveBeenCalledWith('sess-bg', 'gpt-6-astra', 'high');
+    expect(clientState.setSessionModel).toHaveBeenCalledWith('sess-bg', 'gpt-6-astra', undefined);
   });
 
   it('previews staged model and effort on the outer pill until the native menu closes', async () => {
@@ -913,7 +972,7 @@ describe('Composer recent model menu', () => {
     await nextTick();
 
     expect(clientState.selectModel).not.toHaveBeenCalled();
-    expect(clientState.setSessionModel).toHaveBeenCalledWith('sess-bg', 'gpt-6-astra', 'high');
+    expect(clientState.setSessionModel).toHaveBeenCalledWith('sess-bg', 'gpt-6-astra', undefined);
     expect(modelPill.querySelector('.mp-name')?.textContent).toBe('GPT-6.1 Sol');
   });
 });

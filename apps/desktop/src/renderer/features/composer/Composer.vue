@@ -84,6 +84,7 @@ import {
   isThinkingOn,
   levelDeclaredBy,
   resolveEffortDescription,
+  thinkingLevelAfterSessionModelSwitch,
   thinkingLevelForModelSwitch,
 } from '../../core/lib';
 import { openAgentSettings, openHostSettings, useInlineSlashTrigger, useInputHistory, useIsMobile, useRunningSendMode, useSlashMenu, useWorkspaceFiles, useWorkspaceViews, useSessionMentionSearch, useConversationStatus, useModelProvider, useModelSwitching, useActiveSkills, usePromptPipeline, usePromptPrediction, useChatGate, useQueuedPrompts, useCompactionStatus, useMainTranscript, useConversationViews, useSessionActivity, useActiveSession, useSessionModes, useSessionPermission } from '../../client/composables';
@@ -3279,16 +3280,26 @@ let discardMenuDraftOnClose = false;
 const menuModel = computed(() =>
   models.value?.find((model) => model.id === menuDraftModelId.value) ?? currentModel.value,
 );
-const menuDefaultThinkingLevel = computed(() =>
-  effectiveThinkingLevel(
-    menuModel.value,
-    thinkingLevelForModelSwitch(
+const menuDefaultThinkingLevel = computed(() => {
+  const sid = sessionId.value;
+  const target = menuTargetSessionId || sid;
+  if (!target) {
+    return effectiveThinkingLevel(
       menuModel.value,
-      menuTargetSessionId === sessionId.value ? thinking.value : undefined,
-      menuTargetSessionId !== sessionId.value || menuModel.value?.id !== currentModel.value?.id,
-    ),
-  ),
-);
+      thinkingLevelForModelSwitch(
+        menuModel.value,
+        thinking.value,
+        menuModel.value?.id !== currentModel.value?.id,
+      ),
+    );
+  }
+  if (target === sid) {
+    return thinkingLevelAfterSessionModelSwitch(currentModel.value, menuModel.value, thinking.value);
+  }
+  const targetModelId = sessionsStore().sessions.find((session) => session.id === target)?.model;
+  const targetModel = models.value?.find((model) => model.id === targetModelId || model.model === targetModelId);
+  return thinkingLevelAfterSessionModelSwitch(targetModel, menuModel.value, modeStore().thinkingBySession[target]);
+});
 const menuThinkingLevel = computed(() =>
   menuDraftEffortSegment.value === undefined
     ? menuDefaultThinkingLevel.value
@@ -3471,7 +3482,11 @@ function commitModelMenuDraft(): void {
   const targetSid = menuTargetSessionId;
   if (modelId === undefined || sessionId.value !== menuOpenedSessionId) return;
   if (targetSid !== null && targetSid !== undefined && targetSid !== sessionId.value) {
-    if (menuThinkingLevel.value !== undefined) void setSessionModel(targetSid, modelId, menuThinkingLevel.value);
+    void setSessionModel(
+      targetSid,
+      modelId,
+      menuDraftEffortSegment.value === undefined ? undefined : menuThinkingLevel.value,
+    );
     return;
   }
   const effort =

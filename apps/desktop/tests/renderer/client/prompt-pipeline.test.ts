@@ -77,7 +77,6 @@ function rig(options: { sessions?: AppSession[]; api?: Record<string, unknown> }
     modelProvider: {
       activateSkill: vi.fn(async () => true),
       setSessionModel: vi.fn(async () => true),
-      normalizeDraftSessionModel: vi.fn(async () => true),
     },
     activity: computed(() => activity.value),
     nextOptimisticMsgId: () => `bubble-${(sequence += 1)}`,
@@ -439,16 +438,13 @@ describe('what a sent message carries', () => {
     expect(sent(api)[0]?.delivery).toBe('queue');
   });
 
-  it('switches a session whose model is gone to one that can answer, and only that session', async () => {
-    const { deps, pipeline, prompt } = rig({ sessions: [appSession({ id: OTHER }), appSession({ id: SID, model: 'gone' })] });
+  it('leaves a session on its existing model when the visible catalog does not list it', async () => {
+    const { api, deps, pipeline, prompt } = rig({ sessions: [appSession({ id: OTHER }), appSession({ id: SID, model: 'gone' })] });
     modelsStore().setDefaultModel('kimi-k3');
     await pipeline.sendPrompt(prompt('hello'));
-    expect(deps.modelProvider.setSessionModel).toHaveBeenCalledExactlyOnceWith(SID, 'kimi-k3');
-
-    deps.modelProvider.setSessionModel.mockClear();
-    sessionsStore().setSessions([appSession({ id: OTHER, model: 'gone' }), appSession({ id: SID })]);
-    await pipeline.sendPrompt(prompt('again'));
     expect(deps.modelProvider.setSessionModel).not.toHaveBeenCalled();
+    expect(api.submitPrompt).toHaveBeenCalledOnce();
+    expect(sessionsStore().sessions.find((session) => session.id === SID)?.model).toBe('gone');
   });
 });
 
@@ -1047,7 +1043,6 @@ describe('starting a session', () => {
 
     expect(deps.upsertSessionSorted).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'new', model: '' }));
     expect(deps.persistSessionProfile).not.toHaveBeenCalled();
-    expect(deps.modelProvider.normalizeDraftSessionModel).not.toHaveBeenCalled();
     expect(modeStore().swarmModeBySession).toEqual({});
     expect(modeStore().goalModeBySession).toEqual({});
     expect(modeStore().thinkingBySession).toStrictEqual({});
@@ -1068,23 +1063,21 @@ describe('starting a session', () => {
     expect(deps.upsertSessionSorted).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'new', model: 'picked' }));
     expect(modeStore().thinkingBySession).toEqual({ new: 'high' });
     expect(deps.persistSessionProfile).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ thinking: 'high' }), 'new', true);
-    expect(deps.modelProvider.normalizeDraftSessionModel).toHaveBeenCalledExactlyOnceWith('new', 'picked');
+    expect(deps.persistSessionProfile.mock.calls[0]?.[0]).not.toHaveProperty('model');
     expect(modelsStore().draftModel).toBeNull();
     expect(modeStore().draftThinkingExplicit).toBe(false);
   });
 
-  it('keeps the model the server chose and does not write it again when it is the picked one', async () => {
+  it('keeps the model the server chose and does not write it again when it differs from the picked one', async () => {
     const { deps, pipeline } = rig();
     modelsStore().setModels(['kimi-k3', 'picked'].map((id) => ({ id, provider: 'openai', model: id, maxContextSize: 0 })));
     modelsStore().setDraftModel('picked');
-    await pipeline.createDraftSession('workspace');
-    expect(deps.upsertSessionSorted).toHaveBeenLastCalledWith(expect.objectContaining({ model: 'kimi-k3' }));
-
-    modelsStore().setDraftModel('kimi-k3');
     modeStore().thinking = 'high';
     modeStore().draftThinkingExplicit = true;
     await pipeline.createDraftSession('workspace');
-    expect(deps.modelProvider.normalizeDraftSessionModel).not.toHaveBeenCalled();
+    expect(deps.upsertSessionSorted).toHaveBeenLastCalledWith(expect.objectContaining({ model: 'kimi-k3' }));
+    expect(deps.persistSessionProfile).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ thinking: 'high' }), 'new', true);
+    expect(deps.persistSessionProfile.mock.calls[0]?.[0]).not.toHaveProperty('model');
   });
 
   it.each([

@@ -2,7 +2,7 @@ import { getClientApi } from '../client/api';
 import { createSideChat } from '../client/useSideChat';
 import { approvalsStore } from '../stores/approvals';
 import { useConversations } from './useConversations';
-import { useChatGate, useModelProvider } from './useModelProvider';
+import { useChatGate } from './useModelProvider';
 import { useOptimisticPrompts } from './useOptimisticPrompts';
 import { useWarningActions } from './useWarningActions';
 
@@ -16,8 +16,6 @@ function createSharedSideChat() {
     conversations: auxiliaryConversations,
     pushOperationFailure,
     nextOptimisticMsgId,
-    resolveThinkingForPrompt: (sessionId, modelId) =>
-      useModelProvider().resolveThinkingForPrompt(sessionId, modelId),
     mapSendAuthFailure,
     ensureSideChatReady,
     onSideChatClosed: (sessionId, agentId) => {

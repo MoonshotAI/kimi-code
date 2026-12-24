@@ -1,7 +1,7 @@
 import { computed, effectScope, nextTick, ref, type EffectScope } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { DaemonApiError, type AppConfig, type AppModel, type AppProvider, type AppSession } from '../../../src/renderer/core/api';
+import { DaemonApiError, type AppModel, type AppProvider, type AppSession } from '../../../src/renderer/core/api';
 import type { ActivityState } from '../../../src/renderer/core/client/types';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client/deps';
@@ -221,30 +221,6 @@ describe('thinking level lookups', () => {
     const { provider } = rig();
     expect([EFFORT.id, 'toggle', PLAIN.id, 'gone', undefined].map((id) => provider.thinkingLevelForModelId(id)))
       .toEqual(['high', 'on', 'off', undefined, undefined]);
-  });
-
-  it('prefers the level of the session, then the settings, then the model', () => {
-    const { provider } = rig({ sessions: [session('s1')] });
-    configStore().config = { thinking: { effort: 'low' } } as AppConfig;
-    modeStore().thinkingBySession = { s1: 'max' };
-
-    expect(provider.thinkingLevelForSessionId('s1', EFFORT.id)).toBe('max');
-    expect(provider.thinkingLevelForSessionId('s1', TOGGLE.id)).toBe('on');
-    expect(provider.thinkingLevelForSessionId('s2', EFFORT.id)).toBe('low');
-    expect(provider.thinkingLevelForSessionId(undefined, EFFORT.id)).toBe('low');
-    expect(provider.thinkingLevelForSessionId(null, 'gone')).toBeUndefined();
-    expect(provider.thinkingLevelForSessionId('s1', undefined)).toBeUndefined();
-  });
-
-  it('sends the picked level for a prompt without a session or with an unknown model', () => {
-    const { provider } = rig({ sessions: [session('s1')] });
-    modeStore().thinking = 'low';
-    modeStore().thinkingBySession = { s1: 'max' };
-
-    expect(provider.resolveThinkingForPrompt(null, undefined)).toBe('low');
-    expect(provider.resolveThinkingForPrompt(undefined, undefined)).toBe('low');
-    expect(provider.resolveThinkingForPrompt('s1', 'gone')).toBe('low');
-    expect(provider.resolveThinkingForPrompt('s1', EFFORT.id)).toBe('max');
   });
 });
 

@@ -277,13 +277,12 @@ function expectSessionReady(id: string): void {
 
 function createDeps(): WorkspaceRigDeps {
   const modelProvider = {
-    resolveThinkingForPrompt: () => undefined,
     skillsBySession: computed(() => ({})),
     loadSkillsForSession: vi.fn(async () => true),
     loadModels: vi.fn(async () => true),
     loadProviders: vi.fn(async () => {}),
   } satisfies Pick<WorkspaceRigDeps['modelProvider'],
-    'resolveThinkingForPrompt' | 'skillsBySession' | 'loadSkillsForSession' | 'loadModels' | 'loadProviders'>;
+    'skillsBySession' | 'loadSkillsForSession' | 'loadModels' | 'loadProviders'>;
   return {
     sideChat: { clearSideChatForSession: vi.fn() },
     modelProvider,
@@ -1146,7 +1145,6 @@ describe('useWorkspaceState — startSessionAndActivateSkill', () => {
         skillsBySession: ref({}),
         loadSkillsForSession: vi.fn(),
         activateSkill,
-        resolveThinkingForPrompt: () => undefined,
       } as unknown as WorkspaceRigDeps['modelProvider'],
     };
   }
@@ -1443,7 +1441,6 @@ describe('useWorkspaceState — createGoal from an empty composer', () => {
         draftModel: ref(null),
         skillsBySession: ref({}),
         loadSkillsForSession: vi.fn(),
-        resolveThinkingForPrompt: () => undefined,
       } as unknown as WorkspaceRigDeps['modelProvider'],
     } as unknown as WorkspaceRigDeps;
   }
@@ -1670,7 +1667,6 @@ describe('useWorkspaceState — startSessionAndOpenSideChat', () => {
         draftModel: ref(null),
         skillsBySession: ref({}),
         loadSkillsForSession: vi.fn(),
-        resolveThinkingForPrompt: () => undefined,
       } as unknown as WorkspaceRigDeps['modelProvider'],
     };
   }
@@ -2346,7 +2342,6 @@ describe('useWorkspaceState — snapshot prompt recovery', () => {
       ...createDeps(),
       modelProvider: {
         models: ref([]),
-        resolveThinkingForPrompt: () => undefined,
       } as unknown as WorkspaceRigDeps['modelProvider'],
       persistSessionProfile: vi.fn((patch: PersistSessionProfilePatch, sessionId?: string) => {
         const sid = sessionId ?? sessionsStore().activeSessionId!;
@@ -4708,7 +4703,6 @@ describe('useWorkspaceState — tower/swarm mutual exclusion', () => {
       activity: computed(() => 'idle' as const),
       modelProvider: {
         models: ref([]),
-        resolveThinkingForPrompt: () => undefined,
       } as unknown as WorkspaceRigDeps['modelProvider'],
       persistSessionProfile: vi.fn().mockReturnValue(profileGate),
       whenSessionProfileSettled: vi.fn(async () => { await profileGate; return true; }),
@@ -4757,7 +4751,6 @@ describe('useWorkspaceState — tower/swarm mutual exclusion', () => {
       activity: computed(() => 'idle' as const),
       modelProvider: {
         models: ref([]),
-        resolveThinkingForPrompt: () => undefined,
       } as unknown as WorkspaceRigDeps['modelProvider'],
       whenSessionProfileSettled: vi.fn(async () => false),
     };
@@ -4946,7 +4939,6 @@ describe('useWorkspaceState — tower mode steers sends into the live turn', () 
       ...createDeps(),
       modelProvider: {
         models: ref([]),
-        resolveThinkingForPrompt: () => undefined,
       } as unknown as WorkspaceRigDeps['modelProvider'],
     };
   }
@@ -5273,7 +5265,6 @@ describe('useWorkspaceState — draft tower mode persists on session creation', 
         skillsBySession: ref({}),
         loadSkillsForSession: vi.fn(),
         activateSkill: vi.fn(),
-        resolveThinkingForPrompt: () => undefined,
       } as unknown as WorkspaceRigDeps['modelProvider'],
       upsertSessionSorted: vi.fn((s) => {
         sessionsStore().setSessions([s, ...sessionsStore().sessions.filter((x) => x.id !== s.id)]);
@@ -5306,7 +5297,6 @@ describe('useWorkspaceState — draft tower mode persists on session creation', 
         skillsBySession: ref({}),
         loadSkillsForSession: vi.fn(),
         activateSkill: vi.fn(),
-        resolveThinkingForPrompt: () => undefined,
       } as unknown as WorkspaceRigDeps['modelProvider'],
       upsertSessionSorted: vi.fn((s) => {
         sessionsStore().setSessions([s, ...sessionsStore().sessions.filter((x) => x.id !== s.id)]);

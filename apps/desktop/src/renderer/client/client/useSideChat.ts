@@ -6,7 +6,6 @@ import {
   type AppMessage,
   type AppMessageContent,
   type KimiWebApi,
-  type ThinkingLevel,
 } from '../../core/api';
 import {
   conversationTurnError,
@@ -29,13 +28,11 @@ import { createSendFailureNotifier } from './sendFailure';
 import { newPromptId } from './promptId';
 import { t } from './deps';
 import { submitWithNetworkRetry } from './submitRetry';
-import { modelsStore } from '../stores/models';
 import type { PromptAttachment } from './types';
 import { persistComposerDraftSnapshot } from '../lib/composerDraftLifecycle';
 import { forgetInputHistory } from '../composables/useInputHistory';
 import { defaultPanelStorage, destroyPanelBtwTab } from '../panel/panelPersistence';
 import type { ConversationPool } from '../composables/useConversations';
-import { modeStore } from '../stores/mode';
 import { sessionsStore } from '../stores/sessions';
 
 const PENDING_SIDE_CHAT_CLOSES_STORAGE_KEY = 'kimi-web.side-chat.pending-closes.v1';
@@ -97,10 +94,6 @@ export interface UseSideChatDeps {
     opts?: { title?: string; message?: string; sessionId?: string },
   ) => void;
   nextOptimisticMsgId: () => string;
-  resolveThinkingForPrompt: (
-    sessionId: string | null,
-    modelId: string | undefined,
-  ) => ThinkingLevel | undefined;
   mapSendAuthFailure?: (err: unknown, sid?: string) => Promise<ChatGateVerdict | null>;
   ensureSideChatReady?: (sid: string) => Promise<ChatGateVerdict | 'server-auth-required'>;
   onSideChatClosed?: (sessionId: string, agentId: string) => void;
@@ -112,7 +105,6 @@ export function createSideChat(deps: UseSideChatDeps) {
     conversations,
     pushOperationFailure,
     nextOptimisticMsgId,
-    resolveThinkingForPrompt,
     mapSendAuthFailure,
     ensureSideChatReady,
     onSideChatClosed,
@@ -414,19 +406,12 @@ export function createSideChat(deps: UseSideChatDeps) {
     ]);
     adjustSubmitting(sid, agentId, 1);
     try {
-      const promptSession = sessionsStore().sessions.find((s) => s.id === sid);
-      const model = modelsStore().resolveSendModel(promptSession?.model) ?? undefined;
-      const thinking = resolveThinkingForPrompt(sid, model);
       await submitWithNetworkRetry(() => api().submitPrompt(sid, {
         promptId,
         content,
         ...(metadata === undefined ? {} : { metadata }),
         agentId,
-        model,
-        thinking,
         permissionMode,
-        planMode: modeStore().planModeBySession[sid] ?? false,
-        swarmMode: modeStore().swarmModeBySession[sid] ?? false,
       }));
       return true;
     } catch (err) {

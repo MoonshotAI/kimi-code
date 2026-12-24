@@ -145,7 +145,6 @@ async function createRig(options: { worktree?: boolean } = {}) {
     skillsBySession: ref({}),
     loadSkillsForSession: vi.fn(),
     draftModel: ref<string | null>('kimi-k3'),
-    resolveThinkingForPrompt: vi.fn(() => undefined),
     activateSkill: vi.fn(async () => true),
     setSessionModel: vi.fn(async () => true),
   };

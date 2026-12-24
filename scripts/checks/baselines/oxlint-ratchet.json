@@ -21,8 +21,7 @@
     "apps/desktop/src/renderer/lib/browserAnnotationHost.ts": 1,
     "apps/desktop/src/renderer/lib/keymap.ts": 1,
     "apps/desktop/src/renderer/markdown/Markdown.vue": 1,
-    "apps/desktop/src/renderer/markdown/lib/codePreview.ts": 1,
-    "apps/desktop/tests/renderer/client/startSessionAndActivateSkill.test.ts": 1
+    "apps/desktop/src/renderer/markdown/lib/codePreview.ts": 1
   },
   "eslint/no-console": {
     "apps/desktop/src/main/shell/taskbar.ts": 1,

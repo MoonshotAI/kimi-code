@@ -445,9 +445,6 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
       if (draftThinkingWrite === undefined) void persistSessionProfile(draftSettings, sid);
       else void persistSessionProfile(draftSettings, sid, true);
     }
-    if (draftThinkingWrite !== undefined && draftPick !== undefined && session.model !== draftPick) {
-      void modelProvider.normalizeDraftSessionModel(sid, draftPick);
-    }
     if (modeStore().draftModes.goalMode) {
       modeStore().goalModeBySession = { ...modeStore().goalModeBySession, [sid]: true };
       modeStore().saveGoalModeToStorage();
@@ -578,15 +575,6 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
       isCompacting?.(sid) === true ||
       hasUnechoedPrompt?.(sid) === true
     );
-  }
-
-  async function settleSessionSettings(sid: string): Promise<boolean> {
-    const current = sessionsStore().sessions.find((s) => s.id === sid)?.model;
-    const sendable = modelsStore().resolveSendModel(current);
-    if (sendable !== null && sendable !== current) {
-      void modelProvider.setSessionModel(sid, sendable);
-    }
-    return deps.whenSessionProfileSettled(sid);
   }
 
   async function commitArmedPlanMode(sid: string): Promise<boolean> {
@@ -720,7 +708,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
         modeStore().saveGoalModeToStorage();
       }
 
-      if (!(await settleSessionSettings(sid))) return withdraw();
+      if (!(await deps.whenSessionProfileSettled(sid))) return withdraw();
       if (opts?.followTowerMode === true) {
         delivery = deliveryForSend(sid);
         promptStore().patchOptimisticMessage(sid, tempId, {
@@ -1069,7 +1057,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
     const turnIdBefore = lastAgentTurnId?.(sid);
     sessionRatingStore().endSession(sid);
     try {
-      if (!(await commitArmedPlanMode(sid)) || !(await settleSessionSettings(sid))) return 'rejected';
+      if (!(await commitArmedPlanMode(sid)) || !(await deps.whenSessionProfileSettled(sid))) return 'rejected';
       const api = getClientApi();
       const result = await retryWhileOccupied(sid, async () => {
         if (permissionsStore().sessionTeardownGenFor(sid) !== sessionGenAtEntry) return null;
