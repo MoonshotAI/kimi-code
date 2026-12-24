@@ -74,17 +74,15 @@ test.for(
   expect(started).toEqual([]);
   expect(engine.thread(id).status).toBe('stopped');
   await until('it is shown', async () => (await shownQueue(engine, id)).includes(FIRST));
-  if (from === 'user') {
-    expect(service.loop.state.inbox.normal.map((entry) => entry.attributes?.promptId)).toEqual([FIRST, 'second']);
-    expect(service.promptSnapshot(FIRST)?.state).toBe('pending');
-  }
-
+  const waiting = service.loop.state.inbox.normal;
+  expect(waiting.map((entry) => JSON.stringify(entry.content).includes(FIRST))).toEqual([true, false]);
+  expect(waiting.map((entry) => service.promptSnapshot(entry.attributes!.promptId!)?.state)).toEqual(['pending', 'pending']);
   if (restart) {
     await engine.restart();
     await getOrRestoreAgent(engine.session, MAIN_AGENT_ID);
-    expect(await shownQueue(engine, id)).toContain(FIRST);
-    expect(engine.thread(id).status).toBe('stopped');
   }
+  expect(await shownQueue(engine, id)).toContain(FIRST);
+  expect(engine.thread(id).status).toBe('stopped');
   expect(lane.requests()).toHaveLength(1);
 
   await engine.prompt(id, 'later');
