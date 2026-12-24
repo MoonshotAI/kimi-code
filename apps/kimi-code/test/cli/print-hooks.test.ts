@@ -65,6 +65,23 @@ test('kimi -p tells hook scripts about the session, the prompt, every tool call,
   ]));
 });
 
+test('kimi -p tells the Notification hook once when a background subagent finishes', { timeout: TIMEOUTS.server }, async ({ model, testHome }) => {
+  model.lane('subagent').script(say('Two files need changes.'));
+  model.script(
+    agent({ prompt: 'Review the files.', description: 'Review files', run_in_background: true }),
+    say('Waiting for the review.'),
+    say('The review is done.'),
+  );
+  await preparePrintRun(testHome, model, { hooks: [hook(testHome, 'Notification')] });
+
+  const run = startPrint('Check the project.');
+  await run.done;
+
+  await expect.poll(() => heard(testHome).catch(() => []), { timeout: TIMEOUTS.wait }).toEqual([
+    expect.objectContaining({ agent_id: 'main', notification_type: 'task.completed', body: expect.stringContaining('Review files') }),
+  ]);
+});
+
 test('kimi -p lets hook scripts add context, refuse a command, and rewrite a command and its result', { timeout: TIMEOUTS.server }, async ({ model, testHome }) => {
   model.script(bash('rm -rf build'), bash('grep TODO notes.txt'), say('Done'));
   await preparePrintRun(testHome, model, {
