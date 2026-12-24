@@ -550,10 +550,12 @@ test('pressing something under the input area brings it out and announces the sc
   await expect(page.locator('output')).toHaveText('pressed after 1 announced scroll');
 });
 
+const BUTTON_THAT_CAN_GO = `<body style="margin:0"><button id="target">Details</button><button onclick="document.querySelector('#target').remove()">Remove</button></body>`;
+
 test('pressing something that is gone from the page fails at once', async ({ page }) => {
-  await page.goto(`data:text/html,${encodeURIComponent(COVERED_BUTTON)}`);
+  await page.goto(`data:text/html,${encodeURIComponent(BUTTON_THAT_CAN_GO)}`);
   const button = (await page.locator('#target').elementHandle())!;
-  await button.evaluate((node) => { (node as HTMLElement).remove(); });
+  await page.getByRole('button', { name: 'Remove' }).click();
   const started = Date.now();
   await expect(press(button)).rejects.toThrow('not attached');
   expect(Date.now() - started).toBeLessThan(TIMEOUTS.wait / 2);
