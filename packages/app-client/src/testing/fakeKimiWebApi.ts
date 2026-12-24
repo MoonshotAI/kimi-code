@@ -300,6 +300,7 @@ function emptyDaemon(): KimiWebApi {
     }),
     inspectProjectWorktrees: async () => [],
     removeProjectWorktrees: async () => [],
+    forgetProjectWorktrees: async () => [],
     leaveProjectWorktreesOnBranch: async () => [],
     getProjectMergePreview: async () => ({ targetBranch: '', mainFolderDirtyFiles: [], items: [] }),
     mergeProjectThreads: async () => [],

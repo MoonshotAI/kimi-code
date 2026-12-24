@@ -239,6 +239,7 @@ const ROUTES = {
   getProjectWorktrees: 'local',
   inspectProjectWorktrees: 'local',
   removeProjectWorktrees: 'local',
+  forgetProjectWorktrees: 'local',
   leaveProjectWorktreesOnBranch: 'local',
   getProjectMergePreview: 'local',
   mergeProjectThreads: 'local',
