@@ -4,6 +4,7 @@ import { expect, test as base } from 'vitest';
 
 import { formatCoordinatorState } from '#/features/project/projectStateText';
 import type { ProjectThreadRecord } from '#/features/project/projectTypes';
+import { missingThreadTask, THREAD_ROLE_REMOVED, threadRoleBlock } from '#/features/project/threadTask';
 import { IAgentSkillService } from '#/features/skill/skillService';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { getOrRestoreAgent } from '#/session/agentLifecycle/getOrRestoreAgent';
@@ -204,7 +205,7 @@ test('after a compaction a thread still has its whole brief and its present role
   const engine = await open();
   model.lane('main').unscripted({ reply: say('Noted.') });
   const lane = engine.lane('Alpha');
-  const brief = `Start of the brief. ${Array.from({ length: 12_000 }, (_, index) => `rule${String(index)}`).join(' ')} End of the brief.`;
+  const brief = `Start of the brief. ${'Check the next route. '.repeat(400)}End of the brief.`;
   lane.script(say('Ready.'), say('A short summary.'), say('One.'), say('Two.'), say('A second summary.'), say('Three.'));
   const { id } = await engine.create('Alpha', { brief, rolePrompt: 'Be a careful tester.' });
   await engine.untilStatus(id, 'idle');
@@ -235,6 +236,20 @@ test('after a compaction a thread still has its whole brief and its present role
   const last = await answered('third', 6);
   expect(last.split(brief)).toHaveLength(2);
   expect(last.lastIndexOf('Your role was removed.')).toBeGreaterThan(last.lastIndexOf('<thread_role>'));
+});
+
+test('a thread is told again only what its conversation no longer says in full', () => {
+  const user = (text: string) => ({ role: 'user' as const, content: [{ type: 'text' as const, text }], toolCalls: [] });
+  const thread = { title: 'Alpha', brief: 'Check every route and name the slowest.', rolePrompt: 'Be strict.' };
+  const told = user(`${threadRoleBlock('Be strict.')}\n\n# Alpha\n\n${thread.brief}`);
+  expect(missingThreadTask(thread, [told])).toBeUndefined();
+  const again = missingThreadTask(thread, [user('Check every')])!;
+  expect(again).toContain(thread.brief);
+  expect(again).toContain(threadRoleBlock('Be strict.'));
+  expect(missingThreadTask(thread, [user('Check every'), user(again)])).toBeUndefined();
+  expect(missingThreadTask(thread, [told, user(threadRoleBlock('Be kind.'))])).toContain('Be strict.');
+  expect(missingThreadTask({ ...thread, rolePrompt: undefined }, [told])).toContain(THREAD_ROLE_REMOVED);
+  expect(missingThreadTask({ ...thread, rolePrompt: undefined }, [told, user(THREAD_ROLE_REMOVED)])).toBeUndefined();
 });
 
 test('the state for the coordinator names at most ten nearly full threads, in steps', () => {
