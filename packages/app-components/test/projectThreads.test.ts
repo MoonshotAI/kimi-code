@@ -1,0 +1,314 @@
+// @vitest-environment jsdom
+import { createApp, defineComponent, h, nextTick, reactive, ref, type Component } from 'vue';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { AppProjectThread } from '@moonshot-ai/app-core/api';
+import { atlasProjectFixture, projectThreadFixture, projectWorktreeFixture, PROJECT_FIXTURE_NOW } from '@moonshot-ai/app-client/testing';
+import { createKimiI18n } from '@moonshot-ai/app-i18n';
+
+vi.mock('@moonshot-ai/app-markdown', () => ({ Markdown: { props: ['text'], template: '<div>{{ text }}</div>' } }));
+
+import QuestionStrip from '../src/chat/QuestionStrip.vue';
+import ThreadList from '../src/projects/ThreadList.vue';
+import ThreadSwitcher from '../src/projects/ThreadSwitcher.vue';
+import { threadNote, threadPlace, threadTime } from '../src/projects/threadPresentation';
+
+const fixture = atlasProjectFixture();
+const { threads } = fixture;
+const { roles } = fixture.detail;
+const mounted: (() => void)[] = [];
+
+function mount(component: Component, props: Record<string, unknown>, locale: 'en' | 'zh' = 'en'): HTMLElement {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const app = createApp({ render: () => h(component, props) });
+  app.use(createKimiI18n({ locale }));
+  app.mount(host);
+  mounted.push(() => {
+    app.unmount();
+    host.remove();
+  });
+  return host;
+}
+
+function mountList(props: Record<string, unknown> = {}, locale: 'en' | 'zh' = 'en') {
+  const state = reactive({ search: '', folded: {} as Record<string, boolean> });
+  const events: [string, ...unknown[]][] = [];
+  const record = (name: string) => (...args: unknown[]) => events.push([name, ...args]);
+  const host = mount(defineComponent({
+    setup: () => () => h(ThreadList, {
+      threads,
+      roles,
+      ...state,
+      'onUpdate:search': (value: string) => { state.search = value; },
+      'onUpdate:folded': (value: Record<string, boolean>) => { state.folded = value; },
+      onOpen: record('open'),
+      onOpenBrowser: record('openBrowser'),
+      onContinueAll: record('continueAll'),
+      onRetry: record('retry'),
+      onStop: record('stop'),
+      onDelete: record('delete'),
+      ...props,
+    }),
+  }), {}, locale);
+  return { host, state, events };
+}
+
+const rows = (host: ParentNode): HTMLElement[] => [...host.querySelectorAll<HTMLElement>('.thread-row')];
+const section = (host: HTMLElement, name: string): HTMLElement => host.querySelector<HTMLElement>(`section[aria-label="${name}"]`)!;
+const button = (host: ParentNode, text: string): HTMLButtonElement =>
+  [...host.querySelectorAll('button')].find((item) => item.textContent.trim() === text || item.getAttribute('aria-label') === text)!;
+const press = (target: Element, key: string): void => {
+  target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+};
+
+afterEach(() => {
+  while (mounted.length > 0) mounted.pop()!();
+  vi.useRealTimers();
+});
+
+describe('thread list', () => {
+  it('groups 128 threads with counts, shows eight of a long group, and keeps Done folded', () => {
+    const { host } = mountList();
+    expect(host.querySelector('input')!.placeholder).toBe('Search 128 threads');
+    expect([...host.querySelectorAll('.thread-group-label')].map((item) => item.textContent.replaceAll(/\s+/g, ' ').trim()))
+      .toEqual(['Waiting on you3', 'Working14', 'Idle25', 'Done86']);
+    expect(rows(section(host, 'Waiting on you'))).toHaveLength(3);
+    expect(rows(section(host, 'Working'))).toHaveLength(8);
+    expect(rows(section(host, 'Done'))).toHaveLength(0);
+    expect(section(host, 'Waiting on you').querySelector('.thread-group-head button')).toBeNull();
+  });
+
+  it('shows the whole group, then folds and opens it again', async () => {
+    const { host } = mountList();
+    button(host, 'Show all 25').click();
+    await nextTick();
+    expect(rows(section(host, 'Idle'))).toHaveLength(25);
+    const head = section(host, 'Idle').querySelector<HTMLButtonElement>('.thread-group-head button')!;
+    head.click();
+    await nextTick();
+    expect(rows(section(host, 'Idle'))).toHaveLength(0);
+    expect(head.getAttribute('aria-expanded')).toBe('false');
+    head.click();
+    await nextTick();
+    expect(rows(section(host, 'Idle'))).toHaveLength(8);
+  });
+
+  it('searches titles and roles in every group and marks the match', async () => {
+    const { host, state } = mountList();
+    state.search = 'review the';
+    await nextTick();
+    expect(host.querySelector('[role=status]')!.textContent).toBe('9 threads');
+    expect(rows(host)).toHaveLength(9);
+    expect([...host.querySelectorAll('mark')].map((mark) => mark.textContent)).toEqual(Array.from({ length: 9 }, () => 'Review the'));
+    state.search = 'writer';
+    await nextTick();
+    expect(rows(host).every((row) => row.querySelector('.thread-row-main')!.getAttribute('aria-label')!.includes('Writer') || row.querySelector('.is-note'))).toBe(true);
+    state.search = 'invoice';
+    await nextTick();
+    expect(host.querySelector('[role=status]')!.textContent).toBe('No threads match “invoice”');
+  });
+
+  it('puts failed, stopped and interrupted threads under Idle and queued ones under Working, with the reason', () => {
+    const list = (['failed', 'stopped', 'interrupted', 'queued'] as const).map((status) =>
+      projectThreadFixture({ id: status, title: status, status, ...(status === 'queued' ? { waitReason: { kind: 'disk' } } : {}) }));
+    const { host, events } = mountList({ threads: list });
+    const names = (group: string) => rows(section(host, group)).map((row) => row.querySelector('.thread-row-main')!.getAttribute('aria-label'));
+    expect(names('Working').join()).toContain('Needs disk space');
+    expect(names('Idle').join()).toMatch(/Couldn’t finish.*Stopped.*Interrupted|Interrupted.*Couldn’t finish/s);
+    expect(section(host, 'Idle').querySelectorAll('.is-failed, .is-stopped, .is-interrupted')).toHaveLength(3);
+    button(host, 'Continue all').click();
+    expect(events).toEqual([['continueAll']]);
+  });
+
+  it('moves with the arrow keys, from the search field and back', async () => {
+    const { host, events, state } = mountList();
+    const input = host.querySelector('input')!;
+    input.focus();
+    press(input, 'ArrowDown');
+    const first = rows(host)[0]!.querySelector<HTMLElement>('button')!;
+    expect(document.activeElement).toBe(first);
+    press(first, 'ArrowDown');
+    expect((document.activeElement as HTMLElement).dataset['threadRow']).toBe('keep');
+    await nextTick();
+    expect(host.querySelectorAll('.thread-row-main[tabindex="0"]')).toHaveLength(1);
+    press(document.activeElement!, 'ArrowUp');
+    press(document.activeElement!, 'ArrowUp');
+    expect(document.activeElement).toBe(input);
+    state.search = 'node 24';
+    await nextTick();
+    press(input, 'Enter');
+    expect(events).toEqual([['open', 'node']]);
+    press(input, 'Escape');
+    expect(state.search).toBe('');
+  });
+
+  it('offers what fits the state in the row menu', async () => {
+    const { host, events } = mountList({ threads: [projectThreadFixture({ id: 'x', title: 'X', status: 'failed' })] });
+    button(host, 'More').click();
+    await nextTick();
+    const items = () => [...document.querySelectorAll<HTMLElement>('.thread-menu [role=menuitem]')];
+    expect(items().map((item) => item.textContent.trim())).toEqual(['Try again', 'Mark done', 'Delete']);
+    items()[0]!.click();
+    expect(events).toEqual([['retry', 'x']]);
+  });
+
+  it('opens the browser page of a thread and is Chinese when the app is', () => {
+    const { host, events } = mountList({}, 'zh');
+    host.querySelector<HTMLElement>('[aria-label="打开它的浏览器页面"]')!.click();
+    expect(events[0]?.[0]).toBe('openBrowser');
+    expect(host.querySelector('input')!.placeholder).toBe('搜索 128 个线程');
+  });
+
+  it('shows only the first rows of 1,000 threads until asked', () => {
+    const many = Array.from({ length: 1000 }, (_, index) => projectThreadFixture({ id: `n${index}`, title: `Thread ${index}`, status: index % 2 === 0 ? 'idle' : 'done' }));
+    const { host } = mountList({ threads: many });
+    expect(rows(host)).toHaveLength(8);
+    expect(button(host, 'Show all 500')).toBeDefined();
+  });
+});
+
+describe('what a row and the header say', () => {
+  const t = (key: string, params?: Record<string, unknown>, plural?: number): string =>
+    createKimiI18n({ locale: 'en' }).global.t(key, params ?? {}, plural ?? 1);
+  const worktree = (link: 'attached' | 'missing' = 'attached'): AppProjectThread['workspace'] =>
+    ({ kind: 'worktree', worktreeId: 'w', path: '/w', branch: 'kimi/1224-a7f3', baseRef: 'main', baseCommit: 'abc', link });
+
+  it('says where a thread works', () => {
+    const place = (thread: Partial<AppProjectThread>, context = {}) => threadPlace(t, 'en', projectThreadFixture({ id: 'a', ...thread }), context);
+    expect(place({ workspace: worktree() }).text).toBe('kimi/1224-a7f3');
+    expect(place({ workspace: worktree('missing') })).toMatchObject({ text: 'Folder deleted', tone: 'warning' });
+    expect(place({ readOnly: true, workspace: { kind: 'main', path: '/p' } }).text).toBe('Read-only, main folder');
+    expect(place({ status: 'queued', waitReason: { kind: 'worktree', step: 'setup' } }).text).toBe('Setting up');
+    const users = [{ threadId: 'a', title: 'A' }, { threadId: 'b', title: 'B' }, { threadId: 'c', title: 'C' }];
+    expect(place({ workspace: { kind: 'main', path: '/p' } }, { mainFolderUsers: users })).toMatchObject({
+      text: 'Main folder, shared by 3 threads',
+      detail: 'Shared with B and C',
+    });
+    expect(place({ workspace: { kind: 'main', path: '/p' } }, { mainFolderUsers: users.slice(0, 1) }).text).toBe('Main folder');
+  });
+
+  it('marks only exceptions on a row', () => {
+    const done = projectThreadFixture({ status: 'done', workspace: worktree() });
+    expect(threadNote(t, 'en', done)).toBeUndefined();
+    expect(threadNote(t, 'en', done, projectWorktreeFixture({ state: 'kept', keptReason: 'unmerged' }))?.text).toBe('Not merged');
+    expect(threadNote(t, 'en', projectThreadFixture({ status: 'working', workspace: worktree() }), projectWorktreeFixture({
+      state: 'in_use', setup: { status: 'failed', at: PROJECT_FIXTURE_NOW },
+    }))?.text).toBe('Setup failed');
+  });
+
+  it('shortens times and falls back to the date after a week', () => {
+    const now = Date.parse(PROJECT_FIXTURE_NOW);
+    const at = (minutes: number) => threadTime(t, 'en', new Date(now - minutes * 60_000).toISOString(), now);
+    expect([at(4), at(59.9), at(125), at(3 * 1440), at(9 * 1440)]).toEqual(['4m', '59m', '2h', '3d', 'Dec 15']);
+  });
+});
+
+describe('thread switcher', () => {
+  it('starts on the open thread, filters, and goes with Enter', async () => {
+    const picked: string[] = [];
+    const host = mount(ThreadSwitcher, { threads, roles, activeThreadId: 'keep', onSelect: (id: string) => picked.push(id) });
+    const input = host.querySelector('input')!;
+    const selected = () => host.querySelector('[aria-selected=true]')!.getAttribute('aria-label');
+    expect(document.activeElement).toBe(input);
+    expect(selected()).toContain('Decide how long deleted libraries stay');
+    expect(host.querySelectorAll('[role=option]')).toHaveLength(40);
+    input.value = 'review';
+    input.dispatchEvent(new Event('input'));
+    await nextTick();
+    press(input, 'ArrowDown');
+    await nextTick();
+    expect(input.getAttribute('aria-activedescendant')).toBe(host.querySelector('[aria-selected=true]')!.id);
+    const expected = rows(host).findIndex((row) => row.classList.contains('is-active'));
+    expect(expected).toBe(1);
+    press(input, 'Enter');
+    expect(picked).toHaveLength(1);
+  });
+});
+
+describe('questions of several threads', () => {
+  const questions = ['node', 'keep', 'picker'].map((threadId, index) => ({
+    threadId,
+    title: threads.find((thread) => thread.id === threadId)!.title,
+    interaction: {
+      kind: 'question',
+      question: {
+        questionId: `q${index}`,
+        sessionId: 's',
+        questions: [{ id: 'item', question: `Question ${index}?`, options: [{ id: 'a', label: 'First' }, { id: 'b', label: 'Second' }] }],
+      },
+    },
+  }));
+
+  function mountStrip(list = questions, props: Record<string, unknown> = {}) {
+    const index = ref(0);
+    const items = ref(list);
+    const events: unknown[][] = [];
+    const host = mount(defineComponent({
+      setup: () => () => h(QuestionStrip, {
+        questions: items.value as never,
+        index: index.value,
+        'onUpdate:index': (value: number) => { index.value = value; },
+        onAnswer: (...args: unknown[]) => events.push(['answer', ...args]),
+        onOpenThread: (...args: unknown[]) => events.push(['open', ...args]),
+        ...props,
+      }),
+    }), {});
+    return { host, index, items, events };
+  }
+
+  it('is one line, then one question at a time', async () => {
+    const { host, events } = mountStrip();
+    expect(host.textContent.trim()).toBe('3 threads are waiting on you');
+    host.querySelector('button')!.click();
+    await nextTick();
+    expect(host.textContent).toContain('1 of 3');
+    expect(button(host, 'Previous question').disabled).toBe(true);
+    button(host, 'Next question').click();
+    await nextTick();
+    expect(host.textContent).toContain('2 of 3');
+    expect(host.textContent).toContain('Question 1?');
+    button(host, '2Second').click();
+    expect(events).toEqual([['answer', 'q1', { answers: { item: { kind: 'single', optionId: 'b' } }, method: 'click' }]]);
+  });
+
+  it('stays on a question that exists when one is answered', async () => {
+    const { host, index, items } = mountStrip();
+    host.querySelector('button')!.click();
+    await nextTick();
+    index.value = 2;
+    await nextTick();
+    items.value = questions.slice(0, 2);
+    await nextTick();
+    await nextTick();
+    expect(host.textContent).toContain('2 of 2');
+  });
+
+  it('answers with a number key, and sends you to the thread for your own words', async () => {
+    const { host, events } = mountStrip(questions.slice(0, 1), { other: true });
+    expect(host.textContent.replaceAll(/\s+/g, ' ').trim()).toBe('Upgrade to Node 24is also waiting on you');
+    host.querySelector('button')!.click();
+    await nextTick();
+    const options = host.querySelector('.tq-options')!;
+    press(options, '1');
+    press(options, '3');
+    expect(events).toEqual([
+      ['answer', 'q0', { answers: { item: { kind: 'single', optionId: 'a' } }, method: 'number_key' }],
+      ['open', 'node', true],
+    ]);
+  });
+
+  it('collects several choices before sending', async () => {
+    const [first] = questions;
+    const multi = { ...first!, interaction: { kind: 'question', question: { ...first!.interaction.question, questions: [{ ...first!.interaction.question.questions[0]!, multiSelect: true }] } } };
+    const { host, events } = mountStrip([multi]);
+    host.querySelector('button')!.click();
+    await nextTick();
+    for (const option of host.querySelectorAll<HTMLElement>('[role=checkbox]')) {
+      option.click();
+      await nextTick();
+    }
+    expect(events).toEqual([]);
+    button(host, 'Send answer').click();
+    expect(events).toEqual([['answer', 'q0', { answers: { item: { kind: 'multi', optionIds: ['a', 'b'] } }, method: 'click' }]]);
+  });
+});

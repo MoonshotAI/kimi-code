@@ -190,7 +190,7 @@ export function threadNote(
 }
 
 export interface ThreadPlace {
-  icon: 'worktree-branch' | 'folder' | 'eye';
+  icon: 'worktree-branch' | 'folder-closed' | 'eye';
   text: string;
   detail?: string;
   tone: 'quiet' | 'warning';
@@ -219,10 +219,10 @@ export function threadPlace(
   const users = context.mainFolderUsers ?? [];
   const others = users.filter((user) => user.threadId !== thread.id);
   if (others.length === 0 || others.length === users.length) {
-    return { icon: 'folder', text: t('projects.place.mainFolder'), detail: workspace?.path, tone: 'quiet' };
+    return { icon: 'folder-closed', text: t('projects.place.mainFolder'), detail: workspace?.path, tone: 'quiet' };
   }
   return {
-    icon: 'folder',
+    icon: 'folder-closed',
     text: t('projects.place.sharedWith', { n: users.length }),
     detail: t('projects.place.sharedWithNames', { names: new Intl.ListFormat(locale).format(others.map((user) => user.title)) }),
     tone: 'quiet',

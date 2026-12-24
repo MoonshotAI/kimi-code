@@ -1711,7 +1711,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
             </div>
           </div>
           <div v-for="receipt in projectTranscript.receipts(turn)" :key="receipt.messageId" class="u-forward" :data-message-id="receipt.messageId">
-            <i18n-t keypath="projects.message.forwardedTo" scope="global"><template #name><button type="button" class="u-forward-name" :disabled="!projectChat.linked.value" @click="projectChat.openPeer(receipt.threadId, receipt.messageId)">{{ projectChat.titleOf(receipt.threadId) }}</button></template></i18n-t>
+            <i18n-t tag="span" keypath="projects.message.forwardedTo" scope="global"><template #name><button type="button" class="u-forward-name" :disabled="!projectChat.linked.value" @click="projectChat.openPeer(receipt.threadId, receipt.messageId)">{{ projectChat.titleOf(receipt.threadId) }}</button></template></i18n-t>
             <span v-if="projectChat.queuedFor(receipt.messageId).length > 0" class="u-forward-queue">{{ t('projects.message.queued') }}<button type="button" class="u-forward-now" @click="projectChat.sendNow(receipt.messageId)">{{ t('projects.message.sendNow') }}</button></span>
           </div>
           <div v-if="turn.createdAt || canEditTurn(turn) || steerReceiptPhase(turn)" class="u-meta">
@@ -1887,7 +1887,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
           :interactive="turnFilesInteractive"
         />
         <div v-if="projectTranscript.sentRef(turn)" class="a-sent" :class="{ 'is-marked': highlightMessageId === projectTranscript.sentRef(turn) }" :data-message-id="projectTranscript.sentRef(turn)">
-          <i18n-t keypath="projects.message.sentTo" scope="global"><template #name><button type="button" class="u-forward-name" :disabled="!projectChat.linked.value" @click="projectChat.openPeer('main', projectTranscript.sentRef(turn))">{{ t('projects.message.coordinator') }}</button></template></i18n-t>
+          <i18n-t tag="span" keypath="projects.message.sentTo" scope="global"><template #name><button type="button" class="u-forward-name" :disabled="!projectChat.linked.value" @click="projectChat.openPeer('main', projectTranscript.sentRef(turn))">{{ t('projects.message.coordinator') }}</button></template></i18n-t>
         </div>
         <div v-if="!inspector && !projectTranscript.onlyLines(turn) && turn.id !== streamingTurnId && isAssistantRunEnd(ti) && turn.daemonTurnContinuation !== 'turn' && (props.turns[ti + 1]?.steered !== true || forkEntryAvailable(turn)) && (assistantRunHasOutput(ti) || forkEntryAvailable(turn)) && (assistantRunFinalText(ti).trim().length > 0 || turnTimeLabel(turn) || forkEntryAvailable(turn))" class="a-msg-ft" data-block-key="footer">
           <div class="a-msg-meta">
@@ -3193,6 +3193,11 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 .a-sent { width: fit-content; margin: 2px -8px 0; padding: 4px 8px; border-radius: var(--radius-md); color: var(--color-text-muted); font-size: var(--text-sm); line-height: 20px; transition: background-color .5s; }
 .a-sent.is-marked { background: var(--color-accent-soft); }
 .q-stack--project { gap: 14px; }
+.q-stack--project .q-turn { flex-direction: column; align-items: flex-end; gap: 0; }
+@media (hover: hover) {
+  .q-stack--project .q-grip { opacity: 0; }
+  .q-stack--project .q-bub:hover .q-grip { opacity: 1; }
+}
 </style>
 
 <style scoped src="./clamp-toggle.css"></style>
