@@ -48,6 +48,8 @@ export interface StoredThreadsFile extends ThreadsFileV2 {
   owedReports?: OwedReport[];
   /** What deleted threads had used, by role id; '' for threads without a role. */
   deletedUsage?: Record<string, ThreadUsage>;
+  /** The last start or end of a turn, or message of the user. */
+  activityAt?: number;
   /** Threads copied from the session this one was forked from. */
   inherited?: string[];
   /** Threads that had a turn open when the file was written. */
@@ -66,6 +68,7 @@ export interface LoadedThreadsFile {
   readonly placements: readonly ThreadPlacement[];
   readonly owedReports: readonly OwedReport[];
   readonly deletedUsage: Readonly<Record<string, ThreadUsage>>;
+  readonly activityAt?: number;
   readonly inherited: readonly string[];
   readonly running: ReadonlySet<string>;
   readonly resting: Readonly<Record<string, ThreadRest>>;
@@ -132,6 +135,7 @@ export function parseThreadsFile(parsed: unknown): LoadedThreadsFile {
     placements: (listOf(file.placements, (entry) => typeof entry['threadId'] === 'string') as readonly ThreadPlacement[]),
     owedReports: (listOf(file.owedReports, (entry) => typeof entry['threadId'] === 'string' && typeof entry['messageId'] === 'string' && isRecord(entry['turn'])) as readonly OwedReport[]),
     deletedUsage: isRecord(file.deletedUsage) ? file.deletedUsage : {},
+    ...(typeof file.activityAt === 'number' ? { activityAt: file.activityAt } : {}),
     inherited: Array.isArray(file.inherited) ? file.inherited : [],
     running: new Set(Array.isArray(file.running) ? file.running : []),
     resting: parseResting(file.resting),

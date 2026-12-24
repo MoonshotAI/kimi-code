@@ -1,11 +1,13 @@
 import type {
   KimiProjectMeta,
+  ProjectActivity,
   PendingProjectMessage as CorePendingProjectMessage,
   ProjectFileEntry,
   ProjectFolderEntry as CoreProjectFolderEntry,
   ProjectMemoryEntry,
   ProjectMessageRecord,
   ProjectModelFallback as CoreProjectModelFallback,
+  ProjectRoleAccess as CoreProjectRoleAccess,
   ProjectOutputEntry,
   ProjectRoleEntry,
   ProjectSnapshot,
@@ -29,6 +31,7 @@ import type {
   ProjectModelFallback,
   ProjectOutput,
   ProjectRole,
+  ProjectRoleAccess,
   ProjectSummary,
   ProjectThread,
   ProjectThreadCounts,
@@ -95,6 +98,20 @@ export function toWireProjectMemory(entry: ProjectMemoryEntry): WireProjectMemor
   };
 }
 
+function toWireRoleAccess(access: CoreProjectRoleAccess): ProjectRoleAccess {
+  return {
+    off: [...access.off],
+    servers: Object.fromEntries(
+      Object.entries(access.servers).map(([name, choice]) => [name, typeof choice === 'string' ? choice : [...choice]]),
+    ),
+    new_servers: access.newServers,
+  };
+}
+
+export function fromWireRoleAccess(access: ProjectRoleAccess): CoreProjectRoleAccess {
+  return { off: access.off, servers: access.servers, newServers: access.new_servers };
+}
+
 export function toWireProjectRole(role: ProjectRoleEntry): ProjectRole {
   return {
     id: role.id,
@@ -106,8 +123,10 @@ export function toWireProjectRole(role: ProjectRoleEntry): ProjectRole {
     color: role.color,
     tools: role.tools === undefined ? undefined : [...role.tools],
     disallowed_tools: role.disallowedTools === undefined ? undefined : [...role.disallowedTools],
+    models: role.models.map((entry) => ({ ...entry })),
     model: role.model,
     thinking: role.thinking,
+    access: role.access === undefined ? undefined : toWireRoleAccess(role.access),
     prompt: role.prompt,
     raw: role.raw,
     updated_at: iso(role.updatedAt),
@@ -135,9 +154,14 @@ function toWireThreadCounts(counts: CoreProjectThreadCounts): ProjectThreadCount
   };
 }
 
+export interface ProjectSummaryFacts {
+  readonly activity: ProjectActivity | undefined;
+  readonly folderMissing: boolean;
+}
+
 export function toWireProjectSummary(
   meta: KimiProjectMeta,
-  counts: CoreProjectThreadCounts | undefined,
+  { activity, folderMissing }: ProjectSummaryFacts,
 ): ProjectSummary {
   return {
     id: meta.id,
@@ -170,7 +194,10 @@ export function toWireProjectSummary(
             spare_ttl_days: meta.worktree.spareTtlDays,
           },
     archived_at: meta.archivedAt === undefined ? undefined : iso(meta.archivedAt),
-    thread_counts: counts === undefined ? undefined : toWireThreadCounts(counts),
+    thread_counts: activity === undefined ? undefined : toWireThreadCounts(activity.counts),
+    last_activity_at: iso(activity?.lastActivityAt ?? meta.updatedAt),
+    folder_missing: folderMissing ? true : undefined,
+    recent_finishes: (activity?.recentFinishes ?? []).map(({ threadId, at }) => ({ thread_id: threadId, at: iso(at) })),
     files: meta.files.map(toWireProjectFile),
     created_at: iso(meta.createdAt),
     updated_at: iso(meta.updatedAt),
@@ -179,10 +206,10 @@ export function toWireProjectSummary(
 
 export function toWireProjectDetail(
   snapshot: ProjectSnapshot,
-  counts: CoreProjectThreadCounts | undefined,
+  facts: ProjectSummaryFacts,
 ): ProjectDetail {
   return {
-    ...toWireProjectSummary(snapshot.meta, counts),
+    ...toWireProjectSummary(snapshot.meta, facts),
     instructions: snapshot.instructions,
     memory: snapshot.memory.map(toWireProjectMemory),
     outputs: snapshot.outputs.map(toWireProjectOutput),
@@ -314,6 +341,7 @@ export function toWireProjectThread(thread: ProjectThreadRecord): ProjectThread 
         : { recap: thread.wrapUp.recap, ask: thread.wrapUp.ask, updated_at: iso(thread.wrapUp.updatedAt) },
     model: thread.model,
     thinking: thread.thinking,
+    model_switches: thread.modelSwitches?.map((item) => ({ ...item, at: iso(item.at) })),
     workspace: thread.workspace === undefined ? undefined : toWireWorkspace(thread.workspace),
     read_only_violation:
       thread.readOnlyViolation === undefined

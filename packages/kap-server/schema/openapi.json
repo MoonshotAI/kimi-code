@@ -4353,6 +4353,9 @@
           "files": {
             "$ref": "#/components/schemas/GetProjectsResponseOkProjectFiles"
           },
+          "folder_missing": {
+            "type": "boolean"
+          },
           "icon": {
             "pattern": "^[a-z0-9-]{1,40}$",
             "type": "string"
@@ -4361,6 +4364,7 @@
             "minLength": 1,
             "type": "string"
           },
+          "last_activity_at": {},
           "max_concurrent_threads": {
             "exclusiveMinimum": true,
             "maximum": 9007199254740991,
@@ -4372,6 +4376,9 @@
           },
           "notifications": {
             "$ref": "#/components/schemas/GetProjectsResponseOkProjectNotifications"
+          },
+          "recent_finishes": {
+            "$ref": "#/components/schemas/GetProjectsResponseOkProjectRecentFinishes"
           },
           "thread_counts": {
             "$ref": "#/components/schemas/GetProjectsResponseOkProjectThreadCounts"
@@ -4392,6 +4399,8 @@
           "id",
           "name",
           "description",
+          "last_activity_at",
+          "recent_finishes",
           "files",
           "created_at",
           "updated_at"
@@ -4428,6 +4437,25 @@
           "threads"
         ],
         "type": "object"
+      },
+      "GetProjectsResponseOkProjectRecentFinishes": {
+        "description": "The last completed, failed or interrupted turn of each thread, newest first.",
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "at": {},
+            "thread_id": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "thread_id",
+            "at"
+          ],
+          "type": "object"
+        },
+        "type": "array"
       },
       "GetProjectsResponseOkProjectThreadCounts": {
         "additionalProperties": false,
@@ -4488,6 +4516,32 @@
       "GetProjectsRolesResponseOk": {
         "additionalProperties": false,
         "properties": {
+          "access": {
+            "additionalProperties": false,
+            "description": "Absent means everything.",
+            "properties": {
+              "new_servers": {
+                "description": "Whether servers that are not named may be used.",
+                "type": "boolean"
+              },
+              "off": {
+                "$ref": "#/components/schemas/PutProjectsRolesRequestAccessOff"
+              },
+              "servers": {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/PutProjectsRolesRequestAccessServersValue"
+                },
+                "description": "By MCP server name; a list names the allowed tools.",
+                "type": "object"
+              }
+            },
+            "required": [
+              "off",
+              "servers",
+              "new_servers"
+            ],
+            "type": "object"
+          },
           "color": {
             "$ref": "#/components/schemas/PatchProjectsRequestColor"
           },
@@ -4514,6 +4568,31 @@
           },
           "model": {
             "type": "string"
+          },
+          "models": {
+            "description": "Tried in order. Empty means the same model as the project. model and thinking repeat the first entry.",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "from": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "model": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "to": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "model"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           },
           "name": {
             "minLength": 1,
@@ -4544,6 +4623,7 @@
           "name",
           "file",
           "description",
+          "models",
           "prompt",
           "raw",
           "updated_at"
@@ -6425,6 +6505,9 @@
           "model": {
             "type": "string"
           },
+          "model_switches": {
+            "$ref": "#/components/schemas/PostSessionsThreadsResponseOkModelSwitches"
+          },
           "read_only": {
             "type": "boolean"
           },
@@ -7518,6 +7601,9 @@
               "files": {
                 "$ref": "#/components/schemas/GetProjectsResponseOkProjectFiles"
               },
+              "folder_missing": {
+                "type": "boolean"
+              },
               "icon": {
                 "pattern": "^[a-z0-9-]{1,40}$",
                 "type": "string"
@@ -7529,6 +7615,7 @@
               "instructions": {
                 "type": "string"
               },
+              "last_activity_at": {},
               "max_concurrent_threads": {
                 "exclusiveMinimum": true,
                 "maximum": 9007199254740991,
@@ -7614,6 +7701,9 @@
                 ],
                 "type": "object"
               },
+              "recent_finishes": {
+                "$ref": "#/components/schemas/GetProjectsResponseOkProjectRecentFinishes"
+              },
               "roles": {
                 "items": {
                   "$ref": "#/components/schemas/GetProjectsRolesResponseOk"
@@ -7639,6 +7729,8 @@
               "id",
               "name",
               "description",
+              "last_activity_at",
+              "recent_finishes",
               "files",
               "created_at",
               "updated_at",
@@ -8937,6 +9029,39 @@
         ],
         "type": "object"
       },
+      "PostSessionsThreadsResponseOkModelSwitches": {
+        "description": "When the thread went on with the next model of its role, newest last.",
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "at": {},
+            "from": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "reason": {
+              "enum": [
+                "quota",
+                "unavailable",
+                "failed"
+              ],
+              "type": "string"
+            },
+            "to": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "from",
+            "to",
+            "reason",
+            "at"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
       "PostSessionsThreadsResponseOkReadOnlyViolation": {
         "additionalProperties": false,
         "properties": {
@@ -9509,6 +9634,37 @@
           "updated_at"
         ],
         "type": "object"
+      },
+      "PutProjectsRolesRequestAccessOff": {
+        "items": {
+          "enum": [
+            "read",
+            "edit",
+            "commands",
+            "browser",
+            "web",
+            "helpers"
+          ],
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "PutProjectsRolesRequestAccessServersValue": {
+        "anyOf": [
+          {
+            "enum": [
+              "all",
+              "none"
+            ],
+            "type": "string"
+          },
+          {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        ]
       },
       "PutProjectsScriptsResponseOk": {
         "additionalProperties": false,
@@ -21214,7 +21370,7 @@
         ]
       },
       "put": {
-        "description": "Change the role with this id, or create one when role is \"new\". Absent fields stay as they are and an empty string clears a field. changes lists what differs from before",
+        "description": "Change the role with this id, or create one when role is \"new\". Absent fields stay as they are, an empty string or list clears a field, and access: null allows everything. model and thinking replace models by one entry. changes lists what differs from before",
         "parameters": [
           {
             "in": "path",
@@ -21240,6 +21396,40 @@
             "application/json": {
               "schema": {
                 "properties": {
+                  "access": {
+                    "anyOf": [
+                      {
+                        "properties": {
+                          "new_servers": {
+                            "description": "Whether servers that are not named may be used.",
+                            "type": "boolean"
+                          },
+                          "off": {
+                            "$ref": "#/components/schemas/PutProjectsRolesRequestAccessOff"
+                          },
+                          "servers": {
+                            "additionalProperties": {
+                              "$ref": "#/components/schemas/PutProjectsRolesRequestAccessServersValue"
+                            },
+                            "description": "By MCP server name; a list names the allowed tools.",
+                            "propertyNames": {
+                              "type": "string"
+                            },
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "off",
+                          "servers",
+                          "new_servers"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "color": {
                     "$ref": "#/components/schemas/PatchProjectsRequestColor"
                   },
@@ -21259,6 +21449,30 @@
                   },
                   "model": {
                     "type": "string"
+                  },
+                  "models": {
+                    "items": {
+                      "properties": {
+                        "from": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "model": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "to": {
+                          "minLength": 1,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "model"
+                      ],
+                      "type": "object"
+                    },
+                    "maxItems": 20,
+                    "type": "array"
                   },
                   "name": {
                     "maxLength": 60,
@@ -21324,6 +21538,8 @@
                                     "enum": [
                                       "name",
                                       "when_to_use",
+                                      "models",
+                                      "tools",
                                       "model",
                                       "thinking",
                                       "prompt",
@@ -21764,6 +21980,127 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorSessionStale"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectStateInvalid"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/tools": {
+      "get": {
+        "description": "List the MCP servers of a Project and their tools, to choose what a role may use. Without an open coordinator session every server is disconnected and without tools. The built-in browser is not a server",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "servers": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "name": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "status": {
+                                    "enum": [
+                                      "connected",
+                                      "disconnected",
+                                      "needs_auth",
+                                      "failed"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  "tools": {
+                                    "items": {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "description": {
+                                          "type": "string"
+                                        },
+                                        "name": {
+                                          "minLength": 1,
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "name"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "type": "array"
+                                  }
+                                },
+                                "required": [
+                                  "name",
+                                  "status",
+                                  "tools"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "servers"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectNotFound"
                     },
                     {
                       "$ref": "#/components/schemas/ErrorProjectStateInvalid"
@@ -29489,6 +29826,9 @@
                             },
                             "model_fallback": {
                               "$ref": "#/components/schemas/PostSessionsThreadsResponseOkModelFallback"
+                            },
+                            "model_switches": {
+                              "$ref": "#/components/schemas/PostSessionsThreadsResponseOkModelSwitches"
                             },
                             "read_only": {
                               "type": "boolean"

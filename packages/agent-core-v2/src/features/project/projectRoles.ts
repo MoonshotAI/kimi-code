@@ -8,8 +8,18 @@ import type {
   ProjectColor,
   ProjectIconId,
   ProjectRoleEntry,
+  ProjectRoleModel,
   RoleFieldChange,
 } from './projectTypes';
+import {
+  allowsEverything,
+  describeRoleAccess,
+  describeRoleModels,
+  fixedModel,
+  readRoleAccess,
+  readRoleModels,
+  requireRoleModels,
+} from './roleFields';
 
 export const PROJECT_COLORS: readonly ProjectColor[] = [
   'blue',
@@ -241,8 +251,10 @@ export function parseRole(id: string, raw: string, updatedAt: number): ProjectRo
   const color = fields['color'];
   const tools = list(fields['tools']);
   const disallowedTools = list(fields['disallowedTools']);
-  const model = text(fields['model']);
-  const thinking = text(fields['thinking']);
+  const models = readRoleModels(fields);
+  const model = models[0]?.model;
+  const thinking = models.length === 0 ? text(fields['thinking']) : (models[0]?.to ?? models[0]?.from);
+  const access = readRoleAccess(fields['access']);
   return {
     id,
     name: text(fields['name']) ?? id,
@@ -253,8 +265,10 @@ export function parseRole(id: string, raw: string, updatedAt: number): ProjectRo
     ...(isProjectColor(color) ? { color } : {}),
     ...(tools === undefined || (tools.length === 1 && tools[0] === '*') ? {} : { tools }),
     ...(disallowedTools === undefined ? {} : { disallowedTools }),
+    models,
     ...(model === undefined ? {} : { model }),
     ...(thinking === undefined ? {} : { thinking }),
+    ...(access === undefined ? {} : { access }),
     prompt: body.trim(),
     raw,
     updatedAt,
@@ -272,8 +286,9 @@ export function serializeRole(existingRaw: string | undefined, input: WriteProje
   assign(fields, 'color', input.color === undefined ? undefined : requireProjectColor(input.color));
   assignList(fields, 'tools', input.tools);
   assignList(fields, 'disallowedTools', input.disallowedTools);
-  assign(fields, 'model', input.model);
-  assign(fields, 'thinking', input.thinking);
+  assignModels(fields, input);
+  if (input.access === null) delete fields['access'];
+  else if (input.access !== undefined) assignAccess(fields, input.access);
   const prompt = (input.prompt ?? existing.body).trim();
   const yaml = dumpYaml(fields, { lineWidth: 120, noRefs: true }).trimEnd();
   return `---\n${yaml}\n---\n\n${prompt}\n`;
@@ -289,23 +304,39 @@ export function unusedAppearance(roles: readonly ProjectRoleEntry[]): {
   };
 }
 
-const CHANGE_FIELDS: readonly RoleFieldChange['field'][] = [
-  'name',
-  'whenToUse',
-  'model',
-  'thinking',
-  'prompt',
-  'icon',
-  'color',
-];
+function changeTexts(
+  role: ProjectRoleEntry | undefined,
+  listsModels: boolean,
+): Readonly<Partial<Record<RoleFieldChange['field'], string>>> {
+  return {
+    name: role?.name,
+    whenToUse: role?.whenToUse,
+    ...(listsModels
+      ? { models: describeRoleModels(role?.models ?? []) }
+      : { model: role?.model, thinking: role?.thinking }),
+    tools: describeRoleAccess(role?.access),
+    prompt: role?.prompt,
+    icon: role?.icon,
+    color: role?.color,
+  };
+}
+
+/** Anything but one model with one level or none. */
+function needsModelList(role: ProjectRoleEntry | undefined): boolean {
+  const [first, ...rest] = role?.models ?? [];
+  return rest.length > 0 || first?.from !== first?.to;
+}
 
 export function diffRole(
   before: ProjectRoleEntry | undefined,
   after: ProjectRoleEntry,
 ): readonly RoleFieldChange[] {
-  return CHANGE_FIELDS.flatMap((field) => {
-    const previous = before?.[field] || undefined;
-    const next = after[field] || undefined;
+  const listsModels = needsModelList(before) || needsModelList(after);
+  const old = changeTexts(before, listsModels);
+  const now = changeTexts(after, listsModels);
+  return (Object.keys(now) as RoleFieldChange['field'][]).flatMap((field) => {
+    const previous = old[field] || undefined;
+    const next = now[field] || undefined;
     if (previous === next) return [];
     return [
       {
@@ -336,6 +367,32 @@ function assign(fields: Record<string, unknown>, key: string, value: string | un
   const trimmed = value.trim();
   if (trimmed.length === 0) delete fields[key];
   else fields[key] = trimmed;
+}
+
+/** `model` and `thinking` are the short form: they replace the list by one entry with one level. */
+function assignModels(fields: Record<string, unknown>, input: WriteProjectRoleInput): void {
+  let models: readonly ProjectRoleModel[] = readRoleModels(fields);
+  let thinking = models.length === 0 ? text(fields['thinking']) : undefined;
+  if (input.models !== undefined) {
+    models = requireRoleModels(input.models);
+    thinking = undefined;
+  } else if (input.model !== undefined || input.thinking !== undefined) {
+    const model = input.model === undefined ? models[0]?.model : text(input.model);
+    thinking = input.thinking === undefined ? (thinking ?? models[0]?.to ?? models[0]?.from) : text(input.thinking);
+    models = model === undefined ? [] : [fixedModel(model, thinking)];
+  }
+  delete fields['model'];
+  delete fields['thinking'];
+  delete fields['models'];
+  if (models.length > 0) fields['models'] = models;
+  else if (thinking !== undefined) fields['thinking'] = thinking;
+}
+
+function assignAccess(fields: Record<string, unknown>, input: NonNullable<WriteProjectRoleInput['access']>): void {
+  const access = readRoleAccess(input)!;
+  const isDefault = allowsEverything(access) && Object.keys(access.servers).length === 0;
+  if (isDefault) delete fields['access'];
+  else fields['access'] = access;
 }
 
 function assignList(
