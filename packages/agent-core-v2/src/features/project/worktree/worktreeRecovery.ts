@@ -69,6 +69,7 @@ async function recoveredState(
   const held = record.threadId !== undefined && !orphan && before.operation?.kind !== 'release';
   if (!held) return settle(host, record, report);
   const { updatedAt } = before;
+  if (!report.folderKnown) return { operation: undefined, updatedAt };
   if (report.folder === 'ok') return { state: 'in_use', attention: undefined, operation: undefined, updatedAt };
   return { state: 'attention', attention: report.folder, operation: undefined, updatedAt };
 }

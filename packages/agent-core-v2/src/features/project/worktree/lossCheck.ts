@@ -36,6 +36,7 @@ export interface WorktreeRegistration {
 export interface LossReport {
   readonly worktreeId: string;
   readonly folder: WorktreeFolder;
+  readonly folderKnown: boolean;
   readonly checked: boolean;
   readonly error?: string;
   readonly files: readonly ChangedFile[];
@@ -63,11 +64,12 @@ export async function checkLoss(
   record: ProjectWorktreeRecord,
   options: LossCheckOptions,
 ): Promise<LossReport> {
-  let folder: WorktreeFolder = 'broken';
+  let folder: WorktreeFolder | undefined;
   let registration: WorktreeRegistration | undefined;
   const unchecked = (error: string): LossReport => ({
     worktreeId: record.id,
-    folder,
+    folder: folder ?? 'ok',
+    folderKnown: folder !== undefined,
     checked: false,
     error,
     files: [],
@@ -104,6 +106,7 @@ export async function checkLoss(
     return {
       worktreeId: record.id,
       folder,
+      folderKnown: true,
       checked: true,
       files,
       harmlessFiles: changed.filter((file) => !files.includes(file)),
@@ -188,16 +191,13 @@ export async function probeFolder(
   registration: WorktreeRegistration | undefined,
   homeDir: string,
 ): Promise<WorktreeFolder> {
-  const { path, repoRoot } = record;
+  const { path } = record;
   const stat = await lstat(path).catch((error: unknown) => {
     if (isMissingError(error)) return undefined;
     throw error;
   });
   if (stat === undefined) {
-    if (registration === undefined && record.branch !== undefined) {
-      const elsewhere = await checkoutOfBranch(git, repoRoot, record.branch);
-      if (elsewhere !== undefined && (await wasMovedTo(git, elsewhere, record))) return 'moved';
-    }
+    if (registration === undefined && (await findMoved(git, record)) !== undefined) return 'moved';
     const reachable = path.startsWith(`${homeDir}/`) || (await exists(dirname(path)));
     return reachable ? 'missing' : 'offline';
   }
@@ -211,9 +211,14 @@ export async function probeFolder(
   return intact ? 'ok' : 'broken';
 }
 
-async function wasMovedTo(git: ProjectGit, path: string, record: ProjectWorktreeRecord): Promise<boolean> {
-  const moved = await findRegistration(git, { ...record, path });
-  return moved?.lockReason === WORKTREE_LOCK_REASON;
+export async function findMoved(
+  git: ProjectGit,
+  record: ProjectWorktreeRecord,
+): Promise<WorktreeRegistration | undefined> {
+  if (record.branch === undefined) return undefined;
+  const path = await checkoutOfBranch(git, record.repoRoot, record.branch);
+  const moved = path === undefined ? undefined : await findRegistration(git, { ...record, path });
+  return moved?.lockReason === WORKTREE_LOCK_REASON ? moved : undefined;
 }
 
 async function adminDirectories(git: ProjectGit, repoRoot: string): Promise<ReadonlyMap<string, string>> {
@@ -260,7 +265,7 @@ async function filesAtRisk(
   return atRisk;
 }
 
-async function operationInProgress(adminDir: string): Promise<boolean> {
+export async function operationInProgress(adminDir: string): Promise<boolean> {
   for (const entry of IN_PROGRESS_ENTRIES) {
     if (await exists(join(adminDir, entry))) return true;
   }
