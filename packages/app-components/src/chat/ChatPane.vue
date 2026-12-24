@@ -204,6 +204,7 @@ const worktreeHoldsPrompts = computed(() =>
 );
 
 defineSlots<{
+  'after-turns'?: () => unknown;
   'assistant-reply-actions'?: (props: { turn: ChatTurn | undefined }) => unknown;
   'assistant-reply-status'?: (props: { turn: ChatTurn | undefined }) => unknown;
 }>();
@@ -1945,6 +1946,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
       </div>
       </template>
     </component>
+    <slot name="after-turns" />
 
     <!-- Model-request failure (e.g. provider 429 after retry exhaustion): the
          turn died and nothing resumes it on its own — a persistent card, since
