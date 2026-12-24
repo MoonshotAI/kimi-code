@@ -24,7 +24,6 @@ const client = vi.hoisted(() => ({
   startSessionAndSendPrompt: vi.fn(),
   refreshAllProviders: vi.fn(),
   selectSession: vi.fn(),
-  checkAuth: vi.fn(async () => 'proceed' as const),
   load: vi.fn(async () => undefined),
   getOAuthRegion: vi.fn(async () => 'mainland-cn' as const),
 }));
@@ -55,7 +54,6 @@ vi.mock('../../../src/renderer/client/composables/useIsMobile', () => ({ useIsMo
 
 beforeEach(() => {
   vi.resetAllMocks();
-  client.checkAuth.mockResolvedValue('proceed');
   client.load.mockResolvedValue(undefined);
   client.getOAuthRegion.mockResolvedValue('mainland-cn');
   client.activeSessionId.value = '';
