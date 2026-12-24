@@ -206,7 +206,7 @@ onBeforeUnmount(() => {
   box-shadow: var(--shadow-xl);
   outline: none;
   overflow: hidden;
-  animation: kimi-card-in var(--duration-slow) var(--ease-out);
+  animation: kimi-card-in var(--duration-slow) var(--ease-out) backwards;
 }
 .ui-dialog--sm { width: min(360px, 100%); }
 .ui-dialog--md { width: min(440px, 100%); }

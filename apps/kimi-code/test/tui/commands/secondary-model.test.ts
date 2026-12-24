@@ -215,6 +215,16 @@ describe('handleSecondaryModelCommand', () => {
     expect(host.showStatus).not.toHaveBeenCalled();
   });
 
+  it('says why the reset failed instead of claiming that subagents follow the primary model', async () => {
+    const { host } = makeHost({ secondaryModel: { models: { cheap: '' } } });
+    host.harness.setConfig.mockRejectedValueOnce(new Error('disk full'));
+
+    await handleSecondaryModelCommand(host, 'follow');
+
+    expect(host.showError).toHaveBeenCalledExactlyOnceWith('Failed to reset secondary model: disk full');
+    expect(host.showStatus).not.toHaveBeenCalled();
+  });
+
   it('resets secondary model to follow primary via /secondary-model follow', async () => {
     const { host } = makeHost({ secondaryModel: { models: { cheap: '' } } });
 

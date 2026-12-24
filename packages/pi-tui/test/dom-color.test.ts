@@ -1,6 +1,6 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
-import { indexedColor, rgbColor } from "../src/colors.ts";
+import { indexedColor, oklchColor, rgbColor } from "../src/colors.ts";
 import { CellAttr, CellBuffer, cellColor } from "../src/dom/cell-buffer.ts";
 import { Theme, themeColor, withAlpha } from "../src/dom/color.ts";
 import { paintDocument, renderElementToAnsiLines, setTerminalColors, TuiDocument } from "../src/dom/document.ts";
@@ -8,6 +8,7 @@ import { Box } from "../src/dom/element.ts";
 import { layoutDocument } from "../src/dom/layout.ts";
 import { Span, TextBlock } from "../src/dom/text.ts";
 import { TuiDomScreen } from "../src/tui-dom-screen.ts";
+import { TestTui } from "./test-tui.ts";
 import { VirtualTerminal } from "./virtual-terminal.ts";
 
 const dark = new Theme({ text: rgbColor(224, 224, 224), accent: rgbColor(104, 168, 255), panel: rgbColor(30, 30, 30) });
@@ -257,5 +258,46 @@ describe("colors with an opacity", () => {
 		setTerminalColors(document, { background: { r: 0, g: 0, b: 0 } });
 		buffer = paint();
 		assert.deepStrictEqual([buffer.fg[0], buffer.bg[0]], [rgb(100, 0, 32), rgb(0, 0, 64)]);
+	});
+
+	it("compares StyleColor values structurally so repeated themeColor and withAlpha assignments do not request redundant renders", async () => {
+		const tui = new TestTui(32, 6);
+		tui.document.theme = new Theme({
+			text: rgbColor(220, 220, 220),
+			accent: rgbColor(80, 160, 255),
+		});
+		const outer = new Box();
+		const box = new Box();
+		const label = new TextBlock("Styled");
+		box.append(label);
+		outer.append(box);
+		outer.style.borderColor = themeColor("text");
+		box.style.borderTopColor = indexedColor(42);
+		box.style.borderBottomColor = oklchColor(0.6, 0.12, 200);
+		label.style.color = withAlpha(themeColor("text"), 0.5);
+		label.style.backgroundColor = rgbColor(10, 20, 30);
+		tui.document.root.append(outer);
+
+		await tui.start();
+		await tui.draw();
+
+		let renderRequests = 0;
+		const originalRequestRender = tui.host.requestRender.bind(tui.host);
+		tui.host.requestRender = (force?: boolean) => {
+			renderRequests += 1;
+			originalRequestRender(force);
+		};
+
+		outer.style.borderColor = themeColor("text");
+		box.style.borderTopColor = indexedColor(42);
+		box.style.borderBottomColor = oklchColor(0.6, 0.12, 200);
+		label.style.color = withAlpha(themeColor("text"), 0.5);
+		label.style.backgroundColor = rgbColor(10, 20, 30);
+		assert.strictEqual(renderRequests, 0);
+
+		label.style.color = withAlpha(themeColor("accent"), 0.5);
+		assert.strictEqual(renderRequests, 1);
+		await tui.draw();
+		tui.stop();
 	});
 });

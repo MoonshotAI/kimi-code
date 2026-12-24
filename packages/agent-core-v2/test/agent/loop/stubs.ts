@@ -333,6 +333,7 @@ export function stubLoopWithHooks(options: StubLoopOptions = {}): StubLoop {
     canDispatchImmediately: () => !hasPending() && active === undefined,
     moveQueued: () => false,
     registerSuspensionBarrier: () => toDisposable(() => {}),
+    registerSteerCheck: () => toDisposable(() => {}),
     acquireGate: () => ({ dispose: () => {} }),
     hasPersistedState: false,
     baselineTools: () => [],
@@ -515,6 +516,7 @@ export async function runWillBeginStepHooks(
       step: firstStepOfTurn ? 1 : 2,
       messages: loop.rawHistory(),
       profile: { systemPrompt: loop.getSystemPrompt() },
+      append: () => {},
     },
     new AbortController().signal,
   );

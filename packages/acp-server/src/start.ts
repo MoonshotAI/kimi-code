@@ -3,29 +3,30 @@ import { Readable, Writable } from 'node:stream';
 import { ndJsonStream, type AgentConnection, type Stream } from '@agentclientprotocol/sdk';
 import {
   bootstrap,
-  drainLogCloses,
-  drainQueryStoreDisposals,
-  drainSessionIndexMirror,
-  drainSessionMetadataWrites,
   getLiveSessionById,
   IAgentEnvironmentOverlay,
   IAgentLifecycleService,
   IAgentPermissionModeService,
   IAgentStateService,
+  IAgentTodoService,
   IHostFileSystem,
   ISessionManager,
   IAppendLogStore,
+  IConfigService,
   IEventBus,
   IFlagService,
-  ISessionIndexMirror,
   SyncDescriptor,
   logSeed,
   MAIN_AGENT_ID,
+  MODEL_CATALOG_SECTION,
   planKey,
+  refreshesModelCatalogOnStart,
   resolveConfigPath,
   resolveKimiHome,
   resolveLoggingConfig,
+  shutdownApp,
   type ClientKind,
+  type ModelCatalogConfig,
   type Scope,
   type ScopeSeed,
   ISessionMediaStore,
@@ -36,18 +37,21 @@ import { createKlient } from '@moonshot-ai/klient/memory';
 import { acpClientFromContext } from './acp-client';
 import { AcpConnection, AcpHostFileSystem, IAcpConnection } from './acp-fs';
 import { AcpEnvironmentOverlay } from './acp-terminal';
+import { log } from './log';
 import { DEFAULT_MODE_ID } from './modes';
 import { AcpServer, type AcpServerOptions, createAcpAgentApp } from './server';
 
 const ACP_CLIENT_KIND = 'acp' satisfies ClientKind;
 
-export interface RunAcpServerOptions extends Omit<AcpServerOptions, 'resolveSessionMode' | 'resolveMainAgentBus' | 'resolveMediaStore'> {
+export interface RunAcpServerOptions extends Omit<AcpServerOptions, 'resolveSessionMode' | 'resolveTodos' | 'resolveMainAgentBus' | 'resolveMediaStore'> {
   readonly homeDir?: string;
   readonly configPath?: string;
   readonly input?: NodeJS.ReadableStream;
   readonly output?: NodeJS.WritableStream;
   readonly extraSeeds?: ScopeSeed;
   readonly signal?: AbortSignal;
+  readonly skillDirs?: readonly string[];
+  readonly agentFiles?: readonly string[];
 }
 
 export interface RunningAcpServer {
@@ -86,6 +90,8 @@ export async function runAcpServerWithStream(
       },
       args: {
         clientKind: ACP_CLIENT_KIND,
+        skillDirs: opts.skillDirs,
+        agentFiles: opts.agentFiles,
       },
     },
     [
@@ -119,6 +125,7 @@ export async function runAcpServerWithStream(
     terminalAuthEnv: opts.terminalAuthEnv,
     terminalAuthLegacyCommand: opts.terminalAuthLegacyCommand,
     slashCommands: opts.slashCommands,
+    agentProfile: opts.agentProfile,
     resolveSessionMode: (sessionId) => {
       const session = getLiveSessionById(core.accessor, sessionId);
       const main = session?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
@@ -128,6 +135,9 @@ export async function runAcpServerWithStream(
       const permission = main.accessor.get(IAgentPermissionModeService).mode;
       return permission === 'manual' ? DEFAULT_MODE_ID : permission;
     },
+    resolveTodos: (sessionId) =>
+      getLiveSessionById(core.accessor, sessionId)
+        ?.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)?.accessor.get(IAgentTodoService).get() ?? [],
     resolveMediaStore: (sessionId) =>
       getLiveSessionById(core.accessor, sessionId)?.accessor.get(ISessionMediaStore),
     resolveMainAgentBus: (sessionId) => {
@@ -136,6 +146,7 @@ export async function runAcpServerWithStream(
     },
   });
   resolveServer(server);
+  void refreshModelCatalog(core, klient);
 
   let closePromise: Promise<void> | undefined;
   const close = async (): Promise<void> => {
@@ -147,15 +158,7 @@ export async function runAcpServerWithStream(
       try {
         await appendLogStore.flush();
       } catch {}
-      await drainSessionMetadataWrites();
-      await core.accessor.get(ISessionIndexMirror).drain();
-      core.dispose();
-      await core.instantiation.disposeAsync();
-      await appendLogStore.drainRetirements();
-      await drainSessionIndexMirror();
-      await drainQueryStoreDisposals();
-      await drainSessionMetadataWrites();
-      await drainLogCloses();
+      await shutdownApp(core);
     })();
     return closePromise;
   };
@@ -165,6 +168,20 @@ export async function runAcpServerWithStream(
   });
 
   return { core, klient, conn, close };
+}
+
+async function refreshModelCatalog(core: Scope, klient: Klient): Promise<void> {
+  try {
+    const config = core.accessor.get(IConfigService);
+    await config.ready;
+    if (!refreshesModelCatalogOnStart(process.env, config.get<ModelCatalogConfig | undefined>(MODEL_CATALOG_SECTION))) return;
+    const { failed } = await klient.global.kosong.refreshProviders({ scope: 'all' });
+    if (failed.length > 0) log.warn('acp: model catalog refresh completed with failures', { failed });
+  } catch (error) {
+    log.warn('acp: model catalog refresh failed', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
 }
 
 export async function runAcpServer(opts: RunAcpServerOptions = {}): Promise<void> {

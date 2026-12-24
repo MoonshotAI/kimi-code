@@ -1,28 +1,50 @@
-import { Spacer } from '@moonshot-ai/pi-tui';
 import type {
   Event,
   KimiHarness,
   Session,
   TurnEndedEvent,
 } from '@moonshot-ai/kimi-code-sdk';
+import { Spacer } from '@moonshot-ai/pi-tui';
 
+import { extractKeyArgumentDetail } from '../components/messages/tool-call';
+import { chipText } from '../components/messages/tool-renderers/chip';
+import {
+  BtwPanelComponent,
+  type BtwToolCall,
+  type BtwToolCallStatus,
+} from '../components/panes/btw-panel';
 import { NO_ACTIVE_SESSION_MESSAGE } from '../constant/kimi-tui';
-import { BtwPanelComponent } from '../components/panes/btw-panel';
-import { formatErrorMessage } from '../utils/event-payload';
-import { formatHookResultPlain } from '../utils/hook-result-format';
-import { createMarkdownTheme } from '../theme/pi-tui-theme';
-import type { InlineSkillActivation, PreparedSkillActivations } from '../types';
 import { MEDIA_INGESTION_SUBMIT_WAIT_MS } from '../constant/media';
+import { createMarkdownTheme } from '../theme/pi-tui-theme';
+import type { TUIState } from '../tui-state';
+import type { InlineSkillActivation, PreparedSkillActivations } from '../types';
+import {
+  appendStreamingArgsPreview,
+  argsRecord,
+  formatErrorMessage,
+  parseStreamingArgs,
+  serializeToolResultOutput,
+} from '../utils/event-payload';
+import { formatHookResultPlain } from '../utils/hook-result-format';
 import type { ImageAttachmentStore } from '../utils/image-attachment-store';
 import {
   extractMediaAttachments,
   pendingMediaIngestions,
   type ExtractionResult,
 } from '../utils/image-placeholder';
+import { sessionWorkDir } from '../utils/session-work-dir';
 import type { StagingLease, StagingLeaseTracker } from './staging-leases';
-import type { TUIState } from '../tui-state';
 
 const BTW_BUSY_NOTICE = 'Wait for /btw to finish before sending another question.';
+
+interface TrackedBtwToolCall {
+  readonly toolCallId: string;
+  toolName: string;
+  args: Record<string, unknown>;
+  streamingArguments: string;
+  chip?: string;
+  status: BtwToolCallStatus;
+}
 
 export interface BtwPanelHost {
   state: TUIState;
@@ -44,6 +66,7 @@ export class BtwPanelController {
     | undefined;
   private readonly panelsByAgentId = new Map<string, BtwPanelComponent>();
   private readonly cancelledAgentIds = new Set<string>();
+  private readonly toolCallsByAgentId = new Map<string, TrackedBtwToolCall[]>();
 
   constructor(
     private readonly host: BtwPanelHost,
@@ -86,6 +109,8 @@ export class BtwPanelController {
     }
     this.active = undefined;
     this.panelsByAgentId.clear();
+    this.cancelledAgentIds.clear();
+    this.toolCallsByAgentId.clear();
     this.host.state.btwPanelContainer.clear();
     this.host.state.editor.connectedAbove = false;
   }
@@ -129,6 +154,14 @@ export class BtwPanelController {
     return true;
   }
 
+  getToolCalls(agentId?: string): readonly BtwToolCall[] {
+    const targetId = agentId ?? this.active?.agentId;
+    if (targetId === undefined) return [];
+    const tracked = this.toolCallsByAgentId.get(targetId);
+    if (tracked === undefined || tracked.length === 0) return [];
+    return this.projectToolCalls(tracked);
+  }
+
   routeEvent(event: Event): boolean {
     if (event.type === 'turn.started') this.staging.handleTurnStarted(event, event.agentId);
     if (event.type === 'turn.ended') this.staging.handleTurnEnded(event, event.agentId);
@@ -136,6 +169,39 @@ export class BtwPanelController {
     if (panel === undefined) return false;
 
     switch (event.type) {
+      case 'turn.started':
+        this.toolCallsByAgentId.set(event.agentId, []);
+        return true;
+      case 'tool.call.delta':
+        this.handleToolCallDelta(
+          event.agentId,
+          panel,
+          event.toolCallId,
+          event.name,
+          event.argumentsPart,
+        );
+        this.host.state.ui.requestRender();
+        return true;
+      case 'tool.call.started':
+        this.handleToolCallStarted(
+          event.agentId,
+          panel,
+          event.toolCallId,
+          event.name,
+          event.args,
+        );
+        this.host.state.ui.requestRender();
+        return true;
+      case 'tool.result':
+        this.handleToolResult(
+          event.agentId,
+          panel,
+          event.toolCallId,
+          event.output,
+          event.isError === true,
+        );
+        this.host.state.ui.requestRender();
+        return true;
       case 'assistant.delta':
         panel.appendAnswer(event.delta);
         this.host.state.ui.requestRender();
@@ -150,6 +216,11 @@ export class BtwPanelController {
         return true;
       case 'turn.ended':
         this.cancelledAgentIds.delete(event.agentId);
+        this.settleTrackedToolCalls(
+          event.agentId,
+          panel,
+          event.reason === 'completed' ? 'done' : 'error',
+        );
         if (event.reason === 'completed') {
           panel.markDone();
         } else {
@@ -185,6 +256,7 @@ export class BtwPanelController {
       if (candidate === panel) {
         this.panelsByAgentId.delete(agentId);
         this.cancelledAgentIds.delete(agentId);
+        this.toolCallsByAgentId.delete(agentId);
       }
     }
     if (this.active?.panel === panel) this.active = undefined;
@@ -205,6 +277,7 @@ export class BtwPanelController {
     panel: BtwPanelComponent,
     inlineSkillActivations?: readonly InlineSkillActivation[],
   ): void {
+    this.toolCallsByAgentId.set(agentId, []);
     const session = this.host.session;
     if (session === undefined) {
       panel.markFailed(NO_ACTIVE_SESSION_MESSAGE);
@@ -273,7 +346,7 @@ export class BtwPanelController {
       if (lease === undefined) {
         if (prepared !== undefined) this.host.releaseSkillArgumentMedia(prepared);
         if (extraction !== undefined) {
-          this.staging.releaseMedia([...extraction.imageAttachmentIds, ...extraction.videoAttachmentIds], []);
+          this.staging.releaseRecalled([...extraction.imageAttachmentIds, ...extraction.videoAttachmentIds]);
         }
       }
     }
@@ -294,6 +367,174 @@ export class BtwPanelController {
   private withInteractiveAgent<T>(agentId: string, fn: () => Promise<T>): Promise<T> {
     return this.host.harness.withInteractiveAgent(agentId, fn);
   }
+
+  private getOrCreateTrackedCalls(agentId: string): TrackedBtwToolCall[] {
+    let calls = this.toolCallsByAgentId.get(agentId);
+    if (calls === undefined) {
+      calls = [];
+      this.toolCallsByAgentId.set(agentId, calls);
+    }
+    return calls;
+  }
+
+  private handleToolCallDelta(
+    agentId: string,
+    panel: BtwPanelComponent,
+    toolCallId: string,
+    name: string | undefined,
+    argumentsPart: string | null | undefined,
+  ): void {
+    const calls = this.getOrCreateTrackedCalls(agentId);
+    let call = calls.find((item) => item.toolCallId === toolCallId);
+    if (call === undefined) {
+      call = {
+        toolCallId,
+        toolName: name ?? '',
+        args: {},
+        streamingArguments: '',
+        status: 'running',
+      };
+      calls.push(call);
+    } else if (call.toolName.length === 0 && name !== undefined) {
+      call.toolName = name;
+    }
+    call.streamingArguments = appendStreamingArgsPreview(call.streamingArguments, argumentsPart);
+    const parsed = parseStreamingArgs(call.streamingArguments);
+    if (Object.keys(parsed).length > 0) {
+      call.args = parsed;
+    }
+    panel.setToolCalls(this.projectToolCalls(calls));
+  }
+
+  private handleToolCallStarted(
+    agentId: string,
+    panel: BtwPanelComponent,
+    toolCallId: string,
+    name: string,
+    rawArgs: unknown,
+  ): void {
+    const calls = this.getOrCreateTrackedCalls(agentId);
+    const args = argsRecord(rawArgs);
+    const existing = calls.find((item) => item.toolCallId === toolCallId);
+    if (existing === undefined) {
+      calls.push({
+        toolCallId,
+        toolName: name,
+        args,
+        streamingArguments: '',
+        status: 'running',
+      });
+    } else {
+      existing.toolName = name;
+      existing.args = args;
+      existing.streamingArguments = '';
+    }
+    panel.setToolCalls(this.projectToolCalls(calls));
+  }
+
+  private handleToolResult(
+    agentId: string,
+    panel: BtwPanelComponent,
+    toolCallId: string,
+    output: unknown,
+    isError: boolean,
+  ): void {
+    const calls = this.toolCallsByAgentId.get(agentId);
+    const call = calls?.find((item) => item.toolCallId === toolCallId);
+    if (calls === undefined || call === undefined) return;
+    call.status = isError ? 'error' : 'done';
+    call.streamingArguments = '';
+    const outputText = serializeToolResultOutput(output);
+    if (isError) {
+      call.chip = summarizeBtwToolError(outputText);
+    } else {
+      const chip = chipText(
+        { id: call.toolCallId, name: call.toolName, args: call.args },
+        { tool_call_id: call.toolCallId, output: outputText, is_error: false },
+      );
+      call.chip = chip.length > 0 ? chip : undefined;
+    }
+    panel.setToolCalls(this.projectToolCalls(calls));
+  }
+
+  private settleTrackedToolCalls(
+    agentId: string,
+    panel: BtwPanelComponent,
+    terminalStatus: 'done' | 'error',
+  ): void {
+    const calls = this.toolCallsByAgentId.get(agentId);
+    if (calls === undefined || calls.length === 0) return;
+    let changed = false;
+    for (const call of calls) {
+      if (call.status === 'running') {
+        call.status = terminalStatus;
+        call.streamingArguments = '';
+        changed = true;
+      }
+    }
+    if (changed) {
+      panel.setToolCalls(this.projectToolCalls(calls));
+    }
+  }
+
+  private projectToolCalls(calls: readonly TrackedBtwToolCall[]): BtwToolCall[] {
+    const workspaceDir = this.workspaceDir();
+    return calls.map((call) => {
+      const formatted = formatBtwToolSummary(call.toolName, call.args, workspaceDir);
+      return {
+        toolCallId: call.toolCallId,
+        toolName: call.toolName,
+        summary: formatted?.summary,
+        summaryKeep: formatted?.summaryKeep,
+        chip: call.chip,
+        status: call.status,
+      };
+    });
+  }
+
+  private workspaceDir(): string | undefined {
+    const appState = this.host.state.appState as Partial<TUIState['appState']> | undefined;
+    if (appState === undefined || typeof appState.workDir !== 'string') return undefined;
+    return sessionWorkDir({ workDir: appState.workDir, environment: appState.environment });
+  }
+}
+
+function formatBtwToolSummary(
+  toolName: string,
+  args: Record<string, unknown>,
+  workspaceDir: string | undefined,
+): { readonly summary: string; readonly summaryKeep: 'head' | 'tail' } | undefined {
+  if (toolName === 'Grep' || toolName === 'Glob') {
+    const rawPattern = args['pattern'];
+    if (typeof rawPattern !== 'string' || rawPattern.length === 0) return undefined;
+    const firstLine = rawPattern.split('\n')[0] ?? rawPattern;
+    let summary = `"${firstLine}"`;
+    const rawPath = args['path'];
+    if (typeof rawPath === 'string' && rawPath.length > 0) {
+      const relPath =
+        extractKeyArgumentDetail('Read', { path: rawPath }, workspaceDir)?.text ?? rawPath;
+      summary += ` in ${relPath}`;
+    }
+    return { summary, summaryKeep: 'head' };
+  }
+  const detail = extractKeyArgumentDetail(toolName, args, workspaceDir);
+  if (detail === null) return undefined;
+  return { summary: detail.text, summaryKeep: detail.keep };
+}
+
+function summarizeBtwToolError(output: string): string {
+  if (/only the read-only tools/i.test(output)) {
+    return 'tool disabled';
+  }
+  const firstMeaningful = output
+    .replaceAll(/<\/?system>/gi, '')
+    .split('\n')
+    .map((line) => line.trim())
+    .find((line) => line.length > 0 && !/^error:\s*tool execution failed\.?$/i.test(line));
+  if (firstMeaningful === undefined) return 'failed';
+  const concise = firstMeaningful.replace(/^error:\s*/i, '').trim();
+  if (concise.length === 0) return 'failed';
+  return concise.length <= 36 ? concise : `${concise.slice(0, 35)}…`;
 }
 
 function formatBtwTurnEnd(event: TurnEndedEvent): string {

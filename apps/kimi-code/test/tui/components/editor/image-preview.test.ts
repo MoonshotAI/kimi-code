@@ -5,6 +5,7 @@ import {
   setCapabilities,
   setCellDimensions,
   Text,
+  visibleWidth,
   type Terminal,
 } from '@moonshot-ai/pi-tui';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
@@ -54,6 +55,7 @@ function appState(): AppState {
     sessionTitle: null,
     mcpServersSummary: null,
     tuiMode: 'fullscreen',
+    wheelScrollLines: 1,
   };
 }
 
@@ -323,6 +325,58 @@ describe('image preview on the DOM host', () => {
     const screen = rows(vt);
     const input = screen.findIndex((row) => row.includes('[image #1'));
     expect(screen.slice(0, input - 1).some((row) => row.includes('╭'))).toBe(false);
+    state.ui.stop();
+  });
+
+  it('aligns the preview to the visual column after double-width CJK characters and hides when scrolled out of view', async () => {
+    const { state, vt, marker } = await start((placeholder) => `看这张图 ${placeholder} 尾`);
+    press(vt, LEFT, 2);
+    const screen = await settle(vt, previewShown);
+    const input = screen.findIndex((row) => row.includes(marker));
+    const markerIdx = screen[input]!.indexOf('[image');
+    const expectedCol = visibleWidth(screen[input]!.slice(0, markerIdx));
+    expect(expectedCol).toBe(14);
+    expect(screen[input - 6]!.indexOf('╭')).toBe(expectedCol);
+
+    const extraLines = Array.from({ length: 12 }, (_, idx) => `line-${String(idx)}`).join('\n');
+    state.editor.setText(`${marker}\n${extraLines}`);
+    state.ui.requestRender();
+    const bottomScreen = await settle(vt, (s) => s.some((r) => r.includes('line-11')));
+    expect(previewShown(bottomScreen)).toBe(false);
+
+    press(vt, '\u001B[A', 12);
+    const topScreen = await settle(vt, previewShown);
+    const topInput = topScreen.findIndex((row) => row.includes(marker));
+    expect(topScreen[topInput - 6]!.indexOf('╭')).toBe(topScreen[topInput]!.indexOf('[image'));
+
+    const wheelRow = topInput + 1;
+    for (let step = 0; step < 8; step++) {
+      vt.sendInput(`\u001B[<65;10;${String(wheelRow + 1)}M`);
+    }
+    await settle(vt, previewHidden);
+
+    for (let step = 0; step < 8; step++) {
+      vt.sendInput(`\u001B[<64;10;${String(wheelRow + 1)}M`);
+    }
+    await settle(vt, previewShown);
+    state.ui.stop();
+  });
+
+  it('hides while its marker is below the visible rows of the input', async () => {
+    const { state, vt, marker } = await start((placeholder) => placeholder);
+    const above = Array.from({ length: 12 }, (_, line) => `line-${String(line)}`).join('\n');
+    state.editor.setText(`${above}\n${marker}`);
+    state.ui.requestRender();
+    const screen = await settle(vt, previewShown);
+    const input = screen.findIndex((row) => row.includes(marker));
+    const wheel = (button: number): void => press(vt, `\u001B[<${String(button)};10;${String(input)}M`, 8);
+
+    wheel(64);
+    const scrolled = await settle(vt, previewHidden);
+    expect(scrolled.some((row) => row.includes('line-0'))).toBe(true);
+
+    wheel(65);
+    await settle(vt, previewShown);
     state.ui.stop();
   });
 });

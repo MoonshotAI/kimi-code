@@ -6,10 +6,10 @@ import { useI18n } from 'vue-i18n';
 import type { ApprovalBlock, TaskItem, TodoView, TurnAttachment, UIQuestion } from '../../types';
 import type { GlobalShortcutFailureReason } from '../../../shared/global-shortcut';
 import type { QuestionResponse, SessionPlan } from '../../api/types';
-import { useKimiWebClient } from '../../client/client';
+import { reloadSessionAccessForSession, takeOverReadOnlySession } from '../../client/client';
 import { useAppearance } from '../../core/composables';
 import type { AttachmentEntry } from '../../editor/features/attachment';
-import { Composer, type ComposerEmits } from '../../features';
+import { Composer, SessionAccessBanner } from '../../features';
 import { GoalPanel } from '../../features';
 import { PlanPanel } from '../../features';
 import { QuestionCard } from '../../features';
@@ -21,8 +21,8 @@ import { TodoCard } from '../../features';
 import { WorkPill } from '../../features';
 import { WorkPanelHead } from '../../features';
 import { Icon, IconButton, isImeKeyEvent, StatusDot } from '../../ui';
-import { useApprovalActions, useConfirmDialog, useTaskActions } from '../../client/composables';
-import { tasksStore } from '../../client/stores';
+import { useApprovalActions, useConfirmDialog, useTaskActions, useGoalActions, useConversationViews, useActiveSession, useMainComposerEvents, useSessionModes } from '../../client/composables';
+import { sessionAccessStore, tasksStore, warningsStore } from '../../client/stores';
 import { panelApiKey } from '../../client/panel';
 import { createDockMetricsPublisher, dockTasksPillPriority, LIVE_PILL_PRIORITY, planDockPillCollapse, publishDockHeightPx } from '../../client/lib';
 import type { DockPillKey } from '../../client/lib';
@@ -59,7 +59,10 @@ const props = defineProps<{
   onConfigureScreenshotShortcut?: () => void;
 }>();
 
-const emit = defineEmits<ComposerEmits & {
+const emit = defineEmits<{
+  dispatch: [];
+  interrupt: [];
+  focusGoal: [];
   answer: [questionId: string, response: QuestionResponse];
   approval: [approvalId: string, response: { decision: 'approved' | 'rejected' | 'cancelled'; scope?: 'session'; feedback?: string; selectedLabel?: string }];
   'toggle-dock-panel': [panel: 'bash' | 'subagent' | 'todos' | 'goal' | 'plan'];
@@ -69,19 +72,19 @@ const emit = defineEmits<ComposerEmits & {
 const { t, locale } = useI18n();
 const { confirm, isConfirmOpen } = useConfirmDialog();
 const { fontScale } = useAppearance();
-
-const client = useKimiWebClient();
+const { activeSessionId } = useActiveSession();
+const { goal } = useConversationViews();
+const { controlGoal } = useGoalActions();
+const { planMode, planArmed, togglePlanMode } = useSessionModes();
 const { anyOverlayOpen } = useAppDialogs();
 const { dismissQuestion } = useApprovalActions();
+const composerEvents = useMainComposerEvents({ onDispatch: () => emit('dispatch') });
 const { cancelTask } = useTaskActions();
 const { pendingTaskCancellations } = storeToRefs(tasksStore());
-const goal = client.goal;
 const goalEditing = ref(false);
 watch(() => props.dockPanel, (panel) => {
   if (panel !== 'goal') goalEditing.value = false;
 });
-const planMode = client.planMode;
-const planArmed = client.planArmed;
 
 const panelApi = inject(panelApiKey, undefined);
 const focusComposer = computed(
@@ -96,6 +99,51 @@ const pfcHost = computed(() => panelApi?.pfcHost() ?? null);
 const hasPendingCard = computed(() => props.pendingQuestion != null || props.pendingApproval != null);
 const { card: worktreeCard, busyAction: worktreeBusyAction, run: runWorktreeAction } = useCreateCardActions();
 const composerHidden = computed(() => hasPendingCard.value || worktreeCard.value !== null);
+const readOnlyInfo = computed(() => {
+  const sid = activeSessionId.value;
+  return sid ? sessionAccessStore().readOnlyBySession[sid] : undefined;
+});
+const isSessionReadOnly = computed(() => readOnlyInfo.value !== undefined);
+const readOnlyBannerText = computed(() => {
+  const info = readOnlyInfo.value;
+  if (info === undefined) return '';
+  const holder = info.holder;
+  if (!holder) return t('warnings.sessionOccupied.readOnlyBannerGeneric');
+  const owner = holder.clientDisplayName || holder.clientIdentity;
+  if (info.reason === 'takeover') {
+    return t('warnings.sessionOccupied.readOnlyBannerTakenOver', { owner, pid: holder.pid });
+  }
+  return t('warnings.sessionOccupied.readOnlyBannerInUse', { owner, pid: holder.pid });
+});
+const readOnlyBannerBusy = ref(false);
+
+async function onReloadReadOnlySession(): Promise<void> {
+  const sid = activeSessionId.value;
+  if (!sid || readOnlyBannerBusy.value) return;
+  readOnlyBannerBusy.value = true;
+  try {
+    await reloadSessionAccessForSession(sid);
+  } catch {
+    warningsStore().pushWarning({
+      severity: 'warning',
+      title: t('warnings.sessionOccupied.title'),
+      message: t('warnings.sessionOccupied.reasons.timeout'),
+    });
+  } finally {
+    readOnlyBannerBusy.value = false;
+  }
+}
+
+async function onTakeOverReadOnlySession(): Promise<void> {
+  const sid = activeSessionId.value;
+  if (!sid || readOnlyBannerBusy.value) return;
+  readOnlyBannerBusy.value = true;
+  try {
+    await takeOverReadOnlySession(sid);
+  } finally {
+    readOnlyBannerBusy.value = false;
+  }
+}
 
 const goalStatusLabel = computed(() => {
   switch (goal.value?.status) {
@@ -119,7 +167,7 @@ async function onGoalCancel(): Promise<void> {
     cancelLabel: t('status.goalCancelConfirmNo'),
     variant: 'danger',
   });
-  if (confirmed) client.controlGoal('cancel');
+  if (confirmed) controlGoal('cancel');
 }
 
 const todoAllDone = computed(
@@ -496,7 +544,7 @@ defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScr
                   size="sm"
                   :label="t('status.goalPause')"
                   :tooltip="t('status.goalPause')"
-                  @click.stop="client.controlGoal('pause')"
+                  @click.stop="controlGoal('pause')"
                 >
                   <Icon name="pause" size="md" />
                 </IconButton>
@@ -505,7 +553,7 @@ defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScr
                   size="sm"
                   :label="t('status.goalResume')"
                   :tooltip="t('status.goalResume')"
-                  @click.stop="client.controlGoal('resume')"
+                  @click.stop="controlGoal('resume')"
                 >
                   <Icon name="play" size="md" />
                 </IconButton>
@@ -549,7 +597,7 @@ defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScr
                 size="sm"
                 :label="t('status.workModeDismiss')"
                 :tooltip="t('status.workModeDismiss')"
-                @click.stop="client.togglePlanMode()"
+                @click.stop="togglePlanMode()"
               >
                 <Icon name="power" size="md" />
               </IconButton>
@@ -702,8 +750,18 @@ defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScr
         :busy-action="worktreeBusyAction"
         @action="runWorktreeAction"
       />
+      <SessionAccessBanner
+        v-if="isSessionReadOnly && !composerHidden"
+        :text="readOnlyBannerText"
+        :reload-label="t('warnings.sessionOccupied.reloadAction')"
+        :take-over-label="t('warnings.sessionOccupied.takeBackAction')"
+        :busy="readOnlyBannerBusy"
+        @reload="onReloadReadOnlySession"
+        @take-over="onTakeOverReadOnlySession"
+      />
       <Composer
         :style="composerHidden ? { display: 'none' } : undefined"
+        :submit-disabled="isSessionReadOnly"
         :status-note="props.statusNote"
         :session-submit-blocked-reason="props.sessionSubmitBlockedReason"
         :session-submit-blocked-tooltip="props.sessionSubmitBlockedTooltip"
@@ -717,14 +775,9 @@ defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScr
         :screenshot-shortcut-failure-reason="props.screenshotShortcutFailureReason"
         :on-configure-screenshot-shortcut="props.onConfigureScreenshotShortcut"
         :interrupt-armed="interruptArmed"
-        @submit="emit('submit', $event)"
-        @steer="emit('steer', $event)"
-        @steer-queued="emit('steerQueued', $event)"
-        @command="emit('command', $event)"
+        v-on="composerEvents"
         @interrupt="emit('interrupt')"
         @focus-goal="emit('focusGoal')"
-        @login="emit('login')"
-        @configure-model="emit('configureModel')"
       />
     </Teleport>
   </div>

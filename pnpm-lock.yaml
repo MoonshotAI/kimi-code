@@ -570,6 +570,9 @@ importers:
       '@fontsource-variable/inter':
         specifier: 5.2.8
         version: 5.2.8
+      '@moonshot-ai/agent-core-v2':
+        specifier: workspace:^
+        version: link:../../packages/agent-core-v2
       '@moonshot-ai/kimi-code-account':
         specifier: workspace:^
         version: link:../../packages/account
@@ -938,6 +941,9 @@ importers:
       '@types/yazl':
         specifier: ^2.4.6
         version: 2.4.6
+      '@vscode/ripgrep':
+        specifier: 1.18.0
+        version: 1.18.0
       fast-check:
         specifier: 4.11.0
         version: 4.11.0
@@ -1249,6 +1255,9 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: ^1.29.0
         version: 1.29.0(zod@4.3.6)
+      '@vscode/ripgrep':
+        specifier: 1.18.0
+        version: 1.18.0
       ajv:
         specifier: ^8.18.0
         version: 8.18.0

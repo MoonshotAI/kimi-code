@@ -252,7 +252,7 @@ function isThinkingStreaming(item: ActivityRunItem): boolean {
 .activity-run {
   display: flex;
   flex-direction: column;
-  animation: kimi-card-in var(--duration-base) var(--ease-out);
+  animation: kimi-card-in var(--duration-base) var(--ease-out) backwards;
 }
 
 .ar-top {

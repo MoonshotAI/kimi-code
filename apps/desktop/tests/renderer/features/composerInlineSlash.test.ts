@@ -8,6 +8,57 @@ const clientState = vi.hoisted(() => ({
   skills: null as null | Ref<AppSkill[]>,
 }));
 
+vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables')>()),
+    useSessionMentionSearch: () => ({ sessionMentionCandidates: vue.ref([]), searchSessionMentions: vi.fn(async () => []) }),
+    useSessionModes: () => ({
+      planMode: vue.ref(false),
+      planArmed: vue.ref(false),
+      swarmMode: vue.ref(false),
+      towerMode: vue.ref(false),
+      goalMode: vue.ref(false),
+      toggleGoalMode: vi.fn(),
+      togglePlanMode: vi.fn(),
+      toggleSwarmMode: vi.fn(),
+      toggleTowerMode: vi.fn(),
+    }),
+    useSessionPermission: () => ({ setPermission: vi.fn() }),
+    useConversationStatus: () => ({ status: vue.ref({}) }),
+    useModelProvider: () => ({ models: vue.ref([]), recentModelIds: vue.ref([]) }),
+    useActiveSkills: () => ({ skills: clientState.skills!, skillsLoaded: vue.ref(true) }),
+    useModelSwitching: () => ({ setThinking: vi.fn(), selectModel: vi.fn() }),
+    useQueuedPrompts: () => ({ queued: vue.ref([]) }),
+    usePromptPipeline: () => ({
+      uploadImage: vi.fn(async () => ({ fileId: 'fake-upload', name: 'mock.png', mediaType: 'image/png' })),
+    }),
+    useChatGate: () => ({ chatGateVerdict: vue.ref(null) }),
+    usePromptPrediction: () => ({
+      promptPrediction: vue.ref(null),
+      acceptPromptPrediction: vi.fn(() => null),
+      handlePromptPredictionInput: vi.fn(),
+      handlePromptPredictionSubmit: vi.fn(),
+    }),
+    useActiveSession: () => ({ activeSessionEnvironment: vue.ref('local'), activeSessionId: clientState.activeSessionId! }),
+    useSessionActivity: () => ({
+      activity: vue.ref('idle'),
+      working: vue.ref(false),
+      isStartingFirstPrompt: vue.ref(false),
+      inFlight: vue.ref(false),
+    }),
+    useConversationViews: () => ({ goal: vue.ref(null), activationBadges: vue.ref([]) }),
+  };
+});
+vi.mock('../../../src/renderer/client/stores', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/stores')>()),
+    configStore: () => vue.reactive({ experimentalFlags: vue.ref({}) }),
+    warningsStore: () => vue.reactive({ pushWarning: vi.fn() }),
+    modeStore: () => vue.reactive({ thinking: vue.ref('high') }),
+  };
+});
 vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   const vue = await import('vue');
@@ -15,45 +66,6 @@ vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
   clientState.skills = vue.ref<AppSkill[]>([]);
   return {
     ...actual,
-    useKimiWebClient: () => ({
-      activeSessionId: clientState.activeSessionId!,
-      activeSessionEnvironment: vue.ref('local'),
-      activity: vue.ref('idle'),
-      working: vue.ref(false),
-      isStartingFirstPrompt: vue.ref(false),
-      inFlight: vue.ref(false),
-      queued: vue.ref([]),
-      uploadImage: vi.fn(async () => ({ fileId: 'fake-upload', name: 'mock.png', mediaType: 'image/png' })),
-      status: vue.ref({}),
-      thinking: vue.ref('high'),
-      planMode: vue.ref(false),
-      planArmed: vue.ref(false),
-      swarmMode: vue.ref(false),
-      towerMode: vue.ref(false),
-      goalMode: vue.ref(false),
-      goal: vue.ref(null),
-      activationBadges: vue.ref([]),
-      models: vue.ref([]),
-      recentModelIds: vue.ref([]),
-      skills: clientState.skills!,
-      skillsLoaded: vue.ref(true),
-      sessionMentionCandidates: vue.ref([]),
-      searchSessionMentions: vi.fn(async () => []),
-      chatGateVerdict: vue.ref(null),
-      experimentalFlags: vue.ref({}),
-      promptPrediction: vue.ref(null),
-      acceptPromptPrediction: vi.fn(() => null),
-      handlePromptPredictionInput: vi.fn(),
-      handlePromptPredictionSubmit: vi.fn(),
-      notify: vi.fn(),
-      toggleGoalMode: vi.fn(),
-      togglePlanMode: vi.fn(),
-      toggleSwarmMode: vi.fn(),
-      toggleTowerMode: vi.fn(),
-      setThinking: vi.fn(),
-      setPermission: vi.fn(),
-      selectModel: vi.fn(),
-    }),
   };
 });
 

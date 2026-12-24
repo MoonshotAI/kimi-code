@@ -1,3 +1,7 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import type { ModelCapability } from '@moonshot-ai/core/llm/request';
 import { call, reply, say } from '@moonshot-ai/testkit/model';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -405,7 +409,7 @@ describe('Agent config', () => {
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 0, "step": 1, "source": "tool", "message": { "role": "tool", "content": [ { "type": "text", "text": "original-result" } ], "toolCallId": "call_lookup", "attributes": { "source": "tool" } } } }
       [emit] context.spliced             { "time": "<time>", "agentId": "main", "start": 2, "deleteCount": 0, "messages": [ { "role": "tool", "content": [ { "type": "text", "text": "original-result" } ], "toolCallId": "call_lookup" } ] }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "step.ended", "turnId": 0, "step": 1, "outcome": { "type": "continue" }, "timing": {}, "llmTiming": {} } }
-      [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-1>", "turnId": "0", "step": 1, "finishReason": "tool_use", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "testkit-0", "providerFinishReason": "tool_calls", "rawFinishReason": "tool_calls", "provider": "openai", "model": "mock-model" }, "time": "<time>" }
+      [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-1>", "turnId": "0", "step": 1, "finishReason": "tool_use", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "testkit-0", "providerFinishReason": "tool_calls", "rawFinishReason": "tool_calls", "provider": "test-provider", "protocol": "openai", "model": "mock-model" }, "time": "<time>" }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "step.started", "turnId": 0, "step": 2, "stepId": "<uuid-4>" } }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "prompt.reminded", "message": { "role": "user", "content": [ { "type": "text", "text": "<date-reminder>" } ], "attributes": { "origin": { "kind": "injection", "variant": "date_change", "disclosure": { "kind": "date", "renderGeneration": 2, "localDate": "<date>", "timeZone": "<time-zone>" } } } } } }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 0, "step": 2, "source": "remind", "message": { "role": "user", "content": [ { "type": "text", "text": "<date-reminder>" } ], "attributes": { "origin": { "kind": "injection", "variant": "date_change", "disclosure": { "kind": "date", "renderGeneration": 2, "localDate": "<date>", "timeZone": "<time-zone>" } } } } } }
@@ -427,7 +431,7 @@ describe('Agent config', () => {
       [wire] usage.record                { "agentId": "main", "model": "mock-model", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "usageScope": "turn", "time": "<time>" }
       [emit] agent.status.updated        { "time": "<time>", "agentId": "main", "usage": { "byModel": { "mock-model": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } }, "total": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "currentTurn": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } } }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "step.ended", "turnId": 0, "step": 2, "outcome": { "type": "done" }, "timing": {}, "llmTiming": {} } }
-      [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-4>", "turnId": "0", "step": 2, "finishReason": "end_turn", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "testkit-1", "providerFinishReason": "completed", "rawFinishReason": "stop", "provider": "openai", "model": "mock-model" }, "time": "<time>" }
+      [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-4>", "turnId": "0", "step": 2, "finishReason": "end_turn", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "testkit-1", "providerFinishReason": "completed", "rawFinishReason": "stop", "provider": "test-provider", "protocol": "openai", "model": "mock-model" }, "time": "<time>" }
       [wire] turn.ended                  { "agentId": "main", "turnId": 0, "reason": "completed", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" }, { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 2, "role": "step" } ], "continuation": "none", "time": "<time>" }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "turn.ended", "turnId": 0, "outcome": { "type": "done" }, "promptIds": [ "<msg-1>" ], "stopReason": "completed", "origin": { "kind": "user" }, "promptId": "<msg-1>", "continuation": "none" }, "committed": { "type": "turn.ended", "time": "<time>", "agentId": "main", "turnId": 0, "reason": "completed", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" }, { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 2, "role": "step" } ], "continuation": "none" } }
     `);
@@ -471,7 +475,7 @@ describe('Agent config', () => {
       [wire] usage.record                { "agentId": "main", "model": "changed-model", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "usageScope": "turn", "time": "<time>" }
       [emit] agent.status.updated        { "time": "<time>", "agentId": "main", "usage": { "byModel": { "mock-model": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "changed-model": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } }, "total": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "currentTurn": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } } }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "step.ended", "turnId": 1, "step": 1, "outcome": { "type": "done" }, "timing": {}, "llmTiming": {} } }
-      [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-6>", "turnId": "1", "step": 1, "finishReason": "end_turn", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "testkit-2", "providerFinishReason": "completed", "rawFinishReason": "stop", "provider": "openai", "model": "changed-model" }, "time": "<time>" }
+      [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-6>", "turnId": "1", "step": 1, "finishReason": "end_turn", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "testkit-2", "providerFinishReason": "completed", "rawFinishReason": "stop", "provider": "test-provider", "protocol": "openai", "model": "changed-model" }, "time": "<time>" }
       [wire] turn.ended                  { "agentId": "main", "turnId": 1, "reason": "completed", "replyModel": { "provider": "openai", "model": "changed-model" }, "modelSteps": [ { "model": "changed-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none", "time": "<time>" }
       [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "turn.ended", "turnId": 1, "outcome": { "type": "done" }, "promptIds": [ "<msg-2>" ], "stopReason": "completed", "origin": { "kind": "user" }, "promptId": "<msg-2>", "continuation": "none" }, "committed": { "type": "turn.ended", "time": "<time>", "agentId": "main", "turnId": 1, "reason": "completed", "replyModel": { "provider": "openai", "model": "changed-model" }, "modelSteps": [ { "model": "changed-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none" } }
     `);
@@ -482,6 +486,30 @@ describe('Agent config', () => {
         assistant: text "Still using the original turn config."
         user: text "Start a fresh turn"
     `);
+  });
+});
+
+describe('ConfigService startup', () => {
+  it('has the settings of a file saved with a byte order mark before the first load ends', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'kimi-cfg-bom-'));
+    const disposables = new DisposableStore();
+    try {
+      await writeFile(join(home, 'config.toml'), '\uFEFF[cron]\ndisabled = true\n');
+      const ix = disposables.add(configContainer());
+      ix.stub(ILogService, stubLog());
+      ix.stub(IBootstrapService, stubBootstrap(home));
+      ix.stub(IFileSystemStorageService, new InMemoryStorageService());
+      ix.set(IAtomicTomlDocumentStore, new SyncDescriptor(TomlAtomicDocumentStore));
+      ix.set(IConfigRegistry, new SyncDescriptor(ConfigRegistry));
+      ix.set(IConfigService, new SyncDescriptor(ConfigService));
+      const config = ix.get(IConfigService);
+
+      expect(config.get<CronConfig>('cron').disabled).toBe(true);
+      await config.ready;
+    } finally {
+      disposables.dispose();
+      await rm(home, { recursive: true, force: true });
+    }
   });
 });
 
@@ -2114,25 +2142,6 @@ describe('task config section', () => {
     await config.ready;
     return { config, disposables };
   }
-
-  it.each([
-    { legacy: false, current: undefined, expected: false },
-    { legacy: false, current: true, expected: true },
-    { legacy: true, current: false, expected: false },
-  ])('merges foreground timeout settings (background=$legacy, task=$current)', async ({ legacy, current, expected }) => {
-    const { config, disposables } = await createTaskConfig({}, [
-      '[background]',
-      `bash_auto_background_on_timeout = ${legacy}`,
-      '[task]',
-      'bash_task_timeout_s = 0',
-      current === undefined ? '' : `bash_auto_background_on_timeout = ${current}`,
-    ].join('\n'));
-    try {
-      expect(resolveAgentTaskConfig(config)).toEqual({ bashAutoBackgroundOnTimeout: expected, bashTaskTimeoutS: 0 });
-    } finally {
-      disposables.dispose();
-    }
-  });
 
   it('parses print policy fields and merges legacy background with task overrides', async () => {
     const { config, disposables } = await createTaskConfig(
@@ -4157,6 +4166,35 @@ describe('ConfigService persistence guards', () => {
 
     expect(config.inspect(THINKING_SECTION).userValue).toEqual({ enabled: true });
     expect(await stored(storage)).toBe('[thinking]\nenabled = false\n');
+
+    disposables.dispose();
+  });
+
+  it('refuses to save over a file that broke after startup, reports it, and saves again once it is fixed and reloaded', async () => {
+    const { config, disposables, storage } = await createGuardedConfig('[thinking]\nenabled = true\n');
+    const announced: string[] = [];
+    disposables.add(config.onDidChangeDiagnostics(() => announced.push('changed')));
+    const broken = '[thinking]\nenabled = \n';
+    await overwrite(storage, broken);
+
+    await expect(config.set(THINKING_SECTION, { enabled: false })).rejects.toMatchObject({
+      code: ErrorCodes.CONFIG_PERSIST_BLOCKED,
+      message: expect.stringMatching(/config\.toml could not be read; fix the file and reload before writing\.$/),
+    });
+
+    expect(await stored(storage)).toBe(broken);
+    expect(config.get<ThinkingConfig>(THINKING_SECTION)).toEqual({ enabled: true });
+    expect(announced).toEqual(['changed']);
+    expect(config.diagnostics()).toEqual([
+      { severity: 'error', message: expect.stringContaining('config.toml') },
+    ]);
+    await overwrite(storage, '[thinking]\nenabled = true\n');
+    await expectPersistBlocked(config.set(THINKING_SECTION, { enabled: false }));
+
+    await config.reload();
+    await config.set(THINKING_SECTION, { enabled: false });
+    expect(await stored(storage)).toBe('[thinking]\nenabled = false\n');
+    expect(config.diagnostics()).toEqual([]);
 
     disposables.dispose();
   });

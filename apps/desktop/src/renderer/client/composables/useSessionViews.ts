@@ -21,10 +21,12 @@ import { promptStore } from '../stores/prompt';
 import { formatTime, sessionViewsStore } from '../stores/sessionViews';
 import { sessionsStore } from '../stores/sessions';
 import { SESSIONS_INITIAL_PAGE_SIZE, workspacesStore } from '../stores/workspaces';
+import { useMainAgentState } from './useMainAgentState';
 import { useWorkspaceViews } from './useWorkspaceViews';
 
 function createSessionViews() {
   const views = sessionViewsStore();
+  const { isMainCompactingOrStarting } = useMainAgentState();
   const { visibleWorkspaceIds, workspaceById, workspacesView } = useWorkspaceViews();
 
   const sessionById = computed<ReadonlyMap<string, AppSession>>(
@@ -36,6 +38,10 @@ function createSessionViews() {
       (promptStore().inFlightBySession[sessionId] ?? false) ||
       (listed ?? sessionById.value.get(sessionId)?.mainTurnActive ?? false)
     );
+  }
+
+  function isSessionRowBusy(session: AppSession): boolean {
+    return isMainTurnActive(session.id, session.mainTurnActive) || isMainCompactingOrStarting(session.id);
   }
 
   const forViewRows = createSessionRowMemo();
@@ -85,6 +91,24 @@ function createSessionViews() {
     return out;
   });
 
+  const sessions = computed<Session[]>(() => {
+    const _trackedClock = views.sessionTimeClock;
+    return sessionsStore().sessions
+      .toSorted((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
+      .map((s) => ({
+        id: s.id,
+        title: s.title,
+        time: formatTime(t, s.updatedAt),
+        busy: isSessionRowBusy(s),
+        pendingInteraction: s.pendingInteraction,
+        lastTurnReason: s.lastTurnReason,
+        updatedAt: s.updatedAt,
+        archived: s.archived,
+        workspaceId: workspacesStore().workspaceIdForSession(s),
+        cwd: s.cwd,
+      }));
+  });
+
   const sessionsForView = computed<Session[]>(() => {
     const _trackedClock = views.sessionTimeClock;
     const { workspaceIdForSession } = workspacesStore();
@@ -118,7 +142,7 @@ function createSessionViews() {
       }
       const hasStatus =
         sessionDisplayStatus({
-          busy: isMainTurnActive(s.id, s.mainTurnActive),
+          busy: isSessionRowBusy(s),
           unread: views.unreadBySession[s.id] ?? false,
           questionCount: pendingBySession.value[s.id]?.questions ?? 0,
           approvalCount: pendingBySession.value[s.id]?.approvals ?? 0,
@@ -163,7 +187,7 @@ function createSessionViews() {
       id: s.id,
       title: rowTitle(s),
       time: formatTime(t, s.updatedAt),
-      busy: isMainTurnActive(s.id, s.mainTurnActive),
+      busy: isSessionRowBusy(s),
       pendingInteraction: s.pendingInteraction,
       lastTurnReason: s.lastTurnReason,
       environment: sessionEnvironmentTag(s),
@@ -305,6 +329,12 @@ function createSessionViews() {
     return !!id && sessionsStore().pinnedSessionIds.includes(id);
   });
 
+  const activeSessionArchived = computed<boolean>(() => {
+    const id = sessionsStore().activeSessionId;
+    if (!id) return false;
+    return sessionsStore().sessions.find((s) => s.id === id)?.archived === true;
+  });
+
   const activeLastTurnReason = computed(() => {
     const id = sessionsStore().activeSessionId;
     return sessionsStore().sessions.find((s) => s.id === id)?.lastTurnReason ?? null;
@@ -322,7 +352,7 @@ function createSessionViews() {
       id: s.id,
       title: rowTitle(s),
       time: formatTime(t, doneAt ?? s.updatedAt),
-      busy: doneAt === undefined && isMainTurnActive(s.id, s.mainTurnActive),
+      busy: doneAt === undefined && isSessionRowBusy(s),
       pendingInteraction: doneAt === undefined ? s.pendingInteraction : undefined,
       lastTurnReason: doneAt === undefined ? s.lastTurnReason : undefined,
       lastPrompt: s.lastPrompt,
@@ -352,6 +382,7 @@ function createSessionViews() {
   }
 
   return {
+    sessions,
     sessionsForView,
     flatSessionsAll,
     unpinnedFlatSessionsAll,
@@ -366,6 +397,7 @@ function createSessionViews() {
     attentionByWorkspace,
     activeSessionTitle,
     activeSessionPinned,
+    activeSessionArchived,
     activeLastTurnReason,
     isMainTurnActive,
     recentSessionsForWorkspace,

@@ -14,6 +14,7 @@ import { extendWorkspaceWithSkillRoots } from '#/tool/path-access';
 
 import { IAgentMediaToolsRegistrar } from './mediaTools';
 import { IAgentReadMediaModeService } from './readMediaMode';
+import { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
 import { registerMediaTools } from './registerMediaTools';
 import { ISessionMediaStore } from './sessionMediaStore';
 
@@ -38,6 +39,7 @@ export class AgentMediaToolsRegistrar extends Service implements IAgentMediaTool
     @ISessionMediaStore private readonly attachmentStore: ISessionMediaStore,
     @IAgentReadMediaModeService private readonly readMediaMode: IAgentReadMediaModeService,
     @ISessionSkillCatalog private readonly skillCatalog?: ISessionSkillCatalog,
+    @IAgentPermissionRulesService private readonly permissionRules?: IAgentPermissionRulesService,
   ) {
     super();
     this.states.contributeState(mediaRegisteredKeyKey);
@@ -100,6 +102,7 @@ export class AgentMediaToolsRegistrar extends Service implements IAgentMediaTool
         },
       },
       telemetry: this.telemetry,
+      permissionRules: this.permissionRules,
     });
   }
 }

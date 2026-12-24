@@ -1,17 +1,17 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { IPluginMarketplaceService, IPluginService } from '@moonshot-ai/agent-core-v2';
 import {
   KIMI_CODE_PROVIDER_NAME,
-  KIMI_REGION_PROFILES,
   KimiOAuthToolkit,
   OAuthUnauthorizedError,
   resolveKimiCodeOAuthRef,
 } from '@moonshot-ai/kimi-code-account';
+import { KIMI_REGION_PROFILES } from '@moonshot-ai/agent-core-v2/features/serviceRegion/profile';
 import { removeDirectory, startHttpFixture, zipArchive } from '@moonshot-ai/testkit/fixtures';
 import { say, startFakeModel } from '@moonshot-ai/testkit/model';
 import {
@@ -36,6 +36,7 @@ interface Envelope<T> {
   msg: string;
   data: T;
   request_id: string;
+  details?: unknown;
 }
 
 const GLOBAL_CATALOG_URL = `${KIMI_REGION_PROFILES.global.baseUrl}/plugins/marketplace`;
@@ -470,6 +471,8 @@ describe('server-v2 /api/v1 plugins', () => {
     expect(broken).toMatchObject({ state: 'error', has_errors: true });
     expect(broken?.diagnostics?.[0]?.severity).toBe('error');
     expect(broken?.diagnostics?.[0]?.message).toContain('Failed to parse');
+    const detail = await call<{ diagnostics: unknown }>('GET', '/api/v1/plugins/demo-plugin');
+    expect(detail.body.data.diagnostics).toEqual(broken?.diagnostics);
 
     await writeFile(installedManifest, originalManifest, 'utf8');
     expect((await call('POST', '/api/v1/plugins:reload')).body.code).toBe(0);
@@ -1004,6 +1007,7 @@ describe('server-v2 /api/v1 plugins', () => {
         plugins: [
           catalogEntry({ id: 'tilde-plugin', source: 'https://example.test/t.zip' }),
           catalogEntry({ id: 'tilde-entry-plugin', source: '~/plugins/t.zip' }),
+          ...(sep === '\\' ? [catalogEntry({ id: 'backslash-entry-plugin', source: '~\\plugins\\b.zip' })] : []),
         ],
       }),
     );
@@ -1025,8 +1029,11 @@ describe('server-v2 /api/v1 plugins', () => {
       '/api/v1/plugins/marketplace',
     );
     expect(body.code).toBe(0);
-    expect(body.data.entries.map((entry) => entry.id)).toEqual(['tilde-plugin', 'tilde-entry-plugin']);
-    expect(body.data.entries[1]?.source).toBe(join(fakeHome, 'plugins', 't.zip'));
+    expect(body.data.entries.map((entry) => entry.source)).toEqual([
+      'https://example.test/t.zip',
+      join(fakeHome, 'plugins', 't.zip'),
+      ...(sep === '\\' ? [join(fakeHome, 'plugins', 'b.zip')] : []),
+    ]);
   });
 
   it('installs a minimal local-directory marketplace entry', async () => {
@@ -1780,6 +1787,7 @@ describe('server-v2 /api/v1 plugins', () => {
 
     expect(result.body.code).toBe(50001);
     expect(result.body.msg).toContain('re-login required');
+    expect(result.body.details).toBeUndefined();
     expect(catalogRequests()).toEqual([]);
   });
 
@@ -1805,7 +1813,49 @@ describe('server-v2 /api/v1 plugins', () => {
 
     expect(result.body.code).toBe(50001);
     expect(result.body.msg).toContain('HTTP 401');
+    expect(result.body.details).toBeUndefined();
     expect(catalogRequests()).toHaveLength(1);
+  });
+
+  it.each([
+    { label: 'HTTP 503', fail: () => services.pluginMarketplace(serviceError(503, 'unavailable')) },
+    {
+      label: 'a transport failure',
+      fail: () => {
+        const currentFetch = globalThis.fetch;
+        vi.stubGlobal(
+          'fetch',
+          vi.fn(async (input: string | URL, init?: RequestInit) => {
+            if (String(input) === catalogUrl) {
+              throw new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } });
+            }
+            return currentFetch(input as never, init);
+          }),
+        );
+      },
+    },
+  ])('tags marketplace $label failures with a network reason', async ({ fail }) => {
+    await server?.close();
+    vi.stubEnv('KIMI_CODE_PLUGIN_MARKETPLACE_URL', undefined);
+    vi.stubEnv('KIMI_CODE_BASE_URL', services.baseUrl);
+    vi.spyOn(KimiOAuthToolkit.prototype, 'tokenProvider').mockReturnValue({
+      getAccessToken: async () => 'managed-token',
+    });
+    fail();
+    server = await startServer({
+      hostIdentity: TEST_HOST_IDENTITY,
+      host: '127.0.0.1',
+      port: 0,
+      homeDir: home!,
+      logLevel: 'silent',
+    });
+    base = `http://127.0.0.1:${server.port}`;
+    custom = true;
+
+    const result = await call('GET', '/api/v1/plugins/marketplace');
+
+    expect(result.body.code).toBe(50001);
+    expect(result.body.details).toEqual({ reason: 'network' });
   });
 
   it('does not fall back to the source checkout when the default catalog fails', async () => {

@@ -2,9 +2,9 @@
 import { useI18n } from 'vue-i18n';
 import type { AppSkillEntry } from '../../../core/api';
 import {
-  isItemConfigError,
   skillEntryKey,
   useSkillsPanel,
+  type ExtensionListErrorKind,
   type SectionExpansion,
   type SkillsPanelGroups,
 } from '../../../client/composables';
@@ -22,6 +22,7 @@ const props = withDefaults(defineProps<{
   loading?: boolean;
   loaded?: boolean;
   error?: string | null;
+  errorKind?: ExtensionListErrorKind | null;
   busy?: Record<string, boolean>;
   customTitle?: string;
   projectNameOf?: (projectId: string | undefined) => string | undefined;
@@ -32,6 +33,7 @@ const props = withDefaults(defineProps<{
   loading: false,
   loaded: false,
   error: null,
+  errorKind: null,
   busy: undefined,
   projectNameOf: undefined,
   canManagePlugin: undefined,
@@ -72,7 +74,7 @@ const {
     :loaded="loaded"
     :error="error"
     :error-title="t('plugins.installedLoadFailed')"
-    :error-mode="isItemConfigError(error) ? 'raw' : 'plain'"
+    :error-mode="errorKind === 'network' ? 'plain' : 'raw'"
     @retry="emit('retry')"
   >
     <SectionList

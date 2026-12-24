@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { KIMI_REGION_PROFILES } from '@moonshot-ai/kimi-code-account';
+import { KIMI_REGION_PROFILES } from '@moonshot-ai/agent-core-v2/features/serviceRegion/profile';
 import { createKimiServices, serviceError, startKimiServices, type KimiServices } from '@moonshot-ai/testkit/services';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -165,6 +165,17 @@ describe('fetchClientConfig', () => {
         { session_type: 'old', from: 'd', to: ['e', 'f'] },
       ],
     });
+  });
+
+  it('turns effort descriptions and confirmations off when the cloud sends something else than settings', async () => {
+    for (const reply of ['soon', null, 7]) {
+      const service = createKimiServices();
+      service.clientConfig(EFFORT_SWITCH_CONFIG_NAME, reply);
+      expect(await fetchClientConfig(EFFORT_SWITCH_CONFIG_NAME, service.baseUrl, service.fetch)).toEqual({
+        descriptions: { enable: false, items: {} },
+        confirm: { enable: false, rules: [] },
+      });
+    }
   });
 
   it('returns undefined when the fetch throws', async () => {

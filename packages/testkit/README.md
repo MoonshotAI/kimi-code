@@ -45,9 +45,9 @@ If a test deliberately triggers a failure, declare it with `expectFailure(operat
 
 ## Released session corpora
 
-The [corpus directory](corpus/) contains sessions written by published `@moonshot-ai/kimi-code` versions. Import the helpers from `@moonshot-ai/testkit/fixtures`: `releasedCorpora()` lists them, `releasedCorpus(version)` selects one or reports the available versions, and `latestRichCorpus()` selects the highest numeric version with the rich recipe. `installCorpus(corpus, home)` copies its product data into a test home and replaces captured paths, including the workspace folder name under `sessions/`; expected snapshots stay in the corpus.
+The [corpus directory](corpus/) contains sessions written by published `@moonshot-ai/kimi-code` versions. Import the helpers from `@moonshot-ai/testkit/fixtures`: `releasedCorpora()` lists them, `releasedCorpus(version)` selects one or reports the available versions, and `latestRichCorpus()` selects the highest numeric version with the rich recipe. `installCorpus(corpus, home)` copies its product data into a test home and replaces captured paths, including the workspace folder name under `sessions/` and the project name in `projects.json`; expected snapshots stay in the corpus.
 
-Run `pnpm qa:capture-released <version>` from the repository root to add a corpus. Published corpora are never rewritten.
+Run `pnpm qa:capture-released <version>` from the repository root to add a corpus. Pass `--interactive` for a single-turn session with a title and last prompt, `--tools` for a Web-server session with `TodoList` and `ReadMediaFile`, or `--interactive-tools` (recent npm versions with KAP server support) for a KAP-driven session with ~20 real tool calls across Bash (foreground/background `disable_timeout`/`timeout`), task stop/wait/output/list, file write/read/edit, search, TodoList, Skill, CronCreate/CronDelete, plan mode and ExitPlanMode, ReadMediaFile (`full_resolution`), FetchURL (loopback), Agent subagents, AskUserQuestion, ExitPlanMode approvals and GetGoal, with interactions answered through `/interactions` and a title and last prompt. Published corpora are never rewritten.
 
 ## A scenario test
 

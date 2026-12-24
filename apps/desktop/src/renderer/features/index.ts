@@ -1,6 +1,13 @@
 
 export { default as ErrorBoundary } from './ErrorBoundary.vue';
 export { default as AppToasts } from './AppToasts.vue';
+export {
+  APP_TOAST_POSITIONS,
+  toastTransitionName,
+  useAppToastGroups,
+  type AppToastGroup,
+  type AppToastGroupItem,
+} from './useAppToastGroups';
 export * from './composer/browserReferences';
 export * from './chat/tool-calls/browserReceipts';
 export * from './chat/tool-calls/browserLive';
@@ -39,7 +46,7 @@ export { default as ChatPane } from './chat/ChatPane.vue';
 export { default as TurnFailedCard } from './chat/TurnFailedCard.vue';
 export { default as ConversationToc, type ConversationTocItem } from './chat/ConversationToc.vue';
 export { default as CronNotice } from './chat/CronNotice.vue';
-export { default as DiffView } from './chat/DiffView.vue';
+export { default as ChangesPanel } from './changes/ChangesPanel.vue';
 export { default as MediaLightbox } from './chat/MediaLightbox.vue';
 export { default as FileContextMenuHost } from './chat/FileContextMenuHost.vue';
 export {
@@ -100,6 +107,7 @@ export {
   type ComposerSteerPayload,
   type ComposerSubmitPayload,
 } from './composer/Composer.vue';
+export { default as SessionAccessBanner } from './composer/SessionAccessBanner.vue';
 export { default as ContextComposition } from './composer/ContextComposition.vue';
 export { default as ContextSummaryBody } from './composer/ContextSummaryBody.vue';
 export { default as MentionMenu } from './composer/MentionMenu.vue';

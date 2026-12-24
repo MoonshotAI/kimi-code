@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { normalize } from 'pathe';
@@ -38,6 +38,7 @@ import {
   ISessionIndex,
   ISessionIndexMirror,
   ISessionLockService,
+  ISessionAdditionalDirs,
   ISessionRunGate,
   ISessionManager,
   ITelemetryService,
@@ -61,6 +62,7 @@ import {
 } from '@moonshot-ai/kimi-code-sdk';
 
 import { CLI_SHUTDOWN_TIMEOUT_MS, CLI_USER_AGENT_PRODUCT } from '#/constant/app';
+import { resumeElsewhereHint } from '#/utils/session-directory';
 
 import { runV2Print } from '../../src/cli/v2/run-v2-print';
 import { resetKimiRegionCache } from '../../src/utils/region';
@@ -330,6 +332,7 @@ function makeFakeHarness(toolUpdates = false) {
         cwd: process.cwd(),
       }),
     ],
+    [ISessionAdditionalDirs, { missingWarning: undefined }],
     [
       ISessionRunGate,
       {
@@ -396,7 +399,7 @@ function makeFakeHarness(toolUpdates = false) {
       },
     ],
     [IOAuthToolkit, { getCachedAccessToken: vi.fn(async () => undefined) }],
-    [IOAuthService, { getTelemetryIdentity: vi.fn(async () => null) }],
+    [IOAuthService, { resolveIdentity: vi.fn(async () => null) }],
     [IProviderCatalogService, { ready: Promise.resolve() }],
     [IEventService, { subscribe: vi.fn(() => ({ dispose: vi.fn() })) }],
     [ILogService, { warn: vi.fn() }],
@@ -993,6 +996,32 @@ describe('runV2Print', () => {
     expect(sessions.create).not.toHaveBeenCalled();
   });
 
+  it('adds --add-dir to a resumed session and warns about a saved directory that is gone', async () => {
+    const stdout = writer();
+    const stderr = writer();
+    const { app, appServices, sessionServices } = makeFakeHarness();
+    sessionServices.set(ISessionAdditionalDirs, { missingWarning: 'Skipped /tmp/gone.' });
+    const index = appServices.get(ISessionIndex) as { get: ReturnType<typeof vi.fn> };
+    index.get.mockResolvedValue({
+      id: 'ses_here',
+      projectId: 'wd_v2',
+      cwd: process.cwd(),
+      environmentCwd: process.cwd(),
+      createdAt: 1,
+      updatedAt: 1,
+      archived: false,
+    });
+    const sessions = appServices.get(ISessionManager) as { resume: ReturnType<typeof vi.fn> };
+    mocks.bootstrap.mockReturnValue({ app });
+    mocks.ensureMainAgent.mockResolvedValue({ agentId: 'main', generation: 1 });
+
+    await runV2Print(opts({ session: 'ses_here', addDirs: ['../extra'] }) as never, '1.2.3-test', { stdout, stderr });
+
+    expect(sessions.resume).toHaveBeenCalledWith('ses_here', expect.objectContaining({ additionalDirs: [resolve(process.cwd(), '../extra')] }));
+    expect(stderr.text()).toContain('Warning: Skipped /tmp/gone.\n');
+    expect(stdout.text()).not.toContain('Skipped');
+  });
+
   it('skips newer sessions hidden from the CLI host when continuing in print mode', async () => {
     const stdout = writer();
     const stderr = writer();
@@ -1061,6 +1090,7 @@ describe('runV2Print', () => {
 
     mocks.bootstrap.mockReturnValue({ app });
 
+    const expectedHint = resumeElsewhereHint('ses_other', otherDir).detail;
     try {
       await expect(
         runV2Print(opts({ session: 'ses_other' }) as never, '1.2.3-test', { stdout, stderr }),
@@ -1069,7 +1099,7 @@ describe('runV2Print', () => {
       await rm(otherDir, { recursive: true, force: true });
     }
 
-    expect(stderr.text()).toContain(`  cd "${otherDir}" && kimi -r ses_other`);
+    expect(stderr.text()).toContain(expectedHint);
     expect(sessions.resume).not.toHaveBeenCalled();
   });
 

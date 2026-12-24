@@ -13,7 +13,7 @@ import { MarkdownRender, enableKatex, enableMermaid, languageMap } from 'markstr
 import { ensureMarkdownWorkers } from './lib/markdownWorkers';
 import { useIsDark } from '../core/composables';
 import { HistoryStateKey, OpenFileLinkKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenPluginLinkKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, PinScrollKey, ResolveImageKey } from '../core/contracts';
-import { fileUrlPath, hasDesktopBridge, isAbsoluteLocalPath } from '../core/lib';
+import { fileUrlPath, hasDesktopBridge, isAbsoluteLocalPath, isHomePathInput } from '../core/lib';
 import { classifyMentionHref, decodeSessionMention, decodeSkillMention, mentionActionLine, mentionActionPath, mentionActionSuffix, unescapeLinkDest, unescapeRenderedLinkText } from '../editor/model';
 import { mentionHrefToPath, mentionIconSvg, truncateMentionName } from '../editor/features/mention';
 import { collectFilePathAliases, findFilePathLinks, isRelativeLinkCandidate, type FilePathResolution } from './lib/filePathLinks';
@@ -307,7 +307,7 @@ function localImagePath(src: string): string | undefined {
   const filePath = fileUrlPath(src);
   if (filePath !== null) return filePath;
   const path = decodeImageSrc(src);
-  if (path === '~' || path.startsWith('~/')) return undefined;
+  if (isHomePathInput(path)) return undefined;
   return isAbsoluteLocalPath(path) || !/^[a-z][a-z\d+.-]*:/i.test(path) ? path : undefined;
 }
 

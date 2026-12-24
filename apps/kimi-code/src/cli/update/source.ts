@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { npmPackageDir } from '../../../scripts/postinstall/reach.mjs';
 
 import { getHostPackageRoot } from '#/cli/version';
+import { packageManagerCommand, type PackageManagerCommand } from '#/utils/process/package-manager';
 import { resolveCommandPath } from '#/utils/process/resolve-command';
 
 import { NPM_PACKAGE_NAME, type InstallSource } from './types';
@@ -74,12 +75,12 @@ export function npmGlobalPrefix(platform: NodeJS.Platform, resolved = resolveCom
   if (resolved === undefined) {
     return Promise.reject(new Error('npm was not found in PATH'));
   }
-  return execFileText(resolved, ['prefix', '-g']).then((text) => text.trim());
+  return execFileText(packageManagerCommand(resolved, ['prefix', '-g'], platform)).then((text) => text.trim());
 }
 
-function execFileText(command: string, args: readonly string[]): Promise<string> {
+function execFileText({ command, args, shell, cwd }: PackageManagerCommand): Promise<string> {
   return new Promise((resolveOutput, reject) => {
-    execFile(command, [...args], { encoding: 'utf-8' }, (error, stdout) => {
+    execFile(command, [...args], { encoding: 'utf-8', shell, cwd, windowsHide: true }, (error, stdout) => {
       if (error) {
         reject(error);
         return;

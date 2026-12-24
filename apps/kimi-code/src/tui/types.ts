@@ -49,7 +49,6 @@ export interface AppState {
   permissionMode: PermissionMode;
   planMode: boolean;
   agentProfile?: string;
-  agentFiles?: readonly string[];
   inputMode: 'prompt' | 'bash';
   swarmMode: boolean;
   towerMode: boolean;
@@ -341,7 +340,6 @@ export interface TUIStartupOptions {
   readonly model?: string;
   readonly additionalDirs?: readonly string[];
   readonly agentProfile?: string;
-  readonly agentFiles?: readonly string[];
   readonly environment?: string;
   readonly environmentCwd?: string;
   readonly worktree?: { readonly name: string; readonly base?: string };

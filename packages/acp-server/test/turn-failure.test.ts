@@ -514,7 +514,7 @@ describe('retry progress notifications', () => {
 });
 
 describe('a turn that fails after the editor asked to cancel it', () => {
-  function cancellableSession(): {
+  function cancellableSession(launch: Promise<void> = Promise.resolve()): {
     readonly session: AcpSession;
     readonly cancels: unknown[];
     promptSent(): boolean;
@@ -539,6 +539,7 @@ describe('a turn that fails after the editor asked to cancel it', () => {
       hostCommands: [],
       agentStartedTurnIds: new Set<number>(),
       pendingPromptAborts: new Set(),
+      compactionPrompts: new Set(),
       terminalsAwaitingCall: [],
       conn: { sessionUpdate: async () => {} },
       imageLimits: { maxEdgePx: () => MAX_IMAGE_EDGE_PX },
@@ -546,7 +547,7 @@ describe('a turn that fails after the editor asked to cancel it', () => {
       agent: {
         prompt: (input: { promptId?: string }) => {
           sentPromptId = input.promptId;
-          return Promise.resolve({ prompt_id: input.promptId, submitted: true, accepted_as: 'turn' });
+          return launch.then(() => ({ prompt_id: input.promptId, submitted: true, accepted_as: 'turn' }));
         },
         cancel: async (target?: unknown) => {
           cancels.push(target);
@@ -611,6 +612,22 @@ describe('a turn that fails after the editor asked to cancel it', () => {
     editor.endTurnWithFailure(7);
 
     await expect(answer).resolves.toEqual({ stopReason: 'cancelled' });
+  });
+
+  test.for([
+    ['a cancelled prompt that needs a sign-in', true, Object.assign(new Error('Provider returned 401'), { code: 'provider.auth_error' }), -32000],
+    ['an aborted prompt the editor did not cancel', false, new DOMException('This operation was aborted', 'AbortError'), -32603],
+  ] as const)('still answers with the error for %s when its launch fails', async ([, cancels, failure, code]) => {
+    const launch = deferred();
+    const editor = cancellableSession(launch.promise);
+    const answer = editor.session.prompt([{ type: 'text', text: 'Hello.' }]);
+    await vi.waitFor(() => {
+      expect(editor.promptSent()).toBe(true);
+    });
+    if (cancels) editor.session.cancel();
+    launch.reject(failure);
+
+    await expect(answer).rejects.toMatchObject({ code });
   });
 
   test('does not cancel a task notification while the editor prompt has no assigned turn', async () => {
@@ -682,7 +699,7 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
     };
     const session = new AcpSession(
       { sessionUpdate: async (notification: SessionNotification) => { updates.push(notification); } } as unknown as SessionArgs[0],
-      { session: () => handle, global: { kosong: { listModels: async () => [] } } } as unknown as SessionArgs[1],
+      { session: () => handle, events: { on: () => unsubscribed }, global: { kosong: { listModels: async () => [{ model: 'k2' }] } } } as unknown as SessionArgs[1],
       'session-test',
       { onTerminalCreated: () => () => {} } as unknown as SessionArgs[3],
       false,
@@ -815,7 +832,7 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
     };
     const session = new AcpSession(
       { sessionUpdate: async (notification: SessionNotification) => { updates.push(notification); } } as unknown as SessionArgs[0],
-      { session: () => handle, global: { kosong: { listModels: async () => [] } } } as unknown as SessionArgs[1],
+      { session: () => handle, events: { on: () => unsubscribed }, global: { kosong: { listModels: async () => [{ model: 'k2' }] } } } as unknown as SessionArgs[1],
       'session-test',
       { onTerminalCreated: () => () => {} } as unknown as SessionArgs[3],
       false,
@@ -930,7 +947,7 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
       };
       const session = new AcpSession(
         { sessionUpdate: async () => {} } as unknown as SessionArgs[0],
-        { session: () => handle, global: { kosong: { listModels: async () => [] } } } as unknown as SessionArgs[1],
+        { session: () => handle, events: { on: () => unsubscribed }, global: { kosong: { listModels: async () => [{ model: 'k2' }] } } } as unknown as SessionArgs[1],
         'session-test',
         { onTerminalCreated: () => () => {} } as unknown as SessionArgs[3],
         false,
@@ -1064,7 +1081,7 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
       };
       const session = new AcpSession(
         { sessionUpdate: async (notification: SessionNotification) => { updates.push(notification); } } as unknown as SessionArgs[0],
-        { session: () => handle, global: { kosong: { listModels: async () => [] } } } as unknown as SessionArgs[1],
+        { session: () => handle, events: { on: () => unsubscribed }, global: { kosong: { listModels: async () => [{ model: 'k2' }] } } } as unknown as SessionArgs[1],
         'session-test',
         { onTerminalCreated: () => () => {} } as unknown as SessionArgs[3],
         false,

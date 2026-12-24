@@ -1,8 +1,15 @@
 export interface RenderPluginHostHtmlOptions {
   readonly bridgeSrc?: string;
+  readonly inlineBridgeJs?: string;
+  readonly cspNonce?: string;
   readonly cssSrc?: string;
+  readonly inlineCss?: string;
   readonly pluginId?: string;
   readonly entrySrc?: string;
+  readonly inlineEntryBase64?: string;
+  readonly inlineEntryMime?: string;
+  readonly allowEntrySrcFallback?: boolean;
+  readonly inlineModuleMapJson?: string;
   readonly theme?: 'light' | 'dark';
 }
 
@@ -13,6 +20,25 @@ function escapeHtmlAttr(value: string): string {
     .replaceAll("'", '&#39;')
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;');
+}
+
+function escapeInlineStyleCss(css: string): string {
+  return css.replace(/<\/(style)/gi, '<\\/$1');
+}
+
+function escapeInlineScriptJs(js: string): string {
+  return js.replace(/<\/(script)/gi, '<\\/$1').replace(/<!--/g, '<\\!--');
+}
+
+function sanitizeBase64Payload(b64: string): string {
+  return b64.replace(/[^A-Za-z0-9+/=_-]/g, '');
+}
+
+function escapeInlineJsonScript(jsonText: string): string {
+  return jsonText
+    .replaceAll('<', '\\u003c')
+    .replaceAll('>', '\\u003e')
+    .replaceAll('&', '\\u0026');
 }
 
 export function renderPluginHostHtml(
@@ -31,13 +57,32 @@ export function renderPluginHostHtml(
     opts.pluginId !== undefined ? ` data-plugin-id="${escapeHtmlAttr(opts.pluginId)}"` : '';
   const entryAttr =
     opts.entrySrc !== undefined ? ` data-entry-src="${escapeHtmlAttr(opts.entrySrc)}"` : '';
+  const stylesheetMarkup =
+    opts.inlineCss !== undefined
+      ? `<style id="kimi-plugin-ui-css">${escapeInlineStyleCss(opts.inlineCss)}</style>`
+      : `<link rel="stylesheet" href="${escapeHtmlAttr(cssSrc)}" />`;
+  const fallbackAttr = opts.allowEntrySrcFallback === true ? ' data-allow-src-fallback="true"' : '';
+  const inlineEntryMarkup =
+    opts.inlineEntryBase64 !== undefined
+      ? `\n    <script id="kimi-plugin-entry-b64" type="application/octet-stream" data-mime="${escapeHtmlAttr(opts.inlineEntryMime ?? 'text/javascript')}"${fallbackAttr}>${sanitizeBase64Payload(opts.inlineEntryBase64)}</script>`
+      : '';
+  const inlineModulesMarkup =
+    opts.inlineModuleMapJson !== undefined
+      ? `\n    <script id="kimi-plugin-modules-json" type="application/json">${escapeInlineJsonScript(opts.inlineModuleMapJson)}</script>`
+      : '';
+  const nonceAttr =
+    opts.cspNonce !== undefined ? ` nonce="${escapeHtmlAttr(opts.cspNonce)}"` : '';
+  const bridgeScriptMarkup =
+    opts.inlineBridgeJs !== undefined
+      ? `<script type="module"${nonceAttr}>${escapeInlineScriptJs(opts.inlineBridgeJs)}</script>`
+      : `<script type="module" src="${escapeHtmlAttr(bridgeSrc)}"></script>`;
 
   return `<!doctype html>
 <html data-color-scheme="${theme}">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <link rel="stylesheet" href="${escapeHtmlAttr(cssSrc)}" />
+    ${stylesheetMarkup}
     <style>
       html, body, #kimi-plugin-root {
         width: 100%;
@@ -61,8 +106,8 @@ export function renderPluginHostHtml(
     </style>
   </head>
   <body>
-    <div id="kimi-plugin-root"${pluginAttr}${entryAttr}></div>
-    <script type="module" src="${escapeHtmlAttr(bridgeSrc)}"></script>
+    <div id="kimi-plugin-root"${pluginAttr}${entryAttr}></div>${inlineEntryMarkup}${inlineModulesMarkup}
+    ${bridgeScriptMarkup}
   </body>
 </html>
 `;
@@ -1908,10 +1953,196 @@ function attachSessionCardAutoHeightObserver(root, cardId, reportHeight) {
   }
 }
 
+const RELATIVE_IMPORT_SPECIFIER_RE =
+  /(?:\\bfrom\\s*|\\bimport\\s*\\(\\s*|\\bimport\\s+)(['"])(\\.\\.?\\/[^'"\\r\\n]+)\\1/g;
+const retainedModuleBlobUrls = [];
+
+function normalizePosixRelPath(rawPath) {
+  const parts = String(rawPath || '').replace(/\\\\/g, '/').split('/');
+  const out = [];
+  for (const part of parts) {
+    if (!part || part === '.') continue;
+    if (part === '..') {
+      if (out.length === 0) return null;
+      out.pop();
+      continue;
+    }
+    out.push(part);
+  }
+  return out.length > 0 ? out.join('/') : null;
+}
+
+function resolveRelativeModuleSpec(fromModulePath, rawSpec) {
+  const cleanSpec = String(rawSpec || '').split('?', 1)[0].split('#', 1)[0];
+  const slashIdx = fromModulePath.lastIndexOf('/');
+  const baseParts = slashIdx >= 0 ? fromModulePath.slice(0, slashIdx).split('/') : [];
+  for (const seg of cleanSpec.split('/')) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') {
+      if (baseParts.length === 0) return null;
+      baseParts.pop();
+      continue;
+    }
+    baseParts.push(seg);
+  }
+  return baseParts.length > 0 ? baseParts.join('/') : null;
+}
+
+async function importInlineModuleBytes(bytes, mime = 'text/javascript') {
+  const canUseBlobUrl =
+    typeof Blob !== 'undefined' &&
+    typeof URL !== 'undefined' &&
+    typeof URL.createObjectURL === 'function';
+  if (!canUseBlobUrl) {
+    return import('data:' + mime + ';base64,' + bytesToBase64(bytes));
+  }
+  const blobUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
+  try {
+    return await import(blobUrl);
+  } catch (error) {
+    if (error && typeof error === 'object' && error.code === 'ERR_UNSUPPORTED_ESM_URL_SCHEME') {
+      return await import('data:' + mime + ';base64,' + bytesToBase64(bytes));
+    }
+    throw error;
+  } finally {
+    if (typeof URL.revokeObjectURL === 'function') {
+      URL.revokeObjectURL(blobUrl);
+    }
+  }
+}
+
+function createSubmoduleObjectUrl(sourceText, mime = 'text/javascript') {
+  const bytes = new TextEncoder().encode(sourceText);
+  const isNodeRuntime =
+    typeof process !== 'undefined' &&
+    Boolean(process && process.versions && process.versions.node);
+  if (
+    !isNodeRuntime &&
+    typeof Blob !== 'undefined' &&
+    typeof URL !== 'undefined' &&
+    typeof URL.createObjectURL === 'function'
+  ) {
+    const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
+    retainedModuleBlobUrls.push(url);
+    return url;
+  }
+  return 'data:' + mime + ';base64,' + bytesToBase64(bytes);
+}
+
+function buildLinkedEntrySourceFromModuleMap(payload) {
+  if (!payload || typeof payload !== 'object') return null;
+  const entryKey = normalizePosixRelPath(payload.entry);
+  const rawModules = payload.modules;
+  if (!entryKey || !rawModules || typeof rawModules !== 'object') return null;
+  const decodedSources = new Map();
+  const decoder = new TextDecoder('utf-8');
+  for (const [key, b64] of Object.entries(rawModules)) {
+    const norm = normalizePosixRelPath(key);
+    if (norm && typeof b64 === 'string') {
+      decodedSources.set(norm, decoder.decode(base64ToBytes(b64)));
+    }
+  }
+  if (!decodedSources.has(entryKey)) return null;
+
+  const visiting = new Set();
+  const linkedUrls = new Map();
+
+  function linkModule(modPath, isEntry) {
+    if (!isEntry && linkedUrls.has(modPath)) return linkedUrls.get(modPath);
+    if (visiting.has(modPath)) return null;
+    const rawCode = decodedSources.get(modPath);
+    if (typeof rawCode !== 'string') return null;
+    visiting.add(modPath);
+    let cycleDetected = false;
+    const rewritten = rawCode.replace(RELATIVE_IMPORT_SPECIFIER_RE, (full, quote, spec) => {
+      const targetPath = resolveRelativeModuleSpec(modPath, spec);
+      if (!targetPath || !decodedSources.has(targetPath)) return full;
+      const childUrl = linkModule(targetPath, false);
+      if (!childUrl) {
+        cycleDetected = true;
+        return full;
+      }
+      const prefixEnd = full.indexOf(quote);
+      return full.slice(0, prefixEnd) + quote + childUrl + quote;
+    });
+    visiting.delete(modPath);
+    if (cycleDetected) return null;
+    if (isEntry) return rewritten;
+    const url = createSubmoduleObjectUrl(rewritten);
+    linkedUrls.set(modPath, url);
+    return url;
+  }
+
+  return linkModule(entryKey, true);
+}
+
+export async function loadSandboxedPluginModule(options = {}) {
+  const doc = options.document ?? (typeof document !== 'undefined' ? document : null);
+  const bakedEntrySrc = typeof options.entrySrc === 'string' ? options.entrySrc : '';
+  const locationHref =
+    typeof options.locationHref === 'string'
+      ? options.locationHref
+      : typeof window !== 'undefined' && window.location
+        ? window.location.href
+        : '';
+  const bootVersion = typeof options.bootVersion === 'string' ? options.bootVersion : '';
+
+  const moduleMapEl = doc ? doc.getElementById('kimi-plugin-modules-json') : null;
+  const inlineEntryEl = doc ? doc.getElementById('kimi-plugin-entry-b64') : null;
+  const inlineMime =
+    (inlineEntryEl && inlineEntryEl.getAttribute('data-mime')) || 'text/javascript';
+  const allowSrcFallback = Boolean(
+    inlineEntryEl && inlineEntryEl.getAttribute('data-allow-src-fallback') === 'true',
+  );
+
+  if (moduleMapEl && typeof moduleMapEl.textContent === 'string' && moduleMapEl.textContent.trim()) {
+    let parsedMap = null;
+    try {
+      parsedMap = JSON.parse(moduleMapEl.textContent);
+    } catch {}
+    const linkedEntrySource = buildLinkedEntrySourceFromModuleMap(parsedMap);
+    if (typeof linkedEntrySource === 'string') {
+      return importInlineModuleBytes(new TextEncoder().encode(linkedEntrySource), inlineMime);
+    }
+  }
+
+  const inlineB64 =
+    inlineEntryEl && typeof inlineEntryEl.textContent === 'string'
+      ? inlineEntryEl.textContent.trim()
+      : '';
+  if (inlineB64.length > 0) {
+    try {
+      return await importInlineModuleBytes(base64ToBytes(inlineB64), inlineMime);
+    } catch (inlineError) {
+      if (!allowSrcFallback || !bakedEntrySrc || !(inlineError instanceof TypeError)) {
+        throw inlineError;
+      }
+    }
+  }
+
+  if (!bakedEntrySrc) {
+    throw new Error('Plugin host HTML has no server-verified entry module');
+  }
+  const resolvedEntryUrl = new URL(bakedEntrySrc, locationHref);
+  if (bootVersion && !resolvedEntryUrl.searchParams.has('v')) {
+    resolvedEntryUrl.searchParams.set('v', bootVersion);
+  }
+  return import(resolvedEntryUrl.href);
+}
+
 function setupHostBootstrap() {
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
   const root = document.getElementById('kimi-plugin-root');
   if (!root) return;
+
+  window.addEventListener('pagehide', () => {
+    if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+      while (retainedModuleBlobUrls.length > 0) {
+        const url = retainedModuleBlobUrls.pop();
+        if (url) URL.revokeObjectURL(url);
+      }
+    }
+  });
 
   const bakedPluginId = root.getAttribute('data-plugin-id') || '';
   const bakedEntrySrc = root.getAttribute('data-entry-src') || '';
@@ -1972,15 +2203,12 @@ function setupHostBootstrap() {
       globalThis.fetch = createPluginFetch(ctx, null);
     }
     try {
-      if (!bakedEntrySrc) {
-        throw new Error('Plugin host HTML has no server-verified entry module');
-      }
-      const resolvedEntryUrl = new URL(bakedEntrySrc, window.location.href);
-      const bootVersion = params.get('v');
-      if (bootVersion && !resolvedEntryUrl.searchParams.has('v')) {
-        resolvedEntryUrl.searchParams.set('v', bootVersion);
-      }
-      const mod = await import(resolvedEntryUrl.href);
+      const mod = await loadSandboxedPluginModule({
+        document,
+        entrySrc: bakedEntrySrc,
+        locationHref: window.location.href,
+        bootVersion: params.get('v') || '',
+      });
       const activate = typeof mod.activate === 'function' ? mod.activate : mod.default;
       if (typeof activate === 'function') {
         await activate(ctx);

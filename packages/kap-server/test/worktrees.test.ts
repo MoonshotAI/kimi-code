@@ -429,6 +429,110 @@ while [ ! -e '${slashPathOf(release)}' ]; do sleep 0.05; done\n`,
     expect(twice.code).toBe(ErrorCode.WORKTREE_STATE_INVALID);
   });
 
+  async function blockingScript(name: string) {
+    const directory = join(fixture.scratch, `${name}-scripts`);
+    await mkdir(directory);
+    const started = join(directory, 'started');
+    const release = join(directory, 'release');
+    const script = join(directory, 'post-checkout');
+    await writeFile(
+      script,
+      `#!/bin/sh\ntouch '${slashPathOf(started)}'\nwhile [ ! -e '${slashPathOf(release)}' ]; do sleep 0.05; done\ncat 2>/dev/null\n`,
+      { mode: 0o755 },
+    );
+    onTestFinished(() => writeFile(release, ''));
+    return {
+      directory,
+      script,
+      untilStarted: () => eventually(() => {
+        expect(existsSync(started)).toBe(true);
+      }),
+    };
+  }
+
+  it('leaves nothing behind when setup is cancelled while git writes the worktree', async () => {
+    const { root, workspaceId } = await project('cancel-create');
+    const hook = await blockingScript('cancel-create');
+    gitOutput(root, 'config', 'core.hooksPath', slashPathOf(hook.directory));
+    const before = await worktreeDirectories();
+
+    const created = await createWorktreeSession(workspaceId);
+    await hook.untilStarted();
+    const cancelled = await post<Session>(`/sessions/${created.id}/worktree:cancel`);
+
+    expect(cancelled.data.worktree?.setup).toMatchObject({
+      status: 'stopped',
+      stopped_step: 'create',
+      steps: [{ kind: 'create', state: 'stopped' }],
+    });
+    expect(cancelled.data.worktree?.path).toBeUndefined();
+    expect(cancelled.data.cwd).toBe(slashPathOf(root));
+    await expectNothingLeft(root, before);
+  });
+
+  it('leaves nothing behind when setup is cancelled while it carries over local changes', async () => {
+    const { root, workspaceId } = await project('cancel-changes');
+    const filter = await blockingScript('cancel-changes');
+    await writeFile(join(root, '.gitattributes'), 'notes.txt filter=slow\n');
+    gitOutput(root, 'add', '.');
+    gitOutput(root, 'commit', '-q', '-m', 'route notes through a filter');
+    gitOutput(root, 'config', 'filter.slow.clean', `sh '${slashPathOf(filter.script)}'`);
+    await writeFile(join(root, 'notes.txt'), 'a longer local rewrite\n');
+    const before = await worktreeDirectories();
+
+    const created = await createWorktreeSession(workspaceId, { include_local_changes: true });
+    await filter.untilStarted();
+    const cancelled = await post<Session>(`/sessions/${created.id}/worktree:cancel`);
+
+    expect(cancelled.data.worktree?.setup).toMatchObject({ status: 'stopped', stopped_step: 'changes' });
+    expect(cancelled.data.worktree?.setup.steps.map((step) => [step.kind, step.state])).toEqual([
+      ['create', 'done'],
+      ['changes', 'stopped'],
+    ]);
+    expect(cancelled.data.worktree?.path).toBeUndefined();
+    expect(cancelled.data.cwd).toBe(slashPathOf(root));
+    await expectNothingLeft(root, before);
+    expect(await readFile(join(root, 'notes.txt'), 'utf-8')).toBe('a longer local rewrite\n');
+  });
+
+  it('keeps the branch when recreating a missing worktree is cancelled', async () => {
+    const { root, workspaceId } = await project('cancel-recreate');
+    const session = await settledWorktree(workspaceId);
+    const { path, branch } = session.worktree as { path: string; branch: string };
+    await rm(path, { recursive: true, force: true });
+    const hook = await blockingScript('cancel-recreate');
+    gitOutput(root, 'config', 'core.hooksPath', slashPathOf(hook.directory));
+
+    expect((await post(`/sessions/${session.id}/worktree:recreate`)).code).toBe(0);
+    await hook.untilStarted();
+    const cancelled = await post<Session>(`/sessions/${session.id}/worktree:cancel`);
+
+    expect(cancelled.data.worktree).toMatchObject({
+      path,
+      branch,
+      missing: true,
+      setup: { status: 'stopped', purpose: 'recreate', stopped_step: 'create' },
+    });
+    expect(existsSync(path)).toBe(false);
+    expect(gitOutput(root, 'branch', '--list', branch)).toContain(branch);
+  });
+
+  it('refuses to retry a stopped setup once its workspace was removed', async () => {
+    const { root, workspaceId } = await project('retry-without-workspace');
+    hangingRemote.addTo(root);
+    const before = await worktreeDirectories();
+    const created = await createWorktreeSession(workspaceId, { use_remote: true });
+    await untilStep(created.id, 'fetch', 'running');
+    await post(`/sessions/${created.id}/worktree:cancel`);
+    expect((await fixture.request('DELETE', `/workspaces/${workspaceId}`)).code).toBe(0);
+
+    const retried = await post(`/sessions/${created.id}/worktree:retry`, { use_remote: false });
+
+    expect(retried).toMatchObject({ code: ErrorCode.WORKSPACE_NOT_FOUND, msg: `workspace ${workspaceId} does not exist` });
+    expect((await stored(created.id))?.setup.status).toBe('stopped');
+    await expectNothingLeft(root, before);
+  });
+
   it('refuses to remove a worktree while its session is still setting it up', async () => {
     const { workspaceId } = await project('remove-during-setup');
 
@@ -1153,6 +1257,25 @@ describe('server-v2 session worktree recovery', () => {
     await eventually(async () => {
       expect((await get<Session>(`/sessions/${created.id}`)).data.worktree?.held_prompt).toBeUndefined();
     });
+  });
+
+  it('lets the user cancel a setup that no running server owns any more', async () => {
+    const { root, workspaceId } = await project('cancel-orphan');
+    const leftoverPath = join(fixture.home, 'worktrees', 'cancel-orphan', 'left-over');
+    gitOutput(root, 'worktree', 'add', '-q', '-b', 'kimi/orphan', leftoverPath);
+    const plain = await post<Session>('/sessions', { workspace_id: workspaceId });
+    await forceRunning(
+      plain.data.id,
+      { purpose: 'create', request: { source_branch: 'main' }, steps: [{ kind: 'create', state: 'running' }], commands_ran: 0, started_at: new Date().toISOString() },
+      { repo_root: root, pending: { path: leftoverPath, branch: 'kimi/orphan' } },
+    );
+
+    const cancelled = await post<Session>(`/sessions/${plain.data.id}/worktree:cancel`);
+
+    expect(cancelled).toMatchObject({ code: 0, data: { worktree: { setup: { status: 'stopped', stopped_step: 'create' } } } });
+    expect(existsSync(leftoverPath)).toBe(false);
+    expect(gitOutput(root, 'branch', '--list', 'kimi/orphan')).toBe('');
+    expect((await stored(plain.data.id))?.pending).toBeUndefined();
   });
 
   it('settles a setup that a previous server process left running', async () => {

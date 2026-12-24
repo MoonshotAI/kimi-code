@@ -1,9 +1,9 @@
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { resolveKimiRegionDetailed } from '@moonshot-ai/kimi-code-account';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { resolveKimiRegionDetailed } from '#/features/serviceRegion/resolve';
 
 import {
   resetUnexpectedErrorHandler,
@@ -669,5 +669,129 @@ describe('CloudAppender', () => {
     } finally {
       resetUnexpectedErrorHandler();
     }
+  });
+
+  it('delivers events after a dropped connection without leaving a copy on disk', async () => {
+    let attempts = 0;
+    const delivered: CapturedRequest[] = [];
+    const appender = new CloudAppender(
+      baseOptions({
+        homeDir,
+        fetchImpl: makeFetch((req) => {
+          attempts += 1;
+          if (attempts === 1) throw new TypeError('fetch failed');
+          delivered.push(req);
+          return okResponse();
+        }),
+      }),
+    );
+
+    appender.track({ event: 'evt', context: {}, properties: {} });
+    await appender.flush();
+
+    expect(attempts).toBe(2);
+    expect(delivered[0]?.body.events.map((event) => event['event'])).toEqual(['kfc_evt']);
+    expect(existsSync(join(homeDir, 'telemetry'))).toBe(false);
+  });
+
+  it('gives up on events the collector refuses instead of sending them again', async () => {
+    const requests: CapturedRequest[] = [];
+    const appender = new CloudAppender(
+      baseOptions({
+        homeDir,
+        fetchImpl: makeFetch((req) => {
+          requests.push(req);
+          return statusResponse(400);
+        }),
+      }),
+    );
+
+    appender.track({ event: 'evt', context: {}, properties: {} });
+    await appender.flush();
+    await appender.flush();
+
+    expect(requests).toHaveLength(1);
+    expect(existsSync(join(homeDir, 'telemetry'))).toBe(false);
+  });
+
+  it('stops waiting for a silent collector after ten seconds and spaces out further attempts', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const startedAt = Date.now();
+    const attempts: number[] = [];
+    let contacted = (): void => {};
+    const firstAttempt = new Promise<void>((resolve) => { contacted = resolve; });
+    const appender = new CloudAppender(
+      baseOptions({
+        homeDir,
+        sleep: undefined,
+        fetchImpl: ((_input, init) => {
+          attempts.push(Date.now() - startedAt);
+          contacted();
+          if (attempts.length === 2) return Promise.resolve(statusResponse(503));
+          if (attempts.length > 2) return Promise.resolve(okResponse());
+          const signal = init!.signal!;
+          return new Promise((_resolve, reject) => {
+            signal.addEventListener('abort', () => reject(signal.reason as Error));
+          });
+        }) as typeof fetch,
+      }),
+    );
+
+    appender.track({ event: 'evt', context: {}, properties: {} });
+    const flushed = appender.flush();
+    await firstAttempt;
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(attempts).toEqual([0]);
+    await vi.advanceTimersByTimeAsync(1 + 1_000 + 4_000);
+    await flushed;
+
+    expect(attempts).toEqual([0, 11_000, 15_000]);
+    expect(existsSync(join(homeDir, 'telemetry'))).toBe(false);
+  });
+
+  it('resends saved events of the last week and removes files it can never send', async () => {
+    const now = Date.now();
+    const hour = 60 * 60 * 1000;
+    const saved = (event: string, properties: Record<string, unknown> = {}) =>
+      `${JSON.stringify({ event_id: event, device_id: 'dev', session_id: null, event, timestamp: 1, properties, context: {}, user_id: 'user_1' })}\n`;
+    const files = {
+      [`failed_${now - hour}_fresh.jsonl`]: saved('turn_started') + '\n' + saved('kfc_turn_ended'),
+      [`failed_${now - 8 * 24 * hour}_old.jsonl`]: saved('too_old'),
+      [`failed_${now - hour}_cut.jsonl`]: saved('half').slice(0, 20),
+      [`failed_${now - hour}_nested.jsonl`]: saved('nested', { value: { secret: 'x' } }),
+      'failed_unknown_date.jsonl': saved('undated'),
+      [`failed_${now - hour}_waiting.jsonl`]: saved('waiting'),
+      'other.jsonl': 'not ours',
+    };
+    mkdirSync(join(homeDir, 'telemetry'));
+    for (const [name, content] of Object.entries(files)) writeFileSync(join(homeDir, 'telemetry', name), content);
+    const sent: unknown[] = [];
+    const appender = new CloudAppender(
+      baseOptions({
+        homeDir,
+        fetchImpl: makeFetch(({ body }) => {
+          const names = body.events.map((event) => event['event']);
+          sent.push([body.user_id, ...names]);
+          return names.includes('kfc_waiting') ? statusResponse(503) : okResponse();
+        }),
+      }),
+    );
+
+    await appender.retryDiskEvents();
+
+    expect(sent).toHaveLength(2);
+    expect(sent).toEqual(
+      expect.arrayContaining([
+        ['user_1', 'kfc_turn_started', 'kfc_turn_ended'],
+        ['user_1', 'kfc_waiting'],
+      ]),
+    );
+    expect(readdirSync(join(homeDir, 'telemetry')).toSorted()).toEqual([
+      `failed_${now - hour}_waiting.jsonl`,
+      'other.jsonl',
+    ]);
   });
 });

@@ -5,8 +5,10 @@ import type { ParsedLine } from "./ansi-line.ts";
 import { backgroundOver, CellAttr, CONTINUATION, cellColor, SPACE } from "./cell-buffer.ts";
 import {
 	type BoxStyle,
+	boxAround,
 	type CanvasHooks,
 	type CharStyle,
+	dropLostFocus,
 	Element,
 	hooksSymbol,
 	hostOf,
@@ -15,6 +17,7 @@ import {
 	NO_CHILDREN,
 	type PaintContext,
 	type Rect,
+	rootOf,
 	type SpanStyle,
 	styleChangedSymbol,
 	type TextBlockStyle,
@@ -28,6 +31,7 @@ interface RunStyle {
 	readonly bg: number;
 	readonly attrs: number;
 	readonly link: string;
+	readonly href: string;
 	readonly userSelect: BoxStyle["userSelect"];
 }
 
@@ -94,7 +98,7 @@ class BlockContent implements CanvasHooks {
 	}
 }
 
-const UNSTYLED: RunStyle = { fg: 0, bg: 0, attrs: 0, link: "", userSelect: undefined };
+const UNSTYLED: RunStyle = { fg: 0, bg: 0, attrs: 0, link: "", href: "", userSelect: undefined };
 
 export const TEXT_ATTRIBUTES: readonly (readonly [keyof TextAttributes, number])[] = [
 	["bold", CellAttr.Bold],
@@ -106,7 +110,7 @@ export const TEXT_ATTRIBUTES: readonly (readonly [keyof TextAttributes, number])
 ];
 
 const TAB = 0x09;
-const TAB_WIDTH = 3;
+export const TAB_WIDTH = 3;
 
 function resolveStyle(
 	outer: RunStyle,
@@ -122,17 +126,19 @@ function resolveStyle(
 	const bg =
 		style.backgroundColor === undefined ? outer.bg : backgroundOver(cellColor(style.backgroundColor), outer.bg);
 	const link = href ? linkOpening(href) : outer.link;
+	const url = href || outer.href;
 	const userSelect = style.userSelect ?? outer.userSelect;
 	if (
 		fg === outer.fg &&
 		bg === outer.bg &&
 		attrs === outer.attrs &&
 		link === outer.link &&
+		url === outer.href &&
 		userSelect === outer.userSelect
 	) {
 		return outer;
 	}
-	return { fg, bg, attrs, link, userSelect };
+	return { fg, bg, attrs, link, href: url, userSelect };
 }
 
 function linkOpening(url: string): string {
@@ -441,6 +447,7 @@ class RowCells implements ParsedLine {
 	bg = new Uint32Array(0);
 	attrs = new Uint8Array(0);
 	readonly links: string[] = [];
+	readonly hrefs: string[] = [];
 	readonly cursorColumn = null;
 
 	reserve(width: number): void {
@@ -451,17 +458,19 @@ class RowCells implements ParsedLine {
 		this.attrs = new Uint8Array(size);
 	}
 
-	set(x: number, char: string, fg: number, bg: number, attrs: number, link: string): void {
+	set(x: number, char: string, fg: number, bg: number, attrs: number, link: string, href: string): void {
 		this.chars[x] = char;
 		this.fg[x] = fg;
 		this.bg[x] = bg;
 		this.attrs[x] = attrs;
 		this.links[x] = link;
+		this.hrefs[x] = href;
 	}
 
 	setGrapheme(x: number, grapheme: string, width: number, style: RunStyle): void {
-		this.set(x, grapheme, style.fg, style.bg, style.attrs, style.link);
-		for (let cell = 1; cell < width; cell++) this.set(x + cell, CONTINUATION, style.fg, style.bg, style.attrs, style.link);
+		const { fg, bg, attrs, link, href } = style;
+		this.set(x, grapheme, fg, bg, attrs, link, href);
+		for (let cell = 1; cell < width; cell++) this.set(x + cell, CONTINUATION, fg, bg, attrs, link, href);
 	}
 }
 
@@ -509,7 +518,7 @@ function paintText(content: BlockContent, layout: TextLayout, context: PaintCont
 			}
 		}
 		row.width = fill === 0 ? x : Math.max(x, context.width);
-		for (let cell = x; cell < row.width; cell++) row.set(cell, SPACE, 0, fill, 0, "");
+		for (let cell = x; cell < row.width; cell++) row.set(cell, SPACE, 0, fill, 0, "", "");
 		context.writeLine(row, 0, y);
 	}
 }
@@ -523,28 +532,27 @@ function paintDecomposed(grapheme: string, x: number, style: RunStyle): void {
 	}
 }
 
-function textBounds(layout: TextLayout, start: number, end: number): Rect | undefined {
+/** One rect for each row the text between two rendered offsets takes, from the text's top left corner. */
+function textRects(layout: TextLayout, start: number, end: number): Rect[] {
 	const { lines } = layout;
-	let left = Number.POSITIVE_INFINITY;
-	let right = 0;
-	let top = -1;
-	let bottom = -1;
+	const rects: Rect[] = [];
 	for (let line = layout.lineIndexAt(start); line < lines.length && lines[line]!.start < end; line++) {
 		const { start: lineStart, end: lineEnd } = lines[line]!;
+		let left = -1;
+		let right = 0;
 		let x = 0;
 		for (let index = layout.graphemeIndexAt(lineStart); layout.graphemeStart(index) < lineEnd; index++) {
 			const offset = layout.graphemeStart(index);
 			const width = layout.graphemeWidth(index);
 			if (offset >= start && offset < end && width > 0) {
-				left = Math.min(left, x);
-				right = Math.max(right, x + width);
-				if (top < 0) top = line;
-				bottom = line;
+				if (left < 0) left = x;
+				right = x + width;
 			}
 			x += width;
 		}
+		if (left >= 0) rects.push({ x: left, y: line, width: right - left, height: 1 });
 	}
-	return top < 0 ? undefined : { x: left, y: top, width: right - left, height: bottom - top + 1 };
+	return rects;
 }
 
 export interface SelectableText {
@@ -654,6 +662,7 @@ export class Span extends Element {
 		if (hidden === this[layoutSymbol].hidden) return;
 		this[layoutSymbol].hidden = hidden;
 		relayoutText(this);
+		if (hidden) dropLostFocus(rootOf(this));
 	}
 
 	/** The spans among the children, in one array that changes as they do; strings are text, which is not an element. */
@@ -687,23 +696,26 @@ export class Span extends Element {
 		repaintText(this);
 	}
 
-	/** The smallest box around the cells the span's text covers, which can take more than one row. */
-	override getBoundingClientRect(): Rect {
-		const empty = { x: 0, y: 0, width: 0, height: 0 };
+	/** One rect for each row the span's text takes, as a browser gives an inline element that wraps. */
+	override getClientRects(): readonly Rect[] {
 		let block: Element | null = this;
 		for (; block instanceof Span; block = block.parent) {
-			if (block.hidden) return empty;
+			if (block.hidden) return [];
 		}
-		if (!(block instanceof TextBlock)) return empty;
-		const blockRect = block.getBoundingClientRect();
-		if (blockRect.width === 0) return empty;
+		if (!(block instanceof TextBlock)) return [];
+		const { x, y, width } = block.getBoundingClientRect();
+		if (width === 0) return [];
 		const content = block[contentSymbol];
-		const bounds = withTemporaryText(() => {
-			const layout = layOut(content, blockRect.width);
+		const rects = withTemporaryText(() => {
+			const layout = layOut(content, width);
 			const { renderedStart, renderedEnd } = this[contentSymbol];
-			return textBounds(layout, renderedStart, renderedEnd);
+			return textRects(layout, renderedStart, renderedEnd);
 		});
-		if (!bounds) return empty;
-		return { ...bounds, x: blockRect.x + bounds.x, y: blockRect.y + bounds.y };
+		return rects.map((rect) => ({ ...rect, x: x + rect.x, y: y + rect.y }));
+	}
+
+	/** The smallest box around getClientRects(); all zeros when there are none. */
+	override getBoundingClientRect(): Rect {
+		return boxAround(this.getClientRects()) ?? { x: 0, y: 0, width: 0, height: 0 };
 	}
 }

@@ -1,6 +1,7 @@
 import { parse as parseToml } from 'smol-toml';
 import { z } from 'zod';
 
+import { withoutByteOrderMark } from '@moonshot-ai/agent-core-v2/_base/text/encoding';
 import '@moonshot-ai/agent-core-v2/app/config/allSections';
 import type { AnyEnvBindings, EnvBinding } from '@moonshot-ai/agent-core-v2/app/config/config';
 import { ConfigRegistry } from '@moonshot-ai/agent-core-v2/app/config/configService';
@@ -41,7 +42,7 @@ export function validateConfigTomlV2(
   let data: Record<string, unknown> = {};
   if (text.trim().length > 0) {
     try {
-      data = parseToml(text) as Record<string, unknown>;
+      data = parseToml(withoutByteOrderMark(text)) as Record<string, unknown>;
     } catch (error) {
       throw new Error(`Invalid TOML in ${filePath}: ${describeTomlSyntaxError(error)}`, {
         cause: error,

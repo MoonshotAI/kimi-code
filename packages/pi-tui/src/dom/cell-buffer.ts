@@ -72,6 +72,9 @@ export function cellColor(color: StyleColor | undefined): number {
 	}
 }
 
+/** A background that leaves the one of the cell it is written into. */
+export const TRANSPARENT = alphaReference(0, 0, 0);
+
 /** The background `color` set inside text with the background `under`, which an opacity then mixes with. */
 export function backgroundOver(color: number, under: number): number {
 	if (color < ALPHA_REFERENCE || under === 0) return color;
@@ -101,6 +104,7 @@ export class CellColors {
 		if (color < ALPHA_REFERENCE) return this.opaque(color);
 		const { color: base, alpha, under } = alphaColors[colorValue(color)]!;
 		const below = under === 0 ? cell : this.background(under, cell);
+		if (alpha === 0) return below;
 		const shown = this.rgb(below, this.terminal.background);
 		return shown === undefined ? below : mixRgb(this.shown(this.opaque(base)), shown, alpha);
 	}
@@ -161,12 +165,13 @@ export function paintBackdrop(buffer: CellBuffer): void {
 	const { background } = colors.terminal;
 	if (background === undefined) return;
 	const foreground = defaultForeground(colors, background);
-	const { fg, bg, links } = buffer;
+	const { fg, bg, links, hrefs } = buffer;
 	for (let cell = 0; cell < fg.length; cell++) {
 		const under = colors.rgb(bg[cell]!, background)!;
 		fg[cell] = mixRgb(shownForeground(buffer, cell, foreground, under), background, BACKDROP_SHOWS);
 		if (colorMode(bg[cell]!) !== ColorMode.Default) bg[cell] = mixRgb(under, background, BACKDROP_SHOWS);
 		links[cell] = "";
+		hrefs[cell] = "";
 	}
 }
 
@@ -280,6 +285,8 @@ export class CellBuffer {
 	readonly bg: Uint32Array;
 	readonly attrs: Uint8Array;
 	readonly links: string[];
+	/** The URL each cell links to, which a click opens also where `links` writes no OSC 8 for it. */
+	readonly hrefs: string[];
 	/** Resolves the theme colors and the colors with an opacity that lines written into the buffer paint. */
 	colors = PLAIN_CELL_COLORS;
 
@@ -292,6 +299,7 @@ export class CellBuffer {
 		this.bg = new Uint32Array(size);
 		this.attrs = new Uint8Array(size);
 		this.links = new Array<string>(size).fill("");
+		this.hrefs = new Array<string>(size).fill("");
 	}
 
 	clear(): void {
@@ -300,12 +308,14 @@ export class CellBuffer {
 		this.bg.fill(0);
 		this.attrs.fill(0);
 		this.links.fill("");
+		this.hrefs.fill("");
 	}
 
 	copyFrom(source: CellBuffer): void {
 		for (let index = 0; index < source.chars.length; index++) {
 			this.chars[index] = source.chars[index]!;
 			this.links[index] = source.links[index]!;
+			this.hrefs[index] = source.hrefs[index]!;
 		}
 		this.fg.set(source.fg);
 		this.bg.set(source.bg);
@@ -325,6 +335,7 @@ export class CellBuffer {
 			const source = column - x;
 			this.chars[cell] = line.chars[source]!;
 			this.links[cell] = line.links[source]!;
+			this.hrefs[cell] = line.hrefs[source]!;
 			let bg = line.bg[source]!;
 			if (bg >= THEME_REFERENCE) bg = colors.background(bg, this.bg[cell]!);
 			const fg = line.fg[source]!;

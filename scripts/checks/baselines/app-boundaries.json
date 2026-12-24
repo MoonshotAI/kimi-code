@@ -1,31 +1,44 @@
 {
-  "facade-fields": {
-    "apps/desktop/src/renderer/client/client/useKimiWebClient.ts": 265
-  },
-  "facade-lines": {
-    "apps/desktop/src/renderer/client/client/useKimiWebClient.ts": 947
-  },
   "store-cross-import": {
     "apps/desktop/src/renderer/client/stores/auth.ts": 1,
     "apps/desktop/src/renderer/client/stores/config.ts": 1,
     "apps/desktop/src/renderer/client/stores/effortSwitch.ts": 1,
     "apps/desktop/src/renderer/client/stores/hosts.ts": 1,
-    "apps/desktop/src/renderer/client/stores/mode.ts": 1,
     "apps/desktop/src/renderer/client/stores/modelSwitchConfirm.ts": 1,
-    "apps/desktop/src/renderer/client/stores/permissions.ts": 1,
     "apps/desktop/src/renderer/client/stores/sessionList.ts": 7,
     "apps/desktop/src/renderer/client/stores/sessionRating.ts": 4
   },
+  "store-direct-api": {
+    "apps/desktop/src/renderer/client/stores/auth.ts": 6,
+    "apps/desktop/src/renderer/client/stores/cliSessionImport.ts": 4,
+    "apps/desktop/src/renderer/client/stores/clientConfigLoader.ts": 1,
+    "apps/desktop/src/renderer/client/stores/config.ts": 3,
+    "apps/desktop/src/renderer/client/stores/hosts.ts": 11,
+    "apps/desktop/src/renderer/client/stores/models.ts": 4,
+    "apps/desktop/src/renderer/client/stores/newSessionEnvironment.ts": 1,
+    "apps/desktop/src/renderer/client/stores/sessionList.ts": 17,
+    "apps/desktop/src/renderer/client/stores/sessionRating.ts": 2,
+    "apps/desktop/src/renderer/client/stores/uiPreferences.ts": 2,
+    "apps/desktop/src/renderer/client/stores/worktrees.ts": 3
+  },
   "view-direct-api": {
-    "apps/desktop/src/renderer/App.vue": 4,
+    "apps/desktop/src/renderer/App.vue": 3,
     "apps/desktop/src/renderer/components/ForcedUpgradeDialog.vue": 1,
-    "apps/desktop/src/renderer/screenshot/ScreenshotOverlay.vue": 1,
     "apps/desktop/src/renderer/features/chat/AuthMedia.vue": 2,
     "apps/desktop/src/renderer/features/chat/MediaLightbox.vue": 4,
-    "apps/desktop/src/renderer/features/composer/Composer.vue": 6
+    "apps/desktop/src/renderer/features/composer/Composer.vue": 1,
+    "apps/desktop/src/renderer/screenshot/ScreenshotOverlay.vue": 1
   },
   "view-direct-ipc": {
-    "apps/desktop/src/renderer/App.vue": 7,
-    "apps/desktop/src/renderer/components/panel/PanelTabs.vue": 2
+    "apps/desktop/src/renderer/App.vue": 23,
+    "apps/desktop/src/renderer/components/DesktopAppToasts.vue": 1,
+    "apps/desktop/src/renderer/components/ServerAuthDialog.vue": 1,
+    "apps/desktop/src/renderer/components/chat/ConversationPane.vue": 1,
+    "apps/desktop/src/renderer/components/dialogs/ScreenshotGuidanceDialog.vue": 1,
+    "apps/desktop/src/renderer/components/panel/PanelTabs.vue": 2,
+    "apps/desktop/src/renderer/components/settings/SettingsDialog.vue": 1,
+    "apps/desktop/src/renderer/components/settings/ShortcutsPanel.vue": 2,
+    "apps/desktop/src/renderer/components/terminal/TerminalView.vue": 1,
+    "apps/desktop/src/renderer/components/window/CustomTitleBar.vue": 1
   }
 }

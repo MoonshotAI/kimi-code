@@ -150,20 +150,17 @@ import { IWorktreeService } from '@moonshot-ai/agent-core-v2/features/worktree/a
 import type { FsSuggestRequest, FsSuggestResponse, FsSuggestStreamEvent } from '@moonshot-ai/agent-core-v2/project/projectFs/fs';
 import { ProjectFsService } from '@moonshot-ai/agent-core-v2/project/projectFs/fsService';
 import { ILogService } from '@moonshot-ai/agent-core-v2/_base/log/log';
-import { IAppendLogStore } from '@moonshot-ai/agent-core-v2/persistence/interface/appendLogStore';
-import { ISessionLockService } from '@moonshot-ai/agent-core-v2/persistence/interface/sessionLock';
+import { ISessionLockService, sessionOccupiedError } from '@moonshot-ai/agent-core-v2/persistence/interface/sessionLock';
 import { ISessionRunGate } from '@moonshot-ai/agent-core-v2/session/sessionActivity/sessionRunGate';
 import { IWireService } from '@moonshot-ai/agent-core-v2/wire/wire';
 import {
   bootstrap,
   DEFAULT_AGENT_PROFILE_NAME,
-  drainLogCloses,
-  drainQueryStoreDisposals,
-  drainSessionIndexMirror,
   ensureKimiHome,
   ensureMainAgent,
   getOrRestoreAgent,
   reloadOnStale,
+  reopenSessionById,
   agentContextOf,
   IAgentChangeNotifierService,
   IAgentConversationUndoService,
@@ -197,13 +194,11 @@ import {
   IHostEnvironment,
   IHostFileSystem,
   IMcpManagementService,
-  IMcpOAuthService,
   ISessionBtwService,
   ISessionContext,
   ISessionWorkdir,
   ISessionExportService,
   ISessionIndex,
-  ISessionIndexMirror,
   ISessionInitService,
   ISessionManager,
   ISessionMcpHandle,
@@ -211,6 +206,7 @@ import {
   ISessionMetadata,
   ISessionSkillCatalog,
   IAgentTodoService,
+  ISessionAdditionalDirs,
   ISessionWorkspaceContext,
   ITelemetryService,
   ISessionActivityView,
@@ -246,6 +242,7 @@ import {
   resolveConfigPath,
   resolveKimiHome,
   resolveLoggingConfig,
+  shutdownApp,
   resolvePrintBackgroundMode,
   summarizeSkill,
   towerEnterFailureMessage,
@@ -261,6 +258,10 @@ import {
   type ProjectInstanceLease,
   type ClientKind,
   IImageLimitsService,
+  ISessionTakeoverService,
+  type SessionTakeoverMode,
+  type SessionTakeoverResult,
+  sessionWarnings,
 } from '@moonshot-ai/agent-core-v2';
 import {
   RPCError,
@@ -637,17 +638,12 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       subscription.dispose();
     }
     await this.klient.close();
-    await this.app.accessor.get(ISessionIndexMirror).drain();
-    await this.app.accessor.get(IMcpOAuthService).shutdown();
-    const remoteEnvironmentProvider = await this.remoteEnvironmentProvider;
-    await remoteEnvironmentProvider?.dispose();
-    const appendLogStore = this.app.accessor.get(IAppendLogStore);
-    this.app.dispose();
-    await this.app.instantiation.disposeAsync();
-    await appendLogStore.drainRetirements();
-    await drainSessionIndexMirror();
-    await drainQueryStoreDisposals();
-    await drainLogCloses();
+    await shutdownApp(this.app, {
+      beforeDispose: async () => {
+        const remoteEnvironmentProvider = await this.remoteEnvironmentProvider;
+        await remoteEnvironmentProvider?.dispose();
+      },
+    });
   }
 
   /**
@@ -1056,6 +1052,8 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
         environmentWorkdir.dispose();
       }
     }
+    const savedDirs = await this.openableSavedDirs(options?.sessionId, workdir);
+    if (savedDirs.length > 0) additionalDirs = [...(additionalDirs ?? []), ...savedDirs];
     const activation = await workdir.trustDisclosure.describeGatedActivation(
       additionalDirs,
       baseDir,
@@ -1069,6 +1067,20 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       warnings: activation.warnings,
       instructionSources: activation.instructionSources,
     };
+  }
+
+  private async openableSavedDirs(
+    sessionId: string | undefined,
+    workdir: LeasedWorkdir['workdir'],
+  ): Promise<readonly string[]> {
+    if (sessionId === undefined) return [];
+    const summary = await this.engineAccessor.get(ISessionIndex).get(sessionId);
+    if ((summary?.environmentId ?? 'local') !== 'local') return [];
+    const dirs = summary?.additionalDirs ?? [];
+    const openable = await Promise.all(
+      dirs.map((dir) => workdir.hostFs.stat(dir).then((entry) => entry.isDirectory, () => false)),
+    );
+    return dirs.filter((_, index) => openable[index]);
   }
 
   /**
@@ -1439,8 +1451,14 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   /** The live session handle, or the error v1 raises for a non-active session. */
   private requireLiveSession(sessionId: string): ISessionScopeHandle {
     const handle = this.liveSession(sessionId);
-    if (handle === undefined) throw SDKRpcClientV2.sessionNotFound(sessionId);
-    return handle;
+    if (handle !== undefined) return handle;
+    const takeoverService = this.engineAccessor.get(ISessionTakeoverService);
+    if (takeoverService.wasTakenOverLocally(sessionId)) {
+      const { holder } = takeoverService.sessionAccess(sessionId);
+      const occupied = sessionOccupiedError(sessionId, holder);
+      throw new KimiError(ErrorCodes.SESSION_OCCUPIED, occupied.message, { details: occupied.details });
+    }
+    throw SDKRpcClientV2.sessionNotFound(sessionId);
   }
 
   /**
@@ -1510,6 +1528,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       archived: meta.archived,
       metadata: meta.custom as JsonObject | undefined,
       additionalDirs: workspace.additionalDirs,
+      sessionAdditionalDirs: handle.accessor.get(ISessionAdditionalDirs).dirs,
       lastTurnReason: liveOutcome,
     };
   }
@@ -1824,10 +1843,11 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       environmentCwd: input.environmentCwd,
       mainAgentBinding:
         (input.environmentId !== undefined && input.environmentId !== 'local') ||
+        input.agentProfile !== undefined ||
         input.model !== undefined ||
         input.thinking !== undefined
           ? {
-              profile: DEFAULT_AGENT_PROFILE_NAME,
+              profile: input.agentProfile ?? DEFAULT_AGENT_PROFILE_NAME,
               model: input.model,
               thinking: input.thinking,
             }
@@ -2086,7 +2106,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       await main?.accessor.get(IAgentPluginService).refreshSessionStart();
       await main
         ?.accessor.get(IAgentChangeNotifierService)
-        .notifyAllChanges({ previousSubagentNames: reloadGuard?.previousSubagentNames });
+        .notifyAllChanges();
       this.wireSession(handle);
       return this.resumedSessionSummary(handle);
     });
@@ -2145,37 +2165,35 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   }
 
   /**
-   * Through the `IWorkspaceDirs` of the view the session runs in — the
-   * workspace-level add-dir surface: `persist: true` (default) appends to the
-   * workspace entry in the registry, `persist: false` joins the view's shared
-   * in-memory set. A local session pinned at its own directory (a worktree or
-   * subdirectory) has a view of its own; every other session uses the
-   * `Program`'s root view. The set is shared by every session of that view
-   * (a v1 `persist: false` dir was session-scoped and written into session
-   * metadata to survive a resume; the v2 view keeps it until its last
-   * reference is released). Returns the same
-   * `{additionalDirs, projectRoot, configPath, persisted}` shape as v1.
+   * `persist: false` adds the directory to this session only and stores it in
+   * the session's metadata, so a resume loads it again. `persist: true` (default)
+   * appends it to the project's registry entry, which every session of the
+   * project reads; a session whose own working directory (a worktree or a
+   * subdirectory) does not read that entry also keeps the directory itself.
+   * The registry holds local paths, so a remote session registers through the
+   * project's root view.
    */
   override async addAdditionalDir(input: AddAdditionalDirInput): Promise<AddAdditionalDirResult> {
     const handle = this.requireLiveSession(input.id);
-    const workspaceId = handle.accessor.get(ISessionContext).workspaceId;
-    const { environmentId, cwd } = handle.accessor.get(ISessionWorkdir);
-    const lease = await this.engineAccessor
-      .get(IProjectInstanceManager)
-      .acquire({ workspaceId });
-    try {
-      if (environmentId !== 'local' || cwd === undefined) {
-        return await lease.instance.program.dirs.addDir({ path: input.path, persist: input.persist });
-      }
-      const workdir = await lease.instance.program.acquireWorkdir(environmentId, cwd, false);
+    const sessionDirs = handle.accessor.get(ISessionAdditionalDirs);
+    const persist = input.persist ?? true;
+    if (persist && handle.accessor.get(ISessionWorkdir).environmentId !== 'local') {
+      const lease = await this.engineAccessor
+        .get(IProjectInstanceManager)
+        .acquire({ workspaceId: handle.accessor.get(ISessionContext).workspaceId });
       try {
-        return await workdir.dirs.addDir({ path: input.path, persist: input.persist });
+        const { additionalDirs, persisted } = await lease.instance.program.dirs.addDir({ path: input.path });
+        return {
+          additionalDirs: [...new Set([...additionalDirs, ...sessionDirs.dirs])],
+          persisted,
+          sessionAdditionalDirs: sessionDirs.dirs,
+        };
       } finally {
-        workdir.dispose();
+        lease.dispose();
       }
-    } finally {
-      lease.dispose();
     }
+    const added = await sessionDirs.add({ path: input.path, persist });
+    return { ...added, sessionAdditionalDirs: sessionDirs.dirs };
   }
 
   /**
@@ -2327,6 +2345,8 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
         });
       }
       return result;
+    } catch (error) {
+      throw isError2(error) && isKimiErrorCode(error.code) ? restateEngineError(error) : error;
     } finally {
       lease.release();
     }
@@ -2566,8 +2586,31 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     );
   }
 
-  override async takeOverSessionLock(input: SessionIdRpcInput): Promise<void> {
-    this.engineAccessor.get(ISessionLockService).takeover(input.sessionId);
+  override async takeOverSessionLock(
+    input: SessionIdRpcInput & { mode?: SessionTakeoverMode },
+  ): Promise<SessionTakeoverResult> {
+    const { sessionId, mode } = input;
+    let result: SessionTakeoverResult | undefined;
+    try {
+      result = await this.engineAccessor.get(ISessionTakeoverService).takeover(sessionId, { mode });
+      return result;
+    } finally {
+      await this.reopenAfterTakeover(sessionId, result?.status === 'accepted');
+    }
+  }
+
+  /** A takeover closes the read-only session it started from, and the host keeps using it by its id. */
+  private async reopenAfterTakeover(sessionId: string, refresh: boolean): Promise<void> {
+    if (this.liveSession(sessionId) !== undefined) return;
+    if (!refresh && this.engineAccessor.get(ISessionTakeoverService).wasTakenOverLocally(sessionId)) return;
+    try {
+      const handle = await reopenSessionById(this.engineAccessor, sessionId);
+      if (handle === undefined) return;
+      this.wireSession(handle);
+      if (refresh) await this.notifyStaleReload(sessionId, await this.resumedSessionSummary(handle));
+    } catch (error) {
+      throw restateEngineError(error);
+    }
   }
 
   /**
@@ -2795,15 +2838,15 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * recomputed through the engine's own `prepareSystemPromptContext` when the
    * cache is empty — v1 recomputes on demand whenever no warning is cached,
    * so an AGENTS.md that outgrows the budget mid-session surfaces on both
-   * engines. The single warning shape (`agents-md-oversized`, severity
+   * engines. The `agents-md-oversized` shape (severity
    * `warning`) mirrors v1's assembly.
    */
   override async getSessionWarnings(input: SessionIdRpcInput) {
     const agent = await this.agentScope(input.sessionId, 'inspect');
     const loop = agent.accessor.get(IAgentLoopService);
+    const session = this.requireLiveSession(input.sessionId);
     let warning = loop.getAgentsMdWarning();
     if (warning === undefined) {
-      const session = this.requireLiveSession(input.sessionId);
       const prepared = await prepareSystemPromptContext(
         {
           fs: this.engineAccessor.get(IHostFileSystem),
@@ -2815,16 +2858,11 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       );
       warning = prepared.agentsMdWarning;
     }
-    return [
-      ...(warning === undefined
-        ? []
-        : [{ code: 'agents-md-oversized', message: warning, severity: 'warning' as const }]),
-      ...loop.getManagedFallbackWarnings().map((message) => ({
-        code: 'managed-policy-fallback',
-        message,
-        severity: 'warning' as const,
-      })),
-    ];
+    return sessionWarnings({
+      agentsMd: warning,
+      missingDirs: session.accessor.get(ISessionAdditionalDirs).missingWarning,
+      managedFallbacks: loop.getManagedFallbackWarnings(),
+    });
   }
 
   /**

@@ -16,7 +16,7 @@ export const GrepInputSchema = z.object({
     .string()
     .optional()
     .describe(
-      "Optional glob filter for which files to search, e.g. `*.ts`. Matched against each file's full absolute path, so a path-anchored pattern like `src/**/*.ts` silently matches nothing — use a basename pattern (`*.ts`), or anchor with `**/` (`**/src/**/*.ts`). To scope the search to a directory, use `path` instead.",
+      "Optional glob filter for which files to search. `*.ts` matches at any depth; a pattern with a slash, such as `src/**/*.ts`, is relative to `path` (or to the current working directory when `path` is omitted). Start with `!` to exclude files.",
     ),
   type: z
     .string()
@@ -87,7 +87,7 @@ export const GrepInputSchema = z.object({
     .boolean()
     .optional()
     .describe(
-      'Also search files excluded by ignore files such as `.gitignore`, `.ignore`, and `.rgignore` (for example `node_modules` or build outputs). Sensitive files (such as `.env`) remain filtered out for safety. VCS metadata directories (`.git` and similar) are always skipped, even when this is true. Defaults to false.',
+      'Also search files excluded by ignore files such as `.gitignore`, `.ignore`, and `.rgignore` (for example `node_modules` or build outputs). Not needed for an ignored folder that `path` or the start of `glob` names. Sensitive files (such as `.env`) remain filtered out for safety. VCS metadata directories (`.git` and similar) are always skipped, even when this is true. Defaults to false.',
     ),
 });
 

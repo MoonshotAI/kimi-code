@@ -25,6 +25,22 @@ export interface SessionLockHeldEvent {
   readonly sessionId: string;
 }
 
+export type PublicSessionLockHolder = Pick<
+  SessionLockHolder,
+  'pid' | 'hostname' | 'startedAt' | 'clientIdentity' | 'clientDisplayName'
+>;
+
+export interface SessionLockHandoff {
+  readonly targetPid: number;
+  readonly targetStartedAt?: number;
+  readonly targetLiveness?: string;
+  readonly hostname?: string;
+  readonly requestId: string;
+  readonly expiresAt: number;
+}
+
+export const SESSION_LOCK_HANDOFF_SUFFIX = '.handoff';
+
 export interface ISessionLockService {
   readonly _serviceBrand: undefined;
 
@@ -35,18 +51,31 @@ export interface ISessionLockService {
   release(sessionId: string): void;
   lease(sessionId: string): SessionLockLease;
   held(sessionId: string): boolean;
-  takeover(sessionId: string): void;
+  peekHolder(sessionId: string): SessionLockHolder | undefined;
+  releaseForHandoff(sessionId: string): boolean;
+  releaseAll(): void;
 }
 
 export const ISessionLockService: ServiceIdentifier<ISessionLockService> =
   createDecorator<ISessionLockService>('sessionLockService');
 
-export function sessionOccupiedError(sessionId: string, holder?: SessionLockHolder): Error2 {
+export function toPublicSessionLockHolder(holder: PublicSessionLockHolder | undefined): PublicSessionLockHolder | undefined {
+  if (holder === undefined) return undefined;
+  return {
+    pid: holder.pid,
+    hostname: holder.hostname,
+    startedAt: holder.startedAt,
+    clientIdentity: holder.clientIdentity,
+    ...(holder.clientDisplayName === undefined ? {} : { clientDisplayName: holder.clientDisplayName }),
+  };
+}
+
+export function sessionOccupiedError(sessionId: string, holder?: PublicSessionLockHolder): Error2 {
   const message = holder?.clientDisplayName
     ? `This session is in use by another ${holder.clientDisplayName} instance. Stop the session in that instance or exit it, then try again.`
     : 'This session is in use by another Kimi Code process. Stop the session in that process or exit it, then try again.';
   return new Error2(SessionErrors.codes.SESSION_OCCUPIED, message, {
-    details: { sessionId, holder },
+    details: { sessionId, holder: toPublicSessionLockHolder(holder) },
   });
 }
 
@@ -65,8 +94,8 @@ export abstract class SessionLockHolds extends Disposable implements ISessionLoc
 
   protected abstract publish(sessionId: string, required?: boolean): string;
   protected isCurrent?(sessionId: string, token: string): boolean;
+  protected isTokenOnDisk?(sessionId: string, token: string): boolean;
   protected abstract unpublish(sessionId: string, token: string): void;
-  protected abstract evict(sessionId: string): void;
 
   hold(sessionId: string, options?: { required?: boolean }): void {
     this.stateFor(sessionId, options?.required === true).held = true;
@@ -98,7 +127,7 @@ export abstract class SessionLockHolds extends Disposable implements ISessionLoc
       release: () => {
         if (released) return;
         released = true;
-        state.leases -= 1;
+        state.leases = Math.max(0, state.leases - 1);
         this.unpublishIfUnused(sessionId, state);
       },
     };
@@ -108,9 +137,20 @@ export abstract class SessionLockHolds extends Disposable implements ISessionLoc
     return this.currentState(sessionId) !== undefined;
   }
 
-  takeover(sessionId: string): void {
-    if (this.currentState(sessionId) !== undefined) return;
-    this.evict(sessionId);
+  peekHolder(_sessionId: string): SessionLockHolder | undefined {
+    return undefined;
+  }
+
+  releaseForHandoff(sessionId: string): boolean {
+    const state = this.heldSessions.get(sessionId);
+    const token = state?.token;
+    if (state !== undefined) {
+      state.held = false;
+      state.leases = 0;
+      this.heldSessions.delete(sessionId);
+      this.unpublish(sessionId, state.token);
+    }
+    return !(token !== undefined && this.isTokenOnDisk?.(sessionId, token) === true);
   }
 
   override dispose(): void {
@@ -122,7 +162,7 @@ export abstract class SessionLockHolds extends Disposable implements ISessionLoc
     return this.heldSessions.size > 0;
   }
 
-  protected releaseAll(): void {
+  releaseAll(): void {
     const held = [...this.heldSessions];
     this.heldSessions.clear();
     for (const [sessionId, state] of held) this.unpublish(sessionId, state.token);

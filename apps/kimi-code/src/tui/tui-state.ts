@@ -7,7 +7,7 @@ import {
   VStack,
   type TUI,
 } from '@moonshot-ai/pi-tui';
-import { setLegacyUserSelect } from '@moonshot-ai/pi-tui/dom';
+import { DOM_ELEMENT, setLegacyUserSelect } from '@moonshot-ai/pi-tui/dom';
 
 import { TranscriptContainer } from '#/tui/components/messages/transcript-container';
 import { TranscriptView } from '#/tui/components/messages/transcript-view';
@@ -21,8 +21,11 @@ import { BtwPanelComponent } from './components/panes/btw-panel';
 import { QueuePaneComponent } from './components/panes/queue-pane';
 import type { SessionRow, SessionsScope } from './components/dialogs/session-picker';
 import { CompletionMenu } from './components/editor/completion-menu';
+import { Composer } from './components/editor/composer';
 import { CustomEditor } from './components/editor/custom-editor';
 import { ImagePreview } from './components/editor/image-preview';
+import { PromptHistory } from './components/editor/prompt-history';
+import { replacePromptInput, type PromptInput } from './components/editor/prompt-input';
 import { DEFAULT_MARKDOWN_CONFIG, DEFAULT_TUI_CONFIG, resolveWheelScrollLines } from './config';
 import { CHROME_GUTTER, DOCK_QUEUE_ROWS, DOCK_UPDATES_ROWS } from './constant/rendering';
 import type { TasksBrowserState } from './controllers/tasks-browser';
@@ -74,6 +77,7 @@ export class TuiLayoutShell {
   private disposeLayoutEffect: (() => void) | undefined;
   private completionMenu: CompletionMenu | undefined;
   private imagePreview: ImagePreview | undefined;
+  private stopMessageJumps: (() => void) | undefined;
 
   constructor(footer: FooterComponent, dockSlots: readonly DockSlotContainer[] = []) {
     this.footerWrap = new UserSelectGutter(CHROME_GUTTER, CHROME_GUTTER, 'none');
@@ -88,8 +92,10 @@ export class TuiLayoutShell {
     this.completionMenu = undefined;
     this.imagePreview?.dispose();
     this.imagePreview = undefined;
+    this.stopMessageJumps?.();
+    this.stopMessageJumps = undefined;
 
-    const slotted = editorSlotComponent(state);
+    const slotted = this.swapEditor(state, editorSlotComponent(state));
     const fullscreen = isViewportTUI(state.ui);
     setMarkdownAltScreenActive(fullscreen);
     state.footer.setRunningFullscreen(fullscreen);
@@ -139,16 +145,17 @@ export class TuiLayoutShell {
       }
       ui.clear();
       ui.setLayoutRoot(root);
-      if (ui instanceof TuiDomScreen) {
-        this.completionMenu = new CompletionMenu(ui, state.editor, state.editorContainer);
-        this.imagePreview = new ImagePreview(ui, state.editor, state.editorContainer, state.imageStore);
+      if (ui instanceof TuiDomScreen && state.editor instanceof Composer) {
+        this.completionMenu = new CompletionMenu(ui, state.editor, state.editor[DOM_ELEMENT]());
+        this.imagePreview = new ImagePreview(ui, state.editor, state.imageStore);
       }
+      if (ui instanceof TuiDomScreen) this.stopMessageJumps = fullscreenView.listenForMessageJumps(ui);
       this.disposeLayoutEffect = ui.addLayoutEffect(() => {
         if (ui.getLayoutRoot() !== root) return;
         if (ui instanceof TuiDomScreen) ui.document.theme = documentTheme(currentTheme.palette);
         state.transcriptContainer.syncAfterLayout();
         const stickyChanged = fullscreenView.updateStickyMessage();
-        const dockOverflowChanged = consumeDockOverflowChange(state);
+        const dockOverflowChanged = consumeDockOverflowChange(state, this.footerWrap);
         if (stickyChanged || dockOverflowChanged) ui.requestRender();
       });
       return;
@@ -171,6 +178,15 @@ export class TuiLayoutShell {
     if (this.footerMounted) {
       state.ui.addChild(this.footerWrap);
     }
+  }
+
+  private swapEditor(state: TUIState, slotted: Component | undefined): Component | undefined {
+    const previous = state.editor;
+    const onDomScreen = state.ui instanceof TuiDomScreen;
+    if (onDomScreen === previous instanceof Composer) return slotted;
+    state.editor = createPromptInput(state);
+    replacePromptInput(previous, state.editor);
+    return slotted === previous ? state.editor : slotted;
   }
 
   mountFooter(state: TUIState): void {
@@ -211,7 +227,8 @@ export interface TUIState {
   dockContainer: VStack | undefined;
   editorSlot: VStack | undefined;
   footer: FooterComponent;
-  editor: CustomEditor;
+  editor: PromptInput;
+  readonly promptHistory: PromptHistory;
   readonly imageStore: ImageAttachmentStore;
   theme: Theme;
   appState: AppState;
@@ -279,9 +296,9 @@ export function createTUIState(options: KimiTUIOptions): TUIState {
   setLegacyUserSelect(btwPanelContainer, 'contain');
   const surveyContainer = new UserSelectGutter(CHROME_GUTTER, CHROME_GUTTER, 'none');
   const editorContainer = new UserSelectGutter(CHROME_GUTTER, CHROME_GUTTER, 'contain');
-  const editor = new CustomEditor(ui, {
-    disablePasteBurst: initialAppState.disablePasteBurst ?? DEFAULT_TUI_CONFIG.disablePasteBurst,
-  });
+  const imageStore = new ImageAttachmentStore();
+  const promptHistory = new PromptHistory();
+  const editor = createPromptInput({ ui, promptHistory, imageStore, appState: initialAppState });
   const footer = new FooterComponent(
     { ...initialAppState },
     () => {
@@ -313,7 +330,8 @@ export function createTUIState(options: KimiTUIOptions): TUIState {
     dockContainer: undefined,
     editorSlot: undefined,
     editor,
-    imageStore: new ImageAttachmentStore(),
+    promptHistory,
+    imageStore,
     footer,
     theme,
     appState: { ...initialAppState },
@@ -338,6 +356,18 @@ export function createTUIState(options: KimiTUIOptions): TUIState {
   };
   layoutShell.mount(state);
   return state;
+}
+
+function createPromptInput({
+  ui,
+  promptHistory: history,
+  imageStore: attachments,
+  appState,
+}: Pick<TUIState, 'ui' | 'promptHistory' | 'imageStore' | 'appState'>): PromptInput {
+  const disablePasteBurst = appState.disablePasteBurst ?? DEFAULT_TUI_CONFIG.disablePasteBurst;
+  return ui instanceof TuiDomScreen
+    ? new Composer(ui, { disablePasteBurst, history, attachments })
+    : new CustomEditor(ui, { disablePasteBurst, history });
 }
 
 export function mountFooter(state: TUIState): void {
@@ -390,11 +420,32 @@ export function isBlockingPromptPending(state: Pick<TUIState, 'livePane' | 'acti
 function consumeDockOverflowChange(
   state: Pick<
     TUIState,
-    'notifyPanel' | 'queuePane' | 'btwPanelContainer' | 'surveyContainer' | 'editorContainer' | 'editorSlot'
+    | 'activityContainer'
+    | 'activitySpinner'
+    | 'notifyPanel'
+    | 'queuePane'
+    | 'btwPanelContainer'
+    | 'surveyContainer'
+    | 'editorContainer'
+    | 'editorSlot'
+    | 'footer'
   >,
+  footerWrap: Container,
 ): boolean {
   let changed = state.notifyPanel.consumeOverflowChange();
   if (state.queuePane.consumeOverflowChange()) changed = true;
+  if (state.footer.consumeLayoutChange()) changed = true;
+  for (const child of footerWrap.children) {
+    if (child !== state.footer && consumesLayoutChange(child) && child.consumeLayoutChange()) {
+      changed = true;
+    }
+  }
+  for (const child of state.activityContainer.children) {
+    if (consumesLayoutChange(child) && child.consumeLayoutChange()) changed = true;
+  }
+  if (state.activitySpinner !== null && state.activitySpinner.instance.consumeLayoutChange()) {
+    changed = true;
+  }
   for (const child of state.btwPanelContainer.children) {
     if (child instanceof BtwPanelComponent && child.consumeOverflowChange()) changed = true;
   }

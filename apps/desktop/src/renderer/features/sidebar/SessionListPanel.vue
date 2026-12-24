@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, onUpdated, ref, watch } from 'vue';
+import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import '../lib/anchored-menu.css';
 import type { PinnedEntry, WorkspaceView } from '../../core/client/types';
@@ -24,9 +25,9 @@ import {
   type WorkspaceSortMode,
 } from '../../core/lib';
 import { useSidebarTabs, useAppearance } from '../../core/composables';
-import { SESSIONS_EXPAND_BATCH, useKimiWebClient } from '../../client/client';
-import { usePinnedOrdering, useSessionViews, useWorkspaceViews } from '../../client/composables';
-import { cliSessionImportStore, hostsStore, sessionViewsStore, sessionsStore, workspacesStore } from '../../client/stores';
+import { SESSIONS_EXPAND_BATCH } from '../../client/client';
+import { usePinnedOrdering, useSessionViews, useWorkspaceNavigation, useWorkspaceViews, useSidebarSessionLists, useFlatSessions, useSessionActions, useSessionToasts, useSessionAdmin, useWorkspaceBoot } from '../../client/composables';
+import { cliSessionImportStore, hostsStore, sessionViewsStore, sessionsStore, workspacesStore, sessionListStore } from '../../client/stores';
 import WorkspaceIcon from '../WorkspaceIcon.vue';
 import { track } from '../../client/contracts';
 import { Icon, IconButton, Menu, MenuItem, Tooltip, useOverlayScrollbar } from '../../ui';
@@ -70,11 +71,34 @@ const emit = defineEmits<{
   openWorkspaceDirectory: [path: string];
   'update:statusTab': [tab: 'open' | 'done' | 'workspaces'];
 }>();
-
-const client = useKimiWebClient();
+const { initialized } = useWorkspaceBoot();
+const {
+  flatSessionsLoadingMore: flatLoadingMore,
+  doneSessionsLoadingMore: doneLoadingMore,
+} = storeToRefs(sessionListStore());
+const {
+  sidebarFlatSessions: flatSessions,
+  sidebarFlatSessionsHasMore: flatHasMore,
+  doneSessions,
+  doneSessionsHasMore: doneHasMore,
+  ensureSidebarFlatSessions,
+  loadMoreSidebarFlatSessions,
+  loadMoreDoneSessions,
+} = useSidebarSessionLists();
+const { loadMoreSessions, ensureDoneSessions, renameSession } = sessionListStore();
+const { ensureFlatSessions } = useFlatSessions();
+const { forkSession, reloadSession } = useSessionActions();
+const {
+  archiveSessionWithToast,
+  deleteSessionWithToast,
+  restoreSessionWithToast,
+  exportSessionWithToast,
+} = useSessionToasts();
+const { openSessionAdmin: openAdmin } = useSessionAdmin();
 const sessionViews = sessionViewsStore();
 const workspaces = workspacesStore();
 const sessionStore = sessionsStore();
+const { openWorkspace } = useWorkspaceNavigation();
 
 const {
   workspaceGroups: allGroups,
@@ -106,25 +130,6 @@ const unreadBySession = computed(() => sessionViews.unreadBySession);
 const { activeWorkspaceId } = useWorkspaceViews();
 const workspaceSortMode = computed(() => workspaces.workspaceSortMode);
 const activeId = computed(() => sessionStore.activeSessionId ?? '');
-const flatSessions = computed(() => {
-  if (client.sidebarFlatSessions) return client.sidebarFlatSessions.value;
-  const pinned = new Set(workspaces.pinnedWorkspaceIds);
-  return client.flatSessions.value.filter((session) => !pinned.has(session.workspaceId ?? ''));
-});
-const flatHasMore = computed(() =>
-  client.sidebarFlatSessionsHasMore
-    ? client.sidebarFlatSessionsHasMore.value
-    : client.flatSessionsHasMore.value,
-);
-const flatLoadingMore = client.flatSessionsLoadingMore;
-function loadMoreSidebarFlat(): void {
-  if (client.loadMoreSidebarFlatSessions) client.loadMoreSidebarFlatSessions();
-  else void client.loadMoreFlatSessions();
-}
-const doneSessions = client.doneSessions;
-const doneHasMore = client.doneSessionsHasMore;
-const doneLoadingMore = client.doneSessionsLoadingMore;
-const initialized = client.initialized;
 
 const {
   workspace: hoverWorkspace,
@@ -281,7 +286,7 @@ function onExpand(id: string): void {
   limits.set(id, next);
   visibleLimits.value = limits;
   if (group.sessions.length < next && group.hasMore) {
-    void client.loadMoreSessions(id);
+    void loadMoreSessions(id);
   }
 }
 
@@ -301,7 +306,7 @@ const {
 
 const { onDragOver: onGroupDragOver, onDrop: onGroupDrop } = useWorkspaceReorder({
   getOrder: () => allGroups.value.map((g) => g.workspace.id),
-  onReorder: (next) => void client.reorderWorkspaces(next),
+  onReorder: (next) => void workspaces.reorderWorkspaces(next),
   enabled: () =>
     workspaceSortMode.value === 'manual' &&
     !pinnedWorkspaceIdsSet.value.has(workspaceDragId.value ?? ''),
@@ -463,12 +468,12 @@ watch(
   () => initialized.value,
   (ready) => {
     if (!ready) return;
-    if (props.statusTab === 'open' && listMode.value === 'flat' && client.ensureSidebarFlatSessions) {
-      void client.ensureSidebarFlatSessions();
+    if (props.statusTab === 'open' && listMode.value === 'flat') {
+      void ensureSidebarFlatSessions();
     } else {
-      void client.ensureFlatSessions();
+      void ensureFlatSessions();
     }
-    void client.ensureDoneSessions();
+    void ensureDoneSessions();
   },
   { immediate: true },
 );
@@ -481,11 +486,7 @@ watch(
   ],
   ([ready, flatActive]) => {
     if (!ready || !flatActive) return;
-    if (client.ensureSidebarFlatSessions) {
-      void client.ensureSidebarFlatSessions();
-    } else {
-      void client.ensureFlatSessions();
-    }
+    void ensureSidebarFlatSessions();
   },
 );
 
@@ -507,12 +508,12 @@ function chooseListMode(mode: SidebarViewMode): void {
 }
 
 function chooseSortMode(mode: WorkspaceSortMode): void {
-  client.setWorkspaceSortMode(mode);
+  workspaces.setWorkspaceSortMode(mode);
   closeViewMenu();
 }
 
 function openSessionAdmin(): void {
-  client.openSessionAdmin();
+  openAdmin();
   closeViewMenu();
 }
 
@@ -572,7 +573,7 @@ function onPinWorkspace(workspace: WorkspaceView): void {
 
 function onReloadSession(id: string): void {
   track('session_menu_action', { action: 'reload' });
-  void client.reloadSession(id);
+  void reloadSession(id);
 }
 
 function onDropPin(id: string, target?: PinnedInsertTarget): void {
@@ -650,7 +651,7 @@ function locateWorkspace(workspaceId: string): void {
     setSessionsCollapsed(false);
   }
   if (isCollapsed(workspaceId)) toggleCollapse(workspaceId);
-  client.openWorkspace(workspaceId);
+  openWorkspace(workspaceId);
   void nextTick(() => {
     const root = pinned ? (pinnedListRef.value?.$el as HTMLElement | null) : sessionsEl.value;
     const target = [...(root?.querySelectorAll<HTMLElement>('[data-ws-id]') ?? [])].find(
@@ -718,13 +719,13 @@ const openGroupListeners = {
   onToggleWsMenu: toggleWsMenu,
   onCreateInWorkspace: (id: string) => emit('createInWorkspace', id),
   onSelectSession,
-  onRenameSession: (id: string, title: string) => void client.renameSession(id, title),
+  onRenameSession: (id: string, title: string) => void renameSession(id, title),
   onGenerateSessionTitle: (id: string, done: (title: string | null) => void) => emit('generateTitle', id, done),
-  onArchiveSession: (id: string) => void client.archiveSessionWithToast(id),
-  onDeleteSession: (id: string) => void client.deleteSessionWithToast(id),
-  onForkSession: (id: string) => void client.forkSession(id),
+  onArchiveSession: (id: string) => void archiveSessionWithToast(id),
+  onDeleteSession: (id: string) => void deleteSessionWithToast(id),
+  onForkSession: (id: string) => void forkSession(id),
   onReloadSession,
-  onExportSession: (id: string) => void client.exportSessionWithToast(id),
+  onExportSession: (id: string) => void exportSessionWithToast(id),
   onPinSession,
   onDropPinnedSession,
   onExpand,
@@ -732,6 +733,16 @@ const openGroupListeners = {
   onConfirmRename: confirmRenameWorkspace,
   onCancelRename: cancelRenameWorkspace,
   onUpdateRenameValue: updateRenameValue,
+};
+
+const doneSessionListeners = {
+  onSelect: onSelectSession,
+  onRename: (id: string, title: string) => void renameSession(id, title),
+  onGenerateTitle: (id: string, done: (title: string | null) => void) => emit('generateTitle', id, done),
+  onRestore: (id: string) => void restoreSessionWithToast(id),
+  onDelete: (id: string) => void deleteSessionWithToast(id),
+  onFork: (id: string) => void forkSession(id),
+  onExport: (id: string) => void exportSessionWithToast(id),
 };
 
 defineExpose({
@@ -765,12 +776,12 @@ defineExpose({
         :flash-session-id="flashSessionId"
         :flash-workspace-id="flashWsId"
         @select-session="onSelectSession"
-        @rename-session="(id, title) => void client.renameSession(id, title)"
+        @rename-session="(id, title) => void renameSession(id, title)"
         @generate-session-title="(id, done) => emit('generateTitle', id, done)"
-        @archive-session="(id) => void client.archiveSessionWithToast(id)"
-        @delete-session="(id) => void client.deleteSessionWithToast(id)"
-        @fork-session="(id) => void client.forkSession(id)"
-        @export-session="(id) => void client.exportSessionWithToast(id)"
+        @archive-session="(id) => void archiveSessionWithToast(id)"
+        @delete-session="(id) => void deleteSessionWithToast(id)"
+        @fork-session="(id) => void forkSession(id)"
+        @export-session="(id) => void exportSessionWithToast(id)"
         @pin-session="onPinSession"
         @reload-session="onReloadSession"
         @drop-pin="onDropPin"
@@ -891,13 +902,13 @@ defineExpose({
             @dragstart="startSessionRowDrag"
             @rename-state-change="renamingFlatId = $event ? s.id : null"
             @select="onSelectSession"
-            @rename="(id, title) => void client.renameSession(id, title)"
+            @rename="(id, title) => void renameSession(id, title)"
             @generate-title="(id, done) => emit('generateTitle', id, done)"
-            @archive="(id) => void client.archiveSessionWithToast(id)"
-            @delete="(id) => void client.deleteSessionWithToast(id)"
-            @fork="(id) => void client.forkSession(id)"
+            @archive="(id) => void archiveSessionWithToast(id)"
+            @delete="(id) => void deleteSessionWithToast(id)"
+            @fork="(id) => void forkSession(id)"
             @reload="onReloadSession"
-            @export="(id) => void client.exportSessionWithToast(id)"
+            @export="(id) => void exportSessionWithToast(id)"
             @pin="onPinSession"
           />
           <div
@@ -910,7 +921,7 @@ defineExpose({
             <button
               class="show-more"
               :disabled="flatLoadingMore"
-              @click.stop="loadMoreSidebarFlat()"
+              @click.stop="loadMoreSidebarFlatSessions()"
             >
               <span class="show-more-label">{{
                 flatLoadingMore ? t('sidebar.loadingMore') : t('sidebar.loadMore')
@@ -974,13 +985,7 @@ defineExpose({
             :question-count="pendingBySession[s.id]?.questions ?? 0"
             :unread="unreadBySession[s.id] ?? false"
             state-tag="done"
-            @select="onSelectSession"
-            @rename="(id, title) => void client.renameSession(id, title)"
-            @generate-title="(id, done) => emit('generateTitle', id, done)"
-            @restore="(id) => void client.restoreSessionWithToast(id)"
-            @delete="(id) => void client.deleteSessionWithToast(id)"
-            @fork="(id) => void client.forkSession(id)"
-            @export="(id) => void client.exportSessionWithToast(id)"
+            v-bind="doneSessionListeners"
           />
         </template>
         <template v-else>
@@ -1023,13 +1028,7 @@ defineExpose({
                 :question-count="pendingBySession[s.id]?.questions ?? 0"
                 :unread="unreadBySession[s.id] ?? false"
                 state-tag="done"
-                @select="onSelectSession"
-                @rename="(id, title) => void client.renameSession(id, title)"
-                @generate-title="(id, done) => emit('generateTitle', id, done)"
-                @restore="(id) => void client.restoreSessionWithToast(id)"
-                @delete="(id) => void client.deleteSessionWithToast(id)"
-                @fork="(id) => void client.forkSession(id)"
-                @export="(id) => void client.exportSessionWithToast(id)"
+                v-bind="doneSessionListeners"
               />
             </div>
           </div>
@@ -1041,7 +1040,7 @@ defineExpose({
           <button
             class="show-more"
             :disabled="doneLoadingMore"
-            @click.stop="void client.loadMoreDoneSessions()"
+            @click.stop="void loadMoreDoneSessions()"
           >
             <span class="show-more-label">{{
               doneLoadingMore ? t('sidebar.loadingMore') : t('sidebar.loadMore')
@@ -1086,15 +1085,17 @@ defineExpose({
       @edit="(ws) => emit('editWorkspace', ws)"
       @remove="deleteWs"
     />
-    <WorkspaceHoverCard
-      v-if="hoverWorkspace"
-      :workspace="hoverWorkspace"
-      :style="hoverCardStyle"
-      :can-open="props.canOpenWorkspaceDirectory"
-      @open-directory="(path) => emit('openWorkspaceDirectory', path)"
-      @mouseenter="cancelWorkspaceHoverClose"
-      @mouseleave="scheduleWorkspaceHoverClose"
-    />
+    <Teleport to="body">
+      <WorkspaceHoverCard
+        v-if="hoverWorkspace"
+        :workspace="hoverWorkspace"
+        :style="hoverCardStyle"
+        :can-open="props.canOpenWorkspaceDirectory"
+        @open-directory="(path) => emit('openWorkspaceDirectory', path)"
+        @mouseenter="cancelWorkspaceHoverClose"
+        @mouseleave="scheduleWorkspaceHoverClose"
+      />
+    </Teleport>
     <Transition name="ui-menu-pop">
       <Menu
         v-if="viewMenuOpen"

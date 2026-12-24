@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 
 import { bashPathOf, createGitWorktree, removeDirectory, slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -55,10 +55,14 @@ interface ListWire {
 describe('server-v2 /api/v1/workspaces', () => {
   let server: RunningServer | undefined;
   let home: string | undefined;
+  let userHome: string;
   let base: string;
 
   beforeAll(async () => {
     home = await mkdtemp(join(tmpdir(), 'kimi-server-v2-workspaces-'));
+    userHome = await mkdtemp(join(tmpdir(), 'kimi-server-v2-user-home-'));
+    vi.stubEnv('HOME', userHome);
+    vi.stubEnv('USERPROFILE', userHome);
     server = await startServer({
       hostIdentity: TEST_HOST_IDENTITY,
       host: '127.0.0.1',
@@ -78,6 +82,7 @@ describe('server-v2 /api/v1/workspaces', () => {
     if (home !== undefined) {
       await removeDirectory(home);
       home = undefined;
+      await removeDirectory(userHome);
     }
   });
 
@@ -301,6 +306,21 @@ describe('server-v2 /api/v1/workspaces', () => {
     expect(ws?.additional_dirs).toEqual([slashPathOf(extraA), slashPathOf(extraB)]);
   });
 
+  it('expands additional_dirs written from the home directory', async () => {
+    await mkdir(join(userHome, 'shared'));
+
+    const created = await postJson<WorkspaceWire>('/api/v1/workspaces', {
+      root: home as string,
+      additional_dirs: [`~${sep}shared`, '~'],
+    });
+
+    expect(created.body.code).toBe(0);
+    expect(created.body.data.additional_dirs).toEqual([
+      slashPathOf(join(userHome, 'shared')),
+      slashPathOf(userHome),
+    ]);
+  });
+
   it('rejects invalid additional_dirs on create (40409 / 40006)', async () => {
     const root = home as string;
     const missing = await postJson<null>('/api/v1/workspaces', {
@@ -459,6 +479,30 @@ describe('server-v2 /api/v1/workspaces', () => {
       { path: root },
     );
     expect(unknown.body.code).toBe(40410);
+  });
+
+  it('refuses a file wherever a workspace needs a folder and leaves the workspace as it was', async () => {
+    const root = join(home as string, 'folders-only');
+    const promoted = join(root, 'promoted');
+    const file = join(root, 'notes.txt');
+    await mkdir(promoted, { recursive: true });
+    await writeFile(file, 'x');
+
+    const created = await postJson<null>('/api/v1/workspaces', { root: file });
+    expect(created.body).toMatchObject({ code: 40409, msg: `root ${file} is not a directory` });
+
+    const { id } = (await postJson<WorkspaceWire>('/api/v1/workspaces', { root, additional_dirs: [promoted] })).body.data;
+    const widened = await patchJson<null>(`/api/v1/workspaces/${id}`, { additional_dirs: [file] });
+    expect(widened.body).toMatchObject({ code: 40409, msg: `path ${file} is not a directory` });
+
+    await rm(promoted, { recursive: true, force: true });
+    await writeFile(promoted, 'now a file');
+    const primary = await postJson<null>(`/api/v1/workspaces/${id}/primary`, { path: promoted });
+    expect(primary.body).toMatchObject({ code: 40409, msg: `path ${promoted} is not a directory` });
+
+    const listed = (await getJson<ListWire>('/api/v1/workspaces')).body.data.items;
+    expect(listed.find((item) => item.id === id)).toMatchObject({ root: slashPathOf(root), additional_dirs: [slashPathOf(promoted)] });
+    expect(listed.map((item) => item.root)).not.toContain(slashPathOf(file));
   });
 
   it('create ignores the primary local.toml additional_dir and leaves the file untouched', async () => {

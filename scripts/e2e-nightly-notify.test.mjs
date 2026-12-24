@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { spawnSync } from 'node:child_process';
 
-import { ARTIFACT_JOB, COVERAGE_JOB, failureCard, githubClient, jobReport, notify, readResults, send, signature, triageUser, UNIT_JOBS, unknownOutcomeCard } from './e2e-nightly-notify.mjs';
-import { SELF_TESTS_LEFT_OUT } from './main-history.mjs';
+import { parse } from 'yaml';
+
+import { ARTIFACT_JOB, COVERAGE_JOB, daytimeFailureCard, failureCard, githubClient, jobReport, notify, notifyDaytime, readResults, send, signature, triageUser, UNIT_JOBS, unknownOutcomeCard } from './e2e-nightly-notify.mjs';
+import { isNightlyRun, recentRuns, SELF_TESTS_LEFT_OUT } from './main-history.mjs';
 import { unknownNight } from './nightly-history.mjs';
 
 const run = {
@@ -67,6 +70,12 @@ await test('lists finished jobs that did not pass with the step they stopped in,
     ],
     skipped: 1,
   });
+});
+
+await test('does not count the jobs that never run at night as left unrun', () => {
+  const { jobs } = parse(readFileSync(new URL('../.github/workflows/e2e.yml', import.meta.url), 'utf8'));
+  assert.equal(jobReport([jobs.windows, jobs['pr-summary']].map(({ name }) => job(name, 'skipped'))).skipped, 0);
+  assert.equal(jobReport([job(jobs['windows-nightly'].name, 'skipped')]).skipped, 1);
 });
 
 await test('sends nothing when every job passed and no case failed', () => {
@@ -623,7 +632,7 @@ await test('finds, for each failed job, the newest earlier run on main it passed
   const window = { workflow: 427, currentRunId: 42, createdBefore: '2026-11-26T20:07:29Z' };
   assert.deepEqual(asked, [
     ['runs', { ...window, event: 'push', status: 'success', most: 10 }],
-    ['runs', { ...window, event: 'schedule', most: 14 }],
+    ['runs', { ...window, event: 'schedule', most: 14, match: isNightlyRun }],
     ['jobs', 45, 1],
     ['jobs', 41, 1],
     ['jobs', 39, 1],
@@ -733,12 +742,12 @@ await test('reads the recent runs and the commits since a base through the same 
     calls.push(url);
     const body = url.includes('/compare/')
       ? { status: 'ahead', total_commits: 1, commits: [{ sha: 'c1', author: { login: 'octocat' }, commit: { message: 'fix: one (#1)\n\nbody' } }] }
-      : { workflow_runs: [{ id: 41, run_attempt: 2, status: 'completed', event: 'schedule', head_sha: 'aaa', html_url: 'run-41', created_at: '2026-11-25T20:07:00Z' }] };
+      : { workflow_runs: [{ id: 41, run_attempt: 2, status: 'completed', conclusion: 'success', event: 'schedule', head_sha: 'aaa', html_url: 'run-41', created_at: '2026-11-25T20:07:00Z' }] };
     return new Response(JSON.stringify(body), { status: 200 });
   };
   const github = githubClient({ token: 'YOUR_TOKEN', repo: 'example/repo', apiUrl: 'https://api.example.test', fetchImpl });
   assert.deepEqual(await github.recentRuns({ workflow: 427, event: 'schedule', currentRunId: 42, createdBefore: '2026-11-26T20:07:29Z', most: 14 }), [
-    { id: 41, attempt: 2, sha: 'aaa', url: 'run-41', event: 'schedule', createdAt: '2026-11-25T20:07:00Z', completed: true },
+    { id: 41, attempt: 2, sha: 'aaa', url: 'run-41', event: 'schedule', createdAt: '2026-11-25T20:07:00Z', completed: true, conclusion: 'success' },
   ]);
   assert.deepEqual(await github.commitsBetween('aaa', 'bbb'), { status: 'ahead', total: 1, commits: [{ sha: 'c1', subject: 'fix: one (#1)', author: 'octocat' }] });
   assert.deepEqual(calls, [
@@ -929,4 +938,154 @@ await test('lists the performance job and the limits it crossed in a part of the
     '**上次通过以来的提交**',
     'Performance (optional)：最近 14 次每晚运行和 10 次全绿的合并后运行里都没有通过的记录，列不出候选提交',
   ]);
+});
+
+await test('daytime failure card lists only failed Linux jobs and cases, names the commit, and skips green runs', () => {
+  const jobs = [
+    job('Decide whether E2E runs', 'success'),
+    job('Build (optional)', 'success'),
+    job('TUI (optional)', 'failure', [['Run the TUI projects', 'failure']]),
+    job('ACP (optional)', 'timed_out'),
+    job('Desktop (optional, 1/2)', 'success'),
+    job('Web (optional, 1/2)', 'cancelled'),
+    job('Windows tui (optional)', 'skipped'),
+    job('macOS desktop (optional, 1/3)', 'failure'),
+    job('Windows unit tests / shard 1/6', 'skipped'),
+    job('Engine random sequences', 'skipped'),
+    job('Performance (optional)', 'skipped'),
+    job('Repeat cases three times (optional, web)', 'skipped'),
+    job('Release artifacts (Linux) / checks', 'skipped'),
+    notifyJob,
+  ];
+  const rs = [
+    results('linux', null, [failure('tui', 'stops a command', 'timedOut', 'timeout after 30s'), failure('web', 'opens a file')]),
+    results('win32', null, [failure('tui', 'windows only failure')]),
+  ];
+  const card = daytimeFailureCard({ run, jobs, results: rs });
+  assert.equal(card.header.template, 'red');
+  assert.match(card.header.title.content, /^白天定时 E2E 没通过 · /);
+  const body = JSON.stringify(card);
+  assert.match(body, /main@d5263af02 · 白天定时 E2E/);
+  assert.match(body, /TUI \(optional\)/);
+  assert.match(body, /ACP \(optional\)/);
+  assert.match(body, /stops a command/);
+  assert.match(body, /opens a file/);
+  assert.ok(body.includes(run.html_url));
+  for (const noise of ['Windows', 'macOS', 'Engine random', 'Performance', 'Repeat cases', 'Release artifacts', 'windows only failure', '记分卡', '每晚', '上次通过以来']) {
+    assert.ok(!body.includes(noise), `unexpected ${noise} in daytime card`);
+  }
+
+  const greenJobsOnly = [
+    job('Build (optional)', 'success'),
+    job('TUI (optional)', 'success'),
+    job('Web (optional, 1/2)', 'success'),
+    job('Windows tui (optional)', 'skipped'),
+    job('macOS tui (optional)', 'skipped'),
+    job('Engine random sequences', 'skipped'),
+    notifyJob,
+  ];
+  assert.equal(daytimeFailureCard({ run, jobs: greenJobsOnly, results: [results('linux', null, [])] }), undefined);
+});
+
+await test('notifyDaytime posts to Feishu only when a Linux job or case failed and never touches the nightly scorecard writer', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'e2e-daytime-notify-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const reportDir = join(dir, 'e2e-results-tui');
+  mkdirSync(reportDir);
+  writeFileSync(join(reportDir, 'e2e-results.json'), JSON.stringify({ ...results('linux', null, []), cases: [], shard: null }));
+  const writeJobSet = conclusions => [
+    { name: 'Build (optional)', status: 'completed', conclusion: conclusions.build ?? 'success', steps: [] },
+    { name: 'TUI (optional)', status: 'completed', conclusion: conclusions.tui ?? 'success', steps: [{ name: 'Run the TUI projects', conclusion: conclusions.tui === 'failure' ? 'failure' : 'success' }] },
+    { name: 'Windows tui (optional)', status: 'completed', conclusion: 'skipped', steps: [] },
+    { name: 'macOS tui (optional)', status: 'completed', conclusion: 'skipped', steps: [] },
+    notifyJob,
+  ];
+  let jobSet = writeJobSet({});
+  const posted = [];
+  const github = { run: async () => run, jobs: async () => jobSet };
+  assert.equal(await notifyDaytime({ runId: '42', resultsDir: dir, github, post: async card => posted.push(card) }), 'passed');
+  assert.equal(posted.length, 0);
+
+  writeFileSync(join(reportDir, 'e2e-results.json'), JSON.stringify({ ...results('linux', null, [failure('tui', 'replies once')]), shard: null }));
+  assert.equal(await notifyDaytime({ runId: '42', resultsDir: dir, github, post: async card => posted.push(card) }), 'posted');
+  assert.match(JSON.stringify(posted[0]), /replies once/);
+
+  jobSet = writeJobSet({ tui: 'failure' });
+  assert.equal(await notifyDaytime({ runId: '42', resultsDir: dir, github, post: async card => posted.push(card) }), 'posted');
+  assert.equal(posted.length, 2);
+
+  const emptyDir = join(dir, 'empty');
+  jobSet = writeJobSet({ build: 'failure', tui: 'skipped' });
+  assert.equal(await notifyDaytime({ runId: '42', resultsDir: emptyDir, resultsDownloadFailed: true, github, post: async card => posted.push(card) }), 'posted');
+  assert.match(JSON.stringify(posted.at(-1)), /Build \(optional\)/);
+});
+
+await test('nightly failure candidates read the 04:07 nightly runs only and never use a daytime run as the last passing night', async () => {
+  const dayRun = { id: 99, run_attempt: 1, status: 'completed', conclusion: 'success', event: 'schedule', head_sha: 'daysha99999999999999999999999999999999999', html_url: 'https://github.com/example/repo/actions/runs/99', created_at: '2026-11-26T10:35:30Z' };
+  const night1 = { ...dayRun, id: 41, html_url: 'https://github.com/example/repo/actions/runs/41', created_at: '2026-11-25T20:07:30Z', head_sha: 'n1'.padEnd(40, 'a') };
+  const night2 = { ...dayRun, id: 39, html_url: 'https://github.com/example/repo/actions/runs/39', created_at: '2026-11-24T20:07:30Z', head_sha: 'n2'.padEnd(40, 'b') };
+  const jobsCalled = [];
+  const get = async path => {
+    if (path.includes('event=schedule')) return { workflow_runs: [dayRun, night1, night2] };
+    if (path.includes('event=push')) return { workflow_runs: [] };
+    throw new Error(`unexpected path ${path}`);
+  };
+  const github = {
+    run: async () => ({ ...run, run_attempt: 1 }),
+    jobs: async (runId) => {
+      jobsCalled.push(String(runId));
+      if (Number(runId) === 42) return [job('TUI (optional)', 'failure'), notifyJob];
+      if (Number(runId) === 41) return [job('TUI (optional)', 'failure')];
+      if (Number(runId) === 39) return [job('TUI (optional)', 'success')];
+      return [job('TUI (optional)', 'success')];
+    },
+    recentRuns: options => recentRuns({ get, repo: 'example/repo', ...options }),
+    commitsBetween: async (base, head) => ({ status: 'ahead', total: 2, commits: [{ sha: head, subject: 'fix: change (#99)', author: { login: 'octocat' } }] }),
+  };
+  const posted = [];
+  await notify({ runId: '42', resultsDir: join(tmpdir(), 'e2e-nightly-missing-daytime-check'), github, post: async card => posted.push(card) });
+  assert.ok(!jobsCalled.includes('99'), 'daytime run must not be inspected as a nightly candidate');
+  assert.ok(jobsCalled.includes('41') && jobsCalled.includes('39'));
+  assert.match(JSON.stringify(posted[0]), new RegExp(`runs/39`));
+  assert.ok(!JSON.stringify(posted[0]).includes('runs/99'));
+});
+
+await test('the CLI --daytime mode prints or sends only the daytime card and never writes nightly record or scorecard files', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'e2e-daytime-cli-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const stub = join(dir, 'fetch-stub.mjs');
+  writeFileSync(stub, [
+    'globalThis.fetch = async url => {',
+    '  const u = String(url);',
+    '  const body = u.endsWith("/actions/runs/42") ? JSON.parse(process.env.RUN_JSON) : { jobs: JSON.parse(process.env.JOBS_JSON) };',
+    '  return { ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body) };',
+    '};',
+    '',
+  ].join('\n'));
+  const recordOut = join(dir, 'nightly-record.json');
+  const scorecardOut = join(dir, 'nightly-scorecard.json');
+  const script = new URL('./e2e-nightly-notify.mjs', import.meta.url).pathname;
+  const runCli = jobsList => spawnSync(process.execPath, ['--import', stub, script, '--daytime', '--dry-run', '--results-dir', join(dir, 'results'), '--run-id', '42', '--record-out', recordOut, '--scorecard-out', scorecardOut], {
+    env: { PATH: process.env.PATH, GITHUB_REPOSITORY: 'example/repo', GH_TOKEN: 'test-token', RUN_JSON: JSON.stringify({ ...run, run_attempt: 1 }), JOBS_JSON: JSON.stringify(jobsList) },
+    encoding: 'utf8',
+  });
+
+  const red = runCli([job('Build (optional)', 'success'), job('Web (optional, 1/2)', 'failure'), job('Windows web (optional, 1/4)', 'skipped'), notifyJob]);
+  assert.equal(red.status, 0, red.stderr);
+  assert.match(red.stdout, /白天定时 E2E 没通过/);
+  assert.match(red.stdout, /Web \(optional, 1\/2\)/);
+  assert.equal(existsSync(recordOut), false);
+  assert.equal(existsSync(scorecardOut), false);
+
+  const green = runCli([job('Build (optional)', 'success'), job('Web (optional, 1/2)', 'success'), job('Windows web (optional, 1/4)', 'skipped'), notifyJob]);
+  assert.equal(green.status, 0, green.stderr);
+  assert.match(green.stdout, /nothing was sent to Feishu/);
+  assert.doesNotMatch(green.stdout, /白天定时 E2E 没通过/);
+
+  const refused = spawnSync(process.execPath, [script, '--daytime', '--results-dir', join(dir, 'results'), '--run-id', '42'], {
+    env: { PATH: process.env.PATH, GITHUB_REPOSITORY: 'example/repo', GH_TOKEN: 'test-token', FEISHU_E2E_SECRET: 's' },
+    encoding: 'utf8',
+  });
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /FEISHU_E2E_WEBHOOK/);
 });

@@ -11,14 +11,16 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-import Fastify from 'fastify';
-import { FileTokenStorage, KIMI_CODE_PROVIDER_NAME, KIMI_REGION_MARKER_FILENAME } from '@moonshot-ai/kimi-code-account';
+import Fastify, { type FastifyInstance } from 'fastify';
+import { FileTokenStorage, KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-account';
+import { KIMI_REGION_MARKER_FILENAME } from '@moonshot-ai/agent-core-v2/features/serviceRegion/resolve';
 import { IConfigService, IOAuthService, hostIdSchema, hostsSectionSchema } from '@moonshot-ai/agent-core-v2';
 import { describe, expect, it, vi } from 'vitest';
 import WebSocketClient, { WebSocketServer, type WebSocket as NodeWebSocket } from 'ws';
 
 import { HOST_API_LEVEL, HOST_PROTOCOL_VERSION } from '../src/services/hosts/hostProtocol';
 import { matchHostProxyPath, proxyHostWebSocket, registerHostProxyRoutes, upstreamHeaders } from '../src/services/hosts/hostProxy';
+import { sshMultiplexArgs } from '../src/services/hosts/sshOptions';
 import { HostBridgeManager } from '../src/services/hosts/hostBridgeManager';
 import { hostWireSchema } from '../src/services/hosts/hostsConfig';
 import { HostRequestError, type HostHttpRequest, type HostHttpResponse, type HostSession } from '../src/services/hosts/hostSession';
@@ -192,7 +194,7 @@ describe('ssh bootstrap', () => {
     expect(remoteBinCommand(undefined)).toBe(`"$HOME"/'.kimi-code/bin/kimi'`);
     expect(remoteBinCommand('kimi')).toBe('kimi');
     expect(remoteBinCommand('/opt/my kimi')).toBe(`'/opt/my kimi'`);
-    expect(remoteKimiCommand('kimi', 'server ensure-daemon')).toBe('kimi --version; kimi server ensure-daemon');
+    expect(remoteKimiCommand('kimi', 'server ensure-daemon')).toBe('kimi server ensure-daemon');
   });
 
   it('finds the marker line among shell startup noise', () => {
@@ -241,10 +243,12 @@ describe('ssh bootstrap', () => {
 
   it('reports an older kimi without the probe as outdated with its version', () =>
     withFakeSsh(`
-console.log('motd line');
-console.log('0.40.0');
-console.error("error: unknown option '--probe'");
-process.exitCode = 1;
+const commands = process.argv[process.argv.length - 1].split('; ');
+for (const cmd of commands) {
+  if (cmd.endsWith('--version')) console.log('0.40.0');
+  else console.error("error: unknown option '--probe'");
+}
+if (process.exitCode === undefined) process.exitCode = 1;
 `, async (ssh) => {
       const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
       const error = await bridge.probe().catch((error: unknown) => error);
@@ -253,6 +257,70 @@ process.exitCode = 1;
       expect((error as HostConnectError).remoteVersion).toBe('0.40.0');
     }),
   );
+
+  it('runs ensure-daemon and probe without a separate --version command', () =>
+    withFakeSsh(
+      (dir) => `
+import { appendFileSync } from 'node:fs';
+appendFileSync(${JSON.stringify(join(dir, 'cmds'))}, process.argv[process.argv.length - 1] + '\\n');
+process.stdout.write('__KIMI_ENSURE_DAEMON__' + JSON.stringify({ protocol: ${String(HOST_PROTOCOL_VERSION)}, api_level: ${String(HOST_API_LEVEL)}, version: '1.2.3' }) + '\\n');
+if (!process.argv.some((arg) => arg.includes('--probe'))) process.stdin.resume();
+`,
+      async (ssh, dir) => {
+        const bridge = new SshKapBridge({ host: 'dev', remoteBin: 'kimi-test' }, { sshProgram: ssh });
+        try {
+          await bridge.probe();
+          await bridge.connect();
+          const cmds = readFileSync(join(dir, 'cmds'), 'utf8').trim().split('\n');
+          expect(cmds).toEqual(['kimi-test server ensure-daemon --probe', 'kimi-test server ensure-daemon']);
+        } finally {
+          bridge.dispose();
+        }
+      },
+    ),
+  );
+
+  it('passes multiplexing options to ssh probes on POSIX hosts and omits them on Windows', () =>
+    withFakeSsh('process.exitCode = 1;', async (ssh) => {
+      const posixBridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh, platform: 'darwin' });
+      try {
+        await posixBridge.probe().catch(() => {});
+      } finally {
+        posixBridge.dispose();
+      }
+      const posixArgs = fakeSshChildren.get(ssh)!.at(-1)!.child.spawnargs.slice(2);
+      expect(posixArgs).toContain('ControlMaster=auto');
+      expect(posixArgs).toContain('ControlPersist=60');
+      expect(posixArgs.some((arg) => arg.startsWith(`ControlPath=${join(tmpdir(), 'kimi-ssh-mux-')}`) && arg.endsWith('/cm-%C'))).toBe(true);
+
+      const winBridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh, platform: 'win32' });
+      try {
+        await winBridge.probe().catch(() => {});
+      } finally {
+        winBridge.dispose();
+      }
+      const winArgs = fakeSshChildren.get(ssh)!.at(-1)!.child.spawnargs.slice(2);
+      expect(winArgs.some((arg) => arg.includes('ControlMaster') || arg.includes('ControlPath'))).toBe(false);
+    }),
+  );
+
+  it('keeps multiplex ControlPath short enough for OpenSSH socket limits under long TMPDIR', () => {
+    vi.stubEnv('TMPDIR', '/var/folders/ym/5rgmxr0d60lgw4409pzqs39m0000gn/T/');
+    try {
+      for (const platform of ['darwin', 'linux'] as const) {
+        const args = sshMultiplexArgs({ platform });
+        const controlPath = args.find((arg) => arg.startsWith('ControlPath='))?.slice('ControlPath='.length);
+        expect(controlPath).toBeDefined();
+        const expandedBytes = Buffer.byteLength(controlPath!.replace('%C', '0'.repeat(40)), 'utf8');
+        const sunPathBytes = platform === 'darwin' ? 104 : 108;
+        expect(expandedBytes + 17).toBeLessThan(sunPathBytes);
+      }
+      const shortTmpArgs = sshMultiplexArgs({ platform: 'darwin', directory: '/tmp' });
+      expect(shortTmpArgs).toContain('ControlPath=/tmp/cm-%C');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 
   it.each([
     ['ssh: Could not resolve hostname dev: Name or service not known', 255, 'host_not_found'],
@@ -311,6 +379,50 @@ if (process.argv.some((arg) => arg.includes('--probe'))) process.stdout.write('x
       }
     }),
   );
+
+  it.each(['\n', ''])('names the version of a host that is too old to connect to when its answer ends with %j', (ending) =>
+    withFakeSsh(
+      `process.stdout.write(${JSON.stringify(`__KIMI_ENSURE_DAEMON__${JSON.stringify({ protocol: HOST_PROTOCOL_VERSION - 1, api_level: HOST_API_LEVEL, version: '0.39.0' })}${ending}`)});`,
+      async (ssh) => {
+        const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
+        try {
+          await expect(bridge.connect()).rejects.toMatchObject({ failure: 'executor_outdated', remoteVersion: '0.39.0' });
+          expect(bridge).toMatchObject({ status: 'disconnected', failure: 'executor_outdated', remoteVersion: '0.39.0' });
+          expect(bridge.session).toBeUndefined();
+        } finally {
+          bridge.dispose();
+        }
+      },
+    ),
+  );
+
+  it('says that the connection timed out when the host accepts it and then stays silent', () =>
+    withFakeSsh('setInterval(() => {}, 2 ** 30);', async (ssh) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: ssh });
+      try {
+        const answers = [bridge.connect(), bridge.probe()].map((attempt) => attempt.catch((error: unknown) => error));
+        await vi.advanceTimersByTimeAsync(60_000);
+        for (const answer of await Promise.all(answers)) {
+          expect(answer).toMatchObject({ failure: 'connect_timeout', message: 'ssh timed out' });
+        }
+      } finally {
+        bridge.dispose();
+        vi.useRealTimers();
+      }
+    }),
+  );
+
+  it('names the ssh program that could not be started', async () => {
+    const bridge = new SshKapBridge({ host: 'dev' }, { sshProgram: '/missing/ssh' });
+    try {
+      const failure = { failure: 'unknown', message: 'spawn /missing/ssh ENOENT' };
+      await expect(bridge.probe()).rejects.toMatchObject(failure);
+      await expect(bridge.connect()).rejects.toMatchObject(failure);
+    } finally {
+      bridge.dispose();
+    }
+  });
 
   it('kills a bootstrap ssh when disposed before it finishes', () =>
     withFakeSsh(
@@ -863,6 +975,26 @@ describe('host HTTP session', () => {
     await expect(pending).rejects.toMatchObject({ failure: 'unavailable' });
   });
 
+  it('sends nothing to the host for a request that is already cancelled, too large or made after the connection ended', async () => {
+    const written: string[] = [];
+    const session = new StdioHostSession(new Duplex({
+      read() {},
+      write(chunk, _encoding, callback) {
+        written.push(String(chunk));
+        callback();
+      },
+    }));
+    const request = { method: 'POST', path: '/upload', headers: {} };
+    await expect(session.request({ ...request, signal: AbortSignal.abort() })).rejects.toMatchObject({ failure: 'cancelled' });
+    await expect(session.request({ ...request, body: Buffer.alloc(HOST_RPC_MAX_BODY_BYTES + 1) })).rejects.toMatchObject({
+      failure: 'body_too_large',
+      message: `HTTP body exceeds the ${String(HOST_RPC_MAX_BODY_BYTES)} byte host proxy limit`,
+    });
+    session.close();
+    await expect(session.request(request)).rejects.toMatchObject({ failure: 'unavailable', message: 'host session is closed' });
+    expect(written).toEqual([]);
+  });
+
   it('rejects concurrent in-flight requests without uncaught EPIPE when ssh exits mid-write', () =>
     withFakeSsh(
       `
@@ -1324,6 +1456,14 @@ interface ManagedHostPair {
   readonly paths: string[];
 }
 
+const HAS_UNIX_SOCKETS = process.platform !== 'win32';
+
+function streamTo(app: FastifyInstance): Duplex {
+  const [caller, stream] = duplexPair();
+  attachRpcStream(stream, { app, wssV1: new WebSocketServer({ noServer: true }) });
+  return caller;
+}
+
 async function withManagedHostPair(
   fetchImpl: (input: unknown, init?: RequestInit) => Promise<Response>,
   run: (pair: ManagedHostPair) => Promise<void>,
@@ -1336,9 +1476,9 @@ async function withManagedHostPair(
   const local = await startServer({ hostIdentity: TEST_HOST_IDENTITY, host: '127.0.0.1', port: 0, homeDir: localHome, logLevel: 'silent', env });
   const remote = await startServer({
     hostIdentity: TEST_HOST_IDENTITY, host: '127.0.0.1', port: 0, homeDir: remoteHome, logLevel: 'silent',
-    socketPath: join(remoteHome, 'daemon.sock'), managedBy: 'ensure-daemon', env,
+    ...(HAS_UNIX_SOCKETS ? { socketPath: join(remoteHome, 'daemon.sock') } : { disableAuth: true }), managedBy: 'ensure-daemon', env,
   });
-  const client = createConnection(join(remoteHome, 'daemon.sock'));
+  const client = HAS_UNIX_SOCKETS ? createConnection(join(remoteHome, 'daemon.sock')) : streamTo(remote.app);
   const pending = new Map<string, (response: HostHttpResponse) => void>();
   createInterface({ input: client, crlfDelay: Infinity }).on('line', (line) => {
     const frame = JSON.parse(line) as { id?: string; status?: number; headers?: OutgoingHttpHeaders; body?: string };
@@ -1374,7 +1514,7 @@ async function withManagedHostPair(
 }
 
 describe('host account', () => {
-  it.skipIf(process.platform === 'win32')('lets a managed host sign in and renew with its own Kimi login', async () => {
+  it('lets a managed host sign in and renew with its own Kimi login', async () => {
     const now = Math.floor(Date.now() / 1000);
     const account = createKimiServices({
       accessToken: 'remote-access',
@@ -1438,7 +1578,7 @@ describe('host account', () => {
 });
 
 describe('host model providers', () => {
-  it.skipIf(process.platform === 'win32')('copies portable providers with their models and replaces same-name ones whole', async () => {
+  it('copies portable providers with their models and replaces same-name ones whole', async () => {
     await withManagedHostPair(
       async () => new Response(null, { status: 404 }),
       async ({ local, remote }) => {
@@ -1504,6 +1644,34 @@ function rpcClient(connection: string | Duplex) {
         expect(frames.length).toBeGreaterThan(0);
       });
       return frames.shift()!;
+    },
+  };
+}
+
+type RpcTransport = 'stream' | 'unix domain socket';
+const RPC_TRANSPORTS: readonly RpcTransport[] = HAS_UNIX_SOCKETS ? ['stream', 'unix domain socket'] : ['stream'];
+
+async function connectRpc(transport: RpcTransport, app: FastifyInstance) {
+  if (transport === 'stream') {
+    const client = rpcClient(streamTo(app));
+    return {
+      client,
+      close: async () => {
+        client.socket.destroy();
+        await app.close();
+      },
+    };
+  }
+  const dir = mkdtempSync(join(tmpdir(), 'kimi-rpc-'));
+  const rpcServer = await startUnixRpcServer(join(dir, 'daemon.sock'), { app, wssV1: new WebSocketServer({ noServer: true }) });
+  const client = rpcClient(join(dir, 'daemon.sock'));
+  return {
+    client,
+    close: async () => {
+      client.socket.destroy();
+      await rpcServer.close();
+      await app.close();
+      rmSync(dir, { recursive: true, force: true });
     },
   };
 }
@@ -1644,8 +1812,7 @@ describe('stdio rpc transport', () => {
     }
   });
 
-  it.skipIf(process.platform === 'win32')('drops a cancelled response and keeps serving later requests', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'kimi-rpc-cancel-'));
+  it.each(RPC_TRANSPORTS)('drops a cancelled response and keeps serving later requests over a %s', async (transport) => {
     const app = Fastify();
     let started!: () => void;
     const requestStarted = new Promise<void>((resolve) => { started = resolve; });
@@ -1655,11 +1822,7 @@ describe('stdio rpc transport', () => {
       return { done: true };
     });
     app.get('/next', async () => ({ done: true }));
-    const rpcServer = await startUnixRpcServer(join(dir, 'daemon.sock'), {
-      app,
-      wssV1: new WebSocketServer({ noServer: true }),
-    });
-    const client = rpcClient(join(dir, 'daemon.sock'));
+    const { client, close } = await connectRpc(transport, app);
     try {
       client.send({ type: 'http.req', id: 'cancel', method: 'GET', path: '/held', headers: {} });
       await requestStarted;
@@ -1669,30 +1832,19 @@ describe('stdio rpc transport', () => {
       await sleep(150);
       expect(client.frames.some((frame) => frame['id'] === 'cancel')).toBe(false);
     } finally {
-      client.socket.destroy();
-      await rpcServer.close();
-      await app.close();
-      rmSync(dir, { recursive: true, force: true });
+      await close();
     }
   });
 
-  it.skipIf(process.platform === 'win32')('stops reading an oversized response and returns 413', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'kimi-rpc-limit-'));
+  it.each(RPC_TRANSPORTS)('stops reading an oversized response and returns 413 over a %s', async (transport) => {
     const app = Fastify();
     app.get('/large', async () => Buffer.alloc(HOST_RPC_MAX_BODY_BYTES + 1));
-    const rpcServer = await startUnixRpcServer(join(dir, 'daemon.sock'), {
-      app,
-      wssV1: new WebSocketServer({ noServer: true }),
-    });
-    const client = rpcClient(join(dir, 'daemon.sock'));
+    const { client, close } = await connectRpc(transport, app);
     try {
       client.send({ type: 'http.req', id: 'large', method: 'GET', path: '/large', headers: {} });
       expect((await client.next())['status']).toBe(413);
     } finally {
-      client.socket.destroy();
-      await rpcServer.close();
-      await app.close();
-      rmSync(dir, { recursive: true, force: true });
+      await close();
     }
   });
 

@@ -570,7 +570,17 @@ export function computeEffectiveUiPermissions(
   });
 }
 
-export function buildPluginAssetCsp(effectivePermissions?: PluginUiPermissions): string {
+export interface BuildPluginAssetCspOptions {
+  readonly scriptNonce?: string;
+  readonly allowBlobScript?: boolean;
+}
+
+const VALID_CSP_SCRIPT_NONCE_RE = /^[A-Za-z0-9+/_=-]{8,256}$/;
+
+export function buildPluginAssetCsp(
+  effectivePermissions?: PluginUiPermissions,
+  options?: BuildPluginAssetCspOptions,
+): string {
   const normalized = normalizeUiPermissions(effectivePermissions);
   const networkOrigins = normalized.network ?? [];
 
@@ -583,12 +593,23 @@ export function buildPluginAssetCsp(effectivePermissions?: PluginUiPermissions):
     }
   }
 
+  const scriptSources = ["'self'", "'wasm-unsafe-eval'"];
+  if (
+    typeof options?.scriptNonce === 'string' &&
+    VALID_CSP_SCRIPT_NONCE_RE.test(options.scriptNonce)
+  ) {
+    scriptSources.push(`'nonce-${options.scriptNonce}'`);
+  }
+  if (options?.allowBlobScript === true) {
+    scriptSources.push('blob:');
+  }
+
   const imgExtra = networkOrigins.length > 0 ? ` ${networkOrigins.join(' ')}` : '';
   const connectExtra = connectSources.length > 0 ? ` ${connectSources.join(' ')}` : '';
 
   return [
     "default-src 'none'",
-    "script-src 'self' 'wasm-unsafe-eval'",
+    `script-src ${scriptSources.join(' ')}`,
     "worker-src 'self' blob:",
     "style-src 'self' 'unsafe-inline'",
     `img-src 'self' data: blob:${imgExtra}`,
@@ -648,6 +669,35 @@ export function isUrlAllowedAgainstOriginList(
     if (allowed.toLowerCase() === targetOrigin) return true;
   }
   return false;
+}
+
+export function hasAsciiControlCharacter(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
+export function isCredentialFreeHttpUrl(value: string): boolean {
+  if (
+    value.includes('\\') ||
+    hasAsciiControlCharacter(value) ||
+    !/^https?:\/\/[^/?#\s]/i.test(value)
+  ) {
+    return false;
+  }
+  try {
+    const parsed = new URL(value);
+    return (
+      (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+      parsed.hostname !== '' &&
+      parsed.username === '' &&
+      parsed.password === ''
+    );
+  } catch {
+    return false;
+  }
 }
 
 export function isPluginNetworkFetchUrlAllowed(
