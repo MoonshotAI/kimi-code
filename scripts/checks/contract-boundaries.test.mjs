@@ -17,10 +17,10 @@ void test('contract closure accepts zod and local modules while rejecting engine
     ].join('\n'),
     'packages/kap-server/src/protocol/session.ts': [
       "import { z } from 'zod';",
-      "import { UI_PREFERENCE_KEY_PATTERN } from '@moonshot-ai/kimi-code-product/ui-preferences';",
-      'export const s = z.string().regex(UI_PREFERENCE_KEY_PATTERN);',
+      "import { KEY_PATTERN } from './protocol/pure';",
+      'export const s = z.string().regex(KEY_PATTERN);',
     ].join('\n'),
-    'packages/kap-server/src/protocol/pure.ts': "import { z } from 'zod'; export const p = z.string();",
+    'packages/kap-server/src/protocol/pure.ts': "import { z } from 'zod'; export const KEY_PATTERN = /^[a-z]+$/; export const p = z.string();",
   };
   const clean = checkContractClosure({
     readText: (file) => sources[file],
@@ -38,6 +38,16 @@ void test('contract closure accepts zod and local modules while rejecting engine
   });
   assert.equal(dirty.findings.length, 1);
   assert.match(dirty.findings[0], /forbidden runtime import "@moonshot-ai\/agent-core-v2/);
+
+  const product = checkContractClosure({
+    readText: (file) =>
+      file.endsWith('session.ts')
+        ? "import { UI_PREFERENCE_KEY_PATTERN } from '@moonshot-ai/kimi-code-product/ui-preferences'; export const s = UI_PREFERENCE_KEY_PATTERN;"
+        : sources[file],
+    resolveLocal: (_from, specifier) => `packages/kap-server/src/${specifier.slice(2)}.ts`,
+  });
+  assert.equal(product.findings.length, 1);
+  assert.match(product.findings[0], /forbidden runtime import "@moonshot-ai\/kimi-code-product\/ui-preferences"/);
 });
 
 void test('protocol directory rejects fastify and node imports even before they are re-exported', () => {

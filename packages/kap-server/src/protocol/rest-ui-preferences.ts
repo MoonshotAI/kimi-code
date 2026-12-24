@@ -1,5 +1,6 @@
-import { UI_PREFERENCE_KEY_PATTERN } from '@moonshot-ai/kimi-code-product/ui-preferences';
 import { z } from 'zod';
+
+export const UI_PREFERENCE_KEY_WIRE_PATTERN = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/;
 
 const MAX_OPS_PER_PATCH = 200;
 const MAX_FIELD_LENGTH = 512;
@@ -7,7 +8,7 @@ const MAX_FIELD_LENGTH = 512;
 export const uiPreferenceKeySchema = z
   .string()
   .max(128)
-  .regex(UI_PREFERENCE_KEY_PATTERN, 'key must be dotted snake_case, e.g. sidebar.pinned_sessions');
+  .regex(UI_PREFERENCE_KEY_WIRE_PATTERN, 'key must be dotted snake_case, e.g. sidebar.pinned_sessions');
 
 const uiPreferenceFieldSchema = z.string().min(1).max(MAX_FIELD_LENGTH);
 

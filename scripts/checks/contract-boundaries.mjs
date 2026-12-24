@@ -19,10 +19,7 @@ const TYPE_ONLY_CONSUMER_MANIFESTS = [
   'packages/klient/package.json',
   'packages/node-sdk/package.json',
 ];
-const ALLOWED_CONTRACT_EXTERNALS = new Set([
-  'zod',
-  '@moonshot-ai/kimi-code-product/ui-preferences',
-]);
+const ALLOWED_CONTRACT_EXTERNALS = new Set(['zod']);
 const ENGINE_PACKAGE = '@moonshot-ai/agent-core-v2';
 
 function resolveLocalImport(fromFile, specifier) {
