@@ -206,6 +206,7 @@ const worktreeHoldsPrompts = computed(() =>
 );
 
 defineSlots<{
+  'after-turn'?: (props: { turn: ChatTurn }) => unknown;
   'after-turns'?: () => unknown;
   'assistant-reply-actions'?: (props: { turn: ChatTurn | undefined }) => unknown;
   'assistant-reply-status'?: (props: { turn: ChatTurn | undefined }) => unknown;
@@ -1986,6 +1987,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
         <ContextCueRow v-for="cue in turn.contextAfter" :key="cue.id" :cue="cue" />
       </div>
       </div>
+      <slot name="after-turn" :turn="turn" />
       </template>
     </component>
     <slot name="after-turns" />

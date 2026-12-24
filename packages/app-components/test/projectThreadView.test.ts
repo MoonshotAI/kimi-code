@@ -210,6 +210,21 @@ describe('thread view', () => {
     expect(words(view(threadOf('tests', { status: 'stopped', browser: undefined, lastTurn: { outcome: 'stopped', by: 'user', at: '' } })).host.querySelector('.thread-view-line'))).toBe('You stopped this thread');
   });
 
+  it('says in the thread when another model went on, at the turn where it happened', async () => {
+    const turns = threadTurns();
+    const first = turns.find((turn) => turn.createdAt !== undefined)!;
+    const { host } = view(threadOf('tests', {
+      browser: undefined,
+      modelSwitches: [{ from: 'kimi-k2.5', to: 'deepseek-v4.1-flash', reason: 'quota', at: first.createdAt! }],
+    }), { turns });
+    const line = host.querySelector<HTMLElement>('[data-kind="model"]')!;
+    expect(words(line)).toBe('Continued with deepseek-v4.1-flash · kimi-k2.5 is out of quota');
+    expect(host.querySelectorAll('[data-kind="model"]')).toHaveLength(1);
+    line.querySelector<HTMLElement>('.act-toggle')!.click();
+    await nextTick();
+    expect(words(line.querySelector('.act-body'))).toBe('This thread stays with deepseek-v4.1-flash, and new threads start with the first model of the role again.');
+  });
+
   it('opens the browser page it uses and lets you change read-only', () => {
     const update = vi.spyOn(projectsStore(), 'updateThread').mockResolvedValue(threadOf('tests'));
     const { host, events } = view(threadOf('tests'));

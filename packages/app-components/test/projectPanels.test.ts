@@ -106,7 +106,7 @@ describe('project details', () => {
     const { host } = await details();
     expect(titles(host)).toEqual(['Instructions', 'Associated Files 42', 'Roles', 'Memory']);
     expect(host.textContent).toContain('Use strict TypeScript');
-    expect(rowOf(host, 'Reviewer').textContent).toContain('High');
+    expect(rowOf(host, 'Reviewer').textContent).toContain('kimi-k2.5');
     expect(rowOf(host, 'MEMORY.md')).toBeTruthy();
   });
 

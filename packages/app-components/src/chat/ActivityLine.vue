@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { Icon } from '@moonshot-ai/app-ui';
 
 export type ActivityKind =
-  | 'started' | 'stopped' | 'compacted' | 'failed' | 'answered' | 'role' | 'file' | 'work' | 'browser' | 'interrupted' | 'worktree';
+  | 'started' | 'stopped' | 'compacted' | 'failed' | 'answered' | 'role' | 'file' | 'work' | 'browser' | 'interrupted' | 'worktree' | 'model';
 
 export interface ActivityItem {
   id: string;
@@ -17,6 +17,7 @@ const props = defineProps<{
   name?: string;
   target?: string;
   suffix?: string;
+  note?: string;
   open?: boolean;
   items?: readonly ActivityItem[];
   highlight?: boolean;
@@ -33,7 +34,7 @@ const parts = computed(() => {
   const at = text.indexOf(mark);
   return at < 0 ? { before: text, after: '' } : { before: text.slice(0, at), after: text.slice(at + 1) };
 });
-const label = computed(() => `${parts.value.before}${props.name ?? ''}${parts.value.after}`);
+const label = computed(() => `${parts.value.before}${props.name ?? ''}${parts.value.after}${props.note ? ` · ${props.note}` : ''}`);
 
 function onLine(): void {
   if (expandable.value) emit('toggle');
@@ -50,7 +51,7 @@ function onLine(): void {
         class="act-name"
         :title="name"
         @click.stop="emit('open', target)"
-      >{{ name }}</button><span v-else-if="name" class="act-name">{{ name }}</span>{{ parts.after }}<template v-if="suffix"> · <button v-if="target !== undefined && !name" type="button" class="act-name" :aria-label="t('projects.activity.openPage')" :title="t('projects.activity.openPage')" @click.stop="emit('open', target)">{{ suffix }}</button><span v-else class="act-name">{{ suffix }}</span></template></span>
+      >{{ name }}</button><span v-else-if="name" class="act-name">{{ name }}</span>{{ parts.after }}<template v-if="suffix"> · <button v-if="target !== undefined && !name" type="button" class="act-name" :aria-label="t('projects.activity.openPage')" :title="t('projects.activity.openPage')" @click.stop="emit('open', target)">{{ suffix }}</button><span v-else class="act-name">{{ suffix }}</span></template><template v-if="note"> · {{ note }}</template></span>
       <button v-if="expandable" type="button" class="act-toggle" :aria-expanded="open === true" :aria-label="label" @click.stop="emit('toggle')">
         <Icon name="chevron-right" />
       </button>

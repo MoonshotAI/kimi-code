@@ -25,10 +25,12 @@ import JumpToBottomPill from '../chat/JumpToBottomPill.vue';
 import ThreadQuestion from '../chat/ThreadQuestion.vue';
 import { ThreadApprovalCardKey, toUiQuestion, type ThreadApprovalResponse } from '../chat/threadInteraction';
 import Composer from '../composer/Composer.vue';
+import ModelSwitchLine from './ModelSwitchLine.vue';
 import ThreadNotice from './ThreadNotice.vue';
 import ThreadSteps from './ThreadSteps.vue';
 import ThreadTitle from './ThreadTitle.vue';
 import { provideLimitContinues } from './limitContinues';
+import { switchesByTurn } from './modelSwitches';
 import { threadPlace, waitReasonText, waitsForUsageLimit } from './threadPresentation';
 import { useThreadActions } from './useThreadActions';
 import { useThreadCommands } from './useThreadCommands';
@@ -88,6 +90,7 @@ const compaction = computed(() => (agentState.value?.compacting === true
 const pendingCompaction = computed(() => agentState.value?.pendingCompaction);
 const busy = computed(() => working.value || compaction.value !== null);
 const turns = computed(() => store.mergedThreadTurns(props.sessionId, threadId.value, props.turns));
+const switches = computed(() => switchesByTurn(turns.value, props.thread.modelSwitches ?? [], props.hasMore === true));
 const queued = computed(() => store.queuedThreadPromptsFor(props.sessionId, threadId.value));
 const steps = computed(() => (working.value ? props.thread.turnProgress ?? [] : []));
 const modelId = computed(() => props.thread.model ?? agentState.value?.model);
@@ -377,6 +380,9 @@ defineExpose({ focusComposer });
           @cancel-compaction="commands.cancelScheduled"
           @reorder-queue="({ from, to }) => store.reorderQueuedThreadPrompt(sessionId, thread.id, from, to)"
         >
+          <template #after-turn="{ turn }">
+            <ModelSwitchLine v-for="item in switches.get(turn.id)" :key="`${item.at}:${item.to}`" class="thread-view-line" :item="item" />
+          </template>
           <template #after-turns>
             <ActivityLine v-if="browserLine" class="thread-view-line" kind="browser" :title="browserLine.title" :suffix="browserLine.host" :target="browserLine.id" @open="emit('openBrowserTab', $event)" />
             <ActivityLine v-if="stoppedLine" class="thread-view-line" kind="stopped" :title="stoppedLine" />
