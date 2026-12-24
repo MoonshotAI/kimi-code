@@ -59,7 +59,6 @@ import {
 } from './client/plugins';
 import { getKimiWebApi } from './api';
 import { useAccount, useConfirmDialog, useExtensionsNavigation, useSelectionQuoteBubble, useUpdateStatus, useSidebarSessionLists, useSessionToasts, useFlatSessions, useSessionActions, useConversationStatus, useDocumentBaseTitle, useModelSwitching, useManagedAccount, useModelProvider, useActiveSkills, useQueuedPrompts, usePromptPipeline, useSendDrafts, useSendGates, registerSendFlowHost, useSideChat, useSessionActivity, useConversationViews, useMainTranscript, useTaskViews, useConversations, usePendingInteractions, useKimiConnection, useActiveSession, useWorkspaceBoot, useSessionSelection, useSessionModes, useSessionPermission } from './client/composables';
-import { runComposerMenuEdit } from './editor/runtime';
 import { startMentionTooltip } from './editor/transcript';
 import { sweepPendingQuotes, captureQuoteSource, PANEL_QUOTE_CONTAINER, type SelectionActionPayload } from './client/lib';
 import type { ColorScheme, FontScale } from './client/client';
@@ -69,7 +68,7 @@ import { useSidebarLayout } from './client/composables';
 import { useFilePreview } from './client/composables';
 import { usePanelTabs } from './client/composables';
 import { panelApiKey, type PanelApi, type BrowserTabPayload, type BtwTabPayload, type CompactionTabPayload, type FileTabPayload, type PanelLauncherType, type PluginTabPayload, type TermTabPayload, type TurnDiffTabPayload, DRAFT_CONTEXT_KEY_PREFIX } from './client/panel';
-import { isRightPanelAction, panelLauncherItems } from './lib/panelLauncher';
+import { panelLauncherItems } from './lib/panelLauncher';
 import { useIsMobile } from './client/composables';
 import { createAppViewportVarsWriter, openFileAttachment } from './client/lib';
 import type { FilePreviewRequest, SwarmMember } from './core/client';
@@ -91,16 +90,18 @@ import HistoryNavButtons from './components/window/HistoryNavButtons.vue';
 import TerminalDropZone from './components/terminal/TerminalDropZone.vue';
 import TerminalPanel from './components/terminal/TerminalPanel.vue';
 import TerminalResizeHandle from './components/terminal/TerminalResizeHandle.vue';
-import { selectContentsOf } from './core/lib';
 import { useFullscreen } from './composables/useFullscreen';
 import { usePanelExpandedEscape } from './composables/usePanelExpandedEscape';
 import { useLayoutMotion } from './composables/useLayoutMotion';
 import { useNativeTerminal, nativeTerminalDraftKey } from './composables/useNativeTerminal';
-import { selectAllTerminalIn } from './composables/terminalInstances';
 import { runWhenInitialized, useTrayAttention } from './composables/useTrayAttention';
 import { useJumpList } from './composables/useJumpList';
 import { useVibrancy } from './composables/useVibrancy';
 import { useQuitConfirm } from './composables/useQuitConfirm';
+import { useAppActions } from './composables/useAppActions';
+import { useAppMenu } from './composables/useAppMenu';
+import { useAppShortcuts } from './composables/useAppShortcuts';
+import { useScreenshotCapture } from './composables/useScreenshotCapture';
 import { useBrowserApprovals } from './composables/useBrowserApprovals';
 import { useBrowserAutomation } from './composables/useBrowserAutomation';
 import { useBrowserControl } from './composables/useBrowserControl';
@@ -114,13 +115,12 @@ import {
 import { createLocalHtmlOpener, createLocalPagesCapability, localHtmlLinkHandler, openFileOrLocalHtml, reportLocalHtmlOpenFailure } from './lib/localHtmlFiles';
 import { observeDesktopFailureToasts } from './lib/desktopFailureToasts';
 import { canUseBrowserOverlayDialog } from './lib/browserOverlayDialog';
-import { matchShortcutAction, shortcutTooltip, terminalPassesChordToPty } from './composables/useShortcuts';
+import { shortcutTooltip } from './composables/useShortcuts';
 import { OpenShortcutSettingsKey } from './lib/shortcutSettings';
 import type { ShortcutActionId } from '../shared/action-ids';
-import { openMarketplacePlugins, openPluginSettings, useAppDialogs, useCliSessionImportNotice, useDebugContextOverlay, usePlugins, useWorkspaceFolderPicker } from './client/composables';
+import { openMarketplacePlugins, openPluginSettings, useAppDialogs, useCliSessionImportNotice, usePlugins, useWorkspaceFolderPicker } from './client/composables';
 import { useWorkspaceTrust } from './client/composables';
 import { useDeviceFs, useFileDiffs, usePinnedOrdering, useSessionViews, useWorkspaceActions, useWorkspaceFiles, useWorkspaceLifecycle, useWorkspaceNavigation, useWorkspaceViews } from './client/composables';
-import { isHistoryNavigationAction, shortcutActionById } from './lib/keymap';
 import { canOpenInNative, openInNativeApp } from './lib/nativeOpenIn';
 import { createWorkspaceOpenIn } from './lib/workspaceOpenIn';
 import { OpenInServiceKey } from './client/contracts';
@@ -129,7 +129,6 @@ import { watchStartupMilestones } from './lib/startupMilestones';
 import { resolveUpgradeRegion, setUpgradeRegionProbe } from './core/lib';
 import { setSessionIntent } from './lib/session-intent';
 import type { SessionCreatedSource } from '../shared/track-events';
-import { isAppActionId, type AppActionId } from '../shared/action-ids';
 import type { BrowserSettingsSection } from '../shared/browser-data';
 
 const pluginDebugId = parsePluginDebugQuery(window.location.search);
@@ -426,107 +425,9 @@ onMounted(() => {
   window.visualViewport?.addEventListener('scroll', syncAppHeight);
   window.addEventListener('resize', syncAppHeight);
   window.addEventListener('resize', onTerminalWindowResize);
-  window.addEventListener('keydown', onShortcutKeydown);
-  window.addEventListener('mouseup', onHistoryMouseButton);
-  offMenuAction =
-    (window as { kimiDesktop?: { onMenuAction?: (cb: (id: string) => void) => () => void } })
-      .kimiDesktop?.onMenuAction?.((menuId) => {
-      if (menuId === 'open-update-dialog') {
-        updateTracker.openDialog();
-        return;
-      }
-      if (menuId === 'close-panel-tab') {
-        if (anyOverlayOpen.value) return;
-        if (panel.panelVisible.value && panel.activeTabId.value) {
-          if (panelTabsRef.value?.requestClose) void panelTabsRef.value.requestClose('close', panel.activeTabId.value);
-          else panel.closeTab(panel.activeTabId.value);
-        }
-        else window.close();
-        return;
-      }
-      if (menuId === 'browser-reload' || menuId === 'browser-new-tab' || menuId === 'browser-focus-address') {
-        if (anyOverlayOpen.value) return;
-        const action = menuId === 'browser-reload' ? 'reload' : menuId === 'browser-new-tab' ? 'new-tab' : 'focus-address';
-        void (async () => {
-          const handled = await panelTabsRef.value?.browserShortcut(action);
-          if (!handled && action === 'reload') window.location.reload();
-        })().catch((error: unknown) => pushWarning({ severity: 'warning', title: error instanceof Error ? error.message : String(error) }));
-        return;
-      }
-      if (menuId === 'select-all') {
-        track('action_invoked', { action: 'select-all', source: 'menu' });
-        selectAllFromMenu();
-        return;
-      }
-      if (menuId === 'undo' || menuId === 'redo') {
-        undoRedoFromMenu(menuId);
-        return;
-      }
-      if (menuId === 'retry-connection') {
-        track('action_invoked', { action: 'retry-connection', source: 'menu' });
-        return;
-      }
-      if (menuId === 'open-feedback') {
-        if (cancelPendingFeedbackMenu !== null) return;
-        const openFromMenu = (): void => {
-          cancelPendingFeedbackMenu = null;
-          if (anyOverlayOpen.value) return;
-          track('action_invoked', { action: 'open-feedback', source: 'menu' });
-          openGlobalFeedback('menu');
-        };
-        if (initialized.value) {
-          openFromMenu();
-        } else {
-          cancelPendingFeedbackMenu = runWhenInitialized(initialized, openFromMenu);
-        }
-        return;
-      }
-      const actionId = MENU_ACTION_TO_SHORTCUT[menuId];
-      if (actionId === undefined) return;
-      if (
-        anyOverlayOpen.value &&
-        !(actionId === 'openSettings' && (showSettings.value || showMobileSettings.value)) &&
-        actionId !== 'closeSessionView'
-      ) {
-        return;
-      }
-      runShortcutAction(actionId, 'menu');
-    }) ?? null;
-  offScreenshotHotkey =
-    (window as { kimiDesktop?: { onScreenshotHotkey?: (cb: () => void) => () => void } })
-      .kimiDesktop?.onScreenshotHotkey?.(() => {
-      armHotkeyScreenshot();
-    }) ?? null;
-  offScreenshotHotkeyResult =
-    (window as {
-      kimiDesktop?: {
-        onScreenshotHotkeyResult?: (cb: (result: ScreenshotCaptureBridgeResult) => void) => () => void;
-      };
-    })
-      .kimiDesktop?.onScreenshotHotkeyResult?.((result) => {
-      consumeHotkeyScreenshotResult(result);
-    }) ?? null;
 });
 
 onUnmounted(() => {
-  window.removeEventListener('keydown', onShortcutKeydown);
-  window.removeEventListener('mouseup', onHistoryMouseButton);
-  if (cancelPendingFeedbackMenu !== null) {
-    cancelPendingFeedbackMenu();
-    cancelPendingFeedbackMenu = null;
-  }
-  if (offMenuAction !== null) {
-    offMenuAction();
-    offMenuAction = null;
-  }
-  if (offScreenshotHotkey !== null) {
-    offScreenshotHotkey();
-    offScreenshotHotkey = null;
-  }
-  if (offScreenshotHotkeyResult !== null) {
-    offScreenshotHotkeyResult();
-    offScreenshotHotkeyResult = null;
-  }
   window.visualViewport?.removeEventListener('resize', syncAppHeight);
   window.visualViewport?.removeEventListener('scroll', syncAppHeight);
   window.removeEventListener('resize', syncAppHeight);
@@ -543,19 +444,40 @@ onUnmounted(() => {
   }
 });
 
-let offMenuAction: (() => void) | null = null;
-let cancelPendingFeedbackMenu: (() => void) | null = null;
-let offScreenshotHotkey: (() => void) | null = null;
-let offScreenshotHotkeyResult: (() => void) | null = null;
-
-const MENU_ACTION_TO_SHORTCUT: Record<string, AppActionId> = {
-  'open-settings': 'openSettings',
-  'new-chat': 'newSession',
-  'close-session-view': 'closeSessionView',
-  'open-folder': 'openFolder',
-  'toggle-terminal': 'toggleTerminal',
-  'new-terminal-tab': 'newTerminalTab',
-};
+const settingsOpen = (): boolean => showSettings.value || showMobileSettings.value;
+const overlayOpen = (): boolean => anyOverlayOpen.value;
+const { runAction, closeActivePanelTab } = useAppActions({
+  terminal: terminalStore,
+  panel: () => panel,
+  sidebar: () => sidebarRef.value,
+  panelTabs: () => panelTabsRef.value,
+  overlayOpen,
+  toggleSettings,
+  toggleSidebar: () => toggleSidebarCollapse(),
+  toggleRightPanel,
+  toggleSideChat: toggleBtwPanel,
+  createSession: handleCreateSession,
+  openFolder: () => requestWorkspaceDialog(),
+  openInDefaultApp: () => openWorkspaceInDefaultApp(),
+  openTerminalTab: openTermTab,
+  captureScreenshot: () => captureScreenshot(),
+});
+const { navigateHistory } = useAppShortcuts({
+  runAction,
+  overlayOpen,
+  settingsOpen,
+  searchOpen: () => sidebarRef.value?.isSearchOpen() === true,
+  terminalAvailable: () => terminalStore.available,
+});
+useAppMenu({
+  runAction,
+  closeActivePanelTab,
+  overlayOpen,
+  settingsOpen,
+  browserShortcut: async (action) => panelTabsRef.value?.browserShortcut(action),
+  selectConversationRegion: (active) => conversationPaneRef.value?.selectAllRegion(active),
+  openGlobalFeedback,
+});
 
 const sidebarRef = ref<InstanceType<typeof Sidebar> | null>(null);
 const settingsDialogRef = ref<InstanceType<typeof SettingsDialog> | null>(null);
@@ -649,217 +571,6 @@ const { openInService, openWorkspaceInDefaultApp } = createWorkspaceOpenIn({
   },
 });
 provide(OpenInServiceKey, openInService);
-
-const SESSION_INTENT_BY_ACTION_SOURCE: Record<'shortcut' | 'menu' | 'button', SessionCreatedSource> = {
-  shortcut: 'shortcut',
-  menu: 'menu',
-  button: 'sidebar',
-};
-
-function runShortcutAction(id: AppActionId, source: 'shortcut' | 'menu' | 'button'): void {
-  if (!panel.panelAllowed.value && isRightPanelAction(id)) return;
-  track('action_invoked', { action: id, source });
-  switch (id) {
-    case 'openSettings':
-      if (isMobile.value) {
-        showMobileSettings.value = !showMobileSettings.value;
-      } else if (showSettings.value) {
-        void Promise.resolve(settingsDialogRef.value?.confirmDiscard()).then((discard) => {
-          if (discard) showSettings.value = false;
-        });
-      } else {
-        showSettings.value = true;
-      }
-      break;
-    case 'toggleSidebar':
-      toggleSidebarCollapse();
-      break;
-    case 'toggleRightPanel': {
-      const panelRoot = panelTabsRef.value?.rootEl ?? null;
-      const focusInside = panelRoot !== null && panelRoot.contains(document.activeElement);
-      toggleRightPanel();
-      if (focusInside) void nextTick(focusClosedPanelToggle);
-      break;
-    }
-    case 'searchSessions':
-      sidebarRef.value?.toggleSearch();
-      break;
-    case 'newSession':
-      setSessionIntent(SESSION_INTENT_BY_ACTION_SOURCE[source]);
-      handleCreateSession();
-      break;
-    case 'closeSessionView':
-      if (!anyOverlayOpen.value && activePluginPageKey.value !== null) {
-        closePluginPage();
-        break;
-      }
-      if (!anyOverlayOpen.value && panel.panelVisible.value && panel.activeTabId.value) {
-        if (panelTabsRef.value?.requestClose) void panelTabsRef.value.requestClose('close', panel.activeTabId.value);
-        else panel.closeTab(panel.activeTabId.value);
-        break;
-      }
-      if (
-        !anyOverlayOpen.value &&
-        (mainView.value !== 'chat' || activeSessionId.value)
-      ) {
-        handleCreateSession();
-      } else {
-        hideWindowFromShortcut();
-      }
-      break;
-    case 'archiveSession': {
-      const sid = activeSessionId.value;
-      if (sid && !activeSessionArchived.value) void archiveSessionWithToast(sid);
-      break;
-    }
-    case 'toggleSideChat':
-      toggleBtwPanel();
-      break;
-    case 'openFolder':
-      requestWorkspaceDialog();
-      break;
-    case 'openInDefaultApp':
-      void openWorkspaceInDefaultApp();
-      break;
-    case 'newTerminalTab':
-      void openTermTab();
-      break;
-    case 'toggleTerminal':
-      if (!isMobile.value && terminalStore.available) {
-        terminalStore.toggle(terminalCwd.value ?? undefined);
-      }
-      break;
-    case 'nextPanelTab':
-    case 'previousPanelTab': {
-      const direction = id === 'nextPanelTab' ? 1 : -1;
-      if (document.activeElement instanceof HTMLElement && terminalStore.open.value && document.activeElement.closest('.terminal-panel') && terminalStore.tabs.value.length > 1) {
-        const tabs = terminalStore.tabs.value;
-        const index = tabs.findIndex(tab => tab.id === terminalStore.activeTabId.value);
-        terminalStore.activateTab(tabs[(index + direction + tabs.length) % tabs.length]!.id);
-        void nextTick(() => document.querySelector<HTMLElement>('.tp-tab.active .tp-tab-main')?.focus());
-      } else if (panel.cycleTab(direction)) {
-        focusAfterTabClose();
-      }
-      break;
-    }
-    case 'openDiffTab':
-      if (activeSessionId.value) panel.openDiffDetail();
-      break;
-    case 'toggleFilesPanel':
-      if (panel.panelVisible.value && panel.activeTab.value?.type === 'files') panel.hidePanel();
-      else panel.openFilesPanel();
-      break;
-    case 'sidebarTabOpen':
-    case 'sidebarTabDone':
-    case 'sidebarTabWorkspaces':
-      sidebarRef.value?.setStatusTab(
-        id === 'sidebarTabOpen' ? 'open' : id === 'sidebarTabDone' ? 'done' : 'workspaces',
-      );
-      break;
-    case 'selectPrevSibling':
-      sidebarRef.value?.selectSibling(-1);
-      break;
-    case 'selectNextSibling':
-      sidebarRef.value?.selectSibling(1);
-      break;
-    case 'navigateBack':
-      window.history.back();
-      break;
-    case 'navigateForward':
-      window.history.forward();
-      break;
-    case 'captureScreenshot':
-      void handleScreenshot();
-      break;
-    case 'toggleDebugContext':
-      useDebugContextOverlay().toggleDebugContext();
-      break;
-  }
-}
-
-function hideWindowFromShortcut(): void {
-  const bridge = (window as { kimiDesktop?: { hideWindow?: () => void } }).kimiDesktop;
-  if (typeof bridge?.hideWindow === 'function') {
-    bridge.hideWindow();
-  } else {
-    window.close();
-  }
-}
-
-function selectAllFromMenu(): void {
-  const active = document.activeElement;
-  if (active instanceof Element && active.closest('.terminal-host') !== null && selectAllTerminalIn(active)) {
-    return;
-  }
-  if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) {
-    active.select();
-    return;
-  }
-  if (active instanceof HTMLElement && active.isContentEditable) {
-    selectContentsOf(active);
-    return;
-  }
-  if (anyOverlayOpen.value) {
-    selectContentsOf(document.body);
-    return;
-  }
-  conversationPaneRef.value?.selectAllRegion(active);
-}
-
-function undoRedoFromMenu(command: 'undo' | 'redo'): void {
-  const active = document.activeElement;
-  if (!(active instanceof HTMLElement)) return;
-  if (runComposerMenuEdit(active, command)) return;
-  if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement || active.isContentEditable) {
-    document.execCommand(command);
-  }
-}
-
-function onShortcutKeydown(e: KeyboardEvent): void {
-  if (e.defaultPrevented) return;
-  if (e.isComposing || e.keyCode === 229) return;
-  if (e.repeat) return;
-  const id = matchShortcutAction(e, 'global');
-  if (id === null || !isAppActionId(id)) return;
-  if (
-    e.target instanceof HTMLElement &&
-    e.target.closest('.terminal-host') !== null &&
-    terminalPassesChordToPty(e, id)
-  ) {
-    return;
-  }
-  const action = shortcutActionById(id);
-  if (action?.requiresSession === true && !activeSessionId.value) return;
-  if (isHistoryNavigationAction(id) && !desktopBridge) return;
-  if (anyOverlayOpen.value) {
-    const closesOpenDialog =
-      (id === 'openSettings' && (showSettings.value || showMobileSettings.value)) ||
-      (id === 'searchSessions' && sidebarRef.value?.isSearchOpen() === true);
-    if (!closesOpenDialog && id !== 'closeSessionView') {
-      if (isHistoryNavigationAction(id)) e.preventDefault();
-      return;
-    }
-  }
-  if (id === 'toggleTerminal' && !terminalStore.available) return;
-  if (id === 'toggleDebugContext' && !useDebugContextOverlay().debugModeEnabled.value) return;
-  if (id === 'captureScreenshot') {
-    const bridge = (window as { kimiDesktop?: { captureScreenshot?: unknown } }).kimiDesktop;
-    if (typeof bridge?.captureScreenshot !== 'function') return;
-  }
-  e.preventDefault();
-  runShortcutAction(id, 'shortcut');
-}
-
-function navigateHistory(direction: 'back' | 'forward'): void {
-  if (anyOverlayOpen.value) return;
-  runShortcutAction(direction === 'back' ? 'navigateBack' : 'navigateForward', 'button');
-}
-
-function onHistoryMouseButton(e: MouseEvent): void {
-  if (!desktopBridge || (e.button !== 3 && e.button !== 4)) return;
-  e.preventDefault();
-  navigateHistory(e.button === 3 ? 'back' : 'forward');
-}
 
 const filePreview = useFilePreview({
   client: {
@@ -1990,89 +1701,7 @@ function handleQuoteAction(payload: SelectionActionPayload, quoteSource?: string
   }
 }
 
-type ScreenshotCaptureBridgeResult =
-  | { status: 'ok'; pngBytes: Uint8Array; comment: string; captureId: string }
-  | { status: 'completed' }
-  | { status: 'cancelled' }
-  | { status: 'denied' }
-  | { status: 'error'; reason: string; captureId?: string };
-
-let screenshotInFlight = false;
-let awaitingHotkeyScreenshotResult = false;
-let hotkeyScreenshotTargetSessionId: string | undefined;
-let lastConsumedScreenshotCaptureId: string | undefined;
-const pendingScreenshotInserts = ref<Array<{ file: File; comment: string; sessionId: string | undefined }>>([]);
-
-watch(
-  () => [activeSessionId.value, conversationPaneRef.value?.hasInsertableComposer() ?? false, allSessions.value.map((session) => session.id).join('\n')] as const,
-  ([sid, ready, sessionIds]) => {
-    if (pendingScreenshotInserts.value.length === 0) return;
-    const known = new Set(sessionIds.split('\n').filter(Boolean));
-    const remaining: typeof pendingScreenshotInserts.value = [];
-    for (const item of pendingScreenshotInserts.value) {
-      if (item.sessionId !== undefined && !known.has(item.sessionId)) {
-        pushWarning({ severity: 'warning', title: t('composer.screenshotSessionGone') });
-        continue;
-      }
-      if (!ready || item.sessionId !== sid) {
-        remaining.push(item);
-        continue;
-      }
-      if (conversationPaneRef.value?.insertScreenshotAnnotation(item.file, item.comment) !== true) remaining.push(item);
-    }
-    pendingScreenshotInserts.value = remaining;
-  },
-);
-
-function consumeScreenshotResult(result: ScreenshotCaptureBridgeResult, targetSessionId: string | undefined): void {
-  const captureId = result.status === 'ok' ? result.captureId : result.status === 'error' ? result.captureId : undefined;
-  if (captureId !== undefined && captureId !== '' && captureId === lastConsumedScreenshotCaptureId) return;
-  if (captureId !== undefined && captureId !== '') lastConsumedScreenshotCaptureId = captureId;
-  if (result.status === 'ok') {
-    const bytes = new Uint8Array(result.pngBytes.byteLength);
-    bytes.set(result.pngBytes);
-    const file = new File([bytes.buffer], `screenshot-${Date.now()}.png`, { type: 'image/png' });
-    const comment = result.comment.trim();
-    const canInsertNow = targetSessionId === activeSessionId.value
-      && conversationPaneRef.value?.hasInsertableComposer() === true;
-    if (!canInsertNow || conversationPaneRef.value?.insertScreenshotAnnotation(file, comment) !== true) {
-      pendingScreenshotInserts.value = [
-        ...pendingScreenshotInserts.value,
-        { file, comment, sessionId: targetSessionId },
-      ];
-    } else {
-      conversationPaneRef.value?.focusComposer();
-    }
-  } else if (result.status === 'error') {
-    pushWarning({ severity: 'warning', title: t('composer.screenshotFailed') });
-  }
-}
-
-async function handleScreenshot(): Promise<void> {
-  const bridge = (
-    window as { kimiDesktop?: { captureScreenshot?: () => Promise<ScreenshotCaptureBridgeResult> } }
-  ).kimiDesktop;
-  if (typeof bridge?.captureScreenshot !== 'function' || screenshotInFlight) return;
-  const targetSessionId = activeSessionId.value;
-  screenshotInFlight = true;
-  try {
-    consumeScreenshotResult(await bridge.captureScreenshot(), targetSessionId);
-  } finally {
-    screenshotInFlight = false;
-  }
-}
-
-function armHotkeyScreenshot(): void {
-  hotkeyScreenshotTargetSessionId = activeSessionId.value;
-  awaitingHotkeyScreenshotResult = true;
-}
-
-function consumeHotkeyScreenshotResult(result: ScreenshotCaptureBridgeResult): void {
-  if (!awaitingHotkeyScreenshotResult) return;
-  awaitingHotkeyScreenshotResult = false;
-  if (screenshotInFlight) return;
-  consumeScreenshotResult(result, hotkeyScreenshotTargetSessionId);
-}
+const { captureScreenshot } = useScreenshotCapture({ composer: () => conversationPaneRef.value, t });
 
 const previewPanelRootEl = computed(() => panelTabsRef.value?.rootEl ?? null);
 const activeQuotePath = computed(() => {
@@ -2267,8 +1896,20 @@ function focusComposerAfterDraft(): void {
   });
 }
 
+function toggleSettings(): void {
+  if (isMobile.value) {
+    showMobileSettings.value = !showMobileSettings.value;
+  } else if (showSettings.value) {
+    void Promise.resolve(settingsDialogRef.value?.confirmDiscard()).then((discard) => {
+      if (discard) showSettings.value = false;
+    });
+  } else {
+    showSettings.value = true;
+  }
+}
+
 function openSettingsFromButton(): void {
-  if (!showSettings.value) runShortcutAction('openSettings', 'button');
+  if (!showSettings.value) runAction('openSettings', 'button');
 }
 
 function setColorSchemeFromSettings(
@@ -2324,7 +1965,7 @@ function handleMobileSelectSession(sessionId: string): void {
 }
 
 function handleMobileNewSession(): void {
-  runShortcutAction('newSession', 'button');
+  runAction('newSession', 'button');
 }
 
 async function handleMobileAddWorkspaces(paths: string[]): Promise<boolean> {
@@ -2375,7 +2016,7 @@ function openPr(url: string): void {
       v-if="hasCustomTitleBar"
       :fullscreen="isFullscreen"
       :sidebar-collapsed="sidebarCollapsed"
-      @toggle-sidebar="runShortcutAction('toggleSidebar', 'button')"
+      @toggle-sidebar="runAction('toggleSidebar', 'button')"
       @navigate="navigateHistory"
     />
     <template v-if="!isMobile">
@@ -2386,7 +2027,7 @@ function openPr(url: string): void {
         :moving="layoutMotion.layoutMoving.value"
         :col-width="sideWidth"
         @select="handleSelectSession($event)"
-        @create="runShortcutAction('newSession', 'button')"
+        @create="runAction('newSession', 'button')"
         @create-in-workspace="handleCreateSessionInWorkspace($event)"
         @add-workspace="requestWorkspaceDialog()"
         @edit-workspace="openWorkspaceEditor($event)"
@@ -2396,7 +2037,7 @@ function openPr(url: string): void {
         @open-settings="openSettingsFromButton"
         @open-feedback="openGlobalFeedback('user_menu')"
         @login="openLogin"
-        @collapse="runShortcutAction('toggleSidebar', 'button')"
+        @collapse="runAction('toggleSidebar', 'button')"
         @navigate="navigateHistory"
       />
       <ResizeHandle
@@ -2486,7 +2127,7 @@ function openPr(url: string): void {
       @toggle-pin="togglePinFromHeader"
       @open-media="onOpenMedia"
       @quote-action="handleQuoteAction"
-      @screenshot="handleScreenshot"
+      @screenshot="captureScreenshot"
     />
 
     <!-- Session admin page (/admin/sessions): a full-pane main view switched
@@ -2551,7 +2192,7 @@ function openPr(url: string): void {
       :label="sidebarToggleLabel"
       :tooltip="sidebarToggleTooltip.text"
       :keys="sidebarToggleTooltip.keys"
-      @click="runShortcutAction('toggleSidebar', 'button')"
+      @click="runAction('toggleSidebar', 'button')"
     >
       <Icon :name="sidebarCollapsed ? 'panel-expand' : 'panel-collapse'" />
     </IconButton>
@@ -2572,7 +2213,7 @@ function openPr(url: string): void {
       :label="t('sidebar.newChat')"
       :tooltip="newChatTooltip.text"
       :keys="newChatTooltip.keys"
-      @click="runShortcutAction('newSession', 'button')"
+      @click="runAction('newSession', 'button')"
     >
       <Icon name="chat-new" />
     </IconButton>
