@@ -124,7 +124,7 @@ describe('messages as the server sends them', () => {
     expect(words(thread.host.querySelector('.is-marked')?.closest('[data-turn-id]'))).toContain('Second completed turn.');
   });
 
-  it.fails('says once, and in the language of the app, why a thread was stopped', async () => {
+  it('says once, and in the language of the app, why a thread was stopped', async () => {
     const turns = turnsOf(recorded.main);
     const { host } = mount(ChatPane, { turns, sessionId: SESSION }, 'zh');
     const line = messageIn(host, reportIds[3]!);

@@ -71,6 +71,30 @@ export function projectMessageReportOf(turn: ChatTurn): { report: AppProjectMess
   return { report: { status, outcome: 'completed' }, body: rest };
 }
 
+export interface StopDetails {
+  byUser: boolean;
+  violation?: string;
+  recap?: string;
+}
+
+const STOP_SENTENCE = /^It was stopped( by the user)?(?: at step \d+ of \d+)?(?=[:\n]|$)/;
+const VIOLATION_LINE = /^This read-only thread changed files in the main folder: (.*)$/m;
+const RECAP = /^Before that: ([\s\S]*)$/m;
+
+export function stopDetailsOf(body: string, reason: string | undefined): StopDetails {
+  const sentence = STOP_SENTENCE.exec(body);
+  if (sentence === null) return { byUser: true, ...(body === '' ? {} : { recap: body }) };
+  const rest = body.slice(sentence[0].length);
+  const after = reason !== undefined && rest.startsWith(`: ${reason}`) ? rest.slice(reason.length + 2) : rest.replace(/^:[^\n]*/, '');
+  const recap = RECAP.exec(after)?.[1]?.trim();
+  const violation = VIOLATION_LINE.exec(recap === undefined ? after : after.slice(0, after.indexOf('Before that: ')))?.[1];
+  return {
+    byUser: sentence[1] !== undefined,
+    ...(violation === undefined ? {} : { violation }),
+    ...(recap === undefined || recap === '' ? {} : { recap }),
+  };
+}
+
 export function isFinishedReport(turn: ChatTurn | undefined): boolean {
   if (turn?.role !== 'project_message') return false;
   const outcome = projectMessageReportOf(turn)?.report.outcome;

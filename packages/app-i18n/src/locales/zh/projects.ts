@@ -149,6 +149,7 @@ export default {
       other: '它已停止。',
       otherAt: '它在第 {current} 步（共 {total} 步）停止。',
       branch: '它的改动在 {branch} 上。',
+      changedFiles: '它只能读取，但改动了主文件夹中的文件：{files}',
     },
     failed: '{name} 未能完成',
     failedBody: '错误没有附带说明。',

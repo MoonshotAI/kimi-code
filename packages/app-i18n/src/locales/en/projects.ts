@@ -149,6 +149,7 @@ export default {
       other: 'It was stopped.',
       otherAt: 'It was stopped at step {current} of {total}.',
       branch: 'Its changes are on {branch}.',
+      changedFiles: 'It may only read, but it changed files in the main folder: {files}',
     },
     failed: '{name} couldn’t finish',
     failedBody: 'The error had no message.',
