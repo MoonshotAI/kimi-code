@@ -449,7 +449,7 @@ describe('ExtensionsView MCP tab', () => {
     ).toEqual(['编辑', '删除']);
   });
 
-  it('marks an enabled global server as inactive when the current project has an enabled same-named server', async () => {
+  it('shows a neutral project scope hint for a global server with a same-named project server', async () => {
     workspacesStore().storedActiveWorkspaceId = 'p-1';
     apiMock.listMcpEntries.mockImplementation(async (query?: AppMcpEntriesQuery) => {
       if (query?.sources?.includes('custom')) {
@@ -467,8 +467,8 @@ describe('ExtensionsView MCP tab', () => {
     await openMcpTab();
 
     const pg = rowByTitle('pg');
-    expect(pg.querySelector('.ext-status-badge--muted')?.textContent).toContain('已被覆盖');
-    expect(pg.querySelector('[role="switch"]')).toBeNull();
+    expect(pg.querySelector('.ext-scope-hint')?.textContent).toContain('在项目「KC 项目 1」中被项目配置覆盖，其他项目仍可用这份');
+    expect(pg.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true');
   });
 
   it('marks the project server as overriding the same-named global server in project view', async () => {
@@ -494,8 +494,8 @@ describe('ExtensionsView MCP tab', () => {
     await settle();
 
     const pg = rowByTitle('pg');
-    expect(pg.querySelector('.ext-status-badge--muted')?.textContent).toContain('已被覆盖');
-    expect(pg.textContent).not.toContain('当前项目未生效');
+    expect(pg.querySelector('.ext-scope-hint')?.textContent).toContain('在项目「KC 项目 1」中优先使用这份');
+    expect(pg.textContent).not.toContain('已被覆盖');
     expect(pg.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true');
   });
 

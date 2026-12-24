@@ -15,6 +15,7 @@ import RowMenu from '../RowMenu.vue';
 import SectionList from '../SectionList.vue';
 import SourceTag from '../SourceTag.vue';
 import StatusBadge from '../StatusBadge.vue';
+import ScopeHint from '../ScopeHint.vue';
 
 const props = withDefaults(defineProps<{
   search?: string;
@@ -67,6 +68,11 @@ const {
   onManagePlugin: (pluginId) => emit('managePlugin', pluginId),
   onDelete: (entry) => emit('delete', entry),
 });
+
+function scopeProjectName(entry: AppSkillEntry): string {
+  const projectId = entry.shadowedByProject?.projectId ?? entry.projectId;
+  return props.projectNameOf?.(projectId) ?? projectId ?? '';
+}
 </script>
 <template>
   <ListState
@@ -102,10 +108,9 @@ const {
               :plugin-name="entry.source === 'plugin' ? entry.plugin?.name : undefined"
               :plugin-tooltip="entry.source === 'plugin' ? t('plugins.pluginCoexist') : undefined"
             />
-            <StatusBadge
+            <ScopeHint
               v-if="entry.shadowedByProject"
-              tone="muted"
-              :text="t('plugins.skills.shadowedByProject')"
+              :text="t('plugins.skills.shadowedByProject', { name: scopeProjectName(entry) })"
               :tooltip="t('plugins.skills.shadowedByProjectTooltip')"
             />
             <StatusBadge
@@ -122,7 +127,7 @@ const {
               @select="onMenuSelect(entry, $event)"
             />
             <EnableSwitch
-              v-if="entry.toggleable && !entry.overriddenBy && !entry.shadowedByProject"
+              v-if="entry.toggleable && !entry.overriddenBy"
               :model-value="entry.enabled"
               :disabled="entry.path !== undefined && busy?.[entry.path] === true"
               :label="t('plugins.skills.enableSkill')"

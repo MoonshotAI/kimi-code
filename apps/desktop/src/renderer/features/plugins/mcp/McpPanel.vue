@@ -23,6 +23,7 @@ import McpAuthStatusBadge from '../McpAuthStatusBadge.vue';
 import PageEmptyState from '../PageEmptyState.vue';
 import StatusBadge from '../StatusBadge.vue';
 import McpDeleteDialog from './McpDeleteDialog.vue';
+import ScopeHint from '../ScopeHint.vue';
 
 const props = withDefaults(defineProps<{
   search?: string;
@@ -97,6 +98,11 @@ function openAuthorizationLink(entry: AppMcpEntry): void {
   const url = authState(entry)?.authorizationUrl;
   if (url !== undefined) window.open(url, '_blank', 'noopener,noreferrer');
 }
+
+function scopeProjectName(entry: AppMcpEntry): string {
+  const projectId = entry.shadowedByProject?.projectId ?? entry.projectId;
+  return props.projectNameOf?.(projectId) ?? projectId ?? '';
+}
 </script>
 <template>
   <ListState
@@ -136,17 +142,15 @@ function openAuthorizationLink(entry: AppMcpEntry): void {
           @select="onRowSelect(entry)"
         >
           <template #badge>
-            <StatusBadge
+            <ScopeHint
               v-if="entry.shadowedByProject"
-              tone="muted"
-              :text="t('plugins.mcp.shadowedByProject')"
+              :text="t('plugins.mcp.shadowedByProject', { name: scopeProjectName(entry) })"
               :tooltip="t('plugins.mcp.shadowedByProjectTooltip')"
             />
-            <StatusBadge
+            <ScopeHint
               v-else-if="entry.coversGlobal"
-              tone="muted"
-              :text="t('plugins.mcp.overridden')"
-              :tooltip="t('plugins.mcp.shadowedByProjectTooltip')"
+              :text="t('plugins.mcp.coversGlobal', { name: scopeProjectName(entry) })"
+              :tooltip="t('plugins.mcp.coversGlobalTooltip')"
             />
             <StatusBadge
               v-else-if="entry.overriddenBy"
@@ -195,7 +199,7 @@ function openAuthorizationLink(entry: AppMcpEntry): void {
               @cancel="cancelAuth(entry)"
             />
             <EnableSwitch
-              v-if="entry.editable && !entry.overriddenBy && !entry.shadowedByProject"
+              v-if="entry.editable && !entry.overriddenBy"
               :model-value="entry.enabled"
               :disabled="busy?.[mcpEntryKey(entry)] === true"
               :label="t('plugins.mcp.enableServer')"

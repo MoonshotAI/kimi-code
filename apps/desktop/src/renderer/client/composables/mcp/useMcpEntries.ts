@@ -123,17 +123,21 @@ export function useMcpEntries() {
 
   async function setEnabled(entry: AppMcpEntry, enabled: boolean): Promise<boolean> {
     const key = mcpEntryKey(entry);
-    if (!entry.editable || entry.overriddenBy !== undefined || entry.shadowedByProject !== undefined || busy[key] === true) return false;
+    if (!entry.editable || entry.overriddenBy !== undefined || busy[key] === true) return false;
     busy[key] = true;
     delete rowErrors[key];
     try {
       const updated = await getClientApi().setMcpEntryEnabled(mcpTargetOf(entry), entry.name, enabled);
       entries.value = entries.value.map((item) =>
-        mcpEntryKey(item) === key ? { ...item, enabled: updated.enabled } : item,
+        mcpEntryKey(item) === key
+          ? {
+              ...item,
+              enabled: updated.enabled,
+              ...(updated.enabled ? {} : { shadowedByProject: undefined, coversGlobal: undefined }),
+            }
+          : item,
       );
-      if (updated.enabled) {
-        refreshAuthorization(entries.value.filter((item) => mcpEntryKey(item) === key));
-      }
+      if (updated.enabled && loaded.value) await refresh(loadedProjectId ?? null);
       return true;
     } catch (err) {
       rowErrors[key] = extensionListErrorMessage(err);

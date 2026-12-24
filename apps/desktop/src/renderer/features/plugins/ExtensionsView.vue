@@ -438,6 +438,7 @@ function onPluginInstalledInView(row: PluginViewModel): void {
           <SkillDetailsView
             v-else-if="selectedSkill"
             :skill="selectedSkill"
+            :shadowed-project-name="selectedSkill.shadowedByProject?.projectId ? projectNameById.get(selectedSkill.shadowedByProject.projectId) : undefined"
             :project-name="selectedSkill.projectId !== undefined ? projectNameById.get(selectedSkill.projectId) : undefined"
             :busy="selectedSkill.path !== undefined && skills.busy[selectedSkill.path] === true"
             :list-files="skills.listFiles"

@@ -11,6 +11,7 @@ import EnableSwitch from '../EnableSwitch.vue';
 import ItemIcon from '../ItemIcon.vue';
 import RowMenu from '../RowMenu.vue';
 import StatusBadge from '../StatusBadge.vue';
+import ScopeHint from '../ScopeHint.vue';
 import SkillFilePreview from './SkillFilePreview.vue';
 import SkillFileTree from './SkillFileTree.vue';
 import '../pluginsRow.css';
@@ -18,12 +19,14 @@ import '../pluginsRow.css';
 const props = withDefaults(defineProps<{
   skill: AppSkillEntry;
   projectName?: string;
+  shadowedProjectName?: string;
   busy?: boolean;
   canManagePlugin?: boolean;
   listFiles: (entry: AppSkillEntry) => Promise<AppSkillFileEntry[]>;
   readFile: (entry: AppSkillEntry, file: string) => Promise<AppSkillFileContent>;
 }>(), {
   projectName: undefined,
+  shadowedProjectName: undefined,
   busy: false,
   canManagePlugin: true,
 });
@@ -100,10 +103,9 @@ const {
         <div class="skill-details__name-line">
           <h4 class="skill-details__name">{{ skill.name }}</h4>
           <span class="ext-tag">{{ sourceTag }}</span>
-          <StatusBadge
+          <ScopeHint
             v-if="skill.shadowedByProject"
-            tone="muted"
-            :text="t('plugins.skills.shadowedByProject')"
+            :text="t('plugins.skills.shadowedByProject', { name: props.shadowedProjectName ?? skill.shadowedByProject.projectId })"
             :tooltip="t('plugins.skills.shadowedByProjectTooltip')"
           />
           <StatusBadge v-else-if="skill.overriddenBy" tone="muted" :text="t('plugins.skills.overridden')" :tooltip="overriddenTooltip" />
@@ -116,7 +118,7 @@ const {
       <div v-if="skill.toggleable || menuItems.length > 0" class="skill-details__actions" @click.stop>
         <RowMenu :items="menuItems" @select="onMenuSelect" />
         <EnableSwitch
-          v-if="skill.toggleable && !skill.overriddenBy && !skill.shadowedByProject"
+          v-if="skill.toggleable && !skill.overriddenBy"
           :model-value="skill.enabled"
           :disabled="busy"
           :label="t('plugins.skills.enableSkill')"

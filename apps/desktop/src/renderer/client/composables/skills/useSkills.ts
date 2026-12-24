@@ -89,7 +89,7 @@ export function useSkills(options?: { locale?: MaybeRefOrGetter<string> }) {
 
   async function setEnabled(entry: AppSkillEntry, enabled: boolean): Promise<boolean> {
     const path = entry.path;
-    if (!entry.toggleable || entry.overriddenBy !== undefined || entry.shadowedByProject !== undefined || path === undefined || busy[path] === true) return false;
+    if (!entry.toggleable || entry.overriddenBy !== undefined || path === undefined || busy[path] === true) return false;
     busy[path] = true;
     delete rowErrors[path];
     try {
