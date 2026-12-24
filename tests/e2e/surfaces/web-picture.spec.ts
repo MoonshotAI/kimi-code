@@ -334,7 +334,7 @@ async function watch(page: Page, steps: string): Promise<readonly string[]> {
   await page.goto(`data:text/html,${encodeURIComponent(CONVERSATION.replace('STEPS', steps))}`);
   await expect.poll(() => observer.describe()).toContain('Plan the trip.');
   await page.getByRole('button', { name: 'Go' }).click();
-  await expect(page.locator('output')).toHaveText('done');
+  await expect(page.locator('output')).toHaveText('done', { timeout: 20_000 });
   return observer.problems();
 }
 
@@ -368,25 +368,52 @@ test('the page observer sees text outside the conversation that leaves and comes
   expect(problems[0]).toContain('Trip plan');
 });
 
-const cardThatFadesIn = (...steps: readonly string[]): string => `
+const cardThatFadesIn = (steps: string): string => `
   const card = document.createElement('p');
   card.textContent = 'Ran 1 command';
+  const show = () => list.querySelector('[role="listitem"]:last-child').append(card);
+  const frame = () => new Promise((done) => requestAnimationFrame(done));
   const fadeIn = (fill = 'none') => card.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 600, fill });
-  const startLater = (by, fill) => { fadeIn(fill).startTime = document.timeline.currentTime + by; };
-  inFrames(${steps.join(', ')}, ...Array.from({ length: 60 }, () => () => {}));`;
-const SHOW_CARD = "list.querySelector('[role=\"listitem\"]:last-child').append(card);";
+  const frames = async (count) => { for (let shown = 0; shown < count; shown += 1) await frame(); };
+  const startLater = async (fill) => { const fade = fadeIn(fill); fade.startTime = document.timeline.currentTime + 60_000; await frames(10); fade.startTime = document.timeline.currentTime; };
+  document.querySelector('button').onclick = async () => {
+    await frames(20);
+    ${steps}
+    await Promise.all(card.getAnimations().map(({ finished }) => finished));
+    await frame();
+    await frame();
+    document.querySelector('output').textContent = 'done';
+  };`;
 
 test('the page observer accepts a card that stays hidden until its fade-in starts', async ({ page }) => {
-  expect(await watch(page, cardThatFadesIn(`() => { ${SHOW_CARD} startLater(50, 'backwards'); }`))).toEqual([]);
+  expect(await watch(page, cardThatFadesIn("show(); await startLater('backwards');"))).toEqual([]);
 });
 
 for (const [name, steps] of [
-  ['is shown before it fades in', [`() => { ${SHOW_CARD} }`, '() => {}', '() => { fadeIn(); }']],
-  ['is fully shown until its fade-in starts', [`() => { ${SHOW_CARD} startLater(50); }`]],
-  ['fades in twice', [`() => { ${SHOW_CARD} fadeIn(); }`, ...Array.from({ length: 45 }, () => '() => {}'), '() => { fadeIn(); }']],
+  ['is shown before it fades in', 'show(); await frames(10); fadeIn();'],
+  ['is fully shown until its fade-in starts', 'show(); await startLater();'],
+  ['fades in twice', 'show(); await fadeIn().finished; await frames(10); fadeIn();'],
 ] as const) {
   test(`the page observer sees a card that ${name}`, async ({ page }) => {
-    expect((await watch(page, cardThatFadesIn(...steps))).join('\n')).toContain('(dim)');
+    expect((await watch(page, cardThatFadesIn(steps))).join('\n')).toContain('(dim)');
+  });
+}
+
+for (const [name, endless, seen] of [
+  ['a card that fades while a dot beside its text keeps pulsing', "{ duration: 200, iterations: Infinity, pseudoElement: '::after' }", true],
+  ['a card that keeps pulsing itself', '{ duration: 200, iterations: Infinity }', false],
+] as const) {
+  test(`the page observer ${seen ? 'sees' : 'accepts'} ${name}`, async ({ page }) => {
+    const problems = await watch(page, cardThatFadesIn(`
+      const style = document.createElement('style');
+      style.textContent = 'p::after { content: ""; }';
+      document.head.append(style);
+      show();
+      const pulse = card.animate([{ opacity: 1 }, { opacity: 0.2 }], ${endless});
+      while (pulse.currentTime === null || pulse.currentTime < 600) { card.dataset.beat = pulse.currentTime; await frame(); }
+      ${seen ? 'await fadeIn().finished;' : ''}
+      pulse.cancel();`));
+    expect(problems.join('\n')).toEqual(seen ? expect.stringContaining('(dim)') : '');
   });
 }
 

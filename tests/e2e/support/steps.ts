@@ -1,4 +1,4 @@
-import { changedLinesOf, PERMISSION_MODE_NAMES, waitOutcome, wantedChanges, wantedOutput, type Actions, type ApprovalExpectation, type ComposerKey, type FileChange, type GitFileStatus, type GoalAction, type GoalState, type SessionBadge, type SessionMode, type SwarmMemberStatus, type WaitOutcome, type TaskStatus, type TodoStatus, type ToolExpectation, type ToolStatus, type Verb } from './verbs';
+import { changedLinesOf, PERMISSION_MODE_NAMES, waitOutcome, wantedChanges, wantedOutput, type Actions, type ApprovalExpectation, type ChangesScope, type ComposerKey, type FileChange, type GitFileStatus, type GoalAction, type GoalState, type SessionBadge, type SessionMode, type SwarmMemberStatus, type WaitOutcome, type TaskStatus, type TodoStatus, type ToolExpectation, type ToolStatus, type Verb } from './verbs';
 
 const LONGEST_QUOTE = 60;
 
@@ -37,6 +37,7 @@ const SWARM_MEMBER_WORDS: { readonly [S in SwarmMemberStatus]: string } = { runn
 
 const TODO_STATUS_WORDS: { readonly [S in TodoStatus]: string } = { pending: '待办', in_progress: '进行中', done: '已完成' };
 
+const CHANGES_SCOPE_WORDS: { readonly [S in ChangesScope]: string } = { uncommitted: '「未提交」', staged: '「已暂存」', unstaged: '「未暂存」', branch: '「分支」' };
 const GIT_STATUS_WORDS: { readonly [S in GitFileStatus]: string } = { added: '新增', modified: '修改', deleted: '删除' };
 
 function fileChangeWords(path: string, change: FileChange): string {
@@ -117,8 +118,31 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
       : `检查最新一张改动文件卡片列出${Object.entries(files).map(([path, change]) => fileChangeWords(path, change)).join('、')}，逐个点开核对改动的行`,
   expectGitChanges: (files) =>
     Object.keys(files).length === 0
-      ? '用户打开 Changes 视图（Ctrl+Shift+G），检查工作区没有改动'
-      : `用户打开 Changes 视图（Ctrl+Shift+G），检查列出${Object.entries(files).map(([path, change]) => `${GIT_STATUS_WORDS[change.status]}${fileChangeWords(path, change)}`).join('、')}，逐个点开核对改动的行`,
+      ? '用户看 Changes 视图（没开着就按 Ctrl+Shift+G 打开），检查工作区没有改动'
+      : `用户看 Changes 视图（没开着就按 Ctrl+Shift+G 打开），检查列出${Object.entries(files).map(([path, change]) => `${GIT_STATUS_WORDS[change.status]}${fileChangeWords(path, change)}`).join('、')}，逐个点开核对改动的行`,
+  selectChangesScope: (scope) => `用户在 Changes 视图的范围菜单里选${CHANGES_SCOPE_WORDS[scope]}`,
+  expandUnchangedLines: (path, lines) => `用户在 Changes 视图里点开${quote(path)}收起的 ${lines.length} 行未改动内容，检查这些行一次全部出现，其他收起的部分不动`,
+  startChangesComment: (path, lines, text) =>
+    typeof lines === 'string'
+      ? `用户在 Changes 视图里给${quote(path)}的${quote(lines)}这一行写评论${quote(text)}，先不发送`
+      : `用户在 Changes 视图里按住${quote(path)}的${quote(lines.from)}这一行的评论按钮，拖到${quote(lines.to)}，检查评论框写着行号范围，再写评论${quote(text)}，先不发送`,
+  sendChangesComment: (message) => `用户提交写好的评论，它进入输入框，再输入${quote(message)}一起发送`,
+  compareChangesWith: (ref, answer) =>
+    answer === 'found'
+      ? `用户在 Changes 视图里把比较基准换成${quote(ref)}，检查菜单关上、基准换成它`
+      : `用户在 Changes 视图里把比较基准换成不存在的${quote(ref)}，检查菜单说明找不到它、输入的文字还在，基准没有变，然后关上菜单`,
+  expectChangesKeptAcrossTabs: (path) => `用户在 Changes 视图里打开文件树并筛选，把${quote(path)}收起，换到别的标签再回来，检查文件树、筛选、收起的文件和滚动位置都没变，再恢复原样`,
+  expectChangesComment: (text, place) =>
+    place === 'line gone'
+      ? `检查没写完的评论${quote(text)}还在，并说明这一行已不在差异里`
+      : `检查没写完的评论${quote(text)}还在${quote(place.path)}的${quote(place.line)}这一行下面`,
+  refreshChanges: (outcome) => (outcome === 'current' ? '用户在 Changes 视图里点刷新，检查刷新按钮变成对勾' : '用户在 Changes 视图里点刷新，检查提示更新失败、改动可能过时，刷新按钮不变成对勾'),
+  expectChangesFreshness: (state) => (state === 'current' ? '检查 Changes 视图不再提示改动可能过时' : '检查 Changes 视图提示改动可能过时'),
+  expectCommitButtonsBesideTree: (subject) => `用户把右侧面板拖到最窄，在 Changes 视图里选提交${quote(subject)}并展开提交卡片，再打开文件树，检查卡片上的按钮没被文件树挡住、都能点，然后按 Esc 收起文件树`,
+  expectChangesLayout: (width) =>
+    width === 'wide'
+      ? '用户把右侧面板展开到最宽，检查 Changes 视图自动并排显示改动，文件树停靠在旁边，显示选项菜单里没有工具栏上已有的选项；在文件树里先后点列表开头和末尾的文件，检查列表滚到它们的卡片；按查找快捷键打开跳转到文件，同时按住 Shift 则不打开，再收回面板'
+      : '用户把右侧面板拖到最窄，检查 Changes 视图自动用统一视图、文件树默认收起；从显示选项菜单打开文件树后，菜单仍在文件树上层，按 Esc 或选中文件都会收起文件树；选一个提交再打开文件树，检查它从工具栏下沿开始、占满高度、盖在提交卡片上，再切回未提交的改动',
   stopTask: (description) => `用户在任务列表里停掉${quote(description)}`,
   approve: (options) => (options?.for === 'session' ? '用户批准，本会话内同样的操作不再询问' : '用户批准'),
   reject: () => '用户拒绝',

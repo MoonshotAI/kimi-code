@@ -1,0 +1,326 @@
+import type { Ref } from 'vue';
+import type { AttachmentEntry } from '../../editor/features/attachment';
+import { composerSnapshotDocument, docToText, parseAttachmentLinks, type ComposerDocumentSnapshot } from '../../editor/model';
+import type { ComposerEditorApi } from '../../editor/runtime';
+import type { PromptAttachment } from '../client/types';
+import {
+  isSessionBoundSubmit,
+  resetComposerAfterDispatch,
+  snapshotAttachmentEntries,
+  type ComposerDispatchResetEffects,
+  type SubmitDecision,
+} from '../lib';
+import type { useComposerAttachments } from './useComposerAttachments';
+import type { useSubmitDecision } from './useSubmitDecision';
+
+export interface ComposerSubmitPayload {
+  text: string;
+  restoreText: string;
+  editText: string;
+  attachments: PromptAttachment[];
+  restoreEntries: AttachmentEntry[];
+  snapshot?: ComposerDocumentSnapshot;
+  skills?: { name: string; path?: string }[];
+  forceQueue?: boolean;
+}
+
+export interface ComposerSteerPayload {
+  text: string;
+  restoreText: string;
+  editText: string;
+  attachments: PromptAttachment[];
+  restoreEntries: AttachmentEntry[];
+  snapshot?: ComposerDocumentSnapshot;
+  skills?: { name: string; path?: string }[];
+}
+
+export interface ComposerCommandPayload {
+  cmd: string;
+  attachments: PromptAttachment[];
+  restoreText?: string;
+  skillName?: string;
+  skillPath?: string;
+  restoreEntries?: AttachmentEntry[];
+  snapshot?: ComposerDocumentSnapshot;
+  editText?: string;
+  delivery?: 'steer' | 'queue';
+  preserveDraft?: boolean;
+}
+
+type AttachmentParts = Pick<
+  ReturnType<typeof useComposerAttachments>,
+  'activeEntries' | 'clearDraftAttachments' | 'forgetEntriesForHistory' | 'persistPillsForDeparture' | 'preserveAttachmentPills'
+>;
+type DecisionParts = Pick<ReturnType<typeof useSubmitDecision>, 'currentSubmitDecision' | 'isBlockedByProjectTrust'>;
+
+export interface ComposerSubmitDeps extends AttachmentParts, DecisionParts {
+  text: Ref<string>;
+  editor: () => ComposerEditorApi | null;
+  isSideChat: () => boolean;
+  running: () => boolean;
+  sending: () => boolean;
+  runningSendMode: () => 'steer' | 'queue';
+  sessionBlocked: () => boolean;
+  deferReset: () => boolean;
+  beforeDispatch: () => boolean;
+  resetEffects: Omit<ComposerDispatchResetEffects, 'setText' | 'clearDraftAttachments'>;
+  pushHistory: (entry: string, snapshot?: ComposerDocumentSnapshot) => void;
+  notePredictionSubmit: (text: string) => void;
+  noteDefaultRunningSteerTriggered: () => void;
+  enterMode: (mode: Extract<SubmitDecision, { kind: 'mode' }>['mode']) => void;
+  togglePluginDevMode: () => void;
+  findPluginSlashCommand: (command: string) => unknown;
+  runPluginSlashCommand: (command: string) => Promise<unknown>;
+  pushWarning: (warning: { severity: 'warning'; title: string }) => void;
+  invalidCommandMessage: (command: string) => string;
+  dispatch: {
+    submit: (payload: ComposerSubmitPayload) => void;
+    steer: (payload: ComposerSteerPayload) => void;
+    command: (payload: ComposerCommandPayload) => void;
+  };
+}
+
+const clearDispatchPolicy = {
+  attachments: 'clear',
+  mentionMenu: 'close',
+} as const;
+const preserveDispatchPolicy = {
+  attachments: 'preserve',
+  mentionMenu: 'preserve',
+} as const;
+
+export function useComposerSubmit({
+  text,
+  editor,
+  isSideChat,
+  running,
+  sending,
+  runningSendMode,
+  sessionBlocked,
+  deferReset,
+  beforeDispatch,
+  resetEffects,
+  pushHistory,
+  notePredictionSubmit,
+  noteDefaultRunningSteerTriggered,
+  enterMode,
+  togglePluginDevMode,
+  findPluginSlashCommand,
+  runPluginSlashCommand,
+  pushWarning,
+  invalidCommandMessage,
+  dispatch,
+  activeEntries,
+  clearDraftAttachments,
+  forgetEntriesForHistory,
+  persistPillsForDeparture,
+  preserveAttachmentPills,
+  currentSubmitDecision,
+  isBlockedByProjectTrust,
+}: ComposerSubmitDeps) {
+  function resetAfterDispatch(
+    policy: typeof clearDispatchPolicy | typeof preserveDispatchPolicy,
+  ): void {
+    resetComposerAfterDispatch(
+      {
+        setText: (value) => {
+          text.value = value;
+        },
+        clearDraftAttachments,
+        ...resetEffects,
+      },
+      policy,
+    );
+  }
+
+  function clearAfterDispatch(expectedSnapshot?: ComposerDocumentSnapshot): void {
+    if (deferReset() && expectedSnapshot !== undefined) {
+      const current = editor()?.getSnapshot();
+      if (
+        current === undefined ||
+        docToText(composerSnapshotDocument(current)) !== docToText(composerSnapshotDocument(expectedSnapshot)) ||
+        JSON.stringify(current.attachmentOrder) !== JSON.stringify(expectedSnapshot.attachmentOrder) ||
+        JSON.stringify(current.browserReferences ?? []) !== JSON.stringify(expectedSnapshot.browserReferences ?? [])
+      ) return;
+    }
+    resetAfterDispatch(clearDispatchPolicy);
+  }
+
+  function passSubmitGate(): boolean {
+    if (sessionBlocked()) return false;
+    return beforeDispatch();
+  }
+
+  function dispatchBuiltinCommand(
+    decision: Extract<SubmitDecision, { kind: 'builtin-command' }>,
+    snapshot: ComposerDocumentSnapshot | undefined,
+    restoreEntries: AttachmentEntry[],
+  ): void {
+    const departurePills = decision.leave
+      ? parseAttachmentLinks(editor()?.getText() ?? '').map((match) => match.attrs)
+      : [];
+    resetAfterDispatch(preserveDispatchPolicy);
+    if (decision.leave) {
+      persistPillsForDeparture(restoreEntries, departurePills);
+      dispatch.command({ cmd: decision.cmd, attachments: [], restoreText: decision.restoreText, restoreEntries, snapshot });
+      return;
+    }
+    const restorePills = preserveAttachmentPills();
+    restorePills();
+    if (decision.cmd === '/plugin-dev') {
+      togglePluginDevMode();
+      return;
+    }
+    dispatch.command({ cmd: decision.cmd, attachments: [], restoreText: decision.restoreText, restoreEntries, snapshot, editText: decision.editText });
+  }
+
+  function runInstantPluginCommand(): boolean {
+    if (isSideChat()) return false;
+    const trimmed = text.value.trim();
+    if (findPluginSlashCommand(trimmed) === undefined) return false;
+    const snapshot = editor()?.getSnapshot();
+    pushHistory(trimmed, snapshot);
+    forgetEntriesForHistory();
+    const restorePills = preserveAttachmentPills();
+    resetAfterDispatch(preserveDispatchPolicy);
+    restorePills();
+    void runPluginSlashCommand(trimmed).catch((error: unknown) => {
+      pushWarning({
+        severity: 'warning',
+        title: error instanceof Error ? error.message : String(error),
+      });
+    });
+    return true;
+  }
+
+  function sendWhileRunning(delivery: 'steer' | 'queue'): void {
+    if (runInstantPluginCommand()) return;
+    if (sending()) return;
+    const decision = currentSubmitDecision();
+    const isCompact = decision.kind === 'builtin-command' && (decision.cmd === '/compact' || decision.cmd.startsWith('/compact '));
+    const isPluginDevToggle = decision.kind === 'builtin-command' && decision.cmd === '/plugin-dev';
+    if (
+      !isCompact &&
+      !isPluginDevToggle &&
+      decision.kind !== 'submit' &&
+      decision.kind !== 'multi-skill-activation' &&
+      !(decision.kind === 'prompt-command' && decision.target === 'main')
+    ) {
+      return;
+    }
+    if (isBlockedByProjectTrust(decision) || !passSubmitGate()) return;
+    const snapshot = editor()?.getSnapshot();
+    const restoreEntries = snapshotAttachmentEntries(activeEntries.value);
+    pushHistory(decision.historyText, snapshot);
+    forgetEntriesForHistory();
+    if (!deferReset() || decision.kind === 'prompt-command') clearAfterDispatch();
+    if (decision.kind === 'builtin-command') {
+      dispatchBuiltinCommand(decision, snapshot, restoreEntries);
+      return;
+    }
+    if (decision.kind === 'prompt-command') {
+      dispatch.command({ cmd: decision.cmd, attachments: decision.attachments, restoreText: decision.restoreText, restoreEntries, snapshot, editText: decision.editText, delivery });
+      return;
+    }
+    if (delivery === 'steer') {
+      dispatch.steer({ text: decision.text, restoreText: decision.restoreText, editText: decision.editText, attachments: decision.attachments, restoreEntries, snapshot, ...(decision.kind === 'multi-skill-activation' ? { skills: decision.skills } : {}) });
+      return;
+    }
+    dispatch.submit({ text: decision.text, restoreText: decision.restoreText, editText: decision.editText, attachments: decision.attachments, restoreEntries, snapshot, ...(decision.kind === 'multi-skill-activation' ? { skills: decision.skills } : {}), forceQueue: true });
+  }
+
+  function submitComposer(): void {
+    if (runInstantPluginCommand()) return;
+    const decision = currentSubmitDecision();
+    if (decision.kind === 'noop' || isBlockedByProjectTrust(decision)) return;
+    if (decision.kind === 'invalid-command') {
+      pushWarning({ severity: 'warning', title: invalidCommandMessage(decision.cmd) });
+      return;
+    }
+    if (isSessionBoundSubmit(decision) && !passSubmitGate()) return;
+    if (!isSideChat()) notePredictionSubmit(text.value);
+    const snapshot = editor()?.getSnapshot();
+    const restoreEntries = snapshotAttachmentEntries(activeEntries.value);
+    pushHistory(decision.historyText, snapshot);
+    forgetEntriesForHistory();
+
+    switch (decision.kind) {
+      case 'mode': {
+        const restorePills = preserveAttachmentPills();
+        resetAfterDispatch(preserveDispatchPolicy);
+        enterMode(decision.mode);
+        restorePills();
+        return;
+      }
+
+      case 'skill-activation':
+      case 'skill-command':
+      case 'unresolved-skill-command': {
+        resetAfterDispatch(clearDispatchPolicy);
+        const skillName = decision.kind === 'unresolved-skill-command'
+          ? undefined
+          : decision.skillName;
+        dispatch.command({
+          cmd: decision.cmd,
+          attachments: decision.attachments,
+          restoreText: decision.restoreText,
+          ...(skillName !== undefined ? { skillName } : {}),
+          skillPath: decision.kind === 'skill-activation' ? decision.skillPath : undefined,
+          restoreEntries, snapshot,
+        });
+        return;
+      }
+
+      case 'prompt-command': {
+        resetAfterDispatch(clearDispatchPolicy);
+        const delivery =
+          !isSideChat() && running() && decision.target === 'main'
+            ? runningSendMode()
+            : undefined;
+        if (delivery === 'steer') noteDefaultRunningSteerTriggered();
+        dispatch.command({
+          cmd: decision.cmd,
+          attachments: decision.attachments,
+          restoreText: decision.restoreText,
+          restoreEntries,
+          snapshot,
+          editText: decision.editText,
+          ...(delivery !== undefined ? { delivery } : {}),
+        });
+        return;
+      }
+
+      case 'builtin-command': {
+        dispatchBuiltinCommand(decision, snapshot, restoreEntries);
+        return;
+      }
+
+      case 'submit':
+      case 'multi-skill-activation': {
+        const payload = {
+          text: decision.text,
+          restoreText: decision.restoreText,
+          editText: decision.editText,
+          attachments: decision.attachments,
+          restoreEntries,
+          snapshot,
+          ...(decision.kind === 'multi-skill-activation' ? { skills: decision.skills } : {}),
+        };
+        if (!deferReset()) clearAfterDispatch();
+        if (!isSideChat() && running()) {
+          if (runningSendMode() === 'steer') {
+            noteDefaultRunningSteerTriggered();
+            dispatch.steer(payload);
+            return;
+          }
+          dispatch.submit({ ...payload, forceQueue: true });
+          return;
+        }
+        dispatch.submit(payload);
+        return;
+      }
+    }
+  }
+
+  return { submitComposer, sendWhileRunning, clearAfterDispatch };
+}
