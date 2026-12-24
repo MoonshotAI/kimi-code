@@ -476,21 +476,33 @@ describe('Project worktrees', () => {
     expect(again.branch === first.branch).toBe(!taken);
   });
 
-  test('W-10 a restart during setup leaves no half-made worktree', async ({ kap, model }) => {
+  test('W-10 a restart during setup drops the half-made worktree and starts the thread once in a new one', async ({ kap, model }) => {
     const project = await setUp(kap, model);
     const started = join(kap.home.root, 'setup-started');
-    await project.approve('setup', `touch '${started}'\nsleep 60\n`);
-    const { id } = await project.start('Preparing', { worktree: true });
+    await project.approve('setup', `if [ -e '${started}' ]; then exit 0; fi\ntouch '${started}'\nsleep 60\n`);
+    const { id } = await project.start(
+      'Preparing',
+      { worktree: true },
+      call('Write', { path: 'new.txt', content: 'x\n' }),
+      say('Done.'),
+    );
     await until('the setup script runs', () => existsSync(started));
-    const { path } = (await project.worktrees()).items[0]!;
+    expect(await project.thread(id)).toMatchObject({
+      status: 'queued',
+      wait_reason: { kind: 'worktree', step: 'setup' },
+    });
+    const halfMade = (await project.worktrees()).items[0]!;
 
     await kap.restart();
-    await kap.session(project.sessionId);
+    const { path, branch, worktree_id: worktreeId } = workspaceOf(await project.settled(id));
 
-    await project.settled(id, 'interrupted');
-    expect((await project.worktrees()).items).toEqual([]);
-    expect(existsSync(path)).toBe(false);
-    expect(gitOutput(project.root, 'worktree', 'list', '--porcelain').match(/^worktree /gm)).toHaveLength(1);
+    expect(worktreeId).not.toBe(halfMade.id);
+    expect((await project.worktrees()).items).toMatchObject([{ id: worktreeId, path, state: 'in_use' }]);
+    expect(existsSync(halfMade.path)).toBe(false);
+    expect(branches(project.root).toSorted()).toEqual([branch, 'main'].toSorted());
+    expect(gitOutput(project.root, 'worktree', 'list', '--porcelain').match(/^worktree /gm)).toHaveLength(2);
+    expect(existsSync(join(path, 'new.txt'))).toBe(true);
+    expect(project.lane('Preparing').requests()).toHaveLength(2);
   });
 
   test('W-11 a worktree folder deleted by hand is reported and made again', async ({ kap, model }) => {
