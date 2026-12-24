@@ -384,6 +384,7 @@ describe('startDesktopServer', () => {
       close: vi.fn().mockResolvedValue(undefined),
     });
     vi.stubEnv('KIMI_BROWSER_TEST_TOKEN', 'browser-test-token');
+    vi.stubEnv('KIMI_DESKTOP_ENGINE_PROCESS', 'inline');
 
     const packaged = await startDesktopServer({});
     expect(startBrowserTestEndpointMock).not.toHaveBeenCalled();
@@ -506,6 +507,32 @@ describe('startDesktopServer', () => {
     expect(installMainEnvProxyMock).toHaveBeenCalledOnce();
     await handle.close();
     expect(engineClose).toHaveBeenCalledOnce();
+  });
+
+  it('starts the engine in a utility process by default outside stable builds', async () => {
+    isPackagedMock.mockReturnValue(false);
+    startUtilityEngineMock.mockResolvedValue({
+      host: '127.0.0.1',
+      port: 61234,
+      deviceId: 'device-utility',
+      recoverHosts: vi.fn(),
+      imageMaxEdgePx: vi.fn(),
+      sessionCount: vi.fn(),
+      wireTelemetry: vi.fn(),
+      trackedProcesses: () => [],
+      onDidChangeTrackedProcesses: () => ({ dispose: () => {} }),
+      killTrackedProcessesSync: vi.fn(),
+      close: vi.fn().mockResolvedValue(undefined),
+      pid: 4242,
+      eventLoopDelay: vi.fn(),
+      onDidExit: () => ({ dispose: () => {} }),
+    });
+
+    const handle = await startDesktopServer({});
+
+    expect(handle.engineProcess).toBe('utility');
+    expect(startServerMock).not.toHaveBeenCalled();
+    await handle.close();
   });
 
   it('forwards recoverHosts to the embedded server hostBridges', async () => {

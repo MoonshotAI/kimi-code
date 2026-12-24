@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   track: vi.fn(),
 }));
 
+vi.mock('electron', () => ({ app: { getVersion: () => '1.2.3', isPackaged: true } }));
 vi.mock('../../../src/main/diagnostics/log', () => ({ logStartup: mocks.logStartup, uptimeMs: () => 4321 }));
 vi.mock('../../../src/main/diagnostics/track', () => ({ trackDesktopEvent: mocks.track, trySendDesktopEvent: vi.fn() }));
 

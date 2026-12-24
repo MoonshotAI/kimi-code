@@ -104,10 +104,11 @@ name: E2E
 # so queueing across midnight cannot split the sample. Each selected case
 # runs three times on Linux: TUI and ACP in one job, Desktop and Web in one
 # each. It looks for cases that pass or fail by timing, which a single run
-# rarely shows. One more Desktop job runs the same cases with the engine in
-# its own utility process (E2E_DESKTOP_ENGINE_PROCESS=utility), the mode the
-# Canary build is moving to, so the whole Desktop suite runs in that mode
-# once a week. A case fails the job when any of its three runs fails; the
+# rarely shows. The Desktop jobs run an unpackaged build, which keeps the
+# engine in its own utility process like the Canary build. One more Desktop
+# job runs the same cases with the engine in the main process
+# (E2E_DESKTOP_ENGINE_PROCESS=inline), as the stable build does, so the whole
+# Desktop suite runs in that mode once a week. A case fails the job when any of its three runs fails; the
 # card lists those cases in a part of their own, without the commits since
 # the job last passed, because the files differ from night to night. It has
 # no reruns.
@@ -1397,7 +1398,7 @@ jobs:
         include:
           - { name: tui and acp, artifact: repeat-tui-acp, projects: '--project=tui --project=acp', build: e2e-cli, into: apps/kimi-code }
           - { name: desktop, artifact: repeat-desktop, projects: '--project=desktop', build: e2e-desktop, into: apps/desktop }
-          - { name: desktop engine process, artifact: repeat-desktop-engine-process, projects: '--project=desktop', build: e2e-desktop, into: apps/desktop, engine: utility }
+          - { name: desktop inline engine, artifact: repeat-desktop-inline-engine, projects: '--project=desktop', build: e2e-desktop, into: apps/desktop, engine: inline }
           - { name: web, artifact: repeat-web, projects: '--project=web', build: e2e-cli, into: apps/kimi-code }
     steps:
       - uses: actions/checkout@v6
