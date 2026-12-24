@@ -284,6 +284,10 @@ it('reading or writing the instructions themselves is no reason to point to them
   )).toEqual([[], [of('app')], [], [of('new')], [], [], [of('cli')], []]);
   await put(of('late'));
   expect(await play(read(inside('late')))).toEqual([[of('late')]]);
+
+  // A change that fails does not show the model what the file says.
+  await packages('strict');
+  expect(await play(edit({ path: at(of('strict')), old_string: 'No such rule.', new_string: 'Any.' }), read(inside('strict')))).toEqual([[of('strict')], []]);
 });
 
 it('calls of one message that touch the same folder point to its instructions once', async () => {
