@@ -2,6 +2,7 @@ export default {
   title: 'Settings',
   close: 'Close (Esc)',
   openExtensionsInMainWindow: 'Open Extensions in main window',
+  extensionsMovedTooltip: 'Moved to Extensions → Plugins',
   tabs: {
     general: 'General',
     browser: 'Browser',

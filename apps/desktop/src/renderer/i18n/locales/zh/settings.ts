@@ -2,6 +2,7 @@ export default {
   title: '设置',
   close: '关闭 (Esc)',
   openExtensionsInMainWindow: '在主窗口打开扩展',
+  extensionsMovedTooltip: '已迁移至『扩展 → 插件』',
   tabs: {
     general: '通用',
     browser: '浏览器',
