@@ -285,6 +285,16 @@ describe('adding files', () => {
     ]);
   });
 
+  it('takes its drop hint away when the drag ends without a drop', async () => {
+    const host = await open();
+    drag(files(host), 'dragenter', transfer([{ path: inside('notes.md') }]));
+    await nextTick();
+    expect(files(host).textContent).toContain('Drop to add');
+    document.dispatchEvent(new Event('pointermove'));
+    await nextTick();
+    expect(files(host).textContent).not.toContain('Drop to add');
+  });
+
   it('asks once before it adds things from outside the project folder', async () => {
     desktop();
     const add = vi.spyOn(projectsStore(), 'addFile');

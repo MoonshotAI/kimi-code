@@ -150,6 +150,14 @@ const DEFAULT_ROLES: readonly DefaultRole[] = [
   },
 ];
 
+export function compareRoles(a: ProjectRoleEntry, b: ProjectRoleEntry): number {
+  const place = (role: ProjectRoleEntry): number => {
+    const index = DEFAULT_ROLES.findIndex(({ id }) => id === role.id);
+    return index < 0 ? DEFAULT_ROLES.length : index;
+  };
+  return place(a) - place(b) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
+}
+
 export function defaultRoleFiles(
   locale: string | undefined,
 ): readonly { readonly id: string; readonly text: string }[] {

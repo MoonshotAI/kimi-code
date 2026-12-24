@@ -8,7 +8,7 @@ const GB = 1024 * MB;
 export function formatWorktreeSize(bytes: number | null | undefined): string {
   if (bytes === null || bytes === undefined || !Number.isFinite(bytes) || bytes < 0) return '';
   if (bytes >= GB) return `${(bytes / GB).toFixed(1)} GB`;
-  return `${Math.round(bytes / MB)} MB`;
+  return `${bytes > 0 ? Math.max(1, Math.round(bytes / MB)) : 0} MB`;
 }
 
 export interface WorktreeDeleteRisk {

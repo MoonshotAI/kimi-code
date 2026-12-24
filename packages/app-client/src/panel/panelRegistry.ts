@@ -66,6 +66,7 @@ export interface TurnDiffTabPayload {
   turnId: string;
   daemonTurnId?: number;
   sessionId?: string;
+  agentId?: string;
   cwd?: string;
   change: TurnFileChange;
 }

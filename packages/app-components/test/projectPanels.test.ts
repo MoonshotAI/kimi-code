@@ -110,6 +110,14 @@ describe('project details', () => {
     expect(rowOf(host, 'MEMORY.md')).toBeTruthy();
   });
 
+  it('shows only the MEMORY.md row before the first note', async () => {
+    const { host } = await details();
+    const store = projectsStore();
+    store.detailById = { ...store.detailById, [PROJECT_FIXTURE_ID]: { ...store.detailById[PROJECT_FIXTURE_ID]!, memory: [] } };
+    await vi.waitFor(() => expect(rowOf(host, 'MEMORY.md').textContent).toContain('Empty'));
+    expect(host.textContent).not.toContain('Nothing yet');
+  });
+
   it('is fully translated', async () => {
     const { host } = await details('zh');
     expect(titles(host)).toEqual(['指令', '关联文件 42', '角色', '记忆']);
