@@ -2,6 +2,7 @@ name: CI
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches:
       - main
@@ -12,17 +13,17 @@ on:
 permissions:
   contents: read
 
-# Only a newer push to a pull request cancels the run in progress. Pushes to
-# main and manual runs never cancel one, so every merged commit gets a
-# finished result and main's state is always known. A newer run on the same
-# branch waits, and GitHub keeps only the latest waiting run. Release branches
-# group by commit, so their runs never wait on each other.
+# A newer push to a pull request or to main cancels its previous run so the
+# latest commit runs first. main-status.yml ignores cancelled runs that have
+# a newer push. Manual runs never cancel one, and release branches group by
+# commit, so their runs never wait on each other.
 concurrency:
   group: ci-${{ github.ref }}-${{ startsWith(github.ref, 'refs/heads/release/') && github.sha || '' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
 
 jobs:
   build:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -91,6 +92,7 @@ jobs:
           overwrite: true
 
   test:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -123,7 +125,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
         if: fromJSON(steps.select.outputs.shards) >= matrix.shard
       # Keep the KAP server suite and every tests/scenarios case in these shards.
-      - run: pnpm run test ${{ steps.select.outputs.filters }} --shard=${{ matrix.shard }}/${{ steps.select.outputs.shards }} --passWithNoTests --exclude='**/tests/renderer/core/reconnect/**' --reporter=default --reporter=github-actions --reporter=./scripts/vitest-ci-evidence.mjs
+      - name: Run vitest
+        run: pnpm run test ${{ steps.select.outputs.filters }} --shard=${{ matrix.shard }}/${{ steps.select.outputs.shards }} --passWithNoTests --exclude='**/tests/renderer/core/reconnect/**' --no-color --silent=passed-only --reporter=default --reporter=github-actions --reporter=./scripts/vitest-ci-evidence.mjs
         if: fromJSON(steps.select.outputs.shards) >= matrix.shard
         id: vitest
         env:
@@ -142,6 +145,7 @@ jobs:
   # Suites the sharded root run above does not cover. They take seconds each,
   # so they share one runner instead of holding one each.
   test-standalone-suites:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -162,6 +166,7 @@ jobs:
         run: pnpm --filter @moonshot-ai/pi-tui test
 
   lint:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
@@ -233,12 +238,13 @@ jobs:
 
   test-infrastructure:
     needs: lint
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.lint.outputs.infrastructure != '' }}
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && !github.event.pull_request.draft && needs.lint.outputs.infrastructure != '' }}
     uses: ./.github/workflows/test-infra.yml
     with:
       selection: ${{ needs.lint.outputs.infrastructure }}
 
   typecheck:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 15
 

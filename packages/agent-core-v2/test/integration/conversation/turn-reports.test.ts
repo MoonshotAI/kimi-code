@@ -22,10 +22,11 @@ import {
 import { join } from 'pathe';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { HostFileSystem, IAgentLoopService, IBootstrapService, IEventBus, IPluginService, subscribeLegacyTurnEvents, type ProjectedTurnEvent } from '#/index';
+import { HostFileSystem, IAgentLoopService, IBootstrapService, IEventBus, InMemorySkillCatalog, IPluginService, subscribeLegacyTurnEvents, type ProjectedTurnEvent } from '#/index';
 
 import { stubBootstrap } from '../../app/bootstrap/stubs';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
+import { stubSkill } from '../../features/skill/catalog/stubs';
 import {
   appService,
   createCommandRunner,
@@ -36,6 +37,7 @@ import {
   MOCK_PROVIDER,
   openTestAgent,
   permissionModeServices,
+  skillServices,
   telemetryServices,
   useTestkitModel,
   type TestAgentContext,
@@ -287,6 +289,61 @@ it.each([
     { ...main, stepReason: 'tool_results' },
   ]);
   expect(client.events('assistant.delta').map(({ delta }) => delta)).toEqual(['Done.']);
+});
+
+it('the model service is told whether a request starts a turn, brings results or shortens the conversation', async () => {
+  const skills = new InMemorySkillCatalog();
+  skills.register(stubSkill('review'));
+  await open(execEnvServices({ processRunner: createCommandRunner('the command ran') }), skillServices(skills));
+  await session.rpc.setModel({ model: MOCK_PROVIDER.model });
+  const play = async (text: string, ...steps: Step[]) => {
+    await send(text, ...steps);
+    await loop().settled();
+  };
+  const stop = async () => {
+    await session.rpc.cancel({});
+    await loop().settled();
+  };
+  await play('Sent again', networkError(), bash('one'), httpError(500, { message: 'Try again.' }), say('Done.'));
+  await send('Interrupted', held('first answer', say('Never read.')), say('Something else.'));
+  await model().hold('first answer').reached();
+  await session.rpc.steer({ input: [{ type: 'text', text: 'Do something else.' }] });
+  await loop().settled();
+  await send('Stopped', bash('two'), held('second answer', say('Never read.')));
+  await model().hold('second answer').reached();
+  await stop();
+  await play('Refused', bash('three'), httpError(400, { message: 'Bad request.' }));
+  await play('Answered', say('Yes.'));
+  model().lane('compaction').script(say('A shorter story.'), say('Summary.'));
+  await play('Too long', httpError(400, { message: 'This model\'s maximum context length is 128000 tokens.' }), say('It fits now.'));
+  model().script(say('Reviewed.'));
+  await session.rpc.activateSkill({ name: 'review' });
+  await loop().settled();
+  const compacted = session.once('compaction.completed');
+  await session.rpc.beginCompaction({});
+  await compacted;
+  await send('Cut off', bash('four'), held('third answer', say('Never read.')));
+  await model().hold('third answer').reached();
+  const reopened = await session.resumeFromWire();
+  await stop();
+  await session.dispose();
+  session = reopened;
+  model().script(say('Where were we?'));
+  loop().continueTurn();
+  await loop().settled();
+
+  const [start, results] = ['turn_start', 'tool_results'];
+  const [steered, skill] = [5, 14].map((request) => model().requests()[request]!.metadata?.userInputId);
+  expect(model().requests().map(({ metadata }) => [metadata?.turnTrigger, metadata?.userInputId, metadata?.stepReason])).toEqual([
+    ...[start, start, results, results].map((reason) => ['user', 'Sent again', reason]),
+    ['user', 'Interrupted', start], ['user', steered, start],
+    ['user', 'Stopped', start], ['user', 'Stopped', results],
+    ['user', 'Refused', start], ['user', 'Refused', results],
+    ['user', 'Answered', start],
+    ['user', 'Too long', start], ['user', 'Too long', 'compact'], ['user', 'Too long', start],
+    ['skill', skill, start], ['user', skill, 'compact'],
+    ['user', 'Cut off', start], ['user', 'Cut off', results], ['user', 'Cut off', start],
+  ]);
 });
 
 it('clients learn which message each turn answers and what the user wrote', async () => {

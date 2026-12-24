@@ -56,6 +56,11 @@
       "why": "Reject hand-drawn inverse fake cursors on TuiDomScreen elements with zero tolerance so text inputs use native Input or TextArea hardware cursor positioning for system IME candidate windows, and freeze legacy render(width) cursor markers per file so they only ratchet down until TuiAltScreen is retired."
     },
     {
+      "run": "node scripts/checks/spans-from-ansi.mjs",
+      "in": "package.json#scripts.lint:checks",
+      "why": "New elements color their text with theme tokens (themeColor) so they follow theme switches; spansFromAnsi parses chalk-styled strings back into spans only for the callers that have not moved to tokens yet, and it is deleted once the last of them has. This check freezes its calls per file in apps/kimi-code/src and packages/pi-tui/src, outside its definition, fails on a call in a new file, a higher count, or spansFromAnsi imported or exported under another name, and asks to lower the baseline when calls go away."
+    },
+    {
       "run": "node scripts/checks/process-env-writes.mjs",
       "in": "package.json#scripts.lint:checks",
       "why": "The testkit preset restores only what vi.stubEnv set, before and after every test, so a direct write to process.env in a Vitest test leaks into the later tests of its file; this check rejects every direct write in Vitest tests so they use vi.stubEnv."

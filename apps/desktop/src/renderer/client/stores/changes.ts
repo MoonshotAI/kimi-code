@@ -42,6 +42,7 @@ export interface ChangesViewState {
   refreshing: boolean;
   error: string | null;
   errorSource: 'status' | 'content' | null;
+  gitMissing: boolean;
   staleError: string | null;
   statusVersion: number;
   missingBase: string | null;
@@ -150,6 +151,7 @@ function createViewState(): ChangesViewState {
     refreshing: false,
     error: null,
     errorSource: null,
+    gitMissing: false,
     staleError: null,
     statusVersion: 0,
     missingBase: null,
@@ -355,13 +357,14 @@ export const useChangesStore = defineStore('kimi.changes', () => {
     view.staleError = staleError;
   }
 
-  function failViewLoad(key: string, seq: number, message: string, source: 'status' | 'content'): void {
+  function failViewLoad(key: string, seq: number, message: string, source: 'status' | 'content', gitMissing = false): void {
     if (!isViewSeqCurrent(key, seq)) return;
     const view = viewOf(key);
     view.loading = false;
     view.refreshing = false;
     view.error = message;
     view.errorSource = source;
+    view.gitMissing = gitMissing;
     view.staleError = null;
   }
 

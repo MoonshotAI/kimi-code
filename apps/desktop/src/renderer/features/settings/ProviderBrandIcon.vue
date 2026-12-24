@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, watch } from 'vue';
 import { MANAGED_KIMI_CODE_PROVIDER_ID } from '../../core/api';
 import { matchProviderPreset, matchProviderPresetByBaseUrl } from '../../core/lib';
 import { useKimiWebClient } from '../../client/client';
@@ -42,6 +42,14 @@ const brand = computed<Brand | null>(() => {
     null
   );
 });
+
+watch(
+  brand,
+  (resolved) => {
+    if (resolved === null) void client.loadPresetCatalog();
+  },
+  { immediate: true },
+);
 
 const svg = computed(() => (brand.value === null ? null : BRAND_SVGS[brand.value]));
 

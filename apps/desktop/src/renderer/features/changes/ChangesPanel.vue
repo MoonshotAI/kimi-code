@@ -88,6 +88,10 @@ const view = computed(() => (props.sessionId ? store.viewOf(viewKey.value) : nul
 const scope = computed<ChangesPanelScope>(() => (view.value ? shownChangesScope(view.value) : 'uncommitted'));
 const prefs = computed(() => store.prefs);
 const gitStatus = computed(() => view.value?.status ?? null);
+const unread = computed(() =>
+  gitStatus.value === null && files.value.length === 0 &&
+  (view.value?.loading === true || (view.value !== null && view.value.error !== null && !view.value.gitMissing)),
+);
 const olderHost = computed(() => lacksChangeDetails(gitStatus.value));
 
 function absPathOf(path: string): string {
@@ -881,6 +885,7 @@ onBeforeUnmount(() => {
       :files="files"
       :git-status="gitStatus"
       :loading="view?.loading === true"
+      :unread="unread"
       :roots="roots"
       :cwd="cwd"
       :root="root"
@@ -935,9 +940,11 @@ onBeforeUnmount(() => {
       <EmptyState
         v-if="view?.error && !gitStatus"
         class="cp-empty"
-        :title="gitStatus ? t('diff.loadFailed') : t('diff.notGitRepo')"
+        :title="view.gitMissing ? t('diff.notGitRepo') : t('diff.statusFailed')"
         :hint="view.error"
-      />
+      >
+        <Button v-if="!view.gitMissing" variant="secondary" size="sm" @click="onRefresh">{{ t('diff.retry') }}</Button>
+      </EmptyState>
       <EmptyState v-else-if="view?.loading && !gitStatus" class="cp-empty" :title="t('diff.loading')">
         <template #icon><Spinner size="md" /></template>
       </EmptyState>

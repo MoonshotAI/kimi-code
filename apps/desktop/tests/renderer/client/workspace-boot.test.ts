@@ -9,6 +9,9 @@ import { sessionReadScope, workspaceReadScope } from '../../../src/renderer/clie
 import { authStore } from '../../../src/renderer/client/stores/auth';
 import { configStore } from '../../../src/renderer/client/stores/config';
 import { connectionStore } from '../../../src/renderer/client/stores/connection';
+import { effortSwitchStore } from '../../../src/renderer/client/stores/effortSwitch';
+import { modelSwitchConfirmStore } from '../../../src/renderer/client/stores/modelSwitchConfirm';
+import { modelsStore } from '../../../src/renderer/client/stores/models';
 import { sessionListStore, setSessionListHooks } from '../../../src/renderer/client/stores/sessionList';
 import { sessionShellStore } from '../../../src/renderer/client/stores/sessionShell';
 import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
@@ -289,6 +292,94 @@ describe('workspace boot foreground and follow-up reads', () => {
     expect(api.listSessions).toHaveBeenCalledWith({ pageSize: 50, include: 'git' }, { background: true, signal: expect.any(AbortSignal) });
     flat.resolve({ items: [], hasMore: false, nextPageToken: null, total: 0 });
     await vi.waitFor(() => expect(sessionListStore().flatSessionsSeeded).toBe(true));
+  });
+});
+
+describe('workspace boot cloud prefetch', () => {
+  function captureIdle() {
+    const pending: Array<() => void> = [];
+    const original = (globalThis as { requestIdleCallback?: unknown }).requestIdleCallback;
+    const requestIdle = vi.fn((run: () => void) => {
+      pending.push(run);
+      return pending.length;
+    });
+    vi.stubGlobal('requestIdleCallback', requestIdle);
+    return {
+      requestIdle,
+      flush: () => {
+        for (const run of pending.splice(0)) run();
+      },
+      restore: () => vi.stubGlobal('requestIdleCallback', original),
+    };
+  }
+
+  function spyCloudReads() {
+    return {
+      catalog: vi.spyOn(modelsStore(), 'loadCatalogProviders').mockResolvedValue(),
+      modelSwitch: vi.spyOn(modelSwitchConfirmStore(), 'refresh').mockResolvedValue(),
+      effortSwitch: vi.spyOn(effortSwitchStore(), 'refresh').mockResolvedValue(),
+    };
+  }
+
+  it('holds cloud-backed reads until the app is initialized and idle, and never loads the provider catalog', async () => {
+    const idle = captureIdle();
+    try {
+      const reads = spyCloudReads();
+      const groups = deferred<SessionGroupsPage>();
+      api.listSessionGroups.mockReturnValue(groups.promise);
+      const { boot } = setup();
+      const pending = boot.load();
+      await vi.waitFor(() => expect(api.listSessionGroups).toHaveBeenCalledOnce());
+      expect(idle.requestIdle).not.toHaveBeenCalled();
+      groups.resolve(page(['recent']));
+      await pending;
+
+      expect(boot.initialized.value).toBe(true);
+      expect(idle.requestIdle).toHaveBeenCalledOnce();
+      expect(reads.catalog).not.toHaveBeenCalled();
+      expect(reads.modelSwitch).not.toHaveBeenCalled();
+      expect(reads.effortSwitch).not.toHaveBeenCalled();
+
+      idle.flush();
+      expect(reads.catalog).not.toHaveBeenCalled();
+      expect(reads.modelSwitch).toHaveBeenCalledExactlyOnceWith({ signal: expect.any(AbortSignal) });
+      expect(reads.effortSwitch).toHaveBeenCalledExactlyOnceWith({ signal: expect.any(AbortSignal) });
+    } finally {
+      idle.restore();
+    }
+  });
+
+  it('drops the prefetch when the boot is cancelled before the app goes idle', async () => {
+    const idle = captureIdle();
+    try {
+      const reads = spyCloudReads();
+      const { boot } = setup();
+      await boot.load();
+      boot.cancel();
+      idle.flush();
+
+      expect(reads.catalog).not.toHaveBeenCalled();
+      expect(reads.modelSwitch).not.toHaveBeenCalled();
+      expect(reads.effortSwitch).not.toHaveBeenCalled();
+    } finally {
+      idle.restore();
+    }
+  });
+
+  it('does not prefetch while the server still requires authentication', async () => {
+    const idle = captureIdle();
+    try {
+      const reads = spyCloudReads();
+      vi.spyOn(authStore(), 'checkAuth').mockResolvedValue('server-auth-required' as never);
+      const { boot } = setup();
+      await boot.load();
+      idle.flush();
+
+      expect(boot.initialized.value).toBe(false);
+      expect(reads.modelSwitch).not.toHaveBeenCalled();
+    } finally {
+      idle.restore();
+    }
   });
 });
 

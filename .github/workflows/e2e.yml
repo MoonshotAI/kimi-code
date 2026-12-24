@@ -203,18 +203,19 @@ permissions:
   contents: read
 
 # Pushes to main share one group and cancel its running or queued run, so
-# main E2E runs only the latest push. A manual run on another branch cancels
-# the manual run still going on that branch. Nightly runs, manual runs on main
-# and manual runs with the notify input (test cards included) each get a group
-# with their run_id, so they never cancel or push out one another or a main
-# push run. Adding a label other than
+# main E2E runs only the latest push. Runs on a pull request and manual runs
+# on the same non-main branch share the branch group and cancel whichever ran
+# before, so one branch never runs two full suites at once. Nightly runs,
+# manual runs on main and manual runs with the notify input (test cards
+# included) each get a group with their run_id, so they never cancel or push
+# out one another or a main push run. Adding a label other than
 # e2e, e2e-macos or e2e-recordings gets a throwaway group so it cannot
 # cancel a running suite.
 # Merging or closing a pull request starts a run that skips every job. It
-# joins the pull request's group, so it stops the suite still running or
-# queued there and frees those runners.
+# joins the branch's group, so it stops the suite still running or queued
+# there and frees those runners.
 concurrency:
-  group: e2e-${{ github.event.pull_request.number || github.ref }}-${{ (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && !inputs.notify && inputs.notify_run_id == '') && 'manual' || (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || inputs.notify_run_id != '') && github.run_id || (github.event.action == 'labeled' && github.event.label.name != 'e2e' && github.event.label.name != 'e2e-macos' && github.event.label.name != 'e2e-recordings') && github.run_id || '' }}
+  group: e2e-${{ github.event.pull_request.head.ref || github.ref_name }}-${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || inputs.notify || inputs.notify_run_id != '')) || (github.event.action == 'labeled' && github.event.label.name != 'e2e' && github.event.label.name != 'e2e-macos' && github.event.label.name != 'e2e-recordings')) && github.run_id || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && !inputs.notify && inputs.notify_run_id == '') }}
 
 # Run records and the case catalog name the commit under test. On a pull

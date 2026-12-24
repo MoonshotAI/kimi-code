@@ -199,6 +199,7 @@ import '#/features/providerCatalog/catalog/model/errors';
 export {
   MODEL_CATALOG_SECTION,
   ModelCatalogConfigSchema,
+  refreshesModelCatalogOnStart,
   type ModelCatalogConfig,
 } from '#/features/providerCatalog/config/configSection';
 export * from '#/features/providerCatalog/config/kosongConfig';
@@ -293,6 +294,8 @@ export * from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
 export * from '#/session/sessionAgentProfileCatalog/agentProfileCatalogSeed';
 export * from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalogService';
 export * from '#/session/sessionInstructions/instructionsProvider';
+export * from '#/session/additionalDirs/additionalDirs';
+export * from '#/session/additionalDirs/sessionWarnings';
 export * from '#/session/projectInfo/projectInfo';
 export * from '#/session/workdir/workdir';
 export * from '#/project/projectDirs/projectDirs';
@@ -566,8 +569,8 @@ export * from '#/features/auth/authService';
 export * from '#/app/businessSystemPrompt/businessSystemPrompt';
 export * from '#/app/businessSystemPrompt/businessSystemPromptService';
 export * from '#/features/feedback/feedback';
-export * from '#/app/region/region';
-export * from '#/app/region/regionService';
+export * from '#/features/serviceRegion/serviceRegion';
+export * from '#/features/serviceRegion/service';
 export * from '#/features/web/config/configSection';
 export * from '#/features/web/app/webSearch/webSearch';
 export * from '#/features/web/app/webSearch/webSearchService';

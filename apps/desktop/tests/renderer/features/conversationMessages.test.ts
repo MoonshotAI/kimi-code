@@ -86,6 +86,19 @@ describe('taking a message back', () => {
     expect(queryByRole(messageOf('u0'), 'button', { name: msg('conversation.undoTooltip') })).toBeNull();
     expect(button(msg('conversation.undoTooltip'), messageOf('u6'))).toBeInstanceOf(HTMLButtonElement);
   });
+
+  it('is not offered while a reply is being written, and comes back once it has ended', async () => {
+    const rig = await openConversation({ turns: talk });
+    const offered = () => shown().filter((id) => id.startsWith('u') && queryByRole(messageOf(id), 'button', { name: msg('conversation.undoTooltip') }) !== null);
+    expect(offered()).toEqual(['u0', 'u1']);
+
+    rig.startTurn(2, [userMessage('u2', 'Restart it')]);
+    await eventually(() => expect(shown()).toContain('u2'));
+    expect(offered()).toEqual([]);
+
+    rig.endTurn(2);
+    await eventually(() => expect(offered()).toEqual(['u0', 'u1', 'u2']));
+  });
 });
 
 describe('forking from a reply', () => {

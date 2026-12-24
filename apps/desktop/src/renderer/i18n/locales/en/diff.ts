@@ -5,6 +5,7 @@ export default {
   fileCountOther: '{number} files',
   empty: 'No git changes',
   clean: 'Working tree clean, no changes',
+  statusFailed: 'Couldn’t read git changes',
   back: 'Back',
   loading: 'Loading diff…',
   noDiff: 'No line changes for this file',

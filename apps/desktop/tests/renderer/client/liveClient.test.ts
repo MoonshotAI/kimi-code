@@ -217,6 +217,7 @@ describe('what the open session is waiting for', () => {
     respondApproval.mockRejectedValueOnce(refusal(50001, 'disk full'));
     await answer('a9', { decision: 'approved', scope: 'session' });
     expect(client.pendingApprovals.value.map((approval) => approval.approvalId)).toEqual(['a9']);
+    expect(warningsStore().warnings).toHaveLength(2);
     events.onConnectionChange(true);
     expect(client.getSessionExecutionState('waits')).toEqual({ turnId: 't9', status: 'paused' });
     respondApproval.mockResolvedValueOnce({ outcome: 'rejected', endedAt: AT });
