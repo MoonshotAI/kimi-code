@@ -26738,7 +26738,7 @@
     },
     "/api/v1/sessions/{session_id}/file-history/changes": {
       "get": {
-        "description": "List one turn's file changes from the turn-level file history",
+        "description": "List one turn's file changes from the turn-level file history. agent_id, the id of a Project thread, selects the turns of that thread; without it they are those of the main agent.",
         "parameters": [
           {
             "in": "query",
@@ -26748,6 +26748,16 @@
               "maximum": 9007199254740991,
               "minimum": 0,
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "agent_id",
+            "required": false,
+            "schema": {
+              "minLength": 1,
+              "pattern": "^[^/\\\\]+$",
+              "type": "string"
             }
           },
           {
@@ -26862,7 +26872,7 @@
     },
     "/api/v1/sessions/{session_id}/file-history/content": {
       "get": {
-        "description": "A file's content as captured at a turn's file-history checkpoint",
+        "description": "A file's content as captured at a turn's file-history checkpoint, of the agent agent_id names or else of the main agent",
         "parameters": [
           {
             "in": "query",
@@ -26872,6 +26882,16 @@
               "maximum": 9007199254740991,
               "minimum": 0,
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "agent_id",
+            "required": false,
+            "schema": {
+              "minLength": 1,
+              "pattern": "^[^/\\\\]+$",
+              "type": "string"
             }
           },
           {

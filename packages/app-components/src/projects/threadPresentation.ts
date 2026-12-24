@@ -204,8 +204,9 @@ export function threadNote(
   if (worktree?.setup?.status === 'failed') return { text: t('projects.place.setupFailed'), tone: 'warning' };
   if (worktree?.state === 'kept' && worktree.leftOnBranch !== true) {
     const files = worktree.loss?.uncommittedFiles.length ?? 0;
-    if (worktree.keptReason === 'uncommitted' && files > 0) {
-      return { text: t('projects.place.filesLeft', { n: files }, files), tone: 'warning' };
+    if (worktree.keptReason === 'uncommitted') {
+      const text = files > 0 ? t('projects.place.filesLeft', { n: files }, files) : t('projects.place.someFilesLeft');
+      return { text, tone: 'warning' };
     }
     if (worktree.keptReason === 'unmerged') return { text: t('projects.place.notMerged'), tone: 'warning' };
   }

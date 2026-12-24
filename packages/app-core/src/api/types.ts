@@ -2043,13 +2043,14 @@ export interface KimiWebApi {
   getTurnFileChanges(
     sessionId: string,
     turnNumber: number,
-    options?: ReadRequestOptions,
+    options?: ReadRequestOptions & { agentId?: string },
   ): Promise<TurnFileHistoryChange[] | 'unrecorded'>;
   getTurnFileContent(
     sessionId: string,
     turnNumber: number,
     path: string,
     phase?: 'start' | 'end',
+    agentId?: string,
   ): Promise<TurnFileHistoryContent | null>;
   getSessionWarnings(sessionId: string, options?: ReadRequestOptions): Promise<AppSessionWarning[]>;
   archiveSession(sessionId: string): Promise<{ archived: true }>;

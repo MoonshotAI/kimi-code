@@ -8,6 +8,7 @@ import { useProjectPane } from '@moonshot-ai/app-client/composables';
 import { modelsStore, projectsStore, projectWorktreesStore } from '@moonshot-ai/app-client/stores';
 import ProjectThreadHost from './ProjectThreadHost.vue';
 import ThreadList from './ThreadList.vue';
+import { useLossChecks } from './settings/useLossChecks';
 import type { ThreadMenuAction } from './ThreadMenu.vue';
 import { provideLimitContinues } from './limitContinues';
 import { useThreadActions } from './useThreadActions';
@@ -42,6 +43,18 @@ onMounted(() => {
 });
 watch([usesWorktrees, () => props.projectId], ([uses, projectId]) => {
   if (uses && worktreesStore.inventoryById[projectId] === undefined) void worktreesStore.load(projectId);
+}, { immediate: true });
+const losses = useLossChecks(() => props.projectId);
+const inventory = computed(() => worktreesStore.inventoryById[props.projectId]?.items);
+const uncounted = computed(() =>
+  (inventory.value ?? []).filter((item) => item.state === 'kept' && item.keptReason === 'uncommitted' && item.loss === undefined));
+const worktrees = computed(() =>
+  inventory.value?.map((item) => {
+    const loss = item.loss ?? losses.checks.value[item.id];
+    return loss === undefined ? item : { ...item, loss };
+  }));
+watch(() => uncounted.value.map((item) => `${item.id} ${item.updatedAt}`).join('\n'), (key) => {
+  if (key !== '') void losses.load(uncounted.value.map((item) => item.id));
 }, { immediate: true });
 watch([loaded, () => pane.state.value.threadId, openThreadId], ([ready, wanted, found]) => {
   if (ready && wanted !== undefined && found === undefined) pane.closeThread();
@@ -98,7 +111,7 @@ async function create(): Promise<void> {
     :search="pane.state.value.search"
     :folded="pane.state.value.listFolded"
     :active-thread-id="pane.state.value.expandedThreadId"
-    :worktrees="worktreesStore.inventoryById[projectId]?.items"
+    :worktrees="worktrees"
     :main-folder-users="store.mainFolderUsersBySession[sessionId]"
     :creating="creating"
     @open="pane.openThread($event)"

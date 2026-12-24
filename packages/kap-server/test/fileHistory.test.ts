@@ -167,6 +167,15 @@ describe('file history routes', () => {
     expect((content.json() as Envelope<{ content: unknown }>).data).toEqual({ content: null });
   });
 
+  it('refuses an agent that the session does not have', async () => {
+    const r = await boot();
+    const sessionId = await createSession(r);
+    for (const query of ['changes?turn_number=0', 'content?turn_number=0&path=a.txt']) {
+      const res = await appOf(r).inject({ method: 'GET', url: `/api/v1/sessions/${sessionId}/file-history/${query}&agent_id=nobody` });
+      expect((res.json() as Envelope).code).toBe(40401);
+    }
+  });
+
   it('rejects a session that is not live', async () => {
     const r = await boot();
     const res = await appOf(r).inject({

@@ -34,14 +34,24 @@ describe('project roles', () => {
     const roles = await store.listRoles(projectId);
     expect(roles.map(({ id, name, icon, color }) => [id, name, icon, color])).toEqual([
       ['implementer', 'Implementer', 'x-code', 'blue'],
-      ['researcher', 'Researcher', 'microscope', 'teal'],
       ['reviewer', 'Reviewer', 'x-eye', 'violet'],
+      ['researcher', 'Researcher', 'microscope', 'teal'],
       ['writer', 'Writer', 'pencil', 'pink'],
     ]);
     for (const role of roles) {
       expect(role.whenToUse?.length).toBeGreaterThan(10);
       expect(role.prompt.length).toBeGreaterThan(10);
     }
+  });
+
+  it('lists the default roles first, also when renamed, then the others by name', async () => {
+    await store.writeRole(projectId, 'implementer', { name: 'Zed' });
+    await store.writeRole(projectId, undefined, { name: 'Translator', prompt: 'Translate.' });
+    await store.writeRole(projectId, undefined, { name: 'Accountant', prompt: 'Count.' });
+
+    expect((await store.listRoles(projectId)).map((role) => role.name)).toEqual([
+      'Zed', 'Reviewer', 'Researcher', 'Writer', 'Accountant', 'Translator',
+    ]);
   });
 
   it('writes the default roles in Chinese for a Chinese app, with the same ids', async () => {

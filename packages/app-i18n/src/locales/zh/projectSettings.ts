@@ -77,7 +77,6 @@ export default {
     otherNotes: '其他笔记',
     otherNotesHint: '线程在需要时才会打开。',
     addNote: '添加笔记',
-    empty: '还没有内容。有需要记住的事情时，协调者会写入 MEMORY.md。',
     noNotes: '没有其他笔记',
     emptyNote: '空',
     justChanged: '刚刚修改',

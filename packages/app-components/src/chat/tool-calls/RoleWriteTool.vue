@@ -105,6 +105,7 @@ p { margin: 0; }
 .role-change-grid > span { min-width: 42px; color: var(--color-text-muted); }
 .role-change-grid > div { white-space: pre-wrap; overflow-wrap: anywhere; }
 .role-change-grid b { font-weight: 600; }
-button.role-change-edit { color: var(--color-text-muted); font-size: var(--text-sm); line-height: 22px; }
+button.role-change-edit { display: block; padding: 0; border: 0; background: none; color: var(--color-text-muted); font: inherit; font-size: var(--text-sm); line-height: 22px; cursor: pointer; }
 button.role-change-edit:hover { color: var(--color-text); }
+button.role-change-edit:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; border-radius: var(--radius-xs); }
 </style>

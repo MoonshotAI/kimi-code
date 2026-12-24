@@ -68,6 +68,7 @@ export default {
     broken: '无法检查文件',
     setupFailed: '准备失败',
     filesLeft: '剩 {n} 个文件',
+    someFilesLeft: '有剩余文件',
     notMerged: '未合并',
   },
   thread: {

@@ -307,7 +307,7 @@ defineExpose({
     </SettingsSection>
 
     <template v-else>
-      <SettingsSection :title="t('projectSettings.memory.readByAll')" :note="index.size === 0 ? t('projectSettings.memory.empty') : tooLong(MEMORY_INDEX, textOf(index))">
+      <SettingsSection :title="t('projectSettings.memory.readByAll')" :note="tooLong(MEMORY_INDEX, textOf(index))">
         <div class="ps-group">
           <NoteRow
             :file="index.file"

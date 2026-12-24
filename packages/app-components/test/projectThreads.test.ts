@@ -222,6 +222,13 @@ describe('what a row and the header say', () => {
     const done = projectThreadFixture({ status: 'done', workspace: worktree() });
     expect(threadNote(t, 'en', done)).toBeUndefined();
     expect(threadNote(t, 'en', done, projectWorktreeFixture({ state: 'kept', keptReason: 'unmerged' }))?.text).toBe('Not merged');
+    const uncommitted = projectWorktreeFixture({ state: 'kept', keptReason: 'uncommitted' });
+    expect(threadNote(t, 'en', done, uncommitted)).toEqual({ text: 'Files left', tone: 'warning' });
+    const loss = {
+      worktreeId: uncommitted.id, checked: true, uncommittedFiles: ['draft.md'], unmergedCommits: 0,
+      mergeInProgress: false, submoduleWork: false, inUse: false,
+    };
+    expect(threadNote(t, 'en', done, { ...uncommitted, loss })?.text).toBe('1 file left');
     expect(threadNote(t, 'en', projectThreadFixture({ status: 'working', workspace: worktree() }), projectWorktreeFixture({
       state: 'in_use', setup: { status: 'failed', at: PROJECT_FIXTURE_NOW },
     }))?.text).toBe('Setup failed');

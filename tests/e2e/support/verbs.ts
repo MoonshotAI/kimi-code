@@ -754,6 +754,11 @@ export interface ThreadExpectation {
 
 export type ThreadAnswerPlace = 'project chat' | 'thread';
 
+export interface DialogPicture {
+  readonly name: string;
+  readonly png: Buffer;
+}
+
 export interface ProjectFileRow {
   readonly name: string;
   readonly note: string;
@@ -1131,6 +1136,8 @@ export interface SurfaceControls {
   idle(): Promise<boolean>;
   reopenState(): ReopenState;
   frame(): Promise<Frame>;
+  keepDialogPictures?(): void;
+  takeDialogPictures?(): readonly DialogPicture[];
   close(): Promise<void>;
   quitDuringTurn(): Promise<void>;
   finishShutdown?(): Promise<ShutdownResult | undefined>;

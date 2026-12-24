@@ -81,6 +81,21 @@ describe('turnFileChangesFetcher', () => {
     expect(getTurnFileChanges).toHaveBeenCalledExactlyOnceWith('s1', 1);
   });
 
+  it('keeps the changes of a thread apart from those of the project chat', async () => {
+    getTurnFileChanges.mockImplementation(async (_session, _turn, options) => changes(options?.agentId ?? 'chat'));
+    const chat = turnFileChangesFetcher(() => 's1');
+    const thread = turnFileChangesFetcher(() => 's1', undefined, () => 't1');
+
+    expect([await chat(1), await thread(1)]).toEqual([changes('chat'), changes('t1')]);
+    expect([chat.peek?.(1), thread.peek?.(1)]).toEqual([changes('chat'), changes('t1')]);
+
+    const content = turnFileContentFetcher(() => 's1');
+    getTurnFileContent.mockResolvedValue({ version: 1, content: 'x' });
+    await content(1, 'a.ts', 'end', 's1', 't1');
+    await content(1, 'a.ts', 'end', 's1');
+    expect(getTurnFileContent.mock.calls).toEqual([['s1', 1, 'a.ts', 'end', 't1'], ['s1', 1, 'a.ts', 'end']]);
+  });
+
   it('skips already cancelled reads without disturbing another owner', async () => {
     getTurnFileChanges.mockResolvedValue(changes('a.ts'));
     const fetcher = turnFileChangesFetcher(() => 's1');

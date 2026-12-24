@@ -78,7 +78,6 @@ export default {
     otherNotes: 'Other notes',
     otherNotesHint: 'Threads open these when they need them.',
     addNote: 'Add a note',
-    empty: 'Nothing yet. The coordinator writes MEMORY.md when there is something to remember.',
     noNotes: 'No other notes',
     emptyNote: 'Empty',
     justChanged: 'Changed just now',
