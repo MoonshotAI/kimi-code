@@ -834,7 +834,7 @@ describe('ExtensionsView MCP tab', () => {
     await typeJson('{"mcpServers":{"proj-pg":{"command":"npx"}}}');
 
     expect(dialog()?.querySelector('.mcp-form__project-notice')?.textContent)
-      .toContain('当前项目已有同名配置，仍使用项目里的「proj-pg」；其他项目如无同名配置，将使用全局配置。');
+      .toContain('已存在同名，在项目对话中会被项目覆盖。');
   });
 
   it('asks to replace a same-name global conflict and keeps the input when cancelled', async () => {

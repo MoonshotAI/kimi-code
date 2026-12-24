@@ -818,7 +818,7 @@ describe('ExtensionsView skills tab', () => {
       vi.useRealTimers();
     }
     await settle();
-    expect(document.querySelector('.ui-tip__bubble')?.textContent).toBe('当前生效的是项目版本');
+    expect(document.querySelector('.ui-tip__bubble')?.textContent).toBe('在项目对话中会被项目覆盖');
 
     row.querySelector<HTMLButtonElement>('.ext-item__main')!.click();
     await settle();
