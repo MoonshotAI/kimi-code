@@ -27,7 +27,7 @@ import {
   usePluginInstallFlow,
 } from '../../client/composables';
 import { openPluginDebugWindow, reloadPluginSandbox } from '../../client/plugins';
-import { hasDeclaredPluginUiPermissions } from '../../core/lib';
+import { copyTextToClipboard, hasDeclaredPluginUiPermissions } from '../../core/lib';
 import type { AppPluginTrustLevel } from '../../core/api';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 import ConfirmDialog from '../dialogs/ConfirmDialog.vue';
@@ -174,10 +174,6 @@ function isBusy(id: string, action: PluginRowAction): boolean {
   return state.busy[busyKey(id, action)] === true;
 }
 
-watch(installing, (isInstalling) => {
-  if (isInstalling) close();
-});
-
 const {
   creditConfirmOpen,
   creditProbePending,
@@ -206,6 +202,26 @@ const {
   authorizePlugin,
   membership,
   onInstalled: (installedRow) => emit('installed', installedRow),
+});
+
+const marketplaceInstalling = computed(() =>
+  props.surface === 'marketplace' &&
+  (installing.value || creditProbePending.value || permissionProbePending.value),
+);
+const canUninstall = computed(() => props.row.installedPlugin !== undefined && !managed.value);
+const showViewDetailsItem = computed(() =>
+  props.surface === 'marketplace' ||
+  (props.surface === 'installed' && props.row.installedPlugin !== undefined),
+);
+const hasMenuItems = computed(() =>
+  showViewDetailsItem.value || Boolean(props.row.shareLink) || canUninstall.value,
+);
+const showMoreActions = computed(() =>
+  hasMenuItems.value && !installing.value && !marketplaceInstalling.value,
+);
+
+watch(showMoreActions, (visible) => {
+  if (!visible) close();
 });
 
 const removeConfirmOpen = ref(false);
@@ -311,6 +327,17 @@ function onSwitchChange(enabled: boolean): void {
   void onToggle(enabled);
 }
 
+async function copyShareLink(): Promise<void> {
+  const link = props.row.shareLink;
+  if (link === undefined) return;
+  close();
+  if (await copyTextToClipboard(link)) {
+    showSuccessToast(t('plugins.shareLinkCopied'));
+    return;
+  }
+  showActionRetryToast(t('plugins.shareLinkCopyFailed'), t('plugins.retry'), copyShareLink);
+}
+
 function viewDetails(): void {
   close();
   emit('details');
@@ -371,55 +398,68 @@ async function removePlugin(): Promise<void> {
 <template>
   <div class="plugin-actions" :class="`plugin-actions--${surface}`" @click.stop>
     <span
-      v-if="surface === 'marketplace' && (installing || creditProbePending || permissionProbePending)"
+      v-if="marketplaceInstalling"
       class="plugin-actions__installing"
       role="status"
       :aria-label="t('settings.plugins.installing')"
     >
       <Spinner size="sm" />
     </span>
-    <template v-else-if="row.installedPlugin && !installing">
-      <span v-if="hasPendingPermissions && surface !== 'marketplace'" class="plugin-actions__item plugin-actions__slot">
-        <Button
-          size="xs"
-          variant="secondary"
-          class="plugin-actions__authorize"
-          :disabled="rowBusy"
-          data-testid="plugin-row-authorize-btn"
-          @click="openApprovePendingDialog"
+    <Button
+      v-else-if="installing"
+      size="xs"
+      variant="secondary"
+      class="plugin-actions__item"
+      loading
+      disabled
+      :aria-label="installLabel"
+    >
+      {{ '' }}
+    </Button>
+    <template v-else>
+      <template v-if="row.installedPlugin">
+        <span v-if="hasPendingPermissions && surface !== 'marketplace'" class="plugin-actions__item plugin-actions__slot">
+          <Button
+            size="xs"
+            variant="secondary"
+            class="plugin-actions__authorize"
+            :disabled="rowBusy"
+            data-testid="plugin-row-authorize-btn"
+            @click="openApprovePendingDialog"
+          >
+            {{ t('settings.plugins.authorizePermissions') }}
+          </Button>
+        </span>
+        <span
+          v-if="showInlineReload"
+          :class="surface === 'detail' ? 'plugin-actions__item plugin-actions__slot' : 'ext-reveal'"
         >
-          {{ t('settings.plugins.authorizePermissions') }}
-        </Button>
-      </span>
+          <Button
+            v-if="surface === 'detail'"
+            size="xs"
+            variant="secondary"
+            :loading="reloadBusy"
+            :disabled="rowBusy"
+            data-testid="plugin-reload-btn"
+            @click="requestReload"
+          >
+            {{ reloadBusy ? t('settings.plugins.reloadingPlugin') : t('settings.plugins.reloadPlugin') }}
+          </Button>
+          <IconButton
+            v-else
+            size="sm"
+            :label="t('settings.plugins.reloadPlugin')"
+            :tooltip="t('settings.plugins.reloadPlugin')"
+            :disabled="rowBusy"
+            data-testid="plugin-reload-btn"
+            @click="requestReload"
+          >
+            <Icon name="refresh" size="md" />
+          </IconButton>
+        </span>
+      </template>
       <span
-        v-if="showInlineReload"
-        :class="surface === 'detail' ? 'plugin-actions__item plugin-actions__slot' : 'ext-reveal'"
-      >
-        <Button
-          v-if="surface === 'detail'"
-          size="xs"
-          variant="secondary"
-          :loading="reloadBusy"
-          :disabled="rowBusy"
-          data-testid="plugin-reload-btn"
-          @click="requestReload"
-        >
-          {{ reloadBusy ? t('settings.plugins.reloadingPlugin') : t('settings.plugins.reloadPlugin') }}
-        </Button>
-        <IconButton
-          v-else
-          size="sm"
-          :label="t('settings.plugins.reloadPlugin')"
-          :tooltip="t('settings.plugins.reloadPlugin')"
-          :disabled="rowBusy"
-          data-testid="plugin-reload-btn"
-          @click="requestReload"
-        >
-          <Icon name="refresh" size="md" />
-        </IconButton>
-      </span>
-      <span
-        v-if="!managed || surface !== 'detail'"
+        v-if="showMoreActions"
         :class="surface === 'detail' ? undefined : 'ext-reveal'"
       >
         <IconButton
@@ -435,138 +475,143 @@ async function removePlugin(): Promise<void> {
           <Icon name="dots-horizontal" size="md" />
         </IconButton>
       </span>
-      <span v-if="surface === 'detail' && $slots.action" class="plugin-actions__item plugin-actions__slot">
-        <slot name="action" />
-      </span>
-      <Button
-        v-if="showInstall && surface === 'detail'"
-        size="xs"
-        variant="secondary"
-        class="plugin-actions__item"
-        :disabled="installDisabled"
-        @click="requestInstall"
-      >
-        {{ installLabel }}
-      </Button>
-      <span
-        v-if="showInstalledMark"
-        class="plugin-actions__installed plugin-actions__item"
-        role="img"
-        :aria-label="t('plugins.installedBadge')"
-      >
-        <Icon name="check" size="sm" />
-      </span>
-      <span v-if="broken" class="plugin-actions__item plugin-actions__broken">
-        <Tooltip :text="t('plugins.pluginBrokenTooltip')" placement="bottom" arrow>
-          <span
-            class="plugin-actions__broken-icon"
-            role="img"
-            tabindex="0"
-            :aria-label="t('plugins.pluginBrokenTooltip')"
-          >
-            <Icon name="exclamation" size="md" />
-          </span>
-        </Tooltip>
-      </span>
-      <span
-        :class="surface === 'marketplace'
-          ? ['ext-reveal', { 'ext-reveal--gap-start': !managed || hasTrailingControls }]
-          : 'plugin-actions__item plugin-actions__switch'"
-      >
-        <EnableSwitch
-          :model-value="broken ? false : row.installedPlugin.enabled"
-          :disabled="switchDisabled"
-          :label="t('settings.plugins.enabled')"
-          :tooltip="switchTooltip"
-          @update:model-value="onSwitchChange"
-        />
-      </span>
-      <span
-        v-if="surface === 'detail' && managed"
-        class="plugin-actions__item plugin-actions__spacer"
-        aria-hidden="true"
-      />
-      <Button
-        v-if="showInstall && surface !== 'detail'"
-        size="xs"
-        variant="secondary"
-        class="plugin-actions__item"
-        :disabled="installDisabled"
-        @click="requestInstall"
-      >
-        {{ installLabel }}
-      </Button>
-      <span v-if="surface !== 'detail' && $slots.action" class="plugin-actions__item plugin-actions__slot">
-        <slot name="action" />
-      </span>
-    </template>
-    <Button
-      v-else-if="installing"
-      size="xs"
-      variant="secondary"
-      class="plugin-actions__item"
-      loading
-      disabled
-      :aria-label="installLabel"
-    >
-      {{ '' }}
-    </Button>
-    <template v-else>
-      <Tooltip
-        v-if="showUnsupportedInstall && surface === 'detail'"
-        :text="unsupportedTooltip ?? ''"
-        placement="bottom"
-        arrow
-      >
-        <span class="plugin-actions__disabled-install" tabindex="0">
-          <Button size="xs" variant="primary" disabled tabindex="-1">
-            {{ t('settings.plugins.install') }}
-          </Button>
+      <template v-if="row.installedPlugin">
+        <span v-if="surface === 'detail' && $slots.action" class="plugin-actions__item plugin-actions__slot">
+          <slot name="action" />
         </span>
-      </Tooltip>
-      <span v-else-if="showUnsupportedInstall" class="ext-reveal">
-        <Tooltip :text="unsupportedTooltip ?? ''" placement="bottom" arrow>
-          <span
-            class="plugin-actions__unsupported"
-            role="img"
-            tabindex="0"
-            :aria-label="unsupportedTooltip"
-          >
-            <Icon name="ban" size="md" />
-          </span>
-        </Tooltip>
-      </span>
-      <Button
-        v-else-if="surface !== 'marketplace' && showInstall"
-        size="xs"
-        :variant="surface === 'detail' ? 'primary' : 'secondary'"
-        :loading="installBusy || running || creditProbePending || permissionProbePending"
-        :disabled="installDisabled"
-        :aria-label="installBusy || running ? installLabel : undefined"
-        @click="requestInstall"
-      >
-        {{ installBusy || running ? '' : installLabel }}
-      </Button>
-      <Button
-        v-else-if="showDisabledInstall"
-        size="xs"
-        variant="secondary"
-        disabled
-      >
-        {{ installLabel }}
-      </Button>
-      <span v-else-if="showInstall" class="ext-reveal">
-        <IconButton
-          size="sm"
-          class="plugin-actions__quick-install"
-          :label="t('settings.plugins.install')"
+        <Button
+          v-if="showInstall && surface === 'detail'"
+          size="xs"
+          variant="secondary"
+          class="plugin-actions__item"
+          :disabled="installDisabled"
           @click="requestInstall"
         >
-          <Icon name="plus" size="md" />
-        </IconButton>
-      </span>
+          {{ installLabel }}
+        </Button>
+        <span
+          v-if="showInstalledMark"
+          class="plugin-actions__installed plugin-actions__item"
+          role="img"
+          :aria-label="t('plugins.installedBadge')"
+        >
+          <Icon name="check" size="sm" />
+        </span>
+        <span v-if="broken" class="plugin-actions__item plugin-actions__broken">
+          <Tooltip :text="t('plugins.pluginBrokenTooltip')" placement="bottom" arrow>
+            <span
+              class="plugin-actions__broken-icon"
+              role="img"
+              tabindex="0"
+              :aria-label="t('plugins.pluginBrokenTooltip')"
+            >
+              <Icon name="exclamation" size="md" />
+            </span>
+          </Tooltip>
+        </span>
+        <span
+          :class="surface === 'marketplace'
+            ? ['ext-reveal', { 'ext-reveal--gap-start': showMoreActions || hasTrailingControls }]
+            : 'plugin-actions__item plugin-actions__switch'"
+        >
+          <EnableSwitch
+            :model-value="broken ? false : row.installedPlugin.enabled"
+            :disabled="switchDisabled"
+            :label="t('settings.plugins.enabled')"
+            :tooltip="switchTooltip"
+            @update:model-value="onSwitchChange"
+          />
+        </span>
+        <span
+          v-if="surface === 'detail' && managed && !showMoreActions"
+          class="plugin-actions__item plugin-actions__spacer"
+          aria-hidden="true"
+        />
+        <Button
+          v-if="showInstall && surface !== 'detail'"
+          size="xs"
+          variant="secondary"
+          class="plugin-actions__item"
+          :disabled="installDisabled"
+          @click="requestInstall"
+        >
+          {{ installLabel }}
+        </Button>
+        <span v-if="surface !== 'detail' && $slots.action" class="plugin-actions__item plugin-actions__slot">
+          <slot name="action" />
+        </span>
+      </template>
+      <template v-else>
+        <Tooltip
+          v-if="showUnsupportedInstall && surface === 'detail'"
+          :text="unsupportedTooltip ?? ''"
+          placement="bottom"
+          arrow
+        >
+          <span
+            class="plugin-actions__disabled-install"
+            :class="{ 'plugin-actions__item': showMoreActions }"
+            tabindex="0"
+          >
+            <Button size="xs" variant="primary" disabled tabindex="-1">
+              {{ t('settings.plugins.install') }}
+            </Button>
+          </span>
+        </Tooltip>
+        <span
+          v-else-if="showUnsupportedInstall"
+          class="ext-reveal"
+          :class="{ 'ext-reveal--gap-start': showMoreActions }"
+        >
+          <Tooltip :text="unsupportedTooltip ?? ''" placement="bottom" arrow>
+            <span
+              class="plugin-actions__unsupported"
+              role="img"
+              tabindex="0"
+              :aria-label="unsupportedTooltip"
+            >
+              <Icon name="ban" size="md" />
+            </span>
+          </Tooltip>
+        </span>
+        <Button
+          v-else-if="surface !== 'marketplace' && showInstall"
+          size="xs"
+          :variant="surface === 'detail' ? 'primary' : 'secondary'"
+          :class="{ 'plugin-actions__item': showMoreActions }"
+          :loading="installBusy || running || creditProbePending || permissionProbePending"
+          :disabled="installDisabled"
+          :aria-label="installBusy || running ? installLabel : undefined"
+          @click="requestInstall"
+        >
+          {{ installBusy || running ? '' : installLabel }}
+        </Button>
+        <Button
+          v-else-if="showDisabledInstall"
+          size="xs"
+          variant="secondary"
+          :class="{ 'plugin-actions__item': showMoreActions }"
+          disabled
+        >
+          {{ installLabel }}
+        </Button>
+        <span
+          v-else-if="showInstall"
+          class="ext-reveal"
+          :class="{ 'ext-reveal--gap-start': showMoreActions }"
+        >
+          <IconButton
+            size="sm"
+            class="plugin-actions__quick-install"
+            :label="t('settings.plugins.install')"
+            @click="requestInstall"
+          >
+            <Icon name="plus" size="md" />
+          </IconButton>
+        </span>
+      </template>
     </template>
-    <template v-if="row.installedPlugin && !installing">
+    <template v-if="showMoreActions">
       <Transition name="ui-menu-pop">
         <Menu
           v-if="open"
@@ -576,12 +621,21 @@ async function removePlugin(): Promise<void> {
           @click.stop
           @keydown="onMenuKeydown"
         >
-          <MenuItem v-if="surface !== 'detail'" :disabled="rowBusy" @click="viewDetails">
+          <MenuItem v-if="showViewDetailsItem" :disabled="rowBusy" @click="viewDetails">
             <Icon name="info" size="sm" />
             {{ t('plugins.viewDetails') }}
           </MenuItem>
-          <template v-if="!managed">
-            <MenuItem v-if="surface !== 'detail'" separator />
+          <MenuItem
+            v-if="row.shareLink"
+            :disabled="rowBusy"
+            data-testid="plugin-menu-copy-share-link"
+            @click="copyShareLink"
+          >
+            <Icon name="link" size="sm" />
+            {{ t('plugins.copyShareLink') }}
+          </MenuItem>
+          <template v-if="canUninstall">
+            <MenuItem v-if="showViewDetailsItem || row.shareLink" separator />
             <MenuItem
               v-if="canMenuReload"
               :disabled="rowBusy"

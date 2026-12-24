@@ -99,6 +99,19 @@ await test('counts user scenarios, driver checks and self-tests separately, igno
   assert.match(expectedCases(catalog).problems.join(), /缺少正例或反例/);
 });
 
+await test('expects only the scenarios of the bare editor project on Windows, and its self-tests elsewhere', () => {
+  const entry = (kind, title) => ({ file: `${kind}.spec.ts`, title, kind, platforms: {}, projects: [{ project: 'acp-bare', runs: true }] });
+  const catalog = {
+    reports: ['win32', 'linux'].map(platform => ({ platform, projects: ['acp-bare'] })),
+    cases: [entry('scenario', 'reads a file'), entry('self-test', 'send positive: case'), entry('self-test', 'send negative: case')],
+  };
+  const { expected, problems } = expectedCases(catalog);
+  assert.deepEqual(problems, []);
+  const titles = platform => [...expected.keys()].map(key => JSON.parse(key)).filter(key => key[0] === platform).map(key => key[3]);
+  assert.deepEqual(titles('win32'), ['reads a file']);
+  assert.equal(titles('linux').length, 3);
+});
+
 for (const [name, mutate, reason] of [
   ['catalog from another revision', (_, c) => { c.commit = 'old'; }, /同一提交/],
   ['missing commit', ([r]) => { delete r.commit; }, /缺少提交号/],

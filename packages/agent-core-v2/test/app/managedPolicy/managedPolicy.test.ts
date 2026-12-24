@@ -509,8 +509,7 @@ describe('managed policy service', () => {
     expect(managed.instructions).toContain('Follow org rules.');
   });
 
-  it('skips group/other-writable files with the real POSIX trust checker', () => {
-    if (process.platform === 'win32') return;
+  it.skipIf(process.platform === 'win32')('skips group/other-writable files with the real POSIX trust checker', () => {
     const writable = writeManaged(managedDir, 'policy.toml', 'not valid toml [', 0o666);
     writeManaged(managedDir, 'AGENTS.md', 'Trusted instructions.', 0o644);
     const uid = typeof process.getuid === 'function' ? process.getuid() : 0;
@@ -615,8 +614,7 @@ describe('managed policy service', () => {
     expect(managed.instructions).not.toContain('plugins/bad');
   });
 
-  it('skips a nested symlink inside a managed plugin with the real POSIX trust checker', () => {
-    if (process.platform === 'win32') return;
+  it.skipIf(process.platform === 'win32')('skips a nested symlink inside a managed plugin with the real POSIX trust checker', () => {
     const uid = typeof process.getuid === 'function' ? process.getuid() : 0;
     writeManaged(managedDir, 'plugins/linked/kimi.plugin.json', JSON.stringify({ name: 'linked' }));
     const outside = writeManaged(workDir, 'outside.md', 'secret');

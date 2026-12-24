@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, realpath, rename, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -500,6 +500,48 @@ describe('acp-server session lifecycle', () => {
         mcpServers: [],
       })) as { configOptions?: unknown[] };
       expect(Array.isArray(loaded.configOptions)).toBe(true);
+    },
+    30_000,
+  );
+
+  it.each(['session/load', 'session/resume'])(
+    '%s refuses a session that belongs to another directory and leaves it closed',
+    async (method) => {
+      const c = await boot();
+      const elsewhere = join(homeDir!, 'elsewhere');
+      await mkdir(elsewhere, { recursive: true });
+      const { sessionId } = (await c.send('session/new', { cwd: homeDir, mcpServers: [] })) as { sessionId: string };
+      await c.send('session/close', { sessionId });
+
+      await expect(c.send(method, { sessionId, cwd: elsewhere, mcpServers: [] })).rejects.toThrow(
+        /-32602.*belongs to/,
+      );
+      await expect(
+        c.send('session/prompt', { sessionId, prompt: [{ type: 'text', text: 'hi' }] }),
+      ).rejects.toThrow(/Unknown sessionId/);
+
+      await c.send(method, { sessionId, cwd: `${homeDir!}/`, mcpServers: [] });
+    },
+    30_000,
+  );
+
+  it(
+    'session/load says how to open a session whose folder was renamed',
+    async () => {
+      const c = await boot();
+      const before = join(homeDir!, 'before');
+      const after = join(homeDir!, 'after');
+      await mkdir(before);
+      const { sessionId } = (await c.send('session/new', { cwd: before, mcpServers: [] })) as { sessionId: string };
+      await c.send('session/close', { sessionId });
+      await rename(before, after);
+
+      await expect(c.send('session/load', { sessionId, cwd: after, mcpServers: [] })).rejects.toThrow(
+        /no longer exists.*create a link at/,
+      );
+
+      await symlink(after, before, 'junction');
+      await c.send('session/load', { sessionId, cwd: after, mcpServers: [] });
     },
     30_000,
   );

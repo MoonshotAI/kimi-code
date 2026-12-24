@@ -178,6 +178,16 @@ export function toAppSession(wire: WireSession): AppSession {
     ...(wire.worktree === undefined ? {} : { worktree: toAppSessionWorktree(wire.worktree) }),
     clientKind: wire.client_kind,
     visibility: wire.visibility,
+    ...(wire.session_access === undefined
+      ? {}
+      : {
+          sessionAccess: {
+            writable: wire.session_access.writable,
+            ...(wire.session_access.holder === undefined
+              ? {}
+              : { holder: toAppLockHolder(wire.session_access.holder) }),
+          },
+        }),
   };
 }
 
@@ -1188,6 +1198,7 @@ export function toAppCustomPluginMarketplace(
       version: entry.version,
       iconUrl: entry.icon_url,
       homepage: entry.homepage,
+      shareUrl: entry.share_url,
       sha256sum: entry.sha256sum,
       installSource: entry.install_source,
     })),
@@ -1329,6 +1340,21 @@ export function toAppEvent(wire: WireEvent): AppEvent {
       return { type: 'uiPreferencesChanged', revision: event.revision, changed: event.changed as Record<string, unknown> };
     }
 
+    case 'event.session.access_changed': {
+      const w = wire as unknown as {
+        session_id: string;
+        writable: boolean;
+        reason?: 'takeover' | 'released' | 'acquired';
+        holder?: Parameters<typeof toAppLockHolder>[0];
+      };
+      return {
+        type: 'sessionAccessChanged',
+        sessionId: w.session_id,
+        writable: w.writable,
+        ...(w.reason === undefined ? {} : { reason: w.reason }),
+        ...(w.holder === undefined ? {} : { holder: toAppLockHolder(w.holder) }),
+      };
+    }
     default:
       return { type: 'unknown', raw: wire };
   }
@@ -1467,5 +1493,25 @@ function isPlainAutoReview(raw: unknown): AppConfig['autoReview'] {
 }
 
 export function wireEventSessionId(wire: WireEvent): string {
+  if (wire.type === 'event.session.access_changed' && 'session_id' in wire) {
+    const sid = (wire as { session_id?: unknown }).session_id;
+    if (typeof sid === 'string') return sid;
+  }
   return 'session' in wire ? (wire.session as WireSession).id : '__global__';
+}
+
+function toAppLockHolder(wire: {
+  pid: number;
+  hostname: string;
+  client_identity: string;
+  client_display_name?: string;
+  started_at: number;
+}) {
+  return {
+    pid: wire.pid,
+    hostname: wire.hostname,
+    clientIdentity: wire.client_identity,
+    ...(wire.client_display_name === undefined ? {} : { clientDisplayName: wire.client_display_name }),
+    startedAt: wire.started_at,
+  };
 }

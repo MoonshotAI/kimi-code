@@ -30,6 +30,7 @@ import {
   copyRows,
   expectSameBothWays,
   key,
+  PARITY_WIDTH,
   pastClickGuard,
   pointer,
   settle,
@@ -223,6 +224,28 @@ describe('ChoicePickerComponent on the new host', () => {
         '',
         ` ${'─'.repeat(58)}`,
       ]);
+    } finally {
+      screen.state.ui.stop();
+    }
+  });
+
+  it('shows the current choice and its description whole beside the scroll bar of a list that does not fit', async () => {
+    const description = 'abcdefghij'.repeat(12);
+    const picker = new ChoicePickerComponent({
+      title: 'Fruit',
+      options: FRUITS.map((fruit) => ({ ...fruit, description })),
+      currentValue: 'grape',
+      onSelect: vi.fn(),
+      onCancel: vi.fn(),
+    });
+    const screen = await showOnDomHost(picker, { height: 24 });
+    try {
+      const barColumn = PARITY_WIDTH - 2;
+      const rows = screen.vt.getViewport();
+      const chosen = rows.findIndex((row) => row.includes('❯ Grape'));
+      expect(rows[chosen]?.[barColumn]).toBe('┃');
+      const shown = rows.slice(chosen + 1, chosen + 4).map((row) => row.slice(0, barColumn).trim());
+      expect(shown.join('')).toBe(description);
     } finally {
       screen.state.ui.stop();
     }

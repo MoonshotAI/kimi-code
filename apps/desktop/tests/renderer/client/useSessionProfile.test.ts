@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { DaemonApiError, type AppSessionProfileUpdate } from '../../../src/renderer/core/api';
+import { DaemonApiError, type AppAgentState, type AppSessionProfileUpdate } from '../../../src/renderer/core/api';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
+import { useMainAgentState } from '../../../src/renderer/client/composables/useMainAgentState';
 import { useSessionProfile } from '../../../src/renderer/client/composables/useSessionProfile';
+import { agentStatesStore } from '../../../src/renderer/client/stores/agentStates';
+import { permissionsStore } from '../../../src/renderer/client/stores/permissions';
 import { sessionRuntimeStore } from '../../../src/renderer/client/stores/sessionRuntime';
 import { sessionsStore } from '../../../src/renderer/client/stores/sessions';
 import { warningsStore } from '../../../src/renderer/client/stores/warnings';
@@ -32,6 +35,8 @@ afterEach(() => {
   resetClientApi();
   sessionsStore().setSessions([]);
   sessionRuntimeStore().profileWriteChainBySid.clear();
+  permissionsStore().clearSession('s1');
+  agentStatesStore().$resetSession('s1');
   warningsStore().warnings = [];
   logs.error.mockReset();
 });
@@ -84,5 +89,41 @@ describe('useSessionProfile', () => {
     expect(updateSession).toHaveBeenCalledTimes(2);
     expect(logs.error).toHaveBeenCalledWith('[kimi-code] operation failed: persistSessionProfile', expect.any(DaemonApiError));
     expect(warningsStore().warnings).toHaveLength(1);
+  });
+
+  describe('a new session with its own thinking level', () => {
+    const agent = (permissionMode: 'manual' | 'auto', profileRevision: number): AppAgentState => ({
+      status: 'idle',
+      compacting: false,
+      model: 'm',
+      thinking: 'high',
+      permissionMode,
+      planMode: false,
+      swarmMode: false,
+      towerMode: false,
+      profileRevision,
+    });
+
+    async function savePermission(pushedMeanwhile?: AppAgentState) {
+      const answer = deferred<AppSessionProfileUpdate>();
+      initClientApi(createFakeKimiWebApi({ updateSession: () => answer.promise }));
+      sessionsStore().setSessions([appSession({ id: 's1' })]);
+      permissionsStore().materializeDraft('s1', 'manual');
+      const written = useSessionProfile().persistSessionProfile({ thinking: 'high', permissionMode: 'manual' }, 's1', true);
+      if (pushedMeanwhile !== undefined) {
+        useMainAgentState().applyMainAgentState('s1', agentStatesStore().setState('s1', 'main', pushedMeanwhile));
+      }
+      answer.resolve({ ...saved, agent: agent('manual', 2) });
+      await written;
+      return permissionsStore().forSession('s1');
+    }
+
+    it('shows the saved permission before the server pushes the state of the session', async () => {
+      expect(await savePermission()).toBe('manual');
+    });
+
+    it('shows the permission another window picked before the answer arrived', async () => {
+      expect(await savePermission(agent('auto', 3))).toBe('auto');
+    });
   });
 });

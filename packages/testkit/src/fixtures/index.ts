@@ -111,6 +111,7 @@ export {
 } from '#/fixtures/process-tree';
 export { FileOwnerError, windowsFileOwners } from '#/fixtures/windows-file-owners';
 export { powerShellBrowserStandIn } from '#/fixtures/powershell-browser-stand-in';
+export { programStandIn } from '#/fixtures/program-stand-in';
 export {
   corpusDirectory,
   corpusProblems,
