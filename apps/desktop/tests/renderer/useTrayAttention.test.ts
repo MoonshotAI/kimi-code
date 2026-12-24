@@ -45,11 +45,32 @@ describe('buildTrayAttention', () => {
     expect(result.items).toEqual([
       { sessionId: 's2', title: '跑完了没看', unread: true, approvals: 0, questions: 0 },
       { sessionId: 's3', title: '等着审批', unread: false, approvals: 2, questions: 0 },
-      { sessionId: 's4', title: '又未读又待回答', unread: true, approvals: 0, questions: 1 },
+      { sessionId: 's4', title: '又未读又待回答', unread: false, approvals: 0, questions: 1 },
     ]);
-    expect(result.unread).toBe(2);
+    expect(result.unread).toBe(1);
     expect(result.approvals).toBe(2);
     expect(result.questions).toBe(1);
+  });
+
+  it('omits unread for busy or failed sessions while keeping pending interactions on busy sessions', () => {
+    const result = buildTrayAttention(
+      [
+        { id: 's1', title: '正在运行但带旧未读', busy: true },
+        { id: 's2', title: '正在运行且待批准', busy: true },
+        { id: 's3', title: '上一轮失败且带旧未读', lastTurnReason: 'failed' },
+        { id: 's4', title: '上一轮取消但手动未读', lastTurnReason: 'cancelled' },
+      ],
+      ALL_VISIBLE('s1', 's2', 's3', 's4'),
+      { s1: true, s2: true, s3: true, s4: true },
+      { s2: { approvals: 1, questions: 0 } },
+    );
+    expect(result.items).toEqual([
+      { sessionId: 's2', title: '正在运行且待批准', unread: false, approvals: 1, questions: 0 },
+      { sessionId: 's4', title: '上一轮取消但手动未读', unread: true, approvals: 0, questions: 0 },
+    ]);
+    expect(result.unread).toBe(1);
+    expect(result.approvals).toBe(1);
+    expect(result.questions).toBe(0);
   });
 
   it('excludes sessions outside the visible set (removed workspace, side-chat children)', () => {

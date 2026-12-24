@@ -1,5 +1,6 @@
 
 import { computed, watch, type ComputedRef, type Ref } from 'vue';
+import { sessionDisplayStatus } from '../core/lib';
 import { useSessionViews } from '../client/composables';
 import { sessionViewsStore } from '../client/stores';
 
@@ -32,9 +33,11 @@ export interface TrayAttentionCounts {
 interface TrayAttentionSession {
   id: string;
   title: string;
+  busy?: boolean;
   updatedAt?: string;
   archived?: boolean;
   pendingInteraction?: 'none' | 'approval' | 'question';
+  lastTurnReason?: 'completed' | 'cancelled' | 'failed';
 }
 
 const MAX_RECENT_ITEMS = 5;
@@ -53,23 +56,38 @@ export function buildTrayAttention(
   let questions = 0;
   for (const session of sessions) {
     if (!visibleSessionIds.has(session.id)) continue;
-    const flag = unreadBySession[session.id] === true;
     const pending = pendingBySession[session.id];
-    let itemApprovals = pending?.approvals ?? 0;
-    let itemQuestions = pending?.questions ?? 0;
-    if (pending === undefined) {
-      if (session.pendingInteraction === 'approval') itemApprovals = 1;
-      else if (session.pendingInteraction === 'question') itemQuestions = 1;
-    }
-    if (!flag && itemApprovals === 0 && itemQuestions === 0) continue;
-    if (flag) unread += 1;
+    const pendingInteraction = pending === undefined ? session.pendingInteraction : undefined;
+    const itemApprovals =
+      pending !== undefined
+        ? pending.approvals
+        : pendingInteraction === 'approval'
+          ? 1
+          : 0;
+    const itemQuestions =
+      pending !== undefined
+        ? pending.questions
+        : pendingInteraction === 'question'
+          ? 1
+          : 0;
+    const status = sessionDisplayStatus({
+      busy: session.busy ?? false,
+      unread: unreadBySession[session.id] === true,
+      approvalCount: itemApprovals,
+      questionCount: itemQuestions,
+      pendingInteraction,
+      lastTurnReason: session.lastTurnReason,
+    });
+    const itemUnread = status === 'unread';
+    if (!itemUnread && itemApprovals === 0 && itemQuestions === 0) continue;
+    if (itemUnread) unread += 1;
     approvals += itemApprovals;
     questions += itemQuestions;
     attentionIds.add(session.id);
     items.push({
       sessionId: session.id,
       title: session.title,
-      unread: flag,
+      unread: itemUnread,
       approvals: itemApprovals,
       questions: itemQuestions,
     });
