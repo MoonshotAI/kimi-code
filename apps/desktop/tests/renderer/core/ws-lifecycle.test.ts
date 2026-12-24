@@ -258,10 +258,11 @@ describe('DaemonEventSocket connection errors and resume', () => {
     ws.onclose?.({ code: 1006, reason: '', wasClean: false });
   }
 
-  function connectWithErrors(): { socket: DaemonEventSocket; errors: unknown[][] } {
+  function connectWithErrors(tracer?: ConstructorParameters<typeof DaemonEventSocket>[0]['tracer']): { socket: DaemonEventSocket; errors: unknown[][] } {
     const errors: unknown[][] = [];
     const socket = new DaemonEventSocket({
       wsUrl: WS_URL,
+      tracer,
       handlers: { ...makeHandlers(), onError: (...args) => errors.push(args) },
     });
     socket.connect();
@@ -302,6 +303,30 @@ describe('DaemonEventSocket connection errors and resume', () => {
     vi.advanceTimersByTime(1);
     expect(errors).toEqual([[0, 'WebSocket error', false]]);
     socket.close();
+  });
+
+  it('reports a damaged message and keeps the connection for the next one', () => {
+    const wsEvent = vi.fn();
+    const { socket, errors } = connectWithErrors({ wsEvent });
+    const ws = FakeWebSocket.instances[0]!;
+    ws.onmessage?.({ data: '{"type":' });
+    expect(errors).toEqual([[0, expect.stringMatching(/^Failed to parse WS frame: SyntaxError/), false]]);
+    ws.emitMessage({ type: 'turns', turns: [], has_more: false });
+    expect(errors.at(-1)).toEqual([0, 'Invalid turns frame', false]);
+    expect(wsEvent).toHaveBeenCalledWith(expect.objectContaining({ event: 'parse-error', detail: { error: expect.stringMatching(/^SyntaxError/) } }));
+    ws.emitMessage({ type: 'ping' });
+    expect(ws.sent.map((raw) => JSON.parse(raw) as unknown)).toContainEqual({ type: 'pong' });
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    socket.close();
+  });
+
+  it('does not come back once the page is closed while it waits to reconnect', () => {
+    const { socket, errors } = connectWithErrors();
+    drop(FakeWebSocket.instances[0]!);
+    socket.close();
+    vi.advanceTimersByTime(60_000);
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(errors).toEqual([]);
   });
 
   it('reconnect() keeps a fresh attempt and restarts the backoff', () => {
@@ -390,6 +415,20 @@ describe('DaemonEventSocket subscribe retry', () => {
 
     vi.advanceTimersByTime(30_000);
     expect(sentFrames(first, 'subscribe')).toHaveLength(2);
+  });
+
+  it('gives up a pending retry when the page is closed', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const socket = new DaemonEventSocket({ wsUrl: WS_URL, handlers: makeHandlers() });
+    socket.connect();
+    const ws = FakeWebSocket.instances[0]!;
+    ws.open();
+    socket.subscribeConversation('sess_1', 'main');
+    ws.emitMessage(failedResponse(sentFrames(ws, 'subscribe')[0]!['request_id']));
+    socket.close();
+    vi.advanceTimersByTime(60_000);
+    expect(sentFrames(ws, 'subscribe')).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it('asks for the debug context on every subscription once it is enabled, including after a reconnect', () => {
@@ -704,5 +743,62 @@ describe('DaemonEventSocket task output', () => {
 
     expect(failed).not.toHaveBeenCalled();
     expect(sentFrames(next, 'task.watch')).toHaveLength(1);
+  });
+});
+
+describe('DaemonEventSocket plugin commands', () => {
+  let originalWebSocket: typeof globalThis.WebSocket;
+
+  beforeEach(() => {
+    FakeWebSocket.instances = [];
+    originalWebSocket = globalThis.WebSocket;
+    globalThis.WebSocket = FakeWebSocket as unknown as typeof WebSocket;
+  });
+
+  afterEach(() => {
+    globalThis.WebSocket = originalWebSocket;
+  });
+
+  it('tells plugin pages to register again on every new connection, also when they join late, and lets them leave', () => {
+    const socket = new DaemonEventSocket({ wsUrl: WS_URL, handlers: makeHandlers() });
+    const onReconnected = vi.fn();
+    const pages = { onReconnected } as unknown as Parameters<typeof socket.setPluginBridgeHandlers>[0];
+    socket.connect();
+    socket.setPluginBridgeHandlers(pages);
+    expect(onReconnected).not.toHaveBeenCalled();
+    FakeWebSocket.instances[0]!.open();
+    expect(onReconnected).toHaveBeenCalledTimes(1);
+    socket.setPluginBridgeHandlers(null);
+    socket.setPluginBridgeHandlers(pages);
+    expect(onReconnected).toHaveBeenCalledTimes(2);
+    socket.close();
+  });
+
+  it('answers each command with its own reply and fails the ones a lost connection leaves open', async () => {
+    const socket = new DaemonEventSocket({ wsUrl: WS_URL, handlers: makeHandlers() });
+    const tool = { pluginId: 'hello', name: 'greet', description: 'Greets', parameters: { type: 'object' } };
+    await expect(socket.registerPluginTool(tool)).rejects.toThrow('WebSocket is not connected');
+    socket.connect();
+    const ws = FakeWebSocket.instances[0]!;
+    ws.open();
+    const added = socket.registerPluginTool({ ...tool, sessionId: 's1', overwrite: true, hasTitle: true });
+    const removed = socket.unregisterPluginTool({ pluginId: 'hello', name: 'greet' });
+    const hooked = socket.registerPluginHook({ hookId: 'h1', pluginId: 'hello', event: 'PreToolUse', matcher: 'Bash' });
+    const [first, second, third] = ws.sent.map((raw) => JSON.parse(raw) as Record<string, unknown>);
+    expect(first).toMatchObject({
+      type: 'plugin.tool.register', plugin_id: 'hello', session_id: 's1', name: 'greet', overwrite: true,
+      description: 'Greets', parameters: { type: 'object' }, has_title: true,
+    });
+    expect(first).not.toHaveProperty('has_present');
+    expect(second).toMatchObject({ type: 'plugin.tool.unregister', plugin_id: 'hello', name: 'greet' });
+    expect(second).not.toHaveProperty('session_id');
+    expect(third).toMatchObject({ type: 'plugin.hook.register', hook_id: 'h1', plugin_id: 'hello', event: 'PreToolUse', matcher: 'Bash' });
+
+    ws.emitMessage({ type: 'response', request_id: second!['request_id'], code: 40419, msg: 'no such plugin' });
+    await expect(removed).resolves.toEqual({ code: 40419, msg: 'no such plugin' });
+    ws.emitMessage({ type: 'response', request_id: first!['request_id'], code: 0, msg: '' });
+    await expect(added).resolves.toEqual({ code: 0, msg: '' });
+    socket.close();
+    await expect(hooked).rejects.toThrow('WebSocket closed before the plugin command was answered');
   });
 });

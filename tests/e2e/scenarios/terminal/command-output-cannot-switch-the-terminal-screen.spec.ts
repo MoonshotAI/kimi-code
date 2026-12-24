@@ -7,7 +7,7 @@ scenario(
   {
     onlyOn: ['tui'],
     reason: 'Only the terminal UI writes command output into the user’s own terminal.',
-    exceptPlatforms: { win32: 'The driver cannot read the Windows console input modes back after the CLI exits yet.' },
+    windowsConsole: true,
   },
   async ({ product, model }) => {
     const command = "printf '\\033[?1049hrea%s\\n' dy";

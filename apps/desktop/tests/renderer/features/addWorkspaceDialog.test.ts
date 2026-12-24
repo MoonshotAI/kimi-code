@@ -11,6 +11,7 @@ import {
   type FsBrowseResult,
 } from '../../../src/renderer/core/api';
 import AddWorkspaceDialog from '../../../src/renderer/features/dialogs/AddWorkspaceDialog.vue';
+import { getByRole, getByText, queryByText } from './helpers/dom';
 
 let app: App | null = null;
 let host: HTMLDivElement;
@@ -784,5 +785,25 @@ describe('AddWorkspaceDialog embedded mode (mobile project picker page)', () => 
 
     expect(browseFs.mock.calls.some(([p]) => p === '/home/beta')).toBe(true);
     expect(addMany).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['cannot be read', () => Promise.reject(new Error('offline'))],
+    ['is unknown', () => Promise.resolve({ home: '', recentRoots: [] })],
+  ])('offers a retry when the home folder %s and goes up from there', async (_case, firstHome) => {
+    const getFsHome = vi.fn(async () => ({ home: '/home/beta', recentRoots: [] })).mockImplementationOnce(firstHome);
+    const { add } = mountDialog({ getFsHome });
+    await settled();
+    expect(getByText(document.body, "Couldn't open this folder. Check the path and try again")).toBeTruthy();
+
+    getByRole(document.body, 'button', { name: 'Retry' }).click();
+    await settled();
+    expect(queryByText(document.body, "Couldn't open this folder. Check the path and try again")).toBeNull();
+    expect(rows()).toHaveLength(0);
+    getByRole(document.body, 'button', { name: 'Up' }).click();
+    await settled();
+    expect(rows().map((row) => row.textContent?.trim())).toEqual(['alpha', 'beta']);
+    getByRole(document.body, 'button', { name: 'Open this folder' }).click();
+    expect(add.mock.calls).toEqual([['/home']]);
   });
 });

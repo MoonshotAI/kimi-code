@@ -57,6 +57,7 @@ export function parityAppState(): AppState {
     sessionTitle: null,
     mcpServersSummary: null,
     tuiMode: 'fullscreen',
+    wheelScrollLines: 1,
   };
 }
 

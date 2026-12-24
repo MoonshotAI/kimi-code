@@ -1,3 +1,4 @@
+import { vi } from 'vitest';
 import { createApp, h, nextTick, type App, type Component, type InjectionKey, type Plugin } from 'vue';
 import { createKimiI18n, type KimiI18n } from '../../../../src/renderer/i18n';
 import { IconResolverKey } from '../../../../src/renderer/ui';
@@ -239,6 +240,12 @@ export async function settle(rounds = 4): Promise<void> {
     await Promise.resolve();
     await nextTick();
   }
+}
+
+export async function nextMillisecond(): Promise<void> {
+  if (vi.isFakeTimers()) return;
+  const now = Date.now();
+  while (Date.now() === now) await Promise.resolve();
 }
 
 export function translator(locale: 'en' | 'zh' = 'en') {

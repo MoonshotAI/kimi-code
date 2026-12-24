@@ -27,6 +27,7 @@ async function bringIntoView(node: Node, { event, tries }: { readonly event: str
 export async function reach<Target extends Locator | ElementHandle>(target: Target): Promise<Target> {
   if ('count' in target && (await target.count()) === 0) return target;
   const element: ElementHandle | null = 'count' in target ? await target.elementHandle({ timeout: TIMEOUTS.wait }).catch(() => null) : target;
+  await element?.waitForElementState('stable', { timeout: TIMEOUTS.wait }).catch(() => undefined);
   await element?.evaluate(bringIntoView, { event: DRIVER_SCROLL, tries: TRIES }).catch(() => undefined);
   return target;
 }

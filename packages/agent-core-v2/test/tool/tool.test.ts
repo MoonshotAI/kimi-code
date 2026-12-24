@@ -8,12 +8,11 @@ import { nodeShellCommand, slashPathOf, TIMEOUTS } from '@moonshot-ai/testkit/fi
 import { createControlledPromise } from '@antfu/utils';
 import { LifecycleScope } from '#/app/scopes';
 import { type IAgentScopeHandle } from '#/_base/di/scope';
-import { Event, type Event as KimiEvent } from '#/_base/event';
+import { Emitter, Event, type Event as KimiEvent } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { userCancellationReason } from '#/_base/utils/abort';
 import { call, finishWith, reply, say, type ReplyStep } from '@moonshot-ai/testkit/model';
-import type { TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { type Model } from '#/features/providerCatalog/catalog/model/catalog';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -22,13 +21,11 @@ import { IAgentTaskService } from '#/features/task/agent/task';
 import { ISessionTokenCountingService } from '#/features/tokenCounting/session/sessionTokenCounting';
 import { makeHookRunner } from '../features/externalHooks/runner-stub';
 import { stubLoopWithHooks } from '../agent/loop/stubs';
-import type { ProfileData } from '#/agent/profile/profile';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import { ToolAccesses, type AnyNativeExecutableTool } from '#/tool/toolContract';
 import { textToolReturn } from '#/agent/toolExecutor/toolPrepared';
-import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { historyEntryFromContext } from '#/agent/loop/history';
 import { IAgentLoopService } from '#/agent/loop/loop';
@@ -41,13 +38,12 @@ import {
   type AgentSwarmToolInput,
 } from '#/features/swarm/tools/agent-swarm/agent-swarm';
 import {
-  ISubagentTool,
   RESUME_WITH_MODEL_UNAVAILABLE,
   SubagentToolInputSchema,
   type SubagentToolInput,
 } from '#/features/subagent/tools/agent/agent';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
-import { DEFAULT_SUBAGENT_TIMEOUT_MS, SECONDARY_MODEL_SECTION, SUBAGENT_SECTION } from '#/features/subagent/session/configSection';
+import { DEFAULT_SUBAGENT_TIMEOUT_MS, SECONDARY_MODEL_SECTION } from '#/features/subagent/session/configSection';
 import { Error2, ErrorCodes } from '#/errors';
 import { SUBAGENT_SCOPE_EVICT_TIMEOUT_ENV } from '#/features/subagent/session/subagentScopeCache';
 import { WATCH_ENV } from '#/human/utils/watch';
@@ -76,10 +72,8 @@ import { AgentStatusUpdated } from '#/features/usage/agent/usageEvents';
 import type { Event2 } from '#/app/event/event2';
 import { IConfigService } from '#/app/config/config';
 import { IFlagService } from '#/app/flag/flag';
-import { IWebSearchProviderService } from '#/features/web/app/webSearch/webSearch';
 import { MODELS_SECTION } from '#/features/providerCatalog/config/configSection';
 import { IAgentToolActivationService } from '#/agent/toolActivation/toolActivation';
-import { ISessionNotify } from '#/features/notify/sessionNotify';
 import { normalizeAgentProfile, type AgentProfile } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { ITelemetryService, noopTelemetryService } from '#/app/telemetry/telemetry';
 import { ISessionMetadata, type AgentMeta } from '#/session/sessionMetadata/sessionMetadata';
@@ -710,197 +704,7 @@ describe('Agent tool description', () => {
     return tool!.description;
   }
 
-  it('omits WebSearch from every subagent when no search provider is configured', async () => {
-    ctx = await openTestAgent();
-
-    expect(ctx.get(IWebSearchProviderService).hasWebSearchProvider()).toBe(false);
-    expect(ctx.get(IAgentToolRegistryService).resolve('WebSearch')).toBeDefined();
-    expect(ctx.get(IAgentToolPolicyService).isToolSupported('WebSearch')).toBe(false);
-    expect(agentDescription()).not.toContain('WebSearch');
-    expect(agentDescription()).toContain('FetchURL');
-  });
-
-  it('activates and executes WebSearch when the active model provider declares searchUrl', async () => {
-    const services = createKimiServices({
-      searchResults: [{ title: 'Doc', url: 'https://example.test/doc', snippet: 'Body' }],
-    });
-    const fetchMock = vi.fn(services.fetch);
-    vi.stubGlobal('fetch', fetchMock);
-    ctx = await openTestAgent({
-      initialConfig: {
-        defaultModel: 'registry-kimi/k3',
-        providers: {
-          'registry-kimi': {
-            type: 'kimi',
-            baseUrl: 'https://registry.example.test/v1',
-            apiKey: 'YOUR_API_KEY',
-            searchUrl: 'https://registry.example.test/v1/search',
-          },
-        },
-        models: {
-          'registry-kimi/k3': {
-            provider: 'registry-kimi',
-            model: 'k3',
-            maxContextSize: 131_072,
-            capabilities: ['tool_use'],
-          },
-        },
-      },
-    });
-    ctx.get(IAgentLoopService).update({ modelAlias: 'registry-kimi/k3' });
-    await ctx.get(IAgentToolActivationService).activate();
-
-    const webSearch = ctx.get(IAgentToolRegistryService).resolve('WebSearch');
-    expect(webSearch).toBeDefined();
-    expect(agentDescription()).toContain('WebSearch');
-
-    const searchTool = ctx.get(IWebSearchTool);
-    expect(searchTool.name).toBe('WebSearch');
-    const result = await executeTool(searchTool, {
-      turnId: 1,
-      toolCallId: 'tc-1',
-      args: { query: 'internal docs' },
-      signal: new AbortController().signal,
-    });
-    expect(result.outcome).toEqual({ type: 'success' });
-    expect(toolResultText(result)).toContain('https://example.test/doc');
-    expect(fetchMock.mock.calls[0]?.[0]).toBe('https://registry.example.test/v1/search');
-    expect(services.requests('search')).toHaveLength(1);
-    services.verify();
-  });
-
-  it('keeps an unavailable contribution registered but omits it from descriptions', async () => {
-    let available = true;
-    ctx = await openTestAgent(appService(IWebSearchProviderService, {
-      _serviceBrand: undefined,
-      hasWebSearchProvider: () => available,
-      getWebSearchProvider: () => undefined,
-    }));
-    expect(agentDescription()).toContain('WebSearch');
-    expect(ctx.get(IAgentToolRegistryService).resolve('WebSearch')).toBeDefined();
-
-    available = false;
-    await ctx.get(IAgentToolActivationService).activate();
-    expect(ctx.get(IAgentToolRegistryService).resolve('WebSearch')).toBeDefined();
-    expect(agentDescription()).not.toContain('WebSearch');
-  });
-
-  it.each([
-    { primary: true, secondary: true, expected: true },
-    { primary: false, secondary: false, expected: false },
-    { primary: true, secondary: false, expected: false },
-    { primary: false, secondary: true, expected: true },
-  ])('describes select_tools for eligible subagent models: $primary/$secondary', async ({
-    primary, secondary, expected,
-  }) => {
-    ctx = await openTestAgent(
-      {
-        initialConfig: {
-          secondaryModel: { models: { 'provider/child': '' } },
-          models: {
-            'provider/child': {
-              provider: 'test-provider',
-              model: 'child-model',
-              maxContextSize: 262_144,
-              capabilities: secondary ? ['tool_use', 'dynamically_loaded_tools'] : ['tool_use'],
-            },
-          },
-        },
-      },
-      sessionService(ISessionAgentProfileCatalog, discoveredCatalog()),
-    );
-    ctx.configure({
-      modelCapabilities: {
-        ...ctx.get(IAgentLoopService).getModelCapabilities(),
-        tool_use: true,
-        dynamically_loaded_tools: primary,
-      },
-    });
-    const profile = ctx.get(IAgentLoopService);
-    await profile.applyBindingSnapshot({ ...profile.data(), subagents: ['reviewer'] });
-
-    const tools = agentDescription().match(/- reviewer: [^\n]*\n  Tools: ([^\n]*)/)?.[1];
-    expect(tools).toBeDefined();
-    expect(tools!.split(', ').includes('select_tools')).toBe(expected);
-  });
-
-  it('preserves a user tool overriding an unavailable built-in contribution', async () => {
-    ctx = await openTestAgent();
-    expect(ctx.get(IWebSearchProviderService).hasWebSearchProvider()).toBe(false);
-    ctx.get(IAgentUserToolService).register({
-      name: 'WebSearch',
-      description: 'Search with a user-provided service.',
-      parameters: { type: 'object', properties: {} },
-    });
-
-    await ctx.get(IAgentToolActivationService).activate();
-
-    expect(ctx.get(IAgentToolRegistryService).listReferences()).toContainEqual({
-      name: 'WebSearch', source: 'user',
-    });
-    expect(agentDescription()).toContain('WebSearch');
-  });
-
-  it('filters descriptions by the inherited environment capabilities without churning the registry', async () => {
-    ctx = await openTestAgent();
-    const environment = ctx.get(IAgentEnvironmentService);
-    vi.spyOn(environment, 'isAvailable').mockImplementation((required = []) => !required.includes('fs'));
-
-    for (const name of ['Edit', 'Write', 'Glob', 'Grep']) {
-      expect(agentDescription()).not.toMatch(new RegExp(`Tools:.*\\b${name}\\b`));
-    }
-    expect(agentDescription()).toMatch(/Tools:.*\bBash\b/);
-    await ctx.get(IAgentToolActivationService).activate();
-    expect(ctx.get(IAgentToolRegistryService).resolve('Edit')).toBeDefined();
-    expect(ctx.get(IAgentToolRegistryService).resolve('Bash')).toBeDefined();
-
-    vi.mocked(environment.isAvailable).mockReturnValue(true);
-    expect(agentDescription()).toMatch(/Tools:.*\bEdit\b/);
-  });
-
-  it.each([false, true])('uses the NotifyUser contribution condition when enabled=%s', async (enabled) => {
-    ctx = await openTestAgent(sessionService(ISessionNotify, {
-      _serviceBrand: undefined,
-      ready: Promise.resolve(),
-      enabled,
-    }));
-
-    expect(agentDescription().includes('NotifyUser')).toBe(enabled);
-    expect(ctx.get(IAgentToolRegistryService).resolve('NotifyUser')).toBeDefined();
-    expect(ctx.get(IAgentToolPolicyService).isToolSupported('NotifyUser')).toBe(enabled);
-  });
-
-  it('renders caller model tools without a pool', async () => {
-    ctx = await openTestAgent();
-    ctx.configure({
-      modelCapabilities: {
-        image_in: true,
-        video_in: false,
-        audio_in: false,
-        thinking: false,
-        tool_use: true,
-        maxContextSize: 0,
-      },
-    });
-    await ctx.get(IEventDispatcher).flush();
-
-    const description = agentDescription();
-
-    expect(description).toContain('Tools: Bash, Read, Glob, Grep, FetchURL');
-    expect(description).toContain('Tools: Bash, CronCreate, CronDelete, CronList, Edit');
-  });
-
-  it('omits unregistered tools from subagent type descriptions', async () => {
-    ctx = await openTestAgent();
-
-    const description = agentDescription();
-
-    expect(description).toContain('Available agent types');
-    expect(description).not.toContain('ReadMediaFile');
-    expect(description).toContain('Tools: Bash, Read, Glob, Grep, FetchURL');
-  });
-
-  it('lists ReadMediaFile for subagents when Read is disabled and a pool model has image input', async () => {
+  it('renders only static guidance and background mode without role or tool listings', async () => {
     ctx = await openTestAgent({
       initialConfig: {
         secondaryModel: {
@@ -911,30 +715,7 @@ describe('Agent tool description', () => {
             provider: 'test-provider',
             model: 'vision-model',
             maxContextSize: 262_144,
-            capabilities: ['image_in'],
-          },
-        },
-        tools: { disabled: ['Read'] },
-      },
-    });
-
-    const description = agentDescription();
-
-    expect(description).toContain('ReadMediaFile');
-  });
-
-  it('omits ReadMediaFile from subagent types when a pool model has image input', async () => {
-    ctx = await openTestAgent({
-      initialConfig: {
-        secondaryModel: {
-          models: { 'provider/vision': 'vision-capable model' },
-        },
-        models: {
-          'provider/vision': {
-            provider: 'test-provider',
-            model: 'vision-model',
-            maxContextSize: 262_144,
-            capabilities: ['image_in'],
+            capabilities: ['image_in', 'tool_use', 'dynamically_loaded_tools'],
           },
         },
       },
@@ -942,337 +723,41 @@ describe('Agent tool description', () => {
 
     const description = agentDescription();
 
-    expect(description).toContain('Tools: Bash, Read, Glob, Grep, FetchURL');
+    expect(description).toContain('Launch a subagent to handle a task in its own context.');
+    expect(description).toContain('Agent type descriptions in the latest system reminder guide selection');
+    expect(description).toContain('With `run_in_background=true`');
+    expect(description).not.toContain('Available agent types');
+    expect(description).not.toContain('Tools:');
     expect(description).not.toContain('ReadMediaFile');
+    expect(description).not.toContain('select_tools');
+    expect(description).not.toContain('WebSearch');
+    expect(description).not.toContain('NotifyUser');
   });
 
-  it('omits ReadMediaFile when the tool policy disables it even with a vision-capable pool model', async () => {
-    ctx = await openTestAgent({
-      initialConfig: {
-        secondaryModel: {
-          models: { 'provider/vision': 'vision-capable model' },
-        },
-        models: {
-          'provider/vision': {
-            provider: 'test-provider',
-            model: 'vision-model',
-            maxContextSize: 262_144,
-            capabilities: ['image_in'],
-          },
-        },
-        tools: { disabled: ['ReadMediaFile'] },
-      },
-    });
-
-    const description = agentDescription();
-
-    expect(description).not.toContain('ReadMediaFile');
-  });
-
-  it('omits caller-only ReadMediaFile from subagent types', async () => {
-    ctx = await openTestAgent({
-      initialConfig: {
-        secondaryModel: { models: { 'provider/text': '' } },
-        models: {
-          'provider/text': {
-            provider: 'test-provider',
-            model: 'text-model',
-            maxContextSize: 262_144,
-          },
-        },
-      },
-    });
-    ctx.configure({
-      modelCapabilities: {
-        image_in: true,
-        video_in: false,
-        audio_in: false,
-        thinking: false,
-        tool_use: true,
-        maxContextSize: 0,
-      },
-    });
-    await ctx.get(IEventDispatcher).flush();
-
-    const description = agentDescription();
-
-    expect(description).not.toContain('ReadMediaFile');
-  });
-
-  it('preserves glob tool patterns that do not end with an asterisk', async () => {
+  it('keeps the description byte-identical when profiles or model capabilities change', async () => {
     const caller = normalizeAgentProfile({
-      name: 'caller',
-      description: 'Caller',
-      systemPrompt: () => 'caller',
-    });
-    const globber = normalizeAgentProfile({
-      name: 'globber',
-      description: 'Globber',
-      tools: ['Read', 'mcp__server__get_?_details'],
-      systemPrompt: () => 'globber',
-    });
-    const profiles = [caller, globber];
-    const catalog: ISessionAgentProfileCatalog = {
-      _serviceBrand: undefined,
-      ready: Promise.resolve(),
-      onDidChange: Event.None as ISessionAgentProfileCatalog['onDidChange'],
-      get: (name) => profiles.find((profile) => profile.name === name),
-      getDefault: () => caller,
-      list: () => profiles,
-      inspect: () => undefined,
-      load: async () => {},
-      reload: async () => {},
-    };
-    ctx = await openTestAgent(sessionService(ISessionAgentProfileCatalog, catalog));
-
-    const description = agentDescription();
-
-    expect(description).toContain('- globber: Globber');
-    expect(description).toContain('mcp__server__get_?_details');
-  });
-
-  it('preserves extglob tool patterns', async () => {
-    const caller = normalizeAgentProfile({
-      name: 'caller',
-      description: 'Caller',
-      systemPrompt: () => 'caller',
-    });
-    const globber = normalizeAgentProfile({
-      name: 'globber',
-      description: 'Globber',
-      tools: ['Read', 'mcp__server__@(read|write)'],
-      systemPrompt: () => 'globber',
-    });
-    const profiles = [caller, globber];
-    const catalog: ISessionAgentProfileCatalog = {
-      _serviceBrand: undefined,
-      ready: Promise.resolve(),
-      onDidChange: Event.None as ISessionAgentProfileCatalog['onDidChange'],
-      get: (name) => profiles.find((profile) => profile.name === name),
-      getDefault: () => caller,
-      list: () => profiles,
-      inspect: () => undefined,
-      load: async () => {},
-      reload: async () => {},
-    };
-    ctx = await openTestAgent(sessionService(ISessionAgentProfileCatalog, catalog));
-
-    const description = agentDescription();
-
-    expect(description).toContain('- globber: Globber');
-    expect(description).toContain('mcp__server__@(read|write)');
-  });
-
-  it('does not offer the default agent type to the builtin default caller', async () => {
-    ctx = await openTestAgent();
-
-    const description = agentDescription();
-
-    expect(description).toContain('- coder:');
-    expect(description).toContain('- explore:');
-    expect(description).not.toContain('- agent:');
-  });
-
-  it('lists discovered custom agents for the main agent alongside the builtin allowlist', async () => {
-    ctx = await openTestAgent(sessionService(ISessionAgentProfileCatalog, discoveredCatalog()));
-    await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: 'mock-model' });
-
-    const description = agentDescription();
-
-    expect(description).toContain('- reviewer: Reviewer');
-    expect(description).toContain('- coder: Coder');
-    expect(description).not.toContain('- agent: Default agent');
-  });
-
-  it('renders global tool restrictions in subagent type descriptions', async () => {
-    ctx = await openTestAgent(
-      configServices(() => ({
-        providers: {},
-        tools: { disabled: ['Bash'] },
-      })),
-    );
-
-    const description = agentDescription();
-    const coderTools = description
-      .split('\n')
-      .find((line) => line.startsWith('  Tools:') && line.includes('CronCreate'));
-
-    expect(coderTools).toBeDefined();
-    expect(coderTools).not.toContain('Bash');
-  });
-
-  it('lists contributed tools the caller profile does not activate', async () => {
-    const callerData = {
-      profileName: 'orchestrator',
-      activeToolNames: ['Agent', 'Bash', 'Read'],
-      disallowedTools: [],
-      subagents: ['agent'],
-    } as unknown as ProfileData;
-    const loop = stubLoopWithHooks();
-    ctx = await openTestAgent(
-      { autoConfigure: false },
-      agentService(IAgentLoopService, {
-        ...loop,
-        data: () => callerData,
-        getModelCapabilities: () => ({}),
-        onDidChange: Event.None,
-      } as unknown as IAgentLoopService),
-      configServices(() => ({
-        providers: {},
-        tools: { disabled: ['Write'] },
-      })),
-    );
-
-    const description = agentDescription();
-    const agentTools = description.match(/- agent: [^\n]*\n  Tools: ([^\n]*)/)?.[1];
-
-    expect(agentTools).toBeDefined();
-    expect(agentTools).toContain('AgentSwarm');
-    expect(agentTools).not.toContain('Write');
-  });
-
-  it('renders effective tools after applying disallowedTools', async () => {
-    const restricted: AgentProfile = normalizeAgentProfile({
-      name: 'restricted',
-      description: 'Restricted agent',
-      tools: ['Bash', 'Read', 'mcp__github__*'],
-      disallowedTools: ['Bash', 'mcp__github__*'],
-      systemPrompt: () => 'restricted',
-    });
-    const allowAllExcept: AgentProfile = normalizeAgentProfile({
-      name: 'allow-all-except',
-      description: 'Allow all except one',
-      disallowedTools: ['Bash'],
-      systemPrompt: () => 'allow all except',
-    });
-    const profiles = [restricted, allowAllExcept];
-    const catalog: ISessionAgentProfileCatalog = {
-      _serviceBrand: undefined,
-      ready: Promise.resolve(),
-      onDidChange: Event.None as ISessionAgentProfileCatalog['onDidChange'],
-      get: (name) => profiles.find((profile) => profile.name === name),
-      getDefault: () => restricted,
-      list: () => profiles,
-      inspect: () => undefined,
-      load: async () => {},
-      reload: async () => {},
-    };
-    ctx = await openTestAgent(sessionService(ISessionAgentProfileCatalog, catalog));
-
-    const description = agentDescription();
-
-    expect(description).toContain('- restricted: Restricted agent\n  Tools: Read');
-    const allowAllExceptTools = description
-      .split('\n')
-      .find((line) => line.startsWith('  Tools:') && line.includes('TaskList'));
-    expect(allowAllExceptTools).toBeDefined();
-    expect(allowAllExceptTools).not.toContain('Bash');
-    expect(allowAllExceptTools).not.toContain('WebSearch');
-    expect(description).not.toContain('Tools: Bash, Read, mcp__github__*');
-  });
-
-  it('lists only subagent types allowed by the caller profile', async () => {
-    const caller: AgentProfile = normalizeAgentProfile({
-      name: 'orchestrator',
-      description: 'Orchestrator',
-      subagents: ['explore'],
-      systemPrompt: () => 'orchestrator',
-    });
-    const coder: AgentProfile = normalizeAgentProfile({
-      name: 'coder',
-      description: 'Coder',
-      systemPrompt: () => 'coder',
-    });
-    const explore: AgentProfile = normalizeAgentProfile({
-      name: 'explore',
-      description: 'Explorer',
-      tools: ['Read'],
-      systemPrompt: () => 'explore',
-    });
-    const profiles = [caller, coder, explore];
-    const catalog: ISessionAgentProfileCatalog = {
-      _serviceBrand: undefined,
-      ready: Promise.resolve(),
-      onDidChange: Event.None as ISessionAgentProfileCatalog['onDidChange'],
-      get: (name) => profiles.find((profile) => profile.name === name),
-      getDefault: () => caller,
-      list: () => [coder, explore],
-      inspect: () => undefined,
-      load: async () => {},
-      reload: async () => {},
-    };
-    ctx = await openTestAgent(sessionService(ISessionAgentProfileCatalog, catalog));
-
-    const description = agentDescription();
-
-    expect(description).toContain('- explore: Explorer');
-    expect(description).not.toContain('- coder: Coder');
-  });
-
-  it('lists subagent types from the persisted binding instead of the current catalog profile', async () => {
-    const caller: AgentProfile = normalizeAgentProfile({
-      name: 'orchestrator',
-      description: 'Orchestrator',
+      name: 'agent',
+      description: 'Default agent',
       subagents: ['coder'],
-      systemPrompt: () => 'orchestrator',
+      systemPrompt: () => 'agent',
     });
-    const coder: AgentProfile = normalizeAgentProfile({
+    const coder = normalizeAgentProfile({
       name: 'coder',
       description: 'Coder',
+      tools: ['Read', 'ReadMediaFile', 'select_tools'],
       systemPrompt: () => 'coder',
     });
-    const explore: AgentProfile = normalizeAgentProfile({
+    const explore = normalizeAgentProfile({
       name: 'explore',
       description: 'Explorer',
       systemPrompt: () => 'explore',
     });
+    const profiles = [caller, coder];
     const catalog: ISessionAgentProfileCatalog = {
       _serviceBrand: undefined,
       ready: Promise.resolve(),
       onDidChange: Event.None as ISessionAgentProfileCatalog['onDidChange'],
-      get: (name) => [caller, coder, explore].find((profile) => profile.name === name),
-      getDefault: () => caller,
-      list: () => [coder, explore],
-      inspect: () => undefined,
-      load: async () => {},
-      reload: async () => {},
-    };
-    ctx = await openTestAgent(sessionService(ISessionAgentProfileCatalog, catalog));
-    await ctx.get(IAgentLoopService).applyBindingSnapshot({
-      profileName: 'deleted-profile',
-      thinkingLevel: 'off',
-      systemPrompt: 'persisted prompt',
-      subagents: ['explore'],
-    });
-
-    const description = agentDescription();
-
-    expect(description).toContain('- explore: Explorer');
-    expect(description).not.toContain('- coder: Coder');
-  });
-
-  it('freezes the subagent type list once the profile catalog is ready until invalidated', async () => {
-    const caller: AgentProfile = normalizeAgentProfile({
-      name: 'orchestrator',
-      description: 'Orchestrator',
-      systemPrompt: () => 'orchestrator',
-    });
-    const coder: AgentProfile = normalizeAgentProfile({
-      name: 'coder',
-      description: 'Coder',
-      systemPrompt: () => 'coder',
-    });
-    const explore: AgentProfile = normalizeAgentProfile({
-      name: 'explore',
-      description: 'Explorer',
-      systemPrompt: () => 'explore',
-    });
-    const profiles = [coder];
-    const catalog: ISessionAgentProfileCatalog = {
-      _serviceBrand: undefined,
-      ready: Promise.resolve(),
-      onDidChange: Event.None as ISessionAgentProfileCatalog['onDidChange'],
-      get: (name) => [caller, ...profiles].find((profile) => profile.name === name),
+      get: (name) => profiles.find((profile) => profile.name === name),
       getDefault: () => caller,
       list: () => [...profiles],
       inspect: () => undefined,
@@ -1280,68 +765,23 @@ describe('Agent tool description', () => {
       reload: async () => {},
     };
     ctx = await openTestAgent(sessionService(ISessionAgentProfileCatalog, catalog));
-    expect(agentDescription()).toContain('- coder: Coder');
-    await Promise.resolve();
+    const before = agentDescription();
 
-    const frozen = agentDescription();
-    expect(frozen).toContain('- coder: Coder');
-
-    profiles.splice(0, 1, { ...coder, description: 'Updated coder' }, explore);
-    const after = agentDescription();
-    expect(after).toBe(frozen);
-    expect(after).not.toContain('- explore: Explorer');
-
-    ctx.get(ISubagentTool).invalidateProfileDescriptions();
-    expect(agentDescription()).toContain('- coder: Updated coder');
-    expect(agentDescription()).toContain('- explore: Explorer');
-  });
-
-  it('reflects the current catalog list in the description before the catalog is ready', async () => {
-    const caller: AgentProfile = normalizeAgentProfile({
-      name: 'orchestrator',
-      description: 'Orchestrator',
-      systemPrompt: () => 'orchestrator',
-    });
-    const coder: AgentProfile = normalizeAgentProfile({
-      name: 'coder',
-      description: 'Coder',
-      systemPrompt: () => 'coder',
-    });
-    const explore: AgentProfile = normalizeAgentProfile({
-      name: 'explore',
-      description: 'Explorer',
-      systemPrompt: () => 'explore',
-    });
-    const profiles = [coder];
-    let resolveReady!: () => void;
-    const ready = new Promise<void>((resolve) => {
-      resolveReady = resolve;
-    });
-    const catalog: ISessionAgentProfileCatalog = {
-      _serviceBrand: undefined,
-      ready,
-      onDidChange: Event.None as ISessionAgentProfileCatalog['onDidChange'],
-      get: (name) => [caller, ...profiles].find((profile) => profile.name === name),
-      getDefault: () => caller,
-      list: () => [...profiles],
-      inspect: () => undefined,
-      load: async () => {},
-      reload: async () => {},
-    };
-    ctx = await openTestAgent(sessionService(ISessionAgentProfileCatalog, catalog));
-
-    expect(agentDescription()).toContain('- coder: Coder');
     profiles.push(explore);
-    expect(agentDescription()).toContain('- explore: Explorer');
+    ctx.configure({
+      modelCapabilities: {
+        image_in: true,
+        video_in: true,
+        audio_in: false,
+        thinking: false,
+        tool_use: true,
+        dynamically_loaded_tools: true,
+        maxContextSize: 0,
+      },
+    });
+    await ctx.get(IEventDispatcher).flush();
 
-    resolveReady();
-    await ready;
-  });
-
-  it('renders the available agent types section', async () => {
-    ctx = await openTestAgent();
-
-    expect(agentDescription()).toContain('Available agent types');
+    expect(agentDescription()).toBe(before);
   });
 
   function agentParameters(): Record<string, unknown> {
@@ -1377,6 +817,329 @@ describe('Agent tool description', () => {
     expect(properties['model']?.type).toBe('string');
     expect(properties['model']?.enum).toBeUndefined();
     expect(agentDescription()).not.toContain('Available models');
+  });
+});
+
+describe('WebSearch tool activation', () => {
+  let ctx: TestAgentContext;
+
+  afterEach(async () => {
+    await ctx.dispose();
+  });
+
+  it('activates and executes WebSearch when the active model provider declares searchUrl', async () => {
+    const services = createKimiServices({
+      searchResults: [{ title: 'Doc', url: 'https://example.test/doc', snippet: 'Body' }],
+    });
+    const fetchMock = vi.fn(services.fetch);
+    vi.stubGlobal('fetch', fetchMock);
+    ctx = await openTestAgent({
+      initialConfig: {
+        defaultModel: 'registry-kimi/k3',
+        providers: {
+          'registry-kimi': {
+            type: 'kimi',
+            baseUrl: 'https://registry.example.test/v1',
+            apiKey: 'YOUR_API_KEY',
+            searchUrl: 'https://registry.example.test/v1/search',
+          },
+        },
+        models: {
+          'registry-kimi/k3': {
+            provider: 'registry-kimi',
+            model: 'k3',
+            maxContextSize: 131_072,
+            capabilities: ['tool_use'],
+          },
+        },
+      },
+    });
+    ctx.get(IAgentLoopService).update({ modelAlias: 'registry-kimi/k3' });
+    await ctx.get(IAgentToolActivationService).activate();
+
+    expect(ctx.get(IAgentToolRegistryService).resolve('WebSearch')).toBeDefined();
+
+    const searchTool = ctx.get(IWebSearchTool);
+    expect(searchTool.name).toBe('WebSearch');
+    const result = await executeTool(searchTool, {
+      turnId: 1,
+      toolCallId: 'tc-1',
+      args: { query: 'internal docs' },
+      signal: new AbortController().signal,
+    });
+    expect(result.outcome).toEqual({ type: 'success' });
+    expect(toolResultText(result)).toContain('https://example.test/doc');
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('https://registry.example.test/v1/search');
+    expect(services.requests('search')).toHaveLength(1);
+    services.verify();
+  });
+});
+
+describe('subagent roles reminder', () => {
+  const model = useTestkitModel();
+  let ctx: TestAgentContext;
+
+  afterEach(async () => {
+    await ctx.dispose();
+  });
+
+  function roleReminders(): string[] {
+    return ctx
+      .get(IAgentLoopService)
+      .history()
+      .filter(
+        (message) =>
+          message.origin?.kind === 'injection' && message.origin.variant === 'subagent_roles',
+      )
+      .flatMap((message) =>
+        message.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])),
+      );
+  }
+
+  async function runTurn(prompt: string): Promise<void> {
+    model().script(say('ok'));
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: prompt }] });
+    await ctx.untilTurnEnd();
+  }
+
+  function mutableCatalog(defaultProfile: AgentProfile, initialProfiles: AgentProfile[]) {
+    const profiles = [...initialProfiles];
+    const change = new Emitter<string>();
+    const catalog: ISessionAgentProfileCatalog = {
+      _serviceBrand: undefined,
+      ready: Promise.resolve(),
+      onDidChange: change.event,
+      get: (name) =>
+        name === defaultProfile.name
+          ? defaultProfile
+          : profiles.find((profile) => profile.name === name),
+      getDefault: () => defaultProfile,
+      list: () => [...profiles],
+      inspect: (name) => {
+        const profile = [defaultProfile, ...profiles].find((candidate) => candidate.name === name);
+        if (profile === undefined) return undefined;
+        return {
+          name,
+          profile,
+          sourceId: name === 'deploy' ? 'workspace' : 'builtin',
+          priority: 0,
+          suppressed: [],
+        };
+      },
+      load: async () => {},
+      reload: async () => {},
+    };
+    return {
+      catalog,
+      profiles,
+      async fire(): Promise<void> {
+        change.fire('workspace');
+        await ctx.get(IEventDispatcher).flush();
+      },
+    };
+  }
+
+  it('pushes available roles without tool lists on the first step and stays silent while unchanged', async () => {
+    ctx = await openTestAgent({ model: model() });
+    await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: 'mock-model' });
+
+    await runTurn('turn 1');
+
+    expect(roleReminders()).toHaveLength(1);
+    const first = roleReminders()[0]!;
+    expect(first).toContain('<system-reminder>');
+    expect(first).toContain('Available agent types (pass via subagent_type):');
+    expect(first).not.toContain('replaces any earlier one');
+    expect(first).toContain('- coder:');
+    expect(first).toContain('- explore:');
+    expect(first).not.toContain('- agent:');
+    expect(first).not.toContain('Tools:');
+    expect(first).not.toContain('ReadMediaFile');
+    expect(first).not.toContain('WebSearch');
+    expect(JSON.stringify(model().requests('main')[0]?.view.messages)).toContain(
+      'Available agent types',
+    );
+
+    await runTurn('turn 2');
+    expect(roleReminders()).toHaveLength(1);
+  });
+
+  it('pushes only role diffs on add, description edit, and remove', async () => {
+    const agent = normalizeAgentProfile({
+      name: 'agent',
+      description: 'Default agent',
+      subagents: ['coder', 'explore'],
+      systemPrompt: () => 'agent',
+    });
+    const coder = normalizeAgentProfile({
+      name: 'coder',
+      description: 'Coder',
+      systemPrompt: () => 'coder',
+    });
+    const explore = normalizeAgentProfile({
+      name: 'explore',
+      description: 'Explorer',
+      systemPrompt: () => 'explore',
+    });
+    const live = mutableCatalog(agent, [coder, explore]);
+    ctx = await openTestAgent(
+      { model: model() },
+      sessionService(ISessionAgentProfileCatalog, live.catalog),
+    );
+    await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: 'mock-model' });
+
+    await runTurn('turn 1');
+    expect(roleReminders()).toHaveLength(1);
+    expect(roleReminders()[0]).toContain('- coder: Coder');
+    expect(roleReminders()[0]).not.toContain('- agent:');
+
+    live.profiles.push(
+      normalizeAgentProfile({
+        name: 'deploy',
+        description: 'Deploys services',
+        whenToUse: 'Use for production releases',
+        systemPrompt: () => 'deploy',
+      }),
+    );
+    await live.fire();
+    await runTurn('turn 2');
+    expect(roleReminders()).toHaveLength(2);
+    expect(roleReminders()[1]).toContain('Added:');
+    expect(roleReminders()[1]).toContain('- deploy: Deploys services Use for production releases');
+    expect(roleReminders()[1]).not.toContain('- coder:');
+    expect(roleReminders()[1]).not.toContain('- explore:');
+    expect(roleReminders()[1]).not.toContain('replaces any earlier one');
+
+    live.profiles[0] = normalizeAgentProfile({
+      name: 'coder',
+      description: 'Updated coder',
+      systemPrompt: () => 'coder v2',
+    });
+    await live.fire();
+    await runTurn('turn 3');
+    expect(roleReminders()).toHaveLength(3);
+    expect(roleReminders()[2]).toContain('Updated:');
+    expect(roleReminders()[2]).toContain('- coder: Updated coder');
+    expect(roleReminders()[2]).not.toContain('Added:');
+    expect(roleReminders()[2]).not.toContain('Removed:');
+    expect(roleReminders()[2]).not.toContain('- explore:');
+    expect(roleReminders()[2]).not.toContain('- deploy:');
+
+    live.profiles.splice(1, 1);
+    await live.fire();
+    await runTurn('turn 4');
+    expect(roleReminders()).toHaveLength(4);
+    expect(roleReminders()[3]).toContain('Removed:');
+    expect(roleReminders()[3]).toContain('- explore');
+    expect(roleReminders()[3]).not.toContain('- explore:');
+    expect(roleReminders()[3]).not.toContain('Added:');
+    expect(roleReminders()[3]).not.toContain('Updated:');
+    expect(roleReminders()[3]).not.toContain('- coder:');
+
+    await runTurn('turn 5');
+    expect(roleReminders()).toHaveLength(4);
+  });
+
+  it('honors the caller binding allowlist and excludes delegating targets when inherited', async () => {
+    const defaultProfile = normalizeAgentProfile({
+      name: 'agent',
+      description: 'Default agent',
+      subagents: ['coder', 'orchestrator', 'explore'],
+      systemPrompt: () => 'agent',
+    });
+    const orchestrator = normalizeAgentProfile({
+      name: 'orchestrator',
+      description: 'Orchestrator',
+      tools: ['Agent', 'Read'],
+      systemPrompt: () => 'orchestrator',
+    });
+    const coder = normalizeAgentProfile({
+      name: 'coder',
+      description: 'Coder',
+      tools: ['Read', 'Edit'],
+      systemPrompt: () => 'coder',
+    });
+    const explore = normalizeAgentProfile({
+      name: 'explore',
+      description: 'Explorer',
+      tools: ['Read'],
+      systemPrompt: () => 'explore',
+    });
+    const live = mutableCatalog(defaultProfile, [orchestrator, coder, explore]);
+    ctx = await openTestAgent(
+      { model: model() },
+      sessionService(ISessionAgentProfileCatalog, live.catalog),
+    );
+    const loop = ctx.get(IAgentLoopService);
+    await loop.applyBindingSnapshot({
+      profileName: 'deleted-profile',
+      thinkingLevel: 'off',
+      systemPrompt: 'persisted prompt',
+      subagents: ['explore'],
+    });
+
+    await runTurn('turn 1');
+    expect(roleReminders()[0]).toContain('- explore: Explorer');
+    expect(roleReminders()[0]).not.toContain('- coder: Coder');
+
+    await loop.applyBindingSnapshot({
+      profileName: 'orchestrator',
+      thinkingLevel: 'off',
+      systemPrompt: 'orchestrator',
+    });
+    model().expectCacheBreak('caller profile switch replaces the system prompt');
+    await runTurn('turn 2');
+    expect(roleReminders()[1]).toContain('Added:');
+    expect(roleReminders()[1]).toContain('- coder: Coder');
+    expect(roleReminders()[1]).not.toContain('- explore:');
+    expect(roleReminders()[1]).not.toContain('- orchestrator:');
+
+    await loop.applyBindingSnapshot({
+      profileName: 'orchestrator',
+      thinkingLevel: 'off',
+      systemPrompt: 'orchestrator',
+      subagents: [],
+    });
+    await runTurn('turn 3');
+    expect(roleReminders()[2]).toContain('Removed:');
+    expect(roleReminders()[2]).toContain('- explore');
+    expect(roleReminders()[2]).toContain('No agent types are currently available');
+  });
+
+  it.each([
+    { disabled: ['Agent', 'AgentSwarm'], expected: 0 },
+    { disabled: ['Agent'], expected: 1 },
+  ])('gates the reminder on active subagent tools when disabled=$disabled', async ({ disabled, expected }) => {
+    ctx = await openTestAgent({
+      model: model(),
+      initialConfig: { tools: { disabled } },
+    });
+    await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: 'mock-model' });
+
+    await runTurn('turn 1');
+
+    expect(roleReminders()).toHaveLength(expected);
+  });
+
+  it('re-injects the listing after compaction drops it and stays silent on later turns', async () => {
+    ctx = await openTestAgent({ model: model() });
+    await ctx.get(IAgentLoopService).bindProfile({ profile: 'agent', model: 'mock-model' });
+
+    await runTurn('turn 1');
+    expect(roleReminders()).toHaveLength(1);
+
+    const completed = ctx.once('compaction.completed');
+    model().lane('compaction').script(say('Compacted summary.'));
+    await ctx.rpc.beginCompaction({});
+    await completed;
+    expect(roleReminders()).toHaveLength(0);
+
+    await runTurn('turn 2');
+    expect(roleReminders()).toHaveLength(1);
+    expect(roleReminders()[0]).toContain('- coder:');
+
+    await runTurn('turn 3');
+    expect(roleReminders()).toHaveLength(1);
   });
 });
 
@@ -5565,7 +5328,7 @@ describe('Agent tools', () => {
         [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "message.appended", "turnId": 0, "step": 1, "source": "tool", "message": { "role": "tool", "content": [ { "type": "text", "text": "moon-result" } ], "toolCallId": "call_lookup", "attributes": { "source": "tool" } } } }
         [emit] context.spliced             { "time": "<time>", "agentId": "main", "start": 3, "deleteCount": 0, "messages": [ { "role": "tool", "content": [ { "type": "text", "text": "moon-result" } ], "toolCallId": "call_lookup" } ] }
         [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "step.ended", "turnId": 0, "step": 1, "outcome": { "type": "continue" }, "timing": {}, "llmTiming": {} } }
-        [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-1>", "turnId": "0", "step": 1, "finishReason": "tool_use", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "testkit-0", "providerFinishReason": "tool_calls", "rawFinishReason": "tool_calls", "provider": "openai", "model": "mock-model" }, "time": "<time>" }
+        [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-1>", "turnId": "0", "step": 1, "finishReason": "tool_use", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "testkit-0", "providerFinishReason": "tool_calls", "rawFinishReason": "tool_calls", "provider": "test-provider", "protocol": "openai", "model": "mock-model" }, "time": "<time>" }
         [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "step.started", "turnId": 0, "step": 2, "stepId": "<uuid-4>" } }
         [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "llm.started", "provider": "openai", "model": "mock-model", "thinkingEffort": "off", "systemPromptHash": "ec9c34379c88babbc468ef2f3e0e08cd2f422c8c4a910664fb8bb394d703a575", "toolsHash": "<tools-hash>", "messageCount": 4, "turnId": 0, "step": 2 } }
         [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "step.begin", "uuid": "<uuid-4>", "turnId": "0", "step": 2 }, "time": "<time>" }
@@ -5583,7 +5346,7 @@ describe('Agent tools', () => {
         [wire] usage.record                { "agentId": "main", "model": "mock-model", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "usageScope": "turn", "time": "<time>" }
         [emit] agent.status.updated        { "time": "<time>", "agentId": "main", "usage": { "byModel": { "mock-model": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } }, "total": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "currentTurn": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } } }
         [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "step.ended", "turnId": 0, "step": 2, "outcome": { "type": "done" }, "timing": {}, "llmTiming": {} } }
-        [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-4>", "turnId": "0", "step": 2, "finishReason": "end_turn", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "testkit-1", "providerFinishReason": "completed", "rawFinishReason": "stop", "provider": "openai", "model": "mock-model" }, "time": "<time>" }
+        [wire] context.append_loop_event   { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-4>", "turnId": "0", "step": 2, "finishReason": "end_turn", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "testkit-1", "providerFinishReason": "completed", "rawFinishReason": "stop", "provider": "test-provider", "protocol": "openai", "model": "mock-model" }, "time": "<time>" }
         [wire] turn.ended                  { "agentId": "main", "turnId": 0, "reason": "completed", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" }, { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 2, "role": "step" } ], "continuation": "none", "time": "<time>" }
         [emit] core.loop.event             { "time": "<time>", "agentId": "main", "event": { "type": "turn.ended", "turnId": 0, "outcome": { "type": "done" }, "promptIds": [ "<msg-1>" ], "stopReason": "completed", "origin": { "kind": "user" }, "promptId": "<msg-1>", "continuation": "none" }, "committed": { "type": "turn.ended", "time": "<time>", "agentId": "main", "turnId": 0, "reason": "completed", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" }, { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 2, "role": "step" } ], "continuation": "none" } }
       `);
@@ -5632,7 +5395,7 @@ describe('Agent tools', () => {
         [wire] usage.record                 { "agentId": "main", "model": "mock-model", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "usageScope": "turn", "time": "<time>" }
         [emit] agent.status.updated         { "time": "<time>", "agentId": "main", "usage": { "byModel": { "mock-model": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } }, "total": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "currentTurn": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" } } }
         [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "step.ended", "turnId": 1, "step": 1, "outcome": { "type": "done" }, "timing": {}, "llmTiming": {} } }
-        [wire] context.append_loop_event    { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-6>", "turnId": "1", "step": 1, "finishReason": "end_turn", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "testkit-2", "providerFinishReason": "completed", "rawFinishReason": "stop", "provider": "openai", "model": "mock-model" }, "time": "<time>" }
+        [wire] context.append_loop_event    { "agentId": "main", "event": { "type": "step.end", "uuid": "<uuid-6>", "turnId": "1", "step": 1, "finishReason": "end_turn", "usage": { "inputOther": "<tokens>", "output": "<tokens>", "inputCacheRead": "<tokens>", "inputCacheCreation": "<tokens>" }, "messageId": "testkit-2", "providerFinishReason": "completed", "rawFinishReason": "stop", "provider": "test-provider", "protocol": "openai", "model": "mock-model" }, "time": "<time>" }
         [wire] turn.ended                   { "agentId": "main", "turnId": 1, "reason": "completed", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none", "time": "<time>" }
         [emit] core.loop.event              { "time": "<time>", "agentId": "main", "event": { "type": "turn.ended", "turnId": 1, "outcome": { "type": "done" }, "promptIds": [ "<msg-2>" ], "stopReason": "completed", "origin": { "kind": "user" }, "promptId": "<msg-2>", "continuation": "none" }, "committed": { "type": "turn.ended", "time": "<time>", "agentId": "main", "turnId": 1, "reason": "completed", "replyModel": { "provider": "openai", "model": "mock-model" }, "modelSteps": [ { "model": "mock-model", "provider": "openai", "isKfc": false, "step": 1, "role": "step" } ], "continuation": "none" } }
       `);
