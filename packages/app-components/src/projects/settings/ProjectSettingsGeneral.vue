@@ -3,11 +3,12 @@ import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Input, Select, Switch, Textarea, isImeKeyEvent } from '@moonshot-ai/app-ui';
 import type { AppProjectColor } from '@moonshot-ai/app-core/api';
-import { projectsStore } from '@moonshot-ai/app-client/stores';
+import { modelsStore, projectsStore } from '@moonshot-ai/app-client/stores';
 import IconColorButton from '../IconColorButton.vue';
+import RoleModels from '../RoleModels.vue';
+import { firstOf, projectModelChoice } from '../roleModels';
 import DraftFoot from './DraftFoot.vue';
 import FolderRow from './FolderRow.vue';
-import ModelChoice from './ModelChoice.vue';
 import ProjectIcon from './ProjectIcon.vue';
 import SettingsRow from './SettingsRow.vue';
 import SettingsSection from './SettingsSection.vue';
@@ -22,6 +23,11 @@ const store = projectsStore();
 const settings = useProjectSettings();
 const { projectId, patch, pickFolder } = settings;
 const project = computed(() => ({ ...settings.project.value!, ...settings.overlay.value }));
+
+const models = modelsStore();
+const coordinatorModels = computed(() => projectModelChoice(project.value, 'coordinatorModels'));
+const threadModels = computed(() => projectModelChoice(project.value, 'defaultThreadModels'));
+const ofCoordinator = computed(() => firstOf([coordinatorModels.value], models.defaultModel));
 
 const GOAL_DELAY_MS = 600;
 const busy = ref<'folder' | 'add' | 'archive' | null>(null);
@@ -170,26 +176,29 @@ function setArchived(archived: boolean): Promise<void> {
     />
   </SettingsSection>
 
-  <SettingsSection :title="t('projectSettings.models.title')">
-    <div class="ps-group">
-      <SettingsRow :label="t('projectSettings.models.coordinator')">
-        <ModelChoice
-          :who="t('projectSettings.models.coordinator')"
-          :model="project.coordinatorModel ?? undefined"
-          :effort="project.coordinatorThinking ?? undefined"
-          @change="patch({ coordinatorModel: $event.model, coordinatorThinking: $event.effort })"
-        />
-      </SettingsRow>
-      <SettingsRow :label="t('projectSettings.models.threads')" :hint="t('projectSettings.models.threadsHint')">
-        <ModelChoice
-          :who="t('projectSettings.models.threads')"
-          :model="project.defaultThreadModel ?? undefined"
-          :effort="project.defaultThreadThinking ?? undefined"
-          @change="patch({ defaultThreadModel: $event.model, defaultThreadThinking: $event.effort })"
-        />
-      </SettingsRow>
-    </div>
-  </SettingsSection>
+  <RoleModels
+    data-models="coordinator"
+    :title="t('projectSettings.models.coordinator')"
+    :hint="coordinatorModels.entries.length > 0 ? t('projectSettings.models.coordinatorHint') : undefined"
+    :when-empty="t('projectSettings.models.appDefault')"
+    :entries="coordinatorModels.entries"
+    :level="coordinatorModels.level"
+    :models="models.models"
+    :inherited-model="models.defaultModel ?? undefined"
+    @change="patch({ coordinatorModels: $event })"
+  />
+  <RoleModels
+    data-models="threads"
+    :title="t('projectSettings.models.threads')"
+    :hint="t('projectSettings.models.threadsHint')"
+    :when-empty="t('projectSettings.models.sameAsCoordinator')"
+    :entries="threadModels.entries"
+    :level="threadModels.level"
+    :models="models.models"
+    :inherited-model="ofCoordinator.model"
+    :inherited-thinking="ofCoordinator.thinking"
+    @change="patch({ defaultThreadModels: $event })"
+  />
 
   <SettingsSection :title="t('projectSettings.threads.title')">
     <div class="ps-group">

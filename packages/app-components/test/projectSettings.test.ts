@@ -199,19 +199,64 @@ describe('general', () => {
     expect(document.querySelector('.icb-button .role-icon')).toBeNull();
   });
 
-  it('saves models, limits, switches and the icon through the store', async () => {
+  const group = (name: string): HTMLElement => screen.getByRole('group', { name });
+  const names = (element: HTMLElement): (string | null)[] => [...element.querySelectorAll('.model .name, .same .name')].map((item) => item.textContent);
+  const spoken = (element: HTMLElement): (string | null)[] => [...element.querySelectorAll('.range')].map((item) => item.getAttribute('aria-label') ?? item.textContent);
+  async function fromMenu(element: HTMLElement, button: string, pick: () => HTMLElement): Promise<void> {
+    (element.querySelector<HTMLElement>(`[aria-label^="${button}"]`) ?? [...element.querySelectorAll('button')].find((item) => textOf(item) === button))!.click();
+    await settle();
+    pick().click();
+    await settle(8);
+  }
+  const addModel = (element: HTMLElement, id: string) => fromMenu(element, 'Add a model', () => field(`[data-model="${id}"]`));
+
+  it('shows the single models of an older project as lists, and saves what is added, moved and removed', async () => {
     const save = spy('updateProject');
     start();
     await open();
-    await choose('Threads model', 'plain');
-    await choose('Coordinator effort', 'Low');
+    const coordinator = group('Models of the coordinator');
+    const threads = group('Models of the threads');
+    expect(names(coordinator)).toEqual(['kimi-k2.5']);
+    expect(spoken(coordinator)).toEqual(['Thinking always High']);
+    expect(spoken(threads)).toEqual(['Thinking always Medium']);
+
+    await addModel(threads, 'plain');
+    expect(names(threads)).toEqual(['kimi-k2.5', 'plain']);
+    await fromMenu(threads, 'More for plain', () => screen.getByRole('menuitem', { name: 'Move up' }));
+    expect(names(threads)).toEqual(['plain', 'kimi-k2.5']);
+    await fromMenu(threads, 'More for plain', () => screen.getByRole('menuitem', { name: 'Remove' }));
+    await fromMenu(threads, 'More for kimi-k2.5', () => screen.getByRole('menuitem', { name: 'Remove' }));
+    const k2 = { model: 'kimi-k2.5', from: 'medium', to: 'medium' };
+    expect(save.mock.calls.map((call) => call[1])).toEqual([
+      { defaultThreadModels: [k2, { model: 'plain' }] },
+      { defaultThreadModels: [{ model: 'plain' }, k2] },
+      { defaultThreadModels: [k2] },
+      { defaultThreadModels: [] },
+    ]);
+    expect(textOf(threads)).toContain('Same as the coordinator');
+    expect(textOf(threads)).toContain('Now kimi-k2.5 · High');
+  });
+
+  it('reads the lists of a project that has them, and names the default model when nothing is chosen', async () => {
+    Object.assign(atlas().detail, { coordinatorModels: [], coordinatorModel: undefined, coordinatorThinking: undefined, defaultThreadModels: [{ model: 'gone' }, { model: 'kimi-k2.5', from: 'low', to: 'high' }] });
+    modelsStore().defaultModel = 'plain';
+    start();
+    await open({}, 'zh');
+    expect(names(group('线程的模型'))).toEqual(['gone', 'kimi-k2.5']);
+    expect(textOf(group('线程的模型'))).toContain('已不可用');
+    expect(textOf(group('协调者的模型'))).toContain('应用的默认模型');
+    expect(textOf(group('协调者的模型'))).toContain('目前是 plain');
+  });
+
+  it('saves limits, switches and the icon through the store', async () => {
+    const save = spy('updateProject');
+    start();
+    await open();
     await choose('Threads at once', '4');
     await choose('Threads at once', 'No limit');
     screen.getByRole('switch', { name: msg('projectSettings.threads.continueAfterLimit') }).click();
     await settle(8);
     expect(save.mock.calls.map((call) => call[1])).toEqual([
-      { defaultThreadModel: 'plain', defaultThreadThinking: null },
-      { coordinatorModel: 'kimi-k2.5', coordinatorThinking: 'low' },
       { maxConcurrentThreads: 4 },
       { maxConcurrentThreads: null },
       { continueAfterLimitReset: false },

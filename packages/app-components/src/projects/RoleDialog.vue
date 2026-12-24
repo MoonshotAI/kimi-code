@@ -319,8 +319,11 @@ const leave = useDiscardQuestion(
               :entries="draft.models.entries"
               :level="draft.models.level"
               :models="models"
-              :project-model="projectModel"
-              :project-thinking="projectThinking"
+              :title="t('projectDetails.roleModels.title')"
+              :hint="draft.models.entries.length > 0 ? t('projectDetails.roleModels.hint') : undefined"
+              :when-empty="t('projectDetails.roleModels.sameAsProject')"
+              :inherited-model="projectModel"
+              :inherited-thinking="projectThinking"
               @change="draft.models = { entries: $event }"
             />
             <RoleTools

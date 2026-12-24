@@ -1,4 +1,4 @@
-import type { AppModel, AppProjectRole, AppProjectRoleModel } from '@moonshot-ai/app-core/api';
+import type { AppModel, AppProjectRole, AppProjectRoleModel, AppProjectSummary } from '@moonshot-ai/app-core/api';
 import { defaultThinkingLevelFor, modelDisplayName, segmentsFor } from '@moonshot-ai/app-core/lib';
 import { levelText, type Translate } from './settings/format';
 
@@ -67,14 +67,37 @@ export interface RoleModelChoice {
   level?: string;
 }
 
+export type ProjectModelList = 'coordinatorModels' | 'defaultThreadModels';
+
+type ProjectModels = Partial<Pick<AppProjectSummary, ProjectModelList>> & {
+  [K in 'coordinatorModel' | 'coordinatorThinking' | 'defaultThreadModel' | 'defaultThreadThinking']?: string | null;
+};
+
+export function projectModelChoice(project: ProjectModels | undefined, list: ProjectModelList): RoleModelChoice {
+  const ofCoordinator = list === 'coordinatorModels';
+  const model = ofCoordinator ? project?.coordinatorModel : project?.defaultThreadModel;
+  const thinking = ofCoordinator ? project?.coordinatorThinking : project?.defaultThreadThinking;
+  const single = model ? [{ model, ...(thinking ? { from: thinking, to: thinking } : {}) }] : [];
+  return roleModelChoice({ models: project?.[list] ?? single, thinking: thinking ?? undefined });
+}
+
+export function firstOf(choices: readonly RoleModelChoice[], fallback: string | null | undefined): { model?: string; thinking?: string } {
+  const entry = choices.find((choice) => choice.entries.length > 0)?.entries[0];
+  if (entry !== undefined) return { model: entry.model, thinking: entry.to };
+  return { model: fallback ?? undefined, thinking: choices.find((choice) => choice.level !== undefined)?.level };
+}
+
 export function roleModelChoice(role: Pick<AppProjectRole, 'models' | 'thinking'> | undefined): RoleModelChoice {
   const entries = role?.models ?? [];
   return entries.length === 0 && role?.thinking ? { entries, level: role.thinking } : { entries };
 }
 
-export function sameAsProjectText(t: Translate, level: string | undefined): string {
-  const text = t('projectDetails.roleModels.sameAsProject');
+export function withLevel(t: Translate, text: string, level: string | undefined): string {
   return level === undefined ? text : `${text} · ${levelText(t, level)}`;
+}
+
+export function sameAsProjectText(t: Translate, level: string | undefined): string {
+  return withLevel(t, t('projectDetails.roleModels.sameAsProject'), level);
 }
 
 export function moved<T>(list: readonly T[], from: number, to: number): T[] {

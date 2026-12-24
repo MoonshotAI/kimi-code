@@ -125,8 +125,8 @@ describe('review: notes and instructions', () => {
   });
 
   it('does not overwrite instructions that changed while they were being edited in the panel', async () => {
-    const { host, props, exposed } = mount(InstructionsSection, { projectId: PROJECT_FIXTURE_ID, instructions: 'old' });
-    exposed.value!['edit']!();
+    const { host, props } = mount(InstructionsSection, { projectId: PROJECT_FIXTURE_ID, instructions: 'old' });
+    host.querySelector<HTMLElement>('[data-edit]')!.click();
     await settle();
     type(host.querySelector('textarea')!, 'old plus mine');
     await api.updateProjectInstructions(PROJECT_FIXTURE_ID, 'changed in another window');
@@ -174,16 +174,19 @@ describe('review: roles', () => {
 
 describe('review: text being typed in a dialog', () => {
   it('is not thrown away by one press of Escape', async () => {
-    const { host, exposed } = mount(ProjectDetailsPane, { projectId: PROJECT_FIXTURE_ID });
+    const { host } = mount(ProjectDetailsPane, { projectId: PROJECT_FIXTURE_ID });
     await vi.waitFor(() => expect(host.querySelector('.ds')).not.toBeNull());
-    exposed.value!['focusSection']!('new-role' as never);
-    await settle();
+    const newRole = async (): Promise<void> => {
+      button('Add a role', host).click();
+      await vi.waitFor(() => button('Fill in a form', document.querySelector('.more-menu')!).click());
+      await settle();
+    };
+    await newRole();
     type(document.querySelector<HTMLTextAreaElement>('.role-text textarea, textarea.role-text')!, 'a page of instructions for a new role');
     await settle();
     document.querySelector('.ui-dialog')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     await settle();
-    exposed.value!['focusSection']!('new-role' as never);
-    await settle();
+    await newRole();
     expect(document.querySelector<HTMLTextAreaElement>('.role-text textarea, textarea.role-text')!.value).toBe('a page of instructions for a new role');
   });
 });

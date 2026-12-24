@@ -537,7 +537,7 @@ describe('models of a role', () => {
     const last = [...document.querySelectorAll<HTMLElement>('.ui-dialog')].at(-1)!;
     last.querySelector<HTMLElement>('[data-part="models"]')!.click();
     await nextTick();
-    last.querySelector<HTMLElement>('[aria-label="Use the project’s thinking level"]')!.click();
+    last.querySelector<HTMLElement>('[aria-label="Use the default thinking level"]')!.click();
     await nextTick();
     await nextTick();
     expect(words(last.querySelector('.same'))).toBe('Same as the project');

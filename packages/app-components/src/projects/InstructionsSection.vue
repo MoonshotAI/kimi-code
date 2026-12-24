@@ -44,7 +44,6 @@ async function edit(): Promise<void> {
   await nextTick();
   area.value?.el?.focus();
 }
-defineExpose({ edit });
 
 async function close(): Promise<void> {
   discard();

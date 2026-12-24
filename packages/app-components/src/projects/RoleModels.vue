@@ -11,15 +11,18 @@ import RoleModelAdd from './RoleModelAdd.vue';
 import ThinkingRange from './ThinkingRange.vue';
 import SettingsSection from './settings/SettingsSection.vue';
 import { levelText } from './settings/format';
-import { findModel, moved, newRoleModel, roleModelName, sameAsProjectText } from './roleModels';
+import { findModel, moved, newRoleModel, roleModelName, withLevel } from './roleModels';
 import { useModelAvailability } from './useModelAvailability';
 
 const props = defineProps<{
+  title: string;
+  hint?: string;
+  whenEmpty: string;
   entries: AppProjectRoleModel[];
   level?: string;
   models: AppModel[];
-  projectModel?: string;
-  projectThinking?: string;
+  inheritedModel?: string;
+  inheritedThinking?: string;
 }>();
 const emit = defineEmits<{ change: [entries: AppProjectRoleModel[]] }>();
 
@@ -49,12 +52,12 @@ const rows = computed(() => {
 });
 const used = computed(() => props.entries.map((entry) => findModel(entry.model, props.models)?.id ?? entry.model));
 
-const projectUses = computed(() => {
-  if (!props.projectModel) return '';
-  const name = roleModelName(props.projectModel, props.models);
-  const thinking = props.level ?? props.projectThinking;
+const usedNow = computed(() => {
+  if (!props.inheritedModel) return '';
+  const name = roleModelName(props.inheritedModel, props.models);
+  const thinking = props.level ?? props.inheritedThinking;
   const level = thinking ? ` · ${levelText(t, thinking)}` : '';
-  return t('projectDetails.roleModels.projectUses', { model: `${name}${level}` });
+  return t('projectDetails.roleModels.usedNow', { model: `${name}${level}` });
 });
 
 function menuOf(index: number): MoreMenuItem[] {
@@ -111,7 +114,7 @@ function setRange(index: number, range: { from: string; to: string }): void {
 </script>
 
 <template>
-  <SettingsSection :title="t('projectDetails.roleModels.title')" :hint="entries.length > 0 ? t('projectDetails.roleModels.hint') : undefined">
+  <SettingsSection role="group" :aria-label="title" :title="title" :hint="hint">
     <div class="group">
       <div v-if="entries.length > 0" ref="list" class="rows" role="list">
         <div
@@ -144,8 +147,8 @@ function setRange(index: number, range: { from: string; to: string }): void {
       </div>
       <div v-else class="same">
         <span class="who">
-          <span class="name">{{ sameAsProjectText(t, level) }}</span>
-          <span v-if="projectUses" class="hint">{{ projectUses }}</span>
+          <span class="name">{{ withLevel(t, whenEmpty, level) }}</span>
+          <span v-if="usedNow" class="hint">{{ usedNow }}</span>
         </span>
         <IconButton
           v-if="level !== undefined"
