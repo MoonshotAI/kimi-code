@@ -304,7 +304,6 @@ export function rewriteRemoteControlResponse(
   text = text.replaceAll('"/assets/', `"${normalizedPrefix}/assets/`);
   text = text.replaceAll("'/assets/", `'${normalizedPrefix}/assets/`);
   text = text.replaceAll('(/assets/', `(${normalizedPrefix}/assets/`);
-  text = text.replaceAll('"/sessions/"', `"${normalizedPrefix}/sessions/"`);
   text = text.replaceAll('return"/"+', `return"${normalizedPrefix}/"+`);
   return Buffer.from(text);
 }
