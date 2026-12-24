@@ -2099,7 +2099,8 @@ describe('McpConnectionManager', () => {
         if (end === 'shutdown') await cm.shutdown();
         else if (end === 'changing the config') await cm.connect('remote', { transport: 'http', url: server.url, toolTimeoutMs: 1_234 });
         else await cm[end]('remote');
-        expect(await outcome).toBeInstanceOf(McpToolOutcomeUnknownError);
+        const withinASecond = await Promise.race([outcome, new Promise((resolve) => setTimeout(resolve, 1_000, 'still waiting'))]);
+        expect(withinASecond).toBeInstanceOf(McpToolOutcomeUnknownError);
       } finally {
         await close();
       }
