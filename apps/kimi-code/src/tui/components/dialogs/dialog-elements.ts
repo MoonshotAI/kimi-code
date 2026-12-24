@@ -1,4 +1,4 @@
-import type { Focusable } from '@moonshot-ai/pi-tui';
+import { wrapTextWithAnsi, type Focusable } from '@moonshot-ai/pi-tui';
 import {
   Box,
   DOM_ELEMENT,
@@ -6,6 +6,7 @@ import {
   Span,
   TextBlock,
   themeColor,
+  type BoxStyle,
   type DomComponent,
   type Element,
   type SpanStyle,
@@ -31,6 +32,23 @@ export function singleLine(text: string, style: Partial<TextBlockStyle> = {}): T
   const block = new TextBlock(text);
   Object.assign(block.style, { textWrap: 'nowrap', textOverflow: 'ellipsis' }, style);
   return block;
+}
+
+export function multiLine(text: string, style: Partial<TextBlockStyle> = {}): TextBlock {
+  const block = new TextBlock(text);
+  Object.assign(block.style, style);
+  return block;
+}
+
+export function textRows(text: string, width: number): number {
+  return wrapTextWithAnsi(text, Math.max(1, width)).length;
+}
+
+export function wrappingRow(style: Partial<BoxStyle>, ...items: Element[]): Box {
+  const row = new Box();
+  Object.assign(row.style, { flexDirection: 'row', flexWrap: 'wrap', ...style });
+  row.append(...items);
+  return row;
 }
 
 export function blankRow(): Box {
@@ -64,15 +82,61 @@ export function indentedLine(text: string, style: Partial<TextBlockStyle>): Box 
   return indented(text.length - shown.length, singleLine(shown, style));
 }
 
+export const RULED_FRAME_STYLE = {
+  borderTopStyle: 'solid',
+  borderBottomStyle: 'solid',
+  borderColor: themeColor('primary'),
+} as const satisfies BoxStyle;
+
 export function ruledFrame(): Box {
   const frame = new Box();
-  Object.assign(frame.style, {
-    borderTopStyle: 'solid',
-    borderBottomStyle: 'solid',
-    borderColor: themeColor('primary'),
-    flexShrink: 0,
-  });
+  Object.assign(frame.style, RULED_FRAME_STYLE, { flexShrink: 0 });
   return frame;
+}
+
+export function listView(): ScrollView {
+  const view = new ScrollView();
+  Object.assign(view.style, { flexShrink: 1, minHeight: 1, scrollbarWidth: 'thin' });
+  return view;
+}
+
+const SETTLING = 'settling';
+const columnKeptAt = new WeakMap<ScrollView, string>();
+
+function sizeOf(view: ScrollView): string {
+  const { width } = view.getBoundingClientRect();
+  return `${String(width)}x${String(view.clientHeight)} of ${String(view.scrollHeight)}`;
+}
+
+function borderlessThinViews(root: Element): ScrollView[] {
+  const views = root.children.flatMap(borderlessThinViews);
+  const isOne =
+    root instanceof ScrollView &&
+    root.style.scrollbarWidth === 'thin' &&
+    root.style.borderStyle === undefined;
+  return isOne ? [root, ...views] : views;
+}
+
+function syncScrollbarColumn(view: ScrollView): boolean {
+  const hasColumn = view.style.paddingRight === 1;
+  if (view.scrollHeight > view.clientHeight === hasColumn) return false;
+  const keptAt = columnKeptAt.get(view);
+  if (hasColumn && (keptAt === SETTLING || keptAt === sizeOf(view))) return false;
+  if (!hasColumn) columnKeptAt.set(view, SETTLING);
+  view.style.paddingRight = hasColumn ? 0 : 1;
+  return true;
+}
+
+export function keepScrollbarOffText(root: Element): boolean {
+  const views = borderlessThinViews(root);
+  const changed = views.filter(syncScrollbarColumn).length > 0;
+  if (!changed) for (const view of views) columnKeptAt.set(view, sizeOf(view));
+  return changed;
+}
+
+export function revealRow(row: Element | undefined): void {
+  row?.scrollIntoView();
+  row?.children[0]?.scrollIntoView();
 }
 
 export function ruledHead(): Box {
@@ -179,6 +243,9 @@ function ancestorScrollView(element: Element): ScrollView | undefined {
 
 export class PointerPressTracker {
   private press: { readonly x: number; readonly y: number; moved: boolean } | undefined;
+  private pressedItem:
+    | { readonly element: Element; readonly options: SelectableItemBinding }
+    | undefined;
   private wheelSyncUntil = Number.NEGATIVE_INFINITY;
   private wheelScrollTop: number | undefined;
   private wheelBatchStartTop: number | undefined;
@@ -188,11 +255,17 @@ export class PointerPressTracker {
     root.addEventListener(
       'pointerdown',
       ({ x, y, button }) => {
+        this.pressedItem = undefined;
         this.press = button === 'left' ? { x, y, moved: false } : undefined;
         this.clearWheelSync();
       },
       { capture: true },
     );
+    root.addEventListener('click', (event) => {
+      const item = this.pressedItem;
+      if (item === undefined || event.defaultPrevented) return;
+      this.activateClick(item.element, item.options, event);
+    });
     root.addEventListener(
       'pointermove',
       ({ x, y, buttons }) => {
@@ -280,18 +353,29 @@ export class PointerPressTracker {
       if (event.buttons === 0 && canSelectOnWheelHover()) options.select();
     });
     element.addEventListener('pointerdown', (event) => {
-      if (event.button === 'left' && canSelect()) options.select();
+      if (event.button !== 'left') return;
+      this.pressedItem = { element, options };
+      if (canSelect()) options.select();
     });
     element.addEventListener('click', (event) => {
-      if (!this.isPlainClick(event)) return;
-      const canClick =
-        options.clickActive !== undefined ? options.clickActive() : (options.active?.() ?? true);
-      if (!canClick) return;
-      event.preventDefault();
-      if (isSettlingClick(options.shownAt)) return;
-      options.select();
-      options.activate(event);
+      this.activateClick(element, options, event);
     });
+  }
+
+  private activateClick(
+    element: Element,
+    options: SelectableItemBinding,
+    event: TuiPointerEvent,
+  ): void {
+    this.pressedItem = undefined;
+    if (!element.isConnected || element.hidden || !this.isPlainClick(event)) return;
+    const canClick =
+      options.clickActive !== undefined ? options.clickActive() : (options.active?.() ?? true);
+    if (!canClick) return;
+    event.preventDefault();
+    if (isSettlingClick(options.shownAt)) return;
+    options.select();
+    options.activate(event);
   }
 
   bindListItem<TItem>(
@@ -354,6 +438,13 @@ export abstract class ElementDialog<TElements extends { readonly root: Box }>
       this.updateElements();
     }
     return this.elements.root;
+  }
+
+  consumeLayoutChange(): boolean {
+    const root = this.elements?.root;
+    if (root?.isConnected !== true || !keepScrollbarOffText(root)) return false;
+    this.updateElements();
+    return true;
   }
 
   protected updateElements(): void {

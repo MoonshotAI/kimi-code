@@ -287,19 +287,41 @@ describe('TrustPromptComponent on the new host', () => {
     ]);
   });
 
-  it('ends a cut row with one …, where the lines ended it with ...', async () => {
+  it('wraps the hint, where the lines cut it', async () => {
     const shown = await Promise.all(
       [false, true].map(async (asElements) => {
         const panel = prompt(info(), vi.fn());
         const screen = await showOnDomHost(asElements ? panel : asLines(panel), { width: 30 });
         try {
-          return screen.vt.getViewport().find((row) => row.includes('navigate'))?.trimEnd();
+          return screen.vt
+            .getViewport()
+            .filter((row) => /navigate|Esc exit/.test(row))
+            .map((row) => row.trimEnd());
         } finally {
           screen.state.ui.stop();
         }
       }),
     );
-    expect(shown).toEqual(['  ↑↓ navigate · Enter sele...', '  ↑↓ navigate · Enter select…']);
+    expect(shown).toEqual([['  ↑↓ navigate · Enter sele...'], ['  ↑↓ navigate ·', '  Enter select · Esc exit']]);
+  });
+
+  it('asks for a larger terminal at the heights where the lines did, although its hint wraps', async () => {
+    const asksAt: number[][] = [];
+    for (const asElements of [false, true]) {
+      const panel = prompt(MIXED, vi.fn());
+      rows = 34;
+      const screen = await showOnDomHost(asElements ? panel : asLines(panel), { width: 30, height: rows });
+      const heights: number[] = [];
+      for (let height = 24; height >= 10; height--) {
+        resizeTo(height)(screen);
+        await settle(screen);
+        if (screen.vt.getViewport().some((row) => row.includes('Enlarge'))) heights.push(height);
+      }
+      asksAt.push(heights);
+      screen.state.ui.stop();
+    }
+    expect(asksAt[0]!.length).toBeGreaterThan(0);
+    expect(asksAt[1]).toEqual(asksAt[0]);
   });
 
   it('copies the project, its sources and the choices without the pointer or the indentation', async () => {

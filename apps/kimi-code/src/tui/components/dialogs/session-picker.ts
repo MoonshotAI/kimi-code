@@ -3,7 +3,6 @@ import { stripVTControlCharacters } from 'node:util';
 import {
   matchesKey,
   Key,
-  parseColor,
   truncateToWidth,
   visibleWidth,
   type Focusable,
@@ -15,7 +14,6 @@ import { formatSessionLabel } from '#/migration/index';
 import { DockSection, type DockLayout, type DockPart } from '#/tui/components/chrome/dock-section';
 import { CURRENT_MARK, SELECT_POINTER } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
-import { contrastingTextColor } from '#/tui/theme/color-mix';
 import {
   focusOnUnfocusedMouse,
   handleSelectableListMouse,
@@ -38,6 +36,7 @@ import {
   span,
 } from './dialog-elements';
 import { ElementButtons } from './element-button';
+import { KeyHints } from './key-hints';
 
 export type SessionsScope = 'cwd' | 'project' | 'all';
 
@@ -54,7 +53,6 @@ export interface SessionRow {
 }
 
 const ELLIPSIS = '…';
-const TAB_TEXT_COLORS = { '#000000': parseColor('#000000'), '#FFFFFF': parseColor('#FFFFFF') } as const;
 const DELETE_CONFIRM_COLOR = themeColor('warning');
 const DELETING_COLOR = themeColor('textMuted');
 const PRIMARY_COLOR = themeColor('primary');
@@ -466,7 +464,7 @@ export class SessionPickerComponent extends DockSection implements Focusable {
       titleText,
       searchHint,
       tabs,
-      hint: singleLineBlock('', { color: themeColor('textMuted') }),
+      hint: new KeyHints('textMuted', {}),
       resuming,
       spinner,
       gap: blankRow(),
@@ -484,9 +482,8 @@ export class SessionPickerComponent extends DockSection implements Focusable {
       deleteGap: blankRow(),
       deleteLine: singleLineBlock(''),
       tabsKey: undefined,
-      activeTab: undefined,
     };
-    head.append(title, tabs, elements.hint, resuming, elements.gap, search);
+    head.append(title, tabs, elements.hint.element, resuming, elements.gap, search);
     foot.append(elements.countGap, elements.count, elements.deleteGap, elements.deleteLine);
     this.elements = elements;
     this.updateElements();
@@ -587,7 +584,7 @@ export class SessionPickerComponent extends DockSection implements Focusable {
     elements.searchHint.hidden = loading || empty || view.query.length > 0;
     elements.tabs.hidden = !this.showTabs;
     if (this.showTabs) this.showTabStrip(elements, elements.head.getBoundingClientRect().width);
-    elements.hint.hidden = loading;
+    elements.hint.element.hidden = loading;
     const hintParts = empty
       ? [this.showTabs ? 'Tab switch' : undefined, scopeHint, 'Esc cancel']
       : [
@@ -599,7 +596,7 @@ export class SessionPickerComponent extends DockSection implements Focusable {
           'Enter select',
           'Esc cancel',
         ];
-    elements.hint.textContent = hintParts.filter((item): item is string => item !== undefined).join(' · ');
+    elements.hint.text = hintParts.filter((item): item is string => item !== undefined).join(' · ');
     elements.resuming.hidden = loading || empty || !this.selectInFlight;
     elements.spinner.textContent = `${this.spinner.current} `;
     elements.gap.hidden = loading;
@@ -748,7 +745,6 @@ export class SessionPickerComponent extends DockSection implements Focusable {
     const key = `${line}\n${strip.hitRanges.map((range) => `${String(range.index)}:${String(range.start)}`).join(' ')}`;
     if (key !== elements.tabsKey) {
       elements.tabsKey = key;
-      elements.activeTab = undefined;
       this.buttons.clear();
       const blocks: TextBlock[] = [];
       let column = 0;
@@ -764,8 +760,11 @@ export class SessionPickerComponent extends DockSection implements Focusable {
           const cut = text !== label && text.endsWith('...');
           const shown = span(cut ? text.slice(0, -3) : text, { color: themeColor('textMuted') });
           if (range.index === activeIndex) {
-            Object.assign(shown.style, { backgroundColor: themeColor('primary'), bold: true });
-            elements.activeTab = shown;
+            Object.assign(shown.style, {
+              color: themeColor('primaryForeground'),
+              backgroundColor: themeColor('primary'),
+              bold: true,
+            });
           }
           block.append(shown, cut ? '...' : '');
         }
@@ -778,9 +777,6 @@ export class SessionPickerComponent extends DockSection implements Focusable {
       }
       if (column < line.length) blocks.push(tabStripText(line.slice(column)));
       elements.tabs.replaceChildren(...blocks);
-    }
-    if (elements.activeTab !== undefined) {
-      elements.activeTab.style.color = TAB_TEXT_COLORS[contrastingTextColor(currentTheme.palette.primary)];
     }
   }
 
@@ -1147,7 +1143,7 @@ interface SessionPickerElements {
   readonly titleText: Span;
   readonly searchHint: Span;
   readonly tabs: Box;
-  readonly hint: TextBlock;
+  readonly hint: KeyHints;
   readonly resuming: TextBlock;
   readonly spinner: Span;
   readonly gap: Box;
@@ -1165,7 +1161,6 @@ interface SessionPickerElements {
   readonly deleteGap: Box;
   readonly deleteLine: TextBlock;
   tabsKey: string | undefined;
-  activeTab: Span | undefined;
 }
 
 function tabStripText(text: string): TextBlock {

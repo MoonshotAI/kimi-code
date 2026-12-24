@@ -120,7 +120,9 @@ function resetState(): void {
   state.catalogLoaded = false;
   state.loading = false;
   state.error = null;
+  state.errorKind = null;
   state.catalogError = null;
+  state.catalogErrorKind = null;
   state.unsupported = false;
   state.capabilitiesUnsupported = false;
   state.capabilitiesLoadFailed = false;
@@ -211,8 +213,50 @@ describe('usePlugins', () => {
 
     await refresh(true);
     expect(state.catalogError).toBeNull();
+    expect(state.catalogErrorKind).toBeNull();
     expect(state.entries.map((e) => e.id)).toEqual(['vercel-plugin']);
     expect(installedGroups.value.custom.map((row) => row.id)).toEqual(['my-local']);
+  });
+
+  it('classifies list load failures as network or other errors', async () => {
+    apiMock.listPluginMarketplace.mockRejectedValueOnce(
+      new DaemonApiError({
+        code: 50001,
+        msg: 'Plugin marketplace is unavailable: Plugin marketplace returned HTTP 503',
+        requestId: 'r',
+        details: { reason: 'network' },
+      }),
+    );
+    apiMock.listPlugins.mockRejectedValueOnce(
+      new DaemonNetworkError({
+        message: 'Network error calling GET /plugins',
+        cause: new Error('ECONNREFUSED'),
+        method: 'GET',
+        path: '/plugins',
+        url: 'http://x/plugins',
+        requestId: 'r',
+        phase: 'fetch',
+        timeoutMs: 0,
+      }),
+    );
+    const { state, refresh } = usePlugins();
+
+    await refresh();
+    expect(state.catalogErrorKind).toBe('network');
+    expect(state.errorKind).toBe('network');
+
+    apiMock.listPluginMarketplace.mockRejectedValueOnce(
+      new DaemonApiError({
+        code: 50001,
+        msg: 'Plugin marketplace is unavailable: Stored token for "kimi-code" was rejected; re-login required.',
+        requestId: 'r',
+      }),
+    );
+    apiMock.listPlugins.mockRejectedValueOnce(new Error('Plugin state failed to load: bad json'));
+
+    await refresh(true);
+    expect(state.catalogErrorKind).toBe('other');
+    expect(state.errorKind).toBe('other');
   });
 
   it('keeps only installed management after a cold-start catalog failure', async () => {

@@ -112,6 +112,23 @@ describe('extractToolCallDisplays', () => {
       after: expect.stringContaining('def main():'),
     });
   });
+
+  it('shows no preview when the saved one is damaged, unknown or ambiguous', () => {
+    const result = (id: string, block: unknown) => JSON.stringify({
+      message: { type: 'ToolResult', payload: { tool_call_id: id, return_value: { display: [block] } } },
+    });
+    const brief = { type: 'brief', text: 'Done' };
+    const displays = extractToolCallDisplays([
+      '{ damaged',
+      result('half-a-diff', { type: 'diff', path: 'a.ts', old_text: 'a' }),
+      result('from-the-future', { type: 'hologram' }),
+      result('reused', brief),
+      result('reused', { type: 'brief', text: 'Other' }),
+      result('good', brief),
+    ].join('\n'));
+
+    expect([...displays]).toEqual([['good', { kind: 'generic', summary: 'Done' }]]);
+  });
 });
 
 describe('analyzeContextContent', () => {

@@ -72,7 +72,7 @@ describe('conversation over KAP', () => {
     expect(model.request(0)).toMatchObject({ lane: 'main', firstUserText: 'hi', metadata: { agentRole: 'main', stepReason: 'turn_start' } });
   });
 
-  test('reports the model behind each step in the step metrics of its last item', async ({ kap, model }) => {
+  test('reports the provider, protocol, and model behind each step in its last item', async ({ kap, model }) => {
     model.script(bash('echo hi'), say('done'));
     const session = await kap.createSession();
 
@@ -82,8 +82,8 @@ describe('conversation over KAP', () => {
     const items = (await kap.turns(session.id))[0]?.items ?? [];
     const debugged = items.filter((item) => item['debug'] !== undefined).map((item) => [item.type, item['debug']]);
     expect(debugged).toEqual([
-      ['tool_call', expect.objectContaining({ provider: 'openai', model: 'testkit-model' })],
-      ['assistant_message', expect.objectContaining({ provider: 'openai', model: 'testkit-model' })],
+      ['tool_call', expect.objectContaining({ provider: 'testkit', protocol: 'openai', model: 'testkit-model' })],
+      ['assistant_message', expect.objectContaining({ provider: 'testkit', protocol: 'openai', model: 'testkit-model' })],
     ]);
   });
 
