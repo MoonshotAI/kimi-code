@@ -14,9 +14,9 @@ let clock = 0;
 function frame(more: Partial<PageSample> = {}): PageSample {
   clock += 16;
   return {
-    document: 1, at: clock, settled: true, placed: true, restless: false, path: '/sessions/a', composer: '', composerTop: 700, covered: false, cover: '', conversation: true,
+    document: 1, at: clock, settled: true, placed: true, restless: false, path: '/sessions/a', composer: '', composerTop: 700, room: 200, covered: false, cover: '', conversation: true,
     width: 900, outer: 900, height: 800, window: '1280 900', frames: Math.round(clock / 16), acted: 0, commands: 0, inputs: 0, following: (more.scrollRange ?? 0) - (more.scrollTop ?? 0) <= 2, scrollTop: 0, scrollRange: 0, size: more.rows?.at(-1)?.position ?? 0,
-    working: '', waiting: '', queued: [], wheeled: 0, searches: 0, sends: 0, rows: [], areas: [], ...more,
+    working: '', waiting: '', queued: [], wheeled: 0, searches: 0, sends: 0, answering: false, rows: [], areas: [], ...more,
   };
 }
 
@@ -30,7 +30,15 @@ const later = (events: readonly PageSample[], frames: number): readonly PageSamp
 const asked = [row(1, 'user', 0, 80), row(2, 'assistant', 80, 200)];
 const followed = [...asked, row(3, 'user', 280, 80)];
 
+const dockAt = (top: number): readonly SampledArea[] => [{ ...area('dock', []), top }];
+
 const page = [area('sidebar', sessions('One')), area('header', written('One')), area('input', written('Send')), area('dock', written('main'))];
+const card = written('Run command?', 'rm a', 'Reject');
+const nextCard = card.map((item) => ({ ...item, element: item.element + 10 }));
+const asks = (acts: number, wait: number, more: Partial<PageSample> = {}): PageSample => { clock += wait; return frame({ rows: asked, working: 'Working…', areas: [area('dock', card, acts)], ...more }); };
+const asksAgain = (acts: number, wait: number): PageSample => asks(acts, wait, { areas: [area('dock', nextCard, acts)] });
+const answers = (acts: number, wait: number): PageSample => asks(acts, wait, { answering: true });
+const leaves = (acts: number, wait: number): PageSample => asks(acts, wait, { areas: [area('dock', [], acts)] });
 const without = (name: string): readonly SampledArea[] => page.filter((item) => item.name !== name);
 const half = [asked[0]!, row(2, 'assistant', 80, 200, { texts: written('First half.', 'Second half.') })];
 const scrolledUp = (by: number, more: Partial<PageSample> = {}): PageSample => frame({ rows: lower(asked, by), scrollTop: 1500 - by, scrollRange: 1500, ...more });
@@ -163,6 +171,7 @@ const steady: Record<string, readonly PictureEvent[]> = {
   'returning to the latest message smoothly after reading earlier ones': smoothReturnToLatest(),
   'history that moves up for a new message': [frame({ rows: asked }), frame({ rows: [row(1, 'user', -60, 80), row(2, 'assistant', 20, 200), row(3, 'user', 220, 80)], scrollTop: 60, scrollRange: 60 })],
   'steps that fold when the turn ends': [frame({ rows: asked, working: 'Working…', scrollTop: 90, scrollRange: 90 }), frame({ rows: [row(1, 'user', 50, 80), row(2, 'assistant', 130, 150)], scrollTop: 40, scrollRange: 40 })],
+  'history that follows the bar above the input when the goal is done': [frame({ rows: asked, room: 208, areas: dockAt(592), working: 'Working…' }), frame({ rows: lower(asked, 29), room: 179, areas: dockAt(621), working: 'Working…' })],
   'history that follows an input that got shorter': [frame({ rows: asked, composerTop: 600 }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 100, bottom: item.bottom + 100 })) })],
   'history the user scrolled': [frame({ rows: asked }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 100, bottom: item.bottom + 100 })), inputs: 1, scrollTop: 0, scrollRange: 100 })],
   'an input the user cleared': [frame({ rows: asked, composer: 'next' }), frame({ rows: asked })],
@@ -171,6 +180,7 @@ const steady: Record<string, readonly PictureEvent[]> = {
   'steps that close a moment after the user closed them': [frame({ rows: [asked[0]!, row(2, 'assistant', 80, 100, { texts: written('Read', 'a.txt', 'Run') })], working: 'Working…', areas: [area('conversation', [], 1)], at: clock + 5000 }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 100, { texts: written('Read', 'a.txt', 'Run') })], working: 'Working…', areas: [area('conversation', [], 2)], at: clock + 5016 }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 20, { texts: written('Ran') })], working: 'Working…', areas: [area('conversation', [], 2)], at: clock + 5100 }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 20, { texts: written('Ran') })], working: 'Working…', areas: [area('conversation', [], 2)], at: clock + 7000 })],
   'a message that takes a moment to reach the queue of a running turn': [frame({ rows: asked, working: 'Working…', composer: 'next' }), frame({ rows: asked, working: 'Working…', sends: 1 }), frame({ rows: asked, working: 'Working…', sends: 1, queued: ['next'] })],
   'two approval cards in a row that share their buttons': [frame({ areas: [area('dock', written('Run command?', 'rm a', 'Reject'))] }), frame({ areas: [area('dock', [])] }), frame({ areas: [area('dock', written('Run command?', 'rm b', 'Reject'))] })],
+  'the same command asked again after a slow computer took the first answer': [asks(0, 0), answers(1, 0), answers(1, 2000), leaves(1, 0), asksAgain(1, 6900)],
   'a search that waits for the typing to stop before it moves the conversation': [scrolledUp(300), scrolledUp(300, { searches: 1 }), ...later([scrolledUp(305, { searches: 1 }), scrolledUp(310, { searches: 1 })], 30)],
   'a message sent from just above the end, which the page scrolls down to slowly': [scrolledUp(30), ...arriving(20), ...later([{ ...arriving(12)[0]!, settled: false }], 8), ...later([{ ...arriving(8)[0]!, settled: false }], 16), ...later(arriving(5), 24), ...later(arriving(0), 32)],
   'a new conversation that has no session info until its first message': [frame({ rows: [], areas: [...page, area('info', written('Tokens'))] }), frame({ rows: [], areas: without('header') }), frame({ rows: asked, areas: [...page, area('info', written('Tokens'))] })],
@@ -227,6 +237,9 @@ const broken: Record<string, readonly [rule: string, events: readonly PictureEve
   'a command that is drawn again long after the last click': ['flash', commandDrawnAgain(1500)],
   'steps that leave and come back in a conversation the user came back to': ['flash', [frame({ rows: opened('Run', 'ls', 'Done.') }), frame({ path: '/' }), frame({ rows: opened('Run', 'ls', 'Done.') }), frame({ rows: opened('Done.') }), frame({ rows: opened('Run', 'ls', 'Done.') })]],
   'steps of a reply that finished a while ago and are drawn again': ['flash', stepsDrawnAgain(600)],
+  'history that moves further than the bar above the input made room for': ['jump', [frame({ rows: asked, room: 208, areas: dockAt(592), working: 'Working…' }), frame({ rows: lower(asked, 80), room: 179, areas: dockAt(621), working: 'Working…' })]],
+  'history that moves down when only the room below it is lost': ['jump', [frame({ rows: asked, room: 208, areas: dockAt(592), working: 'Working…' }), frame({ rows: lower(asked, 176), room: 32, areas: dockAt(592), working: 'Working…' })]],
+  'history that moves down while the bar above the input opens': ['jump', [frame({ rows: asked, room: 179, working: 'Working…' }), frame({ rows: lower(asked, 29), room: 208, working: 'Working…' })]],
   'history pushed down while the user reads the end': ['jump', [frame({ rows: asked }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 19, bottom: item.bottom + 19 })) })]],
   'older messages in place of the latest ones': ['jump', [frame({ rows: [row(8, 'assistant', 0, 700)] }), frame({ rows: [row(3, 'user', 0, 80)], size: 8 })]],
   'a finished reply that opens and closes by itself': ['flicker', [frame({ rows: asked }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 400)], working: 'Working…' }), frame({ rows: asked, working: 'Working…' })]],
@@ -254,6 +267,11 @@ const broken: Record<string, readonly [rule: string, events: readonly PictureEve
   'session info that blinks beside its messages': ['flash', [frame({ rows: asked, areas: [...page, area('info', written('Tokens'))] }), frame({ rows: asked, areas: page }), frame({ rows: asked, areas: [...page, area('info', written('Tokens'))] })]],
   'session info that blinks before the first message': ['flash', [frame({ rows: [], areas: [...page, area('info', written('Tokens'))] }), frame({ rows: [], areas: page }), frame({ rows: [], areas: [...page, area('info', written('Tokens'))] })]],
   'a goal status that changes and comes back after one typed command': ['flash', [frame({ rows: asked, sends: 1, areas: [area('dock', written('Active'))] }), frame({ rows: asked, sends: 1, areas: [area('dock', written('Paused'))] }), frame({ rows: asked, sends: 1, areas: [area('dock', written('Active'))] })]],
+  'an approval card that blinks before anyone answers it': ['flash', [asks(0, 0), leaves(0, 0), asks(0, 0)]],
+  'an approval card that blinks long after the pointer passed over it': ['flash', [asks(0, 0), asks(1, 0), asks(1, 2000), leaves(1, 0), asks(1, 0)]],
+  'an approval card that blinks while its answer is still on the way': ['flash', [asks(0, 0), answers(1, 0), answers(1, 2000), leaves(1, 0), answers(1, 0)]],
+  'the second of two identical approval cards that blinks': ['flash', [asks(0, 0), answers(1, 0), answers(1, 2000), leaves(1, 0), asksAgain(1, 6900), leaves(1, 2000), asksAgain(1, 0)]],
+  'an answered approval card that shows up again': ['flash', [asks(0, 0), answers(1, 0), answers(1, 2000), leaves(1, 0), asks(1, 200), leaves(1, 0)]],
   'a permission mode that blinks before the first message': ['flash', [frame({ rows: [], areas: [area('input', written('Always Ask'))] }), frame({ rows: [], areas: [area('input', written('Send'))] }), frame({ rows: [], areas: [area('input', written('Always Ask'))] })]],
   'a permission mode that blinks beside its messages': ['flash', [frame({ rows: asked, areas: [area('input', written('Always Ask'))] }), frame({ rows: asked, areas: [area('input', written('Send'))] }), frame({ rows: asked, areas: [area('input', written('Always Ask'))] })]],
   'a header that blinks before the first message': ['flash', [frame({ rows: [], areas: page }), frame({ rows: [], areas: without('header') }), frame({ rows: [], areas: page })]],
@@ -349,6 +367,53 @@ test('the page observer sees text outside the conversation that leaves and comes
   expect(problems[0]).toContain('(flash)');
   expect(problems[0]).toContain('Trip plan');
 });
+
+const cardThatFadesIn = (...steps: readonly string[]): string => `
+  const card = document.createElement('p');
+  card.textContent = 'Ran 1 command';
+  const fadeIn = (fill = 'none') => card.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 600, fill });
+  const startLater = (by, fill) => { fadeIn(fill).startTime = document.timeline.currentTime + by; };
+  inFrames(${steps.join(', ')}, ...Array.from({ length: 60 }, () => () => {}));`;
+const SHOW_CARD = "list.querySelector('[role=\"listitem\"]:last-child').append(card);";
+
+test('the page observer accepts a card that stays hidden until its fade-in starts', async ({ page }) => {
+  expect(await watch(page, cardThatFadesIn(`() => { ${SHOW_CARD} startLater(50, 'backwards'); }`))).toEqual([]);
+});
+
+for (const [name, steps] of [
+  ['is shown before it fades in', [`() => { ${SHOW_CARD} }`, '() => {}', '() => { fadeIn(); }']],
+  ['is fully shown until its fade-in starts', [`() => { ${SHOW_CARD} startLater(50); }`]],
+  ['fades in twice', [`() => { ${SHOW_CARD} fadeIn(); }`, ...Array.from({ length: 45 }, () => '() => {}'), '() => { fadeIn(); }']],
+] as const) {
+  test(`the page observer sees a card that ${name}`, async ({ page }) => {
+    expect((await watch(page, cardThatFadesIn(...steps))).join('\n')).toContain('(dim)');
+  });
+}
+
+const messageWithPicture = (text: string, input: string): string => `
+  const sizes = (count) => { for (const row of list.children) row.setAttribute('aria-setsize', String(count)); };
+  const input = document.querySelector('[role=combobox]');
+  inFrames(
+    () => { list.insertAdjacentHTML('beforeend', '<div role="listitem" aria-posinset="3" data-row-key="c"><div data-row-kind="user"><div class="u-bub" data-turn-id="c"><div class="u-media-rail"><button style="width:100%">1</button></div>${text === '' ? '' : `<div class="u-text">${text}</div>`}</div></div></div>'); sizes(3); },
+    () => {},
+    () => { list.lastElementChild.remove(); sizes(2); input.textContent = '${input}'; },
+    () => {},
+  );`;
+
+test('the page observer accepts a message with a picture that goes back to the input', async ({ page }) => {
+  expect(await watch(page, messageWithPicture('Put it on the cover.', 'Put it on the cover.'))).toEqual([]);
+});
+
+for (const [name, text, input] of [
+  ['a message with a picture that leaves while the input holds another text', 'Put it on the cover.', 'Put it away.'],
+  ['a picture sent without text that leaves', '', ''],
+] as const) {
+  test(`the page observer sees ${name}`, async ({ page }) => {
+    const problems = await watch(page, messageWithPicture(text, input));
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain('(message-gone)');
+  });
+}
 
 test('the page observer ignores a change that is undone before it is painted', async ({ page }) => {
   expect(await watch(page, "inFrames(() => { list.style.visibility = 'hidden'; list.getBoundingClientRect(); list.style.visibility = ''; });")).toEqual([]);

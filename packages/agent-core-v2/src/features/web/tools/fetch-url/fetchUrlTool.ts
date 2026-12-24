@@ -31,7 +31,7 @@ export class FetchURLTool implements IFetchURLTool {
         description: `Fetching: ${preview}`,
         display: { kind: 'url_fetch', url: args.url },
         approvalRule: literalRulePattern(this.name, args.url),
-        matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.url),
+        matchesRule: (ruleArgs, decision) => matchesGlobRuleSubject(ruleArgs, args.url, decision),
       },
     };
   }

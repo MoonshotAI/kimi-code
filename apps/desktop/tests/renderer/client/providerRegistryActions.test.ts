@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const facade = vi.hoisted(() => ({
+const modelProvider = vi.hoisted(() => ({
   loadProviders: vi.fn(async () => {}),
   loadModels: vi.fn(async () => true),
 }));
 
-vi.mock('../../../src/renderer/client/client/useKimiWebClient', () => ({
-  useKimiWebClient: () => facade,
+vi.mock('../../../src/renderer/client/composables/useModelProvider', () => ({
+  useModelProvider: () => modelProvider,
 }));
 
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
@@ -24,8 +24,8 @@ const pushOperationFailure = vi.spyOn(warningsStore(), 'pushOperationFailure');
 beforeEach(() => {
   initClientApi(createFakeKimiWebApi({ deleteProviderRegistry }));
   deleteProviderRegistry.mockReset().mockResolvedValue(undefined);
-  facade.loadProviders.mockClear();
-  facade.loadModels.mockClear();
+  modelProvider.loadProviders.mockClear();
+  modelProvider.loadModels.mockClear();
   loadConfig.mockReset().mockResolvedValue('committed');
   checkAuth.mockReset().mockResolvedValue('ok' as never);
   pushOperationFailure.mockReset();
@@ -40,8 +40,8 @@ describe('useProviderRegistryActions', () => {
     await expect(useProviderRegistryActions().deleteProviderRegistry('corp')).resolves.toBe(true);
 
     expect(deleteProviderRegistry).toHaveBeenCalledExactlyOnceWith('corp');
-    expect(facade.loadProviders).toHaveBeenCalledOnce();
-    expect(facade.loadModels).toHaveBeenCalledOnce();
+    expect(modelProvider.loadProviders).toHaveBeenCalledOnce();
+    expect(modelProvider.loadModels).toHaveBeenCalledOnce();
     expect(loadConfig).toHaveBeenCalledOnce();
     expect(checkAuth).toHaveBeenCalledOnce();
   });
@@ -53,7 +53,7 @@ describe('useProviderRegistryActions', () => {
     await expect(useProviderRegistryActions().deleteProviderRegistry('corp')).resolves.toBe(false);
 
     expect(pushOperationFailure).toHaveBeenCalledWith('deleteProviderRegistry', failure, undefined, expect.anything());
-    expect(facade.loadProviders).not.toHaveBeenCalled();
+    expect(modelProvider.loadProviders).not.toHaveBeenCalled();
     expect(loadConfig).not.toHaveBeenCalled();
   });
 });

@@ -175,7 +175,7 @@ export class ProjectTrustDisclosureService implements IProjectTrustDisclosure {
       (await findGitWorkTree(this.fs, this.projectDirs.primary))?.root ?? this.projectDirs.primary;
     const [roots, realRoot] = await Promise.all([
       projectRootsForDirs(
-        [this.projectDirs.primary, ...this.projectDirs.sharedAdditionalDirs],
+        [this.projectDirs.primary, ...this.projectDirs.additionalDirs],
         { mergeAllAvailableSkills },
         this.fs,
       ),
@@ -252,7 +252,7 @@ export class ProjectTrustDisclosureService implements IProjectTrustDisclosure {
       this.config.get<MergeAllAvailableSkillsConfig>(MERGE_ALL_AVAILABLE_SKILLS_SECTION) ?? true;
     return (
       await projectRootsForDirs(
-        [this.projectDirs.primary, ...this.projectDirs.sharedAdditionalDirs],
+        [this.projectDirs.primary, ...this.projectDirs.additionalDirs],
         { mergeAllAvailableSkills },
         this.fs,
       )

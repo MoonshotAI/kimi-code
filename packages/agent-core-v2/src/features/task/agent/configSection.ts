@@ -18,7 +18,6 @@ export type PrintBackgroundMode = z.infer<typeof PrintBackgroundModeSchema>;
 
 export const AgentTaskConfigSchema = z.object({
   keepAliveOnExit: z.boolean().optional(),
-  bashAutoBackgroundOnTimeout: z.boolean().optional(),
   bashTaskTimeoutS: z.number().int().min(0).optional(),
   killGracePeriodMs: z.number().int().min(0).optional(),
   printWaitCeilingS: z.number().int().min(1).optional(),

@@ -41,6 +41,13 @@ const appCredentialStore: CredentialStore = {
   markAuthRequired,
 };
 
+function desktopServerReachable(): Promise<void> | undefined {
+  if (typeof window === 'undefined') return undefined;
+  const bridge = (window as { kimiDesktop?: { whenServerReachable?: () => Promise<void> } }).kimiDesktop;
+  if (typeof bridge?.whenServerReachable !== 'function') return undefined;
+  return bridge.whenServerReachable().catch(() => {});
+}
+
 function createApi(): KimiWebApi {
   const config = readKimiApiConfig();
   return createKimiWebApi({
@@ -53,6 +60,7 @@ function createApi(): KimiWebApi {
     },
     tracer: appTracer,
     credentialStore: appCredentialStore,
+    reachable: desktopServerReachable(),
   });
 }
 

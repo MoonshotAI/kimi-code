@@ -1,4 +1,4 @@
-import { call, reply, say, type ReplyStep } from '@moonshot-ai/testkit/model';
+import { call, held, reply, say, type ReplyStep } from '@moonshot-ai/testkit/model';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
@@ -190,6 +190,41 @@ describe('a model that repeats the same tool call', () => {
 
     expect(resultsSeenByModel()).toEqual(['one', 'two']);
     expect(tracked('tool_call_turn_repeat', 'tool_call_id')).toEqual([]);
+  });
+});
+
+describe('a user who repeats the same command', () => {
+  it.each([
+    ['prints something', { stdout: 'found' }],
+    ['fails without a word', { stdout: '', exitCode: 1 }],
+  ])('is not taken for a model going in circles when the command %s', async (_, command) => {
+    const session = await openSession({ command });
+    const type = () => session.rpc.runShellCommand({ command: 'look a' });
+
+    const first = await type();
+    for (let time = 2; time <= 13; time += 1) expect(await type()).toEqual(first);
+    const ended = await ask(session, [run('look a'), say('Done.')]);
+
+    expect(ended).not.toHaveProperty('stopReason');
+    const read = model().requests('main').at(-1)!.view.messages.filter(({ role }) => role !== 'system').map(({ text }) => text);
+    expect(read.filter((text) => text.includes('<bash-stdout>'))).toHaveLength(13);
+    expect(read.join('\n')).not.toMatch(/repeated several times|times in a row|Write your final response now/);
+    for (const event of ['tool_call_repeat', 'tool_call_turn_repeat', 'tool_call_dedup_detected']) expect(tracked(event, 'tool_name')).toEqual([]);
+  });
+
+  // The app runs a user's command with a two-minute timeout, so only a model call with that timeout is the very same call.
+  it.each(['look a', 'look b'])('neither adds to nor resets the count of a model at work by running %s', async (command) => {
+    const session = await openSession();
+    const again = call('Bash', { command: 'look a', timeout: 120 });
+
+    await submit(session, [again, again, held('third', again, 1), again, again, say('Done.')]);
+    await model().hold('third').reached();
+    await session.rpc.runShellCommand({ command });
+    model().hold('third').release();
+    await endOfTurn(session);
+
+    expect(resultsSeenByModel().map(reminderIn)).toEqual(LADDER.slice(0, 5));
+    expect(tracked('tool_call_repeat', 'repeat_count')).toEqual([2, 3, 4, 5]);
   });
 });
 

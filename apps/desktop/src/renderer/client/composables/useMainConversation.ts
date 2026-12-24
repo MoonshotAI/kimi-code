@@ -132,6 +132,17 @@ export function useMainConversation() {
     return entry === undefined ? Promise.resolve() : mainConversations.whenLoaded(entry);
   }
 
+  function retainSessionExecution(sessionId: string): (() => void) & { ready: Promise<void> } {
+    const entry = mainConversations.activate(sessionId, MAIN_AGENT_ID);
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      mainConversations.deactivate(sessionId, MAIN_AGENT_ID);
+    };
+    return Object.assign(release, { ready: mainConversations.whenLoaded(entry) });
+  }
+
   function observeActiveMainConversation(): () => void {
     return watch(
       () => sessionsStore().activeSessionId,
@@ -163,6 +174,7 @@ export function useMainConversation() {
     activeMainConversation,
     sessionExecutionState,
     awaitSessionExecutionState,
+    retainSessionExecution,
     mainWaitForWaiting,
     openerPromptId,
     hasLoadedMessages,

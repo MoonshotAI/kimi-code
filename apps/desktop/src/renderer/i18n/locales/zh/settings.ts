@@ -174,6 +174,7 @@ export default {
     pendingPermissionsBanner: '插件更新后新增了待确认的权限，授权前新权限不会生效。',
     pendingPermissionsBadge: '授权',
     authorizePermissions: '授权',
+    authorizeAndEnable: '授权并启用',
     permissionGateTitle: '该插件需要确认以下权限后运行',
     permissionGateDesc: '运行「{name}」前，请先确认并允许其声明的权限。',
     permissionGateAction: '查看并允许权限',

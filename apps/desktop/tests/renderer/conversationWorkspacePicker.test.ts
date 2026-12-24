@@ -15,45 +15,24 @@ const mockTrustReadPending = ref(false);
 const mockTurnEnd = ref<{ outcome: string; end_reason?: string } | null>(null);
 const mockTurnError = ref<{ code?: string; message?: string; endReason?: string } | null>(null);
 
+vi.mock('../../src/renderer/client/composables/useOnboarding', () => ({
+  useOnboarding: () => ({ onboarded: ref(true), setOnboarded: vi.fn() }),
+}));
+vi.mock('../../src/renderer/client/stores', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../src/renderer/client/stores')>()),
+    sessionShellStore: () => vue.reactive({ sessionLoading: vue.ref(false) }),
+    promptStore: () => vue.reactive({ draftEntry: vue.ref('newChat'), draftEntryNonce: vue.ref(0) }),
+  };
+});
 vi.mock('../../src/renderer/client/client', () => ({
   sessionObservationOptions: () => ({}),
   turnFileChangesFetcher: () => async () => [],
-  useKimiWebClient: () => ({
-    onboarded: ref(true),
-    dangerousBypassAuth: ref(false),
-    turns: ref([]),
-    pendingApprovals: ref([]),
-    tasks: ref([]),
-    todos: ref([]),
-    goal: ref(null),
-    questions: ref([]),
-    turnActive: ref(false),
-    isStartingFirstPrompt: ref(false),
-    compaction: ref({ state: 'idle' }),
-    sessionLoading: ref(false),
-    hasMoreMessages: ref(false),
-    loadingMoreMessages: ref(false),
-    historyWindowState: ref({ startIndex: 0, totalCount: 0 }),
-    sessionPlans: ref([]),
-    draftEntry: ref('newChat'),
-    draftEntryNonce: ref(0),
-    status: ref({ cwd: '/work/local', modelId: 'k2', contextUsage: 0, tokenUsage: { input: 0, output: 0 } }),
-    activeTurnError: mockTurnError,
-    activeTurnRetry: ref(null),
-    activeTurnEnd: mockTurnEnd,
-    recentSessionsForWorkspace: () => [],
-    activeSessionId: ref(undefined),
-    activeSessionWorktree: ref(undefined),
-    activeSessionEnvironment: mockEnvironment,
-    sessionById: () => undefined,
-    loadOlderMessages: vi.fn(),
-    reorderQueuedPrompts: vi.fn(),
-    editQueuedPrompt: vi.fn(),
-    forkFromTurn: vi.fn(),
-  }),
 }));
 
 vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
+  const vue = await import('vue');
   const actual = await importOriginal<typeof import('../../src/renderer/client/composables')>();
   return {
     ...actual,
@@ -68,6 +47,30 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
       rejectTrust: vi.fn(),
       gateSubmitForTrust: () => true,
     }),
+    useSidebarSessionLists: () => ({ recentSessionsForWorkspace: () => [] }),
+    useConversationStatus: () => ({
+      status: ref({ cwd: '/work/local', modelId: 'k2', contextUsage: 0, tokenUsage: { input: 0, output: 0 } }),
+    }),
+    useCompactionStatus: () => ({ compaction: vue.ref({ state: 'idle' }) }),
+    useMainTranscript: () => ({ turns: vue.ref([]) }),
+    usePendingInteractions: () => ({ pendingApprovals: vue.ref([]), questions: vue.ref([]) }),
+    useTaskViews: () => ({ tasks: vue.ref([]) }),
+    useConversationViews: () => ({
+      todos: ref([]),
+      goal: ref(null),
+      hasMoreMessages: ref(false),
+      loadingMoreMessages: ref(false),
+      sessionPlans: ref([]),
+      loadOlderMessages: vi.fn(),
+    }),
+    useSessionActivity: () => ({
+      turnActive: ref(false),
+      isStartingFirstPrompt: ref(false),
+      activeTurnError: mockTurnError,
+      activeTurnRetry: ref(null),
+      activeTurnEnd: mockTurnEnd,
+    }),
+    useActiveSession: () => ({ activeSessionWorktree: vue.ref(undefined), activeSessionEnvironment: mockEnvironment, activeSessionId: ref(undefined) }),
   };
 });
 
