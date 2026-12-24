@@ -243,6 +243,7 @@ provide(RevealInFolderKey, (path: string) => {
 });
 provide(OpenWithDefaultAppKey, canOpenInNative() ? (path: string) => openInNativeApp('system', path) : undefined);
 provide(InsertPathMentionKey, (path: string, kind: 'file' | 'folder') => {
+  if (expandedThreadId.value !== undefined) projectShell.showChat();
   conversationPaneRef.value?.insertComposerPathMention(path, kind);
 });
 provide(
@@ -2067,6 +2068,7 @@ watch(
 );
 
 function handleQuoteAction(payload: SelectionActionPayload, quoteSource?: string): void {
+  if (expandedThreadId.value !== undefined) projectShell.showChat();
   const comment = payload.action === 'comment' ? payload.comment : undefined;
   if (conversationPaneRef.value?.insertComposerQuote(payload.quote, comment, quoteSource) !== true) {
     pendingQuoteInserts.value = [

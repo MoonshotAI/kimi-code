@@ -414,7 +414,8 @@ async function onAddTab(type: PanelLauncherType): Promise<void> {
     return;
   }
   let landed: Promise<unknown> | void = undefined;
-  if (type === 'diff') props.panel.openDiffDetail(undefined, { agentId: props.project?.changes?.agentId });
+  if (type === 'diff' && props.project?.changes) props.panel.openDiffDetail(undefined, { agentId: props.project.changes.agentId });
+  else if (type === 'diff') props.panel.openDiffDetail();
   else if (type === 'files') props.panel.openFilesPanel();
   else if (type === 'inspector') props.panel.openTab('inspector');
   else if (type === 'term') landed = props.onOpenTerm();
@@ -688,7 +689,7 @@ watch(
   <aside
     ref="rootEl"
     class="global-preview"
-    :class="{ open: panel.panelVisible.value, mobile: isMobile, expanded: panel.panelExpanded.value || covering, moving: layoutMoving && !panel.panelDragging.value }"
+    :class="{ open: panel.panelVisible.value, mobile: isMobile, expanded: panel.panelExpanded.value || covering, covering, moving: layoutMoving && !panel.panelDragging.value }"
     role="complementary"
     :aria-label="t('layout.detailPanelAria')"
     :aria-hidden="!panel.panelVisible.value"
@@ -926,6 +927,9 @@ watch(
 }
 .global-preview.expanded {
   width: auto;
+}
+.global-preview.covering :deep(.thread-view-expand) {
+  display: none;
 }
 .global-preview.mobile {
   position: fixed;

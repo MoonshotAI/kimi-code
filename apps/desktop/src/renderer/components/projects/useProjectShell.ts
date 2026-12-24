@@ -1,7 +1,7 @@
 import { computed, nextTick, ref, watch, type InjectionKey, type Ref } from 'vue';
 import type { Translator } from '@moonshot-ai/app-core/contracts';
 import type { AppProjectDetail, AppSession } from '@moonshot-ai/app-core/api';
-import { useProject, useProjectPane, type usePanelTabs } from '@moonshot-ai/app-client/composables';
+import { openProjectThread as revealThread, useProject, useProjectPane, type usePanelTabs } from '@moonshot-ai/app-client/composables';
 import { projectsStore, sessionsStore } from '@moonshot-ai/app-client/stores';
 
 export const PROJECT_PANEL_BESIDE_MIN = 800;
@@ -183,17 +183,14 @@ export function useProjectShell(options: ProjectShellOptions) {
   }
 
   async function openProjectThread(id: string, threadId: string, view: 'thread' | 'changes' = 'thread'): Promise<void> {
-    const show = (): void => (view === 'changes' ? showChanges(threadId) : openThread(threadId));
-    await openProject(id);
     if (projectId.value === id) {
-      show();
+      if (view === 'changes') showChanges(threadId);
+      else openThread(threadId);
       return;
     }
-    const stop = watch(projectId, (current) => {
-      if (current !== id) return;
-      stop();
-      void nextTick(show);
-    });
+    const chatId = store.projects.find((item) => item.id === id)?.coordinatorSessionId;
+    if (chatId !== undefined) revealThread(chatId, threadId);
+    await openProject(id);
   }
 
   const newProjectOpen = ref(false);

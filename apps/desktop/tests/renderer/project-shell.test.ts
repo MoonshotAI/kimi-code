@@ -2,13 +2,14 @@ import { computed, effectScope, nextTick, ref, shallowRef, type EffectScope } fr
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppProjectThread, AppSession } from '@moonshot-ai/app-core/api';
 
-const fakes = vi.hoisted(() => ({ store: null as never as Record<string, unknown>, pane: null as never as Record<string, unknown>, sessions: null as never as Record<string, unknown> }));
+const fakes = vi.hoisted(() => ({ store: null as never as Record<string, unknown>, pane: null as never as Record<string, unknown>, sessions: null as never as Record<string, unknown>, revealThread: vi.fn() }));
 
 vi.mock('@moonshot-ai/app-client/stores', () => ({ projectsStore: () => fakes.store, sessionsStore: () => fakes.sessions }));
 vi.mock('@moonshot-ai/app-client/composables', async () => {
   const vue = await import('vue');
   return {
     useProjectPane: () => fakes.pane,
+    openProjectThread: fakes.revealThread,
     useProject: (session: { value?: { id: string; projectId?: string } }) => ({
       projectId: vue.computed(() => session.value?.projectId),
       sessionId: vue.computed(() => session.value?.id),
@@ -182,14 +183,14 @@ describe('projects', () => {
     expect(selectSession.mock.calls).toEqual([['s2'], ['s-new']]);
   });
 
-  it('open at a thread once their chat is the active one', async () => {
-    const { shell, activeSession, state } = setup();
+  it('open at a thread, also when their chat is not on screen yet', async () => {
+    const { shell, state, selectSession } = setup();
     await shell.openProjectThread('p2', 't9');
+    expect(fakes.revealThread).toHaveBeenCalledWith('s2', 't9');
+    expect(selectSession).toHaveBeenCalledWith('s2');
     expect(state.value.threadId).toBeUndefined();
-    activeSession.value = { id: 's2', projectId: 'p2' } as AppSession;
-    await nextTick();
-    await nextTick();
-    expect(state.value.threadId).toBe('t9');
+    await shell.openProjectThread('p1', 't1');
+    expect(state.value.threadId).toBe('t1');
   });
 
   it('are left when they are archived or deleted while open, and a failure is reported', async () => {

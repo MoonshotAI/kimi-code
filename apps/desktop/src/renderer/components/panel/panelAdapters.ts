@@ -159,7 +159,8 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
         refreshing: filesStore().fileDiffRefreshing,
         cwd: threadRoot ?? root ?? panelRoot,
         onSelectRoot: (nextRoot: string) => panel.openDiffDetail(nextRoot),
-        onOpen: (path: string) => void panel.selectDiffFile(path, root, agentId),
+        onOpen: (path: string) =>
+          void (agentId === undefined ? panel.selectDiffFile(path, root) : panel.selectDiffFile(path, root, agentId)),
         onOpenFile: (path: string) => {
           const base = threadRoot ?? root;
           panel.openFilePreview({ path: base === undefined ? path : resolveLocalPath(base, path) });

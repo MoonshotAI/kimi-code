@@ -951,7 +951,7 @@ defineExpose({ revealMessage, loadComposerForEdit, fillComposerDraft, insertComp
 </script>
 
 <template>
-  <section class="con" :class="{ mobile }">
+  <section class="con" :class="{ mobile, 'is-project': isProjectSession }">
     <ProjectChatHeader v-if="!mobile && isProjectSession" />
     <ChatHeader
       v-else-if="!mobile && !(turns.length === 0 && !sessionLoading)"
@@ -1332,6 +1332,10 @@ defineExpose({ revealMessage, loadComposerForEdit, fillComposerDraft, insertComp
   height: 100%;
   position: relative;
   container-type: inline-size;
+}
+
+.con.is-project {
+  --transcript-gutter: 0px;
 }
 
 .empty-drag {
