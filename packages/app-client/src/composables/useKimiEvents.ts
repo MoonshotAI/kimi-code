@@ -20,7 +20,8 @@ import { connectionStore } from '../stores/connection';
 import { goalStore } from '../stores/goal';
 import { hostsStore } from '../stores/hosts';
 import { modelsStore } from '../stores/models';
-import { handleProjectPushEvent } from '../stores/projects';
+import { handleProjectPushEvent, projectsStore } from '../stores/projects';
+import { projectWorktreesStore } from '../stores/projectWorktrees';
 import { promptStore } from '../stores/prompt';
 import { sessionListStore } from '../stores/sessionList';
 import { sessionRuntimeStore } from '../stores/sessionRuntime';
@@ -338,6 +339,8 @@ function createKimiEvents() {
         if (connectionStore().connectionGeneration > 1) {
           void loadWorkspaces();
           void reconcileSessionWorkAfterReconnect();
+          projectsStore().refreshLoaded();
+          projectWorktreesStore().refreshLoaded();
         }
       } else {
         if (connectionStore().markDisconnected()) {

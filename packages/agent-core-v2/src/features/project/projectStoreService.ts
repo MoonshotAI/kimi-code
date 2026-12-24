@@ -11,19 +11,29 @@ import {
   unlink,
   writeFile,
 } from 'node:fs/promises';
-import { basename, extname, isAbsolute, join, normalize, relative, resolve } from 'pathe';
-import { dump as dumpYaml } from 'js-yaml';
+import { basename, isAbsolute, join, normalize, relative, resolve } from 'pathe';
 
 import { Disposable, type IDisposable, toDisposable } from '#/_base/di/lifecycle';
 import { Emitter, type Event } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
-import { parseFrontmatter } from '#/_base/text/frontmatter';
+import { FrontmatterError } from '#/_base/text/frontmatter';
 import { TimeoutTimer } from '#/_base/utils/timer';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { Error2, ErrorCodes, NotImplementedError } from '#/errors';
+import { Error2, ErrorCodes } from '#/errors';
 import { watchCandidates, type WatchHandle } from '#human/utils/watch';
-import { parseAgentFileText } from '#/project/projectAgentProfileLoader/internal/agentFile';
 
+import { entryRoot, inferMimeType, listFolder, resolveInEntry, withDiskState } from './projectFolders';
+import { normalizeKimiProjectMeta, patchKimiProjectMeta } from './projectMeta';
+import { isInsideDir, isSameOrInsidePath } from './projectPaths';
+import {
+  defaultRoleFiles,
+  diffRole,
+  findRole,
+  newRoleId,
+  parseRole,
+  serializeRole,
+  unusedAppearance,
+} from './projectRoles';
 import {
   IProjectStoreService,
   type AddProjectContextItemInput,
@@ -31,6 +41,7 @@ import {
   type AddWorkspaceProjectFileInput,
   type CreateProjectInput,
   type ResolvedProjectFileContent,
+  type UpdateProjectFileInput,
   type UpdateProjectInput,
   type WriteProjectRoleInput,
 } from './projectStore';
@@ -42,7 +53,6 @@ import {
   type ProjectContentFingerprint,
   type ProjectDirectoryPaths,
   type ProjectFileEntry,
-  type ProjectFileKind,
   type ProjectFolderEntry,
   type ProjectMemoryEntry,
   type KimiProjectMeta,
@@ -54,9 +64,9 @@ import {
   type ProjectSnapshot,
   type ProjectThreadCounts,
   type ProjectUsage,
-  type RoleFieldChange,
   type WriteProjectRoleResult,
 } from './projectTypes';
+import { ProjectThreadsReader } from './projectThreadsReader';
 import type { ProjectScriptKind } from './projectWorktrees';
 
 const PROJECTS_DIR_NAME = 'projects';
@@ -72,50 +82,11 @@ const WORKTREES_FILE = 'worktrees.json';
 const APPROVALS_DIR_NAME = 'approvals';
 const SCRIPT_CHANGES_FILE = 'changed-by.json';
 const OUTPUT_FILE_ID_PREFIX = 'output:';
+const DELETED_DIR_NAME = '.deleted';
+const SAVED_DIR_NAME = 'saved';
+const SESSIONS_DIR_NAME = 'sessions';
 const WATCH_DEBOUNCE_MS = 150;
 const PROJECT_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/;
-const ROLE_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-
-const MIME_BY_EXT: Readonly<Record<string, string>> = {
-  '.md': 'text/markdown; charset=utf-8',
-  '.markdown': 'text/markdown; charset=utf-8',
-  '.txt': 'text/plain; charset=utf-8',
-  '.log': 'text/plain; charset=utf-8',
-  '.csv': 'text/csv; charset=utf-8',
-  '.tsv': 'text/tab-separated-values; charset=utf-8',
-  '.json': 'application/json; charset=utf-8',
-  '.jsonl': 'application/x-ndjson; charset=utf-8',
-  '.yaml': 'text/yaml; charset=utf-8',
-  '.yml': 'text/yaml; charset=utf-8',
-  '.toml': 'text/plain; charset=utf-8',
-  '.xml': 'application/xml; charset=utf-8',
-  '.html': 'text/html; charset=utf-8',
-  '.htm': 'text/html; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.mjs': 'text/javascript; charset=utf-8',
-  '.cjs': 'text/javascript; charset=utf-8',
-  '.ts': 'text/typescript; charset=utf-8',
-  '.tsx': 'text/typescript; charset=utf-8',
-  '.jsx': 'text/javascript; charset=utf-8',
-  '.vue': 'text/plain; charset=utf-8',
-  '.py': 'text/x-python; charset=utf-8',
-  '.sh': 'text/x-shellscript; charset=utf-8',
-  '.sql': 'application/sql; charset=utf-8',
-  '.pdf': 'application/pdf',
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.gif': 'image/gif',
-  '.webp': 'image/webp',
-  '.svg': 'image/svg+xml',
-  '.ico': 'image/x-icon',
-  '.mp4': 'video/mp4',
-  '.webm': 'video/webm',
-  '.mp3': 'audio/mpeg',
-  '.wav': 'audio/wav',
-  '.zip': 'application/zip',
-};
 
 interface ProjectWatcherState {
   refCount: number;
@@ -132,6 +103,7 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
   readonly onDidChangeProject: Event<ProjectChangedEvent> = this._onDidChangeProject.event;
   private readonly projectLocks = new Map<string, Promise<unknown>>();
   private readonly watchers = new Map<string, ProjectWatcherState>();
+  private readonly threadsReader: ProjectThreadsReader;
 
   constructor(
     @IBootstrapService bootstrap: IBootstrapService,
@@ -139,6 +111,7 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
   ) {
     super();
     this.projectsDir = join(bootstrap.homeDir, PROJECTS_DIR_NAME);
+    this.threadsReader = new ProjectThreadsReader(join(bootstrap.homeDir, SESSIONS_DIR_NAME), Date.now());
     this._register(
       toDisposable(() => {
         for (const watcher of this.watchers.values()) {
@@ -181,7 +154,10 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
     const projects: KimiProjectMeta[] = [];
     for (const entry of entries) {
       if (!PROJECT_ID_PATTERN.test(entry)) continue;
-      const meta = await this.readMetaRaw(entry);
+      const meta = await this.readMetaRaw(entry).catch((error: unknown) => {
+        this.log.warn('skipped a project that cannot be read', { projectId: entry, error: String(error) });
+        return undefined;
+      });
       if (meta !== undefined) projects.push(meta);
     }
     projects.sort((a, b) => b.updatedAt - a.updatedAt);
@@ -203,9 +179,12 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
       this.listOutputsUnchecked(paths),
       this.listRolesUnchecked(paths),
     ]);
-    const memoryIndexContent = await readTextOrEmpty(paths.memoryIndexFile);
+    const [memoryIndexContent, files] = await Promise.all([
+      readTextOrEmpty(paths.memoryIndexFile),
+      Promise.all(meta.files.map((entry) => withDiskState(entry, meta.workspacePath))),
+    ]);
     return {
-      meta,
+      meta: { ...meta, files },
       paths,
       instructions,
       memory,
@@ -245,17 +224,25 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
           ? { defaultThreadThinking: input.defaultThreadThinking.trim() }
           : {}),
         ...(input.maxConcurrentThreads !== undefined
-          ? { maxConcurrentThreads: normalizeMaxConcurrentThreads(input.maxConcurrentThreads) }
+          ? { maxConcurrentThreads: input.maxConcurrentThreads }
           : {}),
         files: [],
         createdAt: now,
         updatedAt: now,
       };
-      await atomicWriteText(paths.projectFile, `${JSON.stringify(meta, null, 2)}\n`);
+      const checked = patchKimiProjectMeta(meta, {
+        coordinatorModel: input.coordinatorModel,
+        coordinatorThinking: input.coordinatorThinking,
+        maxConcurrentThreads: input.maxConcurrentThreads,
+      });
+      for (const role of defaultRoleFiles(input.locale)) {
+        await atomicWriteText(join(paths.rolesDir, `${role.id}.md`), role.text);
+      }
+      await this.writeMeta(paths, checked);
       await atomicWriteText(paths.instructionsFile, input.instructions ?? '');
       await ensureFileExists(paths.memoryIndexFile, '');
       this.emitChange(projectId, ['created', 'meta']);
-      return meta;
+      return checked;
     });
   }
 
@@ -263,68 +250,26 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
     assertValidProjectId(projectId);
     return this.withProjectLock(projectId, async () => {
       const existing = await this.requireMeta(projectId);
-      const paths = this.pathsOf(projectId);
-      const nextName =
-        patch.name === undefined ? existing.name : patch.name.trim();
-      if (nextName.length === 0) {
-        throw new Error2(ErrorCodes.REQUEST_INVALID, 'Project name must not be empty');
-      }
-      const nextDescription =
-        patch.description === undefined ? existing.description : patch.description.trim();
-      const nextWorkspaceId =
-        patch.workspaceId === undefined
-          ? existing.workspaceId
-          : patch.workspaceId === null || patch.workspaceId.trim().length === 0
-            ? undefined
-            : patch.workspaceId.trim();
-      const nextWorkspacePath =
+      const workspacePath =
         patch.workspacePath === undefined
           ? existing.workspacePath
           : await assertExistingWorkspaceDirectory(patch.workspacePath);
-      const nextCoordinatorSessionId =
-        patch.coordinatorSessionId === undefined
-          ? existing.coordinatorSessionId
-          : patch.coordinatorSessionId === null || patch.coordinatorSessionId.trim().length === 0
-            ? undefined
-            : patch.coordinatorSessionId.trim();
-      const nextDefaultModel =
-        patch.defaultThreadModel === undefined
-          ? existing.defaultThreadModel
-          : patch.defaultThreadModel === null || patch.defaultThreadModel.trim().length === 0
-            ? undefined
-            : patch.defaultThreadModel.trim();
-      const nextDefaultThinking =
-        patch.defaultThreadThinking === undefined
-          ? existing.defaultThreadThinking
-          : patch.defaultThreadThinking === null || patch.defaultThreadThinking.trim().length === 0
-            ? undefined
-            : patch.defaultThreadThinking.trim();
-      const nextMaxConcurrent =
-        patch.maxConcurrentThreads === undefined
-          ? existing.maxConcurrentThreads
-          : patch.maxConcurrentThreads === null
-            ? undefined
-            : normalizeMaxConcurrentThreads(patch.maxConcurrentThreads);
-
+      const moved = workspacePath !== existing.workspacePath;
+      if (moved && (await this.threadsReader.counts(existing.coordinatorSessionId)).working > 0) {
+        throw new Error2(
+          ErrorCodes.SESSION_BUSY,
+          'The project folder cannot change while a thread is working',
+        );
+      }
       const updated: KimiProjectMeta = {
-        version: PROJECT_META_VERSION,
-        id: existing.id,
-        name: nextName,
-        description: nextDescription,
-        ...(nextWorkspaceId === undefined ? {} : { workspaceId: nextWorkspaceId }),
-        ...(nextWorkspacePath === undefined ? {} : { workspacePath: nextWorkspacePath }),
-        ...(nextCoordinatorSessionId === undefined ? {} : { coordinatorSessionId: nextCoordinatorSessionId }),
-        ...(nextDefaultModel === undefined ? {} : { defaultThreadModel: nextDefaultModel }),
-        ...(nextDefaultThinking === undefined ? {} : { defaultThreadThinking: nextDefaultThinking }),
-        ...(nextMaxConcurrent === undefined ? {} : { maxConcurrentThreads: nextMaxConcurrent }),
-        ...(existing.authorizedPaths === undefined || existing.authorizedPaths.length === 0
-          ? {}
-          : { authorizedPaths: existing.authorizedPaths }),
-        files: existing.files,
-        createdAt: existing.createdAt,
+        ...patchKimiProjectMeta(existing, {
+          ...patch,
+          ...(moved && patch.workspaceId === undefined ? { workspaceId: null } : {}),
+        }),
+        ...(workspacePath === undefined ? {} : { workspacePath }),
         updatedAt: Date.now(),
       };
-      await atomicWriteText(paths.projectFile, `${JSON.stringify(updated, null, 2)}\n`);
+      await this.writeMeta(this.pathsOf(projectId), updated);
       this.emitChange(projectId, ['meta']);
       return updated;
     });
@@ -335,6 +280,7 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
     await this.withProjectLock(projectId, async () => {
       await this.requireMeta(projectId);
       const paths = this.pathsOf(projectId);
+      await this.keepWorkOfDeletedProject(projectId, paths);
       const watcher = this.watchers.get(projectId);
       if (watcher !== undefined) {
         watcher.timer.dispose();
@@ -342,6 +288,7 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
         this.watchers.delete(projectId);
       }
       await rm(paths.rootDir, { recursive: true, force: true });
+      await rm(paths.approvalsDir, { recursive: true, force: true });
       this.emitChange(projectId, ['deleted']);
     });
   }
@@ -451,12 +398,9 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
     return this.listRolesUnchecked(this.pathsOf(projectId));
   }
 
-  async readRole(projectId: string, roleName: string): Promise<ProjectRoleEntry | undefined> {
+  async readRole(projectId: string, roleId: string): Promise<ProjectRoleEntry | undefined> {
     await this.requireMeta(projectId);
-    const normalized = normalizeRoleName(roleName);
-    const paths = this.pathsOf(projectId);
-    const fullPath = join(paths.rolesDir, `${normalized}.md`);
-    return this.parseRoleFile(fullPath);
+    return findRole(await this.listRolesUnchecked(this.pathsOf(projectId)), roleId);
   }
 
   async writeRole(
@@ -465,21 +409,33 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
     input: WriteProjectRoleInput,
   ): Promise<WriteProjectRoleResult> {
     assertValidProjectId(projectId);
-    if (roleId === undefined) {
-      throw new NotImplementedError('IProjectStoreService.writeRole without a role id');
-    }
-    const normalized = normalizeRoleName(roleId);
     return this.withProjectLock(projectId, async () => {
       await this.requireMeta(projectId);
       const paths = this.pathsOf(projectId);
+      const roles = await this.listRolesUnchecked(paths);
+      const before = roleId === undefined ? undefined : requireRole(roles, roleId);
+      let id: string;
+      let text: string;
+      if (before === undefined) {
+        const name = input.name ?? (input.raw === undefined ? '' : parseRoleOrThrow('', input.raw).name);
+        text = serializeRole(undefined, {
+          ...input,
+          name,
+          icon: input.icon || unusedAppearance(roles).icon,
+          color: input.color ?? unusedAppearance(roles).color,
+        });
+        id = newRoleId(name, await this.takenRoleIds(paths));
+      } else {
+        id = before.id;
+        text = serializeRole(before.raw, input);
+      }
+      const fullPath = join(paths.rolesDir, `${id}.md`);
+      const parsed = parseRoleOrThrow(id, text);
+      const changes = diffRole(before, parsed);
+      if (before !== undefined && rolesEqual(before, parsed)) {
+        return { role: before, created: false, changes };
+      }
       await this.ensureProjectLayout(paths);
-      const fullPath = join(paths.rolesDir, `${normalized}.md`);
-      const text =
-        input.raw !== undefined
-          ? input.raw
-          : serializeRoleMarkdown(normalized, input);
-      const parsed = parseRoleText(normalized, fullPath, text, Date.now());
-      const before = await this.parseRoleFile(fullPath);
       await atomicWriteText(fullPath, text);
       const info = await stat(fullPath);
       await this.touchUpdatedAt(projectId, paths);
@@ -487,26 +443,18 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
       return {
         role: { ...parsed, updatedAt: Math.round(info.mtimeMs) },
         created: before === undefined,
-        changes: diffRoleFields(before, parsed),
+        changes,
       };
     });
   }
 
-  async deleteRole(projectId: string, roleName: string): Promise<void> {
+  async deleteRole(projectId: string, roleId: string): Promise<void> {
     assertValidProjectId(projectId);
-    const normalized = normalizeRoleName(roleName);
     await this.withProjectLock(projectId, async () => {
       await this.requireMeta(projectId);
       const paths = this.pathsOf(projectId);
-      const fullPath = join(paths.rolesDir, `${normalized}.md`);
-      try {
-        await unlink(fullPath);
-      } catch (error) {
-        if (isEnoent(error)) {
-          throw new Error2(ErrorCodes.REQUEST_INVALID, `Role "${normalized}" not found`);
-        }
-        throw error;
-      }
+      const role = requireRole(await this.listRolesUnchecked(paths), roleId);
+      await rm(join(paths.rolesDir, role.file), { force: true });
       await this.touchUpdatedAt(projectId, paths);
       this.emitChange(projectId, ['roles']);
     });
@@ -517,9 +465,6 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
     input: AddProjectContextItemInput,
   ): Promise<ProjectFileEntry> {
     assertValidProjectId(projectId);
-    if (input.kind === 'folder') {
-      throw new NotImplementedError('IProjectStoreService.addContextItem for folders');
-    }
     return this.withProjectLock(projectId, async () => {
       const meta = await this.requireMeta(projectId);
       const paths = this.pathsOf(projectId);
@@ -527,29 +472,31 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
       const note =
         input.note !== undefined && input.note.trim().length > 0 ? input.note.trim() : undefined;
 
-      if (input.kind === 'file') {
+      if (input.kind === 'file' || input.kind === 'folder') {
+        const { kind } = input;
         const trimmedPath = input.path.trim();
         if (trimmedPath.length === 0) {
-          throw new Error2(ErrorCodes.REQUEST_INVALID, 'File path must not be empty');
+          throw new Error2(ErrorCodes.REQUEST_INVALID, 'Path must not be empty');
         }
         const normalizedPath = isAbsolute(trimmedPath)
           ? normalize(trimmedPath)
           : meta.workspacePath !== undefined
             ? resolve(meta.workspacePath, trimmedPath)
             : normalize(trimmedPath);
+        if (kind === 'folder') await assertDirectory(normalizedPath);
         const displayName =
           input.name !== undefined && input.name.trim().length > 0
             ? input.name.trim()
             : basename(normalizedPath) || normalizedPath;
         const existingIndex = meta.files.findIndex(
-          (item) => item.kind === 'file' && item.path === normalizedPath,
+          (item) => item.kind === kind && item.path === normalizedPath,
         );
         const entry: ProjectFileEntry = {
           id: existingIndex >= 0 ? meta.files[existingIndex]!.id : `ctx_${randomUUID().slice(0, 12)}`,
-          kind: 'file',
+          kind,
           name: displayName,
           path: normalizedPath,
-          mimeType: inferMimeType(displayName),
+          ...(kind === 'file' ? { mimeType: inferMimeType(normalizedPath) } : {}),
           ...(note === undefined ? {} : { note }),
           createdAt: existingIndex >= 0 ? meta.files[existingIndex]!.createdAt : now,
           updatedAt: now,
@@ -563,9 +510,9 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
           files: nextFiles,
           updatedAt: now,
         };
-        await atomicWriteText(paths.projectFile, `${JSON.stringify(updated, null, 2)}\n`);
+        await this.writeMeta(paths, updated);
         this.emitChange(projectId, ['files', 'meta']);
-        return entry;
+        return withDiskState(entry, meta.workspacePath);
       }
 
       if (input.kind === 'link') {
@@ -598,7 +545,7 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
           files: nextFiles,
           updatedAt: now,
         };
-        await atomicWriteText(paths.projectFile, `${JSON.stringify(updated, null, 2)}\n`);
+        await this.writeMeta(paths, updated);
         this.emitChange(projectId, ['files', 'meta']);
         return entry;
       }
@@ -627,7 +574,7 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
         files: [...meta.files, entry],
         updatedAt: now,
       };
-      await atomicWriteText(paths.projectFile, `${JSON.stringify(updated, null, 2)}\n`);
+      await this.writeMeta(paths, updated);
       this.emitChange(projectId, ['files', 'meta']);
       return entry;
     });
@@ -637,12 +584,33 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
     projectId: string,
     input: AddUploadedProjectFileInput,
   ): Promise<ProjectFileEntry> {
-    const textContent = Buffer.from(input.bytes).toString('utf8');
-    return this.addContextItem(projectId, {
-      kind: 'text',
-      name: input.name,
-      content: textContent,
-      note: input.note,
+    assertValidProjectId(projectId);
+    const name = basename(input.name.replaceAll('\\', '/').replaceAll('\0', '')).trim();
+    if (name.length === 0 || name === '.' || name === '..') {
+      throw new Error2(ErrorCodes.REQUEST_INVALID, `Invalid file name "${input.name}"`);
+    }
+    return this.withProjectLock(projectId, async () => {
+      const meta = await this.requireMeta(projectId);
+      const paths = this.pathsOf(projectId);
+      const id = `ctx_${randomUUID().slice(0, 12)}`;
+      const path = join(paths.filesDir, id, name);
+      await atomicWriteBytes(path, input.bytes);
+      const now = Date.now();
+      const note = input.note?.trim();
+      const entry: ProjectFileEntry = {
+        id,
+        kind: 'file',
+        name,
+        path,
+        size: input.bytes.byteLength,
+        mimeType: input.mimeType?.trim() || inferMimeType(name),
+        ...(note ? { note } : {}),
+        createdAt: now,
+        updatedAt: now,
+      };
+      await this.writeMeta(paths, { ...meta, files: [...meta.files, entry], updatedAt: now });
+      this.emitChange(projectId, ['files', 'meta']);
+      return entry;
     });
   }
 
@@ -701,7 +669,7 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
       ...(meta.authorizedPaths ?? []),
     ].filter((root): root is string => typeof root === 'string' && root.trim().length > 0);
 
-    const isAllowed = allowedRoots.some((root) => isSameOrInside(resolvedPath, root));
+    const isAllowed = allowedRoots.some((root) => isSameOrInsidePath(resolvedPath, root));
     return {
       path: resolvedPath,
       status: isAllowed ? 'granted' : 'outside_workspace',
@@ -738,12 +706,15 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
       }
       const existing = meta.authorizedPaths ?? [];
       if (existing.includes(resolvedPath)) return meta;
+      const { revokedPaths = [], ...rest } = meta;
+      const stillRevoked = revokedPaths.filter((item) => item !== resolvedPath);
       const updated: KimiProjectMeta = {
-        ...meta,
+        ...rest,
+        ...(stillRevoked.length > 0 ? { revokedPaths: stillRevoked } : {}),
         authorizedPaths: [...existing, resolvedPath],
         updatedAt: Date.now(),
       };
-      await atomicWriteText(paths.projectFile, `${JSON.stringify(updated, null, 2)}\n`);
+      await this.writeMeta(paths, updated);
       this.emitChange(projectId, ['files', 'meta']);
       return updated;
     });
@@ -760,6 +731,7 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
         if (absPath === undefined) {
           throw new Error2(ErrorCodes.REQUEST_INVALID, 'Invalid output file path');
         }
+        if (!(await pathExists(absPath))) throw fileNotFound(fileId);
         await rm(absPath, { force: true });
         await this.touchUpdatedAt(projectId, paths);
         this.emitChange(projectId, ['outputs']);
@@ -767,48 +739,121 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
       }
       const target = meta.files.find((entry) => entry.id === fileId);
       if (target === undefined) {
-        throw new Error2(ErrorCodes.REQUEST_INVALID, `Context item "${fileId}" not found in project`);
+        throw fileNotFound(fileId);
       }
       const updated: KimiProjectMeta = {
         ...meta,
         files: meta.files.filter((entry) => entry.id !== fileId),
         updatedAt: Date.now(),
       };
-      await atomicWriteText(paths.projectFile, `${JSON.stringify(updated, null, 2)}\n`);
+      await this.writeMeta(paths, updated);
+      if (target.kind === 'file' && isInsideDir(target.path, paths.filesDir)) {
+        const holder = join(paths.filesDir, target.id);
+        await rm(isInsideDir(target.path, holder) ? holder : target.path, { recursive: true, force: true });
+      }
       this.emitChange(projectId, ['files', 'meta']);
     });
   }
 
-  async relocateFile(
-    _projectId: string,
-    _fileId: string,
-    _path: string,
+  async relocateFile(projectId: string, fileId: string, path: string): Promise<ProjectFileEntry> {
+    const normalized = normalize(path.trim());
+    if (!isAbsolute(normalized)) {
+      throw new Error2(ErrorCodes.REQUEST_INVALID, `Path must be absolute: "${path}"`);
+    }
+    return this.patchFile(projectId, fileId, async (entry) => {
+      if (entry.kind !== 'file' && entry.kind !== 'folder') {
+        throw new Error2(ErrorCodes.REQUEST_INVALID, `"${entry.name}" has no place on disk`);
+      }
+      const info = await stat(normalized).catch(() => undefined);
+      if (info === undefined) throw fileNotFound(normalized);
+      if (info.isDirectory() !== (entry.kind === 'folder')) {
+        throw new Error2(
+          ErrorCodes.REQUEST_INVALID,
+          `"${normalized}" is ${info.isDirectory() ? 'a folder' : 'not a folder'}`,
+        );
+      }
+      const keepsOwnName = entry.name !== basename(entry.path);
+      return {
+        ...entry,
+        path: normalized,
+        ...(keepsOwnName ? {} : { name: basename(normalized) }),
+        ...(entry.kind === 'file' ? { mimeType: inferMimeType(normalized) } : {}),
+      };
+    });
+  }
+
+  async updateFile(
+    projectId: string,
+    fileId: string,
+    patch: UpdateProjectFileInput,
   ): Promise<ProjectFileEntry> {
-    throw new NotImplementedError('IProjectStoreService.relocateFile');
+    return this.patchFile(projectId, fileId, (entry) => {
+      const name = patch.name === undefined ? entry.name : patch.name.trim();
+      if (name.length === 0) {
+        throw new Error2(ErrorCodes.REQUEST_INVALID, 'File name must not be empty');
+      }
+      const { note: previousNote, ...rest } = entry;
+      const note = patch.note === undefined ? previousNote : patch.note.trim();
+      return { ...rest, name, ...(note ? { note } : {}) };
+    });
   }
 
   async listFileEntries(
-    _projectId: string,
-    _fileId: string,
-    _subPath?: string,
+    projectId: string,
+    fileId: string,
+    subPath?: string,
   ): Promise<readonly ProjectFolderEntry[]> {
-    throw new NotImplementedError('IProjectStoreService.listFileEntries');
+    const meta = await this.requireMeta(projectId);
+    const entry = requireFile(meta, fileId);
+    if (entry.kind !== 'folder') {
+      throw new Error2(ErrorCodes.REQUEST_INVALID, `"${entry.name}" is not a folder`);
+    }
+    return listFolder(entryRoot(entry, meta.workspacePath), subPath);
   }
 
-  async resolveFilePath(_projectId: string, _fileId: string, _subPath?: string): Promise<string> {
-    throw new NotImplementedError('IProjectStoreService.resolveFilePath');
+  async resolveFilePath(projectId: string, fileId: string, subPath?: string): Promise<string> {
+    const meta = await this.requireMeta(projectId);
+    if (fileId.startsWith(OUTPUT_FILE_ID_PREFIX)) {
+      if (subPath?.trim()) throw fileNotFound(`${fileId}/${subPath}`);
+      return resolveInEntry(
+        this.pathsOf(projectId).outputsDir,
+        fileId.slice(OUTPUT_FILE_ID_PREFIX.length),
+      );
+    }
+    const entry = requireFile(meta, fileId);
+    const root = entryRoot(entry, meta.workspacePath);
+    if (entry.kind !== 'folder' && subPath?.trim()) throw fileNotFound(`${entry.name}/${subPath}`);
+    return resolveInEntry(root, subPath);
   }
 
-  async revokeAuthorizedPath(_projectId: string, _path: string): Promise<KimiProjectMeta> {
-    throw new NotImplementedError('IProjectStoreService.revokeAuthorizedPath');
+  async revokeAuthorizedPath(projectId: string, path: string): Promise<KimiProjectMeta> {
+    assertValidProjectId(projectId);
+    return this.withProjectLock(projectId, async () => {
+      const meta = await this.requireMeta(projectId);
+      const revoked = normalize(path.trim());
+      const { authorizedPaths = [], revokedPaths = [], ...rest } = meta;
+      const remaining = authorizedPaths.filter((item) => item !== revoked);
+      if (remaining.length === authorizedPaths.length) return meta;
+      const updated: KimiProjectMeta = {
+        ...rest,
+        ...(remaining.length > 0 ? { authorizedPaths: remaining } : {}),
+        revokedPaths: [...revokedPaths, revoked],
+        updatedAt: Date.now(),
+      };
+      await this.writeMeta(this.pathsOf(projectId), updated);
+      this.emitChange(projectId, ['files', 'meta']);
+      return updated;
+    });
   }
 
-  async threadCounts(_projectId: string): Promise<ProjectThreadCounts> {
-    throw new NotImplementedError('IProjectStoreService.threadCounts');
+  async threadCounts(projectId: string): Promise<ProjectThreadCounts> {
+    return this.threadsReader.counts((await this.requireMeta(projectId)).coordinatorSessionId);
   }
 
-  async usage(_projectId: string): Promise<ProjectUsage> {
-    throw new NotImplementedError('IProjectStoreService.usage');
+  async usage(projectId: string): Promise<ProjectUsage> {
+    const meta = await this.requireMeta(projectId);
+    const outputs = await this.listOutputsUnchecked(this.pathsOf(projectId));
+    return this.threadsReader.usage(projectId, meta.coordinatorSessionId, outputs.length);
   }
 
   async listOutputs(projectId: string): Promise<readonly ProjectOutputEntry[]> {
@@ -868,6 +913,7 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
     const outputAbs = safeResolveInside(paths.outputsDir, relOutput);
     if (outputAbs === undefined) return undefined;
     try {
+      await resolveInEntry(paths.outputsDir, relOutput);
       const info = await stat(outputAbs);
       if (!info.isFile()) return undefined;
       const name = basename(outputAbs);
@@ -988,6 +1034,7 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
     );
     const rolesPayload = JSON.stringify(
       snapshot.roles.map((role) => ({
+        id: role.id,
         name: role.name,
         description: role.description,
         updatedAt: role.updatedAt,
@@ -1029,6 +1076,52 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
     ]);
   }
 
+  private async keepWorkOfDeletedProject(
+    projectId: string,
+    paths: ProjectDirectoryPaths,
+  ): Promise<void> {
+    const deletedDir = join(this.projectsDir, DELETED_DIR_NAME);
+    const saved = join(paths.rootDir, SAVED_DIR_NAME);
+    const keptSaved = join(deletedDir, `${projectId}-${SAVED_DIR_NAME}`);
+    await mkdir(deletedDir, { recursive: true });
+    const movedSaved = await moveIfExists(saved, keptSaved);
+    try {
+      await moveIfExists(paths.worktreesFile, join(deletedDir, `${projectId}-${WORKTREES_FILE}`));
+    } catch (error) {
+      if (movedSaved) await rename(keptSaved, saved);
+      throw error;
+    }
+  }
+
+  private async patchFile(
+    projectId: string,
+    fileId: string,
+    patch: (entry: ProjectFileEntry) => ProjectFileEntry | Promise<ProjectFileEntry>,
+  ): Promise<ProjectFileEntry> {
+    assertValidProjectId(projectId);
+    return this.withProjectLock(projectId, async () => {
+      const meta = await this.requireMeta(projectId);
+      const now = Date.now();
+      const entry = { ...(await patch(requireFile(meta, fileId))), updatedAt: now };
+      await this.writeMeta(this.pathsOf(projectId), {
+        ...meta,
+        files: meta.files.map((item) => (item.id === fileId ? entry : item)),
+        updatedAt: now,
+      });
+      this.emitChange(projectId, ['files', 'meta']);
+      return withDiskState(entry, meta.workspacePath);
+    });
+  }
+
+  private async writeMeta(paths: ProjectDirectoryPaths, meta: KimiProjectMeta): Promise<void> {
+    await atomicWriteText(paths.projectFile, `${JSON.stringify(meta, null, 2)}\n`);
+  }
+
+  private async takenRoleIds(paths: ProjectDirectoryPaths): Promise<readonly string[]> {
+    const names = await readdir(paths.rolesDir).catch(() => [] as string[]);
+    return names.map((name) => name.replace(/\.md$/i, ''));
+  }
+
   private async readMetaRaw(projectId: string): Promise<KimiProjectMeta | undefined> {
     const paths = this.pathsOf(projectId);
     try {
@@ -1037,6 +1130,7 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
       return normalizeKimiProjectMeta(parsed, projectId, paths);
     } catch (error) {
       if (isEnoent(error)) return undefined;
+      if (error instanceof Error2) throw error;
       this.log.warn('failed to read project metadata', {
         projectId,
         error: error instanceof Error ? error.message : String(error),
@@ -1048,7 +1142,7 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
   private async requireMeta(projectId: string): Promise<KimiProjectMeta> {
     const meta = await this.get(projectId);
     if (meta === undefined) {
-      throw new Error2(ErrorCodes.REQUEST_INVALID, `Project "${projectId}" does not exist`);
+      throw new Error2(ErrorCodes.PROJECT_NOT_FOUND, `Project "${projectId}" does not exist`);
     }
     return meta;
   }
@@ -1057,7 +1151,7 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
     const meta = await this.readMetaRaw(projectId);
     if (meta === undefined) return;
     const updated: KimiProjectMeta = { ...meta, updatedAt: Date.now() };
-    await atomicWriteText(paths.projectFile, `${JSON.stringify(updated, null, 2)}\n`);
+    await this.writeMeta(paths, updated);
   }
 
   private async readInstructionsUnchecked(paths: ProjectDirectoryPaths): Promise<string> {
@@ -1158,7 +1252,7 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
       const parsed = await this.parseRoleFile(fullPath);
       if (parsed !== undefined) roles.push(parsed);
     }
-    roles.sort((a, b) => a.name.localeCompare(b.name));
+    roles.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
     return roles;
   }
 
@@ -1166,9 +1260,7 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
     try {
       const [raw, info] = await Promise.all([readFile(fullPath, 'utf8'), stat(fullPath)]);
       if (!info.isFile()) return undefined;
-      const fileName = basename(fullPath);
-      const derivedName = fileName.replace(/\.md$/i, '');
-      return parseRoleText(derivedName, fullPath, raw, Math.round(info.mtimeMs));
+      return parseRole(basename(fullPath).replace(/\.md$/i, ''), raw, Math.round(info.mtimeMs));
     } catch (error) {
       if (isEnoent(error)) return undefined;
       this.log.warn('failed to parse project role file', {
@@ -1212,16 +1304,6 @@ function createProjectId(name: string): string {
   return slug.length > 0 ? `${slug}-${suffix}` : `proj-${suffix}`;
 }
 
-function normalizeMaxConcurrentThreads(value: number): number {
-  if (!Number.isInteger(value) || value < 1 || value > 20) {
-    throw new Error2(
-      ErrorCodes.REQUEST_INVALID,
-      'maxConcurrentThreads must be an integer between 1 and 20',
-    );
-  }
-  return value;
-}
-
 function normalizeMemoryFileName(raw: string): string {
   const trimmed = raw.trim();
   if (trimmed.length === 0 || trimmed.includes('/') || trimmed.includes('\\') || trimmed.includes('..')) {
@@ -1232,17 +1314,6 @@ function normalizeMemoryFileName(raw: string): string {
     throw new Error2(ErrorCodes.REQUEST_INVALID, `Invalid memory file name "${raw}"`);
   }
   return withExt;
-}
-
-function normalizeRoleName(raw: string): string {
-  const stripped = raw.trim().replace(/\.md$/i, '').toLowerCase();
-  if (!ROLE_NAME_PATTERN.test(stripped)) {
-    throw new Error2(
-      ErrorCodes.REQUEST_INVALID,
-      `Invalid role name "${raw}": expected kebab-case (e.g. "code-reviewer")`,
-    );
-  }
-  return stripped;
 }
 
 function deriveLinkDisplayName(rawUrl: string): string {
@@ -1280,185 +1351,63 @@ function classifyProjectChangePath(
   const normalized = normalize(changedPath);
   if (normalized === normalize(paths.projectFile)) return 'meta';
   if (normalized === normalize(paths.instructionsFile)) return 'instructions';
-  if (isSameOrInside(normalized, paths.memoryDir)) return 'memory';
-  if (isSameOrInside(normalized, paths.filesDir)) return 'files';
-  if (isSameOrInside(normalized, paths.outputsDir)) return 'outputs';
-  if (isSameOrInside(normalized, paths.rolesDir)) return 'roles';
+  if (isSameOrInsidePath(normalized, paths.memoryDir)) return 'memory';
+  if (isSameOrInsidePath(normalized, paths.filesDir)) return 'files';
+  if (isSameOrInsidePath(normalized, paths.outputsDir)) return 'outputs';
+  if (isSameOrInsidePath(normalized, paths.rolesDir)) return 'roles';
   if (normalized === normalize(paths.setupScriptFile)) return 'scripts';
   if (normalized === normalize(paths.cleanupScriptFile)) return 'scripts';
   if (normalized === normalize(paths.worktreesFile)) return 'worktrees';
   return undefined;
 }
 
-function isSameOrInside(target: string, parent: string): boolean {
-  const rel = relative(normalize(parent), normalize(target));
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
-}
-
-function normalizeKimiProjectMeta(
-  raw: Record<string, unknown>,
-  projectId: string,
-  paths: ProjectDirectoryPaths,
-): KimiProjectMeta | undefined {
-  const name = typeof raw['name'] === 'string' && raw['name'].trim().length > 0 ? raw['name'].trim() : undefined;
-  if (name === undefined) return undefined;
-  const rawFiles = Array.isArray(raw['files']) ? raw['files'] : [];
-  const files: ProjectFileEntry[] = [];
-  for (const item of rawFiles) {
-    if (item === null || typeof item !== 'object' || Array.isArray(item)) continue;
-    const record = item as Record<string, unknown>;
-    const id = typeof record['id'] === 'string' ? record['id'] : undefined;
-    const rawKind = record['kind'];
-    let kind: ProjectFileKind | undefined;
-    if (rawKind === 'file' || rawKind === 'folder' || rawKind === 'link' || rawKind === 'text') {
-      kind = rawKind;
-    } else if (rawKind === 'workspace' || rawKind === 'uploaded') {
-      kind = 'file';
-    }
-    const fileName = typeof record['name'] === 'string' ? record['name'] : undefined;
-    const rawPath = typeof record['path'] === 'string' ? record['path'] : kind === 'text' ? '' : undefined;
-    if (id === undefined || kind === undefined || fileName === undefined || rawPath === undefined) continue;
-    const filePath =
-      rawKind === 'uploaded' && rawPath.length > 0 && !isAbsolute(rawPath)
-        ? join(paths.filesDir, rawPath)
-        : rawPath;
-    files.push({
-      id,
-      kind,
-      name: fileName,
-      path: filePath,
-      ...(typeof record['content'] === 'string' ? { content: record['content'] } : {}),
-      ...(typeof record['size'] === 'number' ? { size: record['size'] } : {}),
-      ...(typeof record['mimeType'] === 'string' ? { mimeType: record['mimeType'] } : {}),
-      ...(typeof record['note'] === 'string' && record['note'].length > 0 ? { note: record['note'] } : {}),
-      createdAt: typeof record['createdAt'] === 'number' ? record['createdAt'] : 0,
-      updatedAt: typeof record['updatedAt'] === 'number' ? record['updatedAt'] : 0,
-    });
+function requireRole(roles: readonly ProjectRoleEntry[], roleId: string): ProjectRoleEntry {
+  const role = findRole(roles, roleId);
+  if (role === undefined) {
+    throw new Error2(ErrorCodes.PROJECT_ROLE_NOT_FOUND, `Role "${roleId}" does not exist`);
   }
-  const rawAuthorized = Array.isArray(raw['authorizedPaths']) ? raw['authorizedPaths'] : [];
-  const authorizedPaths = [
-    ...new Set(
-      rawAuthorized
-        .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
-        .map((item) => normalize(item.trim())),
-    ),
-  ];
-  return {
-    version: PROJECT_META_VERSION,
-    id: typeof raw['id'] === 'string' && PROJECT_ID_PATTERN.test(raw['id']) ? raw['id'] : projectId,
-    name,
-    description: typeof raw['description'] === 'string' ? raw['description'] : '',
-    ...(typeof raw['workspaceId'] === 'string' && raw['workspaceId'].length > 0
-      ? { workspaceId: raw['workspaceId'] }
-      : {}),
-    ...(typeof raw['workspacePath'] === 'string' && raw['workspacePath'].length > 0
-      ? { workspacePath: raw['workspacePath'] }
-      : {}),
-    ...(typeof raw['coordinatorSessionId'] === 'string' && raw['coordinatorSessionId'].length > 0
-      ? { coordinatorSessionId: raw['coordinatorSessionId'] }
-      : {}),
-    ...(typeof raw['defaultThreadModel'] === 'string' && raw['defaultThreadModel'].length > 0
-      ? { defaultThreadModel: raw['defaultThreadModel'] }
-      : {}),
-    ...(typeof raw['defaultThreadThinking'] === 'string' && raw['defaultThreadThinking'].length > 0
-      ? { defaultThreadThinking: raw['defaultThreadThinking'] }
-      : {}),
-    ...(typeof raw['maxConcurrentThreads'] === 'number'
-      ? { maxConcurrentThreads: raw['maxConcurrentThreads'] }
-      : {}),
-    ...(authorizedPaths.length > 0 ? { authorizedPaths } : {}),
-    files,
-    createdAt: typeof raw['createdAt'] === 'number' ? raw['createdAt'] : 0,
-    updatedAt: typeof raw['updatedAt'] === 'number' ? raw['updatedAt'] : 0,
-  };
+  return role;
 }
 
-function parseRoleText(
-  roleName: string,
-  fullPath: string,
-  raw: string,
-  updatedAt: number,
-): ProjectRoleEntry {
-  const parsed = parseAgentFileText({ path: fullPath, source: 'project', text: raw });
-  const frontmatter = parseFrontmatter(raw).data;
-  const record =
-    frontmatter !== null && typeof frontmatter === 'object' && !Array.isArray(frontmatter)
-      ? (frontmatter as Record<string, unknown>)
-      : {};
-  const model = typeof record['model'] === 'string' && record['model'].trim().length > 0
-    ? record['model'].trim()
-    : undefined;
-  const thinking = typeof record['thinking'] === 'string' && record['thinking'].trim().length > 0
-    ? record['thinking'].trim()
-    : undefined;
-  return {
-    id: roleName,
-    name: parsed.name || roleName,
-    file: `${parsed.name || roleName}.md`,
-    description: parsed.description,
-    ...(parsed.whenToUse === undefined ? {} : { whenToUse: parsed.whenToUse }),
-    ...(parsed.tools === undefined ? {} : { tools: parsed.tools }),
-    ...(parsed.disallowedTools === undefined ? {} : { disallowedTools: parsed.disallowedTools }),
-    ...(model === undefined ? {} : { model }),
-    ...(thinking === undefined ? {} : { thinking }),
-    prompt: parsed.prompt,
-    raw,
-    updatedAt,
-  };
-}
-
-const ROLE_CHANGE_FIELDS: readonly RoleFieldChange['field'][] = [
-  'name',
-  'whenToUse',
-  'model',
-  'thinking',
-  'prompt',
-  'icon',
-  'color',
-];
-
-function diffRoleFields(
-  before: ProjectRoleEntry | undefined,
-  after: ProjectRoleEntry,
-): readonly RoleFieldChange[] {
-  return ROLE_CHANGE_FIELDS.filter((field) => before?.[field] !== after[field]).map((field) => ({
-    field,
-    ...(before?.[field] === undefined ? {} : { before: before[field] }),
-    ...(after[field] === undefined ? {} : { after: after[field] }),
-  }));
-}
-
-function serializeRoleMarkdown(roleName: string, input: WriteProjectRoleInput): string {
-  const description = (input.description ?? '').trim();
-  const prompt = (input.prompt ?? '').trim();
-  if (description.length === 0) {
-    throw new Error2(ErrorCodes.REQUEST_INVALID, 'Role description must not be empty');
+function parseRoleOrThrow(id: string, raw: string): ProjectRoleEntry {
+  try {
+    return parseRole(id, raw, Date.now());
+  } catch (error) {
+    if (!(error instanceof FrontmatterError)) throw error;
+    throw new Error2(ErrorCodes.REQUEST_INVALID, `Invalid role file: ${error.message}`, { cause: error });
   }
-  if (prompt.length === 0) {
-    throw new Error2(ErrorCodes.REQUEST_INVALID, 'Role prompt must not be empty');
-  }
-  const frontmatter: Record<string, unknown> = {
-    name: roleName,
-    description,
-    ...(input.whenToUse !== undefined && input.whenToUse.trim().length > 0
-      ? { whenToUse: input.whenToUse.trim() }
-      : {}),
-    ...(input.tools !== undefined && input.tools.length > 0 ? { tools: [...input.tools] } : {}),
-    ...(input.disallowedTools !== undefined && input.disallowedTools.length > 0
-      ? { disallowedTools: [...input.disallowedTools] }
-      : {}),
-    ...(input.model !== undefined && input.model.trim().length > 0 ? { model: input.model.trim() } : {}),
-    ...(input.thinking !== undefined && input.thinking.trim().length > 0
-      ? { thinking: input.thinking.trim() }
-      : {}),
-  };
-  const yaml = dumpYaml(frontmatter, { lineWidth: 120, noRefs: true }).trimEnd();
-  return `---\n${yaml}\n---\n\n${prompt}\n`;
 }
 
-export function inferMimeType(fileName: string): string {
-  const ext = extname(fileName).toLowerCase();
-  return MIME_BY_EXT[ext] ?? 'application/octet-stream';
+function rolesEqual(before: ProjectRoleEntry, after: ProjectRoleEntry): boolean {
+  const comparable = ({ raw: _raw, updatedAt: _updatedAt, ...role }: ProjectRoleEntry): string =>
+    JSON.stringify(role);
+  return comparable(before) === comparable(after);
+}
+
+function requireFile(meta: KimiProjectMeta, fileId: string): ProjectFileEntry {
+  const entry = meta.files.find((item) => item.id === fileId);
+  if (entry === undefined) throw fileNotFound(fileId);
+  return entry;
+}
+
+function fileNotFound(what: string): Error2 {
+  return new Error2(ErrorCodes.FILE_NOT_FOUND, `"${what}" was not found in the project`);
+}
+
+async function assertDirectory(path: string): Promise<void> {
+  const info = await stat(path).catch(() => undefined);
+  if (info === undefined) throw new Error2(ErrorCodes.REQUEST_INVALID, `Folder does not exist: ${path}`);
+  if (!info.isDirectory()) throw new Error2(ErrorCodes.REQUEST_INVALID, `Not a folder: ${path}`);
+}
+
+async function moveIfExists(from: string, to: string): Promise<boolean> {
+  try {
+    await rename(from, to);
+    return true;
+  } catch (error) {
+    if (isEnoent(error)) return false;
+    throw error;
+  }
 }
 
 function sha256(content: string): string {
@@ -1548,3 +1497,5 @@ async function assertExistingWorkspaceDirectory(rawPath: string): Promise<string
 function isEnoent(error: unknown): boolean {
   return typeof error === 'object' && error !== null && (error as NodeJS.ErrnoException).code === 'ENOENT';
 }
+
+export { inferMimeType } from './projectFolders';

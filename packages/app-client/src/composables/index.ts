@@ -104,3 +104,4 @@ export * from './useWorktreeManageDialogs';
 export * from './useCliSessionImportNotice';
 export * from './useCliSessionImportActions';
 export * from './useProject';
+export * from './useProjectPane';

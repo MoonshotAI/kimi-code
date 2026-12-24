@@ -34,6 +34,8 @@ import {
   IResolveThreadInteractionTool,
   ResolveThreadInteractionTool,
 } from './tools/resolveThreadInteractionTool';
+import { IRoleDeleteTool, RoleDeleteTool } from './tools/roleDeleteTool';
+import { IRoleWriteTool, RoleWriteTool } from './tools/roleWriteTool';
 import { ISendMessageTool, SendMessageTool } from './tools/sendMessageTool';
 import { IThreadConfigureTool, ThreadConfigureTool } from './tools/threadConfigureTool';
 import { IThreadCreateTool, ThreadCreateTool } from './tools/threadCreateTool';
@@ -41,7 +43,7 @@ import { IThreadListTool, ThreadListTool } from './tools/threadListTool';
 import { IThreadStopTool, ThreadStopTool } from './tools/threadStopTool';
 import { ITurnProgressTool, TurnProgressTool } from './tools/turnProgressTool';
 import { IWrapUpTool, WrapUpTool } from './tools/wrapUpTool';
-import { NullProjectWorktreeService } from './worktree/nullProjectWorktreeService';
+import { ProjectWorktreeService } from './worktree/projectWorktreeService';
 
 function isProjectSession(accessor: ServicesAccessor): boolean {
   try {
@@ -70,7 +72,7 @@ export class ProjectFeature extends Feature {
     this.contributeService(LifecycleScope.App, IProjectStoreService, ProjectStoreService, {
       activation: ScopeActivation.OnScopeCreated,
     });
-    this.contributeService(LifecycleScope.App, IProjectWorktreeService, NullProjectWorktreeService, {
+    this.contributeService(LifecycleScope.App, IProjectWorktreeService, ProjectWorktreeService, {
       activation: ScopeActivation.OnDemand,
     });
     this.contributeService(LifecycleScope.Session, ISessionProjectService, SessionProjectService, {
@@ -129,6 +131,9 @@ export class ProjectFeature extends Feature {
       'ForwardMessage',
       isProjectCoordinator,
     );
+
+    this.registerProjectTool(IRoleWriteTool, RoleWriteTool, 'RoleWrite', isProjectCoordinator);
+    this.registerProjectTool(IRoleDeleteTool, RoleDeleteTool, 'RoleDelete', isProjectCoordinator);
 
     this.registerProjectTool(ISendMessageTool, SendMessageTool, 'SendMessage', isProjectAgent);
     this.registerProjectTool(ITurnProgressTool, TurnProgressTool, 'TurnProgress', isProjectAgent);

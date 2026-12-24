@@ -13,6 +13,7 @@ import type { WorktreeSetupFinishedEvent } from '#/app/telemetry/events';
 import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
 import { resolveProgramPath } from '#/environment/programPath';
 import { Error2, ErrorCodes, isError2 } from '#/errors';
+import { ProjectWorktreeOwners } from '#/features/project/worktree/ownership';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import type { IHostProcess } from '#/os/interface/hostProcess';
 
@@ -73,9 +74,10 @@ interface CreationPlan {
   readonly commit: string;
   readonly branch: string | undefined;
   readonly sourceDirty: boolean;
+  readonly managed: boolean;
 }
 
-interface RunOptions {
+export interface RunOptions {
   readonly cwd: string;
   readonly stdin?: string;
   readonly timeoutMs?: number;
@@ -90,7 +92,7 @@ interface GitOptions {
   readonly untimed?: boolean;
 }
 
-interface RunResult {
+export interface RunResult {
   readonly exitCode: number;
   readonly stdout: string;
   readonly stderr: string;
@@ -214,7 +216,7 @@ export class WorktreeService implements IWorktreeService {
       };
       this.telemetry.track2('worktree_setup_finished', readyEvent);
       return {
-        worktree: { path: plan.path, name: plan.name, head: plan.commit, branch: plan.branch, missing: false, managed: true },
+        worktree: { path: plan.path, name: plan.name, head: plan.commit, branch: plan.branch, missing: false, managed: plan.managed },
         repoRoot: plan.repoRoot,
         sourceRoot: plan.sourceRoot,
         cwd: cwdFallback ? plan.path : mappedCwd,
@@ -254,6 +256,7 @@ export class WorktreeService implements IWorktreeService {
   async remove(input: RemoveWorktreeInput): Promise<WorktreeRemovalCheck> {
     const repo = await this.readRepository(input.repoRoot, input.repoRoot);
     const target = await this.findLinkedEntry(repo, input.path);
+    await this.refuseProjectWorktree(repo, target, input.ownerProjectId);
     const check = await this.measureRemoval(repo, target, input);
     if (check.openSessionIds.length > 0) {
       throw new Error2(
@@ -303,6 +306,22 @@ export class WorktreeService implements IWorktreeService {
     return check;
   }
 
+  private async refuseProjectWorktree(
+    repo: Repository,
+    target: LinkedEntry,
+    ownerProjectId: string | undefined,
+  ): Promise<void> {
+    const owners = await ProjectWorktreeOwners.load(join(this.bootstrap.homeDir, 'projects'));
+    const { path, branch } = target.worktree;
+    const owner = await owners.liveOwnerOf({ path, repoRoot: repo.root, branch }, ownerProjectId);
+    if (owner === undefined) return;
+    throw new Error2(
+      ErrorCodes.PROJECT_WORKTREE_OWNED,
+      `The worktree at ${path} belongs to the project "${owner.name}". Remove it from that project's settings.`,
+      { details: { path, projectId: owner.id, projectName: owner.name } },
+    );
+  }
+
   private async finishEmptiedCheckout(repoRoot: string, path: string, forceArgs: readonly string[]): Promise<boolean> {
     if (!(await this.isDirectory(path)) || (await this.exists(join(path, '.git')))) return false;
     if (!(await deleteLeftoverFolder(path))) return false;
@@ -321,13 +340,11 @@ export class WorktreeService implements IWorktreeService {
     const requestedName = nonEmpty(input.name);
     const explicitName = requestedName === undefined ? undefined : normalizeWorktreeName(requestedName);
 
-    const worktreesDir = this.worktreesDir(repo.root);
+    const worktreesDir = nonEmpty(input.dir) ?? this.worktreesDir(repo.root);
     await this.fs.mkdir(worktreesDir, { recursive: true });
     const rawParent = resolve(worktreesDir);
     const parent = await canonicalPath(this.fs, rawParent);
-    const registered = new Set(
-      (await this.managedEntries(repo, rawParent, parent)).map(({ worktree }) => worktree.name),
-    );
+    const registered = new Set((await this.entriesUnder(repo, rawParent, parent)).map(({ worktree }) => worktree.name));
     const taken = async (candidate: string): Promise<boolean> =>
       registered.has(candidate) || (await this.exists(join(parent, candidate)));
     let name = explicitName ?? generateWorktreeName();
@@ -359,6 +376,7 @@ export class WorktreeService implements IWorktreeService {
       commit,
       branch,
       sourceDirty: status.stdout !== '',
+      managed: sameDir(parent, await canonicalPath(this.fs, this.worktreesDir(repo.root))),
     };
   }
 
@@ -497,7 +515,7 @@ export class WorktreeService implements IWorktreeService {
     };
   }
 
-  private async managedEntries(
+  private async entriesUnder(
     repo: Repository,
     rawParent: string,
     canonicalParent: string,
@@ -798,7 +816,7 @@ export class WorktreeService implements IWorktreeService {
   }
 }
 
-async function waitForProcess(proc: IHostProcess, options: RunOptions): Promise<RunResult> {
+export async function waitForProcess(proc: IHostProcess, options: RunOptions): Promise<RunResult> {
   const startedAt = Date.now();
   let stdout = '';
   let stderr = '';
@@ -919,7 +937,7 @@ function compareWorktrees(a: KimiWorktree, b: KimiWorktree): number {
   return a.name.localeCompare(b.name) || a.path.localeCompare(b.path);
 }
 
-function localProgram(command: string, cwd: string): string | undefined {
+export function localProgram(command: string, cwd: string): string | undefined {
   try {
     return resolveProgramPath(command, { cwd });
   } catch {

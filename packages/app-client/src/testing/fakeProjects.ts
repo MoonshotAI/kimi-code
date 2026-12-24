@@ -12,6 +12,7 @@ import {
   type AppWorktreeLossCheck,
   type KimiWebApi,
 } from '@moonshot-ai/app-core/api';
+import { projectThreadCountsOf } from '../lib/projectThreads';
 import {
   emptyProjectFixture,
   fakeSha256,
@@ -20,7 +21,6 @@ import {
   projectFixtures,
   projectRoleFixture,
   projectSummaryOf,
-  projectThreadCountsOf,
   projectThreadFixture,
   projectUsageOf,
   type FixtureFolderNode,
