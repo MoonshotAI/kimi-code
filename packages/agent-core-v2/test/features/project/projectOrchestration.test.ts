@@ -361,7 +361,8 @@ describe('Project Beta Stage 2: Threads, Messaging & Interaction Bridge', () => 
   });
 
   it('creates independent Thread workers with model/thinking validation and custom project roles', async () => {
-    await store.writeRole(projectId, 'sec-auditor', {
+    await store.writeRole(projectId, undefined, {
+      name: 'sec-auditor',
       description: 'Security auditor',
       model: 'kimi-k2.5',
       thinking: 'high',
