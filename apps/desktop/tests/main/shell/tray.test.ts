@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import type { MenuItemConstructorOptions } from 'electron';
@@ -69,6 +70,12 @@ describe('trayIconPath', () => {
     expect(
       trayIconPath({ platform: 'linux', isPackaged: false, resourcesPath: '/res', appPath: '/repo' }),
     ).toBe(join('/repo', 'build', 'tray.png'));
+  });
+
+  it.each(['', '@2x'])('does not ship the macOS template image as the Linux icon (%s)', (scale) => {
+    const read = (name: string) => readFileSync(new URL(`../../../build/${name}${scale}.png`, import.meta.url));
+
+    expect(read('tray').equals(read('trayTemplate'))).toBe(false);
   });
 
   it('resolves under resourcesPath (extraResources) when packaged', () => {
