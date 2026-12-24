@@ -156,6 +156,9 @@ it('sorts the way you choose and remembers it', async () => {
   };
   await choose('waiting');
   expect(ids()).toEqual(['billing', 'site', 'atlas', 'design']);
+  projectsStore().$patch({ projects: four().map((item) => (item.id === 'design' ? { ...item, recentFinishes: [{ threadId: 't', at: new Date(Date.now() + MINUTE).toISOString() }] } : item)) });
+  await nextTick();
+  expect(ids()).toEqual(['billing', 'design', 'site', 'atlas']);
   await choose('name');
   expect(ids()).toEqual(['atlas', 'billing', 'design', 'site']);
   await choose('created');

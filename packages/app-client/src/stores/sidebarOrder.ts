@@ -3,7 +3,6 @@ import { defineStore } from 'pinia';
 import type { AppProjectSummary } from '@moonshot-ai/app-core/api';
 import { safeGetString, safeSetString } from '@moonshot-ai/app-core/lib';
 import { clientPinia } from './pinia';
-import { projectNewsStore } from './projectNews';
 
 export type ProjectOrder = 'recent' | 'waiting' | 'name' | 'created' | 'manual';
 export type ProjectPageOrder = Exclude<ProjectOrder, 'manual'>;
@@ -19,16 +18,13 @@ export function sortProjects(
   list: readonly AppProjectSummary[],
   order: ProjectOrder,
   manualIds: readonly string[] = [],
+  hasNews: (project: AppProjectSummary) => boolean = (project) => (project.threadCounts?.waitingOnYou ?? 0) > 0,
 ): AppProjectSummary[] {
   const byRecent = (a: AppProjectSummary, b: AppProjectSummary): number => newestFirst(activityOf(a), activityOf(b));
   if (order === 'name') return list.toSorted((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
   if (order === 'created') return list.toSorted((a, b) => newestFirst(a.createdAt, b.createdAt));
   if (order === 'waiting') {
-    const news = projectNewsStore();
-    const fresh = new Set(list.filter((project) => {
-      const { waiting, finished } = news.projectNews(project);
-      return waiting + finished > 0;
-    }));
+    const fresh = new Set(list.filter(hasNews));
     return list.toSorted((a, b) => Number(fresh.has(b)) - Number(fresh.has(a)) || byRecent(a, b));
   }
   if (order === 'manual') {

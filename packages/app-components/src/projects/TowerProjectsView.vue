@@ -67,7 +67,7 @@ const shown = computed(() => {
   if (archive.value) {
     return matching(archived.value).toSorted((a, b) => (b.archivedAt ?? '').localeCompare(a.archivedAt ?? ''));
   }
-  return sortProjects(matching(current.value), orders.pageOrder, []);
+  return sortProjects(matching(current.value), orders.pageOrder, [], hasNews);
 });
 const cards = computed(() => shown.value.map((project) => ({ project, ...news.projectNews(project) })));
 const archivedMatches = computed(() => (archive.value ? 0 : matching(archived.value).length));
@@ -78,6 +78,11 @@ function matching(list: AppProjectSummary[]): AppProjectSummary[] {
   return list.filter((project) =>
     [project.name, project.description, basename(nativePath(project.workspacePath ?? ''))]
       .some((text) => text.toLowerCase().includes(needle.value)));
+}
+
+function hasNews(project: AppProjectSummary): boolean {
+  const { waiting, finished } = news.projectNews(project);
+  return waiting + finished > 0;
 }
 
 async function load(): Promise<void> {
