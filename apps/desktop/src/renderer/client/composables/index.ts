@@ -93,6 +93,8 @@ export { useSendDrafts } from './useSendDrafts';
 export { useSendGates } from './useSendGates';
 export { usePromptSubmission } from './usePromptSubmission';
 export { useComposerCommands } from './useComposerCommands';
+export { useMainComposerEvents } from './useMainComposerEvents';
+export { useMessageEdit } from './useMessageEdit';
 export * from './useQueuedPrompts';
 export * from './useCompactionStatus';
 export * from './useConversationViews';
