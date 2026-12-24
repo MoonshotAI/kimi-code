@@ -249,7 +249,7 @@ describe('telling messages from steps at a glance', () => {
     const { host } = chat(chatTurns());
     const report = row(host, 'r1');
     const role = roleOf('search');
-    expect(report.className).toContain('is-box');
+    expect(report.className).toContain('is-box has-body');
     expect(report.querySelector('.pm-arrow')).toBeNull();
     expect(icon(report).getAttribute('role')).toBe('img');
     expect(icon(report).getAttribute('aria-label')).toBe(role.name);
@@ -292,6 +292,7 @@ describe('telling messages from steps at a glance', () => {
   it('gives many reports in a row one box, with the icon of each inside', async () => {
     const { host } = chat([...manyReports(), ...manyReports().slice(0, 4)]);
     expect(host.querySelectorAll('.is-box')).toHaveLength(1);
+    expect(host.querySelector('.is-box.has-body')).toBeNull();
     host.querySelector<HTMLElement>('.pm-toggle')!.click();
     await nextTick();
     expect(host.querySelectorAll('.pm-sub .peer-icon[data-peer="role"]')).toHaveLength(10);

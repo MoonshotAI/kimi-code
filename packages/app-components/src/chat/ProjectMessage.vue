@@ -106,7 +106,7 @@ function openPeer(): void {
   <div
     v-else
     class="pm"
-    :class="{ 'is-box': isBox, 'is-open': open, 'is-report': isText && message.report, 'is-marked': highlight && !(open && recipientIds.length > 0) }"
+    :class="{ 'is-box': isBox, 'has-body': isText || open, 'is-open': open, 'is-report': isText && message.report, 'is-marked': highlight && !(open && recipientIds.length > 0) }"
     :data-message-id="message.id" :data-block-key="`message:${message.id}`"
     :data-side="side"
   >
@@ -183,6 +183,7 @@ function openPeer(): void {
 .pm.is-marked, .pm-sub.is-marked { background: var(--color-accent-soft); }
 .pm-dir { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .pm-head { display: flex; align-items: center; gap: var(--space-2); min-width: 0; cursor: pointer; }
+.pm.is-box.has-body { padding-bottom: 12px; }
 .is-box > .pm-head { min-height: 40px; }
 .pm-head.is-still { cursor: default; }
 .pm-arrow { flex: none; display: flex; justify-content: center; width: 20px; color: var(--color-text-muted); }
@@ -207,14 +208,14 @@ button.pm-name:hover, .pm-label:not(:disabled):hover { text-decoration: underlin
 .is-open > .pm-head > .pm-toggle { transform: rotate(90deg); }
 .pm-body, .pm .pm-more { margin-left: var(--pm-indent); }
 .pm-body { min-width: 0; padding-bottom: 2px; overflow-wrap: anywhere; }
-.is-box > .pm-body { padding-bottom: 12px; }
+.is-box > .pm-body { padding-bottom: 0; }
 .pm-body :deep(.md .node-slot.node-slot) { padding-top: 8px; }
 .pm-body :deep(.md .node-slot.node-slot:first-of-type) { padding-top: 0; }
 .pm-body :deep(p) { line-height: 22px; }
-.is-box > .pm-report-body.is-cut { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; max-height: 66px; margin-bottom: 12px; padding: 0; overflow: hidden; }
+.is-box > .pm-report-body.is-cut { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; max-height: 66px; overflow: hidden; }
 .pm-report-body.is-cut :deep(:is(.md, .markdown-renderer, .node-slot, .node-content, p)) { display: inline; }
 .pm-report-body.is-cut :deep(.node-slot + .node-slot)::before { content: " "; }
-.pm .pm-more { display: block; margin-top: -8px; padding-bottom: 10px; color: var(--color-text-muted); font-size: var(--text-sm); }
+.pm .pm-more { display: block; margin-top: 4px; color: var(--color-text-muted); font-size: var(--text-sm); }
 .pm .pm-more:hover { color: var(--color-text); }
 .pm-sub { padding: 2px 0; }
 .pm-sub.is-marked { margin: 0 -6px; padding: 2px 6px; border-radius: var(--radius-sm); }
