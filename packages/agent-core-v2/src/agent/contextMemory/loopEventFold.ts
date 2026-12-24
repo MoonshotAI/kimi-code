@@ -42,6 +42,7 @@ export type LoopRecordedEvent =
       readonly providerFinishReason?: FinishReason;
       readonly rawFinishReason?: string;
       readonly provider?: string;
+      readonly protocol?: string;
       readonly model?: string;
       readonly requestId?: string;
     }

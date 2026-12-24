@@ -17,6 +17,8 @@
 | `mentioned-file-reaches-the-model` | 用户输入 `@` 从补全里选中工作区里的文件，模型请求里带着这个文件的引用（同名前缀的别的文件不带），模型按收到的路径读文件，读到的是这个文件的内容；重启后下一次请求里这条引用还在、只出现一次 | #5981，迁自旧 Desktop journey `composer-attachments`；#6012 加上按路径打开 | 契约：请求里有被选文件的路径、没有没选的文件，这个路径能打开它。现状：引用的写法各面不同（TUI `@src/beta.ts`，Desktop 和 Web `[beta.ts](src/beta.ts)`，ACP 编辑器发 `resource_link`、agent 转成绝对路径），场景只查路径，不查写法。造景：模型从用户消息里取出以 `src/beta.ts` 结尾的路径去读；回复随意；提及之前先发一条消息，因为 TUI 刚启动时加载完技能和插件命令会关掉已经打开的 `@` 菜单（产品现状，`mention()` 在 TUI 上要求本次启动后发过消息） |
 | `attached-image-reaches-the-model` | 用户用文件选择框附上一张图片，模型请求里带着这张图片本身，重启后下一次请求里还是同一张图片、写法不变 | #5981，迁自旧 Desktop journey `composer-attachments`；守恢复后图片变成别的写法、内容对不上的回归 | 契约：请求里的图片就是附上的那张。现状：Desktop、Web 和 ACP 都先把图片存进会话媒体，再按发送通道适配：上传通道把图片传到模型服务的文件接口，请求里引用上传的文件（`ms://` 加文件 ID；ACP 图片块不带文件名，统一命名为 `image.png`），内嵌通道带 `data:` 图片；场景按文件名或上传内容认出 `dot.png`。TUI 排除：终端里没有文件选择框。造景：图片是 1×1 的 PNG，回复随意；假模型声明支持图片输入（`image_in`），不声明时产品按设计把图片换成路径说明，那条由引擎的单元测试覆盖 |
 | `removed-attachment-is-not-sent` | 用户先附上红、蓝两张图片，发送前把红图从输入框上方的媒体条里删掉，模型请求里只有蓝图；重启后再发一条，历史里也只有蓝图 | #6091，接住旧 Desktop journey `composer-attachments` 里「发送前移除的图片不发」那一段 | 契约：删掉的附件不能进请求，重启后的历史也不能带上它。现状：删除按钮的名字是 `Remove Image 1` 这样的序号写法，只在鼠标停在缩略图上时能点；图片写法和 `attached-image-reaches-the-model` 一样两种都认（`data:` 或上传后的 `ms://`），按内容或上传的文件名认出是哪张。造景：两张 1×1 的 PNG，回复随意；假模型声明 `image_in`。TUI 和 ACP 排除：TUI 粘贴的图片是输入文字里的占位，ACP 由编辑器自己拼提示，都没有可删的附件列表 |
+| `attached-image-comes-back-when-the-message-is-undone` | 撤销带图片的消息，图片和文字一起回到输入框；不改直接再发，模型仍收到这张图 | #6847，图片丢了没有测试发现 | 契约：撤销不丢附件。造景：1×1 的 PNG，假模型声明 `image_in`；图片写法 `data:` 或 `ms://` 都认 |
+| `sent-attachment-opens-again` | 点已发出消息里的文件附件，打开的就是那个文件；重启后再点也一样 | #6847，点了没反应没有测试发现 | 契约。只在 Web 上跑：附件在新标签页打开，驱动读得到内容 |
 | `attached-file-is-the-one-the-model-opens` | 附上的文本文件，模型按消息里给的位置读到的就是它的内容；重启后对话里还有这条消息，之后的请求里还带着同一个位置 | #6012 | 契约：附件的位置随消息进了请求，重启不丢。造景：模型从 `Attached file … — open it with the Read tool`（Desktop、Web）或 `<resource uri="file://…">`（ACP）里取位置去读。TUI 排除：终端里没有文件选择框 |
 | `pasted-image-reaches-the-model` | TUI 里用 Ctrl+V 从剪贴板粘贴图片，模型声明能看图时图片进了请求；重启后再发一条，历史里的这张图还在 | #6012 | 契约：请求里的图片部分。造景：假模型声明 `image_in`；剪贴板是驱动放在 `PATH` 里的替身命令；Windows 上 TUI 只读原生剪贴板，不跑 |
 | `agent-reads-an-image-with-read` | 新会话里没有单独的 `ReadMediaFile`，模型用 `Read` 读工作区里的图片，图片本身进了下一次请求，界面上的 `Read` 卡片完成 | #5801 转正 | 契约：新会话的工具列表里没有 `ReadMediaFile`，`Read` 的工具结果里带着图片本身。现状：图片写法和 `attached-image-reaches-the-model` 一样两种都认（`data:` 或上传后的 `ms://`）。造景：1×1 的 PNG，假模型声明 `image_in`。ACP 排除：编辑器的 `fs/read_text_file` 只能读文本，`Read` 读图片和原来的 `ReadMediaFile` 一样直接读本地文件系统，而 ACP 驱动的 `expectTool` 目前要求每个 `Read` 都有 `fs/read_text_file` 记录 |
@@ -35,7 +37,7 @@
 - TUI 补全菜单的排序、同名文件显示完整路径、带空格的路径加引号、没有 `fd` 时的文件系统回退：`apps/kimi-code/test/tui/components/editor/file-mention-provider.test.ts`。
 - Desktop 和 Web 的提及标签怎么写进消息：`apps/desktop/tests/renderer/editor/model/mention-matrix.test.ts`。
 - ACP 的 `resource_link` 和内嵌资源怎么变成模型看到的文字：`packages/acp-server/test/convert.test.ts`。
-- 粘贴一大段文字后折叠成占位、发送时展开：没有场景。Desktop 和 Web 的折叠只在浏览器的粘贴事件里发生，驱动只按键和点击，造不出这个事件；两边的折叠和展开由 `apps/desktop/tests/renderer/editor/runtime/pasted-text-paste.test.ts` 和 `apps/kimi-code/test/tui/components/editor/custom-editor.test.ts` 覆盖。
+- 粘贴一大段文字后折叠成占位、发送时展开：TUI 见 `composer/folded-paste-reaches-the-model-in-full`。Desktop 和 Web 的折叠只在浏览器的粘贴事件里发生，本机驱动只按键和点击，造不出这个事件；`conversation/edited-paste-replaces-the-original-text` 在 GitHub 托管的机器上用系统剪贴板覆盖，折叠和展开的变体见 `apps/desktop/tests/renderer/editor/runtime/pasted-text-paste.test.ts`。
 - 模型没声明能看图时图片怎么处理：没有场景。现状是 TUI、Desktop、Web 的图片被引擎换成「不支持图片」的文字，ACP 的图片照样发给模型，两边不一致，等产品给出结论再定契约。
 
 ## 红了先看

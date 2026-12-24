@@ -1,4 +1,4 @@
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import {
@@ -138,6 +138,20 @@ test('kimi -p exits with an error and no resume hint when the provider rejects a
   expect(cli.stderrTail()).toMatch(/^error: .*invalid test credentials/m);
   expect(cli.stderrTail()).not.toContain('To resume this session:');
   expect(model.requests('main')).toHaveLength(1);
+});
+
+test('kimi -p leaves a goal that cannot go on with the exit code for paused and logs the reason', { timeout: 90_000 }, async ({ model, testHome }) => {
+  model.script(httpError(401, { message: 'invalid test credentials' }));
+  await model.listen();
+  await writeKimiConfig(testHome.dataDir, fakeModelConfig(model));
+
+  const cli = startPrint(testHome, ['-p', '/goal Ship the feature']);
+  const exit = await exitOf(cli);
+
+  expect(exit.code, cli.stderrTail()).toBe(6);
+  const logFile = join(testHome.dataDir, 'logs', 'kimi-code.log');
+  expect(cli.stderrTail()).toContain(`See log: ${logFile}`);
+  expect(await readFile(logFile, 'utf8')).toMatch(/startup failed .*operation="run prompt"[\s\S]*invalid test credentials/);
 });
 
 test('kimi -p --stdin passes piped input verbatim to the model', { timeout: 90_000 }, async ({ model, testHome }) => {

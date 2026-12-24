@@ -46,8 +46,6 @@
     "agent-core-v2 test/_base/utils/proxy.test.ts": 2400,
     "agent-core-v2 test/agent/contextMemory/context.test.ts": 3200,
     "agent-core-v2 test/agent/llmRequester/llmRequester.test.ts": 5100,
-    "agent-core-v2 test/agent/loop/coreLoopService.test.ts": 10400,
-    "agent-core-v2 test/agent/loop/loop.test.ts": 14700,
     "agent-core-v2 test/features/mcp/agent/mcp.test.ts": 2800,
     "agent-core-v2 test/features/mcp/agent/output.test.ts": 8300,
     "agent-core-v2 test/agent/media/image-compress.test.ts": 24600,
