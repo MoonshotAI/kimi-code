@@ -1,7 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  EFFORT_SWITCH_CONFIG_NAME,
+  needsEffortSwitchConfigRefresh,
+  peekEffortSwitchConfig,
+  resetEffortSwitchConfigCache,
+} from '#/utils/effort-switch-config';
+import {
   matchModelSwitchRule,
+  MODEL_SWITCH_CONFIRM_CONFIG_NAME,
   needsModelSwitchConfirmConfigRefresh,
   peekModelSwitchConfirmConfig,
   refreshModelSwitchConfirmConfig,
@@ -11,6 +18,12 @@ import {
   type ModelSwitchConfirmConfig,
   type ModelSwitchRule,
 } from '#/utils/model-switch-confirm-config';
+import { refreshClientConfigs } from '#/utils/switch-confirm-configs';
+
+const EFFORT_CLOUD_CONFIG = {
+  descriptions: { enable: false, items: {} },
+  confirm: { enable: true, rules: [{ session_type: 'old', from: 'low', to: 'high' }] },
+};
 
 const CLOUD_CONFIG = {
   enable: true,
@@ -31,6 +44,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 
 afterEach(() => {
   resetModelSwitchConfirmConfigCache();
+  resetEffortSwitchConfigCache();
 });
 
 describe('refreshModelSwitchConfirmConfig', () => {
@@ -217,6 +231,51 @@ describe('refreshModelSwitchConfirmConfig', () => {
     });
     await refreshModelSwitchConfirmConfig({ fetchImpl: failing as typeof fetch });
     expect(needsModelSwitchConfirmConfigRefresh()).toBe(false);
+  });
+
+  it('still needs a refresh after the caller aborts the request', async () => {
+    const controller = new AbortController();
+    const fetchImpl = vi.fn(async () => {
+      controller.abort();
+      return jsonResponse(ENVELOPE);
+    });
+
+    await refreshModelSwitchConfirmConfig({
+      signal: controller.signal,
+      fetchImpl: fetchImpl as typeof fetch,
+    });
+
+    expect(peekModelSwitchConfirmConfig()).toBeUndefined();
+    expect(needsModelSwitchConfirmConfigRefresh()).toBe(true);
+  });
+
+  it('keeps a sibling config from the same batch when one config is refreshed with a new token', async () => {
+    const resolvers: ((response: Response) => void)[] = [];
+    const fetchImpl = vi.fn(
+      () => new Promise<Response>((resolve) => { resolvers.push(resolve); }),
+    );
+
+    const batch = refreshClientConfigs([MODEL_SWITCH_CONFIRM_CONFIG_NAME, EFFORT_SWITCH_CONFIG_NAME], {
+      accessToken: 'old-token',
+      fetchImpl: fetchImpl as typeof fetch,
+    });
+    const single = refreshModelSwitchConfirmConfig({
+      accessToken: 'new-token',
+      fetchImpl: fetchImpl as typeof fetch,
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+
+    resolvers[1]!(jsonResponse(ENVELOPE));
+    await single;
+    resolvers[0]!(jsonResponse({
+      model_switch_confirm: { enable: false, rules: [] },
+      effort_switch_confirm: EFFORT_CLOUD_CONFIG,
+    }));
+    await batch;
+
+    expect(peekModelSwitchConfirmConfig()).toEqual(CLOUD_CONFIG);
+    expect(peekEffortSwitchConfig()).toEqual(EFFORT_CLOUD_CONFIG);
+    expect(needsEffortSwitchConfigRefresh()).toBe(false);
   });
 
   it('separates auth contexts and prevents an older request from replacing newer rules', async () => {

@@ -34,6 +34,7 @@ export interface ClientConfigQuery<S extends z.ZodType = z.ZodType> {
   readonly name: string;
   readonly schema: S;
   readonly cache?: ClientConfigCachePolicy;
+  readonly refresh?: boolean;
 }
 
 export type ClientConfigValues<Q extends readonly ClientConfigQuery[]> = {
@@ -50,9 +51,19 @@ export type ClientConfigRequestResult =
   | { readonly ok: true; readonly configs: Readonly<Record<string, unknown>> }
   | { readonly ok: false; readonly kind: ClientConfigRequestFailure };
 
+export type ClientConfigFetchResult<Q extends readonly ClientConfigQuery[]> =
+  | { readonly ok: true; readonly values: ClientConfigValues<Q> }
+  | { readonly ok: false; readonly kind: ClientConfigRequestFailure };
+
 interface CacheEntry {
   readonly fetchedAt: number;
   readonly data: unknown;
+}
+
+interface InFlightEntry {
+  readonly accessToken: string | undefined;
+  readonly fetchImpl: typeof fetch | undefined;
+  readonly promise: Promise<unknown>;
 }
 
 const cacheFileEnvelopeSchema = z.object({
@@ -113,8 +124,32 @@ export async function requestClientConfigs(
   return { ok: true, configs: { [names[0]!]: envelope['config'] } };
 }
 
+export async function fetchClientConfigs<const Q extends readonly ClientConfigQuery[]>(
+  baseUrl: string,
+  queries: Q,
+  options: Pick<
+    ClientConfigFetchOptions,
+    'path' | 'accessToken' | 'headers' | 'signal' | 'fetchImpl' | 'timeoutMs'
+  > = {},
+): Promise<ClientConfigFetchResult<Q>> {
+  const response = await requestClientConfigs(
+    baseUrl,
+    queries.map((query) => query.name),
+    options,
+  );
+  if (!response.ok) return response;
+  const values = queries.map((query) => {
+    const raw = response.configs[query.name];
+    if (raw === undefined) return undefined;
+    const parsed = query.schema.safeParse(raw);
+    return parsed.success ? parsed.data : undefined;
+  });
+  return { ok: true, values: values as ClientConfigValues<Q> };
+}
+
 export class ClientConfigClient {
   private readonly cache = new Map<string, CacheEntry>();
+  private readonly inFlight = new Map<string, InFlightEntry>();
 
   constructor(private readonly environment: ClientConfigEnvironment) {}
 
@@ -138,15 +173,33 @@ export class ClientConfigClient {
     const now = options.now ?? Date.now();
     const region = this.region();
     const results: unknown[] = Array.from({ length: queries.length });
-    const misses: number[] = [];
+    const pending: Promise<unknown>[] = [];
+    const toFetch: number[] = [];
 
     for (const [index, query] of queries.entries()) {
       const policy = query.cache ?? 'disk';
       if (policy === 'none') {
-        misses.push(index);
+        toFetch.push(index);
         continue;
       }
       const key = this.cacheKeyFor(region, query.name, options.path);
+      const flight = this.inFlight.get(key);
+      if (
+        flight !== undefined &&
+        flight.accessToken === options.accessToken &&
+        flight.fetchImpl === options.fetchImpl
+      ) {
+        pending.push(
+          flight.promise.then((value) => {
+            results[index] = value;
+          }),
+        );
+        continue;
+      }
+      if (query.refresh === true) {
+        toFetch.push(index);
+        continue;
+      }
       const hit = this.cache.get(key);
       if (hit !== undefined && now - hit.fetchedAt < CONFIG_CACHE_TTL_MS) {
         results[index] = hit.data;
@@ -159,36 +212,68 @@ export class ClientConfigClient {
         results[index] = diskHit.data;
         continue;
       }
-      misses.push(index);
+      toFetch.push(index);
     }
 
-    if (misses.length === 0) return results as ClientConfigValues<Q>;
-
-    const response = await requestClientConfigs(
-      this.baseUrl(region),
-      misses.map((index) => queries[index]!.name),
-      options,
-    );
-    if (!response.ok || options.signal?.aborted === true) return results as ClientConfigValues<Q>;
-
-    for (const index of misses) {
-      const query = queries[index]!;
-      const raw = response.configs[query.name];
-      if (raw === undefined) continue;
-      const parsed = query.schema.safeParse(raw);
-      if (!parsed.success) continue;
-      results[index] = parsed.data;
-      const policy = query.cache ?? 'disk';
-      if (policy === 'none') continue;
-      this.cache.set(this.cacheKeyFor(region, query.name, options.path), {
-        fetchedAt: now,
-        data: parsed.data,
+    if (toFetch.length > 0) {
+      const flights: (InFlightEntry | undefined)[] = toFetch.map(() => undefined);
+      const values = fetchClientConfigs(
+        this.baseUrl(region),
+        toFetch.map((index) => queries[index]!),
+        options,
+      ).then(async (response) => {
+        if (!response.ok || options.signal?.aborted === true) {
+          return toFetch.map(() => undefined);
+        }
+        return Promise.all(
+          toFetch.map(async (index, position) => {
+            const query = queries[index]!;
+            const policy = query.cache ?? 'disk';
+            const value: unknown = response.values[position];
+            const key = this.cacheKeyFor(region, query.name, options.path);
+            if (
+              policy === 'none' ||
+              value === undefined ||
+              this.inFlight.get(key) !== flights[position]
+            ) {
+              return value;
+            }
+            this.cache.set(key, { fetchedAt: now, data: value });
+            if (policy === 'disk') {
+              const file = this.cacheFileFor(region, query.name, options);
+              if (file !== undefined) await writeDiskCache(file, value, now);
+            }
+            return value;
+          }),
+        );
       });
-      if (policy === 'disk') {
-        const file = this.cacheFileFor(region, query.name, options);
-        if (file !== undefined) await writeDiskCache(file, parsed.data, now);
+      for (const [position, index] of toFetch.entries()) {
+        const query = queries[index]!;
+        const promise = values.then((resolved) => {
+          results[index] = resolved[position];
+        });
+        if ((query.cache ?? 'disk') === 'none') {
+          pending.push(promise);
+          continue;
+        }
+        const key = this.cacheKeyFor(region, query.name, options.path);
+        if (query.refresh === true) this.cache.delete(key);
+        const entry: InFlightEntry = {
+          accessToken: options.accessToken,
+          fetchImpl: options.fetchImpl,
+          promise: values.then((resolved) => resolved[position]),
+        };
+        flights[position] = entry;
+        this.inFlight.set(key, entry);
+        pending.push(
+          promise.finally(() => {
+            if (this.inFlight.get(key) === entry) this.inFlight.delete(key);
+          }),
+        );
       }
     }
+
+    await Promise.all(pending);
     return results as ClientConfigValues<Q>;
   }
 
@@ -216,8 +301,11 @@ export class ClientConfigClient {
   reset(name?: string, path?: string): void {
     if (name === undefined) {
       this.cache.clear();
+      this.inFlight.clear();
     } else {
-      this.cache.delete(this.cacheKeyFor(this.region(), name, path));
+      const key = this.cacheKeyFor(this.region(), name, path);
+      this.cache.delete(key);
+      this.inFlight.delete(key);
     }
   }
 

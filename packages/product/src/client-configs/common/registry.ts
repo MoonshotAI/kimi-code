@@ -1,9 +1,3 @@
-import type {
-  ClientConfigCachePolicy,
-  ClientConfigClient,
-  ClientConfigFetchOptions,
-  ClientConfigQuery,
-} from '@moonshot-ai/kimi-code-account';
 import { z } from 'zod';
 
 import { CLIENT_UPGRADE_POLICY_CONFIG_NAME, clientUpgradePolicySchema } from './upgrade-policy';
@@ -77,7 +71,7 @@ const switchRuleSchema = z.object({
   warning: localizedStringSchema.optional(),
 });
 
-function parseSwitchConfirm(raw: unknown): ModelSwitchConfirmConfig {
+export function parseModelSwitchConfirmConfig(raw: unknown): ModelSwitchConfirmConfig {
   if (typeof raw !== 'object' || raw === null) return DEFAULT_MODEL_SWITCH_CONFIRM_CONFIG;
   const record = raw as Record<string, unknown>;
   const enable = z.boolean().safeParse(record['enable']);
@@ -89,6 +83,25 @@ function parseSwitchConfirm(raw: unknown): ModelSwitchConfirmConfig {
     }
   }
   return { enable: enable.success ? enable.data : false, rules };
+}
+
+export function matchModelSwitchRule(
+  config: ModelSwitchConfirmConfig | undefined,
+  fromModelId: string,
+  toModelId: string,
+  sessionType: Exclude<ModelSwitchSessionType, 'all'>,
+  modelId?: string,
+): ModelSwitchRule | undefined {
+  if (config?.enable !== true) return undefined;
+  const hit = (ids: string | string[], id: string): boolean =>
+    ids === '*' || (typeof ids === 'string' ? ids === id : ids.includes(id));
+  return config.rules.find(
+    (rule) =>
+      (rule.session_type === 'all' || rule.session_type === sessionType) &&
+      (rule.model_id === undefined || (modelId !== undefined && hit(rule.model_id, modelId))) &&
+      hit(rule.from, fromModelId) &&
+      hit(rule.to, toModelId),
+  );
 }
 
 function parseEffortDescriptions(raw: unknown): EffortSwitchConfig['descriptions'] {
@@ -108,16 +121,20 @@ function parseEffortDescriptions(raw: unknown): EffortSwitchConfig['descriptions
 
 export const modelSwitchConfirmConfigSchema = z
   .unknown()
-  .transform((raw): ModelSwitchConfirmConfig => parseSwitchConfirm(raw));
+  .transform((raw): ModelSwitchConfirmConfig => parseModelSwitchConfirmConfig(raw));
 
-export const effortSwitchConfigSchema = z.unknown().transform((raw): EffortSwitchConfig => {
+export function parseEffortSwitchConfig(raw: unknown): EffortSwitchConfig {
   if (typeof raw !== 'object' || raw === null) return DEFAULT_EFFORT_SWITCH_CONFIG;
   const record = raw as Record<string, unknown>;
   return {
     descriptions: parseEffortDescriptions(record['descriptions']),
-    confirm: parseSwitchConfirm(record['confirm']),
+    confirm: parseModelSwitchConfirmConfig(record['confirm']),
   };
-});
+}
+
+export const effortSwitchConfigSchema = z
+  .unknown()
+  .transform((raw): EffortSwitchConfig => parseEffortSwitchConfig(raw));
 
 const recommendedEffortEntrySchema = z.object({
   version: z.number().int().min(0),
@@ -149,12 +166,20 @@ export const cacheHintConfigSchema = z.object({
 export type CacheHintConfig = z.infer<typeof cacheHintConfigSchema>;
 
 export const CLIENT_CONFIG_REGISTRY = {
-  [MODEL_SWITCH_CONFIRM_CONFIG_NAME]: { schema: modelSwitchConfirmConfigSchema, cache: 'memory' },
-  [EFFORT_SWITCH_CONFIG_NAME]: { schema: effortSwitchConfigSchema, cache: 'memory' },
+  [MODEL_SWITCH_CONFIRM_CONFIG_NAME]: {
+    schema: modelSwitchConfirmConfigSchema,
+    cache: 'memory',
+    refresh: true,
+  },
+  [EFFORT_SWITCH_CONFIG_NAME]: {
+    schema: effortSwitchConfigSchema,
+    cache: 'memory',
+    refresh: true,
+  },
   [RECOMMENDED_EFFORT_CONFIG_NAME]: { schema: recommendedEffortConfigSchema, cache: 'disk' },
   [ESTIMATED_CACHE_DURATION_CONFIG_NAME]: { schema: cacheHintConfigSchema, cache: 'disk' },
   [CLIENT_UPGRADE_POLICY_CONFIG_NAME]: { schema: clientUpgradePolicySchema, cache: 'none' },
-} as const satisfies Record<string, Omit<ClientConfigQuery, 'name'>>;
+} as const;
 
 export type RegisteredClientConfigName = keyof typeof CLIENT_CONFIG_REGISTRY;
 
@@ -164,49 +189,4 @@ export type RegisteredClientConfigValue<K extends RegisteredClientConfigName> = 
 
 export function isRegisteredClientConfig(name: string): name is RegisteredClientConfigName {
   return Object.hasOwn(CLIENT_CONFIG_REGISTRY, name);
-}
-
-export interface ClientConfigReadOptions extends ClientConfigFetchOptions {
-  readonly cache?: ClientConfigCachePolicy;
-}
-
-function queryFor(name: RegisteredClientConfigName, cache?: ClientConfigCachePolicy): ClientConfigQuery {
-  const definition: Omit<ClientConfigQuery, 'name'> = CLIENT_CONFIG_REGISTRY[name];
-  return { name, ...definition, ...(cache === undefined ? {} : { cache }) };
-}
-
-export async function getClientConfig<K extends RegisteredClientConfigName>(
-  client: ClientConfigClient,
-  name: K,
-  options: ClientConfigReadOptions = {},
-): Promise<RegisteredClientConfigValue<K> | undefined> {
-  const { cache, ...fetchOptions } = options;
-  const [value] = await client.getMany([queryFor(name, cache)], fetchOptions);
-  return value as RegisteredClientConfigValue<K> | undefined;
-}
-
-export async function getClientConfigs<K extends RegisteredClientConfigName>(
-  client: ClientConfigClient,
-  names: readonly K[],
-  options: ClientConfigReadOptions = {},
-): Promise<{ [P in K]: RegisteredClientConfigValue<P> | undefined }> {
-  const { cache, ...fetchOptions } = options;
-  const unique = [...new Set(names)];
-  const values = await client.getMany(
-    unique.map((name) => queryFor(name, cache)),
-    fetchOptions,
-  );
-  return Object.fromEntries(unique.map((name, index) => [name, values[index]])) as {
-    [P in K]: RegisteredClientConfigValue<P> | undefined;
-  };
-}
-
-export function peekClientConfig<K extends RegisteredClientConfigName>(
-  client: ClientConfigClient,
-  name: K,
-  now?: number,
-): RegisteredClientConfigValue<K> | undefined {
-  return client.peek(name, CLIENT_CONFIG_REGISTRY[name].schema, now) as
-    | RegisteredClientConfigValue<K>
-    | undefined;
 }

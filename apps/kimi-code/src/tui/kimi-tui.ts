@@ -55,6 +55,7 @@ import { appendInputHistory, inputHistoryEntryEquals, loadInputHistory, type Inp
 import { openUrl } from '#/utils/open-url';
 import { getInputHistoryFile } from '#/utils/paths';
 import { applyRecommendedEffort } from '#/utils/recommended-effort';
+import { getRecommendedEffortConfig } from '#/utils/recommended-effort-config';
 import {
   refreshClientConfigs,
   STARTUP_CLIENT_CONFIG_NAMES,
@@ -1035,6 +1036,7 @@ export class KimiTUI {
     void this.loadPersistedInputHistory();
     setEditorSlot(this.state, this.state.editor);
     this.state.ui.setFocus(this.state.editor);
+    this.applyRecommendedEffortInBackground();
     this.prefetchClientConfigsInBackground();
     return shouldReplayHistory;
   }
@@ -1092,19 +1094,27 @@ export class KimiTUI {
       .catch(() => {});
   }
 
+  private applyRecommendedEffortInBackground(): void {
+    void this.backgroundRefreshPromise?.then(async () => {
+      await applyRecommendedEffort({
+        fetchConfig: async () =>
+          getRecommendedEffortConfig({
+            accessToken: await this.harness.auth.getCachedAccessToken(),
+          }),
+        getConfig: () => this.harness.getConfig(),
+        setConfig: (patch) => this.harness.setConfig(patch),
+        track: (event, properties) => {
+          this.track(event, properties);
+        },
+      });
+    });
+  }
+
   private prefetchClientConfigsInBackground(): void {
     void (async () => {
       try {
-        const accessToken = await this.harness.auth.getCachedAccessToken();
-        const configs = await refreshClientConfigs(STARTUP_CLIENT_CONFIG_NAMES, { accessToken });
-        await this.backgroundRefreshPromise;
-        await applyRecommendedEffort({
-          fetchConfig: async () => configs.recommended_effort,
-          getConfig: () => this.harness.getConfig(),
-          setConfig: (patch) => this.harness.setConfig(patch),
-          track: (event, properties) => {
-            this.track(event, properties);
-          },
+        await refreshClientConfigs(STARTUP_CLIENT_CONFIG_NAMES, {
+          accessToken: await this.harness.auth.getCachedAccessToken(),
         });
       } catch {}
     })();
