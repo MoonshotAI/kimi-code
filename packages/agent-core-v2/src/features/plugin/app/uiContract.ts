@@ -21,6 +21,8 @@ export const PLUGIN_PERMISSION_SCOPES = [
   'session:write',
   'session:interactions',
   'workspace:read',
+  'workspace:files',
+  'workspace:git',
   'workspace:sessions',
   'workspace:all',
   'tools:register',
@@ -445,7 +447,7 @@ export function normalizeLegacyUiPermissions(raw: unknown): PluginUiPermissions 
   }
 
   const scopeCandidates: PluginPermissionScope[] = [];
-  for (const key of ['scopes', 'kimi'] as const) {
+  for (const key of ['scopes', 'kap', 'kimi'] as const) {
     const arr = obj[key];
     if (!Array.isArray(arr)) continue;
     for (const item of arr) {
@@ -469,7 +471,8 @@ export function normalizeUiPermissions(input?: PluginUiPermissions): PluginUiPer
   if (
     record['openExternal'] !== undefined ||
     record['clipboard'] !== undefined ||
-    record['kimi'] !== undefined
+    record['kimi'] !== undefined ||
+    record['kap'] !== undefined
   ) {
     return normalizeLegacyUiPermissions(input);
   }

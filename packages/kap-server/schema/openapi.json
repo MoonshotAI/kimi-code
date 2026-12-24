@@ -721,6 +721,134 @@
         ],
         "type": "object"
       },
+      "ErrorFsDirectoryNotFound": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              40422
+            ],
+            "type": "number"
+          },
+          "data": {
+            "enum": [
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
+      "ErrorFsGitUnavailable": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              40908
+            ],
+            "type": "number"
+          },
+          "data": {
+            "enum": [
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
+      "ErrorFsIsBinary": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              40907
+            ],
+            "type": "number"
+          },
+          "data": {
+            "enum": [
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
+      "ErrorFsIsDirectory": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              40906
+            ],
+            "type": "number"
+          },
+          "data": {
+            "enum": [
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
       "ErrorFsPathEscapesSession": {
         "additionalProperties": false,
         "properties": {
@@ -7750,6 +7878,8 @@
             "session:write",
             "session:interactions",
             "workspace:read",
+            "workspace:files",
+            "workspace:git",
             "workspace:sessions",
             "workspace:all",
             "tools:register",
@@ -17143,6 +17273,440 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorPluginNotFound"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/{plugin_id}/workspace:git-status": {
+      "post": {
+        "description": "Read structured Git branch, HEAD SHA, and changed file entries inside the authorized workspace or session worktree (requires workspace:git)",
+        "operationId": "pluginWorkspaceGitStatus",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plugin_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "cwd": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "session_id": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "workspace_id": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "ahead": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "behind": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "branch": {
+                              "type": "string"
+                            },
+                            "clean": {
+                              "type": "boolean"
+                            },
+                            "cwd": {
+                              "type": "string"
+                            },
+                            "detached": {
+                              "type": "boolean"
+                            },
+                            "entries": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "index_status": {
+                                    "type": "string"
+                                  },
+                                  "path": {
+                                    "type": "string"
+                                  },
+                                  "renamed_from": {
+                                    "type": "string"
+                                  },
+                                  "staged": {
+                                    "type": "boolean"
+                                  },
+                                  "status": {
+                                    "type": "string"
+                                  },
+                                  "worktree_status": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "path",
+                                  "status",
+                                  "staged"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "head_sha": {
+                              "nullable": true,
+                              "type": "string"
+                            },
+                            "upstream": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "cwd",
+                            "branch",
+                            "head_sha",
+                            "ahead",
+                            "behind",
+                            "detached",
+                            "clean",
+                            "entries"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorHostNotAllowed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorPluginNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorFsDirectoryNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorFsGitUnavailable"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/{plugin_id}/workspace:list-files": {
+      "post": {
+        "description": "List relative file paths inside the authorized workspace or session worktree while skipping .git, node_modules, sensitive files, and denied paths (requires workspace:files)",
+        "operationId": "pluginWorkspaceListFiles",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plugin_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "glob": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "include_hidden": {
+                    "type": "boolean"
+                  },
+                  "max_entries": {
+                    "maximum": 10000,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "session_id": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "sub_path": {
+                    "type": "string"
+                  },
+                  "workspace_id": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "files": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "truncated": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "files",
+                            "truncated"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorHostNotAllowed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorFsPathNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorPluginNotFound"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/{plugin_id}/workspace:read-text": {
+      "post": {
+        "description": "Read a UTF-8 text file inside the authorized workspace or session worktree with realpath boundary and sensitive-file / deny-rule enforcement (requires workspace:files)",
+        "operationId": "pluginWorkspaceReadText",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plugin_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "max_bytes": {
+                    "maximum": 1048576,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "path": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "session_id": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "workspace_id": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "content": {
+                              "type": "string"
+                            },
+                            "path": {
+                              "type": "string"
+                            },
+                            "size_bytes": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "path",
+                            "content",
+                            "size_bytes"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorHostNotAllowed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorFsPathNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorPluginNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorFsIsDirectory"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorFsIsBinary"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorFileTooLarge"
                     }
                   ]
                 }

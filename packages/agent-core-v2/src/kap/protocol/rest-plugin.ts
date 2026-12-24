@@ -13,6 +13,8 @@ const PLUGIN_PERMISSION_SCOPES_WIRE = [
   'session:write',
   'session:interactions',
   'workspace:read',
+  'workspace:files',
+  'workspace:git',
   'workspace:sessions',
   'workspace:all',
   'tools:register',
@@ -603,3 +605,82 @@ export const pluginPackageExportResponseSchema = z.object({
   size_bytes: z.number().int().nonnegative(),
 });
 export type PluginPackageExportResponseWire = z.infer<typeof pluginPackageExportResponseSchema>;
+
+export const pluginWorkspaceGitStatusRequestSchema = z
+  .object({
+    workspace_id: z.string().min(1).optional(),
+    session_id: z.string().min(1).optional(),
+    cwd: z.string().min(1).optional(),
+  })
+  .strict();
+export type PluginWorkspaceGitStatusRequestWire = z.infer<
+  typeof pluginWorkspaceGitStatusRequestSchema
+>;
+
+export const pluginWorkspaceGitEntryWireSchema = z.object({
+  path: z.string(),
+  status: z.string(),
+  staged: z.boolean(),
+  index_status: z.string().optional(),
+  worktree_status: z.string().optional(),
+  renamed_from: z.string().optional(),
+});
+export type PluginWorkspaceGitEntryWire = z.infer<typeof pluginWorkspaceGitEntryWireSchema>;
+
+export const pluginWorkspaceGitStatusResponseSchema = z.object({
+  cwd: z.string(),
+  branch: z.string(),
+  head_sha: z.string().nullable(),
+  ahead: z.number().int().nonnegative(),
+  behind: z.number().int().nonnegative(),
+  detached: z.boolean(),
+  clean: z.boolean(),
+  upstream: z.string().optional(),
+  entries: z.array(pluginWorkspaceGitEntryWireSchema),
+});
+export type PluginWorkspaceGitStatusResponseWire = z.infer<
+  typeof pluginWorkspaceGitStatusResponseSchema
+>;
+
+export const pluginWorkspaceListFilesRequestSchema = z
+  .object({
+    workspace_id: z.string().min(1).optional(),
+    session_id: z.string().min(1).optional(),
+    sub_path: z.string().optional(),
+    glob: z.string().min(1).optional(),
+    max_entries: z.number().int().min(1).max(10_000).optional(),
+    include_hidden: z.boolean().optional(),
+  })
+  .strict();
+export type PluginWorkspaceListFilesRequestWire = z.infer<
+  typeof pluginWorkspaceListFilesRequestSchema
+>;
+
+export const pluginWorkspaceListFilesResponseSchema = z.object({
+  files: z.array(z.string()),
+  truncated: z.boolean(),
+});
+export type PluginWorkspaceListFilesResponseWire = z.infer<
+  typeof pluginWorkspaceListFilesResponseSchema
+>;
+
+export const pluginWorkspaceReadTextRequestSchema = z
+  .object({
+    workspace_id: z.string().min(1).optional(),
+    session_id: z.string().min(1).optional(),
+    path: z.string().min(1),
+    max_bytes: z.number().int().min(1).max(1_048_576).optional(),
+  })
+  .strict();
+export type PluginWorkspaceReadTextRequestWire = z.infer<
+  typeof pluginWorkspaceReadTextRequestSchema
+>;
+
+export const pluginWorkspaceReadTextResponseSchema = z.object({
+  path: z.string(),
+  content: z.string(),
+  size_bytes: z.number().int().nonnegative(),
+});
+export type PluginWorkspaceReadTextResponseWire = z.infer<
+  typeof pluginWorkspaceReadTextResponseSchema
+>;

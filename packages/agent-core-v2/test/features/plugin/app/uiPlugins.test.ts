@@ -101,6 +101,8 @@ describe('extension v1 minimalist flat manifest contract, CSP hardening, fail-cl
       'session:write',
       'session:interactions',
       'workspace:read',
+      'workspace:files',
+      'workspace:git',
       'workspace:sessions',
       'workspace:all',
       'tools:register',

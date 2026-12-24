@@ -96,6 +96,14 @@ const SCOPE_USAGE_RULES: ReadonlyArray<{
     pattern: /\bctx\.workspace\.(?:getCurrent|listSessions)\s*\(/,
   },
   {
+    scope: 'workspace:files',
+    pattern: /\bctx\.workspace\.(?:listFiles|readText)\s*\(/,
+  },
+  {
+    scope: 'workspace:git',
+    pattern: /\bctx\.workspace\.getGitStatus\s*\(/,
+  },
+  {
     scope: 'workspace:sessions',
     pattern:
       /\b(?:ctx\.workspace\.(?:createSession|openSession|activateSession|removeMergedWorktree|removeWorktree|forkSession|archiveSession|restoreSession|deleteSession)|ctx\.session\.fork)\s*\(/,

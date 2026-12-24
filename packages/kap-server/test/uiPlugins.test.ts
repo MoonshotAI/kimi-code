@@ -1650,4 +1650,132 @@ describe('KAP Extension v1 (per-plugin HMAC asset tokens, kimi-ui.css, baked hos
       await relayFixture.close();
     }
   });
+
+  it('serves sandboxed workspace:files and workspace:git routes while blocking unauthorized plugins, symlinks, ../outside, and .env', async () => {
+    await setUiPluginsFlag(true);
+    const { execFile } = await import('node:child_process');
+    const { promisify } = await import('node:util');
+    const execFileAsync = promisify(execFile);
+
+    const outerDir = await mkdtemp(path.join(tmpdir(), 'kimi-kap-plugin-ws-guard-'));
+    const wsDir = path.join(outerDir, 'repo');
+    const outsideDir = path.join(outerDir, 'outside');
+    try {
+      await mkdir(path.join(wsDir, 'src'), { recursive: true });
+      await mkdir(outsideDir, { recursive: true });
+      await execFileAsync('git', ['init', '-b', 'feat/readonly-api'], { cwd: wsDir });
+      await execFileAsync('git', ['config', 'user.email', 'bot@example.com'], { cwd: wsDir });
+      await execFileAsync('git', ['config', 'user.name', 'Bot'], { cwd: wsDir });
+      await writeFile(path.join(wsDir, 'src', 'hello.ts'), 'export const msg = "hi";\n', 'utf8');
+      await writeFile(path.join(wsDir, '.env'), 'API_TOKEN=secret\n', 'utf8');
+      await writeFile(path.join(outsideDir, 'leak.txt'), 'secret outside\n', 'utf8');
+      await symlink(path.join(outsideDir, 'leak.txt'), path.join(wsDir, 'outside-link.txt'));
+      await execFileAsync('git', ['add', 'src/hello.ts'], { cwd: wsDir });
+      await execFileAsync('git', ['commit', '-m', 'add hello'], { cwd: wsDir });
+      await writeFile(path.join(wsDir, 'src', 'hello.ts'), 'export const msg = "updated";\n', 'utf8');
+
+      const addWsRes = await fetch(`${baseUrl}/api/v1/workspaces`, {
+        method: 'POST',
+        headers: authHeaders(server, { 'content-type': 'application/json' }),
+        body: JSON.stringify({ root: wsDir, name: 'Readonly Repo' }),
+      });
+      const addWsBody = (await addWsRes.json()) as Envelope<{ id: string }>;
+      expect(addWsBody.code).toBe(0);
+      const workspaceId = addWsBody.data.id;
+
+      const unauthSrc = await writePluginFixture(fixturesDir, 'todo-board-unauth', {
+        id: 'todo-board',
+        name: 'Todo Board',
+        version: '0.1.0',
+        apiVersion: 1,
+        main: './dist/index.js',
+        permissions: { scopes: ['workspace:read', 'workspace:all'] },
+      });
+      const installUnauth = await fetch(`${baseUrl}/api/v1/plugins`, {
+        method: 'POST',
+        headers: authHeaders(server, { 'content-type': 'application/json' }),
+        body: JSON.stringify({ source: unauthSrc, overwrite: true, grant_permissions: true }),
+      });
+      expect(((await installUnauth.json()) as Envelope<unknown>).code).toBe(0);
+
+      for (const [endpoint, body] of [
+        ['workspace:list-files', { workspace_id: workspaceId }],
+        ['workspace:read-text', { workspace_id: workspaceId, path: 'src/hello.ts' }],
+        ['workspace:git-status', { workspace_id: workspaceId }],
+      ] as const) {
+        const deniedRes = await fetch(`${baseUrl}/api/v1/plugins/todo-board/${endpoint}`, {
+          method: 'POST',
+          headers: authHeaders(server, { 'content-type': 'application/json' }),
+          body: JSON.stringify(body),
+        });
+        const deniedJson = (await deniedRes.json()) as Envelope<unknown>;
+        expect(deniedJson.code).toBe(40301);
+      }
+
+      const explorerSrc = await writePluginFixture(fixturesDir, 'workspace-explorer-src', {
+        id: 'workspace-explorer',
+        name: 'Workspace Explorer',
+        version: '0.1.0',
+        apiVersion: 1,
+        main: './dist/index.js',
+        permissions: { scopes: ['workspace:files', 'workspace:git'] },
+      });
+      const installExplorer = await fetch(`${baseUrl}/api/v1/plugins`, {
+        method: 'POST',
+        headers: authHeaders(server, { 'content-type': 'application/json' }),
+        body: JSON.stringify({ source: explorerSrc, overwrite: true, grant_permissions: true }),
+      });
+      expect(((await installExplorer.json()) as Envelope<unknown>).code).toBe(0);
+
+      const listRes = await fetch(`${baseUrl}/api/v1/plugins/workspace-explorer/workspace:list-files`, {
+        method: 'POST',
+        headers: authHeaders(server, { 'content-type': 'application/json' }),
+        body: JSON.stringify({ workspace_id: workspaceId, include_hidden: true }),
+      });
+      const listJson = (await listRes.json()) as Envelope<{ files: string[]; truncated: boolean }>;
+      expect(listJson.code).toBe(0);
+      expect(listJson.data.files).toEqual(['src/hello.ts']);
+
+      const readRes = await fetch(`${baseUrl}/api/v1/plugins/workspace-explorer/workspace:read-text`, {
+        method: 'POST',
+        headers: authHeaders(server, { 'content-type': 'application/json' }),
+        body: JSON.stringify({ workspace_id: workspaceId, path: 'src/hello.ts' }),
+      });
+      const readJson = (await readRes.json()) as Envelope<{ path: string; content: string }>;
+      expect(readJson.code).toBe(0);
+      expect(readJson.data.content).toBe('export const msg = "updated";\n');
+
+      for (const badPath of ['../outside/leak.txt', 'outside-link.txt', '.env']) {
+        const blockedRes = await fetch(
+          `${baseUrl}/api/v1/plugins/workspace-explorer/workspace:read-text`,
+          {
+            method: 'POST',
+            headers: authHeaders(server, { 'content-type': 'application/json' }),
+            body: JSON.stringify({ workspace_id: workspaceId, path: badPath }),
+          },
+        );
+        const blockedJson = (await blockedRes.json()) as Envelope<unknown>;
+        expect(blockedJson.code).toBe(40301);
+      }
+
+      const gitRes = await fetch(`${baseUrl}/api/v1/plugins/workspace-explorer/workspace:git-status`, {
+        method: 'POST',
+        headers: authHeaders(server, { 'content-type': 'application/json' }),
+        body: JSON.stringify({ workspace_id: workspaceId }),
+      });
+      const gitJson = (await gitRes.json()) as Envelope<{
+        branch: string;
+        head_sha: string | null;
+        entries: Array<{ path: string; status: string; staged: boolean }>;
+      }>;
+      expect(gitJson.code).toBe(0);
+      expect(gitJson.data.branch).toBe('feat/readonly-api');
+      expect(gitJson.data.head_sha).toMatch(/^[0-9a-f]{7,40}$/);
+      expect(gitJson.data.entries).toEqual([
+        expect.objectContaining({ path: 'src/hello.ts', status: 'modified', staged: false }),
+      ]);
+    } finally {
+      await rm(outerDir, { recursive: true, force: true });
+    }
+  });
 });

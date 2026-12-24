@@ -237,6 +237,7 @@ export * from '#/features/plugin/app/flag';
 import '#/features/plugin/app/flag';
 export * from '#/features/plugin/app/uiContract';
 export * from '#/features/plugin/app/uiGovernance';
+export * from '#/features/plugin/app/workspaceReadonly';
 export * from '#/features/plugin/app/runtimeTools';
 export * from '#/features/plugin/app/types';
 export * from '#/features/plugin/app/availability';

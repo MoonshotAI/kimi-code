@@ -597,6 +597,9 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
 
   const pendingRpc = new Map();
   const eventListeners = new Map();
+  const sessionEventSubs = new Set();
+  const recentEventIds = new Set();
+  const recentEventIdQueue = [];
   const pages = new Map();
   const marketplacePages = new Map();
   const panels = new Map();
@@ -633,9 +636,12 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
     ? [...initialEnv.declaredMarketplaceIds]
     : null;
   let sessionEventsSubscribed = false;
+  let globalSessionSubCount = 0;
   let pluginsChangesSubscribed = false;
 
   function disposeAllSubscriptions() {
+    sessionEventSubs.clear();
+    globalSessionSubCount = 0;
     while (subscriptions.length > 0) {
       const sub = subscriptions.pop();
       try {
@@ -672,6 +678,34 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
     for (const cb of Array.from(set)) {
       try {
         cb(payload);
+      } catch {}
+    }
+  }
+
+  function isDuplicateEventId(eventId) {
+    if (typeof eventId !== 'string' || eventId.length === 0) return false;
+    if (recentEventIds.has(eventId)) return true;
+    recentEventIds.add(eventId);
+    recentEventIdQueue.push(eventId);
+    if (recentEventIdQueue.length > 512) {
+      const oldest = recentEventIdQueue.shift();
+      if (oldest !== undefined) recentEventIds.delete(oldest);
+    }
+    return false;
+  }
+
+  function emitSessionEvent(ev) {
+    emitChannel('session.event', ev);
+    if (sessionEventSubs.size === 0) return;
+    const called = new Set();
+    for (const entry of Array.from(sessionEventSubs)) {
+      if (entry.filterSessionId && ev && ev.sessionId && ev.sessionId !== entry.filterSessionId) {
+        continue;
+      }
+      if (called.has(entry.cb)) continue;
+      called.add(entry.cb);
+      try {
+        entry.cb(ev);
       } catch {}
     }
   }
@@ -1096,6 +1130,7 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
     }
 
     if (msg.type === 'event') {
+      if (isDuplicateEventId(msg.eventId)) return;
       if (msg.channel === 'env.change' && msg.payload && typeof msg.payload === 'object') {
         currentEnv = {
           ...currentEnv,
@@ -1124,6 +1159,10 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
         if (Array.isArray(msg.payload.declaredMarketplaceIds)) {
           declaredMarketplaceIds = [...msg.payload.declaredMarketplaceIds];
         }
+        return;
+      }
+      if (msg.channel === 'session.event') {
+        emitSessionEvent(msg.payload);
         return;
       }
       emitChannel(msg.channel, msg.payload);
@@ -1669,27 +1708,24 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
           : typeof maybeCbOrOpts?.sessionId === 'string'
             ? maybeCbOrOpts.sessionId.trim()
             : '';
-        const wrapped = filterSessionId
-          ? (ev) => {
-              if (!ev || !ev.sessionId || ev.sessionId === filterSessionId) {
-                cb(ev);
-              }
-            }
-          : cb;
-        const sub = addChannelListener('session.event', wrapped);
+        const entry = { cb, filterSessionId };
+        sessionEventSubs.add(entry);
         if (filterSessionId) {
           void retainSessionWatch(filterSessionId, false).catch(() => {});
-        } else if (!sessionEventsSubscribed) {
-          sessionEventsSubscribed = true;
-          void rpc('session.subscribeEvents', {}).catch(() => {});
+        } else {
+          globalSessionSubCount += 1;
+          if (!sessionEventsSubscribed) {
+            sessionEventsSubscribed = true;
+            void rpc('session.subscribeEvents', {}).catch(() => {});
+          }
         }
         return toHybridDisposable(() => {
-          sub();
+          if (!sessionEventSubs.delete(entry)) return;
           if (filterSessionId) {
             releaseSessionWatch(filterSessionId);
           } else {
-            const set = eventListeners.get('session.event');
-            if (sessionEventsSubscribed && (!set || set.size === 0)) {
+            globalSessionSubCount = Math.max(0, globalSessionSubCount - 1);
+            if (sessionEventsSubscribed && globalSessionSubCount === 0) {
               sessionEventsSubscribed = false;
               void rpc('session.unsubscribeEvents', {}).catch(() => {});
             }
@@ -1790,6 +1826,23 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
     workspace: {
       getCurrent() {
         return rpc('workspace.getCurrent', {});
+      },
+      getGitStatus(opts = {}) {
+        const payload = opts && typeof opts === 'object' && !Array.isArray(opts) ? { ...opts } : {};
+        return rpc('workspace.getGitStatus', payload);
+      },
+      listFiles(opts = {}) {
+        const payload = opts && typeof opts === 'object' && !Array.isArray(opts) ? { ...opts } : {};
+        return rpc('workspace.listFiles', payload);
+      },
+      readText(relativePath, opts = {}) {
+        const extra = opts && typeof opts === 'object' && !Array.isArray(opts) ? opts : {};
+        return rpc('workspace.readText', {
+          path: typeof relativePath === 'string' ? relativePath : String(relativePath ?? ''),
+          ...(typeof extra.maxBytes === 'number' && Number.isFinite(extra.maxBytes)
+            ? { maxBytes: extra.maxBytes }
+            : {}),
+        });
       },
       listWorkspaces() {
         return rpc('workspace.listWorkspaces', {});

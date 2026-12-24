@@ -161,14 +161,16 @@ Kimi Code never executes plugin JavaScript directly inside the host `kap-server`
 - **`permissions.network`**: Outbound HTTP(S) / WS(S) origin allowlist for `ctx.net.fetch` (or global `fetch`). Supports origins (`https://board.example.com` or `https://board.example.com/*`), multi-label HTTPS subdomain wildcards (`https://*.studio.example.com`), and `http://localhost:<port>` / `http://127.0.0.1:<port>`.
 - **`permissions.sandbox`**: Subset of `"clipboardRead" | "clipboardWrite" | "downloads" | "media" | "openExternal"`.
 - **`permissions.scopes`** (confirmed at install time; no runtime dynamic permission requests):
-  - `"session:read"`: Read session metadata, turns, pending interactions, and stream session events (`ctx.session.getCurrent / get / listTurns / onEvent / listInteractions`).
+  - `"session:read"`: Read session metadata (including `modes`, `worktree`, `todos`, and main + subagent `pendingInteractions`), turns, pending interactions, and stream session events (`ctx.session.getCurrent / get / listTurns / onEvent / listInteractions`, including `todos.updated`, `modes.updated`, and `turn.start` with `{ turnId, userText }`).
   - `"session:write"`: Fill drafts, send or run prompts, steer, cancel, rename, generate titles, compact, or undo turns (`ctx.session.fillDraft / sendPrompt / runPrompt / steer / cancel / rename / generateTitle / compact / undo`).
   - `"session:interactions"`: View and respond to tool approvals and questions in sessions (`ctx.session.listInteractions / respondApproval / respondQuestion`). Declare it only for approval desks.
   - `"workspace:read"`: Read current project name, Git branch, pull request number, and session summaries (`ctx.workspace.getCurrent / listSessions`). **Never** grants background access to project source files; for single-file user imports, call `ctx.ui.pickFile({ accept? })`.
+  - `"workspace:files"`: Read-only workspace file listing and UTF-8 text reading inside the open workspace or active session worktree (`ctx.workspace.listFiles / readText`), guarded by `realpath` boundary checks, sensitive-file guards (`.env`, private keys, credentials), and user deny rules.
+  - `"workspace:git"`: Read-only structured Git status (`branch`, `headSha`, `entries: [{ path, status, staged }]`) inside the open workspace or active session worktree (`ctx.workspace.getGitStatus`).
   - `"workspace:sessions"`: Create visible or hidden background sessions (`ctx.workspace.createSession({ hidden?, model?, tools? })`), fork, archive, restore, or delete sessions (`ctx.session.fork`, `ctx.workspace.forkSession / archiveSession / restoreSession / deleteSession`), switch active sessions, or clean up merged clean worktrees (`ctx.workspace.removeMergedWorktree`).
   - `"workspace:all"`: List all workspaces and access non-active workspaces (`ctx.workspace.listWorkspaces`).
   - `"tools:register"`: Register runtime tools (`ctx.tools.register`) with dynamic `title(args)` presentation in the chat stream.
-  - `"hooks:register"`: Subscribe to lifecycle hooks (`ctx.hooks.on`).
+  - `"hooks:register"`: Subscribe to lifecycle hooks (`ctx.hooks.on`, including non-truncating `{ appendToolOutput }` on `PostToolUse` and awaited `{ additionalContext }` injection on `PostToolBatch`).
   - `"commands:register"`: Register runtime slash commands (`ctx.commands.register`).
   - `"mentions:register"`: Register `@` mention data sources (`ctx.composer.registerMention`).
   - `"plugins:manage"`: Query installed plugins, listen for changes, open details, reload, export sanitized `.zip` plugin packages, register custom marketplace tab views, or trigger guarded `.zip` / directory installation (`ctx.plugins`, `ctx.ui.registerMarketplacePage`).
@@ -290,8 +292,10 @@ All three UI locations (`pages`, `panels`, `sessionCards`) share **one unified m
 - **Session & Agent Capabilities — Standard APIs (`ctx.workspace` + `ctx.session`)**:
   Every interaction with conversations and the Agent goes through these two objects:
   - `ctx.workspace.getCurrent()` / `listSessions()` (`"workspace:read"`): current project, branch, and session summaries.
+  - `ctx.workspace.listFiles(opts?)` / `readText(relativePath, opts?)` (`"workspace:files"`): read-only workspace directory listing and UTF-8 text reading without upgrading to `local-process`.
+  - `ctx.workspace.getGitStatus(opts?)` (`"workspace:git"`): read-only Git branch, HEAD SHA, and changed file entries.
   - `ctx.workspace.createSession({ hidden?, model?, tools? })` / `openSession(...)` / `activateSession(...)` (`"workspace:sessions"`): open a visible or hidden session for the Agent.
-  - `ctx.session.getCurrent()` / `get(id)` / `listTurns({ sessionId })` / `onEvent(id, cb)` (`"session:read"`): read turns and follow `turn.start` / `turn.end` events.
+  - `ctx.session.getCurrent()` / `get(id)` / `listTurns({ sessionId })` / `onEvent(id, cb)` (`"session:read"`): read structured session state (`modes`, `worktree`, `todos`, `pendingInteractions`), turns, and follow `turn.start` / `turn.end` / `todos.updated` / `modes.updated` events.
   - `ctx.session.fillDraft(...)` / `sendPrompt(id, text)` / `steer(...)` / `cancel(...)` (`"session:write"`): hand work to the Agent and steer it.
 - **Lightweight Background LLM Tasks**: Use Layer 2 (`ctx.session.runPrompt`) from the 4-Layer Session & Agent Guide above.
 - **Proactive Native Reference Pill Insertion (`ctx.composer.insertReference`, reuses `"session:write"`)**:

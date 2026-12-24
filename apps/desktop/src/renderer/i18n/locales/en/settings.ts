@@ -218,6 +218,8 @@ export default {
     permScopeSessionInteractions: 'View and respond to tool approvals and questions in sessions',
     permScopeSessionSource: 'Connect external KAP session sources',
     permScopeWorkspaceRead: 'Read current project name, Git branch, PR number & session summaries',
+    permScopeWorkspaceFiles: 'List and read text files in the current project (excludes .env, private keys & denied paths)',
+    permScopeWorkspaceGit: 'Read Git branch, HEAD commit & changed file status in the current project',
     permScopeWorkspaceSessions: 'Create or switch sessions and clean merged worktrees',
     permScopeWorkspaceAll: 'Access all projects & session lists',
     permScopeToolsRegister: 'Register dynamic runtime tools for the agent',

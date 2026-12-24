@@ -63,6 +63,12 @@ import type {
   AppPluginPreviewInput,
   AppPluginSummary,
   AppPluginUiGovernance,
+  AppPluginWorkspaceGitStatus,
+  AppPluginWorkspaceGitStatusInput,
+  AppPluginWorkspaceListFilesInput,
+  AppPluginWorkspaceListFilesResult,
+  AppPluginWorkspaceReadTextInput,
+  AppPluginWorkspaceReadTextResult,
   PluginWsBridgeHandlers,
   PluginWsHookRegisterInput,
   PluginWsHookResultInput,
@@ -323,6 +329,9 @@ import type {
   WirePluginPackageExportResponse,
   WirePluginSummary,
   WirePluginUiGovernance,
+  WirePluginWorkspaceGitStatusResponse,
+  WirePluginWorkspaceListFilesResponse,
+  WirePluginWorkspaceReadTextResponse,
   WirePluginWorktreeCheckMergedResponse,
   WireResolvedPluginSettings,
   WirePromptSubmitResult,
@@ -1727,6 +1736,79 @@ export class DaemonKimiWebApi implements KimiWebApi {
       },
     );
     return { merged: data.merged, dirty: data.dirty };
+  }
+
+  async pluginWorkspaceGitStatus(
+    pluginId: string,
+    input?: AppPluginWorkspaceGitStatusInput,
+  ): Promise<AppPluginWorkspaceGitStatus> {
+    const data = await this.http.post<WirePluginWorkspaceGitStatusResponse>(
+      `/plugins/${encodeURIComponent(pluginId)}/workspace:git-status`,
+      {
+        ...(input?.workspaceId !== undefined ? { workspace_id: input.workspaceId } : {}),
+        ...(input?.sessionId !== undefined ? { session_id: input.sessionId } : {}),
+        ...(input?.cwd !== undefined ? { cwd: input.cwd } : {}),
+      },
+    );
+    return {
+      cwd: data.cwd,
+      branch: data.branch,
+      headSha: data.head_sha,
+      ahead: data.ahead,
+      behind: data.behind,
+      detached: data.detached,
+      clean: data.clean,
+      ...(data.upstream !== undefined ? { upstream: data.upstream } : {}),
+      entries: data.entries.map((entry) => ({
+        path: entry.path,
+        status: entry.status,
+        staged: entry.staged,
+        ...(entry.index_status !== undefined ? { indexStatus: entry.index_status } : {}),
+        ...(entry.worktree_status !== undefined ? { worktreeStatus: entry.worktree_status } : {}),
+        ...(entry.renamed_from !== undefined ? { renamedFrom: entry.renamed_from } : {}),
+      })),
+    };
+  }
+
+  async pluginWorkspaceListFiles(
+    pluginId: string,
+    input?: AppPluginWorkspaceListFilesInput,
+  ): Promise<AppPluginWorkspaceListFilesResult> {
+    const data = await this.http.post<WirePluginWorkspaceListFilesResponse>(
+      `/plugins/${encodeURIComponent(pluginId)}/workspace:list-files`,
+      {
+        ...(input?.workspaceId !== undefined ? { workspace_id: input.workspaceId } : {}),
+        ...(input?.sessionId !== undefined ? { session_id: input.sessionId } : {}),
+        ...(input?.subPath !== undefined ? { sub_path: input.subPath } : {}),
+        ...(input?.glob !== undefined ? { glob: input.glob } : {}),
+        ...(input?.maxEntries !== undefined ? { max_entries: input.maxEntries } : {}),
+        ...(input?.includeHidden !== undefined ? { include_hidden: input.includeHidden } : {}),
+      },
+    );
+    return {
+      files: [...data.files],
+      truncated: data.truncated,
+    };
+  }
+
+  async pluginWorkspaceReadText(
+    pluginId: string,
+    input: AppPluginWorkspaceReadTextInput,
+  ): Promise<AppPluginWorkspaceReadTextResult> {
+    const data = await this.http.post<WirePluginWorkspaceReadTextResponse>(
+      `/plugins/${encodeURIComponent(pluginId)}/workspace:read-text`,
+      {
+        ...(input.workspaceId !== undefined ? { workspace_id: input.workspaceId } : {}),
+        ...(input.sessionId !== undefined ? { session_id: input.sessionId } : {}),
+        path: input.path,
+        ...(input.maxBytes !== undefined ? { max_bytes: input.maxBytes } : {}),
+      },
+    );
+    return {
+      path: data.path,
+      content: data.content,
+      sizeBytes: data.size_bytes,
+    };
   }
 
   async reportPluginDiagnostic(

@@ -37,6 +37,8 @@ import type {
 import type {
   ConversationFrame,
   ConversationItem,
+  ConversationTurn,
+  ConversationTurnHeader,
 } from '../../core/conversation';
 import {
   composerSessionScope,
@@ -76,6 +78,7 @@ import {
   onPluginsShelfMutated,
   usePlugins,
 } from '../composables/plugins/usePlugins';
+import { useMainConversation } from '../composables/useMainConversation';
 import { useSessionModes } from '../composables/useSessionModes';
 import { useWorkspaceViews } from '../composables/useWorkspaceViews';
 import { agentStatesStore } from '../stores/agentStates';
@@ -86,6 +89,8 @@ import { filesStore } from '../stores/files';
 import { goalStore } from '../stores/goal';
 import { modeStore } from '../stores/mode';
 import { modelsStore } from '../stores/models';
+import { permissionsStore } from '../stores/permissions';
+import { promptStore } from '../stores/prompt';
 import { sessionInfoStore } from '../stores/sessionInfo';
 import { sessionShellStore } from '../stores/sessionShell';
 import { sessionsStore } from '../stores/sessions';
@@ -96,7 +101,7 @@ import {
   registerPluginMentionContextResolver,
 } from './pluginReferences';
 
-export const PLUGIN_HOOK_INVOKE_TIMEOUT_MS = 3000;
+export const PLUGIN_HOOK_INVOKE_TIMEOUT_MS = 4000;
 export const MAX_KEEP_ALIVE_PLUGIN_PANELS = 3;
 export const MAX_PLUGIN_DIAGNOSTICS = 10;
 export const SESSION_CARD_MAX_HEIGHT = 260;
@@ -1258,12 +1263,15 @@ function unwrapReactiveForClone(value: unknown): unknown {
   return out;
 }
 
+let pluginEventFrameSeq = 0;
+
 function sendEventToInstance(
   instance: PluginSandboxInstance,
   channel: string,
   payload: unknown,
 ): void {
-  const frame = { type: 'event', channel, payload: unwrapReactiveForClone(payload) };
+  const eventId = `pev_${++pluginEventFrameSeq}`;
+  const frame = { type: 'event', channel, eventId, payload: unwrapReactiveForClone(payload) };
   instance.primaryPort?.port.postMessage(frame);
   for (const aux of instance.auxiliaryPorts) {
     aux.port.postMessage(frame);
@@ -1466,6 +1474,17 @@ interface PluginStreamState {
 }
 
 const pluginStreamStates = new Map<string, PluginStreamState>();
+let seenConversationFrames = new WeakMap<object, Set<string>>();
+const pluginLiveTurnsBySession = new Map<string, ConversationTurn>();
+const pluginActiveTurnMetaBySession = new Map<
+  string,
+  { turnId: string; userText?: string; promptId?: string; startedAt: string }
+>();
+const lastSubmittedPromptBySession = new Map<
+  string,
+  { text: string; promptId?: string; submittedAt: number }
+>();
+let provisionalPluginTurnSeq = 0;
 
 function pluginStreamKey(sessionId: string, agentId: string): string {
   return `${sessionId}\0${agentId}`;
@@ -1476,6 +1495,160 @@ function forgetPluginStreamSession(sessionId: string): void {
   for (const key of Array.from(pluginStreamStates.keys())) {
     if (key.startsWith(prefix)) pluginStreamStates.delete(key);
   }
+}
+
+function cloneLiveTurn(
+  turn: ConversationTurnHeader & { readonly items?: readonly ConversationItem[] },
+): ConversationTurn {
+  return {
+    ...turn,
+    steps: [...turn.steps],
+    items: turn.items !== undefined ? turn.items.map((item) => ({ ...item })) : [],
+  };
+}
+
+function trackPluginLiveConversationTurn(
+  sessionId: string,
+  agentId: string,
+  frame: ConversationFrame,
+): void {
+  if (agentId !== 'main') return;
+  switch (frame.type) {
+    case 'turns': {
+      const last = frame.turns[frame.turns.length - 1];
+      if (last && last.status === 'running') {
+        pluginLiveTurnsBySession.set(sessionId, cloneLiveTurn(last));
+      } else {
+        pluginLiveTurnsBySession.delete(sessionId);
+      }
+      return;
+    }
+    case 'turn.started': {
+      pluginLiveTurnsBySession.set(sessionId, cloneLiveTurn(frame.turn));
+      const activeMeta = pluginActiveTurnMetaBySession.get(sessionId);
+      if (activeMeta && activeMeta.turnId.startsWith('turn_pending_')) {
+        pluginActiveTurnMetaBySession.set(sessionId, {
+          ...activeMeta,
+          turnId: frame.turn.turn_id,
+        });
+      }
+      return;
+    }
+    case 'turn.ended': {
+      pluginLiveTurnsBySession.delete(sessionId);
+      return;
+    }
+    case 'item.started':
+    case 'item.ended': {
+      const live = pluginLiveTurnsBySession.get(sessionId);
+      if (!live || live.turn_id !== frame.turn_id) return;
+      const nextItems = [...live.items];
+      const idx = nextItems.findIndex((it) => it.item_id === frame.item.item_id);
+      if (idx >= 0) {
+        nextItems[idx] = { ...frame.item };
+      } else {
+        nextItems.push({ ...frame.item });
+      }
+      pluginLiveTurnsBySession.set(sessionId, { ...live, items: nextItems });
+      return;
+    }
+    case 'item.delta': {
+      if (frame.field !== 'text' || !frame.delta) return;
+      const live = pluginLiveTurnsBySession.get(sessionId);
+      if (!live || live.turn_id !== frame.turn_id) return;
+      const idx = live.items.findIndex((it) => it.item_id === frame.item_id);
+      if (idx < 0) return;
+      const target = live.items[idx]!;
+      if (target.type === 'assistant_message' || target.type === 'reasoning') {
+        const nextItems = [...live.items];
+        nextItems[idx] = { ...target, text: `${target.text ?? ''}${frame.delta}` };
+        pluginLiveTurnsBySession.set(sessionId, { ...live, items: nextItems });
+      }
+      return;
+    }
+    case 'turn.updated':
+    case 'item.removed':
+    case 'item.updated':
+    case 'turns.removed':
+    case 'turns.failed':
+    case 'model_context.snapshot':
+    case 'notice':
+      return;
+  }
+}
+
+function extractOptimisticPromptForSession(
+  sessionId: string,
+): { text?: string; promptId?: string } {
+  const list = promptStore().optimisticMessagesBySession[sessionId] ?? [];
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    const msg = list[i];
+    if (!msg) continue;
+    const textParts: string[] = [];
+    for (const part of msg.content ?? []) {
+      if (part && part.type === 'text' && typeof part.text === 'string' && part.text.trim().length > 0) {
+        textParts.push(part.text);
+      }
+    }
+    const promptId =
+      typeof msg.metadata?.['kimiWeb.promptId'] === 'string'
+        ? (msg.metadata['kimiWeb.promptId'] as string)
+        : undefined;
+    if (textParts.length > 0 || promptId !== undefined) {
+      return {
+        ...(textParts.length > 0 ? { text: textParts.join('\n') } : {}),
+        ...(promptId !== undefined ? { promptId } : {}),
+      };
+    }
+  }
+  return {};
+}
+
+function resolveTurnStartPayload(sessionId: string): { turnId: string; userText?: string } {
+  const liveTurn =
+    pluginLiveTurnsBySession.get(sessionId) ??
+    useMainConversation()
+      .mainTurnsOf(sessionId)
+      .findLast((t) => t.status === 'running');
+  let turnUserText: string | undefined;
+  let turnPromptId: string | undefined;
+  if (liveTurn) {
+    for (const item of liveTurn.items) {
+      if (item.type === 'user_message') {
+        if (typeof item.text === 'string' && item.text.trim().length > 0) {
+          turnUserText = item.text;
+        }
+        if (Array.isArray(item.prompt_ids) && typeof item.prompt_ids[0] === 'string') {
+          turnPromptId = item.prompt_ids[0];
+        }
+        if (turnUserText !== undefined) break;
+      }
+    }
+  }
+  const optimistic = extractOptimisticPromptForSession(sessionId);
+  const submitted = lastSubmittedPromptBySession.get(sessionId);
+  lastSubmittedPromptBySession.delete(sessionId);
+  const rowPrompt = sessionsStore().sessions.find((s) => s.id === sessionId)?.lastPrompt;
+  const userTextCandidate =
+    turnUserText ??
+    optimistic.text ??
+    submitted?.text ??
+    (typeof rowPrompt === 'string' && rowPrompt.trim().length > 0 ? rowPrompt : undefined);
+  const promptId = turnPromptId ?? optimistic.promptId ?? submitted?.promptId;
+  const turnId = liveTurn?.turn_id ?? `turn_pending_${++provisionalPluginTurnSeq}`;
+  const startedAt = liveTurn?.started_at || new Date().toISOString();
+
+  pluginActiveTurnMetaBySession.set(sessionId, {
+    turnId,
+    ...(userTextCandidate !== undefined ? { userText: userTextCandidate } : {}),
+    ...(promptId !== undefined ? { promptId } : {}),
+    startedAt,
+  });
+
+  return {
+    turnId,
+    ...(userTextCandidate !== undefined ? { userText: userTextCandidate } : {}),
+  };
 }
 
 function hasPluginSessionListener(sessionId: string): boolean {
@@ -1593,7 +1766,9 @@ function applyPluginStreamItem(
   if (item.type !== 'assistant_message' && item.type !== 'reasoning') return;
   const text = item.text ?? '';
   if (phase === 'seed') {
-    entry.text = text;
+    if (text.length > entry.text.length) {
+      entry.text = text;
+    }
     return;
   }
   if (text.length > entry.text.length && text.startsWith(entry.text)) {
@@ -1610,6 +1785,18 @@ export function handlePluginConversationFrame(
   agentId: string,
   frame: ConversationFrame,
 ): void {
+  if (typeof frame === 'object' && frame !== null) {
+    const streamId = pluginStreamKey(sessionId, agentId);
+    let seenForFrame = seenConversationFrames.get(frame);
+    if (!seenForFrame) {
+      seenForFrame = new Set();
+      seenConversationFrames.set(frame, seenForFrame);
+    } else if (seenForFrame.has(streamId)) {
+      return;
+    }
+    seenForFrame.add(streamId);
+  }
+  trackPluginLiveConversationTurn(sessionId, agentId, frame);
   if (!hasPluginSessionListener(sessionId)) {
     forgetPluginStreamSession(sessionId);
     return;
@@ -1621,7 +1808,11 @@ export function handlePluginConversationFrame(
         pluginStreamStates.delete(pluginStreamKey(sessionId, agentId));
         return;
       }
-      const state = resetPluginStreamState(sessionId, agentId, last.turn_id);
+      const existing = pluginStreamStates.get(pluginStreamKey(sessionId, agentId));
+      const state =
+        existing && existing.turnId === last.turn_id
+          ? existing
+          : resetPluginStreamState(sessionId, agentId, last.turn_id);
       for (const item of last.items) {
         applyPluginStreamItem(sessionId, agentId, state, item, 'seed');
       }
@@ -1672,6 +1863,151 @@ export function handlePluginConversationFrame(
   }
 }
 
+function buildSessionModes(sessionId: string): {
+  planMode: boolean;
+  permissionMode: string;
+  thinking: string | boolean;
+  swarmMode: boolean;
+  towerMode: boolean;
+} {
+  const agentState = agentStatesStore().stateOf(sessionId, 'main');
+  const modes = modeStore();
+  const planMode =
+    modes.planModeBySession[sessionId] ??
+    modes.planArmedBySession[sessionId] ??
+    agentState?.planMode ??
+    false;
+  const permissionMode =
+    permissionsStore().forSession(sessionId) ??
+    agentState?.permissionMode ??
+    permissionsStore().resolvedDefault ??
+    'manual';
+  const thinking: string | boolean =
+    modes.thinkingBySession[sessionId] ?? agentState?.thinking ?? 'off';
+  const swarmMode =
+    modes.swarmModeBySession[sessionId] ?? agentState?.swarmMode ?? false;
+  const towerMode =
+    modes.towerModeBySession[sessionId] ?? agentState?.towerMode ?? false;
+  return {
+    planMode,
+    permissionMode,
+    thinking,
+    swarmMode,
+    towerMode,
+  };
+}
+
+function buildSessionWorktree(session: {
+  id: string;
+  cwd: string;
+  workspaceId?: string;
+  worktree?: { path?: string; branch?: string };
+}): {
+  cwd: string;
+  workspaceRoot?: string;
+  isWorktree: boolean;
+  branch?: string;
+} | null {
+  const { mergedWorkspaces } = useWorkspaceViews();
+  const ws = session.workspaceId
+    ? (mergedWorkspaces.value.find((w) => w.id === session.workspaceId) ??
+      workspacesStore().workspaces.find((w) => w.id === session.workspaceId))
+    : undefined;
+  const workspaceRoot = ws?.root;
+  if (session.worktree?.path) {
+    const wtCwd = session.worktree.path || session.cwd;
+    const branch =
+      session.worktree.branch ||
+      filesStore().gitStatusForRoot(session.id, wtCwd)?.branch ||
+      undefined;
+    return {
+      cwd: wtCwd,
+      ...(workspaceRoot !== undefined ? { workspaceRoot } : {}),
+      isWorktree: true,
+      ...(branch ? { branch } : {}),
+    };
+  }
+  const trimSlash = (dir: string): string => dir.replace(/[\\/]+$/, '');
+  if (
+    workspaceRoot !== undefined &&
+    session.cwd.length > 0 &&
+    trimSlash(session.cwd) !== trimSlash(workspaceRoot)
+  ) {
+    const branch = filesStore().gitStatusForRoot(session.id, session.cwd)?.branch || undefined;
+    return {
+      cwd: session.cwd,
+      workspaceRoot,
+      isWorktree: false,
+      ...(branch ? { branch } : {}),
+    };
+  }
+  return null;
+}
+
+function buildSessionTodos(
+  sessionId: string,
+): Array<{ title: string; status: 'pending' | 'in_progress' | 'done' }> {
+  return agentStatesStore()
+    .todosOf(sessionId, 'main')
+    .map((item) => ({
+      title: item.title,
+      status: item.status,
+    }));
+}
+
+function buildSessionPendingInteractions(
+  sessionId: string,
+  source?: AppSessionInteractions,
+): Array<{
+  interactionId: string;
+  agentId: string;
+  kind: string;
+  toolName?: string;
+  title?: string;
+  createdAt?: number;
+}> {
+  const approvals = source?.approvals ?? approvalsStore().approvalsBySession[sessionId] ?? [];
+  const questions = source?.questions ?? approvalsStore().questionsBySession[sessionId] ?? [];
+  const summaries: Array<{
+    interactionId: string;
+    agentId: string;
+    kind: string;
+    toolName?: string;
+    title?: string;
+    createdAt?: number;
+  }> = [];
+  for (const approval of approvals) {
+    if (approvalsStore().isApprovalAnswered(sessionId, approval.approvalId)) continue;
+    const rawCreatedAt = (approval as { createdAt?: unknown }).createdAt;
+    summaries.push({
+      interactionId: approval.approvalId,
+      agentId: approval.agentId ?? 'main',
+      kind: 'approval',
+      ...(approval.toolName ? { toolName: approval.toolName } : {}),
+      ...(approval.action ? { title: approval.action } : {}),
+      ...(typeof rawCreatedAt === 'number' && Number.isFinite(rawCreatedAt)
+        ? { createdAt: rawCreatedAt }
+        : {}),
+    });
+  }
+  for (const question of questions) {
+    const first = question.questions[0];
+    const title = first?.header?.trim() || first?.question?.trim() || undefined;
+    const rawCreatedAt = (question as { createdAt?: unknown }).createdAt;
+    summaries.push({
+      interactionId: question.questionId,
+      agentId: question.agentId ?? 'main',
+      kind: 'question',
+      toolName: 'AskUserQuestion',
+      ...(title ? { title } : {}),
+      ...(typeof rawCreatedAt === 'number' && Number.isFinite(rawCreatedAt)
+        ? { createdAt: rawCreatedAt }
+        : {}),
+    });
+  }
+  return summaries;
+}
+
 function buildSessionInfo(sessionId: string): Record<string, unknown> | null {
   const session = sessionsStore().sessions.find((s) => s.id === sessionId);
   if (!session) return null;
@@ -1685,13 +2021,25 @@ function buildSessionInfo(sessionId: string): Record<string, unknown> | null {
     : session.busy
       ? 'background'
       : 'idle';
+  const pendingInteractions = buildSessionPendingInteractions(session.id);
+  const firstPendingKind = pendingInteractions[0]?.kind;
+  const pendingInteraction =
+    session.pendingInteraction && session.pendingInteraction !== 'none'
+      ? session.pendingInteraction
+      : firstPendingKind === 'approval' || firstPendingKind === 'question'
+        ? firstPendingKind
+        : 'none';
   return {
     id: session.id,
     title: session.title,
     workspaceId: session.workspaceId ?? '',
     cwd: session.cwd,
     activity,
-    pendingInteraction: session.pendingInteraction ?? 'none',
+    pendingInteraction,
+    pendingInteractions,
+    modes: buildSessionModes(session.id),
+    worktree: buildSessionWorktree(session),
+    todos: buildSessionTodos(session.id),
     model: {
       id: modelId,
       displayName: catalogModel?.displayName ?? modelId,
@@ -1733,6 +2081,64 @@ function resolveRequestedPluginWorkspace(
     requestedWsId,
     ws: mergedWorkspaces.value.find((w) => w.id === requestedWsId),
   };
+}
+
+function resolveCurrentPluginWorkspaceAndSession(): {
+  workspaceId?: string;
+  sessionId?: string;
+} {
+  const { activeWorkspaceId, visibleWorkspace } = useWorkspaceViews();
+  const workspaceId =
+    visibleWorkspace.value?.id ??
+    activeWorkspaceId.value ??
+    workspacesStore().storedActiveWorkspaceId ??
+    undefined;
+  const sessionId = sessionsStore().activeSessionId || undefined;
+  return {
+    ...(workspaceId ? { workspaceId } : {}),
+    ...(sessionId ? { sessionId } : {}),
+  };
+}
+
+function isDisallowedRelativeWorkspaceInput(rawPath: string, allowDot: boolean): boolean {
+  if (rawPath.includes('\0')) return true;
+  if (rawPath.startsWith('/') || rawPath.startsWith('\\') || /^[A-Za-z]:/.test(rawPath)) {
+    return true;
+  }
+  if (!allowDot && rawPath === '.') return true;
+  const parts = rawPath.split(/[/\\]+/);
+  for (const seg of parts) {
+    if (seg === '..') return true;
+    const lower = seg.toLowerCase();
+    if (lower === '.git' || lower === '.hg' || lower === '.svn' || lower === '.ssh' || lower === '.gnupg') {
+      return true;
+    }
+  }
+  return false;
+}
+
+function normalizePluginWorkspaceRpcError(
+  instance: PluginSandboxInstance,
+  method: string,
+  error: unknown,
+): Error {
+  const rawCode = (error as { code?: unknown })?.code;
+  const rawStatus = (error as { status?: unknown })?.status;
+  const msg = error instanceof Error ? error.message : String(error);
+  if (
+    rawCode === 'PERMISSION_DENIED' ||
+    rawCode === 40301 ||
+    rawCode === 40305 ||
+    rawCode === 41304 ||
+    rawStatus === 403
+  ) {
+    recordPluginDiagnostic(instance.pluginId, 'permission-denied', msg, method);
+    return Object.assign(new Error(msg), { code: 'PERMISSION_DENIED' });
+  }
+  if (rawCode === 'FILE_TOO_LARGE' || rawCode === 41302 || rawStatus === 413) {
+    return Object.assign(new Error(msg), { code: 'FILE_TOO_LARGE' });
+  }
+  return error instanceof Error ? error : new Error(msg);
 }
 
 function resolveCurrentWorkspaceIdOrThrow(): string {
@@ -3398,20 +3804,43 @@ async function handleRpcRequest(
       if (local !== null) return local;
       try {
         const fetched = await api.getSession(sessionId, { background: true });
+        let remoteInteractions: AppSessionInteractions | undefined;
+        const hasLocalInteractions =
+          (approvalsStore().approvalsBySession[sessionId]?.length ?? 0) > 0 ||
+          (approvalsStore().questionsBySession[sessionId]?.length ?? 0) > 0;
+        if (
+          !hasLocalInteractions &&
+          fetched.pendingInteraction !== undefined &&
+          fetched.pendingInteraction !== 'none'
+        ) {
+          remoteInteractions = await api.listInteractions(sessionId).catch(() => undefined);
+        }
+        const pendingInteractions = buildSessionPendingInteractions(sessionId, remoteInteractions);
+        const firstPendingKind = pendingInteractions[0]?.kind;
+        const pendingInteraction =
+          fetched.pendingInteraction && fetched.pendingInteraction !== 'none'
+            ? fetched.pendingInteraction
+            : firstPendingKind === 'approval' || firstPendingKind === 'question'
+              ? firstPendingKind
+              : 'none';
         return {
           id: fetched.id,
           title: fetched.title,
           workspaceId: fetched.workspaceId ?? '',
           cwd: fetched.cwd,
           activity: fetched.mainTurnActive ? 'turn' : fetched.busy ? 'background' : 'idle',
-          pendingInteraction: fetched.pendingInteraction ?? 'none',
+          pendingInteraction,
+          pendingInteractions,
+          modes: buildSessionModes(fetched.id),
+          worktree: buildSessionWorktree(fetched),
+          todos: buildSessionTodos(fetched.id),
           model: {
             id: fetched.model,
             displayName: fetched.model,
             maxContextSize: fetched.usage.contextLimit,
             capabilities: [],
           },
-          goal: null,
+          goal: goalStore().goalBySession[fetched.id] ?? null,
           tokens: {
             used: fetched.usage.contextTokens,
             max: fetched.usage.contextLimit,
@@ -3434,7 +3863,84 @@ async function handleRpcRequest(
           ? params['limit']
           : undefined;
       const res = await api.getAgentTurns(targetId, 'main', { pageSize: limit });
-      return res.turns;
+      const serverTurns = [...res.turns];
+      const liveTurn =
+        pluginLiveTurnsBySession.get(targetId) ??
+        useMainConversation()
+          .mainTurnsOf(targetId)
+          .findLast((t) => t.status === 'running');
+      const activeMeta = pluginActiveTurnMetaBySession.get(targetId);
+      const alreadyHasRunning = serverTurns.some(
+        (t) =>
+          t.status === 'running' ||
+          (liveTurn !== undefined && t.turn_id === liveTurn.turn_id) ||
+          (activeMeta?.turnId !== undefined && t.turn_id === activeMeta.turnId) ||
+          (activeMeta?.promptId !== undefined &&
+            t.items.some(
+              (it) =>
+                it.type === 'user_message' &&
+                Array.isArray(it.prompt_ids) &&
+                it.prompt_ids.includes(activeMeta.promptId!),
+            )),
+      );
+      if (!alreadyHasRunning && (liveTurn !== undefined || activeMeta !== undefined)) {
+        const maxOrdinal = serverTurns.reduce(
+          (acc, t) => Math.max(acc, typeof t.ordinal === 'number' ? t.ordinal : 0),
+          0,
+        );
+        const synthesized: ConversationTurn =
+          liveTurn !== undefined
+            ? {
+                ...liveTurn,
+                items:
+                  liveTurn.items.length > 0 || activeMeta?.userText === undefined
+                    ? [...liveTurn.items]
+                    : [
+                        {
+                          type: 'user_message',
+                          item_id: `user_${activeMeta.turnId}`,
+                          prompt_ids: activeMeta.promptId ? [activeMeta.promptId] : [],
+                          placement: 'opener',
+                          origin: { kind: 'user' },
+                          text: activeMeta.userText,
+                          attachments: [],
+                          skills: [],
+                          status: 'ended',
+                          created_at: activeMeta.startedAt,
+                        },
+                      ],
+              }
+            : {
+                turn_id: activeMeta!.turnId,
+                ordinal: maxOrdinal + 1,
+                kind: 'agent',
+                status: 'running',
+                started_at: activeMeta!.startedAt,
+                steps: [],
+                items:
+                  activeMeta!.userText !== undefined
+                    ? [
+                        {
+                          type: 'user_message',
+                          item_id: `user_${activeMeta!.turnId}`,
+                          prompt_ids: activeMeta!.promptId ? [activeMeta!.promptId] : [],
+                          placement: 'opener',
+                          origin: { kind: 'user' },
+                          text: activeMeta!.userText,
+                          attachments: [],
+                          skills: [],
+                          status: 'ended',
+                          created_at: activeMeta!.startedAt,
+                        },
+                      ]
+                    : [],
+              };
+        serverTurns.push(synthesized);
+        if (limit !== undefined && limit > 0 && serverTurns.length > limit) {
+          return serverTurns.slice(-limit);
+        }
+      }
+      return serverTurns;
     }
     case 'session.subscribeEvents': {
       assertScopePermission(instance, 'session:read', method);
@@ -3507,10 +4013,12 @@ async function handleRpcRequest(
         targetSid !== undefined &&
         targetSid === sessionsStore().activeSessionId
       ) {
+        lastSubmittedPromptBySession.set(targetSid, { text, submittedAt: Date.now() });
         return delegates.sendPrompt({ text, sessionId: targetSid });
       }
       if (!targetSid) throw new Error('No active session');
       const promptId = newPromptId();
+      lastSubmittedPromptBySession.set(targetSid, { text, promptId, submittedAt: Date.now() });
       const res = await api.submitPrompt(targetSid, {
         promptId,
         delivery: 'queue',
@@ -3733,6 +4241,83 @@ async function handleRpcRequest(
         root: ws.root,
         ...(git !== undefined ? { git } : {}),
       };
+    }
+    case 'workspace.getGitStatus': {
+      assertScopePermission(instance, 'workspace:git', method);
+      const targetCtx = resolveCurrentPluginWorkspaceAndSession();
+      const cwd =
+        typeof params['cwd'] === 'string' && params['cwd'].trim().length > 0
+          ? params['cwd'].trim()
+          : undefined;
+      try {
+        return await api.pluginWorkspaceGitStatus(pluginId, {
+          ...targetCtx,
+          ...(cwd !== undefined ? { cwd } : {}),
+        });
+      } catch (error) {
+        throw normalizePluginWorkspaceRpcError(instance, method, error);
+      }
+    }
+    case 'workspace.listFiles': {
+      assertScopePermission(instance, 'workspace:files', method);
+      const targetCtx = resolveCurrentPluginWorkspaceAndSession();
+      const subPath =
+        typeof params['subPath'] === 'string' && params['subPath'].trim().length > 0
+          ? params['subPath'].trim()
+          : undefined;
+      if (subPath !== undefined && isDisallowedRelativeWorkspaceInput(subPath, true)) {
+        const msg = `Subpath "${subPath}" escapes the workspace boundary`;
+        recordPluginDiagnostic(pluginId, 'permission-denied', msg, method);
+        throw Object.assign(new Error(msg), { code: 'PERMISSION_DENIED' });
+      }
+      const glob =
+        typeof params['glob'] === 'string' && params['glob'].trim().length > 0
+          ? params['glob'].trim()
+          : undefined;
+      const maxEntries =
+        typeof params['maxEntries'] === 'number' && Number.isFinite(params['maxEntries'])
+          ? Math.max(1, Math.min(10_000, Math.trunc(params['maxEntries'])))
+          : undefined;
+      const includeHidden = params['includeHidden'] === true;
+      try {
+        const res = await api.pluginWorkspaceListFiles(pluginId, {
+          ...targetCtx,
+          ...(subPath !== undefined ? { subPath } : {}),
+          ...(glob !== undefined ? { glob } : {}),
+          ...(maxEntries !== undefined ? { maxEntries } : {}),
+          ...(includeHidden ? { includeHidden: true } : {}),
+        });
+        return res.files;
+      } catch (error) {
+        throw normalizePluginWorkspaceRpcError(instance, method, error);
+      }
+    }
+    case 'workspace.readText': {
+      assertScopePermission(instance, 'workspace:files', method);
+      const relPath = typeof params['path'] === 'string' ? params['path'].trim() : '';
+      if (!relPath) {
+        throw new Error('workspace.readText requires a non-empty relative file path');
+      }
+      if (isDisallowedRelativeWorkspaceInput(relPath, false)) {
+        const msg = `Path "${relPath}" is blocked by workspace security rules`;
+        recordPluginDiagnostic(pluginId, 'permission-denied', msg, method);
+        throw Object.assign(new Error(msg), { code: 'PERMISSION_DENIED' });
+      }
+      const targetCtx = resolveCurrentPluginWorkspaceAndSession();
+      const maxBytes =
+        typeof params['maxBytes'] === 'number' && Number.isFinite(params['maxBytes'])
+          ? Math.max(1, Math.min(1_048_576, Math.trunc(params['maxBytes'])))
+          : undefined;
+      try {
+        const res = await api.pluginWorkspaceReadText(pluginId, {
+          ...targetCtx,
+          path: relPath,
+          ...(maxBytes !== undefined ? { maxBytes } : {}),
+        });
+        return res.content;
+      } catch (error) {
+        throw normalizePluginWorkspaceRpcError(instance, method, error);
+      }
     }
     case 'workspace.listWorkspaces': {
       assertScopePermission(instance, 'workspace:all', method);
@@ -5361,7 +5946,16 @@ async function handleWsHookInvoke(frame: PluginWsHookInvokeFrame): Promise<void>
         ? (rawResult as Record<string, unknown>)
         : null;
     conn?.sendPluginHookResult?.({ callId: frame.callId, result });
-  } catch {
+  } catch (error) {
+    const errMsg = error instanceof Error ? error.message : String(error);
+    const isTimeout = errMsg.includes('timed out after');
+    recordPluginDiagnostic(
+      instance.pluginId,
+      'callback-error',
+      errMsg,
+      `hooks.${frame.event}`,
+      isTimeout ? 'timeout' : undefined,
+    );
     conn?.sendPluginHookResult?.({ callId: frame.callId, result: null });
   }
 }
@@ -5587,7 +6181,11 @@ export function emitPluginSessionEvent(ev: {
   type: string;
   sessionId: string;
   agentId?: string;
+  turnId?: string;
+  userText?: string;
   turn?: unknown;
+  todos?: unknown;
+  modes?: unknown;
   data?: unknown;
   delta?: string;
   fullText?: string;
@@ -6128,6 +6726,7 @@ export function startUiPluginHost(options?: {
   stops.push(onPluginConversationFrame(handlePluginConversationFrame));
 
   let previousBusyBySession = new Map<string, boolean>();
+  const activeEmittedTurnSessions = new Set<string>();
   stops.push(
     watch(
       () => sessionsStore().activeSessionId,
@@ -6138,6 +6737,29 @@ export function startUiPluginHost(options?: {
       },
     ),
   );
+
+  const emitTurnStartedIfNeeded = (sid: string): void => {
+    if (activeEmittedTurnSessions.has(sid)) return;
+    activeEmittedTurnSessions.add(sid);
+    const meta = resolveTurnStartPayload(sid);
+    emitPluginSessionEvent({
+      type: 'turn.start',
+      sessionId: sid,
+      turnId: meta.turnId,
+      ...(meta.userText !== undefined ? { userText: meta.userText } : {}),
+      data: {
+        turnId: meta.turnId,
+        ...(meta.userText !== undefined ? { userText: meta.userText } : {}),
+      },
+    });
+  };
+
+  const emitTurnEndedIfNeeded = (sid: string): void => {
+    activeEmittedTurnSessions.delete(sid);
+    pluginActiveTurnMetaBySession.delete(sid);
+    pluginLiveTurnsBySession.delete(sid);
+    emitPluginSessionEvent({ type: 'turn.end', sessionId: sid });
+  };
 
   stops.push(
     watch(
@@ -6151,9 +6773,9 @@ export function startUiPluginHost(options?: {
           const wasBusy = previousBusyBySession.get(id);
           nextBusy.set(id, busy);
           if ((wasBusy === false || wasBusy === undefined) && busy) {
-            emitPluginSessionEvent({ type: 'turn.start', sessionId: id });
+            emitTurnStartedIfNeeded(id);
           } else if (wasBusy === true && !busy) {
-            emitPluginSessionEvent({ type: 'turn.end', sessionId: id });
+            emitTurnEndedIfNeeded(id);
             if (modeStore().pluginDevModeBySession[id]) {
               void syncUiPluginFromDevToolOutput();
             }
@@ -6188,13 +6810,125 @@ export function startUiPluginHost(options?: {
           const wasRunning = previousWatchedRunning.get(sid);
           nextMap.set(sid, running);
           if ((wasRunning === false || wasRunning === undefined) && running) {
-            emitPluginSessionEvent({ type: 'turn.start', sessionId: sid });
+            emitTurnStartedIfNeeded(sid);
           } else if (wasRunning === true && !running) {
-            emitPluginSessionEvent({ type: 'turn.end', sessionId: sid });
+            emitTurnEndedIfNeeded(sid);
           }
         }
         previousWatchedRunning = nextMap;
       },
+    ),
+  );
+
+  const previousTodosBySession = new Map<string, string>();
+  let todosBaselineCaptured = false;
+  stops.push(
+    watch(
+      () => {
+        const snap: Array<readonly [string, ReturnType<typeof buildSessionTodos>, string]> = [];
+        const sids = new Set<string>([
+          ...sessionsStore().sessions.map((s) => s.id),
+          ...Object.keys(agentStatesStore().bySession),
+          ...globalWatchedSessionRefs.keys(),
+        ]);
+        for (const sid of sids) {
+          if (!sid) continue;
+          const todos = buildSessionTodos(sid);
+          snap.push([sid, todos, JSON.stringify(todos)] as const);
+        }
+        return snap;
+      },
+      (entries) => {
+        if (!todosBaselineCaptured) {
+          for (const [sid, , digest] of entries) {
+            previousTodosBySession.set(sid, digest);
+          }
+          todosBaselineCaptured = true;
+          return;
+        }
+        const seen = new Set<string>();
+        for (const [sid, todos, digest] of entries) {
+          seen.add(sid);
+          const prev = previousTodosBySession.get(sid);
+          previousTodosBySession.set(sid, digest);
+          if (prev === undefined) {
+            if (todos.length > 0) {
+              emitPluginSessionEvent({
+                type: 'todos.updated',
+                sessionId: sid,
+                todos,
+                data: { todos },
+              });
+            }
+          } else if (prev !== digest) {
+            emitPluginSessionEvent({
+              type: 'todos.updated',
+              sessionId: sid,
+              todos,
+              data: { todos },
+            });
+          }
+        }
+        for (const sid of Array.from(previousTodosBySession.keys())) {
+          if (!seen.has(sid)) previousTodosBySession.delete(sid);
+        }
+      },
+      { immediate: true },
+    ),
+  );
+
+  const previousModesBySession = new Map<string, string>();
+  let modesBaselineCaptured = false;
+  stops.push(
+    watch(
+      () => {
+        const snap: Array<readonly [string, ReturnType<typeof buildSessionModes>, string]> = [];
+        const sids = new Set<string>([
+          ...sessionsStore().sessions.map((s) => s.id),
+          ...Object.keys(agentStatesStore().bySession),
+          ...Object.keys(modeStore().planModeBySession),
+          ...Object.keys(modeStore().planArmedBySession),
+          ...Object.keys(modeStore().swarmModeBySession),
+          ...Object.keys(modeStore().towerModeBySession),
+          ...Object.keys(modeStore().thinkingBySession),
+          ...Object.keys(permissionsStore().explicit),
+          ...Object.keys(permissionsStore().modes),
+          ...globalWatchedSessionRefs.keys(),
+        ]);
+        for (const sid of sids) {
+          if (!sid) continue;
+          const modes = buildSessionModes(sid);
+          snap.push([sid, modes, JSON.stringify(modes)] as const);
+        }
+        return snap;
+      },
+      (entries) => {
+        if (!modesBaselineCaptured) {
+          for (const [sid, , digest] of entries) {
+            previousModesBySession.set(sid, digest);
+          }
+          modesBaselineCaptured = true;
+          return;
+        }
+        const seen = new Set<string>();
+        for (const [sid, modes, digest] of entries) {
+          seen.add(sid);
+          const prev = previousModesBySession.get(sid);
+          previousModesBySession.set(sid, digest);
+          if (prev !== undefined && prev !== digest) {
+            emitPluginSessionEvent({
+              type: 'modes.updated',
+              sessionId: sid,
+              modes,
+              data: { modes },
+            });
+          }
+        }
+        for (const sid of Array.from(previousModesBySession.keys())) {
+          if (!seen.has(sid)) previousModesBySession.delete(sid);
+        }
+      },
+      { immediate: true },
     ),
   );
 
@@ -6330,6 +7064,10 @@ export function stopUiPluginHost(): void {
   globalWatchedSessionRefs.clear();
   globalWatchedSessionVersion.value += 1;
   pluginStreamStates.clear();
+  seenConversationFrames = new WeakMap<object, Set<string>>();
+  pluginLiveTurnsBySession.clear();
+  pluginActiveTurnMetaBySession.clear();
+  lastSubmittedPromptBySession.clear();
 }
 
 export function __resetUiPluginHostForTests(): void {
@@ -6354,6 +7092,10 @@ export function __resetUiPluginHostForTests(): void {
   globalWatchedSessionRefs.clear();
   globalWatchedSessionVersion.value = 0;
   pluginStreamStates.clear();
+  seenConversationFrames = new WeakMap<object, Set<string>>();
+  pluginLiveTurnsBySession.clear();
+  pluginActiveTurnMetaBySession.clear();
+  lastSubmittedPromptBySession.clear();
   keepAliveHiddenPanelsLru.value = [];
   sessionInfoPanelOpen.value = false;
   activePluginPageKey.value = null;

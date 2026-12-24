@@ -6,6 +6,9 @@ import {
   checkPluginApiVersionCompatibility,
   computeUpdateStatus,
   ErrorCodes as DomainErrorCodes,
+  executePluginWorkspaceGitStatus,
+  executePluginWorkspaceListFiles,
+  executePluginWorkspaceReadText,
   IBootstrapService,
   ICapabilityService,
   IFlagService,
@@ -28,11 +31,13 @@ import {
   type PluginMarketplaceDistribution,
   type PluginMarketplaceLocale,
   type PluginMcpServerInfo,
+  type PluginPermissionScope,
   type PluginSkillInfo,
   type PluginSummary,
   type PluginUiGovernanceSnapshot,
   type PluginUiManifest,
   type PluginUiPermissions,
+  PluginWorkspaceSecurityError,
   type Scope,
   UI_PLUGINS_FLAG_ID,
 } from '@moonshot-ai/agent-core-v2';
@@ -77,6 +82,12 @@ import {
   pluginPackageExportResponseSchema,
   pluginSummarySchema,
   pluginUiGovernanceWireSchema,
+  pluginWorkspaceGitStatusRequestSchema,
+  pluginWorkspaceGitStatusResponseSchema,
+  pluginWorkspaceListFilesRequestSchema,
+  pluginWorkspaceListFilesResponseSchema,
+  pluginWorkspaceReadTextRequestSchema,
+  pluginWorkspaceReadTextResponseSchema,
   pluginWorktreeCheckMergedRequestSchema,
   pluginWorktreeCheckMergedResponseSchema,
   previewPluginRequestSchema,
@@ -1215,6 +1226,94 @@ export function registerPluginsRoutes(
     worktreeCheckMergedRoute.handler as Parameters<PluginsRouteHost['post']>[2],
   );
 
+  const workspaceGitStatusRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/plugins/{plugin_id}/workspace::git-status',
+      params: scopedPluginIdParamSchema,
+      body: pluginWorkspaceGitStatusRequestSchema,
+      success: { data: pluginWorkspaceGitStatusResponseSchema },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: {},
+        [ErrorCode.HOST_NOT_ALLOWED]: {},
+        [ErrorCode.PLUGIN_NOT_FOUND]: {},
+        [ErrorCode.FS_DIRECTORY_NOT_FOUND]: {},
+        [ErrorCode.FS_GIT_UNAVAILABLE]: {},
+      },
+      description:
+        'Read structured Git branch, HEAD SHA, and changed file entries inside the authorized workspace or session worktree (requires workspace:git)',
+      tags: ['plugins'],
+      operationId: 'pluginWorkspaceGitStatus',
+    },
+    async (req, reply) => {
+      await handlePluginWorkspaceGitStatus(core, req, reply);
+    },
+  );
+  app.post(
+    workspaceGitStatusRoute.path,
+    workspaceGitStatusRoute.options,
+    workspaceGitStatusRoute.handler as Parameters<PluginsRouteHost['post']>[2],
+  );
+
+  const workspaceListFilesRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/plugins/{plugin_id}/workspace::list-files',
+      params: scopedPluginIdParamSchema,
+      body: pluginWorkspaceListFilesRequestSchema,
+      success: { data: pluginWorkspaceListFilesResponseSchema },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: {},
+        [ErrorCode.HOST_NOT_ALLOWED]: {},
+        [ErrorCode.PLUGIN_NOT_FOUND]: {},
+        [ErrorCode.FS_PATH_NOT_FOUND]: {},
+      },
+      description:
+        'List relative file paths inside the authorized workspace or session worktree while skipping .git, node_modules, sensitive files, and denied paths (requires workspace:files)',
+      tags: ['plugins'],
+      operationId: 'pluginWorkspaceListFiles',
+    },
+    async (req, reply) => {
+      await handlePluginWorkspaceListFiles(core, req, reply);
+    },
+  );
+  app.post(
+    workspaceListFilesRoute.path,
+    workspaceListFilesRoute.options,
+    workspaceListFilesRoute.handler as Parameters<PluginsRouteHost['post']>[2],
+  );
+
+  const workspaceReadTextRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/plugins/{plugin_id}/workspace::read-text',
+      params: scopedPluginIdParamSchema,
+      body: pluginWorkspaceReadTextRequestSchema,
+      success: { data: pluginWorkspaceReadTextResponseSchema },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: {},
+        [ErrorCode.HOST_NOT_ALLOWED]: {},
+        [ErrorCode.PLUGIN_NOT_FOUND]: {},
+        [ErrorCode.FS_PATH_NOT_FOUND]: {},
+        [ErrorCode.FS_IS_DIRECTORY]: {},
+        [ErrorCode.FS_IS_BINARY]: {},
+        [ErrorCode.FILE_TOO_LARGE]: {},
+      },
+      description:
+        'Read a UTF-8 text file inside the authorized workspace or session worktree with realpath boundary and sensitive-file / deny-rule enforcement (requires workspace:files)',
+      tags: ['plugins'],
+      operationId: 'pluginWorkspaceReadText',
+    },
+    async (req, reply) => {
+      await handlePluginWorkspaceReadText(core, req, reply);
+    },
+  );
+  app.post(
+    workspaceReadTextRoute.path,
+    workspaceReadTextRoute.options,
+    workspaceReadTextRoute.handler as Parameters<PluginsRouteHost['post']>[2],
+  );
+
   const reportDiagnosticRoute = defineRoute(
     {
       method: 'POST',
@@ -1628,8 +1727,9 @@ async function resolveAuthorizedActivePlugin(
   core: Scope,
   reqId: string,
   rawPluginId: string,
-  requiredScope: 'workspace:sessions',
+  requiredScope: 'workspace:sessions' | 'workspace:files' | 'workspace:git',
   reply: PluginsReply,
+  workspaceId?: string,
 ): Promise<{ info: PluginInfo; governance: IPluginUiGovernanceService } | null> {
   if (!core.accessor.get(IFlagService).enabled(UI_PLUGINS_FLAG_ID)) {
     reply.send(
@@ -1657,10 +1757,26 @@ async function resolveAuthorizedActivePlugin(
     return null;
   }
   const governance = core.accessor.get(IPluginUiGovernanceService);
-  const granted = await governance.hasActiveScope(info.id, info.manifest?.ui, requiredScope);
-  const grantedAll = granted
-    ? true
-    : await governance.hasActiveScope(info.id, info.manifest?.ui, 'workspace:all');
+  if (workspaceId !== undefined && workspaceId.trim().length > 0) {
+    const snap = await governance.getSnapshot(info.id, info.manifest?.ui, info.trustLevel);
+    if (snap.scopeMode === 'workspace' && !snap.enabledWorkspaceIds.includes(workspaceId.trim())) {
+      const msg = `Plugin "${info.id}" is not enabled in workspace "${workspaceId}"`;
+      await governance
+        .appendDiagnostic(info.id, { kind: 'permission-denied', message: msg })
+        .catch(() => undefined);
+      reply.send(errEnvelope(ErrorCode.HOST_NOT_ALLOWED, msg, reqId));
+      return null;
+    }
+  }
+  const granted = await governance.hasActiveScope(
+    info.id,
+    info.manifest?.ui,
+    requiredScope as PluginPermissionScope,
+  );
+  const grantedAll =
+    granted || requiredScope !== 'workspace:sessions'
+      ? granted
+      : await governance.hasActiveScope(info.id, info.manifest?.ui, 'workspace:all');
   if (!grantedAll) {
     const msg = `Plugin "${info.id}" lacks "${requiredScope}" permission`;
     await governance
@@ -1670,6 +1786,165 @@ async function resolveAuthorizedActivePlugin(
     return null;
   }
   return { info, governance };
+}
+
+async function sendPluginWorkspaceRouteError(
+  authorized: { info: PluginInfo; governance: IPluginUiGovernanceService },
+  error: unknown,
+  reqId: string,
+  reply: PluginsReply,
+): Promise<void> {
+  if (error instanceof PluginWorkspaceSecurityError) {
+    await authorized.governance
+      .appendDiagnostic(authorized.info.id, {
+        kind: 'permission-denied',
+        message: error.message,
+      })
+      .catch(() => undefined);
+    reply.send(errEnvelope(ErrorCode.HOST_NOT_ALLOWED, error.message, reqId));
+    return;
+  }
+  reply.send(mapPluginError(error, reqId));
+}
+
+async function handlePluginWorkspaceGitStatus(
+  core: Scope,
+  req: {
+    id: string;
+    params: { plugin_id: string };
+    body: { workspace_id?: string; session_id?: string; cwd?: string };
+  },
+  reply: PluginsReply,
+): Promise<void> {
+  const authorized = await resolveAuthorizedActivePlugin(
+    core,
+    req.id,
+    req.params.plugin_id,
+    'workspace:git',
+    reply,
+    req.body.workspace_id,
+  );
+  if (!authorized) return;
+
+  try {
+    const status = await executePluginWorkspaceGitStatus(core, {
+      ...(req.body.workspace_id !== undefined ? { workspaceId: req.body.workspace_id } : {}),
+      ...(req.body.session_id !== undefined ? { sessionId: req.body.session_id } : {}),
+      ...(req.body.cwd !== undefined ? { cwd: req.body.cwd } : {}),
+    });
+    reply.send(
+      okEnvelope(
+        {
+          cwd: status.cwd,
+          branch: status.branch,
+          head_sha: status.headSha,
+          ahead: status.ahead,
+          behind: status.behind,
+          detached: status.detached,
+          clean: status.clean,
+          ...(status.upstream !== undefined ? { upstream: status.upstream } : {}),
+          entries: status.entries.map((entry) => ({
+            path: entry.path,
+            status: entry.status,
+            staged: entry.staged,
+            ...(entry.indexStatus !== undefined ? { index_status: entry.indexStatus } : {}),
+            ...(entry.worktreeStatus !== undefined ? { worktree_status: entry.worktreeStatus } : {}),
+            ...(entry.renamedFrom !== undefined ? { renamed_from: entry.renamedFrom } : {}),
+          })),
+        },
+        req.id,
+      ),
+    );
+  } catch (error) {
+    await sendPluginWorkspaceRouteError(authorized, error, req.id, reply);
+  }
+}
+
+async function handlePluginWorkspaceListFiles(
+  core: Scope,
+  req: {
+    id: string;
+    params: { plugin_id: string };
+    body: {
+      workspace_id?: string;
+      session_id?: string;
+      sub_path?: string;
+      glob?: string;
+      max_entries?: number;
+      include_hidden?: boolean;
+    };
+  },
+  reply: PluginsReply,
+): Promise<void> {
+  const authorized = await resolveAuthorizedActivePlugin(
+    core,
+    req.id,
+    req.params.plugin_id,
+    'workspace:files',
+    reply,
+    req.body.workspace_id,
+  );
+  if (!authorized) return;
+
+  try {
+    const listed = await executePluginWorkspaceListFiles(core, {
+      ...(req.body.workspace_id !== undefined ? { workspaceId: req.body.workspace_id } : {}),
+      ...(req.body.session_id !== undefined ? { sessionId: req.body.session_id } : {}),
+      ...(req.body.sub_path !== undefined ? { subPath: req.body.sub_path } : {}),
+      ...(req.body.glob !== undefined ? { glob: req.body.glob } : {}),
+      ...(req.body.max_entries !== undefined ? { maxEntries: req.body.max_entries } : {}),
+      ...(req.body.include_hidden !== undefined ? { includeHidden: req.body.include_hidden } : {}),
+    });
+    reply.send(okEnvelope({ files: [...listed.files], truncated: listed.truncated }, req.id));
+  } catch (error) {
+    await sendPluginWorkspaceRouteError(authorized, error, req.id, reply);
+  }
+}
+
+async function handlePluginWorkspaceReadText(
+  core: Scope,
+  req: {
+    id: string;
+    params: { plugin_id: string };
+    body: {
+      workspace_id?: string;
+      session_id?: string;
+      path: string;
+      max_bytes?: number;
+    };
+  },
+  reply: PluginsReply,
+): Promise<void> {
+  const authorized = await resolveAuthorizedActivePlugin(
+    core,
+    req.id,
+    req.params.plugin_id,
+    'workspace:files',
+    reply,
+    req.body.workspace_id,
+  );
+  if (!authorized) return;
+
+  try {
+    const result = await executePluginWorkspaceReadText(core, {
+      ...(req.body.workspace_id !== undefined ? { workspaceId: req.body.workspace_id } : {}),
+      ...(req.body.session_id !== undefined ? { sessionId: req.body.session_id } : {}),
+      path: req.body.path,
+      ...(req.body.max_bytes !== undefined ? { maxBytes: req.body.max_bytes } : {}),
+    });
+    reply.send(
+      okEnvelope(
+        {
+          path: result.path,
+          content: result.content,
+          size_bytes: result.sizeBytes,
+        },
+        req.id,
+      ),
+    );
+  } catch (error) {
+    await sendPluginWorkspaceRouteError(authorized, error, req.id, reply);
+  }
 }
 
 async function handlePluginWorktreeCheckMerged(
@@ -2042,7 +2317,11 @@ const PLUGIN_ERROR_MAP: Readonly<Record<string, ErrorCode>> = {
   [ManagedPolicyErrors.codes.MANAGED_POLICY_BLOCKED]: ErrorCode.VALIDATION_FAILED,
   [DomainErrorCodes.VALIDATION_FAILED]: ErrorCode.VALIDATION_FAILED,
   [DomainErrorCodes.FS_PATH_NOT_FOUND]: ErrorCode.FS_PATH_NOT_FOUND,
+  [DomainErrorCodes.FS_DIRECTORY_NOT_FOUND]: ErrorCode.FS_DIRECTORY_NOT_FOUND,
+  [DomainErrorCodes.FS_IS_DIRECTORY]: ErrorCode.FS_IS_DIRECTORY,
+  [DomainErrorCodes.FS_IS_BINARY]: ErrorCode.FS_IS_BINARY,
   [DomainErrorCodes.FS_TOO_LARGE]: ErrorCode.FILE_TOO_LARGE,
+  [DomainErrorCodes.FS_GIT_UNAVAILABLE]: ErrorCode.FS_GIT_UNAVAILABLE,
   [DomainErrorCodes.MCP_SERVER_NOT_FOUND]: ErrorCode.MCP_SERVER_NOT_FOUND,
 };
 

@@ -51,6 +51,8 @@ const pluginPermissionScopeSchema = z.enum([
   'session:write',
   'session:interactions',
   'workspace:read',
+  'workspace:files',
+  'workspace:git',
   'workspace:sessions',
   'workspace:all',
   'tools:register',

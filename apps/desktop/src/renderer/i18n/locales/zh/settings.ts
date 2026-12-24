@@ -218,6 +218,8 @@ export default {
     permScopeSessionInteractions: '查看并回应会话中的工具审批与提问请求',
     permScopeSessionSource: '接入外部 KAP 会话数据源',
     permScopeWorkspaceRead: '读取当前项目名称、Git 分支、PR 号与会话摘要列表',
+    permScopeWorkspaceFiles: '列出并只读读取当前项目中的文本文件（自动拦截 .env、私钥与受保护路径）',
+    permScopeWorkspaceGit: '只读查询当前项目的 Git 分支、HEAD 提交与变更文件状态',
     permScopeWorkspaceSessions: '在当前项目中创建、切换会话或清理已合入工作树',
     permScopeWorkspaceAll: '访问所有项目及会话列表',
     permScopeToolsRegister: '向 Agent 注册动态工具',

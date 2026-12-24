@@ -1600,6 +1600,8 @@ export type AppPluginPermissionScope =
   | 'session:write'
   | 'session:interactions'
   | 'workspace:read'
+  | 'workspace:files'
+  | 'workspace:git'
   | 'workspace:sessions'
   | 'workspace:all'
   | 'tools:register'
@@ -1784,6 +1786,60 @@ export interface AppPluginFsEntry {
   isDirectory: boolean;
   size: number;
   updatedAt: string;
+}
+
+export interface AppPluginWorkspaceGitEntry {
+  path: string;
+  status: string;
+  staged: boolean;
+  indexStatus?: string;
+  worktreeStatus?: string;
+  renamedFrom?: string;
+}
+
+export interface AppPluginWorkspaceGitStatus {
+  cwd: string;
+  branch: string;
+  headSha: string | null;
+  ahead: number;
+  behind: number;
+  detached: boolean;
+  clean: boolean;
+  upstream?: string;
+  entries: AppPluginWorkspaceGitEntry[];
+}
+
+export interface AppPluginWorkspaceGitStatusInput {
+  workspaceId?: string;
+  sessionId?: string;
+  cwd?: string;
+}
+
+export interface AppPluginWorkspaceListFilesInput {
+  workspaceId?: string;
+  sessionId?: string;
+  subPath?: string;
+  glob?: string;
+  maxEntries?: number;
+  includeHidden?: boolean;
+}
+
+export interface AppPluginWorkspaceListFilesResult {
+  files: string[];
+  truncated: boolean;
+}
+
+export interface AppPluginWorkspaceReadTextInput {
+  workspaceId?: string;
+  sessionId?: string;
+  path: string;
+  maxBytes?: number;
+}
+
+export interface AppPluginWorkspaceReadTextResult {
+  path: string;
+  content: string;
+  sizeBytes: number;
 }
 
 export interface AppPluginDiagnostic {
@@ -2270,6 +2326,18 @@ export interface KimiWebApi {
     pluginId: string,
     input: { path: string; baseRef?: string },
   ): Promise<{ merged: boolean; dirty: boolean }>;
+  pluginWorkspaceGitStatus(
+    pluginId: string,
+    input?: AppPluginWorkspaceGitStatusInput,
+  ): Promise<AppPluginWorkspaceGitStatus>;
+  pluginWorkspaceListFiles(
+    pluginId: string,
+    input?: AppPluginWorkspaceListFilesInput,
+  ): Promise<AppPluginWorkspaceListFilesResult>;
+  pluginWorkspaceReadText(
+    pluginId: string,
+    input: AppPluginWorkspaceReadTextInput,
+  ): Promise<AppPluginWorkspaceReadTextResult>;
   reportPluginDiagnostic(
     pluginId: string,
     input: AppPluginDiagnosticReportInput,
