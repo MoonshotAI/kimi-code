@@ -169,7 +169,8 @@ describe('project threads and messages', () => {
     engine.lane('Routes').script(say('Built.'), say('GET /search.'));
     model.lane('main').unscripted({ reply: say('Noted.') });
     const { id } = await engine.create('Routes');
-    await engine.untilStatus(id, 'idle');
+    await model.lane('main').waitForRequest(0);
+    await until('the report is read', async () => (await engine.loop(MAIN_AGENT_ID)).canDispatchImmediately());
     // The links are written as `serializeMention` of app-composer writes them, the blocks as the client adds them.
     const typed = [
       `[Check the routes](kimi-code://threads/${id}) which route is the slowest?`,
