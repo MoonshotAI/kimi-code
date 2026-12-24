@@ -28,6 +28,7 @@ import type { InlineSkillActivation } from '../../types';
 import {
   blankRow,
   choiceLine,
+  type ChoiceLine,
   fadeUnlessFocused,
   indented,
   PointerPressTracker,
@@ -36,8 +37,8 @@ import {
   showChoice,
   showText,
   singleLine,
-  type ChoiceLine,
 } from './dialog-elements';
+import { KeyHints } from './key-hints';
 
 const MAX_VISIBLE_CHOICES = 5;
 const PREFERRED_SELECTED_OFFSET = 2;
@@ -342,7 +343,7 @@ function headElement(): Box {
   const head = ruledHead();
   head.append(
     indented(1, singleLine(TITLE, { color: themeColor('primary'), bold: true })),
-    indented(1, singleLine(HINT, { color: themeColor('textMuted') })),
+    new KeyHints('textMuted', { paddingLeft: 1 }, HINT).element,
     blankRow(),
   );
   return head;

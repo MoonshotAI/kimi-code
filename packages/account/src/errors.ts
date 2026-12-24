@@ -8,9 +8,17 @@ export class OAuthError extends Error {
 }
 
 export class OAuthUnauthorizedError extends OAuthError {
-  constructor(message: string) {
+  readonly httpStatus: number | undefined;
+  readonly oauthErrorCode: string | undefined;
+
+  constructor(
+    message: string,
+    options?: { readonly httpStatus?: number; readonly oauthErrorCode?: string },
+  ) {
     super(message);
     this.name = 'OAuthUnauthorizedError';
+    this.httpStatus = options?.httpStatus;
+    this.oauthErrorCode = options?.oauthErrorCode;
   }
 }
 

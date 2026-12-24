@@ -108,7 +108,7 @@ In non-interactive prompt mode, only the create forms start goal mode:
 kimi -p "/goal Fix the failing checkout test"
 ```
 
-Prompt mode exits with code `0` when the goal completes, `3` when it blocks, and `6` when it pauses. Other `/goal` subcommands, including `next`, are TUI controls and are not handled by `kimi -p`.
+Prompt mode exits with code `0` when the goal completes, `3` when it blocks, and `6` when it pauses or is still unfinished when the run ends, for example at `print_wait_ceiling_s`. Other `/goal` subcommands, including `next`, are TUI controls and are not handled by `kimi -p`.
 
 ## Information & Status
 
