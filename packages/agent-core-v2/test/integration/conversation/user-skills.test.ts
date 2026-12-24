@@ -13,10 +13,12 @@ import {
   execEnvServices,
   openTestAgent,
   permissionModeServices,
+  permissionRulesServices,
   skillServices,
   telemetryServices,
   useTestkitModel,
   type TestAgentContext,
+  type TestAgentServiceOverride,
 } from '../../harness';
 
 const MANUAL = `The first rule.\n${`${'x'.repeat(99)}\n`.repeat(510)}The last rule.`;
@@ -48,7 +50,7 @@ function fill(skills: InMemorySkillCatalog): void {
   }
 }
 
-async function open(loading: Promise<void> = Promise.resolve()): Promise<void> {
+async function open(loading: Promise<void> = Promise.resolve(), ...services: TestAgentServiceOverride[]): Promise<void> {
   const catalog = new InMemorySkillCatalog(new SkillDisablePolicy({ config: [{ name: 'retired', enabled: false }] }));
   const ready = loading.then(() => fill(catalog));
   telemetry = [];
@@ -87,6 +89,7 @@ async function open(loading: Promise<void> = Promise.resolve()): Promise<void> {
     }),
     { storage },
     { model: model() },
+    ...services,
   );
 }
 
@@ -286,6 +289,22 @@ it('the model loads the instructions of a skill by name, and learns why a skill 
     ...refused.map(({ skill }) => ['skill_invoked', skill, 'model-tool', 'error']),
     ['skill_invoked', 'rename', 'model-tool', 'ok'], ['skill_invoked', 'manual', 'model-tool', 'ok'],
   ]);
+});
+
+it('a rule for one skill asks the user before the model loads it, and leaves the others alone', async () => {
+  await open(undefined, permissionRulesServices([{ decision: 'ask', scope: 'user', pattern: 'Skill(comm*)' }]));
+  model().script(call('Skill', { skill: 'review' }), call('Skill', { skill: 'commit', args: 'src' }), say('Done.'));
+  await session.rpc.prompt({ input: [text('Go.')] });
+  const approval = await session.takeApprovalRequest();
+  expect(model().requests('main').at(-1)!.userTextsSinceReply.join('\n')).toContain('# How to review');
+  expect(session.allEvents.findLast(({ event }) => event === 'requestApproval')?.args).toMatchObject({
+    toolName: 'Skill',
+    action: 'Invoke skill commit',
+    display: { kind: 'skill_call', skill_name: 'commit', args: 'src' },
+  });
+  approval.respond({ decision: 'rejected' });
+  await session.untilTurnEnd();
+  expect(JSON.stringify(model().requests('main').at(-1)!.body)).not.toContain('# How to commit');
 });
 
 it('a skill the model loads by name comes from the project of the skill that led to it', async () => {
