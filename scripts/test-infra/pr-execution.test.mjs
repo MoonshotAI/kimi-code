@@ -31,7 +31,7 @@ function evaluate(expression, github, { inputs = {}, needs = {} } = {}) {
 
 function pullRequestRun(action, { number = 7, draft = false, label } = {}) {
   assert.ok(workflow.on.pull_request.types.includes(action), `E2E does not start on ${action}`);
-  const github = { event_name: 'pull_request', ref: `refs/pull/${number}/merge`, sha: 'merge', run_id: action, event: { action, label: label && { name: label }, pull_request: { number, draft } } };
+  const github = { event_name: 'pull_request', ref: `refs/pull/${number}/merge`, ref_name: `${number}/merge`, sha: 'merge', run_id: action, event: { action, label: label && { name: label }, pull_request: { number, draft, head: { ref: `pr-${number}` } } } };
   const { group, 'cancel-in-progress': cancels } = workflow.concurrency;
   return {
     group: group.replaceAll(/\$\{\{(.+?)\}\}/g, (_, expression) => evaluate(expression, github)),
