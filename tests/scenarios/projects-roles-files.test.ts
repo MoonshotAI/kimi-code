@@ -19,7 +19,7 @@ async function temporaryFolder(): Promise<string> {
 }
 
 describe('Project roles and files', () => {
-  test.fails('S-14 the coordinator changes a role, new threads follow it and old threads keep theirs [needs E1]', async ({ kap, model }) => {
+  test.fails('S-14 the coordinator changes a role, new threads follow it and old threads keep theirs [needs E2]', async ({ kap, model }) => {
     const scenario = await startProject(kap);
     model.lane('main').unscripted({ reply: say('Noted.') });
     model.scriptFor('Review the first draft.', say('Reviewed.'));
@@ -99,7 +99,7 @@ describe('Project roles and files', () => {
     expect(await readFile(join(workspace, 'allowed.txt'), 'utf8')).toBe('finally');
   });
 
-  test.fails('S-16 a folder is listed where it is, found again after it moved, and never left [needs E1]', async ({ kap }) => {
+  test('S-16 a folder is listed where it is, found again after it moved, and never left', async ({ kap }) => {
     const scenario = await startProject(kap);
     const outside = await temporaryFolder();
     const folder = join(outside, 'assets');
@@ -146,7 +146,7 @@ describe('Project roles and files', () => {
     expect(existsSync(join(moved, 'readme.txt'))).toBe(true);
   });
 
-  test.fails('S-16 an uploaded binary comes back byte for byte [needs E1]', async ({ kap }) => {
+  test('S-16 an uploaded binary comes back byte for byte', async ({ kap }) => {
     const scenario = await startProject(kap);
     const bytes = Uint8Array.from({ length: 100_000 }, (_, index) => (index * 31 + (index >> 8)) % 256);
     const form = new FormData();
@@ -159,7 +159,7 @@ describe('Project roles and files', () => {
     expect(Buffer.from(await readFile(uploaded.path)).equals(Buffer.from(bytes))).toBe(true);
   });
 
-  test.fails('S-17 an archived project leaves the list and every setting survives a restart [needs E1]', async ({ kap }) => {
+  test('S-17 an archived project leaves the list and every setting survives a restart', async ({ kap }) => {
     const scenario = await startProject(kap);
     const settings = {
       name: 'Release train 2',
@@ -191,7 +191,7 @@ describe('Project roles and files', () => {
     expect(await list()).toEqual([scenario.project.id]);
   });
 
-  test.fails('S-17 taking back an extra folder stops the next read [needs E1]', async ({ kap, model }) => {
+  test('S-17 taking back an extra folder stops the next read', async ({ kap, model }) => {
     const scenario = await startProject(kap);
     const extra = await temporaryFolder();
     await writeFile(join(extra, 'notes.txt'), 'The launch is in May.');
@@ -209,7 +209,7 @@ describe('Project roles and files', () => {
     expect(await readNotes()).not.toContain('The launch is in May.');
   });
 
-  test.fails('S-18 a project from the previous version opens with its roles and threads [needs E1 and E2]', async ({ kap, model }) => {
+  test.fails('S-18 a project from the previous version opens with its roles and threads [needs E2]', async ({ kap, model }) => {
     const scenario = await startProject(kap);
     model.lane('main').unscripted({ reply: say('Noted.') });
     const { session_dir: ignored, ...session } = await kap.rest.get<{ readonly session_dir?: string; readonly workspace_id: string }>(scenario.sessionPath);

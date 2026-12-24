@@ -1,3 +1,5 @@
+import { basename } from 'node:path';
+
 import { until } from '@moonshot-ai/testkit/fixtures';
 import { batch, call, held, httpError, say, withUsage, type UsageSpec } from '@moonshot-ai/testkit/model';
 import { describe, expect, test as base } from 'vitest';
@@ -14,7 +16,7 @@ const QUOTA_ERROR = {
 };
 
 describe('Project threads', () => {
-  test.fails('S-01 a project made from a name and a folder has four roles, one short welcome and no threads [needs E1]', async ({ kap }) => {
+  test('S-01 a project made from a name and a folder has four roles, one short welcome and no threads', async ({ kap }) => {
     const scenario = await startProject(kap);
     expect(scenario.project.roles.map((role) => role.id).toSorted()).toEqual(['implementer', 'researcher', 'reviewer', 'writer']);
     for (const role of scenario.project.roles) {
@@ -30,7 +32,7 @@ describe('Project threads', () => {
     const [welcome, ...others] = await welcomes();
     expect(others).toEqual([]);
     expect(welcome?.['text']).toMatch(/^Welcome to \*\*Release train\*\*\. I'm the coordinator of this project/);
-    expect(welcome?.['text']).toContain(kap.home.workspace);
+    expect(welcome?.['text']).toContain(`I work in \`${basename(kap.home.workspace)}\``);
     expect(welcome?.['text']).toMatch(/What should we work on first\?$/);
 
     const { projects } = await kap.rest.get<{ readonly projects: readonly ProjectDto[] }>('/api/v1/projects');
@@ -48,7 +50,7 @@ describe('Project threads', () => {
     for (const role of chinese.roles) expect(role.prompt, role.id).toMatch(/[\u4e00-\u9fff]/);
   });
 
-  test.fails('S-02 the coordinator learns how each of three threads ended [needs E1 and E2]', async ({ kap, model }) => {
+  test.fails('S-02 the coordinator learns how each of three threads ended [needs E2]', async ({ kap, model }) => {
     const scenario = await startProject(kap);
     const create = (title: string) => call('ThreadCreate', { title, brief: `${title}: do your part.` });
     model.script(batch(create('Finisher'), create('Asker'), create('Failer')), say('Three threads are working.'));
@@ -127,7 +129,7 @@ describe('Project threads', () => {
     expect((await scenario.projectMessages('main')).filter((message) => message.from_agent_id === logs.id)).toEqual([]);
   });
 
-  test.fails('S-04 a thread that was working when the app closed is interrupted and can continue [needs E1 and E2]', async ({ kap, model }) => {
+  test.fails('S-04 a thread that was working when the app closed is interrupted and can continue [needs E2]', async ({ kap, model }) => {
     const scenario = await startProject(kap);
     model.lane('main').unscripted({ reply: say('Noted.') });
     model.scriptFor('Index the archive.', held('index', say('Never said.')), say('The archive is indexed.'));
@@ -148,7 +150,7 @@ describe('Project threads', () => {
     await kap.waitIdle(scenario.sessionId);
   });
 
-  test.fails('S-05 only as many threads work at once as the project allows, and the oldest goes next [needs E1 and E2]', async ({ kap, model }) => {
+  test.fails('S-05 only as many threads work at once as the project allows, and the oldest goes next [needs E2]', async ({ kap, model }) => {
     const scenario = await startProject(kap, { max_concurrent_threads: 2 });
     const names = ['One', 'Two', 'Three', 'Four'];
     model.lane('main').unscripted({ reply: say('Noted.') });
@@ -178,7 +180,7 @@ describe('Project threads', () => {
     await kap.waitIdle(scenario.sessionId);
   });
 
-  test.fails('S-06 a thread out of quota goes on by itself after the reset when the project allows it [needs E1 and E2]', async ({ kap, model }) => {
+  test.fails('S-06 a thread out of quota goes on by itself after the reset when the project allows it [needs E2]', async ({ kap, model }) => {
     const scenario = await startProject(kap);
     await kap.rest.patch(scenario.projectPath, { continue_after_limit_reset: true });
     model.lane('main').unscripted({ reply: say('Noted.') });
@@ -193,7 +195,7 @@ describe('Project threads', () => {
     await kap.waitIdle(scenario.sessionId);
   });
 
-  test.fails('S-06 a thread out of quota otherwise waits for the user [needs E1 and E2]', async ({ kap, model }) => {
+  test.fails('S-06 a thread out of quota otherwise waits for the user [needs E2]', async ({ kap, model }) => {
     const scenario = await startProject(kap);
     model.lane('main').unscripted({ reply: say('Noted.') });
     const lane = model.scriptFor('Translate the guide.', httpError(429, { ...QUOTA_ERROR, retryAfterSeconds: 1 }), say('The guide is translated.'));
@@ -210,7 +212,7 @@ describe('Project threads', () => {
     await kap.waitIdle(scenario.sessionId);
   });
 
-  test.fails('S-07 a thread neither hears of other threads nor can write to them [needs E1]', async ({ kap, model }) => {
+  test('S-07 a thread neither hears of other threads nor can write to them', async ({ kap, model }) => {
     const scenario = await startProject(kap);
     model.lane('main').unscripted({ reply: say('Noted.') });
     const quiet = await scenario.createThread({ title: 'Quiet neighbour', brief: 'Wait for work.', auto_start: false });
@@ -255,7 +257,7 @@ describe('Project threads', () => {
     }
   });
 
-  test.fails('S-09 usage adds up over turns and helpers, and survives a restart [needs E1 and E2]', async ({ kap, model }) => {
+  test.fails('S-09 usage adds up over turns and helpers, and survives a restart [needs E2]', async ({ kap, model }) => {
     const scenario = await startProject(kap);
     const spent: UsageSpec[] = [
       { input: 100, output: 10, cacheRead: 0, cacheWrite: 0 },

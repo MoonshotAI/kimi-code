@@ -27,10 +27,12 @@ import {
 
 import { okEnvelope } from '../envelope';
 import { buildContentDisposition } from '../lib/contentDisposition';
+import { sendRawError } from '../lib/rawError';
 import { requestClientKind } from '../lib/requestClientKind';
 import { requestLog } from '../lib/requestLog';
 import {
   defineRoute,
+  httpErrorSchema,
   type DeleteRouteHost,
   type GetRouteHost,
   type PatchRouteHost,
@@ -170,6 +172,17 @@ const projectErrors = {
 
 const fileErrors = { ...projectErrors, [ErrorCode.FILE_NOT_FOUND]: {} } as const;
 
+const contentErrorResponses = errorResponsesByStatus([
+  ErrorCode.VALIDATION_FAILED,
+  ErrorCode.FS_PERMISSION_DENIED,
+  ErrorCode.FILE_NOT_FOUND,
+  ErrorCode.PROJECT_NOT_FOUND,
+  ErrorCode.FS_IS_DIRECTORY,
+  ErrorCode.PROJECT_STATE_INVALID,
+  ErrorCode.FS_PATH_ESCAPES_SESSION,
+  ErrorCode.INTERNAL_ERROR,
+]);
+
 const sessionErrors = {
   [ErrorCode.VALIDATION_FAILED]: {},
   [ErrorCode.SESSION_NOT_FOUND]: {},
@@ -187,6 +200,22 @@ export function registerProjectsRoutes(app: ProjectsRouteHost, core: Scope): voi
   registerAccessRoutes(app, core);
   registerProjectSessionRoutes(app, core);
   registerThreadRoutes(app, core);
+}
+
+function errorResponsesByStatus(codes: readonly ErrorCode[]): Record<number, Record<string, unknown>> {
+  const statuses = new Map<number, Record<string, unknown>[]>();
+  for (const code of codes) {
+    const status = Math.floor(code / 100);
+    statuses.set(status, [...(statuses.get(status) ?? []), httpErrorSchema(code)]);
+  }
+  return Object.fromEntries(
+    [...statuses].map(([status, schemas]) => [status, schemas.length === 1 ? schemas[0]! : { oneOf: schemas }]),
+  );
+}
+
+function rawErrorReply(reply: Reply): Reply {
+  const raw = reply as unknown as Parameters<typeof sendRawError>[0];
+  return { send: (payload) => sendRawError(raw, payload as { code: number }) };
 }
 
 async function answer<T>(req: Request, reply: Reply, run: () => Promise<T>): Promise<void> {
@@ -688,15 +717,11 @@ function registerFileRoutes(app: ProjectsRouteHost, core: Scope): void {
       rawResponse: {
         200: { type: 'string', format: 'binary' },
         304: { type: 'null', description: 'The content still matches If-None-Match' },
+        ...contentErrorResponses,
       },
-      errors: {
-        ...fileErrors,
-        [ErrorCode.FS_IS_DIRECTORY]: {},
-        [ErrorCode.FS_PERMISSION_DENIED]: {},
-        [ErrorCode.FS_PATH_ESCAPES_SESSION]: {},
-      },
+      rawErrorStatus: true,
       description:
-        'Read the raw content of a Project file or output file. path selects a file inside a folder and may not leave it; head returns only the first bytes. The ETag changes with the content',
+        'Read the raw content of a Project file or output file. path selects a file inside a folder and may not leave it; head returns only the first bytes. The ETag changes with the content. Errors carry the usual envelope with the HTTP status their code starts with',
       tags: ['projects'],
     },
     async (req, reply) => {
@@ -718,7 +743,7 @@ function registerFileRoutes(app: ProjectsRouteHost, core: Scope): void {
           .header('content-disposition', buildContentDisposition(content.name, content.mimeType));
         return raw.send(content.body()) as void;
       } catch (error) {
-        sendMappedError(reply, req, error);
+        sendMappedError(rawErrorReply(reply), req, error);
       }
     },
   );

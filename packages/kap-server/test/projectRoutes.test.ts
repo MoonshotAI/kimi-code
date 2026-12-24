@@ -483,6 +483,7 @@ describe('project routes', () => {
       for (const path of ['leak.txt', 'up/escape-secret.txt']) {
         const answer = await raw('GET', `/projects/p/files/dir/content?path=${encodeURIComponent(path)}`);
         const text = await answer.text();
+        expect(answer.status, path).toBe(413);
         expect(text, path).not.toBe('secret');
         expect((JSON.parse(text) as Envelope<null>).code, path).toBe(ErrorCode.FS_PATH_ESCAPES_SESSION);
       }
@@ -496,7 +497,7 @@ describe('project routes', () => {
       symlinkSync(join(folder, 'output-secret.txt'), join(data.paths.outputs_dir, 'result.txt'));
       writeFileSync(join(data.paths.outputs_dir, '100%25 done.txt'), 'percent');
       const read = (name: string) => raw('GET', `/projects/${data.id}/files/${encodeURIComponent(`output:${name}`)}/content`);
-      expect(((await (await read('result.txt')).json()) as Envelope<null>).code).toBe(ErrorCode.FS_PATH_ESCAPES_SESSION);
+      expect(((await (await read('result.txt')).json()) as Envelope<null>).code).toBe(ErrorCode.FILE_NOT_FOUND);
       expect(((await (await read('../project.json')).json()) as Envelope<null>).code).toBe(ErrorCode.FILE_NOT_FOUND);
       expect(await (await read('100%25 done.txt')).text()).toBe('percent');
     });
@@ -534,7 +535,9 @@ describe('project routes', () => {
       expect((await read('?path=sub/page.html')).headers.get('content-security-policy')).toContain('sandbox');
       expect(((await (await read('?path=sub')).json()) as Envelope<null>).code).toBe(ErrorCode.FS_IS_DIRECTORY);
       expect(((await (await read('')).json()) as Envelope<null>).code).toBe(ErrorCode.FS_IS_DIRECTORY);
-      expect(((await (await read('?path=gone.txt')).json()) as Envelope<null>).code).toBe(ErrorCode.FILE_NOT_FOUND);
+      const gone = await read('?path=gone.txt');
+      expect(gone.status).toBe(404);
+      expect(((await gone.json()) as Envelope<null>).code).toBe(ErrorCode.FILE_NOT_FOUND);
     });
 
     it('serves an uploaded binary unchanged and a text entry with head and ETag', async () => {
