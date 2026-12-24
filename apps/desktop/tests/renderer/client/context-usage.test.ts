@@ -10,8 +10,7 @@ function summary(sessionId: string, used: number): SessionContextSummary {
 }
 
 const flush = async () => {
-  await nextTick();
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  for (let tick = 0; tick < 6; tick += 1) await nextTick();
 };
 
 describe('context usage card data', () => {
