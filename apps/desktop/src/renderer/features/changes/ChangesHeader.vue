@@ -13,6 +13,7 @@ const props = defineProps<{
   baseRef: string | null;
   files: ChangeFileSummary[];
   gitStatus: GitStatusEntry | null;
+  unread?: boolean;
   roots: readonly string[];
   cwd?: string;
   root?: string;
@@ -122,8 +123,8 @@ const prStateLabel = computed(() => {
       />
       <button type="button" class="chdr-scope" aria-haspopup="menu" @click="emit('openScopeMenu', $event)">
         <b>{{ scopeLabel }}</b>
-        <span class="chdr-fc">{{ fileCountLabel }}</span>
-        <span class="chdr-tot">
+        <span v-if="!unread" class="chdr-fc">{{ fileCountLabel }}</span>
+        <span v-if="!unread" class="chdr-tot">
           <span v-if="totals.pending" class="chdr-wait">{{ t('diff.counting') }}</span>
           <template v-else>
             <span class="chdr-add">+{{ totals.additions.toLocaleString() }}</span>

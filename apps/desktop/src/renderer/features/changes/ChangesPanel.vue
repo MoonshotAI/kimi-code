@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { EmptyState, focusMenuContainerItem, Icon, IconButton, Menu, MenuItem, Spinner } from '../../ui';
+import { Button, EmptyState, focusMenuContainerItem, Icon, IconButton, Menu, MenuItem, Spinner } from '../../ui';
 import { copyTextToClipboard, isWindowsPath, normalizeRelativePath, pathRelativeTo, resolveLocalPath } from '../../core/lib';
 import { OpenInServiceKey, type OpenInAppEntry } from '../../client/contracts';
 import { useChanges, type ChangeFileSummary } from '../../client/composables';
@@ -80,6 +80,10 @@ function absPathOf(path: string): string {
 
 const files = computed(() =>
   props.sessionId ? orderChangeFiles(changeFilesOf(viewKey.value, props.cwd), prefs.value) : [],
+);
+const unread = computed(() =>
+  gitStatus.value === null && files.value.length === 0 &&
+  (view.value?.loading === true || (view.value !== null && view.value.error !== null && !view.value.gitMissing)),
 );
 const sections = computed(() => groupChangeFiles(files.value, prefs.value.groupByFolder, t('diff.rootFolder')));
 const anyExpanded = computed(() => files.value.some((f) => !store.isFileCollapsed(viewKey.value, f.path)));
@@ -480,6 +484,7 @@ onBeforeUnmount(() => {
       :base-ref="view?.baseRef ?? null"
       :files="files"
       :git-status="gitStatus"
+      :unread="unread"
       :roots="roots"
       :cwd="cwd"
       :root="root"
@@ -510,9 +515,11 @@ onBeforeUnmount(() => {
       <EmptyState
         v-if="view?.error && !gitStatus"
         class="cp-empty"
-        :title="gitStatus ? t('diff.loadFailed') : t('diff.notGitRepo')"
+        :title="view.gitMissing ? t('diff.notGitRepo') : t('diff.statusFailed')"
         :hint="view.error"
-      />
+      >
+        <Button v-if="!view.gitMissing" variant="secondary" size="sm" @click="onRefresh">{{ t('diff.retry') }}</Button>
+      </EmptyState>
       <EmptyState v-else-if="view?.loading && !gitStatus" class="cp-empty" :title="t('diff.loading')">
         <template #icon><Spinner size="md" /></template>
       </EmptyState>

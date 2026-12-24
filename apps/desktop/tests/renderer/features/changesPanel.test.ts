@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, nextTick, type App } from 'vue';
 import { createKimiI18n } from '../../../src/renderer/i18n';
-import type { GitStatusEntry, KimiWebApi } from '../../../src/renderer/core/api';
+import { DaemonApiError, type GitStatusEntry, type KimiWebApi } from '../../../src/renderer/core/api';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
 import { changesStore } from '../../../src/renderer/client/stores/changes';
@@ -269,6 +269,37 @@ describe('ChangesPanel', () => {
     await flush();
     const turnCard = el.querySelector<HTMLElement>('.cfc[data-path="src/gitService.ts"]')!;
     expect(turnCard.textContent).toContain('turn after');
+  });
+
+  describe('when git fails', () => {
+    const gitError = (reason?: string) => new DaemonApiError({
+      code: 40908, msg: 'git unavailable at /repo: fatal: broken', requestId: 'r', details: reason === undefined ? null : { reason },
+    });
+
+    it('says the first read failed, not that the folder is no repository, and reads again on retry', async () => {
+      apiMock.getGitStatus.mockRejectedValue(gitError('git_failed'));
+      const el = mountPanel();
+      expect(el.textContent).not.toContain('0 files');
+      await flush();
+      expect(el.textContent).toContain('Couldn’t read git changes');
+      expect(el.textContent).not.toContain('This folder is not a git repository.');
+      expect(el.textContent).not.toContain('0 files');
+
+      apiMock.getGitStatus.mockResolvedValue(statusFixture());
+      [...el.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Retry')!.click();
+      await flush();
+      expect(el.querySelector('.cfc')).not.toBeNull();
+      expect(el.textContent).not.toContain('Couldn’t read git changes');
+    });
+
+    it.each(['not_a_repository', undefined])('says the folder is no repository and offers no retry when the reason is %s', async (reason) => {
+      apiMock.getGitStatus.mockRejectedValue(gitError(reason));
+      const el = mountPanel();
+      await flush();
+      expect(el.textContent).toContain('This folder is not a git repository.');
+      expect(el.textContent).toContain('0 files');
+      expect([...el.querySelectorAll('button')].some((button) => button.textContent?.trim() === 'Retry')).toBe(false);
+    });
   });
 
   it('shows a revision error banner even when repository status is already loaded', async () => {

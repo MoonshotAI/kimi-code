@@ -425,9 +425,8 @@ function rowToneClass(tone: 'neutral' | 'warning' | 'danger' | 'success' | undef
 }
 .sipc-more {
   flex: none;
+  width: var(--icon-button-sm);
   opacity: 0;
-  width: 0;
-  overflow: hidden;
   pointer-events: none;
   transition: opacity var(--duration-fast) var(--ease-out);
 }
@@ -435,8 +434,6 @@ function rowToneClass(tone: 'neutral' | 'warning' | 'danger' | 'success' | undef
 .sipc-head-row:focus-within .sipc-more,
 .sipc-head-row.is-menu-open .sipc-more {
   opacity: 1;
-  width: var(--icon-button-sm);
-  overflow: visible;
   pointer-events: auto;
 }
 .sipc-title {

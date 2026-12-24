@@ -1,28 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
+import { isSafePluginImageUrl } from '../../core/lib';
 import { Icon } from '../../ui';
 import { ICONS, type IconName } from '../../ui/icons/icons';
-
-const SAFE_DATA_IMAGE_SRC_RE =
-  /^data:image\/(?:svg\+xml|png|jpeg|jpg|gif|webp|avif|x-icon|vnd\.microsoft\.icon);(?:base64,[A-Za-z0-9+/=]+|utf8,.+)$/i;
-
-function isSafePluginImageUrl(value: string): boolean {
-  if (value.startsWith('data:')) {
-    return value.length <= 256 * 1024 && SAFE_DATA_IMAGE_SRC_RE.test(value);
-  }
-  if (value.startsWith('/api/') || value.startsWith('blob:')) {
-    return true;
-  }
-  if (value.startsWith('https://') || value.startsWith('http://')) {
-    try {
-      const parsed = new URL(value);
-      return parsed.protocol === 'https:' || parsed.protocol === 'http:';
-    } catch {
-      return false;
-    }
-  }
-  return false;
-}
 
 const props = withDefaults(defineProps<{
   src?: string;

@@ -1,13 +1,34 @@
-import { Text, truncateToWidth, type Component } from '@moonshot-ai/pi-tui';
+import { Text, truncateToWidth } from '@moonshot-ai/pi-tui';
+import { Box, DOM_ELEMENT, type DomComponent, themeColor } from '@moonshot-ai/pi-tui/dom';
 
+import { multiLine, span } from '#/tui/components/dialogs/dialog-elements';
 import { MESSAGE_INDENT } from '#/tui/constant/rendering';
 import { FAILURE_MARK, STATUS_BULLET } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
 import type { ColorPalette } from '#/tui/theme/colors';
 import type { BackgroundAgentStatusData, BackgroundAgentStatusPhase } from '#/tui/types';
 
-export class BackgroundAgentStatusComponent implements Component {
-  constructor(private readonly data: BackgroundAgentStatusData) {}
+export class BackgroundAgentStatusComponent extends Box implements DomComponent {
+  private readonly tone: keyof ColorPalette;
+  private readonly marker: string;
+  private readonly suffix: string | undefined;
+
+  constructor(private readonly data: BackgroundAgentStatusData) {
+    super();
+    this.tone = data.phase === 'started' ? 'primary' : data.phase === 'completed' ? 'success' : 'error';
+    this.marker = data.phase === 'failed' || data.phase === 'killed' ? FAILURE_MARK : STATUS_BULLET;
+    this.suffix = data.detail !== undefined && data.detail.length > 0 ? ` (${data.detail})` : undefined;
+    const markerBlock = multiLine(this.marker, {
+      width: MESSAGE_INDENT.length,
+      flexShrink: 0,
+      userSelect: 'none',
+      color: themeColor(this.tone),
+    });
+    const text = multiLine(data.headline, { flexGrow: 1, flexBasis: 0, color: themeColor(this.tone) });
+    if (this.suffix !== undefined) text.append(span(this.suffix, { color: themeColor('textDim') }));
+    Object.assign(this.style, { flexDirection: 'row', paddingTop: 1 });
+    this.append(markerBlock, text);
+  }
 
   get phase(): BackgroundAgentStatusPhase {
     return this.data.phase;
@@ -19,22 +40,10 @@ export class BackgroundAgentStatusComponent implements Component {
     const safeWidth = Math.max(0, width);
     if (safeWidth <= 0) return [''];
 
-    const tone: keyof ColorPalette =
-      this.data.phase === 'started'
-        ? 'primary'
-        : this.data.phase === 'completed'
-          ? 'success'
-          : 'error';
-
-    const bullet =
-      this.data.phase === 'failed' || this.data.phase === 'killed'
-        ? currentTheme.fg(tone, FAILURE_MARK)
-        : currentTheme.fg(tone, STATUS_BULLET);
+    const bullet = currentTheme.fg(this.tone, this.marker);
     const text =
-      currentTheme.fg(tone, this.data.headline) +
-      (this.data.detail !== undefined && this.data.detail.length > 0
-        ? currentTheme.fg('textDim', ` (${this.data.detail})`)
-        : '');
+      currentTheme.fg(this.tone, this.data.headline) +
+      (this.suffix === undefined ? '' : currentTheme.fg('textDim', this.suffix));
 
     const textComponent = new Text(text, 0, 0);
     const contentWidth = Math.max(1, safeWidth - MESSAGE_INDENT.length);
@@ -43,5 +52,9 @@ export class BackgroundAgentStatusComponent implements Component {
       '',
       ...contentLines.map((line, index) => (index === 0 ? bullet : MESSAGE_INDENT) + line),
     ].map((line) => truncateToWidth(line, safeWidth, '…'));
+  }
+
+  [DOM_ELEMENT](): Box {
+    return this;
   }
 }

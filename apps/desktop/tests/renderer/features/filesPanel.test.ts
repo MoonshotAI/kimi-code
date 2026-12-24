@@ -33,9 +33,6 @@ const fakes = vi.hoisted(() => ({
   staleness: null as unknown as Record<string, unknown>,
 }));
 
-vi.mock('../../../src/renderer/client/client', () => ({
-  useKimiWebClient: () => fakes.client,
-}));
 
 vi.mock('../../../src/renderer/client/stores', () => ({
   filesStore: () => fakes.files,
@@ -58,6 +55,9 @@ vi.mock('../../../src/renderer/client/composables', async () => {
       fakes.previewOptions = options as { client: { getFsHome: (hostId?: string) => Promise<{ home: string; recentRoots: string[] }> } };
       return fakes.preview;
     },
+    useConversationStatus: () => ({ status: fakes.client.status }),
+    useMainTranscript: () => ({ turns: fakes.client.turns }),
+    useActiveSession: () => ({ activeSessionId: fakes.client.activeSessionId }),
   };
 });
 vi.mock('../../../src/renderer/ui', () => ({

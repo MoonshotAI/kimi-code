@@ -5,7 +5,7 @@ import { DaemonApiError } from '../../../src/renderer/core/api';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
 import { useConfirmDialog } from '../../../src/renderer/client/composables/useConfirmDialog';
-import { goalErrorMessage, useGoalActions, type GoalPromptPipeline } from '../../../src/renderer/client/composables/useGoalActions';
+import { createGoalActions, goalErrorMessage, type GoalPromptPipeline } from '../../../src/renderer/client/composables/useGoalActions';
 import { useWorkspaceViews } from '../../../src/renderer/client/composables/useWorkspaceViews';
 import { goalStore } from '../../../src/renderer/client/stores/goal';
 import { modeStore } from '../../../src/renderer/client/stores/mode';
@@ -47,12 +47,12 @@ afterEach(() => {
   resetClientApi();
 });
 
-describe('useGoalActions createGoalObjective', () => {
+describe('createGoalActions createGoalObjective', () => {
   it('writes the objective and clears the plan and staged goal modes', async () => {
     modeStore().planModeBySession = { s1: true };
     modeStore().goalModeBySession = { s1: true };
 
-    const created = await useGoalActions({ t: echoKeys, promptPipeline: makePromptPipeline() }).createGoalObjective('s1', 'improve coverage');
+    const created = await createGoalActions({ t: echoKeys, promptPipeline: makePromptPipeline() }).createGoalObjective('s1', 'improve coverage');
 
     expect(created).toBe(true);
     expect(apiMock.updateSession).toHaveBeenCalledExactlyOnceWith('s1', {
@@ -67,7 +67,7 @@ describe('useGoalActions createGoalObjective', () => {
   it('keeps plan mode when goal mode is not staged', async () => {
     modeStore().planModeBySession = { s1: true };
 
-    const created = await useGoalActions({ t: echoKeys, promptPipeline: makePromptPipeline() }).createGoalObjective('s1', 'improve coverage');
+    const created = await createGoalActions({ t: echoKeys, promptPipeline: makePromptPipeline() }).createGoalObjective('s1', 'improve coverage');
 
     expect(created).toBe(true);
     expect(modeStore().planModeBySession.s1).toBe(false);
@@ -76,7 +76,7 @@ describe('useGoalActions createGoalObjective', () => {
   it('atomically disables tower in the same write when creating a goal on a tower session', async () => {
     modeStore().towerModeBySession = { s1: true };
 
-    const created = await useGoalActions({ t: echoKeys, promptPipeline: makePromptPipeline() }).createGoalObjective('s1', 'improve coverage');
+    const created = await createGoalActions({ t: echoKeys, promptPipeline: makePromptPipeline() }).createGoalObjective('s1', 'improve coverage');
 
     expect(created).toBe(true);
     expect(apiMock.updateSession).toHaveBeenCalledExactlyOnceWith('s1', {
@@ -92,7 +92,7 @@ describe('useGoalActions createGoalObjective', () => {
       new DaemonApiError({ code: 40913, msg: 'goal already exists', requestId: 'r' }),
     );
 
-    const created = await useGoalActions({ t: echoKeys, promptPipeline: makePromptPipeline() }).createGoalObjective('s1', 'improve coverage');
+    const created = await createGoalActions({ t: echoKeys, promptPipeline: makePromptPipeline() }).createGoalObjective('s1', 'improve coverage');
 
     expect(created).toBe(false);
     expect(pushFailureSpy).toHaveBeenCalledWith(
@@ -106,7 +106,7 @@ describe('useGoalActions createGoalObjective', () => {
   it('reports an ambiguous failure without a structured message', async () => {
     apiMock.updateSession.mockRejectedValue(new TypeError('fetch failed'));
 
-    const created = await useGoalActions({ t: echoKeys, promptPipeline: makePromptPipeline() }).createGoalObjective('s1', 'improve coverage');
+    const created = await createGoalActions({ t: echoKeys, promptPipeline: makePromptPipeline() }).createGoalObjective('s1', 'improve coverage');
 
     expect(created).toBe(false);
     expect(pushFailureSpy).toHaveBeenCalledWith(
@@ -118,18 +118,18 @@ describe('useGoalActions createGoalObjective', () => {
   });
 });
 
-describe('useGoalActions controlGoal', () => {
+describe('createGoalActions controlGoal', () => {
   it('sends the control write for the active session', async () => {
     sessionsStore().setActiveSessionId('s1');
 
-    useGoalActions({ t: echoKeys, promptPipeline: makePromptPipeline() }).controlGoal('pause');
+    createGoalActions({ t: echoKeys, promptPipeline: makePromptPipeline() }).controlGoal('pause');
     await vi.waitFor(() =>
       expect(apiMock.updateSession).toHaveBeenCalledWith('s1', { goalControl: 'pause' }),
     );
   });
 
   it('is a no-op without an active session', () => {
-    useGoalActions({ t: echoKeys, promptPipeline: makePromptPipeline() }).controlGoal('cancel');
+    createGoalActions({ t: echoKeys, promptPipeline: makePromptPipeline() }).controlGoal('cancel');
     expect(apiMock.updateSession).not.toHaveBeenCalled();
   });
 
@@ -137,7 +137,7 @@ describe('useGoalActions controlGoal', () => {
     sessionsStore().setActiveSessionId('s1');
     modeStore().towerModeBySession = { s1: true };
 
-    useGoalActions({ t: echoKeys, promptPipeline: makePromptPipeline() }).controlGoal('resume');
+    createGoalActions({ t: echoKeys, promptPipeline: makePromptPipeline() }).controlGoal('resume');
 
     await vi.waitFor(() =>
       expect(apiMock.updateSession).toHaveBeenCalledExactlyOnceWith('s1', {
@@ -154,7 +154,7 @@ describe('useGoalActions controlGoal', () => {
       new DaemonApiError({ code: 40915, msg: 'status invalid', requestId: 'r' }),
     );
 
-    useGoalActions({ t: echoKeys, promptPipeline: makePromptPipeline() }).controlGoal('resume');
+    createGoalActions({ t: echoKeys, promptPipeline: makePromptPipeline() }).controlGoal('resume');
     await vi.waitFor(() =>
       expect(pushFailureSpy).toHaveBeenCalledWith(
         'controlGoal',
@@ -166,11 +166,11 @@ describe('useGoalActions controlGoal', () => {
   });
 });
 
-describe('useGoalActions editGoalObjective', () => {
+describe('createGoalActions editGoalObjective', () => {
   it('sends the trimmed objective through the session profile', async () => {
     sessionsStore().setActiveSessionId('s1');
 
-    expect(await useGoalActions({ t: echoKeys, promptPipeline: makePromptPipeline() }).editGoalObjective('  new  ')).toBe(true);
+    expect(await createGoalActions({ t: echoKeys, promptPipeline: makePromptPipeline() }).editGoalObjective('  new  ')).toBe(true);
     expect(apiMock.updateSession).toHaveBeenCalledExactlyOnceWith('s1', {
       goalControl: 'edit',
       goalObjective: 'new',
@@ -179,7 +179,7 @@ describe('useGoalActions editGoalObjective', () => {
 
   it('blocks empty and too-long objectives before writing', async () => {
     sessionsStore().setActiveSessionId('s1');
-    const { editGoalObjective } = useGoalActions({ t: echoKeys, promptPipeline: makePromptPipeline() });
+    const { editGoalObjective } = createGoalActions({ t: echoKeys, promptPipeline: makePromptPipeline() });
     expect(await editGoalObjective('   ')).toBe(false);
     expect(await editGoalObjective('x'.repeat(4001))).toBe(false);
     expect(apiMock.updateSession).not.toHaveBeenCalled();
@@ -197,7 +197,7 @@ describe('useGoalActions editGoalObjective', () => {
       new DaemonApiError({ code, msg: 'x', requestId: 'r' }),
     );
 
-    expect(await useGoalActions({ t: echoKeys, promptPipeline: makePromptPipeline() }).editGoalObjective('new')).toBe(false);
+    expect(await createGoalActions({ t: echoKeys, promptPipeline: makePromptPipeline() }).editGoalObjective('new')).toBe(false);
     expect(pushFailureSpy).toHaveBeenCalledWith(
       'editGoal',
       expect.anything(),
@@ -221,7 +221,7 @@ describe('goalErrorMessage', () => {
   });
 });
 
-describe('useGoalActions createGoal prompt outcome', () => {
+describe('createGoalActions createGoal prompt outcome', () => {
   beforeEach(() => {
     permissionsStore().$reset();
     sessionsStore().setSessions([
@@ -237,7 +237,7 @@ describe('useGoalActions createGoal prompt outcome', () => {
     ['queued', false],
   ] as const)('maps send outcome %s to promptRejected=%s', async (outcome, expected) => {
     const promptPipeline = makePromptPipeline({ sendPrompt: vi.fn(async () => outcome) });
-    const result = await useGoalActions({ t: echoKeys, promptPipeline }).createGoal('improve coverage');
+    const result = await createGoalActions({ t: echoKeys, promptPipeline }).createGoal('improve coverage');
     expect(result.promptRejected).toBe(expected);
   });
 });
@@ -266,7 +266,7 @@ describe('goal confirmation dialog', () => {
 
   it('creates the goal in the confirmed workspace', async () => {
     const promptPipeline = makePromptPipeline();
-    const { createGoal } = useGoalActions({ t: echoKeys, promptPipeline });
+    const { createGoal } = createGoalActions({ t: echoKeys, promptPipeline });
     expect(activeWorkspaceId.value).toBe('a');
 
     const pending = createGoal('improve coverage');
@@ -285,7 +285,7 @@ describe('goal confirmation dialog', () => {
 
   it('aborts goal creation when the active workspace changes while confirming', async () => {
     const promptPipeline = makePromptPipeline();
-    const { createGoal } = useGoalActions({ t: echoKeys, promptPipeline });
+    const { createGoal } = createGoalActions({ t: echoKeys, promptPipeline });
     expect(activeWorkspaceId.value).toBe('a');
 
     const pending = createGoal('improve coverage');
@@ -305,7 +305,7 @@ describe('goal confirmation dialog', () => {
 
   it('aborts without creating a session when the user cancels confirmation', async () => {
     const promptPipeline = makePromptPipeline();
-    const { createGoal } = useGoalActions({ t: echoKeys, promptPipeline });
+    const { createGoal } = createGoalActions({ t: echoKeys, promptPipeline });
 
     const pending = createGoal('improve coverage');
     expect(useConfirmDialog().current.value).not.toBeNull();

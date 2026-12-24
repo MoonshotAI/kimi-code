@@ -11,6 +11,7 @@ import {
 } from '../../../shared/terminal-activity';
 import type { ScreenshotGuidance, ScreenshotGuidanceAction } from '../../../shared/screenshot-guidance';
 import type { ProviderModelsFetchResult } from '../../system/provider-models-fetch';
+import type { RemoteOpenInRequest } from '../../../shared/open-in';
 import type { FeedbackDiagnosticsArchive } from '../../../shared/feedback-diagnostics';
 
 export type DialogOptions = Record<string, unknown>;
@@ -111,17 +112,22 @@ export type SystemBridge = Omit<NativeTerminalBridge, 'inspectNativeTerminals'> 
   collectFeedbackDiagnostics: () => Promise<FeedbackDiagnosticsArchive>;
   onFailureToast: (cb: (kind: DesktopFailureKind, url?: string) => void) => () => void;
   updateServerCredential: (token: string) => Promise<void>;
+  whenServerReachable: () => Promise<void>;
   showOpenDialog: (opts: DialogOptions) => Promise<{ canceled: boolean; filePaths: string[] }>;
   showSaveDialog: (opts: DialogOptions) => Promise<{ canceled: boolean; filePath?: string }>;
   getPathForFile: (file: File) => string | null;
   listOpenInApps: (filePath?: string) => Promise<OpenInApp[]>;
   openInApp: (appId: string, path: string) => Promise<OpenInResult>;
+  openRemoteInApp: (request: RemoteOpenInRequest) => Promise<OpenInResult>;
   setPreventSystemSleep: (mode: SleepPreventionMode) => Promise<PreventSleepState>;
   getPreventSystemSleep: () => Promise<boolean>;
   getPreventSleepState: () => Promise<PreventSleepState>;
   setPreventLidSleep: (enabled: boolean) => Promise<PreventSleepState>;
   log: (level: 'info' | 'warn' | 'error', message: string, detail?: unknown) => void;
-  reportStartupMilestone: (milestone: 'ui-mounted' | 'ui-ready' | 'boot-stage', stage?: string) => void;
+  reportStartupMilestone: (
+    milestone: 'ui-mounted' | 'ui-ready' | 'ui-visible' | 'ui-usable' | 'boot-stage',
+    stage?: string,
+  ) => void;
   track: (event: string, properties?: Record<string, unknown>) => void;
   isScreenshotSupported: () => boolean;
   captureScreenshot: () => Promise<ScreenshotCaptureResult>;
@@ -157,6 +163,9 @@ export const systemBridge: SystemBridge = {
     return () => ipcRenderer.removeListener('kimi:failure-toast', listener);
   },
   updateServerCredential: (token) => ipcRenderer.invoke('kimi:server-credential', token),
+  whenServerReachable: async () => {
+    await ipcRenderer.invoke('kimi:server-reachable');
+  },
   showOpenDialog: (opts) => ipcRenderer.invoke('kimi:dialog-open', opts),
   showSaveDialog: (opts) => ipcRenderer.invoke('kimi:dialog-save', opts),
   getPathForFile: (file) => {
@@ -169,6 +178,7 @@ export const systemBridge: SystemBridge = {
   },
   listOpenInApps: (filePath) => ipcRenderer.invoke('kimi:open-in-list', filePath),
   openInApp: (appId, path) => ipcRenderer.invoke('kimi:open-in', appId, path),
+  openRemoteInApp: (request) => ipcRenderer.invoke('kimi:open-in-remote', request),
   setPreventSystemSleep: async (mode) => {
     if (!isSleepPreventionMode(mode)) return { system: 'allow-sleep', lid: false, lidSupported: false };
     return ipcRenderer.invoke('kimi:prevent-system-sleep', mode).then(asPreventSleepState);
@@ -185,11 +195,14 @@ export const systemBridge: SystemBridge = {
     ipcRenderer.send('kimi:renderer-log', { level, message, detail });
   },
   reportStartupMilestone: (milestone, stage) => {
-    if (milestone !== 'ui-mounted' && milestone !== 'ui-ready' && milestone !== 'boot-stage') return;
     if (milestone === 'boot-stage') {
       if (typeof stage === 'string' && stage !== '') ipcRenderer.send('kimi:startup-milestone', { milestone, stage });
       return;
     }
+    if (
+      milestone !== 'ui-mounted' && milestone !== 'ui-ready' &&
+      milestone !== 'ui-visible' && milestone !== 'ui-usable'
+    ) return;
     ipcRenderer.send('kimi:startup-milestone', { milestone });
   },
   track: (event, properties) => {

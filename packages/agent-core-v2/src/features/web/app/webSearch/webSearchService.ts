@@ -1,9 +1,9 @@
 import {
-  apiKeyEnvMissingMessage,
   KIMI_CODE_PROVIDER_NAME,
   kimiCodeBaseUrl,
   type BearerTokenProvider,
 } from '@moonshot-ai/kimi-code-account';
+import { apiKeyEnvMissingMessage } from '#/features/providerCatalog/config/provider-credential';
 import { Error2 } from '#/_base/errors/errors';
 import { IOAuthService } from '#/features/auth/auth';
 import { IAgentIdentity } from '#/app/agentIdentity/agentIdentity';

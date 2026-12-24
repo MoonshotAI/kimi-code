@@ -248,6 +248,7 @@ class ControlRowCells implements ParsedLine {
 	bg = new Uint32Array(0);
 	attrs = new Uint8Array(0);
 	readonly links: string[] = [];
+	readonly hrefs: string[] = [];
 	readonly cursorColumn = null;
 
 	reserve(width: number): void {
@@ -264,6 +265,7 @@ class ControlRowCells implements ParsedLine {
 		this.bg[x] = bg;
 		this.attrs[x] = attrs;
 		this.links[x] = "";
+		this.hrefs[x] = "";
 	}
 
 	writeGrapheme(x: number, maxX: number, grapheme: string, width: number, style: CellStyle, hasThaiAm: boolean): number {
