@@ -681,8 +681,16 @@ export class AcpSession {
         return;
       }
       launchPromise.then(
-        () => undefined,
+        () => {
+          if (driver.cancelRequested === true && !driver.settled && driver.turnId === undefined) {
+            void this.agent.cancel({ promptId }).catch(() => {});
+          }
+        },
         (error: unknown) => {
+          if (driver.cancelRequested === true && error instanceof Error && error.name === 'AbortError') {
+            this.finishDriverTurn(driver, { stopReason: 'cancelled' }, undefined);
+            return;
+          }
           this.settleDriver(driver, () => { reject(mapPromptLaunchError(error, this.sessionId)); });
         },
       );
