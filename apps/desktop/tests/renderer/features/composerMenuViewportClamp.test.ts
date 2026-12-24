@@ -59,6 +59,8 @@ vi.mock('../../../src/renderer/client/composables/useModelProvider', async (impo
     useModelProvider: () => ({
       models: clientState.models!,
       recentModelIds: clientState.recentModelIds!,
+      skillsByWorkspace: { value: {} },
+      loadSkillsForWorkspace: vi.fn(),
       refreshAllProviders: clientState.refreshAllProviders,
     }),
   };
