@@ -15719,6 +15719,362 @@
         ]
       }
     },
+    "/api/v1/plugins/{plugin_id}/auth:begin": {
+      "post": {
+        "description": "Start an RFC 8252 one-shot 127.0.0.1 loopback callback listener for an enabled UI plugin external authentication flow",
+        "operationId": "beginPluginExternalAuth",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plugin_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "auth_url": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "callback_path": {
+                    "maxLength": 256,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "timeout_ms": {
+                    "maximum": 300000,
+                    "minimum": 1000,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "auth_url"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "auth_url": {
+                              "type": "string"
+                            },
+                            "flow_id": {
+                              "type": "string"
+                            },
+                            "redirect_uri": {
+                              "type": "string"
+                            },
+                            "state": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "flow_id",
+                            "auth_url",
+                            "redirect_uri",
+                            "state"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorHostNotAllowed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorPluginNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorInternalError"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorValidationFailed"
+                }
+              }
+            },
+            "description": "Default Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorHostNotAllowed"
+                }
+              }
+            },
+            "description": "Default Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorPluginNotFound"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/{plugin_id}/auth:cancel": {
+      "post": {
+        "description": "Cancel a pending external authentication flow and release its loopback listener",
+        "operationId": "cancelPluginExternalAuth",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plugin_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "flow_id": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "flow_id"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PutPluginsKvResponse"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
+    "/api/v1/plugins/{plugin_id}/auth:complete": {
+      "post": {
+        "description": "Await or complete a pending external authentication callback for an enabled UI plugin and immediately release the temporary loopback listener",
+        "operationId": "completePluginExternalAuth",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plugin_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "callback_url": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "flow_id": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "flow_id"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "callback_url": {
+                              "type": "string"
+                            },
+                            "code": {
+                              "type": "string"
+                            },
+                            "params": {
+                              "additionalProperties": {
+                                "type": "string"
+                              },
+                              "type": "object"
+                            },
+                            "state": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "callback_url",
+                            "params",
+                            "state"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorHostNotAllowed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorPluginNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorInternalError"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorValidationFailed"
+                }
+              }
+            },
+            "description": "Default Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorHostNotAllowed"
+                }
+              }
+            },
+            "description": "Default Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorPluginNotFound"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "plugins"
+        ]
+      }
+    },
     "/api/v1/plugins/{plugin_id}/diagnostics": {
       "post": {
         "description": "Append a sandbox runtime error or permission block event to ~/.kimi-code/plugin-data/<pluginId>/diagnostics.log",
@@ -16746,6 +17102,9 @@
                   "body": {
                     "type": "string"
                   },
+                  "body_base64": {
+                    "type": "string"
+                  },
                   "headers": {
                     "additionalProperties": {
                       "type": "string"
@@ -16804,6 +17163,9 @@
                         "data": {
                           "additionalProperties": false,
                           "properties": {
+                            "body_base64": {
+                              "type": "string"
+                            },
                             "body_text": {
                               "type": "string"
                             },
@@ -16812,6 +17174,9 @@
                                 "type": "string"
                               },
                               "type": "object"
+                            },
+                            "redirected": {
+                              "type": "boolean"
                             },
                             "status": {
                               "maximum": 9007199254740991,

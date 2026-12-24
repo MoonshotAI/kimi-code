@@ -190,11 +190,15 @@ function bytesToBase64(input) {
         ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
         : new Uint8Array(0);
   if (typeof Buffer !== 'undefined' && typeof Buffer.from === 'function') {
-    return Buffer.from(bytes).toString('base64');
+    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
   }
   let binary = '';
-  for (let i = 0; i < bytes.byteLength; i += 1) {
-    binary += String.fromCharCode(bytes[i]);
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.byteLength; i += chunkSize) {
+    const slice = bytes.subarray(i, i + chunkSize);
+    for (let j = 0; j < slice.byteLength; j += 1) {
+      binary += String.fromCharCode(slice[j]);
+    }
   }
   return btoa(binary);
 }
@@ -203,7 +207,9 @@ function base64ToBytes(b64) {
   if (typeof b64 !== 'string' || b64.length === 0) return new Uint8Array(0);
   if (typeof Buffer !== 'undefined' && typeof Buffer.from === 'function') {
     const buf = Buffer.from(b64, 'base64');
-    return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+    const out = new Uint8Array(buf.byteLength);
+    out.set(buf);
+    return out;
   }
   const binary = atob(b64);
   const out = new Uint8Array(binary.length);
@@ -211,6 +217,166 @@ function base64ToBytes(b64) {
     out[i] = binary.charCodeAt(i);
   }
   return out;
+}
+
+function createStandardAbortError(signal) {
+  if (signal && signal.reason !== undefined) {
+    return signal.reason;
+  }
+  if (typeof DOMException === 'function') {
+    return new DOMException('The operation was aborted.', 'AbortError');
+  }
+  const err = new Error('The operation was aborted.');
+  err.name = 'AbortError';
+  return err;
+}
+
+function readUserActivationFlag() {
+  if (typeof navigator !== 'undefined' && navigator && navigator.userActivation) {
+    return Boolean(navigator.userActivation.isActive);
+  }
+  return undefined;
+}
+
+function isBlobLike(value) {
+  if (!value || typeof value !== 'object') return false;
+  if (typeof Blob !== 'undefined' && value instanceof Blob) return true;
+  return (
+    typeof value.size === 'number' &&
+    typeof value.type === 'string' &&
+    (typeof value.arrayBuffer === 'function' || typeof value.slice === 'function')
+  );
+}
+
+async function readBlobToBytes(blob) {
+  if (typeof blob.arrayBuffer === 'function') {
+    return new Uint8Array(await blob.arrayBuffer());
+  }
+  if (typeof FileReader === 'function') {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        resolve(reader.result instanceof ArrayBuffer ? new Uint8Array(reader.result) : new Uint8Array(0));
+      };
+      reader.onerror = () => {
+        reject(reader.error || new Error('Failed to read Blob bytes'));
+      };
+      reader.readAsArrayBuffer(blob);
+    });
+  }
+  if (typeof Response === 'function') {
+    return new Uint8Array(await new Response(blob).arrayBuffer());
+  }
+  throw new TypeError('Cannot read Blob bytes in this runtime');
+}
+
+async function encodeSaveDataInput(data, explicitMime) {
+  if (typeof data === 'string') {
+    const bytes = new TextEncoder().encode(data);
+    return {
+      bytesBase64: bytesToBase64(bytes),
+      mimeType: typeof explicitMime === 'string' && explicitMime.trim().length > 0
+        ? explicitMime.trim()
+        : 'text/plain;charset=utf-8',
+    };
+  }
+  if (isBlobLike(data)) {
+    const bytes = await readBlobToBytes(data);
+    return {
+      bytesBase64: bytesToBase64(bytes),
+      mimeType: typeof explicitMime === 'string' && explicitMime.trim().length > 0
+        ? explicitMime.trim()
+        : data.type || 'application/octet-stream',
+    };
+  }
+  if (typeof ArrayBuffer !== 'undefined' && (data instanceof ArrayBuffer || ArrayBuffer.isView(data))) {
+    return {
+      bytesBase64: bytesToBase64(data),
+      mimeType: typeof explicitMime === 'string' && explicitMime.trim().length > 0
+        ? explicitMime.trim()
+        : 'application/octet-stream',
+    };
+  }
+  throw new TypeError('ctx.ui.saveFile data must be a string, Blob, ArrayBuffer, or ArrayBufferView');
+}
+
+const DATA_URL_BASE64_RE = /^data:([^;,]+)?(?:;charset=[^;,]+)?;base64,([\\s\\S]*)$/i;
+const COMPOSER_ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024;
+
+async function normalizeComposerAttachmentItem(rawItem) {
+  if (rawItem === null || rawItem === undefined) {
+    throw new TypeError('Invalid composer image attachment');
+  }
+  let rawData = rawItem;
+  let explicitName;
+  let explicitMime;
+  if (
+    typeof rawItem === 'object' &&
+    !isBlobLike(rawItem) &&
+    !(typeof ArrayBuffer !== 'undefined' && (rawItem instanceof ArrayBuffer || ArrayBuffer.isView(rawItem)))
+  ) {
+    rawData = rawItem.data;
+    if (typeof rawItem.name === 'string' && rawItem.name.trim().length > 0) {
+      explicitName = rawItem.name.trim();
+    }
+    if (typeof rawItem.mimeType === 'string' && rawItem.mimeType.trim().length > 0) {
+      explicitMime = rawItem.mimeType.trim();
+    } else if (typeof rawItem.type === 'string' && rawItem.type.trim().length > 0) {
+      explicitMime = rawItem.type.trim();
+    }
+  }
+
+  let dataBase64 = '';
+  let mimeType = explicitMime || 'image/png';
+  let byteLength = 0;
+
+  if (typeof rawData === 'string') {
+    const trimmed = rawData.trim();
+    const match = DATA_URL_BASE64_RE.exec(trimmed);
+    if (match) {
+      if (!explicitMime && typeof match[1] === 'string' && match[1].trim().length > 0) {
+        mimeType = match[1].trim();
+      }
+      const bytes = base64ToBytes(match[2].replace(/\\s+/g, ''));
+      byteLength = bytes.byteLength;
+      dataBase64 = bytesToBase64(bytes);
+    } else {
+      const bytes = base64ToBytes(trimmed.replace(/\\s+/g, ''));
+      byteLength = bytes.byteLength;
+      dataBase64 = bytesToBase64(bytes);
+    }
+  } else if (isBlobLike(rawData)) {
+    if (!explicitMime && rawData.type) {
+      mimeType = rawData.type;
+    }
+    if (!explicitName && typeof rawData.name === 'string' && rawData.name.trim().length > 0) {
+      explicitName = rawData.name.trim();
+    }
+    const bytes = await readBlobToBytes(rawData);
+    byteLength = bytes.byteLength;
+    dataBase64 = bytesToBase64(bytes);
+  } else if (
+    typeof ArrayBuffer !== 'undefined' &&
+    (rawData instanceof ArrayBuffer || ArrayBuffer.isView(rawData))
+  ) {
+    byteLength = rawData.byteLength;
+    dataBase64 = bytesToBase64(rawData);
+  } else {
+    throw new TypeError('Composer attachment data must be a Blob, ArrayBuffer, Uint8Array, or base64 data URL');
+  }
+
+  if (byteLength <= 0) {
+    throw new Error('Composer image attachment cannot be empty');
+  }
+  if (byteLength > COMPOSER_ATTACHMENT_MAX_BYTES) {
+    throw new Error('Composer image attachment exceeds 10 MB limit');
+  }
+
+  return {
+    ...(explicitName ? { name: explicitName } : {}),
+    mimeType,
+    dataBase64,
+  };
 }
 
 function toHybridDisposable(cleanup) {
@@ -394,6 +560,12 @@ async function normalizeNetFetchArgs(input, init = {}) {
   let method = typeof init?.method === 'string' ? init.method : undefined;
   let headers = {};
   let body;
+  let bodyBase64 =
+    typeof init?.bodyBase64 === 'string'
+      ? init.bodyBase64
+      : typeof init?.body_base64 === 'string'
+        ? init.body_base64
+        : undefined;
   if (typeof Request !== 'undefined' && input instanceof Request) {
     url = input.url;
     if (!method) method = input.method;
@@ -401,10 +573,18 @@ async function normalizeNetFetchArgs(input, init = {}) {
     if (init?.headers) {
       Object.assign(headers, normalizeFetchHeaders(init.headers));
     }
-    if (init?.body === undefined && method !== 'GET' && method !== 'HEAD') {
+    const upperMethod = (method || 'GET').toUpperCase();
+    if (
+      init?.body === undefined &&
+      bodyBase64 === undefined &&
+      upperMethod !== 'GET' &&
+      upperMethod !== 'HEAD'
+    ) {
       try {
-        const text = await input.clone().text();
-        if (text.length > 0) body = text;
+        const buf = await input.clone().arrayBuffer();
+        if (buf.byteLength > 0) {
+          bodyBase64 = bytesToBase64(new Uint8Array(buf));
+        }
       } catch {}
     }
   } else {
@@ -420,16 +600,29 @@ async function normalizeNetFetchArgs(input, init = {}) {
     const rawBody = init.body;
     if (typeof rawBody === 'string') {
       body = rawBody;
+      bodyBase64 = undefined;
     } else if (typeof URLSearchParams !== 'undefined' && rawBody instanceof URLSearchParams) {
       body = rawBody.toString();
+      bodyBase64 = undefined;
       const hasCt = Object.keys(headers).some((k) => k.toLowerCase() === 'content-type');
       if (!hasCt) headers['content-type'] = 'application/x-www-form-urlencoded;charset=UTF-8';
-    } else if (typeof Blob !== 'undefined' && rawBody instanceof Blob) {
-      body = await rawBody.text();
-    } else if (typeof ArrayBuffer !== 'undefined' && (rawBody instanceof ArrayBuffer || ArrayBuffer.isView(rawBody))) {
-      body = new TextDecoder().decode(rawBody);
+    } else if (isBlobLike(rawBody)) {
+      const bytes = await readBlobToBytes(rawBody);
+      bodyBase64 = bytesToBase64(bytes);
+      body = undefined;
+      if (rawBody.type) {
+        const hasCt = Object.keys(headers).some((k) => k.toLowerCase() === 'content-type');
+        if (!hasCt) headers['content-type'] = rawBody.type;
+      }
+    } else if (
+      typeof ArrayBuffer !== 'undefined' &&
+      (rawBody instanceof ArrayBuffer || ArrayBuffer.isView(rawBody))
+    ) {
+      bodyBase64 = bytesToBase64(rawBody);
+      body = undefined;
     } else {
       body = String(rawBody);
+      bodyBase64 = undefined;
     }
   }
   const rawRedirect =
@@ -442,20 +635,27 @@ async function normalizeNetFetchArgs(input, init = {}) {
     rawRedirect === 'follow' || rawRedirect === 'manual' || rawRedirect === 'error'
       ? rawRedirect
       : undefined;
-  const timeoutMs = typeof init?.timeoutMs === 'number' && Number.isFinite(init.timeoutMs) ? init.timeoutMs : undefined;
+  const timeoutMs =
+    typeof init?.timeoutMs === 'number' && Number.isFinite(init.timeoutMs)
+      ? init.timeoutMs
+      : undefined;
   return {
     url,
-    method,
+    ...(method !== undefined ? { method } : {}),
     headers,
-    body,
-    timeoutMs,
+    ...(body !== undefined ? { body } : {}),
+    ...(bodyBase64 !== undefined ? { bodyBase64 } : {}),
+    ...(timeoutMs !== undefined ? { timeoutMs } : {}),
     ...(redirect !== undefined ? { redirect } : {}),
   };
 }
 
 function isExternalHttpUrlForProxy(rawUrl) {
   if (typeof rawUrl !== 'string' || rawUrl.length === 0) return false;
-  let resolved = rawUrl;
+  const trimmed = rawUrl.trim();
+  const lower = trimmed.toLowerCase();
+  if (lower.startsWith('blob:') || lower.startsWith('data:')) return false;
+  let resolved = trimmed;
   if (!resolved.includes('://') && typeof window !== 'undefined' && window.location?.href) {
     try {
       resolved = new URL(resolved, window.location.href).href;
@@ -486,27 +686,7 @@ export function createPluginFetch(
       }
       return origFetch(input, init);
     }
-    if (typeof origFetch !== 'function') {
-      return ctx.net.fetch(input, init);
-    }
-    const backupInput = typeof Request !== 'undefined' && input instanceof Request ? input.clone() : input;
-    const reqSignal =
-      init?.signal !== undefined
-        ? init.signal
-        : typeof Request !== 'undefined' && backupInput instanceof Request
-          ? backupInput.signal
-          : undefined;
-    try {
-      return await origFetch(input, init);
-    } catch (error) {
-      if (reqSignal?.aborted || (error && typeof error === 'object' && error.name === 'AbortError')) {
-        throw error;
-      }
-      if (error instanceof TypeError) {
-        return ctx.net.fetch(backupInput, init);
-      }
-      throw error;
-    }
+    return ctx.net.fetch(input, init);
   };
 }
 
@@ -1328,24 +1508,32 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
               ? input.signal
               : undefined;
         const signal =
-          rawSignal && typeof rawSignal === 'object' && typeof rawSignal.addEventListener === 'function'
+          rawSignal &&
+          typeof rawSignal === 'object' &&
+          ('aborted' in rawSignal || typeof rawSignal.addEventListener === 'function')
             ? rawSignal
             : undefined;
-        const toAbortError = () =>
-          signal?.reason ?? new DOMException('The operation was aborted.', 'AbortError');
         if (signal?.aborted) {
-          throw toAbortError();
+          throw createStandardAbortError(signal);
         }
         const normalized = await normalizeNetFetchArgs(input, init);
         if (signal?.aborted) {
-          throw toAbortError();
+          throw createStandardAbortError(signal);
         }
+        const fetchRequestId = nextId('fetch');
+        const rpcPayload = { ...normalized, fetchRequestId };
         let res;
-        if (signal) {
+        if (signal && typeof signal.addEventListener === 'function') {
           let onAbort = null;
+          let aborted = false;
+          const fetchPromise = rpc('net.fetch', rpcPayload);
+          void fetchPromise.catch(() => {});
           const abortPromise = new Promise((_, reject) => {
             onAbort = () => {
-              reject(toAbortError());
+              if (aborted) return;
+              aborted = true;
+              void rpc('net.fetchAbort', { fetchRequestId }).catch(() => {});
+              reject(createStandardAbortError(signal));
             };
             if (signal.aborted) {
               onAbort();
@@ -1354,34 +1542,122 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
             signal.addEventListener('abort', onAbort, { once: true });
           });
           try {
-            res = await Promise.race([rpc('net.fetch', normalized), abortPromise]);
+            res = await Promise.race([fetchPromise, abortPromise]);
           } finally {
             if (onAbort && typeof signal.removeEventListener === 'function') {
               signal.removeEventListener('abort', onAbort);
             }
           }
         } else {
-          res = await rpc('net.fetch', normalized);
+          res = await rpc('net.fetch', rpcPayload);
         }
         const status = typeof res?.status === 'number' ? res.status : 200;
         const nullBody = status === 101 || status === 204 || status === 205 || status === 304;
-        const bodyText = typeof res?.body_text === 'string'
-          ? res.body_text
-          : typeof res?.bodyText === 'string'
-            ? res.bodyText
-            : '';
-        const statusText = typeof res?.status_text === 'string'
-          ? res.status_text
-          : typeof res?.statusText === 'string'
-            ? res.statusText
-            : '';
-        return new Response(nullBody ? null : bodyText, {
+        const bodyBase64 =
+          typeof res?.body_base64 === 'string'
+            ? res.body_base64
+            : typeof res?.bodyBase64 === 'string'
+              ? res.bodyBase64
+              : undefined;
+        const bodyText =
+          typeof res?.body_text === 'string'
+            ? res.body_text
+            : typeof res?.bodyText === 'string'
+              ? res.bodyText
+              : typeof res?.body === 'string'
+                ? res.body
+                : '';
+        const statusText =
+          typeof res?.status_text === 'string'
+            ? res.status_text
+            : typeof res?.statusText === 'string'
+              ? res.statusText
+              : '';
+        const responseBody = nullBody
+          ? null
+          : bodyBase64 !== undefined
+            ? base64ToBytes(bodyBase64)
+            : bodyText;
+        const response = new Response(responseBody, {
           status,
           statusText,
           headers: res?.headers ?? {},
         });
+        if (typeof res?.redirected === 'boolean') {
+          try {
+            Object.defineProperty(response, 'redirected', {
+              value: res.redirected,
+              configurable: true,
+            });
+          } catch {}
+        }
+        return response;
       },
     },
+    auth: Object.freeze({
+      async startExternalFlow(options) {
+        if (!options || typeof options !== 'object' || Array.isArray(options)) {
+          throw new TypeError('ctx.auth.startExternalFlow requires an options object');
+        }
+        const authUrl = typeof options.authUrl === 'string' ? options.authUrl.trim() : '';
+        if (!authUrl) {
+          throw new TypeError('ctx.auth.startExternalFlow requires a non-empty authUrl');
+        }
+        const rawSignal = options.signal;
+        const signal =
+          rawSignal &&
+          typeof rawSignal === 'object' &&
+          ('aborted' in rawSignal || typeof rawSignal.addEventListener === 'function')
+            ? rawSignal
+            : undefined;
+        if (signal?.aborted) {
+          throw createStandardAbortError(signal);
+        }
+        const authRequestId = nextId('auth');
+        const rpcPayload = {
+          authUrl,
+          authRequestId,
+          ...(typeof options.callbackPath === 'string' && options.callbackPath.trim().length > 0
+            ? { callbackPath: options.callbackPath.trim() }
+            : {}),
+          ...(typeof options.timeoutMs === 'number' && Number.isFinite(options.timeoutMs)
+            ? { timeoutMs: options.timeoutMs }
+            : {}),
+        };
+        let res;
+        if (signal && typeof signal.addEventListener === 'function') {
+          let onAbort = null;
+          const flowPromise = rpc('auth.startExternalFlow', rpcPayload);
+          void flowPromise.catch(() => {});
+          const abortPromise = new Promise((_, reject) => {
+            onAbort = () => {
+              void rpc('auth.cancelExternalFlow', { authRequestId }).catch(() => {});
+              reject(createStandardAbortError(signal));
+            };
+            if (signal.aborted) {
+              onAbort();
+              return;
+            }
+            signal.addEventListener('abort', onAbort, { once: true });
+          });
+          try {
+            res = await Promise.race([flowPromise, abortPromise]);
+          } finally {
+            if (onAbort && typeof signal.removeEventListener === 'function') {
+              signal.removeEventListener('abort', onAbort);
+            }
+          }
+        } else {
+          res = await rpc('auth.startExternalFlow', rpcPayload);
+        }
+        return {
+          callbackUrl: String(res?.callbackUrl ?? ''),
+          params: res?.params && typeof res.params === 'object' ? { ...res.params } : {},
+          ...(typeof res?.code === 'string' ? { code: res.code } : {}),
+          state: String(res?.state ?? ''),
+        };
+      },
+    }),
     mcp: {
       callTool(serverName, toolName, args = {}) {
         return rpc('mcp.callTool', { serverName, toolName, args });
@@ -1401,6 +1677,33 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
           text: typeof res.text === 'string' ? res.text : new TextDecoder().decode(bytes),
           bytes,
         };
+      },
+      async saveFile(opts) {
+        if (!opts || typeof opts !== 'object' || Array.isArray(opts)) {
+          throw new TypeError('ctx.ui.saveFile requires an options object');
+        }
+        const fileName = typeof opts.fileName === 'string' ? opts.fileName.trim() : '';
+        if (!fileName) {
+          throw new TypeError('ctx.ui.saveFile requires a non-empty fileName');
+        }
+        if (opts.data === undefined || opts.data === null) {
+          throw new TypeError('ctx.ui.saveFile requires data');
+        }
+        const userActivated = readUserActivationFlag();
+        const encoded = await encodeSaveDataInput(opts.data, opts.mimeType);
+        const res = await rpc('ui.saveFile', {
+          fileName,
+          bytesBase64: encoded.bytesBase64,
+          mimeType: encoded.mimeType,
+          ...(userActivated !== undefined ? { userActivated } : {}),
+        });
+        if (res && typeof res === 'object' && res.saved === true) {
+          return {
+            saved: true,
+            fileName: typeof res.fileName === 'string' && res.fileName.length > 0 ? res.fileName : fileName,
+          };
+        }
+        return { saved: false };
       },
       registerPage(def) {
         if (viewMode === 'sessionCard') {
@@ -1911,11 +2214,39 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
     composer: {
       registerMention: registerMentionImpl,
       registerMentionSource: registerMentionImpl,
-      insertReference(input) {
+      async insertReference(input) {
         if (!input || typeof input !== 'object' || Array.isArray(input)) {
           throw new TypeError('ctx.composer.insertReference requires an options object');
         }
-        return rpc('composer.insertReference', { ...input }).then(() => undefined);
+        const rawItems = [];
+        if (input.image !== undefined && input.image !== null) {
+          rawItems.push(input.image);
+        }
+        if (Array.isArray(input.attachments)) {
+          for (const item of input.attachments) {
+            rawItems.push(item);
+          }
+        }
+        const normalizedAttachments = [];
+        let totalBytes = 0;
+        for (const item of rawItems) {
+          const normalized = await normalizeComposerAttachmentItem(item);
+          totalBytes += Math.floor((normalized.dataBase64.length * 3) / 4);
+          if (totalBytes > COMPOSER_ATTACHMENT_MAX_BYTES) {
+            throw new Error('Composer image attachments exceed 10 MB total limit');
+          }
+          normalizedAttachments.push(normalized);
+        }
+        const payload = {};
+        for (const [key, value] of Object.entries(input)) {
+          if (key === 'image' || key === 'attachments') continue;
+          payload[key] = value;
+        }
+        if (normalizedAttachments.length > 0) {
+          payload.attachments = normalizedAttachments;
+        }
+        await rpc('composer.insertReference', payload);
+        return undefined;
       },
     },
     plugins: Object.freeze({
@@ -1967,16 +2298,26 @@ export function createKimiBridge(port, initialEnv = {}, rootContainer = null) {
           pluginId: typeof pluginId === 'string' ? pluginId : '',
         }).then(() => undefined);
       },
-      exportPackage(pluginIdOrOpts) {
+      exportPackage(pluginIdOrOpts, maybeOpts) {
+        const isObjFirst =
+          pluginIdOrOpts !== null &&
+          typeof pluginIdOrOpts === 'object' &&
+          !Array.isArray(pluginIdOrOpts);
         const pluginId =
           typeof pluginIdOrOpts === 'string'
             ? pluginIdOrOpts
-            : pluginIdOrOpts &&
-                typeof pluginIdOrOpts === 'object' &&
-                typeof pluginIdOrOpts.pluginId === 'string'
+            : isObjFirst && typeof pluginIdOrOpts.pluginId === 'string'
               ? pluginIdOrOpts.pluginId
               : '';
-        return rpc('plugins.exportPackage', { pluginId });
+        const save =
+          (isObjFirst && pluginIdOrOpts.save === true) ||
+          (maybeOpts !== null && typeof maybeOpts === 'object' && maybeOpts.save === true);
+        const userActivated = save ? readUserActivationFlag() : undefined;
+        return rpc('plugins.exportPackage', {
+          pluginId,
+          ...(save ? { save: true } : {}),
+          ...(userActivated !== undefined ? { userActivated } : {}),
+        });
       },
     }),
   };

@@ -102,6 +102,8 @@ export const MAX_PLUGIN_DIAGNOSTICS = 10;
 export const SESSION_CARD_MAX_HEIGHT = 260;
 const PLUGIN_PICK_FILE_MAX_BYTES = 20 * 1024 * 1024;
 const PLUGIN_PICK_FILE_TEXT_MAX_BYTES = 2 * 1024 * 1024;
+const PLUGIN_SAVE_FILE_MAX_BYTES = 25 * 1024 * 1024;
+const PLUGIN_COMPOSER_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 
 export const RESERVED_BUILTIN_SLASH_COMMANDS: ReadonlySet<string> = new Set([
   'agents',
@@ -303,6 +305,11 @@ export interface UiPluginPickedFilePayload {
   bytesBase64: string;
 }
 
+export interface UiPluginSavedFilePayload {
+  saved: boolean;
+  fileName?: string;
+}
+
 export interface UiPluginDiagnosticEntry {
   id: string;
   timestamp: string;
@@ -365,6 +372,10 @@ interface PluginInstallConfirmationTarget {
 
 export interface UiPluginHostDelegates {
   fillDraft?: (input: { text: string; mode: 'replace' | 'append' }) => void | Promise<void>;
+  addComposerAttachments?: (input: {
+    files: File[];
+    sessionId?: string;
+  }) => boolean | void | Promise<boolean | void>;
   sendPrompt?: (input: { text: string; sessionId?: string }) => Promise<{ status: string }>;
   steerPrompt?: (input: { text: string; sessionId?: string }) => Promise<void>;
   selectSession?: (sessionId: string) => Promise<void>;
@@ -373,6 +384,11 @@ export interface UiPluginHostDelegates {
   openPluginDetails?: (pluginId: string) => void | Promise<void>;
   openExternal?: (url: string) => Promise<void>;
   pickFile?: (input: { accept?: string }) => Promise<UiPluginPickedFilePayload | null>;
+  saveFile?: (input: {
+    fileName: string;
+    bytes: Uint8Array;
+    mimeType: string;
+  }) => Promise<UiPluginSavedFilePayload>;
   confirmPluginInstall?: (
     input: PluginInstallConfirmationTarget & { requesterPluginId: string; requesterDisplayName: string },
   ) => Promise<{ approved: boolean; trustLocalProcess?: boolean }>;
@@ -532,6 +548,160 @@ function uint8ToBase64(bytes: Uint8Array): string {
   return typeof btoa === 'function' ? btoa(binary) : Buffer.from(bytes).toString('base64');
 }
 
+function base64ToUint8(b64: string): Uint8Array {
+  const clean = b64.replace(/\s+/g, '');
+  if (clean.length === 0) return new Uint8Array(0);
+  if (typeof Buffer !== 'undefined' && typeof Buffer.from === 'function') {
+    const buf = Buffer.from(clean, 'base64');
+    const out = new Uint8Array(buf.byteLength);
+    out.set(buf);
+    return out;
+  }
+  const binary = atob(clean);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
+
+function isAbortLikeError(error: unknown): boolean {
+  if (error instanceof Error && error.name === 'AbortError') return true;
+  if (typeof DOMException !== 'undefined' && error instanceof DOMException && error.name === 'AbortError') {
+    return true;
+  }
+  return false;
+}
+
+function createHostAbortError(): Error {
+  if (typeof DOMException === 'function') {
+    return new DOMException('The operation was aborted.', 'AbortError');
+  }
+  const err = new Error('The operation was aborted.');
+  err.name = 'AbortError';
+  return err;
+}
+
+function sanitizeSaveFileName(rawName: string): string {
+  const leaf = rawName.trim().replaceAll('\\', '/').split('/').pop() ?? '';
+  const cleaned = leaf.replace(/[\u0000-\u001f\u007f<>:"|?*]/g, '').trim();
+  if (!cleaned || cleaned === '.' || cleaned === '..') {
+    throw new Error('ui.saveFile requires a valid fileName');
+  }
+  return cleaned;
+}
+
+const SAFE_COMPOSER_IMAGE_MIME_RE = /^image\/(?:png|jpeg|jpg|webp|gif|avif|bmp|svg\+xml)$/i;
+const COMPOSER_DATA_URL_RE = /^data:([^;,]+)?(?:;charset=[^;,]+)?;base64,([\s\S]*)$/i;
+
+function extensionForImageMime(mimeType: string): string {
+  const lower = mimeType.toLowerCase();
+  if (lower === 'image/jpeg' || lower === 'image/jpg') return 'jpg';
+  if (lower === 'image/webp') return 'webp';
+  if (lower === 'image/gif') return 'gif';
+  if (lower === 'image/avif') return 'avif';
+  if (lower === 'image/bmp') return 'bmp';
+  if (lower === 'image/svg+xml') return 'svg';
+  return 'png';
+}
+
+function parsePluginComposerImageFiles(
+  pluginId: string,
+  params: Record<string, unknown>,
+): File[] {
+  const rawList: unknown[] = [];
+  if (params['image'] !== undefined && params['image'] !== null) {
+    rawList.push(params['image']);
+  }
+  if (Array.isArray(params['attachments'])) {
+    for (const item of params['attachments'] as readonly unknown[]) {
+      rawList.push(item);
+    }
+  }
+  if (rawList.length === 0) return [];
+
+  const files: File[] = [];
+  let totalBytes = 0;
+
+  for (let idx = 0; idx < rawList.length; idx += 1) {
+    const rawItem = rawList[idx];
+    if (!rawItem || typeof rawItem !== 'object') {
+      throw new Error('Invalid composer image attachment');
+    }
+    const obj = rawItem as Record<string, unknown>;
+    let mimeType =
+      typeof obj['mimeType'] === 'string' && obj['mimeType'].trim().length > 0
+        ? obj['mimeType'].trim().toLowerCase()
+        : typeof obj['type'] === 'string' && obj['type'].trim().length > 0
+          ? obj['type'].trim().toLowerCase()
+          : 'image/png';
+    if (mimeType === 'image/jpg') {
+      mimeType = 'image/jpeg';
+    }
+
+    let bytes: Uint8Array;
+    if (typeof obj['dataBase64'] === 'string') {
+      bytes = base64ToUint8(obj['dataBase64']);
+    } else if (typeof obj['data'] === 'string') {
+      const trimmed = obj['data'].trim();
+      const match = COMPOSER_DATA_URL_RE.exec(trimmed);
+      if (match) {
+        if (
+          typeof obj['mimeType'] !== 'string' &&
+          typeof obj['type'] !== 'string' &&
+          typeof match[1] === 'string' &&
+          match[1].trim().length > 0
+        ) {
+          mimeType = match[1].trim().toLowerCase();
+          if (mimeType === 'image/jpg') mimeType = 'image/jpeg';
+        }
+        bytes = base64ToUint8(match[2] ?? '');
+      } else {
+        bytes = base64ToUint8(trimmed);
+      }
+    } else if (obj['data'] instanceof Uint8Array) {
+      bytes = new Uint8Array(obj['data']);
+    } else if (obj['data'] instanceof ArrayBuffer) {
+      bytes = new Uint8Array(obj['data']);
+    } else {
+      throw new Error('Invalid composer image attachment payload');
+    }
+
+    if (!SAFE_COMPOSER_IMAGE_MIME_RE.test(mimeType)) {
+      throw new Error(`Unsupported composer image mimeType "${mimeType}"`);
+    }
+    if (bytes.byteLength <= 0) {
+      throw new Error('Composer image attachment cannot be empty');
+    }
+    if (bytes.byteLength > PLUGIN_COMPOSER_IMAGE_MAX_BYTES) {
+      throw new Error('Composer image attachment exceeds 10 MB limit');
+    }
+    totalBytes += bytes.byteLength;
+    if (totalBytes > PLUGIN_COMPOSER_IMAGE_MAX_BYTES) {
+      throw new Error('Composer image attachments exceed 10 MB total limit');
+    }
+
+    const ext = extensionForImageMime(mimeType);
+    const rawName = typeof obj['name'] === 'string' && obj['name'].trim().length > 0
+      ? obj['name']
+      : `${pluginId}-image-${idx + 1}.${ext}`;
+    const safeBase = sanitizeSaveFileName(rawName);
+    const finalName = safeBase.includes('.') ? safeBase : `${safeBase}.${ext}`;
+    const exactBuffer = new ArrayBuffer(bytes.byteLength);
+    new Uint8Array(exactBuffer).set(bytes);
+    const file = new File([exactBuffer], finalName, { type: mimeType });
+    if (typeof file.arrayBuffer !== 'function') {
+      Object.defineProperty(file, 'arrayBuffer', {
+        configurable: true,
+        value: async () => exactBuffer.slice(0),
+      });
+    }
+    files.push(file);
+  }
+
+  return files;
+}
+
 function normalizeAcceptOption(rawAccept: unknown): string | undefined {
   if (typeof rawAccept === 'string') {
     const trimmed = rawAccept.trim();
@@ -650,6 +820,18 @@ const mentionItemSourceByKey = new Map<string, string>();
 const installedFingerprints = new Map<string, string>();
 const seenPendingApprovalFingerprints = new Map<string, string>();
 const inFlightAutoApprovalIds = new Set<string>();
+const inFlightNetFetches = new Map<string, AbortController>();
+const inFlightSaveFilePlugins = new Set<string>();
+const activeSlashCommandPlugins = new Set<string>();
+const inFlightExternalAuthFlows = new Map<
+  string,
+  {
+    pluginId: string;
+    flowId?: string;
+    state?: string;
+    abortController: AbortController;
+  }
+>();
 const globalWatchedSessionRefs = new Map<string, number>();
 const globalWatchedSessionVersion = ref(0);
 
@@ -664,6 +846,232 @@ let stopShelfListeners: Array<() => void> = [];
 
 function bumpRegistry(): void {
   registryVersion.value += 1;
+}
+
+async function openExternalHttpUrl(url: string): Promise<void> {
+  if (delegates.openExternal) {
+    await delegates.openExternal(url);
+    return;
+  }
+  if (typeof window !== 'undefined') {
+    const desktop = (
+      window as { kimiDesktop?: { openExternal?: (target: string) => Promise<void> } }
+    ).kimiDesktop;
+    if (typeof desktop?.openExternal === 'function') {
+      await desktop.openExternal(url);
+    } else {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
+  }
+}
+
+function assertPluginForegroundSaveAllowed(
+  instance: PluginSandboxInstance,
+  binding: PortBinding,
+  params: Record<string, unknown>,
+): void {
+  if (inFlightSaveFilePlugins.has(instance.pluginId)) {
+    throw new Error('A file save dialog is already open for this plugin');
+  }
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+    throw new Error('ctx.ui.saveFile cannot open while the application window is hidden');
+  }
+  const ownsActivePage = activePluginPageKey.value?.startsWith(`${instance.pluginId}:`) === true;
+  const ownsActiveTarget = activeHostTarget.value?.pluginId === instance.pluginId;
+  const isAuxiliaryCardPort = instance.auxiliaryPorts.has(binding);
+  const runningSlashCmd = activeSlashCommandPlugins.has(instance.pluginId);
+  if (
+    activePluginPageKey.value !== null &&
+    !ownsActivePage &&
+    !ownsActiveTarget &&
+    !isAuxiliaryCardPort &&
+    !runningSlashCmd
+  ) {
+    throw new Error('ctx.ui.saveFile requires the plugin view to be active');
+  }
+  const hasVisibleCard = sessionInfoPanelOpen.value && instance.sessionCards.size > 0;
+  if (
+    params['userActivated'] === false &&
+    !ownsActivePage &&
+    !ownsActiveTarget &&
+    !isAuxiliaryCardPort &&
+    !runningSlashCmd &&
+    instance.mountedViewKey === null &&
+    !hasVisibleCard
+  ) {
+    throw new Error('ctx.ui.saveFile requires user interaction or an active plugin view');
+  }
+}
+
+async function performPluginSaveFile(
+  instance: PluginSandboxInstance,
+  binding: PortBinding,
+  input: {
+    fileName: string;
+    bytes: Uint8Array;
+    mimeType: string;
+    params: Record<string, unknown>;
+  },
+): Promise<UiPluginSavedFilePayload> {
+  assertPluginForegroundSaveAllowed(instance, binding, input.params);
+  if (input.bytes.byteLength > PLUGIN_SAVE_FILE_MAX_BYTES) {
+    throw new Error(
+      `File exceeds ${Math.round(PLUGIN_SAVE_FILE_MAX_BYTES / (1024 * 1024))} MB limit`,
+    );
+  }
+  const safeFileName = sanitizeSaveFileName(input.fileName);
+  inFlightSaveFilePlugins.add(instance.pluginId);
+  try {
+    if (delegates.saveFile) {
+      const delegated = await delegates.saveFile({
+        fileName: safeFileName,
+        bytes: input.bytes,
+        mimeType: input.mimeType,
+      });
+      return delegated.saved
+        ? { saved: true, fileName: delegated.fileName || safeFileName }
+        : { saved: false };
+    }
+
+    if (typeof window !== 'undefined') {
+      const desktop = (
+        window as {
+          kimiDesktop?: {
+            saveFile?: (req: {
+              defaultName: string;
+              bytes: Uint8Array;
+              mimeType?: string;
+            }) => Promise<{ saved: boolean; fileName?: string }>;
+          };
+        }
+      ).kimiDesktop;
+      if (typeof desktop?.saveFile === 'function') {
+        const res = await desktop.saveFile({
+          defaultName: safeFileName,
+          bytes: input.bytes,
+          mimeType: input.mimeType,
+        });
+        return res.saved ? { saved: true, fileName: res.fileName || safeFileName } : { saved: false };
+      }
+
+      const maybePicker = (
+        window as unknown as {
+          showSaveFilePicker?: (opts?: Record<string, unknown>) => Promise<{
+            name?: string;
+            createWritable: () => Promise<{
+              write: (data: Uint8Array) => Promise<void>;
+              close: () => Promise<void>;
+            }>;
+          }>;
+        }
+      ).showSaveFilePicker;
+      if (typeof maybePicker === 'function') {
+        try {
+          const handle = await maybePicker({ suggestedName: safeFileName });
+          const writable = await handle.createWritable();
+          await writable.write(new Uint8Array(input.bytes));
+          await writable.close();
+          return {
+            saved: true,
+            fileName:
+              typeof handle.name === 'string' && handle.name.length > 0
+                ? handle.name
+                : safeFileName,
+          };
+        } catch (err) {
+          if (isAbortLikeError(err)) {
+            return { saved: false };
+          }
+          const errName = err instanceof Error ? err.name : '';
+          if (errName !== 'SecurityError' && errName !== 'NotAllowedError') {
+            throw err;
+          }
+        }
+      }
+    }
+
+    if (
+      typeof document !== 'undefined' &&
+      typeof URL !== 'undefined' &&
+      typeof URL.createObjectURL === 'function'
+    ) {
+      const exactBuffer = new ArrayBuffer(input.bytes.byteLength);
+      new Uint8Array(exactBuffer).set(input.bytes);
+      const blob = new Blob([exactBuffer], {
+        type: input.mimeType || 'application/octet-stream',
+      });
+      const blobUrl = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = blobUrl;
+      anchor.download = safeFileName;
+      anchor.rel = 'noopener';
+      anchor.style.display = 'none';
+      document.body.append(anchor);
+      try {
+        anchor.click();
+      } finally {
+        anchor.remove();
+        setTimeout(() => {
+          URL.revokeObjectURL(blobUrl);
+        }, 1000);
+      }
+      return { saved: true, fileName: safeFileName };
+    }
+
+    return { saved: false };
+  } finally {
+    inFlightSaveFilePlugins.delete(instance.pluginId);
+  }
+}
+
+function assertExternalAuthPermission(
+  instance: PluginSandboxInstance,
+  rawAuthUrl: string,
+  method: string,
+): void {
+  const expanded = rawAuthUrl
+    .trim()
+    .replaceAll('{redirectUri}', encodeURIComponent('http://127.0.0.1:65535/callback'))
+    .replaceAll('{redirect_uri}', encodeURIComponent('http://127.0.0.1:65535/callback'))
+    .replaceAll('{state}', 'probe_state');
+  let parsed: URL;
+  try {
+    parsed = new URL(expanded);
+  } catch {
+    throw new Error('auth.startExternalFlow requires a valid http(s) authUrl');
+  }
+  if (parsed.username !== '' || parsed.password !== '') {
+    throw new Error('auth.startExternalFlow does not permit embedded credentials in authUrl');
+  }
+  const isHttps = parsed.protocol === 'https:';
+  const isLocalHttp =
+    parsed.protocol === 'http:' &&
+    (parsed.hostname.toLowerCase() === 'localhost' || parsed.hostname === '127.0.0.1') &&
+    !targetsProtectedHostOrLoopbackAlias(parsed);
+  if (!isHttps && !isLocalHttp) {
+    throw new Error(
+      'auth.startExternalFlow requires an https:// URL or local http://localhost / http://127.0.0.1 URL',
+    );
+  }
+  const hasOpenExternal = hasSandboxPermission(instance.effectivePermissions, 'openExternal');
+  const matchesNetwork = isUrlAllowedByPluginNetwork(
+    parsed.href,
+    instance.effectivePermissions.network,
+  );
+  if (!hasOpenExternal && !matchesNetwork) {
+    const declaredOpenExternal = hasSandboxPermission(instance.declaredPermissions, 'openExternal');
+    const declaredNetwork = isUrlAllowedByPluginNetwork(
+      parsed.href,
+      instance.declaredPermissions.network,
+    );
+    const logKind: AppPluginDiagnosticLogKind =
+      declaredOpenExternal || declaredNetwork ? 'permission-unapproved' : 'permission-undeclared';
+    const message = `Plugin "${instance.pluginId}" lacks sandbox permission "openExternal" or matching network permission for "${parsed.origin}"`;
+    recordPluginDiagnostic(instance.pluginId, 'permission-denied', message, method, logKind);
+    const err = new Error(message);
+    (err as Error & { code?: string }).code = 'PERMISSION_DENIED';
+    throw err;
+  }
 }
 
 function toDiagnosticLogKind(
@@ -2948,18 +3356,7 @@ async function handleRpcRequest(
       if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
         throw new Error('openExternal only permits http(s) URLs');
       }
-      if (delegates.openExternal) {
-        await delegates.openExternal(url);
-      } else if (typeof window !== 'undefined') {
-        const desktop = (
-          window as { kimiDesktop?: { openExternal?: (target: string) => Promise<void> } }
-        ).kimiDesktop;
-        if (typeof desktop?.openExternal === 'function') {
-          await desktop.openExternal(url);
-        } else {
-          window.open(url, '_blank', 'noopener,noreferrer');
-        }
-      }
+      await openExternalHttpUrl(url);
       return null;
     }
     case 'runtime.reload': {
@@ -2970,6 +3367,84 @@ async function handleRpcRequest(
         restorePortClose();
       }
       return { ok: true };
+    }
+    case 'auth.startExternalFlow': {
+      const authUrl = typeof params['authUrl'] === 'string' ? params['authUrl'].trim() : '';
+      if (!authUrl) {
+        throw new Error('auth.startExternalFlow requires a non-empty authUrl');
+      }
+      assertExternalAuthPermission(instance, authUrl, method);
+      if (
+        typeof api.beginPluginExternalAuth !== 'function' ||
+        typeof api.completePluginExternalAuth !== 'function'
+      ) {
+        throw new Error('External authentication flow is not supported by this host');
+      }
+      const callbackPath =
+        typeof params['callbackPath'] === 'string' && params['callbackPath'].trim().length > 0
+          ? params['callbackPath'].trim()
+          : undefined;
+      const timeoutMs =
+        typeof params['timeoutMs'] === 'number' && Number.isFinite(params['timeoutMs'])
+          ? params['timeoutMs']
+          : undefined;
+      const authRequestId =
+        typeof params['authRequestId'] === 'string' && params['authRequestId'].length > 0
+          ? params['authRequestId']
+          : nextCallbackId();
+      const flowKey = `${pluginId}\0${authRequestId}`;
+      const abortController = new AbortController();
+      const flowRecord: {
+        pluginId: string;
+        flowId?: string;
+        state?: string;
+        abortController: AbortController;
+      } = { pluginId, abortController };
+      inFlightExternalAuthFlows.set(flowKey, flowRecord);
+      try {
+        const started = await api.beginPluginExternalAuth(pluginId, {
+          authUrl,
+          ...(callbackPath !== undefined ? { callbackPath } : {}),
+          ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+        });
+        flowRecord.flowId = started.flowId;
+        flowRecord.state = started.state;
+        if (abortController.signal.aborted) {
+          void api.cancelPluginExternalAuth?.(pluginId, started.flowId).catch(() => {});
+          throw createHostAbortError();
+        }
+        const completePromise = api.completePluginExternalAuth(pluginId, {
+          flowId: started.flowId,
+          ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+          signal: abortController.signal,
+        });
+        void completePromise.catch(() => {});
+        try {
+          await openExternalHttpUrl(started.authUrl);
+        } catch (openError) {
+          abortController.abort();
+          void api.cancelPluginExternalAuth?.(pluginId, started.flowId).catch(() => {});
+          throw openError;
+        }
+        return await completePromise;
+      } finally {
+        inFlightExternalAuthFlows.delete(flowKey);
+      }
+    }
+    case 'auth.cancelExternalFlow': {
+      const authRequestId =
+        typeof params['authRequestId'] === 'string' ? params['authRequestId'] : '';
+      const flowKey = `${pluginId}\0${authRequestId}`;
+      const record = inFlightExternalAuthFlows.get(flowKey);
+      if (record) {
+        inFlightExternalAuthFlows.delete(flowKey);
+        record.abortController.abort(createHostAbortError());
+        if (record.flowId) {
+          void api.cancelPluginExternalAuth?.(pluginId, record.flowId).catch(() => {});
+        }
+        return { cancelled: true };
+      }
+      return { cancelled: false };
     }
     case 'mcp.callTool': {
       const serverName = typeof params['serverName'] === 'string' ? params['serverName'] : '';
@@ -3010,6 +3485,12 @@ async function handleRpcRequest(
         }
       }
       const body = typeof params['body'] === 'string' ? params['body'] : undefined;
+      const bodyBase64 =
+        typeof params['bodyBase64'] === 'string'
+          ? params['bodyBase64']
+          : typeof params['body_base64'] === 'string'
+            ? params['body_base64']
+            : undefined;
       const timeoutMs =
         typeof params['timeoutMs'] === 'number' && Number.isFinite(params['timeoutMs'])
           ? params['timeoutMs']
@@ -3021,20 +3502,52 @@ async function handleRpcRequest(
         rawRedirect === 'follow' || rawRedirect === 'manual' || rawRedirect === 'error'
           ? rawRedirect
           : undefined;
-      const result = await api.pluginNetFetch(pluginId, {
-        url,
-        ...(reqMethod !== undefined ? { method: reqMethod } : {}),
-        ...(Object.keys(headers).length > 0 ? { headers } : {}),
-        ...(body !== undefined ? { body } : {}),
-        ...(timeoutMs !== undefined ? { timeoutMs } : {}),
-        ...(redirect !== undefined ? { redirect } : {}),
-      });
-      return {
-        status: result.status,
-        status_text: result.statusText,
-        headers: result.headers,
-        body_text: result.bodyText,
-      };
+      const fetchRequestId =
+        typeof params['fetchRequestId'] === 'string' && params['fetchRequestId'].length > 0
+          ? params['fetchRequestId']
+          : undefined;
+      const fetchKey =
+        fetchRequestId !== undefined ? `${pluginId}\0${fetchRequestId}` : undefined;
+      const controller = new AbortController();
+      if (fetchKey !== undefined) {
+        inFlightNetFetches.set(fetchKey, controller);
+      }
+      try {
+        const result = await api.pluginNetFetch(pluginId, {
+          url,
+          ...(reqMethod !== undefined ? { method: reqMethod } : {}),
+          ...(Object.keys(headers).length > 0 ? { headers } : {}),
+          ...(body !== undefined ? { body } : {}),
+          ...(bodyBase64 !== undefined ? { bodyBase64 } : {}),
+          ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+          ...(redirect !== undefined ? { redirect } : {}),
+          signal: controller.signal,
+        });
+        return {
+          status: result.status,
+          status_text: result.statusText,
+          headers: result.headers,
+          body_text: result.bodyText,
+          ...(result.bodyBase64 !== undefined ? { body_base64: result.bodyBase64 } : {}),
+          ...(result.redirected !== undefined ? { redirected: result.redirected } : {}),
+        };
+      } finally {
+        if (fetchKey !== undefined) {
+          inFlightNetFetches.delete(fetchKey);
+        }
+      }
+    }
+    case 'net.fetchAbort': {
+      const fetchRequestId =
+        typeof params['fetchRequestId'] === 'string' ? params['fetchRequestId'] : '';
+      const fetchKey = `${pluginId}\0${fetchRequestId}`;
+      const controller = inFlightNetFetches.get(fetchKey);
+      if (controller) {
+        inFlightNetFetches.delete(fetchKey);
+        controller.abort(createHostAbortError());
+        return { aborted: true };
+      }
+      return { aborted: false };
     }
     case 'ui.pickFile': {
       const accept = normalizeAcceptOption(params['accept']);
@@ -3042,6 +3555,28 @@ async function handleRpcRequest(
         return delegates.pickFile(accept !== undefined ? { accept } : {});
       }
       return pickSingleBrowserFile(accept);
+    }
+    case 'ui.saveFile': {
+      const fileName = typeof params['fileName'] === 'string' ? params['fileName'].trim() : '';
+      if (!fileName) {
+        throw new Error('ui.saveFile requires a non-empty fileName');
+      }
+      const bytesBase64 =
+        typeof params['bytesBase64'] === 'string' ? params['bytesBase64'] : undefined;
+      if (bytesBase64 === undefined) {
+        throw new Error('ui.saveFile requires bytesBase64');
+      }
+      const mimeType =
+        typeof params['mimeType'] === 'string' && params['mimeType'].trim().length > 0
+          ? params['mimeType'].trim()
+          : 'application/octet-stream';
+      const bytes = base64ToUint8(bytesBase64);
+      return performPluginSaveFile(instance, binding, {
+        fileName,
+        bytes,
+        mimeType,
+        params,
+      });
     }
     case 'ui.registerPage': {
       if (instance.disabledCapabilities.has('pages')) return null;
@@ -4235,7 +4770,18 @@ async function handleRpcRequest(
       if (typeof api.exportPluginPackage !== 'function') {
         throw new Error('Plugin package export is not supported by this host');
       }
-      return api.exportPluginPackage(targetId);
+      const pkg = await api.exportPluginPackage(targetId);
+      if (params['save'] === true) {
+        const zipBytes = base64ToUint8(pkg.zipBase64);
+        const saveResult = await performPluginSaveFile(instance, binding, {
+          fileName: pkg.fileName,
+          bytes: zipBytes,
+          mimeType: 'application/zip',
+          params,
+        });
+        return { ...pkg, saved: saveResult.saved };
+      }
+      return pkg;
     }
     case 'composer.insertReference': {
       assertScopePermission(instance, 'session:write', method);
@@ -4248,6 +4794,7 @@ async function handleRpcRequest(
         typeof params['mentionId'] === 'string' && params['mentionId'].trim().length > 0
           ? params['mentionId'].trim()
           : undefined;
+      const imageFiles = parsePluginComposerImageFiles(pluginId, params);
 
       let mentionReference:
         | { readonly name: string; readonly path: string; readonly wire: string }
@@ -4297,31 +4844,33 @@ async function handleRpcRequest(
       } else {
         const content =
           typeof params['content'] === 'string' ? params['content'] : '';
-        if (content.trim().length === 0) {
+        if (content.trim().length === 0 && imageFiles.length === 0) {
           throw new Error(
             'composer.insertReference quote mode requires non-empty content',
           );
         }
-        const rawSource =
-          typeof params['source'] === 'string' && params['source'].trim().length > 0
-            ? params['source'].trim()
-            : typeof params['label'] === 'string' && params['label'].trim().length > 0
-              ? params['label'].trim()
+        if (content.trim().length > 0) {
+          const rawSource =
+            typeof params['source'] === 'string' && params['source'].trim().length > 0
+              ? params['source'].trim()
+              : typeof params['label'] === 'string' && params['label'].trim().length > 0
+                ? params['label'].trim()
+                : undefined;
+          const comment =
+            typeof params['comment'] === 'string' && params['comment'].length > 0
+              ? params['comment']
               : undefined;
-        const comment =
-          typeof params['comment'] === 'string' && params['comment'].length > 0
-            ? params['comment']
-            : undefined;
-        quoteReference = {
-          text: content,
-          ...(rawSource !== undefined ? { source: rawSource } : {}),
-          ...(comment !== undefined ? { comment } : {}),
-          wire: serializeQuote({
+          quoteReference = {
             text: content,
             ...(rawSource !== undefined ? { source: rawSource } : {}),
             ...(comment !== undefined ? { comment } : {}),
-          }),
-        };
+            wire: serializeQuote({
+              text: content,
+              ...(rawSource !== undefined ? { source: rawSource } : {}),
+              ...(comment !== undefined ? { comment } : {}),
+            }),
+          };
+        }
       }
 
       if (shouldFocus) {
@@ -4340,6 +4889,17 @@ async function handleRpcRequest(
       }
 
       const targetSid = explicitSid ?? (sessionsStore().activeSessionId || undefined);
+      if (imageFiles.length > 0 && delegates.addComposerAttachments) {
+        await delegates.addComposerAttachments({
+          files: imageFiles,
+          ...(targetSid !== undefined ? { sessionId: targetSid } : {}),
+        });
+      }
+
+      if (mentionReference === undefined && quoteReference === undefined) {
+        return null;
+      }
+
       const scope = composerSessionScope(targetSid);
       let editor = liveComposerEditorFor(scope);
       if (!editor && shouldFocus) {
@@ -4467,8 +5027,15 @@ function bindPortToInstance(
           });
         },
         (error: unknown) => {
-          const code = (error as { code?: unknown })?.code;
-          if (code !== 'PERMISSION_DENIED' && code !== 'NETWORK_ORIGIN_DENIED' && code !== 'RESERVED_COMMAND') {
+          const rawCode = (error as { code?: unknown })?.code;
+          const isAbort = isAbortLikeError(error);
+          const code = rawCode ?? (isAbort ? 'ABORT_ERR' : undefined);
+          if (
+            !isAbort &&
+            code !== 'PERMISSION_DENIED' &&
+            code !== 'NETWORK_ORIGIN_DENIED' &&
+            code !== 'RESERVED_COMMAND'
+          ) {
             recordPluginDiagnostic(
               instance.pluginId,
               'runtime-error',
@@ -4574,6 +5141,26 @@ export function teardownUiPlugin(
   keepAliveHiddenPanelsLru.value = keepAliveHiddenPanelsLru.value.filter(
     (k) => !k.startsWith(`${pluginId}:`),
   );
+
+  for (const [fetchKey, controller] of Array.from(inFlightNetFetches.entries())) {
+    if (fetchKey.startsWith(`${pluginId}\0`)) {
+      inFlightNetFetches.delete(fetchKey);
+      controller.abort(createHostAbortError());
+    }
+  }
+  for (const [flowKey, record] of Array.from(inFlightExternalAuthFlows.entries())) {
+    if (record.pluginId === pluginId) {
+      inFlightExternalAuthFlows.delete(flowKey);
+      record.abortController.abort(createHostAbortError());
+      if (record.flowId) {
+        try {
+          void getClientApi().cancelPluginExternalAuth?.(pluginId, record.flowId).catch(() => {});
+        } catch {}
+      }
+    }
+  }
+  inFlightSaveFilePlugins.delete(pluginId);
+  activeSlashCommandPlugins.delete(pluginId);
 
   if (!options?.preserveOpenViews) {
     if (activePluginPageKey.value?.startsWith(`${pluginId}:`)) {
@@ -5612,6 +6199,31 @@ export function emitPluginSessionEvent(ev: {
 export function dispatchPluginDeepLink(input: string | ParsedPluginDeepLink): boolean {
   const parsed = typeof input === 'string' ? parsePluginDeepLink(input) : input;
   if (!parsed) return false;
+  if (parsed.path === '/auth-callback' || parsed.path.startsWith('/auth-callback/')) {
+    const incomingState = parsed.query['state'];
+    let matchedFlow:
+      | { pluginId: string; flowId?: string; state?: string; abortController: AbortController }
+      | undefined;
+    for (const entry of inFlightExternalAuthFlows.values()) {
+      if (entry.pluginId !== parsed.pluginId || !entry.flowId) continue;
+      if (incomingState && entry.state === incomingState) {
+        matchedFlow = entry;
+        break;
+      }
+      matchedFlow ??= entry;
+    }
+    if (matchedFlow?.flowId) {
+      try {
+        void getClientApi()
+          .completePluginExternalAuth?.(parsed.pluginId, {
+            flowId: matchedFlow.flowId,
+            callbackUrl: parsed.rawUrl,
+          })
+          .catch(() => {});
+      } catch {}
+      return true;
+    }
+  }
   const instance = instances[parsed.pluginId];
   if (instance && instance.activated && (instance.primaryPort || instance.auxiliaryPorts.size > 0)) {
     sendEventToInstance(instance, 'runtime.deepLink', {
@@ -5718,7 +6330,12 @@ export async function runPluginSlashCommand(rawCmd: string): Promise<boolean> {
   if (!instance || !cmd) return false;
   const binding = bindingForPort(instance, cmd.port);
   if (!binding) return false;
-  await invokePortCallback(binding, 'command.run', entry.name, { argsText: parsed.argsText });
+  activeSlashCommandPlugins.add(entry.pluginId);
+  try {
+    await invokePortCallback(binding, 'command.run', entry.name, { argsText: parsed.argsText });
+  } finally {
+    activeSlashCommandPlugins.delete(entry.pluginId);
+  }
   return true;
 }
 
@@ -6350,6 +6967,16 @@ export function __resetUiPluginHostForTests(): void {
   installedFingerprints.clear();
   seenPendingApprovalFingerprints.clear();
   inFlightAutoApprovalIds.clear();
+  for (const controller of inFlightNetFetches.values()) {
+    controller.abort();
+  }
+  inFlightNetFetches.clear();
+  for (const record of inFlightExternalAuthFlows.values()) {
+    record.abortController.abort();
+  }
+  inFlightExternalAuthFlows.clear();
+  inFlightSaveFilePlugins.clear();
+  activeSlashCommandPlugins.clear();
   pendingApprovalBaselineCaptured = false;
   globalWatchedSessionRefs.clear();
   globalWatchedSessionVersion.value = 0;

@@ -418,4 +418,95 @@ describe('DaemonKimiWebApi MCP OAuth', () => {
       sizeBytes: 22,
     });
   });
+
+  it('pluginNetFetch forwards body_base64, caller signal, and maps lossless bodyBase64 and redirected', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      envelope({
+        status: 200,
+        status_text: 'OK',
+        headers: { 'content-type': 'image/png' },
+        body_text: '',
+        body_base64: 'iVBORw0KGgo=',
+        redirected: true,
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const controller = new AbortController();
+
+    const result = await makeApi().pluginNetFetch('sample-plugin', {
+      url: 'https://api.example.com/upload',
+      method: 'POST',
+      bodyBase64: 'AQID',
+      redirect: 'follow',
+      signal: controller.signal,
+    });
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('http://test.local/api/v1/plugins/sample-plugin/net:fetch');
+    expect(JSON.parse(init.body as string)).toEqual({
+      url: 'https://api.example.com/upload',
+      method: 'POST',
+      body_base64: 'AQID',
+      redirect: 'follow',
+    });
+    expect(result).toEqual({
+      status: 200,
+      statusText: 'OK',
+      headers: { 'content-type': 'image/png' },
+      bodyText: '',
+      bodyBase64: 'iVBORw0KGgo=',
+      redirected: true,
+    });
+    controller.abort();
+    expect(init.signal?.aborted).toBe(true);
+  });
+
+  it('begins, completes, and cancels plugin external auth flows', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        envelope({
+          flow_id: 'flow-99',
+          auth_url: 'https://auth.example.com/oauth/authorize?state=st-1',
+          redirect_uri: 'http://127.0.0.1:54321/callback',
+          state: 'st-1',
+        }),
+      )
+      .mockResolvedValueOnce(
+        envelope({
+          callback_url: 'http://127.0.0.1:54321/callback?code=c-1&state=st-1',
+          params: { code: 'c-1', state: 'st-1' },
+          code: 'c-1',
+          state: 'st-1',
+        }),
+      )
+      .mockResolvedValueOnce(envelope({ ok: true }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const api = makeApi();
+    const begun = await api.beginPluginExternalAuth('sample-plugin', {
+      authUrl: 'https://auth.example.com/oauth/authorize',
+      callbackPath: '/callback',
+      timeoutMs: 120_000,
+    });
+    expect(begun).toEqual({
+      flowId: 'flow-99',
+      authUrl: 'https://auth.example.com/oauth/authorize?state=st-1',
+      redirectUri: 'http://127.0.0.1:54321/callback',
+      state: 'st-1',
+    });
+
+    const completed = await api.completePluginExternalAuth('sample-plugin', {
+      flowId: 'flow-99',
+    });
+    expect(completed).toEqual({
+      callbackUrl: 'http://127.0.0.1:54321/callback?code=c-1&state=st-1',
+      params: { code: 'c-1', state: 'st-1' },
+      code: 'c-1',
+      state: 'st-1',
+    });
+
+    const cancelled = await api.cancelPluginExternalAuth('sample-plugin', 'flow-99');
+    expect(cancelled).toEqual({ ok: true });
+  });
 });

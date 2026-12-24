@@ -39,6 +39,7 @@ import {
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
+import { withClientDisconnectSignal } from '../lib/clientDisconnect';
 import { defineRoute, httpErrorSchema } from '../middleware/defineRoute';
 import { ErrorCode } from '../protocol/error-codes';
 import {
@@ -50,6 +51,12 @@ import {
   pluginCapabilitiesSchema,
   pluginDiagnosticReportRequestSchema,
   pluginDiagnosticReportResponseSchema,
+  pluginExternalAuthBeginRequestSchema,
+  pluginExternalAuthBeginResponseSchema,
+  pluginExternalAuthCancelRequestSchema,
+  pluginExternalAuthCancelResponseSchema,
+  pluginExternalAuthCompleteRequestSchema,
+  pluginExternalAuthCompleteResponseSchema,
   pluginFsDeleteRequestSchema,
   type PluginFsEntryWire,
   pluginFsListRequestSchema,
@@ -98,8 +105,12 @@ import {
 import {
   type CustomMarketplaceSource,
   loadCustomMarketplaces,
-  readCappedBodyText,
+  readCappedBodyBuffer,
 } from '../services/plugins/customMarketplaces';
+import {
+  PluginExternalAuthError,
+  PluginExternalAuthManager,
+} from '../services/plugins/pluginExternalAuth';
 import type { PluginMcpDirectCaller } from '../services/plugins/pluginMcpCaller';
 import { type ActionTable, dispatchAction } from './action-dispatch';
 import { parseActionSuffix } from './action-suffix';
@@ -115,7 +126,7 @@ interface PluginsReply {
 
 type PluginsBodyRouteMethod = (
   path: string,
-  options: { preHandler: unknown[]; schema?: Record<string, unknown> },
+  options: { preHandler: unknown[]; schema?: Record<string, unknown>; bodyLimit?: number },
   handler: (
     req: { id: string; body: unknown; params: unknown; query?: unknown },
     reply: PluginsReply,
@@ -136,6 +147,7 @@ interface PluginsRouteHost {
   post: PluginsBodyRouteMethod;
   put: PluginsBodyRouteMethod;
   delete: PluginsNoBodyRouteMethod;
+  addHook?(name: 'onClose', hook: () => Promise<void> | void): unknown;
 }
 
 export interface RegisterPluginsRoutesOptions {
@@ -536,6 +548,10 @@ export function registerPluginsRoutes(
 ): void {
   const serverVersion = opts.serverVersion ?? '0.0.0';
   const getPluginService = (): IPluginService => core.accessor.get(IPluginService);
+  const externalAuthManager = new PluginExternalAuthManager();
+  app.addHook?.('onClose', async () => {
+    await externalAuthManager.closeAll();
+  });
 
   const wireCtx = (): SummaryWireContext => ({
     serverVersion,
@@ -1351,8 +1367,99 @@ export function registerPluginsRoutes(
   );
   app.post(
     netFetchRoute.path,
-    netFetchRoute.options,
+    { ...netFetchRoute.options, bodyLimit: PLUGIN_NET_FETCH_ROUTE_BODY_LIMIT },
     netFetchRoute.handler as Parameters<PluginsRouteHost['post']>[2],
+  );
+
+  const pluginExternalAuthErrors = {
+    [ErrorCode.VALIDATION_FAILED]: {},
+    [ErrorCode.HOST_NOT_ALLOWED]: {},
+    [ErrorCode.PLUGIN_NOT_FOUND]: {},
+    [ErrorCode.INTERNAL_ERROR]: {},
+  } as const;
+  const pluginExternalAuthRawResponses = {
+    400: httpErrorSchema(ErrorCode.VALIDATION_FAILED),
+    403: httpErrorSchema(ErrorCode.HOST_NOT_ALLOWED),
+    404: httpErrorSchema(ErrorCode.PLUGIN_NOT_FOUND),
+  } as const;
+
+  const authBeginRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/plugins/{plugin_id}/auth::begin',
+      params: scopedPluginIdParamSchema,
+      body: pluginExternalAuthBeginRequestSchema,
+      success: { data: pluginExternalAuthBeginResponseSchema },
+      errors: pluginExternalAuthErrors,
+      rawResponse: pluginExternalAuthRawResponses,
+      description:
+        'Start an RFC 8252 one-shot 127.0.0.1 loopback callback listener for an enabled UI plugin external authentication flow',
+      tags: ['plugins'],
+      operationId: 'beginPluginExternalAuth',
+    },
+    async (req, reply) => {
+      await handlePluginExternalAuthBegin(core, externalAuthManager, req, reply);
+    },
+  );
+  app.post(
+    authBeginRoute.path,
+    authBeginRoute.options,
+    authBeginRoute.handler as Parameters<PluginsRouteHost['post']>[2],
+  );
+
+  const authCompleteRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/plugins/{plugin_id}/auth::complete',
+      params: scopedPluginIdParamSchema,
+      body: pluginExternalAuthCompleteRequestSchema,
+      success: { data: pluginExternalAuthCompleteResponseSchema },
+      errors: pluginExternalAuthErrors,
+      rawResponse: pluginExternalAuthRawResponses,
+      description:
+        'Await or complete a pending external authentication callback for an enabled UI plugin and immediately release the temporary loopback listener',
+      tags: ['plugins'],
+      operationId: 'completePluginExternalAuth',
+    },
+    async (req, reply) => {
+      await handlePluginExternalAuthComplete(core, externalAuthManager, req, reply);
+    },
+  );
+  app.post(
+    authCompleteRoute.path,
+    authCompleteRoute.options,
+    authCompleteRoute.handler as Parameters<PluginsRouteHost['post']>[2],
+  );
+
+  const authCancelRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/plugins/{plugin_id}/auth::cancel',
+      params: scopedPluginIdParamSchema,
+      body: pluginExternalAuthCancelRequestSchema,
+      success: { data: pluginExternalAuthCancelResponseSchema },
+      errors: {
+        [ErrorCode.VALIDATION_FAILED]: {},
+        [ErrorCode.PLUGIN_NOT_FOUND]: {},
+      },
+      description: 'Cancel a pending external authentication flow and release its loopback listener',
+      tags: ['plugins'],
+      operationId: 'cancelPluginExternalAuth',
+    },
+    async (req, reply) => {
+      try {
+        const pluginId = await assertUiPluginInstalledForStorage(core, req.params.plugin_id);
+        await externalAuthManager.cancelFlow(pluginId, req.body.flow_id);
+        reply.send(okEnvelope({ ok: true as const }, req.id));
+      } catch (error) {
+        reply.send(mapPluginError(error, req.id));
+      }
+    },
+  );
+  app.post(
+    authCancelRoute.path,
+    authCancelRoute.options,
+    authCancelRoute.handler as Parameters<PluginsRouteHost['post']>[2],
   );
 
   const exportPackageRoute = defineRoute(
@@ -1742,7 +1849,8 @@ async function handlePluginWorktreeCheckMerged(
 
 const PLUGIN_NET_FETCH_DEFAULT_TIMEOUT_MS = 30_000;
 const PLUGIN_NET_FETCH_MAX_TIMEOUT_MS = 60_000;
-const PLUGIN_NET_FETCH_MAX_BYTES = 5 * 1024 * 1024;
+const PLUGIN_NET_FETCH_MAX_BYTES = 25 * 1024 * 1024;
+const PLUGIN_NET_FETCH_ROUTE_BODY_LIMIT = 36 * 1024 * 1024;
 const PLUGIN_NET_FETCH_MAX_REDIRECTS = 5;
 
 const HOP_BY_HOP_REQUEST_HEADERS = new Set([
@@ -1795,6 +1903,196 @@ function stripHopByHopHeaders(
   return out;
 }
 
+function runWithOptionalClientDisconnect<T>(
+  reply: PluginsReply,
+  run: (disconnectSignal?: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const raw = (reply as { raw?: { once?: unknown; off?: unknown; writableFinished?: boolean } }).raw;
+  if (raw && typeof raw.once === 'function' && typeof raw.off === 'function') {
+    return withClientDisconnectSignal(reply, (signal) => run(signal));
+  }
+  return run(undefined);
+}
+
+async function resolveEnabledUiPluginForHostRoute(
+  core: Scope,
+  reqId: string,
+  rawPluginId: string,
+  reply: PluginsReply,
+): Promise<{ info: PluginInfo; governance: IPluginUiGovernanceService } | null> {
+  if (!core.accessor.get(IFlagService).enabled(UI_PLUGINS_FLAG_ID)) {
+    reply.code?.(404);
+    reply.send(
+      errEnvelope(
+        ErrorCode.PLUGIN_NOT_FOUND,
+        'UI plugins experimental flag "ui_plugins" is disabled',
+        reqId,
+      ),
+    );
+    return null;
+  }
+
+  let info: PluginInfo;
+  try {
+    info = await core.accessor
+      .get(IPluginService)
+      .getPluginInfo({ id: normalizePluginId(rawPluginId) });
+  } catch (error) {
+    if (isError2(error) && error.code === PluginErrors.codes.PLUGIN_NOT_FOUND) {
+      reply.code?.(404);
+    }
+    reply.send(mapPluginError(error, reqId));
+    return null;
+  }
+
+  if (!info.enabled || info.state !== 'ok') {
+    reply.code?.(403);
+    reply.send(
+      errEnvelope(ErrorCode.HOST_NOT_ALLOWED, `Plugin "${info.id}" is not enabled`, reqId),
+    );
+    return null;
+  }
+
+  return { info, governance: core.accessor.get(IPluginUiGovernanceService) };
+}
+
+async function handlePluginExternalAuthBegin(
+  core: Scope,
+  externalAuthManager: PluginExternalAuthManager,
+  req: {
+    id: string;
+    params: { plugin_id: string };
+    body: {
+      auth_url: string;
+      callback_path?: string;
+      timeout_ms?: number;
+    };
+  },
+  reply: PluginsReply,
+): Promise<void> {
+  const resolved = await resolveEnabledUiPluginForHostRoute(
+    core,
+    req.id,
+    req.params.plugin_id,
+    reply,
+  );
+  if (!resolved) return;
+  const { info, governance } = resolved;
+  const effectivePermissions = await governance.getEffectivePermissions(
+    info.id,
+    info.manifest?.ui,
+  );
+  const hasOpenExternal = effectivePermissions.sandbox?.includes('openExternal') === true;
+
+  try {
+    const started = await externalAuthManager.beginFlow({
+      pluginId: info.id,
+      authUrl: req.body.auth_url,
+      callbackPath: req.body.callback_path,
+      timeoutMs: req.body.timeout_ms,
+      isUrlPermitted: (resolvedUrl) =>
+        hasOpenExternal || isPluginNetworkFetchUrlAllowed(resolvedUrl, effectivePermissions),
+    });
+    reply.send(
+      okEnvelope(
+        {
+          flow_id: started.flowId,
+          auth_url: started.authUrl,
+          redirect_uri: started.redirectUri,
+          state: started.state,
+        },
+        req.id,
+      ),
+    );
+  } catch (error) {
+    if (error instanceof PluginExternalAuthError) {
+      if (error.kind === 'FORBIDDEN') {
+        await governance
+          .appendDiagnostic(info.id, { kind: 'permission-denied', message: error.message })
+          .catch(() => undefined);
+        reply.code?.(403);
+        reply.send(errEnvelope(ErrorCode.HOST_NOT_ALLOWED, error.message, req.id));
+        return;
+      }
+      reply.code?.(400);
+      reply.send(errEnvelope(ErrorCode.VALIDATION_FAILED, error.message, req.id));
+      return;
+    }
+    reply.send(
+      errEnvelope(
+        ErrorCode.INTERNAL_ERROR,
+        error instanceof Error ? error.message : String(error),
+        req.id,
+      ),
+    );
+  }
+}
+
+async function handlePluginExternalAuthComplete(
+  core: Scope,
+  externalAuthManager: PluginExternalAuthManager,
+  req: {
+    id: string;
+    params: { plugin_id: string };
+    body: {
+      flow_id: string;
+      callback_url?: string;
+    };
+  },
+  reply: PluginsReply,
+): Promise<void> {
+  const resolved = await resolveEnabledUiPluginForHostRoute(
+    core,
+    req.id,
+    req.params.plugin_id,
+    reply,
+  );
+  if (!resolved) return;
+  const { info } = resolved;
+
+  try {
+    const result = await runWithOptionalClientDisconnect(reply, (disconnectSignal) =>
+      externalAuthManager.completeFlow(info.id, req.body.flow_id, {
+        ...(req.body.callback_url !== undefined ? { callbackUrl: req.body.callback_url } : {}),
+        ...(disconnectSignal !== undefined ? { signal: disconnectSignal } : {}),
+      }),
+    );
+    reply.send(
+      okEnvelope(
+        {
+          callback_url: result.callbackUrl,
+          params: result.params,
+          ...(result.code !== undefined ? { code: result.code } : {}),
+          state: result.state,
+        },
+        req.id,
+      ),
+    );
+  } catch (error) {
+    if (error instanceof PluginExternalAuthError) {
+      if (
+        error.kind === 'VALIDATION' ||
+        error.kind === 'STATE_MISMATCH' ||
+        error.kind === 'OAUTH_ERROR' ||
+        error.kind === 'NOT_FOUND'
+      ) {
+        reply.code?.(400);
+        reply.send(errEnvelope(ErrorCode.VALIDATION_FAILED, error.message, req.id));
+        return;
+      }
+      reply.send(errEnvelope(ErrorCode.INTERNAL_ERROR, error.message, req.id));
+      return;
+    }
+    reply.send(
+      errEnvelope(
+        ErrorCode.INTERNAL_ERROR,
+        error instanceof Error ? error.message : String(error),
+        req.id,
+      ),
+    );
+  }
+}
+
 async function handlePluginNetFetch(
   core: Scope,
   req: {
@@ -1805,44 +2103,21 @@ async function handlePluginNetFetch(
       method?: string;
       headers?: Record<string, string>;
       body?: string;
+      body_base64?: string;
       timeout_ms?: number;
       redirect?: 'follow' | 'manual' | 'error';
     };
   },
   reply: PluginsReply,
 ): Promise<void> {
-  if (!core.accessor.get(IFlagService).enabled(UI_PLUGINS_FLAG_ID)) {
-    reply.code?.(404);
-    reply.send(
-      errEnvelope(
-        ErrorCode.PLUGIN_NOT_FOUND,
-        'UI plugins experimental flag "ui_plugins" is disabled',
-        req.id,
-      ),
-    );
-    return;
-  }
-
-  let info: PluginInfo;
-  try {
-    info = await core.accessor
-      .get(IPluginService)
-      .getPluginInfo({ id: normalizePluginId(req.params.plugin_id) });
-  } catch (error) {
-    if (isError2(error) && error.code === PluginErrors.codes.PLUGIN_NOT_FOUND) {
-      reply.code?.(404);
-    }
-    reply.send(mapPluginError(error, req.id));
-    return;
-  }
-
-  if (!info.enabled || info.state !== 'ok') {
-    reply.code?.(403);
-    reply.send(
-      errEnvelope(ErrorCode.HOST_NOT_ALLOWED, `Plugin "${info.id}" is not enabled`, req.id),
-    );
-    return;
-  }
+  const resolved = await resolveEnabledUiPluginForHostRoute(
+    core,
+    req.id,
+    req.params.plugin_id,
+    reply,
+  );
+  if (!resolved) return;
+  const { info, governance } = resolved;
 
   let currentUrl: URL;
   try {
@@ -1864,7 +2139,6 @@ async function handlePluginNetFetch(
     return;
   }
 
-  const governance = core.accessor.get(IPluginUiGovernanceService);
   const rejectBlockedUrl = async (msg: string): Promise<void> => {
     await governance
       .appendDiagnostic(info.id, { kind: 'network-blocked', message: msg })
@@ -1888,130 +2162,166 @@ async function handlePluginNetFetch(
     PLUGIN_NET_FETCH_MAX_TIMEOUT_MS,
     Math.max(1, req.body.timeout_ms ?? PLUGIN_NET_FETCH_DEFAULT_TIMEOUT_MS),
   );
-  const signal = AbortSignal.timeout(timeoutMs);
   let currentMethod = (req.body.method ?? 'GET').toUpperCase();
-  let currentBody =
-    currentMethod === 'GET' || currentMethod === 'HEAD' ? undefined : req.body.body;
+  let currentBody: string | Uint8Array<ArrayBuffer> | undefined;
+  if (currentMethod !== 'GET' && currentMethod !== 'HEAD') {
+    if (req.body.body_base64 !== undefined) {
+      const decoded = Buffer.from(req.body.body_base64, 'base64');
+      if (decoded.byteLength > PLUGIN_NET_FETCH_MAX_BYTES) {
+        reply.code?.(413);
+        reply.send(
+          errEnvelope(
+            ErrorCode.FILE_TOO_LARGE,
+            'Plugin net:fetch request body exceeded 25 MB limit',
+            req.id,
+          ),
+        );
+        return;
+      }
+      const exactBytes = new Uint8Array(decoded.byteLength);
+      exactBytes.set(decoded);
+      currentBody = exactBytes;
+    } else {
+      currentBody = req.body.body;
+    }
+  }
   const outgoingHeaders = stripHopByHopHeaders(req.body.headers, HOP_BY_HOP_REQUEST_HEADERS);
 
-  try {
-    let upstream: Response | undefined;
-    for (let hop = 0; hop <= PLUGIN_NET_FETCH_MAX_REDIRECTS; hop += 1) {
-      upstream = await fetch(currentUrl.href, {
-        method: currentMethod,
-        headers: outgoingHeaders,
-        body: currentBody,
-        redirect: 'manual',
-        signal,
-      });
-      if (upstream.status >= 300 && upstream.status < 400) {
-        if (redirectMode === 'manual') {
-          break;
-        }
-        if (redirectMode === 'error' && upstream.status !== 304) {
-          await upstream.body?.cancel().catch(() => {});
-          reply.code?.(502);
-          reply.send(
-            errEnvelope(
-              ErrorCode.INTERNAL_ERROR,
-              'Redirect encountered while redirect mode is set to error',
-              req.id,
-            ),
-          );
-          return;
-        }
-        if (hop < PLUGIN_NET_FETCH_MAX_REDIRECTS) {
-          const location = upstream.headers.get('location');
-          if (location) {
+  await runWithOptionalClientDisconnect(reply, async (disconnectSignal) => {
+    const timeoutSignal = AbortSignal.timeout(timeoutMs);
+    const signal =
+      disconnectSignal !== undefined
+        ? AbortSignal.any([timeoutSignal, disconnectSignal])
+        : timeoutSignal;
+
+    try {
+      let upstream: Response | undefined;
+      let redirected = false;
+      for (let hop = 0; hop <= PLUGIN_NET_FETCH_MAX_REDIRECTS; hop += 1) {
+        upstream = await fetch(currentUrl.href, {
+          method: currentMethod,
+          headers: outgoingHeaders,
+          body: currentBody,
+          redirect: 'manual',
+          signal,
+        });
+        if (upstream.status >= 300 && upstream.status < 400) {
+          if (redirectMode === 'manual') {
+            break;
+          }
+          if (redirectMode === 'error' && upstream.status !== 304) {
             await upstream.body?.cancel().catch(() => {});
-            let nextUrl: URL;
-            try {
-              nextUrl = new URL(location, currentUrl.href);
-            } catch {
-              reply.code?.(400);
-              reply.send(
-                errEnvelope(ErrorCode.VALIDATION_FAILED, 'Invalid redirect target URL', req.id),
-              );
-              return;
+            reply.code?.(502);
+            reply.send(
+              errEnvelope(
+                ErrorCode.INTERNAL_ERROR,
+                'Redirect encountered while redirect mode is set to error',
+                req.id,
+              ),
+            );
+            return;
+          }
+          if (hop < PLUGIN_NET_FETCH_MAX_REDIRECTS) {
+            const location = upstream.headers.get('location');
+            if (location) {
+              await upstream.body?.cancel().catch(() => {});
+              let nextUrl: URL;
+              try {
+                nextUrl = new URL(location, currentUrl.href);
+              } catch {
+                reply.code?.(400);
+                reply.send(
+                  errEnvelope(ErrorCode.VALIDATION_FAILED, 'Invalid redirect target URL', req.id),
+                );
+                return;
+              }
+              if (!isPluginNetworkFetchUrlAllowed(nextUrl.href, effectivePermissions)) {
+                await rejectBlockedUrl(
+                  `Redirect target "${nextUrl.href}" is not permitted by plugin "${info.id}" network permissions`,
+                );
+                return;
+              }
+              if (
+                upstream.status === 303 ||
+                ((upstream.status === 301 || upstream.status === 302) && currentMethod === 'POST')
+              ) {
+                currentMethod = 'GET';
+                currentBody = undefined;
+                delete outgoingHeaders['content-type'];
+                delete outgoingHeaders['Content-Type'];
+              }
+              currentUrl = nextUrl;
+              redirected = true;
+              continue;
             }
-            if (!isPluginNetworkFetchUrlAllowed(nextUrl.href, effectivePermissions)) {
-              await rejectBlockedUrl(
-                `Redirect target "${nextUrl.href}" is not permitted by plugin "${info.id}" network permissions`,
-              );
-              return;
-            }
-            if (
-              upstream.status === 303 ||
-              ((upstream.status === 301 || upstream.status === 302) && currentMethod === 'POST')
-            ) {
-              currentMethod = 'GET';
-              currentBody = undefined;
-              delete outgoingHeaders['content-type'];
-              delete outgoingHeaders['Content-Type'];
-            }
-            currentUrl = nextUrl;
-            continue;
           }
         }
+        break;
       }
-      break;
-    }
 
-    if (!upstream) {
-      reply.send(errEnvelope(ErrorCode.INTERNAL_ERROR, 'Upstream fetch produced no response', req.id));
-      return;
-    }
+      if (!upstream) {
+        reply.send(
+          errEnvelope(ErrorCode.INTERNAL_ERROR, 'Upstream fetch produced no response', req.id),
+        );
+        return;
+      }
 
-    const bodyRead = await readCappedBodyText(upstream, PLUGIN_NET_FETCH_MAX_BYTES);
-    if (bodyRead.kind === 'too_large') {
-      reply.code?.(413);
+      const bodyRead = await readCappedBodyBuffer(upstream, PLUGIN_NET_FETCH_MAX_BYTES);
+      if (bodyRead.kind === 'too_large') {
+        reply.code?.(413);
+        reply.send(
+          errEnvelope(
+            ErrorCode.FILE_TOO_LARGE,
+            'Plugin net:fetch response exceeded 25 MB limit',
+            req.id,
+          ),
+        );
+        return;
+      }
+
+      const rawResHeaders: Record<string, string> = {};
+      upstream.headers.forEach((val, key) => {
+        if (key.toLowerCase() === 'set-cookie') return;
+        rawResHeaders[key] = val;
+      });
+      const setCookies =
+        typeof upstream.headers.getSetCookie === 'function' ? upstream.headers.getSetCookie() : [];
+      if (setCookies.length > 0) {
+        rawResHeaders['set-cookie'] = setCookies.join(', ');
+      } else {
+        const fallbackSetCookie = upstream.headers.get('set-cookie');
+        if (fallbackSetCookie) {
+          rawResHeaders['set-cookie'] = fallbackSetCookie;
+        }
+      }
+      const responseHeaders = stripHopByHopHeaders(rawResHeaders, HOP_BY_HOP_RESPONSE_HEADERS);
+
       reply.send(
-        errEnvelope(
-          ErrorCode.FILE_TOO_LARGE,
-          'Plugin net:fetch response exceeded 5 MB limit',
+        okEnvelope(
+          {
+            status: upstream.status,
+            status_text: upstream.statusText,
+            headers: responseHeaders,
+            body_text: bodyRead.buffer.toString('utf8'),
+            body_base64: bodyRead.buffer.toString('base64'),
+            redirected,
+          },
           req.id,
         ),
       );
-      return;
-    }
-
-    const rawResHeaders: Record<string, string> = {};
-    upstream.headers.forEach((val, key) => {
-      if (key.toLowerCase() === 'set-cookie') return;
-      rawResHeaders[key] = val;
-    });
-    const setCookies =
-      typeof upstream.headers.getSetCookie === 'function' ? upstream.headers.getSetCookie() : [];
-    if (setCookies.length > 0) {
-      rawResHeaders['set-cookie'] = setCookies.join(', ');
-    } else {
-      const fallbackSetCookie = upstream.headers.get('set-cookie');
-      if (fallbackSetCookie) {
-        rawResHeaders['set-cookie'] = fallbackSetCookie;
+    } catch (error) {
+      if (disconnectSignal?.aborted) {
+        return;
       }
+      reply.send(
+        errEnvelope(
+          ErrorCode.INTERNAL_ERROR,
+          error instanceof Error ? error.message : String(error),
+          req.id,
+        ),
+      );
     }
-    const responseHeaders = stripHopByHopHeaders(rawResHeaders, HOP_BY_HOP_RESPONSE_HEADERS);
-
-    reply.send(
-      okEnvelope(
-        {
-          status: upstream.status,
-          status_text: upstream.statusText,
-          headers: responseHeaders,
-          body_text: bodyRead.text,
-        },
-        req.id,
-      ),
-    );
-  } catch (error) {
-    reply.send(
-      errEnvelope(
-        ErrorCode.INTERNAL_ERROR,
-        error instanceof Error ? error.message : String(error),
-        req.id,
-      ),
-    );
-  }
+  });
 }
 
 async function loadInstalledUiPluginInfo(core: Scope, rawPluginId: string): Promise<PluginInfo> {

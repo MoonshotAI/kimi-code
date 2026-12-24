@@ -1767,8 +1767,10 @@ export interface AppPluginNetFetchInput {
   method?: string;
   headers?: Record<string, string>;
   body?: string;
+  bodyBase64?: string;
   timeoutMs?: number;
   redirect?: AppPluginNetFetchRedirect;
+  signal?: AbortSignal;
 }
 
 export interface AppPluginNetFetchResult {
@@ -1776,6 +1778,35 @@ export interface AppPluginNetFetchResult {
   statusText: string;
   headers: Record<string, string>;
   bodyText: string;
+  bodyBase64?: string;
+  redirected?: boolean;
+}
+
+export interface AppPluginExternalAuthBeginInput {
+  authUrl: string;
+  callbackPath?: string;
+  timeoutMs?: number;
+}
+
+export interface AppPluginExternalAuthBeginResult {
+  flowId: string;
+  authUrl: string;
+  redirectUri: string;
+  state: string;
+}
+
+export interface AppPluginExternalAuthCompleteInput {
+  flowId: string;
+  callbackUrl?: string;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}
+
+export interface AppPluginExternalAuthCompleteResult {
+  callbackUrl: string;
+  params: Record<string, string>;
+  code?: string;
+  state: string;
 }
 
 export interface AppPluginFsEntry {
@@ -2284,6 +2315,15 @@ export interface KimiWebApi {
     pluginId: string,
     input: AppPluginNetFetchInput,
   ): Promise<AppPluginNetFetchResult>;
+  beginPluginExternalAuth?(
+    pluginId: string,
+    input: AppPluginExternalAuthBeginInput,
+  ): Promise<AppPluginExternalAuthBeginResult>;
+  completePluginExternalAuth?(
+    pluginId: string,
+    input: AppPluginExternalAuthCompleteInput,
+  ): Promise<AppPluginExternalAuthCompleteResult>;
+  cancelPluginExternalAuth?(pluginId: string, flowId: string): Promise<{ ok: true }>;
   exportPluginPackage?(pluginId: string): Promise<AppExportedPluginPackage>;
   getPluginAssetUrl(assetToken: string, assetPath: string): string;
   reloadPlugins(): Promise<{ ok: true }>;

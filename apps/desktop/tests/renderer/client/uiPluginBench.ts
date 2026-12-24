@@ -40,6 +40,10 @@ export interface ViewRoot {
 
 interface BridgeModule {
   createKimiBridge: (port: MessagePort, env: Record<string, unknown>, root?: ViewRoot) => PluginContext;
+  createPluginFetch: (
+    ctx: PluginContext,
+    origFetch?: ((input: unknown, init?: Record<string, unknown>) => Promise<Response>) | null,
+  ) => (input: unknown, init?: Record<string, unknown>) => Promise<Response>;
 }
 
 let bridgeModule: Promise<BridgeModule> | undefined;

@@ -72,6 +72,9 @@ import type {
   listPluginsResponseSchema,
   pluginCapabilitiesSchema,
   pluginDiagnosticReportResponseSchema,
+  pluginExternalAuthBeginResponseSchema,
+  pluginExternalAuthCancelResponseSchema,
+  pluginExternalAuthCompleteResponseSchema,
   pluginFsListResponseSchema,
   pluginFsMutationResponseSchema,
   pluginFsReadResponseSchema,
@@ -470,6 +473,12 @@ export type WirePluginDiagnosticReportResponse = z.infer<typeof pluginDiagnostic
 export type WirePluginMcpToolCallResponse = z.infer<typeof pluginMcpToolCallResponseSchema>;
 
 export type WirePluginNetFetchResponse = z.infer<typeof pluginNetFetchResponseSchema>;
+
+export type WirePluginExternalAuthBeginResponse = z.infer<typeof pluginExternalAuthBeginResponseSchema>;
+
+export type WirePluginExternalAuthCompleteResponse = z.infer<typeof pluginExternalAuthCompleteResponseSchema>;
+
+export type WirePluginExternalAuthCancelResponse = z.infer<typeof pluginExternalAuthCancelResponseSchema>;
 
 export type WirePluginPackageExportResponse = z.infer<typeof pluginPackageExportResponseSchema>;
 

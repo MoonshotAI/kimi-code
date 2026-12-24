@@ -1650,4 +1650,332 @@ describe('KAP Extension v1 (per-plugin HMAC asset tokens, kimi-ui.css, baked hos
       await relayFixture.close();
     }
   });
+
+  it('transmits non-UTF-8 binary request and response payloads (>5 MB up to 25 MB) losslessly via net:fetch and bridge Response', async () => {
+    await setUiPluginsFlag(true);
+
+    const pngLikeHeader = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff, 0xfe, 0x00, 0x80, 0xc3, 0x28, 0x9f,
+    ]);
+    const sixMegabytes = Buffer.alloc(6 * 1024 * 1024);
+    pngLikeHeader.copy(sixMegabytes, 0);
+    for (let i = pngLikeHeader.byteLength; i < sixMegabytes.byteLength; i += 4093) {
+      sixMegabytes[i] = (i * 73) & 0xff;
+    }
+
+    let receivedUploadBytes: Buffer = Buffer.alloc(0);
+    const binaryUpstream = await startHttpFixture((req, res) => {
+      if (req.url === '/binary-echo' && req.method === 'POST') {
+        const chunks: Buffer[] = [];
+        req.on('data', (chunk: Buffer) => chunks.push(chunk));
+        req.on('end', () => {
+          receivedUploadBytes = Buffer.concat(chunks);
+          res.writeHead(200, 'OK', { 'content-type': 'application/octet-stream' });
+          res.end(pngLikeHeader);
+        });
+        return;
+      }
+      if (req.url === '/large-6mb') {
+        res.writeHead(200, 'OK', { 'content-type': 'image/png' });
+        res.end(sixMegabytes);
+        return;
+      }
+      if (req.url === '/oversized-26mb') {
+        res.writeHead(200, 'OK', { 'content-type': 'application/octet-stream' });
+        res.end(Buffer.alloc(25 * 1024 * 1024 + 1024, 0xab));
+        return;
+      }
+      if (req.url === '/manual-302') {
+        res.writeHead(302, 'Found', {
+          location: 'https://auth.example.com/oauth/authorize?client_id=sample',
+        });
+        res.end();
+        return;
+      }
+      res.writeHead(404).end();
+    });
+
+    try {
+      const sampleDir = await writePluginFixture(fixturesDir, 'sample-binary-plugin', {
+        name: 'sample-binary-plugin',
+        version: '0.1.0',
+        main: './dist/index.js',
+        permissions: {
+          network: [binaryUpstream.origin],
+        },
+      });
+      const installRes = await fetch(`${baseUrl}/api/v1/plugins`, {
+        method: 'POST',
+        headers: authHeaders(server, { 'content-type': 'application/json' }),
+        body: JSON.stringify({ source: sampleDir, overwrite: true, grant_permissions: true }),
+      });
+      expect(installRes.status).toBe(200);
+      const installBody = (await installRes.json()) as Envelope<{ asset_token?: string }>;
+      const bridgeRes = await fetch(
+        `${baseUrl}/api/v1/plugin-assets/${installBody.data.asset_token!}/_runtime/bridge.js`,
+      );
+      const bridgeJs = await bridgeRes.text();
+      const bridgeMod = (await import(
+        `data:text/javascript;base64,${Buffer.from(bridgeJs, 'utf8').toString('base64')}`
+      )) as {
+        createKimiBridge: (
+          port: {
+            postMessage: (msg: unknown) => void;
+            addEventListener: (type: string, fn: (ev: { data: unknown }) => void) => void;
+            start: () => void;
+          },
+          env: Record<string, unknown>,
+        ) => {
+          net: {
+            fetch: (input: unknown, init?: Record<string, unknown>) => Promise<Response>;
+          };
+        };
+      };
+
+      const channel = new MessageChannel();
+      channel.port2.on('message', (msg: Record<string, unknown>) => {
+        if (msg['type'] !== 'rpc.request' || msg['method'] !== 'net.fetch') return;
+        const rpcId = msg['id'] as string;
+        const params = (msg['params'] ?? {}) as Record<string, unknown>;
+        void fetch(`${baseUrl}/api/v1/plugins/sample-binary-plugin/net:fetch`, {
+          method: 'POST',
+          headers: authHeaders(server, { 'content-type': 'application/json' }),
+          body: JSON.stringify({
+            url: params['url'],
+            ...(typeof params['method'] === 'string' ? { method: params['method'] } : {}),
+            ...(params['headers'] ? { headers: params['headers'] } : {}),
+            ...(typeof params['body'] === 'string' ? { body: params['body'] } : {}),
+            ...(typeof params['bodyBase64'] === 'string'
+              ? { body_base64: params['bodyBase64'] }
+              : {}),
+            ...(typeof params['redirect'] === 'string' ? { redirect: params['redirect'] } : {}),
+          }),
+        })
+          .then(async (proxyRes) => {
+            const env = (await proxyRes.json()) as Envelope<Record<string, unknown>>;
+            if (env.code === 0) {
+              channel.port2.postMessage({
+                type: 'rpc.response',
+                id: rpcId,
+                ok: true,
+                result: env.data,
+              });
+            } else {
+              channel.port2.postMessage({
+                type: 'rpc.response',
+                id: rpcId,
+                ok: false,
+                error: { message: env.msg, code: env.code },
+              });
+            }
+          })
+          .catch((err: unknown) => {
+            channel.port2.postMessage({
+              type: 'rpc.response',
+              id: rpcId,
+              ok: false,
+              error: { message: String(err) },
+            });
+          });
+      });
+      channel.port2.start();
+
+      try {
+        const ctx = bridgeMod.createKimiBridge(
+          {
+            postMessage: (p: unknown) => channel.port1.postMessage(p),
+            addEventListener: (_t: string, fn: (ev: { data: unknown }) => void) =>
+              channel.port1.on('message', (d) => fn({ data: d })),
+            start: () => channel.port1.start(),
+          },
+          { pluginId: 'sample-binary-plugin', version: '0.1.0' },
+        );
+
+        const uploadBytes = new Uint8Array(pngLikeHeader);
+        const echoRes = await ctx.net.fetch(`${binaryUpstream.origin}/binary-echo`, {
+          method: 'POST',
+          body: uploadBytes,
+        });
+        expect(echoRes.status).toBe(200);
+        expect(Buffer.compare(receivedUploadBytes, pngLikeHeader)).toBe(0);
+        const echoedBuffer = Buffer.from(await echoRes.arrayBuffer());
+        expect(Buffer.compare(echoedBuffer, pngLikeHeader)).toBe(0);
+
+        const largeRes = await ctx.net.fetch(`${binaryUpstream.origin}/large-6mb`);
+        expect(largeRes.status).toBe(200);
+        const largeBlob = await largeRes.blob();
+        expect(largeBlob.type).toBe('image/png');
+        const largeBytes = Buffer.from(await largeBlob.arrayBuffer());
+        expect(largeBytes.byteLength).toBe(sixMegabytes.byteLength);
+        expect(Buffer.compare(largeBytes, sixMegabytes)).toBe(0);
+
+        await expect(
+          ctx.net.fetch(`${binaryUpstream.origin}/oversized-26mb`),
+        ).rejects.toThrow('Plugin net:fetch response exceeded 25 MB limit');
+
+        const manualRedirectRes = await ctx.net.fetch(`${binaryUpstream.origin}/manual-302`, {
+          redirect: 'manual',
+        });
+        expect(manualRedirectRes.status).toBe(302);
+        expect(manualRedirectRes.redirected).toBe(false);
+        expect(manualRedirectRes.headers.get('location')).toBe(
+          'https://auth.example.com/oauth/authorize?client_id=sample',
+        );
+        expect(await manualRedirectRes.text()).toBe('');
+      } finally {
+        channel.port1.close();
+        channel.port2.close();
+      }
+    } finally {
+      await binaryUpstream.close();
+    }
+  });
+
+  it('completes RFC 8252 one-shot 127.0.0.1 loopback external auth flows, verifies state, and immediately closes the temporary port', async () => {
+    await setUiPluginsFlag(true);
+
+    const openExtDir = await writePluginFixture(fixturesDir, 'sample-auth-plugin', {
+      name: 'sample-auth-plugin',
+      version: '0.1.0',
+      main: './dist/index.js',
+      permissions: {
+        sandbox: ['openExternal'],
+      },
+    });
+    const noPermDir = await writePluginFixture(fixturesDir, 'sample-noperm-auth', {
+      name: 'sample-noperm-auth',
+      version: '0.1.0',
+      main: './dist/index.js',
+    });
+
+    for (const source of [openExtDir, noPermDir]) {
+      const res = await fetch(`${baseUrl}/api/v1/plugins`, {
+        method: 'POST',
+        headers: authHeaders(server, { 'content-type': 'application/json' }),
+        body: JSON.stringify({ source, overwrite: true, grant_permissions: true }),
+      });
+      expect(res.status).toBe(200);
+    }
+
+    const forbiddenRes = await fetch(
+      `${baseUrl}/api/v1/plugins/sample-noperm-auth/auth:begin`,
+      {
+        method: 'POST',
+        headers: authHeaders(server, { 'content-type': 'application/json' }),
+        body: JSON.stringify({ auth_url: 'https://auth.example.com/oauth/authorize' }),
+      },
+    );
+    expect(forbiddenRes.status).toBe(403);
+
+    const insecureHttpRes = await fetch(
+      `${baseUrl}/api/v1/plugins/sample-auth-plugin/auth:begin`,
+      {
+        method: 'POST',
+        headers: authHeaders(server, { 'content-type': 'application/json' }),
+        body: JSON.stringify({ auth_url: 'http://auth.example.com/oauth/authorize' }),
+      },
+    );
+    expect(insecureHttpRes.status).toBe(400);
+
+    const beginRes = await fetch(`${baseUrl}/api/v1/plugins/sample-auth-plugin/auth:begin`, {
+      method: 'POST',
+      headers: authHeaders(server, { 'content-type': 'application/json' }),
+      body: JSON.stringify({
+        auth_url:
+          'https://auth.example.com/oauth/authorize?client_id=sample&redirect_uri={redirect_uri}&state={state}',
+        callback_path: '/oauth/callback',
+      }),
+    });
+    expect(beginRes.status).toBe(200);
+    const beginBody = (await beginRes.json()) as Envelope<{
+      flow_id: string;
+      auth_url: string;
+      redirect_uri: string;
+      state: string;
+    }>;
+    expect(beginBody.code).toBe(0);
+    const { flow_id: flowId, auth_url: finalAuthUrl, redirect_uri: redirectUri, state } =
+      beginBody.data;
+    expect(redirectUri).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/oauth\/callback$/);
+    expect(state.length).toBeGreaterThanOrEqual(24);
+    const parsedAuthUrl = new URL(finalAuthUrl);
+    expect(parsedAuthUrl.searchParams.get('redirect_uri')).toBe(redirectUri);
+    expect(parsedAuthUrl.searchParams.get('state')).toBe(state);
+
+    const completePromise = fetch(
+      `${baseUrl}/api/v1/plugins/sample-auth-plugin/auth:complete`,
+      {
+        method: 'POST',
+        headers: authHeaders(server, { 'content-type': 'application/json' }),
+        body: JSON.stringify({ flow_id: flowId }),
+      },
+    );
+
+    const browserCallbackRes = await fetch(
+      `${redirectUri}?code=sample_code_789&state=${encodeURIComponent(state)}&scope=read`,
+    );
+    expect(browserCallbackRes.status).toBe(200);
+    const html = await browserCallbackRes.text();
+    expect(html).toContain('Authentication complete');
+
+    const completedRes = await completePromise;
+    expect(completedRes.status).toBe(200);
+    const completedBody = (await completedRes.json()) as Envelope<{
+      callback_url: string;
+      params: Record<string, string>;
+      code?: string;
+      state: string;
+    }>;
+    expect(completedBody.code).toBe(0);
+    expect(completedBody.data).toEqual({
+      callback_url: `${redirectUri}?code=sample_code_789&state=${encodeURIComponent(state)}&scope=read`,
+      params: {
+        code: 'sample_code_789',
+        state,
+        scope: 'read',
+      },
+      code: 'sample_code_789',
+      state,
+    });
+
+    await expect(fetch(redirectUri)).rejects.toThrow();
+
+    const beginBadStateRes = await fetch(
+      `${baseUrl}/api/v1/plugins/sample-auth-plugin/auth:begin`,
+      {
+        method: 'POST',
+        headers: authHeaders(server, { 'content-type': 'application/json' }),
+        body: JSON.stringify({
+          auth_url: 'https://auth.example.com/oauth/authorize?client_id=sample',
+        }),
+      },
+    );
+    const badFlow = ((await beginBadStateRes.json()) as Envelope<{
+      flow_id: string;
+      redirect_uri: string;
+      state: string;
+    }>).data;
+
+    const badCompletePromise = fetch(
+      `${baseUrl}/api/v1/plugins/sample-auth-plugin/auth:complete`,
+      {
+        method: 'POST',
+        headers: authHeaders(server, { 'content-type': 'application/json' }),
+        body: JSON.stringify({ flow_id: badFlow.flow_id }),
+      },
+    );
+
+    const badBrowserRes = await fetch(
+      `${badFlow.redirect_uri}?code=forged_code&state=tampered_wrong_state`,
+    );
+    expect(badBrowserRes.status).toBe(400);
+
+    const badCompletedRes = await badCompletePromise;
+    expect(badCompletedRes.status).toBe(400);
+    const badCompletedBody = (await badCompletedRes.json()) as Envelope<null>;
+    expect(badCompletedBody.code).not.toBe(0);
+    expect(badCompletedBody.msg).toContain('state verification');
+
+    await expect(fetch(badFlow.redirect_uri)).rejects.toThrow();
+  });
 });

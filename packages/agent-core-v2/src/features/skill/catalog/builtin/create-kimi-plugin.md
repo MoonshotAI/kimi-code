@@ -282,8 +282,9 @@ All three UI locations (`pages`, `panels`, `sessionCards`) share **one unified m
   - **`card.setSummary(text, tone?)`**: Updates the host header's right-aligned summary text and `6px` status dot (`"neutral" | "info" | "success" | "warning" | "danger"`).
 - **Position ④ Custom Marketplace Top-Level Tab View (Progressive Enhancement)**:
   `ctx.ui.registerMarketplacePage(marketplaceId, { mount(el) { ...; return cleanup; } })` (or `{ id: marketplaceId, mount, url?, html? }`, requires an approved `"plugins:manage"` scope and a matching `id` in the plugin's own `manifest.marketplaces`). Replaces the default catalog grid inside **Extensions > `<Marketplace Title>`** while keeping the native top tab bar, refresh button, and `url`-backed icon/update metadata on **Installed**, without adding a duplicate icon to the left sidebar rail.
-- **User-Triggered Single-File Picker (Zero Permanent File Permission)**:
-  `const picked = await ctx.ui.pickFile({ accept: '.json,.md' })` -> `{ name, size, type, text, bytes } | null`.
+- **User-Triggered Single-File Picker & Symmetric Save Dialog (Zero Permanent File Permission)**:
+  - `const picked = await ctx.ui.pickFile({ accept: '.json,.md' })` -> `{ name, size, type, text, bytes } | null`.
+  - `const result = await ctx.ui.saveFile({ fileName: 'export.png', data: bytesOrBlobOrString, mimeType: 'image/png' })` -> `{ saved: true, fileName } | { saved: false }` (requires active plugin view or user interaction; zero permanent `"downloads"` sandbox permission needed).
 - **Two Unified Storage Objects (`scope?: "global" | "workspace"`, default `"global"`)**:
   - `ctx.storage`: `get(key, { scope? })`, `set(key, value, { scope? })`, `delete(key, { scope? })`, `keys({ scope? })` (5 MB JSON KV quota per plugin).
   - `ctx.fs`: `readText(path, { scope? })`, `writeText(path, text, { scope? })`, `readBytes(path, { scope? })`, `writeBytes(path, bytes, { scope? })`, `list(dir?, { scope? })`, `delete(path, { recursive?, scope? })` (200 MB quota, physically confined to `~/.kimi-code/plugin-data/<plugin-id>/global/` and `workspaces/<workspace-id>/`).
@@ -313,13 +314,15 @@ All three UI locations (`pages`, `panels`, `sessionCards`) share **one unified m
     });
     ```
     Inserts a native `kimi-code://plugins/<pluginId>/<mentionId>/<itemId>` mention pill that expands automatically through `resolve(itemId)` when the user sends the message.
-- **Environment, Runtime & Guarded Plugin Catalog APIs**:
+  - **Form ③ Binary Image Attachments**: Pass `image` (`Blob | Uint8Array | ArrayBuffer | dataUrl` or `{ name?, mimeType, data }`) or `attachments: [{ name?, mimeType, data }]` (`<= 10 MB`) to attach canvas exports or cropped screenshots directly into the composer attachment bar (optionally alongside `content` or `mentionId`) without `local-process` temporary files.
+- **Environment, Runtime, External Auth & Guarded Plugin Catalog APIs**:
   - `ctx.env.get()` / `ctx.env.onChange(cb)`, `ctx.onDeepLink(cb)`, `ctx.openExternal(url)`, `ctx.clipboard.{readText, writeText}`.
+  - `ctx.auth.startExternalFlow({ authUrl, callbackPath?, timeoutMs?, signal? })`: RFC 8252 one-shot `127.0.0.1` loopback + `kimi-code://plugins/<pluginId>/auth-callback` OAuth / SSO sign-in flow with automatic `{redirectUri}` / `{state}` injection and CSRF state verification (`-> { callbackUrl, params, code?, state }`, requires `"openExternal"` or matching `permissions.network` `https://` / localhost origin).
   - `ctx.settings.{get, set, onChange}`, `ctx.permissions.contains(query)`.
   - `ctx.tools.register({ name, description, parameters, title?(args), execute(args, context) })`, `ctx.hooks.on`, `ctx.commands.register`, `ctx.composer.{registerMention, insertReference}`, `ctx.mcp.callTool`.
   - `ctx.plugins.{list, onChange, install, reload, openDetails, exportPackage}` (requires `"plugins:manage"`):
     - `ctx.plugins.install({ source })`: Prompts with the native host confirmation dialog on first-time installs, upgrades that request new permissions / `local-process` trust / added MCP servers or hooks, or upgrades that overwrite `locallyModified: true` (or ahead local versions); already-installed plugins with zero new permissions and no local divergence upgrade smoothly in place without a redundant confirmation modal.
-    - `ctx.plugins.exportPackage(pluginId)` (or `{ pluginId }`): Packages the target installed plugin's code root into a sanitized `.zip` archive (`{ pluginId, version, fileName, zipBase64, sizeBytes }`, `20 MB` cap), automatically excluding `.git`, `node_modules`, `.DS_Store`, `.env` / `.env.*` (keeping `.env.example`), and out-of-root symlinks while never reading `~/.kimi-code/plugin-data/<id>` or `ui-secrets.json`.
+    - `ctx.plugins.exportPackage(pluginId, { save? })` (or `{ pluginId, save? }`): Packages the target installed plugin's code root into a sanitized `.zip` archive (`{ pluginId, version, fileName, zipBase64, sizeBytes, saved? }`, `20 MB` cap), automatically excluding `.git`, `node_modules`, `.DS_Store`, `.env` / `.env.*` (keeping `.env.example`), and out-of-root symlinks while never reading `~/.kimi-code/plugin-data/<id>` or `ui-secrets.json`. Passing `{ save: true }` opens the native Save As flow immediately.
 - **Create & Update Dual Workflows in `Plugin Dev` Mode**:
   When **Plugin Dev** mode is active (via the composer `+` menu or `/plugin-dev`), four dedicated host tools are mounted on demand:
   1. `plugin_scaffold`: Generate a zero-comment, flat-manifest, minimalist `.kc-*` extension skeleton.

@@ -51,6 +51,10 @@ import type {
   AppExportedPluginPackage,
   AppPluginCapabilities,
   AppPluginDiagnosticReportInput,
+  AppPluginExternalAuthBeginInput,
+  AppPluginExternalAuthBeginResult,
+  AppPluginExternalAuthCompleteInput,
+  AppPluginExternalAuthCompleteResult,
   AppPluginFsEntry,
   AppPluginGovernancePatch,
   AppPluginInstallInput,
@@ -319,6 +323,9 @@ import type {
   WirePluginCustomMarketplacesResponse,
   WirePluginMarketplaceResponse,
   WirePluginMcpToolCallResponse,
+  WirePluginExternalAuthBeginResponse,
+  WirePluginExternalAuthCancelResponse,
+  WirePluginExternalAuthCompleteResponse,
   WirePluginNetFetchResponse,
   WirePluginPackageExportResponse,
   WirePluginSummary,
@@ -1775,17 +1782,74 @@ export class DaemonKimiWebApi implements KimiWebApi {
         ...(input.method !== undefined ? { method: input.method } : {}),
         ...(input.headers !== undefined ? { headers: input.headers } : {}),
         ...(input.body !== undefined ? { body: input.body } : {}),
+        ...(input.bodyBase64 !== undefined ? { body_base64: input.bodyBase64 } : {}),
         ...(input.timeoutMs !== undefined ? { timeout_ms: input.timeoutMs } : {}),
         ...(input.redirect !== undefined ? { redirect: input.redirect } : {}),
       },
-      { timeoutMs: Math.max(35_000, timeoutMs + 5_000) },
+      {
+        ...(input.signal !== undefined ? { signal: input.signal } : {}),
+        timeoutMs: Math.max(35_000, timeoutMs + 5_000),
+      },
     );
     return {
       status: data.status,
       statusText: data.status_text,
       headers: { ...data.headers },
       bodyText: data.body_text,
+      ...(data.body_base64 !== undefined ? { bodyBase64: data.body_base64 } : {}),
+      ...(data.redirected !== undefined ? { redirected: data.redirected } : {}),
     };
+  }
+
+  async beginPluginExternalAuth(
+    pluginId: string,
+    input: AppPluginExternalAuthBeginInput,
+  ): Promise<AppPluginExternalAuthBeginResult> {
+    const data = await this.http.post<WirePluginExternalAuthBeginResponse>(
+      `/plugins/${encodeURIComponent(pluginId)}/auth:begin`,
+      {
+        auth_url: input.authUrl,
+        ...(input.callbackPath !== undefined ? { callback_path: input.callbackPath } : {}),
+        ...(input.timeoutMs !== undefined ? { timeout_ms: input.timeoutMs } : {}),
+      },
+    );
+    return {
+      flowId: data.flow_id,
+      authUrl: data.auth_url,
+      redirectUri: data.redirect_uri,
+      state: data.state,
+    };
+  }
+
+  async completePluginExternalAuth(
+    pluginId: string,
+    input: AppPluginExternalAuthCompleteInput,
+  ): Promise<AppPluginExternalAuthCompleteResult> {
+    const timeoutMs = input.timeoutMs ?? 185_000;
+    const data = await this.http.post<WirePluginExternalAuthCompleteResponse>(
+      `/plugins/${encodeURIComponent(pluginId)}/auth:complete`,
+      {
+        flow_id: input.flowId,
+        ...(input.callbackUrl !== undefined ? { callback_url: input.callbackUrl } : {}),
+      },
+      {
+        ...(input.signal !== undefined ? { signal: input.signal } : {}),
+        timeoutMs: Math.max(timeoutMs + 5_000, 10_000),
+      },
+    );
+    return {
+      callbackUrl: data.callback_url,
+      params: { ...data.params },
+      ...(data.code !== undefined ? { code: data.code } : {}),
+      state: data.state,
+    };
+  }
+
+  async cancelPluginExternalAuth(pluginId: string, flowId: string): Promise<{ ok: true }> {
+    return this.http.post<WirePluginExternalAuthCancelResponse>(
+      `/plugins/${encodeURIComponent(pluginId)}/auth:cancel`,
+      { flow_id: flowId },
+    );
   }
 
   async exportPluginPackage(pluginId: string): Promise<AppExportedPluginPackage> {

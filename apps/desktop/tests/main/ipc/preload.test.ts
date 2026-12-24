@@ -184,6 +184,7 @@ const WHITELIST = [
   'setPreventSystemSleep',
   'showOpenDialog',
   'showSaveDialog',
+  'saveFile',
   'showSelectionContextMenu',
   'showWindow',
   'togglePluginDebugDevTools',

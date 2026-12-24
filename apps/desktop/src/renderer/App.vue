@@ -1539,6 +1539,17 @@ onMounted(() => {
     systemPrefersDark.value = ev.matches;
   };
   media?.addEventListener('change', onThemeChange);
+  const focusChatForPluginSession = async (targetSessionId?: string): Promise<void> => {
+    if (targetSessionId && targetSessionId !== activeSessionId.value) {
+      closePluginPage({ syncUrl: false });
+      sessionShellStore().mainView = 'chat';
+      await selectSession(targetSessionId);
+    } else {
+      closePluginPage();
+      sessionShellStore().mainView = 'chat';
+    }
+    await nextTick();
+  };
   const stopHost = startUiPluginHost({
     enabled: () => experimentalFlags.value['ui_plugins'] === true,
     theme: () => resolvedPluginTheme.value,
@@ -1555,16 +1566,17 @@ onMounted(() => {
         await nextTick();
         conversationPaneRef.value?.focusComposer();
       },
-      sendPrompt: async ({ text, sessionId }) => {
-        if (sessionId && sessionId !== activeSessionId.value) {
-          closePluginPage({ syncUrl: false });
-          sessionShellStore().mainView = 'chat';
-          await selectSession(sessionId);
-        } else {
-          closePluginPage();
-          sessionShellStore().mainView = 'chat';
+      addComposerAttachments: async ({ files, sessionId }) => {
+        await focusChatForPluginSession(sessionId);
+        if (conversationPaneRef.value?.addComposerFiles(files) !== true) {
+          await nextTick();
+          conversationPaneRef.value?.addComposerFiles(files);
         }
         await nextTick();
+        conversationPaneRef.value?.focusComposer();
+      },
+      sendPrompt: async ({ text, sessionId }) => {
+        await focusChatForPluginSession(sessionId);
         const prompt = createPromptEnvelope({ text, attachments: [] });
         if (!activeSessionId.value && activeWorkspaceId.value) {
           const started = await startSessionAndSendPrompt(activeWorkspaceId.value, prompt);

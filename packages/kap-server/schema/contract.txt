@@ -2967,6 +2967,62 @@ POST /api/v1/plugins/preview response 200<code=40934>.msg: string
 POST /api/v1/plugins/preview response 200<code=40934>.request_id: string
 POST /api/v1/plugins/preview response 200<code=40934>: object closed
 POST /api/v1/plugins/preview: operation
+POST /api/v1/plugins/{plugin_id}/auth:begin param path:plugin_id: string minLength=1
+POST /api/v1/plugins/{plugin_id}/auth:begin request.auth_url: string minLength=1
+POST /api/v1/plugins/{plugin_id}/auth:begin request.callback_path: string minLength=1 maxLength=256 optional
+POST /api/v1/plugins/{plugin_id}/auth:begin request.timeout_ms: integer minimum=1000 maximum=300000 optional
+POST /api/v1/plugins/{plugin_id}/auth:begin request: object closed
+POST /api/v1/plugins/{plugin_id}/auth:begin response 200: oneOf
+POST /api/v1/plugins/{plugin_id}/auth:begin response 200<code=0>.code: enum 0
+POST /api/v1/plugins/{plugin_id}/auth:begin response 200<code=0>.data.auth_url: string
+POST /api/v1/plugins/{plugin_id}/auth:begin response 200<code=0>.data.flow_id: string
+POST /api/v1/plugins/{plugin_id}/auth:begin response 200<code=0>.data.redirect_uri: string
+POST /api/v1/plugins/{plugin_id}/auth:begin response 200<code=0>.data.state: string
+POST /api/v1/plugins/{plugin_id}/auth:begin response 200<code=0>.data: object closed
+POST /api/v1/plugins/{plugin_id}/auth:begin response 200<code=0>.details: any optional
+POST /api/v1/plugins/{plugin_id}/auth:begin response 200<code=0>.msg: string
+POST /api/v1/plugins/{plugin_id}/auth:begin response 200<code=0>.request_id: string
+POST /api/v1/plugins/{plugin_id}/auth:begin response 200<code=0>: object closed
+POST /api/v1/plugins/{plugin_id}/auth:begin response 200<code=40001>: shape a642160a
+POST /api/v1/plugins/{plugin_id}/auth:begin response 200<code=40301>: shape 159d8045
+POST /api/v1/plugins/{plugin_id}/auth:begin response 200<code=40419>: shape 9284928a
+POST /api/v1/plugins/{plugin_id}/auth:begin response 200<code=50001>: shape c8fef53e
+POST /api/v1/plugins/{plugin_id}/auth:begin response 400: shape a642160a
+POST /api/v1/plugins/{plugin_id}/auth:begin response 403: shape 159d8045
+POST /api/v1/plugins/{plugin_id}/auth:begin response 404: shape 9284928a
+POST /api/v1/plugins/{plugin_id}/auth:begin: operation
+POST /api/v1/plugins/{plugin_id}/auth:cancel param path:plugin_id: string minLength=1
+POST /api/v1/plugins/{plugin_id}/auth:cancel request.flow_id: string minLength=1
+POST /api/v1/plugins/{plugin_id}/auth:cancel request: object closed
+POST /api/v1/plugins/{plugin_id}/auth:cancel response 200: oneOf
+POST /api/v1/plugins/{plugin_id}/auth:cancel response 200<code=0>: shape 9526339b
+POST /api/v1/plugins/{plugin_id}/auth:cancel response 200<code=40001>: shape a642160a
+POST /api/v1/plugins/{plugin_id}/auth:cancel response 200<code=40419>: shape 9284928a
+POST /api/v1/plugins/{plugin_id}/auth:cancel: operation
+POST /api/v1/plugins/{plugin_id}/auth:complete param path:plugin_id: string minLength=1
+POST /api/v1/plugins/{plugin_id}/auth:complete request.callback_url: string minLength=1 optional
+POST /api/v1/plugins/{plugin_id}/auth:complete request.flow_id: string minLength=1
+POST /api/v1/plugins/{plugin_id}/auth:complete request: object closed
+POST /api/v1/plugins/{plugin_id}/auth:complete response 200: oneOf
+POST /api/v1/plugins/{plugin_id}/auth:complete response 200<code=0>.code: enum 0
+POST /api/v1/plugins/{plugin_id}/auth:complete response 200<code=0>.data.callback_url: string
+POST /api/v1/plugins/{plugin_id}/auth:complete response 200<code=0>.data.code: string optional
+POST /api/v1/plugins/{plugin_id}/auth:complete response 200<code=0>.data.params: object
+POST /api/v1/plugins/{plugin_id}/auth:complete response 200<code=0>.data.params{*}: string optional
+POST /api/v1/plugins/{plugin_id}/auth:complete response 200<code=0>.data.state: string
+POST /api/v1/plugins/{plugin_id}/auth:complete response 200<code=0>.data: object closed
+POST /api/v1/plugins/{plugin_id}/auth:complete response 200<code=0>.details: any optional
+POST /api/v1/plugins/{plugin_id}/auth:complete response 200<code=0>.msg: string
+POST /api/v1/plugins/{plugin_id}/auth:complete response 200<code=0>.request_id: string
+POST /api/v1/plugins/{plugin_id}/auth:complete response 200<code=0>: object closed
+POST /api/v1/plugins/{plugin_id}/auth:complete response 200<code=40001>: shape a642160a
+POST /api/v1/plugins/{plugin_id}/auth:complete response 200<code=40301>: shape 159d8045
+POST /api/v1/plugins/{plugin_id}/auth:complete response 200<code=40419>: shape 9284928a
+POST /api/v1/plugins/{plugin_id}/auth:complete response 200<code=50001>: shape c8fef53e
+POST /api/v1/plugins/{plugin_id}/auth:complete response 400: shape a642160a
+POST /api/v1/plugins/{plugin_id}/auth:complete response 403: shape 159d8045
+POST /api/v1/plugins/{plugin_id}/auth:complete response 404: shape 9284928a
+POST /api/v1/plugins/{plugin_id}/auth:complete: operation
 POST /api/v1/plugins/{plugin_id}/diagnostics param path:plugin_id: string minLength=1
 POST /api/v1/plugins/{plugin_id}/diagnostics request.kind: enum "crash"|"network-blocked"|"permission-denied"|"permission-unapproved"|"permission-undeclared"|"runtime-error"|"timeout"
 POST /api/v1/plugins/{plugin_id}/diagnostics request.message: string minLength=1 maxLength=8192
@@ -3078,6 +3134,7 @@ POST /api/v1/plugins/{plugin_id}/mcp/{server_name}/tools/{tool_name}:call respon
 POST /api/v1/plugins/{plugin_id}/mcp/{server_name}/tools/{tool_name}:call: operation
 POST /api/v1/plugins/{plugin_id}/net:fetch param path:plugin_id: string minLength=1
 POST /api/v1/plugins/{plugin_id}/net:fetch request.body: string optional
+POST /api/v1/plugins/{plugin_id}/net:fetch request.body_base64: string optional
 POST /api/v1/plugins/{plugin_id}/net:fetch request.headers: object optional
 POST /api/v1/plugins/{plugin_id}/net:fetch request.headers{*}: string optional
 POST /api/v1/plugins/{plugin_id}/net:fetch request.method: string minLength=1 optional
@@ -3087,9 +3144,11 @@ POST /api/v1/plugins/{plugin_id}/net:fetch request.url: string minLength=1
 POST /api/v1/plugins/{plugin_id}/net:fetch request: object closed
 POST /api/v1/plugins/{plugin_id}/net:fetch response 200: oneOf
 POST /api/v1/plugins/{plugin_id}/net:fetch response 200<code=0>.code: enum 0
+POST /api/v1/plugins/{plugin_id}/net:fetch response 200<code=0>.data.body_base64: string optional
 POST /api/v1/plugins/{plugin_id}/net:fetch response 200<code=0>.data.body_text: string
 POST /api/v1/plugins/{plugin_id}/net:fetch response 200<code=0>.data.headers: object
 POST /api/v1/plugins/{plugin_id}/net:fetch response 200<code=0>.data.headers{*}: string optional
+POST /api/v1/plugins/{plugin_id}/net:fetch response 200<code=0>.data.redirected: boolean optional
 POST /api/v1/plugins/{plugin_id}/net:fetch response 200<code=0>.data.status: integer minimum=-9007199254740991 maximum=9007199254740991
 POST /api/v1/plugins/{plugin_id}/net:fetch response 200<code=0>.data.status_text: string
 POST /api/v1/plugins/{plugin_id}/net:fetch response 200<code=0>.data: object closed

@@ -153,12 +153,12 @@ function rawEntries(payload: unknown): readonly unknown[] {
   throw new Error('Marketplace index must be an array or an object with "plugins" or "entries"');
 }
 
-export async function readCappedBodyText(
+export async function readCappedBodyBuffer(
   response: Response,
   maxBytes: number,
-): Promise<{ readonly kind: 'ok'; readonly text: string } | { readonly kind: 'too_large' }> {
+): Promise<{ readonly kind: 'ok'; readonly buffer: Buffer } | { readonly kind: 'too_large' }> {
   if (!response.body) {
-    return { kind: 'ok', text: '' };
+    return { kind: 'ok', buffer: Buffer.alloc(0) };
   }
   const reader = response.body.getReader() as ReadableStreamDefaultReader<Uint8Array>;
   const chunks: Uint8Array[] = [];
@@ -179,7 +179,17 @@ export async function readCappedBodyText(
   } finally {
     reader.releaseLock();
   }
-  return { kind: 'ok', text: Buffer.concat(chunks).toString('utf8') };
+  return { kind: 'ok', buffer: Buffer.concat(chunks) };
+}
+
+export async function readCappedBodyText(
+  response: Response,
+  maxBytes: number,
+): Promise<{ readonly kind: 'ok'; readonly text: string } | { readonly kind: 'too_large' }> {
+  const result = await readCappedBodyBuffer(response, maxBytes);
+  return result.kind === 'too_large'
+    ? result
+    : { kind: 'ok', text: result.buffer.toString('utf8') };
 }
 
 async function fetchCustomMarketplaceEntries(

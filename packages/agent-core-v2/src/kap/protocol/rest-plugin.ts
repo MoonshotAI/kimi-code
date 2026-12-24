@@ -581,6 +581,7 @@ export const pluginNetFetchRequestSchema = z
     method: z.string().min(1).optional(),
     headers: z.record(z.string(), z.string()).optional(),
     body: z.string().optional(),
+    body_base64: z.string().optional(),
     timeout_ms: z.number().int().min(1).max(120_000).optional(),
     redirect: z.enum(['follow', 'manual', 'error']).optional(),
   })
@@ -592,8 +593,61 @@ export const pluginNetFetchResponseSchema = z.object({
   status_text: z.string(),
   headers: z.record(z.string(), z.string()),
   body_text: z.string(),
+  body_base64: z.string().optional(),
+  redirected: z.boolean().optional(),
 });
 export type PluginNetFetchResponse = z.infer<typeof pluginNetFetchResponseSchema>;
+
+export const pluginExternalAuthBeginRequestSchema = z
+  .object({
+    auth_url: z.string().min(1),
+    callback_path: z.string().min(1).max(256).optional(),
+    timeout_ms: z.number().int().min(1000).max(300_000).optional(),
+  })
+  .strict();
+export type PluginExternalAuthBeginRequest = z.infer<typeof pluginExternalAuthBeginRequestSchema>;
+
+export const pluginExternalAuthBeginResponseSchema = z.object({
+  flow_id: z.string(),
+  auth_url: z.string(),
+  redirect_uri: z.string(),
+  state: z.string(),
+});
+export type PluginExternalAuthBeginResponse = z.infer<typeof pluginExternalAuthBeginResponseSchema>;
+
+export const pluginExternalAuthCompleteRequestSchema = z
+  .object({
+    flow_id: z.string().min(1),
+    callback_url: z.string().min(1).optional(),
+  })
+  .strict();
+export type PluginExternalAuthCompleteRequest = z.infer<
+  typeof pluginExternalAuthCompleteRequestSchema
+>;
+
+export const pluginExternalAuthCompleteResponseSchema = z.object({
+  callback_url: z.string(),
+  params: z.record(z.string(), z.string()),
+  code: z.string().optional(),
+  state: z.string(),
+});
+export type PluginExternalAuthCompleteResponse = z.infer<
+  typeof pluginExternalAuthCompleteResponseSchema
+>;
+
+export const pluginExternalAuthCancelRequestSchema = z
+  .object({
+    flow_id: z.string().min(1),
+  })
+  .strict();
+export type PluginExternalAuthCancelRequest = z.infer<typeof pluginExternalAuthCancelRequestSchema>;
+
+export const pluginExternalAuthCancelResponseSchema = z.object({
+  ok: z.literal(true),
+});
+export type PluginExternalAuthCancelResponse = z.infer<
+  typeof pluginExternalAuthCancelResponseSchema
+>;
 
 export const pluginPackageExportResponseSchema = z.object({
   plugin_id: z.string(),
