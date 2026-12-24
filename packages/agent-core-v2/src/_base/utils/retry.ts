@@ -1,4 +1,4 @@
-import { abortable } from '#/_base/utils/abort';
+import { abortReason } from '#/_base/utils/abort';
 
 export const DEFAULT_MAX_RETRY_ATTEMPTS = 10;
 
@@ -33,41 +33,53 @@ export function readRetryAfterMs(error: unknown): number | null {
   return typeof value === 'number' && value > 0 ? value : null;
 }
 
-export async function sleepForRetry(delayMs: number, signal?: AbortSignal): Promise<void> {
-  signal?.throwIfAborted();
-  const sleepPromise = sleep(delayMs);
-  if (signal === undefined) {
-    await sleepPromise;
-    return;
+export function sleepForRetry(delayMs: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted === true) {
+    return Promise.reject(abortReason(signal));
   }
-  await abortable(sleepPromise, signal);
+  if (delayMs <= 0) {
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve, reject) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onAbort = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      reject(abortReason(signal!));
+    };
+    timer = setTimeout(() => {
+      timer = undefined;
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, delayMs);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
 }
 
 export function retryErrorFields(error: unknown): RetryErrorFields {
-  const structured = typeof error === 'object' && error !== null
-    ? error as { kind?: unknown; name?: unknown; message?: unknown }
-    : undefined;
+  const structured =
+    typeof error === 'object' && error !== null
+      ? (error as { kind?: unknown; name?: unknown; message?: unknown })
+      : undefined;
   return {
-    errorName: error instanceof Error
-      ? error.name
-      : typeof structured?.name === 'string'
-        ? structured.name
-        : typeof structured?.kind === 'string'
-          ? structured.kind
-          : typeof error,
-    errorMessage: error instanceof Error
-      ? error.message
-      : typeof structured?.message === 'string'
-        ? structured.message
-        : String(error),
+    errorName:
+      error instanceof Error
+        ? error.name
+        : typeof structured?.name === 'string'
+          ? structured.name
+          : typeof structured?.kind === 'string'
+            ? structured.kind
+            : typeof error,
+    errorMessage:
+      error instanceof Error
+        ? error.message
+        : typeof structured?.message === 'string'
+          ? structured.message
+          : String(error),
     statusCode: maybeStatusCode(error),
   };
-}
-
-function sleep(delayMs: number): Promise<void> {
-  return new Promise((resolve) => {
-    setTimeout(resolve, delayMs);
-  });
 }
 
 function maybeStatusCode(error: unknown): number | undefined {
