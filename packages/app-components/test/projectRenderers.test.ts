@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createApp, defineComponent, h, nextTick, ref, type Component } from 'vue';
+import { createApp, defineComponent, h, nextTick, provide, reactive, ref, type Component } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const unqueue = vi.hoisted(() => vi.fn(async () => true));
@@ -27,7 +27,7 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
 
 import { ICONS } from '@moonshot-ai/app-ui/icons';
 import type { ChatTurn, ToolCall } from '@moonshot-ai/app-core/client/types';
-import { OpenThreadLinkKey } from '@moonshot-ai/app-core/contracts';
+import { OpenThreadLinkKey, RevealScrollKey } from '@moonshot-ai/app-core/contracts';
 import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
 import { projectsStore, sessionsStore } from '@moonshot-ai/app-client/stores';
 import { atlasProjectFixture, createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
@@ -268,6 +268,59 @@ describe('the same messages in the thread', () => {
     await vi.advanceTimersByTimeAsync(2300);
     expect(row.className).not.toContain('is-marked');
     expect(await instance.value.revealMessage('nowhere')).toBe(false);
+  });
+
+  it('loads older pages until the message is there, then brings it into view', async () => {
+    const [first, ...rest] = threadTurns();
+    const pages = [[first!], [user('Older')]];
+    const revealed: string[] = [];
+    let scrolls = 0;
+    const state = reactive({ turns: rest, more: true, loading: false, failed: false, asked: 0 });
+    const pane = ref();
+    const { host } = mount(defineComponent({
+      setup() {
+        provide(RevealScrollKey, { reveal: (element) => revealed.push(element.dataset['messageId']!), userScrolls: () => scrolls });
+        return () => h(ChatPane, {
+          ref: pane, sessionId: 's1', threadId: 'tests', turns: state.turns, hasMoreMessages: state.more, loadingMore: state.loading, loadingMoreError: state.failed,
+          onLoadOlderMessages: () => { state.asked += 1; state.loading = true; },
+        });
+      },
+    }), {});
+    const deliver = async (): Promise<void> => {
+      state.turns = [...pages.pop()!, ...state.turns];
+      state.more = pages.length > 0;
+      state.loading = false;
+      await nextTick();
+      await nextTick();
+    };
+
+    const brief = pane.value.revealMessage('brief');
+    await nextTick();
+    expect(state.asked).toBe(1);
+    await deliver();
+    await nextTick();
+    expect(state.asked).toBe(2);
+    expect(revealed).toEqual([]);
+    await deliver();
+    expect(await brief).toBe(true);
+    expect(revealed).toEqual([first!.projectMessage!.messageId]);
+    expect(host.querySelector('.pm.is-marked')).not.toBeNull();
+
+    pages.push([user('Even older')]);
+    state.more = true;
+    await nextTick();
+    const abandoned = pane.value.revealMessage('nowhere');
+    await nextTick();
+    scrolls += 1;
+    await deliver();
+    expect(await abandoned).toBe(false);
+    expect(state.asked).toBe(3);
+
+    Object.assign(state, { more: true, failed: true });
+    await nextTick();
+    expect(await pane.value.revealMessage('nowhere')).toBe(false);
+    expect(state.asked).toBe(3);
+    expect(revealed).toHaveLength(1);
   });
 
   it('gives every queued message its own Send now, and removes it from the thread', () => {

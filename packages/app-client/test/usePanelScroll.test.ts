@@ -207,6 +207,28 @@ describe('usePanelScroll', () => {
     expect(rectOf(toggle).top).toBe(before);
   });
 
+  it('reveals a row in a panel that has just been mounted, and counts only the scrolling of the user', async () => {
+    mount();
+    scroll.reveal(scroller().querySelector<HTMLElement>('[data-row-key="r9"]')!);
+    expect(offsetOf('r9')).toBe(50);
+    await settle();
+    await grow('r3', 400);
+    await grow('r19', 400);
+    expect(offsetOf('r9')).toBe(50);
+    expect(scroll.following.value).toBe(false);
+    expect(scroll.userScrolls()).toBe(0);
+
+    await userScrollTo(300);
+    const before = offsetOf('r4');
+    await grow('r1', 80);
+    expect(offsetOf('r4')).toBe(before);
+    expect(scroll.userScrolls()).toBe(1);
+
+    scroll.follow();
+    await grow('r19', 100);
+    expect(rawTop).toBe(maxTop());
+  });
+
   it('restores the reading position when a kept-alive panel is shown again', async () => {
     mount();
     await settle();
