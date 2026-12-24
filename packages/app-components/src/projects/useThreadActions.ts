@@ -1,12 +1,10 @@
-import { useI18n } from 'vue-i18n';
 import type { AppProjectThread } from '@moonshot-ai/app-core/api';
-import { useConfirmDialog, useWarningActions } from '@moonshot-ai/app-client/composables';
+import { useWarningActions } from '@moonshot-ai/app-client/composables';
 import { projectsStore } from '@moonshot-ai/app-client/stores';
+import { requestThreadDeletion } from './threadDeletion';
 import type { ThreadMenuAction } from './ThreadMenu.vue';
 
 export function useThreadActions(sessionId: () => string) {
-  const { t } = useI18n();
-  const { confirm } = useConfirmDialog();
   const { pushOperationFailure } = useWarningActions();
   const store = projectsStore();
 
@@ -28,15 +26,11 @@ export function useThreadActions(sessionId: () => string) {
   const rename = (threadId: string, title: string) => run('updateThread', () => store.updateThread(sessionId(), threadId, { title }));
 
   async function remove(thread: AppProjectThread): Promise<boolean> {
-    const working = thread.status === 'working' || thread.status === 'queued';
-    const confirmed = await confirm({
-      title: t('projects.thread.deleteTitle', { title: thread.title }),
-      message: `${t('projects.thread.deleteBody')}${working ? ` ${t('projects.thread.deleteWorking')}` : ''}`,
-      confirmLabel: t('projects.thread.delete'),
-      cancelLabel: t('projects.thread.cancel'),
-      variant: 'danger',
+    let deleted = false;
+    await run('deleteThread', async () => {
+      deleted = await requestThreadDeletion(sessionId(), [thread.id]);
     });
-    return confirmed && run('deleteThread', () => store.deleteThread(sessionId(), thread.id));
+    return deleted;
   }
 
   async function act(action: ThreadMenuAction, thread: AppProjectThread): Promise<boolean> {
