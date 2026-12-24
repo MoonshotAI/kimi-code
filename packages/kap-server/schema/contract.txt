@@ -3454,7 +3454,10 @@ POST /api/v1/sessions/{session_id}/export param path:session_id: string minLengt
 POST /api/v1/sessions/{session_id}/export request.desktop: boolean optional
 POST /api/v1/sessions/{session_id}/export request.web_log: string optional
 POST /api/v1/sessions/{session_id}/export request: object closed
-POST /api/v1/sessions/{session_id}/export response 200: shape 4c937256
+POST /api/v1/sessions/{session_id}/export response 200: string format binary
+POST /api/v1/sessions/{session_id}/export response 400: shape a642160a
+POST /api/v1/sessions/{session_id}/export response 404: shape 2bda561c
+POST /api/v1/sessions/{session_id}/export response 500: shape c8fef53e
 POST /api/v1/sessions/{session_id}/export: operation
 POST /api/v1/sessions/{session_id}/interactions/{interaction_id} param path:interaction_id: string minLength=1
 POST /api/v1/sessions/{session_id}/interactions/{interaction_id} param path:session_id: string minLength=1

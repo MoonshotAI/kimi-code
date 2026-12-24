@@ -163,7 +163,7 @@ describe('server-v2 OpenAPI', () => {
     expect(content['multipart/form-data']).toBeDefined();
   });
 
-  it('describes session export as a ZIP or JSON error envelope', async () => {
+  it('describes session export as a ZIP with JSON errors under their HTTP statuses', async () => {
     const doc = await fetchOpenApi();
     const exportOp = operation(doc, '/api/v1/sessions/{session_id}/export', 'post');
     const responses = asRecord(exportOp['responses']);
@@ -171,19 +171,20 @@ describe('server-v2 OpenAPI', () => {
     const content = asRecord(response['content']);
     const headers = asRecord(response['headers']);
     const zipSchema = asRecord(asRecord(content['application/zip'])['schema']);
-    const errorSchema = asRecord(asRecord(content['application/json'])['schema']);
-    const errorProperties = asRecord(errorSchema['properties']);
 
     expect(zipSchema).toMatchObject({ type: 'string', format: 'binary' });
-    expect(errorProperties).toMatchObject({
-      code: expect.any(Object),
-      msg: expect.any(Object),
-      data: expect.any(Object),
-      request_id: expect.any(Object),
-    });
+    expect(content['application/json']).toBeUndefined();
     expect(headers['content-disposition']).toBeDefined();
     expect(headers['content-length']).toBeDefined();
     expect(headers['cache-control']).toBeDefined();
+
+    for (const [status, code] of [['400', 40001], ['404', 40401], ['500', 50001]] as const) {
+      const errorContent = asRecord(asRecord(responses[status])['content']);
+      const errorSchema = asRecord(asRecord(errorContent['application/json'])['schema']);
+      expect(errorSchema, `HTTP ${status}`).toMatchObject({
+        properties: { code: { enum: [code] }, data: { nullable: true } },
+      });
+    }
   });
 
   it('documents raw download failures with HTTP error statuses', async () => {
