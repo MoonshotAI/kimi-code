@@ -1,11 +1,22 @@
+import {
+  listSessionThreadsResponseSchema,
+  projectDetailSchema,
+  projectUsageSchema,
+} from '../../kap-server/src/protocol/rest-project';
+import {
+  listProjectScriptsResponseSchema,
+  projectWorktreesResponseSchema,
+} from '../../kap-server/src/protocol/rest-project-worktree';
 import { describe, expect, it } from 'vitest';
 import type { AppEvent } from '@moonshot-ai/app-core/api';
+import { snakeKeys } from '@moonshot-ai/app-core/lib';
 import {
   atlasProjectFixture,
   createFakeKimiWebApi,
   createFakeProjects,
   PROJECT_FIXTURE_ID,
   PROJECT_FIXTURE_SESSION_ID,
+  projectFixtures,
 } from '../src/testing';
 
 describe('project fixtures', () => {
@@ -28,7 +39,26 @@ describe('project fixtures', () => {
     });
     expect(usage.threads).toHaveLength(128);
     expect(usage.threadsDone).toBe(86);
+    expect(detail.threadCounts).toEqual({ waitingOnYou: 3, working: 10, queued: 4, idle: 20, done: 86, failed: 5 });
   });
+});
+
+describe('every project fixture', () => {
+  it.each(projectFixtures().map((fixture) => [fixture.detail.name, fixture] as const))(
+    '%s is something the server could answer',
+    (_name, { detail, sessionId, threads, pendingMessages, mainFolderUsers, usage, worktrees, scripts }) => {
+      const wire = (value: object): unknown => JSON.parse(JSON.stringify(snakeKeys(value)));
+      for (const [schema, value] of [
+        [projectDetailSchema, detail],
+        [listSessionThreadsResponseSchema, { sessionId, threads, pendingMessages, mainFolderUsers }],
+        [projectUsageSchema, usage],
+        [projectWorktreesResponseSchema, worktrees],
+        [listProjectScriptsResponseSchema, { scripts }],
+      ] as const) {
+        expect(schema.parse(wire(value))).toEqual(wire(value));
+      }
+    },
+  );
 });
 
 describe('fake projects API', () => {

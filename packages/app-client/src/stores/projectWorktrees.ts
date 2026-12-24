@@ -162,6 +162,10 @@ export const useProjectWorktreesStore = defineStore('kimi.projectWorktrees', () 
   }
 
   function applyProjectUpdated(event: Extract<AppEvent, { type: 'projectUpdated' }>): void {
+    if (event.areas.includes('deleted')) {
+      forgetProject(event.projectId);
+      return;
+    }
     if (event.areas.includes('worktrees')) refreshWorktrees(event.projectId);
     if (event.areas.includes('scripts')) refreshScripts(event.projectId);
   }

@@ -6,6 +6,7 @@ import { filesStore } from '../stores/files';
 import { goalStore } from '../stores/goal';
 import { modelsStore } from '../stores/models';
 import { notificationsStore } from '../stores/notifications';
+import { projectsStore } from '../stores/projects';
 import { promptStore } from '../stores/prompt';
 import { sessionListStore } from '../stores/sessionList';
 import { sessionRatingStore } from '../stores/sessionRating';
@@ -13,6 +14,7 @@ import { sessionsStore } from '../stores/sessions';
 import { sessionViewsStore } from '../stores/sessionViews';
 import { useMainConversation } from './useMainConversation';
 import { shouldNotifyCompletion } from './useNotification';
+import { projectNotificationSettings } from './useProjectNotifications';
 import { useSessionInfo } from './useSessionInfo';
 import { useSessionSelection } from './useSessionSelection';
 import { useWarningActions } from './useWarningActions';
@@ -55,6 +57,13 @@ function isWindowHidden(): boolean {
 function openNotifiedSession(sid: string): void {
   const { selectSession } = useSessionSelection();
   void selectSession(sid, { source: 'notification' });
+}
+
+function mayNotifySession(sid: string, agentId?: string): boolean {
+  const settings = projectNotificationSettings(sid);
+  if (settings === undefined) return true;
+  const fromThread = projectsStore().threadsFor(sid).some((thread) => thread.id === agentId);
+  return settings.enabled && settings.coordinator && !fromThread;
 }
 
 export function useInteractionNotifications() {
@@ -102,7 +111,7 @@ export function useInteractionNotifications() {
 
     const hasPendingApproval = (approvalsStore().approvalsBySession[sid] ?? []).length > 0;
     const hasPendingQuestion = (approvalsStore().questionsBySession[sid] ?? []).length > 0;
-    if (!goalActive && !compactionPending && shouldNotifyCompletion(status, hasPendingApproval, hasPendingQuestion, opts.continuation)) {
+    if (mayNotifySession(sid) && !goalActive && !compactionPending && shouldNotifyCompletion(status, hasPendingApproval, hasPendingQuestion, opts.continuation)) {
       notificationsStore().maybeNotifyCompletion(sid, {
         isUserWatching: isUserWatching(sid),
         sessionTitle: sessionsStore().sessions.find((s) => s.id === sid)?.title ?? '',
@@ -115,6 +124,7 @@ export function useInteractionNotifications() {
   }
 
   function onQuestionRequested(sid: string, question: AppQuestionRequest): void {
+    if (!mayNotifySession(sid, question.agentId)) return;
     const first = question.questions[0];
     const header = first?.header?.trim() ?? '';
     const questionText = first?.question?.trim() ?? '';
@@ -133,6 +143,7 @@ export function useInteractionNotifications() {
   }
 
   function onApprovalRequested(sid: string, approval: AppApprovalRequest): void {
+    if (!mayNotifySession(sid, approval.agentId)) return;
     notificationsStore().maybeNotifyApproval({
       isUserWatching: isUserWatching(sid),
       sessionTitle: sessionsStore().sessions.find((s) => s.id === sid)?.title ?? '',

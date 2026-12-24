@@ -7,6 +7,7 @@ import { filesStore } from '../stores/files';
 import { goalStore } from '../stores/goal';
 import { modeStore } from '../stores/mode';
 import { permissionsStore } from '../stores/permissions';
+import { projectsStore } from '../stores/projects';
 import { promptStore } from '../stores/prompt';
 import { sessionInfoStore } from '../stores/sessionInfo';
 import { sessionRuntimeStore } from '../stores/sessionRuntime';
@@ -43,6 +44,7 @@ function forgetSession(sessionId: string): void {
   filesStore().clearSessionGitStatus(sessionId);
   filesStore().clearSessionFileTree(sessionId);
   sessionInfoStore().$resetSession(sessionId);
+  projectsStore().$resetSession(sessionId);
   promptStore().clearOptimisticMessages(sessionId);
   forgetInteractionNotifications(sessionId);
   forgetMainTurnState(sessionId);

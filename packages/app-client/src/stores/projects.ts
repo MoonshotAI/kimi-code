@@ -5,7 +5,6 @@ import {
   PROJECT_NOT_FOUND_CODE,
   SESSION_BUSY_CODE,
   type AddProjectFileInput,
-  type AppEvent,
   type AppMainFolderUser,
   type AppMessage,
   type AppPendingProjectMessage,
@@ -48,7 +47,6 @@ import { armProjectWelcomeReveal } from '../composables/useProjectWelcomeReveal'
 import { createKeyedRefetch } from '../lib/keyedRefetch';
 import { movedQueue } from '../lib/queueOrder';
 import { clientPinia } from './pinia';
-import { projectWorktreesStore } from './projectWorktrees';
 
 const LIST = 'list';
 const LIST_AREAS: readonly AppProjectChangeArea[] = ['created', 'meta', 'files', 'threads'];
@@ -249,7 +247,6 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     detailById.value = without(detailById.value, projectId);
     usageById.value = without(usageById.value, projectId);
     loadErrorById.value = without(loadErrorById.value, projectId);
-    projectWorktreesStore().forgetProject(projectId);
   }
 
   function patchDetail(
@@ -369,7 +366,10 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
 
   async function deleteFile(projectId: string, fileId: string): Promise<void> {
     await getClientApi().deleteProjectFile(projectId, fileId);
-    patchDetail(projectId, ({ files }) => ({ files: files.filter((file) => file.id !== fileId) }));
+    patchDetail(projectId, ({ files, outputs }) => ({
+      files: files.filter((file) => file.id !== fileId),
+      outputs: outputs.filter((output) => output.id !== fileId),
+    }));
   }
 
   async function downloadFile(
@@ -797,24 +797,6 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     };
   }
 
-  async function steerQueuedThreadPrompt(
-    sessionId: string,
-    threadId: string,
-    promptId: string,
-  ): Promise<void> {
-    const key = threadKey(sessionId, threadId);
-    const entry = (threadQueueByKey.value[key] ?? []).find((item) => item.promptId === promptId);
-    if (entry === undefined) return;
-    await removeQueuedThreadPrompt(sessionId, threadId, promptId);
-    await submitThreadPrompt(sessionId, {
-      promptId: `thread_steer_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
-      agentId: threadId,
-      delivery: 'steer',
-      content: entry.content,
-      ...(entry.clientMetadata !== undefined ? { metadata: entry.clientMetadata } : {}),
-    });
-  }
-
   async function reorderQueuedThreadPrompt(
     sessionId: string,
     threadId: string,
@@ -970,7 +952,6 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     mergedThreadTurns,
     queuedThreadPromptsFor,
     removeQueuedThreadPrompt,
-    steerQueuedThreadPrompt,
     reorderQueuedThreadPrompt,
     cancelThread,
     applyProjectUpdated,
@@ -982,22 +963,6 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
 
 export function projectsStore() {
   return useProjectsStore(clientPinia);
-}
-
-export function handleProjectPushEvent(event: AppEvent): boolean {
-  if (event.type === 'projectUpdated') {
-    projectsStore().applyProjectUpdated(event.projectId, event.areas);
-    projectWorktreesStore().applyProjectUpdated(event);
-    return true;
-  }
-  if (event.type === 'sessionThreadsUpdated') {
-    if (event.threads !== undefined) {
-      projectsStore().setSessionThreads(event.sessionId, event.threads);
-    }
-    void projectsStore().loadSessionThreads(event.sessionId, { background: true });
-    return true;
-  }
-  return false;
 }
 
 export function projectThreadTitleOf(sessionId: string, agentId: string): string | undefined {
