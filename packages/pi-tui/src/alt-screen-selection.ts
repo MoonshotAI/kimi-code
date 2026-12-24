@@ -136,6 +136,11 @@ export class TextSelection<P> {
 		return this.press !== undefined && this.startedSelection && this.dragged;
 	}
 
+	/** Whether the button is held on a press that has selected nothing yet: no word or line, and no drag. */
+	protected get pressSelectedNothing(): boolean {
+		return this.press !== undefined && !this.dragged && this.anchor === this.focus;
+	}
+
 	get scrollView(): ScrollView | undefined {
 		return this.startedSelection && this.anchor ? this.model.scrollViewOf(this.anchor) : undefined;
 	}
@@ -233,8 +238,12 @@ export class TextSelection<P> {
 	afterEffects(layout: LayoutFrame): void {
 		if (!this.anchor) return;
 		const moved = this.model.afterEffects?.(this.points(), layout);
-		if (!moved?.size) return;
-		const move = (point: P) => moved.get(point) ?? point;
+		if (moved?.size) this.movePoints((point) => moved.get(point) ?? point);
+	}
+
+	/** Puts each point the selection keeps where `move` says it went. */
+	protected movePoints(move: (point: P) => P): void {
+		if (!this.anchor) return;
 		const moveRange = ({ start, end }: SelectionRange<P>) => ({ start: move(start), end: move(end) });
 		this.anchor = move(this.anchor);
 		if (this.focus) this.focus = move(this.focus);
@@ -253,7 +262,7 @@ export class TextSelection<P> {
 		this.initialRange = undefined;
 	}
 
-	private points(): P[] {
+	protected points(): P[] {
 		return [
 			this.anchor,
 			this.focus,

@@ -118,6 +118,27 @@ function contained(...children: Element[]): Box {
 	return box({ userSelect: "contain" }, ...children);
 }
 
+function step(mark: string, label: TextBlock): Box {
+	return box({ flexDirection: "row", paddingLeft: 2 }, decoration(`${mark} `), grow(label));
+}
+
+async function showProgress(screen: Screen): Promise<{ list: Box; steps: Box[]; copying: TextBlock }> {
+	const copying = block("Copying files");
+	const steps = [step("✓", block("Checked repo")), step("✓", block("Created worktree")), step("⠋", copying)];
+	const list = box({}, ...steps);
+	const title = box({ flexDirection: "row" }, decoration("● "), grow(block("Creating worktree demo")));
+	const rows = await screen.show(block("first message"), title, list, block("next message"));
+	assert.deepStrictEqual(rows.slice(0, 6), [
+		"first message",
+		"● Creating worktree demo",
+		"  ✓ Checked repo",
+		"  ✓ Created worktree",
+		"  ⠋ Copying files",
+		"next message",
+	]);
+	return { list, steps, copying };
+}
+
 function lineTexts(from: number, to: number): string[] {
 	return Array.from({ length: to - from + 1 }, (_, index) => `line ${from + index}`);
 }
@@ -896,7 +917,7 @@ describe("TuiDomScreen text selection", () => {
 		}
 	});
 
-	it("drops the selection when the text it ends in leaves the document", async () => {
+	it("moves the end of the selection to where the text it ends in was, once that text leaves the document", async () => {
 		const screen = new Screen(40, 6);
 		try {
 			const removed = block("second paragraph");
@@ -904,8 +925,250 @@ describe("TuiDomScreen text selection", () => {
 			assert.strictEqual(await screen.select([6, 0], [6, 1]), "paragraph\nsecond ");
 			removed.remove();
 			await screen.tui.draw();
+			assert.deepStrictEqual(screen.highlighted(), ["paragraph", "", "", "", "", ""]);
+			assert.strictEqual(await screen.copy(), "paragraph");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("keeps a selection whose end row changes its style or its text, and ends it where a replaced end row was", async () => {
+		const screen = new Screen(40, 7);
+		try {
+			const { list, steps, copying } = await showProgress(screen);
+			assert.strictEqual(
+				await screen.select([11, 1], [10, 4]),
+				"worktree demo\nChecked repo\nCreated worktree\nCopying",
+			);
+			const highlighted = screen.highlighted();
+			steps[2]!.style.paddingLeft = 4;
+			copying.style.bold = true;
+			assert.strictEqual((await screen.tui.draw())[4], "    ⠋ Copying files");
+			assert.deepStrictEqual(screen.highlighted(), highlighted);
+
+			copying.replaceChildren("Copied 3 files");
+			await screen.tui.draw();
+			assert.strictEqual(await screen.copy(), "worktree demo\nChecked repo\nCreated worktree\nCopied ");
+
+			list.replaceChildren(steps[0]!, steps[1]!, step("✓", block("Copied 3 files")));
+			await screen.tui.draw();
+			assert.deepStrictEqual(screen.highlighted().slice(1, 5), [
+				"worktree demo",
+				"Checked repo",
+				"Created worktree",
+				"",
+			]);
+			assert.strictEqual(await screen.copy(), "worktree demo\nChecked repo\nCreated worktree");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("shrinks a selection to what is before the rows that leave the document", async () => {
+		const screen = new Screen(40, 7);
+		try {
+			const { list } = await showProgress(screen);
+			assert.strictEqual(
+				await screen.select([11, 1], [10, 4]),
+				"worktree demo\nChecked repo\nCreated worktree\nCopying",
+			);
+			list.replaceChildren();
+			assert.deepStrictEqual((await screen.tui.draw()).slice(0, 3), [
+				"first message",
+				"● Creating worktree demo",
+				"next message",
+			]);
+			assert.deepStrictEqual(screen.highlighted(), ["", "worktree demo", "", "", "", "", ""]);
+			assert.strictEqual(await screen.copy(), "worktree demo");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("ends a selection whose two ends leave the document, and goes on from where they were while the button is held", async () => {
+		const screen = new Screen(40, 7);
+		try {
+			const { list, steps } = await showProgress(screen);
+			assert.strictEqual(await screen.select([4, 4], [10, 4]), "Copying");
+			list.replaceChildren(steps[0]!, steps[1]!, step("✓", block("Copied 3 files")));
+			await screen.tui.draw();
 			assert.strictEqual(screen.tui.host.hasActiveSelection(), false);
-			assert.deepStrictEqual(screen.highlighted(), ["", "", "", "", "", ""]);
+			assert.deepStrictEqual(screen.highlighted(), Array(7).fill(""));
+			assert.strictEqual(await screen.copy(), undefined);
+
+			await screen.input(press([4, 4]), drag([10, 4]));
+			list.replaceChildren(steps[0]!, steps[1]!, step("✓", block("Copied all files")));
+			await screen.tui.draw();
+			assert.deepStrictEqual(screen.highlighted(), Array(7).fill(""));
+			await screen.input(drag([3, 5]), release([3, 5]));
+			assert.strictEqual(screen.copied.at(-1), "Copied all files\nnext");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("moves the anchor of a drag to where its row was once the row leaves the document, and the drag goes on from there", async () => {
+		const screen = new Screen(40, 7);
+		try {
+			const { steps } = await showProgress(screen);
+			await screen.input(press([6, 3]), drag([8, 4]));
+			assert.deepStrictEqual(screen.highlighted().slice(3, 5), ["eated worktree", "Copyi"]);
+			steps[1]!.remove();
+			assert.deepStrictEqual((await screen.tui.draw()).slice(2, 5), [
+				"  ✓ Checked repo",
+				"  ⠋ Copying files",
+				"next message",
+			]);
+			assert.deepStrictEqual(screen.highlighted().slice(2, 5), ["", "Copyi", ""]);
+			await screen.input(drag([3, 4]), release([3, 4]));
+			assert.strictEqual(screen.copied.at(-1), "Copying files\nnext");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("copies what is left of a drag on release, after the row the drag started in was replaced", async () => {
+		const screen = new Screen(40, 7);
+		try {
+			const { list, steps } = await showProgress(screen);
+			await screen.input(press([10, 4]), drag([11, 1]));
+			assert.deepStrictEqual(screen.highlighted().slice(1, 5), [
+				"worktree demo",
+				"Checked repo",
+				"Created worktree",
+				"Copying",
+			]);
+			list.replaceChildren(steps[0]!, steps[1]!, step("✓", block("Copied 3 files")));
+			await screen.tui.draw();
+			assert.deepStrictEqual(screen.highlighted().slice(1, 5), [
+				"worktree demo",
+				"Checked repo",
+				"Created worktree",
+				"",
+			]);
+			await screen.input(release([11, 1]));
+			assert.strictEqual(screen.copied.at(-1), "worktree demo\nChecked repo\nCreated worktree");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("moves the end of a selection to where a legacy component was once it leaves the layout", async () => {
+		const screen = new Screen(30, 4);
+		try {
+			const rows: Component = { render: () => ["legacy row"], invalidate: () => {} };
+			const stack = new VStack([
+				{ component: mounted(box({}, block("first line"))), shrink: 0 },
+				{ component: rows, shrink: 0 },
+			]);
+			screen.tui.host.setLayoutRoot(stack);
+			await screen.tui.start();
+			assert.deepStrictEqual(await screen.tui.draw(), ["first line", "legacy row", "", ""]);
+			assert.strictEqual(await screen.select([6, 0], [5, 1]), "line\nlegacy");
+			stack.removeChild(rows);
+			await screen.tui.draw();
+			assert.deepStrictEqual(screen.highlighted(), ["line", "", "", ""]);
+			assert.strictEqual(await screen.copy(), "line");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("moves an end to the last or the first row of a legacy component that has text, past its blank rows", async () => {
+		const screen = new Screen(30, 7);
+		try {
+			const [first, middle] = [block("first"), block("middle")];
+			assert.deepStrictEqual(await screen.show(first, legacy(["", "ready", ""]), middle, block("last")), [
+				"first",
+				"",
+				"ready",
+				"",
+				"middle",
+				"last",
+				"",
+			]);
+			assert.strictEqual(await screen.select([2, 0], [2, 4]), "rst\n\nready\n\nmid");
+			middle.remove();
+			await screen.tui.draw();
+			assert.deepStrictEqual(screen.highlighted().slice(0, 5), ["rst", "", "ready", "", ""]);
+			assert.strictEqual(await screen.copy(), "rst\n\nready");
+
+			assert.strictEqual(await screen.select([2, 0], [1, 4]), "rst\n\nready\n\nla");
+			first.remove();
+			await screen.tui.draw();
+			assert.deepStrictEqual(screen.highlighted().slice(0, 4), ["", "ready", "", "la"]);
+			assert.strictEqual(await screen.copy(), "ready\n\nla");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("keeps a selection in rows that an update takes out and puts back, and moves an end whose row stays out to the first row put back", async () => {
+		const screen = new Screen(40, 5);
+		try {
+			const [first, middle, latest, newest] = [block("first entry"), block("middle entry"), block("latest"), block("newest")];
+			const transcript = box({}, first, middle, latest);
+			await screen.show(transcript);
+			// As a transcript that drops its oldest rows takes them all out, and puts back the ones it keeps.
+			const keep = (...rows: Element[]) => {
+				for (const row of [...transcript.children]) row.remove();
+				for (const row of rows) transcript.insertBefore(row, null);
+			};
+			assert.strictEqual(await screen.select([0, 1], [5, 2]), "middle entry\nlatest");
+			keep(middle, latest, newest);
+			assert.deepStrictEqual((await screen.tui.draw()).slice(0, 3), ["middle entry", "latest", "newest"]);
+			assert.deepStrictEqual(screen.highlighted().slice(0, 3), ["middle entry", "latest", ""]);
+			assert.strictEqual(await screen.copy(), "middle entry\nlatest");
+
+			assert.strictEqual(await screen.select([7, 0], [2, 1]), "entry\nlat");
+			keep(latest, newest, block("newer"));
+			assert.deepStrictEqual((await screen.tui.draw()).slice(0, 3), ["latest", "newest", "newer"]);
+			assert.deepStrictEqual(screen.highlighted().slice(0, 3), ["lat", "", ""]);
+			assert.strictEqual(await screen.copy(), "lat");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("keeps a selection in a row that an update moves, with append, insertBefore or replaceChildren", async () => {
+		const screen = new Screen(40, 4);
+		try {
+			const [first, second, third] = [block("first"), block("second"), block("third")];
+			const list = box({}, first, second, third);
+			await screen.show(list);
+			assert.strictEqual(await screen.select([0, 0], [4, 0]), "first");
+			list.append(first);
+			assert.deepStrictEqual((await screen.tui.draw()).slice(0, 3), ["second", "third", "first"]);
+			assert.deepStrictEqual(screen.highlighted().slice(0, 3), ["", "", "first"]);
+			assert.strictEqual(await screen.copy(), "first");
+			list.insertBefore(first, second);
+			assert.deepStrictEqual((await screen.tui.draw()).slice(0, 3), ["first", "second", "third"]);
+			assert.deepStrictEqual(screen.highlighted().slice(0, 3), ["first", "", ""]);
+			assert.strictEqual(await screen.copy(), "first");
+			list.replaceChildren(third, second, first);
+			assert.deepStrictEqual((await screen.tui.draw()).slice(0, 3), ["third", "second", "first"]);
+			assert.deepStrictEqual(screen.highlighted().slice(0, 3), ["", "", "first"]);
+			assert.strictEqual(await screen.copy(), "first");
+		} finally {
+			screen.stop();
+		}
+	});
+
+	it("opens the link a press is on when its row is rebuilt before the release, and selects and copies nothing", async () => {
+		const screen = new Screen(40, 4);
+		try {
+			const progress = (...more: string[]) => block("Fetching ", link("the docs", "https://example.com/docs"), ...more);
+			const body = box({}, progress());
+			await screen.show(block("Fetch"), body);
+			await screen.input(press([10, 1]));
+			body.replaceChildren(progress(" (1 KB)"));
+			assert.strictEqual((await screen.tui.draw())[1], "Fetching the docs (1 KB)");
+			await screen.input(release([10, 1]));
+			assert.deepStrictEqual(screen.opened, ["https://example.com/docs"]);
+			assert.deepStrictEqual(screen.highlighted(), ["", "", "", ""]);
+			assert.strictEqual(screen.tui.host.hasActiveSelection(), false);
+			assert.strictEqual(await screen.copy(), undefined);
+			assert.deepStrictEqual(screen.copied, []);
 		} finally {
 			screen.stop();
 		}
