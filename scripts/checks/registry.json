@@ -38,7 +38,7 @@
     {
       "run": "node scripts/checks/contract-boundaries.mjs",
       "in": "package.json#scripts.lint:checks",
-      "why": "@moonshot-ai/kap-server/contract is the single pure-zod source of truth for KAP REST/WS DTOs; its runtime closure must stay free of fastify, node:* and engine code, and browser/SDK consumers must import it with import type only so server code never enters client bundles."
+      "why": "@moonshot-ai/agent-core-v2/protocol is the single pure-zod source of truth for KAP REST/WS DTOs, re-exported as @moonshot-ai/kap-server/contract; its runtime closure must stay free of fastify, node:* and engine code, and browser/SDK consumers must import it with import type only so server code never enters client bundles."
     },
     {
       "run": "node scripts/checks/test-doubles.mjs",
