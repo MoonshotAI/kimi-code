@@ -232,7 +232,7 @@
     "apps/desktop/src/renderer/features/chat/TurnFilesSummary.vue": 1,
     "apps/desktop/src/renderer/features/chat/tool-calls/EditTool.vue": 1,
     "apps/desktop/src/renderer/features/chat/tool-calls/ReadTool.vue": 1,
-    "apps/desktop/src/renderer/features/composer/Composer.vue": 5,
+    "apps/desktop/src/renderer/features/composer/Composer.vue": 3,
     "apps/desktop/src/renderer/lib/browserAnnotationHost.ts": 1,
     "apps/desktop/src/renderer/lib/browserPermissions.ts": 1,
     "apps/desktop/src/renderer/main.ts": 3,
