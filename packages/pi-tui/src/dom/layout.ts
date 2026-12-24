@@ -281,7 +281,12 @@ function rowWidths(
 		const kept = Math.max(nowrapWidth(child, width), Math.min(KEPT_IN_ROW, intrinsicWidth(child, width)));
 		return { ...item, minSize: Math.max(item.minSize ?? 0, Math.min(kept, item.maxSize ?? kept)) };
 	});
-	return allocateStackSizes(items, bases, available, gap);
+	// Copied into a new array of small integers. Optimized code can hand back the sizes in a double array, and
+	// storing the heap numbers read from it makes V8 widen the fields of rects and layout nodes to doubles and drop
+	// the layout and paint code it compiled. Pushing keeps small-integer elements; a `map` can still produce doubles.
+	const widths: number[] = [];
+	for (const size of allocateStackSizes(items, bases, available, gap)) widths.push(size | 0);
+	return widths;
 }
 
 /** The height a child of a column takes when the column neither grows nor shrinks it. */
