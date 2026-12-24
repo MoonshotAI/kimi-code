@@ -15,7 +15,6 @@ import { modelFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
 
 import { logSeed, resolveLoggingConfig } from '#/index';
 import type { ServiceIdentifier } from '#/_base/di/instantiation';
-import { Disposable } from '#/_base/di/lifecycle';
 import type { ISessionScopeHandle, Scope } from '#/_base/di/scope';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { bootstrap } from '#/app/composition/bootstrap';
@@ -28,7 +27,6 @@ import type { ProjectThreadRecord } from '#/features/project/projectTypes';
 import { IProjectWorktreeService } from '#/features/project/projectWorktrees';
 import type { StoredThreadsFile } from '#/features/project/threadsFile';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
-import { ISessionLockService } from '#/persistence/interface/sessionLock';
 import { getOrRestoreAgent } from '#/session/agentLifecycle/getOrRestoreAgent';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { drainSessionMetadataWrites } from '#/session/sessionMetadata/sessionMetadataService';
@@ -146,13 +144,10 @@ export class ProjectEngine {
 
   async shutDown(): Promise<void> {
     const appendLogs = this.get(IAppendLogStore);
-    const locks = this.get(ISessionLockService);
     this.app.dispose();
     await this.app.instantiation.disposeAsync();
     await appendLogs.drainRetirements();
     await drainSessionMetadataWrites();
-    // A quitting process leaves no lock behind; this one lives on, so drop what was taken during shutdown.
-    if (locks instanceof Disposable) locks.dispose();
   }
 
   /** Quits and opens the app again, optionally with a changed threads.json. */
