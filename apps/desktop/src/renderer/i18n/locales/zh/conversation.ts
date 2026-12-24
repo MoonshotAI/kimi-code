@@ -152,6 +152,13 @@ export default {
     expand: '展开',
     collapse: '收起',
   },
+  mcp: {
+    connected: '已连接 {n} 个 MCP',
+    tools: '{n} 个工具',
+    pending: '连接中',
+    needsAuth: '需要授权',
+    failed: '连接失败',
+  },
   search: {
     placeholder: '搜索对话…',
     searching: '搜索中…',

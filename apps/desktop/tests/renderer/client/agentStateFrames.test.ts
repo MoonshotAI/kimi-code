@@ -626,6 +626,51 @@ describe('agent state frames', () => {
     await vi.waitFor(() => expect(hooks.useConversationViews().todos.value).toEqual([]));
   });
 
+  it('shows the MCP servers of the main agent for the open session only', async () => {
+    const connection = makeConnection();
+    const handlersRef: { handlers?: KimiEventHandlers } = {};
+    Object.assign(clientApiMock, baseApi([session('s_1'), session('s_2')], connection, handlersRef));
+
+    const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
+    startKimiClient();
+    const hooks = await import('../../../src/renderer/client/composables');
+    await hooks.useWorkspaceBoot().load();
+    await hooks.useSessionSelection().selectSession('s_1');
+    await flush();
+    expect(hooks.useConversationViews().mcpServers.value).toEqual([]);
+
+    handlersRef.handlers?.onAgentMcpServers?.('s_1', 'agent-1', [
+      { name: 'side', transport: 'stdio', status: 'connected', toolCount: 1 },
+    ]);
+    handlersRef.handlers?.onAgentMcpServers?.('s_2', 'main', [
+      { name: 'other', transport: 'http', status: 'connected', toolCount: 2 },
+    ]);
+    handlersRef.handlers?.onAgentMcpServers?.('s_1', 'main', [
+      { name: 'docs', transport: 'http', status: 'pending', toolCount: 0 },
+    ]);
+    await vi.waitFor(() =>
+      expect(hooks.useConversationViews().mcpServers.value).toEqual([
+        { name: 'docs', transport: 'http', status: 'pending', toolCount: 0 },
+      ]),
+    );
+
+    handlersRef.handlers?.onAgentMcpServers?.('s_1', 'main', [
+      { name: 'docs', transport: 'http', status: 'failed', toolCount: 0, error: 'connection refused' },
+    ]);
+    await vi.waitFor(() =>
+      expect(hooks.useConversationViews().mcpServers.value).toEqual([
+        { name: 'docs', transport: 'http', status: 'failed', toolCount: 0, error: 'connection refused' },
+      ]),
+    );
+
+    await hooks.useSessionSelection().selectSession('s_2');
+    await vi.waitFor(() =>
+      expect(hooks.useConversationViews().mcpServers.value).toEqual([
+        { name: 'other', transport: 'http', status: 'connected', toolCount: 2 },
+      ]),
+    );
+  });
+
   it('folds context usage into the status bar, including post-compaction drops', async () => {
     vi.stubGlobal('WebSocket', class {});
 

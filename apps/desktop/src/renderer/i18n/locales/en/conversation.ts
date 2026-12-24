@@ -152,6 +152,13 @@ export default {
     expand: 'Show more',
     collapse: 'Show less',
   },
+  mcp: {
+    connected: '{n} MCP server connected | {n} MCP servers connected',
+    tools: '{n} tool | {n} tools',
+    pending: 'Connecting',
+    needsAuth: 'Needs authorization',
+    failed: 'Failed to connect',
+  },
   search: {
     placeholder: 'Search chat…',
     searching: 'Searching…',

@@ -9,7 +9,7 @@ import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import type { ChatTurn, ApprovalBlock, OpenMediaRequest, ToolMedia, QueuedPromptView, TurnAttachment, UIQuestion } from '../../core/client/types';
 import type { ModelContextSnapshot } from '../../core/conversation';
-import type { AppSessionRatingResponse, AppSessionWorktree, CompactionStatus } from '../../core/api';
+import type { AppSessionMcpServer, AppSessionRatingResponse, AppSessionWorktree, CompactionStatus } from '../../core/api';
 import { collectTurnImages, formatProviderErrorMessage, turnAttachmentToMedia } from '../../core/client';
 import ToolCall from './ToolCall.vue';
 import { BrowserToolContextKey } from './tool-calls/browserToolContext';
@@ -25,6 +25,7 @@ import TurnFold from './TurnFold.vue';
 import RequestDebugRow from './RequestDebugRow.vue';
 import ContextCueRow from './ContextCueRow.vue';
 import SessionContextPrelude from './SessionContextPrelude.vue';
+import SessionMcpPrelude from './SessionMcpPrelude.vue';
 import TurnFilesSummary from './TurnFilesSummary.vue';
 import BrowserSources from './tool-calls/browser/BrowserSources.vue';
 import NotificationCard from './NotificationCard.vue';
@@ -156,6 +157,7 @@ const props = withDefaults(
     turnError?: { code?: string; message?: string; statusCode?: number; requestId?: string; endReason?: string } | null;
     turnRetry?: ChatTurnRetry | null;
     modelContext?: ModelContextSnapshot | null;
+    mcpServers?: readonly AppSessionMcpServer[];
   }>(),
   {
     approvals: () => [],
@@ -184,6 +186,7 @@ const props = withDefaults(
     turnError: null,
     turnRetry: null,
     modelContext: null,
+    mcpServers: () => [],
   },
 );
 
@@ -1530,6 +1533,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
       <Spinner size="sm" />
       <span class="chat-loading-text">{{ t('conversation.loading') }}</span>
     </div>
+    <SessionMcpPrelude v-if="!sessionLoading && turns.length === 0" :servers="mcpServers" />
     <SessionContextPrelude v-if="!sessionLoading && turns.length === 0 && contextPrelude" :snapshot="contextPrelude" />
     <div v-if="!sessionLoading && turns.length === 0 && (!approvals || approvals.length === 0)" class="chat-empty" />
 
@@ -1566,6 +1570,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
         @cancel="void cancelScheduledCompaction()"
       />
       <div class="chat-row" :data-row-kind="turn.role" :data-row-key="windowHistory ? undefined : turn.id">
+      <SessionMcpPrelude v-if="ti === 0 && !hasMoreMessages" :servers="mcpServers" />
       <SessionContextPrelude v-if="ti === 0 && !hasMoreMessages && contextPrelude" :snapshot="contextPrelude" />
       <div v-if="turn.contextBefore?.length" class="context-cues context-cues--before">
         <ContextCueRow v-for="cue in turn.contextBefore" :key="cue.id" :cue="cue" />

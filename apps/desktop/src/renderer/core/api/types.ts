@@ -935,6 +935,16 @@ export interface AppTodoItem {
   status: 'pending' | 'in_progress' | 'done';
 }
 
+export type AppSessionMcpServerStatus = 'pending' | 'connected' | 'failed' | 'disabled' | 'needs-auth' | 'removed';
+
+export interface AppSessionMcpServer {
+  name: string;
+  transport: 'stdio' | 'http' | 'sse';
+  status: AppSessionMcpServerStatus;
+  toolCount: number;
+  error?: string;
+}
+
 export type AppGoalStatus = 'active' | 'paused' | 'blocked' | 'complete';
 
 export const GOAL_OBJECTIVE_MAX_LENGTH = 4000;
@@ -1083,6 +1093,7 @@ export interface KimiEventHandlers {
   onAgentUsage?(sessionId: string, agentId: string, usage: AppAgentUsage): void;
   onAgentGoal?(sessionId: string, agentId: string, goal: AppGoal | null): void;
   onAgentTodos?(sessionId: string, agentId: string, todos: readonly AppTodoItem[]): void;
+  onAgentMcpServers?(sessionId: string, agentId: string, servers: readonly AppSessionMcpServer[]): void;
   onAgentQueue?(
     sessionId: string,
     agentId: string,

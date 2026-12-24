@@ -23,6 +23,7 @@ import {
   IAgentConversationUndoParticipantRegistry,
   IAgentGoalService,
   IAgentLoopService,
+  IAgentMcpService,
   IAgentPermissionModeService,
   IAgentScopeContext,
   IAgentTaskService,
@@ -2888,6 +2889,116 @@ describe('SessionEventBroadcaster', () => {
           goal: { objective: 'ship it', status: 'active', turns_used: 1, tokens_used: 10, wall_clock_ms: 5 },
         }),
       ]);
+    });
+
+    type McpEntry = {
+      name: string;
+      transport: 'stdio' | 'http' | 'sse';
+      status: string;
+      toolCount: number;
+      error?: string;
+      nextRetryAt?: number;
+    };
+    const mcpFramesOf = (view: ReturnType<typeof collectingTarget>): StateFrame[] =>
+      view.envelopes.filter((frame) => frame.type === 'mcp') as unknown as StateFrame[];
+
+    function withMcpServers(handle: FakeAgentHandle, initial: McpEntry[]) {
+      let servers = initial;
+      const listeners = new Set<(entry: McpEntry) => void>();
+      handle.set(IAgentMcpService, {
+        list: () => servers,
+        onStatusChange: (listener: (entry: McpEntry) => void) => {
+          listeners.add(listener);
+          return { dispose: () => listeners.delete(listener) };
+        },
+      });
+      return {
+        listenerCount: (): number => listeners.size,
+        set(next: McpEntry[]): void {
+          servers = next;
+          for (const entry of next) for (const listener of listeners) listener(entry);
+        },
+      };
+    }
+
+    it('sends the MCP servers of the main agent on subscribe and whenever their status changes', async () => {
+      const lc = new FakeLifecycle();
+      const main = lc.addAgent('main');
+      const mcp = withMcpServers(main, [
+        { name: 'docs', transport: 'http', status: 'pending', toolCount: 0 },
+        { name: 'files', transport: 'stdio', status: 'failed', toolCount: 0, error: 'spawn ENOENT', nextRetryAt: 5 },
+      ]);
+      sessions.set('s1', lc);
+      bc = makeBroadcasterForAgents();
+
+      const view = collectingTarget();
+      await bc.subscribe('s1', view.target, ['main']);
+
+      expect(mcpFramesOf(view)).toEqual([
+        {
+          type: 'mcp',
+          session_id: 's1',
+          agent_id: 'main',
+          event_created_at: expect.any(String),
+          servers: [
+            { name: 'docs', transport: 'http', status: 'pending', tool_count: 0 },
+            { name: 'files', transport: 'stdio', status: 'failed', tool_count: 0, error: 'spawn ENOENT' },
+          ],
+        },
+      ]);
+
+      mcp.set([
+        { name: 'docs', transport: 'http', status: 'connected', toolCount: 3 },
+        { name: 'files', transport: 'stdio', status: 'failed', toolCount: 0, error: 'spawn ENOENT', nextRetryAt: 9 },
+      ]);
+      await settle();
+      mcp.set([
+        { name: 'docs', transport: 'http', status: 'connected', toolCount: 3 },
+        { name: 'files', transport: 'stdio', status: 'failed', toolCount: 0, error: 'spawn ENOENT', nextRetryAt: 12 },
+      ]);
+      await settle();
+      mcp.set([{ name: 'docs', transport: 'http', status: 'connected', toolCount: 3 }]);
+      await settle();
+
+      expect(mcpFramesOf(view).slice(1).map((frame) => frame['servers'])).toEqual([
+        [
+          { name: 'docs', transport: 'http', status: 'connected', tool_count: 3 },
+          { name: 'files', transport: 'stdio', status: 'failed', tool_count: 0, error: 'spawn ENOENT' },
+        ],
+        [{ name: 'docs', transport: 'http', status: 'connected', tool_count: 3 }],
+      ]);
+    });
+
+    it('sends no MCP frame for subagents or for a main agent without an MCP runtime', async () => {
+      const lc = new FakeLifecycle();
+      lc.addAgent('main');
+      const sub = lc.addAgent('agent-1');
+      const mcp = withMcpServers(sub, [{ name: 'docs', transport: 'http', status: 'connected', toolCount: 3 }]);
+      sessions.set('s1', lc);
+      bc = makeBroadcasterForAgents();
+
+      const view = collectingTarget();
+      await bc.subscribe('s1', view.target, ['main', 'agent-1']);
+      mcp.set([{ name: 'docs', transport: 'http', status: 'failed', toolCount: 0, error: 'closed' }]);
+      await settle();
+
+      expect(mcpFramesOf(view)).toEqual([]);
+      expect(mcp.listenerCount()).toBe(0);
+    });
+
+    it('stops listening to MCP status changes when the session feed is disposed', async () => {
+      const lc = new FakeLifecycle();
+      const main = lc.addAgent('main');
+      const mcp = withMcpServers(main, [{ name: 'docs', transport: 'http', status: 'connected', toolCount: 3 }]);
+      sessions.set('s1', lc);
+      bc = makeBroadcasterForAgents();
+      const view = collectingTarget();
+      await bc.subscribe('s1', view.target, ['main']);
+      expect(mcp.listenerCount()).toBe(1);
+
+      await bc.close();
+
+      expect(mcp.listenerCount()).toBe(0);
     });
 
     it.each([

@@ -1,5 +1,6 @@
 import {
   IAgentLoopService,
+  IAgentMcpService,
   IAgentTodoService,
   IEventBus,
   MAIN_AGENT_ID,
@@ -18,6 +19,8 @@ import type {
   ContextState,
   GoalEventMessage,
   GoalState,
+  McpEventMessage,
+  McpServerState,
   QueueEventMessage,
   TodoEventMessage,
 } from '../../../protocol/ws-agent';
@@ -26,6 +29,7 @@ import {
   readAgentState,
   readContextState,
   readGoalState,
+  readMcpServers,
   readQueueItems,
   readTodoItems,
 } from './agentState';
@@ -132,6 +136,7 @@ class AgentWatch implements IDisposable {
   private lastGoal?: string;
   private lastTodo?: string;
   private lastQueue?: string;
+  private lastMcp?: string;
   private readonly canceledPromptIds = new Set<string>();
   private lastContext?: string;
   private pendingContext?: ContextState;
@@ -196,6 +201,16 @@ class AgentWatch implements IDisposable {
         }),
       });
     }
+    if (agentId === MAIN_AGENT_ID) {
+      const mcp = optionalService(handle, IAgentMcpService);
+      if (mcp !== undefined) {
+        this.subscriptions.push(
+          mcp.onStatusChange(() => {
+            this.schedule();
+          }),
+        );
+      }
+    }
     if (announce) this.schedule();
     else this.prime();
   }
@@ -209,6 +224,8 @@ class AgentWatch implements IDisposable {
       if (this.agentId === MAIN_AGENT_ID) messages.push(this.goalMessage(readGoalState(this.handle)));
       messages.push(this.todoMessage());
       messages.push(this.queueMessage());
+      const mcp = this.readMainMcpServers();
+      if (mcp !== undefined) messages.push(this.mcpMessage(mcp));
     } catch (error) {
       this.warnReadFailure('snapshot', error);
     }
@@ -266,6 +283,8 @@ class AgentWatch implements IDisposable {
       if (this.agentId === MAIN_AGENT_ID) this.lastGoal = goalKey(readGoalState(this.handle));
       this.lastTodo = todoKey(this.todoMessage());
       this.lastQueue = queueKey(this.queueMessage());
+      const mcp = this.readMainMcpServers();
+      this.lastMcp = mcp === undefined ? undefined : JSON.stringify(mcp);
       const context = this.tryReadContext('prime');
       this.lastContext = context === undefined ? undefined : JSON.stringify(context);
     } catch (error) {
@@ -326,6 +345,13 @@ class AgentWatch implements IDisposable {
       });
     }
 
+    const mcp = this.readMainMcpServers();
+    const nextMcp = mcp === undefined ? undefined : JSON.stringify(mcp);
+    if (nextMcp !== this.lastMcp) {
+      this.lastMcp = nextMcp;
+      if (mcp !== undefined) this.send(this.agentId, this.mcpMessage(mcp));
+    }
+
     const context = this.tryReadContext('flush');
     if (context === undefined) return;
     const nextContext = JSON.stringify(context);
@@ -367,6 +393,14 @@ class AgentWatch implements IDisposable {
 
   private queueMessage(): QueueEventMessage {
     return { type: 'queue', ...this.frameFields(), inputs: readQueueItems(this.handle) };
+  }
+
+  private readMainMcpServers(): McpServerState[] | undefined {
+    return this.agentId === MAIN_AGENT_ID ? readMcpServers(this.handle) : undefined;
+  }
+
+  private mcpMessage(servers: McpServerState[]): McpEventMessage {
+    return { type: 'mcp', ...this.frameFields(), servers };
   }
 
   private frameFields(): { session_id: string; agent_id: string; event_created_at: string } {

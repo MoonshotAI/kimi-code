@@ -468,7 +468,7 @@ export class DaemonEventSocket {
       this.opts.handlers.onAgentFeedFrame?.(queueFrame);
       return;
     }
-    if (rawType === 'agent' || rawType === 'context' || rawType === 'goal' || rawType === 'todo') {
+    if (rawType === 'agent' || rawType === 'context' || rawType === 'goal' || rawType === 'todo' || rawType === 'mcp') {
       this.opts.handlers.onAgentFeedFrame?.(frame as WireAgentFeedFrame);
       return;
     }

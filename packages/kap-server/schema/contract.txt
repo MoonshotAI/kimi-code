@@ -5529,6 +5529,18 @@ ws server message item_updated.set: object
 ws server message item_updated.turn_id: string minLength=1
 ws server message item_updated.type: const "item.updated"
 ws server message item_updated: object
+ws server message mcp.agent_id: string minLength=1
+ws server message mcp.event_created_at: string
+ws server message mcp.servers: array
+ws server message mcp.servers[].error: string optional
+ws server message mcp.servers[].name: string minLength=1
+ws server message mcp.servers[].status: enum "connected"|"disabled"|"failed"|"needs-auth"|"pending"|"removed"
+ws server message mcp.servers[].tool_count: integer minimum=0 maximum=9007199254740991
+ws server message mcp.servers[].transport: enum "http"|"sse"|"stdio"
+ws server message mcp.servers[]: object
+ws server message mcp.session_id: string minLength=1
+ws server message mcp.type: const "mcp"
+ws server message mcp: object
 ws server message notice.agent_id: string minLength=1
 ws server message notice.code: string optional
 ws server message notice.detail: string optional

@@ -89,6 +89,9 @@ function createKimiConnection() {
         onAgentTodos: (sessionId, agentId, todos) => {
           agentStatesStore().setTodos(sessionId, agentId, todos);
         },
+        onAgentMcpServers: (sessionId, agentId, servers) => {
+          agentStatesStore().setMcpServers(sessionId, agentId, servers);
+        },
         onAgentQueue: (sessionId, agentId, inputs, canceledPromptIds) => {
           if (agentId !== MAIN_AGENT_ID) return;
           promptStore().setQueue(sessionId, inputs, canceledPromptIds);

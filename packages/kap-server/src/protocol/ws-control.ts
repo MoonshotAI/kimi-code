@@ -20,6 +20,7 @@ import {
   agentEventMessageSchema,
   contextEventMessageSchema,
   goalEventMessageSchema,
+  mcpEventMessageSchema,
   queueEventMessageSchema,
   todoEventMessageSchema,
 } from './ws-agent';
@@ -307,6 +308,15 @@ export const queueEventOperation = {
     'Waiting prompt queue of one subscribed agent, sent when a connection starts receiving that agent and on every change; it replaces the client list. Manual compactions are scheduled at the turn boundary and reported on the agent frame as pending_compaction instead of queue items. Live updates also carry canceled_prompt_ids for prompts withdrawn since the previous frame (distinct from prompts that left the queue to start a turn).',
 } as const satisfies WsOperationDefinition;
 
+export const mcpEventOperation = {
+  type: 'mcp',
+  direction: 'server_to_client',
+  kind: 'event',
+  messageSchema: mcpEventMessageSchema,
+  description:
+    'MCP servers of the session as seen by the main agent, with connection status and enabled tool count, sent when a connection starts receiving the main agent and on every change; it replaces the client list. Omitted when the agent has no MCP runtime.',
+} as const satisfies WsOperationDefinition;
+
 export const conversationEventOperations = [
   {
     type: 'turns',
@@ -420,6 +430,7 @@ export const wsOperations = [
   goalEventOperation,
   todoEventOperation,
   queueEventOperation,
+  mcpEventOperation,
   pluginToolCallEventOperation,
   pluginHookInvokeEventOperation,
   ...conversationEventOperations,

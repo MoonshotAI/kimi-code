@@ -4,6 +4,7 @@ import {
   IAgentPermissionModeService,
   IAgentPluginDevService,
   IAgentLoopService,
+  IAgentMcpService,
   IAgentStateService,
   IAgentSwarmService,
   IAgentTodoService,
@@ -22,6 +23,7 @@ import type {
   AgentState,
   ContextState,
   GoalState,
+  McpServerState,
   QueuedInput,
   TodoItemState,
 } from '../../../protocol/ws-agent';
@@ -109,6 +111,18 @@ export function readGoalState(handle: IAgentScopeHandle): GoalState | undefined 
 export function readTodoItems(handle: IAgentScopeHandle): TodoItemState[] {
   const todos = optionalService(handle, IAgentTodoService)?.get() ?? [];
   return todos.map((todo) => ({ title: todo.title, status: todo.status }));
+}
+
+export function readMcpServers(handle: IAgentScopeHandle): McpServerState[] | undefined {
+  const mcp = optionalService(handle, IAgentMcpService);
+  if (mcp === undefined) return undefined;
+  return mcp.list().map((server) => ({
+    name: server.name,
+    transport: server.transport,
+    status: server.status,
+    tool_count: server.toolCount,
+    ...(server.error === undefined ? {} : { error: server.error }),
+  }));
 }
 
 export function readQueueItems(handle: IAgentScopeHandle): QueuedInput[] {
