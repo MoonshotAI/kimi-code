@@ -178,6 +178,8 @@ export default {
       color: 'Colour',
     },
     made: 'Made {name}',
+    changed: 'Changed {name}',
+    files: '{n} file | {n} files',
     work: 'Worked in the thread',
     browserUsing: 'Using the browser',
     browserTookOver: 'You took over the browser',
