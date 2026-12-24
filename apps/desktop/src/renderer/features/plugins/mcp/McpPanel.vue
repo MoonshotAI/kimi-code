@@ -137,7 +137,18 @@ function openAuthorizationLink(entry: AppMcpEntry): void {
         >
           <template #badge>
             <StatusBadge
-              v-if="entry.overriddenBy"
+              v-if="entry.shadowedByProject"
+              tone="muted"
+              :text="t('plugins.mcp.shadowedByProject')"
+              :tooltip="t('plugins.mcp.shadowedByProjectTooltip')"
+            />
+            <StatusBadge
+              v-else-if="entry.coversGlobal"
+              tone="muted"
+              :text="t('plugins.mcp.coversGlobal')"
+            />
+            <StatusBadge
+              v-else-if="entry.overriddenBy"
               tone="muted"
               :text="t('plugins.mcp.overridden')"
               :tooltip="t('plugins.mcp.overriddenByManaged')"
@@ -182,7 +193,7 @@ function openAuthorizationLink(entry: AppMcpEntry): void {
               @cancel="cancelAuth(entry)"
             />
             <EnableSwitch
-              v-if="entry.editable && !entry.overriddenBy"
+              v-if="entry.editable && !entry.overriddenBy && !entry.shadowedByProject"
               :model-value="entry.enabled"
               :disabled="busy?.[mcpEntryKey(entry)] === true"
               :label="t('plugins.mcp.enableServer')"
@@ -190,7 +201,7 @@ function openAuthorizationLink(entry: AppMcpEntry): void {
               @update:model-value="emit('toggle', entry, $event)"
             />
             <EnableSwitch
-              v-else-if="entry.editable"
+              v-else-if="entry.editable && entry.overriddenBy"
               :model-value="false"
               disabled
               :label="t('plugins.mcp.enableServer')"

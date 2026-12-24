@@ -1,4 +1,4 @@
-import { computed } from 'vue';
+import { computed, watch } from 'vue';
 import {
   isDaemonApiError,
   type AppMcpEditTarget,
@@ -11,6 +11,7 @@ import { getClientApi } from '../../client/api';
 import { extensionListErrorMessage, useExtensionList } from '../plugins/useExtensionList';
 import { customMcpAuthStateKey, useMcpAuthorization } from './useMcpAuthorization';
 import { useEnabledPluginEntries } from '../plugins/usePlugins';
+import { useWorkspaceViews } from '../useWorkspaceViews';
 
 export const MCP_SERVER_CONFLICT_CODE = 40944;
 
@@ -47,7 +48,11 @@ export function useMcpEntries() {
   const list = useExtensionList<AppMcpEntry>();
   const { entries, loaded, busy, rowErrors } = list;
   const visibleEntries = useEnabledPluginEntries(entries);
+  const { activeWorkspaceId, isLocalWorkspace } = useWorkspaceViews();
   let loadedProjectId: string | null | undefined;
+  watch([activeWorkspaceId, isLocalWorkspace], () => {
+    if (loadedProjectId === null) void refresh(null);
+  });
 
   const groups = computed(() => ({
     custom: visibleEntries.value.filter((entry) => entry.source === 'custom'),
@@ -59,6 +64,7 @@ export function useMcpEntries() {
     const targets = items
       .filter((entry) =>
         entry.overriddenBy === undefined &&
+        entry.shadowedByProject === undefined &&
         (entry.source === 'custom' || (entry.source === 'plugin' && entry.enabled)),
       )
       .map((entry) => {
@@ -76,17 +82,32 @@ export function useMcpEntries() {
   }
 
   async function refresh(projectId: string | null): Promise<void> {
+    const contextProjectId = projectId ?? (isLocalWorkspace.value ? activeWorkspaceId.value : null);
     const customQuery: AppMcpEntriesQuery = projectId === null
       ? { sources: ['custom'], scopes: ['global'] }
       : { sources: ['custom'], scopes: ['project'], projectId };
+    const counterpartQuery: AppMcpEntriesQuery | null = projectId !== null
+      ? { sources: ['custom'], scopes: ['global'] }
+      : contextProjectId === null
+        ? null
+        : { sources: ['custom'], scopes: ['project'], projectId: contextProjectId };
     await list.runRefresh(
       async () => {
         const api = getClientApi();
-        const [custom, fixed] = await Promise.all([
+        const [custom, fixed, counterpart] = await Promise.all([
           api.listMcpEntries(customQuery),
           api.listMcpEntries({ sources: ['plugin', 'managed'] }),
+          counterpartQuery === null ? Promise.resolve([]) : api.listMcpEntries(counterpartQuery),
         ]);
-        return [...custom, ...fixed];
+        const enabledCounterpartNames = new Set(counterpart.filter((entry) => entry.enabled).map((entry) => entry.name));
+        const related = custom.map((entry) => {
+          if (entry.overriddenBy !== undefined || !entry.enabled || !enabledCounterpartNames.has(entry.name)) return entry;
+          if (projectId === null && contextProjectId !== null) {
+            return { ...entry, shadowedByProject: { projectId: contextProjectId } };
+          }
+          return projectId === null ? entry : { ...entry, coversGlobal: true };
+        });
+        return [...related, ...fixed];
       },
       (merged) => {
         loadedProjectId = projectId;
@@ -102,7 +123,7 @@ export function useMcpEntries() {
 
   async function setEnabled(entry: AppMcpEntry, enabled: boolean): Promise<boolean> {
     const key = mcpEntryKey(entry);
-    if (!entry.editable || entry.overriddenBy !== undefined || busy[key] === true) return false;
+    if (!entry.editable || entry.overriddenBy !== undefined || entry.shadowedByProject !== undefined || busy[key] === true) return false;
     busy[key] = true;
     delete rowErrors[key];
     try {

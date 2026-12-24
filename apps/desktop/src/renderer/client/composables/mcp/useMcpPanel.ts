@@ -95,7 +95,7 @@ export function useMcpPanel(options: {
   }
 
   function authState(entry: AppMcpEntry): McpAuthorizationViewState | undefined {
-    if (!entry.enabled || entry.transport === 'stdio' || entry.source === 'managed' || entry.overriddenBy !== undefined) {
+    if (!entry.enabled || entry.transport === 'stdio' || entry.source === 'managed' || entry.overriddenBy !== undefined || entry.shadowedByProject !== undefined) {
       return undefined;
     }
     return states[authStateKeyOf(entry)];

@@ -1827,6 +1827,8 @@ export interface AppMcpEntry {
   editable: boolean;
   managed: boolean;
   overriddenBy?: AppMcpOverride;
+  shadowedByProject?: { projectId: string };
+  coversGlobal?: boolean;
 }
 
 export interface AppMcpEntriesQuery {

@@ -9,6 +9,7 @@ import { initClientApi, onToast, resetClientApi, setKimiClientDeps } from '../..
 import { setProductTracker } from '../../../src/renderer/client/contracts';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing';
 import { __resetMcpAuthorizationForTests, __resetPluginsForTests, usePlugins } from '../../../src/renderer/client/composables';
+import { workspacesStore } from '../../../src/renderer/client/stores/workspaces';
 
 const fakes = vi.hoisted(() => ({
   workspaces: [
@@ -221,6 +222,9 @@ beforeEach(() => {
   fakes.track.mockReset();
   fakes.toast.mockReset();
   initClientApi(createFakeKimiWebApi(apiMock as never));
+  const workspaceStore = workspacesStore();
+  workspaceStore.workspaces = fakes.workspaces as never;
+  workspaceStore.storedActiveWorkspaceId = 'p-ssh';
   __resetPluginsForTests();
   __resetMcpAuthorizationForTests();
   const plugins = usePlugins();
@@ -443,6 +447,56 @@ describe('ExtensionsView MCP tab', () => {
       [...document.body.querySelectorAll<HTMLButtonElement>('.ext-row-menu__menu [role="menuitem"]')]
         .map((item) => item.textContent?.trim()),
     ).toEqual(['编辑', '删除']);
+  });
+
+  it('marks an enabled global server as inactive when the current project has an enabled same-named server', async () => {
+    workspacesStore().storedActiveWorkspaceId = 'p-1';
+    apiMock.listMcpEntries.mockImplementation(async (query?: AppMcpEntriesQuery) => {
+      if (query?.sources?.includes('custom')) {
+        if (query.projectId === 'p-1') {
+          return [entry({
+            name: 'pg', scope: 'project', projectId: 'p-1', projectDir: '/work/kimi-code',
+            configPath: '/work/kimi-code/.mcp.json', summary: 'npx -y pg-project',
+          })];
+        }
+        return globalEntries();
+      }
+      return fixedEntries();
+    });
+    await mountView();
+    await openMcpTab();
+
+    const pg = rowByTitle('pg');
+    expect(pg.querySelector('.ext-status-badge--muted')?.textContent).toContain('当前项目未生效');
+    expect(pg.querySelector('[role="switch"]')).toBeNull();
+  });
+
+  it('marks the project server as overriding the same-named global server in project view', async () => {
+    apiMock.listMcpEntries.mockImplementation(async (query?: AppMcpEntriesQuery) => {
+      if (query?.sources?.includes('custom')) {
+        if (query.projectId === 'p-1') {
+          return [entry({
+            name: 'pg', scope: 'project', projectId: 'p-1', projectDir: '/work/kimi-code',
+            configPath: '/work/kimi-code/.mcp.json', summary: 'npx -y pg-project',
+          })];
+        }
+        return globalEntries();
+      }
+      return fixedEntries();
+    });
+    await mountView();
+    await openMcpTab();
+    host.querySelector<HTMLButtonElement>('.ext-scope__trigger')!.click();
+    await settle();
+    [...document.body.querySelectorAll<HTMLElement>('.ext-scope__menu .ui-menu-item')][1]!.click();
+    await settle();
+    [...document.body.querySelectorAll<HTMLElement>('.ext-scope__submenu .ui-menu-item')][0]!.click();
+    await settle();
+
+    const pg = rowByTitle('pg');
+    expect(pg.querySelector('.ext-status-badge--muted')?.textContent).toContain('同时覆盖全局同名配置');
+    expect(pg.textContent).not.toContain('当前项目未生效');
+    expect(pg.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true');
   });
 
   it('surfaces OAuth status and actions inline like plugin details for both custom and plugin HTTP servers', async () => {
@@ -795,7 +849,7 @@ describe('ExtensionsView MCP tab', () => {
     const confirm = () => [...document.body.querySelectorAll<HTMLElement>('[role="dialog"]')]
       .find((item) => item.textContent?.includes('替换同名 MCP 服务器'));
     expect(confirm()?.textContent).toContain('pg');
-    expect(confirm()?.textContent).toContain('替换只更新全局中的同名配置，项目里的同名配置不会改动。');
+    expect(confirm()?.textContent).toContain('全局已有名为「pg」的 MCP 服务器，替换后原来的配置会被覆盖。');
 
     [...confirm()!.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === '取消')!.click();
     await settle();
