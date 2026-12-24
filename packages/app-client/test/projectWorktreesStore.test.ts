@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppProjectMergePreview, KimiWebApi } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../src/client/api';
-import { handleProjectPushEvent } from '../src/stores/projects';
+import { handleProjectPushEvent } from '../src/composables/projectEvents';
 import { projectWorktreesStore } from '../src/stores/projectWorktrees';
 import { createFakeKimiWebApi, createFakeProjects, PROJECT_FIXTURE_ID as ID } from '../src/testing';
 

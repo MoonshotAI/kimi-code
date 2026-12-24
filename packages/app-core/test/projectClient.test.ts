@@ -64,7 +64,7 @@ function answer<S extends z.ZodType>(schema: S, data: z.input<S>): void {
 
 function lastRequest(): { method: string; path: string; body: unknown } {
   const [input, init] = fetchMock.mock.lastCall ?? [];
-  const url = new URL(String(input));
+  const url = new URL(input instanceof Request ? input.url : (input ?? ''));
   return {
     method: init?.method ?? 'GET',
     path: `${url.pathname.replace('/api/v1', '')}${url.search}`,
@@ -461,7 +461,7 @@ describe('project requests', () => {
     expect(api().getProjectFileContentUrl('p1', 'f1', { path: 'a/b.md', head: 2048 })).toBe(`http://daemon.test${path}`);
     fetchMock.mockImplementation(async () => new Response('# B'));
     await api().downloadProjectFile('p1', 'f1', { path: 'a/b.md', head: 2048 });
-    expect(String(fetchMock.mock.lastCall?.[0])).toBe(`http://daemon.test${path}`);
+    expect(fetchMock.mock.lastCall?.[0]).toBe(`http://daemon.test${path}`);
   });
 });
 

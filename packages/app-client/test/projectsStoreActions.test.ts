@@ -7,7 +7,8 @@ import {
   type SessionThreadsSnapshot,
 } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '../src/client/api';
-import { handleProjectPushEvent, projectsStore } from '../src/stores/projects';
+import { handleProjectPushEvent } from '../src/composables/projectEvents';
+import { projectsStore } from '../src/stores/projects';
 import { projectWorktreesStore } from '../src/stores/projectWorktrees';
 import {
   createFakeKimiWebApi,
@@ -49,7 +50,9 @@ function deferredCalls<T>() {
   };
 }
 
-const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+async function settle(): Promise<void> {
+  for (let turn = 0; turn < 50; turn += 1) await Promise.resolve();
+}
 
 beforeEach(() => {
   store.resetProjects();
