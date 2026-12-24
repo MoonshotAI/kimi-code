@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
+import { parse } from 'yaml';
+
 import { ARTIFACT_JOB, COVERAGE_JOB, failureCard, githubClient, jobReport, notify, readResults, send, signature, triageUser, UNIT_JOBS, unknownOutcomeCard } from './e2e-nightly-notify.mjs';
 import { SELF_TESTS_LEFT_OUT } from './main-history.mjs';
 import { unknownNight } from './nightly-history.mjs';
@@ -67,6 +69,12 @@ await test('lists finished jobs that did not pass with the step they stopped in,
     ],
     skipped: 1,
   });
+});
+
+await test('does not count the jobs that never run at night as left unrun', () => {
+  const { jobs } = parse(readFileSync(new URL('../.github/workflows/e2e.yml', import.meta.url), 'utf8'));
+  assert.equal(jobReport([jobs.windows, jobs['pr-summary']].map(({ name }) => job(name, 'skipped'))).skipped, 0);
+  assert.equal(jobReport([job(jobs['windows-nightly'].name, 'skipped')]).skipped, 1);
 });
 
 await test('sends nothing when every job passed and no case failed', () => {
@@ -733,12 +741,12 @@ await test('reads the recent runs and the commits since a base through the same 
     calls.push(url);
     const body = url.includes('/compare/')
       ? { status: 'ahead', total_commits: 1, commits: [{ sha: 'c1', author: { login: 'octocat' }, commit: { message: 'fix: one (#1)\n\nbody' } }] }
-      : { workflow_runs: [{ id: 41, run_attempt: 2, status: 'completed', event: 'schedule', head_sha: 'aaa', html_url: 'run-41', created_at: '2026-11-25T20:07:00Z' }] };
+      : { workflow_runs: [{ id: 41, run_attempt: 2, status: 'completed', conclusion: 'success', event: 'schedule', head_sha: 'aaa', html_url: 'run-41', created_at: '2026-11-25T20:07:00Z' }] };
     return new Response(JSON.stringify(body), { status: 200 });
   };
   const github = githubClient({ token: 'YOUR_TOKEN', repo: 'example/repo', apiUrl: 'https://api.example.test', fetchImpl });
   assert.deepEqual(await github.recentRuns({ workflow: 427, event: 'schedule', currentRunId: 42, createdBefore: '2026-11-26T20:07:29Z', most: 14 }), [
-    { id: 41, attempt: 2, sha: 'aaa', url: 'run-41', event: 'schedule', createdAt: '2026-11-25T20:07:00Z', completed: true },
+    { id: 41, attempt: 2, sha: 'aaa', url: 'run-41', event: 'schedule', createdAt: '2026-11-25T20:07:00Z', completed: true, conclusion: 'success' },
   ]);
   assert.deepEqual(await github.commitsBetween('aaa', 'bbb'), { status: 'ahead', total: 1, commits: [{ sha: 'c1', subject: 'fix: one (#1)', author: 'octocat' }] });
   assert.deepEqual(calls, [

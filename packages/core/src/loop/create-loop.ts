@@ -1,4 +1,4 @@
-import type { Message, SystemMessage, ToolCall, UserMessage } from '#/llm/message';
+import type { Message, SystemMessage, ToolCall, ToolDescription, UserMessage } from '#/llm/message';
 import type { PolicyRegistry } from '#/llm/policy/registry';
 import type { ToolExecutionHandler } from '#/tool/types';
 import type { WaitOpts } from '#/utils/wait';
@@ -57,6 +57,7 @@ export interface Loop {
     checkpoint?: ContextCheckpoint,
   ): LoopAck<'context.settled' | 'context.rejected'> | undefined;
   setSystemPrompt(systemPrompt: string): LoopAck<'system_prompt.settled'> | undefined;
+  setTools(tools: readonly ToolDescription[]): LoopAck<'tools.settled'> | undefined;
   seedProfile(profile: LoopProfile): void;
   /**
    * Queues a user message at the tail of the normal inbox and emits

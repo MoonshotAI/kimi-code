@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  OAuthUnauthorizedError,
+  RetryableRefreshError,
+} from '@moonshot-ai/kimi-code-account';
+
+import {
+  isMarketplaceNetworkError,
+  MarketplaceHttpError,
   parsePluginMarketplace,
+  readPluginMarketplace,
   resolveMarketplaceLocation,
   withLatestVersions,
 } from '#/features/plugin/app/marketplace';
@@ -104,5 +112,36 @@ describe('a plugin catalog maintained by hand', () => {
 
   it('refuses an empty catalog address', () => {
     expect(() => resolveMarketplaceLocation('  ', '/work')).toThrow('cannot be empty');
+  });
+});
+
+describe('isMarketplaceNetworkError', () => {
+  it('classifies timeouts, transport failures, throttling, and 5xx responses as network errors', async () => {
+    const httpError = await readPluginMarketplace({
+      source: location.resolved,
+      workDir: '/work',
+      fetchImpl: async () => new Response(null, { status: 503 }),
+    }).catch((error: unknown) => error);
+
+    expect(httpError).toBeInstanceOf(MarketplaceHttpError);
+    expect((httpError as Error).message).toBe('Plugin marketplace returned HTTP 503');
+    expect(isMarketplaceNetworkError(httpError)).toBe(true);
+    expect(isMarketplaceNetworkError(new MarketplaceHttpError(429))).toBe(true);
+    expect(isMarketplaceNetworkError(new DOMException('timed out', 'TimeoutError'))).toBe(true);
+    expect(
+      isMarketplaceNetworkError(new TypeError('fetch failed', { cause: { code: 'ENOTFOUND' } })),
+    ).toBe(true);
+    expect(isMarketplaceNetworkError(new RetryableRefreshError('Token refresh failed (HTTP 502).'))).toBe(true);
+  });
+
+  it('classifies 4xx responses, rejected credentials, and invalid catalogs as non-network errors', () => {
+    expect(isMarketplaceNetworkError(new MarketplaceHttpError(401))).toBe(false);
+    expect(isMarketplaceNetworkError(new MarketplaceHttpError(404))).toBe(false);
+    expect(
+      isMarketplaceNetworkError(
+        new OAuthUnauthorizedError('Stored token for "kimi-code" was rejected; re-login required.'),
+      ),
+    ).toBe(false);
+    expect(isMarketplaceNetworkError(new Error('Plugin marketplace is not valid JSON'))).toBe(false);
   });
 });

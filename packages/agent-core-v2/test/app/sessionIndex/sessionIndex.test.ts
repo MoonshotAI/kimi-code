@@ -2740,7 +2740,9 @@ describe('FileSessionIndex (read model)', () => {
       await vi.waitFor(() => {
         expect(store.status()).toEqual({ state: 'ready', generation: 1, degradedCount: 1 });
       });
-      expect(await recent(store)).toEqual(['late', 'b', 'a']);
+      await vi.waitFor(async () => {
+        expect(await recent(store)).toEqual(['late', 'b', 'a']);
+      });
     });
 
     it.each([

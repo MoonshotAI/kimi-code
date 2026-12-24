@@ -1,7 +1,20 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
 import { nextTick, ref } from 'vue';
-import { openAgentSettings, openLoginDialog, useAppDialogs } from '../../../src/renderer/client/composables/useAppDialogs';
+import {
+  openAgentSettings,
+  openAllPluginsManager,
+  openHostSettings,
+  openLoginDialog,
+  openPluginSettings,
+  useAppDialogs,
+} from '../../../src/renderer/client/composables/useAppDialogs';
+import {
+  getRequestedPluginDetailsFocus,
+  getRequestedPluginsInstalledListFocus,
+} from '../../../src/renderer/client/composables/plugins/pluginDetailsFocus';
+import { openWorktreeSettings } from '../../../src/renderer/client/composables/useWorktreeManageDialogs';
+import { hostsStore } from '../../../src/renderer/client/stores/hosts';
 import { useWorkspaceFolderPicker } from '../../../src/renderer/client/composables/useWorkspaceFolderPicker';
 import { useComposerDraft } from '../../../src/renderer/client/composables/useComposerDraft';
 import { restoreSendDraftAtOrigin } from '../../../src/renderer/client/lib/draftRestore';
@@ -237,6 +250,136 @@ it('sets and clears settingsHighlightKey across desktop and mobile agent setting
   dialogs.showMobileSettings.value = false;
   await nextTick();
   expect(dialogs.settingsHighlightKey.value).toBeUndefined();
+});
+
+async function openedDialogs() {
+  const dialogs = useAppDialogs();
+  dialogs.showSettings.value = false;
+  dialogs.showMobileSettings.value = false;
+  await nextTick();
+  dialogs.openArchivedSettings();
+  expect(dialogs.settingsInitialTab.value).toBe('archived');
+  return dialogs;
+}
+
+it.each([
+  ['agent', () => openAgentSettings(false)],
+  ['worktrees', () => openWorktreeSettings()],
+  ['hosts', () => openHostSettings('host-2')],
+  ['providers', () => useAppDialogs().openProviderSettings()],
+] as const)('reopens settings that are already open on the %s page', async (tab, open) => {
+  const dialogs = await openedDialogs();
+  dialogs.showMobileSettings.value = true;
+
+  open();
+  expect(dialogs.showSettings.value).toBe(false);
+  await nextTick();
+
+  expect(dialogs.showSettings.value).toBe(true);
+  expect(dialogs.showMobileSettings.value).toBe(false);
+  expect(dialogs.settingsInitialTab.value).toBe(tab);
+  expect(dialogs.settingsHighlightKey.value).toBe(tab === 'agent' ? 'running-send-mode' : undefined);
+  expect(hostsStore().focusHostId).toBe(tab === 'hosts' ? 'host-2' : null);
+
+  await nextTick();
+  dialogs.showSettings.value = false;
+  await nextTick();
+  expect(hostsStore().focusHostId).toBeNull();
+  dialogs.openArchivedSettings();
+  dialogs.showSettings.value = false;
+  await nextTick();
+  open();
+  expect(dialogs.showSettings.value).toBe(true);
+  expect(dialogs.settingsInitialTab.value).toBe(tab);
+});
+
+it.each([
+  ['worktrees', () => openWorktreeSettings()],
+  ['hosts', () => openHostSettings('host-2')],
+  ['archived', () => useAppDialogs().openArchivedSettings()],
+  ['providers', () => useAppDialogs().handleWizardAddProvider()],
+] as const)('no longer points at the send mode once the %s page is asked for', async (tab, open) => {
+  const dialogs = await openedDialogs();
+  openAgentSettings(false);
+  await nextTick();
+  expect(dialogs.settingsHighlightKey.value).toBe('running-send-mode');
+
+  open();
+  await nextTick();
+  expect(dialogs.settingsInitialTab.value).toBe(tab);
+  expect(dialogs.settingsHighlightKey.value).toBeUndefined();
+});
+
+it.each([
+  ['agent', () => openAgentSettings(false)],
+  ['worktrees', () => openWorktreeSettings()],
+  ['hosts', () => openHostSettings('host-2')],
+  ['providers', () => useAppDialogs().openProviderSettings()],
+] as const)('lets the page asked for last win over the %s page', async (_tab, open) => {
+  const dialogs = await openedDialogs();
+
+  open();
+  dialogs.openArchivedSettings();
+  await nextTick();
+
+  expect(dialogs.showSettings.value).toBe(true);
+  expect(dialogs.settingsInitialTab.value).toBe('archived');
+  expect(dialogs.settingsHighlightKey.value).toBeUndefined();
+});
+
+it('reopens the phone settings on the chat page and forgets it once they are closed', async () => {
+  const dialogs = await openedDialogs();
+  dialogs.showMobileSettings.value = true;
+
+  openAgentSettings(true);
+  expect(dialogs.showMobileSettings.value).toBe(false);
+  await nextTick();
+  expect(dialogs.showSettings.value).toBe(false);
+  expect(dialogs.showMobileSettings.value).toBe(true);
+  expect(dialogs.settingsHighlightKey.value).toBe('running-send-mode');
+
+  await nextTick();
+  dialogs.showMobileSettings.value = false;
+  await nextTick();
+  expect(dialogs.settingsHighlightKey.value).toBeUndefined();
+});
+
+it('leaves the settings for the extensions and marks the plugin to show', async () => {
+  const dialogs = await openedDialogs();
+  dialogs.showMobileSettings.value = true;
+
+  openPluginSettings('plugin-2');
+  expect(getRequestedPluginDetailsFocus().value).toBe('plugin-2');
+  expect(getRequestedPluginsInstalledListFocus().value).toBe(false);
+  expect(dialogs.showSettings.value).toBe(false);
+  expect(dialogs.showMobileSettings.value).toBe(false);
+  expect(dialogs.settingsInitialTab.value).toBeUndefined();
+
+  openAgentSettings(false);
+  await nextTick();
+  openAgentSettings(false);
+  openPluginSettings();
+  await nextTick();
+  expect(dialogs.showSettings.value).toBe(false);
+  expect(dialogs.settingsHighlightKey.value).toBeUndefined();
+  expect(getRequestedPluginDetailsFocus().value).toBeNull();
+  expect(getRequestedPluginsInstalledListFocus().value).toBe(true);
+  openPluginSettings('plugin-2');
+  openAllPluginsManager();
+  expect(getRequestedPluginDetailsFocus().value).toBeNull();
+});
+
+it('goes from the first-run guide to the provider page and remembers that the guide is done', async () => {
+  const dialogs = await openedDialogs();
+  dialogs.showSettings.value = false;
+  dialogs.showOnboarding.value = true;
+
+  dialogs.handleWizardAddProvider();
+
+  expect(onboarding.setOnboarded.mock.calls).toEqual([[true]]);
+  expect(dialogs.showOnboarding.value).toBe(false);
+  expect(dialogs.showSettings.value).toBe(true);
+  expect(dialogs.settingsInitialTab.value).toBe('providers');
 });
 
 async function dialogsOnFreshServer(serverValues: Record<string, unknown>) {

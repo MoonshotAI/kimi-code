@@ -28,8 +28,21 @@ name: E2E
 # main-status.yml watches the push runs: it reruns the failed jobs of a red one
 # once, and tells the Feishu group when a surface stays red. For that card, a
 # red push run uploads its failed cases.
-# The Windows jobs run on those pull requests, on manual runs and every night,
-# not on pushes to main, so each merge does not take another ten runners.
+# The Windows jobs run on those pull requests, on manual runs that ask for them
+# and every night, not on pushes to main, so each merge does not take another
+# ten runners. They start only after every Linux job has ended, and not at all
+# when one of those failed: the Linux failure has to be fixed first, and the
+# fix needs a new Windows run anyway. Rerunning the failed jobs starts them once
+# Linux passes. Nightly runs and manual runs with the notify input use the
+# windows-nightly job instead. It takes the same steps, waits only for the build
+# and runs whatever Linux shows, so the card always covers both.
+# A manual run takes the user scenarios on Linux unless its inputs say
+# otherwise: surface and system pick where it runs, cases picks the spec files,
+# and full adds the driver self-tests, plus the engine-random and performance
+# jobs when neither surface nor cases narrows the run. The notify input ignores
+# these four and runs what the nightly run does. The scope step of the gate
+# reads them; it also holds the lists of Windows and macOS jobs, because a job
+# cannot drop rows from a matrix written in place.
 # The macOS jobs run every night, on manual runs with the macos input and on
 # pull requests that carry the e2e-macos label, which also runs the rest of
 # the suite; they stay off pushes to main and other pull requests. The
@@ -60,13 +73,13 @@ name: E2E
 # reruns. A manual run with the notify input does the same. A manual run given
 # notify_run_id skips the suite and posts a card marked as a test about that
 # earlier run, which checks the webhook, the signature and the card in a minute.
-# The engine-random job runs only every night and on manual runs, never on
+# The engine-random job runs only every night and on full manual runs, never on
 # pushes or pull requests. It needs no E2E build: it runs the engine's random
 # operation sequences for twenty minutes per protocol. The UTC day selects
 # the weekly rotation, then the run number starts fresh exploration. It
 # shrinks the first failure it finds and replays it three times.
 # Its failures reach the same Feishu card as the surface jobs.
-# The perf job runs every night and on manual runs, never on pushes or pull
+# The perf job runs every night and on full manual runs, never on pushes or pull
 # requests. On one runner it starts the build and the last release on npm in
 # turns, through --version, --print, web and acp, and compares how long each
 # takes. Then it runs a long session on the build, and compares its late turns
@@ -78,7 +91,9 @@ name: E2E
 # The unit jobs run every night and on manual runs with the notify input. They
 # call unit-tests.yml, which runs the whole Vitest unit suite on six Windows
 # runners, on two macOS runners and on four Linux runners with the latest LTS
-# Node, which users run before .nvmrc moves to it. The macOS shards wait for
+# Node, which users run before .nvmrc moves to it. The Windows shards wait for
+# the build job and start the CLI it built, or start it from source when that
+# build failed. The macOS shards wait for
 # the macOS E2E jobs, so with the release artifact job below at most three
 # macOS jobs run then. Other manual runs leave the unit jobs out and do not take
 # those runners: a manual desktop-ci run starts the same suite on Windows or
@@ -135,8 +150,26 @@ name: E2E
 on:
   workflow_dispatch:
     inputs:
+      surface:
+        description: The surface to run
+        type: choice
+        options: [all, tui, acp, desktop, web]
+        default: all
+      system:
+        description: The system to run on. With both, Windows starts only after Linux passes
+        type: choice
+        options: [linux, windows, both]
+        default: linux
+      cases:
+        description: Spec files to run, separated by spaces, such as scenarios/turn/stop-running-command.spec.ts. Empty runs all
+        type: string
+        default: ''
+      full:
+        description: Also run the driver self-tests and, unless surface or cases narrows the run, the engine-random and performance jobs
+        type: boolean
+        default: false
       notify:
-        description: Run the nightly checks and post failures to Feishu (select macos separately)
+        description: Run the nightly checks whatever the inputs above say, and post failures to Feishu (select macos separately)
         type: boolean
         default: false
       notify_dry_run:
@@ -169,17 +202,20 @@ on:
 permissions:
   contents: read
 
-# Each main commit gets its own group so every merge is tested, and so do
-# each nightly run and each test card, so a manual run on the same branch
-# cannot hold them up or push them out of the queue.
-# Adding a label other than e2e, e2e-macos or e2e-recordings gets a throwaway
-# group so it cannot cancel a running suite.
-# Merging or closing a pull request starts a run that skips every job. It joins
-# the pull request's group, so it stops the suite still running or queued there
-# and frees those runners. A merge is tested again by the push to main.
+# Pushes to main share one group and cancel its running or queued run, so
+# main E2E runs only the latest push. A manual run on another branch cancels
+# the manual run still going on that branch. Nightly runs, manual runs on main
+# and manual runs with the notify input (test cards included) each get a group
+# with their run_id, so they never cancel or push out one another or a main
+# push run. Adding a label other than
+# e2e, e2e-macos or e2e-recordings gets a throwaway group so it cannot
+# cancel a running suite.
+# Merging or closing a pull request starts a run that skips every job. It
+# joins the pull request's group, so it stops the suite still running or
+# queued there and frees those runners.
 concurrency:
-  group: e2e-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name == 'push' && github.sha || (github.event_name == 'schedule' || inputs.notify_run_id != '') && github.run_id || (github.event.action == 'labeled' && github.event.label.name != 'e2e' && github.event.label.name != 'e2e-macos' && github.event.label.name != 'e2e-recordings') && github.run_id || '' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: e2e-${{ github.event.pull_request.number || github.ref }}-${{ (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && !inputs.notify && inputs.notify_run_id == '') && 'manual' || (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || inputs.notify_run_id != '') && github.run_id || (github.event.action == 'labeled' && github.event.label.name != 'e2e' && github.event.label.name != 'e2e-macos' && github.event.label.name != 'e2e-recordings') && github.run_id || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && !inputs.notify && inputs.notify_run_id == '') }}
 
 # Run records and the case catalog name the commit under test. On a pull
 # request that is its head, not the merge commit GitHub builds for the run.
@@ -207,6 +243,13 @@ jobs:
       self_tests: ${{ steps.decide.outputs.self_tests }}
       macos: ${{ steps.decide.outputs.macos }}
       day: ${{ steps.decide.outputs.day }}
+      linux: ${{ steps.scope.outputs.linux }}
+      windows: ${{ steps.scope.outputs.windows }}
+      macos_jobs: ${{ steps.scope.outputs.macos_jobs }}
+      surface: ${{ steps.scope.outputs.surface }}
+      cases: ${{ steps.scope.outputs.cases }}
+      filter: ${{ steps.scope.outputs.filter }}
+      extras: ${{ steps.scope.outputs.extras }}
     steps:
       - id: decide
         shell: bash
@@ -222,6 +265,9 @@ jobs:
           SHA: ${{ github.sha }}
           REPO: ${{ github.repository }}
           NOTIFY_RUN_ID: ${{ inputs.notify_run_id }}
+          NOTIFY: ${{ inputs.notify }}
+          FULL: ${{ inputs.full }}
+          CASES: ${{ inputs.cases }}
         run: |
           set -euo pipefail
           suite_files() {
@@ -245,6 +291,10 @@ jobs:
             echo "macos=false" >> "$GITHUB_OUTPUT"
           fi
           self_tests=true
+          # Cases named one by one may be self-tests, so those runs keep them.
+          if [[ "$EVENT" == workflow_dispatch && "$NOTIFY" != true && "$FULL" != true && -z "${CASES// }" ]]; then
+            self_tests=false
+          fi
           if [[ "$EVENT" == push ]]; then
             # GitHub lists at most 300 files here and does not say when it stops.
             if ! files=$(gh api "repos/$REPO/compare/$BEFORE...$SHA" --jq 'if .status == "ahead" and (.files | length) > 0 and (.files | length) < 300 then .files[] | .filename, (.previous_filename // empty) else error("no complete list of changed files") end') || [[ -z "$files" ]]; then
@@ -282,6 +332,80 @@ jobs:
             echo "E2E skipped: this pull request does not change the E2E suite or the parts of testkit it loads. Add the \`e2e\` label to run it, or \`e2e-macos\` to run it on macOS as well." >> "$GITHUB_STEP_SUMMARY"
           fi
           echo "self_tests=$self_tests" >> "$GITHUB_OUTPUT"
+
+      - name: Choose the surfaces, systems and cases to run
+        id: scope
+        if: steps.decide.outputs.run == 'true'
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          NOTIFY: ${{ inputs.notify }}
+          SURFACE: ${{ inputs.surface }}
+          SYSTEM: ${{ inputs.system }}
+          CASES: ${{ inputs.cases }}
+          FULL: ${{ inputs.full }}
+          WINDOWS_JOBS: |
+            [
+              { "surface": "tui", "shard": 1, "shards": 1 },
+              { "surface": "acp", "shard": 1, "shards": 1, "extraProjects": "--project=acp-bare" },
+              { "surface": "desktop", "shard": 1, "shards": 4 },
+              { "surface": "desktop", "shard": 2, "shards": 4 },
+              { "surface": "desktop", "shard": 3, "shards": 4 },
+              { "surface": "desktop", "shard": 4, "shards": 4 },
+              { "surface": "web", "shard": 1, "shards": 4, "extraProjects": "--project=web-insecure" },
+              { "surface": "web", "shard": 2, "shards": 4, "extraProjects": "--project=web-insecure" },
+              { "surface": "web", "shard": 3, "shards": 4, "extraProjects": "--project=web-insecure" },
+              { "surface": "web", "shard": 4, "shards": 4, "extraProjects": "--project=web-insecure" }
+            ]
+          MACOS_JOBS: |
+            [
+              { "surface": "desktop", "shard": 1, "shards": 3 },
+              { "surface": "desktop", "shard": 2, "shards": 3 },
+              { "surface": "desktop", "shard": 3, "shards": 3 },
+              { "surface": "web", "shard": 1, "shards": 2, "extraProjects": "--project=web-insecure" },
+              { "surface": "web", "shard": 2, "shards": 2, "extraProjects": "--project=web-insecure", "savePnpmStore": true },
+              { "surface": "tui", "shard": 1, "shards": 1 },
+              { "surface": "acp", "shard": 1, "shards": 1 }
+            ]
+        run: |
+          set -euo pipefail
+          surface=all system=both cases='' extras=false
+          if [[ "$EVENT" == schedule || "$NOTIFY" == true ]]; then
+            extras=true
+          elif [[ "$EVENT" == workflow_dispatch ]]; then
+            surface=$SURFACE system=$SYSTEM
+            if [[ -n "${CASES// }" ]]; then
+              # The jobs put these into their commands as they are, so take nothing a shell or Playwright could read as more than a path.
+              read -ra names <<<"$CASES"
+              for name in "${names[@]}"; do
+                if [[ ! "$name" =~ ^[A-Za-z0-9_][A-Za-z0-9_./:-]*$ ]]; then
+                  echo "::error::cases takes spec file paths separated by spaces. This one has characters it does not accept: $name"
+                  exit 1
+                fi
+              done
+              cases="${names[*]}"
+            fi
+            if [[ "$FULL" == true && "$surface" == all && -z "$cases" ]]; then extras=true; fi
+            echo "### 手动 E2E · 端 $surface，系统 $system，用例 ${cases:-$([[ "$FULL" == true ]] && echo 全部 || echo 全部用户场景)}" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          linux=''
+          if [[ "$system" != windows ]]; then linux=${surface/all/tui acp desktop web}; fi
+          # A few named cases do not need shards.
+          pick() {
+            jq -c --arg surface "$surface" --arg cases "$cases" \
+              'map(select($surface == "all" or .surface == $surface)) | if $cases == "" then . else map(select(.shard == 1) | .shards = 1) end' <<<"$1"
+          }
+          windows='[]'
+          if [[ "$system" != linux ]]; then windows=$(pick "$WINDOWS_JOBS"); fi
+          {
+            echo "linux=$linux"
+            echo "windows=$windows"
+            echo "macos_jobs=$(pick "$MACOS_JOBS")"
+            echo "surface=$surface"
+            echo "cases=$cases"
+            echo "filter=${cases:+--pass-with-no-tests $cases}"
+            echo "extras=$extras"
+          } >> "$GITHUB_OUTPUT"
 
       # Scripts look for this step by name to tell which runs left out the self-tests.
       - name: Leave the driver self-tests to the nightly run
@@ -330,6 +454,19 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # The suites pass when a project has none of the chosen cases, so a
+      # mistyped path has to fail here.
+      - name: Check that each chosen case exists
+        if: needs.gate.outputs.cases != ''
+        env:
+          CASES: ${{ needs.gate.outputs.cases }}
+          SURFACE: ${{ needs.gate.outputs.surface }}
+        run: |
+          projects=()
+          if [[ "$SURFACE" != all ]]; then projects=("--project=$SURFACE*"); fi
+          for name in $CASES; do
+            pnpm --filter @moonshot-ai/e2e exec playwright test "$name" --list "${projects[@]}"
+          done
       - name: List every E2E case, where it runs and what it guards
         continue-on-error: true
         env:
@@ -365,6 +502,7 @@ jobs:
   tui:
     name: TUI${{ matrix.variant && format(' {0}', matrix.variant) || '' }} (optional)
     needs: [gate, build]
+    if: contains(needs.gate.outputs.linux, 'tui')
     runs-on: ubuntu-latest
     timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings')) && 75 || 60 }}
     strategy:
@@ -389,7 +527,7 @@ jobs:
           path: apps/kimi-code
       - name: Run the TUI projects (${{ matrix.projects }})
         id: suite
-        run: pnpm --filter @moonshot-ai/e2e exec playwright test ${{ matrix.projects }}
+        run: pnpm --filter @moonshot-ai/e2e exec playwright test ${{ needs.gate.outputs.filter }} ${{ matrix.projects }}
         env:
           TESTKIT_CLI_BUILD: dist
           E2E_SCENARIOS_ONLY: ${{ needs.gate.outputs.self_tests == 'false' && '1' || '' }}
@@ -449,6 +587,7 @@ jobs:
   acp:
     name: ACP (optional)
     needs: [gate, build]
+    if: contains(needs.gate.outputs.linux, 'acp')
     runs-on: ubuntu-latest
     timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings')) && 75 || 60 }}
     steps:
@@ -465,7 +604,7 @@ jobs:
           path: apps/kimi-code
       - name: Run the scenarios and driver self-tests over ACP
         id: suite
-        run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=acp --project=acp-bare
+        run: pnpm --filter @moonshot-ai/e2e exec playwright test ${{ needs.gate.outputs.filter }} --project=acp --project=acp-bare
         env:
           TESTKIT_CLI_BUILD: dist
           E2E_SCENARIOS_ONLY: ${{ needs.gate.outputs.self_tests == 'false' && '1' || '' }}
@@ -526,6 +665,7 @@ jobs:
   desktop:
     name: Desktop (optional, ${{ matrix.shard }}/${{ strategy.job-total }})
     needs: [gate, build]
+    if: contains(needs.gate.outputs.linux, 'desktop')
     runs-on: ubuntu-latest
     env:
       E2E_DESKTOP_SOFTWARE_RENDERING: '1'
@@ -533,7 +673,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(needs.gate.outputs.self_tests == 'false' && '[1, 2]' || '[1, 2, 3, 4, 5]') }}
+        shard: ${{ fromJSON(needs.gate.outputs.cases != '' && '[1]' || needs.gate.outputs.self_tests == 'false' && '[1, 2]' || '[1, 2, 3, 4, 5]') }}
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v6
@@ -560,7 +700,7 @@ jobs:
         run: pnpm --filter @moonshot-ai/e2e exec playwright install ffmpeg
       - name: Run the scenarios and driver self-tests on Desktop
         id: suite
-        run: xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" pnpm --filter @moonshot-ai/e2e exec playwright test --project=desktop --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+        run: xvfb-run --auto-servernum --server-args="-screen 0 1920x1080x24" pnpm --filter @moonshot-ai/e2e exec playwright test ${{ needs.gate.outputs.filter }} --project=desktop --shard=${{ matrix.shard }}/${{ strategy.job-total }}
         env:
           TESTKIT_CLI_BUILD: dist
           E2E_SCENARIOS_ONLY: ${{ needs.gate.outputs.self_tests == 'false' && '1' || '' }}
@@ -618,12 +758,13 @@ jobs:
   web:
     name: Web (optional, ${{ matrix.shard }}/${{ strategy.job-total }})
     needs: [gate, build]
+    if: contains(needs.gate.outputs.linux, 'web')
     runs-on: ubuntu-latest
     timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.notify || inputs.recordings || contains(github.event.pull_request.labels.*.name, 'e2e-recordings')) && 75 || 60 }}
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(needs.gate.outputs.self_tests == 'false' && '[1, 2]' || '[1, 2, 3, 4]') }}
+        shard: ${{ fromJSON(needs.gate.outputs.cases != '' && '[1]' || needs.gate.outputs.self_tests == 'false' && '[1, 2]' || '[1, 2, 3, 4]') }}
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v6
@@ -640,7 +781,7 @@ jobs:
         run: pnpm --filter @moonshot-ai/e2e exec playwright install chromium
       - name: Run the scenarios and driver self-tests on the Web interface, and the smoke set over an insecure origin
         id: suite
-        run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=web --project=web-insecure --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+        run: pnpm --filter @moonshot-ai/e2e exec playwright test ${{ needs.gate.outputs.filter }} --project=web --project=web-insecure --shard=${{ matrix.shard }}/${{ strategy.job-total }}
         env:
           TESTKIT_CLI_BUILD: dist
           E2E_SCENARIOS_ONLY: ${{ needs.gate.outputs.self_tests == 'false' && '1' || '' }}
@@ -697,28 +838,21 @@ jobs:
           retention-days: 7
 
   windows:
-    name: Windows ${{ matrix.surface }} (optional${{ matrix.shards > 1 && format(', {0}/{1}', matrix.shard, matrix.shards) || '' }})
-    if: ${{ github.event_name != 'push' }}
-    needs: [gate, build]
+    name: Windows ${{ matrix.surface }} after Linux (optional${{ matrix.shards > 1 && format(', {0}/{1}', matrix.shard, matrix.shards) || '' }})
+    needs: [gate, build, tui, acp, desktop, web]
+    if: >-
+      ${{ !cancelled() && github.event_name != 'push' && github.event_name != 'schedule' && !inputs.notify &&
+      needs.build.result == 'success' && needs.gate.outputs.windows != '[]' &&
+      !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     runs-on: windows-latest
-    timeout-minutes: 80
-    env:
+    timeout-minutes: 90
+    env: &windows-env
       E2E_EXPECT_WINDOWS_BASH: ${{ matrix.surface == 'desktop' && 'fallback' || '' }}
-    strategy:
+    strategy: &windows-strategy
       fail-fast: false
       matrix:
-        include:
-          - { surface: tui, shard: 1, shards: 1 }
-          - { surface: acp, shard: 1, shards: 1 }
-          - { surface: desktop, shard: 1, shards: 4 }
-          - { surface: desktop, shard: 2, shards: 4 }
-          - { surface: desktop, shard: 3, shards: 4 }
-          - { surface: desktop, shard: 4, shards: 4 }
-          - { surface: web, shard: 1, shards: 4, extraProjects: '--project=web-insecure' }
-          - { surface: web, shard: 2, shards: 4, extraProjects: '--project=web-insecure' }
-          - { surface: web, shard: 3, shards: 4, extraProjects: '--project=web-insecure' }
-          - { surface: web, shard: 4, shards: 4, extraProjects: '--project=web-insecure' }
-    steps:
+        include: ${{ fromJSON(needs.gate.outputs.windows || '[]') }}
+    steps: &windows-steps
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v6
@@ -777,11 +911,11 @@ jobs:
           Add-Content -Path $env:GITHUB_ENV -Value "TEMP=$tmp", "TMP=$tmp"
       - name: Run the scenarios and driver self-tests on Windows
         id: suite
-        run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=${{ matrix.surface }} ${{ matrix.extraProjects }} --shard=${{ matrix.shard }}/${{ matrix.shards }}
+        run: pnpm --filter @moonshot-ai/e2e exec playwright test ${{ needs.gate.outputs.filter }} --project=${{ matrix.surface }} ${{ matrix.extraProjects }} --shard=${{ matrix.shard }}/${{ matrix.shards }}
         env:
           TESTKIT_CLI_BUILD: dist
           E2E_SCENARIOS_ONLY: ${{ needs.gate.outputs.self_tests == 'false' && '1' || '' }}
-          E2E_SUITE_MINUTES: '55'
+          E2E_SUITE_MINUTES: '65'
           E2E_RESULTS_FILE: ${{ runner.temp }}/e2e-results.json
           E2E_PROGRESS_SOURCE: e2e-results-windows-${{ matrix.surface }}${{ matrix.shards > 1 && format('-{0}', matrix.shard) || '' }}
           E2E_RECORDS_DIR: ${{ runner.temp }}/e2e-records
@@ -833,6 +967,16 @@ jobs:
           path: ${{ runner.temp }}/e2e-results.json
           retention-days: 7
 
+  windows-nightly:
+    name: Windows ${{ matrix.surface }} (optional${{ matrix.shards > 1 && format(', {0}/{1}', matrix.shard, matrix.shards) || '' }})
+    needs: [gate, build]
+    if: ${{ github.event_name == 'schedule' || inputs.notify }}
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env: *windows-env
+    strategy: *windows-strategy
+    steps: *windows-steps
+
   macos:
     name: macOS ${{ matrix.surface }} (optional${{ matrix.shards > 1 && format(', {0}/{1}', matrix.shard, matrix.shards) || '' }})
     needs: [gate, build]
@@ -843,14 +987,7 @@ jobs:
       fail-fast: false
       max-parallel: ${{ github.event_name == 'schedule' && 5 || 3 }}
       matrix:
-        include:
-          - { surface: desktop, shard: 1, shards: 3 }
-          - { surface: desktop, shard: 2, shards: 3 }
-          - { surface: desktop, shard: 3, shards: 3 }
-          - { surface: web, shard: 1, shards: 2, extraProjects: '--project=web-insecure' }
-          - { surface: web, shard: 2, shards: 2, extraProjects: '--project=web-insecure', savePnpmStore: true }
-          - { surface: tui, shard: 1, shards: 1 }
-          - { surface: acp, shard: 1, shards: 1 }
+        include: ${{ fromJSON(needs.gate.outputs.macos_jobs || '[]') }}
     steps:
       - uses: actions/checkout@v6
       - uses: pnpm/action-setup@v6
@@ -896,7 +1033,7 @@ jobs:
         run: pnpm --filter @moonshot-ai/e2e exec playwright install ffmpeg
       - name: Run the scenarios and driver self-tests on macOS
         id: suite
-        run: pnpm --filter @moonshot-ai/e2e exec playwright test --project=${{ matrix.surface }} ${{ matrix.extraProjects }} --shard=${{ matrix.shard }}/${{ matrix.shards }}
+        run: pnpm --filter @moonshot-ai/e2e exec playwright test ${{ needs.gate.outputs.filter }} --project=${{ matrix.surface }} ${{ matrix.extraProjects }} --shard=${{ matrix.shard }}/${{ matrix.shards }}
         env:
           TESTKIT_CLI_BUILD: dist
           E2E_SUITE_MINUTES: '80'
@@ -980,13 +1117,14 @@ jobs:
       - name: Compare the case catalog with this attempt's reports
         env:
           RESULTS_DOWNLOAD: ${{ steps.results.outcome }}
+          WINDOWS_RESULT: ${{ needs.windows.result }}
           UPSTREAM_FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
         run: node scripts/test-infra/pr-execution.mjs "$RUNNER_TEMP/e2e-catalog/catalog.json" "$RUNNER_TEMP/e2e-results"
 
   engine-random:
     name: Engine random sequences
     needs: gate
-    if: ${{ needs.gate.outputs.run == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    if: ${{ needs.gate.outputs.extras == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 50
     steps:
@@ -1019,7 +1157,7 @@ jobs:
   perf:
     name: Performance (optional)
     needs: [gate, build]
-    if: ${{ needs.gate.outputs.run == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    if: ${{ needs.gate.outputs.extras == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -1067,19 +1205,20 @@ jobs:
   interaction:
     name: Performance (interaction)
     needs: [gate, build]
-    if: ${{ needs.gate.outputs.run == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    if: ${{ needs.gate.outputs.extras == 'true' }}
     uses: ./.github/workflows/interaction-performance.yml
     with:
       day: ${{ needs.gate.outputs.day }}
 
   windows-unit:
     name: Windows unit tests
-    needs: gate
-    if: ${{ needs.gate.outputs.run == 'true' && (github.event_name == 'schedule' || inputs.notify) }}
+    needs: [gate, build]
+    if: ${{ !cancelled() && needs.gate.outputs.run == 'true' && (github.event_name == 'schedule' || inputs.notify) }}
     uses: ./.github/workflows/unit-tests.yml
     with:
       os: windows-latest
       label: windows
+      cli: ${{ needs.build.result == 'success' && 'e2e-cli' || '' }}
 
   macos-unit:
     name: macOS unit tests
@@ -1357,7 +1496,7 @@ jobs:
 
   notify:
     name: Notify Feishu about nightly failures
-    needs: [gate, build, tui, acp, desktop, web, windows, macos, engine-random, perf, interaction, windows-unit, macos-unit, node-unit, unit-coverage, code-coverage, code-coverage-report, repeat, artifacts, macos-artifacts]
+    needs: [gate, build, tui, acp, desktop, web, windows, windows-nightly, macos, engine-random, perf, interaction, windows-unit, macos-unit, node-unit, unit-coverage, code-coverage, code-coverage-report, repeat, artifacts, macos-artifacts]
     if: ${{ always() && (github.event_name == 'schedule' || inputs.notify || inputs.notify_run_id != '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10

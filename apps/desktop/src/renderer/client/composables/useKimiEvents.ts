@@ -21,6 +21,7 @@ import { goalStore } from '../stores/goal';
 import { hostsStore } from '../stores/hosts';
 import { modelsStore } from '../stores/models';
 import { promptStore } from '../stores/prompt';
+import { sessionAccessStore } from '../stores/sessionAccess';
 import { sessionListStore } from '../stores/sessionList';
 import { sessionRuntimeStore } from '../stores/sessionRuntime';
 import { sessionsStore } from '../stores/sessions';
@@ -184,6 +185,7 @@ function createKimiEvents() {
       case 'interactionEnded':
       case 'interactionsReset':
       case 'questionRequested':
+      case 'sessionAccessChanged':
       case 'sessionArchived':
       case 'sessionCreated':
       case 'sessionDeleted':
@@ -206,6 +208,32 @@ function createKimiEvents() {
         return;
       }
       if (meta.hostId !== undefined && applyHostAccountEvent(meta.hostId, appEvent)) return;
+      if (appEvent.type === 'sessionAccessChanged') {
+        const access = sessionAccessStore();
+        if (appEvent.writable) {
+          access.clearReadOnly(appEvent.sessionId);
+          return;
+        }
+        const wasReadOnly = access.isReadOnly(appEvent.sessionId);
+        access.setReadOnly(appEvent.sessionId, {
+          ...(appEvent.holder === undefined ? {} : { holder: appEvent.holder }),
+          reason: appEvent.reason === 'takeover' ? 'takeover' : 'in-use',
+        });
+        if (!wasReadOnly && sessionsStore().activeSessionId === appEvent.sessionId) {
+          const holder = appEvent.holder;
+          warningsStore().pushWarning({
+            severity: 'warning',
+            title: t('warnings.sessionOccupied.takenOverTitle'),
+            message: holder?.pid !== undefined && (holder.clientDisplayName || holder.clientIdentity)
+              ? t('warnings.sessionOccupied.takenOverMessage', {
+                  owner: holder.clientDisplayName || holder.clientIdentity,
+                  pid: holder.pid,
+                })
+              : t('warnings.sessionOccupied.takenOverMessageGeneric'),
+          });
+        }
+        return;
+      }
       if (appEvent.type === 'hostsChanged') {
         const { becameReady: ready } = hostsStore().applySnapshot(appEvent.hosts);
         if (ready.length > 0) {

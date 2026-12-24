@@ -94,14 +94,52 @@ describe('useOptimisticPrompts', () => {
       bubble('p2'),
       bubble('p3', { 'kimiWeb.steered': true }),
       bubble('p4', { 'kimiWeb.queued': true }),
+      bubble('p5', { 'kimiWeb.queued': true, 'kimiWeb.steered': true }),
     ]);
     queue('p2', 'p3');
     const { pendingTranscriptOptimisticMessages } = useOptimisticPrompts();
 
     const pending = pendingTranscriptOptimisticMessages(SID);
 
-    expect(pending.map((message) => message.id)).toEqual(['opt-p1', 'opt-p3']);
+    expect(pending.map((message) => message.id)).toEqual(['opt-p1', 'opt-p3', 'opt-p5']);
     expect(pending[0]!.metadata?.['attempt']).toBe(2);
+  });
+
+  it('shows a queued prompt in exactly one place from the send until its turn starts', () => {
+    showTranscript([]);
+    promptStore().setOptimisticMessages(SID, [
+      bubble('p1', { 'kimiWeb.queued': true }),
+      bubble('p2', { 'kimiWeb.queued': true, 'kimiWeb.shownBeforeQueued': true }),
+      bubble('p3', { 'kimiWeb.queued': true, 'kimiWeb.steered': true }),
+    ]);
+    const { pendingQueueOptimisticMessages, pendingTranscriptOptimisticMessages } = useOptimisticPrompts();
+    const places = () => ({
+      queue: pendingQueueOptimisticMessages(SID).map((message) => message.id),
+      transcript: pendingTranscriptOptimisticMessages(SID).map((message) => message.id),
+    });
+
+    expect(places()).toEqual({ queue: ['opt-p1'], transcript: ['opt-p2', 'opt-p3'] });
+
+    queue('p1', 'p2');
+    expect(places()).toEqual({ queue: [], transcript: ['opt-p3'] });
+
+    promptStore().setQueue(SID, []);
+    expect(places()).toEqual({ queue: [], transcript: ['opt-p1', 'opt-p2', 'opt-p3'] });
+
+    showTranscript([agentTurn('p1', 'running')]);
+    expect(places()).toEqual({ queue: [], transcript: ['opt-p2', 'opt-p3'] });
+  });
+
+  it('takes a prompt out of the queue once it is steered from there', () => {
+    showTranscript([]);
+    promptStore().setOptimisticMessages(SID, [
+      bubble('p1', { 'kimiWeb.queued': true }),
+      bubble('p1', { 'kimiWeb.queued': true, 'kimiWeb.steered': true, attempt: 2 }),
+    ]);
+    const { pendingQueueOptimisticMessages, pendingTranscriptOptimisticMessages } = useOptimisticPrompts();
+
+    expect(pendingQueueOptimisticMessages(SID)).toEqual([]);
+    expect(pendingTranscriptOptimisticMessages(SID).map((message) => message.metadata?.['attempt'])).toEqual([2]);
   });
 
   it('settles idle sessions down to queued, awaiting, accepted steer and echoed prompts', () => {
@@ -111,7 +149,7 @@ describe('useOptimisticPrompts', () => {
       bubble('p2', { 'kimiWeb.agentRan': true }),
       bubble('p3'),
       bubble('p4', { 'kimiWeb.queued': true }),
-      bubble('p5', { 'kimiWeb.steered': true, 'kimiWeb.steerPhase': 'accepted' }),
+      bubble('p5', { 'kimiWeb.steered': true, 'kimiWeb.steerPhase': 'accepted', 'kimiWeb.agentRan': true }),
       bubble(undefined),
     ]);
     queue('p3');

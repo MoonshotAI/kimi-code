@@ -710,7 +710,7 @@ describe('conversation events in the client', () => {
     const id = h.sentPromptId(0);
     expect(request.content).toEqual([{ type: 'text', text }]);
     expect(request.metadata).toMatchObject({ edit_text: draft });
-    expect(h.client.queued.value).toEqual([]);
+    expect(h.client.queued.value).toMatchObject([{ id, text, editText: draft, editable: false, sending: true }]);
 
     const item = { promptId: id, content: request.content, createdAt: AT, clientMetadata: request.metadata };
     h.queue('s1', [item]);
@@ -734,15 +734,16 @@ describe('conversation events in the client', () => {
     const sent = h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'second' }));
     await vi.waitFor(() => expect(h.submitPrompt).toHaveBeenCalledTimes(1));
     expect(userTexts()).toEqual(['first']);
-    expect(h.client.queued.value).toEqual([]);
+    expect(h.client.queued.value).toMatchObject([{ text: 'second', sending: true }]);
 
     acceptQueue();
     await expect(sent).resolves.toBe('queued');
     expect(userTexts()).toEqual(['first']);
+    expect(h.client.queued.value).toMatchObject([{ text: 'second', sending: true }]);
 
     const queuedId = h.sentPromptId(0);
     h.queue('s1', [{ promptId: queuedId, content: [{ type: 'text', text: 'second' }], createdAt: AT }]);
-    await vi.waitFor(() => expect(h.client.queued.value.map((entry) => entry.text)).toEqual(['second']));
+    await vi.waitFor(() => expect(h.client.queued.value.map(({ text, sending }) => [text, sending])).toEqual([['second', undefined]]));
     expect(userTexts()).toEqual(['first']);
 
     h.queue('s1', []);
@@ -922,6 +923,103 @@ describe('conversation events in the client', () => {
     h.queue('s1', []);
     LATE_IDLE['session work'](h);
     expect(h.client.turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text)).toEqual(['hello']);
+  });
+
+  const userTexts = (h: Awaited<ReturnType<typeof boot>>) => h.client.turns.value.filter((turn) => turn.role === 'user').map((turn) => turn.text);
+  const queuedInput = (promptId: string, text: string) => ({ promptId, content: [{ type: 'text' as const, text }], createdAt: AT });
+  const acceptAsQueued = (h: Awaited<ReturnType<typeof boot>>) => {
+    h.submitPrompt.mockImplementationOnce(async (_sid, input) => ({
+      promptId: input.promptId!, userMessageId: input.promptId!, status: 'queued', acceptedAs: 'queue',
+    }));
+  };
+  const reconnect = (h: Awaited<ReturnType<typeof boot>>) => {
+    h.connected(false);
+    h.connected(true);
+  };
+
+  it.each(['before', 'after'])('keeps a queued message on screen after it leaves the queue when an earlier run ended %s the queue listed it', async (listed) => {
+    const h = await boot();
+    const accepted = deferred();
+    h.submitPrompt.mockImplementationOnce(async (_sid, input) => {
+      if (listed === 'after') await accepted.promise;
+      return { promptId: input.promptId!, userMessageId: input.promptId!, status: 'queued', acceptedAs: 'queue' };
+    });
+    const sending = h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'hello' }));
+    await vi.waitFor(() => expect(h.submitPrompt).toHaveBeenCalledTimes(1));
+    if (listed === 'before') await sending;
+    const list = () => { h.queue('s1', [queuedInput(h.sentPromptId(0), 'hello')]); };
+    if (listed === 'after') list();
+    h.agentStatus('s1', 'running');
+    h.agentStatus('s1', 'idle');
+    if (listed === 'before') list();
+    accepted.resolve();
+    await expect(sending).resolves.toBe('queued');
+
+    h.queue('s1', []);
+    LATE_IDLE['session work'](h);
+
+    expect(userTexts(h)).toEqual(['hello']);
+  });
+
+  it('keeps the second queued message on screen when the first one ends without being recorded', async () => {
+    const h = await boot();
+    h.startTurn('s1', 0, 'first', 'first');
+    for (const text of ['blocked', 'kept']) {
+      acceptAsQueued(h);
+      await expect(h.client.sendPrompt(h.client.createPromptEnvelope({ text }))).resolves.toBe('queued');
+    }
+    const [blocked, kept] = [queuedInput(h.sentPromptId(0), 'blocked'), queuedInput(h.sentPromptId(1), 'kept')];
+    h.queue('s1', [blocked, kept]);
+    h.queue('s1', [kept]);
+    h.endTurn('s1', 0);
+    h.queue('s1', []);
+    LATE_IDLE['session work'](h);
+
+    expect(userTexts(h)).toEqual(['first', 'kept']);
+  });
+
+  it('keeps a queued message on screen after a later one was steered into the turn before it', async () => {
+    const h = await boot();
+    h.startTurn('s1', 0, 'first', 'first');
+    acceptAsQueued(h);
+    await expect(h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'next' }))).resolves.toBe('queued');
+    h.queue('s1', [queuedInput(h.sentPromptId(0), 'next')]);
+    h.submitPrompt.mockImplementationOnce(async (_sid, input) => ({ promptId: input.promptId!, userMessageId: input.promptId!, acceptedAs: 'steer' }));
+    await expect(h.client.steerPrompt(h.client.createPromptEnvelope({ text: 'steer' }))).resolves.toBe('ok');
+    h.frame('s1', { type: 'item.ended', turn_id: 't0', item: { ...opener(h.sentPromptId(1), 'steer'), placement: 'steer' } });
+    h.endTurn('s1', 0);
+    h.queue('s1', []);
+    LATE_IDLE['session work'](h);
+
+    expect(userTexts(h)).toContain('next');
+  });
+
+  it('keeps a sent message on screen when the connection comes back while a message from another tab runs', async () => {
+    const h = await boot();
+    h.connected(true);
+    await expect(h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'mine' }))).resolves.toBe('ok');
+    reconnect(h);
+    const theirs = { items: [opener('other-tab', 'theirs')] };
+    h.frame('s1', { type: 'turns', turns: [h.header(0, undefined, 't0', theirs)], has_more: false });
+    h.agentStatus('s1', 'running');
+    h.endTurn('s1', 0);
+    expect(userTexts(h)).toEqual(['theirs', 'mine']);
+
+    h.frame('s1', { type: 'turns', turns: [h.header(0, 'completed', 't0', theirs)], has_more: false });
+
+    expect(userTexts(h)).toEqual(['theirs', 'mine']);
+  });
+
+  it('keeps a sent message on screen when the connection comes back while the conversation is compacted', async () => {
+    const h = await boot();
+    h.connected(true);
+    await expect(h.client.sendPrompt(h.client.createPromptEnvelope({ text: 'hello' }))).resolves.toBe('ok');
+    reconnect(h);
+    h.agentStatus('s1', 'compacting');
+    h.frame('s1', { type: 'turns', turns: [], has_more: false });
+    h.agentStatus('s1', 'idle');
+
+    expect(userTexts(h)).toEqual(['hello']);
   });
 
   it('drops a sent message the agent dealt with while the connection was down', async () => {

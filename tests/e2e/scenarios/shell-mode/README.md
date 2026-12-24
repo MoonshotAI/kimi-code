@@ -12,5 +12,5 @@ TUI 输入框里先按 `!` 进入 shell 模式，用户自己运行的命令在�
 
 ## 不在这里
 
-- 命令和输出怎样记进历史（标签格式、失败时的退出码、转义）、不开回合：`packages/agent-core-v2/test/agent/shellCommand/shellCommand.test.ts`。
+- 命令和输出怎样记进历史（标签格式、失败时的退出码、转义）、不开回合：`packages/agent-core-v2/test/integration/conversation/user-commands.test.ts`。
 - 回合进行中用 `!` 运行的命令先排队、回合结束后再跑，`ctrl+b` 把运行中的命令移到后台：还没有 E2E。

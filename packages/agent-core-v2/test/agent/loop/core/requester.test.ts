@@ -45,7 +45,7 @@ describe('loop.requester', () => {
         }),
       },
     });
-    expect('setTools' in loop).toBe(false);
+    expect('setTools' in loop).toBe(true);
     const resolver: LlmResolver = { id: 'probe', resolve: async (request) => request };
     const recovery: LlmRecovery = { propose: () => undefined };
     const retryable: LlmRetryable = () => true;
@@ -69,7 +69,7 @@ describe('loop.requester', () => {
     expect((await loop.runTurn(createUserMessage('again'))).type).toBe('done');
     expect(seen[1]?.content.messages.map((message) => extractText(message))).toEqual(['hello', 'reply', 'again']);
     expect(listOf(seen[1]?.policy?.resolvers)).toEqual([]);
-    expect('setTools' in loop).toBe(false);
+    expect('setTools' in loop).toBe(true);
     expect(loop.state.profile.tools).toEqual(tools);
     await loop.close();
   });
