@@ -156,8 +156,8 @@ defineExpose({ startRename });
           @blur="finishRename(true)"
         >
         <span v-else class="project-name" @dblclick.stop="startRename(project.id)">{{ project.name }}</span>
-        <Tooltip v-if="project.waiting > 0" :text="t('projects.sidebar.waiting', { count: project.waiting })">
-          <span class="project-waiting" :aria-label="t('projects.sidebar.waiting', { count: project.waiting })">
+        <Tooltip v-if="project.waiting > 0" :text="t('projects.sidebar.waiting', project.waiting)">
+          <span class="project-waiting" :aria-label="t('projects.sidebar.waiting', project.waiting)">
             <svg viewBox="0 0 14 14" aria-hidden="true">
               <circle cx="7" cy="7" r="7" fill="currentColor" />
               <path class="q" d="M5.2 5.5A1.85 1.85 0 1 1 7.7 7.2C7.2 7.4 7 7.65 7 8.15" fill="none" stroke-width="1.3" stroke-linecap="round" />

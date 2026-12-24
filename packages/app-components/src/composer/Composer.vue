@@ -3919,8 +3919,8 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
           </IconButton>
 
           <ComposerThreadAccess
-            v-if="isThread && readOnly !== undefined"
-            :read-only="readOnly"
+            v-if="isThread"
+            :read-only="readOnly === true"
             :collapsed="toolbarLabelsCollapsed"
             @update:read-only="emit('update:readOnly', $event)"
           />

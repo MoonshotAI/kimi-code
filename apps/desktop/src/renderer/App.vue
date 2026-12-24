@@ -3592,6 +3592,24 @@ function openPr(url: string): void {
 .app.fullscreen.sidebar-collapsed.macos-desktop .plugin-page-view .ppv-head {
   padding-left: var(--header-collapsed-clearance);
 }
+.app.macos-desktop .project-thread-head {
+  -webkit-app-region: drag;
+}
+.app.macos-desktop .project-thread-head :is(button, input, .menu) {
+  -webkit-app-region: no-drag;
+}
+.app.sidebar-collapsed .project-left .project-thread-head {
+  padding-left: var(--header-collapsed-clearance);
+}
+.app.sidebar-collapsed.custom-titlebar .project-left .project-thread-head {
+  padding-left: var(--space-4);
+}
+.app.sidebar-collapsed.macos-desktop .project-left .project-thread-head {
+  padding-left: var(--header-collapsed-clearance-macos);
+}
+.app.fullscreen.sidebar-collapsed.macos-desktop .project-left .project-thread-head {
+  padding-left: var(--header-collapsed-clearance);
+}
 .app.panel-expanded.sidebar-collapsed .panel-tab-bar {
   padding-left: var(--header-collapsed-clearance);
 }
