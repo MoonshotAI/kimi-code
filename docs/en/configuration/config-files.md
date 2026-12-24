@@ -450,7 +450,6 @@ timeout_ms = 30000
 | --- | --- | --- | --- |
 | `keep_alive_on_exit` | `boolean` | `false` | Whether to keep background `Bash` commands that are still running on this machine when the session closes or Kimi Code exits. Background subagents and commands in remote environments always stop. Kimi Code no longer manages a kept command: it shows as lost when you reopen the session, and you stop it yourself. In print mode, also a fallback when `print_background_mode` is unset (`true` = `drain`) |
 | `kill_grace_period_ms` | `integer` | `5000` | Grace period in milliseconds after a task is asked to terminate; still-running tasks are force-stopped when it elapses |
-| `bash_auto_background_on_timeout` | `boolean` | `true` | Move a foreground `Bash` command to a background task on timeout instead of killing it; set to `false` to kill timed-out foreground commands instead |
 | `bash_task_timeout_s` | `integer` | `0` | Default timeout (seconds) for background `Bash` tasks when the call omits `timeout`, also used to re-arm foreground commands moved to the background; unset or `0` (default) means no timeout, so tasks run until they finish on their own or are stopped manually. Explicit per-call `timeout` values are unaffected |
 | `print_background_mode` | `"exit" \| "drain" \| "steer"` | `"steer"` | Print mode only: how pending background tasks are handled when the main agent's turn ends; `"exit"` exits immediately, `"drain"` waits for terminal states without feeding results back, `"steer"` injects completions as synthetic user messages steering new turns until none are pending |
 | `print_wait_ceiling_s` | `integer` | `2147483` | Wall-clock ceiling (seconds) for the print-mode wait/steer loop; no effect outside print mode or with `"exit"` |
@@ -716,6 +715,33 @@ pattern = "Bash(rm -rf*)"
 decision = "ask"
 pattern = "Bash"
 ```
+
+### Rules for files
+
+The patterns of `Read`, `Write`, and `Edit` rules are paths. Relative patterns start at the working directory, and `~` is your home folder. To keep the Agent away from a folder, deny each tool that could touch it:
+
+```toml
+[[permission.rules]]
+decision = "deny"
+pattern = "Read(secrets/**)"
+
+[[permission.rules]]
+decision = "deny"
+pattern = "Write(secrets/**)"
+
+[[permission.rules]]
+decision = "deny"
+pattern = "Edit(secrets/**)"
+```
+
+- **Hidden files**: in `deny` and `ask` rules, `*` and `**` also match names that start with a dot. `Read(secrets/**)` covers `secrets/.token`, and `Write(**)` covers `.github/workflows/ci.yml`. In `allow` rules they do not, so write the dot yourself, for example `Write(.github/**)`. The same applies to rules for other tools: `Bash(rm *)` as a `deny` rule also covers `rm .env`.
+- **Searches**: files covered by a `deny` rule for `Read` with a path are left out of `Grep` and `Glob` results. A `deny` rule for `Glob`, such as `Glob(secrets/**)`, leaves the file names out of `Glob` results only. `ask` rules do not affect search results.
+- **Symbolic links**: `deny` and `ask` rules check both the path the Agent uses and the file it leads to. `allow` rules check only the path the Agent uses. If Kimi Code cannot tell where a path leads, for example because the target of a link is missing, every `deny` or `ask` rule with a path applies to it. If a pattern has a wildcard before a symbolic link, also add a rule with the real path.
+- **Hard links**: a second name for the same file, made with a command such as `ln`, is not recognized. Add a rule for that name too.
+
+::: warning Note
+File rules do not apply to `Bash`. With the rules above, a command such as `cat secrets/token` or a script can still read the folder. MCP tools, custom tools, and hooks are not covered either. To keep files from commands as well, deny or ask about `Bash`, or run Kimi Code where those files are not accessible.
+:::
 
 ::: tip
 MCP server declarations are configured in `~/.kimi-code/mcp.json` or the project-local `.kimi-code/mcp.json`, not in `config.toml`. The interactive configuration entry point is `/mcp-config`; see [Model Context Protocol](../customization/mcp.md).

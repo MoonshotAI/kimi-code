@@ -1,91 +1,29 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { createGitRepository, kimiCliEnv, slashPathOf, TIMEOUTS, writeKimiConfig, type KimiConfig, type TestHome } from '@moonshot-ai/testkit/fixtures';
+import { createGitRepository, slashPathOf, TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import {
   agent,
   bash,
   batch,
   disconnect,
-  fakeModelConfig,
   finishWith,
   held,
   httpError,
   say,
   think,
   updateGoal,
-  type FakeModel,
 } from '@moonshot-ai/testkit/model';
 import { homeFixtures, modelFixtures, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
-import { afterEach, beforeEach, expect, test as base, vi } from 'vitest';
+import { expect, test as base, vi } from 'vitest';
 
-import type { CLIOptions } from '#/cli/options';
-import type { PromptProcess } from '#/cli/run-prompt';
-import { runV2Print } from '#/cli/v2/run-v2-print';
+import { interruptiblePrintProcess, preparePrintRun, printRecords, restoreAfterPrintRuns, startPrint } from '../helpers/print-run';
 
 const test = base.extend<HomeFixtures & ModelFixtures>({ ...homeFixtures(), ...modelFixtures() });
 
 const FILTERED = 'Provider safety policy blocked the response.';
 
-let exitCode: typeof process.exitCode;
-
-beforeEach(() => {
-  exitCode = process.exitCode;
-  process.exitCode = undefined;
-});
-
-afterEach(() => {
-  process.exitCode = exitCode;
-  vi.restoreAllMocks();
-});
-
-async function prepare(home: TestHome, model: FakeModel, config: KimiConfig = {}, cwd = home.workspace): Promise<void> {
-  await model.listen();
-  await writeKimiConfig(home.dataDir, { ...fakeModelConfig(model), ...config });
-  for (const [key, value] of Object.entries(kimiCliEnv(home))) vi.stubEnv(key, value);
-  vi.spyOn(process, 'cwd').mockReturnValue(cwd);
-}
-
-function output(columns?: number) {
-  let text = '';
-  return {
-    columns,
-    write(chunk: string): boolean {
-      text += chunk;
-      return true;
-    },
-    text: () => text,
-  };
-}
-
-function startPrint(prompt: string, overrides: Partial<CLIOptions> = {}, options: { columns?: number; process?: PromptProcess } = {}) {
-  const stdout = output(options.columns);
-  const stderr = output(options.columns);
-  const done = runV2Print(
-    {
-      session: undefined,
-      continue: false,
-      yolo: false,
-      auto: false,
-      plan: false,
-      model: undefined,
-      outputFormat: undefined,
-      prompt,
-      skillsDirs: [],
-      agent: undefined,
-      agentFiles: [],
-      environment: undefined,
-      ...overrides,
-    },
-    '1.2.3-test',
-    { stdout, stderr, process: options.process },
-  );
-  return { done, stdout, stderr };
-}
-
-function records(stdout: string): Record<string, unknown>[] {
-  return stdout.trimEnd().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>);
-}
+restoreAfterPrintRuns();
 
 function hook(event: string, script: string) {
   return { event, command: `"${process.execPath}" -e "${script}"` };
@@ -96,7 +34,7 @@ test('kimi -p wraps replies to the terminal width, indents their lines, and keep
     think(['weigh the ', 'options'], batch(say(['First line\n', '\nsecond paragraph']), bash('echo tool-output'))),
     say('a\tb'),
   );
-  await prepare(testHome, model);
+  await preparePrintRun(testHome, model);
 
   const run = startPrint('hello', {}, { columns: 14 });
   await run.done;
@@ -114,14 +52,14 @@ test('kimi -p stream-json drops the part of a reply that a lost connection cut o
     batch(say('whole reply'), bash('echo once', { id: 'kept-call', argumentChunks: 4 })),
     say('Done'),
   );
-  await prepare(testHome, model);
+  await preparePrintRun(testHome, model);
 
   const run = startPrint('hello', { outputFormat: 'stream-json' });
   await model.hold('cut').reached();
   model.hold('cut').release();
   await run.done;
 
-  expect(records(run.stdout.text())).toEqual([
+  expect(printRecords(run.stdout.text())).toEqual([
     { role: 'meta', type: 'system.version', version: '1.2.3-test' },
     {
       role: 'meta',
@@ -164,18 +102,18 @@ test.for([
   },
 ] as const)('kimi -p shows what a prompt hook added before the reply (output format: $outputFormat)', { timeout: TIMEOUTS.server }, async ({ outputFormat, expected }, { model, testHome }) => {
   model.script(say('Answer'));
-  await prepare(testHome, model, { hooks: [hook('UserPromptSubmit', "process.stdout.write('  use tabs  ')")] });
+  await preparePrintRun(testHome, model, { hooks: [hook('UserPromptSubmit', "process.stdout.write('  use tabs  ')")] });
 
   const run = startPrint('hello', { outputFormat });
   await run.done;
 
-  const shown = outputFormat === 'text' ? run.stdout.text() : records(run.stdout.text()).filter((row) => row['role'] === 'assistant');
+  const shown = outputFormat === 'text' ? run.stdout.text() : printRecords(run.stdout.text()).filter((row) => row['role'] === 'assistant');
   expect(shown).toEqual(expected);
   expect(model.requests('main')[0]?.texts('user').join('\n')).toContain('use tabs');
 });
 
 test('kimi -p shows the reason of a hook that blocks the prompt, asks the model nothing and fails without a resume hint', { timeout: TIMEOUTS.server }, async ({ model, testHome }) => {
-  await prepare(testHome, model, { hooks: [hook('UserPromptSubmit', "process.stderr.write('mentions a secret'); process.exit(2)")] });
+  await preparePrintRun(testHome, model, { hooks: [hook('UserPromptSubmit', "process.stderr.write('mentions a secret'); process.exit(2)")] });
 
   const run = startPrint('hello');
 
@@ -190,7 +128,7 @@ test.for([
   { status: 'blocked', result: 'exit code 3', code: 3 },
 ] as const)('kimi -p "/goal …" ends a $status goal with a one-line summary on stderr and $result', { timeout: TIMEOUTS.server }, async ({ status, code }, { model, testHome }) => {
   model.script(updateGoal(status), say('Explanation'));
-  await prepare(testHome, model);
+  await preparePrintRun(testHome, model);
 
   const run = startPrint('/goal Ship the release');
   await run.done;
@@ -206,7 +144,7 @@ test.for([
   { outputFormat: 'stream-json' },
 ] as const)('kimi -p keeps working on an unfinished goal and names the reason when the provider stops it (output format: $outputFormat)', { timeout: TIMEOUTS.server }, async ({ outputFormat }, { model, testHome }) => {
   model.script(say('First part'), httpError(401, { message: 'key expired' }));
-  await prepare(testHome, model);
+  await preparePrintRun(testHome, model);
 
   const run = startPrint('/goal Ship the release', { outputFormat });
 
@@ -215,13 +153,34 @@ test.for([
   expect(model.requests('main')).toHaveLength(2);
   const reported = outputFormat === 'text'
     ? run.stderr.text().split('\n').at(-2)
-    : JSON.stringify(records(run.stdout.text()).at(-1));
+    : JSON.stringify(printRecords(run.stdout.text()).at(-1));
   expect(reported).toMatch(outputFormat === 'text' ? /^Goal \[paused\]: .*key expired \(turns: 2, tokens: \d+\)$/ : /^\{"type":"goal\.summary",.*"status":"paused","reason":"[^"]*key expired","turnsUsed":2,/);
+});
+
+test('kimi -p leaves the exit code to the error when a hook blocks the goal prompt', { timeout: TIMEOUTS.server }, async ({ model, testHome }) => {
+  await preparePrintRun(testHome, model, { hooks: [hook('UserPromptSubmit', "process.stderr.write('mentions a secret'); process.exit(2)")] });
+
+  const run = startPrint('/goal Ship the release');
+
+  await expect(run.done).rejects.toThrow('Prompt hook blocked the request.');
+  expect(process.exitCode).toBeUndefined();
+});
+
+test('kimi -p does not report success for a goal that is still unfinished at print_wait_ceiling_s', { timeout: TIMEOUTS.server }, async ({ model, testHome }) => {
+  model.script(say('First part'), held('second', say('Never shown')));
+  await preparePrintRun(testHome, model, { extra: { task: { print_wait_ceiling_s: 1 } } });
+
+  const run = startPrint('/goal Ship the release');
+  await run.done;
+
+  expect(process.exitCode).toBe(6);
+  expect(run.stderr.text()).toContain('wait ceiling reached (1s), finishing');
+  expect(run.stderr.text()).toContain('Goal [active]');
 });
 
 test('kimi -p fails with the safety policy message when the provider filters the reply', { timeout: TIMEOUTS.server }, async ({ model, testHome }) => {
   model.script(finishWith('filtered', say('Partial')));
-  await prepare(testHome, model);
+  await preparePrintRun(testHome, model);
 
   const run = startPrint('hello');
 
@@ -237,7 +196,7 @@ test('kimi -p fails when the follow-up turn for a finished background agent is f
     say('Waiting for the review.'),
     finishWith('filtered', say('Partial')),
   );
-  await prepare(testHome, model);
+  await preparePrintRun(testHome, model);
 
   const run = startPrint('hello');
 
@@ -253,7 +212,7 @@ test('kimi -p in drain mode waits for a background agent and then exits without 
     agent({ prompt: 'Review the files.', description: 'Review files', run_in_background: true }),
     say('Waiting for the review.'),
   );
-  await prepare(testHome, model, { extra: { task: { print_background_mode: 'drain' } } });
+  await preparePrintRun(testHome, model, { extra: { task: { print_background_mode: 'drain' } } });
   let finished = false;
 
   const run = startPrint('hello');
@@ -278,7 +237,7 @@ test('kimi -p in drain mode stops waiting at print_wait_ceiling_s and stops the 
     agent({ prompt: 'Review the files.', description: 'Review files', run_in_background: true }),
     say('Waiting for the review.'),
   );
-  await prepare(testHome, model, { extra: { task: { print_background_mode: 'drain', print_wait_ceiling_s: 1 } } });
+  await preparePrintRun(testHome, model, { extra: { task: { print_background_mode: 'drain', print_wait_ceiling_s: 1 } } });
 
   const run = startPrint('hello');
   await run.done;
@@ -290,24 +249,17 @@ test('kimi -p in drain mode stops waiting at print_wait_ceiling_s and stops the 
 
 test('Ctrl+C during kimi -p stops the request, exits 130 and leaves the prompt in the session that -c continues', { timeout: TIMEOUTS.server }, async ({ model, testHome }) => {
   model.script(held('answer', say('Never shown')), say('Continued'));
-  await prepare(testHome, model);
-  const listeners = new Map<string, () => Promise<void>>();
-  const exit = vi.fn();
+  await preparePrintRun(testHome, model);
+  const terminal = interruptiblePrintProcess();
 
-  const run = startPrint('Remember the first question.', {}, {
-    process: {
-      on: (signal, listener) => listeners.set(signal, listener),
-      off: (signal) => listeners.delete(signal),
-      exit,
-    },
-  });
+  const run = startPrint('Remember the first question.', {}, { process: terminal.process });
   const settled = run.done.catch((error: unknown) => error);
   await model.hold('answer').reached();
-  await listeners.get('SIGINT')?.();
+  await terminal.interrupt();
   await settled;
 
-  expect(exit).toHaveBeenCalledExactlyOnceWith(130);
-  expect(listeners.size).toBe(0);
+  expect(terminal.exit).toHaveBeenCalledExactlyOnceWith(130);
+  expect(terminal.listeners.size).toBe(0);
   expect(model.requests('main')[0]?.state).toBe('aborted');
   expect(run.stdout.text()).toBe('');
 
@@ -323,7 +275,7 @@ test('kimi -p -w started in a folder the commit does not have runs at the worktr
   const draft = join(repo, 'packages', 'draft');
   await mkdir(draft, { recursive: true });
   await writeFile(join(draft, 'note.txt'), 'not committed\n');
-  await prepare(testHome, model, {}, draft);
+  await preparePrintRun(testHome, model, {}, draft);
 
   const run = startPrint('hello', { worktree: 'fix-auth' });
   await run.done;
@@ -350,7 +302,7 @@ test.for([
     error: 'Failed to read agent file "',
   },
 ])('kimi -p says why it cannot start and asks the model nothing when $problem', { timeout: TIMEOUTS.server }, async ({ config, options, error }, { model, testHome }) => {
-  await prepare(testHome, model, config);
+  await preparePrintRun(testHome, model, config);
 
   const run = startPrint('hello', options);
 

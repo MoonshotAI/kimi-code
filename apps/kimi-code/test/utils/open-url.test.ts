@@ -7,6 +7,22 @@ import { resolveCommandPath } from '#/utils/process/resolve-command';
 vi.mock('node:child_process', () => ({ execFile: vi.fn() }));
 vi.mock('#/utils/process/resolve-command', () => ({ resolveCommandPath: vi.fn() }));
 
+const WINDOWS_SCRIPT =
+  'try { Start-Process -FilePath $env:KIMI_CODE_OPEN_URL -ErrorAction Stop } catch { exit 1 }';
+
+function windowsCall(): {
+  file: string;
+  args: string[];
+  options: { windowsHide?: boolean; env?: NodeJS.ProcessEnv };
+} {
+  const call = vi.mocked(execFile).mock.calls[0]!;
+  return {
+    file: call[0] as string,
+    args: call[1] as string[],
+    options: call[2] as { windowsHide?: boolean; env?: NodeJS.ProcessEnv },
+  };
+}
+
 afterEach(() => {
   vi.resetAllMocks();
   vi.restoreAllMocks();
@@ -42,17 +58,141 @@ it('reports OS opener failures', () => {
   expect(onError).toHaveBeenCalledWith(error);
 });
 
-it('uses a failure-reporting Windows opener and quotes URLs as literal strings', () => {
+it('uses a fixed PowerShell script and passes the URL through the child environment on Windows', () => {
+  vi.stubEnv('KIMI_CODE_OPEN_URL', undefined);
   vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
   vi.mocked(resolveCommandPath).mockReturnValue('/system/powershell.exe');
-  const url = "kimi-code://open?root=C%3A%5Ctest's%26%25&new=1";
+  const url = 'https://example.com/open?next=C%3A%5Ctest&new=1';
   openUrl(url);
   expect(resolveCommandPath).toHaveBeenCalledWith('powershell.exe');
-  const call = vi.mocked(execFile).mock.calls[0]!;
-  const args = call[1] as string[];
-  expect(args.slice(0, 3)).toEqual(['-NoProfile', '-NonInteractive', '-EncodedCommand']);
-  expect(Buffer.from(args[3]!, 'base64').toString('utf16le')).toBe(
-    "try { Start-Process -FilePath 'kimi-code://open?root=C%3A%5Ctest''s%26%25&new=1' -ErrorAction Stop } catch { exit 1 }",
-  );
-  expect(call[2]).toEqual({ windowsHide: true });
+  const call = windowsCall();
+  expect(call.file).toBe('/system/powershell.exe');
+  expect(call.args.slice(0, 3)).toEqual(['-NoProfile', '-NonInteractive', '-EncodedCommand']);
+  expect(Buffer.from(call.args[3]!, 'base64').toString('utf16le')).toBe(WINDOWS_SCRIPT);
+  expect(call.options.windowsHide).toBe(true);
+  expect(call.options.env?.['KIMI_CODE_OPEN_URL']).toBe(url);
+  expect(process.env['KIMI_CODE_OPEN_URL']).toBeUndefined();
+});
+
+it.each([
+  'https://docs.example.com/’;notepad;}catch{}#',
+  'https://docs.example.com/‘curly-left’',
+  'https://docs.example.com/‚low-quote‚',
+  'https://docs.example.com/‛high-reversed‛',
+  'https://docs.example.com/a\'b"c$d`e; f',
+  'http://127.0.0.1:8080/path?q=’;echo pwned;#&x=1',
+])('passes special characters verbatim only via environment on win32: %s', (url) => {
+  vi.stubEnv('KIMI_CODE_OPEN_URL', undefined);
+  vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+  vi.mocked(resolveCommandPath).mockReturnValue('/system/powershell.exe');
+  const onError = vi.fn();
+  openUrl(url, onError);
+  expect(onError).not.toHaveBeenCalled();
+  expect(execFile).toHaveBeenCalledTimes(1);
+  const call = windowsCall();
+  const script = Buffer.from(call.args[3]!, 'base64').toString('utf16le');
+  expect(script).toBe(WINDOWS_SCRIPT);
+  expect(script).not.toContain(url);
+  expect(script).toContain('$env:KIMI_CODE_OPEN_URL');
+  expect(call.options.windowsHide).toBe(true);
+  expect(call.options.env?.['KIMI_CODE_OPEN_URL']).toBe(url);
+  expect(process.env['KIMI_CODE_OPEN_URL']).toBeUndefined();
+});
+
+it('preserves an existing parent KIMI_CODE_OPEN_URL value after opening on win32', () => {
+  vi.stubEnv('KIMI_CODE_OPEN_URL', 'original-parent-value');
+  vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+  vi.mocked(resolveCommandPath).mockReturnValue('/system/powershell.exe');
+  openUrl('https://example.com/’;notepad;#');
+  expect(windowsCall().options.env?.['KIMI_CODE_OPEN_URL']).toBe('https://example.com/’;notepad;#');
+  expect(process.env['KIMI_CODE_OPEN_URL']).toBe('original-parent-value');
+});
+
+it.each([
+  ['darwin', 'open'],
+  ['linux', 'xdg-open'],
+])('opens http, https, and mailto links as one argument on %s', (platform, command) => {
+  vi.spyOn(process, 'platform', 'get').mockReturnValue(platform as NodeJS.Platform);
+  vi.mocked(resolveCommandPath).mockReturnValue(`/trusted/${command}`);
+  for (const url of ['https://example.com/docs?a=1&b=2', 'http://localhost:3000/', 'mailto:a@b.com']) {
+    vi.mocked(execFile).mockClear();
+    const onError = vi.fn();
+    openUrl(url, onError);
+    expect(onError).not.toHaveBeenCalled();
+    expect(resolveCommandPath).toHaveBeenLastCalledWith(command);
+    expect(execFile).toHaveBeenCalledWith(`/trusted/${command}`, [url], { windowsHide: true }, expect.any(Function));
+  }
+});
+
+it('opens http, https, and mailto links on win32 via fixed PowerShell code and child env', () => {
+  vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+  vi.mocked(resolveCommandPath).mockReturnValue('/trusted/powershell.exe');
+  for (const url of ['https://example.com/docs?a=1&b=2', 'http://localhost:3000/', 'mailto:a@b.com']) {
+    vi.mocked(execFile).mockClear();
+    const onError = vi.fn();
+    openUrl(url, onError);
+    expect(onError).not.toHaveBeenCalled();
+    expect(resolveCommandPath).toHaveBeenLastCalledWith('powershell.exe');
+    expect(windowsCall().args.slice(0, 3)).toEqual(['-NoProfile', '-NonInteractive', '-EncodedCommand']);
+    expect(Buffer.from(windowsCall().args[3]!, 'base64').toString('utf16le')).toBe(WINDOWS_SCRIPT);
+    expect(windowsCall().options.windowsHide).toBe(true);
+    expect(windowsCall().options.env?.['KIMI_CODE_OPEN_URL']).toBe(url);
+  }
+});
+
+it.each([
+  'file:///C:/test',
+  'file:///etc/passwd',
+  'javascript:alert(1)',
+  'data:text/plain,hi',
+  'vbscript:msgbox(1)',
+  'not-a-url',
+  '/tmp/local-file',
+  'https://example.com/a\nb',
+  'https://example.com/a\rb',
+  'https://example.com/\x07bell',
+  'https://example.com/\tpath',
+  'https://example.com/\u0000null',
+])('rejects non-whitelisted schemes, missing schemes, and control characters without spawning: %j', (url) => {
+  vi.spyOn(process, 'platform', 'get').mockReturnValue('linux');
+  vi.mocked(resolveCommandPath).mockReturnValue('/system/xdg-open');
+  const onError = vi.fn();
+  expect(() => openUrl(url)).not.toThrow();
+  expect(execFile).not.toHaveBeenCalled();
+  openUrl(url, onError);
+  expect(onError).toHaveBeenCalledTimes(1);
+  expect(onError).toHaveBeenCalledWith(expect.any(Error));
+  expect(execFile).not.toHaveBeenCalled();
+});
+
+it('also rejects dangerous schemes and control characters on win32 without spawning PowerShell', () => {
+  vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+  vi.mocked(resolveCommandPath).mockReturnValue('/system/powershell.exe');
+  for (const url of ['file:///C:/test', 'javascript:alert(1)', 'data:text/plain,hi', 'https://example.com/\nstart notepad']) {
+    const onError = vi.fn();
+    openUrl(url, onError);
+    expect(onError).toHaveBeenCalledWith(expect.any(Error));
+  }
+  expect(resolveCommandPath).not.toHaveBeenCalled();
+  expect(execFile).not.toHaveBeenCalled();
+});
+
+it('reports a missing PowerShell executable without spawning on win32', () => {
+  vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+  vi.mocked(resolveCommandPath).mockReturnValue(undefined);
+  const onError = vi.fn();
+  openUrl('https://example.com', onError);
+  expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: 'Cannot find powershell.exe' }));
+  expect(execFile).not.toHaveBeenCalled();
+});
+
+it('reports PowerShell failures through onError on win32', () => {
+  vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+  vi.mocked(resolveCommandPath).mockReturnValue('/system/powershell.exe');
+  const onError = vi.fn();
+  openUrl('https://example.com', onError);
+  const callback = vi.mocked(execFile).mock.calls[0]![3] as (error: Error) => void;
+  const error = new Error('Start-Process failed');
+  callback(error);
+  expect(onError).toHaveBeenCalledWith(error);
 });

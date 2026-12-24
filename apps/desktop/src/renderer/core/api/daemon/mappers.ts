@@ -1140,6 +1140,7 @@ export function toAppCustomPluginMarketplace(
       version: entry.version,
       iconUrl: entry.icon_url,
       homepage: entry.homepage,
+      shareUrl: entry.share_url,
       sha256sum: entry.sha256sum,
       installSource: entry.install_source,
     })),
@@ -1257,8 +1258,13 @@ export function toAppEvent(wire: WireEvent): AppEvent {
       };
 
     case 'invalidated':
-      if (w.kind === 'plugins') return { type: 'pluginsChanged' };
+      if ((wire as { readonly kind?: unknown }).kind === 'plugins') {
+        return { type: 'pluginsChanged' };
+      }
       return { type: 'modelCatalogChanged', changed: [], unchanged: [], failed: [] };
+
+    case 'event.plugin.changed':
+      return { type: 'pluginsChanged' };
 
     case 'event.capability.changed':
       return {

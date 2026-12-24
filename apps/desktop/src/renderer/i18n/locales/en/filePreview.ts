@@ -8,6 +8,7 @@ export default {
   openInSystemBrowser: 'Open in system browser',
   openInPanelBrowser: 'Open in side panel browser',
   openFailed: 'Could not open the file',
+  remoteOpenFailed: 'Could not open the file. Check that the editor and Remote-SSH extension are installed',
   reveal: 'Reveal',
   download: 'Download',
   close: 'Close',

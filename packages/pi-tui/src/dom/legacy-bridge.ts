@@ -301,7 +301,8 @@ class ScrollLayoutBox implements LayoutBox {
 	}
 
 	scrollContentLines(): readonly string[] {
-		this.contentLines ??= this.context ? renderCached(this.context, this.content, this.contentWidth) : NO_LINES;
+		this.contentLines ??=
+			this.context && !this.mountedContent ? renderCached(this.context, this.content, this.contentWidth) : NO_LINES;
 		return this.contentLines;
 	}
 

@@ -249,7 +249,7 @@ vi.mock('electron', () => {
     shell: { openExternal: vi.fn() },
   };
 });
-vi.mock('../../../src/main/server/connect', () => ({ connect: mocks.connect }));
+vi.mock('../../../src/main/server/connect', () => ({ connect: mocks.connect, showWhenServerStalls: vi.fn() }));
 vi.mock('../../../src/main/browser/downloads', () => ({ installDownloadHandler: mocks.installDownloadHandler }));
 vi.mock('../../../src/main/shell/external-links', () => ({ installExternalLinkGuard: mocks.installExternalLinkGuard }));
 vi.mock('../../../src/main/app/permissions', () => ({ installPermissionHandler: mocks.installPermissionHandler }));
@@ -538,6 +538,25 @@ describe('window lifecycle telemetry', () => {
     const event = { preventDefault: vi.fn() };
     win.emit('close', event);
     expect(event.preventDefault).toHaveBeenCalledOnce();
+    expect(win.hide).toHaveBeenCalledOnce();
+  });
+
+  it('leaves full screen before hiding on close, and stays when the user opened it again meanwhile', async () => {
+    const { showMainWindow } = await import('../../../src/main/window/main-window');
+    showMainWindow();
+    const win = lastWindow() as FakeWindowHandle & { isFullScreen(): boolean; setFullScreen: ReturnType<typeof vi.fn> };
+    vi.spyOn(win, 'isFullScreen').mockReturnValue(true);
+    const event = { preventDefault: vi.fn() };
+    win.emit('close', event);
+    expect(event.preventDefault).toHaveBeenCalledOnce();
+    expect(win.setFullScreen).toHaveBeenCalledExactlyOnceWith(false);
+    expect(win.hide).not.toHaveBeenCalled();
+    win.emit('leave-full-screen');
+    expect(win.hide).toHaveBeenCalledOnce();
+
+    win.emit('close', event);
+    showMainWindow();
+    win.emit('leave-full-screen');
     expect(win.hide).toHaveBeenCalledOnce();
   });
 

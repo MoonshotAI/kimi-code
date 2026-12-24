@@ -70,6 +70,7 @@ export function attachWhiteScreenWatchdog(contents: WatchedContents, options: Wa
   let mountedInDocument = false;
   let startupStalled = false;
   let startupPaused = false;
+  let serverStarting = false;
   let disposed = false;
   let unresponsive: UnresponsiveEpisode | null = null;
   let startupTimer: Timer | null = null;
@@ -145,8 +146,18 @@ export function attachWhiteScreenWatchdog(contents: WatchedContents, options: Wa
   };
   startStartupTimer();
 
+  const endStartupWatch = (): void => {
+    if (firstDocumentLoaded) return;
+    firstDocumentLoaded = true;
+    stopStartupTimer();
+    if (startupStalled) log.info(`[white-screen] startup-stalled resolved after=${Math.round(now() - createdAt)}ms`);
+  };
+  let appDocumentLoaded = false;
   const unsubscribe = onStartupStep((entry) => {
     lastStep = entry.step;
+    if (entry.step === 'server-start') serverStarting = true;
+    if (entry.step === 'server-ready' || entry.step === 'connect-failed') serverStarting = false;
+    if (entry.step === 'server-ready' && appDocumentLoaded) endStartupWatch();
     if (entry.step === 'connect-failed' || entry.step === 'web-assets-wait') {
       stopStartupTimer();
       startupPaused = true;
@@ -175,11 +186,8 @@ export function attachWhiteScreenWatchdog(contents: WatchedContents, options: Wa
   });
   contents.on('did-finish-load', () => {
     if (contents.isDestroyed() || !options.isAppUrl(contents.getURL())) return;
-    if (!firstDocumentLoaded) {
-      firstDocumentLoaded = true;
-      stopStartupTimer();
-      if (startupStalled) log.info(`[white-screen] startup-stalled resolved after=${Math.round(now() - createdAt)}ms`);
-    }
+    appDocumentLoaded = true;
+    if (!serverStarting) endStartupWatch();
     stopMountTimer();
     if (mountedInDocument) return;
     const loadedAt = now();

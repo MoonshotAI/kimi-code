@@ -7,7 +7,8 @@ import { checkExecution, executionMarkdown } from './integrity.mjs';
 
 const unavailable = '### PR E2E · 证据不足\n\n无法核实本次运行的目录或分片计划。应跑和实跑数量未知。\n';
 
-export function prSummary({ run, catalog, results, downloaded, upstreamFailed }) {
+export function prSummary({ run, catalog: listed, results, downloaded, upstreamFailed, windowsSkipped }) {
+  const catalog = windowsSkipped && listed ? { ...listed, reports: listed.reports?.filter(report => report.platform !== 'win32') } : listed;
   if (!catalog || catalog.runId !== String(run.id) || catalog.commit !== run.sha || !catalog.cases.length) return unavailable;
   const reports = results.filter(result => !result.unreadable);
   const audit = checkExecution({ run, results: reports }, catalog);
@@ -26,6 +27,7 @@ export function prSummary({ run, catalog, results, downloaded, upstreamFailed })
     `计划 ${planned.length} 片，缺报 ${absent.length} 片，无法读取 ${unreadable} 份。`,
   ];
   if (upstreamFailed) lines.push('构建或分片作业有失败或取消，请检查对应作业及归档步骤。');
+  if (windowsSkipped) lines.push('Linux 或构建没有全部通过，Windows 没有启动，不计入上面的数量。修好后推送，或重跑失败的作业，Linux 通过后会接着跑 Windows。');
   if (run.attempt > 1) lines.push('本表只核对本次尝试，不合并其他尝试的报告，也不覆盖先前的失败。');
   if (!downloaded) lines.push('结果下载失败或不完整。');
   if (absent.length) lines.push(`缺少报告 ${absent.filter(name => /^e2e-results-[a-z0-9-]+$/.test(name)).join('、')}`);
@@ -44,6 +46,7 @@ if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
       run: { id: GITHUB_RUN_ID, attempt: Number(GITHUB_RUN_ATTEMPT), sha: E2E_COMMIT },
       catalog: readCaseCatalog(process.argv[2]), results: readResults(process.argv[3]),
       downloaded: RESULTS_DOWNLOAD === 'success', upstreamFailed: process.env.UPSTREAM_FAILED === 'true',
+      windowsSkipped: process.env.WINDOWS_RESULT === 'skipped',
     });
   } catch {
     markdown = unavailable;

@@ -28,7 +28,7 @@ kimi <subcommand> [options]
 | `--skills-dir <dir>` | | 从指定目录加载 Skills，替换自动发现的用户和项目目录。可重复传入 |
 | `--agent <name>` | | 以指定 Agent 作为 main agent 启动新会话。不能与 `--session`/`--continue` 同时使用 |
 | `--agent-file <path>` | | 从 Markdown 文件加载自定义 Agent 并为新会话选中它。不可重复传入，也不能与 `--agent`、`--session` 或 `--continue` 同时使用 |
-| `--add-dir <dir>` | | 为本次会话添加额外的工作目录。相对路径按当前工作目录解析。可重复传入 |
+| `--add-dir <dir>` | | 仅为本次会话添加额外的工作目录。目录随会话保存，恢复会话时自动加载；恢复时传入则在已保存的目录之外追加。相对路径按当前工作目录解析。可重复传入 |
 | `--worktree [name]` | `-w` | 在新建的 [Git worktree](../guides/worktrees.md) 中启动会话。省略名称时自动生成 |
 | `--worktree-base <ref>` | | 指定新工作树的起始提交、分支或标签。须与 `--worktree` 一起使用 |
 
@@ -192,7 +192,9 @@ kimi -S "$SID" -p "运行单测，如果有失败请一并修掉"
 | --- | --- |
 | `0` | 任务正常完成 |
 | `1` | 命令行参数错误、模型鉴权未就绪或执行出错 |
+| `3` | `kimi -p "/goal …"`：目标被阻塞 |
 | `4` | `-S` / `-c` 指定的会话正被另一个进程占用 |
+| `6` | `kimi -p "/goal …"`：目标暂停，或运行结束时仍未完成 |
 
 ## 子命令
 

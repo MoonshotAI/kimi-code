@@ -41,6 +41,7 @@ vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../src/renderer/client/composables')>();
   return {
     ...actual,
+    useKimiConnection: () => ({ connectEventsIfNeeded: vi.fn() }),
     usePlugins: (options?: { locale?: MaybeRefOrGetter<string> }) => {
       const locale = toValue(options?.locale) || 'en';
       if (!locale.startsWith('zh')) return fakes.current;
@@ -92,14 +93,6 @@ vi.mock('../../../src/renderer/core/lib', async (importOriginal) => {
     },
     openUpgrade: (section?: 'pricing') => fakes.openUpgrade(section),
     copyTextToClipboard: (text: string) => fakes.copyText(text),
-  };
-});
-
-vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../../src/renderer/client/client')>();
-  return {
-    ...actual,
-    connectEventsIfNeeded: vi.fn(),
   };
 });
 
@@ -663,6 +656,118 @@ describe('ExtensionsView', () => {
     await settle();
     expect(host.querySelector('.ext-load-error')).toBeNull();
     expect([...host.querySelectorAll('.ext-item__name')].map((el) => el.textContent)).toEqual(['Sprint Board']);
+  });
+
+  it('copies share links from the more-actions menu across marketplace, details, and installed rows', async () => {
+    customGroupData.push({
+      key: 'custom:acme-catalog:acme-internal',
+      id: 'acme-internal',
+      pluginId: 'acme-catalog',
+      title: 'Acme Internal',
+      rows: [
+        row('demo-board', {
+          installId: 'custom:acme-catalog:acme-internal:demo-board',
+          displayName: 'Demo Board',
+          official: false,
+          longDescription: 'Shared team board',
+          customMarketplaceId: 'acme-internal',
+          customMarketplaceTitle: 'Acme Internal',
+          customInstallSource: 'https://plugins.example.com/demo-board-1.0.0.zip',
+          shareLink: 'https://plugins.example.com/?install=demo-board',
+        }),
+      ],
+    });
+    const remoteShareLink = 'https://plugins.example.com/?install=remote-kit';
+    rowData.push(
+      row('capability-kit', {
+        catalogEntry: entry('capability-kit', 'Capability Kit', { capabilityId: 'capability-kit' }),
+        capabilityRequired: true,
+        displayName: 'Capability Kit',
+      }),
+      row('remote-kit', {
+        official: false,
+        displayName: 'Remote Kit',
+        installedPlugin: installed('remote-kit', 'custom', {
+          source: 'zip-url',
+          originalSource: 'https://plugins.example.com/remote-kit.zip',
+        }),
+        shareLink: remoteShareLink,
+      }),
+      row('local-kit', {
+        official: false,
+        displayName: 'Local Kit',
+        installedPlugin: installed('local-kit', 'custom', { originalSource: '/Users/dev/local-kit' }),
+      }),
+    );
+    await mountPanel();
+
+    const openMenu = async (id: string): Promise<HTMLElement> => {
+      const item = host.querySelector<HTMLElement>(`[data-plugin-row="${id}"]`)!.closest<HTMLElement>('.ext-item')!;
+      item.querySelector<HTMLButtonElement>('[aria-label="More actions"]')!.click();
+      await settle();
+      return item;
+    };
+
+    clickButton('Acme Internal');
+    await settle();
+    const marketItem = await openMenu('demo-board');
+    expect(
+      [...marketItem.querySelectorAll<HTMLElement>('.plugin-actions__menu .ui-menu-item')]
+        .map((item) => item.textContent?.trim()),
+    ).toEqual(['View details', 'Copy share link']);
+    expect(marketItem.querySelector('.plugin-actions__menu .ui-menu-sep')).toBeNull();
+    marketItem.querySelector<HTMLElement>('[data-testid="plugin-menu-copy-share-link"]')!.click();
+    await settle();
+    expect(fakes.copyText).toHaveBeenLastCalledWith('https://plugins.example.com/?install=demo-board');
+
+    fakes.copyText.mockClear();
+    fakes.toast.mockClear();
+    clickButton('Demo Board');
+    await settle();
+    expect(host.querySelector('[data-testid="plugin-detail-share-btn"]')).toBeNull();
+    host.querySelector<HTMLButtonElement>('.plugin-details [aria-label="More actions"]')!.click();
+    await settle();
+    expect(
+      [...host.querySelectorAll<HTMLElement>('.plugin-details .plugin-actions__menu .ui-menu-item')]
+        .map((item) => item.textContent?.trim()),
+    ).toEqual(['Copy share link']);
+    expect(host.querySelector('.plugin-details .plugin-actions__menu .ui-menu-sep')).toBeNull();
+    host.querySelector<HTMLElement>('.plugin-details [data-testid="plugin-menu-copy-share-link"]')!.click();
+    await settle();
+    expect(fakes.copyText).toHaveBeenLastCalledWith('https://plugins.example.com/?install=demo-board');
+    expect(fakes.toast).toHaveBeenLastCalledWith(
+      expect.objectContaining({ variant: 'success', title: 'Share link copied' }),
+      undefined,
+    );
+
+    host.querySelector<HTMLButtonElement>('.plugin-details__header [aria-label="Back"]')!.click();
+    await settle();
+    clickButton('Marketplace');
+    await settle();
+    clickButton('Capability Kit');
+    await settle();
+    expect(host.querySelector('.plugin-details [aria-label="More actions"]')).toBeNull();
+
+    host.querySelector<HTMLButtonElement>('.plugin-details__header [aria-label="Back"]')!.click();
+    await settle();
+    clickButton('Installed');
+    await settle();
+
+    const remoteItem = await openMenu('remote-kit');
+    const copyItem = remoteItem.querySelector<HTMLElement>('[data-testid="plugin-menu-copy-share-link"]');
+    expect(copyItem?.textContent?.trim()).toBe('Copy share link');
+    fakes.copyText.mockResolvedValueOnce(false);
+    copyItem!.click();
+    await settle();
+    expect(fakes.copyText).toHaveBeenLastCalledWith(remoteShareLink);
+    expect(fakes.toast).toHaveBeenLastCalledWith(
+      expect.objectContaining({ variant: 'danger', title: 'Failed to copy the share link' }),
+      undefined,
+    );
+
+    const localItem = await openMenu('local-kit');
+    expect(localItem.querySelector('.plugin-actions__menu')).not.toBeNull();
+    expect(localItem.querySelector('[data-testid="plugin-menu-copy-share-link"]')).toBeNull();
   });
 
   it('shows marketplace suggestions first and filters rows on Enter', async () => {
@@ -4078,6 +4183,35 @@ describe('ExtensionsView', () => {
     expect(host.querySelector('.plugin-details')).toBeNull();
     expect(host.querySelector('.ext-page-tab.is-active')?.textContent?.trim()).toBe('Installed');
     expect(host.textContent).toContain('Usage Board');
+  });
+
+  it('renders base64 data:image icons encoded from up to 256 KB local plugin icon files across installed rows and details', async () => {
+    const nearLimitDataUri = `data:image/png;base64,${Buffer.alloc(220 * 1024, 7).toString('base64')}`;
+    rowData.push(
+      row('intranet-wiki', {
+        installedPlugin: installed('intranet-wiki', 'custom', {
+          displayName: 'Intranet Wiki',
+          icon: nearLimitDataUri,
+        }),
+        displayName: 'Intranet Wiki',
+        iconUrl: nearLimitDataUri,
+      }),
+    );
+    await mountPanel();
+    clickButton('Installed');
+    await settle();
+
+    expect(
+      host.querySelector<HTMLImageElement>('.ext-item .plugin-icon__image')?.getAttribute('src'),
+    ).toBe(nearLimitDataUri);
+
+    clickButton('Intranet Wiki');
+    await settle();
+    expect(
+      host
+        .querySelector<HTMLImageElement>('.plugin-details__hero .plugin-icon__image')
+        ?.getAttribute('src'),
+    ).toBe(nearLimitDataUri);
   });
 
 });

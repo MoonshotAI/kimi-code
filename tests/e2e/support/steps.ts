@@ -67,6 +67,7 @@ function toolCheck(expectation: ToolExpectation): string {
 }
 
 export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Actions[Name]>) => string } = {
+  commentOnReply: (word, comment) => `用户在回答里选中${quote(word)}，写下评论${quote(comment)}并发送`,
   quoteReply: (word, text) => `用户在回答里选中${quote(word)}，引用并追问${quote(text)}`,
   cancelBusySend: () => `用户取消发送，检查被占用会话的输入框恢复原草稿`,
   editPastedText: (original, edited) => `用户粘贴长文本，在弹窗里将${quote(original)}改为${quote(edited)}并发送`,
@@ -129,6 +130,7 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   expectPlanReview: (text) => `检查待审阅的计划里有${quote(text)}`,
   answer: (option) => `用户回答问题，选${quote(option)}`,
   answerSeveral: (options) => `用户回答问题，选${options.map((option) => quote(option)).join('和')}`,
+  answerEach: (options) => `用户依次回答一起问的几个问题，分别选${options.map((option) => quote(option)).join('、')}`,
   answerOther: (text) => `用户回答问题，自己填${quote(text)}`,
   dismissQuestion: () => '用户关掉问题，不回答',
   setPermissionMode: (mode) => `用户把权限模式切到${quote(PERMISSION_MODE_NAMES[mode])}`,
@@ -204,7 +206,8 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   searchTreeFile: (query, path, line) => `用户在文件树里搜索${quote(query)}，点开${quote(path)}，检查内容里有${quote(line)}`,
   findInConversation: (query, matches) => `用户按 Ctrl/Cmd+F 在对话里查找${quote(query)}，按 Enter 逐个看完 ${matches.length} 处，再按 Shift+Enter 逐个往回看`,
   sendPasted: (pasted, question) => `用户把 ${pasted.split('\n').length} 行文字粘贴进输入框，接着打${quote(question)}，按 Enter 发送`,
-  newProject: (folder) => `用户新建项目，选中工作区里的文件夹${quote(folder)}`,
+  chooseDraftProject: (project) => `用户在还没发消息的新会话里把项目换成${quote(project)}`,
+  newProject: (folder, ...more) => `用户新建项目，选中工作区里的文件夹${[folder, ...more].map(quote).join('、')}`,
   newSessionIn: (project) => `用户点击项目${quote(project)}旁的加号新建会话`,
   showMoreSessions: (project) => `用户在项目${quote(project)}下点击「Show more」`,
   approveByKey: (options) => (options?.for === 'session' ? '用户按 Ctrl/Cmd+Enter 批准，本会话内不再询问' : '用户按 Enter 批准'),
@@ -214,14 +217,16 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   dropFile: (path, text) => `用户把${quote(path)}拖进输入框，再发送${quote(text)}`,
   submitPastes: (text, times) => `用户连续粘贴 ${times} 次一段 ${text.length} 字的长文本，再按 Enter 发送`,
   resendFewerPastes: (kept) => `用户按 Backspace 删到只剩 ${kept} 段粘贴的长文本，再按 Enter 发送`,
+  openSentAttachment: (name, line) => `用户点击已发出的附件${quote(name)}，检查打开的文件里有${quote(line)}`,
   openLinkedFile: (link, line) => `用户点击回复里的文件链接${quote(link)}，检查打开的文件里有${quote(line)}`,
   previewTreeFile: (path, line, switchTo) => `用户${switchTo ? `切换文件树到${quote(switchTo)}，` : ''}打开${quote(path)}，检查预览中有${quote(line)}`,
   reopenFilesPanel: (line) => `用户收起再打开右侧面板，检查预览恢复了${quote(line)}`,
   sendTreeFile: (path, text) => `用户将文件树中的${quote(path)}加入聊天并发送${quote(text)}`,
   addWorkspace: () => '用户把同一个文件夹重新加成项目',
   expectSessions: (titles) => `检查会话列表：${titles.map((title) => quote(title)).join('、')}`,
+  startCompaction: () => '用户手动压缩上下文（/compact），压缩还在进行',
   compact: (instruction) => (instruction === undefined ? '用户手动压缩上下文（/compact）' : `用户手动压缩上下文，附加要求${quote(instruction)}`),
-  resize: (size) => (size === 'narrow' ? '用户把窗口拉窄' : '用户把窗口拉回原来的大小'),
+  resize: (size) => (size === 'narrow' ? '用户把窗口拉窄' : size === 'tall' ? '用户把窗口拉高' : '用户把窗口拉回原来的大小'),
   reloadPage: () => '用户刷新页面',
   expectTranscript: (text, expectedCount) => expectedCount === 0 ? `检查整段对话里没有${quote(text)}` : `检查整段对话里有${quote(text)}`,
   expectNotice: (text) => `检查有一条提示写着${quote(text)}`,
@@ -257,8 +262,8 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   setPlanMode: (state) => (state === 'on' ? '用户打开计划模式' : '用户关掉计划模式'),
   expectModes: (modes) => (modes.length === 0 ? '检查底栏没有显示任何模式' : `检查底栏显示的模式依次是${modes.map((mode) => MODE_WORDS[mode]).join('、')}`),
   btw: (question, reply) => `用户用 /btw 问旁路问题${quote(question)}，看到旁路回答${quote(reply)}后回到主对话`,
-  startGoal: (objective) => `用户开始一个目标${quote(objective)}`,
-  controlGoal: (action) => GOAL_ACTION_STEPS[action],
+  startGoal: (objective, by) => `用户${by === 'command' ? '在输入框里用 /goal ' : ''}开始一个目标${quote(objective)}`,
+  controlGoal: (action, by) => `${GOAL_ACTION_STEPS[action]}${by === 'command' ? `，用输入框里的 /goal ${action}` : ''}`,
   expectGoal: (state) => GOAL_STATE_STEPS[state],
   runInTerminal: (command) => `用户在终端面板里运行${quote(command)}`,
   expectTerminal: (line) => `检查终端面板里有一行${quote(line)}`,
@@ -277,9 +282,19 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   importCliSession: (title) => `用户从侧栏导入并打开另一个终端的会话${quote(title)}`,
   sendWhileInUse: (text, holder) => `用户发送${quote(text)}，产品说这个会话正被另一个 ${holder} 使用，没有发出去`,
   retrySend: () => '用户在「Session in use」提示里选 Retry，消息发了出去',
+  retryStillInUse: () => '用户在「Session in use」提示里选 Retry，产品说会话仍被占用，给出「Take over」',
+  takeOver: (answer) => {
+    if (answer === undefined) return '用户点「Take over」，对方交出会话，消息发了出去';
+    if ('refusedBecause' in answer) return `用户点「Take over」，对方没有交出会话，产品说明原因${quote(answer.refusedBecause)}，消息回到输入框`;
+    if ('stopsTasks' in answer) return `用户点「Take over」，产品列出对方的后台任务${answer.stopsTasks.map(quote).join('、')}，用户确认停掉它们再接管，消息发了出去`;
+    return `用户点「Take over」，产品列出对方的后台任务${answer.keepsTasks.map(quote).join('、')}，用户取消，消息回到输入框`;
+  },
+  expectTakenOver: (owner, draft) => `检查窗口标为只读，写明被 ${owner} 接管；用户写下${quote(draft)}按回车，没有发出去，草稿还在`,
+  takeOverHere: () => '用户在只读提示里点「Take over here」，窗口恢复可写，草稿还在',
   sendWithoutProject: (text) => `用户还没有项目时发送${quote(text)}，产品先要求建项目；用户把测试工作区建成项目后，这条消息发了出去`,
   stopServer: () => '用户在终端里按 Ctrl+C 停掉独立的 kimi web 服务，保留聊天窗口',
   startServer: () => '用户在终端里用同一个端口重新启动 kimi web，原窗口自动重连',
+  steerOffline: (text, attachment) => `回合进行中断了网，用户追加${quote(text)}${attachment === undefined ? '' : `和附件${quote(attachment)}`}，提示连不上服务，消息没有发出、${attachment === undefined ? '文字' : '文字和附件'}回到输入框`,
   sendWithoutServer: (text) => `用户发送${quote(text)}，提示连不上服务，消息没有发出、文字回到输入框`,
   signIn: () => '用户登录 Kimi 账号，在产品打开的授权页里同意',
   signOut: () => '用户退出 Kimi 账号',
@@ -308,6 +323,10 @@ export const CLOCK_TITLE = (time: string): string => `本机的时间变成${quo
 export const CONFIG_TITLE = '用户编辑配置文件';
 
 export const FREE_SERVER_FOLDER_TITLE = '用户删掉占着 server/instances 登记目录位置的文件';
+
+export const IDLE_SESSIONS_RELEASED_TITLE = '等几秒，直到没有客户端还占着空闲的会话';
+
+export const SESSION_IN_USE_TITLE = '等到有客户端占着会话';
 
 export const SECOND_CLIENT_TITLE = '用户在浏览器里另开一个标签页，打开同一个会话的地址';
 

@@ -6,49 +6,60 @@ const clientState = vi.hoisted(() => ({
   activeSessionId: null as null | { value: string | null },
 }));
 
-vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
+vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
   const vue = await import('vue');
-  clientState.activeSessionId = vue.ref<string | null>(null);
   return {
-    ...actual,
-    useKimiWebClient: () => ({
-      activeSessionId: clientState.activeSessionId!,
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables')>()),
+    useConversationStatus: () => ({ status: vue.ref({}) }),
+    useModelProvider: () => ({ models: vue.ref([]), recentModelIds: vue.ref([]) }),
+    useActiveSkills: () => ({ skills: vue.ref([]), skillsLoaded: vue.ref(true) }),
+    useModelSwitching: () => ({ setThinking: vi.fn(), selectModel: vi.fn() }),
+    useQueuedPrompts: () => ({ queued: vue.ref([]) }),
+    usePromptPipeline: () => ({ uploadImage: vi.fn() }),
+    useChatGate: () => ({ chatGateVerdict: vue.ref(null) }),
+    usePromptPrediction: () => ({
+      promptPrediction: vue.ref(null),
+      acceptPromptPrediction: vi.fn(() => null),
+      handlePromptPredictionInput: vi.fn(),
+      handlePromptPredictionSubmit: vi.fn(),
+    }),
+    useSessionActivity: () => ({
       activity: vue.ref('idle'),
       working: vue.ref(false),
-      activeSessionEnvironment: vue.ref('local'),
       isStartingFirstPrompt: vue.ref(false),
       inFlight: vue.ref(false),
-      queued: vue.ref([]),
-      uploadImage: vi.fn(),
-      status: vue.ref({}),
+    }),
+    useActiveSession: () => ({ activeSessionEnvironment: vue.ref('local'), activeSessionId: clientState.activeSessionId! }),
+    useConversationViews: () => ({ goal: vue.ref(null), activationBadges: vue.ref([]) }),
+  };
+});
+vi.mock('../../../src/renderer/client/stores', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/stores')>()),
+    configStore: () => vue.reactive({ experimentalFlags: vue.ref({}) }),
+    warningsStore: () => vue.reactive({ pushWarning: vi.fn() }),
+    modeStore: () => vue.reactive({
       thinking: vue.ref('high'),
       planMode: vue.ref(false),
       planArmed: vue.ref(false),
       swarmMode: vue.ref(false),
       towerMode: vue.ref(false),
       goalMode: vue.ref(false),
-      goal: vue.ref(null),
-      activationBadges: vue.ref([]),
-      models: vue.ref([]),
-      recentModelIds: vue.ref([]),
-      skills: vue.ref([]),
-      skillsLoaded: vue.ref(true),
-      chatGateVerdict: vue.ref(null),
-      experimentalFlags: vue.ref({}),
-      promptPrediction: vue.ref(null),
-      acceptPromptPrediction: vi.fn(() => null),
-      handlePromptPredictionInput: vi.fn(),
-      handlePromptPredictionSubmit: vi.fn(),
-      notify: vi.fn(),
       toggleGoalMode: vi.fn(),
       togglePlanMode: vi.fn(),
       toggleSwarmMode: vi.fn(),
       toggleTowerMode: vi.fn(),
-      setThinking: vi.fn(),
-      setPermission: vi.fn(),
-      selectModel: vi.fn(),
     }),
+    permissionsStore: () => vue.reactive({ setPermission: vi.fn() }),
+  };
+});
+vi.mock('../../../src/renderer/client/client', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const vue = await import('vue');
+  clientState.activeSessionId = vue.ref<string | null>(null);
+  return {
+    ...actual,
   };
 });
 

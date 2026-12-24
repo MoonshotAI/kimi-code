@@ -38,21 +38,21 @@ async function freshFacade() {
   vi.resetModules();
   const { initClientApi: initFreshClientApi } = await import('../../../src/renderer/client/client/api');
   initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
-  const { startKimiClient, useKimiWebClient } = await import('../../../src/renderer/client/client/useKimiWebClient');
+  const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
   startKimiClient();
   const { dismissToastByKey, onToast, toast } = await import('../../../src/renderer/client/client/toast');
   const events: ToastEvent[] = [];
   const off = onToast((event) => events.push(event));
-  return { client: useKimiWebClient(), dismissToastByKey, events, off, toast };
+  return { hooks: await import('../../../src/renderer/client/composables'), dismissToastByKey, events, off, toast };
 }
 
 describe('exportSessionWithToast', () => {
   it('shows completion when export finishes before the running delay', async () => {
     clientApiMock.exportSession = vi.fn(async () => ({ blob: new Blob(['zip']), fileName: 's1.zip' }));
-    const { client, events, off } = await freshFacade();
+    const { hooks, events, off } = await freshFacade();
     vi.useFakeTimers();
 
-    await client.exportSessionWithToast('s1');
+    await hooks.useSessionToasts().exportSessionWithToast('s1');
     await vi.advanceTimersByTimeAsync(400);
     off();
 
@@ -63,10 +63,10 @@ describe('exportSessionWithToast', () => {
   it('replaces a visible running toast when a slow export completes', async () => {
     let resolveExport!: (value: { blob: Blob; fileName: string }) => void;
     clientApiMock.exportSession = vi.fn(() => new Promise((resolve) => { resolveExport = resolve; }));
-    const { client, events, off } = await freshFacade();
+    const { hooks, events, off } = await freshFacade();
     vi.useFakeTimers();
 
-    const pending = client.exportSessionWithToast('s1');
+    const pending = hooks.useSessionToasts().exportSessionWithToast('s1');
     await vi.advanceTimersByTimeAsync(400);
     resolveExport({ blob: new Blob(['zip']), fileName: 's1.zip' });
     await pending;
@@ -82,10 +82,10 @@ describe('exportSessionWithToast', () => {
   it('does not replace newer direct toast feedback with delayed export states', async () => {
     let resolveExport!: (value: { blob: Blob; fileName: string }) => void;
     clientApiMock.exportSession = vi.fn(() => new Promise((resolve) => { resolveExport = resolve; }));
-    const { client, events, off, toast } = await freshFacade();
+    const { hooks, events, off, toast } = await freshFacade();
     vi.useFakeTimers();
 
-    const pending = client.exportSessionWithToast('s1');
+    const pending = hooks.useSessionToasts().exportSessionWithToast('s1');
     toast({ layout: 'bar', mode: 'replace', title: 'conversation.undone' });
     await vi.advanceTimersByTimeAsync(400);
     resolveExport({ blob: new Blob(['zip']), fileName: 's1.zip' });
@@ -99,10 +99,10 @@ describe('exportSessionWithToast', () => {
   it('does not show completion after the running toast is dismissed', async () => {
     let resolveExport!: (value: { blob: Blob; fileName: string }) => void;
     clientApiMock.exportSession = vi.fn(() => new Promise((resolve) => { resolveExport = resolve; }));
-    const { client, dismissToastByKey, events, off } = await freshFacade();
+    const { hooks, dismissToastByKey, events, off } = await freshFacade();
     vi.useFakeTimers();
 
-    const pending = client.exportSessionWithToast('s1');
+    const pending = hooks.useSessionToasts().exportSessionWithToast('s1');
     await vi.advanceTimersByTimeAsync(400);
     const running = events.find((event) => event.type === 'show' && event.options?.running);
     dismissToastByKey(running!.key!);
@@ -117,10 +117,10 @@ describe('exportSessionWithToast', () => {
   it('dismisses the matching running toast when a slow export fails', async () => {
     let rejectExport!: (error: Error) => void;
     clientApiMock.exportSession = vi.fn(() => new Promise((_, reject) => { rejectExport = reject; }));
-    const { client, events, off } = await freshFacade();
+    const { hooks, events, off } = await freshFacade();
     vi.useFakeTimers();
 
-    const pending = client.exportSessionWithToast('s1');
+    const pending = hooks.useSessionToasts().exportSessionWithToast('s1');
     await vi.advanceTimersByTimeAsync(400);
     rejectExport(new Error('export failed'));
     await pending;

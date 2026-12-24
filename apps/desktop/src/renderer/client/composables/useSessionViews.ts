@@ -91,6 +91,24 @@ function createSessionViews() {
     return out;
   });
 
+  const sessions = computed<Session[]>(() => {
+    const _trackedClock = views.sessionTimeClock;
+    return sessionsStore().sessions
+      .toSorted((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
+      .map((s) => ({
+        id: s.id,
+        title: s.title,
+        time: formatTime(t, s.updatedAt),
+        busy: isSessionRowBusy(s),
+        pendingInteraction: s.pendingInteraction,
+        lastTurnReason: s.lastTurnReason,
+        updatedAt: s.updatedAt,
+        archived: s.archived,
+        workspaceId: workspacesStore().workspaceIdForSession(s),
+        cwd: s.cwd,
+      }));
+  });
+
   const sessionsForView = computed<Session[]>(() => {
     const _trackedClock = views.sessionTimeClock;
     const { workspaceIdForSession } = workspacesStore();
@@ -311,6 +329,12 @@ function createSessionViews() {
     return !!id && sessionsStore().pinnedSessionIds.includes(id);
   });
 
+  const activeSessionArchived = computed<boolean>(() => {
+    const id = sessionsStore().activeSessionId;
+    if (!id) return false;
+    return sessionsStore().sessions.find((s) => s.id === id)?.archived === true;
+  });
+
   const activeLastTurnReason = computed(() => {
     const id = sessionsStore().activeSessionId;
     return sessionsStore().sessions.find((s) => s.id === id)?.lastTurnReason ?? null;
@@ -358,6 +382,7 @@ function createSessionViews() {
   }
 
   return {
+    sessions,
     sessionsForView,
     flatSessionsAll,
     unpinnedFlatSessionsAll,
@@ -372,9 +397,9 @@ function createSessionViews() {
     attentionByWorkspace,
     activeSessionTitle,
     activeSessionPinned,
+    activeSessionArchived,
     activeLastTurnReason,
     isMainTurnActive,
-    isSessionRowBusy,
     recentSessionsForWorkspace,
   };
 }
