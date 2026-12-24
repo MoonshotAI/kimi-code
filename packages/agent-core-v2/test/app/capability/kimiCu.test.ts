@@ -5,12 +5,13 @@ import { Readable, Writable } from 'node:stream';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createAssetDownload } from '@moonshot-ai/testkit/services';
-import { deferred } from '@moonshot-ai/testkit/fixtures';
+import { deferred, programStandIn } from '@moonshot-ai/testkit/fixtures';
 import { nextTimeout } from '@moonshot-ai/testkit/vitest/timers';
 
 import type { InstallPluginInput, IPluginService } from '#/features/plugin/app/plugin';
 import type { IPluginMarketplaceService } from '#/features/plugin/app/marketplaceService';
 import type { ResolvedMarketplacePluginInstallOptions } from '#/features/plugin/app/pluginService';
+import { HostProcessService } from '#/os/backends/node-local/hostProcessService';
 import type { IHostProcess, IHostProcessService } from '#/os/interface/hostProcess';
 import type { CapabilityEntryContext } from '#/app/capability/entries/context';
 import {
@@ -399,6 +400,64 @@ describe('kimi-cu entry', () => {
         `${windowsPowerShellPath()} -NoProfile -NonInteractive -Command `,
       ),
     ).toBe(true);
+  });
+
+  describe.runIf(process.platform === 'win32' && process.arch === 'x64')('with the PowerShell of this computer', () => {
+    const DOCTOR = 'version=0.2.14\\r\\nmcp=true\\r\\nhelper=embedded\\r\\nagent=running\\r\\n';
+
+    beforeEach(() => {
+      vi.stubEnv('KIMI_CU_WINDOWS_EXE', '');
+      vi.stubEnv('KIMI_CU_WINDOWS_HOME', '');
+      vi.stubEnv('LOCALAPPDATA', path.join(root, '用户 one', 'Local'));
+      vi.stubEnv('ProgramFiles', path.join(root, 'Program Files'));
+    });
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    function windowsEntry(setupScript: string) {
+      return createKimiCuEntry(
+        makeCtx({
+          platform: 'win32',
+          arch: 'x64',
+          hostProcess: new HostProcessService(),
+          fetchImpl: createAssetDownload(new TextEncoder().encode(setupScript)).fetch,
+          detectProbeTimeoutMs: 30_000,
+        }),
+      );
+    }
+
+    it('installs the runtime with the downloaded setup script and then finds it', async () => {
+      const staged = path.join(root, 'staged');
+      await mkdir(staged);
+      await programStandIn(staged, 'kimi-cu', `if (process.argv[2] === 'doctor') process.stdout.write('${DOCTOR}');`);
+      vi.stubEnv('STAGED_RUNTIME', staged);
+      const entry = windowsEntry(`
+$ErrorActionPreference = 'Stop'
+$target = Join-Path $env:LOCALAPPDATA 'KimiCU'
+New-Item -ItemType Directory -Force -Path $target | Out-Null
+Copy-Item -Path (Join-Path $env:STAGED_RUNTIME '*') -Destination $target
+`);
+      expect((await entry.detect()).steps).toContainEqual({ id: 'runtime', state: 'missing' });
+
+      await entry.install(() => undefined);
+
+      await expect(entry.detect()).resolves.toMatchObject({
+        version: '0.2.14',
+        steps: [{ id: 'plugin', state: 'ok' }, { id: 'runtime', state: 'ok', detail: '0.2.14' }],
+      });
+    }, 120_000);
+
+    it.each([
+      ['throws', 'throw $env:SETUP_ERROR'],
+      ['exits with an error', '[Console]::Error.WriteLine($env:SETUP_ERROR); exit 5'],
+    ])('shows the readable reason when the setup script %s', async (_name, setupScript) => {
+      vi.stubEnv('SETUP_ERROR', '磁盘已满');
+
+      await expect(windowsEntry(setupScript).install(() => undefined)).rejects.toThrow(
+        /kimi-cu Windows runtime install failed: [^]*磁盘已满/,
+      );
+    }, 120_000);
   });
 
   it('installs Windows with the official setup script and shared plugin wiring', async () => {
