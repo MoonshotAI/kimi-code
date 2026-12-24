@@ -32,7 +32,7 @@ function pushJob(job, name) {
   return { name, minutes: limit === null ? null : Math.min(limit, suite) };
 }
 
-const shardLists = /^\$\{\{ fromJSON\(needs\.gate\.outputs\.self_tests == 'false' && '(\[[\d, ]+\])' \|\| '(\[[\d, ]+\])'\) \}\}$/;
+const shardLists = /^\$\{\{ fromJSON\(needs\.gate\.outputs\.cases != '' && '\[1\]' \|\| needs\.gate\.outputs\.self_tests == 'false' && '(\[[\d, ]+\])' \|\| '(\[[\d, ]+\])'\) \}\}$/;
 
 function shardsOf(job, selfTests) {
   const shard = job.strategy?.matrix.shard ?? [1];
@@ -63,9 +63,10 @@ export function reportPlan({ macos = true, selfTests = true, yaml = readFileSync
       add('linux', job, projectsOf(suite.run), shard, shards.length, pushJob(jobs[job], name));
     }
   }
+  const lists = jobs.gate.steps.find(step => step.id === 'scope').env;
   for (const os of macos ? ['windows', 'macos'] : ['windows']) {
     const suite = jobs[os].steps.find(step => step.id === 'suite');
-    for (const row of jobs[os].strategy.matrix.include) {
+    for (const row of JSON.parse(lists[`${os.toUpperCase()}_JOBS`])) {
       const command = suite.run.replace(/\$\{\{\s*matrix\.(\w+)\s*\}\}/g, (_, key) => row[key] ?? '');
       add(os === 'windows' ? 'win32' : 'darwin', `${os}-${row.surface}`, projectsOf(command), row.shard, row.shards);
     }

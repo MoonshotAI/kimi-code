@@ -20,9 +20,8 @@ export function parseSlashInput(input: string): ParsedSlashInput | null {
   if (!input.startsWith('/')) return null;
   const trimmed = input.slice(1).trim();
   if (trimmed.length === 0) return null;
-  const spaceIdx = trimmed.indexOf(' ');
-  const name = spaceIdx === -1 ? trimmed : trimmed.slice(0, spaceIdx);
-  const args = spaceIdx === -1 ? '' : trimmed.slice(spaceIdx + 1).trim();
+  const name = trimmed.split(/\s/, 1)[0]!;
+  const args = trimmed.slice(name.length).trim();
   if (name.includes('/')) return null;
   return { name, args };
 }
