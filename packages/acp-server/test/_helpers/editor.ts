@@ -1,4 +1,4 @@
-import type { SessionNotification } from '@agentclientprotocol/sdk';
+import type { McpServer, SessionNotification } from '@agentclientprotocol/sdk';
 import { mergeKimiConfig, writeKimiConfig } from '@moonshot-ai/testkit/fixtures';
 import { fakeModelConfig } from '@moonshot-ai/testkit/model';
 import type { HomeFixtures, ModelFixtures } from '@moonshot-ai/testkit/vitest';
@@ -23,7 +23,7 @@ export interface EditorOptions {
 
 export interface Editor {
   readonly client: TestClient;
-  openSession(): Promise<EditorSession>;
+  openSession(options?: { readonly mcpServers?: readonly McpServer[] }): Promise<EditorSession>;
 }
 
 export interface EditorFixtures {
@@ -45,8 +45,8 @@ export function editorFixtures() {
         await client.send('initialize', { protocolVersion: 1, clientCapabilities: capabilities });
         return {
           client,
-          openSession: async () => {
-            const { sessionId } = (await client.send('session/new', { cwd: testHome.workspace, mcpServers: [] })) as {
+          openSession: async ({ mcpServers = [] } = {}) => {
+            const { sessionId } = (await client.send('session/new', { cwd: testHome.workspace, mcpServers })) as {
               sessionId: string;
             };
             return editorSession(client, sessionId);

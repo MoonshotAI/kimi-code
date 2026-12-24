@@ -1,5 +1,4 @@
-import { existsSync } from 'node:fs';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import path from 'node:path';
 
 export interface LaunchCommand {
@@ -66,14 +65,6 @@ export type OpenInAppId =
   | 'iterm'
   | 'terminal';
 
-export const OPEN_IN_APP_IDS: readonly OpenInAppId[] = [
-  'finder',
-  'cursor',
-  'vscode',
-  'iterm',
-  'terminal',
-];
-
 export interface OpenInAppOptions {
   readonly line?: number;
   readonly isDirectory?: boolean;
@@ -96,51 +87,6 @@ export function openInAppCommandFor(
       return openInMacApp('iTerm', absolutePath, platform);
     case 'terminal':
       return openInMacApp('Terminal', absolutePath, platform);
-  }
-}
-
-export function getAvailableOpenInApps(
-  platform: NodeJS.Platform = process.platform,
-): readonly OpenInAppId[] {
-  return OPEN_IN_APP_IDS.filter((appId) => isOpenInAppAvailable(appId, platform));
-}
-
-function isOpenInAppAvailable(
-  appId: OpenInAppId,
-  platform: NodeJS.Platform,
-): boolean {
-  switch (appId) {
-    case 'finder':
-    case 'terminal':
-      return platform === 'darwin';
-    case 'iterm':
-      if (platform !== 'darwin') return false;
-      return (
-        existsSync('/Applications/iTerm.app') ||
-        existsSync(`${process.env['HOME'] ?? ''}/Applications/iTerm.app`)
-      );
-    case 'vscode':
-      return commandExists('code', platform);
-    case 'cursor':
-      return commandExists('cursor', platform);
-  }
-}
-
-function commandExists(command: string, platform: NodeJS.Platform): boolean {
-  try {
-    if (platform === 'win32') {
-      const result = spawnSync('cmd', ['/c', 'where', command], {
-        stdio: 'ignore',
-      });
-      return result.status === 0;
-    }
-    const result = spawnSync('command', ['-v', command], {
-      stdio: 'ignore',
-      shell: true,
-    });
-    return result.status === 0;
-  } catch {
-    return false;
   }
 }
 
