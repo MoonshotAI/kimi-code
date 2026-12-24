@@ -965,7 +965,7 @@ describe("TuiDomScreen search", () => {
 		tui.stop();
 	});
 
-	it("keeps the search in the overlay stack, which gives it the focus back from an overlay shown over it", async () => {
+	it("keeps the search in the overlay stack, and shows no other overlay over it", async () => {
 		const mounted = new Mounted();
 		mounted.box.append(new TextBlock("alpha needle"));
 		const tui = new TestTui(80, 8);
@@ -978,11 +978,10 @@ describe("TuiDomScreen search", () => {
 		assert.ok(tui.host.hasOverlayEntries);
 		assert.deepStrictEqual(tui.screen()[1], `${" ".repeat(47)}┌${"─".repeat(30)}┐`);
 
-		const prompt = new Lines("prompt");
-		const handle = tui.host.showOverlay(prompt, { anchor: "bottom-left" });
-		await tui.flush();
-		assert.strictEqual(tui.host.getFocusedComponent(), prompt);
-		handle.hide();
+		assert.throws(
+			() => tui.host.showOverlay(new Lines("prompt"), { anchor: "bottom-left" }),
+			/TuiDomScreen draws no overlays/,
+		);
 		assert.strictEqual(tui.host.getFocusedComponent(), search);
 		tui.terminal.sendInput("needle");
 		await tui.flush();
