@@ -130,6 +130,11 @@ export interface ResolvedProjectFileContent {
   readonly source: 'file' | 'text' | 'output';
 }
 
+export interface ProjectDeleteParticipant {
+  readonly prepare?: (projectId: string) => Promise<void>;
+  readonly finish?: (projectId: string) => Promise<void>;
+}
+
 export interface IProjectStoreService {
   readonly _serviceBrand: undefined;
 
@@ -143,6 +148,8 @@ export interface IProjectStoreService {
   create(input: CreateProjectInput): Promise<KimiProjectMeta>;
   update(projectId: string, patch: UpdateProjectInput): Promise<KimiProjectMeta>;
   delete(projectId: string): Promise<void>;
+  registerDeleteParticipant(participant: ProjectDeleteParticipant): IDisposable;
+  wasDeleted(projectId: string): Promise<boolean>;
 
   readInstructions(projectId: string): Promise<string>;
   writeInstructions(projectId: string, content: string): Promise<void>;

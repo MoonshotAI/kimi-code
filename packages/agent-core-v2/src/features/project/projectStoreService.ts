@@ -40,6 +40,7 @@ import {
   type AddUploadedProjectFileInput,
   type AddWorkspaceProjectFileInput,
   type CreateProjectInput,
+  type ProjectDeleteParticipant,
   type ResolvedProjectFileContent,
   type UpdateProjectFileInput,
   type UpdateProjectInput,
@@ -104,6 +105,7 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
   private readonly projectLocks = new Map<string, Promise<unknown>>();
   private readonly watchers = new Map<string, ProjectWatcherState>();
   private readonly threadsReader: ProjectThreadsReader;
+  private readonly deleteParticipants = new Set<ProjectDeleteParticipant>();
 
   constructor(
     @IBootstrapService bootstrap: IBootstrapService,
@@ -277,6 +279,9 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
 
   async delete(projectId: string): Promise<void> {
     assertValidProjectId(projectId);
+    await this.requireMeta(projectId);
+    const participants = [...this.deleteParticipants];
+    await Promise.all(participants.map(async (participant) => participant.prepare?.(projectId)));
     await this.withProjectLock(projectId, async () => {
       await this.requireMeta(projectId);
       const paths = this.pathsOf(projectId);
@@ -289,8 +294,19 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
       }
       await rm(paths.rootDir, { recursive: true, force: true });
       await rm(paths.approvalsDir, { recursive: true, force: true });
-      this.emitChange(projectId, ['deleted']);
     });
+    await Promise.all(participants.map(async (participant) => participant.finish?.(projectId)));
+    this.emitChange(projectId, ['deleted']);
+  }
+
+  registerDeleteParticipant(participant: ProjectDeleteParticipant): IDisposable {
+    this.deleteParticipants.add(participant);
+    return toDisposable(() => this.deleteParticipants.delete(participant));
+  }
+
+  async wasDeleted(projectId: string): Promise<boolean> {
+    if (!PROJECT_ID_PATTERN.test(projectId)) return false;
+    return stat(this.pathsOf(projectId).rootDir).then(() => false, isEnoent);
   }
 
   async readInstructions(projectId: string): Promise<string> {
