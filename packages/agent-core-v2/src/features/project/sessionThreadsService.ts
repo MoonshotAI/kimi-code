@@ -113,6 +113,7 @@ const DISK_RETRY_MS = 60_000;
 const USAGE_FLUSH_MS = 5_000;
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
+const NO_PROJECT_MESSAGE = 'Threads work only in the chat of a project, and this session does not belong to one.';
 const NO_DISK_MESSAGE =
   'This thread has no folder to work in yet: there is not enough disk space for its worktree.';
 const INTERRUPTED_REMINDER =
@@ -260,7 +261,12 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       if (event.projectId !== this.sessionProject.projectId || !event.areas.includes('meta')) return;
       void this.refreshProject();
     }));
-    this._register(this.sessionProject.onDidChangeProjectBinding(() => void this.refreshProject()));
+    this._register(this.sessionProject.onDidChangeProjectBinding((projectId) => {
+      if (projectId === undefined) {
+        for (const threadId of this.threadsById.keys()) this.openGate(threadId);
+      }
+      void this.refreshProject();
+    }));
     this._register(this.worktrees.onDidChange((event) => {
       if (event.projectId !== this.sessionProject.projectId) return;
       this.retryDiskWaits();
@@ -827,15 +833,23 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   private async whenOpen(): Promise<void> {
     await this.ready;
     await this.opening;
-    if (this.open || this.closing || this.disposed) return;
+    if (this.closing || this.disposed) return;
+    if (this.sessionProject.projectId === undefined) {
+      throw new Error2(ErrorCodes.REQUEST_INVALID, NO_PROJECT_MESSAGE);
+    }
+    if (this.open) return;
     this.sessionLocks.hold(this.sessionCtx.sessionId);
     await this.refreshProject();
+    if (this.project === undefined) throw new Error2(ErrorCodes.REQUEST_INVALID, NO_PROJECT_MESSAGE);
     this.open = true;
   }
 
   private async refreshProject(): Promise<void> {
     const projectId = this.sessionProject.projectId;
-    if (projectId === undefined) return;
+    if (projectId === undefined) {
+      this.project = undefined;
+      return;
+    }
     this.project = await this.projectStore.get(projectId).catch(() => this.project);
     if (!this.open || this.disposed) return;
     for (const threadId of this.threadsById.keys()) this.armUsageLimit(threadId);
@@ -852,7 +866,16 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     }
     if (this.isProjectAgent(agentId)) this.followQueueOrder(agentId, handle);
     if (agentId === MAIN_AGENT_ID) return;
-    if (this.sessionProject.projectId === undefined || !this.threadsById.has(agentId)) return;
+    if (!this.threadsById.has(agentId)) return;
+    handle.accessor.get(IAgentLoopService).addLoopHook({
+      id: 'project-thread-needs-project',
+      point: 'turn.starting',
+      hook: () =>
+        this.sessionProject.projectId === undefined
+          ? { type: 'blocked', cause: { by: 'project', reason: 'no_project', message: NO_PROJECT_MESSAGE } }
+          : undefined,
+    });
+    if (this.sessionProject.projectId === undefined) return;
     this.closing = false;
     const runtime = this.runtimeOf(agentId);
     if (runtime.phase === 'running') runtime.phase = 'idle';

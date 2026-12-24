@@ -134,14 +134,12 @@ test('D2: a deleted ordinary session stays deleted', async ({ open }) => {
   }
 });
 
-test.fails('D3: a thread made in an ordinary session starts', async ({ open }) => {
+test('D3: a thread cannot be made in an ordinary session', async ({ open }) => {
   const engine = await open();
   const session = await ordinarySession(engine);
   const threads = session.accessor.get(ISessionThreadsService);
-  engine.lane('Alpha').unscripted({ reply: say('Done.') });
-  const { id } = await threads.create({ title: 'Alpha', brief: 'Do Alpha.' });
-  await new Promise((r) => setTimeout(r, 1000));
-  expect(threads.getSync(id)?.status).toBe('idle');
+  await expect(threads.create({ title: 'Alpha', brief: 'Do Alpha.' })).rejects.toMatchObject({ code: 'request.invalid' });
+  expect(await threads.list()).toEqual([]);
 });
 
 test.fails('E: a taken back folder that contains the main folder is closed to the shell', async ({ open, model }) => {
