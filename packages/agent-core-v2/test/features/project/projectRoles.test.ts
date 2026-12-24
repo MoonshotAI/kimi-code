@@ -162,6 +162,78 @@ describe('project roles', () => {
     expect(await readFile(join(rolesDir, 'code-reviewer.md'), 'utf8')).toContain('subagents:\n  - explore');
   });
 
+  describe('models', () => {
+    const file = (id = 'writer') => join(rolesDir, `${id}.md`);
+    const stored = async (id = 'writer') => (await readFile(file(id), 'utf8')).split('---')[1]!;
+
+    it('reads the one model of an earlier version as an entry with a fixed level, and writes a list from then on', async () => {
+      await writeFile(file(), '---\nname: Writer\nmodel: kimi-k2.5\nthinking: high\n---\n\nWrite.\n');
+      expect(await store.readRole(projectId, 'writer')).toMatchObject({
+        models: [{ model: 'kimi-k2.5', from: 'high', to: 'high' }],
+        model: 'kimi-k2.5',
+        thinking: 'high',
+      });
+      const { changes } = await store.writeRole(projectId, 'writer', { name: 'Author' });
+      expect(changes).toEqual([{ field: 'name', before: 'Writer', after: 'Author' }]);
+      expect(await stored()).toContain('models:\n  - model: kimi-k2.5\n    from: high\n    to: high');
+      expect(await stored()).not.toMatch(/^(model|thinking):/m);
+    });
+
+    it('keeps the order and the ranges, and repeats the first entry in the short fields', async () => {
+      const models = [{ model: 'a', from: 'low', to: 'high' }, { model: 'b' }, { model: 'c', from: 'max', to: 'max' }];
+      const { role, changes } = await store.writeRole(projectId, 'writer', { models });
+      expect(role).toMatchObject({ models, model: 'a', thinking: 'high' });
+      expect(changes).toEqual([{ field: 'models', after: 'a · low–high\nb\nc · max' }]);
+      const short = await store.writeRole(projectId, 'writer', { model: 'd', thinking: 'low' });
+      expect(short.role.models).toEqual([{ model: 'd', from: 'low', to: 'low' }]);
+      expect((await store.writeRole(projectId, 'writer', { thinking: 'max' })).role.models).toEqual([
+        { model: 'd', from: 'max', to: 'max' },
+      ]);
+      const none = await store.writeRole(projectId, 'writer', { models: [] });
+      expect(none.role.models).toEqual([]);
+      expect(none.role).not.toHaveProperty('thinking');
+    });
+
+    it('keeps a level without a model, for the model of the project', async () => {
+      await writeFile(file(), '---\nname: Writer\nthinking: high\n---\n\nWrite.\n');
+      expect(await store.readRole(projectId, 'writer')).toMatchObject({ models: [], thinking: 'high' });
+      expect((await store.writeRole(projectId, 'writer', { icon: 'mail' })).role).toMatchObject({ models: [], thinking: 'high' });
+    });
+
+    it('reads what a hand-written list says and leaves out the rest', async () => {
+      await writeFile(file(), '---\nmodels: [a, {model: b, to: high}, {from: low}, 7, a]\n---\nWrite.');
+      expect((await store.readRole(projectId, 'writer'))?.models).toEqual([{ model: 'a' }, { model: 'b', to: 'high' }]);
+      await expect(store.writeRole(projectId, 'writer', { models: [{ model: ' ' }] })).rejects.toMatchObject({
+        code: ErrorCodes.REQUEST_INVALID,
+      });
+    });
+  });
+
+  describe('access', () => {
+    it('keeps the choice, tells what changed, and allows everything again with null', async () => {
+      const access = { off: ['edit', 'commands'], servers: { linear: 'all', 'my server': ['b', 'a'], old: 'none' }, newServers: false } as const;
+      expect(await store.readRole(projectId, 'writer')).not.toHaveProperty('access');
+      const { role, changes } = await store.writeRole(projectId, 'writer', { access });
+      expect(role.access).toEqual(access);
+      expect(changes).toEqual([
+        { field: 'tools', after: 'off: edit, commands\nlinear: all\nmy server: b, a\nold: none\nnew servers: none' },
+      ]);
+      expect((await store.writeRole(projectId, 'writer', { name: 'Author' })).role.access).toEqual(access);
+      expect((await store.writeRole(projectId, 'writer', { access: null })).role).not.toHaveProperty('access');
+      const everything = { off: [], servers: {}, newServers: true };
+      expect((await store.writeRole(projectId, 'writer', { access: everything })).role).not.toHaveProperty('access');
+    });
+
+    it.each([
+      ['access: yes please', { off: ['read', 'edit', 'commands', 'browser', 'web', 'helpers'], servers: {}, newServers: false }],
+      ['access: {off: web}', { off: ['read', 'edit', 'commands', 'browser', 'web', 'helpers'], servers: {}, newServers: false }],
+      ['access: {off: [web, wings], servers: {a: some, b: [x, 3]}}', { off: ['web'], servers: { a: 'none', b: ['x'] }, newServers: false }],
+    ])('allows nothing that it cannot read: %s', async (yaml, expected) => {
+      await writeFile(join(rolesDir, 'writer.md'), `---\n${yaml}\n---\nWrite.`);
+      expect((await store.readRole(projectId, 'writer'))?.access).toEqual(expected);
+    });
+  });
+
   it('skips a broken role file instead of failing the list', async () => {
     await writeFile(join(rolesDir, 'broken.md'), '---\nname: [\n---\ntext');
     expect(await store.listRoles(projectId)).toHaveLength(4);

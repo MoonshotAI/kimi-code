@@ -128,7 +128,7 @@ afterEach(() => {
 describe('thread view', () => {
   it('goes back, expands, and says where the thread works', () => {
     const { host, events } = view(threadOf('tests'));
-    expect(words(host.querySelector('.thread-view-place'))).toBe('kimi/1224-a7f3');
+    expect(words(host.querySelector('.thread-view-place'))).toBe('agent/1224-a7f3');
     byLabel(host, 'Back to threads').click();
     byLabel(host, 'Move to the left').click();
     expect(events).toEqual([['back'], ['expand']]);
@@ -205,7 +205,7 @@ describe('thread view', () => {
 
   it('says that the folder was deleted, that a thread waits, and who stopped it', () => {
     const workspace = { ...threadOf('tests').workspace, link: 'missing' } as AppProjectThread['workspace'];
-    expect(words(view(threadOf('tests', { workspace })).host.querySelector('.thread-notice'))).toContain('Commits are safe on kimi/1224-a7f3.');
+    expect(words(view(threadOf('tests', { workspace })).host.querySelector('.thread-notice'))).toContain('Commits are safe on agent/1224-a7f3.');
     expect(words(view(threadOf('tests', { status: 'queued', waitReason: { kind: 'disk' } })).host.querySelector('.thread-notice'))).toContain('Needs disk space');
     expect(words(view(threadOf('tests', { status: 'stopped', browser: undefined, lastTurn: { outcome: 'stopped', by: 'user', at: '' } })).host.querySelector('.thread-view-line'))).toBe('You stopped this thread');
   });
