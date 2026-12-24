@@ -57,11 +57,13 @@ function buildValidationEnvelope(
   };
 }
 
-export function validateBody<T>(schema: z.ZodType<T>): PreHandlerHook {
+export function validateBody<T>(schema: z.ZodType<T>, rawErrorStatus = false): PreHandlerHook {
   return (req, reply, done) => {
     const result = schema.safeParse(req.body);
     if (!result.success) {
-      reply.send(buildValidationEnvelope(zodIssuesToDetails(result.error), req.id));
+      const envelope = buildValidationEnvelope(zodIssuesToDetails(result.error), req.id);
+      if (rawErrorStatus) sendRawError(reply, envelope);
+      else reply.send(envelope);
       return;
     }
     req.body = result.data;

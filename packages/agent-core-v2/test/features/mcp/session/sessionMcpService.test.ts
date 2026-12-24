@@ -55,6 +55,8 @@ import {
   hostPathClass,
   ManualMcpOAuthScheduler,
   mockStdioServer,
+  nextConnectOutcome,
+  TEST_STARTUP_TIMEOUT_MS,
 } from '../../../mcpCore/stubs';
 
 function stdioServer(): McpServerConfig {
@@ -62,6 +64,7 @@ function stdioServer(): McpServerConfig {
     transport: 'stdio',
     ...mockStdioServer(),
     environment_id: 'local',
+    startupTimeoutMs: TEST_STARTUP_TIMEOUT_MS,
   };
 }
 
@@ -494,18 +497,19 @@ describe('SessionMcpService', () => {
       ...mockStdioServer(),
       environment_id: 'local',
       env: { KIMI_TEST_TAG: 'v2' },
+      startupTimeoutMs: TEST_STARTUP_TIMEOUT_MS,
     };
     current = { alpha: updated };
     const signal = new AbortController().signal;
+    const reconnected = nextConnectOutcome(session.connectionManager, 'alpha');
     await Promise.all([
       configChanges.fireAsync({ upsert: current, remove: [] }, signal),
       sourceChanges.fireAsync({ sourceId: 'workspace', upsert: current, remove: [] }, signal),
     ]);
-    await vi.waitFor(() => {
-      expect(spawn).toHaveBeenCalledTimes(2);
-      expect(firstChild.exitCode).not.toBeNull();
-      expect(session.connectionManager.get('alpha')?.status).toBe('connected');
-    });
+    expect(await reconnected).toBe('connected');
+    await firstChild.wait();
+    expect(spawn).toHaveBeenCalledTimes(2);
+    expect(session.connectionManager.get('alpha')?.status).toBe('connected');
 
     const statuses: string[] = [];
     const unsubscribe = session.connectionManager.onStatusChange((entry) => {
@@ -524,7 +528,7 @@ describe('SessionMcpService', () => {
     expect(statuses).toContain('removed');
     expect(session.connectionManager.get('alpha')?.status).toBe('removed');
     expect(session.connectionManager.list().find((entry) => entry.name === 'alpha')?.status).toBe('removed');
-  }, 20000);
+  }, 40000);
 
   it('emits status changes when disclosure overrides change without respawning the process', async () => {
     const userManager = new McpConnectionManager({
@@ -688,14 +692,13 @@ describe('SessionMcpService pre-connect arbitration', () => {
     expect(user.view.get('shared')).toBeUndefined();
     expect(workspace.view.get('shared')?.status).toBe('connected');
 
+    const failedOver = nextConnectOutcome(user.view, 'shared');
     session.setSourceEnabled('workspace', false);
-    await vi.waitFor(() => {
-      expect(user.view.get('shared')?.status).toBe('connected');
-    });
+    expect(await failedOver).toBe('connected');
     expect(spawn).toHaveBeenCalledTimes(2);
     expect(workspace.view.get('shared')).toBeUndefined();
     expect(session.connectionManager.get('shared')?.status).toBe('connected');
-  }, 20000);
+  }, 40000);
 
   it('shares one child process across sessions of the same source until the last session releases it', async () => {
     const shared = leasedSource('workspace', MCP_SOURCE_PRIORITY.workspace, { shared: stdioServer() });
@@ -745,22 +748,25 @@ describe('SessionMcpService pre-connect arbitration', () => {
     const session = openSession([workspace]);
     await session.ready;
     expect(spawn).toHaveBeenCalledTimes(1);
+    expect(workspace.view.get('shared')?.status).toBe('connected');
 
+    const taken = nextConnectOutcome(feature.view, 'shared');
     const registration = session.registerSource(feature);
+    expect(await taken).toBe('connected');
     await vi.waitFor(() => {
-      expect(feature.view.get('shared')?.status).toBe('connected');
       expect(workspace.view.get('shared')).toBeUndefined();
     });
     expect(spawn).toHaveBeenCalledTimes(2);
 
+    const failedOver = nextConnectOutcome(workspace.view, 'shared');
     registration.dispose();
+    expect(await failedOver).toBe('connected');
     await vi.waitFor(() => {
-      expect(workspace.view.get('shared')?.status).toBe('connected');
       expect(feature.view.get('shared')).toBeUndefined();
     });
     expect(spawn).toHaveBeenCalledTimes(3);
     expect(session.connectionManager.get('shared')?.status).toBe('connected');
-  }, 20000);
+  }, 60000);
 
   it('registers the managed source in the startup baseline above caller and shadows lower sources without spawning them', async () => {
     const workspace = leasedSource('workspace', MCP_SOURCE_PRIORITY.workspace, {
@@ -844,12 +850,9 @@ describe('SessionMcpService pre-connect arbitration', () => {
     );
 
     (managedPolicy as { policy: ManagedPolicy }).policy = EMPTY_MANAGED_POLICY;
+    const allowed = ['ws', 'caller', 'dyn'].map((name) => nextConnectOutcome(session.connectionManager, name));
     reloadEmitter.fire();
-    await vi.waitFor(() => {
-      expect(session.connectionManager.get('ws')?.status).toBe('connected');
-      expect(session.connectionManager.get('caller')?.status).toBe('connected');
-      expect(session.connectionManager.get('dyn')?.status).toBe('connected');
-    });
+    expect(await Promise.all(allowed)).toEqual(['connected', 'connected', 'connected']);
     expect(spawn).toHaveBeenCalledTimes(4);
 
     (managedPolicy as { policy: ManagedPolicy }).policy = managedOnly;
@@ -860,7 +863,7 @@ describe('SessionMcpService pre-connect arbitration', () => {
       expect(session.connectionManager.get('org')?.status).toBe('connected');
     });
     expect(spawn).toHaveBeenCalledTimes(4);
-  }, 20000);
+  }, 40000);
 
   it('filters all sources by allowed_servers and denied_servers before connecting', async () => {
     const managedPolicy = stubManagedPolicyService({

@@ -7,6 +7,8 @@ import {
   NETWORK_GUARD_PRELOAD,
   networkGuardEnv,
   readNetworkViolations,
+  STALL_PRELOAD,
+  stallWatchEnv,
   TIMEOUTS,
   until,
   type FetchStub,
@@ -88,13 +90,13 @@ export class TerminalProcess {
     if (!existsSync(options.command.entry)) throw new Error(`${options.label} cannot start: ${options.command.entry} does not exist`);
     const { spawn } = await loadNodePty();
     const networkLog = join(options.logDir, `network-${randomUUID()}.log`);
-    const imports = [...(options.command.imports ?? []), NETWORK_GUARD_PRELOAD.href].flatMap((specifier) => ['--import', specifier]);
+    const imports = [...(options.command.imports ?? []), NETWORK_GUARD_PRELOAD.href, STALL_PRELOAD.href].flatMap((specifier) => ['--import', specifier]);
     const pty = spawn(process.execPath, [...imports, options.command.entry, ...options.args], {
       name: 'xterm-256color',
       cols: options.columns,
       rows: options.rows,
       cwd: options.cwd,
-      env: { ...options.env, ...options.command.env, ...networkGuardEnv(networkLog, options.fetchStubs) },
+      env: { ...options.env, ...options.command.env, ...networkGuardEnv(networkLog, options.fetchStubs), ...stallWatchEnv(options.logDir, 'server') },
     });
     return new TerminalProcess(pty, options.label, networkLog, new VirtualTerminal(options.columns, options.rows));
   }
