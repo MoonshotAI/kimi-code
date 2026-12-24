@@ -9,7 +9,16 @@ import {
   type PluginSessionCardTone,
   type UiPluginSessionCardEntry,
 } from '../../client/plugins';
+import type { SessionInfoCardMenu } from '../../core/lib/sessionInfoLayout';
 import PluginQuickActionsMenu from './PluginQuickActionsMenu.vue';
+
+const props = withDefaults(defineProps<{
+  onlyKeys?: readonly string[];
+  layoutMenu?: SessionInfoCardMenu;
+}>(), {
+  onlyKeys: undefined,
+  layoutMenu: undefined,
+});
 
 const STORAGE_PREFIX = 'kimi.pluginCardExpanded:';
 const DEFAULT_FRAME_HEIGHT = 44;
@@ -52,7 +61,11 @@ async function onApproveCardPlugin(pluginId: string): Promise<void> {
   }
 }
 
-const visibleCards = computed<UiPluginSessionCardEntry[]>(() => sessionCards.value);
+const visibleCards = computed<UiPluginSessionCardEntry[]>(() =>
+  props.onlyKeys === undefined
+    ? sessionCards.value
+    : sessionCards.value.filter((card) => props.onlyKeys!.includes(card.key)),
+);
 
 function readPersistedExpanded(key: string): boolean | undefined {
   if (typeof localStorage === 'undefined') return undefined;
@@ -78,7 +91,7 @@ function isCardExpanded(card: UiPluginSessionCardEntry): boolean {
   if (persisted !== undefined) return persisted;
   if (card.collapsed === true || card.data?.defaultExpanded === false) return false;
   if (card.collapsed === false || card.data?.defaultExpanded === true) return true;
-  return visibleCards.value.length === 1;
+  return sessionCards.value.length === 1;
 }
 
 function toggleCard(card: UiPluginSessionCardEntry): void {
@@ -366,6 +379,7 @@ function rowToneClass(tone: 'neutral' | 'warning' | 'danger' | 'success' | undef
     </section>
     <PluginQuickActionsMenu
       ref="pluginQuickMenuRef"
+      :session-info-card-menu="layoutMenu"
       @open-settings="emit('openSettings', $event)"
       @manage-all="emit('manageAllPlugins')"
     />

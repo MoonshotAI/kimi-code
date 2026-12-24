@@ -74,6 +74,7 @@ export * from './secondaryModel';
 export * from './serverAuth';
 export * from './sessionDisplayStatus';
 export * from './sessionEmoji';
+export * from './sessionInfoLayout';
 export * from './sessionRecency';
 export * from './sessionWorktree';
 export * from './sessionRoute';

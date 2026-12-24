@@ -181,6 +181,13 @@ async function mountPanel(
   return el;
 }
 
+function renderedItemKeys(el: HTMLElement): string[] {
+  return [...el.querySelectorAll<HTMLElement>('[data-si-item-key]')]
+    .map(node => ({ key: node.dataset['siItemKey'] ?? '', order: Number.parseInt(node.style.order || '0', 10) }))
+    .toSorted((a, b) => a.order - b.order)
+    .map(item => item.key);
+}
+
 function popover(): HTMLElement | null {
   return document.querySelector<HTMLElement>('[data-session-info-popover]');
 }
@@ -553,7 +560,7 @@ describe('SessionInfoPanel', () => {
     });
     await nextTick();
 
-    expect(el.querySelector('.si-folders + .sit')).not.toBeNull();
+    expect(renderedItemKeys(el)).toEqual(['folders', 'opened-tabs', 'available-tabs']);
     el.querySelector<HTMLButtonElement>('.sit-opened')!.click();
     el.querySelector<HTMLButtonElement>('.sit-available')!.click();
     el.querySelector<HTMLButtonElement>('.sit-more')!.click();
@@ -924,12 +931,12 @@ describe('SessionInfoPanel', () => {
     await nextTick();
 
     expect(el.querySelector('.si-context')).toBeNull();
-    expect(el.querySelector('.si-folders + .sit')).not.toBeNull();
+    expect(renderedItemKeys(el)).toEqual(['folders', 'available-tabs']);
     expect(store.observeContext).not.toHaveBeenCalled();
 
     useContextInspector().setContextInspectorEnabled(true);
     await nextTick();
-    expect(el.querySelector('.si-folders + .si-context + .sit')).not.toBeNull();
+    expect(renderedItemKeys(el)).toEqual(['folders', 'context', 'available-tabs']);
     expect(store.observeContext).toHaveBeenCalledWith('s1');
 
     useContextInspector().setContextInspectorEnabled(false);

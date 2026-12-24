@@ -77,6 +77,7 @@ export const STORAGE_KEYS = {
   soundOnComplete: 'kimi-web.sound-on-complete',
   sessionInfoPanel: 'kimi-web.session-info-panel',
   sessionInfoBesidePanel: 'kimi-web.session-info-beside-panel',
+  sessionInfoLayout: 'kimi-web.session-info-layout',
   contextInspector: 'kimi-web.context-inspector',
   browserTabTitle: 'kimi-web.browser-tab-title',
   worktreeSourceByWorkspace: 'kimi-web.worktree-source-by-workspace',

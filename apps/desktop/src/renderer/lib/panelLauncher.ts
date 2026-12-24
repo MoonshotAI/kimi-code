@@ -44,6 +44,15 @@ export interface PanelLauncherItem {
   disabled: boolean;
 }
 
+export function sessionInfoAvailableItems(
+  available: readonly PanelLauncherItem[],
+  browserOnly: boolean,
+): PanelLauncherItem[] {
+  return available.filter((item) =>
+    browserOnly ? item.type === 'browser' : item.type !== 'diff' && item.type !== 'inspector',
+  );
+}
+
 export function panelLauncherItems(
   canOpen: Record<Exclude<PanelLauncherType, 'inspector'>, boolean>,
   t: Translator,

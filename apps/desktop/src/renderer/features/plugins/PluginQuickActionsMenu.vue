@@ -2,6 +2,8 @@
 import { computed, nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon, Menu, MenuItem } from '../../ui';
+import type { IconName } from '../../ui/icons/icons';
+import type { SessionInfoCardMenu } from '../../core/lib/sessionInfoLayout';
 import {
   openAllPluginsManager,
   openPluginSettings,
@@ -20,6 +22,7 @@ import ConfirmDialog from '../dialogs/ConfirmDialog.vue';
 
 const props = defineProps<{
   pluginId?: string;
+  sessionInfoCardMenu?: SessionInfoCardMenu;
 }>();
 
 const emit = defineEmits<{
@@ -187,6 +190,19 @@ function isOpenForKey(key: string): boolean {
 
 function onMenuKeydown(event: KeyboardEvent): void {
   anchored.onMenuKeydown(event, () => closeMenu({ refocus: true }));
+}
+
+const cardLayoutItems = computed(() => {
+  const key = activeAnchorKey.value;
+  if (!props.sessionInfoCardMenu || key === null) return [];
+  return props.sessionInfoCardMenu.itemsFor(key);
+});
+
+function onSelectCardLayout(actionId: string): void {
+  const key = activeAnchorKey.value;
+  if (key === null || !props.sessionInfoCardMenu) return;
+  props.sessionInfoCardMenu.select(key, actionId);
+  closeMenu({ refocus: true });
 }
 
 async function onApprovePermissions(): Promise<void> {
@@ -396,6 +412,24 @@ defineExpose({
           <Icon name="plugin" size="sm" />
           <span>{{ t('settings.plugins.manageAllPlugins') }}</span>
         </MenuItem>
+        <template v-if="cardLayoutItems.length > 0">
+          <MenuItem separator />
+          <template
+            v-for="(item, index) in cardLayoutItems"
+            :key="item.kind === 'separator' ? `sep-${index}` : item.id"
+          >
+            <MenuItem v-if="item.kind === 'separator'" separator />
+            <MenuItem
+              v-else
+              :disabled="item.disabled"
+              :data-testid="`plugin-quick-card-${item.id.replace(/[^a-zA-Z0-9_-]+/g, '-')}`"
+              @click="onSelectCardLayout(item.id)"
+            >
+              <Icon v-if="item.icon" :name="item.icon as IconName" size="sm" />
+              <span>{{ item.label }}</span>
+            </MenuItem>
+          </template>
+        </template>
       </Menu>
     </Transition>
   </Teleport>
