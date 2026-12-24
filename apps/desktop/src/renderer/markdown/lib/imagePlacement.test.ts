@@ -34,3 +34,8 @@ it('marks images that only the preview of a Markdown code block shows', () => {
     'inline.png': 'code',
   });
 });
+
+it('recognizes indented code in a text without backticks', () => {
+  expect(placed('Example:\n\n    <img src="spaces.png">\n\nText ![Shot](text.png)')).toEqual({ 'spaces.png': 'code', 'text.png': 'text' });
+  expect(placed('Example:\n\n\t<img src="tab.png">')).toEqual({ 'tab.png': 'code' });
+});
