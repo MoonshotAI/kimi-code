@@ -8,7 +8,7 @@ import {
   fetchManagedWorkspaces,
   kimiCodeWorkspacesUrl,
   parseManagedWorkspacesPayload,
-} from '../src/managed-workspaces';
+} from '../src/workspaces';
 
 describe('kimiCodeWorkspacesUrl', () => {
   it('appends /workspaces without adding an extra /v1 segment', () => {

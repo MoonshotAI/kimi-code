@@ -1,5 +1,20 @@
 import { type ManagedQuota, type ManagedQuotaEntry } from '@moonshot-ai/kimi-code-account';
 
+export function formatDuration(totalSeconds: number): string {
+  if (!Number.isFinite(totalSeconds) || totalSeconds <= 0) return '0s';
+  const seconds = Math.floor(totalSeconds);
+  const days = Math.floor(seconds / 86_400);
+  const hours = Math.floor((seconds % 86_400) / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const secs = seconds % 60;
+  const parts: string[] = [];
+  if (days) parts.push(`${String(days)}d`);
+  if (hours) parts.push(`${String(hours)}h`);
+  if (minutes) parts.push(`${String(minutes)}m`);
+  if (secs && parts.length === 0) parts.push(`${String(secs)}s`);
+  return parts.length > 0 ? parts.join(' ') : '0s';
+}
+
 export function formatTokenCount(n: number): string {
   if (!Number.isFinite(n) || n < 0) return '0';
   if (n >= 1024 * 1024) return `${trimDecimal(n / (1024 * 1024))}M`;

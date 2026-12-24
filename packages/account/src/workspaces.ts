@@ -1,12 +1,10 @@
-import { fetchManagedJson, type ManagedEndpointFetchOptions } from './managed-fetch';
-import { kimiCodeBaseUrl } from './managed-usage';
-import { parseManagedUserInfoPayload } from './managed-userinfo';
+import { fetchManagedJson, type ManagedEndpointFetchOptions } from './request';
+import { resolveKimiCodeBaseUrl } from './endpoints';
+import { parseManagedUserInfoPayload } from './user-info';
 import { isRecord } from './utils';
 
-export type { ManagedEndpointFetchOptions } from './managed-fetch';
-
-export function kimiCodeWorkspacesUrl(): string {
-  return `${kimiCodeBaseUrl()}/workspaces`;
+export function kimiCodeWorkspacesUrl(baseUrl?: string): string {
+  return `${resolveKimiCodeBaseUrl(baseUrl)}/workspaces`;
 }
 
 export type WorkspaceTarget =

@@ -6,7 +6,7 @@ import {
   managedUserInfoResultSchema,
   managedUserInfoSchema,
   parseManagedUserInfoPayload,
-} from '../src/managed-userinfo';
+} from '../src/user-info';
 
 describe('kimiCodeUserInfoUrl', () => {
   it('follows the KIMI_CODE_BASE_URL override', () => {

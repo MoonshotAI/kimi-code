@@ -11,7 +11,7 @@ import {
   parseQuotaResetCardsPayload,
   parseQuotaResetCardUsePayload,
   resolveQuotaResetCardsBaseUrl,
-} from '../src/managed-quota-reset-cards';
+} from '../src/quota-reset-cards';
 
 afterEach(() => {
   vi.unstubAllEnvs();

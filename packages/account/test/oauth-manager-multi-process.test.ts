@@ -26,7 +26,8 @@ const WORKER_SCRIPT = `
     };
   }
 
-  const { OAuthManager, OAuthUnauthorizedError } = await import(process.env.KIMI_OAUTH_ENTRY);
+  const { OAuthManager } = await import(new URL('./oauth-manager.ts', process.env.KIMI_OAUTH_ENTRY));
+  const { OAuthUnauthorizedError } = await import(process.env.KIMI_OAUTH_ENTRY);
 
   const shareDir = process.env.KIMI_CODE_HOME;
   const tokenPath = join(shareDir, 'token.json');

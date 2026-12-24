@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 
 import { DEFAULT_KIMI_CODE_OAUTH_HOST } from './constants';
-import { DEFAULT_KIMI_CODE_BASE_URL, kimiCodeBaseUrl } from './managed-usage';
+import { DEFAULT_KIMI_CODE_BASE_URL, normalizeBaseUrl, resolveKimiCodeBaseUrl } from './endpoints';
 
 export const KIMI_CODE_PROVIDER_NAME = 'managed:kimi-code';
 export const KIMI_CODE_OAUTH_KEY = 'oauth/kimi-code';
@@ -34,14 +34,6 @@ export interface ManagedKimiEnv {
   readonly KIMI_CODE_BASE_URL?: string | undefined;
   readonly KIMI_CODE_OAUTH_HOST?: string | undefined;
   readonly KIMI_OAUTH_HOST?: string | undefined;
-}
-
-export function resolveKimiCodeBaseUrl(baseUrl?: string): string {
-  return normalizeBaseUrl(baseUrl ?? kimiCodeBaseUrl());
-}
-
-function normalizeBaseUrl(baseUrl: string): string {
-  return baseUrl.replace(/\/+$/, '');
 }
 
 function normalizeEndpoint(value: string): string {
