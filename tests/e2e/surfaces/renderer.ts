@@ -79,7 +79,7 @@ import {
 } from '../support/verbs';
 import { mismatch, observe, ObservedMismatch, sameRows } from './observation';
 import { MissingPlugin, PLUGIN_ROW, PLUGIN_ROW_NAME, readPlugins, type PluginView } from './plugin-list';
-import { reach } from './reach';
+import { press, reach } from './reach';
 import { terminalPrompt, waitForTerminalEcho } from './terminal-echo';
 import { visibleTexts } from './visible-text';
 import { type SessionRowReading, type SessionTarget, waitForSessionBadge, waitForSessionTitles, waitForSidebarSessions } from './session-list';
@@ -5353,7 +5353,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   private async setDetails(details: CardHandle, open: boolean): Promise<void> {
     const wanted = String(open);
     if ((await details.getAttribute('aria-expanded')) === wanted) return;
-    await (await reach(details)).click({ timeout: TIMEOUTS.wait });
+    await press(details);
     await until(`the details of a command to ${open ? 'open' : 'close'}`, async () => ((await details.getAttribute('aria-expanded')) === wanted ? true : undefined), {
       timeoutMs: TIMEOUTS.wait,
     });
@@ -5375,7 +5375,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const failures: string[] = [];
     for (const head of await folded.elementHandles()) {
       try {
-        await (await reach(head)).click({ timeout: TIMEOUTS.wait });
+        await press(head);
       } catch (error) {
         failures.push(`expanding a tool group: ${reasonOf(error)}`);
       }

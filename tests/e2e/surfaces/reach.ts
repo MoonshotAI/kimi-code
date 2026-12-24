@@ -4,8 +4,9 @@ import type { ElementHandle, Locator } from '@playwright/test';
 
 export const DRIVER_SCROLL = 'e2e-scroll';
 const TRIES = 10;
+const TRIAL_MS = TIMEOUTS.wait / 5;
 
-async function bringIntoView(node: Node, { event, tries }: { readonly event: string; readonly tries: number }): Promise<void> {
+async function bringIntoView(node: Node, { event, tries, center }: { readonly event: string; readonly tries: number; readonly center: boolean }): Promise<void> {
   const element = node instanceof Element ? node : node.parentElement;
   if (element === null) return;
   const nextFrame = (): Promise<void> => new Promise((resolve) => { requestAnimationFrame(() => { resolve(); }); });
@@ -16,7 +17,8 @@ async function bringIntoView(node: Node, { event, tries }: { readonly event: str
   };
   for (let round = 0; round < tries; round += 1) {
     const before = offsets();
-    (element as Element & { scrollIntoViewIfNeeded(center: boolean): void }).scrollIntoViewIfNeeded(true);
+    if (center) element.scrollIntoView({ block: 'center', behavior: 'instant' });
+    else (element as Element & { scrollIntoViewIfNeeded(center: boolean): void }).scrollIntoViewIfNeeded(true);
     if (offsets() === before) return;
     window.dispatchEvent(new Event(event));
     await nextFrame();
@@ -28,6 +30,21 @@ export async function reach<Target extends Locator | ElementHandle>(target: Targ
   if ('count' in target && (await target.count()) === 0) return target;
   const element: ElementHandle | null = 'count' in target ? await target.elementHandle({ timeout: TIMEOUTS.wait }).catch(() => null) : target;
   await element?.waitForElementState('stable', { timeout: TIMEOUTS.wait }).catch(() => undefined);
-  await element?.evaluate(bringIntoView, { event: DRIVER_SCROLL, tries: TRIES }).catch(() => undefined);
+  await element?.evaluate(bringIntoView, { event: DRIVER_SCROLL, tries: TRIES, center: false }).catch(() => undefined);
   return target;
+}
+
+export async function press(target: ElementHandle): Promise<void> {
+  const deadline = Date.now() + TIMEOUTS.wait;
+  for (;;) {
+    await reach(target);
+    try {
+      await target.click({ trial: true, scroll: 'none', timeout: TRIAL_MS });
+      break;
+    } catch (error) {
+      if (Date.now() >= deadline) throw error;
+      await target.evaluate(bringIntoView, { event: DRIVER_SCROLL, tries: TRIES, center: true }).catch(() => undefined);
+    }
+  }
+  await target.click({ scroll: 'none', timeout: TIMEOUTS.wait });
 }
