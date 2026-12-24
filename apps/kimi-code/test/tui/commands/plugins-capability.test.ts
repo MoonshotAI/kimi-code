@@ -422,11 +422,14 @@ describe('plugins command capability surface', () => {
     });
   });
 
-  it('installs custom sources with a source input', async () => {
+  it('installs custom local directory sources with grantPermissions: true while keeping remote sources ungranted', async () => {
     const { host, installCapability, installPlugin } = fakeHost({});
     await installPluginFromSource(host, './demo');
 
-    expect(installPlugin).toHaveBeenCalledWith({ source: resolve('/workspace', 'demo') });
+    expect(installPlugin).toHaveBeenCalledWith({
+      source: resolve('/workspace', 'demo'),
+      grantPermissions: true,
+    });
     expect(installCapability).not.toHaveBeenCalled();
   });
 
@@ -848,5 +851,46 @@ describe('plugins command capability surface', () => {
         ],
       }),
     );
+  });
+
+  it.each([
+    {
+      name: 'could not start',
+      status: async () => { throw new Error('not reachable'); },
+      start: async () => { throw new Error('disk full'); },
+      said: ['Failed to install Kimi Computer Use: disk full'],
+    },
+    {
+      name: 'is still running after three minutes',
+      status: async () => ({ install: { running: true, step: 'download', percent: 10 } }),
+      start: async () => {},
+      said: ['Kimi Computer Use installation is still running in the background.'],
+    },
+    {
+      name: 'ended without being ready',
+      status: async () => ({ state: 'not-installed', steps: [{ id: 'runtime', state: 'missing' }], install: { running: false } }),
+      start: async () => {},
+      said: [
+        'Kimi Computer Use installation did not complete. Check the logs and install again from /plugins.',
+        'Run /new or /reload to apply plugin changes.',
+      ],
+    },
+  ])('gives the input box back and says so when a capability install $name', async ({ status, start, said }) => {
+    const { host, statuses, installCapability, restoreEditor } = fakeHost({ capabilityStatus: status });
+    installCapability.mockImplementation(start);
+    const { panel, lines } = fakePanel();
+
+    await withInstantCapabilityPoll(() =>
+      installCapabilityFromPanel(
+        host,
+        panel,
+        { id: 'kimi-cu', displayName: 'Kimi Computer Use', source: 'capability:kimi-cu' } as never,
+        'kimi-cu',
+      ),
+    );
+
+    expect(statuses).toEqual(said);
+    expect(lines).toEqual(['Kimi Computer Use', undefined]);
+    expect(restoreEditor).toHaveBeenCalledOnce();
   });
 });

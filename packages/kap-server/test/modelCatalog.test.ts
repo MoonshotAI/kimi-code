@@ -366,7 +366,7 @@ describe('server-v2 /api/v1 model/provider catalog', () => {
       useQuotaResetCard: async () => ({ kind: 'error' as const, message: 'unused' }),
       resolveTokenProvider: () => undefined,
       getCachedAccessToken: async () => undefined,
-      getTelemetryIdentity: async () => null,
+      resolveIdentity: async () => null,
       getRegion: () => 'mainland-cn',
       getRegionAsync: async () => 'mainland-cn',
     };

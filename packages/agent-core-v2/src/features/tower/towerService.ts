@@ -6,6 +6,7 @@ import { type ISessionScopeHandle } from '#/_base/di/scope';
 import { ILogService } from '#/_base/log/log';
 import { userCancellationReason } from '#/_base/utils/abort';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
+import { IAgentTodoService } from '#/features/todo/todoService';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService, type LoopNotifyHandle } from '#/agent/loop/loop';
@@ -13,6 +14,7 @@ import { ToolsSettled, TurnEnded } from '#/agent/loop/turnOps';
 import { IAgentModeMutexService } from '#/agent/modeMutex/modeMutex';
 import { WarningIssued } from '#/agent/profile/profileOps';
 import { PromptSubmitted } from '#/agent/prompt/promptEvents';
+import { ContextUndone } from '#/agent/undo/undoService';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
 import {
@@ -171,6 +173,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     @IAgentLifecycleService private readonly agentLifecycle: IAgentLifecycleService | undefined,
     @ISessionPermissionModeCoordinator
     permissionModeCoordinator: ISessionPermissionModeCoordinator | undefined,
+    @IAgentTodoService private readonly todo: IAgentTodoService | undefined,
   ) {
     super();
     this.agentState.contributeState(towerKey);
@@ -188,6 +191,7 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
         this.restoreTowerTools();
         if (this.isActive) {
           await this.modeMutex.current?.beforeTowerEnter();
+          await this.clearTodosForTowerSafely('restore');
         }
         this.reconcileTowerProjection();
       }),
@@ -217,6 +221,13 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
       eventBus.subscribe(SubagentStarted, (event) => {
         if (this.agentCtx.agentId !== 'main') return;
         void this.clearTowerAgentDeath(event.subagentId);
+      }),
+    );
+    this._register(
+      eventBus.subscribe(ContextUndone, (event) => {
+        if (this.agentCtx.agentId !== 'main' || event.agentId !== this.agentCtx.agentId) return;
+        if (!this.isActive) return;
+        void this.clearTodosForTowerSafely('undo');
       }),
     );
     if (sessionBus !== undefined) {
@@ -520,9 +531,24 @@ export class AgentTowerService extends Disposable implements IAgentTowerService 
     }
     await this.adoptTowerRoster();
     await this.modeMutex.current?.beforeTowerEnter();
+    await this.clearTodosForTower();
     this.lastPublished = true;
     this.dispatchEnter();
     return { entered: true };
+  }
+
+  private async clearTodosForTower(): Promise<void> {
+    if (this.agentCtx.agentId !== 'main' || this.todo === undefined) return;
+    if (this.todo.get().length === 0) return;
+    await this.todo.clear();
+  }
+
+  private async clearTodosForTowerSafely(reason: 'restore' | 'undo'): Promise<void> {
+    try {
+      await this.clearTodosForTower();
+    } catch (error) {
+      this.log.warn(`tower: failed to clear todos after ${reason}`, { error });
+    }
   }
 
   private async prepareUserBase(base: string): Promise<void> {

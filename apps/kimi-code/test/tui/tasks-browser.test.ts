@@ -676,41 +676,144 @@ describe('TasksBrowserApp — setProps', () => {
   });
 });
 
-describe('TasksBrowserController — opening an agent task', () => {
-  function makeControllerHost(tasks: BackgroundTaskInfo[], store: SubagentActivityStore) {
-    const ui = {
-      children: [] as unknown[],
-      clear() {
-        this.children = [];
-      },
-      addChild(child: unknown) {
-        this.children.push(child);
-      },
-      setFocus: () => {},
-      requestRender: () => {},
+function makeControllerHost(tasks: BackgroundTaskInfo[], store: SubagentActivityStore) {
+  const ui = {
+    children: [] as unknown[],
+    clear() {
+      this.children = [];
+    },
+    addChild(child: unknown) {
+      this.children.push(child);
+    },
+    setFocus: () => {},
+    requestRender: () => {},
+  };
+  const state = {
+    tasksBrowser: undefined as TasksBrowserState | undefined,
+    terminal: fakeTerminal(30),
+    ui,
+    editor: {},
+    appState: { availableModels: {} },
+  };
+  const host = {
+    state,
+    sessionEventHandler: { subAgentEventHandler: { activityStore: store } },
+    session: {
+      listBackgroundTasks: async () => tasks,
+      getBackgroundTaskOutput: async () => 'captured output',
+    },
+    showError: vi.fn(),
+    setTasksBrowser(value: TasksBrowserState | undefined) {
+      state.tasksBrowser = value;
+    },
+  };
+  return { host, state };
+}
+
+describe('TasksBrowserController — a background command', () => {
+  async function browse(session: { stopBackgroundTask?(taskId: string): Promise<void>; getBackgroundTaskOutput?(): Promise<string> }, tasks = [task({ taskId: 'bash-dev', status: 'running' })]) {
+    const { host, state } = makeControllerHost(tasks, new SubagentActivityStore());
+    Object.assign(host.session, {
+      listBackgroundTasks: async ({ activeOnly }: { activeOnly: boolean }) =>
+        tasks.filter((entry) => !activeOnly || entry.status === 'running'),
+      ...session,
+    });
+    const controller = new TasksBrowserController(host as never);
+    await controller.show();
+    const browser = state.tasksBrowser!;
+    return {
+      browser,
+      controller,
+      tasks,
+      press: (...keys: string[]) => keys.forEach((key) => browser.component.handleInput(key)),
+      screen: () => strip((browser.viewer?.component ?? browser.component).render(120).join('\n')),
     };
-    const state = {
-      tasksBrowser: undefined as TasksBrowserState | undefined,
-      terminal: fakeTerminal(30),
-      ui,
-      editor: {},
-      appState: { availableModels: {} },
-    };
-    const host = {
-      state,
-      sessionEventHandler: { subAgentEventHandler: { activityStore: store } },
-      session: {
-        listBackgroundTasks: async () => tasks,
-        getBackgroundTaskOutput: async () => 'captured output',
-      },
-      showError: vi.fn(),
-      setTasksBrowser(value: TasksBrowserState | undefined) {
-        state.tasksBrowser = value;
-      },
-    };
-    return { host, state };
   }
 
+  it('is stopped after a confirmation and then shown as stopped', async () => {
+    const { controller, press, screen, tasks } = await browse({
+      stopBackgroundTask: async (taskId) => {
+        tasks[0] = task({ taskId, status: 'killed' });
+      },
+    });
+    expect(screen()).toContain('1 running');
+
+    press('s', 'y');
+
+    await vi.waitFor(() => { expect(screen()).not.toContain('1 running'); });
+    expect(screen()).toContain('killed');
+    controller.close();
+  });
+
+  it('says why it could not be stopped', async () => {
+    const { controller, press, screen } = await browse({
+      stopBackgroundTask: async () => {
+        throw new Error('no such process');
+      },
+    });
+
+    press('s', 'y');
+
+    await vi.waitFor(() => { expect(screen()).toContain('Stop failed: no such process'); });
+    expect(screen()).toContain('1 running');
+    controller.close();
+  });
+
+  it('is listed after it finished until Tab leaves only the running ones', async () => {
+    vi.useFakeTimers();
+    const { controller, press, screen, tasks } = await browse({});
+    try {
+      tasks.unshift(task({ taskId: 'bash-build', command: 'npm run build', status: 'running' }));
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(screen()).toContain('2 running');
+
+      tasks[0] = task({ taskId: 'bash-build', command: 'npm run build', status: 'completed' });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(screen()).toMatch(/1 running.*1 completed.*2 total/);
+      expect(screen()).toContain('bash-build');
+
+      press('\t');
+      expect(screen()).toContain('filter=ACTIVE');
+      expect(screen()).not.toContain('bash-build');
+      expect(screen()).toContain('bash-dev');
+    } finally {
+      controller.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it('is listed when it finished before the list was opened', async () => {
+    const { controller, screen } = await browse({}, [
+      task({ taskId: 'bash-dev', status: 'running' }),
+      task({ taskId: 'bash-old', status: 'completed' }),
+    ]);
+
+    expect(screen()).toContain('bash-old');
+    controller.close();
+  });
+
+  it('keeps its opened output growing while it runs', async () => {
+    vi.useFakeTimers();
+    let output = 'compiling';
+    const { browser, controller, press, screen } = await browse({ getBackgroundTaskOutput: async () => output });
+    try {
+      press('\r');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(browser.viewer?.component).toBeInstanceOf(TaskOutputViewer);
+      expect(screen()).toContain('compiling');
+
+      output = 'compiling\nlistening on port 3000';
+      await vi.advanceTimersByTimeAsync(1000);
+
+      expect(screen()).toContain('listening on port 3000');
+    } finally {
+      controller.close();
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('TasksBrowserController — opening an agent task', () => {
   function agentTaskInfo(store: SubagentActivityStore | null): BackgroundTaskInfo {
     const info = task({
       taskId: 'agent-task-1',

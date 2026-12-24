@@ -1,0 +1,454 @@
+[
+  {
+    "role": "user",
+    "text": "Run a background smoke task and wait for it."
+  },
+  {
+    "role": "user",
+    "text": "<system-reminder>\nToday's date is 2026-12-23, in the local client machine's timezone (UTC). The current date is restated in a reminder whenever it changes; rely on the latest such reminder for the current date. DO NOT mention this to the user explicitly.\n</system-reminder>"
+  },
+  {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+      {
+        "id": "call_0_0",
+        "name": "Bash",
+        "arguments": "{\"command\":\"sleep 30\",\"run_in_background\":true,\"disable_timeout\":true,\"description\":\"long task to stop\"}"
+      }
+    ]
+  },
+  {
+    "role": "tool",
+    "text": "task_id: bash-o567ajwb\npid: 26609\ndescription: long task to stop\nstatus: running\nautomatic_notification: true\nnext_step: The completion arrives automatically in a later turn — do NOT wait, poll, or call TaskOutput on it; continue with your current work.\nnext_step: Use TaskStop only if the task must be cancelled.\nhuman_shell_hint: The task is visible in the background-task panel.",
+    "callId": "call_0_0"
+  },
+  {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+      {
+        "id": "call_1_0",
+        "name": "TaskStop",
+        "arguments": "{\"task_id\":\"bash-o567ajwb\"}"
+      }
+    ]
+  },
+  {
+    "role": "tool",
+    "text": "Wall time: 0.018 seconds\ntask_id: bash-o567ajwb\nstatus: killed\nreason: Stopped by TaskStop",
+    "callId": "call_1_0"
+  },
+  {
+    "role": "user",
+    "text": "<notification id=\"task:bash-o567ajwb:killed\" category=\"task\" type=\"task.killed\" source_kind=\"background_task\" source_id=\"bash-o567ajwb\">\nTitle: Background process killed\nSeverity: warning\nWall time: 0.018 seconds\nlong task to stop was stopped. Reason: Stopped by TaskStop\n<output-file path=\"{{DATA_DIR}}/sessions/wd_old-workspace_d6398f54fd9a/session_4e2048d2-0ce1-4f24-b626-45b2397fd48f/agents/main/tasks/bash-o567ajwb/output.log\" bytes=\"0\">\nRead the output file to retrieve the result: {{DATA_DIR}}/sessions/wd_old-workspace_d6398f54fd9a/session_4e2048d2-0ce1-4f24-b626-45b2397fd48f/agents/main/tasks/bash-o567ajwb/output.log\n</output-file>\n</notification>"
+  },
+  {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+      {
+        "id": "call_2_0",
+        "name": "Bash",
+        "arguments": "{\"command\":\"printf \\\"legacy-task-payload-4242\\\\n\\\"\",\"run_in_background\":true,\"disable_timeout\":true,\"description\":\"release smoke task\"}"
+      }
+    ]
+  },
+  {
+    "role": "tool",
+    "text": "task_id: bash-gwfdxrn4\npid: 26615\ndescription: release smoke task\nstatus: running\nautomatic_notification: true\nnext_step: The completion arrives automatically in a later turn — do NOT wait, poll, or call TaskOutput on it; continue with your current work.\nnext_step: Use TaskStop only if the task must be cancelled.\nhuman_shell_hint: The task is visible in the background-task panel.",
+    "callId": "call_2_0"
+  },
+  {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+      {
+        "id": "call_3_0",
+        "name": "WaitFor",
+        "arguments": "{\"timeout\":30,\"task_id\":\"bash-gwfdxrn4\"}"
+      }
+    ]
+  },
+  {
+    "role": "tool",
+    "text": "wait_status: completed\ntask_id: bash-gwfdxrn4\nwaited_ms: 2\ntimeout_ms: 30000\n\n[finished]\nWall time: 0.019 seconds\ntask_id: bash-gwfdxrn4\ndescription: release smoke task\nstatus: completed\ndetached: true\nkind: process\ncommand: printf \"legacy-task-payload-4242\\n\"\npid: 26615\nexit_code: 0\nparent_tool_call_id: call_2_0",
+    "callId": "call_3_0"
+  },
+  {
+    "role": "user",
+    "text": "<notification id=\"task:bash-gwfdxrn4:completed\" category=\"task\" type=\"task.completed\" source_kind=\"background_task\" source_id=\"bash-gwfdxrn4\">\nTitle: Background process completed\nSeverity: info\nWall time: 0.019 seconds\nrelease smoke task completed.\n<output-file path=\"{{DATA_DIR}}/sessions/wd_old-workspace_d6398f54fd9a/session_4e2048d2-0ce1-4f24-b626-45b2397fd48f/agents/main/tasks/bash-gwfdxrn4/output.log\" bytes=\"25\">\nRead the output file to retrieve the result: {{DATA_DIR}}/sessions/wd_old-workspace_d6398f54fd9a/session_4e2048d2-0ce1-4f24-b626-45b2397fd48f/agents/main/tasks/bash-gwfdxrn4/output.log\n</output-file>\n</notification>"
+  },
+  {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+      {
+        "id": "call_4_0",
+        "name": "TaskOutput",
+        "arguments": "{\"task_id\":\"bash-gwfdxrn4\"}"
+      }
+    ]
+  },
+  {
+    "role": "tool",
+    "text": "Wall time: 0.019 seconds\nretrieval_status: success\ntask_id: bash-gwfdxrn4\ndescription: release smoke task\nstatus: completed\ndetached: true\nkind: process\ncommand: printf \"legacy-task-payload-4242\\n\"\npid: 26615\nexit_code: 0\nparent_tool_call_id: call_2_0\noutput_path: {{DATA_DIR}}/sessions/wd_old-workspace_d6398f54fd9a/session_4e2048d2-0ce1-4f24-b626-45b2397fd48f/agents/main/tasks/bash-gwfdxrn4/output.log\noutput_size_bytes: 25\noutput_preview_bytes: 25\noutput_truncated: false\nfull_output_available: true\nfull_output_tool: Read\nfull_output_hint: The preview above is the complete output. Use the Read tool with the output_path if you need to re-read the full log later (parameters: path, line_offset, n_lines; read about 300 lines per page).\n\n[output]\nlegacy-task-payload-4242\n",
+    "callId": "call_4_0"
+  },
+  {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+      {
+        "id": "call_5_0",
+        "name": "TaskList",
+        "arguments": "{}"
+      }
+    ]
+  },
+  {
+    "role": "tool",
+    "text": "active_background_tasks: 0\nNo background tasks found.",
+    "callId": "call_5_0"
+  },
+  {
+    "role": "assistant",
+    "text": "The background task finished."
+  },
+  {
+    "role": "user",
+    "text": "Run a command that needs manual approval."
+  },
+  {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+      {
+        "id": "call_7_0",
+        "name": "Bash",
+        "arguments": "{\"command\":\"echo approved-in-manual\",\"timeout\":30}"
+      }
+    ]
+  },
+  {
+    "role": "tool",
+    "text": "Wall time: 0.017 seconds\napproved-in-manual\n",
+    "callId": "call_7_0"
+  },
+  {
+    "role": "assistant",
+    "text": "The manually approved command finished."
+  },
+  {
+    "role": "user",
+    "text": "Update notes, track todos and load the project skill."
+  },
+  {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+      {
+        "id": "call_9_0",
+        "name": "Write",
+        "arguments": "{\"path\":\"notes.txt\",\"content\":\"alpha line\\nbeta line\\n\"}"
+      }
+    ]
+  },
+  {
+    "role": "tool",
+    "text": "Wrote 21 bytes to notes.txt<system>The change is applied; there is no need to Read the file back to check it.</system>",
+    "callId": "call_9_0"
+  },
+  {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+      {
+        "id": "call_10_0",
+        "name": "Read",
+        "arguments": "{\"path\":\"notes.txt\"}"
+      }
+    ]
+  },
+  {
+    "role": "tool",
+    "text": "1\talpha line\n2\tbeta line",
+    "callId": "call_10_0"
+  },
+  {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+      {
+        "id": "call_11_0",
+        "name": "Edit",
+        "arguments": "{\"path\":\"notes.txt\",\"old_string\":\"alpha line\",\"new_string\":\"edited alpha\"}"
+      }
+    ]
+  },
+  {
+    "role": "tool",
+    "text": "Replaced 1 occurrence in notes.txt<system>The change is applied; there is no need to Read the file back to check it.</system>",
+    "callId": "call_11_0"
+  },
+  {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+      {
+        "id": "call_12_0",
+        "name": "Grep",
+        "arguments": "{\"pattern\":\"beta\"}"
+      }
+    ]
+  },
+  {
+    "role": "tool",
+    "text": "Wall time: 0.023 seconds\nnotes.txt",
+    "callId": "call_12_0"
+  },
+  {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+      {
+        "id": "call_13_0",
+        "name": "Glob",
+        "arguments": "{\"pattern\":\"*.txt\"}"
+      }
+    ]
+  },
+  {
+    "role": "tool",
+    "text": "Wall time: 0.006 seconds\nnotes.txt",
+    "callId": "call_13_0"
+  },
+  {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+      {
+        "id": "call_14_0",
+        "name": "TodoList",
+        "arguments": "{\"todos\":[{\"title\":\"Update notes\",\"status\":\"done\"},{\"title\":\"Verify workspace\",\"status\":\"in_progress\"}]}"
+      }
+    ]
+  },
+  {
+    "role": "tool",
+    "text": "Todo list updated.\nCurrent todo list:\n  [done] Update notes\n  [in_progress] Verify workspace\n\n\"Verify workspace\" is the last open item. Once it is finished, mark it done before you write your final message; if it stays blocked or unfinished, keep it in_progress and say what remains in your reply.",
+    "callId": "call_14_0"
+  },
+  {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+      {
+        "id": "call_15_0",
+        "name": "Skill",
+        "arguments": "{\"skill\":\"compat-skill\"}"
+      }
+    ]
+  },
+  {
+    "role": "tool",
+    "text": "Skill \"compat-skill\" loaded inline. Follow its instructions.",
+    "callId": "call_15_0"
+  },
+  {
+    "role": "user",
+    "text": "Skill tool loaded instructions for this request. Follow them.\n\n<skill-loaded name=\"compat-skill\" trigger=\"model-tool\" source=\"project\" dir=\"{{WORKSPACE}}/.agents/skills/compat-skill\" args=\"\">\nCompatibility skill body.\n</skill-loaded>"
+  },
+  {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+      {
+        "id": "call_16_0",
+        "name": "CronCreate",
+        "arguments": "{\"cron\":\"0 9 * * *\",\"prompt\":\"compat cron check\",\"recurring\":true}"
+      }
+    ]
+  },
+  {
+    "role": "tool",
+    "text": "id: 01MAH2BFTNGNDNTTFE58TS2AXT\ncron: 0 9 * * *\nhumanSchedule: at 09:00 every day\nrecurring: true\nnextFireAt: 2026-12-24T09:00:18.440+00:00",
+    "callId": "call_16_0"
+  },
+  {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+      {
+        "id": "call_17_0",
+        "name": "CronDelete",
+        "arguments": "{\"id\":\"01MAH2BFTNGNDNTTFE58TS2AXT\"}"
+      }
+    ]
+  },
+  {
+    "role": "tool",
+    "text": "Deleted cron job 01MAH2BFTNGNDNTTFE58TS2AXT.",
+    "callId": "call_17_0"
+  },
+  {
+    "role": "assistant",
+    "text": "Notes, todos and skill updated."
+  },
+  {
+    "role": "user",
+    "text": "Draft a short plan and exit plan mode."
+  },
+  {
+    "role": "user",
+    "text": "<system-reminder>\nPlan mode is active: the user turned it on to review a plan before anything changes. You MUST NOT make any edits (with the exception of the current plan file) or otherwise make changes to the system unless a tool request is explicitly approved. Prefer read-only tools. Use Bash only when needed; Bash follows the normal permission mode and rules. This supersedes any other instructions you have received. TaskStop, CronCreate, and CronDelete are also blocked in plan mode — call ExitPlanMode first if you need them.\n\nWorkflow:\n  1. Understand — explore the codebase with Glob, Grep, Read. When you are unsure of the codebase structure or the relevant code paths, investigate with `Agent(subagent_type=\"explore\")` first if the `Agent` tool is available.\n  2. Design — converge on the best approach; consider trade-offs but aim for a single recommendation.\n  3. Review — re-read key files to verify understanding.\n  4. Write Plan — modify the plan file with Write or Edit, using the structure in the ExitPlanMode description. Use Write if the plan file does not exist yet.\n  5. Exit — call ExitPlanMode. The user reviews the plan before plan mode ends, in every permission mode.\n\n## Questions\nSettle what the environment can answer before asking anything: never ask the user for facts you can find in the code, configuration, or docs — look them up. Explore at least once before your first question, unless the request contradicts itself or is unclear in a way the code cannot resolve.\nAsk only about preferences, constraints, or trade-offs that the code cannot settle and that would change the plan, and give your recommendation with each question.\nAskUserQuestion is unavailable in auto permission mode. There, and whenever the user dismisses a question, decide from context and record the decision under Assumptions in the plan.\n\n## Handling multiple approaches\nKeep it focused: at most 2-3 meaningfully different approaches. Do NOT pad with minor variations — if one approach is clearly superior, just propose that one.\nWhen you do include multiple approaches in the plan, you MUST pass them as the `options` parameter when calling ExitPlanMode, so the user can select which approach to execute at approval time.\nNEVER write multiple approaches in the plan and call ExitPlanMode without the `options` parameter — the user will only see the default approval controls with no way to choose a specific approach.\n\nNever ask about plan approval via text or AskUserQuestion.\nEnd a planning turn with either AskUserQuestion (to clarify a preference that changes the plan) or ExitPlanMode (to request plan approval). When the user's message calls for an answer rather than a plan, such as a question about the code, answer in text; plan mode stays on until the user approves a plan or turns it off.\nDo NOT use AskUserQuestion to ask about plan approval or reference \"the plan\" — the user cannot see the plan until you call ExitPlanMode.\n\n\nPlan file: {{DATA_DIR}}/sessions/wd_old-workspace_d6398f54fd9a/session_4e2048d2-0ce1-4f24-b626-45b2397fd48f/agents/main/plans/longshot-donna-troy-red-star.md\n</system-reminder>"
+  },
+  {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+      {
+        "id": "call_19_0",
+        "name": "Write",
+        "arguments": "{\"path\":\"{{DATA_DIR}}/sessions/wd_old-workspace_d6398f54fd9a/session_4e2048d2-0ce1-4f24-b626-45b2397fd48f/agents/main/plans/longshot-donna-troy-red-star.md\",\"content\":\"Inspect notes.txt and report the findings.\"}"
+      }
+    ]
+  },
+  {
+    "role": "tool",
+    "text": "Wrote 42 bytes to {{DATA_DIR}}/sessions/wd_old-workspace_d6398f54fd9a/session_4e2048d2-0ce1-4f24-b626-45b2397fd48f/agents/main/plans/longshot-donna-troy-red-star.md<system>The change is applied; there is no need to Read the file back to check it.</system>",
+    "callId": "call_19_0"
+  },
+  {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+      {
+        "id": "call_20_0",
+        "name": "ExitPlanMode",
+        "arguments": "{}"
+      }
+    ]
+  },
+  {
+    "role": "tool",
+    "text": "Exited plan mode. Plan mode deactivated. All tools are now available.\nPlan saved to: {{DATA_DIR}}/sessions/wd_old-workspace_d6398f54fd9a/session_4e2048d2-0ce1-4f24-b626-45b2397fd48f/agents/main/plans/longshot-donna-troy-red-star.md\n\n## Approved Plan:\nInspect notes.txt and report the findings.",
+    "callId": "call_20_0"
+  },
+  {
+    "role": "user",
+    "text": "<system-reminder>\nPlan mode is no longer active. The read-only and plan-file-only restrictions from plan mode no longer apply. If the user approved a plan, carry it out using the normal tool and permission rules; otherwise follow the user's latest message.\n</system-reminder>"
+  },
+  {
+    "role": "assistant",
+    "text": "The plan review finished."
+  },
+  {
+    "role": "user",
+    "text": "Read the media file and check the workspace."
+  },
+  {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+      {
+        "id": "call_22_0",
+        "name": "ReadMediaFile",
+        "arguments": "{\"path\":\"pixel.png\",\"full_resolution\":true}"
+      }
+    ]
+  },
+  {
+    "role": "tool",
+    "text": "<image path=\"{{WORKSPACE}}/pixel.png\"></image><system>Read image file. Mime type: image/png. Size: 70 bytes. Original dimensions: 1x1 pixels. Shown at native resolution; no downscaling applied. If you need to output coordinates, output relative coordinates first and compute absolute coordinates using the original image size. If you generate or edit images or videos via commands or scripts, read the result back immediately before continuing.</system>",
+    "callId": "call_22_0"
+  },
+  {
+    "role": "user",
+    "text": "Attached media from tool result:"
+  },
+  {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+      {
+        "id": "call_23_0",
+        "name": "Bash",
+        "arguments": "{\"command\":\"ls\",\"timeout\":45,\"disable_timeout\":false}"
+      }
+    ]
+  },
+  {
+    "role": "tool",
+    "text": "Wall time: 0.012 seconds\nnotes.txt\npixel.png\n",
+    "callId": "call_23_0"
+  },
+  {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+      {
+        "id": "call_24_0",
+        "name": "FetchURL",
+        "arguments": "{\"url\":\"http://127.0.0.1:62426/doc\"}"
+      }
+    ]
+  },
+  {
+    "role": "tool",
+    "text": "Wall time: 0.008 seconds\nThe returned content is the main text extracted from the page. If you use it in your answer, cite this page as a markdown link, e.g. [title](url).\n\nCompat Fixture PageLocal loopback document body.",
+    "callId": "call_24_0"
+  },
+  {
+    "role": "user",
+    "text": "<system-reminder>\nThe todo list has not been updated in the last 10 steps (1/2 done, \"Verify workspace\" still in_progress). If an item is finished, mark it done; the TodoList call can go in the same response as your next tool call. If the list no longer matches the current work, rewrite or clear it. If the list still matches your progress, no update is needed; this is just a gentle reminder. Never mention this reminder to the user.\n\nCurrent todo list:\n1. [done] Update notes\n2. [in_progress] Verify workspace\n</system-reminder>"
+  },
+  {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+      {
+        "id": "call_25_0",
+        "name": "Agent",
+        "arguments": "{\"prompt\":\"Summarise notes.txt.\",\"description\":\"Summarise notes\"}"
+      }
+    ]
+  },
+  {
+    "role": "tool",
+    "text": "Wall time: 0.049 seconds\nagent_id: agent-0\nactual_subagent_type: coder\nstatus: completed\nstop_reason: completed\n\n[summary]\nSubagent summary of notes.\n\nresume_hint: Continue with Agent(resume=\"agent-0\", prompt=\"...\"). Use agent_id only; do not set subagent_type. The subagent retains its prior context; redo any unfinished tool call if its result was lost.",
+    "callId": "call_25_0"
+  },
+  {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+      {
+        "id": "call_27_0",
+        "name": "AskUserQuestion",
+        "arguments": "{\"questions\":[{\"question\":\"Which colour label?\",\"header\":\"label\",\"options\":[{\"label\":\"Blue\"},{\"label\":\"Green\"}]}]}"
+      }
+    ]
+  },
+  {
+    "role": "tool",
+    "text": "{\"answers\":{\"Which colour label?\":\"Blue\"}}",
+    "callId": "call_27_0"
+  },
+  {
+    "role": "assistant",
+    "text": "",
+    "calls": [
+      {
+        "id": "call_28_0",
+        "name": "GetGoal",
+        "arguments": "{}"
+      }
+    ]
+  },
+  {
+    "role": "tool",
+    "text": "{\n  \"goal\": null\n}",
+    "callId": "call_28_0"
+  }
+]

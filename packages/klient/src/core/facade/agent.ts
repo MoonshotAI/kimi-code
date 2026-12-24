@@ -89,7 +89,13 @@ export interface AgentFacade {
   }): Promise<PromptSubmitAck>;
   promptWithSkills(input: PromptWithSkillsInput): Promise<PromptWithSkillsResult>;
   steer(input: { input: readonly ContentPart[]; promptId?: string }): Promise<SteerResult>;
-  activateSkill(input: { name: string; path?: string; args?: string; promptId?: string }): Promise<PromptWithSkillsResult>;
+  activateSkill(input: {
+    name: string;
+    path?: string;
+    args?: string;
+    content?: readonly ContentPart[];
+    promptId?: string;
+  }): Promise<PromptWithSkillsResult>;
   cancel(input?: { turnId?: number; promptId?: string }): Promise<void>;
   runShellCommand(input: { command: string; commandId?: string }): Promise<ShellCommandResult>;
   cancelShellCommand(input: { commandId: string }): Promise<void>;
@@ -112,6 +118,8 @@ export interface AgentFacade {
   getTaskOutput(input: { taskId: string; tail?: number }): Promise<string>;
   getMcpServers(): Promise<readonly McpServerEntry[]>;
   compact(input?: { promptId?: string; instruction?: string }): Promise<AgentCompactResult>;
+  cancelCompaction(): Promise<void>;
+  compactionSettled(): Promise<void>;
 }
 
 export function createAgentFacade(call: ScopedCaller, scope: ScopeRef): AgentFacade {
@@ -210,5 +218,9 @@ export function createAgentFacade(call: ScopedCaller, scope: ScopeRef): AgentFac
       call(scope, 'agentFullCompactionService', 'submitManual', [
         { promptId: input?.promptId, instruction: input?.instruction },
       ]) as Promise<AgentCompactResult>,
+    cancelCompaction: () =>
+      call(scope, 'agentFullCompactionService', 'cancel', []) as Promise<void>,
+    compactionSettled: () =>
+      call(scope, 'agentFullCompactionService', 'settled', []) as Promise<void>,
   };
 }

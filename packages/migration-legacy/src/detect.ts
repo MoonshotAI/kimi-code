@@ -75,7 +75,9 @@ export async function detectMigration(opts: { sourcePath: string; skillsSourcePa
     const text = await readFile(sourceKimiJson(src), 'utf-8');
     const parsed = OldKimiJsonSchema.parse(JSON.parse(text));
     for (const wd of parsed.work_dirs) {
-      workdirMap.set(oldMd5BucketName(wd.path), { path: wd.path, kaos: wd.kaos });
+      const bucket = oldMd5BucketName(wd.path);
+      if (workdirMap.get(bucket)?.kaos === 'local') continue;
+      workdirMap.set(bucket, { path: wd.path, kaos: wd.kaos });
     }
   } catch {}
 

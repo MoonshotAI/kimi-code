@@ -111,6 +111,7 @@ export {
 } from '#/fixtures/process-tree';
 export { FileOwnerError, windowsFileOwners } from '#/fixtures/windows-file-owners';
 export { powerShellBrowserStandIn } from '#/fixtures/powershell-browser-stand-in';
+export { programStandIn } from '#/fixtures/program-stand-in';
 export {
   corpusDirectory,
   corpusProblems,
@@ -132,6 +133,16 @@ export {
   RICH_CONTINUE_PROMPT,
   RICH_FINAL_ANSWER,
   RICH_FIRST_PROMPT,
+  TOOL_INTERACTIVE_APPROVAL_ANSWER,
+  TOOL_INTERACTIVE_APPROVAL_PROMPT,
+  TOOL_INTERACTIVE_FIRST_ANSWER,
+  TOOL_INTERACTIVE_FIRST_PROMPT,
+  TOOL_INTERACTIVE_LAST_ANSWER,
+  TOOL_INTERACTIVE_LAST_PROMPT,
+  TOOL_INTERACTIVE_MID_ANSWER,
+  TOOL_INTERACTIVE_MID_PROMPT,
+  TOOL_INTERACTIVE_PLAN_ANSWER,
+  TOOL_INTERACTIVE_PLAN_PROMPT,
   sha256,
   templateOf,
   type CapturedPaths,

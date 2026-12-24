@@ -1,14 +1,29 @@
 import { getClientApi } from '../../client/api';
 import { authStore } from '../../stores/auth';
 import { openLoginDialog } from '../useAppDialogs';
-import { computed, reactive, toValue, type ComputedRef, type MaybeRefOrGetter, type Ref } from 'vue';
+import {
+  computed,
+  onBeforeUnmount,
+  reactive,
+  toValue,
+  watch,
+  type ComputedRef,
+  type MaybeRefOrGetter,
+  type Ref,
+} from 'vue';
 import {
   clearPluginsInstalledListFocus,
   requestPluginDetailsFocus,
 } from './pluginDetailsFocus';
 import type { PluginSourceView } from './usePluginDetails';
+import { extensionListErrorKind, type ExtensionListErrorKind } from './useExtensionList';
 import { DaemonNetworkError, isDaemonApiError, isDaemonNetworkError } from '../../../core/api';
-import { isCodeMembershipPlan, isMacosDesktop, isPluginVersionAhead } from '../../../core/lib';
+import {
+  isAllowedRemotePluginInstallSource,
+  isCodeMembershipPlan,
+  isMacosDesktop,
+  isPluginVersionAhead,
+} from '../../../core/lib';
 import type {
   AppCapabilityInstallProgress,
   AppCapabilityStatus,
@@ -72,6 +87,7 @@ export interface PluginViewModel {
   shortDescription?: string;
   longDescription?: string;
   iconUrl?: string;
+  shareLink?: string;
   updateAvailable: boolean;
   customMarketplaceId?: string;
   customMarketplaceTitle?: string;
@@ -107,7 +123,9 @@ export interface PluginsShelfState {
   catalogLoaded: boolean;
   loading: boolean;
   error: string | null;
+  errorKind: ExtensionListErrorKind | null;
   catalogError: string | null;
+  catalogErrorKind: ExtensionListErrorKind | null;
   unsupported: boolean;
   capabilitiesUnsupported: boolean;
   capabilitiesLoadFailed: boolean;
@@ -128,7 +146,9 @@ const state = reactive<PluginsShelfState>({
   catalogLoaded: false,
   loading: false,
   error: null,
+  errorKind: null,
   catalogError: null,
+  catalogErrorKind: null,
   unsupported: false,
   capabilitiesUnsupported: false,
   capabilitiesLoadFailed: false,
@@ -219,7 +239,41 @@ let settleTimeoutMs = 180_000;
 let settleReadSliceMs = 5_000;
 let pendingForceRefresh = false;
 let installedReadGeneration = 0;
+let activeForegroundInstallFlows = 0;
 const capabilityReadGenerations = new Map<string, number>();
+
+export function beginForegroundPluginInstallFlow(): () => void {
+  activeForegroundInstallFlows += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    activeForegroundInstallFlows = Math.max(0, activeForegroundInstallFlows - 1);
+  };
+}
+
+export function useForegroundPluginInstallFlow(active: MaybeRefOrGetter<boolean>): void {
+  let release: (() => void) | null = null;
+  const sync = (isActive: boolean): void => {
+    if (isActive) {
+      release ??= beginForegroundPluginInstallFlow();
+      return;
+    }
+    release?.();
+    release = null;
+  };
+  watch(() => toValue(active), sync, { immediate: true });
+  onBeforeUnmount(() => {
+    sync(false);
+  });
+}
+
+export function isForegroundPluginInstallFlowActive(): boolean {
+  if (activeForegroundInstallFlows > 0) return true;
+  return Object.entries(state.busy).some(
+    ([key, busy]) => busy === true && key.endsWith(':install'),
+  );
+}
 
 export function __setSettleTimersForTests(input: { timeoutMs: number; sliceMs: number }): void {
   settleTimeoutMs = input.timeoutMs;
@@ -238,6 +292,7 @@ export function __resetPluginsForTests(): void {
   settleTimeoutMs = 180_000;
   settleReadSliceMs = 5_000;
   pendingForceRefresh = false;
+  activeForegroundInstallFlows = 0;
   pluginListLocale = undefined;
   installedReadGeneration += 1;
   customMarketplacesGeneration += 1;
@@ -418,6 +473,7 @@ async function refresh(force = false): Promise<void> {
   installedReadGeneration += 1;
   state.loading = true;
   state.error = null;
+  state.errorKind = null;
   try {
     const api = getClientApi();
     const customMarketplacesTask = refreshCustomMarketplaces();
@@ -434,6 +490,7 @@ async function refresh(force = false): Promise<void> {
     if (marketplaceResult.status === 'rejected') {
       state.entries = [];
       state.catalogError = errorMessage(marketplaceResult.reason);
+      state.catalogErrorKind = extensionListErrorKind(marketplaceResult.reason);
     }
 
     if (marketplaceResult.status === 'fulfilled') {
@@ -444,6 +501,7 @@ async function refresh(force = false): Promise<void> {
       state.entries = [];
       state.unsupported = isMissingRoute(installedResult.reason);
       state.error = state.unsupported ? null : errorMessage(installedResult.reason);
+      state.errorKind = state.unsupported ? null : extensionListErrorKind(installedResult.reason);
       if (state.unsupported) clearInstalledSnapshot();
     } else {
       state.installed = installedResult.value.plugins;
@@ -454,9 +512,11 @@ async function refresh(force = false): Promise<void> {
       if (marketplaceResult.status === 'fulfilled') {
         state.entries = marketplaceResult.value;
         state.catalogError = null;
+        state.catalogErrorKind = null;
       }
       reconcileCatalogVersions();
       state.error = null;
+      state.errorKind = null;
       emitPluginsShelfMutated({ kind: 'refresh' });
     }
 
@@ -599,6 +659,7 @@ async function refreshInstalledOnly(locale?: string): Promise<void> {
     state.loaded = true;
     state.unsupported = false;
     state.error = null;
+    state.errorKind = null;
     clearResolvedCapabilityReconcileErrors();
     reconcileCatalogVersions();
     emitPluginsShelfMutated({ kind: 'refresh' });
@@ -607,6 +668,7 @@ async function refreshInstalledOnly(locale?: string): Promise<void> {
     if (!state.loaded) {
       state.unsupported = isMissingRoute(error);
       state.error = state.unsupported ? null : errorMessage(error);
+      state.errorKind = state.unsupported ? null : extensionListErrorKind(error);
     }
   }
 }
@@ -903,15 +965,24 @@ function isOfficial(entry: AppPluginMarketplaceEntry): boolean {
   return entry.tier === 'official';
 }
 
+const HTTP_SHARE_URL = /^https?:\/\//i;
+
+function resolvePluginShareUrl(shareUrl?: string): string | undefined {
+  return HTTP_SHARE_URL.test(shareUrl ?? '') && isAllowedRemotePluginInstallSource(shareUrl)
+    ? shareUrl
+    : undefined;
+}
+
 function makeRow(
   parts: {
     catalogEntry?: AppPluginMarketplaceEntry;
     installedPlugin?: AppPluginSummary;
     capability?: AppCapabilityStatus;
+    customEntry?: AppCustomPluginMarketplaceEntry;
   },
   locale: string,
 ): PluginViewModel {
-  const { catalogEntry, installedPlugin, capability } = parts;
+  const { catalogEntry, installedPlugin, capability, customEntry } = parts;
   const capabilityRequired = catalogEntry?.capabilityId !== undefined || capability !== undefined;
   const id = catalogEntry?.id ?? capability?.id ?? installedPlugin?.id;
   if (id === undefined) throw new Error('Plugin row requires an entry, installation, or capability');
@@ -919,6 +990,7 @@ function makeRow(
     installedPlugin?.version !== undefined &&
     catalogEntry?.version !== undefined &&
     installedPlugin.version === catalogEntry.version;
+  const shareLink = resolvePluginShareUrl(customEntry?.shareUrl);
   return {
     id,
     installId: catalogEntry?.capabilityId ?? capability?.id ?? catalogEntry?.id ?? installedPlugin?.id ?? id,
@@ -951,6 +1023,7 @@ function makeRow(
       catalogEntry?.iconUrl ??
       nonEmptyString(installedPlugin?.icon) ??
       nonEmptyString(installedPlugin?.ui?.icon),
+    ...(shareLink !== undefined ? { shareLink } : {}),
     updateAvailable:
       installedPlugin !== undefined && catalogEntry?.updateAvailable === true && !sameVersion,
   };
@@ -962,6 +1035,7 @@ function makeCustomRow(
   key: string,
   installedPlugin: AppPluginSummary | undefined,
 ): PluginViewModel {
+  const shareLink = resolvePluginShareUrl(entry.shareUrl);
   return {
     id: entry.id,
     installId: `${key}:${entry.id}`,
@@ -984,6 +1058,7 @@ function makeCustomRow(
       entry.iconUrl ??
       nonEmptyString(installedPlugin?.icon) ??
       nonEmptyString(installedPlugin?.ui?.icon),
+    ...(shareLink !== undefined ? { shareLink } : {}),
     updateAvailable:
       installedPlugin !== undefined && isPluginVersionAhead(entry.version, installedPlugin.version),
     customMarketplaceId: marketplace.id,
@@ -1355,9 +1430,17 @@ export function usePlugins(options: { locale?: MaybeRefOrGetter<string> } = {}) 
       result.push(makeRow({ installedPlugin, capability }, currentLocale));
     }
 
+    const customEntriesById = new Map(
+      (state.customMarketplaces ?? []).flatMap((marketplace) =>
+        marketplace.entries.map((entry) => [entry.id, entry] as const),
+      ),
+    );
     for (const installedPlugin of state.installed) {
       if (claimedInstalled.has(installedPlugin.id)) continue;
-      result.push(makeRow({ installedPlugin }, currentLocale));
+      const customEntry = installedPlugin.origin === 'custom'
+        ? customEntriesById.get(installedPlugin.id)
+        : undefined;
+      result.push(makeRow({ installedPlugin, customEntry }, currentLocale));
     }
     return result;
   });
@@ -1475,7 +1558,10 @@ export function usePlugins(options: { locale?: MaybeRefOrGetter<string> } = {}) 
         id,
         'reload',
         async () => {
-          installed = await getClientApi().installPlugin({ source }, { overwrite: true });
+          installed = await getClientApi().installPlugin(
+            { source, grantPermissions: true },
+            { overwrite: true },
+          );
           applyInstalledLocally(installed);
         },
         { fullRefresh: false },

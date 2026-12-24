@@ -70,7 +70,7 @@ describe('environment architecture boundaries', () => {
     const readTool = source('agent/tools/os/read/readTool.ts');
     expect(readTool).toContain('this.localOutputTarget(args.path)');
     expect(readTool).toContain('isTaskOutputFilePath(normalized, environmentPath.join(this.session.sessionDir');
-    expect(readTool).toContain('this.resultTruncation.isSpillFilePath(normalized)');
+    expect(readTool).toContain('if (!taskOutput) return undefined;');
     expect(readTool).not.toContain('IAgentEnvironmentService | IHostFileSystem');
     expect(readTool).not.toContain("'acquire' in environment");
   });

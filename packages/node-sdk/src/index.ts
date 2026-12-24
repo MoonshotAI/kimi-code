@@ -1,5 +1,7 @@
 import '@moonshot-ai/agent-core-v2';
 
+export type { SessionTakeoverMode, SessionTakeoverResult } from '#/session';
+
 export * from '#/lite';
 
 export { SECONDARY_DERIVED_MODEL_ALIAS } from '#/config/index';

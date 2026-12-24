@@ -259,7 +259,7 @@ describe('conversation fold', () => {
     ]);
   });
 
-  it('carries the model and request id of each step into its request debug', () => {
+  it('carries the provider, protocol, model and request id of each step into its request debug', () => {
     const records = [
       turnPrompt(0, 'p1'),
       userMessage('p1', 'hello'),
@@ -267,7 +267,8 @@ describe('conversation fold', () => {
       contentPart(0, 1, 's1', { type: 'text', text: 'answer' }, 0),
       stepEnd(0, 1, 's1', {
         finishReason: 'end_turn',
-        provider: 'kimi',
+        provider: 'my-gateway',
+        protocol: 'openai',
         model: 'kimi-k3',
         requestId: 'req_example_1',
       }),
@@ -275,7 +276,8 @@ describe('conversation fold', () => {
 
     expect(fold(records, undefined, true).turns[0]?.items[1]?.debug).toEqual({
       finish_reason: 'end_turn',
-      provider: 'kimi',
+      provider: 'my-gateway',
+      protocol: 'openai',
       model: 'kimi-k3',
       request_id: 'req_example_1',
     });

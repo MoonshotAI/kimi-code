@@ -33,6 +33,8 @@
 
 PR 合入或关闭后，还没跑完的 E2E 会被取消，把机器让给其他运行。合入的提交由主线再跑一次 Linux 各端，没改测试套件时不含驱动自测。Windows 和驱动自测由夜跑覆盖。需要保留某次 PR 的完整结果时，等它跑完再合入。
 
+Windows 等 Linux 各端都结束后才开始。Linux 有一个作业失败或超时，Windows 就不启动，摘要会写明，也不计入应跑数量。修好后推送，或重跑失败的作业，Linux 通过后会接着跑 Windows。只想看 Windows 时[手动运行](#手动跑一部分)。夜跑和勾选 `notify` 的手动运行走 `windows-nightly` 作业，步骤相同，构建完就开始，不等 Linux。
+
 `Decide whether E2E runs` 只做选测。正式 PR 无相关改动或标签时，摘要写明执行 0 项。选中后才在原有分片收尾时上传 `e2e-results-*`，由可选的 `Check PR E2E execution` 作业下载同次目录与分片 JSON，复用夜跑的 [逐项校验](integrity.mjs)。汇总无需构建产品或安装工作区依赖。选测未命中、草稿和主线推送不启动这项汇总。
 
 适用数排除目录声明不支持的组合。已核实结束包括成功、失败和用例超时。适用用例被跳过、没有终态、分片重复、下载失败或引用旧尝试都会提示证据不足。只重跑失败作业时，其他分片的旧记录不能用来证明本次尝试完整。缺少可信目录时连分母也未知。用例全部通过但依赖作业失败或取消时，汇总单列作业异常。作业中断且汇总未运行时，选中提示本身无法证明执行。新增汇总只提供诊断，原有作业结论仍然有效。
@@ -45,13 +47,32 @@ PR 合入或关闭后，还没跑完的 E2E 会被取消，把机器让给其他
 
 在选测作业日志中搜索 `E2E_TARGETS_V1`，按运行号、尝试号、PR head 和实际检出区分记录。`candidate` 仅表示命中，实跑 0 项。`suite` 表示原套件已选中，是否执行仍需按同次目录和分片报告核实。`none` 表示没有命中产品路径。`unknown`、取消或缺记录都不能计为未命中或通过。不要把不同尝试的报告拼在一起。
 
+## 手动跑一部分
+
+手动运行默认只在 Linux 上跑用户场景。用输入缩小或扩大范围：
+
+| 输入 | 作用 |
+|---|---|
+| `surface` | 只跑一个端：`tui`、`acp`、`desktop` 或 `web` |
+| `system` | `linux`、`windows` 或 `both`。选 `both` 时 Linux 全部通过才跑 Windows |
+| `cases` | 只跑这些用例文件，用空格隔开。写错路径会在构建前报错。驱动自测也可以点名 |
+| `full` | 加上驱动自测。没有用 `surface` 或 `cases` 缩小范围时，再加随机探索和性能 |
+
+```bash
+gh workflow run e2e.yml --ref <分支> -f surface=web -f cases=scenarios/turn/stop-running-command.spec.ts
+gh workflow run e2e.yml --ref <分支> -f surface=desktop -f system=windows
+gh workflow run e2e.yml --ref <分支> -f system=both -f full=true
+```
+
+最后一条是完整运行，约占 30 台机器，只在确实需要时用。同一分支上新的手动运行会取消旧的，main 上的和勾选 `notify` 的除外。`notify` 忽略上面四个输入，按夜跑的范围跑。
+
 ## 哪些改动会跑驱动自测
 
 推送改了 `tests/e2e`、testkit 或 `e2e.yml` 时跑全部常规用例，下面两类除外。其他推送只跑用户场景和 `surfaces/`、`support/` 里的底层驱动检查，驱动自测留给夜跑。拿不到完整的改动列表也跑全部。改动按推送前后两个提交比较，重命名前的路径也算。
 
 - 套件的 README、`AGENTS.md`、功能地图和缓存目录不算改动，没有用例依赖它们，由必过的 `pnpm lint` 检查。只改这些的 PR 不跑 E2E。
 - 套件里只改了 `scenarios/` 的 PR 和推送不跑自测，因为自测不引用场景。PR 要连自测一起跑就加 `e2e` 标签。
-- `gate` 作业的 `self_tests` 输出决定范围，套件通过 `E2E_SCENARIOS_ONLY` 去掉自测，Linux 的 Desktop 和 Web 同时减少分片，Windows 分片不变。改了驱动的 PR、带标签的 PR、夜跑和手动运行照旧跑全部。
+- `gate` 作业的 `self_tests` 输出决定范围，套件通过 `E2E_SCENARIOS_ONLY` 去掉自测，Linux 的 Desktop 和 Web 同时减少分片，Windows 分片不变。改了驱动的 PR、带标签的 PR、夜跑和勾选 `full` 的手动运行跑全部。
 - 回看主线记录的脚本用 `ranSelfTests` 识别范围，依据是 `gate` 里那一步的名字。改名时两处一起改，`pr-execution.test.mjs` 会核对。
 - 只跑场景的推送通过，不能证明自测恢复。主线提醒不会用它宣布恢复，夜跑卡片查自测失败的可疑提交时也会跳过它。
 - 代价是只弄坏自测的改动要到夜跑才发现。偶发的产品问题也少了一处碰见的机会。发现自测独有的用户行为时，补成场景。
@@ -87,6 +108,15 @@ Web 驱动保留登录所需的真实值，仅在输出诊断时移除。错误�
 ## 普通 CI 的失败分类与环境诊断
 
 `ci.yml` 的 Vitest 分片只在失败或重跑时上传 `ci-evidence-运行号-尝试号-分片号`，保留 14 天。普通成功作业只在日志中输出采样数与判定数。选测后没有运行的分片不产生证据。原测试退出码、选测、超时和重跑方式不变。不得用本报告自动忽略失败。
+
+查某个 PR 的测试失败，先跑下面的命令，不要用 `gh run view --log-failed` 翻原始日志。它直接读 check-run 注解，按分片列出失败用例和断言首行，并对照最近几次失败的 main 运行标出哪些失败在 main 上也存在。全部通过返回 0，有失败返回 1。
+
+```sh
+node scripts/test-infra/pr-failures.mjs 6994
+node scripts/test-infra/pr-failures.mjs https://github.com/MoonshotAI/kimi-code/pull/6994 --main-runs 5
+```
+
+Vitest 分片以 `--no-color --silent=passed-only` 运行：日志不带颜色转义码，通过用例的控制台输出不写入日志，失败用例的控制台输出完整保留。需要看某次运行的完整分类和复跑对照时，再按下面的方式下载证据。
 
 在干净的本地目录下载要比较的 CI 运行的所有尝试。以下命令只读 GitHub，省略证据目录可以分析只有注解的历史运行。
 

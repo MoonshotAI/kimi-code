@@ -38,13 +38,26 @@ export * from './components/ui/toastTypes';
 export { useToastTimer, type ToastTimer } from './components/ui/useToastTimer';
 export { default as Tooltip } from './components/ui/Tooltip.vue';
 
-export { openDialogCount, openSheetCount } from './composables/dialogStack';
+export { openDialogCount, openSheetCount, pushDialog, removeDialog } from './composables/dialogStack';
 export {
   openMenuCount,
   anyMenuOpen,
+  openInAppMenuCount,
+  inAppMenuOpen,
+  registerMenuSurface,
   registerExternalMenuSurface,
   trackMenuSurface,
 } from './composables/menuStack';
+export {
+  openTooltipCount,
+  inAppTooltipOpen,
+  registerTooltipSurface,
+  trackTooltipSurface,
+  openToastCount,
+  inAppToastOpen,
+  registerToastSurface,
+  trackToastSurface,
+} from './composables/tooltipStack';
 export { ensurePointerTracking, isSyntheticPointerMove } from './composables/pointerMovement';
 export { isImeKeyEvent, resetImeComposition } from './composables/imeComposition';
 export {

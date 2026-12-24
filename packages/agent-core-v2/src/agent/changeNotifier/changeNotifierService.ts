@@ -4,7 +4,6 @@ import { normalize } from 'pathe';
 
 import { Disposable } from '#/_base/di/lifecycle';
 import { ILogService } from '#/_base/log/log';
-import { IConfigService } from '#/app/config/config';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IHostEnvironment } from '#/os/interface/hostEnvironment';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
@@ -18,7 +17,6 @@ import type {
 } from '#/features/reminder/types';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentStateService } from '#/agent/state/agentState';
-import type { ProfileData } from '#/agent/profile/profile';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentEnvironmentService } from '#/agent/environmentBinding/agentEnvironment';
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
@@ -31,8 +29,6 @@ import { formatModelSkill } from '#/features/skill/catalog/registry';
 import type { SkillCatalog, SkillDefinition } from '#/features/skill/catalog/types';
 import { isCompactionSummaryMessage } from '#/agent/contextMemory/compactionHandoff';
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
-import { DEFAULT_AGENT_PROFILE_NAME } from '#/app/agentProfileCatalog/agentProfileCatalog';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import {
   extractAgentsMdPathsFromSystemPrompt,
@@ -44,17 +40,12 @@ import {
   globalAgentsMdPaths,
   isGlobalAgentsMdPath,
 } from '#/features/worktree/agent/workdirMoveReminder';
-import { isToolActiveComposed } from '#/agent/toolPolicy/evaluate';
-import { TOOLS_SECTION, type ToolsConfig } from '#/agent/toolPolicy/configSection';
-import { ISessionToolPolicy } from '#/session/sessionToolPolicy/sessionToolPolicy';
-import { ISessionToolPolicyGate } from '#/session/sessionToolPolicyGate/sessionToolPolicyGate';
 import { workspaceRootKey } from '#/_base/utils/workdir-slug';
 
 import {
   IAgentChangeNotifierService,
   type BeliefsSeed,
   type ReloadNotificationGuard,
-  type SubagentChangesInput,
 } from './changeNotifier';
 import {
   ChangeNotifierSnapshotEvent,
@@ -65,7 +56,6 @@ import {
 
 const AGENTS_MD_CHANGE_VARIANT = 'agents_md_change';
 const SKILLS_CHANGE_VARIANT = 'skills_change';
-const SUBAGENTS_CHANGE_VARIANT = 'subagents_change';
 const WORKSPACE_DIRS_CHANGE_VARIANT = 'workspace_dirs_change';
 
 const SKILL_LISTING_MARKER = 'DISREGARD any earlier skill listings';
@@ -109,25 +99,19 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
   private restoredChangesPending = false;
   private workspaceDirsNotificationTail: Promise<void> = Promise.resolve();
 
-  private legacySubagentBaseline: { readonly names: readonly string[] } | undefined;
-
   constructor(
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @IAgentLoopService private readonly profile: IAgentLoopService,
     @ISessionSkillCatalog private readonly skillCatalog: ISessionSkillCatalog,
-    @ISessionAgentProfileCatalog private readonly agentCatalog: ISessionAgentProfileCatalog,
     @IAgentReminderService private readonly reminder: IAgentReminderService,
     @IAgentStateService private readonly states: IAgentStateService,
     @IAgentEnvironmentService private readonly environment: IAgentEnvironmentService,
     @IAgentEnvironmentBindingService private readonly environmentBinding: IAgentEnvironmentBindingService,
     @IHostFileSystem private readonly localFs: IHostFileSystem,
     @IHostEnvironment private readonly localEnvironment: IHostEnvironment,
-    @IConfigService private readonly config: IConfigService,
     @ISessionContext private readonly sessionContext: ISessionContext,
     @ISessionProjectInfo private readonly projectInfo: ISessionProjectInfo,
     @ISessionInstructionsProvider private readonly instructions: ISessionInstructionsProvider,
-    @ISessionToolPolicy private readonly sessionToolPolicy: ISessionToolPolicy,
-    @ISessionToolPolicyGate private readonly toolPolicyGate: ISessionToolPolicyGate,
     @IBootstrapService private readonly bootstrap: IBootstrapService,
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
     @IEventBus private readonly eventBus: IEventBus,
@@ -168,22 +152,10 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
       }),
     );
     this._register(
-      this.agentCatalog.onDidChange(() => {
-        void this.notifySubagentChanges();
-      }),
-    );
-    this._register(
       this.projectInfo.onDidChange(() => {
         void this.notifyWorkspaceDirsChanges();
       }),
     );
-    void this.agentCatalog.ready.then(() => {
-      if (this.scopeContext.agentId !== MAIN_AGENT_ID) return;
-      if (this.snapshot.subagentNames !== undefined) return;
-      this.legacySubagentBaseline = {
-        names: this.agentCatalog.list().map((profile) => profile.name),
-      };
-    });
   }
 
   private armRestoredChangesCheck(): void {
@@ -204,10 +176,8 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
   }
 
   prepareForReload(): ReloadNotificationGuard {
-    const previousSubagentNames = this.agentCatalog.list().map((profile) => profile.name);
     this.mute();
     return {
-      previousSubagentNames,
       restoreAfterFailure: async () => {
         this.unmute();
         await this.notifyAllChanges().catch(() => undefined);
@@ -215,9 +185,8 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
     };
   }
 
-  async notifyAllChanges(input?: SubagentChangesInput): Promise<void> {
+  async notifyAllChanges(): Promise<void> {
     await this.notifyAgentsMdChanges();
-    await this.notifySubagentChanges(input);
     await this.notifyWorkspaceDirsChanges();
   }
 
@@ -304,79 +273,6 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
       context.signal?.throwIfAborted();
       this.log.warn('skill change notification failed', { error });
       return undefined;
-    }
-  }
-
-  private toolActiveForBoundProfile(profileData: ProfileData, name: string): boolean {
-    if (profileData.profileName === undefined) return false;
-    return isToolActiveComposed(
-      {
-        workspaceDisabledTools: this.toolPolicyGate.disabledTools,
-        profile: {
-          tools: profileData.activeToolNames,
-          disallowedTools: profileData.disallowedTools,
-        },
-        global: this.config.get<ToolsConfig>(TOOLS_SECTION),
-        sessionDisabledTools: this.sessionToolPolicy.disabledTools(),
-      },
-      name,
-    );
-  }
-
-  private boundExplicitAllowlist(profileData: ProfileData): readonly string[] | undefined {
-    if (profileData.profileName === undefined || profileData.profileName === DEFAULT_AGENT_PROFILE_NAME) {
-      return undefined;
-    }
-    const declared = profileData.subagents;
-    if (declared === undefined || (declared.length === 1 && declared[0] === '*')) return undefined;
-    return declared;
-  }
-
-  async notifySubagentChanges(input?: SubagentChangesInput): Promise<void> {
-    if (this.scopeContext.agentId !== MAIN_AGENT_ID || this.muted) return;
-    try {
-      const profileData = this.profile.data();
-      if (profileData.profileName === undefined) return;
-      await this.agentCatalog.ready;
-      const currentProfileList = this.agentCatalog.list();
-      const currentProfiles = currentProfileList.map((profile) => profile.name);
-      const snapshot = this.snapshot;
-      if (
-        snapshot.subagentNames !== undefined &&
-        sameStringSet(currentProfiles, snapshot.subagentNames)
-      ) {
-        return;
-      }
-      if (this.muted) return;
-      const baseProfiles =
-        snapshot.subagentNames ??
-        input?.previousSubagentNames ??
-        this.legacySubagentBaseline?.names ??
-        currentProfiles;
-      const profilesAdded = difference(currentProfiles, baseProfiles).map((name) => {
-        const profile = currentProfileList.find((candidate) => candidate.name === name);
-        return { name, description: profile?.description, whenToUse: profile?.whenToUse };
-      });
-      const profilesRemoved = difference(baseProfiles, currentProfiles);
-      const allowlist = this.boundExplicitAllowlist(profileData);
-      const visibleAdded =
-        allowlist === undefined
-          ? profilesAdded
-          : profilesAdded.filter((profile) => allowlist.includes(profile.name));
-      const visibleRemoved =
-        allowlist === undefined
-          ? profilesRemoved
-          : profilesRemoved.filter((name) => allowlist.includes(name));
-      const visible = visibleAdded.length + visibleRemoved.length > 0 &&
-        (this.toolActiveForBoundProfile(profileData, 'Agent') ||
-          this.toolActiveForBoundProfile(profileData, 'AgentSwarm'));
-      await this.recordSnapshot({ subagentNames: currentProfiles }, visible ? {
-        id: randomUUID(),
-        variant: SUBAGENTS_CHANGE_VARIANT,
-        content: subagentsChangeText({ profilesAdded: visibleAdded, profilesRemoved: visibleRemoved }),
-      } : undefined);
-    } catch (error) {
-      this.log.warn('subagent change notification failed', { error });
     }
   }
 
@@ -487,7 +383,6 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
         agentsMdHash: undefined,
         agentsMdFiles: files,
         skillsHash: hashText(seed.skillsListing),
-        subagentNames: this.agentCatalog.list().map((profile) => profile.name),
         workspacePrimaryByWorkspace:
           snapshot.workspacePrimaryByWorkspace ?? { ...this.projectInfo.primaryByWorkspace },
         workspaceAdditionalDirs:
@@ -544,15 +439,6 @@ export class AgentChangeNotifierService extends Disposable implements IAgentChan
 
 function hashText(text: string): string {
   return createHash('sha256').update(text).digest('hex');
-}
-
-function difference(left: readonly string[], right: readonly string[]): string[] {
-  const rightSet = new Set(right);
-  return left.filter((item) => !rightSet.has(item));
-}
-
-function sameStringSet(left: readonly string[], right: readonly string[]): boolean {
-  return left.length === right.length && left.every((item) => right.includes(item));
 }
 
 function hashAgentsMdContents(contents: ReadonlyMap<string, string>): Record<string, string> {
@@ -730,36 +616,6 @@ function formatRemovedSkill(entry: SkillsChangeSnapshotEntry): string {
   return entry.workspaceDir === undefined
     ? `- ${entry.name}`
     : `- ${entry.name}\n  Workspace: ${entry.workspaceDir}`;
-}
-
-function addedProfileLabel(profile: {
-  readonly name: string;
-  readonly description?: string;
-  readonly whenToUse?: string;
-}): string {
-  const details = [profile.description, profile.whenToUse].filter(
-    (part): part is string => part !== undefined && part.length > 0,
-  );
-  return details.length === 0 ? profile.name : `${profile.name} (${details.join('; ')})`;
-}
-
-function subagentsChangeText(diff: {
-  readonly profilesAdded: readonly {
-    readonly name: string;
-    readonly description?: string;
-    readonly whenToUse?: string;
-  }[];
-  readonly profilesRemoved: readonly string[];
-}): string {
-  const lines = ['The available subagent profiles changed:'];
-  if (diff.profilesAdded.length > 0) {
-    lines.push(`- Profiles added: ${diff.profilesAdded.map(addedProfileLabel).join(', ')}`);
-  }
-  if (diff.profilesRemoved.length > 0) {
-    lines.push(`- Profiles removed: ${diff.profilesRemoved.join(', ')}`);
-  }
-  lines.push('You can use them right away — the Agent tool validates subagent_type against the live catalog.');
-  return lines.join('\n');
 }
 
 function samePrimarySnapshot(
