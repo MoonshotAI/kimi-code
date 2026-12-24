@@ -188,9 +188,25 @@ export function showWhenServerStalls(afterMs: number, show: (win: MainWindow) =>
   serverStall = { afterMs, show };
 }
 
+let pendingConnects = 0;
+let rendererLoaded = false;
+let rendererSettledListener: () => void = () => {};
+
+export function isRendererSettled(): boolean {
+  return rendererLoaded && pendingConnects === 0;
+}
+
+export function onRendererSettled(listener: () => void): void {
+  rendererSettledListener = listener;
+}
+
 export function connect(win: MainWindow): Promise<void> {
   if (serverCloseRequested) return serverClosePromise ?? Promise.resolve();
-  const run = connectQueue.then(() => connectOnce(win));
+  pendingConnects += 1;
+  const run = connectQueue.then(() => connectOnce(win)).finally(() => {
+    pendingConnects -= 1;
+    if (isRendererSettled()) rendererSettledListener();
+  });
   connectQueue = run.catch(() => {});
   return run;
 }
@@ -268,6 +284,7 @@ async function loadRenderer(win: MainWindow, targetUrl: string): Promise<void> {
 
 async function connectOnce(win: MainWindow): Promise<void> {
   if (serverCloseRequested) return;
+  rendererLoaded = false;
   let failureStage: ConnectFailureStage = 'load_url';
   let engineProcess: EngineProcessMode | undefined;
   let stallTimer: ReturnType<typeof setTimeout> | undefined;
@@ -275,9 +292,10 @@ async function connectOnce(win: MainWindow): Promise<void> {
     let origin: string;
     let token: string | undefined;
     const devBase = app.isPackaged ? undefined : rendererDevBase(process.env['KIMI_RENDERER_DEV_URL']);
-    const early: { load: RendererLoad | null; port: number | undefined; markReachable: () => void } = {
+    const early: { load: RendererLoad | null; port: number | undefined; stalled: boolean; markReachable: () => void } = {
       load: null,
       port: undefined,
+      stalled: false,
       markReachable: () => {},
     };
     const loadEarly = async (): Promise<void> => {
@@ -294,7 +312,12 @@ async function connectOnce(win: MainWindow): Promise<void> {
         rendererUrl(reservedOrigin, undefined, devBase, isOnboarded(), isVibrancyEnabled(), true, isLinuxNativeTitleBar()),
       );
       const stall = serverStall;
-      if (stall !== undefined) stallTimer = setTimeout(() => stall.show(win), stall.afterMs);
+      if (stall !== undefined) {
+        stallTimer = setTimeout(() => {
+          early.stalled = true;
+          stall.show(win);
+        }, stall.afterMs);
+      }
     };
     const externalConfigured = resolveConnectTarget(process.env['KIMI_SERVER_URL'], () => undefined).external;
     if (serverHandle === null && !externalConfigured && (!app.isPackaged || (await webAssetsReady()))) await loadEarly();
@@ -403,7 +426,7 @@ async function connectOnce(win: MainWindow): Promise<void> {
         await loadRenderer(win, url);
       } else {
         let result = early.load !== null && early.load.url === url ? await early.load.settled : null;
-        const replaced = result !== null && (result.ok ? !showsRendererOf(win, url) : isAbortedNavigation(result.error));
+        const replaced = result !== null && (early.stalled || (result.ok ? !showsRendererOf(win, url) : isAbortedNavigation(result.error)));
         if (result === null || replaced) {
           if (win.isDestroyed()) return;
           result = await startRendererLoad(win, url).settled;
@@ -420,6 +443,7 @@ async function connectOnce(win: MainWindow): Promise<void> {
         }
       }
       logStartup('load-url-done', `took=${Date.now() - loadStartedAt}ms`);
+      rendererLoaded = true;
       consecutiveConnectFailures = 0;
       trackDesktopEvent('startup_connect_result', { ok: true, ...(engineProcess === undefined ? {} : { engine_process: engineProcess }) });
     }
