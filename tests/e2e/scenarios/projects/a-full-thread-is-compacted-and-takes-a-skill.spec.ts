@@ -24,7 +24,6 @@ scenario(
       say('Nine routes were checked, and the slowest is login.'),
       say('The routes are fine.'),
       say('Login is the slowest of nine.'),
-      say('Login, still.'),
     );
     await product.send('Check the routes.');
     await product.expectReply('It is on it.');
@@ -44,6 +43,7 @@ scenario(
     expect(skill?.rawBody, '压缩之后只剩摘要').toContain('Nine routes were checked, and the slowest is login.');
     expect(skill?.userTextsSinceReply.join('\n'), '技能到了这个线程').toContain('Use only short words. in one line');
     expect(model.requests('main').some((request) => request.rawBody.includes('Use only short words.')), '项目对话没有收到技能').toBe(false);
+    await product.expectProjectLine('The routes are fine.');
     await product.waitIdle();
 
     model.script(
@@ -57,6 +57,7 @@ scenario(
     await product.expectThreads([{ title: 'Check the routes', status: 'idle' }]);
     expect(routes.requests(), '协调者的消息在压缩之后到达').toHaveLength(5);
     expect(routes.requests()[4]?.userTextsSinceReply.join('\n'), '线程收到了协调者的问题').toContain('Which route is the slowest?');
+    await product.expectProjectLine('Login is the slowest of nine.');
     await product.waitIdle();
 
     await product.restart();

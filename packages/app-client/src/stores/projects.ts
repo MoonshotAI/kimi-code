@@ -7,6 +7,7 @@ import {
   SESSION_BUSY_CODE,
   type AddProjectFileInput,
   type AppMainFolderUser,
+  type AppMessageContent,
   type AppMessage,
   type AppPendingProjectMessage,
   type AppProjectChangeArea,

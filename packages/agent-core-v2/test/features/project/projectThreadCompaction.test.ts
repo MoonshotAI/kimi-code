@@ -82,7 +82,7 @@ test('the coordinator is refused while the thread is busy, asks the user, waits,
   engine.lane('Beta').script(
     call('AskUserQuestion', { questions: [{ question: 'Which port?', header: 'Port', options: [{ label: '1', description: 'One' }, { label: '2', description: 'Two' }] }] }),
   );
-  const refused = (id: string) => engine.threads.compact(id, { by: 'coordinator' }).then(() => 'accepted', (error: Error) => error.message);
+  const refused = (id: string) => engine.threads.compact(id, { by: 'coordinator' }).then(() => 'accepted', (error: unknown) => (error as Error).message);
   const alpha = await engine.create('Alpha');
   await model.hold('work').reached();
   expect(await refused(alpha.id)).toContain('it is working');
