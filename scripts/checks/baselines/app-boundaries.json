@@ -3,7 +3,7 @@
     "apps/desktop/src/renderer/client/client/useKimiWebClient.ts": 265
   },
   "facade-lines": {
-    "apps/desktop/src/renderer/client/client/useKimiWebClient.ts": 928
+    "apps/desktop/src/renderer/client/client/useKimiWebClient.ts": 907
   },
   "store-cross-import": {
     "apps/desktop/src/renderer/client/stores/auth.ts": 1,
@@ -19,10 +19,10 @@
   "view-direct-api": {
     "apps/desktop/src/renderer/App.vue": 4,
     "apps/desktop/src/renderer/components/ForcedUpgradeDialog.vue": 1,
-    "apps/desktop/src/renderer/screenshot/ScreenshotOverlay.vue": 1,
     "apps/desktop/src/renderer/features/chat/AuthMedia.vue": 2,
     "apps/desktop/src/renderer/features/chat/MediaLightbox.vue": 4,
-    "apps/desktop/src/renderer/features/composer/Composer.vue": 6
+    "apps/desktop/src/renderer/features/composer/Composer.vue": 6,
+    "apps/desktop/src/renderer/screenshot/ScreenshotOverlay.vue": 1
   },
   "view-direct-ipc": {
     "apps/desktop/src/renderer/App.vue": 7,

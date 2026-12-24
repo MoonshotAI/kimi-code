@@ -323,7 +323,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     } catch (error) {
       const sessionDir = handle.accessor.get(ISessionContext).sessionDir;
       this.sessions.delete(sessionId);
-      await this.drainAgents(handle).catch(() => {});
+      await this.drainAgents(handle, sessionId).catch(() => {});
       void handle.dispose();
       await this.hostFs.remove(sessionDir).catch(() => {});
       await this.index.remove(sessionId).catch(() => {});
@@ -617,10 +617,20 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     handle: ISessionScopeHandle,
     reason: Exclude<SessionCloseReason, 'archive'>,
     awaitDispose: boolean,
+    options?: {
+      readonly keepLeftovers?: boolean;
+      readonly parallelDrainAgents?: boolean;
+      readonly suppressExternalHooks?: boolean;
+    },
   ): Promise<void> {
-    await this.announceWillClose({ sessionId, handle, reason });
+    await this.announceWillClose({
+      sessionId,
+      handle,
+      reason,
+      ...(options?.suppressExternalHooks === true ? { suppressExternalHooks: true } : {}),
+    });
     this.sessions.delete(sessionId);
-    await this.drainAgents(handle);
+    await this.drainAgents(handle, sessionId, options?.parallelDrainAgents === true);
     await this.appendLogStore.drainRetirements();
     await drainSessionMetadataWrites();
     await this.indexMirror.drain();
@@ -631,7 +641,9 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       void disposePromise;
     }
     // The user still has a reclaimed session, so what its commands left running stays.
-    await this.environments.drainSession(sessionId, { keepLeftovers: reason === 'reclaim' });
+    await this.environments.drainSession(sessionId, {
+      keepLeftovers: options?.keepLeftovers ?? reason === 'reclaim',
+    });
     await drainLogCloses();
     this._onDidCloseSession.fire({ sessionId });
   }
@@ -1150,6 +1162,16 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     this.telemetry.withContext({ session_id: sessionId }).track2('session_ended', ended);
   }
 
+  async closeForHandoff(sessionId: string): Promise<void> {
+    const handle = this.sessions.get(sessionId);
+    if (handle === undefined) return;
+    await this.teardownLiveSession(sessionId, handle, 'exit', true, {
+      keepLeftovers: false,
+      parallelDrainAgents: true,
+      suppressExternalHooks: true,
+    });
+  }
+
   async archive(sessionId: string): Promise<void> {
     const handle = this.sessions.get(sessionId);
     if (handle === undefined) return;
@@ -1157,7 +1179,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     try {
       const meta = handle.accessor.get(ISessionMetadata);
       await meta.setArchived(true);
-      await this.drainAgents(handle);
+      await this.drainAgents(handle, sessionId);
       await this.appendLogStore.drainRetirements();
       this.event.publish(
         new SessionArchived({
@@ -1236,9 +1258,23 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     await this._onWillCloseSession.fireAsync(event, NO_ABORT);
   }
 
-  private async drainAgents(handle: ISessionScopeHandle): Promise<void> {
+  private async drainAgents(handle: ISessionScopeHandle, sessionId: string, parallel = false): Promise<void> {
     const agentLifecycle = handle.accessor.get(IAgentLifecycleService);
-    for (const agent of agentLifecycle.list()) {
+    const agents = agentLifecycle.list();
+    if (parallel) {
+      await Promise.all(
+        agents.map((agent) =>
+          agentLifecycle.remove(agent).catch((error: unknown) => {
+            this.log.warn('agent removal failed during parallel session drain', {
+              sessionId,
+              error: error instanceof Error ? error.message : String(error),
+            });
+          }),
+        ),
+      );
+      return;
+    }
+    for (const agent of agents) {
       await agentLifecycle.remove(agent);
     }
   }

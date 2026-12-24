@@ -9,7 +9,6 @@ export interface BashArgs {
   readonly timeout?: number;
   readonly description?: string;
   readonly run_in_background?: boolean;
-  readonly disable_timeout?: boolean;
 }
 
 export interface ReadArgs {

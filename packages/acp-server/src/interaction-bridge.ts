@@ -28,6 +28,7 @@ import {
 export class AcpInteractionBridge {
   private readonly inFlight = new Set<string>();
   private readonly queued = new Set<string>();
+  private readonly forms = new Map<string, AbortController>();
   private readonly subscription: IDisposable;
   private disposed = false;
 
@@ -70,6 +71,9 @@ export class AcpInteractionBridge {
     for (const id of this.queued) {
       if (!stillPending.has(id)) this.queued.delete(id);
     }
+    for (const [id, form] of this.forms) {
+      if (!stillPending.has(id)) form.abort();
+    }
   }
 
   private onPendingChanged(pending: readonly Interaction[]): void {
@@ -95,7 +99,9 @@ export class AcpInteractionBridge {
         return;
       }
       if (interaction.kind === 'question') {
-        const result = await this.handleQuestion(interaction.payload as QuestionRequest);
+        const form = new AbortController();
+        this.forms.set(interaction.id, form);
+        const result = await this.handleQuestion(interaction.payload as QuestionRequest, form.signal);
         await respond(result);
       }
     } catch (error) {
@@ -116,6 +122,8 @@ export class AcpInteractionBridge {
           error: respondError instanceof Error ? respondError.message : String(respondError),
         });
       });
+    } finally {
+      this.forms.delete(interaction.id);
     }
   }
 
@@ -169,7 +177,7 @@ export class AcpInteractionBridge {
     }
   }
 
-  private async handleQuestion(req: QuestionRequest): Promise<QuestionAnswers | null> {
+  private async handleQuestion(req: QuestionRequest, withdrawn: AbortSignal): Promise<QuestionAnswers | null> {
     const questions = req.questions;
     if (questions.length === 0) {
       log.warn('acp: handleQuestion received empty questions array', {
@@ -184,9 +192,11 @@ export class AcpInteractionBridge {
       try {
         const response = await this.conn.createElicitation(
           questionRequestToElicitationParams(questions, this.sessionId, toolCallId),
+          withdrawn,
         );
         return elicitationResponseToQuestionAnswers(questions, response);
       } catch (error) {
+        if (withdrawn.aborted) return null;
         log.warn('acp: elicitation/create failed; falling back to request_permission', {
           sessionId: this.sessionId,
           toolCallId: req.toolCallId,

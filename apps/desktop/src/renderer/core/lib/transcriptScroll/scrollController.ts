@@ -187,6 +187,7 @@ function easeOutCubic(progress: number): number {
 
 type Target = { kind: 'row'; key: string } | { kind: AuxKind };
 type Animation = { frame: number; apply: () => void };
+type SlideOrigin = { el: HTMLElement; top: number };
 
 export function createScrollController(adapter: ScrollAdapter, overrides: Partial<ScrollOptions> = {}): ScrollController {
   const options: ScrollOptions = { ...defaultOptions(), ...overrides };
@@ -357,7 +358,7 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
   function correct(reason: ScrollWriteReason): void {
     if (disposed) return;
     if (isUnexpectedScroll(scroller.scrollTop, expectedTop) && !adoptClamp()) handleScroll(true);
-    const slide = appendedSlideStart();
+    const slide = appendedSlideOrigin();
     if (slide !== null) {
       slideToBottom(slide);
     } else if (animation && !dragging && !touching) {
@@ -387,20 +388,34 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
     tail = null;
   }
 
-  function appendedSlideStart(): number | null {
+  function slideStart({ el, top }: SlideOrigin): number {
+    return docTop(el) - top;
+  }
+
+  function appendedSlideOrigin(): SlideOrigin | null {
     if (options.now() > slideArmedUntil || !tail?.following || state.mode.kind !== 'follow' || dragging || touching || restoring) return null;
     if (options.animationMs <= 0 || options.reducedMotion()) return null;
     const last = model.keyAt(model.length - 1);
     if (last === undefined || last === tail.key || model.indexOf(tail.key) === undefined) return null;
     const el = rows.get(tail.key);
     if (!el?.isConnected) return null;
-    const start = scroller.scrollTop + el.getBoundingClientRect().top - viewTop() - tail.top;
-    return maxTop() - start > 0.5 ? start : null;
+    const origin = { el, top: tail.top };
+    return maxTop() - slideStart(origin) > 0.5 ? origin : null;
   }
 
-  function slideToBottom(start: number): void {
+  function slideToBottom(origin: SlideOrigin): void {
     slideArmedUntil = 0;
-    animate(() => (state.mode.kind === 'follow' ? maxTop() : null), () => {}, start);
+    let start = slideStart(origin);
+    let slid = 0;
+    animate(
+      () => (state.mode.kind === 'follow' ? maxTop() : null),
+      () => {},
+      (live, eased) => {
+        if (origin.el.isConnected) start = slideStart(origin);
+        slid = Math.min(live - start, Math.max(slid, (live - start) * eased));
+        return start + slid;
+      },
+    );
     animation?.apply();
   }
 
@@ -598,13 +613,14 @@ export function createScrollController(adapter: ScrollAdapter, overrides: Partia
     correct('sync');
   }
 
-  function animate(target: () => number | null, done: () => void, from = scroller.scrollTop): void {
+  function animate(target: () => number | null, done: () => void, between?: (live: number, eased: number) => number): void {
     cancelAnimation();
     const initial = target();
-    const offset = initial === null ? 0 : from - initial;
+    const offset = initial === null ? 0 : scroller.scrollTop - initial;
+    const along = between ?? ((live: number, eased: number): number => live + offset * (1 - eased));
     const start = options.now();
     const progressAt = (): number => (options.animationMs > 0 ? Math.min(1, (options.now() - start) / options.animationMs) : 1);
-    const position = (live: number, progress: number): number => (progress >= 1 ? live : live + offset * (1 - easeOutCubic(progress)));
+    const position = (live: number, progress: number): number => (progress >= 1 ? live : along(live, easeOutCubic(progress)));
     const run: Animation = {
       frame: 0,
       apply: () => {

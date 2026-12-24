@@ -26,6 +26,7 @@ describe('goalExitCode', () => {
     expect(goalExitCode('complete')).toBe(GOAL_EXIT_CODES.complete);
     expect(goalExitCode('blocked')).toBe(GOAL_EXIT_CODES.blocked);
     expect(goalExitCode('paused')).toBe(GOAL_EXIT_CODES.paused);
+    expect(goalExitCode('active')).toBe(GOAL_EXIT_CODES.paused);
     expect(goalExitCode(undefined)).toBe(0);
     expect(goalExitCode('impossible')).toBe(0);
     expect(new Set(Object.values(GOAL_EXIT_CODES)).size).toBe(Object.values(GOAL_EXIT_CODES).length);

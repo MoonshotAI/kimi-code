@@ -11,6 +11,7 @@ import {
 } from '../../../shared/terminal-activity';
 import type { ScreenshotGuidance, ScreenshotGuidanceAction } from '../../../shared/screenshot-guidance';
 import type { ProviderModelsFetchResult } from '../../system/provider-models-fetch';
+import type { RemoteOpenInRequest } from '../../../shared/open-in';
 import type { FeedbackDiagnosticsArchive } from '../../../shared/feedback-diagnostics';
 
 export type DialogOptions = Record<string, unknown>;
@@ -116,6 +117,7 @@ export type SystemBridge = Omit<NativeTerminalBridge, 'inspectNativeTerminals'> 
   getPathForFile: (file: File) => string | null;
   listOpenInApps: (filePath?: string) => Promise<OpenInApp[]>;
   openInApp: (appId: string, path: string) => Promise<OpenInResult>;
+  openRemoteInApp: (request: RemoteOpenInRequest) => Promise<OpenInResult>;
   setPreventSystemSleep: (mode: SleepPreventionMode) => Promise<PreventSleepState>;
   getPreventSystemSleep: () => Promise<boolean>;
   getPreventSleepState: () => Promise<PreventSleepState>;
@@ -169,6 +171,7 @@ export const systemBridge: SystemBridge = {
   },
   listOpenInApps: (filePath) => ipcRenderer.invoke('kimi:open-in-list', filePath),
   openInApp: (appId, path) => ipcRenderer.invoke('kimi:open-in', appId, path),
+  openRemoteInApp: (request) => ipcRenderer.invoke('kimi:open-in-remote', request),
   setPreventSystemSleep: async (mode) => {
     if (!isSleepPreventionMode(mode)) return { system: 'allow-sleep', lid: false, lidSupported: false };
     return ipcRenderer.invoke('kimi:prevent-system-sleep', mode).then(asPreventSleepState);

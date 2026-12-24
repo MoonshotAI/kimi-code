@@ -4,7 +4,8 @@ import { homedir, tmpdir } from 'node:os';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
-import { kimiRegionProfile, resolveKimiRegion, type KimiRegion } from '@moonshot-ai/kimi-code-account';
+import { kimiRegionProfile, type KimiRegion } from '#/features/serviceRegion/profile';
+import { resolveKimiRegion } from '#/features/serviceRegion/resolve';
 import { dirname, join } from 'pathe';
 
 import { abortable } from '#/_base/utils/abort';
