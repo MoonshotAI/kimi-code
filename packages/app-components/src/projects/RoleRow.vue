@@ -33,10 +33,10 @@ function onSelect(id: string): void {
 <template>
   <div class="dt-row" :class="{ 'is-active': menuOpen }" :title="role.name">
     <RoleIcon :icon="role.icon" :color="role.color" />
-    <button type="button" class="dt-main" :aria-label="`${role.name}, ${all}`" @click="emit('edit')">
+    <button type="button" class="dt-main" :aria-label="`${role.name}, ${all}`" :title="models.length > 1 ? all : undefined" @click="emit('edit')">
       <span class="dt-name">{{ role.name }}</span>
     </button>
-    <span class="dt-meta" :title="all">{{ first }}<i v-if="models.length > 1" class="role-more">+{{ models.length - 1 }}</i></span>
+    <span class="dt-meta">{{ first }}<i v-if="models.length > 1" class="role-more">+{{ models.length - 1 }}</i></span>
     <span class="dt-acts">
       <MoreMenu
         class="dt-icon"

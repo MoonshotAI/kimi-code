@@ -456,13 +456,6 @@ export function createFakeProjects(
         .filter((hit) => hit.name.toLowerCase().includes(query))
         .slice(0, input?.limit ?? 200);
     },
-    getProjectFileContentUrl: (projectId, fileId, input) => {
-      const query = new URLSearchParams();
-      if (input?.path !== undefined) query.set('path', input.path);
-      if (input?.head !== undefined) query.set('head', String(input.head));
-      const text = query.toString();
-      return `http://localhost/api/v1/projects/${encodeURIComponent(projectId)}/files/${encodeURIComponent(fileId)}/content${text === '' ? '' : `?${text}`}`;
-    },
     downloadProjectFile: async (projectId, fileId, input) =>
       new Blob([contentOf(find(projectId), fileId, input?.path).slice(0, input?.head)]),
     checkProjectFileAccess: async (projectId, path) => {

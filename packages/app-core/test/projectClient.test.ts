@@ -537,7 +537,6 @@ describe('project requests', () => {
 
   it('addresses content inside a folder and the first bytes of a file', async () => {
     const path = '/api/v1/projects/p1/files/f1/content?path=a%2Fb.md&head=2048';
-    expect(api().getProjectFileContentUrl('p1', 'f1', { path: 'a/b.md', head: 2048 })).toBe(`http://daemon.test${path}`);
     fetchMock.mockImplementation(async () => new Response('# B'));
     await api().downloadProjectFile('p1', 'f1', { path: 'a/b.md', head: 2048 });
     expect(fetchMock.mock.lastCall?.[0]).toBe(`http://daemon.test${path}`);

@@ -36,11 +36,11 @@ const pieces = computed(() => {
       <span v-if="pieces" class="dt-name">{{ pieces[0] }}<mark>{{ pieces[1] }}</mark>{{ pieces[2] }}<small v-if="where">{{ where }}</small></span>
       <MiddleName v-else :name="item.name" />
     </button>
-    <span v-if="maker" class="dt-meta file-maker" :title="maker">{{ maker }}</span>
-    <span class="dt-meta file-size">{{ meta }}</span>
+    <span v-if="maker" class="dt-meta file-maker is-kept" :title="maker">{{ maker }}</span>
     <button v-if="item.missing && item.top && !item.made" type="button" class="dt-more" @click="emit('locate')">
       {{ t('projectDetails.files.locate') }}
     </button>
+    <span class="dt-meta file-size" :class="{ 'is-kept': full }">{{ meta }}</span>
     <span v-if="full" class="dt-meta file-day">{{ day }}</span>
     <span v-if="menu.length > 0" class="dt-acts">
       <MoreMenu
@@ -59,7 +59,8 @@ const pieces = computed(() => {
 .file-row small { margin-left: 8px; font-size: var(--text-xs); color: var(--color-text-muted); }
 .file-row mark { background: none; color: inherit; font-weight: var(--weight-section-label); }
 .file-maker { flex: 0 0 32%; overflow: hidden; text-overflow: ellipsis; }
-.is-full .file-size { min-width: 56px; text-align: right; }
+.file-size { min-width: 56px; text-align: right; }
+.is-full:is(:hover, :focus-within, .is-active) .dt-acts { position: relative; right: auto; }
 .is-full .file-day { min-width: 48px; text-align: right; }
 .is-full:is(:hover, :focus-within, .is-active) .file-day { display: none; }
 .is-full .dt-acts { width: 53px; justify-content: flex-end; }

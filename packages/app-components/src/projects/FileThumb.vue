@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Icon } from '@moonshot-ai/app-ui';
 import { extensionOf, hostOf, previewKind, type FileItem } from './fileItems';
-import { contentUrl, previewLines, titleOfPdf, usePreview } from './filePreviews';
+import { previewLines, titleOfPdf, usePreview } from './filePreviews';
 
 defineOptions({ name: 'FileThumb' });
 
@@ -16,11 +16,12 @@ const el = ref<HTMLElement | null>(null);
 const imageFailed = ref(false);
 
 const wanted = computed(() => previewKind(props.item));
-const { text, children, done } = usePreview(
+const { text, image, children, done } = usePreview(
   el,
   () => props.projectId,
   () => props.item,
   () => {
+    if (wanted.value === 'image') return 'image';
     if (props.mini) return undefined;
     if (wanted.value === 'folder') return 'folder';
     return wanted.value === 'prose' || wanted.value === 'code' ? 'text' : undefined;
@@ -28,15 +29,19 @@ const { text, children, done } = usePreview(
 );
 
 watch(
-  () => [props.item.key, props.item.at],
+  image,
   () => {
     imageFailed.value = false;
   },
 );
 
 const kind = computed(() => {
-  if (wanted.value === 'image' && imageFailed.value) return 'none';
+  if (wanted.value === 'image') {
+    if (image.value !== '' && !imageFailed.value) return 'image';
+    return done.value ? 'none' : 'loading';
+  }
   if (props.mini) return wanted.value;
+  if ((wanted.value === 'prose' || wanted.value === 'code') && !done.value) return 'loading';
   if ((wanted.value === 'prose' || wanted.value === 'code') && done.value && text.value.trim() === '') return 'none';
   return wanted.value;
 });
@@ -49,13 +54,13 @@ const label = computed(() => extensionOf(props.item.name).toUpperCase() || t('pr
     <img
       v-if="kind === 'image'"
       class="thumb-image"
-      :src="contentUrl(projectId, item)"
+      :src="image"
       alt=""
-      loading="lazy"
       decoding="async"
       draggable="false"
       @error="imageFailed = true"
     />
+    <span v-else-if="kind === 'loading'" class="thumb-loading" />
     <span v-else-if="kind === 'folder' && !mini" class="thumb-folder">
       <span class="thumb-folder-in">
         <span v-for="child in children" :key="child.key" class="thumb-slot">
@@ -120,6 +125,9 @@ const label = computed(() => extensionOf(props.item.name).toUpperCase() || t('pr
   box-shadow: 0 0 0 var(--p-hairline) var(--color-line);
   object-fit: cover;
 }
+
+.thumb-loading { position: absolute; inset: var(--thumb-inset); border-radius: 3px; background: var(--color-fill-1); }
+.is-mini .thumb-loading { border-radius: 0; }
 
 .thumb-text {
   position: absolute;

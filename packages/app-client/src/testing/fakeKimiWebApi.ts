@@ -266,7 +266,6 @@ function emptyDaemon(): KimiWebApi {
     grantProjectFileAccess: () => notScripted('grantProjectFileAccess'),
     uploadProjectFile: () => notScripted('uploadProjectFile'),
     deleteProjectFile: () => notScripted('deleteProjectFile'),
-    getProjectFileContentUrl: () => notScripted('getProjectFileContentUrl'),
     downloadProjectFile: () => notScripted('downloadProjectFile'),
     createProjectSession: () => notScripted('createProjectSession'),
     attachProjectSession: () => notScripted('attachProjectSession'),

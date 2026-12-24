@@ -1,0 +1,5 @@
+---
+"kimi-code-app": patch
+---
+
+Projects: thumbnails of files load in the web version too, and the text at the right of a role or a file stays in place when its menu button appears.
