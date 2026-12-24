@@ -1,10 +1,8 @@
 import {
-  CHILD_SESSION_KIND_KEY,
   ErrorCodes,
   Error2,
   ISessionContext,
   ISessionMetadata,
-  PARENT_SESSION_ID_KEY,
   resumeSessionById,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
@@ -12,29 +10,18 @@ import type { UpdateSessionProfileRequest } from '@moonshot-ai/agent-core-v2/app
 import { workspaceRootOf } from '../services/workspaceVisibility';
 import type { SessionWireFields } from './sessions';
 
-import { SESSION_WORKTREE_METADATA_KEY } from '../services/worktrees/sessionWorktreeState';
+import {
+  customSessionMetadata,
+  RESERVED_SESSION_METADATA_KEYS,
+} from '@moonshot-ai/agent-core-v2/kap/sessions/sessionMetadata';
 
-const RESERVED_METADATA_KEYS: ReadonlySet<string> = new Set([
-  'cwd',
-  'goal',
-  PARENT_SESSION_ID_KEY,
-  CHILD_SESSION_KIND_KEY,
-  SESSION_WORKTREE_METADATA_KEY,
-]);
-
-export function customSessionMetadata(
-  metadata: Record<string, unknown> | undefined,
-): Record<string, unknown> {
-  return Object.fromEntries(
-    Object.entries(metadata ?? {}).filter(([key]) => !RESERVED_METADATA_KEYS.has(key)),
-  );
-}
+export { customSessionMetadata };
 
 function reservedSessionMetadata(
   metadata: Record<string, unknown> | undefined,
 ): Record<string, unknown> {
   return Object.fromEntries(
-    Object.entries(metadata ?? {}).filter(([key]) => RESERVED_METADATA_KEYS.has(key)),
+    Object.entries(metadata ?? {}).filter(([key]) => RESERVED_SESSION_METADATA_KEYS.has(key)),
   );
 }
 

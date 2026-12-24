@@ -1,4 +1,11 @@
 import {
+  cancelSession,
+  createSessionAt,
+  getSession,
+  hasSession,
+  resolveSessionCreateTarget,
+  restoreSession,
+  type SessionCreateTarget,
   ErrorCodes,
   IAgentChangeNotifierService,
   ISessionAdditionalDirs,
@@ -7,23 +14,16 @@ import {
   IAgentLifecycleService,
   IAgentPluginService,
   IAuthSummaryService,
-  IBootstrapService,
   IConfigService,
   IPluginService,
-  ISessionActivityView,
   ISessionBtwService,
-  ISessionContext,
   ISessionIndex,
-  ISessionMetadata,
   ISessionPromptPredictionService,
-  type SessionMeta,
   ISessionTitleService,
   IEventService,
   SessionCreated,
   ISessionManager,
   patchSessionMetadata,
-  IHostFileSystem,
-  IProjectService,
   IWireService,
   drainSessionMetadataWrites,
   followSessionLifecycles,
@@ -37,29 +37,28 @@ import {
   setSessionArchived,
   toDisposable,
   Error2,
-  LOCAL_ENVIRONMENT_ID,
   type IAgentScopeHandle,
   type IDisposable,
   type ISessionScopeHandle,
   type Scope,
-  type SessionSummary,
   sessionWarnings,
 } from '@moonshot-ai/agent-core-v2';
 import type { ServerResponse } from 'node:http';
-import { sameDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { ISessionTakeoverService } from '@moonshot-ai/agent-core-v2/app/sessionTakeover/sessionTakeover';
-import { collectDetachedTaskRefs } from '@moonshot-ai/agent-core-v2/features/task/agent/detachedTasks';
-import { IAtomicDocumentStore } from '@moonshot-ai/agent-core-v2/persistence/interface/atomicDocumentStore';
 import { ISessionRunGate } from '@moonshot-ai/agent-core-v2/session/sessionActivity/sessionRunGate';
 import { historyEntryFromContext } from '@moonshot-ai/agent-core-v2/agent/loop/history';
 import { wrapSystemReminder } from '@moonshot-ai/agent-core-v2/features/reminder/systemReminder';
-import {
-  legacySessionMetaScopeOf,
-  sessionScopeOf,
-  projectPersistenceScope,
-} from '@moonshot-ai/agent-core-v2/project/sessionLifecycle/internal/addressing';
 import { SessionMetaUpdated } from '@moonshot-ai/agent-core-v2/session/sessionMetadata/sessionMetaEvents';
 import { sessionWorkDir } from '@moonshot-ai/agent-core-v2/session/workspaceContext/workspaceRoots';
+import {
+  readWireSession as readSessionWire,
+  resolveSessionFacts,
+  sessionCwd,
+  toLiveWireSession as projectLiveWireSession,
+  toWireSession as projectWireSession,
+  type SessionFacts,
+  type SessionWireFields,
+} from '@moonshot-ai/agent-core-v2/kap/sessions/sessionWire';
 import { ErrorCode } from '../protocol/error-codes';
 import { listPendingInteractions } from '../services/conversation/interactionWire';
 import { watchSessionStopPoint } from '../services/sessionWait/sessionStopPoint';
@@ -97,23 +96,23 @@ import {
   waitSessionResponseSchema,
   type SessionAction,
 } from '../protocol/rest-session';
-import { toWireLockHolder, toWireTakeoverResponse } from '../transport/sessionLockWire';
+import { toWireTakeoverResponse } from '../transport/sessionLockWire';
 import {
   sessionSchema,
   type Session,
-  type SessionCreate,
   type SessionGit,
-  type SessionPendingInteraction,
 } from '../protocol/session';
 import { z } from 'zod';
 
 import { errEnvelope, okEnvelope } from '../envelope';
+import { replyWithKapError, replyWithOperation } from '../lib/kapOperation';
 import { requestLog } from '../lib/requestLog';
 import { requestClientKind } from '../lib/requestClientKind';
 import { defineRoute, type GetRouteHost, type PostRouteHost } from '../middleware/defineRoute';
 import { readAgentState } from '../transport/ws/v1/agentState';
 import { ensureMainAgent, MAIN_AGENT_ID } from '../transport/mainAgent';
 import { type ActionTable, dispatchAction } from './action-dispatch';
+import { kapOperationContext, sessionWorktreeFacts } from './operationContext';
 import { sendEnvironmentError } from '../lib/environmentError';
 import {
   sendMappedError as sendSessionMappedError,
@@ -121,15 +120,12 @@ import {
 } from './sessionErrors';
 import {
   agentConfigErrors,
-  applyAgentConfigToSession,
   applySessionAgentConfig,
-  creationMainAgentBinding,
 } from './sessionAgentConfig';
-import { customSessionMetadata, updateSessionProfile } from './sessionProfile';
+import { updateSessionProfile } from './sessionProfile';
 import type { SessionWorktreeService } from '../services/worktrees/sessionWorktreeService';
 import { stateInvalid } from '../services/worktrees/worktreeError';
 import {
-  SESSION_WORKTREE_METADATA_KEY,
   sessionWorktreeWire,
   storedSessionWorktree,
   withStoredSessionWorktree,
@@ -193,6 +189,7 @@ export function registerSessionsRoutes(
   worktrees: SessionWorktreeService,
   hosts?: HostSources,
 ): void {
+  const context = kapOperationContext(core, worktrees);
   const createRoute = defineRoute(
     {
       method: 'POST',
@@ -211,141 +208,19 @@ export function registerSessionsRoutes(
       tags: ['sessions'],
     },
     async (req, reply) => {
-      const body = req.body;
-      const requestedRoots = requestedWorkspaceRoots(body);
-      const requestedRoot = requestedRoots.at(-1);
-      const conflictingRoot = requestedRoots.find(
-        (root) => requestedRoot !== undefined && !sameDir(root.value, requestedRoot.value),
-      );
-      if (requestedRoot !== undefined && conflictingRoot !== undefined) {
-        reply.send(
-          buildValidationEnvelope(
-            [
-              {
-                path: conflictingRoot.path,
-                message: `${conflictingRoot.path} (${conflictingRoot.value}) must equal ${requestedRoot.path} (${requestedRoot.value})`,
-              },
-            ],
-            req.id,
-          ),
-        );
-        return;
-      }
-      const rootPath = requestedRoots[0]?.path ?? 'workspace_root';
-      const workspaceId = body.workspace_id;
-
-      const registry = core.accessor.get(IProjectService);
-      let workDir: string;
-      if (workspaceId !== undefined) {
-        const workspace = await registry.get(workspaceId);
-        if (workspace === undefined) {
-          reply.send(
-            errEnvelope(
-              ErrorCode.WORKSPACE_NOT_FOUND,
-              `workspace ${workspaceId} does not exist`,
-              req.id,
-            ),
-          );
-          return;
-        }
-        if (
-          requestedRoot !== undefined &&
-          !sameDir(requestedRoot.value, workspace.root) &&
-          !(await isDirectory(core, requestedRoot.value))
-        ) {
-          reply.send(
-            buildValidationEnvelope(
-              [{ path: rootPath, message: `${rootPath} (${requestedRoot.value}) is not an existing directory` }],
-              req.id,
-            ),
-          );
-          return;
-        }
-        if (requestedRoot !== undefined && !(await registry.acceptsWorkDir(workspace, requestedRoot.value))) {
-          reply.send(
-            buildValidationEnvelope(
-              [
-                {
-                  path: rootPath,
-                  message: `${rootPath} (${requestedRoot.value}) must equal workspace root (${workspace.root}), or be inside it or its counterpart in another checkout of the same git repository`,
-                },
-              ],
-              req.id,
-            ),
-          );
-          return;
-        }
-        workDir = requestedRoot?.value ?? workspace.root;
-      } else if (requestedRoot !== undefined) {
-        workDir = requestedRoot.value;
-      } else {
-        reply.send(
-          buildValidationEnvelope(
-            [{ path: rootPath, message: 'either workspace_id or workspace_root is required' }],
-            req.id,
-          ),
-        );
-        return;
-      }
-
+      let target: SessionCreateTarget;
       try {
-        const touched = workspaceId === undefined ? undefined : await registry.touch(workspaceId);
-        const callerKind = requestClientKind(core, req);
-        const clientKind = body.hidden === true ? 'acp' : callerKind;
-        const planned =
-          body.worktree === undefined
-            ? undefined
-            : await worktrees.planCreate(
-                touched ?? (await registry.resolveImplicit(workDir, callerKind)),
-                body.worktree,
-              );
-        const clientCustom = customSessionMetadata(body.metadata);
-        const custom =
-          planned === undefined
-            ? clientCustom
-            : withStoredSessionWorktree(clientCustom, planned.stored);
-        const agentConfig = body.agent_config ?? {};
-        const mainAgentBinding = await creationMainAgentBinding(core, agentConfig);
-        const {
-          profile: _profile,
-          model: _model,
-          thinking: _thinking,
-          tools,
-          ...settings
-        } = agentConfig;
-        const appliesSettings = Object.keys(settings).some((key) => key !== 'tower_base');
-        const handle = await core.accessor.get(ISessionManager).create({
-          workspaceId: planned?.workspaceId ?? workspaceId,
-          workDir,
-          environmentId: LOCAL_ENVIRONMENT_ID,
-          mainAgentBinding,
-          clientKind,
-          prepare: async (session) => {
-            if (Object.keys(custom).length > 0) {
-              await session.accessor.get(ISessionMetadata).update({ custom });
-            }
-            if (appliesSettings) await applyAgentConfigToSession(session, settings);
-            if (tools === 'none') {
-              const agent = await ensureMainAgent(session);
-              agent.accessor.get(IAgentLoopService).update({ activeToolNames: [] });
-            }
-          },
-        });
-        if (typeof body.title === 'string') {
-          await handle.accessor.get(ISessionMetadata).update(
-            { title: body.title, titleKind: 'custom' },
-            { touchUpdatedAt: false },
-          );
-        }
-        const session = await toLiveWireSession(core, handle);
-        core.accessor.get(IEventService).publish(
-          new SessionCreated({ payload: { agentId: 'main', sessionId: session.id, session } }),
-        );
-        if (planned !== undefined) worktrees.start(session.id, planned);
-        reply.send(okEnvelope(session, req.id));
+        target = await resolveSessionCreateTarget(context, req.body);
       } catch (error) {
-        sendMappedError(reply, req, error);
+        if (replyWithKapError(req, reply, error)) return;
+        throw error;
       }
+      await replyWithOperation(
+        req,
+        reply,
+        () => createSessionAt(context, target, req.body, { clientKind: requestClientKind(core, req) }),
+        (error) => sendMappedError(reply, req, error),
+      );
     },
   );
   app.post(
@@ -372,8 +247,7 @@ export function registerSessionsRoutes(
     },
     async (req, reply) => {
       const { session_id } = req.params;
-      const summary = await core.accessor.get(ISessionIndex).get(session_id);
-      if (summary === undefined && req.query.hosts === 'include' && hosts !== undefined) {
+      if (req.query.hosts === 'include' && hosts !== undefined && !(await hasSession(context, req.params))) {
         const lookup = await sessionOnHosts(hosts, session_id);
         if (lookup.found !== undefined) {
           reply.send(okEnvelope(lookup.found, req.id));
@@ -390,24 +264,7 @@ export function registerSessionsRoutes(
         }
         return;
       }
-      if (summary === undefined) {
-        reply.send(
-          errEnvelope(ErrorCode.SESSION_NOT_FOUND, `session ${session_id} does not exist`, req.id),
-        );
-        return;
-      }
-      const session = await readWireSession(core, worktrees, session_id);
-      if (session === undefined) {
-        reply.send(
-          errEnvelope(
-            ErrorCode.SESSION_NOT_FOUND,
-            `session ${session_id} has no recoverable cwd`,
-            req.id,
-          ),
-        );
-        return;
-      }
-      reply.send(okEnvelope({ ...session, session_access: session.session_access ?? sessionAccessWire(core, session_id) }, req.id));
+      await replyWithOperation(req, reply, () => getSession(context, req.params));
     },
   );
   app.get(
@@ -922,84 +779,19 @@ async function undoSessionAction(
 async function cancelSessionAction(
   ctx: SessionActionCtx<z.infer<typeof cancelSessionRequestSchema>>,
 ): Promise<void> {
-  const { core, req, reply, id, body } = ctx;
-  const targetAgentId = body.agent_id ?? MAIN_AGENT_ID;
-  let live = getLiveSessionById(core.accessor, id);
-  if (live === undefined) {
-    try {
-      await core.accessor.get(ISessionManager).whenResumeSettled(id);
-    } catch {
-    }
-    live = getLiveSessionById(core.accessor, id);
-  }
-  if (live === undefined) {
-    const summary = await core.accessor.get(ISessionIndex).get(id);
-    if (summary === undefined) {
-      throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${id} does not exist`);
-    }
-    if (targetAgentId !== MAIN_AGENT_ID) {
-      const docs = core.accessor.get(IAtomicDocumentStore);
-      const metaScope = sessionScopeOf(
-        projectPersistenceScope(
-          core.accessor.get(IBootstrapService).scope('sessions'),
-          summary.projectId,
-        ),
-        id,
-      );
-      const raw =
-        (await docs.get<SessionMeta>(metaScope, 'state.json')) ??
-        (await docs.get<SessionMeta>(legacySessionMetaScopeOf(metaScope), 'state.json'));
-      if (raw?.agents?.[targetAgentId] === undefined) {
-        throw new Error2(ErrorCodes.AGENT_NOT_FOUND, `agent ${targetAgentId} does not exist`);
-      }
-    }
-    requestLog(req)?.info({ session_id: id, action: 'cancel', cancelled: false }, 'session action completed');
-    reply.send(okEnvelope({ cancelled: false }, req.id));
-    return;
-  }
-
-  const lifecycle = live.accessor.get(IAgentLifecycleService);
-  let agent = lifecycle.handleOf(targetAgentId);
-  if (agent === undefined) {
-    await lifecycle.whenCreateSettled?.(targetAgentId);
-    agent = lifecycle.handleOf(targetAgentId);
-  }
-  if (targetAgentId !== MAIN_AGENT_ID && agent === undefined) {
-    const persisted = (await live.accessor.get(ISessionMetadata).read()).agents?.[targetAgentId];
-    if (persisted === undefined) {
-      throw new Error2(ErrorCodes.AGENT_NOT_FOUND, `agent ${targetAgentId} does not exist`);
-    }
-    requestLog(req)?.info(
-      { session_id: id, action: 'cancel', agent_id: targetAgentId, include_background: body.include_background === true, cancelled: false },
-      'session action completed',
-    );
-    reply.send(okEnvelope({ cancelled: false }, req.id));
-    return;
-  }
-
-  let cancelled = agent !== undefined ? agent.accessor.get(IAgentLoopService).cancel() : false;
-  if (body.include_background === true) {
-    const handles: IAgentScopeHandle[] = [];
-    if (body.agent_id !== undefined) {
-      if (agent !== undefined) handles.push(agent);
-    } else {
-      await lifecycle.whenCreateSettled?.();
-      for (const entry of lifecycle.list()) {
-        const handle = lifecycle.handleOf(entry.agentId);
-        if (handle !== undefined) handles.push(handle);
-      }
-    }
-    for (const ref of collectDetachedTaskRefs(handles)) {
-      await ref.service.stopByUser(ref.task.taskId);
-      cancelled = true;
-    }
-  }
-
+  const { core, worktrees, req, reply, id, body } = ctx;
+  const data = await cancelSession(kapOperationContext(core, worktrees), { session_id: id }, body);
   requestLog(req)?.info(
-    { session_id: id, action: 'cancel', agent_id: targetAgentId, include_background: body.include_background === true, cancelled },
+    {
+      session_id: id,
+      action: 'cancel',
+      agent_id: body.agent_id ?? MAIN_AGENT_ID,
+      include_background: body.include_background === true,
+      cancelled: data.cancelled,
+    },
     'session action completed',
   );
-  reply.send(okEnvelope({ cancelled }, req.id));
+  reply.send(okEnvelope(data, req.id));
 }
 
 const CONTINUE_INTERRUPTED_REMINDER =
@@ -1163,12 +955,8 @@ async function cancelPromptPredictionAction(
 }
 
 async function restoreSessionAction(ctx: SessionActionCtx): Promise<void> {
-  const { core, req, reply, id } = ctx;
-  const restored = await core.accessor.get(ISessionManager).restore(id);
-  if (restored === undefined) {
-    throw new Error2(ErrorCodes.SESSION_NOT_FOUND, `session ${id} does not exist`);
-  }
-  const session = await toLiveWireSession(core, restored);
+  const { core, worktrees, req, reply, id } = ctx;
+  const session = await restoreSession(kapOperationContext(core, worktrees), { session_id: id });
   requestLog(req)?.info({ session_id: id, action: 'restore' }, 'session action completed');
   reply.send(okEnvelope(session, req.id));
 }
@@ -1308,117 +1096,25 @@ async function refreshWorkspaceCatalogs(core: Scope, sessionId: string): Promise
   );
 }
 
-export interface SessionWireFields extends Omit<SessionSummary, 'cwd'> {
-  readonly workspaceRoot?: string;
-}
-
-async function isDirectory(core: Scope, path: string): Promise<boolean> {
-  try {
-    return (await core.accessor.get(IHostFileSystem).stat(path)).isDirectory;
-  } catch {
-    return false;
-  }
-}
-
-async function sessionCwd(core: Scope, summary: SessionSummary): Promise<string | undefined> {
-  const workspace = await core.accessor.get(IProjectService).get(summary.projectId);
-  return sessionWorkDir(summary, workspace?.root);
-}
-
 export function toWireSession(
   fields: SessionWireFields,
   cwd: string,
   facts: SessionFacts,
   git?: SessionGit,
 ): Session {
-  const lastTurnReason =
-    facts.lastTurnReason ?? (facts.live === false ? fields.lastTurnReason : undefined);
-  const lastTurnOutcome =
-    lastTurnReason === 'cancelled' ? 'interrupted' : lastTurnReason;
-  const activity = facts.mainTurnActive ? 'turn' : facts.busy ? 'background' : 'idle';
-  return {
-    id: fields.id,
-    workspace_id: fields.projectId,
-    workspace_root: fields.workspaceRoot,
-    cwd,
-    title: fields.title ?? '',
-    created_at: new Date(fields.createdAt).toISOString(),
-    updated_at: new Date(fields.updatedAt).toISOString(),
-    archived_at:
-      fields.archivedAt === undefined ? undefined : new Date(fields.archivedAt).toISOString(),
-    activity,
-    pending_interaction: facts.pendingInteraction,
-    last_turn_outcome: lastTurnOutcome,
-    archived: fields.archived,
-    last_prompt: fields.lastPrompt,
-    metadata: buildWireMetadata(fields.custom),
-    git,
-    worktree: sessionWorktreeWire(fields.custom),
-    client_kind: fields.clientKind,
-    visibility: fields.visibility === undefined ? undefined : [...fields.visibility],
-  };
+  return projectWireSession(fields, cwd, facts, git, sessionWorktreeWire(fields.custom));
 }
 
-export async function readWireSession(
+export function readWireSession(
   core: Scope,
   worktrees: Pick<SessionWorktreeService, 'refreshFacts'>,
   sessionId: string,
 ): Promise<Session | undefined> {
-  const summary = await core.accessor.get(ISessionIndex).get(sessionId);
-  if (summary === undefined) return undefined;
-  const cwd = await sessionCwd(core, summary);
-  if (cwd === undefined) return undefined;
-  await worktrees.refreshFacts([summary]);
-  const workspaceRoot = await workspaceRootOf(core, summary.projectId);
-  return toWireSession({ ...summary, workspaceRoot }, cwd, resolveSessionFacts(core, sessionId));
+  return readSessionWire(core, sessionId, sessionWorktreeFacts(worktrees));
 }
 
-async function toLiveWireSession(core: Scope, session: ISessionScopeHandle): Promise<Session> {
-  const metadata = session.accessor.get(ISessionMetadata);
-  const meta = await metadata.read();
-  const { workspaceId } = session.accessor.get(ISessionContext);
-  const workspaceRoot = await workspaceRootOf(core, workspaceId);
-  return {
-    ...toWireSession(
-      { ...meta, projectId: workspaceId, workspaceRoot },
-      metadata.effectiveCwd,
-      resolveSessionFacts(core, meta.id),
-    ),
-    session_access: sessionAccessWire(core, meta.id),
-  };
-}
-
-function sessionAccessWire(core: Scope, sessionId: string) {
-  const access = core.accessor.get(ISessionTakeoverService).sessionAccess(sessionId);
-  const holder = toWireLockHolder(access.holder);
-  return {
-    writable: access.writable,
-    ...(holder === undefined ? {} : { holder }),
-  };
-}
-
-export interface SessionFacts {
-  readonly busy: boolean;
-  readonly mainTurnActive: boolean;
-  readonly pendingInteraction: SessionPendingInteraction;
-  readonly lastTurnReason?: 'completed' | 'cancelled' | 'failed';
-  readonly live?: boolean;
-}
-
-export const CLOSED_SESSION_FACTS: SessionFacts = {
-  busy: false,
-  mainTurnActive: false,
-  pendingInteraction: 'none',
-  live: false,
-};
-
-export function resolveSessionFacts(core: Scope, sessionId: string): SessionFacts {
-  const handle = getLiveSessionById(core.accessor, sessionId);
-  if (handle === undefined) return CLOSED_SESSION_FACTS;
-  return {
-    ...handle.accessor.get(ISessionActivityView).state(),
-    live: true,
-  };
+function toLiveWireSession(core: Scope, session: ISessionScopeHandle): Promise<Session> {
+  return projectLiveWireSession(core, session, sessionWorktreeWire);
 }
 
 async function resolveMainAgent(core: Scope, sessionId: string): Promise<IAgentScopeHandle> {
@@ -1445,33 +1141,6 @@ function normalizeOptional(value: string | undefined): string | undefined {
   const trimmed = value.trim();
   return trimmed.length === 0 ? undefined : trimmed;
 }
-
-interface RequestedWorkspaceRoot {
-  readonly path: string;
-  readonly value: string;
-}
-
-function requestedWorkspaceRoots(body: SessionCreate): RequestedWorkspaceRoot[] {
-  const metadataCwd = body.metadata?.cwd;
-  return [
-    { path: 'cwd', value: body.cwd },
-    { path: 'metadata.cwd', value: typeof metadataCwd === 'string' ? metadataCwd : undefined },
-    { path: 'workspace_root', value: body.workspace_root },
-  ].filter((root): root is RequestedWorkspaceRoot => root.value !== undefined);
-}
-
-function buildWireMetadata(
-  custom: Record<string, unknown> | undefined,
-): Record<string, unknown> | undefined {
-  if (custom === undefined) return undefined;
-  const {
-    goal: _goal,
-    [SESSION_WORKTREE_METADATA_KEY]: _worktree,
-    ...rest
-  } = custom as { goal?: unknown; [key: string]: unknown };
-  return Object.keys(rest).length === 0 ? undefined : rest;
-}
-
 function buildValidationEnvelope(
   details: { path: string; message: string }[],
   requestId: string,
@@ -1506,3 +1175,9 @@ function sendMappedError(
   if (sendEnvironmentError(reply, req.id, error)) return;
   sendSessionMappedError(reply, req, error);
 }
+export {
+  CLOSED_SESSION_FACTS,
+  resolveSessionFacts,
+  type SessionFacts,
+  type SessionWireFields,
+} from '@moonshot-ai/agent-core-v2/kap/sessions/sessionWire';
