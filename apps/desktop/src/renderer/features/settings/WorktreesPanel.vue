@@ -8,6 +8,8 @@ import { track } from '../../client/contracts';
 import { formatWorktreeSize, worktreeManageRow, type WorktreeManageRow } from '../../client/lib';
 import { worktreesStore } from '../../client/stores';
 import ManageWorktreeRow from '../worktree/ManageWorktreeRow.vue';
+import SettingsPageAction from './SettingsPageAction.vue';
+import { BlockState, InlineNotice, SettingsSection } from './ui';
 
 const emit = defineEmits<{
   openSession: [sessionId: string];
@@ -158,198 +160,190 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="worktrees-panel">
-    <header class="wtp-head">
-      <div class="wtp-heading">
-        <h3 class="sec-title wtp-title">{{ t('worktreeManage.title') }}</h3>
-        <p v-if="totalText" class="wtp-total" :class="{ 'is-reminder': reminder }">
-          <Icon v-if="reminder" name="alert-triangle" size="sm" />
-          <span>{{ totalText }}</span>
-        </p>
-      </div>
-      <div class="wtp-actions">
-        <template v-if="batchMode">
-          <span class="wtp-selected">{{ t('worktreeManage.selectedCount', { n: selectedPaths.length }) }}</span>
-          <Button class="wtp-batch-cancel" variant="secondary" @click="exitBatch">
-            {{ t('worktreeManage.cancelBatch') }}
-          </Button>
+    <SettingsPageAction>
+      <template v-if="batchMode">
+        <span class="wtp-selected">{{ t('worktreeManage.selectedCount', { n: selectedPaths.length }) }}</span>
+        <Button class="wtp-batch-cancel" variant="secondary" size="xs" @click="exitBatch">
+          {{ t('worktreeManage.cancelBatch') }}
+        </Button>
+        <Button
+          class="wtp-batch-delete"
+          variant="primary" danger
+          size="xs"
+          icon="trash"
+          :disabled="selectedPaths.length === 0 || deleteRequestPending"
+          @click="requestDelete(selectedPaths)"
+        >
+          {{ t('worktreeManage.deleteSelected') }}
+        </Button>
+      </template>
+      <template v-else>
+        <Tooltip :text="t('worktreeManage.batchDeleteTip', { n: deletablePaths.size })">
           <Button
-            class="wtp-batch-delete"
-            variant="primary" danger
-            icon="trash"
-            :disabled="selectedPaths.length === 0 || deleteRequestPending"
-            @click="requestDelete(selectedPaths)"
+            class="wtp-batch"
+            variant="secondary" danger
+            size="xs"
+            :disabled="deletablePaths.size === 0"
+            @click="batchMode = true"
           >
-            {{ t('worktreeManage.deleteSelected') }}
+            {{ t('worktreeManage.batchDelete') }}
           </Button>
-        </template>
-        <template v-else>
-          <Tooltip :text="t('worktreeManage.batchDeleteTip', { n: deletablePaths.size })">
-            <Button
-              class="wtp-batch"
-              variant="secondary" danger
-              :disabled="deletablePaths.size === 0"
-              @click="batchMode = true"
-            >
-              {{ t('worktreeManage.batchDelete') }}
-            </Button>
-          </Tooltip>
-          <IconButton
-            class="wtp-refresh"
-            :label="t('worktreeManage.refresh')"
-            :tooltip="t('worktreeManage.refresh')"
-            :disabled="store.refreshingSizes"
-            @click="refresh"
-          >
-            <Spinner v-if="store.refreshingSizes" size="sm" />
-            <Icon v-else name="refresh" size="md" />
-          </IconButton>
-        </template>
-      </div>
+        </Tooltip>
+        <IconButton
+          class="wtp-refresh"
+          size="sm"
+          :label="t('worktreeManage.refresh')"
+          :tooltip="t('worktreeManage.refresh')"
+          :disabled="store.refreshingSizes"
+          @click="refresh"
+        >
+          <Spinner v-if="store.refreshingSizes" size="sm" />
+          <Icon v-else name="refresh" size="md" />
+        </IconButton>
+      </template>
+    </SettingsPageAction>
+
+    <header class="wtp-head">
+      <h3 class="wtp-title">{{ t('worktreeManage.title') }}</h3>
+      <InlineNotice v-if="reminder && totalText" tone="warning">{{ totalText }}</InlineNotice>
+      <p v-else-if="totalText" class="wtp-total"><span>{{ totalText }}</span></p>
     </header>
 
-    <div v-if="!store.loaded && store.loadError !== null" class="settings-group wtp-state">
-      <span>{{ t('worktreeManage.loadFailed') }}</span>
-      <Button variant="secondary" @click="store.load()">{{ t('worktreeManage.retryLoad') }}</Button>
+    <BlockState
+      v-if="!store.loaded && store.loadError !== null"
+      state="error"
+      :title="t('worktreeManage.loadFailed')"
+      :retry-label="t('worktreeManage.retryLoad')"
+      @retry="store.load()"
+    />
+    <div v-else-if="!store.loaded" role="status" :aria-label="t('worktreeManage.loading')">
+      <BlockState state="loading" />
     </div>
-    <div v-else-if="!store.loaded" class="settings-loading">
-      <Spinner size="sm" />
-      <span>{{ t('worktreeManage.loading') }}</span>
-    </div>
-    <div v-else-if="groups.length === 0" class="settings-group wtp-state">{{ t('worktreeManage.empty') }}</div>
+    <BlockState v-else-if="groups.length === 0" state="empty" :title="t('worktreeManage.empty')" />
 
-    <section v-for="group in groups" :key="group.key" class="settings-group wtp-card">
-      <div class="wtp-card-head">
-        <span v-if="batchMode" class="wtp-card-check">
-          <Checkbox
-            :model-value="groupSelected(group)"
-            :disabled="group.deletable.length === 0"
-            :label="t('worktreeManage.selectProject', { project: group.name })"
-            @update:model-value="toggleGroupSelection(group)"
-          />
-        </span>
-        <button type="button" class="disclosure-head wtp-card-toggle" :aria-expanded="isExpanded(group.key)" @click="toggleIn(collapsed, group.key)">
-          <span class="wtp-card-name">{{ group.name }}</span>
-          <span class="wtp-card-summary">{{ group.summary }}</span>
-          <Icon class="wtp-card-chevron" :class="{ 'is-expanded': isExpanded(group.key) }" name="chevron-right" size="md" />
-        </button>
-      </div>
-      <Transition name="wtp-collapse">
-        <div v-if="isExpanded(group.key)" class="wtp-card-body">
-          <ManageWorktreeRow
-            v-for="row in group.rows"
-            :key="row.path"
-            :row="row"
-            :batch-mode="batchMode"
-            :selected="selected.has(row.path)"
-            :output-open="outputPath === row.path"
-            :pending="deleteRequestPending"
-            @toggle-select="toggleIn(selected, row.path)"
-            @open-session="emit('openSession', $event)"
-            @delete="requestDelete([row.path])"
-            @toggle-output="toggleOutput(row.path)"
-          />
+    <template v-else>
+      <SettingsSection v-for="group in groups" :key="group.key">
+        <div class="wtp-group-head">
+          <span v-if="batchMode" class="wtp-group-check">
+            <Checkbox
+              :model-value="groupSelected(group)"
+              :disabled="group.deletable.length === 0"
+              :label="t('worktreeManage.selectProject', { project: group.name })"
+              @update:model-value="toggleGroupSelection(group)"
+            />
+          </span>
+          <button
+            type="button"
+            class="disclosure-head wtp-group-toggle"
+            :aria-expanded="isExpanded(group.key)"
+            @click="toggleIn(collapsed, group.key)"
+          >
+            <span class="wtp-group-name">{{ group.name }}</span>
+            <span class="wtp-group-summary">{{ group.summary }}</span>
+            <Icon
+              class="wtp-group-chevron"
+              :class="{ 'is-expanded': isExpanded(group.key) }"
+              name="chevron-right"
+              size="md"
+            />
+          </button>
         </div>
-      </Transition>
-    </section>
+        <Transition name="wtp-collapse">
+          <div v-if="isExpanded(group.key)" class="wtp-group-body">
+            <ManageWorktreeRow
+              v-for="row in group.rows"
+              :key="row.path"
+              :row="row"
+              :batch-mode="batchMode"
+              :selected="selected.has(row.path)"
+              :output-open="outputPath === row.path"
+              :pending="deleteRequestPending"
+              @toggle-select="toggleIn(selected, row.path)"
+              @open-session="emit('openSession', $event)"
+              @delete="requestDelete([row.path])"
+              @toggle-output="toggleOutput(row.path)"
+            />
+          </div>
+        </Transition>
+      </SettingsSection>
+    </template>
   </div>
 </template>
 
-<style scoped src="./settings-common.css"></style>
 <style scoped src="../lib/disclosure-head.css"></style>
 <style scoped>
-.worktrees-panel {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
+.worktrees-panel > * + * {
+  margin-top: var(--space-6);
 }
 .wtp-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-3);
+  min-width: 0;
 }
-.wtp-heading { min-width: 0; }
 .wtp-title {
   margin: 0;
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
+  line-height: 20px;
+  color: var(--color-text);
 }
 .wtp-total {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  margin: var(--space-1) 0 0;
+  margin: 0;
   font-size: var(--text-xs);
-  line-height: var(--leading-normal);
-  color: var(--color-text-muted);
-}
-.wtp-total.is-reminder svg {
-  flex: none;
-  color: var(--color-warning);
-}
-.wtp-actions {
-  display: flex;
-  align-items: center;
-  flex: none;
-  gap: var(--space-2);
+  line-height: 18px;
+  color: var(--color-text-faint);
 }
 .wtp-selected {
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
+  line-height: 18px;
   color: var(--color-text-muted);
   font-variant-numeric: tabular-nums;
 }
-.wtp-state {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-3);
-  padding: var(--space-6) var(--space-4);
-  font-size: var(--text-xs);
-  color: var(--color-text-faint);
-}
-.wtp-card {
-  border: var(--p-hairline) solid var(--color-line);
-}
-.wtp-card-head {
+.wtp-group-head {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  padding: 0 var(--space-4);
+  min-height: 42px;
 }
-.wtp-card-check {
+.wtp-group-check {
   display: inline-flex;
   flex: none;
 }
-.wtp-card-toggle {
+.wtp-group-toggle {
   flex: 1;
-  padding: var(--space-3) 0;
+  padding: 11px 0;
   font-family: inherit;
   color: var(--color-text-faint);
 }
-.wtp-card-toggle:focus-visible {
+.wtp-group-toggle:focus-visible {
   outline: none;
   box-shadow: var(--p-focus-ring);
 }
-.wtp-card-name {
+.wtp-group-name {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--text-sm);
+  font-size: var(--text-base);
+  line-height: 20px;
   color: var(--color-text);
 }
-.wtp-card-summary {
+.wtp-group-summary {
   flex: none;
   font-size: var(--text-xs);
+  line-height: 18px;
   font-variant-numeric: tabular-nums;
 }
-.wtp-card-chevron {
+.wtp-group-chevron {
   flex: none;
   transition: transform var(--duration-base) var(--ease-out);
 }
-.wtp-card-chevron.is-expanded { transform: rotate(90deg); }
-.wtp-card-body {
+.wtp-group-chevron.is-expanded { transform: rotate(90deg); }
+.wtp-group-body {
   overflow: hidden;
   interpolate-size: allow-keywords;
+}
+.wtp-group-body > * + * {
+  border-top: var(--p-hairline) solid var(--color-line);
 }
 .wtp-collapse-enter-active,
 .wtp-collapse-leave-active {

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { nextTick } from 'vue';
+import { nextTick, ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppWorktree } from '../../../src/renderer/core/api';
 import { initClientApi, resetClientApi, resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client';
@@ -7,8 +7,9 @@ import { resetWorktreeManageDialogs, useWorktreeManageDialogs } from '../../../s
 import { noopProductTracker, setProductTracker } from '../../../src/renderer/client/contracts';
 import { worktreesStore, type WorktreeRemovalItem } from '../../../src/renderer/client/stores';
 import { createFakeKimiWebApi, appWorktree, memoryStorage, sessionRef, worktreeManageApi, worktreeRisk } from '../../../src/renderer/client/testing';
+import { SettingsPageActionsKey } from '../../../src/renderer/features/settings/SettingsPageAction.vue';
 import WorktreesPanel from '../../../src/renderer/features/settings/WorktreesPanel.vue';
-import { cleanup, msg, render, screen, settle, textOf, within, type Rendered } from './helpers/dom';
+import { cleanup, msg, render, screen, settle, textOf, translator, within, type Rendered } from './helpers/dom';
 
 const MB = 1024 * 1024;
 const GB = 1024 * MB;
@@ -16,6 +17,7 @@ const GB = 1024 * MB;
 const api = worktreeManageApi();
 const dialogs = useWorktreeManageDialogs();
 let rendered: Rendered;
+let pageActions: HTMLElement;
 let openSession: ReturnType<typeof vi.fn>;
 const trackMock = vi.fn();
 
@@ -62,7 +64,13 @@ function mount(options: {
   const ensureLoaded = vi.spyOn(store, 'ensureLoaded').mockResolvedValue(true);
   const refreshSizes = vi.spyOn(store, 'refreshSizes').mockResolvedValue(true);
   const markReminded = vi.spyOn(store, 'markDiskUsageReminded');
-  rendered = render(WorktreesPanel, { onOpenSession: openSession });
+  pageActions = document.createElement('div');
+  rendered = render(
+    WorktreesPanel,
+    { onOpenSession: openSession },
+    { provide: [[SettingsPageActionsKey, ref(pageActions)]] },
+  );
+  rendered.host.prepend(pageActions);
   return { store, load, ensureLoaded, refreshSizes, markReminded };
 }
 
@@ -143,7 +151,7 @@ describe('Worktrees settings page', () => {
     expect(ensureLoaded).toHaveBeenCalledOnce();
     expect(load).not.toHaveBeenCalled();
     expect(markReminded).toHaveBeenCalled();
-    expect(view().getByText(msg('worktreeManage.loading'))).toBeTruthy();
+    expect(view().getByRole('status', { name: msg('worktreeManage.loading') })).toBeTruthy();
   });
 
   it.each([
@@ -223,6 +231,14 @@ describe('Worktrees settings page', () => {
     expect(total.parentElement!.querySelector('[data-icon="alert-triangle"]')).not.toBeNull();
   });
 
+  it('presents the disk usage reminder as an inline warning notice', () => {
+    mount({ total: 5.3 * GB });
+
+    const notice = view().getByRole('status');
+    expect(textOf(notice)).toBe(msg('worktreeManage.totalReminder', { size: '5.3 GB' }));
+    expect(notice.querySelector('[data-icon="alert-triangle"]')).not.toBeNull();
+  });
+
   it.each<[string, { title: string; label?: string; notes: string[]; open: boolean; deletable: boolean }]>([
     ['demo', { title: 'Reply hello', notes: ['kimi/demo', '60 MB'], open: true, deletable: true }],
     [
@@ -290,6 +306,20 @@ describe('Worktrees settings page', () => {
     expect(refreshSizes).toHaveBeenCalledOnce();
   });
 
+  it('places batch delete and refresh in the settings page action slot', async () => {
+    mount();
+
+    const refresh = view().getByRole('button', { name: msg('worktreeManage.refresh') });
+    expect(pageActions.contains(batchButton())).toBe(true);
+    expect(pageActions.contains(refresh)).toBe(true);
+
+    batchButton().click();
+    await nextTick();
+
+    expect(pageActions.contains(deleteSelectedButton())).toBe(true);
+    expect(pageActions.contains(view().getByRole('button', { name: msg('worktreeManage.cancelBatch') }))).toBe(true);
+  });
+
   it('refuses to delete while the associated session is running', async () => {
     mount();
     const button = rowButton('badge', msg('worktreeManage.delete'))!;
@@ -336,6 +366,45 @@ describe('Worktrees settings page', () => {
     hide.click();
     await nextTick();
     expect(within(row('demo')).queryByText('Directory not empty')).toBeNull();
+  });
+
+  it('labels a deleted session in neutral wording so the failure stays the only alert', () => {
+    mount({
+      items: [...fixture(), worktree('hello')],
+      removals: [failedRemoval('hello', 'in_use', 'busy')],
+      deleted: { '/wt/hello': 'Hello' },
+    });
+
+    const deleted = within(row('hello')).getByText(msg('worktreeManage.labelDeleted'));
+    expect(msg('worktreeManage.labelDeleted')).toBe('Session deleted');
+    expect(msg('worktreeManage.labelArchived')).toBe('Session archived');
+    expect(translator('zh')('worktreeManage.labelDeleted')).toBe('会话已删除');
+    expect(translator('zh')('worktreeManage.labelArchived')).toBe('会话已归档');
+    expect(deleted.classList.contains('ui-badge--neutral')).toBe(true);
+    expect(deleted.classList.contains('ui-badge--warning')).toBe(false);
+    expect(deleted.classList.contains('ui-badge--danger')).toBe(false);
+  });
+
+  it('renders the failure line and its raw output full width outside the two-column row body', async () => {
+    mount({ removals: [failedRemoval('demo', 'in_use', 'Directory not empty')] });
+    const rowEl = row('demo');
+    const top = rowEl.querySelector<HTMLElement>('.manage-row__top')!;
+    const failure = rowEl.querySelector<HTMLElement>('.manage-row__failure')!;
+
+    expect(top.contains(failure)).toBe(false);
+    expect(failure.parentElement).toBe(rowEl);
+    expect(failure.querySelector('[data-icon="alert-triangle"]')).not.toBeNull();
+
+    const toggle = rowButton('demo', msg('worktreeManage.viewOutput'))!;
+    expect(toggle.querySelector('[data-icon="chevron-down"]')).not.toBeNull();
+
+    toggle.click();
+    await nextTick();
+
+    expect(rowButton('demo', msg('worktreeManage.hideOutput'))!.querySelector('[data-icon="chevron-up"]')).not.toBeNull();
+    const output = rowEl.querySelector<HTMLElement>('.manage-row__output')!;
+    expect(top.contains(output)).toBe(false);
+    expect(output.parentElement).toBe(rowEl);
   });
 
   it('clears the failures the user has seen when the page closes', () => {
