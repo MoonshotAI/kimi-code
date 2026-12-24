@@ -819,10 +819,6 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     await getClientApi().moveQueuedPrompt(sessionId, threadId, movedEntry.promptId, beforePromptId);
   }
 
-  async function cancelThread(sessionId: string, threadId: string): Promise<void> {
-    await getClientApi().cancelSession(sessionId, { agentId: threadId });
-  }
-
   function applyProjectUpdated(projectId: string, areas: readonly AppProjectChangeArea[]): void {
     if (areas.includes('deleted')) {
       removeProjectLocal(projectId);
@@ -953,7 +949,6 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     queuedThreadPromptsFor,
     removeQueuedThreadPrompt,
     reorderQueuedThreadPrompt,
-    cancelThread,
     applyProjectUpdated,
     refreshLoaded,
     $resetSession,
