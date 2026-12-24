@@ -1,0 +1,69 @@
+.cp-mh {
+  padding: var(--space-2) var(--menu-item-padding-inline) var(--space-1);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-section-label);
+  user-select: none;
+}
+
+.cp-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.cp,
+.cp :is(button, a) {
+  user-select: none;
+}
+
+.cp :is(input, textarea, .cp-text, .cdl-code) {
+  user-select: text;
+}
+
+.cp-list[data-select-side='old'] :is(.cp-text, .cdl-code:not(.cdl-left)),
+.cp-list[data-select-side='new'] :is(.cp-text, .cdl-code.cdl-left) {
+  user-select: none;
+}
+
+.cm-mark,
+.cm-box {
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.ui-menu-item .cm-mark svg {
+  color: var(--color-text);
+}
+
+.cm-box {
+  width: 14px;
+  height: 14px;
+  margin: 1px;
+  border: var(--p-hairline) solid var(--color-line-strong);
+  border-radius: var(--radius-xs);
+  background: var(--color-surface-raised);
+}
+
+.ui-menu-item .cm-box svg {
+  width: 12px;
+  height: 12px;
+  visibility: hidden;
+}
+
+.cm-box.is-on {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+}
+
+.ui-menu-item .cm-box.is-on svg {
+  visibility: visible;
+  color: var(--color-text-on-accent);
+}

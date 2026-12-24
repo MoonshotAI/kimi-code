@@ -4,6 +4,9 @@ import type { PromptEnvelopeContent } from '../client/types';
 import { computed, getCurrentScope, onScopeDispose, shallowRef, shallowReactive, ref, readonly, watch, watchEffect, type Ref } from 'vue';
 import type { BrowserPanelSession } from '../../core/client';
 import { panelCloseTargets } from '../panel/panelCloseTargets';
+import type { OpenChangesPanelOptions } from '../panel/panelApi';
+import { changesStore, changesViewKey } from '../stores/changes';
+import { sessionsStore } from '../stores/sessions';
 import { reorderedPanelTabs } from '../lib/panelTabDrag';
 import { defaultPanelStorage, onPanelBtwDestroyed, onPanelContextDestroyed, onPanelWorkspaceDestroyed, panelContextsOfWorkspace, readPanelSnapshot, removeStoredBtwTab, writePanelSnapshot, type PanelStorage, type StoredPanelSnapshot } from '../panel/panelPersistence';
 
@@ -921,12 +924,24 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     detailDiffPath.value = null;
   }
 
-  function openDiffDetail(root?: string): void {
+  function openDiffDetail(root?: string, options?: OpenChangesPanelOptions): void {
     const existing = panelTabs.value.find((tab) => tab.type === 'diff');
     const currentRoot = (existing?.payload as DiffTabPayload | undefined)?.root;
     if (!existing || currentRoot !== root) {
       resetDiffState();
       if (existing) filesStore().clearFileDiff();
+    }
+    if (options?.scope !== undefined) {
+      const sessionId = client.activeSessionId.value;
+      if (sessionId !== null) {
+        const resolvedRoot = root ?? sessionsStore().sessions.find((s) => s.id === sessionId)?.cwd;
+        changesStore().setScope(changesViewKey(sessionId, resolvedRoot), options.scope, {
+          turnNumber: options.turnNumber ?? undefined,
+          turnNumbers: options.turnNumbers,
+          commitSha: options.commitSha ?? undefined,
+          baseRef: options.baseRef ?? undefined,
+        });
+      }
     }
     openTab('diff', root === undefined ? {} : { root } satisfies DiffTabPayload);
   }

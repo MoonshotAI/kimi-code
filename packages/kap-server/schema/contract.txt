@@ -3966,14 +3966,27 @@ POST /api/v1/sessions/{session_id}/{tail} request<#7>.max_total_matches: integer
 POST /api/v1/sessions/{session_id}/{tail} request<#7>.pattern: string minLength=1
 POST /api/v1/sessions/{session_id}/{tail} request<#7>.regex: boolean default=false optional
 POST /api/v1/sessions/{session_id}/{tail} request<#7>: object
+POST /api/v1/sessions/{session_id}/{tail} request<#8>.commit_limit: integer minimum=1 maximum=200 optional
+POST /api/v1/sessions/{session_id}/{tail} request<#8>.include_file_details: boolean optional
 POST /api/v1/sessions/{session_id}/{tail} request<#8>.include_pull_request: boolean optional
+POST /api/v1/sessions/{session_id}/{tail} request<#8>.include_refs: boolean optional
+POST /api/v1/sessions/{session_id}/{tail} request<#8>.include_repo_operation: boolean optional
 POST /api/v1/sessions/{session_id}/{tail} request<#8>.include_untracked: boolean optional
 POST /api/v1/sessions/{session_id}/{tail} request<#8>.paths: array optional
 POST /api/v1/sessions/{session_id}/{tail} request<#8>.paths[]: string minLength=1
+POST /api/v1/sessions/{session_id}/{tail} request<#8>.revision.base: string minLength=1 optional
+POST /api/v1/sessions/{session_id}/{tail} request<#8>.revision.ref: string minLength=1 optional
+POST /api/v1/sessions/{session_id}/{tail} request<#8>.revision.scope: enum "branch"|"commit"
+POST /api/v1/sessions/{session_id}/{tail} request<#8>.revision: object optional
 POST /api/v1/sessions/{session_id}/{tail} request<#8>.root: string minLength=1 optional
 POST /api/v1/sessions/{session_id}/{tail} request<#8>: object
+POST /api/v1/sessions/{session_id}/{tail} request<#9>.base: string minLength=1 optional
+POST /api/v1/sessions/{session_id}/{tail} request<#9>.context_lines: integer minimum=0 maximum=2000 optional
+POST /api/v1/sessions/{session_id}/{tail} request<#9>.original_path: string minLength=1 optional
 POST /api/v1/sessions/{session_id}/{tail} request<#9>.path: string minLength=1
+POST /api/v1/sessions/{session_id}/{tail} request<#9>.ref: string minLength=1 optional
 POST /api/v1/sessions/{session_id}/{tail} request<#9>.root: string minLength=1 optional
+POST /api/v1/sessions/{session_id}/{tail} request<#9>.scope: enum "branch"|"commit"|"staged"|"uncommitted"|"unstaged" optional
 POST /api/v1/sessions/{session_id}/{tail} request<#9>: object
 POST /api/v1/sessions/{session_id}/{tail} response 200: oneOf
 POST /api/v1/sessions/{session_id}/{tail} response 200<#0>.code: integer minimum=-9007199254740991 maximum=9007199254740991
@@ -4095,17 +4108,77 @@ POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.additions: integ
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.ahead: integer minimum=0 maximum=9007199254740991
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.behind: integer minimum=0 maximum=9007199254740991
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.branch: string
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.commits: array optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.commits[].author: string
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.commits[].body: string
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.commits[].date: string
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.commits[].email: string
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.commits[].local: boolean
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.commits[].parents: array
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.commits[].parents[]: string
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.commits[].sha: string
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.commits[].short_sha: string
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.commits[].subject: string
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.commits[]: object closed
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.default_branch: string optional
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.deletions: integer minimum=0 maximum=9007199254740991
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.detached: boolean optional
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.entries: object
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.entries{*}: enum "added"|"clean"|"conflicted"|"deleted"|"ignored"|"modified"|"renamed"|"untracked" optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.files: array optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.files[].index_status: enum "added"|"conflicted"|"copied"|"deleted"|"modified"|"renamed"|"typechange"|"unchanged"|"untracked"
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.files[].path: string
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.files[].renamed_from: string optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.files[].staged_stats: shape ecd0456a optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.files[].uncommitted_stats: shape ecd0456a optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.files[].unstaged_stats: shape ecd0456a optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.files[].worktree_status: enum "added"|"conflicted"|"copied"|"deleted"|"modified"|"renamed"|"typechange"|"unchanged"|"untracked"
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.files[]: object closed
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.head: string optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.operation.kind: enum "bisect"|"cherry-pick"|"merge"|"rebase"|"revert"
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.operation.onto: string optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.operation.step: integer maximum=9007199254740991 exclusiveMinimum=true optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.operation.total: integer maximum=9007199254740991 exclusiveMinimum=true optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.operation: object nullable closed optional
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.pullRequest.number: integer maximum=9007199254740991 exclusiveMinimum=true
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.pullRequest.state: enum "closed"|"draft"|"merged"|"open"
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.pullRequest.url: string format uri
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.pullRequest: object nullable closed
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.pull_request_error: string optional
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.pull_request_status: enum "failed"|"found"|"none"|"unavailable" optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.refs: array optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.refs[].full_name: string
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.refs[].is_head: boolean optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.refs[].kind: enum "local"|"remote"
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.refs[].name: string
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.refs[].sha: string
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.refs[].upstream: string optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.refs[]: object closed
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.additions: integer minimum=0 maximum=9007199254740991
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.base: string optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.commit.author: string
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.commit.body: string
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.commit.date: string
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.commit.email: string
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.commit.local: boolean
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.commit.parents: array
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.commit.parents[]: string
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.commit.sha: string
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.commit.short_sha: string
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.commit.subject: string
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.commit: object closed optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.deletions: integer minimum=0 maximum=9007199254740991
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.files: array
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.files[].index_status: enum "added"|"conflicted"|"copied"|"deleted"|"modified"|"renamed"|"typechange"|"unchanged"|"untracked"
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.files[].path: string
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.files[].renamed_from: string optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.files[].staged_stats: shape ecd0456a optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.files[].uncommitted_stats: shape ecd0456a optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.files[].unstaged_stats: shape ecd0456a optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.files[].worktree_status: enum "added"|"conflicted"|"copied"|"deleted"|"modified"|"renamed"|"typechange"|"unchanged"|"untracked"
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.files[]: object closed
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision.merge_base: string optional
+POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.revision: object closed optional
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.stats_error: string optional
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data.upstream: string optional
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.data: object nullable closed
@@ -4114,6 +4187,7 @@ POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.msg: string
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>.request_id: string
 POST /api/v1/sessions/{session_id}/{tail} response 200<#8>: object closed
 POST /api/v1/sessions/{session_id}/{tail} response 200<#9>.code: integer minimum=-9007199254740991 maximum=9007199254740991
+POST /api/v1/sessions/{session_id}/{tail} response 200<#9>.data.binary: boolean optional
 POST /api/v1/sessions/{session_id}/{tail} response 200<#9>.data.diff: string
 POST /api/v1/sessions/{session_id}/{tail} response 200<#9>.data.path: string
 POST /api/v1/sessions/{session_id}/{tail} response 200<#9>.data.truncated: boolean
@@ -6854,6 +6928,9 @@ shape eb0e2a5b.data: enum null nullable
 shape eb0e2a5b.details: any optional
 shape eb0e2a5b.msg: string
 shape eb0e2a5b.request_id: string
+shape ecd0456a.additions: integer minimum=0 maximum=9007199254740991
+shape ecd0456a.binary: boolean optional
+shape ecd0456a.deletions: integer minimum=0 maximum=9007199254740991
 shape effe1903.command: string optional
 shape effe1903.kind: enum "changes"|"create"|"fetch"|"include"|"prune"
 shape effe1903.output: string optional
