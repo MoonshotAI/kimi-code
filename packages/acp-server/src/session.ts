@@ -37,7 +37,7 @@ import type { ToolInputDisplay } from '@moonshot-ai/agent-core-v2/tool/toolInput
 
 import type { AcpClient } from './acp-client';
 import type { AcpTerminalCreatedEvent, IAcpConnection } from './acp-fs';
-import { switchFromRemovedModel, type ModelSwitch } from './available-model';
+import { unavailableModelMessage, type UnavailableModel } from './available-model';
 import {
   ACP_BUILTIN_SLASH_COMMAND_NAMES,
   ACP_BUILTIN_SLASH_COMMANDS,
@@ -92,6 +92,7 @@ function isBlankText(block: ContentBlock): boolean {
   return block.type === 'text' && block.text.trim().length === 0;
 }
 
+const MISSING_MODEL_FAILURE = /Model (not set|".*" is not configured)/;
 const TURN_AGENT_BUSY_CODE = 'turn.agent_busy';
 const SESSION_OCCUPIED_CODE = 'session.occupied';
 const SESSION_STALE_CODE = 'session.stale';
@@ -208,8 +209,9 @@ export class AcpSession {
   private currentModelId: string = '';
   private knownToClient = false;
   private modelCatalogStale = false;
-  private unreportedModelSwitch: ModelSwitch | undefined;
-  private modelChange: Promise<unknown> = Promise.resolve();
+  private unavailableModel: UnavailableModel | undefined;
+  private disposed = false;
+  private reportedUnavailableModelId: string | undefined;
   private currentThinkingLevel: string = 'off';
   private currentModeId: AcpModeId = DEFAULT_MODE_ID;
   private readMode: (() => AcpModeId | undefined) | undefined;
@@ -324,7 +326,7 @@ export class AcpSession {
       }),
       events.on('error', (event) => {
         if (event['code'] !== 'compaction.failed') return;
-        this.emitLocalChunk(`Compaction failed: ${event.message}`);
+        this.emitLocalChunk(`Compaction failed: ${this.explainFailure(event.message)}`);
       }),
       events.on('warning', (event) => {
         if (event.code !== 'auto_review_unavailable') return;
@@ -424,7 +426,6 @@ export class AcpSession {
       });
     });
     this.subscriptions.push({ dispose: unsubscribeTerminal });
-    await this.leaveRemovedModel();
     await this.readModelSelection();
     await this.refreshSkills();
   }
@@ -445,6 +446,7 @@ export class AcpSession {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.cancelPrompt();
     const driver = this.driver;
     if (driver !== undefined) {
@@ -544,35 +546,16 @@ export class AcpSession {
   async announced(): Promise<void> {
     this.knownToClient = true;
     await this.emitAvailableCommandsUpdate();
-    this.reportModelSwitch();
     if (this.modelCatalogStale) await this.modelCatalogChanged();
+    this.reportUnavailableModel();
   }
 
   private async modelCatalogChanged(): Promise<void> {
     this.modelCatalogStale = !this.knownToClient;
     if (this.modelCatalogStale) return;
-    await this.leaveRemovedModel();
     await this.readModelSelection();
     await this.emitConfigOptionUpdate();
-    this.reportModelSwitch();
-  }
-
-  private async leaveRemovedModel(): Promise<void> {
-    try {
-      const switched = await this.changeModel(() => switchFromRemovedModel(this.klient, this.agent));
-      if (switched !== undefined) this.unreportedModelSwitch = switched;
-    } catch (error) {
-      log.warn('acp: could not switch from a removed model', {
-        sessionId: this.sessionId,
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
-  }
-
-  private changeModel<T>(change: () => Promise<T>): Promise<T> {
-    const run = this.modelChange.then(change);
-    this.modelChange = run.catch(() => {});
-    return run;
+    this.reportUnavailableModel();
   }
 
   private async modelsConfigured(): Promise<void> {
@@ -580,22 +563,25 @@ export class AcpSession {
       this.modelCatalogStale = true;
       return;
     }
-    await this.leaveRemovedModel();
-    if (this.unreportedModelSwitch === undefined) return;
+    const wasAvailable = this.unavailableModel === undefined;
     await this.readModelSelection();
+    if (wasAvailable && this.unavailableModel === undefined) return;
     await this.emitConfigOptionUpdate();
-    this.reportModelSwitch();
+    this.reportUnavailableModel();
   }
 
-  private reportModelSwitch(): void {
-    const switched = this.unreportedModelSwitch;
-    if (switched === undefined) return;
+  private reportUnavailableModel(): void {
+    const model = this.unavailableModel;
+    if (this.disposed || model?.id === this.reportedUnavailableModelId) return;
+    if (model?.id === '' && !model.alternatives) return;
     if (!this.notices && this.driver !== undefined && !this.driver.settled) return;
-    this.unreportedModelSwitch = undefined;
-    this.emitWarning(
-      'Model switched',
-      `Model "${switched.from}" is no longer available. This session now uses "${switched.to}".`,
-    );
+    this.reportedUnavailableModelId = model?.id;
+    if (model !== undefined) this.emitWarning('Model unavailable', unavailableModelMessage(model));
+  }
+
+  private explainFailure(message: string): string {
+    const model = this.unavailableModel;
+    return model !== undefined && MISSING_MODEL_FAILURE.test(message) ? unavailableModelMessage(model) : message;
   }
 
   private emitWarning(title: string, description: string): void {
@@ -1007,7 +993,7 @@ export class AcpSession {
     for (const early of driver.early.splice(0)) {
       if (early.kind !== 'turnEvent') early.dispatch();
     }
-    this.reportModelSwitch();
+    this.reportUnavailableModel();
     action();
   }
 
@@ -1283,7 +1269,8 @@ export class AcpSession {
     }
     this.settleDriver(driver, () => {
       if ('error' in answer) {
-        driver.reject(answer.error);
+        const { code, message, data } = answer.error;
+        driver.reject(new RequestError(code, this.explainFailure(message), data));
         return;
       }
       driver.resolve({ stopReason: answer.stopReason });
@@ -1391,6 +1378,9 @@ export class AcpSession {
     try {
       this.currentModelId = await this.agent.getModel();
       this.currentThinkingLevel = await this.agent.getThinking();
+      const models = await this.klient.global.kosong.listModels();
+      const listed = models.some((item) => item.model === this.currentModelId);
+      this.unavailableModel = listed ? undefined : { id: this.currentModelId, alternatives: models.length > 0 };
     } catch (error) {
       log.warn('acp: could not read model/thinking state', {
         sessionId: this.sessionId,
@@ -1417,8 +1407,9 @@ export class AcpSession {
     const suffix = ',thinking';
     const hasSuffix = id.endsWith(suffix);
     const baseId = hasSuffix ? id.slice(0, -suffix.length) : id;
-    await this.changeModel(() => this.agent.setModel(baseId));
-    this.unreportedModelSwitch = undefined;
+    await this.agent.setModel(baseId);
+    this.unavailableModel = undefined;
+    this.reportedUnavailableModelId = undefined;
     this.currentModelId = baseId;
     this.currentThinkingLevel = await this.agent.getThinking();
     if (hasSuffix) {
