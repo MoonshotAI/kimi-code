@@ -12,6 +12,7 @@ import {
   blurToEditor,
   click,
   copyRows,
+  dragRows,
   expectElementsSameAsLines,
   key,
   pastClickGuard,
@@ -173,21 +174,23 @@ describe('PluginMcpSelectorComponent on the new host', () => {
     }
   });
 
-  it('copies the servers and their descriptions without the pointer or the indentation', async () => {
+  it('copies the servers and their descriptions without the keys, the pointer or the indentation', async () => {
     const screen = await showOnDomHost(selector(SERVERS, vi.fn()), { width: 72 });
     try {
+      for (const start of ['Enter/Space disable', 'Enter/Space enable']) {
+        expect(await dragRows(screen, copies, start, 'Back to installed plugins'), start).toEqual({ copied: undefined, highlighted: [] });
+      }
       expect(await copyRows(screen, copies, 'MCP servers ·', 'Back to installed plugins')).toBe(
         [
           'MCP servers · Datasource',
-          '↑↓ navigate · Enter/Space enable/disable · Esc cancel',
           '',
           'MCP servers (2/3 enabled)',
           'data  enabled',
-          'Enter/Space disable · stdio · node ./bin/data.mjs · cwd /plugins/datasource',
+          'stdio · node ./bin/data.mjs · cwd /plugins/datasource',
           'search  disabled',
-          'Enter/Space enable · HTTP · https://example.test/mcp/search',
+          'HTTP · https://example.test/mcp/search',
           'files  enabled',
-          'Enter/Space disable · stdio · node --root /plugins/datasource/files --watch --log-level debug · cwd /plugins/datasource',
+          'stdio · node --root /plugins/datasource/files --watch --log-level debug · cwd /plugins/datasource',
           '',
           'Actions',
           'Back to installed plugins',

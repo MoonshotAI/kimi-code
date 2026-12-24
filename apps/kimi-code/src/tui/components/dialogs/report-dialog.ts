@@ -24,6 +24,8 @@ import type { TUIState } from '#/tui/tui-state';
 import { copySelectionWithToast } from '#/tui/utils/copy-selection';
 import { SpinnerTicker } from '#/tui/utils/spinner-ticker';
 
+import { HintRow } from './key-hints';
+
 const TITLE_LEFT = 2;
 const TAB_GAP = 1;
 const MIN_WIDTH = 64;
@@ -90,7 +92,10 @@ export class ReportDialog {
   private readonly tabListeners: (() => void)[] = [];
   private selected: number;
   private pages: readonly (readonly Element[])[] = [];
-  private readonly footer = new TextBlock('');
+  private readonly footer = new HintRow(
+    { color: themeColor('textMuted') },
+    { position: 'absolute', bottom: 0, left: 2 },
+  );
   private readonly closeButton = new TextBlock(' Esc ');
   private readonly actionButton = new TextBlock();
   private readonly actionLabel = new Span('');
@@ -147,13 +152,6 @@ export class ReportDialog {
       userSelect: 'none',
       ...CONTROL,
     });
-    Object.assign(this.footer.style, {
-      position: 'absolute',
-      bottom: 0,
-      left: 2,
-      color: themeColor('textMuted'),
-      userSelect: 'none',
-    });
     const key = new Span('R');
     Object.assign(key.style, { color: themeColor('primary'), bold: true });
     this.actionLabel.style.color = themeColor('text');
@@ -166,7 +164,7 @@ export class ReportDialog {
     });
     this.actionButton.hidden = true;
     const titles = this.tabs.length > 0 ? this.tabs : [this.heading];
-    this.dialog.append(this.view, ...titles, this.closeButton, this.footer, this.actionButton);
+    this.dialog.append(this.view, ...titles, this.closeButton, this.footer.element, this.actionButton);
     this.listen();
   }
 
@@ -357,8 +355,8 @@ export class ReportDialog {
     let footer = '';
     if (hidden > 0) footer = ` ▼ ${hidden} more · ↑↓ scroll `;
     else if (view.scrollHeight > view.clientHeight) footer = ' ↑↓ scroll ';
-    if (this.footer.textContent !== footer) {
-      this.footer.textContent = footer;
+    if (this.footer.text !== footer) {
+      this.footer.text = footer;
       this.host.requestRender();
     }
   }

@@ -34,7 +34,7 @@ import {
   wrappedText,
 } from './dialog-elements';
 import { scrollingFrame } from './form-elements';
-import { KeyHints } from './key-hints';
+import { inlineHint, KeyHints, lineWithHints } from './key-hints';
 
 interface WorkspaceChoice {
   readonly workspace: ManagedWorkspace;
@@ -312,7 +312,7 @@ export class WorkspaceSelectorComponent extends ElementDialog<SelectorElements> 
   }
 
   protected createElements(): SelectorElements {
-    const searchHint = span('  (type to search)', { color: themeColor('textMuted') });
+    const searchHint = inlineHint('  (type to search)', { color: themeColor('textMuted') });
     const title = singleLine('');
     title.append(span('Switch workspace', { color: themeColor('primary'), bold: true }), searchHint);
     const query = span('', { color: themeColor('text') });
@@ -344,7 +344,7 @@ export class WorkspaceSelectorComponent extends ElementDialog<SelectorElements> 
       if (this.scrollChoices(event.deltaY)) this.updateElements();
     });
     elements.root.append(
-      indented(1, title),
+      lineWithHints(title, { paddingLeft: 1 }),
       hint.element,
       warning,
       blankRow(),

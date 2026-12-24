@@ -21,14 +21,14 @@ import {
   ElementDialog,
   indented,
   multiLine,
+  ONE_ROW,
   PointerPressTracker,
   ruledFrame,
   showChoice,
-  showText,
   singleLine,
   wrappedText,
 } from './dialog-elements';
-import { hintRows, KeyHints } from './key-hints';
+import { HintRow, hintRows, inlineHint, KeyHints, lineWithHints } from './key-hints';
 
 export type TrustPromptChoice = 'trust' | 'distrust';
 
@@ -45,7 +45,8 @@ const OPTIONS: readonly { value: TrustPromptChoice; label: string }[] = [
 
 const TITLE = 'Trust this project?';
 const HINT = '↑↓ navigate · Enter select · Esc exit';
-const ENLARGE = 'Enlarge terminal to review sources. Esc exit.';
+const ENLARGE_NOTICE = 'Enlarge terminal to review sources.';
+const ENLARGE_KEY = ' Esc exit.';
 const FOOTER_NOTES = [
   'Trust is remembered for this project, including future project config changes.',
   'Tool approvals follow your permission settings.',
@@ -71,8 +72,7 @@ interface PromptElements {
   readonly body: ScrollView;
   readonly content: Box;
   readonly spacer: Box;
-  readonly pageRow: Box;
-  readonly pageNote: TextBlock;
+  readonly pageNote: HintRow;
   readonly options: readonly ChoiceLine[];
 }
 
@@ -176,7 +176,7 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
     const paging = this.pagingFor(body.length, footer.length);
     this.canConfirm = paging.canConfirm;
     if (!this.canConfirm) {
-      return [header[1]!, ` ${ENLARGE}`]
+      return [header[1]!, ` ${ENLARGE_NOTICE}${ENLARGE_KEY}`]
         .slice(0, availableRows)
         .map((line) => truncateToWidth(line, width));
     }
@@ -319,16 +319,15 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
     const body = new ScrollView();
     body.style.overflowY = 'hidden';
     body.append(content, spacer);
-    const pageNote = singleLine('', { color: themeColor('textMuted') });
+    const pageNote = new HintRow({ ...ONE_ROW, color: themeColor('textMuted') }, { paddingLeft: 1 });
     const options = OPTIONS.map(({ label }) => choiceLine(label));
     const full = new Box();
     const hint = new KeyHints('textMuted', { paddingLeft: 1 }, HINT).element;
-    const pageRow = indented(1, pageNote);
     full.append(
       hint,
       blankRow(),
       body,
-      pageRow,
+      pageNote.element,
       ...FOOTER_NOTES.flatMap((note) => wrappedText(1, note, 'textMuted')),
       blankRow(),
       ...options.map(({ line }) => line),
@@ -336,13 +335,12 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
     const elements: PromptElements = {
       root: ruledFrame(),
       title: indented(1, singleLine(TITLE, { color: themeColor('primary'), bold: true })),
-      enlarge: indented(1, multiLine(ENLARGE)),
+      enlarge: enlargeNotice(),
       full,
       hint,
       body,
       content,
       spacer,
-      pageRow,
       pageNote,
       options,
     };
@@ -381,11 +379,11 @@ export class TrustPromptComponent extends ElementDialog<PromptElements> {
       this.disclosureIndex = paging.page.start;
       this.disclosurePageSize = paging.pageSize;
     }
-    elements.pageRow.hidden = !paged;
+    elements.pageNote.element.hidden = !paged;
     elements.body.style.height = paged ? paging.pageSize : undefined;
     elements.spacer.style.height = paged ? paging.pageSize * paging.page.pageCount - paging.bodyRows : 0;
     elements.body.scrollTop = paged ? paging.page.start : 0;
-    showText(elements.pageNote, paged ? `←→ page · ${paging.page.page + 1} / ${paging.page.pageCount}` : '');
+    elements.pageNote.text = paged ? `←→ page · ${paging.page.page + 1} / ${paging.page.pageCount}` : '';
     elements.options.forEach(({ pointer, label }, index) => {
       showChoice(pointer, label, index === this.selectedIndex);
     });
@@ -421,4 +419,10 @@ function sanitizeForDisplay(value: string): string {
     result += char;
   }
   return result;
+}
+
+function enlargeNotice(): Box {
+  const line = multiLine(ENLARGE_NOTICE);
+  line.append(inlineHint(ENLARGE_KEY));
+  return lineWithHints(line, { paddingLeft: 1 });
 }

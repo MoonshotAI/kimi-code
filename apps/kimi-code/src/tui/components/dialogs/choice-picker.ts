@@ -58,7 +58,7 @@ import {
   wrappedText,
 } from './dialog-elements';
 import { scrollingFrame } from './form-elements';
-import { KeyHints } from './key-hints';
+import { inlineHint, KeyHints, lineWithHints } from './key-hints';
 
 export interface ChoiceOption {
   readonly value: string;
@@ -386,7 +386,7 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
 
   private ensureElements(): PickerElements {
     if (this.elements !== undefined) return this.elements;
-    const searchHint = span('  (type to search)', { color: themeColor('textMuted') });
+    const searchHint = inlineHint('  (type to search)', { color: themeColor('textMuted') });
     const title = singleLine('');
     title.append(span(this.opts.title, { color: themeColor('primary'), bold: true }), searchHint);
     const query = span('', { color: themeColor('text') });
@@ -416,7 +416,7 @@ export class ChoicePickerComponent implements DomComponent, Focusable {
     elements.foot.addEventListener('wheel', onWheel);
     elements.notice.append(...this.noticeElements());
     elements.head.append(
-      indented(1, title),
+      lineWithHints(title, { paddingLeft: 1 }),
       elements.hints,
       elements.notice,
       blankRow(),

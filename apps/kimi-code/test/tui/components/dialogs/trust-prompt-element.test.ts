@@ -330,7 +330,6 @@ describe('TrustPromptComponent on the new host', () => {
       expect(await copyRows(screen, copies, 'Trust this project?', 'Exit')).toBe(
         [
           'Trust this project?',
-          '↑↓ navigate · Enter select · Esc exit',
           '',
           '/tmp/example-project',
           '',
@@ -366,7 +365,6 @@ describe('TrustPromptComponent on the new host', () => {
       expect(await copyRows(screen, copies, 'Trust this project?', 'Exit')).toBe(
         [
           'Trust this project?',
-          '↑↓ navigate · Enter select · Esc exit',
           '',
           spacedRoot,
           '',

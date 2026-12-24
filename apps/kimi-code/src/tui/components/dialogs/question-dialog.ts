@@ -36,12 +36,13 @@ import {
   fadeUnlessFocused,
   indented,
   multiLine,
+  ONE_ROW,
   PointerPressTracker,
   showText,
   singleLine,
   textRows,
 } from './dialog-elements';
-import { KeyHints } from './key-hints';
+import { HintRow, KeyHints } from './key-hints';
 import {
   bindHoverBackground,
   bindPanelKeys,
@@ -341,7 +342,7 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
 
     const foot = new Box();
     Object.assign(foot.style, { borderBottomStyle: 'solid' });
-    const hint = new KeyHints('textDim', { paddingLeft: 2, flexShrink: 0, userSelect: 'none' });
+    const hint = new KeyHints('textDim', { paddingLeft: 2, flexShrink: 0 });
     foot.append(blankRow(), hint.element);
 
     return {
@@ -507,7 +508,7 @@ export class QuestionDialogComponent extends DockInputSection<QuestionDomElement
     const rows = [blankRow(), ...visible.map((line) => (line === '' ? blankRow() : dimText(3, line)))];
     if (hiddenCount > 0) {
       const more = `… ${String(hiddenCount)} more lines`;
-      rows.push(indented(3, singleLine(more, { color: themeColor('textDim') })));
+      rows.push(new HintRow({ ...ONE_ROW, color: themeColor('textDim') }, { paddingLeft: 3 }, more).element);
     }
     return rows;
   }

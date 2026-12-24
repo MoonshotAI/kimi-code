@@ -272,7 +272,7 @@ describe('ChoicePickerComponent on the new host', () => {
       screen.vt.sendInput(`\u001B[<32;1;${String(below + 1)}M`);
       screen.vt.sendInput(`\u001B[<0;1;${String(below + 1)}m`);
       for (let frame = 0; frame < 20 && copies.length === 0; frame++) await screen.vt.waitForRender();
-      expect(copies).toEqual(['Fruit\n↑↓ navigate · Enter select · Esc cancel\n\nApple\nBanana\nCherry']);
+      expect(copies).toEqual(['Fruit\n\nApple\nBanana\nCherry']);
       expect(onSelect).not.toHaveBeenCalled();
 
       const bananaStart = rows[banana]!.indexOf('Banana') + 1;

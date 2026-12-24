@@ -119,6 +119,15 @@ function report(lines: number): Element[] {
   return [block];
 }
 
+function inverseRows(vt: VirtualTerminal): string[] {
+  return Array.from({ length: vt.rows }, (_, y) =>
+    Array.from({ length: vt.columns }, (_, x) => vt.getCell(x, y))
+      .map((cell) => (cell.inverse ? cell.chars : ' '))
+      .join('')
+      .trim(),
+  ).filter((row) => row !== '');
+}
+
 function hasSelection(ui: TUI): boolean {
   return isViewportTUI(ui) && ui.hasActiveSelection();
 }
@@ -306,6 +315,24 @@ describe('ReportDialog', () => {
     );
     expect(inverse.includes(true)).toBe(false);
     expect(rows(vt).some((row) => row.includes('╭─ Report '))).toBe(true);
+    state.ui.stop();
+  });
+
+  it('selects no text from a drag that starts on the count of rows below or the scroll keys', async () => {
+    const { state, vt } = await start(true, { copyOnSelect: true });
+    open(state, 30);
+    const screen = await settle(vt, shows('▼ 16 more'));
+    for (const text of ['▼ 16 more', '↑↓ scroll']) {
+      const hint = find(screen, text);
+      pointer(vt, 0, hint.x, hint.y, 'M');
+      pointer(vt, 32, hint.x, hint.y - 3, 'M');
+      await vt.waitForRender();
+      expect(hasSelection(state.ui), text).toBe(false);
+      expect(inverseRows(vt), text).toEqual([]);
+      pointer(vt, 0, hint.x, hint.y - 3, 'm');
+      await vt.waitForRender();
+      expect(copies, text).toEqual([]);
+    }
     state.ui.stop();
   });
 
@@ -664,6 +691,44 @@ describe('report content', () => {
       .filter((row) => row !== '');
     expect(highlighted.slice(0, 3)).toEqual(['Kimi Code(v1.42.0)', 'Modelkimi-k3 (thinking high)', 'Directory/work/kimi']);
     expect(highlighted.join('')).not.toMatch(/[█░]|>_/);
+    state.ui.stop();
+  });
+
+  it('copies the numbers of the Usage tab without its bars, and selects nothing from a drag that starts on a bar', async () => {
+    const { state, vt, screen } = await show(
+      'Usage',
+      () =>
+        usageReportContent({
+          contextUsage: 0.09,
+          contextTokens: 21_900,
+          maxContextTokens: 256_000,
+          managedUsage: ready({ rows: [FIVE_HOURS] }),
+        }),
+      { copyOnSelect: true },
+    );
+    for (const glyph of ['█', '░']) {
+      const bar = find(screen, glyph);
+      pointer(vt, 0, bar.x, bar.y, 'M');
+      pointer(vt, 32, bar.x, bar.y + 3, 'M');
+      await vt.waitForRender();
+      expect(hasSelection(state.ui), glyph).toBe(false);
+      expect(inverseRows(vt), glyph).toEqual([]);
+      pointer(vt, 0, bar.x, bar.y + 3, 'm');
+      await vt.waitForRender();
+      expect(copies, glyph).toEqual([]);
+    }
+
+    const top = find(screen, 'Context window');
+    const end = find(screen, 'Resets in 4h 12m');
+    pointer(vt, 0, top.x, top.y, 'M');
+    pointer(vt, 32, end.x + 'Resets in 4h 12m'.length, end.y, 'M');
+    await vt.waitForRender();
+    expect(inverseRows(vt)).toEqual(['Context window', '9%  (21.4k / 250k)', 'Plan usage', '5h limit', '20% used', 'Resets in 4h 12m']);
+    pointer(vt, 0, end.x + 'Resets in 4h 12m'.length, end.y, 'm');
+    await settle(vt, () => copies.length > 0);
+    expect(copies).toEqual([
+      ['Context window', '9%  (21.4k / 250k)', '', 'Plan usage', '5h limit', '20% used', 'Resets in 4h 12m'].join('\n'),
+    ]);
     state.ui.stop();
   });
 

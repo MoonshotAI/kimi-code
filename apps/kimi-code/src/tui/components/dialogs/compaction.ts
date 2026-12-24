@@ -3,6 +3,7 @@ import type { TUI } from '@moonshot-ai/pi-tui';
 import { Box, DOM_ELEMENT, type DomComponent, type Span, themeColor } from '@moonshot-ai/pi-tui/dom';
 
 import { indented, multiLine, span } from '#/tui/components/dialogs/dialog-elements';
+import { inlineHint } from '#/tui/components/dialogs/key-hints';
 import { STATUS_BULLET } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
 import type { ColorToken } from '#/tui/theme';
@@ -60,17 +61,20 @@ export class CompactionComponent extends Box implements DomComponent {
     this.addInstructionChild();
 
     this.header = {
-      marker: span('', { userSelect: 'none' }),
+      marker: span('', {}),
       label: span('', { bold: true }),
       detail: span('', { dim: true }),
-      hint: span('', { dim: true, userSelect: 'none' }),
-      tip: span('', { color: themeColor('textDim'), userSelect: 'none' }),
+      hint: inlineHint('', { dim: true }),
+      tip: inlineHint('', { color: themeColor('textDim') }),
     };
     const headerBlock = multiLine('');
     const { marker, label, detail, hint, tip: tipSpan } = this.header;
     headerBlock.append(marker, label, detail, hint, tipSpan);
+    const headerRow = new Box();
+    headerRow.style.userSelect = 'none';
+    headerRow.append(headerBlock);
     this.style.paddingTop = 1;
-    this.append(headerBlock);
+    this.append(headerRow);
     if (instruction !== undefined) {
       this.append(indented(BODY_INDENT.length, multiLine(instruction, { dim: true })));
     }
