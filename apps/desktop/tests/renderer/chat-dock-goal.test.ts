@@ -9,18 +9,12 @@ const goal = ref<AppGoal | null>(null);
 const controlGoal = vi.fn();
 const confirm = vi.fn(async (_options: { message: string; confirmLabel: string; cancelLabel: string }) => false);
 
-vi.mock('../../src/renderer/client/stores', async (importOriginal) => {
-  const vue = await import('vue');
-  return {
-    ...(await importOriginal<typeof import('../../src/renderer/client/stores')>()),
-    modeStore: () => vue.reactive({ planMode: vue.ref(false), planArmed: vue.ref(false), togglePlanMode: vi.fn() }),
-  };
-});
 vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
   const vue = await import('vue');
   const actual = await importOriginal<typeof import('../../src/renderer/client/composables')>();
   return {
     ...actual,
+    useSessionModes: () => ({ planMode: vue.ref(false), planArmed: vue.ref(false), togglePlanMode: vi.fn() }),
     useConfirmDialog: () => ({ confirm, isConfirmOpen: ref(false) }),
     useAppDialogs: () => ({ anyOverlayOpen: ref(false) }),
     useConversationStatus: () => ({ status: ref({ cwd: '/workspace' }) }),
