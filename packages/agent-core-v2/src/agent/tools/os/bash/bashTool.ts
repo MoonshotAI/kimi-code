@@ -39,6 +39,7 @@ import {
 import { ToolOutputAccumulator } from '#/tool/output-accumulator';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { literalRulePattern, matchesGlobRuleSubject } from '#/tool/rule-match';
+import { Emitter, Event } from '#/_base/event';
 import { renderPrompt } from '#/_base/utils/render-prompt';
 import { sliceOnCodePointBoundary } from '@moonshot-ai/core/utils/code-points';
 import { isAbortError, userCancellationReason } from '#/_base/utils/abort';
@@ -243,6 +244,11 @@ export class BashTool implements IBashTool {
       stopWhileStarting = context;
     };
     let detached = startsInBackground;
+    const detachedChanged = new Emitter<void>();
+    const markDetached = (): void => {
+      detached = true;
+      detachedChanged.fire();
+    };
     // Only a command that writes straight to its output file can outlive this process.
     const keepsRunning = (): boolean =>
       detached && proc.outputFile !== undefined && resolveAgentTaskConfig(this.config)?.keepAliveOnExit === true;
@@ -250,12 +256,17 @@ export class BashTool implements IBashTool {
       (reason === CLOSED || reason instanceof SessionClosedError) && keepsRunning();
     let proc: IHostProcess;
     try {
+      proc = await this.spawn(lease.environment.process!, view, args.cwd, command, candidateOutputFile);
       proc = lease.track(
-        await this.spawn(lease.environment.process!, view, args.cwd, command, candidateOutputFile),
+        proc,
         this.ctx.sessionId,
         {
           endLeftovers: resolveAgentTaskConfig(this.config)?.keepAliveOnExit !== true,
           keepOnExit: keepsRunning,
+          onDidChangeKeepOnExit: Event.any(
+            detachedChanged.event,
+            Event.map(this.config.onDidSectionChange, () => undefined),
+          ),
         },
       );
     } catch (error) {
@@ -341,7 +352,7 @@ export class BashTool implements IBashTool {
         timeoutHandle = undefined;
         if (!detached) {
           detachScenario = 'foreground_detached';
-          detached = true;
+          markDetached();
           unfollow?.();
           const started = this.backgroundStartedResult(taskId, proc, description, {
             title: 'Command timed out and moved to background',
@@ -364,7 +375,7 @@ export class BashTool implements IBashTool {
       timeoutHandle.unref?.();
     };
     const requestDetach = (output: string, scenario: 'background_started' | 'foreground_detached' | 'foreground_detached_by_user', brief?: string): void => {
-      detached = true;
+      markDetached();
       unfollow?.();
       detachScenario = scenario === 'background_started' ? 'foreground_detached_by_user' : scenario;
       ctx.detach(output, {
@@ -375,7 +386,7 @@ export class BashTool implements IBashTool {
     };
     ctx.onDetach(() => {
       if (!detached) armTimeout(this.detachTimeoutMs());
-      detached = true;
+      markDetached();
       unfollow?.();
       const started = this.backgroundStartedResult(
         taskId,

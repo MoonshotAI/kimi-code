@@ -9,7 +9,7 @@ import type { QuestionResponse, SessionPlan } from '../../api/types';
 import { reloadSessionAccessForSession, takeOverReadOnlySession } from '../../client/client';
 import { useAppearance } from '../../core/composables';
 import type { AttachmentEntry } from '../../editor/features/attachment';
-import { Composer, SessionAccessBanner, type ComposerEmits } from '../../features';
+import { Composer, SessionAccessBanner } from '../../features';
 import { GoalPanel } from '../../features';
 import { PlanPanel } from '../../features';
 import { QuestionCard } from '../../features';
@@ -21,7 +21,7 @@ import { TodoCard } from '../../features';
 import { WorkPill } from '../../features';
 import { WorkPanelHead } from '../../features';
 import { Icon, IconButton, isImeKeyEvent, StatusDot } from '../../ui';
-import { useApprovalActions, useConfirmDialog, useTaskActions, useGoalActions, useConversationViews, useActiveSession, useSessionModes } from '../../client/composables';
+import { useApprovalActions, useConfirmDialog, useTaskActions, useGoalActions, useConversationViews, useActiveSession, useMainComposerEvents, useSessionModes } from '../../client/composables';
 import { sessionAccessStore, tasksStore, warningsStore } from '../../client/stores';
 import { panelApiKey } from '../../client/panel';
 import { createDockMetricsPublisher, dockTasksPillPriority, LIVE_PILL_PRIORITY, planDockPillCollapse, publishDockHeightPx } from '../../client/lib';
@@ -59,7 +59,10 @@ const props = defineProps<{
   onConfigureScreenshotShortcut?: () => void;
 }>();
 
-const emit = defineEmits<ComposerEmits & {
+const emit = defineEmits<{
+  dispatch: [];
+  interrupt: [];
+  focusGoal: [];
   answer: [questionId: string, response: QuestionResponse];
   approval: [approvalId: string, response: { decision: 'approved' | 'rejected' | 'cancelled'; scope?: 'session'; feedback?: string; selectedLabel?: string }];
   'toggle-dock-panel': [panel: 'bash' | 'subagent' | 'todos' | 'goal' | 'plan'];
@@ -75,6 +78,7 @@ const { controlGoal } = useGoalActions();
 const { planMode, planArmed, togglePlanMode } = useSessionModes();
 const { anyOverlayOpen } = useAppDialogs();
 const { dismissQuestion } = useApprovalActions();
+const composerEvents = useMainComposerEvents({ onDispatch: () => emit('dispatch') });
 const { cancelTask } = useTaskActions();
 const { pendingTaskCancellations } = storeToRefs(tasksStore());
 const goalEditing = ref(false);
@@ -771,14 +775,9 @@ defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScr
         :screenshot-shortcut-failure-reason="props.screenshotShortcutFailureReason"
         :on-configure-screenshot-shortcut="props.onConfigureScreenshotShortcut"
         :interrupt-armed="interruptArmed"
-        @submit="emit('submit', $event)"
-        @steer="emit('steer', $event)"
-        @steer-queued="emit('steerQueued', $event)"
-        @command="emit('command', $event)"
+        v-on="composerEvents"
         @interrupt="emit('interrupt')"
         @focus-goal="emit('focusGoal')"
-        @login="emit('login')"
-        @configure-model="emit('configureModel')"
       />
     </Teleport>
   </div>

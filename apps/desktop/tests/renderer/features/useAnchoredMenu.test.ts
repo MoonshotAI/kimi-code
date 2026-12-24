@@ -244,3 +244,31 @@ describe('useAnchoredMenu open/close lifecycle', () => {
     expect(winListeners.get('blur')?.size ?? 0).toBe(0);
   });
 });
+
+describe('useAnchoredMenu followSize', () => {
+  it('stays inside the window when the menu grows after it opened', async () => {
+    let grow = (): void => {};
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: () => void) { grow = callback; }
+      observe(): void {}
+      disconnect(): void {}
+    });
+    const size = { width: 200, height: 40 };
+    const menuEl = {
+      get offsetWidth() { return size.width; },
+      get offsetHeight() { return size.height; },
+      contains: () => false,
+    } as unknown as HTMLElement;
+    const { menuStyle, show } = runInScope(() => useAnchoredMenu(menuRefOf(menuEl), undefined, { followSize: true })).value;
+    const trigger = stubElement({ rect: { left: 100, bottom: 700, right: 180, top: 670, height: 30 } });
+    await show(mouseEvent(null, { currentTarget: trigger }));
+    expect(menuStyle.value['top']).toBe('704px');
+
+    size.height = 300;
+    grow();
+    expect(menuStyle.value['top']).toBe('366px');
+    size.height = 784;
+    grow();
+    expect(menuStyle.value['top']).toBe('8px');
+  });
+});

@@ -11,6 +11,7 @@ import { sessionListStore } from '../stores/sessionList';
 import { sessionRatingStore } from '../stores/sessionRating';
 import { sessionsStore } from '../stores/sessions';
 import { sessionViewsStore } from '../stores/sessionViews';
+import { refreshChangesForSession } from './useChanges';
 import { useMainConversation } from './useMainConversation';
 import { shouldNotifyCompletion } from './useNotification';
 import { useSessionInfo } from './useSessionInfo';
@@ -87,6 +88,7 @@ export function useInteractionNotifications() {
       ? sessionReadScope.options(sid)
       : sessionReadScope.offscreenOptions(sid);
     void loadGitStatus(sid, readOptions);
+    refreshChangesForSession(sid);
     void refreshSessionInfo(sid, readOptions);
     refreshSessionWarnings(sid, readOptions);
     void modelsStore().loadSkillsForSession(sid, readOptions);
