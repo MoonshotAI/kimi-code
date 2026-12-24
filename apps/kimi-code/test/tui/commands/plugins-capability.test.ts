@@ -422,11 +422,14 @@ describe('plugins command capability surface', () => {
     });
   });
 
-  it('installs custom sources with a source input', async () => {
+  it('installs custom local directory sources with grantPermissions: true while keeping remote sources ungranted', async () => {
     const { host, installCapability, installPlugin } = fakeHost({});
     await installPluginFromSource(host, './demo');
 
-    expect(installPlugin).toHaveBeenCalledWith({ source: resolve('/workspace', 'demo') });
+    expect(installPlugin).toHaveBeenCalledWith({
+      source: resolve('/workspace', 'demo'),
+      grantPermissions: true,
+    });
     expect(installCapability).not.toHaveBeenCalled();
   });
 
