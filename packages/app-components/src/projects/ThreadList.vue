@@ -121,8 +121,7 @@ async function focusLast(): Promise<void> {
   for (let round = 0; round < LAST_ROW_ROUNDS; round += 1) {
     list.scrollTop = list.scrollHeight;
     await new Promise((resolve) => { requestAnimationFrame(resolve); });
-    const last = stops().at(-1);
-    if (last !== undefined && last.getBoundingClientRect().bottom <= list.getBoundingClientRect().bottom + 1) break;
+    if ([...list.querySelectorAll('[data-chunk]')].at(-1)?.childElementCount !== 0) break;
   }
   stops().at(-1)?.focus();
 }
