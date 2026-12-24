@@ -118,6 +118,7 @@ const { tasks } = useTaskViews();
 const {
   goal,
   todos,
+  mcpServers,
   sessionPlans,
   hasMoreMessages,
   loadingMoreMessages: loadingMore,
@@ -1096,6 +1097,7 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
               :turn-error="turnError"
               :turn-retry="turnRetry"
               :model-context="modelContext"
+              :mcp-servers="mcpServers"
               @resume-turn="handleResumeTurn"
               @fork-turn="handleForkTurn"
               @open-media="emit('openMedia', $event)"

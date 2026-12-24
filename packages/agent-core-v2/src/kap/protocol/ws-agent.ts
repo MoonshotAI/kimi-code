@@ -100,9 +100,26 @@ export const queueEventMessageSchema = z.object({
 });
 export type QueueEventMessage = z.infer<typeof queueEventMessageSchema>;
 
+export const mcpServerStateSchema = z.object({
+  name: z.string().min(1),
+  transport: z.enum(['stdio', 'http', 'sse']),
+  status: z.enum(['pending', 'connected', 'failed', 'disabled', 'needs-auth', 'removed']),
+  tool_count: z.number().int().nonnegative(),
+  error: z.string().optional(),
+});
+export type McpServerState = z.infer<typeof mcpServerStateSchema>;
+
+export const mcpEventMessageSchema = z.object({
+  type: z.literal('mcp'),
+  ...agentFrameFields,
+  servers: z.array(mcpServerStateSchema),
+});
+export type McpEventMessage = z.infer<typeof mcpEventMessageSchema>;
+
 export type AgentFeedMessage =
   | AgentEventMessage
   | ContextEventMessage
   | GoalEventMessage
   | TodoEventMessage
-  | QueueEventMessage;
+  | QueueEventMessage
+  | McpEventMessage;

@@ -3046,6 +3046,19 @@ export class DaemonKimiWebApi implements KimiWebApi {
           case 'queue':
             handlers.onAgentQueue?.(sessionId, agentId, frame.inputs.map(toAppQueuedInput), frame.canceled_prompt_ids);
             return;
+          case 'mcp':
+            handlers.onAgentMcpServers?.(
+              sessionId,
+              agentId,
+              frame.servers.map((server) => ({
+                name: server.name,
+                transport: server.transport,
+                status: server.status,
+                toolCount: server.tool_count,
+                ...(server.error === undefined ? {} : { error: server.error }),
+              })),
+            );
+            return;
         }
       },
 

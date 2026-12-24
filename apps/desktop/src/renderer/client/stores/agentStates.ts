@@ -1,9 +1,10 @@
 import { ref } from 'vue';
 import { defineStore } from 'pinia';
-import type { AppAgentState, AppAgentUsage, AppTodoItem } from '../../core/api';
+import type { AppAgentState, AppAgentUsage, AppSessionMcpServer, AppTodoItem } from '../../core/api';
 import { clientPinia } from './pinia';
 
 const NO_TODOS: readonly AppTodoItem[] = Object.freeze([]);
+const NO_MCP_SERVERS: readonly AppSessionMcpServer[] = Object.freeze([]);
 
 function withLatestSettings(applied: AppAgentState | undefined, next: AppAgentState): AppAgentState {
   if (applied?.profileRevision === undefined || next.profileRevision === undefined) return next;
@@ -15,6 +16,7 @@ interface AgentEntry {
   state?: AppAgentState;
   usage?: AppAgentUsage;
   todos?: readonly AppTodoItem[];
+  mcpServers?: readonly AppSessionMcpServer[];
 }
 
 export const useAgentStatesStore = defineStore('kimi.agentStates', () => {
@@ -39,6 +41,10 @@ export const useAgentStatesStore = defineStore('kimi.agentStates', () => {
 
   function todosOf(sessionId: string, agentId: string): readonly AppTodoItem[] {
     return bySession.value[sessionId]?.[agentId]?.todos ?? NO_TODOS;
+  }
+
+  function mcpServersOf(sessionId: string, agentId: string): readonly AppSessionMcpServer[] {
+    return bySession.value[sessionId]?.[agentId]?.mcpServers ?? NO_MCP_SERVERS;
   }
 
   function setState(sessionId: string, agentId: string, state: AppAgentState): AppAgentState {
@@ -75,6 +81,10 @@ export const useAgentStatesStore = defineStore('kimi.agentStates', () => {
     entryFor(sessionId, agentId).todos = todos;
   }
 
+  function setMcpServers(sessionId: string, agentId: string, servers: readonly AppSessionMcpServer[]): void {
+    entryFor(sessionId, agentId).mcpServers = servers;
+  }
+
   function $resetSession(sessionId: string): void {
     if (bySession.value[sessionId] === undefined) return;
     const { [sessionId]: _removed, ...rest } = bySession.value;
@@ -98,11 +108,13 @@ export const useAgentStatesStore = defineStore('kimi.agentStates', () => {
     running,
     usageOf,
     todosOf,
+    mcpServersOf,
     setState,
     applySettings,
     forgetProfileRevisions,
     setUsage,
     setTodos,
+    setMcpServers,
     $resetSession,
     forgetAgent,
     resetAgentStates,

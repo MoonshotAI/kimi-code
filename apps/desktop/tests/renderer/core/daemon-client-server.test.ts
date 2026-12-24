@@ -9,7 +9,7 @@ import { askUserQuestion, bash, call, createFakeModel, createGoal, held, say, to
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { DaemonKimiWebApi } from '../../../src/renderer/core/api/daemon/client';
-import type { AppAgentState, AppAgentUsage, AppEvent, AppGoal, AppTodoItem, SessionTask } from '../../../src/renderer/core/api/types';
+import type { AppAgentState, AppAgentUsage, AppEvent, AppGoal, AppSessionMcpServer, AppTodoItem, SessionTask } from '../../../src/renderer/core/api/types';
 
 const FS_PATH_NOT_FOUND = 40409;
 const WORKSPACE_NOT_FOUND = 40410;
@@ -488,6 +488,7 @@ describe('the live connection', () => {
     const seen = {
       events: [] as AppEvent[], conversation: [] as string[], states: [] as AppAgentState[], usage: [] as AppAgentUsage[],
       goals: [] as (AppGoal | null)[], todos: [] as (readonly AppTodoItem[])[], queues: [] as string[][],
+      mcpServers: [] as (readonly AppSessionMcpServer[])[],
       taskLists: [] as (readonly SessionTask[])[], tasks: [] as SessionTask[], output: '', failures: [] as string[], connected: [] as boolean[],
       agents: new Set<string>(),
     };
@@ -506,6 +507,7 @@ describe('the live connection', () => {
       onAgentUsage: (_sessionId, _agentId, usage) => seen.usage.push(usage),
       onAgentGoal: (_sessionId, _agentId, goal) => seen.goals.push(goal),
       onAgentTodos: (_sessionId, _agentId, todos) => seen.todos.push(todos),
+      onAgentMcpServers: (_sessionId, _agentId, servers) => seen.mcpServers.push(servers),
       onAgentQueue: (_sessionId, _agentId, inputs) => seen.queues.push(inputs.map((input) => input.promptId)),
       onTaskOutput: (_sessionId, _agentId, _taskId, _offset, text) => { seen.output += text; },
       onTaskOutputFailed: (_sessionId, _agentId, taskId) => seen.failures.push(`output ${taskId}`),
@@ -513,6 +515,29 @@ describe('the live connection', () => {
     onTestFinished(() => connection.close());
     return { connection, seen };
   }
+
+  it('reports the MCP servers of a subscribed session as they connect', async () => {
+    const root = await projectFolder('mcp-project', {
+      '.kimi-code/mcp.json': JSON.stringify({
+        mcpServers: { notes: fakeMcpServer('notes', { tools: [{ name: 'lookup', reply: 'found' }] }) },
+      }),
+    });
+    const workspace = await api.addWorkspace({ root, name: 'MCP project' });
+    expect(await api.trustWorkspace(workspace.id)).toEqual({ trusted: true });
+    const { id } = await kap.createSession({ cwd: root });
+    const { id: plain } = await kap.createSession();
+    const { connection, seen } = connect();
+    connection.subscribeConversation(id, 'main');
+
+    await until(() => expect(seen.mcpServers.at(-1)).toContainEqual({ name: 'notes', transport: 'stdio', status: 'connected', toolCount: 1 }));
+
+    const before = seen.mcpServers.length;
+    connection.unsubscribeConversation(id);
+    connection.subscribeConversation(plain, 'main');
+    await until(() => expect(seen.mcpServers.length).toBeGreaterThan(before));
+    expect(seen.mcpServers.at(-1)?.map((server) => server.name)).not.toContain('notes');
+    expect(seen.failures).toEqual([]);
+  });
 
   it('follows the reply, the to-do list, the goal, the queue and the context of a subscribed session only', async () => {
     const { id } = await kap.createSession();

@@ -28,6 +28,9 @@
         "item_updated": {
           "$ref": "#/components/messages/item_updated"
         },
+        "mcp": {
+          "$ref": "#/components/messages/mcp"
+        },
         "notice": {
           "$ref": "#/components/messages/notice"
         },
@@ -895,6 +898,84 @@
         },
         "summary": "Fields of a running tool_call item that changed; set is merged shallowly into the client copy.",
         "title": "Item Updated"
+      },
+      "mcp": {
+        "contentType": "application/json",
+        "name": "mcp",
+        "payload": {
+          "properties": {
+            "agent_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "event_created_at": {
+              "type": "string"
+            },
+            "servers": {
+              "items": {
+                "properties": {
+                  "error": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "status": {
+                    "enum": [
+                      "pending",
+                      "connected",
+                      "failed",
+                      "disabled",
+                      "needs-auth",
+                      "removed"
+                    ],
+                    "type": "string"
+                  },
+                  "tool_count": {
+                    "maximum": 9007199254740991,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "transport": {
+                    "enum": [
+                      "stdio",
+                      "http",
+                      "sse"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "transport",
+                  "status",
+                  "tool_count"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "session_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": {
+              "const": "mcp",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "session_id",
+            "agent_id",
+            "event_created_at",
+            "servers"
+          ],
+          "type": "object"
+        },
+        "summary": "MCP servers of the session as seen by the main agent, with connection status and enabled tool count, sent when a connection starts receiving the main agent and on every change; it replaces the client list. Omitted when the agent has no MCP runtime.",
+        "title": "Mcp"
       },
       "notice": {
         "contentType": "application/json",
@@ -4804,6 +4885,9 @@
         },
         {
           "$ref": "#/components/messages/queue"
+        },
+        {
+          "$ref": "#/components/messages/mcp"
         },
         {
           "$ref": "#/components/messages/plugin_tool_call"

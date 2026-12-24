@@ -228,21 +228,9 @@ function isRunLive(block: { items: { sourceIndex: number }[] }): boolean {
 
 .tf-head {
   display: flex;
-  align-items: center;
-  gap: var(--space-2);
   width: 100%;
   min-height: 20px;
-  padding: 0;
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--color-text-muted);
-  font-family: var(--font-ui);
-  font-size: var(--text-base);
   line-height: 20px;
-  text-align: left;
-  cursor: pointer;
-  user-select: none;
   transition: color var(--duration-base) var(--ease-out);
 }
 .tf-head:hover {
@@ -413,4 +401,5 @@ function isRunLive(block: { items: { sourceIndex: number }[] }): boolean {
 }
 
 </style>
+<style scoped src="./fold-head.css"></style>
 <style scoped src="./markdown-wide-table.css"></style>

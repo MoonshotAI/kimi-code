@@ -1,5 +1,5 @@
 import { computed } from 'vue';
-import type { AppGoal, SessionPlan } from '../../core/api';
+import type { AppGoal, AppSessionMcpServer, SessionPlan } from '../../core/api';
 import { countSwarmMembers, sessionPlansOf } from '../../core/client';
 import type { ActivationBadges, TodoView } from '../../core/client/types';
 import { agentStatesStore } from '../stores/agentStates';
@@ -30,6 +30,12 @@ function createConversationViews() {
     return agentStatesStore()
       .todosOf(sid, MAIN_AGENT_ID)
       .map((item) => ({ title: item.title, status: item.status }));
+  });
+
+  const mcpServers = computed<readonly AppSessionMcpServer[]>(() => {
+    const sid = sessionsStore().activeSessionId;
+    if (!sid) return [];
+    return agentStatesStore().mcpServersOf(sid, MAIN_AGENT_ID);
   });
 
   const loadingMoreMessages = computed<boolean>(() => activeMainConversation()?.loadingOlder ?? false);
@@ -64,6 +70,7 @@ function createConversationViews() {
   return {
     goal,
     todos,
+    mcpServers,
     sessionPlans,
     activationBadges,
     hasMoreMessages,

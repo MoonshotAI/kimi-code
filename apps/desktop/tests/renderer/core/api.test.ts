@@ -280,6 +280,30 @@ describe('DaemonEventSocket injection', () => {
     expect(onEvent).not.toHaveBeenCalled();
   });
 
+  it('routes MCP server frames to the agent feed handler', () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    const onAgentFeedFrame = vi.fn();
+    const onEvent = vi.fn();
+    const socket = new DaemonEventSocket({
+      wsUrl: 'ws://test.local/api/v1/ws',
+      handlers: { ...noopHandlers, onEvent, onAgentFeedFrame },
+    });
+    socket.connect();
+    const ws = FakeWebSocket.last!;
+    ws.readyState = FakeWebSocket.OPEN;
+    const frame = {
+      type: 'mcp',
+      session_id: 's1',
+      agent_id: 'main',
+      event_created_at: '2026-01-01T00:00:00.000Z',
+      servers: [{ name: 'docs', transport: 'http', status: 'connected', tool_count: 3 }],
+    };
+    ws.onmessage?.({ data: JSON.stringify(frame) });
+
+    expect(onAgentFeedFrame.mock.calls.map(([received]) => received)).toEqual([frame]);
+    expect(onEvent).not.toHaveBeenCalled();
+  });
+
   it('routes conversation frames of subscribed agents outside the legacy event classifier', () => {
     vi.stubGlobal('WebSocket', FakeWebSocket);
     const onConversation = vi.fn();
