@@ -95,6 +95,26 @@ describe('Project threads', () => {
     }
   });
 
+  test('S-02 a report names the turn of the thread it is about, also after a failed turn was retried', async ({ kap, model }) => {
+    const scenario = await startProject(kap);
+    model.lane('main').unscripted({ reply: say('Noted.') });
+    model.scriptFor('Sort the notes.', httpError(400, { message: 'the model is gone' }), say('Sorted.'), say('Sorted again.'));
+    const { id } = await scenario.createThread({ title: 'Sorter', brief: 'Sort the notes.' });
+    await scenario.waitForThreads({ Sorter: 'failed' });
+    await scenario.patchThread(id, { action: 'retry' });
+    await scenario.waitForThreads({ Sorter: 'idle' });
+    await scenario.promptThread(id, 'Once more.');
+    const reports = await until('three reports to reach the coordinator', async () => {
+      const found = (await scenario.projectMessages('main')).flatMap((message) => message.report ?? []);
+      return found.length === 3 && found;
+    });
+    await kap.waitIdle(scenario.sessionId);
+    const turns = (await kap.turns(scenario.sessionId, id)).filter((turn) => turn['kind'] === 'agent');
+    expect(turns).toHaveLength(3);
+    expect(reports.map((report) => report.turn_number)).toEqual(turns.map((turn) => turn['turn_number']));
+    expect(reports.map((report) => report.outcome)).toEqual(['failed', 'completed', 'completed']);
+  });
+
   test('S-03 a stopped thread says who stopped it, why and at which step', async ({ kap, model }) => {
     const scenario = await startProject(kap);
     model.lane('main').unscripted({ reply: say('Noted.') });

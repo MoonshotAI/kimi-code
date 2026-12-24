@@ -36,6 +36,7 @@ export function threadReportOf(thread: ProjectThreadRecord, turn: ThreadTurnEnd)
     ...(turn.reason === undefined ? {} : { reason: turn.reason }),
     ...(turn.stepIndex === undefined ? {} : { stepIndex: turn.stepIndex }),
     ...(turn.stepCount === undefined ? {} : { stepCount: turn.stepCount }),
+    ...(turn.turnNumber === undefined ? {} : { turnNumber: turn.turnNumber }),
     ...(branch === undefined ? {} : { branch }),
   };
 }

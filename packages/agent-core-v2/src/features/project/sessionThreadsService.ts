@@ -549,6 +549,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       by,
       ...(reason === undefined ? {} : { reason }),
       ...turnStepOf(existing.turnProgress),
+      ...(turnId === undefined ? {} : { turnNumber: turnId }),
       at: Date.now(),
     };
     this.update(threadId, (current) => ({
@@ -1103,10 +1104,10 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   ): ThreadTurnEnd {
     const runtime = this.runtimeOf(threadId);
     const thread = this.requireThread(threadId);
-    const steps = turnStepOf(thread.turnProgress);
+    const steps = { ...turnStepOf(thread.turnProgress), turnNumber: turnId };
     const at = Date.now();
     if (stop !== undefined) {
-      const turn = thread.lastTurn ?? { outcome: 'stopped', by: stop.by, at };
+      const turn = thread.lastTurn ?? { outcome: 'stopped', by: stop.by, turnNumber: turnId, at };
       this.update(threadId, (current) => ({ ...current, turnProgress: undefined }));
       return turn;
     }
@@ -1117,7 +1118,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     if (outcome.type === 'done') {
       const explicit = runtime.explicitTurnId === turnId && thread.status !== 'working';
       status = this.hasOpenQuestion(threadId) ? 'waiting_on_you' : explicit ? thread.status : 'idle';
-      turn = { outcome: 'completed', at };
+      turn = { outcome: 'completed', turnNumber: turnId, at };
       runtime.limitHits = 0;
     } else if (outcome.type === 'failed') {
       turn = { outcome: 'failed', reason: errorText(outcome.error ?? 'Unknown error'), ...steps, at };
@@ -1300,7 +1301,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
         this.update(agentId, (current) => ({ ...current, status: 'idle' }));
       }
       if (stop !== undefined && stop.by !== 'coordinator' && thread?.lastTurn !== undefined) {
-        void this.report(agentId, thread.lastTurn);
+        void this.report(agentId, { ...thread.lastTurn, turnNumber: undefined });
       }
       if (thread?.status === 'done') void this.giveBackFolder(agentId, 'done');
       this.pump();

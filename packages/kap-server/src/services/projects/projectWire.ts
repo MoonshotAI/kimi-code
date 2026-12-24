@@ -331,6 +331,7 @@ export function toWireMessageReport(
     reason: report.reason,
     step_index: report.stepIndex,
     step_count: report.stepCount,
+    turn_number: report.turnNumber,
     branch: report.branch,
   };
 }

@@ -103,6 +103,7 @@ export type ConversationOrigin =
         readonly reason?: string;
         readonly step_index?: number;
         readonly step_count?: number;
+        readonly turn_number?: number;
         readonly branch?: string;
       };
       readonly recipients?: readonly string[];

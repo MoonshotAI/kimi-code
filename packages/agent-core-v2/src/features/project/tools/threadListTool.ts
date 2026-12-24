@@ -155,7 +155,7 @@ export class ThreadListTool implements IThreadListTool {
       thinking: thread.thinking,
       read_only: thread.readOnly === true ? true : undefined,
       works_in: shorten(this.threads.folderSummary(thread.id), MAX_FOLDER_CHARS),
-      last_turn: lastTurn === undefined ? undefined : { ...lastTurn, reason: textOf(lastTurn.reason) },
+      last_turn: lastTurn === undefined ? undefined : { ...lastTurn, turnNumber: undefined, reason: textOf(lastTurn.reason) },
       last_summary: textOf(thread.lastSummary),
       step:
         stepIndex === undefined || stepCount === undefined
