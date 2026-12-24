@@ -169,6 +169,7 @@ export type ProjectMergePreviewQuery = z.infer<typeof projectMergePreviewQuerySc
 export const projectMergePreviewSchema = z.object({
   target_branch: z.string(),
   main_folder_dirty_files: z.array(z.string()),
+  skipped_hooks: z.array(z.string()).optional(),
   items: z.array(
     z.object({
       thread_id: z.string().min(1),

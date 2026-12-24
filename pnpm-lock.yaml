@@ -1623,9 +1623,6 @@ importers:
 
   tests/scenarios:
     devDependencies:
-      '@moonshot-ai/agent-core-v2':
-        specifier: workspace:^
-        version: link:../../packages/agent-core-v2
       '@moonshot-ai/kap-server':
         specifier: workspace:^
         version: link:../../packages/kap-server
