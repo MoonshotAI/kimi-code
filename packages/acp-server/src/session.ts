@@ -559,6 +559,7 @@ export class AcpSession {
   }
 
   async announced(policyWarnings: readonly string[] = []): Promise<void> {
+    if (this.disposed) return;
     this.knownToClient = true;
     await this.emitAvailableCommandsUpdate();
     for (const warning of policyWarnings) this.emitWarning('Managed policy', warning);
