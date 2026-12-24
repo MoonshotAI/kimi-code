@@ -28,7 +28,8 @@ import Composer from '../composer/Composer.vue';
 import ThreadNotice from './ThreadNotice.vue';
 import ThreadSteps from './ThreadSteps.vue';
 import ThreadTitle from './ThreadTitle.vue';
-import { threadPlace, waitReasonText } from './threadPresentation';
+import { provideLimitContinues } from './limitContinues';
+import { threadPlace, waitReasonText, waitsForUsageLimit } from './threadPresentation';
 import { useThreadActions } from './useThreadActions';
 
 const props = defineProps<{
@@ -69,6 +70,11 @@ const actions = useThreadActions(() => props.sessionId);
 const { pushOperationFailure } = useWarningActions();
 
 const threadId = computed(() => props.thread.id);
+const limitContinues = provideLimitContinues(() => props.sessionId);
+const limitText = computed(() => {
+  const text = waitReasonText(t, locale.value, props.thread, limitContinues.value);
+  return text === t('projects.wait.usageLimit') ? undefined : text;
+});
 const draftScope = computed(() => `project-thread:${props.sessionId}:${threadId.value}`);
 const threads = computed(() => store.threadsFor(props.sessionId));
 const roles = computed(() => props.roles ?? []);
@@ -363,6 +369,7 @@ defineExpose({ focusComposer });
       </ThreadNotice>
       <ThreadNotice v-else-if="thread.status === 'failed'" :title="t('projects.thread.failed')" :text="thread.lastTurn?.reason" :action="t('projects.thread.retry')" @act="actions.retry(thread.id)" />
       <ThreadNotice v-else-if="thread.status === 'interrupted'" :title="t('projects.thread.interruptedTitle')" :text="t('projects.thread.interruptedBody')" :action="t('projects.thread.continue')" @act="actions.continueAll([thread.id])" />
+      <ThreadNotice v-else-if="waitsForUsageLimit(thread)" quiet :title="t('projects.wait.usageLimit')" :text="limitText" :action="t('projects.thread.retry')" @act="actions.retry(thread.id)" />
       <ThreadNotice v-else-if="thread.status === 'queued'" quiet :title="t('projects.thread.waitingToStart')" :text="waitReasonText(t, locale, thread)" />
       <ThreadNotice v-else-if="setupFailed" :title="t('projects.thread.setupFailed')" :text="t('projects.thread.setupFailedBody')" />
       <ThreadNotice v-if="thread.readOnlyViolation" :title="t('projects.thread.readOnlyViolation')" :text="thread.readOnlyViolation.files.join(', ')" />

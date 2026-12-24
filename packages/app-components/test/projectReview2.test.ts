@@ -158,20 +158,26 @@ describe('what the coordinator decided for a thread', () => {
 describe('a thread that reached a usage limit', () => {
   const view = (thread: AppProjectThread) => mount(ThreadView, { sessionId: SESSION, thread, expanded: false, turns: [], running: false }).host;
 
-  it.fails('can be started again from the thread', () => {
+  it('can be started again from the thread', () => {
     expect([...view(guide).querySelectorAll('.thread-notice button')].map(words)).toContain('Try again');
   });
 
-  it.fails('can be started again from its menu', async () => {
+  it('can be started again from its menu', async () => {
     const { instance } = mount(ThreadMenu, {});
     await instance.value.show(guide, new MouseEvent('contextmenu'));
     await nextTick();
     expect(words(document.body)).toMatch(/Try again|Continue/);
   });
 
-  it.fails('does not promise to go on when the project does not allow that', () => {
-    projectsStore().projects = [{ id: 'atlas', coordinatorSessionId: SESSION, continueAfterLimitReset: false }] as never;
+  it('promises to go on only when the project allows that', () => {
+    const project = (continueAfterLimitReset: boolean): void => {
+      projectsStore().projects = [{ id: 'atlas', coordinatorSessionId: SESSION, continueAfterLimitReset }] as never;
+    };
+    project(false);
     expect(words(view(guide))).not.toContain('Continues');
+    expect(words(view(guide))).toContain('Usage limit reached');
+    project(true);
+    expect(words(view(guide))).toContain('Continues');
   });
 
   it('names the day when the limit does not reset today', () => {
