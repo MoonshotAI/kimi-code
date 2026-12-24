@@ -33,20 +33,14 @@ export function readModelFailure(error: unknown): ModelFailure | undefined {
   return undefined;
 }
 
-/** What the system says when it has no network; a provider that is down refuses or drops the connection instead. */
-const NO_NETWORK = /\b(?:ENOTFOUND|EAI_AGAIN|ENETUNREACH|ENETDOWN|EHOSTUNREACH|EHOSTDOWN|EADDRNOTAVAIL)\b/;
-
-/** The model gave no answer at all because there was no connection. `noNetwork`: no provider can be reached. */
-export function readUnreachable(error: unknown): { readonly noNetwork: boolean } | undefined {
+/** The model gave no answer because there was no connection, for whatever reason: the clients do not all keep it. */
+export function isConnectionFailure(error: unknown): boolean {
   let current = asRecord(error);
-  let unreachable = false;
-  let noNetwork = false;
   for (let depth = 0; current !== undefined && depth < MAX_CAUSE_DEPTH; depth += 1) {
-    unreachable ||= current['kind'] === 'connection' || current['code'] === 'provider.connection_error';
-    noNetwork ||= NO_NETWORK.test(`${String(current['code'])} ${String(current['message'])}`);
+    if (current['kind'] === 'connection' || current['code'] === 'provider.connection_error') return true;
     current = asRecord(current['cause']);
   }
-  return unreachable ? { noNetwork } : undefined;
+  return false;
 }
 
 function classify(error: Readonly<Record<string, unknown>>): ModelFailure | 'request' | undefined {

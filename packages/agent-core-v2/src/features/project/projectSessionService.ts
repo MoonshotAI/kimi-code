@@ -16,22 +16,19 @@ import { ISessionStateService } from '#/session/state/sessionState';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 
 import { makeOrdinaryAgent, narrowCoordinatorTools } from './ordinarySession';
-import { ISessionProjectService, type AppliedCoordinatorModel } from './projectSession';
+import { ISessionProjectService, type FollowedCoordinatorSetting } from './projectSession';
 import { IProjectStoreService } from './projectStore';
 import { thinkingWithin, usableRoleModels, type UsableRoleModel } from './roleModelChoice';
 import {
   FORMER_PROJECT_SESSION_KEY,
   PROJECT_WORKSPACE_EXTRA_DIRS_SOURCE,
+  type CoordinatorRecord,
+  type CoordinatorSetting,
   type KimiProjectMeta,
   type ProjectDirectoryPaths,
   type ProjectRoleModel,
   type ProjectSnapshot,
 } from './projectTypes';
-
-interface CoordinatorSetting {
-  readonly models: readonly ProjectRoleModel[];
-  readonly thinking: string | undefined;
-}
 
 export class SessionProjectService extends Disposable implements ISessionProjectService {
   declare readonly _serviceBrand: undefined;
@@ -39,8 +36,9 @@ export class SessionProjectService extends Disposable implements ISessionProject
   private readonly _onDidChangeProjectBinding = this._register(new Emitter<string | undefined>());
   readonly onDidChangeProjectBinding: Event<string | undefined> =
     this._onDidChangeProjectBinding.event;
-  private readonly _onDidApplyCoordinatorModel = this._register(new Emitter<AppliedCoordinatorModel>());
-  readonly onDidApplyCoordinatorModel: Event<AppliedCoordinatorModel> = this._onDidApplyCoordinatorModel.event;
+  private readonly _onDidFollowCoordinatorSetting = this._register(new Emitter<FollowedCoordinatorSetting>());
+  readonly onDidFollowCoordinatorSetting: Event<FollowedCoordinatorSetting> =
+    this._onDidFollowCoordinatorSetting.event;
   readonly ready: Promise<void>;
 
   private activeProjectId: string | undefined;
@@ -303,7 +301,26 @@ export class SessionProjectService extends Disposable implements ISessionProject
     const known = this.coordinatorSetting;
     this.coordinatorSetting = coordinatorSettingOf(meta);
     if (known === undefined || meta.coordinatorSessionId !== this.metadataSessionId()) return;
-    const setting = this.coordinatorSetting;
+    await this.takeOver(projectId, known, this.coordinatorSetting);
+  }
+
+  async catchUpWithCoordinatorSetting({ setting: known, roleModel }: CoordinatorRecord): Promise<void> {
+    const projectId = this.projectId;
+    const meta = projectId === undefined ? undefined : await this.store.get(projectId).catch(() => undefined);
+    if (projectId === undefined || meta === undefined || meta.coordinatorSessionId !== this.metadataSessionId()) return;
+    const setting = coordinatorSettingOf(meta);
+    this.coordinatorSetting = setting;
+    if (known !== undefined) {
+      await this.takeOver(projectId, known, setting);
+      return;
+    }
+    // Chats of an earlier version do not know the setting they took over, but perhaps the entry they follow.
+    const isGone = typeof roleModel === 'string' && !setting.models.some(({ model }) => model === roleModel);
+    if (isGone && setting.models.length > 0) await this.applyCoordinatorModels(projectId, setting);
+    else this._onDidFollowCoordinatorSetting.fire({ setting });
+  }
+
+  private async takeOver(projectId: string, known: CoordinatorSetting, setting: CoordinatorSetting): Promise<void> {
     if (known.models.map(({ model }) => model).join('\n') !== setting.models.map(({ model }) => model).join('\n')) {
       await this.applyCoordinatorModels(projectId, setting);
     } else if (JSON.stringify(known) !== JSON.stringify(setting)) {
@@ -312,21 +329,27 @@ export class SessionProjectService extends Disposable implements ISessionProject
   }
 
   /** The first model that can be used now becomes that of the coordinator, whatever it used before. */
-  private async applyCoordinatorModels(projectId: string, { models, thinking }: CoordinatorSetting): Promise<void> {
+  private async applyCoordinatorModels(projectId: string, setting: CoordinatorSetting): Promise<void> {
+    const { models, thinking } = setting;
     const loop = this.mainLoop();
     const [first] = models;
     if (loop === undefined) return;
-    if (first === undefined) return this.setCoordinator(projectId, loop, undefined, thinking);
+    if (first === undefined) {
+      await this.setCoordinator(projectId, loop, undefined, thinking);
+      this._onDidFollowCoordinatorSetting.fire({ setting });
+      return;
+    }
     const chosen = (await this.usableModels(models))[0];
     const model = chosen?.item.model ?? first.model;
     await this.setCoordinator(projectId, loop, model, chosen === undefined ? thinking : thinkingWithin(chosen, undefined).thinking);
     const { modelAlias, thinkingLevel } = loop.data();
-    if (modelAlias !== model) return;
-    this._onDidApplyCoordinatorModel.fire({ entry: (chosen?.entry ?? first).model, model, thinking: thinkingLevel });
+    const applied = { entry: (chosen?.entry ?? first).model, model, thinking: thinkingLevel };
+    this._onDidFollowCoordinatorSetting.fire({ setting, ...(modelAlias === model ? { applied } : {}) });
   }
 
   /** Only the levels changed: the model stays, also one that the user picked in the chat. */
-  private async applyCoordinatorLevel(projectId: string, { models, thinking }: CoordinatorSetting): Promise<void> {
+  private async applyCoordinatorLevel(projectId: string, setting: CoordinatorSetting): Promise<void> {
+    const { models, thinking } = setting;
     const loop = this.mainLoop();
     if (loop === undefined) return;
     const present = (await this.usableModels(models)).find(({ item }) => item.model === loop.data().modelAlias);
@@ -336,6 +359,7 @@ export class SessionProjectService extends Disposable implements ISessionProject
       undefined,
       present === undefined ? thinking : thinkingWithin(present, undefined).thinking,
     );
+    this._onDidFollowCoordinatorSetting.fire({ setting });
   }
 
   private async usableModels(models: readonly ProjectRoleModel[]): Promise<readonly UsableRoleModel[]> {

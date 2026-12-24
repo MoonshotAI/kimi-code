@@ -462,12 +462,15 @@ describe('without a connection', () => {
     await mainIdle(engine);
   });
 
-  test('one provider that is down is not the network', async ({ open, model }) => {
+  test('a thread waits also with a single model, one set by hand, or another model of the same provider only', async ({ open, model }) => {
     const engine = await start(open, model, { coordinatorModels: [{ model: 'alpha' }] });
     model.lane(MAIN_AGENT_ID).unscripted({ reply: say('Noted.') });
     engine.lane('Alpha').script(networkError());
-    const { id } = await engine.create('Alpha');
-    expect(await engine.untilStatus(id, 'failed')).toMatchObject({ lastTurn: { outcome: 'failed' } });
+    engine.lane('By hand').script(networkError());
+    const ids = [(await engine.create('Alpha')).id, (await engine.create('By hand', { model: 'gamma' })).id];
+    for (const id of ids) await offline(engine, id);
+    expect(ids.map((id) => engine.thread(id).model)).toEqual(['alpha', 'gamma']);
+    for (const id of ids) await engine.threads.stop(id, { by: 'user' });
     await mainIdle(engine);
   });
 

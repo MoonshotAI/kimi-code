@@ -1,7 +1,7 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import type { Event } from '#/_base/event';
 
-import type { ProjectDirectoryPaths } from './projectTypes';
+import type { CoordinatorRecord, CoordinatorSetting, ProjectDirectoryPaths } from './projectTypes';
 
 /** The project setting gave the coordinator this model. */
 export interface AppliedCoordinatorModel {
@@ -11,6 +11,12 @@ export interface AppliedCoordinatorModel {
   readonly thinking: string | undefined;
 }
 
+export interface FollowedCoordinatorSetting {
+  readonly setting: CoordinatorSetting;
+  /** Absent when the coordinator keeps its model. */
+  readonly applied?: AppliedCoordinatorModel;
+}
+
 export interface ISessionProjectService {
   readonly _serviceBrand: undefined;
 
@@ -18,9 +24,11 @@ export interface ISessionProjectService {
   readonly projectId: string | undefined;
   readonly paths: ProjectDirectoryPaths | undefined;
   readonly onDidChangeProjectBinding: Event<string | undefined>;
-  readonly onDidApplyCoordinatorModel?: Event<AppliedCoordinatorModel>;
+  readonly onDidFollowCoordinatorSetting?: Event<FollowedCoordinatorSetting>;
 
   bindProject(projectId: string | undefined): Promise<void>;
+  /** Takes over what changed in the project since the chat last did; for a chat that is opened. */
+  catchUpWithCoordinatorSetting?(known: CoordinatorRecord): Promise<void>;
   seedCoordinatorOpeningMessage(opts?: { readonly locale?: string }): Promise<boolean>;
   sync(): void;
 }
