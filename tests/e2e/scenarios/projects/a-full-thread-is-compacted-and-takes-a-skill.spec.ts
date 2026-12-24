@@ -63,6 +63,10 @@ scenario(
     await product.openProject('Atlas Reader');
     await product.expectProjectLine('Compacted Check the routes');
     await product.expectThreads([{ title: 'Check the routes', status: 'idle' }]);
+    model.script(say('Yes, the login route.'));
+    await product.send('Is login the slowest?');
+    await product.expectReply('Yes, the login route.');
+    expect(routes.requests(), '重启之后线程没有自己再跑').toHaveLength(5);
     await product.waitIdle();
   },
 );
