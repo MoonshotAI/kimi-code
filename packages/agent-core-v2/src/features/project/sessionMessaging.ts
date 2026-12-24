@@ -1,16 +1,21 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import type { Event } from '#/_base/event';
 
-import type { PendingProjectMessage, ProjectMessageRecord } from './projectTypes';
+import type { PendingProjectMessage, ProjectMessageRecord, ProjectMessageReport } from './projectTypes';
 
 export interface SendProjectMessageInput {
   readonly fromAgentId: string;
-  readonly to: string;
+  /** 'coordinator', a thread id, or several thread ids (coordinator only). */
+  readonly to: string | readonly string[];
   readonly summary: string;
   readonly content: string;
   readonly delivery?: 'turn' | 'steer';
   readonly turnId?: number;
+  /** Sent by the app, not by the agent; never counts as a bounce. */
   readonly isSystemFallback?: boolean;
+  /** The first message of a new thread; never counts as a bounce. */
+  readonly isThreadBrief?: boolean;
+  readonly report?: ProjectMessageReport;
   readonly forwarded?: boolean;
   readonly note?: string;
 }
@@ -20,6 +25,12 @@ export interface SendProjectMessageResult {
   readonly targetAgentId: string;
   readonly targetLabel: string;
   readonly acceptedAs: 'turn' | 'steer' | 'queue';
+  /** One entry per receiver, in the order given. */
+  readonly deliveries: readonly {
+    readonly targetAgentId: string;
+    readonly targetLabel: string;
+    readonly acceptedAs: 'turn' | 'steer' | 'queue';
+  }[];
 }
 
 export interface ISessionMessagingService {

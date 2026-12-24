@@ -11,7 +11,7 @@ import { ISessionThreadsService } from '../sessionThreads';
 export const ThreadStopInputSchema = z.object({
   thread_id: z.string().min(1).describe('Target thread_id to stop.'),
   reason: z.string().optional().describe('Optional short reason for stopping.'),
-  mark_done: z.boolean().optional().describe('Set true to mark the thread as done instead of idle.'),
+  mark_done: z.boolean().optional().describe('Set true to mark the thread as done instead of stopped.'),
 });
 
 export type ThreadStopInput = z.infer<typeof ThreadStopInputSchema>;
@@ -23,7 +23,7 @@ export interface IThreadStopTool extends NativeAgentTool<ThreadStopInput> {
 export const IThreadStopTool = createDecorator<IThreadStopTool>('projectThreadStopTool');
 
 const DESCRIPTION =
-  'Cancel a running Project Thread turn and transition it to idle or done.';
+  'Stop a Project Thread: its running turn ends and it stays stopped (or done) until it gets a new message. Its folder and work are kept.';
 
 export class ThreadStopTool implements IThreadStopTool {
   declare readonly _serviceBrand: undefined;
@@ -54,6 +54,7 @@ export class ThreadStopTool implements IThreadStopTool {
       const stopped = await this.threads.stop(args.thread_id, {
         reason: args.reason,
         markDone: args.mark_done,
+        by: 'coordinator',
       });
       return textToolReturn(
         JSON.stringify({

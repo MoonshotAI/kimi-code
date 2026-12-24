@@ -13,6 +13,7 @@ export const ThreadConfigureInputSchema = z.object({
   title: z.string().min(1).max(120).optional().describe('Updated thread title.'),
   model: z.string().min(1).optional().describe('New model id from ListModels.'),
   thinking: z.string().min(1).optional().describe('New thinking effort supported by the model.'),
+  role: z.string().min(1).optional().describe('New role: a role id or its display name.'),
   role_prompt: z.string().optional().describe('Updated specialization note.'),
   read_only: z.boolean().optional().describe('Toggle workspace read-only restriction.'),
   disallowed_tools: z.array(z.string().min(1)).optional().describe('Replace disallowed tool list.'),
@@ -60,6 +61,7 @@ export class ThreadConfigureTool implements IThreadConfigureTool {
         title: args.title,
         model: args.model,
         thinking: args.thinking,
+        role: args.role,
         rolePrompt: args.role_prompt,
         readOnly: args.read_only,
         disallowedTools: args.disallowed_tools,
@@ -72,6 +74,8 @@ export class ThreadConfigureTool implements IThreadConfigureTool {
           status: updated.status,
           model: updated.model ?? null,
           thinking: updated.thinking ?? null,
+          role: updated.role ?? null,
+          read_only: updated.readOnly === true,
         }),
       );
     } catch (error) {
