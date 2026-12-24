@@ -323,21 +323,6 @@ function createMacKimiCuEntry(ctx: CapabilityEntryContext): CapabilityEntry {
     );
   }
 
-  async function isIntelMac(): Promise<boolean> {
-    if (ctx.arch !== 'x64') return false;
-    const appleSilicon = await runCommand(
-      ctx.hostProcess,
-      '/usr/sbin/sysctl',
-      ['-n', 'hw.optional.arm64'],
-      { timeout: probeTimeoutMs },
-    ).catch(() => undefined);
-    return appleSilicon?.stdout.trim() !== '1';
-  }
-
-  async function builtForAnotherChip(): Promise<boolean> {
-    return (await isArm64OnlyBinary(appBin).catch(() => false)) && (await isIntelMac());
-  }
-
   async function serviceRunning(): Promise<boolean> {
     if (!(await exists(appBin))) return false;
     const result = await runCommand(ctx.hostProcess, appBin, ['service-status'], {
@@ -352,6 +337,21 @@ function createMacKimiCuEntry(ctx: CapabilityEntryContext): CapabilityEntry {
       timeout: probeTimeoutMs,
     });
     return parsePermissionStatus(result.stdout);
+  }
+
+  async function isIntelMac(): Promise<boolean> {
+    if (ctx.arch !== 'x64') return false;
+    const appleSilicon = await runCommand(
+      ctx.hostProcess,
+      '/usr/sbin/sysctl',
+      ['-n', 'hw.optional.arm64'],
+      { timeout: probeTimeoutMs },
+    ).catch(() => undefined);
+    return appleSilicon?.stdout.trim() !== '1';
+  }
+
+  async function builtForAnotherChip(): Promise<boolean> {
+    return (await isArm64OnlyBinary(appBin).catch(() => false)) && (await isIntelMac());
   }
 
   async function legacyMcpFile(): Promise<LegacyMcpFile | undefined> {
