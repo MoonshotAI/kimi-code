@@ -5,7 +5,7 @@ import {
   type FsGitStatusResponse,
   type FsPullRequest,
   type FsPullRequestLookup,
-    type GitCommitSummary,
+  type GitCommitSummary,
   type GitFileChange,
   type GitLineStats,
   type GitRepoOperation,
@@ -50,6 +50,7 @@ const PR_SPAWN_TIMEOUT_MS = 5_000;
 const PULL_REQUEST_TTL_MS = 60_000;
 const UNTRACKED_STATS_MAX_BYTES = 1_048_576;
 const UNTRACKED_STATS_MAX_FILES = 2_000;
+const RECREATED_STATS_MAX_FILES = 50;
 
 export class GitService implements IGitService {
   declare readonly _serviceBrand: undefined;
@@ -181,6 +182,16 @@ export class GitService implements IGitService {
           failures.push(untracked.failure);
         }
       }
+      const recreated = (v2Files ?? []).filter((file) => file.index_status === 'deleted' && file.worktree_status === 'untracked');
+      if (recreated.length > 0) {
+        const toPath = await this.filePathResolver(cwd, options.scopeToCwd);
+        const stats = await this.recreatedStats(cwd, 'HEAD', recreated.map((file) => file.path), toPath, options.scopeToCwd);
+        for (const file of recreated) {
+          const net = stats.get(file.path);
+          if (net === undefined) delete file.uncommitted_stats;
+          else file.uncommitted_stats = net;
+        }
+      }
       if (failures.length > 0) result.stats_error = failures.join('\n');
     }
     if (v2Files !== undefined) result.files = v2Files;
@@ -222,6 +233,67 @@ export class GitService implements IGitService {
     return result;
   }
 
+  private async filePathResolver(cwd: string, scopeToCwd: boolean | undefined): Promise<(path: string) => string> {
+    if (scopeToCwd === true) return (path) => join(cwd, path);
+    const up = await this.runCommand('git', ['rev-parse', '--show-cdup'], cwd);
+    const top = up.exitCode === 0 ? join(cwd, up.stdout.replace(/\r?\n$/, '')) : cwd;
+    return (path) => join(top, path);
+  }
+
+  private async recreatedStats(
+    cwd: string,
+    treeish: string,
+    paths: readonly string[],
+    toPath: (path: string) => string,
+    scopeToCwd: boolean | undefined,
+  ): Promise<Map<string, GitLineStats>> {
+    const stats = new Map<string, GitLineStats>();
+    const queue = paths.slice(0, RECREATED_STATS_MAX_FILES);
+    let cursor = 0;
+    const worker = async (): Promise<void> => {
+      while (cursor < queue.length) {
+        const path = queue[cursor++]!;
+        const blob = await this.runCommand('git', ['show', `${treeish}:${scopeToCwd === true ? './' : ''}${path}`], cwd);
+        if (blob.exitCode !== 0) continue;
+        const res = await this.runCommand(
+          'git',
+          ['diff', '--no-color', '--no-index', '--numstat', '--', '-', toPath(path)],
+          cwd,
+          { stdin: blob.stdout },
+        );
+        if (res.exitCode !== 0 && res.exitCode !== 1) continue;
+        const counted = /^(\d+|-)\t(\d+|-)\t/.exec(res.stdout);
+        if (counted === null) {
+          if (res.exitCode === 0) stats.set(path, { additions: 0, deletions: 0 });
+        } else if (counted[1] === '-') {
+          stats.set(path, { additions: 0, deletions: 0, binary: true });
+        } else {
+          stats.set(path, { additions: Number(counted[1]), deletions: Number(counted[2]) });
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(8, queue.length) }, () => worker()));
+    return stats;
+  }
+
+  private async recreatedDiffArgs(
+    cwd: string,
+    treeish: string,
+    relPath: string,
+    contextFlag: string,
+  ): Promise<{ args: string[]; stdin?: string }> {
+    const spec = `${treeish}:./${relPath}`;
+    const probe = await this.runCommand('git', ['cat-file', '-e', spec], cwd);
+    if (probe.exitCode !== 0) {
+      return { args: ['diff', '--no-color', '--no-index', contextFlag, '--', '/dev/null', relPath] };
+    }
+    const blob = await this.runCommand('git', ['show', spec], cwd);
+    if (blob.exitCode !== 0) {
+      throw this.gitUnavailable(cwd, blob.stderr.trim() || `git show exit ${blob.exitCode}`);
+    }
+    return { args: ['diff', '--no-color', '--no-index', contextFlag, '--', '-', relPath], stdin: blob.stdout };
+  }
+
   private async untrackedAdditions(
     cwd: string,
     scope: readonly string[],
@@ -235,28 +307,34 @@ export class GitService implements IGitService {
     if (listed.exitCode !== 0) {
       return { additions: 0, byFile: new Map(), failure: commandFailure('git ls-files --others', listed) };
     }
-    const files = listed.stdout
-      .split('\0')
-      .filter((file) => file.length > 0)
-      .slice(0, UNTRACKED_STATS_MAX_FILES);
+    const counted = await this.countLines(listed.stdout.split('\0').filter((file) => file.length > 0), (rel) => join(cwd, rel));
     const byFile = new Map<string, number>();
     let additions = 0;
+    for (const [rel, lines] of counted) {
+      additions += lines;
+      byFile.set(pathPrefix !== '' && rel.startsWith(pathPrefix) ? rel.slice(pathPrefix.length) : rel, lines);
+    }
+    return { additions, byFile };
+  }
+
+  private async countLines(paths: readonly string[], toPath: (path: string) => string): Promise<Map<string, number>> {
+    const queue = paths.slice(0, UNTRACKED_STATS_MAX_FILES);
+    const counted = new Map<string, number>();
     let cursor = 0;
     const worker = async (): Promise<void> => {
-      while (cursor < files.length) {
-        const rel = files[cursor++]!;
+      while (cursor < queue.length) {
+        const path = queue[cursor++]!;
+        const file = toPath(path);
         try {
-          const stat = await this.fs.stat(join(cwd, rel));
+          const stat = await this.fs.stat(file);
           if (!stat.isFile || stat.size > UNTRACKED_STATS_MAX_BYTES) continue;
-          const lines = countTextLines(await this.fs.readBytes(join(cwd, rel)));
-          additions += lines;
-          byFile.set(pathPrefix !== '' && rel.startsWith(pathPrefix) ? rel.slice(pathPrefix.length) : rel, lines);
+          counted.set(path, countTextLines(await this.fs.readBytes(file)));
         } catch {
         }
       }
     };
-    await Promise.all(Array.from({ length: Math.min(8, files.length) }, () => worker()));
-    return { additions, byFile };
+    await Promise.all(Array.from({ length: Math.min(8, queue.length) }, () => worker()));
+    return counted;
   }
 
   async currentBranch(cwd: string): Promise<string | null> {
@@ -367,6 +445,8 @@ export class GitService implements IGitService {
     }
     const collected = collectRevisionFiles(names.stdout, stats, pathPrefix, req.pathFilter);
     const byPath = new Map(collected.files.map((file) => [file.path, file]));
+    const fresh: GitFileChange[] = [];
+    const recreated: GitFileChange[] = [];
     if (untracked.exitCode === 0) {
       for (const raw of untracked.stdout.split('\0')) {
         if (raw.length === 0) continue;
@@ -376,13 +456,37 @@ export class GitService implements IGitService {
         if (existing !== undefined) {
           if (existing.index_status === 'deleted') {
             existing.index_status = 'modified';
+            collected.additions -= existing.staged_stats?.additions ?? 0;
+            collected.deletions -= existing.staged_stats?.deletions ?? 0;
             delete existing.staged_stats;
+            recreated.push(existing);
           }
           continue;
         }
         const created: GitFileChange = { path, index_status: 'unchanged', worktree_status: 'untracked' };
         collected.files.push(created);
+        fresh.push(created);
         byPath.set(path, created);
+      }
+    }
+    if (fresh.length > 0 || recreated.length > 0) {
+      const toPath = await this.filePathResolver(cwd, req.scopeToCwd);
+      const [lines, rewritten] = await Promise.all([
+        this.countLines(fresh.map((file) => file.path), toPath),
+        this.recreatedStats(cwd, mergeBase, recreated.map((file) => file.path), toPath, req.scopeToCwd),
+      ]);
+      for (const file of fresh) {
+        const additions = lines.get(file.path);
+        if (additions === undefined) continue;
+        file.unstaged_stats = { additions, deletions: 0 };
+        collected.additions += additions;
+      }
+      for (const file of recreated) {
+        const stats = rewritten.get(file.path);
+        if (stats === undefined) continue;
+        file.staged_stats = stats;
+        collected.additions += stats.additions;
+        collected.deletions += stats.deletions;
       }
     }
     return { ...collected, merge_base: mergeBase, base: req.base };
@@ -398,6 +502,7 @@ export class GitService implements IGitService {
     const worktreeScope = options.scope === 'uncommitted' || options.scope === 'unstaged' || options.scope === 'branch';
 
     let untracked = false;
+    let recreated = false;
     let statusEmpty = true;
     let originalPath = options.originalPath;
     if (worktreeScope) {
@@ -412,6 +517,7 @@ export class GitService implements IGitService {
       const parsed = parsePorcelainV2(statusRes.stdout);
       const file = parsed.files.find((entry) => entry.path === options.relPath) ?? parsed.files[0];
       untracked = file?.worktree_status === 'untracked';
+      recreated = untracked && file?.index_status === 'deleted';
       statusEmpty = parsed.files.length === 0;
       originalPath ??= file?.renamed_from;
       if (originalPath === undefined && file?.index_status === 'added') {
@@ -435,23 +541,16 @@ export class GitService implements IGitService {
       }
       const mergeBase = await this.resolveMergeBase(cwd, options.base);
       if (untracked) {
-        const spec = `${mergeBase}:${options.relPath}`;
-        const probe = await this.runCommand('git', ['cat-file', '-e', spec], cwd);
-        if (probe.exitCode === 0) {
-          const blob = await this.runCommand('git', ['show', spec], cwd);
-          if (blob.exitCode !== 0) {
-            throw this.gitUnavailable(cwd, blob.stderr.trim() || `git show exit ${blob.exitCode}`);
-          }
-          args = ['diff', '--no-color', '--no-index', contextFlag, '--', '-', options.relPath];
-          stdin = blob.stdout;
-          stdinHeader = true;
-        } else {
-          args = ['diff', '--no-color', '--no-index', contextFlag, '--', '/dev/null', options.relPath];
-        }
+        ({ args, stdin } = await this.recreatedDiffArgs(cwd, mergeBase, options.relPath, contextFlag));
+        stdinHeader = stdin !== undefined;
         allowExitOne = true;
       } else {
         args = ['diff-index', '--no-color', '-M', '-p', contextFlag, mergeBase, '--', ...diffPaths];
       }
+    } else if (recreated && options.scope === 'uncommitted') {
+      ({ args, stdin } = await this.recreatedDiffArgs(cwd, 'HEAD', options.relPath, contextFlag));
+      stdinHeader = stdin !== undefined;
+      allowExitOne = true;
     } else if (untracked) {
       args = ['diff', '--no-color', '--no-index', contextFlag, '--', '/dev/null', options.relPath];
       allowExitOne = true;

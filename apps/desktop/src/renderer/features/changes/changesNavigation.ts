@@ -12,24 +12,26 @@ export function changeFileKindRank(file: Pick<ChangeFileSummary, 'path' | 'gener
   return 0;
 }
 
+function nameStart(path: string): number {
+  return path.lastIndexOf('/', path.length - 2) + 1;
+}
+
 export function dirOfPath(path: string): string {
-  const idx = path.lastIndexOf('/');
-  return idx >= 0 ? path.slice(0, idx) : '';
+  return path.slice(0, Math.max(0, nameStart(path) - 1));
 }
 
 export function baseOfPath(path: string): string {
-  const idx = path.lastIndexOf('/');
-  return idx >= 0 ? path.slice(idx + 1) : path;
+  return path.slice(nameStart(path));
 }
 
 export function orderChangeFiles(files: readonly ChangeFileSummary[], opts: FileKindOrder): ChangeFileSummary[] {
   return files.toSorted((a, b) => {
-    if (opts.testsLast) {
-      const diff = changeFileKindRank(a) - changeFileKindRank(b);
-      if (diff !== 0) return diff;
-    }
     if (opts.groupByFolder) {
       const diff = dirOfPath(a.path).localeCompare(dirOfPath(b.path));
+      if (diff !== 0) return diff;
+    }
+    if (opts.testsLast) {
+      const diff = changeFileKindRank(a) - changeFileKindRank(b);
       if (diff !== 0) return diff;
     }
     return a.path.localeCompare(b.path);
@@ -82,6 +84,8 @@ export interface ChangeTreeRow {
   kind: 'dir' | 'file';
   depth: number;
   label: string;
+  path: string;
+  expanded?: boolean;
   file?: ChangeFileSummary;
 }
 
@@ -90,14 +94,18 @@ interface TreeDir {
   files: ChangeFileSummary[];
 }
 
-export function buildChangeTreeRows(files: readonly ChangeFileSummary[], filter: string): ChangeTreeRow[] {
+export function buildChangeTreeRows(
+  files: readonly ChangeFileSummary[],
+  filter: string,
+  collapsedDirs: ReadonlySet<string> = new Set(),
+): ChangeTreeRow[] {
   const q = filter.trim().toLowerCase();
   const visible = q ? files.filter((f) => f.path.toLowerCase().includes(q)) : files;
   const root: TreeDir = { dirs: new Map(), files: [] };
   for (const file of visible.toSorted((a, b) => a.path.localeCompare(b.path))) {
-    const parts = file.path.split('/');
+    const dir = dirOfPath(file.path);
     let node = root;
-    for (const part of parts.slice(0, -1)) {
+    for (const part of dir === '' ? [] : dir.split('/')) {
       let child = node.dirs.get(part);
       if (!child) {
         child = { dirs: new Map(), files: [] };
@@ -121,8 +129,9 @@ export function buildChangeTreeRows(files: readonly ChangeFileSummary[], filter:
         key += `/${nextName}`;
         cur = nextChild;
       }
-      rows.push({ key: `dir:${key}`, kind: 'dir', depth, label });
-      walk(cur, depth + 1, `${key}/`);
+      const expanded = q !== '' || !collapsedDirs.has(key);
+      rows.push({ key: `dir:${key}`, kind: 'dir', depth, label, path: key, expanded });
+      if (expanded) walk(cur, depth + 1, `${key}/`);
     }
     for (const file of node.files) {
       rows.push({
@@ -130,6 +139,7 @@ export function buildChangeTreeRows(files: readonly ChangeFileSummary[], filter:
         kind: 'file',
         depth,
         label: baseOfPath(file.path),
+        path: file.path,
         file,
       });
     }

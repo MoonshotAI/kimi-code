@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { GitCommitSummary, GitRefSummary } from '../../core/api';
+import type { BaseCheck } from '../../client/composables';
 import type { ChangesPanelScope } from '../../client/stores';
 import {
   Badge,
@@ -12,7 +13,9 @@ import {
   MenuItem,
   menuNavigationIndex,
   MenuSearch,
+  Spinner,
 } from '../../ui';
+import { formatCommitCount, type BranchCommits } from './branchCommits';
 
 export interface ScopeMenuCounts {
   turn: number;
@@ -24,6 +27,7 @@ export interface ScopeMenuCounts {
 
 const props = defineProps<{
   mode: 'scope' | 'base';
+  olderHost?: boolean;
   scope: ChangesPanelScope;
   commitSha: string | null;
   baseRef: string | null;
@@ -31,7 +35,8 @@ const props = defineProps<{
   counts: ScopeMenuCounts;
   commits: readonly GitCommitSummary[];
   refs: readonly GitRefSummary[];
-  ahead?: number;
+  branchCommits: BranchCommits | null;
+  checkBase?: (ref: string) => Promise<BaseCheck>;
 }>();
 
 const emit = defineEmits<{
@@ -76,6 +81,13 @@ async function backToRoot(): Promise<void> {
   menuRef.value?.el?.querySelector<HTMLElement>('.ui-menu-item[aria-checked="true"]')?.focus();
 }
 
+watch(
+  () => props.olderHost,
+  (older) => {
+    if (older && subView.value === 'commits') void backToRoot();
+  },
+);
+
 const filteredCommits = computed(() => {
   const q = query.value.trim().toLowerCase();
   if (!q) return props.commits;
@@ -105,8 +117,33 @@ const optionCount = computed(() => {
   return baseOptions.value.length + (typedRef.value ? 1 : 0);
 });
 
+const checkingBase = ref<string | null>(null);
+const baseProblem = ref<string | null>(null);
+let baseTicket = 0;
+
+function forgetBaseCheck(): void {
+  baseTicket += 1;
+  checkingBase.value = null;
+  baseProblem.value = null;
+}
+
+async function chooseBase(name: string): Promise<void> {
+  if (checkingBase.value === name) return;
+  forgetBaseCheck();
+  const ticket = baseTicket;
+  checkingBase.value = name;
+  const result = (await props.checkBase?.(name)) ?? 'found';
+  if (ticket !== baseTicket) return;
+  checkingBase.value = null;
+  if (result === 'found') emit('selectBase', name);
+  else baseProblem.value = t(result === 'missing' ? 'diff.baseNotFound' : 'diff.baseCheckFailed', { ref: name });
+}
+
+onBeforeUnmount(forgetBaseCheck);
+
 watch(query, () => {
   activeIndex.value = 0;
+  forgetBaseCheck();
 });
 
 watch(optionCount, (count) => {
@@ -166,9 +203,9 @@ function onSearchKeydown(event: KeyboardEvent): void {
   }
   if (activeIndex.value < baseOptions.value.length) {
     const name = baseOptions.value[activeIndex.value];
-    if (name) emit('selectBase', name);
+    if (name) void chooseBase(name);
   } else if (typedRef.value) {
-    emit('selectBase', typedRef.value);
+    void chooseBase(typedRef.value);
   }
 }
 
@@ -178,16 +215,19 @@ function formatCount(n: number): string {
 
 function formatBranchCount(): string {
   if (props.scope === 'branch') return formatCount(props.counts.branch);
-  const ahead = props.ahead ?? 0;
-  return ahead > 0 ? t(ahead === 1 ? 'diff.commitsCountOne' : 'diff.commitsCountOther', { number: ahead }) : t('diff.none');
+  const commits = props.branchCommits;
+  if (commits === null) return '';
+  return commits.count > 0 ? formatCommitCount(commits, t) : t('diff.none');
 }
 
+const UPDATE_COMMAND = 'kimi upgrade';
+
 const scopeRows = computed(() => [
-  { scope: 'turn' as const, label: t('diff.scopeTurn'), desc: t('diff.scopeTurnDesc'), count: formatCount(props.counts.turn), dividerAfter: true },
+  { scope: 'turn' as const, label: t('diff.scopeTurn'), desc: '', count: formatCount(props.counts.turn), dividerAfter: true },
   { scope: 'uncommitted' as const, label: t('diff.scopeUncommitted'), desc: t('diff.scopeUncommittedDesc'), count: formatCount(props.counts.uncommitted), dividerAfter: false },
   { scope: 'staged' as const, label: t('diff.scopeStaged'), desc: t('diff.scopeStagedDesc'), count: formatCount(props.counts.staged), dividerAfter: false },
   { scope: 'unstaged' as const, label: t('diff.scopeUnstaged'), desc: t('diff.scopeUnstagedDesc'), count: formatCount(props.counts.unstaged), dividerAfter: true },
-]);
+].filter((row) => !props.olderHost || row.scope === 'turn' || row.scope === 'uncommitted'));
 </script>
 
 <template>
@@ -195,37 +235,49 @@ const scopeRows = computed(() => [
     <template v-if="mode === 'scope' && subView === 'root'">
       <template v-for="row in scopeRows" :key="row.scope">
         <MenuItem
+          class="csm-row"
           role="menuitemradio"
           :aria-checked="scope === row.scope"
-          :description="row.desc"
           @click="emit('selectScope', row.scope)"
         >
-          {{ row.label }}
-          <span class="csm-right">{{ row.count }}</span>
           <span class="csm-check-slot"><Icon v-if="scope === row.scope" name="check" size="sm" /></span>
+          <span class="csm-body">
+            <span class="csm-label">{{ row.label }}</span>
+            <span v-if="row.desc" class="csm-desc">{{ row.desc }}</span>
+          </span>
+          <span class="csm-right">{{ row.count }}</span>
         </MenuItem>
         <MenuItem v-if="row.dividerAfter" separator />
       </template>
-      <MenuItem
-        role="menuitemradio"
-        :aria-checked="scope === 'commit'"
-        :description="t('diff.showOneCommit')"
-        has-popup="menu"
-        @click="openCommits"
-      >
-        {{ t('diff.scopeCommit') }}…
-        <span class="csm-right csm-chevron"><Icon name="chevron-right" size="sm" /></span>
-      </MenuItem>
-      <MenuItem
-        role="menuitemradio"
-        :aria-checked="scope === 'branch'"
-        :description="t('diff.scopeBranchDesc')"
-        @click="emit('selectScope', 'branch')"
-      >
-        {{ t('diff.scopeBranch') }}
-        <span class="csm-right">{{ formatBranchCount() }}</span>
-        <span class="csm-check-slot"><Icon v-if="scope === 'branch'" name="check" size="sm" /></span>
-      </MenuItem>
+      <template v-if="olderHost">
+        <MenuItem separator />
+        <i18n-t keypath="diff.olderHostNote" tag="div" class="csm-note" role="note">
+          <template #command><code>{{ UPDATE_COMMAND }}</code></template>
+        </i18n-t>
+      </template>
+      <template v-else>
+        <MenuItem
+          class="csm-row"
+          role="menuitemradio"
+          :aria-checked="scope === 'commit'"
+          has-popup="menu"
+          @click="openCommits"
+        >
+          <span class="csm-check-slot"><Icon v-if="scope === 'commit'" name="check" size="sm" /></span>
+          <span class="csm-body"><span class="csm-label">{{ t('diff.scopeCommit') }}…</span></span>
+          <span class="csm-right csm-chevron"><Icon name="chevron-right" size="sm" /></span>
+        </MenuItem>
+        <MenuItem
+          class="csm-row"
+          role="menuitemradio"
+          :aria-checked="scope === 'branch'"
+          @click="emit('selectScope', 'branch')"
+        >
+          <span class="csm-check-slot"><Icon v-if="scope === 'branch'" name="check" size="sm" /></span>
+          <span class="csm-body"><span class="csm-label">{{ t('diff.scopeBranch') }}</span></span>
+          <span class="csm-right">{{ formatBranchCount() }}</span>
+        </MenuItem>
+      </template>
     </template>
 
     <template v-else-if="mode === 'scope'">
@@ -247,15 +299,21 @@ const scopeRows = computed(() => [
         <MenuItem
           v-for="(commit, index) in filteredCommits"
           :key="commit.sha"
+          class="csm-row"
           role="option"
-          :selected="scope === 'commit' && commitSha === commit.sha"
+          :aria-selected="scope === 'commit' && commitSha === commit.sha"
           :active="activeIndex === index"
-          :description="commit.subject"
           @mousemove="activeIndex = index"
           @click="emit('selectCommit', commit.sha)"
         >
-          <span class="csm-sha">{{ commit.shortSha }}</span>
-          <Badge v-if="commit.local" size="sm" variant="info">{{ t('diff.thisBranch') }}</Badge>
+          <span class="csm-check-slot"><Icon v-if="scope === 'commit' && commitSha === commit.sha" name="check" size="sm" /></span>
+          <span class="csm-body">
+            <span class="csm-commit">
+              <span class="csm-sha">{{ commit.shortSha }}</span>
+              <Badge v-if="commit.local" size="sm" variant="info">{{ t('diff.thisBranch') }}</Badge>
+            </span>
+            <span class="csm-desc" :data-tip="commit.subject" data-tip-when="cut">{{ commit.subject }}</span>
+          </span>
         </MenuItem>
       </div>
     </template>
@@ -274,13 +332,16 @@ const scopeRows = computed(() => [
         <MenuItem
           v-for="(name, index) in baseOptions"
           :key="name"
+          class="csm-row"
           role="option"
-          :selected="baseRef === name"
+          :aria-selected="baseRef === name"
           :active="activeIndex === index"
           @mousemove="activeIndex = index"
-          @click="emit('selectBase', name)"
+          :aria-busy="checkingBase === name"
+          @click="chooseBase(name)"
         >
-          {{ name }}
+          <span class="csm-check-slot"><Spinner v-if="checkingBase === name" size="sm" /><Icon v-else-if="baseRef === name" name="check" size="sm" /></span>
+          <span class="csm-label" :data-tip="name" data-tip-when="cut">{{ name }}</span>
           <Badge v-if="name === defaultBranch" size="sm" variant="info">{{ t('diff.defaultBranch') }}</Badge>
         </MenuItem>
         <MenuItem
@@ -288,11 +349,15 @@ const scopeRows = computed(() => [
           role="option"
           :active="activeIndex === baseOptions.length"
           @mousemove="activeIndex = baseOptions.length"
-          @click="emit('selectBase', typedRef!)"
+          :aria-busy="checkingBase === typedRef"
+          @click="chooseBase(typedRef!)"
         >
-          <Icon name="git-branch-cloud" size="sm" />
-          {{ t('diff.compareWith', { ref: typedRef }) }}
+          <span class="csm-check-slot"><Spinner v-if="checkingBase === typedRef" size="sm" /><Icon v-else name="git-branch-cloud" size="sm" /></span>
+          <span class="csm-label">{{ t('diff.compareWith', { ref: typedRef }) }}</span>
         </MenuItem>
+      </div>
+      <div class="csm-problem" role="status">
+        <template v-if="baseProblem"><Icon name="alert-triangle" size="sm" /><span>{{ baseProblem }}</span></template>
       </div>
     </template>
   </Menu>
@@ -303,12 +368,36 @@ const scopeRows = computed(() => [
   width: 320px;
   max-width: calc(100vw - 16px);
   max-height: min(460px, calc(100vh - 16px));
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
-.csm :deep(.ui-menu-item__label) {
+.csm > * {
+  flex: none;
+}
+.csm-commit {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+.csm-row {
+  align-items: center;
+}
+.csm-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.csm-label,
+.csm-desc {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.csm-desc {
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
 }
 .csm-right {
   margin-left: auto;
@@ -333,10 +422,41 @@ const scopeRows = computed(() => [
 .csm-search {
   flex: none;
 }
-.csm-list {
+.csm > .csm-list {
+  flex: 0 1 auto;
+  min-height: 32px;
   max-height: 280px;
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+.csm-problem {
+  display: flex;
+  gap: var(--space-2);
+  color: var(--color-text);
+  font-size: var(--text-xs);
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
+.csm-problem:not(:empty) {
+  padding: var(--menu-item-padding-block) var(--menu-item-padding-inline);
+}
+.csm-problem > :deep(svg) {
+  flex: none;
+  color: var(--color-warning);
+}
+.csm-problem > span {
+  min-width: 0;
+}
+.csm-note {
+  padding: var(--menu-item-padding-block) var(--menu-item-padding-inline);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  line-height: 16px;
+}
+.csm-note code {
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  white-space: nowrap;
 }
 .csm-empty {
   padding: 12px 8px;

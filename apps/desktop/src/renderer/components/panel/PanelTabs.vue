@@ -241,10 +241,12 @@ const activeBinding = computed(() => {
   if (!component) return null;
   const bindings = panelTabProps(tab, adapterCtx);
   if (!bindings) return null;
-  const key =
-    tab.type === 'turn-diff' && tab.payload !== undefined
-      ? `${tab.id}:${(tab.payload as TurnDiffTabPayload).turnId}:${(tab.payload as TurnDiffTabPayload).change.path}`
-      : tab.id;
+  let key = tab.id;
+  if (tab.type === 'turn-diff' && tab.payload !== undefined) {
+    key = `${tab.id}:${(tab.payload as TurnDiffTabPayload).turnId}:${(tab.payload as TurnDiffTabPayload).change.path}`;
+  } else if (tab.type === 'diff') {
+    key = `${tab.id}:${activeSessionId.value ?? ''}:${bindings['root'] ?? ''}`;
+  }
   const cache = tab.type === 'agent' || tab.type === 'turn-diff' ? tab.type : null;
   return { tabId: tab.id, key, component, props: bindings, cache };
 });

@@ -202,13 +202,44 @@ describe('diff panel adapter workspace roots', () => {
     } as unknown as PanelAdapterCtx;
 
     const props = panelTabProps(tab, ctx) as {
-      onAttachComment: (payload: { path: string; line: number; side: 'old' | 'new'; code: string; comment: string }) => void;
+      onAttachComment: (payload: { path: string; line: number; side: 'old' | 'new'; code: string; comment: string; outdated?: boolean }) => void;
     };
     props.onAttachComment({ path: 'src/a.ts', line: 12, side: 'new', code: 'const x = 1;', comment: 'rename this' });
 
     expect(onQuoteAction).toHaveBeenCalledExactlyOnceWith(
       { action: 'comment', quote: 'const x = 1;', comment: 'rename this' },
       '/b/src/a.ts:L12',
+    );
+
+    props.onAttachComment({ path: 'src/a.ts', line: 9, side: 'old', code: 'gone();', comment: 'why?' });
+    expect(onQuoteAction).toHaveBeenLastCalledWith(
+      { action: 'comment', quote: 'gone();', comment: 'why?' },
+      '/b/src/a.ts:L9 (deleted line; the number is from the old side of the diff, not the current file)',
+    );
+    props.onAttachComment({ path: 'src/a.ts', line: 7, side: 'new', code: 'x();', comment: 'hm', outdated: true });
+    expect(onQuoteAction).toHaveBeenLastCalledWith(
+      { action: 'comment', quote: 'x();', comment: 'hm' },
+      '/b/src/a.ts:L7 (the file changed since; this line is no longer in the diff)',
+    );
+  });
+
+  it('names the whole range and its side when a diff comment covers several lines', () => {
+    const onQuoteAction = vi.fn();
+    const tab = { id: 'diff-1', type: 'diff', payload: { root: '/b' } } as PanelTab;
+    const ctx = { client: { ...storeBackedClient(), turns: ref([]) }, onQuoteAction } as unknown as PanelAdapterCtx;
+    const props = panelTabProps(tab, ctx) as { onAttachComment: (payload: unknown) => void };
+    const sourceOf = (over: object): string => {
+      props.onAttachComment({ path: 'src/a.ts', line: 9, side: 'new', code: 'a\nb', comment: 'why?', ...over });
+      expect(onQuoteAction.mock.lastCall![0]).toEqual({ action: 'comment', quote: 'a\nb', comment: 'why?' });
+      return onQuoteAction.mock.lastCall![1] as string;
+    };
+
+    expect(sourceOf({ range: { side: 'new', newLines: [4, 9] } })).toBe('/b/src/a.ts:L4-L9');
+    expect(sourceOf({ side: 'old', range: { side: 'old', oldLines: [4, 9] } })).toBe(
+      '/b/src/a.ts:L4-L9 (old side of the diff; the numbers are from before the change, not the current file)',
+    );
+    expect(sourceOf({ range: { side: 'both', oldLines: [5, 6], newLines: [4, 9] }, outdated: true })).toBe(
+      '/b/src/a.ts:L4-L9 (quoted as a diff: "-" lines are deleted and were L5-L6 before the change, "+" lines are added; the file changed since; these lines are no longer in the diff)',
     );
   });
 

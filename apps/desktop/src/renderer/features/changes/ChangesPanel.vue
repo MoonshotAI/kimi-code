@@ -1,16 +1,22 @@
 <script setup lang="ts">
-import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, inject, markRaw, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, provide, ref, shallowRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, EmptyState, focusMenuContainerItem, Icon, IconButton, Menu, MenuItem, Spinner } from '../../ui';
-import { copyTextToClipboard, isWindowsPath, normalizeRelativePath, pathRelativeTo, resolveLocalPath } from '../../core/lib';
+import { Button, EmptyState, focusMenuContainerItem, Icon, isImeKeyEvent, Menu, MenuItem, Spinner } from '../../ui';
+import type { DiffLineRange } from '../../core/client';
+import { isEditableTarget, isFindKeyEvent, isSelectAllKeyEvent, isWindowsPath, normalizeRelativePath, pathRelativeTo, resolveLocalPath } from '../../core/lib';
+import { toast } from '../../client/client';
 import { OpenInServiceKey, type OpenInAppEntry } from '../../client/contracts';
-import { useChanges, type ChangeFileSummary } from '../../client/composables';
+import { useChanges, type BaseCheck, type ChangeFileSummary } from '../../client/composables';
 import {
   changesScopeId,
   changesScopeToken,
   changesStore,
   changesViewKey,
+  lacksChangeDetails,
+  shownChangesScope,
+  type ChangesCommentAnchor,
   type ChangesDisplayPrefs,
+  type ChangesFileDiffState,
   type ChangesPanelScope,
 } from '../../client/stores';
 import ChangesHeader from './ChangesHeader.vue';
@@ -19,10 +25,19 @@ import ChangesToolbar from './ChangesToolbar.vue';
 import ChangesFileTree from './ChangesFileTree.vue';
 import ChangesFileCard from './ChangesFileCard.vue';
 import ChangesCommitMeta from './ChangesCommitMeta.vue';
-import type { DiffCommentTarget } from './ChangesDiffLines.vue';
+import ChangesCommentBox from './ChangesCommentBox.vue';
+import ChangesTip from './ChangesTip.vue';
+import { codeOf, followPick, pickOf, rangeLabel, rangePayload, samePick, targetOf, type CommentPick, type CommentRangePayload, type DiffCommentTarget } from './commentRange';
+import { captureScroll, restoreScroll } from './panelScroll';
+import { extendSelectionOnSide, splitSelectionText, splitSideAt } from './splitSelection';
+import { countBranchCommits, formatCommitCount } from './branchCommits';
+import { CommentSessionKey } from './commentSession';
 import { baseOfPath, groupChangeFiles, orderChangeFiles } from './changesNavigation';
+import { useSlide } from './changesMotion';
+import { useSmoothScroll } from './useSmoothScroll';
 import FileTreeSidebarFrame from '../FileTreeSidebarFrame.vue';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
+import { useCopyFeedback } from '../composables/useCopyFeedback';
 import { openFileContextMenu } from '../chat/fileContextMenu';
 
 const props = withDefaults(
@@ -40,7 +55,7 @@ const emit = defineEmits<{
   selectRoot: [root: string];
   openFile: [path: string];
   openFileTab: [path: string];
-  attachComment: [payload: { path: string; line: number; side: 'old' | 'new'; code: string; comment: string }];
+  attachComment: [payload: { path: string; line: number; side: 'old' | 'new'; code: string; comment: string; range?: CommentRangePayload; outdated?: boolean }];
 }>();
 
 const { t } = useI18n();
@@ -50,21 +65,34 @@ const {
   changeFilesOf,
   loadChanges,
   loadChangeDiff,
+  checkBase,
   refreshChanges,
+  probeChanges,
+  probeFileChanges,
 } = useChanges();
 const openInService = inject(OpenInServiceKey, undefined);
 
 const panelEl = ref<HTMLElement>();
 const listEl = ref<HTMLElement>();
 const toolbarRef = ref<InstanceType<typeof ChangesToolbar>>();
-const currentPath = ref<string | null>(null);
 const pointerInside = ref(false);
+const focusInside = ref(false);
 
 const viewKey = computed(() => changesViewKey(props.sessionId ?? '', props.root));
+const panelState = computed(() => store.panelStateOf(viewKey.value));
+const currentPath = computed({
+  get: () => panelState.value.currentPath,
+  set: (path) => { panelState.value.currentPath = path; },
+});
 const view = computed(() => (props.sessionId ? store.viewOf(viewKey.value) : null));
-const scope = computed<ChangesPanelScope>(() => view.value?.scope ?? 'uncommitted');
+const scope = computed<ChangesPanelScope>(() => (view.value ? shownChangesScope(view.value) : 'uncommitted'));
 const prefs = computed(() => store.prefs);
 const gitStatus = computed(() => view.value?.status ?? null);
+const unread = computed(() =>
+  gitStatus.value === null && files.value.length === 0 &&
+  (view.value?.loading === true || (view.value !== null && view.value.error !== null && !view.value.gitMissing)),
+);
+const olderHost = computed(() => lacksChangeDetails(gitStatus.value));
 
 function absPathOf(path: string): string {
   const base = props.root ?? props.cwd;
@@ -81,11 +109,104 @@ function absPathOf(path: string): string {
 const files = computed(() =>
   props.sessionId ? orderChangeFiles(changeFilesOf(viewKey.value, props.cwd), prefs.value) : [],
 );
-const unread = computed(() =>
-  gitStatus.value === null && files.value.length === 0 &&
-  (view.value?.loading === true || (view.value !== null && view.value.error !== null && !view.value.gitMissing)),
-);
 const sections = computed(() => groupChangeFiles(files.value, prefs.value.groupByFolder, t('diff.rootFolder')));
+
+const TREE_ALLOWANCE = 240;
+const UNIFIED_MIN_WIDTH = 480;
+const SPLIT_MIN_WIDTH = 760;
+const COMPACT_TOOLBAR_WIDTH = 520;
+const CARD_GAP = 12;
+const REFRESHED_MS = 1500;
+const HEAVY_LIST_ELEMENTS = 5000;
+
+const panelWidth = computed({
+  get: () => store.panelWidth,
+  set: (width) => { store.panelWidth = width; },
+});
+let settled = false;
+const treeWidth = ref(TREE_ALLOWANCE);
+const treeOverlayOpen = computed({
+  get: () => panelState.value.treeOverlayOpen,
+  set: (open) => { panelState.value.treeOverlayOpen = open; },
+});
+const treeFrameRef = ref<HTMLElement>();
+const treeRef = ref<InstanceType<typeof ChangesFileTree>>();
+let resizeObserver: ResizeObserver | null = null;
+
+function treeDockable(layout: 'unified' | 'split'): boolean {
+  const width = panelWidth.value ?? Number.POSITIVE_INFINITY;
+  return width >= (layout === 'split' ? SPLIT_MIN_WIDTH : UNIFIED_MIN_WIDTH) + TREE_ALLOWANCE;
+}
+
+const effectiveLayout = computed<'unified' | 'split'>(() => {
+  const layout = prefs.value.layout;
+  if (layout !== 'auto') return layout;
+  const width = panelWidth.value ?? Number.POSITIVE_INFINITY;
+  const diffArea = width - (prefs.value.showTree && treeDockable('unified') ? treeWidth.value : 0);
+  return diffArea >= SPLIT_MIN_WIDTH ? 'split' : 'unified';
+});
+const treeDocked = computed(() => treeDockable(prefs.value.layout === 'split' ? 'split' : 'unified'));
+const compactToolbar = computed(() => panelWidth.value !== null && panelWidth.value < COMPACT_TOOLBAR_WIDTH);
+const treeVisible = computed(() => (treeDocked.value ? prefs.value.showTree : treeOverlayOpen.value));
+
+watch(treeDocked, () => {
+  treeOverlayOpen.value = false;
+});
+
+function listIsHeavy(): boolean {
+  return (listEl.value?.getElementsByTagName('*').length ?? 0) > HEAVY_LIST_ELEMENTS;
+}
+
+const treeSlide = useSlide({
+  kind: () => (treeDocked.value && !listIsHeavy() ? 'width' : 'overlay'),
+  enter: '--duration-slow',
+  leave: '--duration-slow',
+  easing: '--ease-in-out',
+  skip: () => !settled,
+});
+const bannerSlide = useSlide({ kind: 'height', fade: true });
+
+function toggleTree(): void {
+  if (treeDocked.value) {
+    store.updatePrefs({ showTree: !prefs.value.showTree });
+    return;
+  }
+  treeOverlayOpen.value = !treeOverlayOpen.value;
+}
+
+function onToggleDir(path: string, collapsed: boolean): void {
+  const next = new Set(panelState.value.collapsedDirs);
+  if (collapsed) next.add(path);
+  else next.delete(path);
+  panelState.value.collapsedDirs = next;
+}
+
+function onTreeSelect(path: string): void {
+  scrollToFile(path);
+  if (!treeDocked.value) treeOverlayOpen.value = false;
+}
+
+function onDocMousedownForTree(event: MouseEvent): void {
+  const target = event.target as Element | null;
+  if (!target || !panelEl.value?.contains(target)) return;
+  if (treeFrameRef.value?.contains(target)) return;
+  if (target.closest?.('.ctb-tree, .ctb-more, .ctb-display-menu')) return;
+  // Closing the tree moves the commit card's buttons, so a press on one of them has to finish first.
+  if (target.closest?.('.ccm button')) {
+    document.addEventListener('click', () => { treeOverlayOpen.value = false; }, { once: true });
+    return;
+  }
+  treeOverlayOpen.value = false;
+}
+
+watch(treeOverlayOpen, (open, wasOpen) => {
+  if (typeof document === 'undefined') return;
+  document.removeEventListener('mousedown', onDocMousedownForTree, true);
+  if (!open) return;
+  document.addEventListener('mousedown', onDocMousedownForTree, true);
+  if (wasOpen === false) void nextTick(() => treeRef.value?.focusFilter());
+}, { immediate: true });
+
 const anyExpanded = computed(() => files.value.some((f) => !store.isFileCollapsed(viewKey.value, f.path)));
 
 const scopeCounts = computed(() => {
@@ -93,9 +214,10 @@ const scopeCounts = computed(() => {
   const gitFiles = gitStatus.value?.files ?? [];
   const countFor = (s: ChangesPanelScope): number => {
     if (s === 'turn') return Array.isArray(view.value?.turnChanges) ? view.value.turnChanges.length : 0;
-    if (s === 'branch') return scope.value === 'branch' ? raw.length : localCommitsCount.value;
+    if (s === 'branch') return scope.value === 'branch' ? raw.length : 0;
     if (s === 'staged') return gitFiles.filter((f) => f.indexStatus !== 'unchanged' && f.indexStatus !== 'untracked').length;
     if (s === 'unstaged') return gitFiles.filter((f) => f.worktreeStatus !== 'unchanged').length;
+    if (olderHost.value) return Object.keys(gitStatus.value?.entries ?? {}).length;
     return gitFiles.length || (scope.value === 'uncommitted' ? raw.length : 0);
   };
   return {
@@ -147,14 +269,104 @@ watch(
   { immediate: true },
 );
 
-function diffFor(path: string) {
+function diffKeyOf(path: string): string {
   const id = view.value ? changesScopeId(view.value) : 'uncommitted';
-  return store.diffOf(store.diffCacheKey(viewKey.value, id, path));
+  return store.diffCacheKey(viewKey.value, id, path);
 }
 
-function requestFileDiff(file: ChangeFileSummary, force = false, contextLines?: number): void {
+const heldDiff = shallowRef<{ key: string; diff: ChangesFileDiffState | undefined } | null>(null);
+
+function diffFor(path: string): ChangesFileDiffState | undefined {
+  const key = diffKeyOf(path);
+  return heldDiff.value?.key === key ? heldDiff.value.diff : store.diffOf(key);
+}
+
+const PROBE_INTERVAL_MS = 1500;
+const PROBE_MAX_FILES = 8;
+let probeTimer: ReturnType<typeof setTimeout> | null = null;
+let probeActive = false;
+
+function panelShown(): boolean {
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return false;
+  const el = panelEl.value;
+  return el !== undefined && el.isConnected && el.getClientRects().length > 0;
+}
+
+function stopProbing(): void {
+  probeActive = false;
+  if (probeTimer) clearTimeout(probeTimer);
+  probeTimer = null;
+}
+
+function scheduleProbe(delay = PROBE_INTERVAL_MS): void {
+  if (probeTimer) clearTimeout(probeTimer);
+  probeTimer = probeActive ? setTimeout(() => void runProbe(), delay) : null;
+}
+
+function onScreenFiles(): ChangeFileSummary[] {
+  const list = listEl.value;
+  if (!list) return [];
+  const top = list.scrollTop;
+  const bottom = top + list.clientHeight;
+  const byPath = new Map(files.value.map((file) => [file.path, file]));
+  const shown: ChangeFileSummary[] = [];
+  for (const card of list.querySelectorAll<HTMLElement>('.cfc[data-path]')) {
+    if (card.offsetTop >= bottom) break;
+    if (card.offsetTop + card.offsetHeight <= top) continue;
+    const file = byPath.get(card.dataset.path ?? '');
+    if (!file || store.isFileCollapsed(viewKey.value, file.path)) continue;
+    shown.push(file);
+    if (shown.length >= PROBE_MAX_FILES) break;
+  }
+  return shown;
+}
+
+async function runProbe(): Promise<void> {
+  probeTimer = null;
+  const sessionId = props.sessionId;
+  if (sessionId && panelShown()) {
+    try {
+      const reloaded = await probeChanges(sessionId, { root: props.root });
+      const shown = reloaded ? [] : onScreenFiles();
+      for (const file of shown) {
+        if (store.diffOf(diffKeyOf(file.path))?.error) requestFileDiff(file, true);
+      }
+      const onWorktree = scope.value === 'uncommitted' || scope.value === 'unstaged';
+      const onScreen = onWorktree ? shown.filter((file) => file.status !== 'deleted') : [];
+      if (onScreen.length > 0) {
+        const changed = new Set(await probeFileChanges(sessionId, onScreen.map((file) => file.path), { root: props.root }));
+        for (const file of onScreen) {
+          if (changed.has(file.path)) requestFileDiff(file, true);
+        }
+      }
+    } catch {
+    }
+  }
+  if (probeActive && !probeTimer) scheduleProbe();
+}
+
+function startProbing(): void {
+  if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+  probeActive = true;
+  scheduleProbe();
+}
+
+function probeNow(): void {
+  if (!probeActive) return;
+  scheduleProbe(0);
+}
+
+function onVisibilityChange(): void {
+  if (document.visibilityState === 'hidden') {
+    stopProbing();
+    return;
+  }
+  startProbing();
+  probeNow();
+}
+
+function requestFileDiff(file: ChangeFileSummary, force = false): void {
   if (!props.sessionId) return;
-  const expandedCtx = view.value?.expandedContextByPath[file.path];
   void loadChangeDiff(props.sessionId, file.path, {
     root: props.root,
     cwd: props.cwd,
@@ -163,8 +375,8 @@ function requestFileDiff(file: ChangeFileSummary, force = false, contextLines?: 
     turnNumber: file.turnNumber,
     binary: file.binary,
     oversize: file.oversize,
-    partlyStaged: scope.value === 'uncommitted' && file.stagedState === 'part',
-    contextLines: contextLines ?? expandedCtx,
+    partlyStaged: scope.value === 'uncommitted' && file.stagedState === 'part' && file.status !== 'conflicted',
+    contextLines: view.value?.expandedContextByPath[file.path],
     force,
   });
 }
@@ -184,9 +396,20 @@ function toggleCollapseAll(): void {
   }
 }
 
-function expandContext(file: ChangeFileSummary, contextLines: number): void {
+function revealLines(file: ChangeFileSummary, range: DiffLineRange, contextLines?: number): void {
+  store.revealLines(diffKeyOf(file.path), range);
+  if (contextLines === undefined) return;
   store.setExpandedContext(viewKey.value, file.path, contextLines);
-  requestFileDiff(file, true, contextLines);
+  requestFileDiff(file, true);
+}
+
+const smoothScroll = useSmoothScroll(listEl);
+let followScroll = true;
+
+function onUserScroll(event: Event): void {
+  if (event instanceof KeyboardEvent && !smoothScroll.isScrollKey(event)) return;
+  followScroll = true;
+  smoothScroll.stop();
 }
 
 function scrollToFile(path: string): void {
@@ -195,7 +418,8 @@ function scrollToFile(path: string): void {
   const target = [...list.querySelectorAll<HTMLElement>('.cfc[data-path]')].find((el) => el.dataset.path === path);
   if (!target) return;
   currentPath.value = path;
-  list.scrollTop = target.offsetTop - 6;
+  followScroll = false;
+  smoothScroll.scrollTo(() => (target.isConnected ? target.offsetTop - CARD_GAP : null));
   if (store.isFileCollapsed(viewKey.value, path)) {
     const file = files.value.find((f) => f.path === path);
     if (file) toggleFile(file);
@@ -210,10 +434,11 @@ function onListScroll(): void {
     const list = listEl.value;
     if (!list) return;
     store.setScrollTop(viewKey.value, list.scrollTop);
+    if (!followScroll) return;
     const cards = list.querySelectorAll<HTMLElement>('.cfc[data-path]');
     let active: string | null = null;
     for (const card of cards) {
-      if (card.offsetTop <= list.scrollTop + 12) active = card.dataset.path ?? null;
+      if (card.offsetTop <= list.scrollTop + CARD_GAP) active = card.dataset.path ?? null;
       else break;
     }
     if (active) currentPath.value = active;
@@ -232,9 +457,13 @@ function moveFile(delta: number): void {
 const scopeMenuRef = ref<InstanceType<typeof ChangesScopeMenu> | null>(null);
 const baseMenuRef = ref<InstanceType<typeof ChangesScopeMenu> | null>(null);
 const fileMenuRef = ref<InstanceType<typeof Menu> | null>(null);
-const scopeMenu = useAnchoredMenu(scopeMenuRef);
-const baseMenu = useAnchoredMenu(baseMenuRef);
-const fileMenu = useAnchoredMenu(fileMenuRef);
+const scopeMenu = useAnchoredMenu(scopeMenuRef, undefined, { followSize: true });
+const baseMenu = useAnchoredMenu(baseMenuRef, undefined, { followSize: true });
+const fileMenu = useAnchoredMenu(fileMenuRef, undefined, { followSize: true });
+
+watch(scope, (next) => {
+  if (next !== 'branch') baseMenu.close();
+});
 
 function closeMenus(): void {
   scopeMenu.close();
@@ -284,12 +513,19 @@ function onSelectBase(ref: string): void {
   store.setScope(viewKey.value, 'branch', { baseRef: ref });
 }
 
+async function checkBaseRef(ref: string): Promise<BaseCheck> {
+  return props.sessionId ? checkBase(props.sessionId, ref, { root: props.root }) : 'failed';
+}
+
+const missingBase = computed(() => (scope.value === 'branch' ? view.value?.missingBase ?? null : null));
+
 const fileMenuTarget = ref<ChangeFileSummary | null>(null);
 const editorCatalog = ref<OpenInAppEntry[]>([]);
 
 async function openFileMenu(file: ChangeFileSummary, event: MouseEvent): Promise<void> {
   scopeMenu.close();
   baseMenu.close();
+  resetPathCopy();
   fileMenuTarget.value = file;
   editorCatalog.value = [];
   await fileMenu.toggleAnchored(event, 'right');
@@ -297,11 +533,11 @@ async function openFileMenu(file: ChangeFileSummary, event: MouseEvent): Promise
   editorCatalog.value = openInService ? await openInService.catalog('file', absPathOf(file.sourcePath ?? file.path)) : [];
 }
 
-async function copyFilePath(file: ChangeFileSummary): Promise<void> {
-  fileMenu.close();
-  await copyTextToClipboard(file.path);
-  notify(t('diff.copiedPath'));
-}
+const { state: pathCopy, copy: copyPath, reset: resetPathCopy } = useCopyFeedback(() => fileMenu.close());
+const copyPathLabel = computed(() => {
+  if (pathCopy.value === 'copied') return t('diff.copied');
+  return pathCopy.value === 'failed' ? t('sidebar.copyFailed') : t('diff.copyPath');
+});
 
 function openInApp(file: ChangeFileSummary, appId: string): void {
   fileMenu.close();
@@ -314,55 +550,166 @@ function onFileMenuKeydown(event: KeyboardEvent): void {
   focusMenuContainerItem(fileMenuRef.value?.el, event.key, event.shiftKey);
 }
 
-const commentTarget = ref<(DiffCommentTarget & { path: string; code: string }) | null>(null);
-const commentDraft = ref('');
+provide(CommentSessionKey, panelState.value.commentSession);
+const comment = computed(() => panelState.value.comment);
+const commentDraft = computed({
+  get: () => panelState.value.commentDraft,
+  set: (draft) => { panelState.value.commentDraft = draft; },
+});
 
-function commentTargetFor(filePath: string): DiffCommentTarget | null {
-  const target = commentTarget.value;
-  return target && target.path === filePath ? target : null;
+const openComment = computed(() => {
+  const anchor = comment.value;
+  if (!anchor || anchor.key !== diffKeyOf(anchor.path)) return null;
+  const listed = files.value.some((file) => file.path === anchor.path);
+  const followed = followPick(anchor, listed ? diffFor(anchor.path)?.lines ?? [] : [], prefs.value.hideWhitespace);
+  const pick: CommentPick = followed ?? { side: anchor.side, covered: anchor.covered };
+  return { path: anchor.path, lost: followed === null, pick, target: targetOf(pick.covered.at(-1)!, pick.side) };
+});
+const openCommentCode = computed(() => {
+  const anchor = comment.value;
+  return anchor?.covered.length === 1 ? anchor.covered[0]!.text : openComment.value ? codeOf(openComment.value.pick) : '';
+});
+
+function commentOnFile(filePath: string): typeof openComment.value {
+  const open = openComment.value;
+  return open && !open.lost && open.path === filePath ? open : null;
 }
 
 function openExternalUrl(url: string): void {
   window.open(url, '_blank', 'noopener');
 }
 
+function setComment(next: ChangesCommentAnchor | null): void {
+  heldDiff.value = null;
+  const state = panelState.value;
+  state.comment = next && markRaw(next);
+  state.commentDraft = '';
+  state.commentSession.id += 1;
+  state.commentSession.caret = null;
+}
+
 function onStartComment(file: ChangeFileSummary, target: DiffCommentTarget): void {
-  const diff = diffFor(file.path);
-  const line = diff?.lines.find((l) => (target.side === 'old' ? l.oldNo : l.newNo) === target.line);
-  commentTarget.value = { ...target, path: file.path, code: line?.text ?? '' };
-  commentDraft.value = '';
+  const line = diffFor(file.path)?.lines.find((l) => (target.side === 'old' ? l.oldNo : l.newNo) === target.line);
+  if (line) onStartRangeComment(file, pickOf([line], 'unified'));
+}
+
+function onStartRangeComment(file: ChangeFileSummary, pick: CommentPick): void {
+  const current = commentOnFile(file.path)?.pick;
+  if (current && samePick(current, pick)) return;
+  setComment({ key: diffKeyOf(file.path), path: file.path, ...pick, lines: diffFor(file.path)?.lines ?? [] });
+}
+
+const pickedLines = ref('');
+
+function onPreviewRange(file: ChangeFileSummary, pick: CommentPick | null, byKeyboard: boolean): void {
+  if (pick === null) heldDiff.value = null;
+  else if (heldDiff.value === null) heldDiff.value = { key: diffKeyOf(file.path), diff: diffFor(file.path) };
+  pickedLines.value = pick && byKeyboard && pick.covered.length > 1 ? rangeLabel(pick, t) : '';
 }
 
 function submitComment(): void {
-  const target = commentTarget.value;
-  if (!target) return;
+  const open = openComment.value;
+  if (!open) return;
+  const range = rangePayload(open.pick);
   emit('attachComment', {
-    path: target.path,
-    line: target.line,
-    side: target.side,
-    code: target.code,
+    path: open.path,
+    ...open.target,
+    code: openCommentCode.value,
     comment: commentDraft.value.trim(),
+    ...(range ? { range } : {}),
+    ...(open.lost ? { outdated: true } : {}),
   });
-  commentTarget.value = null;
-  commentDraft.value = '';
+  setComment(null);
   notify(t('diff.commentAdded'));
 }
 
-const toastText = ref('');
-let toastTimer: ReturnType<typeof setTimeout> | null = null;
-function notify(text: string): void {
-  toastText.value = text;
-  if (toastTimer) clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => {
-    toastText.value = '';
-  }, 3200);
+function onListMousedown(event: MouseEvent): void {
+  const list = listEl.value;
+  if (!list || event.button !== 0) return;
+  const selection = window.getSelection();
+  const side = splitSideAt(event.target);
+  const kept = list.dataset.selectSide;
+  if (event.shiftKey && (kept === 'old' || kept === 'new') && selection?.anchorNode && list.contains(selection.anchorNode)) {
+    if (side !== null && side !== kept && extendSelectionOnSide(event.target, selection, kept)) event.preventDefault();
+    return;
+  }
+  if (side) list.dataset.selectSide = side;
+  else delete list.dataset.selectSide;
 }
 
-function onRefresh(): void {
-  closeMenus();
-  if (!props.sessionId) return;
-  void refreshChanges(props.sessionId, { root: props.root }).then(() => notify(t('diff.upToDateToast')));
+function onListCopy(event: ClipboardEvent): void {
+  const side = listEl.value?.dataset.selectSide;
+  if (!listEl.value || (side !== 'old' && side !== 'new') || isEditableTarget(event.target)) return;
+  const text = splitSelectionText(listEl.value, window.getSelection(), side);
+  if (text === null || !event.clipboardData) return;
+  event.clipboardData.setData('text/plain', text);
+  event.preventDefault();
 }
+
+function onCompositionStart(event: CompositionEvent): void {
+  const open = openComment.value;
+  if (!open || open.lost || !(event.target as Element).closest('.ccb')) return;
+  heldDiff.value = { key: diffKeyOf(open.path), diff: diffFor(open.path) };
+}
+
+function onCompositionEnd(): void {
+  heldDiff.value = null;
+}
+
+function notify(title: string): void {
+  toast({ layout: 'bar', mode: 'replace', title, duration: 3200 });
+}
+
+const expandedDiffs = computed(() =>
+  files.value.filter((file) => !store.isFileCollapsed(viewKey.value, file.path)).map((file) => store.diffOf(diffKeyOf(file.path))),
+);
+
+function diffsSettled(): Promise<void> {
+  const settled = (): boolean => expandedDiffs.value.every((diff) => !diff?.loading && !diff?.refreshing);
+  return new Promise((resolve) => {
+    if (settled()) {
+      resolve();
+      return;
+    }
+    const stop = watch(settled, (done) => {
+      if (!done) return;
+      stop();
+      resolve();
+    });
+  });
+}
+
+const refreshRequested = ref(false);
+const refreshed = ref(false);
+let refreshedTimer: ReturnType<typeof setTimeout> | null = null;
+
+function setRefreshed(value: boolean): void {
+  if (refreshedTimer) clearTimeout(refreshedTimer);
+  refreshedTimer = value ? setTimeout(() => setRefreshed(false), REFRESHED_MS) : null;
+  refreshed.value = value;
+}
+
+watch(() => (view.value ? `${viewKey.value} ${changesScopeToken(view.value)}` : ''), () => setRefreshed(false));
+
+async function onRefresh(): Promise<void> {
+  closeMenus();
+  setRefreshed(false);
+  if (!props.sessionId) return;
+  const key = viewKey.value;
+  refreshRequested.value = true;
+  const done = await refreshChanges(props.sessionId, { root: props.root });
+  refreshRequested.value = false;
+  if (!done) return;
+  await nextTick();
+  await diffsSettled();
+  if (key !== viewKey.value || updateError.value !== null || expandedDiffs.value.some((diff) => diff?.error)) return;
+  setRefreshed(true);
+}
+
+const updateError = computed(() => {
+  const error = view.value?.error ?? view.value?.staleError ?? null;
+  return error === null ? null : { full: error, reason: error.replace(/^git unavailable at .+?: /, '') };
+});
 
 function updatePrefs(patch: Partial<ChangesDisplayPrefs>): void {
   store.updatePrefs(patch);
@@ -370,8 +717,9 @@ function updatePrefs(patch: Partial<ChangesDisplayPrefs>): void {
 
 function onKeydown(event: KeyboardEvent): void {
   if (event.key === 'Escape') {
-    if (commentTarget.value) {
-      commentTarget.value = null;
+    if (isImeKeyEvent(event) || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    if (openComment.value) {
+      setComment(null);
       event.preventDefault();
       event.stopPropagation();
       return;
@@ -380,12 +728,18 @@ function onKeydown(event: KeyboardEvent): void {
       toolbarRef.value.closeOverlays();
       event.preventDefault();
       event.stopPropagation();
+      return;
+    }
+    if (treeOverlayOpen.value && !treeDocked.value) {
+      treeOverlayOpen.value = false;
+      event.preventDefault();
+      event.stopPropagation();
     }
     return;
   }
   const target = event.target as HTMLElement | null;
   const typing = target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.isContentEditable;
-  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
+  if (isFindKeyEvent(event)) {
     event.preventDefault();
     event.stopPropagation();
     void toolbarRef.value?.openJump(true);
@@ -402,8 +756,9 @@ function onKeydown(event: KeyboardEvent): void {
 }
 
 function onWindowKeydown(event: KeyboardEvent): void {
-  if (!pointerInside.value) return;
-  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
+  if (isSelectAllKeyEvent(event)) delete listEl.value?.dataset.selectSide;
+  if (!pointerInside.value && !focusInside.value) return;
+  if (isFindKeyEvent(event)) {
     const target = event.target as HTMLElement | null;
     if (target && panelEl.value?.contains(target)) return;
     event.preventDefault();
@@ -433,7 +788,21 @@ const emptyCopy = computed(() => {
 const stagedFilesCount = computed(() =>
   (gitStatus.value?.files ?? []).filter((f) => f.indexStatus !== 'unchanged' && f.indexStatus !== 'untracked').length,
 );
-const localCommitsCount = computed(() => (gitStatus.value?.commits ?? []).filter((c) => c.local).length);
+const branchCommits = computed(() => {
+  const revision = scope.value === 'branch' ? view.value?.revision ?? null : null;
+  return countBranchCommits(gitStatus.value, effectiveBaseRef(viewKey.value), revision);
+});
+const branchFooter = computed(() => {
+  const base = effectiveBaseRef(viewKey.value) ?? 'main';
+  const commits = branchCommits.value;
+  return commits === null
+    ? t('diff.branchFooterNoCount', { base })
+    : t('diff.branchFooter', { commits: formatCommitCount(commits, t), base });
+});
+const stagingScope = computed(() => {
+  const current = scope.value;
+  return current === 'uncommitted' || current === 'staged' || current === 'unstaged' ? current : null;
+});
 const showDock = computed(() =>
   files.value.length > 0 &&
   (scope.value === 'uncommitted' || scope.value === 'unstaged' || scope.value === 'turn' || scope.value === 'branch'),
@@ -450,18 +819,46 @@ const repoWebUrl = computed(() => {
 });
 
 onMounted(() => {
-  if (typeof window !== 'undefined') window.addEventListener('keydown', onWindowKeydown, true);
-  const savedTop = props.sessionId ? store.scrollTopOf(viewKey.value) : 0;
-  if (savedTop > 0) {
-    void nextTick(() => {
-      if (listEl.value) listEl.value.scrollTop = savedTop;
-    });
+  if (typeof window !== 'undefined') {
+    window.addEventListener('keydown', onWindowKeydown, true);
+    window.addEventListener('focus', probeNow);
   }
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibilityChange);
+  startProbing();
+  const width = panelEl.value?.clientWidth ?? 0;
+  if (width > 0) panelWidth.value = width;
+  if (typeof ResizeObserver !== 'undefined' && panelEl.value) {
+    resizeObserver = new ResizeObserver((entries) => {
+      const width = entries[entries.length - 1]?.contentRect.width;
+      if (width !== undefined && width > 0) panelWidth.value = width;
+    });
+    resizeObserver.observe(panelEl.value);
+  }
+  void nextTick(() => {
+    settled = true;
+    if (!props.sessionId || !panelEl.value || !listEl.value) return;
+    listEl.value.scrollTop = store.scrollTopOf(viewKey.value);
+    restoreScroll(panelEl.value, panelState.value.scrollMarks);
+    followScroll = currentPath.value === null;
+  });
 });
+onActivated(() => {
+  startProbing();
+  probeNow();
+});
+onDeactivated(stopProbing);
 onBeforeUnmount(() => {
   if (props.sessionId && listEl.value) store.setScrollTop(viewKey.value, listEl.value.scrollTop);
-  if (typeof window !== 'undefined') window.removeEventListener('keydown', onWindowKeydown, true);
-  if (toastTimer) clearTimeout(toastTimer);
+  if (props.sessionId && panelEl.value) panelState.value.scrollMarks = captureScroll(panelEl.value);
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('keydown', onWindowKeydown, true);
+    window.removeEventListener('focus', probeNow);
+  }
+  if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibilityChange);
+  setRefreshed(false);
+  stopProbing();
+  resizeObserver?.disconnect();
+  if (typeof document !== 'undefined') document.removeEventListener('mousedown', onDocMousedownForTree, true);
   if (scrollRaf) cancelAnimationFrame(scrollRaf);
 });
 </script>
@@ -474,16 +871,20 @@ onBeforeUnmount(() => {
     @keydown="onKeydown"
     @mouseenter="pointerInside = true"
     @mouseleave="pointerInside = false"
-    @focusin="pointerInside = true"
-    @focusout="pointerInside = false"
+    @focusin="focusInside = true"
+    @focusout="focusInside = false"
+    @compositionstart="onCompositionStart"
+    @compositionend="onCompositionEnd"
     @contextmenu="openFileContextMenu($event, root ?? cwd)"
   >
     <ChangesHeader
       :scope="scope"
       :commit-sha="view?.commitSha ?? null"
       :base-ref="view?.baseRef ?? null"
+      :base-missing="missingBase !== null"
       :files="files"
       :git-status="gitStatus"
+      :loading="view?.loading === true"
       :unread="unread"
       :roots="roots"
       :cwd="cwd"
@@ -497,19 +898,43 @@ onBeforeUnmount(() => {
       ref="toolbarRef"
       :files="files"
       :prefs="prefs"
-      :refreshing="view?.refreshing === true"
+      :refreshing="refreshRequested && view?.refreshing === true"
+      :refreshed="refreshed"
       :any-expanded="anyExpanded"
+      :compact="compactToolbar"
+      :effective-layout="effectiveLayout"
+      :tree-visible="treeVisible && files.length > 0"
       @jump-to="scrollToFile"
       @refresh="onRefresh"
       @update-prefs="updatePrefs"
       @toggle-collapse-all="toggleCollapseAll"
+      @toggle-tree="toggleTree"
     />
 
-    <div v-if="view?.error && gitStatus" class="cp-banner is-error" role="alert">
-      <Icon name="alert-triangle" size="sm" />
-      <span class="cp-banner-text">{{ view.error }}</span>
-      <button type="button" class="cp-banner-retry" @click="onRefresh">{{ t('diff.retry') }}</button>
-    </div>
+    <Transition v-bind="bannerSlide">
+      <div v-if="updateError && gitStatus" class="cp-banner is-error" role="alert">
+        <Icon class="cp-banner-icon" name="alert-triangle" size="sm" />
+        <span class="cp-banner-text">
+          <span>{{ t('diff.updateFailed') }}</span>
+          <span class="cp-banner-reason cp-text" :data-tip="updateError.full" data-tip-when="cut">{{ updateError.reason }}</span>
+        </span>
+        <Button variant="secondary" size="xs" @click="onRefresh">{{ t('diff.retry') }}</Button>
+      </div>
+    </Transition>
+
+    <ChangesCommentBox
+      v-if="openComment?.lost"
+      class="cp-lost-comment"
+      :file-name="baseOfPath(openComment.path)"
+      :line="openComment.target.line"
+      :deleted="openComment.target.side === 'old'"
+      :range="openComment.pick.covered.length > 1 ? rangeLabel(openComment.pick, t) : undefined"
+      :lost-code="openCommentCode"
+      :draft="commentDraft"
+      @update-draft="commentDraft = $event"
+      @submit="submitComment"
+      @cancel="setComment(null)"
+    />
 
     <div class="cp-body" data-panel-content>
       <EmptyState
@@ -524,66 +949,87 @@ onBeforeUnmount(() => {
         <template #icon><Spinner size="md" /></template>
       </EmptyState>
       <template v-else>
-        <div ref="listEl" class="cp-list" @scroll.passive="onListScroll">
+        <div ref="listEl" class="cp-list" :class="{ 'has-tree-overlay': treeOverlayOpen && files.length > 0 }" @scroll.passive="onListScroll" @wheel.passive="onUserScroll" @touchstart.passive="onUserScroll" @pointerdown.passive="onUserScroll" @keydown="onUserScroll" @mousedown.capture="onListMousedown" @copy="onListCopy">
           <ChangesCommitMeta
             v-if="scope === 'commit' && selectedCommit"
+            v-model:expanded="panelState.commitExpanded"
             :commit="selectedCommit"
             :repo-url="repoWebUrl"
             @select-commit="onSelectCommit"
-            @notify="notify"
           />
-          <EmptyState v-if="files.length === 0" class="cp-empty" :title="emptyCopy[0]" :hint="emptyCopy[1]" />
+          <EmptyState v-if="missingBase !== null" class="cp-empty" :title="t('diff.baseGoneTitle', { ref: missingBase })" :hint="t('diff.baseGoneDesc')">
+            <Button class="cp-choose-base" variant="secondary" size="sm" @click="openBaseMenu">{{ t('diff.chooseBase') }}</Button>
+          </EmptyState>
+          <EmptyState v-else-if="files.length === 0" class="cp-empty" :title="emptyCopy[0]" :hint="emptyCopy[1]" />
           <template v-else>
             <template v-for="section in sections" :key="section.key">
-              <div v-if="section.label" class="cp-group">{{ section.label }}</div>
+              <div v-if="section.label" class="cp-group" :data-tip="section.label" data-tip-when="cut"><span class="cp-group-name">{{ section.label }}</span></div>
               <ChangesFileCard
                 v-for="file in section.files"
                 :key="file.path"
                 :file="file"
                 :expanded="!store.isFileCollapsed(viewKey, file.path)"
                 :diff="diffFor(file.path)"
-                :layout="prefs.layout"
+                :layout="effectiveLayout"
                 :wrap="prefs.wrap"
                 :word-highlight="prefs.wordHighlight"
                 :hide-whitespace="prefs.hideWhitespace"
-                :show-staged-badges="scope === 'uncommitted'"
+                :staging-scope="stagingScope"
+                :fixed-context="olderHost"
                 :current="currentPath === file.path"
-                :comment-target="commentTargetFor(file.path)"
+                :revealed="store.revealedLinesOf(diffKeyOf(file.path))"
+                :comment-target="commentOnFile(file.path)?.target"
+                :comment-pick="commentOnFile(file.path)?.pick"
                 :comment-draft="commentDraft"
                 @toggle="toggleFile(file)"
                 @load-diff="requestFileDiff(file)"
                 @open-tab="emit('openFileTab', absPathOf(file.sourcePath ?? file.path))"
                 @more="openFileMenu(file, $event)"
-                @expand-context="(lines) => expandContext(file, lines)"
+                @reveal-lines="(range, contextLines) => revealLines(file, range, contextLines)"
                 @start-comment="onStartComment(file, $event)"
+                @start-range-comment="onStartRangeComment(file, $event)"
+                @preview-range="(pick, byKeyboard) => onPreviewRange(file, pick, byKeyboard)"
                 @update-comment-draft="commentDraft = $event"
                 @submit-comment="submitComment"
-                @cancel-comment="commentTarget = null"
+                @cancel-comment="setComment(null)"
               />
             </template>
           </template>
         </div>
-        <FileTreeSidebarFrame v-if="prefs.showTree && files.length > 0" class="cp-tree-frame" position="right">
-          <ChangesFileTree
-            :files="files"
-            :current-path="currentPath"
-            @select="scrollToFile"
-          />
-        </FileTreeSidebarFrame>
+        <Transition v-bind="treeSlide">
+          <div
+            v-if="treeVisible && files.length > 0"
+            ref="treeFrameRef"
+            class="cp-tree-frame"
+            :class="{ 'is-overlay': !treeDocked }"
+          >
+            <FileTreeSidebarFrame class="cp-tree-side" position="right" @update:width="treeWidth = $event">
+              <ChangesFileTree
+                ref="treeRef"
+                :files="files"
+                :current-path="currentPath"
+                v-model:filter="panelState.treeFilter"
+                :collapsed-dirs="panelState.collapsedDirs"
+                @select="onTreeSelect"
+                @toggle-dir="onToggleDir"
+              />
+            </FileTreeSidebarFrame>
+          </div>
+        </Transition>
       </template>
     </div>
 
     <div v-if="showDock" class="cp-dock">
       <template v-if="scope === 'uncommitted' || scope === 'unstaged'">
         <b>{{ t(files.length === 1 ? 'diff.fileCountOne' : 'diff.fileCountOther', { number: files.length }) }}</b>
-        <span v-if="stagedFilesCount > 0"> · {{ t('diff.stagedCountSuffix', { number: stagedFilesCount }) }}</span>
+        <span v-if="scope === 'uncommitted' && stagedFilesCount > 0"> · {{ t('diff.stagedCountSuffix', { number: stagedFilesCount }) }}</span>
       </template>
       <template v-else-if="scope === 'turn'">
         <b>{{ view?.turnNumber ? t('diff.turnLabel', { number: view.turnNumber }) : t('diff.scopeTurn') }}</b>
         <span> · {{ t('diff.turnSource') }}</span>
       </template>
       <template v-else-if="scope === 'branch'">
-        <span>{{ t('diff.branchFooter', { commits: t(localCommitsCount === 1 ? 'diff.commitsCountOne' : 'diff.commitsCountOther', { number: localCommitsCount }), base: effectiveBaseRef(viewKey) ?? 'main' }) }}</span>
+        <span>{{ branchFooter }}</span>
       </template>
     </div>
 
@@ -592,6 +1038,7 @@ onBeforeUnmount(() => {
         v-if="scopeMenu.open.value"
         ref="scopeMenuRef"
         mode="scope"
+        :older-host="olderHost"
         class="ui-menu-floating"
         :style="scopeMenu.menuStyle.value"
         :scope="scope"
@@ -601,7 +1048,7 @@ onBeforeUnmount(() => {
         :counts="scopeCounts"
         :commits="gitStatus?.commits ?? []"
         :refs="gitStatus?.refs ?? []"
-        :ahead="gitStatus?.ahead ?? 0"
+        :branch-commits="branchCommits"
         @select-scope="onSelectScope"
         @select-commit="onSelectCommit"
       />
@@ -620,7 +1067,8 @@ onBeforeUnmount(() => {
         :counts="scopeCounts"
         :commits="gitStatus?.commits ?? []"
         :refs="gitStatus?.refs ?? []"
-        :ahead="gitStatus?.ahead ?? 0"
+        :branch-commits="branchCommits"
+        :check-base="checkBaseRef"
         @select-base="onSelectBase"
       />
     </Transition>
@@ -634,9 +1082,9 @@ onBeforeUnmount(() => {
         @click.stop
         @keydown="onFileMenuKeydown"
       >
-        <MenuItem @click="copyFilePath(fileMenuTarget)">
-          <Icon name="copy" size="sm" />
-          {{ t('diff.copyPath') }}
+        <MenuItem class="cp-copy-path" @click="copyPath(fileMenuTarget.path)">
+          <Icon :name="pathCopy === 'copied' ? 'check' : 'copy'" size="sm" />
+          {{ copyPathLabel }}
         </MenuItem>
         <template v-if="editorCatalog.length > 0">
           <MenuItem separator />
@@ -649,13 +1097,8 @@ onBeforeUnmount(() => {
         </template>
       </Menu>
     </Transition>
-
-    <div v-if="toastText" class="cp-toast" role="status">
-      <span>{{ toastText }}</span>
-      <IconButton size="xs" :label="t('diff.dismiss')" @click="toastText = ''">
-        <Icon name="close" size="sm" />
-      </IconButton>
-    </div>
+    <span class="cp-sr-only" role="status">{{ pickedLines }}</span>
+    <ChangesTip :root="panelEl" />
   </div>
 </template>
 
@@ -679,35 +1122,32 @@ onBeforeUnmount(() => {
 .cp-banner {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 5px 8px 5px 12px;
-  border-bottom: var(--p-hairline) solid var(--color-line);
+  gap: var(--space-2);
+  padding: 6px var(--space-3);
+  border-bottom: 1px solid var(--color-line);
   background: var(--color-surface);
-  color: var(--color-text-muted);
+  color: var(--color-text);
   font-size: var(--text-xs);
   flex: none;
 }
-.cp-banner.is-error {
-  background: var(--color-danger-soft);
-  border-bottom-color: var(--color-danger-bd);
-  color: var(--color-danger);
-}
-.cp-banner-retry {
+.cp-banner-icon {
   flex: none;
-  border: none;
-  background: transparent;
-  color: var(--color-link);
-  font: inherit;
-  font-weight: var(--weight-medium);
-  cursor: pointer;
-  padding: 0 6px;
+  color: var(--color-warning);
 }
 .cp-banner-text {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.cp-banner-reason {
   overflow: hidden;
+  color: var(--color-text-muted);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.cp-lost-comment {
+  flex: none;
 }
 .cp-body {
   position: relative;
@@ -715,43 +1155,79 @@ onBeforeUnmount(() => {
   min-height: 0;
   display: flex;
   container-type: inline-size;
+  --cp-tree-overlay-w: min(260px, 82cqw);
 }
 .cp-tree-frame {
   flex: none;
-  max-width: 45%;
+  height: 100%;
 }
-.cp-tree-frame > :deep(.fts-frame-resize) {
+.cp-tree-side {
+  max-width: 45cqw;
+}
+.cp-tree-side > :deep(.fts-frame-resize) {
   left: 0;
 }
-@container (max-width: 639px) {
-  .cp-tree-frame {
-    position: absolute;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    z-index: 12;
-    width: min(260px, 82%) !important;
-    max-width: none;
-    box-shadow: var(--shadow-menu);
-  }
+.cp-tree-frame.is-overlay {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 12;
+  width: var(--cp-tree-overlay-w);
+  box-shadow: var(--shadow-menu);
+}
+.cp-tree-frame.is-overlay > .cp-tree-side {
+  width: 100% !important;
+  max-width: none;
 }
 .cp-list {
   position: relative;
   flex: 1;
   min-width: 0;
   overflow: auto;
-  padding-top: 2px;
   padding-bottom: max(12px, var(--pfc-host-h, 0px));
+}
+.cp-list > :first-child {
+  margin-top: var(--space-3);
+}
+/* The tree covers the commit card; its details wrap beside the tree so the buttons stay in reach. */
+.cp-list.has-tree-overlay :deep(.ccm.is-open .ccm-sub) {
+  padding-right: calc(var(--cp-tree-overlay-w) - var(--space-3));
+  white-space: nowrap;
+}
+.cp-list.has-tree-overlay :deep(.ccm.is-open .ccm-hx) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cp-list.has-tree-overlay :deep(.ccm.is-open .ccm-parent) {
+  white-space: normal;
+}
+@container (max-width: 400px) {
+  .cp-list.has-tree-overlay :deep(.ccm.is-open .ccm-sub) {
+    margin-left: 0;
+  }
+  .cp-list.has-tree-overlay :deep(.ccm.is-open .ccm-sha) {
+    flex-wrap: wrap;
+  }
 }
 .cp-group {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 9px 12px 5px;
-  border-bottom: var(--p-hairline) solid var(--color-line);
+  margin-bottom: var(--space-3);
+  padding: 0 var(--space-3) var(--space-1-5);
+  border-bottom: 1px solid var(--color-line);
   color: var(--color-text-muted);
   font-size: var(--text-xs);
   font-weight: var(--weight-medium);
+}
+.cfc + .cp-group {
+  padding-top: var(--space-2);
+}
+.cp-group-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .cp-empty {
   flex: 1;
@@ -767,7 +1243,7 @@ onBeforeUnmount(() => {
 }
 
 .cp-dock {
-  border-top: var(--p-hairline) solid var(--color-line);
+  border-top: 1px solid var(--color-line);
   background: var(--color-surface);
   padding: 8px 12px;
   color: var(--color-text-muted);
@@ -780,6 +1256,14 @@ onBeforeUnmount(() => {
 }
 .cp-file-menu {
   min-width: 200px;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+}
+.cp-file-menu > * {
+  flex: none;
+}
+.cp-choose-base {
+  margin-top: var(--space-1);
 }
 .cp-app-icon {
   width: 16px;
@@ -794,24 +1278,4 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.cp-toast {
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
-  bottom: 48px;
-  z-index: 45;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  background: var(--color-surface-raised);
-  color: var(--color-text);
-  border: var(--p-hairline) solid var(--color-line-strong);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-menu);
-  padding: 7px 8px 7px 14px;
-  font-size: var(--text-xs);
-  max-width: calc(100% - 24px);
-}
-
-
 </style>

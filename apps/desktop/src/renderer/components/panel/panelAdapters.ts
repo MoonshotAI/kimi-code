@@ -45,6 +45,38 @@ export interface PanelAdapterCtx {
   openFile: (target: FilePreviewRequest) => void;
 }
 
+type LineSpan = readonly [from: number, to: number];
+
+interface DiffCommentPayload {
+  path: string;
+  line: number;
+  side: 'old' | 'new';
+  code: string;
+  comment: string;
+  range?: { side: 'old' | 'new' | 'both'; oldLines?: LineSpan; newLines?: LineSpan };
+  outdated?: boolean;
+}
+
+function spanText([from, to]: LineSpan): string {
+  return from === to ? `L${from}` : `L${from}-L${to}`;
+}
+
+function diffCommentPlace({ line, side, range, outdated }: DiffCommentPayload): string {
+  const notes: string[] = [];
+  let place = `L${line}`;
+  if (range === undefined) {
+    if (side === 'old') notes.push('deleted line; the number is from the old side of the diff, not the current file');
+  } else {
+    place = spanText(range.newLines ?? range.oldLines ?? [line, line]);
+    if (range.side === 'old') notes.push('old side of the diff; the numbers are from before the change, not the current file');
+    if (range.side === 'both' && range.oldLines) {
+      notes.push(`quoted as a diff: "-" lines are deleted and were ${spanText(range.oldLines)} before the change, "+" lines are added`);
+    }
+  }
+  if (outdated) notes.push(`the file changed since; ${range === undefined ? 'this line is' : 'these lines are'} no longer in the diff`);
+  return `${place}${notes.length > 0 ? ` (${notes.join('; ')})` : ''}`;
+}
+
 export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<string, unknown> | null {
   const { panel, client, filePreview } = ctx;
   const { activeWorkspaceId, activePanelRoots } = useWorkspaceViews();
@@ -141,11 +173,10 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
         onSelectRoot: (nextRoot: string) => panel.openDiffDetail(nextRoot),
         onOpenFile: (path: string) => panel.openFilePreview({ path: root === undefined ? path : resolveLocalPath(root, path) }),
         onOpenFileTab: (path: string) => panel.openFilePreview({ path: root === undefined ? path : resolveLocalPath(root, path) }),
-        onAttachComment: (payload: { path: string; line: number; side: 'old' | 'new'; code: string; comment: string }) => {
-          const absPath = resolveLocalPath(root ?? panelRoot, payload.path);
+        onAttachComment: (payload: DiffCommentPayload) => {
           ctx.onQuoteAction?.(
             { action: 'comment', quote: payload.code, comment: payload.comment },
-            `${absPath}:L${payload.line}`,
+            `${resolveLocalPath(root ?? panelRoot, payload.path)}:${diffCommentPlace(payload)}`,
           );
         },
       };

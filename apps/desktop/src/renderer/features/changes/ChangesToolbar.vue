@@ -13,15 +13,20 @@ import {
   MenuItem,
   menuNavigationIndex,
   SegmentedControl,
+  Tooltip,
 } from '../../ui';
 import { useAnchoredMenu } from '../composables/useAnchoredMenu';
-import { fuzzyFilterFiles } from './changesNavigation';
+import { baseOfPath, fuzzyFilterFiles } from './changesNavigation';
 
 const props = defineProps<{
   files: ChangeFileSummary[];
   prefs: ChangesDisplayPrefs;
   refreshing: boolean;
+  refreshed?: boolean;
   anyExpanded: boolean;
+  compact?: boolean;
+  effectiveLayout: 'unified' | 'split';
+  treeVisible: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -29,6 +34,7 @@ const emit = defineEmits<{
   refresh: [];
   updatePrefs: [patch: Partial<ChangesDisplayPrefs>];
   toggleCollapseAll: [];
+  toggleTree: [];
 }>();
 
 const { t } = useI18n();
@@ -44,12 +50,22 @@ const {
   menuStyle: displayMenuStyle,
   toggleAnchored: toggleDisplayMenu,
   close: closeDisplayMenu,
-} = useAnchoredMenu(displayMenuRef);
+} = useAnchoredMenu(displayMenuRef, undefined, { followSize: true });
 
 const layoutOptions = computed(() => [
   { value: 'unified', label: t('diff.unified'), icon: 'list' },
   { value: 'split', label: t('diff.split'), icon: 'view-switch' },
 ]);
+
+const layoutLabel = computed(() => (props.effectiveLayout === 'split' ? t('diff.split') : t('diff.unified')));
+const layoutTooltip = computed(() =>
+  props.prefs.layout === 'auto' ? t('diff.layoutAutoTooltip', { layout: layoutLabel.value }) : t('diff.diffLayout'),
+);
+
+function toggleTreeFromMenu(): void {
+  closeDisplayMenu();
+  emit('toggleTree');
+}
 
 const matches = computed(() => (jumpOpen.value ? fuzzyFilterFiles(props.files, query.value, 8) : []));
 watch(
@@ -128,8 +144,8 @@ function highlightSlices(text: string, indices: number[], offset: number): Array
 }
 
 function pathParts(path: string): { base: string; dir: string } {
-  const idx = path.lastIndexOf('/');
-  return { base: path.slice(idx + 1), dir: idx >= 0 ? path.slice(0, idx + 1) : '' };
+  const base = baseOfPath(path);
+  return { base, dir: path.slice(0, path.length - base.length) };
 }
 </script>
 
@@ -173,6 +189,8 @@ function pathParts(path: string): { base: string; dir: string } {
             v-else
             :key="match.file.path"
             class="ctb-qi"
+            :data-tip="match.file.path"
+            data-tip-when="cut"
             role="option"
             :active="i === selectedIndex"
             :aria-selected="i === selectedIndex"
@@ -181,7 +199,7 @@ function pathParts(path: string): { base: string; dir: string } {
           >
             <span class="ctb-dot" :class="`is-${match.file.status}`" />
             <span class="ctb-qn">
-              <template v-for="(s, si) in highlightSlices(pathParts(match.file.path).base, match.indices, match.file.path.lastIndexOf('/') + 1)" :key="si"><b v-if="s.hit">{{ s.ch }}</b><template v-else>{{ s.ch }}</template></template>
+              <template v-for="(s, si) in highlightSlices(pathParts(match.file.path).base, match.indices, pathParts(match.file.path).dir.length)" :key="si"><b v-if="s.hit">{{ s.ch }}</b><template v-else>{{ s.ch }}</template></template>
             </span>
             <span class="ctb-qd">
               <template v-for="(s, si) in highlightSlices(pathParts(match.file.path).dir, match.indices, 0)" :key="si"><b v-if="s.hit">{{ s.ch }}</b><template v-else>{{ s.ch }}</template></template>
@@ -193,25 +211,34 @@ function pathParts(path: string): { base: string; dir: string } {
 
     <div class="ctb-actions">
       <IconButton size="sm" :label="t('diff.refresh')" :tooltip="t('diff.refresh')" @click="emit('refresh')">
-        <Icon name="refresh" size="md" :class="{ 'ctb-spin': refreshing }" />
+        <span class="ctb-refresh" :class="{ 'is-done': refreshed }">
+          <Icon name="refresh" size="md" :class="{ 'ctb-spin': refreshing }" />
+          <Icon name="check" size="md" />
+        </span>
       </IconButton>
-      <IconButton
-        size="sm"
-        :label="t('diff.wordWrap')"
-        :tooltip="prefs.wrap ? t('diff.unwrap') : t('diff.wordWrap')"
-        :pressed="prefs.wrap"
-        @click="emit('updatePrefs', { wrap: !prefs.wrap })"
-      >
-        <Icon :name="prefs.wrap ? 'text-wrap-disabled' : 'text-wrap'" size="md" />
-      </IconButton>
-      <SegmentedControl
-        class="ctb-seg"
-        size="xs"
-        :model-value="prefs.layout"
-        :options="layoutOptions"
-        :aria-label="t('diff.diffLayout')"
-        @update:model-value="setLayout"
-      />
+      <span class="cp-sr-only" role="status">{{ refreshed ? t('diff.refreshed') : '' }}</span>
+      <template v-if="!compact">
+        <IconButton
+          size="sm"
+          :label="t('diff.wordWrap')"
+          :tooltip="prefs.wrap ? t('diff.unwrap') : t('diff.wordWrap')"
+          :pressed="prefs.wrap"
+          @click="emit('updatePrefs', { wrap: !prefs.wrap })"
+        >
+          <Icon :name="prefs.wrap ? 'text-wrap-disabled' : 'text-wrap'" size="md" />
+        </IconButton>
+        <Tooltip :text="layoutTooltip">
+          <SegmentedControl
+            class="ctb-seg"
+            :class="{ 'is-auto': prefs.layout === 'auto' }"
+            size="xs"
+            :model-value="effectiveLayout"
+            :options="layoutOptions"
+            :aria-label="layoutTooltip"
+            @update:model-value="setLayout"
+          />
+        </Tooltip>
+      </template>
       <IconButton
         size="sm"
         :label="anyExpanded ? t('diff.collapseAll') : t('diff.expandAll')"
@@ -221,11 +248,13 @@ function pathParts(path: string): { base: string; dir: string } {
         <Icon :name="anyExpanded ? 'collapse' : 'expand'" size="md" />
       </IconButton>
       <IconButton
+        v-if="!compact"
+        class="ctb-tree"
         size="sm"
         :label="t('diff.fileTree')"
         :tooltip="t('diff.fileTree')"
-        :pressed="prefs.showTree"
-        @click="emit('updatePrefs', { showTree: !prefs.showTree })"
+        :pressed="treeVisible"
+        @click="emit('toggleTree')"
       >
         <Icon name="tree-view" size="md" />
       </IconButton>
@@ -252,37 +281,48 @@ function pathParts(path: string): { base: string; dir: string } {
         @click.stop
         @keydown="onDisplayMenuKeydown"
       >
-        <div class="cp-mh">{{ t('diff.diffLayout') }}</div>
-        <MenuItem role="menuitemradio" :aria-checked="prefs.layout === 'unified'" @click="setLayout('unified')">
-          {{ t('diff.unified') }}<Icon v-if="prefs.layout === 'unified'" class="ctb-check" name="check" size="sm" />
+        <div class="cp-mh">{{ t('diff.layoutGroup') }}</div>
+        <MenuItem role="menuitemradio" :aria-checked="prefs.layout === 'auto'" @click="setLayout('auto')">
+          <span class="cm-mark"><Icon v-if="prefs.layout === 'auto'" name="check" size="sm" /></span>
+          {{ t('diff.layoutAutoCurrent', { layout: layoutLabel }) }}
         </MenuItem>
-        <MenuItem role="menuitemradio" :aria-checked="prefs.layout === 'split'" @click="setLayout('split')">
-          {{ t('diff.split') }}<Icon v-if="prefs.layout === 'split'" class="ctb-check" name="check" size="sm" />
+        <template v-if="compact">
+          <MenuItem role="menuitemradio" :aria-checked="prefs.layout === 'unified'" @click="setLayout('unified')">
+            <span class="cm-mark"><Icon v-if="prefs.layout === 'unified'" name="check" size="sm" /></span>
+            {{ t('diff.unified') }}
+          </MenuItem>
+          <MenuItem role="menuitemradio" :aria-checked="prefs.layout === 'split'" @click="setLayout('split')">
+            <span class="cm-mark"><Icon v-if="prefs.layout === 'split'" name="check" size="sm" /></span>
+            {{ t('diff.split') }}
+          </MenuItem>
+        </template>
+        <MenuItem separator />
+        <div class="cp-mh">{{ t('diff.displayGroup') }}</div>
+        <MenuItem v-if="compact" role="menuitemcheckbox" :aria-checked="prefs.wrap" @click="emit('updatePrefs', { wrap: !prefs.wrap })">
+          <span class="cm-box" :class="{ 'is-on': prefs.wrap }"><Icon name="check" size="sm" /></span>
+          {{ t('diff.wordWrap') }}
         </MenuItem>
-        <MenuItem role="menuitemradio" :aria-checked="prefs.wrap" @click="emit('updatePrefs', { wrap: !prefs.wrap })">
-          {{ t('diff.wordWrap') }}<Icon v-if="prefs.wrap" class="ctb-check" name="check" size="sm" />
+        <MenuItem role="menuitemcheckbox" :aria-checked="prefs.wordHighlight" @click="emit('updatePrefs', { wordHighlight: !prefs.wordHighlight })">
+          <span class="cm-box" :class="{ 'is-on': prefs.wordHighlight }"><Icon name="check" size="sm" /></span>
+          {{ t('diff.highlightWords') }}
         </MenuItem>
-        <MenuItem role="menuitemradio" :aria-checked="prefs.wordHighlight" @click="emit('updatePrefs', { wordHighlight: !prefs.wordHighlight })">
-          {{ t('diff.highlightWords') }}<Icon v-if="prefs.wordHighlight" class="ctb-check" name="check" size="sm" />
-        </MenuItem>
-        <MenuItem role="menuitemradio" :aria-checked="prefs.hideWhitespace" @click="emit('updatePrefs', { hideWhitespace: !prefs.hideWhitespace })">
-          {{ t('diff.hideWhitespace') }}<Icon v-if="prefs.hideWhitespace" class="ctb-check" name="check" size="sm" />
+        <MenuItem role="menuitemcheckbox" :aria-checked="prefs.hideWhitespace" @click="emit('updatePrefs', { hideWhitespace: !prefs.hideWhitespace })">
+          <span class="cm-box" :class="{ 'is-on': prefs.hideWhitespace }"><Icon name="check" size="sm" /></span>
+          {{ t('diff.hideWhitespace') }}
         </MenuItem>
         <MenuItem separator />
         <div class="cp-mh">{{ t('diff.filesGroup') }}</div>
-        <MenuItem role="menuitemradio" :aria-checked="prefs.groupByFolder" @click="emit('updatePrefs', { groupByFolder: !prefs.groupByFolder })">
-          {{ t('diff.groupByFolder') }}<Icon v-if="prefs.groupByFolder" class="ctb-check" name="check" size="sm" />
+        <MenuItem v-if="compact" role="menuitemcheckbox" :aria-checked="treeVisible" @click="toggleTreeFromMenu">
+          <span class="cm-box" :class="{ 'is-on': treeVisible }"><Icon name="check" size="sm" /></span>
+          {{ t('diff.showFileTree') }}
         </MenuItem>
-        <MenuItem role="menuitemradio" :aria-checked="prefs.testsLast" @click="emit('updatePrefs', { testsLast: !prefs.testsLast })">
-          {{ t('diff.testsLast') }}<Icon v-if="prefs.testsLast" class="ctb-check" name="check" size="sm" />
+        <MenuItem role="menuitemcheckbox" :aria-checked="prefs.groupByFolder" @click="emit('updatePrefs', { groupByFolder: !prefs.groupByFolder })">
+          <span class="cm-box" :class="{ 'is-on': prefs.groupByFolder }"><Icon name="check" size="sm" /></span>
+          {{ t('diff.groupByFolder') }}
         </MenuItem>
-        <MenuItem role="menuitemradio" :aria-checked="prefs.showTree" @click="emit('updatePrefs', { showTree: !prefs.showTree })">
-          {{ t('diff.showFileTree') }}<Icon v-if="prefs.showTree" class="ctb-check" name="check" size="sm" />
-        </MenuItem>
-        <MenuItem separator />
-        <MenuItem @click="closeDisplayMenu(); emit('refresh')">
-          <Icon name="refresh" size="sm" />
-          {{ t('diff.refresh') }}
+        <MenuItem role="menuitemcheckbox" :aria-checked="prefs.testsLast" @click="emit('updatePrefs', { testsLast: !prefs.testsLast })">
+          <span class="cm-box" :class="{ 'is-on': prefs.testsLast }"><Icon name="check" size="sm" /></span>
+          {{ t('diff.testsLast') }}
         </MenuItem>
       </Menu>
     </Transition>
@@ -298,9 +338,9 @@ function pathParts(path: string): { base: string; dir: string } {
   justify-content: space-between;
   gap: 8px;
   padding: 0 12px 8px;
-  border-bottom: var(--p-hairline) solid var(--color-line);
+  border-bottom: 1px solid var(--color-line);
   position: relative;
-  z-index: 10;
+  z-index: 20;
 }
 .ctb-main {
   display: flex;
@@ -368,8 +408,11 @@ function pathParts(path: string): { base: string; dir: string } {
 
 .ctb-qn {
   font-weight: var(--weight-medium);
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
-  flex: none;
+  min-width: 0;
+  flex: 0 1 auto;
 }
 .ctb-qd {
   color: var(--color-text-faint);
@@ -378,7 +421,7 @@ function pathParts(path: string): { base: string; dir: string } {
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
-  flex: 1;
+  flex: 1 1000 0;
 }
 .ctb-qi b {
   color: var(--color-link);
@@ -412,12 +455,35 @@ function pathParts(path: string): { base: string; dir: string } {
 }
 .ctb-display-menu {
   min-width: 250px;
-  max-height: min(420px, 70vh);
+  max-height: min(420px, calc(100vh - 16px));
   overflow-y: auto;
 }
-.ctb-display-menu :deep(.ctb-check) {
-  margin-left: auto;
-  color: var(--color-text);
+.ctb-display-menu > * {
+  flex: none;
+}
+.ctb-refresh {
+  display: grid;
+  place-items: center;
+}
+.ctb-refresh > :deep(*) {
+  grid-area: 1 / 1;
+}
+.ctb-refresh > :deep(:last-child) {
+  color: var(--color-success);
+}
+.ctb-refresh > :deep(:last-child),
+.ctb-refresh.is-done > :deep(:first-child) {
+  opacity: 0;
+  scale: 0.5;
+}
+.ctb-refresh.is-done > :deep(:last-child) {
+  opacity: 1;
+  scale: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ctb-refresh > :deep(*) {
+    transition: opacity var(--duration-base) var(--ease-out), scale var(--duration-base) var(--ease-out);
+  }
 }
 .ctb-spin {
   animation: ctb-rotate 0.8s linear infinite;

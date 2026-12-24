@@ -11,8 +11,10 @@ const props = defineProps<{
   scope: ChangesPanelScope;
   commitSha: string | null;
   baseRef: string | null;
+  baseMissing?: boolean;
   files: ChangeFileSummary[];
   gitStatus: GitStatusEntry | null;
+  loading?: boolean;
   unread?: boolean;
   roots: readonly string[];
   cwd?: string;
@@ -51,16 +53,21 @@ const fileCountLabel = computed(() =>
 const totals = computed(() => {
   let additions = 0;
   let deletions = 0;
-  let pending = false;
+  let missing = 0;
   for (const file of props.files) {
     if (file.additions === null || file.deletions === null) {
-      pending = true;
+      missing += 1;
       continue;
     }
     additions += file.additions;
     deletions += file.deletions;
   }
-  return { additions, deletions, pending };
+  return {
+    additions,
+    deletions,
+    pending: missing > 0 && props.loading,
+    known: props.files.length === 0 || missing < props.files.length,
+  };
 });
 
 const effectiveBase = computed(() => props.baseRef ?? props.gitStatus?.defaultBranch ?? 'main');
@@ -117,14 +124,15 @@ const prStateLabel = computed(() => {
       <FileTreeRootSelect
         v-if="roots.length > 1 && (root ?? cwd)"
         class="chdr-root dv-root-select"
+        panel-tips
         :roots="roots"
         :root="root ?? cwd!"
         @select="(next) => emit('selectRoot', next)"
       />
       <button type="button" class="chdr-scope" aria-haspopup="menu" @click="emit('openScopeMenu', $event)">
         <b>{{ scopeLabel }}</b>
-        <span v-if="!unread" class="chdr-fc">{{ fileCountLabel }}</span>
-        <span v-if="!unread" class="chdr-tot">
+        <span v-if="!baseMissing && !unread" class="chdr-fc">{{ fileCountLabel }}</span>
+        <span v-if="!baseMissing && !unread && (totals.pending || totals.known)" class="chdr-tot">
           <span v-if="totals.pending" class="chdr-wait">{{ t('diff.counting') }}</span>
           <template v-else>
             <span class="chdr-add">+{{ totals.additions.toLocaleString() }}</span>

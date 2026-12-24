@@ -1,12 +1,17 @@
 <script setup lang="ts">
 import { computed, ref, toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Badge, Icon, IconButton, Skeleton, Spinner } from '../../ui';
+import { Badge, Icon, IconButton, Skeleton, Spinner, Tooltip } from '../../ui';
+import type { DiffLineRange } from '../../core/client';
 import type { ChangeFileSummary } from '../../client/composables';
 import type { ChangesFileDiffState } from '../../client/stores';
-import { buildHunks, fileStatsFromDiff, type ChangeHunk, type DiffLayout } from './diffModel';
-import ChangesDiffLines, { type DiffCommentTarget } from './ChangesDiffLines.vue';
+import { buildHunks, CONTEXT_RADIUS, fileStatsFromDiff, type ChangeHunk, type DiffLayout, type HiddenContextGap, type HunkStaging } from './diffModel';
+import ChangesDiffLines from './ChangesDiffLines.vue';
+import { oldLinesOf, pickableRuns, type CommentPick, type DiffCommentTarget } from './commentRange';
+import { useCommentRange } from './useCommentRange';
 import { useDiffHighlighter } from './useDiffHighlighter';
+import { baseOfPath } from './changesNavigation';
+import { isOnScreen, useSlide } from './changesMotion';
 
 const props = withDefaults(
   defineProps<{
@@ -17,12 +22,16 @@ const props = withDefaults(
     wrap: boolean;
     wordHighlight: boolean;
     hideWhitespace: boolean;
-    showStagedBadges?: boolean;
+    stagingScope?: 'uncommitted' | 'staged' | 'unstaged' | null;
+    /** The server ignores requests for more context lines. */
+    fixedContext?: boolean;
     current?: boolean;
+    revealed?: readonly DiffLineRange[];
     commentTarget?: DiffCommentTarget | null;
+    commentPick?: CommentPick | null;
     commentDraft?: string;
   }>(),
-  { diff: undefined, showStagedBadges: false, current: false, commentTarget: null, commentDraft: '' },
+  { diff: undefined, stagingScope: null, fixedContext: false, current: false, revealed: () => [], commentTarget: null, commentPick: null, commentDraft: '' },
 );
 
 const emit = defineEmits<{
@@ -30,14 +39,18 @@ const emit = defineEmits<{
   loadDiff: [];
   openTab: [];
   more: [event: MouseEvent];
-  expandContext: [contextLines: number];
+  revealLines: [range: DiffLineRange, contextLines?: number];
   startComment: [target: DiffCommentTarget];
+  startRangeComment: [pick: CommentPick];
+  previewRange: [pick: CommentPick | null, byKeyboard: boolean];
   updateCommentDraft: [value: string];
   submitComment: [];
   cancelComment: [];
 }>();
 
 const { t } = useI18n();
+
+const MAX_CONTEXT_LINES = 2000;
 
 const STATUS_GLYPH: Record<ChangeFileSummary['status'], string> = {
   modified: 'M',
@@ -48,14 +61,8 @@ const STATUS_GLYPH: Record<ChangeFileSummary['status'], string> = {
   untracked: 'A',
 };
 
-const dirName = computed(() => {
-  const idx = props.file.path.lastIndexOf('/');
-  return idx >= 0 ? props.file.path.slice(0, idx + 1) : '';
-});
-const baseName = computed(() => {
-  const idx = props.file.path.lastIndexOf('/');
-  return idx >= 0 ? props.file.path.slice(idx + 1) : props.file.path;
-});
+const baseName = computed(() => baseOfPath(props.file.path));
+const dirName = computed(() => props.file.path.slice(0, props.file.path.length - baseName.value.length));
 const renamedFromBase = computed(() => {
   const from = props.file.originalPath;
   if (!from) return '';
@@ -79,15 +86,41 @@ function onToggle(): void {
 const rawLines = computed(() => props.diff?.lines ?? []);
 const { tokensFor } = useDiffHighlighter(toRef(props.file, 'path'), rawLines);
 
-const expandedGaps = ref<Record<string, true>>({});
-const hunks = computed<ChangeHunk[]>(() => {
-  const built = buildHunks(rawLines.value, props.diff?.stagedLines);
-  return built.map((hunk) =>
-    hunk.gapBefore && expandedGaps.value[hunk.id]
-      ? { ...hunk, gapBefore: { ...hunk.gapBefore, expanded: true } }
-      : hunk,
-  );
+const commentedLines = computed(() => oldLinesOf(props.commentPick?.covered ?? []));
+const hunks = computed<ChangeHunk[]>(() =>
+  buildHunks(rawLines.value, props.diff?.stagingPatches, [...props.revealed, ...commentedLines.value]),
+);
+
+const cardEl = ref<HTMLElement>();
+const { onPointerdown, onMousedown, onClickCapture, onKeydown, onFocusout } = useCommentRange(cardEl, {
+  runs: (mode) => pickableRuns(hunks.value, mode, props.hideWhitespace),
+  onPreview: (pick, byKeyboard) => emit('previewRange', pick, byKeyboard),
+  onPick: (pick) => emit('startRangeComment', pick),
 });
+
+const stagingBadge = computed(() => {
+  if (props.stagingScope === null || props.file.status === 'conflicted') return null;
+  if (props.file.stagedState === 'part') {
+    const tooltip = props.stagingScope === 'staged'
+      ? t('diff.partlyStagedInStaged')
+      : props.stagingScope === 'unstaged' ? t('diff.partlyStagedInUnstaged') : undefined;
+    return { variant: 'warning' as const, label: t('diff.partlyStaged'), tooltip };
+  }
+  if (props.file.stagedState === 'all' && props.stagingScope === 'uncommitted') {
+    return { variant: 'success' as const, label: t('diff.staged'), tooltip: undefined };
+  }
+  return null;
+});
+
+const HUNK_STAGING_LABEL: Record<HunkStaging, string> = {
+  staged: 'diff.hunkStaged',
+  part: 'diff.hunkPartlyStaged',
+  unstaged: 'diff.hunkUnstaged',
+};
+
+function hunkStaging(hunk: ChangeHunk): HunkStaging | null {
+  return props.stagingScope === 'uncommitted' ? hunk.staging ?? null : null;
+}
 
 const stats = computed(() => {
   if (props.file.additions !== null && props.file.deletions !== null) {
@@ -97,29 +130,25 @@ const stats = computed(() => {
   return null;
 });
 
-const isNewFile = computed(() => props.file.status === 'added' && hunks.value[0]?.oldStart === 0);
+const lineDigits = computed(() => {
+  let last = 0;
+  for (const line of rawLines.value) last = Math.max(last, line.oldNo ?? 0, line.newNo ?? 0);
+  return Math.max(2, String(last).length);
+});
 
-function omittedBefore(index: number): number {
-  const hunk = hunks.value[index];
-  if (!hunk) return 0;
-  if (hunk.gapBefore) return hunk.gapBefore.expanded ? 0 : hunk.gapBefore.count;
-  if (hunk.oldStart <= 1) return 0;
-  if (index === 0) return hunk.oldStart - 1;
-  const prev = hunks.value[index - 1]!;
-  let prevEnd = prev.oldStart;
-  for (const line of prev.lines) {
-    if (line.oldNo !== undefined && line.oldNo > prevEnd) prevEnd = line.oldNo;
-  }
-  return Math.max(0, hunk.oldStart - prevEnd - 1);
+const bodySlide = useSlide({ kind: 'height', skip: (el) => !isOnScreen(el) });
+
+const contextRadius = computed(() => props.diff?.contextLines ?? CONTEXT_RADIUS);
+
+function canReveal(gap: HiddenContextGap): boolean {
+  if (props.fixedContext) return gap.missing === 0;
+  return gap.missing < gap.count || contextRadius.value < MAX_CONTEXT_LINES;
 }
 
-function expandGap(hunk: ChangeHunk, index: number): void {
-  if (hunk.gapBefore) {
-    expandedGaps.value = { ...expandedGaps.value, [hunk.id]: true };
-    return;
-  }
-  const omitted = omittedBefore(index);
-  if (omitted > 0) emit('expandContext', omitted);
+function expandGap(gap: HiddenContextGap): void {
+  const extra = gap.range[0] === 1 ? gap.missing : Math.ceil(gap.missing / 2);
+  if (extra === 0) emit('revealLines', gap.range);
+  else emit('revealLines', gap.range, Math.min(MAX_CONTEXT_LINES, contextRadius.value + extra));
 }
 
 function gapLabel(count: number): string {
@@ -128,7 +157,7 @@ function gapLabel(count: number): string {
 </script>
 
 <template>
-  <section class="cfc" :class="{ 'is-open': expanded, 'is-current': current }" :data-path="file.path" :data-file-path="file.sourcePath ?? file.path">
+  <section ref="cardEl" class="cfc" :class="{ 'is-open': expanded, 'is-current': current }" :data-path="file.path" :data-file-path="file.sourcePath ?? file.path">
     <div class="cfc-head">
       <button
         type="button"
@@ -139,21 +168,22 @@ function gapLabel(count: number): string {
       >
         <Icon name="chevron-down" size="sm" />
       </button>
-      <span class="cfc-stg" :class="`is-${file.status}`" :title="t(`diff.${file.status}`)">{{ STATUS_GLYPH[file.status] }}</span>
-      <button type="button" class="cfc-path" :title="file.path" :data-file-path="file.sourcePath ?? file.path" :data-file-deleted="file.status === 'deleted' ? '' : undefined" @click="onToggle">
-        <span v-if="dirName" class="cfc-dir"><bdi>{{ dirName }}</bdi></span>
+      <span class="cfc-stg" :class="`is-${file.status}`" role="img" :aria-label="t(`diff.${file.status}`)" :data-tip="t(`diff.${file.status}`)">{{ STATUS_GLYPH[file.status] }}</span>
+      <button type="button" class="cfc-path" :data-tip="file.path" data-tip-when="cut" :data-file-path="file.sourcePath ?? file.path" :data-file-deleted="file.status === 'deleted' ? '' : undefined" @click="onToggle">
+        <span v-if="dirName" class="cfc-dir" data-tip-part><bdi>{{ dirName }}</bdi></span>
         <span class="cfc-name">{{ baseName }}</span>
       </button>
-      <span v-if="renamedFromBase" class="cfc-from" :title="t('diff.renamedFrom', { path: file.originalPath })"><Icon class="cfc-from-icon" name="arrow-left" size="sm" /><span class="cfc-from-name">{{ renamedFromBase }}</span></span>
+      <span v-if="renamedFromBase" class="cfc-from" :data-tip="t('diff.renamedFrom', { path: file.originalPath })"><Icon class="cfc-from-icon" name="arrow-left" size="sm" /><span class="cfc-from-name">{{ renamedFromBase }}</span></span>
+      <span class="cfc-sp" />
       <span v-if="stats" class="cfc-cnt">
         <span v-if="stats.additions > 0" class="cfc-add">+{{ stats.additions }}</span>
         <span v-if="stats.deletions > 0" class="cfc-del">−{{ stats.deletions }}</span>
       </span>
       <span v-else-if="expanded && diff?.loading" class="cfc-wait">{{ t('diff.counting') }}</span>
-      <Badge v-if="showStagedBadges && file.stagedState === 'part'" size="sm" variant="warning" class="cfc-pill">{{ t('diff.partlyStaged') }}</Badge>
-      <Badge v-else-if="showStagedBadges && file.stagedState === 'all'" size="sm" variant="success" class="cfc-pill">{{ t('diff.staged') }}</Badge>
+      <Tooltip v-if="stagingBadge" :text="stagingBadge.tooltip">
+        <Badge size="sm" :variant="stagingBadge.variant" class="cfc-pill cfc-staging">{{ stagingBadge.label }}</Badge>
+      </Tooltip>
       <Badge v-if="file.generated && !file.binary" size="sm" variant="neutral" class="cfc-pill">{{ t('diff.generated') }}</Badge>
-      <span class="cfc-sp" />
       <span class="cfc-actions">
         <Spinner v-if="diff?.refreshing" size="sm" class="cfc-refresh-spinner" />
         <IconButton size="sm" :label="t('diff.openInTab')" :tooltip="t('diff.openInTab')" @click.stop="emit('openTab')">
@@ -165,85 +195,103 @@ function gapLabel(count: number): string {
       </span>
     </div>
 
-    <div v-if="expanded" class="cfc-body">
-      <div v-if="!diff || (diff.loading && rawLines.length === 0 && !diff.unavailable)" class="cfc-loading">
-        <Spinner v-if="diff?.loading" size="sm" />
-        <Skeleton width="62%" height="12px" />
-        <Skeleton width="78%" height="12px" />
-        <Skeleton width="45%" height="12px" />
-      </div>
-      <div v-else-if="diff.unavailable === 'binary' || diff.binary" class="cfc-placeholder">
-        <Icon name="image" size="md" />
-        <span>{{ t('diff.binaryFile') }}</span>
-      </div>
-      <div v-else-if="diff.unavailable === 'oversize'" class="cfc-placeholder">{{ t('diff.diffOversize') }}</div>
-      <div v-else-if="diff.unavailable === 'missing' || diff.unavailable === 'timeout'" class="cfc-placeholder">{{ t('diff.diffUnavailable') }}</div>
-      <div v-else-if="diff.error && rawLines.length === 0" class="cfc-placeholder">
-        <span>{{ t('diff.loadFailed') }}</span>
-        <button type="button" class="cfc-link" @click="emit('loadDiff')">{{ t('diff.retry') }}</button>
-      </div>
-      <div v-else-if="hunks.length === 0" class="cfc-placeholder">
-        {{ diff.emptyFile ? t('diff.emptyFile') : t('diff.noDiff') }}
-      </div>
-      <template v-else>
-        <div v-for="(hunk, hi) in hunks" :key="hunk.id" class="cfc-hunk">
-          <div class="cfc-hh" :class="{ 'is-staged': showStagedBadges && hunk.staged }">
-            <button
-              v-if="omittedBefore(hi) > 0"
-              type="button"
-              class="cfc-exp"
-              @click="expandGap(hunk, hi)"
-            >
-              <Icon name="expand" size="sm" />
-              <span>{{ gapLabel(omittedBefore(hi)) }}</span>
-            </button>
-            <span v-else class="cfc-range">{{ isNewFile && hi === 0 ? t('diff.newFile') : `@@ ${hunk.oldStart}` }}</span>
-            <span class="cfc-ctx">{{ hunk.header }}</span>
-            <span v-if="showStagedBadges && hunk.staged" class="cfc-hstaged">
-              <Icon name="check" size="sm" />
-              {{ t('diff.staged') }}
-            </span>
-          </div>
-          <ChangesDiffLines
-            :hunk="hunk"
-            :file-name="baseName"
-            :layout="layout"
-            :wrap="wrap"
-            :word-highlight="wordHighlight"
-            :hide-whitespace="hideWhitespace"
-            :tokens-for="tokensFor"
-            :comment-target="commentTarget"
-            :comment-draft="commentDraft"
-            @start-comment="emit('startComment', $event)"
-            @update-comment-draft="emit('updateCommentDraft', $event)"
-            @submit-comment="emit('submitComment')"
-            @cancel-comment="emit('cancelComment')"
-          />
+    <Transition v-bind="bodySlide">
+      <div
+        v-if="expanded"
+        class="cfc-body"
+        @pointerdown="onPointerdown"
+        @mousedown="onMousedown"
+        @click.capture="onClickCapture"
+        @keydown="onKeydown"
+        @focusout="onFocusout"
+      >
+        <div v-if="!diff || (diff.loading && rawLines.length === 0 && !diff.unavailable)" class="cfc-loading">
+          <Spinner v-if="diff?.loading" size="sm" />
+          <Skeleton width="62%" height="12px" />
+          <Skeleton width="78%" height="12px" />
+          <Skeleton width="45%" height="12px" />
         </div>
-        <div v-if="diff.truncated" class="cfc-placeholder">{{ t('diff.diffTruncated') }}</div>
-      </template>
-    </div>
+        <div v-else-if="diff.unavailable === 'binary' || diff.binary" class="cfc-placeholder">
+          <Icon name="image" size="md" />
+          <span>{{ t('diff.binaryFile') }}</span>
+        </div>
+        <div v-else-if="diff.unavailable === 'oversize'" class="cfc-placeholder">{{ t('diff.diffOversize') }}</div>
+        <div v-else-if="diff.unavailable === 'missing' || diff.unavailable === 'timeout'" class="cfc-placeholder">{{ t('diff.diffUnavailable') }}</div>
+        <div v-else-if="diff.error && rawLines.length === 0" class="cfc-placeholder">
+          <span>{{ t('diff.loadFailed') }}</span>
+          <button type="button" class="cfc-link" @click="emit('loadDiff')">{{ t('diff.retry') }}</button>
+        </div>
+        <div v-else-if="hunks.length === 0" class="cfc-placeholder">
+          {{ diff.emptyFile ? t('diff.emptyFile') : t('diff.noDiff') }}
+        </div>
+        <template v-else>
+          <div v-if="diff.error" class="cfc-stale" role="status">
+            <Icon name="alert-triangle" size="sm" />
+            <span>{{ t('diff.fileUpdateFailed') }}</span>
+            <button type="button" class="cfc-link" @click="emit('loadDiff')">{{ t('diff.retry') }}</button>
+          </div>
+          <div v-for="hunk in hunks" :key="hunk.id" class="cfc-hunk">
+            <div v-if="hunk.gapBefore || hunkStaging(hunk)" class="cfc-hh" :class="hunkStaging(hunk) ? `is-${hunkStaging(hunk)}` : undefined">
+              <Tooltip v-if="hunk.gapBefore" :text="hunk.header">
+                <span v-if="fixedContext && !canReveal(hunk.gapBefore)" class="cfc-gap">{{ gapLabel(hunk.gapBefore.count) }}</span>
+                <button
+                  v-else
+                  type="button"
+                  class="cfc-exp"
+                  :disabled="!canReveal(hunk.gapBefore)"
+                  @click="expandGap(hunk.gapBefore)"
+                >
+                  <Icon name="expand" size="sm" />
+                  <span>{{ gapLabel(hunk.gapBefore.count) }}</span>
+                </button>
+              </Tooltip>
+              <span v-if="hunkStaging(hunk)" class="cfc-hstaging">
+                <Icon v-if="hunkStaging(hunk) === 'staged'" name="check" size="sm" />
+                {{ t(HUNK_STAGING_LABEL[hunkStaging(hunk)!]) }}
+              </span>
+            </div>
+            <ChangesDiffLines
+              :hunk="hunk"
+              :file-name="baseName"
+              :layout="layout"
+              :wrap="wrap"
+              :word-highlight="wordHighlight"
+              :hide-whitespace="hideWhitespace"
+              :tokens-for="tokensFor"
+              :line-digits="lineDigits"
+              :comment-target="commentTarget"
+              :comment-pick="commentPick"
+              :comment-draft="commentDraft"
+              @start-comment="emit('startComment', $event)"
+              @update-comment-draft="emit('updateCommentDraft', $event)"
+              @submit-comment="emit('submitComment')"
+              @cancel-comment="emit('cancelComment')"
+            />
+          </div>
+          <div v-if="diff.truncated" class="cfc-placeholder">{{ t('diff.diffTruncated') }}</div>
+        </template>
+      </div>
+    </Transition>
   </section>
 </template>
 
 <style scoped>
 .cfc {
   container-type: inline-size;
-  border: var(--p-hairline) solid var(--color-line);
+  border: 1px solid var(--color-line);
   border-radius: var(--radius-lg);
-  margin: 0 12px 10px;
+  margin: 0 var(--space-3) var(--space-3);
   overflow: clip;
   background: var(--color-bg);
 }
 .cfc.is-current {
-  border-color: var(--color-accent-bd, var(--color-accent));
+  border-color: color-mix(in srgb, var(--color-accent) 60%, var(--color-line));
 }
 .cfc-head {
   position: sticky;
   top: 0;
   z-index: 4;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   min-height: 38px;
@@ -312,12 +360,16 @@ function gapLabel(count: number): string {
   white-space: nowrap;
   direction: rtl;
   min-width: 0;
+  flex: 0 1000 auto;
 }
 .cfc-dir bdi {
   direction: ltr;
 }
 .cfc-name {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-weight: var(--weight-medium);
   white-space: nowrap;
 }
@@ -328,7 +380,7 @@ function gapLabel(count: number): string {
   font-size: var(--text-xs);
   color: var(--color-text-faint);
   min-width: 0;
-  flex: 0 2 auto;
+  flex: 0 1000 auto;
 }
 .cfc-from-icon {
   flex: none;
@@ -349,6 +401,8 @@ function gapLabel(count: number): string {
 .cfc-add { color: var(--color-diff-add-fg); }
 .cfc-del { color: var(--color-diff-del-fg); }
 .cfc-wait {
+  flex: none;
+  white-space: nowrap;
   color: var(--color-text-faint);
   font-size: var(--text-xs);
 }
@@ -356,6 +410,10 @@ function gapLabel(count: number): string {
   flex: none;
 }
 .cfc-sp { flex: 1 0 0; }
+@container (max-width: 380px) {
+  .cfc-dir,
+  .cfc-from { display: none; }
+}
 .cfc-actions {
   display: inline-flex;
   align-items: center;
@@ -363,8 +421,15 @@ function gapLabel(count: number): string {
   flex: none;
 }
 .cfc-refresh-spinner {
-  margin-right: 4px;
+  margin: 0 6px 0 -22px;
+  background: var(--color-bg);
   color: var(--color-text-faint);
+  animation: cfc-refresh-in 0s 600ms backwards;
+}
+@keyframes cfc-refresh-in {
+  from {
+    visibility: hidden;
+  }
 }
 .cfc-body {
   min-width: 0;
@@ -377,6 +442,16 @@ function gapLabel(count: number): string {
   padding: 14px 16px;
   color: var(--color-text-muted);
   font-size: var(--text-sm);
+}
+.cfc-stale {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  border-bottom: 1px solid var(--color-line);
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
+  font-size: var(--text-xs);
 }
 .cfc-link {
   border: none;
@@ -397,7 +472,7 @@ function gapLabel(count: number): string {
   padding: 14px 16px;
 }
 .cfc-hunk + .cfc-hunk .cfc-hh {
-  border-top: var(--p-hairline) solid var(--color-line);
+  border-top: 1px solid var(--color-line);
 }
 .cfc-hh {
   display: flex;
@@ -406,13 +481,18 @@ function gapLabel(count: number): string {
   min-height: 28px;
   padding-right: 8px;
   background: color-mix(in srgb, var(--color-surface) 70%, var(--color-bg));
-  border-bottom: var(--p-hairline) solid var(--color-line);
+  border-bottom: 1px solid var(--color-line);
   font-size: var(--text-xs);
   color: var(--color-text-faint);
 }
 .cfc-hh.is-staged {
   background: color-mix(in srgb, var(--color-success-soft) 60%, var(--color-bg));
 }
+.cfc-hh.is-part {
+  background: color-mix(in srgb, var(--color-warning-soft) 60%, var(--color-bg));
+}
+.is-staged .cfc-hstaging { color: var(--color-success); }
+.is-part .cfc-hstaging { color: var(--color-warning); }
 .cfc-exp {
   display: inline-flex;
   align-items: center;
@@ -428,28 +508,21 @@ function gapLabel(count: number): string {
   cursor: pointer;
   flex: none;
 }
-.cfc-exp:hover {
+.cfc-exp:disabled {
+  color: var(--color-text-faint);
+  cursor: default;
+}
+.cfc-exp:hover:not(:disabled) {
   background: var(--color-hover);
 }
-.cfc-range {
+.cfc-gap {
   padding: 0 10px;
-  flex: none;
-  font-variant-numeric: tabular-nums;
 }
-.cfc-ctx {
-  font-family: var(--font-mono);
-  font-size: 11.5px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-  flex: 1;
-}
-.cfc-hstaged {
+.cfc-hstaging {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  color: var(--color-success);
+  margin-left: auto;
   font-weight: var(--weight-medium);
   flex: none;
 }
