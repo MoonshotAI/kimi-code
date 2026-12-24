@@ -21,7 +21,7 @@ import {
   FileTokenStorage,
   resolveKimiTokenStorageName,
 } from '@moonshot-ai/kimi-code-account';
-import { resolveKimiRemoteControlAuth } from '@moonshot-ai/agent-core-v2/app/serviceRegion/resolve';
+import { resolveKimiRemoteControlAuth } from '@moonshot-ai/agent-core-v2/features/serviceRegion/resolve';
 import { HttpsProxyAgent } from 'https-proxy-agent';
 import { WebSocket, type RawData } from 'ws';
 

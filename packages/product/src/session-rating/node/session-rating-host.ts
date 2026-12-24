@@ -33,7 +33,7 @@ import {
   ToolResultEvent,
 } from '@moonshot-ai/agent-core-v2/agent/toolExecutor/toolExecutorEvents';
 
-import { kimiRegionProfile } from '@moonshot-ai/agent-core-v2/app/serviceRegion/profile';
+import { kimiRegionProfile } from '@moonshot-ai/agent-core-v2/features/serviceRegion/profile';
 import { ClientConfigClient } from '#/client-configs/node/client-configs';
 import {
   mountSessionRating,

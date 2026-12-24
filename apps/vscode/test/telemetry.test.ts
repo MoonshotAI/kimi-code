@@ -70,14 +70,14 @@ vi.mock("@moonshot-ai/kimi-code-account", () => ({
   KIMI_CODE_PROVIDER_NAME: "managed:kimi-code",
 }));
 
-vi.mock("@moonshot-ai/agent-core-v2/app/serviceRegion/profile", () => ({
+vi.mock("@moonshot-ai/agent-core-v2/features/serviceRegion/profile", () => ({
   KIMI_REGION_PROFILES: {
     "mainland-cn": { telemetryEndpoint: "https://telemetry-logs.example.com/v1/event" },
     global: { telemetryEndpoint: "https://telemetry-logs.example.net/v1/event" },
   },
 }));
 
-vi.mock("@moonshot-ai/agent-core-v2/app/serviceRegion/resolver", () => ({
+vi.mock("@moonshot-ai/agent-core-v2/features/serviceRegion/resolver", () => ({
   createKimiRegionResolver: host.createKimiRegionResolver,
 }));
 

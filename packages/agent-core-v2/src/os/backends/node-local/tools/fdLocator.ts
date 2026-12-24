@@ -5,8 +5,8 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
 import { dirname, isAbsolute, join } from 'pathe';
-import { kimiRegionProfile, type KimiRegion } from '#/app/serviceRegion/profile';
-import { resolveKimiRegion } from '#/app/serviceRegion/resolve';
+import { kimiRegionProfile, type KimiRegion } from '#/features/serviceRegion/profile';
+import { resolveKimiRegion } from '#/features/serviceRegion/resolve';
 
 import { abortable } from '#/_base/utils/abort';
 import { Error2 } from '#/_base/errors/errors';

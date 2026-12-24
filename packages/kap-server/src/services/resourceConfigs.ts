@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 
-import { kimiRegionProfile } from '@moonshot-ai/agent-core-v2/app/serviceRegion/profile';
+import { kimiRegionProfile } from '@moonshot-ai/agent-core-v2/features/serviceRegion/profile';
 import { IBootstrapService, IOAuthService, type Scope } from '@moonshot-ai/agent-core-v2';
 import {
   ClientConfigClient,

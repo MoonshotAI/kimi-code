@@ -4,7 +4,7 @@ import {
   resolveKimiCodeRuntimeAuth,
   workspaceKindOf,
 } from '@moonshot-ai/kimi-code-account';
-import { KIMI_REGION_PROFILES } from '#/app/serviceRegion/profile';
+import { KIMI_REGION_PROFILES } from '#/features/serviceRegion/profile';
 import { z } from 'zod';
 
 import { Disposable } from '#/_base/di/lifecycle';
@@ -12,7 +12,7 @@ import { ILogService } from '#/_base/log/log';
 import { abortable } from '#/_base/utils/abort';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
-import { kimiRegionEnv } from '#/app/serviceRegion/service';
+import { kimiRegionEnv } from '#/features/serviceRegion/service';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { IOAuthService, IOAuthToolkit } from '#/features/auth/auth';
 import type { OAuthRef } from '#/features/providerCatalog/catalog/provider/provider';

@@ -20,7 +20,7 @@ import {
   type QuotaResetCard,
   type WorkspaceTarget,
 } from '@moonshot-ai/kimi-code-account';
-import { kimiRegionLoginHosts, type KimiRegion } from '#/app/serviceRegion/profile';
+import { kimiRegionLoginHosts, type KimiRegion } from '#/features/serviceRegion/profile';
 import {
   clearManagedKimiCodeConfig,
   fetchManagedKimiCodeModels,
@@ -84,8 +84,8 @@ import type {
   OauthLoginFinishedEvent,
   OauthWorkspaceSwitchFinishedEvent,
 } from '#/app/telemetry/events';
-import { IRegionService } from '#/app/serviceRegion/serviceRegion';
-import { kimiRegionEnv } from '#/app/serviceRegion/service';
+import { IRegionService } from '#/features/serviceRegion/serviceRegion';
+import { kimiRegionEnv } from '#/features/serviceRegion/service';
 
 import {
   AuthCredentialEnvMissingError,

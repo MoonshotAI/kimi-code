@@ -35,7 +35,7 @@ import {
 import {
   kimiRegionLoginHosts,
   type KimiRegion,
-} from '@moonshot-ai/agent-core-v2/app/serviceRegion/profile';
+} from '@moonshot-ai/agent-core-v2/features/serviceRegion/profile';
 import {
   applyManagedKimiCodeConfig,
   applyManagedKimiCodeLogoutConfig,

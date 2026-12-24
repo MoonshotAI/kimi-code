@@ -11,7 +11,7 @@ import {
   OAuthUnauthorizedError,
   resolveKimiCodeOAuthRef,
 } from '@moonshot-ai/kimi-code-account';
-import { KIMI_REGION_PROFILES } from '@moonshot-ai/agent-core-v2/app/serviceRegion/profile';
+import { KIMI_REGION_PROFILES } from '@moonshot-ai/agent-core-v2/features/serviceRegion/profile';
 import { removeDirectory, startHttpFixture, zipArchive } from '@moonshot-ai/testkit/fixtures';
 import { say, startFakeModel } from '@moonshot-ai/testkit/model';
 import {

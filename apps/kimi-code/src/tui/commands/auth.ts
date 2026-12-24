@@ -1,5 +1,5 @@
 import { OAuthAccessDeniedError } from '@moonshot-ai/kimi-code-account';
-import type { KimiRegion } from '@moonshot-ai/agent-core-v2/app/serviceRegion/profile';
+import type { KimiRegion } from '@moonshot-ai/agent-core-v2/features/serviceRegion/profile';
 import {
   applyOpenPlatformConfig,
   fetchOpenPlatformModels,

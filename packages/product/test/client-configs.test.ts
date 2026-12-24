@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   kimiRegionProfile,
   type KimiRegion,
-} from '@moonshot-ai/agent-core-v2/app/serviceRegion/profile';
+} from '@moonshot-ai/agent-core-v2/features/serviceRegion/profile';
 import { z } from 'zod';
 
 import { ClientConfigClient } from '#/client-configs/node/client-configs';

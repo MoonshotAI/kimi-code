@@ -1,7 +1,7 @@
 import {
   KIMI_REGION_PROFILES,
   type KimiRegion,
-} from '@moonshot-ai/agent-core-v2/app/serviceRegion/profile';
+} from '@moonshot-ai/agent-core-v2/features/serviceRegion/profile';
 import {
   CLIENT_UPGRADE_POLICY_CONFIG_NAME,
   clientUpgradePolicySchema,

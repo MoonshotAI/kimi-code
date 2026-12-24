@@ -1,4 +1,4 @@
-import type { KimiRegion } from '#/app/serviceRegion/profile';
+import type { KimiRegion } from '#/features/serviceRegion/profile';
 
 export type OAuthFlowStatus =
   | 'pending'

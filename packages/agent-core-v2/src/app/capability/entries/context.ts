@@ -1,4 +1,4 @@
-import type { KimiRegion } from '#/app/serviceRegion/profile';
+import type { KimiRegion } from '#/features/serviceRegion/profile';
 
 import type { IPluginService } from '#/features/plugin/app/plugin';
 import type { IPluginMarketplaceService } from '#/features/plugin/app/marketplaceService';

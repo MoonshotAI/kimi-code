@@ -9,25 +9,25 @@ import {
   DEFAULT_KIMI_CODE_OAUTH_HOST,
   KIMI_CODE_OAUTH_KEY,
 } from '@moonshot-ai/kimi-code-account';
-import { KIMI_REGION_CACHE_FILENAME, type KimiRegionCacheRecord } from '#/app/serviceRegion/cache';
-import { detectKimiRegionFromLocalSignals } from '#/app/serviceRegion/localSignals';
+import { KIMI_REGION_CACHE_FILENAME, type KimiRegionCacheRecord } from '#/features/serviceRegion/cache';
+import { detectKimiRegionFromLocalSignals } from '#/features/serviceRegion/localSignals';
 import {
   createKimiRegionResolver,
   decideKimiRegion,
   type KimiRegionAuthRead,
   type KimiRegionAuthSnapshot,
-} from '#/app/serviceRegion/resolver';
+} from '#/features/serviceRegion/resolver';
 import {
   KIMI_REGION_PROFILES,
   kimiRegionLoginHosts,
   kimiRegionProfile,
   kimiRegionSchema,
-} from '#/app/serviceRegion/profile';
+} from '#/features/serviceRegion/profile';
 import {
   KIMI_REGION_MARKER_FILENAME,
   resolveKimiRegion,
   resolveKimiRemoteControlAuth,
-} from '#/app/serviceRegion/resolve';
+} from '#/features/serviceRegion/resolve';
 
 describe('KIMI_REGION_PROFILES', () => {
   it('keeps the mainland-cn profile aligned with the shared defaults', () => {

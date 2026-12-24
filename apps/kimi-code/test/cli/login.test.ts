@@ -2,7 +2,7 @@ import { Command } from 'commander';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { OAuthAccessDeniedError } from '@moonshot-ai/kimi-code-account';
-import { KIMI_REGION_PROFILES } from '@moonshot-ai/agent-core-v2/app/serviceRegion/profile';
+import { KIMI_REGION_PROFILES } from '@moonshot-ai/agent-core-v2/features/serviceRegion/profile';
 
 import { restoreProcessListenersAfterTest } from '../helpers/process';
 

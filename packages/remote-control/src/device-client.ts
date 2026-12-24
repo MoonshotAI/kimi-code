@@ -8,7 +8,7 @@ import {
 import {
   resolveKimiRemoteControlAuth,
   type KimiRemoteControlAuth,
-} from '@moonshot-ai/agent-core-v2/app/serviceRegion/resolve';
+} from '@moonshot-ai/agent-core-v2/features/serviceRegion/resolve';
 
 import { resolveRemoteControlRelayOrigin } from './remote-control';
 
