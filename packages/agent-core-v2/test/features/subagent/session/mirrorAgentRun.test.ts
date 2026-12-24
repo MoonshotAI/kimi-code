@@ -262,6 +262,32 @@ describe('mirrorAgentRun', () => {
     expect(terminalized[0]!.event).toMatchObject({ type: 'subagent.failed', error: 'child crashed' });
   });
 
+  it('reports how a run ended even when its session closed first and the services are gone', async () => {
+    const fixture = createMirrorFixture();
+    let closed = false;
+    const requester: IAgentScopeHandle = {
+      ...fixture.requester,
+      accessor: {
+        get: ((id: unknown) => {
+          if (closed) throw new Error('InstantiationService has been disposed');
+          return fixture.requester.accessor.get(id as never);
+        }) as IAgentScopeHandle['accessor']['get'],
+      },
+    };
+    const completion = createControlledPromise<AgentRunCompletion>();
+    const mirrored = mirrorAgentRun(requester, runHandle(completion), {
+      profileName: 'coder',
+      signal: new AbortController().signal,
+    });
+
+    closed = true;
+    const reason = userCancellationReason();
+    completion.reject(reason);
+
+    await expect(mirrored).rejects.toBe(reason);
+    expect(terminalEvents(fixture.dispatched).map((event) => event.type)).toEqual([SubagentCancelled.type]);
+  });
+
   it('tracks subagent_finished with usage on failed and cancelled runs from session usage', async () => {
     const records: Array<{ event: string; properties: unknown }> = [];
     const usage = {
