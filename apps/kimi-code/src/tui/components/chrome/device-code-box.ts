@@ -1,6 +1,7 @@
-import type { Component } from '@moonshot-ai/pi-tui';
 import { truncateToWidth, visibleWidth } from '@moonshot-ai/pi-tui';
+import { Box, DOM_ELEMENT, type DomComponent, themeColor } from '@moonshot-ai/pi-tui/dom';
 
+import { blankRow, singleLine } from '#/tui/components/dialogs/dialog-elements';
 import { currentTheme } from '#/tui/theme';
 
 export interface DeviceCodeBoxParams {
@@ -10,14 +11,51 @@ export interface DeviceCodeBoxParams {
   readonly hint?: string;
 }
 
-export class DeviceCodeBoxComponent implements Component {
+const PROMPT = 'Visit the URL below in your browser to authorize:';
+const CODE_LABEL = 'Verification code:';
+const CODE_GAP = 2;
+
+export class DeviceCodeBoxComponent extends Box implements DomComponent {
   private readonly params: DeviceCodeBoxParams;
 
   constructor(params: DeviceCodeBoxParams) {
+    super();
     this.params = params;
+    const { title, url, code, hint } = params;
+    const codeRow = new Box();
+    Object.assign(codeRow.style, { flexDirection: 'row', columnGap: CODE_GAP });
+    codeRow.append(
+      singleLine(CODE_LABEL, { flexShrink: 0, bold: true, color: themeColor('textDim') }),
+      singleLine(code, { bold: true, color: themeColor('accent') }),
+    );
+    const frame = new Box();
+    Object.assign(frame.style, {
+      borderStyle: 'rounded',
+      borderColor: themeColor('primary'),
+      paddingTop: 1,
+      paddingBottom: 1,
+      paddingLeft: 2,
+    });
+    frame.append(
+      singleLine(title, { bold: true, color: themeColor('textStrong') }),
+      blankRow(),
+      singleLine(PROMPT, { color: themeColor('textDim') }),
+      singleLine(url, { color: themeColor('primary') }),
+      blankRow(),
+      codeRow,
+    );
+    if (hint !== undefined && hint.length > 0) {
+      frame.append(blankRow(), singleLine(hint, { color: themeColor('textDim') }));
+    }
+    Object.assign(this.style, { paddingTop: 1, paddingBottom: 1 });
+    this.append(frame);
   }
 
   invalidate(): void {}
+
+  [DOM_ELEMENT](): Box {
+    return this;
+  }
 
   render(width: number): string[] {
     const { title, url, code, hint } = this.params;
@@ -28,14 +66,10 @@ export class DeviceCodeBoxComponent implements Component {
     const pad = '  ';
 
     const titleLine = truncateToWidth(currentTheme.boldFg('textStrong', title), innerWidth, '…');
-    const promptLine = truncateToWidth(
-      currentTheme.fg('textDim', 'Visit the URL below in your browser to authorize:'),
-      innerWidth,
-      '…',
-    );
+    const promptLine = truncateToWidth(currentTheme.fg('textDim', PROMPT), innerWidth, '…');
     const urlLine = truncateToWidth(currentTheme.fg('primary', url), innerWidth, '…');
 
-    const codeLabel = currentTheme.boldFg('textDim', 'Verification code:  ');
+    const codeLabel = currentTheme.boldFg('textDim', `${CODE_LABEL}${' '.repeat(CODE_GAP)}`);
     const codeValue = currentTheme.boldFg('accent', code);
     const codeLine = truncateToWidth(`${codeLabel}${codeValue}`, innerWidth, '…');
 

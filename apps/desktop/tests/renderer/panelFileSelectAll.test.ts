@@ -5,8 +5,11 @@ import { createKimiI18n } from '../../src/renderer/i18n';
 import { useSidebarTabs } from '../../src/renderer/core/composables';
 import { ModelDisplayKey, noopProductTracker, setProductTracker, SubagentEffortKey } from '../../src/renderer/client/contracts';
 import { panelApiKey } from '../../src/renderer/client/panel';
-import { AgentPanel, DiffView, FilePreview } from '../../src/renderer/features';
-import { saveDiffViewMode } from '../../src/renderer/core/lib';
+import { AgentPanel, ChangesPanel, FilePreview } from '../../src/renderer/features';
+import { initClientApi, resetClientApi } from '../../src/renderer/client/client/api';
+import { createFakeKimiWebApi } from '../../src/renderer/client/testing';
+import { changesStore } from '../../src/renderer/client/stores';
+import type { KimiWebApi } from '../../src/renderer/core/api';
 import type { FileData } from '../../src/renderer/core/client/types';
 import ConversationPane from '../../src/renderer/components/chat/ConversationPane.vue';
 import appSource from '../../src/renderer/App.vue?raw';
@@ -15,7 +18,7 @@ import sideChatPanelSource from '../../src/renderer/features/chat/SideChatPanel.
 import agentDetailPanelSource from '../../src/renderer/features/chat/AgentDetailPanel.vue?raw';
 import compactionPanelSource from '../../src/renderer/features/chat/CompactionPanel.vue?raw';
 import turnDiffPanelSource from '../../src/renderer/features/chat/TurnDiffPanel.vue?raw';
-import diffViewSource from '../../src/renderer/features/chat/DiffView.vue?raw';
+import changesPanelSource from '../../src/renderer/features/changes/ChangesPanel.vue?raw';
 import chatPaneSource from '../../src/renderer/features/chat/ChatPane.vue?raw';
 import turnFailedCardSource from '../../src/renderer/features/chat/TurnFailedCard.vue?raw';
 import workingIndicatorSource from '../../src/renderer/features/chat/WorkingIndicator.vue?raw';
@@ -210,6 +213,31 @@ function mountWorkspace(renderPanel?: () => ReturnType<typeof h>): void {
   pane = paneRef.value as unknown as ConversationPaneExposed;
 }
 
+function stubChangesApi(files: Array<{ path: string; indexStatus: string; worktreeStatus: string }>): void {
+  changesStore().$reset();
+  initClientApi(createFakeKimiWebApi({
+    getGitStatus: async () => ({
+      branch: 'header-branch-sentinel',
+      ahead: 0,
+      behind: 0,
+      entries: {},
+      additions: 0,
+      deletions: 0,
+      pullRequest: null,
+      files,
+    }),
+    getFileDiff: async (_sid: string, path: string) => ({ path, diff: '', truncated: false }),
+    readFile: async () => ({ size: 1 }),
+  } as unknown as KimiWebApi));
+}
+
+async function flushChangesPanel(): Promise<void> {
+  for (let i = 0; i < 8; i += 1) {
+    await Promise.resolve();
+    await nextTick();
+  }
+}
+
 function pointerDown(target: Element): void {
   target.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
 }
@@ -244,6 +272,7 @@ afterEach(() => {
   app?.unmount();
   app = null;
   host.remove();
+  resetClientApi();
   window.getSelection()?.removeAllRanges();
 });
 
@@ -385,16 +414,12 @@ describe('right panel select-all scope across panel states', () => {
     expect(text).not.toContain('PANEL_TAB_SENTINEL');
   });
 
-  it('scopes select-all to the changed-file list in Diff list state', async () => {
-    saveDiffViewMode('list');
-    mountWorkspace(() => h(DiffView, {
-      mode: 'list',
-      changes: [{ path: 'src/diff-list-sentinel.ts', status: 'modified' }],
-      gitInfo: { branch: 'header-branch-sentinel', ahead: 0, behind: 0 },
-    }));
-    await nextTick();
+  it('scopes select-all to the changed-file list in the Changes panel', async () => {
+    stubChangesApi([{ path: 'src/diff-list-sentinel.ts', indexStatus: 'modified', worktreeStatus: 'unchanged' }]);
+    mountWorkspace(() => h(ChangesPanel, { sessionId: 's-select', cwd: '/workspace' }));
+    await flushChangesPanel();
 
-    pointerDown(host.querySelector('.ch-list .fpath')!);
+    pointerDown(host.querySelector('.cp-list .cfc-path')!);
     pressSelectAll(document.body);
     await nextTick();
 
@@ -405,16 +430,12 @@ describe('right panel select-all scope across panel states', () => {
     expect(text).not.toContain('CHAT_TRANSCRIPT_SENTINEL');
   });
 
-  it('scopes select-all to the changed-file tree in Diff tree state', async () => {
-    saveDiffViewMode('tree');
-    mountWorkspace(() => h(DiffView, {
-      mode: 'list',
-      changes: [{ path: 'src/diff-tree-sentinel.ts', status: 'added' }],
-      gitInfo: { branch: 'header-branch-sentinel', ahead: 0, behind: 0 },
-    }));
-    await nextTick();
+  it('scopes select-all to the changed-file tree in the Changes panel', async () => {
+    stubChangesApi([{ path: 'src/diff-tree-sentinel.ts', indexStatus: 'added', worktreeStatus: 'unchanged' }]);
+    mountWorkspace(() => h(ChangesPanel, { sessionId: 's-select', cwd: '/workspace' }));
+    await flushChangesPanel();
 
-    pointerDown(host.querySelector('.ch-tree .tree-file .tree-name')!);
+    pointerDown(host.querySelector('.ctree .ctree-row.is-file .ctree-name')!);
     pressSelectAll(document.body);
     await nextTick();
 
@@ -425,16 +446,12 @@ describe('right panel select-all scope across panel states', () => {
     expect(text).not.toContain('CHAT_TRANSCRIPT_SENTINEL');
   });
 
-  it('scopes select-all to the empty state in Diff clean state', async () => {
-    saveDiffViewMode('list');
-    mountWorkspace(() => h(DiffView, {
-      mode: 'list',
-      changes: [],
-      gitInfo: { branch: 'header-branch-sentinel', ahead: 0, behind: 0 },
-    }));
-    await nextTick();
+  it('scopes select-all to the empty state in the Changes clean state', async () => {
+    stubChangesApi([]);
+    mountWorkspace(() => h(ChangesPanel, { sessionId: 's-select', cwd: '/workspace' }));
+    await flushChangesPanel();
 
-    pointerDown(host.querySelector('.changes-pane > .empty-state')!);
+    pointerDown(host.querySelector('.cp-body .cp-empty')!);
     pressSelectAll(document.body);
     await nextTick();
 
@@ -504,7 +521,7 @@ describe('select-all scope contracts', () => {
     expect(compactionPanelSource).toMatch(/class="cp-scroll"[^>]*data-panel-content/);
     expect(compactionPanelSource).toMatch(/class="cp-empty"[^>]*data-panel-content/);
     expect(turnDiffPanelSource).toMatch(/class="td-body"[^>]*data-panel-content/);
-    expect(diffViewSource).toMatch(/class="dv-detail-body"[^>]*data-panel-content/);
+    expect(changesPanelSource).toMatch(/class="cp-body"[^>]*data-panel-content/);
   });
 
   it('keeps UI metadata and error action buttons out of text selections', () => {

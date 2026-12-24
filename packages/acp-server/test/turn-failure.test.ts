@@ -699,7 +699,7 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
     };
     const session = new AcpSession(
       { sessionUpdate: async (notification: SessionNotification) => { updates.push(notification); } } as unknown as SessionArgs[0],
-      { session: () => handle, events: { on: () => unsubscribed }, global: { kosong: { listModels: async () => [] } } } as unknown as SessionArgs[1],
+      { session: () => handle, events: { on: () => unsubscribed }, global: { kosong: { listModels: async () => [{ model: 'k2' }] } } } as unknown as SessionArgs[1],
       'session-test',
       { onTerminalCreated: () => () => {} } as unknown as SessionArgs[3],
       false,
@@ -832,7 +832,7 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
     };
     const session = new AcpSession(
       { sessionUpdate: async (notification: SessionNotification) => { updates.push(notification); } } as unknown as SessionArgs[0],
-      { session: () => handle, events: { on: () => unsubscribed }, global: { kosong: { listModels: async () => [] } } } as unknown as SessionArgs[1],
+      { session: () => handle, events: { on: () => unsubscribed }, global: { kosong: { listModels: async () => [{ model: 'k2' }] } } } as unknown as SessionArgs[1],
       'session-test',
       { onTerminalCreated: () => () => {} } as unknown as SessionArgs[3],
       false,
@@ -947,7 +947,7 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
       };
       const session = new AcpSession(
         { sessionUpdate: async () => {} } as unknown as SessionArgs[0],
-        { session: () => handle, events: { on: () => unsubscribed }, global: { kosong: { listModels: async () => [] } } } as unknown as SessionArgs[1],
+        { session: () => handle, events: { on: () => unsubscribed }, global: { kosong: { listModels: async () => [{ model: 'k2' }] } } } as unknown as SessionArgs[1],
         'session-test',
         { onTerminalCreated: () => () => {} } as unknown as SessionArgs[3],
         false,
@@ -1081,7 +1081,7 @@ describe('a turn the agent starts before the editor prompt learns its turn', () 
       };
       const session = new AcpSession(
         { sessionUpdate: async (notification: SessionNotification) => { updates.push(notification); } } as unknown as SessionArgs[0],
-        { session: () => handle, events: { on: () => unsubscribed }, global: { kosong: { listModels: async () => [] } } } as unknown as SessionArgs[1],
+        { session: () => handle, events: { on: () => unsubscribed }, global: { kosong: { listModels: async () => [{ model: 'k2' }] } } } as unknown as SessionArgs[1],
         'session-test',
         { onTerminalCreated: () => () => {} } as unknown as SessionArgs[3],
         false,
