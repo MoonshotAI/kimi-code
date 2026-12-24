@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, inject, ref } from 'vue';
-import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { useApprovalActions } from '@moonshot-ai/app-client/composables';
+import { useI18n } from 'vue-i18n';
+import { buildApprovalBlock } from '@moonshot-ai/app-core/client';
+import { isProjectChatRequest, projectRequestThread, useApprovalActions } from '@moonshot-ai/app-client/composables';
 import { approvalsStore } from '@moonshot-ai/app-client/stores';
 import {
   FreeSpaceDialog,
@@ -14,29 +15,33 @@ import {
 import { ProjectShellKey } from './useProjectShell';
 
 const shell = inject(ProjectShellKey, null);
-const client = useKimiWebClient();
+const { t } = useI18n();
 const { respondQuestion, respondApproval, dismissQuestion } = useApprovalActions();
 const index = ref(0);
 const freeingSpace = ref(false);
 
-const waiting = computed<WaitingThreadQuestion[]>(() => {
+type DockRequest = WaitingThreadQuestion & { agentId: string };
+const waiting = computed<DockRequest[]>(() => {
   const sessionId = shell?.sessionId.value;
   if (!shell || sessionId === undefined) return [];
-  const titles = new Map(shell.threads.value.map((thread) => [thread.id, thread.title]));
-  const questions = (approvalsStore().questionsBySession[sessionId] ?? []).flatMap((request): WaitingThreadQuestion[] => {
-    const title = titles.get(request.agentId ?? '');
-    return title === undefined ? [] : [{ threadId: request.agentId!, title, interaction: { kind: 'question', question: toUiQuestion(request) } }];
-  });
-  const approvals = (approvalsStore().approvalsBySession[sessionId] ?? []).flatMap((request): WaitingThreadQuestion[] => {
-    const title = titles.get(request.agentId ?? '');
-    const block = client.pendingApprovals.value.find((item) => item.approvalId === request.approvalId)?.block;
-    return title === undefined || block === undefined
+  const from = (agentId: string): { threadId: string; title: string } => {
+    const id = projectRequestThread(sessionId, agentId);
+    const title = shell.threads.value.find((thread) => thread.id === id)?.title;
+    return id === undefined || title === undefined
+      ? { threadId: 'main', title: t('panel.helper') }
+      : { threadId: id, title };
+  };
+  const questions = (approvalsStore().questionsBySession[sessionId] ?? []).flatMap((request): DockRequest[] =>
+    isProjectChatRequest(request.agentId)
       ? []
-      : [{ threadId: request.agentId!, title, interaction: { kind: 'approval', approvalId: request.approvalId, block } }];
-  });
+      : [{ ...from(request.agentId!), agentId: request.agentId!, interaction: { kind: 'question', question: toUiQuestion(request) } }]);
+  const approvals = (approvalsStore().approvalsBySession[sessionId] ?? []).flatMap((request): DockRequest[] =>
+    isProjectChatRequest(request.agentId)
+      ? []
+      : [{ ...from(request.agentId!), agentId: request.agentId!, interaction: { kind: 'approval', approvalId: request.approvalId, block: buildApprovalBlock(request) } }]);
   return [...questions, ...approvals];
 });
-const shown = computed(() => waiting.value.filter((item) => item.threadId !== shell?.besideThreadId.value));
+const shown = computed(() => waiting.value.filter((item) => item.agentId !== shell?.besideThreadId.value));
 const busyIds = computed(() => [
   ...Object.keys(approvalsStore().pendingQuestionActions),
   ...Object.keys(approvalsStore().pendingApprovalActions),

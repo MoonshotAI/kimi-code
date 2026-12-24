@@ -2338,7 +2338,7 @@ export interface KimiWebApi {
   attachProjectSession(projectId: string, input: AttachProjectSessionInput): Promise<ProjectSessionActionResult>;
   listSessionThreads(sessionId: string, options?: ReadRequestOptions): Promise<AppProjectThread[]>;
   listSessionThreadsSnapshot(sessionId: string, options?: ReadRequestOptions): Promise<SessionThreadsSnapshot>;
-  createSessionThread(sessionId: string, input: CreateProjectThreadInput): Promise<AppProjectThread>;
+  createSessionThread(sessionId: string, input: CreateProjectThreadInput): Promise<CreatedProjectThread>;
   updateSessionThread(
     sessionId: string,
     threadId: string,
@@ -2922,9 +2922,17 @@ export interface AttachProjectSessionInput {
   setAsPrimary?: boolean;
 }
 
+export interface AppProjectModelFallback {
+  setting: 'coordinator_model' | 'default_thread_model' | 'role_model';
+  requested: string;
+  used?: string;
+  droppedThinking?: string;
+}
+
 export interface ProjectSessionActionResult {
   project: AppProjectSummary;
   session: AppSession;
+  modelFallback?: AppProjectModelFallback;
 }
 
 export type AppProjectThreadStatus =
@@ -3036,6 +3044,10 @@ export interface AppProjectThread {
   browser?: AppThreadBrowserState;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface CreatedProjectThread extends AppProjectThread {
+  modelFallback?: AppProjectModelFallback;
 }
 
 export interface AppProjectMessageReport {

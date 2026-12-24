@@ -1,12 +1,11 @@
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { nextTick } from 'vue';
 
-import type { AppApprovalRequest, AppMessage, AppProjectThread, AppQuestionRequest } from '@moonshot-ai/app-core/api';
+import type { AppApprovalRequest, AppMessage, AppQuestionRequest, AppSession } from '@moonshot-ai/app-core/api';
 import type { ConversationTurn } from '@moonshot-ai/app-core/conversation';
 import { setConversationHooks, useConversations } from '../src/composables/useConversations';
 import { useSessionActivity } from '../src/composables/useSessionActivity';
 import { approvalsStore } from '../src/stores/approvals';
-import { projectsStore } from '../src/stores/projects';
 import { promptStore } from '../src/stores/prompt';
 import { sessionsStore } from '../src/stores/sessions';
 
@@ -77,13 +76,13 @@ describe('useSessionActivity', () => {
   });
 
   it("leaves the project chat idle while only its threads wait on the user", () => {
-    projectsStore().threadsBySession = { [SID]: [{ id: 't1' } as AppProjectThread] };
-    onTestFinished(() => { projectsStore().threadsBySession = {}; });
+    sessionsStore().setSessions([{ id: SID, projectId: 'p1' } as AppSession]);
+    onTestFinished(() => { sessionsStore().setSessions([]); });
     sessionsStore().setActiveSessionId(SID);
     const { activity } = useSessionActivity();
 
     approvalsStore().setSessionQuestions(SID, [{ questionId: 'q1', agentId: 't1' } as AppQuestionRequest]);
-    approvalsStore().setSessionApprovals(SID, [{ approvalId: 'a1', agentId: 't1' } as AppApprovalRequest]);
+    approvalsStore().setSessionApprovals(SID, [{ approvalId: 'a1', agentId: 'helper-of-t1' } as AppApprovalRequest]);
     expect(activity.value).toBe('idle');
 
     approvalsStore().setSessionQuestions(SID, [{ questionId: 'q2', agentId: 'main' } as AppQuestionRequest]);

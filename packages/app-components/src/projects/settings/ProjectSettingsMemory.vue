@@ -6,6 +6,7 @@ import type { AppProjectMemoryEntry } from '@moonshot-ai/app-core/api';
 import { useCoordinatorRequest } from '@moonshot-ai/app-client/composables';
 import { projectsStore } from '@moonshot-ai/app-client/stores';
 import ConfirmDialog from '../../dialogs/ConfirmDialog.vue';
+import { addToMemoryIndex, isMemoryIndexName, MEMORY_INDEX, memoryIndexOf, readNoteText } from '../memoryIndex';
 import DraftFoot from './DraftFoot.vue';
 import NoteRow from './NoteRow.vue';
 import SettingsSection from './SettingsSection.vue';
@@ -13,7 +14,6 @@ import { useProjectSettings } from './context';
 import { clearDraft, draftOf, setDraft, useDraftText } from './drafts';
 import { dayText } from './format';
 
-const INDEX = 'MEMORY.md';
 const MAX_LINES = 200;
 const MAX_KB = 25;
 
@@ -29,9 +29,10 @@ const deleting = ref(false);
 const removing = ref(false);
 
 const entries = computed(() => project.value?.memory ?? []);
-const index = computed(() => entries.value.find((entry) => entry.isIndex && entry.size > 0));
+const index = computed(() => memoryIndexOf(entries.value));
+const files = computed(() => entries.value.map((entry) => entry.file));
 const others = computed(() => entries.value.filter((entry) => !entry.isIndex));
-const openEntry = computed(() => entries.value.find((entry) => entry.file === open.value));
+const openEntry = computed(() => [index.value, ...others.value].find((entry) => entry.file === open.value));
 
 const newKey = `${projectId}:new-note`;
 const noteKey = (file: string): string => `${projectId}:note:${file}`;
@@ -41,9 +42,10 @@ function textOf(entry: AppProjectMemoryEntry): string {
 }
 
 async function read(file: string): Promise<string> {
-  const detail = await store.readMemory(projectId, file);
-  contents.value = { ...contents.value, [file]: { text: detail.content, updatedAt: detail.updatedAt } };
-  return detail.content;
+  const updatedAt = entries.value.find((entry) => entry.file === file)?.updatedAt ?? '';
+  const text = await readNoteText(projectId, file, files.value);
+  contents.value = { ...contents.value, [file]: { text, updatedAt } };
+  return text;
 }
 
 watch(
@@ -63,10 +65,14 @@ watch(
 );
 
 const note = useDraftText({
-  key: () => noteKey(open.value ?? ''),
+  target: () => open.value ?? '',
+  key: noteKey,
   current: () => (open.value === null ? '' : contents.value[open.value]?.text ?? ''),
-  refresh: () => read(open.value!),
-  save: (text) => store.writeMemory(projectId, open.value!, text),
+  refresh: read,
+  save: async (file, text) => {
+    const entry = await store.writeMemory(projectId, file, text);
+    contents.value = { ...contents.value, [file]: { text, updatedAt: entry.updatedAt } };
+  },
 });
 
 const newText = computed(() => draftOf(newKey)?.text ?? '');
@@ -94,7 +100,7 @@ const changed = computed(
 );
 
 function when(entry: AppProjectMemoryEntry): string {
-  return dayText(entry.updatedAt, locale.value, t);
+  return entry.size === 0 ? '' : dayText(entry.updatedAt, locale.value, t);
 }
 
 const noteHint = computed(() => {
@@ -116,7 +122,7 @@ async function focus(selector: string): Promise<void> {
 
 function openNote(file: string): void {
   open.value = file;
-  void read(file).catch((failure: unknown) => { error.value = failure; });
+  void read(file).catch((failure: unknown) => { if (open.value === file) error.value = failure; });
   void focus('textarea');
 }
 
@@ -136,12 +142,14 @@ function leave(): void {
 function fileName(): string {
   let name = newName.value.trim().replaceAll(/[\\/]+/g, '-').replaceAll(/\s+/g, '-').replace(/^\.+/, '');
   if (!/\.md$/i.test(name)) name += '.md';
+  if (isMemoryIndexName(name)) return MEMORY_INDEX;
   const base = name.slice(0, -3);
   const taken = new Set(entries.value.map((entry) => entry.file.toLowerCase()));
   for (let n = 2; taken.has(name.toLowerCase()); n += 1) name = `${base}-${n}.md`;
   return name;
 }
 
+const namesIndex = computed(() => fileName() === MEMORY_INDEX);
 const creatingNote = ref(false);
 const createFailure = ref<unknown>(null);
 
@@ -152,12 +160,22 @@ async function create(): Promise<void> {
   creatingNote.value = true;
   createFailure.value = null;
   try {
-    await store.writeMemory(projectId, name, text);
-    contents.value = { ...contents.value, [name]: { text, updatedAt: '' } };
-    clearDraft(newKey);
-    newName.value = '';
-    creating.value = false;
-    open.value = name;
+    if (name === MEMORY_INDEX) {
+      const outcome = await addToMemoryIndex(projectId, text, files.value);
+      if (outcome === 'unsaved') await read(name);
+      else contents.value = { ...contents.value, [name]: { text, updatedAt: '' } };
+    } else {
+      await store.writeMemory(projectId, name, text);
+      contents.value = { ...contents.value, [name]: { text, updatedAt: '' } };
+    }
+    if (newText.value === text) {
+      clearDraft(newKey);
+      newName.value = '';
+    }
+    if (creating.value) {
+      creating.value = false;
+      open.value = name;
+    }
   } catch (failure) {
     createFailure.value = failure;
   } finally {
@@ -173,7 +191,7 @@ async function remove(): Promise<void> {
     await store.deleteMemory(projectId, file);
     clearDraft(noteKey(file));
     deleting.value = false;
-    leave();
+    if (open.value === file) leave();
   } catch (failure) {
     deleting.value = false;
     error.value = failure;
@@ -196,7 +214,7 @@ async function send(): Promise<void> {
   askedAt.value = Object.fromEntries(entries.value.map((entry) => [entry.file, entry.updatedAt]));
   try {
     await askCoordinator(t('projectSettings.memory.askPrompt', { text }));
-    ask.value = '';
+    if (ask.value.trim() === text) ask.value = '';
   } catch (failure) {
     asking.value = false;
     askStatus.value = t('projectSettings.memory.askFailed', {
@@ -281,7 +299,7 @@ defineExpose({
         @update:model-value="setDraft(newKey, $event, '')"
       />
       <DraftFoot
-        :dirty="newName.trim() !== '' && newText.trim() !== ''"
+        :dirty="newName.trim() !== '' && (newText.trim() !== '' || namesIndex)"
         :saving="creatingNote"
         :failure="createFailure"
         @save="create"
@@ -289,11 +307,9 @@ defineExpose({
     </SettingsSection>
 
     <template v-else>
-      <SettingsSection :title="t('projectSettings.memory.readByAll')" :note="index ? tooLong(INDEX, textOf(index)) : ''">
+      <SettingsSection :title="t('projectSettings.memory.readByAll')" :note="index.size === 0 ? t('projectSettings.memory.empty') : tooLong(MEMORY_INDEX, textOf(index))">
         <div class="ps-group">
-          <div v-if="index === undefined" class="ps-none">{{ t('projectSettings.memory.empty') }}</div>
           <NoteRow
-            v-if="index"
             :file="index.file"
             :first-line="firstLine(textOf(index))"
             :when="when(index)"

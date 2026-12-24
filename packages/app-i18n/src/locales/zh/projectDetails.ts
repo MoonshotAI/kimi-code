@@ -68,6 +68,7 @@ export default {
     today: '今天',
     file: '文件',
     missingPath: '{path} 不存在。',
+    tooLarge: '“{name}”超过了 {limit}。请在 + 菜单中选择“文件”，按路径添加，这样没有大小限制。',
     accessTitle: '允许这个项目读取吗？',
     accessBody: '{path} 在项目文件夹之外。允许后，协调者和所有线程都可以读取它。',
     accessBodyMany: '这些内容在项目文件夹之外。允许后，协调者和所有线程都可以读取它们。',
@@ -104,6 +105,18 @@ export default {
     cancel: '取消',
     save: '保存',
     iconAndColour: '图标和颜色',
+  },
+  discard: {
+    title: '放弃修改？',
+    message: '你在这里输入的内容还没有保存。',
+    confirm: '放弃',
+    keep: '继续编辑',
+  },
+  conflict: {
+    title: '在你编辑时，这里被修改了。现在的内容是：',
+    empty: '没有内容',
+    useTheirs: '使用这个版本',
+    keepMine: '保留我的',
   },
   roleColors: {
     blue: '蓝色',
@@ -142,6 +155,7 @@ export default {
     server: '服务器',
   },
   memory: {
+    emptyNote: '空',
     title: '记忆',
     add: '添加笔记',
     empty: '还没有内容。线程会把学到的东西记在这里。',

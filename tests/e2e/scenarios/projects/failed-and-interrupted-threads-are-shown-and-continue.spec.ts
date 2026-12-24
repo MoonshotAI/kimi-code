@@ -27,6 +27,7 @@ scenario(
       { title: 'Read the logs', status: 'failed' },
     ]);
 
+    await product.expectReply('Noted.');
     await product.restart();
     await product.openProject('Atlas Reader');
     await product.expectThreads([
@@ -39,5 +40,6 @@ scenario(
       { title: 'Compare the drafts', status: 'idle' },
       { title: 'Read the logs', status: 'failed' },
     ]);
+    await product.waitIdle();
   },
 );

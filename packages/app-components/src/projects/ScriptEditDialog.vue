@@ -64,6 +64,7 @@ async function save(): Promise<void> {
       v-model="text"
       class="script"
       spellcheck="false"
+      :readonly="saving"
       :resize="false"
       :aria-label="t('projectWorktrees.scripts.text')"
     />

@@ -14,6 +14,7 @@ import {
 import type { KimiWebApi } from '@moonshot-ai/app-core/api';
 import NewProjectDialog from '../src/projects/NewProjectDialog.vue';
 import ProjectDetailsPane from '../src/projects/ProjectDetailsPane.vue';
+import { clearProjectDrafts } from '../src/projects/settings/drafts';
 
 const cleanups: Array<() => void> = [];
 
@@ -56,6 +57,7 @@ beforeEach(() => {
 
 afterEach(() => {
   while (cleanups.length > 0) cleanups.pop()!();
+  clearProjectDrafts(PROJECT_FIXTURE_ID);
   projectsStore().resetProjects();
   resetClientApi();
   resetProjectPanes();
@@ -138,6 +140,74 @@ describe('project details', () => {
     expect(host.querySelector('textarea')!.value).toBe('New text');
   });
 
+  it('shows both versions of instructions that were changed elsewhere, and saves the chosen one', async () => {
+    const { host } = await details();
+    const stored = async () => (await api.getProject(PROJECT_FIXTURE_ID)).instructions;
+    button(host, 'Edit').click();
+    await nextTick();
+    type(host.querySelector('textarea')!, 'mine');
+    await api.updateProjectInstructions(PROJECT_FIXTURE_ID, 'theirs');
+    button(host, 'Save').click();
+    await vi.waitFor(() => expect(host.querySelector('.conflict-text')?.textContent?.trim()).toBe('theirs'));
+    expect(host.querySelector('textarea')!.value).toBe('mine');
+    expect(button(host, 'Save').disabled).toBe(true);
+    button(host, 'Keep mine').click();
+    await nextTick();
+
+    await api.updateProjectInstructions(PROJECT_FIXTURE_ID, 'theirs again');
+    button(host, 'Save').click();
+    await vi.waitFor(() => expect(host.querySelector('.conflict-text')?.textContent?.trim()).toBe('theirs again'));
+    expect(await stored()).toBe('theirs again');
+    button(host, 'Keep mine').click();
+    await nextTick();
+    button(host, 'Save').click();
+    await vi.waitFor(async () => expect(await stored()).toBe('mine'));
+  });
+
+  it('opens unsaved instructions again when the pane comes back, and forgets them on Cancel', async () => {
+    let { host } = await details();
+    button(host, 'Edit').click();
+    await nextTick();
+    type(host.querySelector('textarea')!, 'half a page');
+    await nextTick();
+    cleanups.pop()!();
+    ({ host } = await details());
+    expect(host.querySelector('textarea')?.value).toBe('half a page');
+    button(host, 'Cancel').click();
+    await vi.waitFor(() => expect(host.querySelector('textarea')).toBeNull());
+    cleanups.pop()!();
+    ({ host } = await details());
+    expect(host.querySelector('textarea')).toBeNull();
+  });
+
+  it('takes the other version of a note when that is chosen', async () => {
+    const { host } = await details();
+    rowOf(host, 'ci-quirks.md').querySelector<HTMLElement>('.dt-main')!.click();
+    await vi.waitFor(() => expect(dialog()?.querySelector('textarea')?.value).toBeTruthy());
+    type(dialog()!.querySelector('textarea')!, 'mine');
+    await api.putProjectMemory(PROJECT_FIXTURE_ID, 'ci-quirks.md', 'theirs');
+    await nextTick();
+    button(dialog()!, 'Save').click();
+    await vi.waitFor(() => button(dialog()!, 'Use this version').click());
+    await nextTick();
+    expect(dialog()!.querySelector('textarea')!.value).toBe('theirs');
+    expect(dialog()!.querySelector('.conflict')).toBeNull();
+    expect(button(dialog()!, 'Save').disabled).toBe(true);
+  });
+
+  it('does not write a new note over one that appeared meanwhile', async () => {
+    const { host } = await details();
+    button(host, 'Add a note').click();
+    await vi.waitFor(() => expect(dialog()?.querySelector('.note-name')).toBeTruthy());
+    type(dialog()!.querySelector<HTMLInputElement>('.note-name')!, 'releases');
+    type(dialog()!.querySelector('textarea')!, 'mine');
+    await api.putProjectMemory(PROJECT_FIXTURE_ID, 'releases.md', 'theirs');
+    await nextTick();
+    button(dialog()!, 'Save').click();
+    await vi.waitFor(() => expect(dialog()!.textContent).toContain('There is already a note with this name.'));
+    expect((await api.getProjectMemory(PROJECT_FIXTURE_ID, 'releases.md')).content).toBe('theirs');
+  });
+
   it('asks for a role in words, or for a change to one', async () => {
     const asked: unknown[] = [];
     const { host } = await details('en', { onRequestRolePrompt: (request: unknown) => asked.push(request) });
@@ -210,6 +280,45 @@ describe('project details', () => {
     await nextTick();
     button(dialog()!, 'Save').click();
     await vi.waitFor(() => rowOf(host, 'releases.md'));
+  });
+
+  it.each([
+    ['empty', () => api.putProjectMemory(PROJECT_FIXTURE_ID, 'MEMORY.md', '')],
+    ['missing', () => api.deleteProjectMemory(PROJECT_FIXTURE_ID, 'MEMORY.md')],
+  ])('opens and writes MEMORY.md while it is %s', async (_name, prepare) => {
+    await prepare();
+    const { host } = await details();
+    expect(rowOf(host, 'MEMORY.md').textContent).toContain('Empty');
+    rowOf(host, 'MEMORY.md').querySelector<HTMLElement>('.dt-main')!.click();
+    await vi.waitFor(() => expect(dialog()?.querySelector('textarea')).toBeTruthy());
+    type(dialog()!.querySelector('textarea')!, '# Atlas');
+    await nextTick();
+    button(dialog()!, 'Save').click();
+    await vi.waitFor(() => expect(dialog()).toBeNull());
+    expect((await api.getProjectMemory(PROJECT_FIXTURE_ID, 'MEMORY.md')).content).toBe('# Atlas');
+  });
+
+  it('writes a new note named MEMORY.md into the empty index, and only adds to one that has content', async () => {
+    await api.putProjectMemory(PROJECT_FIXTURE_ID, 'MEMORY.md', '');
+    const { host } = await details();
+    const add = async (text: string): Promise<void> => {
+      button(host, 'Add a note').click();
+      await vi.waitFor(() => expect(dialog()?.querySelector('.note-name')).toBeTruthy());
+      type(dialog()!.querySelector<HTMLInputElement>('.note-name')!, 'memory');
+      type(dialog()!.querySelector('textarea')!, text);
+      await nextTick();
+      button(dialog()!, 'Save').click();
+    };
+    await add('First fact');
+    await vi.waitFor(() => expect(dialog()).toBeNull());
+    expect((await api.getProjectMemory(PROJECT_FIXTURE_ID, 'MEMORY.md')).content).toBe('First fact');
+    await add('Second fact');
+    await vi.waitFor(() => expect(dialog()?.querySelector('.note-name')).toBeNull());
+    await vi.waitFor(() => expect(dialog()?.querySelector('textarea')?.value).toBe('First fact\n\nSecond fact'));
+    expect((await api.getProjectMemory(PROJECT_FIXTURE_ID, 'MEMORY.md')).content).toBe('First fact');
+    button(dialog()!, 'Save').click();
+    await vi.waitFor(() => expect(dialog()).toBeNull());
+    expect((await api.getProject(PROJECT_FIXTURE_ID)).memory.filter((entry) => /^memory/i.test(entry.file)).length).toBe(1);
   });
 
   it('says that the project did not load, and tries again', async () => {

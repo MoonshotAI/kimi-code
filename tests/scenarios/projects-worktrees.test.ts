@@ -535,6 +535,8 @@ describe('Project worktrees', () => {
     const project = await setUp(kap, model);
     const thread = await project.run('Unmoved', { worktree: true }, say('Done.'));
     const { path } = workspaceOf(thread);
+    await until('the coordinator to hear that the thread is done', () =>
+      model.requests('main').some((request) => request.texts('user').join('\n').includes('Unmoved')));
     await kap.waitIdle(project.sessionId);
     const target = join(await realpath(kap.home.root), 'moved-workspace');
     gitOutput(project.root, 'worktree', 'add', '-q', '-b', 'moved', target);

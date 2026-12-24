@@ -112,7 +112,13 @@ async function loadFolder(): Promise<void> {
   }
 }
 watch(
-  () => [props.mode, props.folder?.fileId, props.folder?.path, props.projectId, rootFile.value?.path],
+  [
+    () => props.mode,
+    () => props.folder?.fileId,
+    () => props.folder?.path,
+    () => props.projectId,
+    () => rootFile.value?.path,
+  ],
   () => {
     query.value = '';
     void loadFolder();

@@ -24,67 +24,74 @@ export function clearProjectDrafts(projectId: string): void {
   for (const key of drafts.keys()) if (key.startsWith(`${projectId}:`)) drafts.delete(key);
 }
 
-export function useDraftText(options: {
-  key: () => string;
+export function useDraftText<Target>(options: {
+  target: () => Target;
+  key: (target: Target) => string;
   current: () => string;
-  refresh: () => Promise<string>;
-  save: (text: string) => Promise<unknown>;
+  refresh: (target: Target) => Promise<string>;
+  save: (target: Target, text: string) => Promise<unknown>;
 }) {
-  const saving = ref(false);
+  const openKey = (): string => options.key(options.target());
+  const savingKeys = reactive(new Set<string>());
   const saved = ref(false);
   const failure = ref<unknown>(null);
   const seen = ref<string>();
   const found = ref<string>();
 
-  const draft = computed(() => draftOf(options.key()));
+  const draft = computed(() => draftOf(openKey()));
+  const saving = computed(() => savingKeys.has(openKey()));
   const current = computed(() => found.value ?? options.current());
   const text = computed(() => draft.value?.text ?? current.value);
   const dirty = computed(() => draft.value !== undefined && draft.value.text !== current.value);
   const conflict = computed(() => dirty.value && draft.value!.base !== current.value);
 
-  watch(options.current, () => { found.value = undefined; });
-  watch(conflict, (now) => { if (now) seen.value = current.value; }, { immediate: true });
-  watch(options.key, () => {
+  watch(openKey, () => {
     saved.value = false;
     failure.value = null;
     seen.value = undefined;
     found.value = undefined;
-  });
+  }, { flush: 'sync' });
+  watch(options.current, () => { found.value = undefined; });
+  watch(conflict, (now) => { if (now) seen.value = current.value; }, { immediate: true });
 
   function input(value: string): void {
-    setDraft(options.key(), value, draft.value?.base ?? current.value);
+    setDraft(openKey(), value, draft.value?.base ?? current.value);
     saved.value = false;
     failure.value = null;
   }
 
   async function save(): Promise<boolean> {
-    const pending = draft.value;
-    if (pending === undefined || saving.value) return false;
-    const key = options.key();
+    const target = options.target();
+    const key = options.key(target);
+    const pending = draftOf(key);
+    if (pending === undefined || savingKeys.has(key)) return false;
     const known = seen.value;
-    saving.value = true;
+    const isOpen = (): boolean => openKey() === key;
+    savingKeys.add(key);
     failure.value = null;
     try {
-      const now = await options.refresh();
+      const now = await options.refresh(target);
       if (now !== pending.base && known !== now) {
-        found.value = now;
-        seen.value = now;
+        if (isOpen()) {
+          found.value = now;
+          seen.value = now;
+        }
         return false;
       }
-      await options.save(pending.text);
+      await options.save(target, pending.text);
       const after = draftOf(key);
       if (after === undefined || after.text === pending.text) clearDraft(key);
       else setDraft(key, after.text, pending.text);
-      if (options.key() === key) {
+      if (isOpen()) {
         found.value = pending.text;
         saved.value = draftOf(key) === undefined;
       }
       return true;
     } catch (error) {
-      failure.value = error;
+      if (isOpen()) failure.value = error;
       return false;
     } finally {
-      saving.value = false;
+      savingKeys.delete(key);
     }
   }
 

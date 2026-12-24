@@ -326,6 +326,112 @@ describe('memory', () => {
     expect(document.querySelector('[data-note="ci-quirks.md"]')).toBeNull();
   });
 
+  it('does not show one note’s change or failure on another note that was opened meanwhile', async () => {
+    let refuse!: () => void;
+    spy('putProjectMemory', () => new Promise((_resolve, reject) => { refuse = () => reject(new Error('disk full')); }));
+    start();
+    await open({ tab: 'memory' });
+    field('[data-note="ci-quirks.md"]').click();
+    await settle(12);
+    type(field('textarea'), 'Mine');
+    await settle();
+    screen.getByRole('button', { name: msg('projectSettings.save') }).click();
+    await settle(12);
+    field('.back').click();
+    await settle();
+    field('[data-note="deploy-notes.md"]').click();
+    await settle(12);
+    const other = field<HTMLTextAreaElement>('textarea').value;
+    type(field('textarea'), 'Other edit');
+    await settle();
+    expect((screen.getByRole('button', { name: msg('projectSettings.save') }) as HTMLButtonElement).disabled).toBe(false);
+    refuse();
+    await settle(12);
+    expect(document.body.textContent).not.toContain('disk full');
+    expect(other).toContain('Deploy the workers');
+    field('.back').click();
+    await settle();
+    expect(textOf(field('[data-note="ci-quirks.md"]'))).toContain(msg('projectSettings.notSaved'));
+  });
+
+  it('stays where the user went when a new note finishes saving, and keeps what they typed since', async () => {
+    const write = fake.api.putProjectMemory!;
+    let release!: () => void;
+    spy('putProjectMemory', async (...args: Parameters<typeof write>) => {
+      await new Promise<void>((resolve) => { release = resolve; });
+      return write(...args);
+    });
+    start();
+    await open({ tab: 'memory' });
+    field('[data-action="add"]').click();
+    await settle();
+    type(field('.field input'), 'steps');
+    type(field('textarea'), 'One');
+    await settle();
+    screen.getByRole('button', { name: msg('projectSettings.save') }).click();
+    await settle();
+    field('.back').click();
+    await settle();
+    field('[data-note="ci-quirks.md"]').click();
+    await settle(12);
+    release();
+    await settle(12);
+    expect(screen.getByRole('heading', { name: 'ci-quirks.md' })).toBeDefined();
+    expect(atlas().memoryContent['steps.md']).toBe('One');
+  });
+
+  const emptyIndex = (missing: boolean): void => {
+    atlas().memoryContent['MEMORY.md'] = '';
+    atlas().detail.memory = missing
+      ? atlas().detail.memory.filter((entry) => !entry.isIndex)
+      : atlas().detail.memory.map((entry) => (entry.isIndex ? { ...entry, size: 0 } : entry));
+  };
+
+  it.each([['empty', false], ['missing', true]] as const)('opens and writes MEMORY.md while it is %s', async (_name, missing) => {
+    emptyIndex(missing);
+    const save = spy('putProjectMemory');
+    start();
+    await open({ tab: 'memory' });
+    expect(textOf(field('[data-note="MEMORY.md"]'))).toContain(msg('projectSettings.memory.emptyNote'));
+    field('[data-note="MEMORY.md"]').click();
+    await settle(12);
+    type(field('textarea'), '# Atlas');
+    await settle();
+    screen.getByRole('button', { name: msg('projectSettings.save') }).click();
+    await settle(12);
+    expect(save.mock.calls).toEqual([['atlas', 'MEMORY.md', '# Atlas']]);
+  });
+
+  async function addNoteNamed(name: string, text: string): Promise<void> {
+    await open({ tab: 'memory' });
+    field('[data-action="add"]').click();
+    await settle();
+    type(field('.field input'), name);
+    type(field('textarea'), text);
+    await settle();
+    screen.getByRole('button', { name: msg('projectSettings.save') }).click();
+    await settle(16);
+  }
+
+  it.each(['MEMORY.md', 'memory'])('writes a new note named %s into the empty index', async (name) => {
+    emptyIndex(false);
+    const save = spy('putProjectMemory');
+    start();
+    await addNoteNamed(name, 'First fact');
+    expect(save.mock.calls).toEqual([['atlas', 'MEMORY.md', 'First fact']]);
+    expect(screen.getByRole('heading', { name: 'MEMORY.md' })).toBeDefined();
+  });
+
+  it('adds the text to an index that has content, unsaved, instead of replacing it or making a second one', async () => {
+    const save = spy('putProjectMemory');
+    const before = atlas().memoryContent['MEMORY.md']!;
+    start();
+    await addNoteNamed('MEMORY.md', 'One more fact');
+    expect(save).not.toHaveBeenCalled();
+    expect(field<HTMLTextAreaElement>('textarea').value).toBe(`${before.trimEnd()}\n\nOne more fact`);
+    expect(screen.queryByText(msg('projectSettings.notSaved'))).not.toBeNull();
+  });
+
   it('gives a new note a free file name', async () => {
     const save = spy('putProjectMemory');
     start();
@@ -396,7 +502,9 @@ describe('deleting the project', () => {
     render(DeleteProjectDialog, { projectId: 'atlas', onDeleted: deleted });
     await settle(12);
     const losses = [...document.querySelectorAll('[data-loss]')].map((item) => item.getAttribute('data-loss'));
-    expect(losses).toEqual(['instructions', 'roles', 'outputs', 'uploads', 'scripts']);
+    expect(losses).toEqual(['instructions', 'memory', 'roles', 'outputs', 'uploads', 'scripts']);
+    expect(textOf(field('[data-loss="outputs"]'))).toContain(`${atlas().detail.outputs.length} files the threads made`);
+    expect(textOf(field('[data-loss="memory"]'))).toContain('Memory, 3 notes');
     expect(textOf(field('[data-loss="outputs"]'))).toContain(atlas().detail.outputs[0]!.name);
     expect(screen.queryByText(msg('projectSettings.danger.chat'))).not.toBeNull();
     expect(remove).not.toHaveBeenCalled();
@@ -404,6 +512,19 @@ describe('deleting the project', () => {
     await settle(12);
     expect(remove).toHaveBeenCalledWith('atlas');
     expect(deleted).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['no files made', { outputs: [] }, ['instructions', 'memory', 'roles', 'uploads', 'scripts']],
+    ['an empty MEMORY.md only', { memory: [{ file: 'MEMORY.md', isIndex: true, size: 0, updatedAt: '2026-12-24T00:00:00.000Z' }] }, ['instructions', 'roles', 'outputs', 'uploads', 'scripts']],
+    ['nothing at all', { instructions: ' ', memory: [], roles: [], outputs: [], files: [] }, ['settings']],
+  ])('lists only what exists: %s', async (_name, patch, expected) => {
+    Object.assign(atlas().detail, patch);
+    if (expected.length === 1) atlas().scripts = [];
+    start();
+    render(DeleteProjectDialog, { projectId: 'atlas' });
+    await settle(12);
+    expect([...document.querySelectorAll('[data-loss]')].map((item) => item.getAttribute('data-loss'))).toEqual(expected);
   });
 
   it('cannot be confirmed when it is not known what would be lost', async () => {

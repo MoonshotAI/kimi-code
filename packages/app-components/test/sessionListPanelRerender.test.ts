@@ -18,6 +18,7 @@ const fakes = vi.hoisted(() => ({
     unreadBySession: Record<string, boolean>;
   },
   sessions: null as unknown as { activeSessionId: string | null },
+  projects: { listLoaded: true, sidebarProjects: [] as unknown[], loadProjects: async () => [] },
   workspaceViews: null as unknown as {
     activeWorkspaceId: string | null;
   },
@@ -41,7 +42,7 @@ vi.mock('@moonshot-ai/app-client/stores', () => ({
   workspacesStore: () => fakes.workspaces,
   hostsStore: () => ({ displayState: () => 'local', unavailable: () => false, blocked: () => false }),
   cliSessionImportStore: () => fakes.cliImport,
-  projectsStore: () => ({ sidebarProjects: [], loadProjects: async () => [] }),
+  projectsStore: () => fakes.projects,
 }));
 
 vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
@@ -232,7 +233,7 @@ describe('SessionListPanel re-render scope', () => {
     await vi.waitFor(() => expect(host.querySelector('.workspace-menu')).not.toBeNull());
 
     const editItem = [...host.querySelectorAll<HTMLButtonElement>('.workspace-menu [role="menuitem"]')].find(
-      (item) => item.textContent?.includes('Edit project'),
+      (item) => item.textContent?.includes('Edit folder'),
     );
     expect(editItem !== undefined).toBe(expected);
   });
@@ -628,8 +629,8 @@ describe('SessionListPanel re-render scope', () => {
     expect(sectionHeading.querySelector('.ui-tip')).toBeNull();
     const sectionActionButtons = [...host.querySelectorAll<HTMLButtonElement>('.side-section-actions button')];
     expect(sectionActionButtons.map((btn) => btn.getAttribute('aria-label'))).toEqual([
-      'Collapse all projects',
-      'New Project',
+      'Collapse all folders',
+      'Add folder',
       'List options',
     ]);
     expect(sectionActionButtons.at(-1)?.classList.contains('side-section-view')).toBe(true);
@@ -682,7 +683,7 @@ describe('SessionListPanel re-render scope', () => {
     await vi.waitFor(() => expect(openPinnedMenu()).not.toBeNull());
     const menuItems = [...openPinnedMenu()!.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')];
     const initialCompactItem = menuItems.find((item) => item.textContent?.includes('Compact'));
-    const showProjectItem = menuItems.find((item) => item.textContent?.includes('Show project'));
+    const showProjectItem = menuItems.find((item) => item.textContent?.includes('Show folder'));
     expect(initialCompactItem?.getAttribute('aria-checked')).toBe('true');
     expect(showProjectItem?.getAttribute('aria-checked')).toBe('false');
     showProjectItem!.click();
@@ -718,7 +719,7 @@ describe('SessionListPanel re-render scope', () => {
     expect(pinnedRoot.querySelector('.pinned-options')?.classList.contains('open')).toBe(false);
     const reopenedItems = [...openPinnedMenu()!.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')];
     const compactItem = reopenedItems.find((item) => item.textContent?.includes('Compact'));
-    const checkedProjectItem = reopenedItems.find((item) => item.textContent?.includes('Show project'));
+    const checkedProjectItem = reopenedItems.find((item) => item.textContent?.includes('Show folder'));
     expect(compactItem?.getAttribute('aria-checked')).toBe('false');
     expect(checkedProjectItem?.getAttribute('aria-checked')).toBe('true');
     compactItem!.click();
@@ -837,7 +838,21 @@ describe('SessionListPanel re-render scope', () => {
 });
 
 describe('review: chats of a project other than its current one', () => {
-  it.fails('can still be reached from the sidebar', async () => {
+  it('sit under their project, whose own row opens the current one', async () => {
+    app?.unmount();
+    fakes.projects.sidebarProjects = [{ id: 'atlas', name: 'Atlas', waiting: 0, archived: false, coordinatorSessionId: 's-0-98' }, { id: 'old', name: 'Old', waiting: 0, archived: true }];
+    onTestFinished(() => { fakes.projects.sidebarProjects = []; });
+    fakes.views.projectSessions = [{ ...session(0, 98), projectId: 'atlas' }, { ...session(0, 99), projectId: 'atlas' }, { ...session(0, 97), projectId: 'old' }];
+    app = createApp({ render: () => h(SessionListPanel as never, { statusTab: 'open' }) });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.mount(host);
+    await nextTick();
+    const ids = [...host.querySelectorAll<HTMLElement>('.project-list [data-session-id]')].map((row) => row.dataset.sessionId);
+    expect(ids).toEqual(['s-0-98', 's-0-99']);
+    expect(rowOf('s-0-97')).toBeNull();
+  });
+
+  it('can still be reached from the sidebar', async () => {
     fakes.views.projectSessions = [{ ...session(0, 99), projectId: 'atlas' }];
     await nextTick();
     expect(rowOf('s-0-99')).not.toBeNull();

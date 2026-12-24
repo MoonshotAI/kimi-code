@@ -1,4 +1,5 @@
 import { onScopeDispose } from 'vue';
+import type { AppProjectOutput } from '@moonshot-ai/app-core/api';
 import type { FilePreviewRequest } from '@moonshot-ai/app-core/client';
 import { projectsStore } from '@moonshot-ai/app-client/stores';
 import { isWindowsPath } from '@moonshot-ai/app-core/lib';
@@ -20,16 +21,16 @@ export function useProjectFilePreview(options: {
   const urls: string[] = [];
   onScopeDispose(() => { for (const url of urls) URL.revokeObjectURL(url); });
 
-  async function previewOutput(projectId: string, output: { id: string; name: string; path: string; mimeType?: string }): Promise<void> {
-    const blob = await projectsStore().downloadFile(projectId, output.id);
-    const mime = output.mimeType || blob.type || '';
-    if (mime.startsWith('image/') || mime.startsWith('video/')) {
-      const url = URL.createObjectURL(blob);
-      urls.push(url);
-      options.openMedia({ media: { kind: mime.startsWith('video/') ? 'video' : 'image', url, name: output.name } });
-      return;
-    }
-    options.openFile({ path: output.path || output.name, content: await blob.text() });
+  async function previewMedia(projectId: string, output: AppProjectOutput, kind: 'image' | 'video'): Promise<void> {
+    const url = URL.createObjectURL(await projectsStore().downloadFile(projectId, output.id));
+    urls.push(url);
+    options.openMedia({ media: { kind, url, name: output.name } });
+  }
+
+  function previewOutput(projectId: string, outputsDir: string, output: AppProjectOutput): void {
+    const kind = /^(image|video)\//.exec(output.mimeType ?? '')?.[1] as 'image' | 'video' | undefined;
+    if (kind !== undefined) void previewMedia(projectId, output, kind).catch(options.notifyError);
+    else options.openFile({ path: projectEntryPath(outputsDir, output.id.replace(/^output:/, '')) });
   }
 
   return ({ fileId, path }) => {
@@ -39,7 +40,7 @@ export function useProjectFilePreview(options: {
     const file = project.files.find((item) => item.id === fileId);
     if (file === undefined) {
       const output = project.outputs.find((item) => item.id === fileId);
-      if (output !== undefined) void previewOutput(id, output).catch(options.notifyError);
+      if (output !== undefined) previewOutput(id, project.paths.outputsDir, output);
       return;
     }
     if (file.kind === 'link') {

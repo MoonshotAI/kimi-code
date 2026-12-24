@@ -30,8 +30,8 @@ afterEach(() => scope.stop());
 const thread = (id: string, extra: Partial<AppProjectThread> = {}) => ({ id, title: id, status: 'working', ...extra }) as AppProjectThread;
 const coordinator = { id: 's1', projectId: 'p1' } as AppSession;
 
-function setup(options: { session?: AppSession; threads?: AppProjectThread[]; width?: number; tab?: string | null; visible?: boolean } = {}) {
-  const state = ref<PaneState>({ view: 'threads' });
+function setup(options: { session?: AppSession; threads?: AppProjectThread[]; width?: number; mobile?: boolean; expanded?: string; tab?: string | null; visible?: boolean } = {}) {
+  const state = ref<PaneState>({ view: 'threads', ...(options.expanded ? { expandedThreadId: options.expanded } : {}) });
   const patch = (next: Partial<PaneState>) => { state.value = { ...state.value, ...next }; };
   fakes.pane = {
     state,
@@ -64,10 +64,10 @@ function setup(options: { session?: AppSession; threads?: AppProjectThread[]; wi
   const chat = { appendToComposer: vi.fn(), revealMessage: vi.fn() };
   const details = { focusSection: vi.fn(), editRole: vi.fn() };
   const activeSession = shallowRef<AppSession | undefined>(options.session ?? coordinator);
-  const calls = { selectSession: vi.fn(), leaveSession: vi.fn(), notifyError: vi.fn() };
+  const calls = { selectSession: vi.fn(), leaveSession: vi.fn(), notifyError: vi.fn(), notifyWarning: vi.fn(), modelName: (id: string) => id };
   scope = effectScope();
   const shell = scope.run(() => useProjectShell({
-    activeSession, panel: panel as never, areaWidth: ref(options.width ?? 1171), mobile: ref(false),
+    activeSession, panel: panel as never, areaWidth: ref(options.width ?? 1171), mobile: ref(options.mobile ?? false),
     chat: () => chat, details: () => details, locale: ref('en'),
     t: (key, params) => (params ? `${key} ${JSON.stringify(params)}` : key), ...calls,
   }))!;
@@ -133,6 +133,12 @@ describe('threads', () => {
     expect(shell.expandedThreadId.value).toBeUndefined();
     expect(state.value.threadId).toBe('t1');
     expect(chat.revealMessage).toHaveBeenCalledWith('report:t1:2');
+  });
+
+  it('never take the place of the chat on a phone, also when one was expanded on a wide screen', () => {
+    const { shell, state } = setup({ threads: [thread('t1')], mobile: true, expanded: 't1' });
+    expect(shell.expandedThreadId.value).toBeUndefined();
+    expect(state.value).toMatchObject({ threadId: 't1', expandedThreadId: undefined });
   });
 
   it('that no longer exist give the chat its place back', async () => {
