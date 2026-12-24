@@ -1,4 +1,4 @@
-import type { TuiDomScreen } from '@moonshot-ai/pi-tui';
+import { TuiDomScreen, type TUI } from '@moonshot-ai/pi-tui';
 
 import { showToast } from '#/tui/components/chrome/toast';
 import { copyTextToClipboard } from '#/utils/clipboard/clipboard-text';
@@ -21,4 +21,8 @@ export async function copySelectionWithToast(host: TuiDomScreen, text: string): 
   if (result === true) showToast(host, 'Copied!');
   else showToast(host, result, COPY_FAILED_TOAST_MS);
   return result;
+}
+
+export function copyWithToast(ui: TUI, text: string): void {
+  if (ui instanceof TuiDomScreen) void copySelectionWithToast(ui, text);
 }

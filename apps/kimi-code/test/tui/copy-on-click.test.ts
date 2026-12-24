@@ -1,0 +1,538 @@
+import {
+  resetCapabilitiesCache,
+  setCapabilities,
+  Text,
+  TuiAltScreen,
+  TuiDomScreen,
+  type Terminal,
+} from '@moonshot-ai/pi-tui';
+import {
+  Box,
+  DOM_ELEMENT,
+  renderElementToAnsiLines,
+  TextBlock,
+  themeColor,
+  withAlpha,
+  type DomComponent,
+} from '@moonshot-ai/pi-tui/dom';
+import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
+import chalk from 'chalk';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { KimiTUI, type KimiTUIStartupInput, type TUIState } from '#/tui/kimi-tui';
+import { currentTheme } from '#/tui/theme';
+import { mountFooter } from '#/tui/tui-state';
+import { copyTextToClipboard } from '#/utils/clipboard/clipboard-text';
+import { openUrl } from '#/utils/open-url';
+
+vi.mock('#/utils/clipboard/clipboard-text', () => ({
+  copyTextToClipboard: vi.fn(async () => 'native' as const),
+}));
+vi.mock('#/utils/open-url', () => ({ openUrl: vi.fn() }));
+
+const WIDTH = 120;
+const HEIGHT = 24;
+const HOME = '/home/tester';
+const WORK_DIR = `${HOME}/src/acme/kimi-code/apps/cli`;
+const SHOWN_DIR = '…/kimi-code/apps/cli';
+const BRANCH = 'feat/copy-on-click';
+const BADGE = `${BRANCH} [+5 -1 ↑2]`;
+const PULL_REQUEST = { number: 42, url: 'https://github.com/acme/kimi-code/pull/42', state: 'open' } as const;
+const WORKTREE = { root: `${HOME}/.kimi-code/worktrees/kimi-code/fix-footer`, name: 'fix-footer', repoRoot: `${HOME}/src/acme/kimi-code` };
+const ERROR_MESSAGE = [
+  'Rate limit reached for requests per minute on this organization.',
+  `Request id: req_${'7'.repeat(24)}; retry after the window resets, or lower the request rate to stay inside the plan limits.`,
+].join('\n');
+const UNLIT = '0:-1';
+
+interface Driver {
+  readonly state: TUIState;
+  readonly sessionEventHandler: {
+    handleEvent(event: Record<string, unknown>, sendQueued: () => void): void;
+    clearStepRetryAttemptTimer(): void;
+  };
+  beginSessionRequest(): void;
+}
+
+interface Screen {
+  readonly driver: Driver;
+  readonly vt: VirtualTerminal;
+}
+
+type Cell = readonly [x: number, y: number];
+
+interface ShowOptions {
+  readonly workDir?: string;
+  readonly worktree?: KimiTUIStartupInput['worktree'];
+  readonly branch?: string;
+}
+
+interface Looks {
+  readonly hovered: string;
+  readonly pressed: string;
+}
+
+class Swatches implements DomComponent {
+  private readonly box = new Box();
+
+  constructor() {
+    for (const [label, alpha] of [
+      ['hovered swatch', 0.08],
+      ['pressed swatch', 0.14],
+    ] as const) {
+      const block = new TextBlock(label);
+      block.style.backgroundColor = withAlpha(themeColor('text'), alpha);
+      this.box.append(block);
+    }
+  }
+
+  [DOM_ELEMENT](): Box {
+    return this.box;
+  }
+
+  render(width: number): string[] {
+    return renderElementToAnsiLines(this.box, width);
+  }
+
+  invalidate(): void {}
+}
+
+function startupInput(tuiDom: boolean, workDir: string, worktree?: KimiTUIStartupInput['worktree']): KimiTUIStartupInput {
+  return {
+    ...(worktree === undefined ? {} : { worktree }),
+    cliOptions: {
+      session: undefined,
+      continue: false,
+      yolo: false,
+      auto: false,
+      plan: false,
+      model: undefined,
+      outputFormat: undefined,
+      prompt: undefined,
+      skillsDirs: [],
+      agent: undefined,
+      agentFiles: [],
+      environment: undefined,
+    },
+    tuiConfig: {
+      theme: 'dark',
+      disablePasteBurst: false,
+      editorCommand: null,
+      notifications: { enabled: true, condition: 'unfocused' },
+      upgrade: { autoInstall: true },
+      transcript: { toolCallDensity: 'compact', thinking: 'grouped' },
+      tuiMode: 'fullscreen',
+    },
+    tuiDom,
+    version: '0.0.0-test',
+    workDir,
+  };
+}
+
+function stripAnsi(text: string): string {
+  return text.replaceAll(/\u001B\[[0-9;?]*[a-zA-Z]|\u001B\][^\u0007]*\u0007/g, '');
+}
+
+function screenRows(vt: VirtualTerminal): string[] {
+  return vt.getViewport().map((row) => stripAnsi(row).trimEnd());
+}
+
+async function until(vt: VirtualTerminal, shown: (rows: readonly string[]) => boolean): Promise<void> {
+  for (let frame = 0; frame < 50 && !shown(screenRows(vt)); frame++) await vt.waitForRender();
+  if (!shown(screenRows(vt))) throw new Error(`the screen never showed what was expected:\n${screenRows(vt).join('\n')}`);
+}
+
+function cellOf(vt: VirtualTerminal, text: string, offset = 0, from: 'top' | 'bottom' = 'bottom'): Cell {
+  const rows = screenRows(vt);
+  const y = from === 'top' ? rows.findIndex((row) => row.includes(text)) : rows.findLastIndex((row) => row.includes(text));
+  if (y < 0) throw new Error(`no ${JSON.stringify(text)} on the screen:\n${rows.join('\n')}`);
+  return [rows[y]!.indexOf(text) + offset, y];
+}
+
+function mouse(button: number, [x, y]: Cell, end: 'M' | 'm' = 'M'): string {
+  return `\u001B[<${String(button)};${String(x + 1)};${String(y + 1)}${end}`;
+}
+
+async function click(vt: VirtualTerminal, cell: Cell): Promise<void> {
+  vt.sendInput(mouse(0, cell));
+  vt.sendInput(mouse(0, cell, 'm'));
+  await vt.waitForRender();
+}
+
+async function drag(vt: VirtualTerminal, from: Cell, to: Cell): Promise<void> {
+  vt.sendInput(mouse(0, from));
+  vt.sendInput(mouse(32, to));
+  vt.sendInput(mouse(0, to, 'm'));
+  await vt.waitForRender();
+}
+
+async function pointAt(vt: VirtualTerminal, cell: Cell): Promise<void> {
+  vt.sendInput(mouse(35, cell));
+  await vt.waitForRender();
+}
+
+async function press(vt: VirtualTerminal, cell: Cell, end: 'M' | 'm' = 'M'): Promise<void> {
+  vt.sendInput(mouse(0, cell, end));
+  await vt.waitForRender();
+}
+
+function backgroundAt(vt: VirtualTerminal, [x, y]: Cell): string {
+  const cell = vt.getCell(x, y);
+  return `${String(cell.bgMode)}:${String(cell.bg)}`;
+}
+
+function backgroundsOf(vt: VirtualTerminal, [x, y]: Cell, width: number): string[] {
+  return Array.from({ length: width }, (_, offset) => backgroundAt(vt, [x + offset, y]));
+}
+
+async function reportDarkBackground({ driver, vt }: Screen): Promise<Looks> {
+  currentTheme.setTerminalBackground('#1E1E1E');
+  vt.sendInput('\u001B]11;rgb:1e1e/1e1e/1e1e\u0007');
+  vt.sendInput('\u001B[?1;2c');
+  driver.state.transcriptContainer.addChild(new Swatches());
+  driver.state.ui.requestRender();
+  await until(vt, (rows) => rows.some((row) => row.includes('pressed swatch')));
+  await vt.waitForRender();
+  const looks = {
+    hovered: backgroundAt(vt, cellOf(vt, 'hovered swatch', 0, 'top')),
+    pressed: backgroundAt(vt, cellOf(vt, 'pressed swatch', 0, 'top')),
+  };
+  expect(new Set([UNLIT, looks.hovered, looks.pressed]).size).toBe(3);
+  return looks;
+}
+
+function copied(): string[] {
+  return vi.mocked(copyTextToClipboard).mock.calls.map(([text]) => text);
+}
+
+function highlighted(vt: VirtualTerminal): string {
+  const rows: string[] = [];
+  for (let y = 0; y < vt.rows; y++) {
+    let text = '';
+    for (let x = 0; x < vt.columns; x++) {
+      const cell = vt.getCell(x, y);
+      if (cell.inverse) text += cell.chars;
+    }
+    if (text.trim() !== '') rows.push(text.trim());
+  }
+  return rows.join('\n');
+}
+
+async function expectCopiedWithNotice(vt: VirtualTerminal, text: string): Promise<void> {
+  expect(copied()).toEqual([text]);
+  await until(vt, (rows) => rows[0]!.endsWith('Copied!'));
+}
+
+async function show(
+  tuiDom: boolean,
+  { workDir = WORK_DIR, worktree, branch = BRANCH }: ShowOptions = {},
+): Promise<Screen> {
+  vi.stubEnv('HOME', HOME);
+  const driver = new KimiTUI(
+    { onConfigSectionChanged: () => () => {}, onConfigDiagnosticsChanged: () => () => {} } as never,
+    startupInput(tuiDom, workDir, worktree),
+  ) as unknown as Driver;
+  const { state } = driver;
+  vi.spyOn(state.terminal, 'setProgress').mockImplementation(() => {});
+  state.footer.setGitBinding(() => ({
+    key: 'repo',
+    source: {
+      status: async () => ({ branch, dirty: true, ahead: 2, behind: 0, additions: 5, deletions: 1 }),
+      pullRequest: async () => PULL_REQUEST,
+    },
+  }));
+  const vt = new VirtualTerminal(WIDTH, HEIGHT);
+  (state.ui as { terminal: Terminal }).terminal = vt;
+  mountFooter(state);
+  state.editorContainer.addChild(state.editor);
+  state.transcriptContainer.addChild(new Text('transcript line one', 0, 0));
+  state.ui.setFocus(state.editor);
+  state.ui.start();
+  await until(vt, (rows) => rows.some((row) => row.includes(branch === '' ? 'detached [' : '[PR#42]')));
+  return { driver, vt };
+}
+
+async function retry({ driver, vt }: Screen): Promise<void> {
+  const emit = (event: Record<string, unknown>): void => {
+    driver.sessionEventHandler.handleEvent({ agentId: 'main', sessionId: 'ses-1', turnId: 1, ...event }, () => {});
+  };
+  driver.beginSessionRequest();
+  emit({
+    type: 'turn.step.retrying',
+    step: 1,
+    failedAttempt: 1,
+    nextAttempt: 2,
+    maxAttempts: 6,
+    delayMs: 30_000,
+    errorName: 'RateLimitError',
+    errorMessage: ERROR_MESSAGE,
+    statusCode: 429,
+  });
+  driver.state.ui.requestRender();
+  await until(vt, (rows) => rows.some((row) => row.includes('429 · Rate limit reached')));
+}
+
+function stop({ driver }: Screen): void {
+  driver.sessionEventHandler.clearStepRetryAttemptTimer();
+  driver.state.ui.stop();
+}
+
+afterEach(() => {
+  vi.mocked(copyTextToClipboard).mockClear();
+  vi.mocked(openUrl).mockClear();
+  vi.unstubAllEnvs();
+});
+
+describe('click to copy on the DOM host', () => {
+  it.each([
+    ['a path cut to its last folders', WORK_DIR, SHOWN_DIR],
+    ['a path under the home folder', `${HOME}/projects`, '~/projects'],
+  ])('copies the whole absolute path when the footer shows %s', async (_name, workDir, shown) => {
+    const screen = await show(true, { workDir });
+    try {
+      expect(screenRows(screen.vt).some((row) => row.includes(`${shown}  ${BRANCH}`))).toBe(true);
+      await click(screen.vt, cellOf(screen.vt, shown, 2));
+      await expectCopiedWithNotice(screen.vt, workDir);
+    } finally {
+      stop(screen);
+    }
+  });
+
+  it('copies the whole absolute path from a click on any part of a worktree name and folder', async () => {
+    const workDir = `${WORKTREE.root}/apps/cli`;
+    const shown = `worktree ${WORKTREE.name}/apps/cli`;
+    const screen = await show(true, { workDir, worktree: WORKTREE });
+    try {
+      expect(screenRows(screen.vt).some((row) => row.includes(`${shown}  ${BRANCH}`))).toBe(true);
+      await click(screen.vt, cellOf(screen.vt, shown, 2));
+      await click(screen.vt, cellOf(screen.vt, shown, shown.indexOf(WORKTREE.name) + 3));
+      await click(screen.vt, cellOf(screen.vt, shown, shown.indexOf('/apps') + 2));
+      expect(copied()).toEqual([workDir, workDir, workDir]);
+      await until(screen.vt, (rows) => rows[0]!.endsWith('Copied!'));
+    } finally {
+      stop(screen);
+    }
+  });
+
+  it.each([
+    ['the start of the branch name', 0],
+    ['the end of the branch name', BRANCH.length - 1],
+    ['the ahead count', BADGE.indexOf('↑')],
+  ])('copies only the branch name from a click on %s', async (_name, offset) => {
+    const screen = await show(true);
+    try {
+      expect(screenRows(screen.vt).some((row) => row.includes(`${BADGE} [PR#42]`))).toBe(true);
+      await click(screen.vt, cellOf(screen.vt, BADGE, offset));
+      await expectCopiedWithNotice(screen.vt, BRANCH);
+    } finally {
+      stop(screen);
+    }
+  });
+
+  it('copies nothing from a click elsewhere in the footer', async () => {
+    const screen = await show(true);
+    try {
+      const path = cellOf(screen.vt, SHOWN_DIR);
+      await click(screen.vt, [path[0] - 1, path[1]]);
+      await click(screen.vt, [path[0] + SHOWN_DIR.length, path[1]]);
+      await click(screen.vt, cellOf(screen.vt, ' [PR#42]'));
+      await click(screen.vt, cellOf(screen.vt, '[PR#42]', 3));
+      await click(screen.vt, cellOf(screen.vt, 'context:', 2));
+      expect(vi.mocked(openUrl)).toHaveBeenCalledWith(PULL_REQUEST.url);
+      expect(copied()).toEqual([]);
+    } finally {
+      stop(screen);
+    }
+  });
+
+  it('selects and copies nothing from a drag that leaves the path or the branch', async () => {
+    const screen = await show(true);
+    try {
+      const transcript = cellOf(screen.vt, 'transcript line one', 4, 'top');
+      await drag(screen.vt, cellOf(screen.vt, SHOWN_DIR, 2), transcript);
+      await drag(screen.vt, cellOf(screen.vt, BRANCH, 2), transcript);
+      await drag(screen.vt, cellOf(screen.vt, SHOWN_DIR, 2), cellOf(screen.vt, BRANCH, 2));
+      expect(highlighted(screen.vt)).toBe('');
+      expect(copied()).toEqual([]);
+      await drag(
+        screen.vt,
+        cellOf(screen.vt, 'transcript line one', 11, 'top'),
+        cellOf(screen.vt, 'transcript line one', 18, 'top'),
+      );
+      expect(highlighted(screen.vt)).toBe('line one');
+      expect(copied()).toEqual(['line one']);
+    } finally {
+      stop(screen);
+    }
+  });
+
+  it('copies the whole error from a click on the retry detail, while the line shows it cut', async () => {
+    const screen = await show(true);
+    try {
+      await retry(screen);
+      const rows = screenRows(screen.vt);
+      expect(rows.some((row) => row.includes('Retrying (2/6) · RateLimitError · in 30s'))).toBe(true);
+      expect(rows.join('\n')).not.toContain('plan limits.');
+      await click(screen.vt, cellOf(screen.vt, '429 · Rate limit reached', 8));
+      await expectCopiedWithNotice(screen.vt, `429 · RateLimitError · ${ERROR_MESSAGE}`);
+    } finally {
+      stop(screen);
+    }
+  });
+
+  it('copies the path from a drag that stays on it, as a click would, and selects nothing', async () => {
+    const screen = await show(true);
+    try {
+      await drag(screen.vt, cellOf(screen.vt, SHOWN_DIR, 1), cellOf(screen.vt, SHOWN_DIR, SHOWN_DIR.length - 2));
+      expect(highlighted(screen.vt)).toBe('');
+      await expectCopiedWithNotice(screen.vt, WORK_DIR);
+    } finally {
+      stop(screen);
+    }
+  });
+
+  it('copies the whole error from a drag that stays on the retry detail, as a click would, and selects nothing', async () => {
+    const screen = await show(true);
+    try {
+      await retry(screen);
+      const detail = cellOf(screen.vt, '429 · Rate limit reached', 2);
+      await drag(screen.vt, detail, [detail[0] + 16, detail[1]]);
+      expect(highlighted(screen.vt)).toBe('');
+      await expectCopiedWithNotice(screen.vt, `429 · RateLimitError · ${ERROR_MESSAGE}`);
+    } finally {
+      stop(screen);
+    }
+  });
+
+  it('selects and copies nothing from a drag that leaves the retry detail', async () => {
+    const screen = await show(true);
+    try {
+      await retry(screen);
+      await drag(
+        screen.vt,
+        cellOf(screen.vt, '429 · Rate limit reached', 8),
+        cellOf(screen.vt, 'transcript line one', 4, 'top'),
+      );
+      expect(highlighted(screen.vt)).toBe('');
+      expect(copied()).toEqual([]);
+    } finally {
+      stop(screen);
+    }
+  });
+});
+
+describe('pointer looks of what a click copies on the DOM host', () => {
+  let chalkLevel = chalk.level;
+
+  beforeEach(() => {
+    chalkLevel = chalk.level;
+    chalk.level = 3;
+    setCapabilities({ images: null, trueColor: true, hyperlinks: false });
+  });
+
+  afterEach(() => {
+    chalk.level = chalkLevel;
+    resetCapabilitiesCache();
+    currentTheme.setTerminalBackground(undefined);
+  });
+
+  it('lights the whole path, branch badge or pull request link under the pointer, darker while the button is down', async () => {
+    const screen = await show(true);
+    try {
+      const looks = await reportDarkBackground(screen);
+      const { vt } = screen;
+      expect(vt.getCell(...cellOf(vt, '[PR#42]', 2)).underline).toBe(false);
+      for (const text of [SHOWN_DIR, BADGE, '[PR#42]']) {
+        const start = cellOf(vt, text);
+        const inside: Cell = [start[0] + 2, start[1]];
+        await pointAt(vt, inside);
+        expect(backgroundsOf(vt, start, text.length)).toEqual(Array(text.length).fill(looks.hovered));
+        expect(backgroundAt(vt, [start[0] - 1, start[1]])).toBe(UNLIT);
+        expect(backgroundAt(vt, [start[0] + text.length, start[1]])).toBe(UNLIT);
+        await press(vt, inside);
+        expect(backgroundsOf(vt, start, text.length)).toEqual(Array(text.length).fill(looks.pressed));
+        await press(vt, inside, 'm');
+        expect(backgroundsOf(vt, start, text.length)).toEqual(Array(text.length).fill(looks.hovered));
+      }
+      expect(vt.getCell(...cellOf(vt, '[PR#42]', 2)).underline).toBe(true);
+      await pointAt(vt, cellOf(vt, 'context:', 2));
+      expect(backgroundAt(vt, cellOf(vt, 'context:', 2))).toBe(UNLIT);
+      for (const text of [SHOWN_DIR, BADGE, '[PR#42]']) expect(backgroundAt(vt, cellOf(vt, text))).toBe(UNLIT);
+      expect(vt.getCell(...cellOf(vt, '[PR#42]', 2)).underline).toBe(false);
+      expect(copied()).toEqual([WORK_DIR, BRANCH]);
+      expect(vi.mocked(openUrl)).toHaveBeenCalledWith(PULL_REQUEST.url);
+    } finally {
+      stop(screen);
+    }
+  });
+
+  it('leaves a detached HEAD unlit and copies nothing from it', async () => {
+    const shown = `worktree ${WORKTREE.name}/apps/cli`;
+    const screen = await show(true, { workDir: `${WORKTREE.root}/apps/cli`, worktree: WORKTREE, branch: '' });
+    try {
+      const looks = await reportDarkBackground(screen);
+      const { vt } = screen;
+      await pointAt(vt, cellOf(vt, shown, 2));
+      expect(backgroundAt(vt, cellOf(vt, shown))).toBe(looks.hovered);
+      const detached = cellOf(vt, 'detached [+5 -1 ↑2]', 2);
+      await pointAt(vt, detached);
+      expect(backgroundAt(vt, cellOf(vt, shown))).toBe(UNLIT);
+      expect(backgroundAt(vt, detached)).toBe(UNLIT);
+      await click(vt, detached);
+      expect(backgroundAt(vt, detached)).toBe(UNLIT);
+      expect(copied()).toEqual([]);
+    } finally {
+      stop(screen);
+    }
+  });
+
+  it('lights the retry detail text under the pointer but not the padding beside it, darker while the button is down', async () => {
+    const screen = await show(true);
+    try {
+      const looks = await reportDarkBackground(screen);
+      const { vt } = screen;
+      await retry(screen);
+      const [x, y] = cellOf(vt, '429 · Rate limit reached');
+      await pointAt(vt, [x + 8, y]);
+      expect(backgroundAt(vt, [x, y])).toBe(looks.hovered);
+      expect(backgroundAt(vt, [x - 1, y])).toBe(UNLIT);
+      expect(backgroundAt(vt, [WIDTH - 1, y])).toBe(UNLIT);
+      await press(vt, [x + 8, y]);
+      expect(backgroundAt(vt, [x, y])).toBe(looks.pressed);
+      await press(vt, [x + 8, y], 'm');
+      expect(backgroundAt(vt, [x, y])).toBe(looks.hovered);
+      await click(vt, [x - 1, y]);
+      await click(vt, [WIDTH - 1, y]);
+      expect(copied()).toEqual([`429 · RateLimitError · ${ERROR_MESSAGE}`]);
+    } finally {
+      stop(screen);
+    }
+  });
+});
+
+describe('click to copy on the legacy fullscreen host', () => {
+  it.skipIf(TuiAltScreen.prototype instanceof TuiDomScreen)(
+    'copies nothing from a click on the path, the branch or the retry detail',
+    async () => {
+      const screen = await show(false);
+      try {
+        expect(screen.driver.state.ui).toBeInstanceOf(TuiAltScreen);
+        await retry(screen);
+        await click(screen.vt, cellOf(screen.vt, SHOWN_DIR, 2));
+        await click(screen.vt, cellOf(screen.vt, BRANCH, 2));
+        await click(screen.vt, cellOf(screen.vt, '429 · Rate limit reached', 8));
+        await screen.vt.waitForRender();
+        expect(copied()).toEqual([]);
+        expect(screenRows(screen.vt).join('\n')).not.toContain('Copied!');
+        await drag(
+          screen.vt,
+          cellOf(screen.vt, 'transcript line one', 11, 'top'),
+          cellOf(screen.vt, 'transcript line one', 14, 'top'),
+        );
+        expect(copied()).toEqual(['line']);
+      } finally {
+        stop(screen);
+      }
+    },
+  );
+});

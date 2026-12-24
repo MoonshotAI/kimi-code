@@ -217,6 +217,7 @@ import {
 } from './types';
 import { workingLabel } from './utils/activity-label';
 import { hasDispose } from './utils/component-capabilities';
+import { copyWithToast } from './utils/copy-selection';
 import { isDeadTerminalError } from './utils/dead-terminal';
 import { formatErrorMessage } from './utils/event-payload';
 import { isGitBashMissingError } from './utils/git-bash-error';
@@ -259,7 +260,7 @@ import {
   type ResumePlan,
 } from './utils/session-location';
 import { isSessionOccupiedError } from './utils/session-lock-errors';
-import { formatStepRetryDetail, formatStepRetryLabel } from './utils/step-retry';
+import { formatStepRetryDetail, formatStepRetryError, formatStepRetryLabel } from './utils/step-retry';
 import { formatBashOutputForDisplay } from './utils/shell-output';
 import { hasUnavailableSessionModel, lazyModelSelection } from './utils/model-switch';
 import { combineStartupNotice, isOAuthLoginRequiredError } from './utils/startup';
@@ -4836,7 +4837,7 @@ export class KimiTUI {
     const placeSpinnerInAgentSwarm = this.shouldPlaceActivitySpinnerInAgentSwarm(effectiveMode);
     const retry = effectiveMode === 'waiting' ? this.state.appState.stepRetry : null;
     const retryKey =
-      retry === null ? '' : `${formatStepRetryLabel(retry)}|${formatStepRetryDetail(retry)}`;
+      retry === null ? '' : `${formatStepRetryLabel(retry)}|${formatStepRetryError(retry)}`;
     const hintAt = this.state.transcriptContainer.foldedBashHintAt();
     const showBackgroundHint = hintAt !== undefined && Date.now() >= hintAt;
     const activityModeKey = `${effectiveMode}:${placeSpinnerInAgentSwarm ? 'swarm' : 'pane'}:${retryKey}:${String(showBackgroundHint)}`;
@@ -4891,6 +4892,10 @@ export class KimiTUI {
             spinner,
             tip: stepRetry === null ? this.currentLoadingTip?.tip : undefined,
             detail: stepRetry === null ? undefined : formatStepRetryDetail(stepRetry),
+            copyDetail:
+              stepRetry === null
+                ? undefined
+                : () => copyWithToast(this.state.ui, formatStepRetryError(stepRetry)),
           }),
         );
         break;
