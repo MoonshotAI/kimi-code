@@ -4,11 +4,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const editGoalObjective = vi.hoisted(() => vi.fn<(objective: string) => Promise<boolean>>());
 
-vi.mock('../../../src/renderer/client/client', async () => {
+vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
   const vue = await import('vue');
-  return { useKimiWebClient: () => ({ status: vue.ref({ cwd: '/work' }), editGoalObjective }) };
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables')>()),
+    useConversationStatus: () => ({ status: vue.ref({ cwd: '/work' }) }),
+    useGoalActions: () => ({ editGoalObjective }),
+  };
 });
-
 vi.mock('../../../src/renderer/markdown', async () => {
   const vue = await import('vue');
   return {

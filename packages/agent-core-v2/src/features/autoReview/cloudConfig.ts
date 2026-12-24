@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 
 import { ClientConfigClient, KIMI_CODE_PROVIDER_NAME } from '@moonshot-ai/kimi-code-account';
+import { kimiRegionProfile } from '#/features/serviceRegion/profile';
 import { z } from 'zod';
 
 import { createDecorator } from '#/_base/di/instantiation';
@@ -42,9 +43,9 @@ export class AutoReviewCloudConfigService extends Service implements IAutoReview
   constructor(
     @IBootstrapService bootstrap: IBootstrapService,
     @IOAuthService private readonly auth: IOAuthService,
-    private readonly client: ClientConfigClient = new ClientConfigClient({
+    private readonly client: Pick<ClientConfigClient, 'get' | 'peek'> = new ClientConfigClient({
       region: () => auth.getRegion(),
-      baseUrlOverride: () => bootstrap.getEnv('KIMI_CODE_BASE_URL'),
+      baseUrlFor: (region) => bootstrap.getEnv('KIMI_CODE_BASE_URL') ?? kimiRegionProfile(region).baseUrl,
       cacheDir: () => join(bootstrap.cacheDir, 'client-configs'),
     }),
   ) {

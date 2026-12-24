@@ -31,24 +31,27 @@ const mockGetUsage = vi.fn().mockResolvedValue({ kind: 'ok', quota: { usages: {}
 const mockUpdateConfig = vi.fn().mockResolvedValue(undefined);
 const mockNotify = vi.fn();
 
+vi.mock('../../src/renderer/client/stores', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../src/renderer/client/stores')>()),
+    configStore: () => vue.reactive({ config: mockConfig, updateConfig: mockUpdateConfig }),
+    warningsStore: () => vue.reactive({ pushWarning: mockNotify }),
+    authStore: () => vue.reactive({
+      managedProviderStatus: mockManagedProviderStatus,
+      managedUserInfo: mockManagedUserInfo,
+      managedWorkspaces: mockManagedWorkspaces,
+      managedWorkspacesLoading: mockManagedWorkspacesLoading,
+      managedWorkspacesError: mockManagedWorkspacesError,
+      hasBusinessWorkspace: mockHasBusinessWorkspace,
+      switchingWorkspaceKey: mockSwitchingWorkspaceKey,
+      probeMembership: mockProbeManagedMembership,
+      reloadManagedWorkspaces: mockReloadManagedWorkspaces,
+    }),
+  };
+});
 vi.mock('../../src/renderer/client/client', () => ({
   toast: (...args: unknown[]) => mockToast(...args),
-  useKimiWebClient: () => ({
-    config: mockConfig,
-    managedProviderStatus: mockManagedProviderStatus,
-    managedUserInfo: mockManagedUserInfo,
-    managedWorkspaces: mockManagedWorkspaces,
-    managedWorkspacesLoading: mockManagedWorkspacesLoading,
-    managedWorkspacesError: mockManagedWorkspacesError,
-    hasBusinessWorkspace: mockHasBusinessWorkspace,
-    switchingWorkspaceKey: mockSwitchingWorkspaceKey,
-    probeManagedMembership: mockProbeManagedMembership,
-    reloadManagedWorkspaces: mockReloadManagedWorkspaces,
-    switchManagedWorkspace: mockSwitchManagedWorkspace,
-    getUsage: mockGetUsage,
-    updateConfig: mockUpdateConfig,
-    notify: mockNotify,
-  }),
 }));
 
 vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
@@ -56,6 +59,7 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
   return {
     ...actual,
     useConfirmDialog: () => ({ confirm: vi.fn(), isConfirmOpen: ref(false) }),
+    useManagedAccount: () => ({ switchManagedWorkspace: mockSwitchManagedWorkspace, getUsage: mockGetUsage }),
   };
 });
 

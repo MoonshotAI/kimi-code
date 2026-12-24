@@ -1,6 +1,6 @@
 # 性能套件
 
-从输入到界面反馈、流式呈现、停止后继续、资源恢复和跨版本等量比较见[交互性能回归](../../../apps/desktop/tests/perf/interaction/README.md)。这里保留原有六项计时及阈值。
+从输入到界面反馈、流式呈现、停止后继续、资源恢复和跨版本等量比较见[交互性能回归](../../../apps/desktop/tests/perf/interaction/README.md)。Desktop 带真实规模数据启动到可以发消息的耗时见[启动耗时测量](../../../apps/desktop/tests/perf/startup/README.md)。这里保留原有六项计时及阈值。
 
 这里量的是产品自己的开销：假模型立刻回复，所以耗时只来自产品从收到输入到发出请求、从启动到可用、打开会话这几段，不含服务商那一段。
 

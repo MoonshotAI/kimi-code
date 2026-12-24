@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
+import { isNightlyRun } from './main-history.mjs';
 import { crossNight, downloadHistory, markText, nightIndex, nightRecord, RECORD_FILE, statusOn, unknownNight } from './nightly-history.mjs';
 
 const FILE = 'scenarios/conversation/example.spec.ts';
@@ -221,7 +222,7 @@ await test('downloads and reads the record of each nightly run before this one, 
     };
     const run = { id: 12, workflow_id: 427, created_at: '2026-12-08T20:07:00Z' };
     const { nights, problems } = await downloadHistory({ github, run, dir, download });
-    assert.deepEqual(asked, [{ workflow: 427, event: 'schedule', currentRunId: 12, createdBefore: '2026-12-08T20:07:00Z', most: 13 }]);
+    assert.deepEqual(asked, [{ workflow: 427, event: 'schedule', currentRunId: 12, createdBefore: '2026-12-08T20:07:00Z', most: 13, match: isNightlyRun }]);
     assert.deepEqual(nights[0], night(11, '2026-12-05T20:07:00Z', []));
     assert.deepEqual(nights.slice(1), runs.slice(1).map(unknownNight));
     assert.equal(problems.length, 1);
@@ -298,4 +299,38 @@ await test('a new failure with a precise identity cannot use a legacy file count
   assert.equal(statusOn(earlier, current, failure), 'unknown');
   assert.equal(statusOn(nightIndex({ results: [current] }), current, failure), 'failed');
   assert.equal(crossNight([earlier], current, failure).kind, 'unknown');
+});
+
+await test('never downloads daytime schedule runs as nightly history, so daytime runs do not create missing nights', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'nightly-history-mixed-'));
+  try {
+    const apiRuns = [];
+    for (let day = 1; day <= 9; day += 1) {
+      const d = String(day).padStart(2, '0');
+      apiRuns.push({ id: day * 10 + 2, run_attempt: 1, status: 'completed', conclusion: 'success', event: 'schedule', head_sha: `day-evening-${day}`, html_url: `u${day}`, created_at: `2026-12-${d}T10:35:00Z` });
+      apiRuns.push({ id: day * 10 + 1, run_attempt: 1, status: 'completed', conclusion: 'success', event: 'schedule', head_sha: `day-noon-${day}`, html_url: `u${day}`, created_at: `2026-12-${d}T05:35:00Z` });
+      apiRuns.push({ id: day * 10, run_attempt: 1, status: 'completed', conclusion: 'success', event: 'schedule', head_sha: `sha${day * 10}`, html_url: `u${day}`, created_at: `2026-12-${d}T20:08:00Z` });
+    }
+    apiRuns.reverse();
+    const downloaded = [];
+    const github = {
+      recentRuns: async options => apiRuns
+        .filter(entry => entry.event === options.event && entry.created_at < options.createdBefore)
+        .map(entry => ({ id: entry.id, attempt: 1, sha: entry.head_sha, url: entry.html_url, event: entry.event, createdAt: entry.created_at, completed: true, conclusion: entry.conclusion }))
+        .filter(entry => (options.match === undefined || options.match(entry)))
+        .slice(0, options.most),
+    };
+    const download = (id, target) => {
+      downloaded.push(id);
+      mkdirSync(target, { recursive: true });
+      writeFileSync(join(target, RECORD_FILE), JSON.stringify(night(id, `2026-12-${String(Math.floor(id / 10)).padStart(2, '0')}T20:08:00Z`, [])));
+    };
+    const { nights, problems } = await downloadHistory({ github, run: { id: 999, workflow_id: 427, created_at: '2026-12-10T20:08:00Z' }, dir, download });
+    assert.deepEqual(problems, []);
+    assert.equal(nights.length, 9);
+    assert.ok(nights.every(item => item.missing !== true));
+    assert.ok(downloaded.every(id => id % 10 === 0));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

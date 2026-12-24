@@ -315,7 +315,10 @@ export class AgentTurnProjection {
     const ending = this.projectNow(event, loop);
     if (ending !== undefined) {
       this.ending.add(ending);
-      void ending.finally(() => this.ending.delete(ending));
+      const settled = (): void => {
+        this.ending.delete(ending);
+      };
+      void ending.then(settled, settled);
     }
     if (event.type === 'turn.ended') {
       this.promptOnlyTurnIds.delete(event.turnId);
