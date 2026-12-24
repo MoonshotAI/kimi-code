@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import type { AppCatalogProvider } from '../../core/api';
@@ -19,11 +19,14 @@ import {
 } from '../../core/lib';
 import { warningsStore, modelsStore } from '../../client/stores';
 import { useModelProvider } from '../../client/composables';
-import { Badge, Banner, Button, Icon, IconButton, Input, Spinner } from '../../ui';
+import { splitSearchMatches } from '../../lib/highlightMatch';
+import { Banner, Button, Icon, IconButton, Input, isImeKeyEvent, Link, Select } from '../../ui';
 import ProviderBrandIcon from './ProviderBrandIcon.vue';
 import ProviderForm from './ProviderForm.vue';
 import ProviderIdField from './ProviderIdField.vue';
 import ProviderModelTable from './ProviderModelTable.vue';
+import { BackLink, BlockState, InlineNotice, ListSectionSkeleton, SettingsRow, SettingsSection } from './ui';
+import { SettingsSubpageDepthKey } from './useSettingsSubpage';
 
 const emit = defineEmits<{
   added: [id: string];
@@ -31,6 +34,8 @@ const emit = defineEmits<{
 }>();
 
 type Source = 'preset' | 'catalog' | 'registry' | 'manual';
+
+const PRESET_VALUE_PREFIX = 'preset:';
 
 const { t, te } = useI18n();
 const {
@@ -44,6 +49,9 @@ const {
 const { catalogProviders: presetCatalogItems, catalogState: presetCatalogState } = storeToRefs(modelsStore());
 const { loadCatalogProviders: loadPresetCatalog } = modelsStore();
 const { pushWarning } = warningsStore();
+
+const subpageDepth = inject(SettingsSubpageDepthKey, null);
+const backRef = ref<InstanceType<typeof BackLink>>();
 
 const source = ref<Source>('preset');
 const presetKey = ref<string>(PROVIDER_PRESETS[0]?.key ?? '');
@@ -74,8 +82,32 @@ watch(
   { immediate: true },
 );
 
-function presetChipName(p: (typeof PROVIDER_PRESETS)[number]): string {
+function presetLabel(p: (typeof PROVIDER_PRESETS)[number]): string {
   return presetDisplayName(p, presetCatalogEntry(p, presetCatalogItems.value), t(p.nameKey));
+}
+
+const sourceValue = computed(() =>
+  source.value === 'preset' ? `${PRESET_VALUE_PREFIX}${presetKey.value}` : source.value,
+);
+
+const sourceOptions = computed(() => [
+  ...visiblePresets.value.map((p) => ({
+    value: `${PRESET_VALUE_PREFIX}${p.key}`,
+    label: presetLabel(p),
+  })),
+  ...(catalogState.value === 'unsupported'
+    ? []
+    : [{ value: 'catalog', label: t('providers.catalog.sourceCatalog') }]),
+  { value: 'registry', label: 'api.json' },
+  { value: 'manual', label: t('providers.chipManual') },
+]);
+
+function onSourceChange(value: string): void {
+  if (value.startsWith(PRESET_VALUE_PREFIX)) {
+    selectPreset(value.slice(PRESET_VALUE_PREFIX.length));
+    return;
+  }
+  selectSource(value as Source);
 }
 
 /* ================= catalog ================= */
@@ -97,7 +129,15 @@ async function loadCatalog(): Promise<void> {
   }
 }
 
-onMounted(loadCatalog);
+onMounted(() => {
+  if (subpageDepth) subpageDepth.value += 1;
+  backRef.value?.el?.focus({ preventScroll: true });
+  void loadCatalog();
+});
+
+onBeforeUnmount(() => {
+  if (subpageDepth) subpageDepth.value -= 1;
+});
 
 const search = ref('');
 const filtered = computed(() => {
@@ -107,6 +147,8 @@ const filtered = computed(() => {
     (entry) => entry.name.toLowerCase().includes(q) || entry.id.toLowerCase().includes(q),
   );
 });
+const importableEntries = computed(() => filtered.value.filter((entry) => !entry.rejected));
+const rejectedEntries = computed(() => filtered.value.filter((entry) => entry.rejected));
 
 function rejectReasonText(entry: AppCatalogProvider): string {
   const reason = entry.rejectReason;
@@ -114,10 +156,6 @@ function rejectReasonText(entry: AppCatalogProvider): string {
     return t(`providers.catalog.rejectReason.${reason}`);
   }
   return t('providers.catalog.rejected');
-}
-
-function entryDisplayType(entry: AppCatalogProvider): string | null {
-  return kimiCodingProviderFor(entry.id)?.type ?? entry.wireType;
 }
 
 const selected = ref<AppCatalogProvider | null>(null);
@@ -146,9 +184,22 @@ function selectEntry(entry: AppCatalogProvider): void {
   showApiKey.value = false;
 }
 
-function backToCatalogList(): void {
+function backToCatalog(): void {
   selected.value = null;
   importError.value = '';
+}
+
+function resetImportId(): void {
+  const entry = selected.value;
+  if (entry === null) return;
+  importForm.value.id = catalogNameToProviderId(entry.name, entry.id);
+}
+
+function onKeydown(event: KeyboardEvent): void {
+  if (event.key !== 'Escape' || event.defaultPrevented || isImeKeyEvent(event)) return;
+  event.preventDefault();
+  if (selected.value !== null) backToCatalog();
+  else emit('cancel');
 }
 
 const overwritten = computed(() => {
@@ -306,362 +357,328 @@ async function submitRegistry(): Promise<void> {
 </script>
 
 <template>
-  <div class="ap">
-    <div class="ap-top">
-      <div class="ap-head">
-        <IconButton class="ap-nav" size="sm" :label="t('settings.plugins.back')" @click="emit('cancel')">
-          <Icon name="arrow-left" size="sm" />
-        </IconButton>
-        <span class="ap-title">{{ t('providers.addProvider') }}</span>
+  <section
+    class="ap-page"
+    :aria-label="selected === null ? t('providers.addProvider') : selected.name"
+    @keydown="onKeydown"
+  >
+    <header class="ap-head">
+      <div class="ap-headline">
+        <BackLink
+          ref="backRef"
+          class="ap-back"
+          :label="t('settings.tabs.providers')"
+          :aria-label="t('settings.backTo', { page: t('settings.tabs.providers') })"
+          @click="emit('cancel')"
+        />
+        <h3 v-if="selected === null" class="ap-title settings-heading">
+          {{ t('providers.addProvider') }}
+        </h3>
+        <template v-else>
+          <Link variant="muted" class="ap-crumb" @click="backToCatalog">
+            {{ t('providers.addProvider') }}
+          </Link>
+          <h3 class="ap-title settings-heading">{{ selected.name }}</h3>
+        </template>
+      </div>
+    </header>
+
+    <div v-show="selected === null" class="ap">
+      <div class="ap-field">
+        <label class="ap-label">{{ t('providers.fieldSource') }}</label>
+        <Select
+          :model-value="sourceValue"
+          :options="sourceOptions"
+          :aria-label="t('providers.fieldSource')"
+          size="sm"
+          @update:model-value="onSourceChange"
+        />
+        <p v-if="source === 'registry'" class="ap-hint">{{ t('providers.catalog.registryHint') }}</p>
       </div>
 
-      <div class="ap-chips">
-        <button
-          v-for="p in visiblePresets"
-          :key="p.key"
-          type="button"
-          class="ap-chip"
-          :class="{ on: source === 'preset' && presetKey === p.key }"
-          @click="selectPreset(p.key)"
-        >
-          <ProviderBrandIcon :id="p.catalogId" size="xs" />
-          {{ presetChipName(p) }}
-        </button>
-        <button
-          v-if="catalogState !== 'unsupported'"
-          type="button"
-          class="ap-chip"
-          :class="{ on: source === 'catalog' }"
-          @click="selectSource('catalog')"
-        >
-          <Icon name="grid-dots" size="sm" />
-          {{ t('providers.catalog.sourceCatalog') }}
-        </button>
-        <button
-          type="button"
-          class="ap-chip"
-          :class="{ on: source === 'registry' }"
-          @click="selectSource('registry')"
-        >
-          <Icon name="code" size="sm" />
-          api.json
-        </button>
-        <button
-          type="button"
-          class="ap-chip"
-          :class="{ on: source === 'manual' }"
-          @click="selectSource('manual')"
-        >
-          <Icon name="tool" size="sm" />
-          {{ t('providers.chipManual') }}
-        </button>
-      </div>
-    </div>
+      <ProviderForm
+        v-show="source === 'preset'"
+        mode="preset"
+        :preset-key="presetKey"
+        @added="emit('added', $event)"
+        @cancel="emit('cancel')"
+      />
 
-    <ProviderForm
-      v-show="source === 'preset'"
-      mode="preset"
-      :preset-key="presetKey"
-      @added="emit('added', $event)"
-      @cancel="emit('cancel')"
-    />
-
-    <div v-show="source === 'catalog'" class="ap-catalog">
-      <div v-if="catalogState === 'loading'" class="settings-loading">
-        <Spinner size="sm" />
-        <span>{{ t('providers.catalog.loading') }}</span>
-      </div>
-      <div v-else-if="catalogState === 'error'" class="ap-error">
-        <Banner variant="danger">{{ t('providers.catalog.loadError') }}</Banner>
-        <div>
-          <Button variant="secondary" @click="loadCatalog">
-            {{ t('providers.catalog.retry') }}
-          </Button>
-        </div>
-      </div>
-      <template v-else>
+      <div v-show="source === 'catalog'" class="ap-catalog">
         <Input
           v-model="search"
+          type="search"
+          size="sm"
+          :aria-label="t('providers.catalog.searchPlaceholder')"
           :placeholder="t('providers.catalog.searchPlaceholder')"
           autocomplete="off"
           spellcheck="false"
         />
-        <div class="ap-list">
-          <button
-            v-for="entry in filtered"
-            :key="entry.id"
-            type="button"
-            class="ap-entry"
-            :class="{ sel: selected?.id === entry.id }"
-            :disabled="entry.rejected"
-            @click="selectEntry(entry)"
-          >
-            <span class="ap-entry-name">{{ entry.name }}</span>
-            <Badge v-if="entryDisplayType(entry) !== null" variant="neutral" size="sm">{{ entryDisplayType(entry) }}</Badge>
-            <span class="grow" />
-            <span v-if="entry.rejected" class="ap-entry-reason">{{ rejectReasonText(entry) }}</span>
-            <span v-else class="ap-entry-count">
-              {{ t('providers.modelCount', { count: entry.models.length }) }}
-            </span>
-          </button>
-          <div v-if="filtered.length === 0" class="ap-empty">{{ t('providers.catalog.empty') }}</div>
-        </div>
-
-        <div v-if="selected !== null" class="ap-import">
-          <div class="ap-field">
-            <label class="ap-label">{{ t('providers.fieldId') }}<span class="req"> *</span></label>
-            <Input
-              v-model="importForm.name"
-              size="sm"
-              autocomplete="off"
-              spellcheck="false"
-              @input="nameEdited = true"
-            />
-            <ProviderIdField v-model="importForm.id" editable />
-          </div>
-          <div class="ap-field">
-            <label class="ap-label">{{ t('providers.fieldApiKey') }}<span class="req"> *</span></label>
-            <div class="ap-key-wrap">
-              <Input
-                v-model="importForm.apiKey"
-                size="sm"
-                :type="showApiKey ? 'text' : 'password'"
-                placeholder="sk-…"
-                autocomplete="off"
-                spellcheck="false"
-              />
-              <IconButton
-                class="ap-key-eye"
-                size="sm"
-                :label="t(showApiKey ? 'providers.hideApiKey' : 'providers.showApiKey')"
-                :tooltip="t(showApiKey ? 'providers.hideApiKey' : 'providers.showApiKey')"
-                @click="showApiKey = !showApiKey"
-              >
-                <Icon :name="showApiKey ? 'eye-off' : 'eye'" size="sm" />
-              </IconButton>
+        <ListSectionSkeleton v-if="catalogState === 'loading'" :rows="4" />
+        <BlockState
+          v-else-if="catalogState === 'error'"
+          state="error"
+          :title="t('providers.catalog.loadError')"
+          :retry-label="t('providers.catalog.retry')"
+          @retry="loadCatalog"
+        />
+        <BlockState
+          v-else-if="filtered.length === 0"
+          state="empty"
+          :title="t('providers.catalog.empty')"
+          :hint="t('providers.catalog.emptyHint')"
+        >
+          <template #icon>
+            <Icon name="search" />
+          </template>
+        </BlockState>
+        <template v-else>
+          <SettingsSection v-if="importableEntries.length > 0">
+            <SettingsRow
+              v-for="entry in importableEntries"
+              :key="entry.id"
+              class="ap-row"
+              interactive
+              @click="selectEntry(entry)"
+            >
+              <template #lead>
+                <ProviderBrandIcon :id="entry.id" size="xs" />
+              </template>
+              <span class="ap-name">
+                <template v-for="(segment, index) in splitSearchMatches(entry.name, search)" :key="index">
+                  <mark v-if="segment.match" class="ap-match">{{ segment.text }}</mark>
+                  <template v-else>{{ segment.text }}</template>
+                </template>
+              </span>
+              <template #trail>
+                <span class="ap-count">{{ t('providers.modelCount', { count: entry.models.length }) }}</span>
+                <Icon name="chevron-right" size="md" class="ap-chev" />
+              </template>
+            </SettingsRow>
+          </SettingsSection>
+          <section v-if="rejectedEntries.length > 0" class="ap-rejected">
+            <h4 class="ap-rejected-title">{{ t('providers.catalog.rejected') }}</h4>
+            <div class="ap-rejected-list">
+              <SettingsRow v-for="entry in rejectedEntries" :key="entry.id" class="ap-row">
+                <template #lead>
+                  <ProviderBrandIcon :id="entry.id" size="xs" />
+                </template>
+                <span class="ap-name ap-name--faint">
+                  <template v-for="(segment, index) in splitSearchMatches(entry.name, search)" :key="index">
+                    <mark v-if="segment.match" class="ap-match">{{ segment.text }}</mark>
+                    <template v-else>{{ segment.text }}</template>
+                  </template>
+                </span>
+                <template #trail>
+                  <span class="ap-reason">{{ rejectReasonText(entry) }}</span>
+                </template>
+              </SettingsRow>
             </div>
-          </div>
-          <div class="ap-field">
-            <label class="ap-label">
-              {{ t('providers.fieldBaseUrl') }}<span v-if="selected.needsBaseUrl" class="req"> *</span>
-            </label>
+          </section>
+        </template>
+      </div>
+
+      <div v-show="source === 'registry'" class="ap-registry">
+        <div class="ap-field">
+          <label class="ap-label">{{ t('providers.catalog.registryUrlLabel') }}<span class="req"> *</span></label>
+          <Input
+            v-model="registryForm.url"
+            size="sm"
+            placeholder="https://example.com/api.json"
+            autocomplete="off"
+            spellcheck="false"
+          />
+        </div>
+        <div class="ap-field">
+          <label class="ap-label">{{ t('providers.fieldApiKey') }}</label>
+          <div class="ap-key-wrap">
             <Input
-              v-model="importForm.baseUrl"
+              v-model="registryForm.apiKey"
               size="sm"
-              :placeholder="t('providers.baseUrlPlaceholder')"
+              :type="showRegistryKey ? 'text' : 'password'"
+              :placeholder="t('providers.modelNamePlaceholder')"
               autocomplete="off"
               spellcheck="false"
             />
-          </div>
-          <Banner v-if="overwritten !== undefined" variant="warning">
-            {{ t('providers.catalog.overwriteWarning', { name: providerDisplayName(overwritten.id, t, [overwritten]) }) }}
-          </Banner>
-          <div class="ap-field">
-            <label class="ap-label">
-              {{ t('providers.fieldModels') }}<span class="req"> *</span>
-              <span class="ap-hint-inline">{{ t('providers.modelCount', { count: importForm.models.length }) }}</span>
-            </label>
-            <ProviderModelTable
-              v-model="importForm.models"
-              :catalog-models="selectedCatalogModels"
-              @change="tableTouched = true"
-            />
-          </div>
-          <div v-if="importError" ref="importErrorBox">
-            <Banner variant="danger">{{ importError }}</Banner>
-          </div>
-          <div class="ap-foot">
-            <Button variant="secondary" @click="backToCatalogList">
-              {{ t('providers.catalog.backToList') }}
-            </Button>
-            <Button variant="primary" :disabled="importing" @click="submitImport">
-              {{ t('providers.catalog.importAction') }}
-            </Button>
+            <IconButton
+              class="ap-key-eye"
+              size="sm"
+              :label="t(showRegistryKey ? 'providers.hideApiKey' : 'providers.showApiKey')"
+              :tooltip="t(showRegistryKey ? 'providers.hideApiKey' : 'providers.showApiKey')"
+              @click="showRegistryKey = !showRegistryKey"
+            >
+              <Icon :name="showRegistryKey ? 'eye-off' : 'eye'" size="sm" />
+            </IconButton>
           </div>
         </div>
-      </template>
+        <div v-if="registryError" ref="registryErrorBox">
+          <Banner variant="danger">{{ registryError }}</Banner>
+        </div>
+        <div class="ap-foot">
+          <Button variant="primary" :disabled="importingRegistry" @click="submitRegistry">
+            {{ t('providers.catalog.importAction') }}
+          </Button>
+        </div>
+      </div>
+
+      <ProviderForm
+        v-show="source === 'manual'"
+        mode="add"
+        @added="emit('added', $event)"
+        @cancel="emit('cancel')"
+      />
     </div>
 
-    <div v-show="source === 'registry'" class="ap-registry">
-      <div class="ap-hint">{{ t('providers.catalog.registryHint') }}</div>
+    <div v-if="selected !== null" class="ap-import">
       <div class="ap-field">
-        <label class="ap-label">{{ t('providers.catalog.registryUrlLabel') }}<span class="req"> *</span></label>
+        <label class="ap-label">{{ t('providers.fieldId') }}<span class="req"> *</span></label>
         <Input
-          v-model="registryForm.url"
+          v-model="importForm.name"
           size="sm"
-          placeholder="https://example.com/api.json"
           autocomplete="off"
           spellcheck="false"
+          @input="nameEdited = true"
         />
+        <ProviderIdField v-model="importForm.id" editable @cancel="resetImportId" />
+        <InlineNotice v-if="overwritten !== undefined" tone="warning">
+          {{ t('providers.catalog.overwriteWarning', { name: providerDisplayName(overwritten.id, t, [overwritten]) }) }}
+        </InlineNotice>
       </div>
       <div class="ap-field">
-        <label class="ap-label">{{ t('providers.fieldApiKey') }}</label>
+        <label class="ap-label">{{ t('providers.fieldApiKey') }}<span class="req"> *</span></label>
         <div class="ap-key-wrap">
           <Input
-            v-model="registryForm.apiKey"
+            v-model="importForm.apiKey"
             size="sm"
-            :type="showRegistryKey ? 'text' : 'password'"
-            :placeholder="t('providers.modelNamePlaceholder')"
+            :type="showApiKey ? 'text' : 'password'"
+            placeholder="sk-…"
             autocomplete="off"
             spellcheck="false"
           />
           <IconButton
             class="ap-key-eye"
             size="sm"
-            :label="t(showRegistryKey ? 'providers.hideApiKey' : 'providers.showApiKey')"
-            :tooltip="t(showRegistryKey ? 'providers.hideApiKey' : 'providers.showApiKey')"
-            @click="showRegistryKey = !showRegistryKey"
+            :label="t(showApiKey ? 'providers.hideApiKey' : 'providers.showApiKey')"
+            :tooltip="t(showApiKey ? 'providers.hideApiKey' : 'providers.showApiKey')"
+            @click="showApiKey = !showApiKey"
           >
-            <Icon :name="showRegistryKey ? 'eye-off' : 'eye'" size="sm" />
+            <Icon :name="showApiKey ? 'eye-off' : 'eye'" size="sm" />
           </IconButton>
         </div>
       </div>
-      <div v-if="registryError" ref="registryErrorBox">
-        <Banner variant="danger">{{ registryError }}</Banner>
+      <div class="ap-field">
+        <label class="ap-label">
+          {{ t('providers.fieldBaseUrl') }}<span v-if="selected.needsBaseUrl" class="req"> *</span>
+        </label>
+        <Input
+          v-model="importForm.baseUrl"
+          size="sm"
+          :placeholder="t('providers.baseUrlPlaceholder')"
+          autocomplete="off"
+          spellcheck="false"
+        />
+      </div>
+      <div class="ap-field">
+        <label class="ap-label">
+          {{ t('providers.fieldModels') }}<span class="req"> *</span>
+          <span class="ap-hint-inline">{{ t('providers.modelCount', { count: importForm.models.length }) }}</span>
+        </label>
+        <ProviderModelTable
+          v-model="importForm.models"
+          :catalog-models="selectedCatalogModels"
+          @change="tableTouched = true"
+        />
+      </div>
+      <div v-if="importError" ref="importErrorBox">
+        <Banner variant="danger">{{ importError }}</Banner>
       </div>
       <div class="ap-foot">
-        <span class="spacer" />
-        <Button variant="primary" :disabled="importingRegistry" @click="submitRegistry">
+        <Button variant="primary" :disabled="importing" @click="submitImport">
           {{ t('providers.catalog.importAction') }}
         </Button>
       </div>
     </div>
-
-    <ProviderForm
-      v-show="source === 'manual'"
-      mode="add"
-      @added="emit('added', $event)"
-      @cancel="emit('cancel')"
-    />
-  </div>
+  </section>
 </template>
 
-<style scoped src="./settings-common.css"></style>
+<style scoped src="./settings-heading.css"></style>
 
 <style scoped>
-.ap { display: flex; flex-direction: column; }
-
-.ap-head {
+.ap-page {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  min-width: 0;
+}
+.ap-head { margin-bottom: var(--space-6); }
+.ap-headline {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  margin-bottom: var(--space-3);
+  min-height: var(--space-8);
 }
-.ap-top {
-  position: sticky;
-  top: calc(-1 * var(--space-2));
-  z-index: 5;
-  margin: calc(-1 * var(--space-2)) 0 0;
-  padding-top: var(--space-2);
-  background: var(--color-bg);
-  border-bottom: var(--p-hairline) solid var(--color-line);
+.ap-back {
+  flex: none;
+  margin-left: calc(-1 * var(--space-1));
 }
-.ap-nav { margin-left: calc(-1 * var(--space-2)); }
-.ap-title {
-  font-family: var(--font-ui);
-  font-size: var(--text-lg);
-  font-weight: var(--weight-medium);
-  color: var(--color-text);
+.ap-crumb {
+  flex: none;
+  height: 26px;
+  font-size: var(--text-base);
+  line-height: 20px;
+  white-space: nowrap;
 }
-
-.ap-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1-5);
-  margin-bottom: var(--space-4);
-}
-.ap-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  height: 30px;
-  padding: 0 var(--space-3);
-  border: var(--p-hairline) solid var(--color-line);
-  border-radius: var(--radius-full);
-  background: transparent;
-  font-family: var(--font-ui);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-option-label);
-  color: var(--color-text-muted);
-  cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
-}
-.ap-chip:hover { background: var(--color-hover); }
-.ap-chip.on {
-  background: var(--color-selected);
-  color: var(--color-text);
-  font-weight: var(--weight-ui-strong);
-  border-color: transparent;
+.ap-crumb:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
+.ap { display: flex; flex-direction: column; gap: var(--space-4); }
 .ap-catalog { display: flex; flex-direction: column; gap: var(--space-3); }
-.ap-error {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-2);
-}
-.ap-list {
-  display: flex;
-  flex-direction: column;
-  max-height: 320px;
-  overflow-y: auto;
-  border: var(--p-hairline) solid var(--color-line);
-  border-radius: var(--radius-md);
-}
-.ap-list > * + * { border-top: var(--p-hairline) solid var(--color-line); }
-.ap-entry {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  width: 100%;
-  min-height: 34px;
-  padding: var(--space-1) var(--space-3);
-  border: none;
-  background: transparent;
-  text-align: left;
-  font-family: var(--font-ui);
+.ap-row :deep(.settings-row__main) { gap: var(--space-2); }
+.ap-name {
+  font-size: var(--text-base);
+  line-height: 20px;
   color: var(--color-text);
-  cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-out);
-}
-.ap-entry:hover:not(:disabled) { background: var(--color-hover); }
-.ap-entry.sel { background: var(--color-selected); }
-.ap-entry:disabled { cursor: not-allowed; opacity: 0.55; }
-.ap-entry-name {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--text-base);
-  font-weight: var(--weight-medium);
 }
-.ap-entry .grow { flex: 1; min-width: 0; }
-.ap-entry-count, .ap-entry-reason {
+.ap-name--faint { color: var(--color-text-faint); }
+.ap-match {
+  background: transparent;
+  color: var(--color-accent);
+}
+.ap-count,
+.ap-reason {
   flex: none;
   font-size: var(--text-xs);
+  line-height: 18px;
   color: var(--color-text-faint);
   white-space: nowrap;
 }
-.ap-empty {
-  padding: var(--space-4);
-  text-align: center;
+.ap-chev {
+  flex: none;
   color: var(--color-text-faint);
+}
+.ap-rejected { margin-top: var(--space-3); }
+.ap-rejected-title {
+  margin: 0 0 var(--space-2);
   font-family: var(--font-ui);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
+  line-height: 18px;
+  font-weight: var(--weight-regular);
+  color: var(--color-text-muted);
 }
+.ap-rejected-list > * + * { border-top: var(--p-hairline) solid var(--color-line); }
 
-.ap-import {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  padding: var(--space-4);
-  border: var(--p-hairline) solid var(--color-line);
-  border-radius: var(--radius-lg);
-}
+.ap-import { display: flex; flex-direction: column; gap: var(--space-4); }
 .ap-registry { display: flex; flex-direction: column; gap: var(--space-4); }
 .ap-hint {
+  margin: 0;
   font-family: var(--font-ui);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
+  line-height: 18px;
   color: var(--color-text-faint);
 }
 .ap-field { display: flex; flex-direction: column; gap: var(--space-1); }
@@ -694,5 +711,4 @@ async function submitRegistry(): Promise<void> {
   box-shadow: 0 var(--space-5) 0 var(--color-bg);
   border-top: var(--p-hairline) solid var(--color-subtle);
 }
-.ap-foot .spacer { flex: 1; }
 </style>

@@ -25,6 +25,7 @@ export default {
   enterApiKey: 'Enter API Key',
   optional: 'Optional',
   apiKeyRequired: 'API Key cannot be empty',
+  fieldSource: 'Source',
   fieldId: 'Name',
   fieldProviderId: 'ID',
   editProviderId: 'Edit',
@@ -141,6 +142,7 @@ export default {
     loadError: 'Failed to load the directory. Check your network and retry.',
     retry: 'Retry',
     empty: 'No matching providers',
+    emptyHint: 'Try a different keyword',
     rejected: 'Not importable',
     rejectReason: {
       'unknown-explicit-type': 'Unsupported protocol',
@@ -148,7 +150,6 @@ export default {
       'empty-base-url': 'Blank base URL',
       'placeholder-base-url': 'Endpoint contains an env placeholder',
     },
-    backToList: 'Back to directory',
     overwriteWarning: 'Provider "{name}" already uses this ID; importing overwrites its config and models',
     importAction: 'Import',
   },

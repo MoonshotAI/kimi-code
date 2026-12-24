@@ -159,7 +159,24 @@ const existingProvider = computed(() => {
 
 function onIdEdited(): void {
   idEdited.value = true;
-  contentTouched.value = true;
+}
+
+function onIdCancel(): void {
+  idEdited.value = false;
+  if (validationError.value === 'idRequired' || validationError.value === 'idInvalid') {
+    validationError.value = null;
+    error.value = '';
+  }
+  if (props.mode === 'add') {
+    form.id = providerIdFromName(
+      form.displayName ?? '',
+      new Set(providers.value.map((p) => p.id)),
+    );
+    return;
+  }
+  if (props.mode === 'preset' && preset.value !== undefined) {
+    form.id = presetProviderId(preset.value, catalogEntry.value);
+  }
 }
 
 function onNameInput(): void {
@@ -220,7 +237,7 @@ watch(
 );
 
 watch(catalogEntry, (entry, prev) => {
-  if (entry === undefined || entry === prev || props.mode !== 'preset' || contentTouched.value) return;
+  if (entry === undefined || entry === prev || props.mode !== 'preset' || contentTouched.value || idEdited.value) return;
   const p = preset.value;
   if (p === undefined) return;
   const override = kimiCodingProviderFor(p.catalogId);
@@ -414,6 +431,12 @@ const modelTableError = computed(() => {
   };
 });
 
+const idError = computed(() =>
+  validationError.value === 'idRequired' || validationError.value === 'idInvalid'
+    ? t(`providers.error.${validationError.value}`)
+    : '',
+);
+
 const apiKeyPlaceholder = computed(() => {
   if (managed.value) return t('providers.apiKeyManaged');
   if (props.mode === 'edit' && props.provider?.hasApiKey === true) return t('providers.apiKeySet');
@@ -437,7 +460,7 @@ async function submit(): Promise<void> {
       const p = preset.value;
       if (p === undefined) return;
       const id = form.id.trim();
-      if (!contentTouched.value && kimiCodingProviderFor(p.catalogId) === null) {
+      if (!contentTouched.value && !idEdited.value && kimiCodingProviderFor(p.catalogId) === null) {
         const displayName = importedProviderDisplayName(form.displayName ?? '', id, {
           existing: existingProvider.value !== undefined,
           nameEdited: nameEdited.value,
@@ -644,11 +667,10 @@ const editTitle = computed(() =>
           v-if="!managed"
           v-model="form.id"
           :editable="props.mode !== 'edit'"
+          :error="idError"
           @edited="onIdEdited"
+          @cancel="onIdCancel"
         />
-        <p v-if="validationError === 'idRequired' || validationError === 'idInvalid'" class="pf-error">
-          {{ t(`providers.error.${validationError}`) }}
-        </p>
       </div>
 
       <div class="pf-field">

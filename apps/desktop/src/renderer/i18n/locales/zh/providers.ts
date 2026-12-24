@@ -25,6 +25,7 @@ export default {
   enterApiKey: '填写 API Key',
   optional: '可选',
   apiKeyRequired: 'API Key 不能为空',
+  fieldSource: '来源',
   fieldId: '名称',
   fieldProviderId: 'ID',
   editProviderId: '修改',
@@ -141,6 +142,7 @@ export default {
     loadError: '目录加载失败，请检查网络后重试',
     retry: '重试',
     empty: '没有匹配的供应商',
+    emptyHint: '换个关键词试试',
     rejected: '不可导入',
     rejectReason: {
       'unknown-explicit-type': '协议不受支持',
@@ -148,7 +150,6 @@ export default {
       'empty-base-url': 'Base URL 为空',
       'placeholder-base-url': '端点包含环境变量占位符',
     },
-    backToList: '返回目录列表',
     overwriteWarning: '供应商「{name}」已使用这个 ID，导入将覆盖其配置与模型',
     importAction: '导入',
   },
