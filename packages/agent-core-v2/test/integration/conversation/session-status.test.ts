@@ -392,6 +392,7 @@ test('undoing a turn takes its outcome off the session list', async ({ model, te
   const again = await reopen('undone');
   expect(status(again)).toBe('idle, completed');
   await undo(again);
+  expect(status(again)).toBe('idle, completed');
   await again.accessor.get(ISessionMetadata).setTitle('Greetings');
   expect(await saved('undone')).toBe('completed at 2');
 });
