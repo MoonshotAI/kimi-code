@@ -22756,6 +22756,12 @@
                               },
                               "type": "array"
                             },
+                            "skipped_hooks": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
                             "target_branch": {
                               "type": "string"
                             }
