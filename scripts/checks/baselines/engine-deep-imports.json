@@ -83,6 +83,7 @@
     "packages/kap-server/src/services/promptIntake/promptIntake.ts": 1,
     "packages/kap-server/src/services/resourceConfigs.ts": 1,
     "packages/kap-server/src/services/uiPreferences/uiPreferencesStore.ts": 2,
+    "packages/kap-server/src/services/workspaceVisibility.ts": 1,
     "packages/kap-server/src/services/worktrees/command.ts": 1,
     "packages/kap-server/src/services/worktrees/sessionUpdates.ts": 1,
     "packages/kap-server/src/services/worktrees/sessionWorktreeService.ts": 2,
