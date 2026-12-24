@@ -74,6 +74,19 @@ describe('the fixed Threads and Details', () => {
     expect(on.onMove).toHaveBeenCalledWith('files', 2);
   });
 
+  it('leave Side Chat, which projects do not have, out of the + menu', async () => {
+    const menuOf = async (tabs: unknown[]) => {
+      const { host } = mount({ tabs, activeTabId: null });
+      host.querySelector<HTMLButtonElement>('[aria-label="New tab"]')!.click();
+      await nextTick();
+      const text = host.querySelector('.panel-add-menu')!.textContent!;
+      app?.unmount();
+      return text;
+    };
+    expect(await menuOf(fixed)).not.toContain('Side Chat');
+    expect(await menuOf([])).toContain('Side Chat');
+  });
+
   it('are absent in an ordinary session, whose tabs keep their indexes', () => {
     const { host, on } = mount({ tabs: [changes, files], activeTabId: 'files' });
     expect(host.querySelector('.ptb-fixed')).toBeNull();

@@ -559,7 +559,7 @@ const addItems = computed(() =>
       btw: props.canOpenBtw,
     },
     t,
-  ),
+  ).filter((item) => item.type !== 'btw' || fixedTabs.value.length === 0),
 );
 const addMenuItems = computed(() =>
   addItems.value.filter((item) => panelRegistry[item.type].policy !== 'singleton' || !openSingletonTypes.value.has(item.type)),

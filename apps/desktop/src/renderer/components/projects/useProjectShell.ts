@@ -153,7 +153,7 @@ export function useProjectShell(options: ProjectShellOptions) {
 
   async function createChat(id: string): Promise<void> {
     try {
-      const result = await store.createProjectSession(id, { setAsPrimary: true, locale: String(options.locale.value) });
+      const result = await store.createProjectSession(id, { setAsPrimary: true, locale: options.locale.value });
       sessionsStore().upsertSessionSorted(result.session);
       options.selectSession(result.session.id);
     } catch (error) {
