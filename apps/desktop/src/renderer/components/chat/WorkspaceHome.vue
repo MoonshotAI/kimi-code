@@ -59,6 +59,7 @@ function toggleTerminalPanel(): void {
         v-if="showOpenInMenu"
         :key="remote ? `remote:${remoteSshHost ?? ''}` : 'local'"
         :work-dir="workspaceRoot"
+        :is-directory="remote"
       />
       <button
         v-if="terminalStore.available"

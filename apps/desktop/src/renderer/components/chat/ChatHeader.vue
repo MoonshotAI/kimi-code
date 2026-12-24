@@ -445,6 +445,7 @@ const isDev = import.meta.env.DEV;
       v-if="showOpenInMenu"
       :key="isLocalWorkspace ? 'local' : `remote:${remoteSshHost ?? ''}`"
       :work-dir="panelRoot"
+      :is-directory="!isLocalWorkspace"
     />
 
     <IconButton
