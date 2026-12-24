@@ -6,7 +6,7 @@ import { Button, Spinner, Switch } from '@moonshot-ai/app-ui';
 import RoleServer from './RoleServer.vue';
 import SettingsRow from './settings/SettingsRow.vue';
 import SettingsSection from './settings/SettingsSection.vue';
-import { serverAccess, TOOL_GROUPS, withGroup, withNewServers, withServer, type ServerAccess } from './roleAccess';
+import { isReadOnlyAccess, serverAccess, TOOL_GROUPS, withGroup, withNewServers, withServer, type ServerAccess } from './roleAccess';
 
 const props = defineProps<{
   access: AppProjectRoleAccess;
@@ -64,8 +64,8 @@ function setNewServers(allowed: boolean): void {
       </SettingsRow>
     </div>
     <p class="under" role="status">
-      <template v-if="!isOn('edit') && isOn('commands')">{{ t('projectDetails.roleTools.commandsCanEdit') }}</template>
-      <template v-else-if="!isOn('edit')"><b>{{ t('projectDetails.roleTools.readOnly') }}</b>{{ locale.startsWith('zh') ? '' : ' ' }}{{ t('projectDetails.roleTools.readOnlyDetail') }}</template>
+      <template v-if="isReadOnlyAccess(access)"><b>{{ t('projectDetails.roleTools.readOnly') }}</b>{{ locale.startsWith('zh') ? '' : ' ' }}{{ t('projectDetails.roleTools.readOnlyDetail') }}</template>
+      <template v-else-if="!isOn('edit')">{{ t('projectDetails.roleTools.commandsCanEdit') }}</template>
     </p>
     <p v-if="fileLimits" class="under is-file">{{ t('projectDetails.roleTools.fileLimits') }}</p>
   </SettingsSection>

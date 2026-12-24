@@ -88,8 +88,5 @@ export default {
   linkEditSave: 'Save',
   linkRemove: 'Remove link',
   messageProject: 'Message {name}',
-  threadCanEdit: 'Can edit files',
-  threadCanEditHint: 'Changes files and runs commands',
-  threadReadOnly: 'Read-only',
-  threadReadOnlyHint: 'Reads and answers, but changes nothing',
+  readOnly: 'Read-only',
 } as const;

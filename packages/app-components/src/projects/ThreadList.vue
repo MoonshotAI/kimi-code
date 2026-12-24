@@ -259,7 +259,7 @@ function onMenuAct(action: ThreadMenuAction, thread: AppProjectThread): void {
         </section>
       </template>
     </div>
-    <ThreadMenu ref="menuRef" :renamable="false" @act="onMenuAct" @update:target="menuThreadId = $event" />
+    <ThreadMenu ref="menuRef" :roles="roles" :renamable="false" @act="onMenuAct" @update:target="menuThreadId = $event" />
   </div>
 </template>
 

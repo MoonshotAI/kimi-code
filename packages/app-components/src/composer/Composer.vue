@@ -41,7 +41,7 @@ export type ComposerEmits = {
   submit: [payload: ComposerSubmitPayload];
   steer: [payload: ComposerSteerPayload];
   steerQueued: [promptId: string];
-  'update:readOnly': [readOnly: boolean];
+  selectPermission: [mode: PermissionMode];
   command: [payload: ComposerCommandPayload];
   interrupt: [];
   focusGoal: [];
@@ -155,7 +155,6 @@ import { resolveComposerBinding } from '@moonshot-ai/app-client/contracts';
 import BottomSheet from '../dialogs/BottomSheet.vue';
 import MediaLightbox from '../chat/MediaLightbox.vue';
 import ComposerMediaRail from './ComposerMediaRail.vue';
-import ComposerThreadAccess from './ComposerThreadAccess.vue';
 import ComposerScreenshotShortcut from './ComposerScreenshotShortcut.vue';
 import MentionMenu from './MentionMenu.vue';
 import SlashMenu from './SlashMenu.vue';
@@ -175,7 +174,8 @@ const props = defineProps<{
   onSelectModelOverride?: (modelId: string, thinking?: ThinkingLevel) => void;
   workingOverride?: boolean;
   queuedOverride?: readonly { id: string }[];
-  readOnly?: boolean;
+  permissionOverride?: PermissionMode;
+  readOnlyReason?: string;
   interruptArmed?: boolean;
   hideContext?: boolean;
   submitDisabled?: boolean;
@@ -3101,7 +3101,7 @@ const PERM_MODES: { mode: PermissionMode; icon: IconName; color: string; labelKe
   { mode: 'auto', icon: 'full-access', color: 'var(--color-danger)', labelKey: 'status.permissionAuto', descKey: 'status.permissionAutoDesc' },
 ];
 const visiblePermModes = computed(() =>
-  isProjectSession.value ? PERM_MODES.filter((opt) => opt.mode !== 'manual') : PERM_MODES,
+  isProjectSession.value || isThread.value ? PERM_MODES.filter((opt) => opt.mode !== 'manual') : PERM_MODES,
 );
 
 const menuMeasureRef = ref<HTMLElement | null>(null);
@@ -3212,12 +3212,17 @@ onUnmounted(() => {
   }
 });
 
+const permissionMode = computed(() => (isThread.value ? props.permissionOverride : status.value?.permission));
+
+const showsPermission = computed(() => (isThread.value ? props.permissionOverride !== undefined : Boolean(status.value) && !isSideChat.value));
+
 function choosePermission(mode: PermissionMode): void {
-  client.setPermission(mode);
+  if (isThread.value) emit('selectPermission', mode);
+  else client.setPermission(mode);
   closePermDropdown();
 }
 
-const permInfo = computed(() => PERM_MODES.find((p) => p.mode === status.value?.permission));
+const permInfo = computed(() => PERM_MODES.find((p) => p.mode === permissionMode.value));
 const permLabel = computed(() => (permInfo.value ? t(permInfo.value.labelKey) : ''));
 const permIcon = computed<IconName>(() => permInfo.value?.icon ?? 'hand');
 
@@ -3749,7 +3754,7 @@ const nativeMenuHost = useComposerNativeMenuHost();
 const nativeMenuId = `composer-${++composerMenuSequence}`;
 const nativePermissionItems = computed<NativeMenuItem[]>(() => visiblePermModes.value.map(option => ({
   kind: 'item', id: option.mode, label: t(option.labelKey), description: t(option.descKey), icon: option.icon,
-  selected: option.mode === status.value?.permission,
+  selected: option.mode === permissionMode.value,
   ...(option.mode === 'manual' ? {} : { tone: option.mode === 'auto' ? 'danger' as const : 'warning' as const }),
 })));
 const nativePermissionMenu = nativeMenuHost?.register({
@@ -3952,18 +3957,11 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
             <Icon name="plus" />
           </IconButton>
 
-          <ComposerThreadAccess
-            v-if="isThread"
-            :read-only="readOnly === true"
-            :collapsed="toolbarLabelsCollapsed"
-            @update:read-only="emit('update:readOnly', $event)"
-          />
-
-          <Tooltip v-if="status && !isSecondary" :text="toolbarLabelsCollapsed ? permLabel : null">
+          <Tooltip v-if="showsPermission" :text="toolbarLabelsCollapsed ? permLabel : null">
             <span
               ref="permPillRef"
               class="perm-pill"
-              :class="['perm-' + status.permission, { open: permDropdownOpen }]"
+              :class="['perm-' + permissionMode, { open: permDropdownOpen }]"
               role="button"
               tabindex="0"
               :aria-label="permLabel"
@@ -3978,7 +3976,7 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
 
           <Transition name="ui-menu-pop">
             <Menu
-              v-if="permDropdownOpen && status && !isSecondary && (!nativePermissionMenu?.available || isMobile)"
+              v-if="permDropdownOpen && showsPermission && (!nativePermissionMenu?.available || isMobile)"
               ref="permDropdownRef"
               class="perm-dropdown"
               :class="{ 'flip-down': permMenuDropDown }"
@@ -3989,10 +3987,10 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
                 v-for="opt in visiblePermModes"
                 :key="opt.mode"
                 class="pd-row"
-                :class="{ 'is-current': opt.mode === status.permission }"
-                :active="opt.mode === status.permission"
+                :class="{ 'is-current': opt.mode === permissionMode }"
+                :active="opt.mode === permissionMode"
                 role="menuitemradio"
-                :aria-checked="opt.mode === status.permission"
+                :aria-checked="opt.mode === permissionMode"
                 @click="choosePermission(opt.mode)"
               >
                 <span class="pd-icon"><Icon :name="opt.icon" size="md" :style="{ color: opt.color }" /></span>
@@ -4000,10 +3998,17 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
                   <span class="pd-name" :style="{ color: opt.color }">{{ t(opt.labelKey) }}</span>
                   <span class="pd-desc">{{ t(opt.descKey) }}</span>
                 </span>
-                <span class="pd-check"><Icon v-if="opt.mode === status.permission" name="check" size="sm" style="color: var(--color-accent)" /></span>
+                <span class="pd-check"><Icon v-if="opt.mode === permissionMode" name="check" size="sm" style="color: var(--color-accent)" /></span>
               </MenuItem>
             </Menu>
           </Transition>
+
+          <Tooltip v-if="readOnlyReason" :text="readOnlyReason">
+            <span class="read-only-note" tabindex="0" role="note" :aria-label="`${t('composer.readOnly')}. ${readOnlyReason}`">
+              <Icon name="eye" size="md" />
+              <span class="read-only-label">{{ t('composer.readOnly') }}</span>
+            </span>
+          </Tooltip>
 
           <span v-if="swarmOn && !isSecondary && !isProjectSession" class="swarm-chip">
             <Tooltip :text="t('status.swarmTooltip')">
@@ -5259,7 +5264,22 @@ watch(() => client.activeSessionId.value, () => { closeDropdown(); closePermDrop
   justify-content: center;
   flex: none;
 }
-.labels-collapsed .perm-pill-label { display: none; }
+.labels-collapsed .perm-pill-label,
+.labels-collapsed .read-only-label { display: none; }
+.read-only-note {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: var(--composer-control-size);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-full);
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+  cursor: default;
+}
+.read-only-note:focus-visible { outline: none; box-shadow: var(--p-focus-ring); }
 .labels-collapsed .swarm-chip,
 .labels-collapsed .tower-chip,
 .labels-collapsed .plugin-dev-chip {

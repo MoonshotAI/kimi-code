@@ -45,6 +45,8 @@ export function useThreadActions(sessionId: () => string) {
         return setDone(thread.id, true);
       case 'reopen':
         return setDone(thread.id, false);
+      case 'allowChanges':
+        return run('updateThread', () => store.updateThread(sessionId(), thread.id, { readOnly: false }));
       case 'delete':
         return remove(thread);
       default:

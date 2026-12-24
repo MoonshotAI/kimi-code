@@ -12,6 +12,10 @@ export function fullAccess(): AppProjectRoleAccess {
   return { off: [], servers: {}, newServers: true };
 }
 
+export function isReadOnlyAccess(access: AppProjectRoleAccess | undefined): boolean {
+  return access !== undefined && access.off.includes('edit') && access.off.includes('commands');
+}
+
 export function serverAccess(access: AppProjectRoleAccess, name: string): ServerAccess {
   if (Object.hasOwn(access.servers, name)) return access.servers[name]!;
   return access.newServers ? 'all' : 'none';

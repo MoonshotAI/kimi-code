@@ -10,7 +10,7 @@ import { v4 as randomUUID } from 'uuid';
 import { useI18n } from 'vue-i18n';
 import type { AppProjectRole, AppProjectWorktree, QuestionResponse, ThinkingLevel, AppProjectThread } from '@moonshot-ai/app-core/api';
 import { buildApprovalBlock } from '@moonshot-ai/app-core/client';
-import type { ChatTurn, OpenMediaRequest } from '@moonshot-ai/app-core/client/types';
+import type { ChatTurn, OpenMediaRequest, PermissionMode } from '@moonshot-ai/app-core/client/types';
 import { OpenThreadLinkKey, RevealScrollKey } from '@moonshot-ai/app-core/contracts';
 import type { ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
 import type { PromptAttachment } from '@moonshot-ai/app-client/client';
@@ -31,7 +31,7 @@ import ThreadSteps from './ThreadSteps.vue';
 import ThreadTitle from './ThreadTitle.vue';
 import { provideLimitContinues } from './limitContinues';
 import { switchesByTurn } from './modelSwitches';
-import { threadPlace, waitReasonText, waitsForUsageLimit } from './threadPresentation';
+import { readOnlyCause, threadPlace, threadRoleName, waitReasonText, waitsForUsageLimit } from './threadPresentation';
 import { useThreadActions } from './useThreadActions';
 import { useThreadCommands } from './useThreadCommands';
 
@@ -316,8 +316,18 @@ async function onModel(model: string, effort?: ThinkingLevel): Promise<void> {
   }));
 }
 
-function onReadOnly(readOnly: boolean): void {
-  void actions.run('updateThread', () => store.updateThread(props.sessionId, threadId.value, { readOnly }));
+const permission = computed(() => props.thread.effectivePermissionMode ?? 'yolo');
+const readOnlyReason = computed(() => {
+  const cause = readOnlyCause(props.thread, roles.value);
+  if (cause === undefined) return undefined;
+  return cause === 'role'
+    ? t('projects.thread.readOnlyByRole', { role: threadRoleName(props.thread, roles.value) })
+    : t('projects.thread.readOnlyByCoordinator');
+});
+
+function onPermission(mode: PermissionMode): void {
+  if (mode === 'manual' || (mode === permission.value && props.thread.permissionMode === undefined)) return;
+  void actions.run('updateThread', () => store.updateThread(props.sessionId, threadId.value, { permissionMode: mode }));
 }
 
 function onAnswer(questionId: string, response: QuestionResponse): void {
@@ -425,9 +435,10 @@ defineExpose({ focusComposer });
         :compacting-override="agentState?.compacting"
         :compact-queued-override="pendingCompaction !== undefined"
         :on-select-model-override="onModel"
-        :read-only="thread.readOnly === true"
+        :permission-override="permission"
+        :read-only-reason="readOnlyReason"
         :queued-override="queued"
-        @update:read-only="onReadOnly"
+        @select-permission="onPermission"
         @submit="send($event, 'queue')"
         @steer="send($event, 'steer')"
         @command="commands.run"
