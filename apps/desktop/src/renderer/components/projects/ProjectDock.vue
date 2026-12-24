@@ -1,47 +1,67 @@
 <script setup lang="ts">
-import { computed, inject, ref, watch } from 'vue';
-import type { QuestionResponse } from '@moonshot-ai/app-core/api';
+import { computed, inject, ref } from 'vue';
+import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { useApprovalActions } from '@moonshot-ai/app-client/composables';
 import { approvalsStore } from '@moonshot-ai/app-client/stores';
-import { DiskFullCard, FreeSpaceDialog, MergeCard, ProjectChatNotices, QuestionStrip } from './parts';
+import {
+  FreeSpaceDialog,
+  MergeCard,
+  ProjectChatNotices,
+  QuestionStrip,
+  toUiQuestion,
+  type WaitingThreadQuestion,
+} from '@moonshot-ai/app-components';
 import { ProjectShellKey } from './useProjectShell';
 
 const shell = inject(ProjectShellKey, null);
-const { respondQuestion, dismissQuestion } = useApprovalActions();
+const client = useKimiWebClient();
+const { respondQuestion, respondApproval, dismissQuestion } = useApprovalActions();
 const index = ref(0);
 const freeingSpace = ref(false);
 
-const questions = computed(() => {
+const waiting = computed<WaitingThreadQuestion[]>(() => {
   const sessionId = shell?.sessionId.value;
   if (!shell || sessionId === undefined) return [];
-  const beside = shell.besideThreadId.value;
-  return (approvalsStore().questionsBySession[sessionId] ?? []).flatMap((interaction) => {
-    const thread = shell.threads.value.find((item) => item.id === interaction.agentId);
-    return thread === undefined || thread.id === beside ? [] : [{ threadId: thread.id, title: thread.title, interaction }];
+  const titles = new Map(shell.threads.value.map((thread) => [thread.id, thread.title]));
+  const questions = (approvalsStore().questionsBySession[sessionId] ?? []).flatMap((request): WaitingThreadQuestion[] => {
+    const title = titles.get(request.agentId ?? '');
+    return title === undefined ? [] : [{ threadId: request.agentId!, title, interaction: { kind: 'question', question: toUiQuestion(request) } }];
   });
+  const approvals = (approvalsStore().approvalsBySession[sessionId] ?? []).flatMap((request): WaitingThreadQuestion[] => {
+    const title = titles.get(request.agentId ?? '');
+    const block = client.pendingApprovals.value.find((item) => item.approvalId === request.approvalId)?.block;
+    return title === undefined || block === undefined
+      ? []
+      : [{ threadId: request.agentId!, title, interaction: { kind: 'approval', approvalId: request.approvalId, block } }];
+  });
+  return [...questions, ...approvals];
 });
-watch(() => questions.value.length, (length) => {
-  if (index.value >= length) index.value = Math.max(0, length - 1);
-});
-
-function answer(questionId: string, response: QuestionResponse): void {
-  void respondQuestion(questionId, response);
-}
+const shown = computed(() => waiting.value.filter((item) => item.threadId !== shell?.besideThreadId.value));
+const busyIds = computed(() => [
+  ...Object.keys(approvalsStore().pendingQuestionActions),
+  ...Object.keys(approvalsStore().pendingApprovalActions),
+]);
 </script>
 
 <template>
   <div v-if="shell && shell.projectId.value && shell.sessionId.value" class="project-dock">
     <ProjectChatNotices :session-id="shell.sessionId.value" @free-up-space="freeingSpace = true" />
-    <DiskFullCard :project-id="shell.projectId.value" />
-    <MergeCard :project-id="shell.projectId.value" @open-thread="(id: string) => shell?.openThread(id)" />
+    <MergeCard
+      :project-id="shell.projectId.value"
+      @open-thread="shell.openThread($event)"
+      @view-changes="shell.showChanges($event)"
+    />
     <QuestionStrip
-      v-if="questions.length > 0"
-      :questions="questions"
+      v-if="shown.length > 0"
+      :questions="shown"
       :index="index"
+      :other="shown.length < waiting.length"
+      :busy-ids="busyIds"
       @update:index="index = $event"
-      @answer="answer"
-      @dismiss="(id: string) => void dismissQuestion(id)"
-      @open-thread="(id: string) => shell?.openThread(id)"
+      @answer="(id, response) => void respondQuestion(id, response)"
+      @approve="(id, response) => void respondApproval(id, response)"
+      @dismiss="void dismissQuestion($event)"
+      @open-thread="(id, focusComposer) => shell?.openThread(id, undefined, focusComposer)"
     />
     <FreeSpaceDialog v-if="freeingSpace" :project-id="shell.projectId.value" @done="freeingSpace = false" @close="freeingSpace = false" />
   </div>
@@ -51,10 +71,9 @@ function answer(questionId: string, response: QuestionResponse): void {
 .project-dock {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
-  padding: 0 var(--dock-inline-right, var(--space-4)) var(--space-2) var(--dock-inline-left, var(--space-4));
+  padding: 0 var(--dock-inline-right, var(--space-4)) 0 var(--dock-inline-left, var(--space-4));
 }
-.project-dock:not(:has(> *)) {
-  padding-bottom: 0;
+.project-dock > * {
+  margin-bottom: var(--space-2);
 }
 </style>

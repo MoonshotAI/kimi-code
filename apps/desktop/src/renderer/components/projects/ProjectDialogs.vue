@@ -1,21 +1,24 @@
 <script setup lang="ts">
 import { inject } from 'vue';
-import { DeleteProjectDialog, NewProjectDialog, ProjectSettings } from './parts';
+import { DeleteProjectDialog, NewProjectDialog, ProjectSettings } from '@moonshot-ai/app-components';
 import { ProjectShellKey, type ProjectSettingsTab } from './useProjectShell';
 
 defineProps<{
   defaultFolder?: string;
-  pickFolder: (defaultPath?: string) => Promise<string | undefined>;
-  revealPath: (path: string) => void;
+  pickFolder: () => Promise<string | undefined>;
 }>();
-const emit = defineEmits<{ openAppNotifications: []; installGit: [] }>();
+const emit = defineEmits<{ openAppSettings: [] }>();
 const shell = inject(ProjectShellKey, null);
 
-async function openThread(threadId: string): Promise<void> {
+function openGitDownload(): void {
+  window.open('https://git-scm.com/downloads', '_blank', 'noopener');
+}
+
+async function openThread(threadId: string, view: 'thread' | 'changes' = 'thread'): Promise<void> {
   const id = shell?.settings.value?.projectId;
   if (!shell || id === undefined) return;
   shell.settings.value = null;
-  await shell.openProjectThread(id, threadId);
+  await shell.openProjectThread(id, threadId, view);
 }
 </script>
 
@@ -34,14 +37,14 @@ async function openThread(threadId: string): Promise<void> {
       :key="shell.settings.value.projectId"
       :project-id="shell.settings.value.projectId"
       :tab="shell.settings.value.tab"
-      :pick-folder="pickFolder"
-      :reveal-path="revealPath"
+      :on-pick-folder="pickFolder"
       @update:tab="(tab: ProjectSettingsTab) => { if (shell?.settings.value) shell.settings.value = { ...shell.settings.value, tab }; }"
       @archived="shell.settings.value && shell.onArchived(shell.settings.value.projectId)"
       @deleted="shell.settings.value && shell.onDeleted(shell.settings.value.projectId)"
       @open-thread="openThread"
-      @open-app-notifications="shell.settings.value = null; emit('openAppNotifications')"
-      @install-git="emit('installGit')"
+      @view-changes="openThread($event, 'changes')"
+      @open-app-settings="shell.settings.value = null; emit('openAppSettings')"
+      @install-git="openGitDownload"
       @close="shell.settings.value = null"
     />
     <DeleteProjectDialog

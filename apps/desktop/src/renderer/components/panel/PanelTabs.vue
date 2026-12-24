@@ -28,6 +28,7 @@ import PanelTermTab from '../terminal/PanelTermTab.vue';
 import PanelBrowserTab from '../browser/PanelBrowserTab.vue';
 import type {
   BrowserTabPayload,
+  DiffTabPayload,
   PanelLauncherType,
   PluginTabPayload,
   TermTabPayload,
@@ -258,6 +259,18 @@ watch(browserBindings, bindings => {
 function onBrowserStateChange(tabId: string, state: BrowserState): void {
   browserStates.value[tabId] = state;
 }
+watch(
+  () => {
+    const tab = props.panel.activeTab.value;
+    if (props.project === undefined || !contentVisible.value || tab?.type !== 'diff') return null;
+    const payload = tab.payload as DiffTabPayload | undefined;
+    const agentId = props.project.changes?.agentId;
+    return payload?.root !== undefined || payload?.agentId === agentId ? null : { agentId };
+  },
+  (target) => {
+    if (target !== null) props.panel.openDiffDetail(undefined, target);
+  },
+);
 let renameTabId: string | null = null;
 const renameDialog = registerBrowserOverlayDialog({
   id: 'browser.tab.rename',
@@ -401,7 +414,7 @@ async function onAddTab(type: PanelLauncherType): Promise<void> {
     return;
   }
   let landed: Promise<unknown> | void = undefined;
-  if (type === 'diff') props.panel.openDiffDetail();
+  if (type === 'diff') props.panel.openDiffDetail(undefined, { agentId: props.project?.changes?.agentId });
   else if (type === 'files') props.panel.openFilesPanel();
   else if (type === 'inspector') props.panel.openTab('inspector');
   else if (type === 'term') landed = props.onOpenTerm();

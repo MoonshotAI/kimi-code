@@ -2,8 +2,8 @@
 import { inject } from 'vue';
 import type { OpenMediaRequest } from '../../types';
 import { isMacosDesktop } from '@moonshot-ai/app-core/lib';
+import { ProjectThreadHost } from '@moonshot-ai/app-components';
 import ProjectHeadLinks from './ProjectHeadLinks.vue';
-import { ProjectThreadHost } from './parts';
 import { ProjectShellKey } from './useProjectShell';
 
 const emit = defineEmits<{ openMedia: [payload: OpenMediaRequest]; openFile: [path: string]; openBrowserTab: [browserId: string] }>();

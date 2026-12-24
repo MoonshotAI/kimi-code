@@ -47,7 +47,7 @@ import { sessionObservationOptions, toast, turnFileChangesFetcher } from '@moons
 import { track } from '../../lib/track';
 import { useApprovalActions, useComposerAutoFocus, useDebugContextOverlay, useEscInterrupt, useMainTranscript, useWorkspaceTrust, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { sessionRuntimeStore, sessionsStore } from '@moonshot-ai/app-client/stores';
+import { approvalsStore, sessionRuntimeStore, sessionsStore } from '@moonshot-ai/app-client/stores';
 import { useAppDialogs } from '@moonshot-ai/app-client/composables';
 import { restoreSendDraftAtOrigin, seedEntriesForTurnAttachments, type SelectionActionPayload } from '@moonshot-ai/app-client/lib';
 import type { PanelTab } from '@moonshot-ai/app-client/composables';
@@ -530,9 +530,15 @@ const questionBusyKind = computed<'answer' | 'dismiss' | undefined>(() => {
   return props.pendingQuestionActions?.[q.questionId];
 });
 
-const pendingApproval = computed(() =>
-  approvals.value.length > 0 ? approvals.value[0] : undefined,
-);
+const pendingApproval = computed(() => {
+  if (!isProjectSession.value) return approvals.value[0];
+  const own = new Set(
+    (approvalsStore().approvalsBySession[props.sessionId ?? ''] ?? [])
+      .filter((request) => request.agentId === undefined || request.agentId === 'main')
+      .map((request) => request.approvalId),
+  );
+  return approvals.value.find((approval) => own.has(approval.approvalId));
+});
 
 const approvalBusy = computed<boolean>(() => {
   const a = pendingApproval.value;

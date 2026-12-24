@@ -116,7 +116,7 @@ describe('threads', () => {
     const { shell, state, panel } = setup({ threads: [thread('t1'), thread('t2')] });
     shell.openThread('t1', 'm1');
     expect(panel.openTab).toHaveBeenCalledWith('project-threads');
-    expect(fakes.pane.openThread).toHaveBeenCalledWith('t1', { messageId: 'm1' });
+    expect(fakes.pane.openThread).toHaveBeenCalledWith('t1', { messageId: 'm1', focus: undefined });
     shell.expandThread('t1');
     expect(shell.expandedThreadId.value).toBe('t1');
     shell.openThread('t2');

@@ -129,21 +129,27 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
     case 'files':
       return {};
     case 'diff': {
-      const root = (tab.payload as DiffTabPayload | undefined)?.root;
+      const { root, agentId } = (tab.payload as DiffTabPayload | undefined) ?? {};
+      const threadRoot = agentId === undefined ? undefined : ctx.project?.()?.changes?.path;
       const sessionId = client.activeSessionId.value;
       const { root: panelRoot, roots } = activePanelRoots.value;
-      const status = root === undefined || sessionId === null ? undefined : filesStore().gitStatusForRoot(sessionId, root);
-      const changes = root === undefined
+      const own = root === undefined && agentId === undefined;
+      const status = sessionId === null || own
+        ? undefined
+        : agentId !== undefined
+          ? filesStore().gitStatusForAgent(sessionId, agentId)
+          : filesStore().gitStatusForRoot(sessionId, root!);
+      const changes = own
         ? client.changes.value
         : Object.entries(status?.entries ?? {}).map(([path, state]) => ({ path, status: state })).sort((a, b) => a.path.localeCompare(b.path));
-      const gitInfo = root === undefined
+      const gitInfo = own
         ? client.gitInfo.value
         : status === undefined ? null : { branch: status.branch, ahead: status.ahead, behind: status.behind };
       return {
         mode: panel.detailDiffMode.value,
         changes,
         gitInfo,
-        roots,
+        roots: threadRoot === undefined ? roots : [threadRoot],
         fileDiff: filesStore().fileDiffLines,
         fullTexts: filesStore().fileDiffTexts,
         emptyFile: filesStore().fileDiffEmptyFile,
@@ -151,10 +157,13 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
         fileDiffLoading: filesStore().fileDiffLoading,
         stale: ctx.diffStale.value,
         refreshing: filesStore().fileDiffRefreshing,
-        cwd: root ?? panelRoot,
+        cwd: threadRoot ?? root ?? panelRoot,
         onSelectRoot: (nextRoot: string) => panel.openDiffDetail(nextRoot),
-        onOpen: (path: string) => void panel.selectDiffFile(path, root),
-        onOpenFile: (path: string) => panel.openFilePreview({ path: root === undefined ? path : resolveLocalPath(root, path) }),
+        onOpen: (path: string) => void panel.selectDiffFile(path, root, agentId),
+        onOpenFile: (path: string) => {
+          const base = threadRoot ?? root;
+          panel.openFilePreview({ path: base === undefined ? path : resolveLocalPath(base, path) });
+        },
         onBack: () => {
           panel.detailDiffMode.value = 'list';
           panel.detailDiffPath.value = null;
@@ -162,7 +171,7 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
         },
         onRefresh: () => {
           const path = filesStore().selectedDiffPath;
-          if (path) void loadFileDiff(path, root === undefined ? { preserveCurrent: true } : { preserveCurrent: true, root });
+          if (path) void loadFileDiff(path, { preserveCurrent: true, ...(root === undefined ? {} : { root }), ...(agentId === undefined ? {} : { agentId }) });
         },
       };
     }

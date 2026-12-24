@@ -7,10 +7,11 @@ import {
   FilePreviewPanel,
   FilesPanel,
   InspectorPane,
+  ProjectDetailsPane,
+  ProjectThreadsPane,
   SideChatPanel,
   TurnDiffPanel,
 } from '@moonshot-ai/app-components';
-import { ProjectDetailsPane, ProjectThreadsPane } from '../projects/parts';
 
 export const panelComponents: Partial<Record<PanelTabType, Component>> = {
   file: FilePreviewPanel,

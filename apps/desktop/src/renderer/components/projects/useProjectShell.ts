@@ -23,7 +23,7 @@ export interface ProjectShellOptions {
   activeSession: Ref<AppSession | undefined>;
   panel: Pick<
     ReturnType<typeof usePanelTabs>,
-    'activeTab' | 'panelTabs' | 'panelVisible' | 'panelExpanded' | 'openTab' | 'hidePanel' | 'showPanel' | 'toggleExpanded'
+    'activeTab' | 'panelTabs' | 'panelVisible' | 'panelExpanded' | 'openTab' | 'openDiffDetail' | 'hidePanel' | 'showPanel' | 'toggleExpanded'
   >;
   areaWidth: Ref<number>;
   mobile: Ref<boolean>;
@@ -109,18 +109,23 @@ export function useProjectShell(options: ProjectShellOptions) {
     if (messageId !== undefined) void nextTick(() => options.chat().revealMessage(messageId));
   }
 
-  function openThread(threadId: string, messageId?: string): void {
+  function showChanges(threadId: string): void {
+    if (threadId !== expandedThreadId.value) pane.openThread(threadId);
+    panel.openDiffDetail(undefined, { agentId: threadId });
+  }
+
+  function openThread(threadId: string, messageId?: string, focus?: boolean): void {
     if (threadId === 'main') {
       showChat(messageId);
       return;
     }
     if (threadId === expandedThreadId.value) {
       if (covering.value) panel.hidePanel();
-      pane.openThread(threadId, { expand: true, messageId });
+      pane.openThread(threadId, { expand: true, messageId, focus });
       return;
     }
     panel.openTab('project-threads');
-    pane.openThread(threadId, { messageId });
+    pane.openThread(threadId, { messageId, focus });
   }
 
   function expandThread(threadId: string): void {
@@ -177,16 +182,17 @@ export function useProjectShell(options: ProjectShellOptions) {
     options.selectSession(chatId);
   }
 
-  async function openProjectThread(id: string, threadId: string): Promise<void> {
+  async function openProjectThread(id: string, threadId: string, view: 'thread' | 'changes' = 'thread'): Promise<void> {
+    const show = (): void => (view === 'changes' ? showChanges(threadId) : openThread(threadId));
     await openProject(id);
     if (projectId.value === id) {
-      openThread(threadId);
+      show();
       return;
     }
     const stop = watch(projectId, (current) => {
       if (current !== id) return;
       stop();
-      void nextTick(() => openThread(threadId));
+      void nextTick(show);
     });
   }
 
@@ -271,6 +277,7 @@ export function useProjectShell(options: ProjectShellOptions) {
     openDetailsAt,
     editRole,
     showChat,
+    showChanges,
     openThread,
     expandThread,
     closePanel,

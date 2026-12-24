@@ -24,7 +24,7 @@ import PluginDebugBanner from './components/plugins/PluginDebugBanner.vue';
 import PluginPageView from './components/plugins/PluginPageView.vue';
 import PluginSandboxStage from './components/plugins/PluginSandboxStage.vue';
 import { focusAfterTabClose, focusClosedPanelToggle } from './components/panel/tabCloseFocus';
-import { ExtensionsView, SessionAdminView, useSessionAdminBatch, PluginDeepLinkInstallDialog, PluginRuntimePermissionHost } from '@moonshot-ai/app-components';
+import { EditProjectRoleKey, ExtensionsView, SessionAdminView, ThreadApprovalCardKey, useSessionAdminBatch, PluginDeepLinkInstallDialog, PluginRuntimePermissionHost } from '@moonshot-ai/app-components';
 import { SelectionActionBubble } from '@moonshot-ai/app-components';
 import { MediaLightbox } from '@moonshot-ai/app-components';
 import { FileContextMenuHost } from '@moonshot-ai/app-components';
@@ -77,6 +77,7 @@ import { usePageTitle } from '@moonshot-ai/app-client/composables';
 import { useSidebarLayout } from '@moonshot-ai/app-client/composables';
 import { useFilePreview } from '@moonshot-ai/app-client/composables';
 import { usePanelTabs, useViewportWidth } from '@moonshot-ai/app-client/composables';
+import ApprovalCard from './components/chat/ApprovalCard.vue';
 import ProjectDialogs from './components/projects/ProjectDialogs.vue';
 import ProjectExpandedThread from './components/projects/ProjectExpandedThread.vue';
 import { ProjectShellKey, useProjectShell, type ProjectSettingsTab } from './components/projects/useProjectShell';
@@ -1163,6 +1164,8 @@ const projectShell = useProjectShell({
   t: (key, params) => (params === undefined ? t(key) : t(key, params)),
 });
 provide(ProjectShellKey, projectShell);
+provide(EditProjectRoleKey, (roleId) => void projectShell.editRole(roleId));
+provide(ThreadApprovalCardKey, ApprovalCard);
 const { projectId: activeProjectId, expandedThreadId, covering: projectPanelCovers } = projectShell;
 const previewProjectFile = useProjectFilePreview({
   shell: projectShell,
@@ -3197,6 +3200,7 @@ function openPr(url: string): void {
       @set-notify-sound="setNotifySound($event)"
       @update-config="handleUpdateConfig($event)"
       @open-browser-url="openBrowserUrlFromSettings"
+      @manage-project="showSettings = false; settingsInitialTab = undefined; projectShell.openSettings($event, 'worktrees')"
       @create-project="showSettings = false; settingsInitialTab = undefined; requestWorkspaceDialog($event)"
       @open-extensions="showSettings = false; settingsInitialTab = undefined; settingsBrowserSection = 'settings'; openExtensions()"
       @login="() => { showSettings = false; openLogin(); }"
@@ -3208,8 +3212,7 @@ function openPr(url: string): void {
     <ProjectDialogs
       :default-folder="visibleWorkspace?.root"
       :pick-folder="pickProjectFolder"
-      :reveal-path="(path) => void openInNativeApp(isMacosDesktop ? 'finder' : 'explorer', path)"
-      @open-app-notifications="settingsInitialTab = undefined; showSettings = true"
+      @open-app-settings="settingsInitialTab = undefined; showSettings = true"
     />
 
     <WorkspaceEditDialog
