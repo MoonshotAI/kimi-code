@@ -171,6 +171,20 @@ describe('Associated Files in Details', () => {
     await vi.waitFor(() => expect(files(host).textContent).toContain('Nothing matches “invoice”'));
   });
 
+  it('keeps the search and the open folder when the project changes meanwhile', async () => {
+    const host = await open();
+    enter(host, 'research');
+    await vi.waitFor(() => item(host, 'figures'));
+    await search(host, 'phone');
+    await vi.waitFor(() => expect(names(host)).toContain('phone-library.png'));
+    const list = vi.spyOn(projectsStore(), 'loadFolder');
+    await projectsStore().updateProject(PROJECT_FIXTURE_ID, { description: 'new' });
+    await projectsStore().loadProject(PROJECT_FIXTURE_ID, { background: true });
+    await nextTick();
+    expect(host.querySelector<HTMLInputElement>('.files-search input')!.value).toBe('phone');
+    expect(list).not.toHaveBeenCalled();
+  });
+
   it('drops the answer to an older search', async () => {
     const answers: Array<() => void> = [];
     scripted.searchProjectFiles = (_id, q) =>
