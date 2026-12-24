@@ -566,24 +566,34 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     return true;
   }
 
-  function controlBrowserTab(sessionId: string, id: string | null, turnId: string, controller?: BrowserTabController): boolean {
-    if (id !== null && !sessionBrowserTabs(sessionId).some(tab => tab.id === id)) return false;
+  function browserTabAgentId(payload: BrowserTabPayload): string {
+    return payload.agentId ?? MAIN_AGENT_ID;
+  }
+
+  function controlBrowserTab(sessionId: string, id: string | null, turnId: string, controller?: BrowserTabController, agentId?: string): boolean {
+    const owner = agentId ?? MAIN_AGENT_ID;
+    if (id !== null) {
+      const target = sessionBrowserTabs(sessionId).find(tab => tab.id === id)?.payload as BrowserTabPayload | undefined;
+      if (target === undefined || (target.controlled !== undefined && browserTabAgentId(target) !== owner)) return false;
+    }
     updateSessionBrowserTabs(sessionId, tabs => tabs.map(tab => {
       if (tab.type !== 'browser' || tab.payload === undefined) return tab;
       const payload = tab.payload as BrowserTabPayload;
+      if (tab.id !== id && browserTabAgentId(payload) !== owner) return tab;
       const controlled = tab.id === id
         ? { leaseId: randomUUID(), turnId, status: 'running' as const, ...(controller === undefined ? {} : { controller }) }
         : undefined;
       if (controlled !== undefined) suspendedBrowsers.delete(payload.browserId);
-      return { ...tab, payload: { ...payload, controlled } };
+      return { ...tab, payload: { ...payload, controlled, ...(controlled === undefined || agentId === undefined ? {} : { agentId }) } };
     }));
     return true;
   }
 
   function releaseBrowserTab(sessionId: string, id: string, expectedLeaseId: string): boolean {
     const tab = sessionBrowserTabs(sessionId).find(tab => tab.id === id);
-    if ((tab?.payload as BrowserTabPayload | undefined)?.controlled?.leaseId !== expectedLeaseId) return false;
-    return controlBrowserTab(sessionId, null, '');
+    const payload = tab?.payload as BrowserTabPayload | undefined;
+    if (payload?.controlled?.leaseId !== expectedLeaseId) return false;
+    return controlBrowserTab(sessionId, null, '', undefined, payload.agentId);
   }
 
   function releaseBrowserRun(sessionId: string, run: { agentId: string; generation: number; turnId: number }): void {
@@ -599,12 +609,12 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     if (released) trimParkedBrowserTabs();
   }
 
-  function releaseBrowserMainControl(sessionId: string): void {
+  function releaseBrowserMainControl(sessionId: string, agentId: string = MAIN_AGENT_ID): void {
     let released = false;
     updateSessionBrowserTabs(sessionId, tabs => tabs.map(tab => {
       if (tab.type !== 'browser' || tab.payload === undefined) return tab;
       const payload = tab.payload as BrowserTabPayload;
-      if (payload.controlled === undefined || payload.controlled.controller !== undefined) return tab;
+      if (payload.controlled === undefined || payload.controlled.controller !== undefined || browserTabAgentId(payload) !== agentId) return tab;
       released = true;
       return { ...tab, payload: { ...payload, controlled: undefined } };
     }));
@@ -631,7 +641,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     return [...sessions].filter(isBrowserSessionControlled);
   }
 
-  function syncBrowserControls(getState: (sessionId: string) => {
+  function syncBrowserControls(getState: (sessionId: string, agentId?: string) => {
     turnId: string | null; status: 'running' | 'paused' | 'unknown' | 'idle';
   }): void {
     const sessions = new Set(Object.keys(snapshotBySession));
@@ -640,11 +650,11 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     for (const sessionId of sessions) {
       const controls = sessionBrowserTabs(sessionId).filter(tab => (tab.payload as BrowserTabPayload).controlled !== undefined);
       if (controls.length === 0) continue;
-      const state = getState(sessionId);
       for (const tab of controls) {
         const payload = tab.payload as BrowserTabPayload;
         const control = payload.controlled!;
         if (control.controller !== undefined) continue;
+        const state = payload.agentId === undefined ? getState(sessionId) : getState(sessionId, payload.agentId);
         const ended = state.status !== 'unknown' && (state.status === 'idle' || state.turnId !== control.turnId);
         if (!ended && control.status === state.status) continue;
         const controlled = ended ? undefined : { ...control, status: state.status as 'running' | 'paused' | 'unknown' };
@@ -1279,7 +1289,7 @@ export function usePanelTabs({ client, sideWidth, t, locale, onTabRemoved, onBro
     try {
       for (const [index, tab] of sourceSnapshot.tabs.entries()) {
         if (tab.type !== 'browser' || tab.payload === undefined) continue;
-        const payload = { ...await clone({ ...tab.payload as BrowserTabPayload }), controlled: undefined };
+        const payload = { ...await clone({ ...tab.payload as BrowserTabPayload }), controlled: undefined, agentId: undefined };
         if (index === sourceSnapshot.activeIndex) clonedActiveIndex = cloned.length;
         cloned.push({ id: nextTabId(), type: 'browser', payload, title: tabTitle('browser', payload) });
       }

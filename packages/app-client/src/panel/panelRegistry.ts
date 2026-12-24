@@ -99,6 +99,7 @@ export interface BrowserTabController {
 
 export interface BrowserTabPayload {
   browserId: string;
+  agentId?: string;
   customTitle?: string;
   controlled?: { leaseId: string; turnId: string; status: 'running' | 'paused' | 'unknown'; controller?: BrowserTabController };
   title?: string;
