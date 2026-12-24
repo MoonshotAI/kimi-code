@@ -39,6 +39,7 @@ import ActivityNotice from './ActivityNotice.vue';
 import LiveCompactionRow from './LiveCompactionRow.vue';
 import CronNotice from './CronNotice.vue';
 import GoalNotice from './GoalNotice.vue';
+import { projectsStore, sessionsStore } from '@moonshot-ai/app-client/stores';
 import ProjectLine from './ProjectLine.vue';
 import ProjectMessageTurn from './ProjectMessageTurn.vue';
 import { ProjectChatContextKey, createProjectChatContext } from './projectChatContext';
