@@ -15,6 +15,8 @@ import { BrowserToolContextKey } from './tool-calls/browserToolContext';
 import { browserToolContexts } from './tool-calls/browserToolPresentation';
 import { CronToolContextKey, cronToolContexts } from './tool-calls/cronToolContext';
 import BlockList from './BlockList.vue';
+import AgentMessageLine from './AgentMessageLine.vue';
+import { AgentMessagesKey } from './agentMessages';
 import TranscriptList from './TranscriptList.vue';
 import { settledSteerTurnIdsFor, syncSettledSteerTurnIds } from './steerContinuationState';
 import { PinScrollKey, TranscriptScrollKey } from '../../core/contracts';
@@ -141,6 +143,7 @@ const props = withDefaults(
     undoable?: boolean;
     selectionActions?: boolean;
     inspector?: boolean;
+    messageAgentId?: string;
     windowHistory?: boolean;
     renderAllHistory?: boolean;
     historyState?: Map<string, unknown>;
@@ -464,6 +467,22 @@ function steerContinuationStarted(index: number): boolean {
   const turn = props.turns[index];
   if (turn !== undefined && isSteerSettled(turn.id)) return true;
   return hasFollowingAssistantOutput(index);
+}
+
+const messages = inject(AgentMessagesKey, undefined);
+const messageMain = computed(() => !!messages && !props.inspector && props.sessionId === messages.sessionId);
+function mainNote(turn: ChatTurn) {
+  const note = messageMain.value ? messages?.notes.get(turn.id) : undefined;
+  return note && note.direction !== 'answer' ? note : undefined;
+}
+function authorOf(turn: ChatTurn) {
+  if (!messages || !props.inspector || !props.messageAgentId) return;
+  const note = messages.notes.get(turn.id);
+  if (!note || note.agentId !== props.messageAgentId) return;
+  if (note.direction === 'direct') return t('conversation.agentYou');
+  if (note.direction === 'relay') return t('conversation.mainAgent');
+  const role = t(note.direction === 'answer' ? 'conversation.agentReplyToYou' : 'conversation.agentReplyToMain');
+  return `${messages.members.get(note.agentId)?.name} · ${role}`;
 }
 
 function steerReceiptPhase(turn: ChatTurn): 'sending' | 'accepted' | 'injected' | undefined {
@@ -1567,6 +1586,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
       </div>
       <template v-if="turn.role === 'user'">
         <div class="u-turn">
+          <div v-if="authorOf(turn)" class="agent-author">{{ authorOf(turn) }}</div>
           <div class="u-bub turn-anchor" :class="{ undoing: undoingTurnId === turn.id }" :data-turn-id="turn.id">
             <MediaRail
               v-if="mediaAttachments(turn).length > 0"
@@ -1685,6 +1705,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
           />
         </div>
       </template>
+      <AgentMessageLine v-else-if="mainNote(turn)" :note="mainNote(turn)" :data-turn-id="turn.id" />
 
       <!-- Compaction divider — prior turns stay untouched; summary opens in
            the right-side panel on click. The entry needs the provider's
@@ -1744,6 +1765,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
            the final text block folds into a TurnFold row once the turn
            settles; the final text (and any trailing blocks) stays visible. -->
       <div v-else class="a-msg turn-anchor" :data-turn-id="turn.id">
+        <div v-if="authorOf(turn)" class="agent-author">{{ authorOf(turn) }}</div>
         <TurnFold
           v-if="!inspector && turnFolding && assistantFold(turn).folded.length > 0"
           data-block-key="fold"
@@ -2175,6 +2197,14 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   width: 100%;
 }
 
+.steer-route { margin-top: var(--chat-assistant-gap); }
+.agent-author {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+  line-height: var(--leading-normal);
+  margin-bottom: var(--space-1);
+  overflow-wrap: anywhere;
+}
 .u-bub {
   align-self: flex-end;
   max-width: min(640px, 78%);

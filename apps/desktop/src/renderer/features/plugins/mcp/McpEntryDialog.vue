@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, toRef, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Dialog, Icon, IconButton, Link, Spinner, Textarea } from '../../../ui';
+import { Button, Checkbox, Dialog, Icon, IconButton, Link, Spinner, Textarea } from '../../../ui';
 import type { AppMcpEntry } from '../../../core/api';
 import { copyTextToClipboard } from '../../../core/lib';
 import { toast } from '../../../client/client';
@@ -17,7 +17,7 @@ import {
 } from '../../../client/composables';
 import ConfirmDialog from '../../dialogs/ConfirmDialog.vue';
 import McpDeleteDialog from './McpDeleteDialog.vue';
-import { describeMcpConflicts } from './mcpErrorText';
+import { describeMcpConflicts, describeMcpTestReason } from './mcpErrorText';
 
 const props = withDefaults(defineProps<{
   open: boolean;
@@ -100,9 +100,15 @@ const {
   submitError,
   editStructureError,
   overwriteConflicts,
-  recognizedCount,
+  recognizedServers,
+  selectedServers,
+  testing,
+  testResult,
+  canTest,
   canSave,
   cancel,
+  toggleServer,
+  testConnections,
   submit,
   confirmOverwrite,
   dismissOverwrite,
@@ -110,6 +116,12 @@ const {
 
 const isEdit = computed(() => props.entry !== null);
 const canDelete = computed(() => props.entry !== null && props.entry.source === 'custom' && props.entry.editable);
+const hasMultipleRecognized = computed(() => !isEdit.value && recognizedServers.value.length > 1);
+const showBatchNotice = computed(() => hasMultipleRecognized.value && recognizedServers.value.length >= 10);
+const testedMultiple = computed(() => {
+  const result = testResult.value;
+  return result !== null && result.failures.length + result.successCount > 1;
+});
 const {
   target: deleteTarget,
   busy: deleting,
@@ -118,10 +130,13 @@ const {
 } = useDeleteConfirm<AppMcpEntry>(() => props.deleteBusy);
 
 const copiedError = ref(false);
+const copiedTestError = ref(false);
 let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+let copiedTestTimer: ReturnType<typeof setTimeout> | undefined;
 
 onBeforeUnmount(() => {
   if (copiedTimer !== undefined) clearTimeout(copiedTimer);
+  if (copiedTestTimer !== undefined) clearTimeout(copiedTestTimer);
 });
 
 const title = computed(() =>
@@ -150,6 +165,22 @@ const submitErrorMessage = computed(() => {
 const visibleError = computed(() => submitErrorMessage.value ?? loadError.value ?? parseErrorMessage.value);
 const showOverwrite = computed(() => overwriteConflicts.value.length > 0);
 const overwriteNames = computed(() => overwriteConflicts.value.map((conflict) => conflict.name).join('、'));
+const testFailureTitle = computed(() => {
+  const count = testResult.value?.failures.length ?? 0;
+  return testedMultiple.value ? t('plugins.mcp.testFailedCount', { count }) : t('plugins.mcp.testFailed');
+});
+const testSuccessTitle = computed(() => {
+  const count = testResult.value?.successCount ?? 0;
+  return count > 1 ? t('plugins.mcp.testSuccessCount', { count }) : t('plugins.mcp.testSuccess');
+});
+
+function serverTestState(name: string): 'idle' | 'testing' | 'success' | 'failed' {
+  const result = testResult.value;
+  if (result?.failures.some((failure) => failure.name === name)) return 'failed';
+  if (result?.succeeded.includes(name)) return 'success';
+  if (testing.value && selectedServers.value.some((server) => server.name === name)) return 'testing';
+  return 'idle';
+}
 
 function onDeleteClick(): void {
   if (props.entry !== null) openDelete(props.entry);
@@ -187,6 +218,18 @@ async function copyError(): Promise<void> {
     copiedError.value = false;
   }, 1_500);
 }
+
+async function copyTestError(): Promise<void> {
+  const detail = testResult.value?.detail;
+  if (detail === undefined || detail === '') return;
+  const ok = await copyTextToClipboard(detail);
+  if (!ok) return;
+  copiedTestError.value = true;
+  if (copiedTestTimer !== undefined) clearTimeout(copiedTestTimer);
+  copiedTestTimer = setTimeout(() => {
+    copiedTestError.value = false;
+  }, 1_500);
+}
 </script>
 
 <template>
@@ -204,39 +247,120 @@ async function copyError(): Promise<void> {
         <Spinner size="sm" />
         <span>{{ t('common.loading') }}</span>
       </div>
-      <div v-else class="mcp-form__editor">
-        <Textarea
-          id="mcp-entry-json"
-          v-model="text"
-          class="mcp-form__textarea"
-          :resize="false"
-          :error="visibleError !== undefined"
-          :disabled="submitting"
-          :placeholder="PLACEHOLDER_EXAMPLE"
-          :aria-label="t('plugins.mcp.jsonLabel')"
-          spellcheck="false"
-        />
-        <span v-if="!isEdit && text === ''" class="mcp-form__example">{{ t('plugins.mcp.exampleTag') }}</span>
-        <IconButton
-          v-if="isEdit && text !== ''"
-          class="mcp-form__copy"
-          size="sm"
-          :label="t('common.copy')"
-          :tooltip="t('common.copy')"
-          :disabled="submitting"
-          @click="copyConfig"
+      <template v-else>
+        <div
+          v-if="testResult !== null"
+          class="mcp-form__test-banner"
+          :class="testResult.failures.length > 0 ? 'mcp-form__test-banner--failed' : 'mcp-form__test-banner--success'"
+          role="status"
         >
-          <Icon name="copy" size="sm" />
-        </IconButton>
-      </div>
+          <div class="mcp-form__test-banner-head">
+            <span class="mcp-form__test-banner-title">
+              <Icon :name="testResult.failures.length > 0 ? 'alert-triangle' : 'check'" size="sm" />
+              {{ testResult.failures.length > 0 ? testFailureTitle : testSuccessTitle }}
+            </span>
+            <Link
+              v-if="testResult.failures.length > 0"
+              variant="muted"
+              underline
+              @click="copyTestError"
+            >
+              {{ copiedTestError ? t('plugins.mcp.copied') : t('plugins.mcp.copyErrorDetails') }}
+            </Link>
+          </div>
+          <div v-if="testResult.failures.length > 0" class="mcp-form__test-reasons">
+            <p v-for="failure in testResult.failures.slice(0, 3)" :key="failure.name" class="mcp-form__test-reason">
+              <template v-if="testedMultiple">{{ failure.name }}：</template>{{ describeMcpTestReason(failure.message, t) }}
+            </p>
+            <p v-if="testResult.successCount > 0" class="mcp-form__test-success-note">
+              {{ t('plugins.mcp.testOthersSucceeded', { count: testResult.successCount }) }}
+            </p>
+          </div>
+        </div>
 
-      <p
-        v-if="!isEdit"
-        class="mcp-form__hint"
-        :class="{ 'mcp-form__hint--recognized': recognizedCount !== null }"
-      >
-        {{ recognizedCount === null ? t('plugins.mcp.hint') : t('plugins.mcp.recognized', { count: recognizedCount }) }}
-      </p>
+        <div class="mcp-form__editor">
+          <Textarea
+            id="mcp-entry-json"
+            v-model="text"
+            class="mcp-form__textarea"
+            :resize="false"
+            :error="visibleError !== undefined"
+            :disabled="submitting"
+            :placeholder="PLACEHOLDER_EXAMPLE"
+            :aria-label="t('plugins.mcp.jsonLabel')"
+            spellcheck="false"
+          />
+          <span v-if="!isEdit && text === ''" class="mcp-form__example">{{ t('plugins.mcp.exampleTag') }}</span>
+          <IconButton
+            v-if="isEdit && text !== ''"
+            class="mcp-form__copy"
+            size="sm"
+            :label="t('common.copy')"
+            :tooltip="t('common.copy')"
+            :disabled="submitting"
+            @click="copyConfig"
+          >
+            <Icon name="copy" size="sm" />
+          </IconButton>
+        </div>
+
+        <p v-if="showBatchNotice" class="mcp-form__batch-notice" role="status">
+          {{ t('plugins.mcp.largeBatchHint', { count: recognizedServers.length }) }}
+        </p>
+
+        <div v-if="hasMultipleRecognized" class="mcp-form__recognized">
+          <div class="mcp-form__recognized-head">
+            <span>{{ t('plugins.mcp.recognized', { count: recognizedServers.length }) }}</span>
+            <button
+              type="button"
+              class="mcp-form__test-action"
+              :disabled="!canTest"
+              @click="testConnections"
+            >
+              <Icon v-if="!testing" name="link" size="sm" class="mcp-form__test-icon" />
+              <Spinner v-else size="sm" />
+              <span>{{ testing ? t('plugins.mcp.testing') : t('plugins.mcp.testConnection') }}</span>
+            </button>
+          </div>
+          <div class="mcp-form__server-list" role="group" :aria-label="t('plugins.mcp.recognized', { count: recognizedServers.length })">
+            <div v-for="server in recognizedServers" :key="server.name" class="mcp-form__server-row">
+              <Checkbox
+                :model-value="selectedServers.some((selected) => selected.name === server.name)"
+                :label="server.name"
+                @update:model-value="toggleServer(server.name, $event)"
+              />
+              <span class="mcp-form__server-name">{{ server.name }}</span>
+              <span
+                class="mcp-form__server-status"
+                :class="`mcp-form__server-status--${serverTestState(server.name)}`"
+                :title="testResult?.failures.find((failure) => failure.name === server.name)?.message"
+              >
+                <Spinner v-if="serverTestState(server.name) === 'testing'" size="sm" />
+                <Icon v-else-if="serverTestState(server.name) === 'success'" name="check" size="sm" />
+                <Icon v-else-if="serverTestState(server.name) === 'failed'" name="alert-triangle" size="sm" />
+                <span v-else class="mcp-form__server-status-dot" />
+              </span>
+              <span class="mcp-form__server-transport">{{ t(`plugins.mcp.transport${server.transport === 'stdio' ? 'Stdio' : server.transport === 'http' ? 'Http' : 'Sse'}`) }}</span>
+            </div>
+          </div>
+        </div>
+
+        <div v-else class="mcp-form__hint-row">
+          <p v-if="!isEdit" class="mcp-form__hint">{{ t('plugins.mcp.hint') }}</p>
+          <span v-else class="mcp-form__hint-spacer" />
+          <button
+            v-if="text.trim() !== ''"
+            type="button"
+            class="mcp-form__test-action"
+            :disabled="!canTest"
+            @click="testConnections"
+          >
+            <Icon v-if="!testing" name="link" size="sm" class="mcp-form__test-icon" />
+            <Spinner v-else size="sm" />
+            <span>{{ testing ? t('plugins.mcp.testing') : t('plugins.mcp.testConnection') }}</span>
+          </button>
+        </div>
+      </template>
 
       <div v-if="visibleError !== undefined" class="mcp-form__error" role="alert">
         <p class="mcp-form__error-text">{{ visibleError }}</p>
@@ -361,15 +485,213 @@ async function copyError(): Promise<void> {
   font-size: var(--text-base);
 }
 
+.mcp-form__hint-row,
+.mcp-form__recognized-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 18px;
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
+  line-height: 18px;
+}
+
 .mcp-form__hint {
+  margin: 0;
+}
+
+.mcp-form__hint-spacer {
+  flex: 1;
+}
+
+.mcp-form__test-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  flex: none;
+  min-height: 18px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-link);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-regular);
+  line-height: 18px;
+  cursor: pointer;
+}
+
+.mcp-form__test-action:hover:not(:disabled) {
+  color: var(--color-link-hover);
+}
+
+.mcp-form__test-action:disabled {
+  color: var(--color-text-quaternary);
+  cursor: not-allowed;
+}
+
+.mcp-form__test-action :deep(svg) {
+  width: 12px;
+  height: 12px;
+}
+
+.mcp-form__recognized {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mcp-form__recognized-head {
+  color: var(--color-text-muted);
+}
+
+.mcp-form__batch-notice {
   margin: 0;
   color: var(--color-text-faint);
   font-size: var(--text-xs);
   line-height: 18px;
 }
 
-.mcp-form__hint--recognized {
+.mcp-form__server-list {
+  box-sizing: border-box;
+  max-height: 154px;
+  padding: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: var(--p-hairline) solid var(--color-line);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-fill-3) transparent;
+}
+
+.mcp-form__server-list::-webkit-scrollbar {
+  width: 4px;
+}
+
+.mcp-form__server-list::-webkit-scrollbar-thumb {
+  border-radius: var(--radius-full);
+  background: var(--color-fill-3);
+}
+
+.mcp-form__server-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 36px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.mcp-form__server-row:hover {
+  background: var(--color-hover);
+}
+
+.mcp-form__server-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text);
+  font-size: var(--text-base);
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mcp-form__server-transport {
+  flex: none;
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
+  line-height: 18px;
+}
+
+.mcp-form__test-icon {
+  width: 12px;
+  height: 12px;
+}
+
+.mcp-form__server-status {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--color-text-faint);
+}
+
+.mcp-form__server-status--success {
+  color: var(--color-success);
+}
+
+.mcp-form__server-status--failed {
+  color: var(--color-danger);
+}
+
+.mcp-form__server-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--color-fill-3);
+}
+
+.mcp-form__test-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: var(--p-hairline) solid;
+  border-radius: var(--radius-md);
+  font-size: var(--text-xs);
+  line-height: 18px;
+}
+
+.mcp-form__test-banner--failed {
+  border-color: var(--color-danger-bd);
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+
+.mcp-form__test-banner--success {
+  border-color: var(--color-success-bd);
+  background: var(--color-success-soft);
+  color: var(--color-success);
+}
+
+.mcp-form__test-banner-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.mcp-form__test-banner-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: var(--weight-medium);
+}
+
+.mcp-form__test-reasons {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mcp-form__test-reason {
+  margin: 0;
+  overflow: hidden;
   color: var(--color-text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mcp-form__test-success-note {
+  margin: 2px 0 0;
+  color: var(--color-text-faint);
 }
 
 .mcp-form__error {

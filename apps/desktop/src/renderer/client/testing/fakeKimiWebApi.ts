@@ -137,6 +137,7 @@ function emptyDaemon(): KimiWebApi {
     listMcpEntries: async () => [],
     readMcpEntry: () => notScripted('readMcpEntry'),
     parseMcpEntries: async () => ({ servers: [], errors: [] }),
+    testMcpEntry: () => notScripted('testMcpEntry'),
     saveMcpEntries: () => notScripted('saveMcpEntries'),
     setMcpEntryEnabled: () => notScripted('setMcpEntryEnabled'),
     deleteMcpEntry: () => notScripted('deleteMcpEntry'),

@@ -3,6 +3,7 @@ export default {
   fieldOutput: '输出',
   copied: '已复制',
   stop: '停止',
+  stopAll: '全部停止',
   dockTasks: '后台任务',
   dockBash: '后台 Bash',
   dockSubagent: '后台 Agent',

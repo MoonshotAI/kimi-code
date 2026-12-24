@@ -860,7 +860,7 @@ function onPluginInstalledInView(row: PluginViewModel): void {
 .ext-page-tabs {
   display: flex;
   align-items: center;
-  gap: 20px;
+  gap: var(--space-6);
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
@@ -871,11 +871,12 @@ function onPluginInstalledInView(row: PluginViewModel): void {
 }
 
 .ext-page-tab {
+  position: relative;
   flex: none;
-  padding: 0;
+  padding: var(--space-1) 0;
   border: none;
   background: transparent;
-  color: var(--color-text-faint);
+  color: var(--color-text-muted);
   font-family: var(--font-ui);
   font-size: var(--text-lg);
   font-weight: var(--weight-medium);
@@ -884,12 +885,22 @@ function onPluginInstalledInView(row: PluginViewModel): void {
   cursor: pointer;
 }
 
-.ext-page-tab.is-active {
+.ext-page-tab.is-active,
+.ext-page-tab:hover {
   color: var(--color-text);
 }
 
-.ext-page-tab:hover:not(.is-active) {
-  color: var(--color-text-muted);
+.ext-page-tab.is-active::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: var(--space-5);
+  height: var(--space-05);
+  border-radius: var(--radius-full);
+  background: currentColor;
+  pointer-events: none;
 }
 
 .ext-toolbar {

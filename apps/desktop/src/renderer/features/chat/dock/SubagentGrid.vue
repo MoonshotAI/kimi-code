@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n';
 import type { TaskItem } from '../../../core/client/types';
-import { Icon, IconButton, Spinner, StatusDot, Tooltip } from '../../../ui';
+import { Button, Icon, IconButton, Spinner, StatusDot, Tooltip } from '../../../ui';
 import { useTaskList, type TaskListEmits, type TaskListProps } from './useTaskList';
 
 const props = defineProps<TaskListProps>();
@@ -61,18 +61,19 @@ const emit = defineEmits<TaskListEmits>();
           <span v-if="durationLabel(task)" class="sg-time"><Icon name="clock" size="sm" />{{ durationLabel(task) }}</span>
         </div>
       </div>
-      <Tooltip v-if="task.state === 'run'" :text="t('tasks.stop')">
-        <IconButton
-          class="sg-cancel"
-          size="sm"
-          :label="t('tasks.stop')"
-          :disabled="isCancelling(task)"
-          @click.stop="emit('cancel', task.id)"
-        >
-          <Spinner v-if="isCancelling(task)" size="sm" />
-          <Icon v-else name="stop" size="sm" />
-        </IconButton>
-      </Tooltip>
+      <Button
+        v-if="task.state === 'run'"
+        class="sg-cancel"
+        variant="secondary"
+        size="xs"
+        :disabled="isCancelling(task)"
+        :aria-label="`${t('tasks.stop')}：${task.name}`"
+        @click.stop="emit('cancel', task.id)"
+      >
+        <Spinner v-if="isCancelling(task)" size="xs" />
+        <Icon v-else name="stop" size="sm" />
+        {{ t('tasks.stop') }}
+      </Button>
     </div>
     </Tooltip>
   </div>
@@ -145,7 +146,7 @@ const emit = defineEmits<TaskListEmits>();
   font-variant-numeric: tabular-nums;
 }
 .sg-card:has(.sg-cancel) .sg-top {
-  padding-right: calc(var(--icon-button-sm) + var(--space-1));
+  padding-right: 64px;
 }
 @media (hover: none) {
   .sg-card:has(.sg-cancel) .sg-top {
@@ -211,17 +212,10 @@ const emit = defineEmits<TaskListEmits>();
   position: absolute;
   top: var(--space-2);
   right: var(--space-2);
-  color: var(--color-text-muted);
-  opacity: 0;
-  transition: opacity var(--duration-base) var(--ease-out);
-}
-.sg-card:hover .sg-cancel,
-.sg-cancel:focus-visible {
   opacity: 1;
 }
-.sg-cancel:hover:not(:disabled) {
-  color: var(--color-danger);
-}
+.sg-card:hover .sg-cancel :deep(svg),
+.sg-cancel:hover { color: var(--color-danger); }
 @media (hover: none) {
   .sg-cancel {
     top: 0;

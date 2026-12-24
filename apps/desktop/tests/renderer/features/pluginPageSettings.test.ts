@@ -292,7 +292,7 @@ describe('choosing the plugin to add', () => {
     await usePlugins().refresh(true);
   });
 
-  it('takes a picked folder, a dropped folder or a dropped zip file', async () => {
+  it('takes a picked folder or one dropped folder, and explains file or multi drops', async () => {
     render(AddPluginDialog, { open: true }, { plugins: [clientPinia] });
     await settle();
     showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: ['/plugins/board'] });
@@ -309,13 +309,17 @@ describe('choosing the plugin to add', () => {
     await drop(dropped('notes', '/plugins/notes', true));
     expect(source().value).toBe('/plugins/notes');
     await drop(dropped('board', '/plugins/board', true), dropped('Pack.zip', '/plugins/Pack.zip', false));
-    expect(source().value).toBe('/plugins/board');
-    await drop();
-    await drop(dropped('notes', '/plugins/notes', true));
-    await drop(dropped('readme.txt', '/plugins/readme.txt', false));
+    expect(textOf(screen.getByRole('alert'))).toBe(msg('settings.plugins.customInstallDropMultipleError'));
     expect(source().value).toBe('/plugins/notes');
+    await drop();
     await drop(dropped('Pack.ZIP', '/plugins/Pack.ZIP', false));
-    expect(source().value).toBe('/plugins/Pack.ZIP');
+    expect(textOf(screen.getByRole('alert'))).toBe(msg('settings.plugins.customInstallDropFileError'));
+    expect(source().value).toBe('/plugins/notes');
+    await drop(dropped('readme.txt', '/plugins/readme.txt', false));
+    expect(textOf(screen.getByRole('alert'))).toBe(msg('settings.plugins.customInstallDropFileError'));
+    await drop(dropped('board', '/plugins/board', true));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(source().value).toBe('/plugins/board');
     expect(api.installPlugin).not.toHaveBeenCalled();
   });
 

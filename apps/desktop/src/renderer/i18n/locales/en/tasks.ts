@@ -3,6 +3,7 @@ export default {
   fieldOutput: 'Output',
   copied: 'Copied',
   stop: 'stop',
+  stopAll: 'Stop all',
   dockTasks: 'Background tasks',
   dockBash: 'Bash',
   dockSubagent: 'Background Agent',

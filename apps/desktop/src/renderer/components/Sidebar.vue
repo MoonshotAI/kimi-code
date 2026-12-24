@@ -463,7 +463,7 @@ function onLogoClick(): void {
           :aria-current="client.mainView.value === 'extensions' ? 'page' : undefined"
           @click.stop="onExtensionsClick"
         >
-          <Icon class="search-icon" name="plugin" />
+          <Icon class="search-icon" name="layout-grid" />
           <span class="search-input">{{ t('sidebar.extensions') }}</span>
         </button>
         <button class="search" type="button" @click="onSearchButtonClick">

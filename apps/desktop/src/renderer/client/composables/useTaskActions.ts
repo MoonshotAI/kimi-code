@@ -66,8 +66,18 @@ export function useTaskActions() {
     }
   }
 
+  async function cancelAgentTask(agentId: string): Promise<void> {
+    const sid = sessionsStore().activeSessionId;
+    if (!sid) return;
+    const target = tasks.tasksOf(sid, MAIN_AGENT_ID).find(
+      (task) => task.agentId === agentId && task.state === 'running',
+    );
+    if (target) await cancelTask(target.taskId);
+  }
+
   return {
     cancelTask,
+    cancelAgentTask,
     detachTask,
   };
 }

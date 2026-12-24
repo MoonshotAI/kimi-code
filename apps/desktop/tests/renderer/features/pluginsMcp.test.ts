@@ -549,7 +549,7 @@ describe('ExtensionsView MCP tab', () => {
       .click();
     await settle();
 
-    expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('市场');
+    expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('扩展市场');
   });
 
   it('opens the MCP tab after installing a marketplace plugin that provides MCP servers', async () => {
@@ -593,7 +593,7 @@ describe('ExtensionsView MCP tab', () => {
     expect(group('plugin')?.textContent).toContain('supabase');
   });
 
-  it('shows the recognized server count in place of the example hint while adding', async () => {
+  it('shows a selectable list for multiple servers and keeps the example hint for one', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     await mountView();
     await openMcpTab();
@@ -602,19 +602,50 @@ describe('ExtensionsView MCP tab', () => {
 
     const exampleHint = '参考示例格式填写，支持远程（Streamable HTTP）与本地命令（stdio）配置';
     const hintText = () => dialog()!.querySelector('.mcp-form__hint')?.textContent?.trim();
+    const recognizedText = () => dialog()!.querySelector('.mcp-form__recognized-head')?.textContent?.trim();
     expect(hintText()).toBe(exampleHint);
 
     await typeJson('bad-json');
     expect(hintText()).toBe(exampleHint);
 
     await typeJson('{"mcpServers":{"context7":{"url":"https://mcp.context7.com/mcp"},"local":{"command":"npx"}}}');
-    expect(hintText()).toBe('已识别 2 个 MCP 服务器');
+    expect(hintText()).toBeUndefined();
+    expect(recognizedText()).toContain('已识别 2 个 MCP 服务器');
+    expect(dialog()!.querySelectorAll('.mcp-form__server-row')).toHaveLength(2);
 
     await typeJson('{"mcpServers":{"context7":{"url":"https://mcp.context7.com/mcp"}}}');
-    expect(hintText()).toBe('已识别 1 个 MCP 服务器');
+    expect(hintText()).toBe(exampleHint);
+    expect(recognizedText()).toBeUndefined();
 
     await typeJson('');
     expect(hintText()).toBe(exampleHint);
+  });
+
+  it('shows the batch notice at ten or more servers and keeps every recognized row in the scroll list', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await mountView();
+    await openMcpTab();
+    await openAddMcpDialog();
+    await settle();
+
+    const jsonFor = (count: number) => JSON.stringify({
+      mcpServers: Object.fromEntries(Array.from({ length: count }, (_, index) => [
+        `server-${index + 1}`,
+        { url: `https://mcp-${index + 1}.example.com/mcp` },
+      ])),
+    });
+    const notice = () => dialog()!.querySelector('.mcp-form__batch-notice');
+
+    await typeJson(jsonFor(9));
+    expect(dialog()!.querySelectorAll('.mcp-form__server-row')).toHaveLength(9);
+    expect(dialog()!.querySelector('.mcp-form__server-list')).not.toBeNull();
+    expect(notice()).toBeNull();
+
+    await typeJson(jsonFor(10));
+    expect(dialog()!.querySelectorAll('.mcp-form__server-row')).toHaveLength(10);
+    expect(notice()?.textContent?.trim()).toBe('一次添加较多 MCP（10 个），建议分批测试连接；未测或失败的也可先保存。');
+    expect(dialogButton('测试连接').disabled).toBe(false);
+    expect(dialogButton('保存').disabled).toBe(false);
   });
 
   it('validates JSON on save, rejects type sse, and saves without probing the connection', async () => {

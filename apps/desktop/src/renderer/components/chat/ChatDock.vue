@@ -20,7 +20,7 @@ import { SubagentGrid } from '../../features';
 import { TodoCard } from '../../features';
 import { WorkPill } from '../../features';
 import { WorkPanelHead } from '../../features';
-import { Icon, IconButton, isImeKeyEvent, StatusDot } from '../../ui';
+import { Button, Icon, IconButton, isImeKeyEvent, StatusDot } from '../../ui';
 import { useApprovalActions, useConfirmDialog, useTaskActions } from '../../client/composables';
 import { sessionAccessStore, tasksStore, warningsStore } from '../../client/stores';
 import { panelApiKey } from '../../client/panel';
@@ -74,6 +74,17 @@ const client = useKimiWebClient();
 const { anyOverlayOpen } = useAppDialogs();
 const { dismissQuestion } = useApprovalActions();
 const { cancelTask } = useTaskActions();
+const stoppingAll = ref(false);
+async function stopAllSubagents(): Promise<void> {
+  const ids = props.subagentTasks.filter((task) => task.state === 'run').map((task) => task.id);
+  if (ids.length === 0 || stoppingAll.value) return;
+  stoppingAll.value = true;
+  try {
+    for (const id of ids) await cancelTask(id);
+  } finally {
+    stoppingAll.value = false;
+  }
+}
 const { pendingTaskCancellations } = storeToRefs(tasksStore());
 const goal = client.goal;
 const goalEditing = ref(false);
@@ -512,7 +523,20 @@ defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScr
             icon="sparkles"
             :title="t('tasks.dockSubagent')"
             :meta="`${subagentRunning} ${t('tasks.running')}`"
-          />
+          >
+            <template #actions>
+              <Button
+                v-if="subagentRunning > 0"
+                variant="secondary"
+                size="xs"
+                :disabled="stoppingAll"
+                @click="stopAllSubagents"
+              >
+                <Icon name="stop" size="sm" />
+                {{ t('tasks.stopAll') }}
+              </Button>
+            </template>
+          </WorkPanelHead>
           <WorkPanelHead
             v-else-if="dockPanel === 'todos'"
             :icon="todoAllDone ? 'check-list' : 'list'"

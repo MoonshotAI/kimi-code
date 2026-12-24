@@ -6,6 +6,7 @@ import { Icon, IconButton, Spinner } from '../../../ui';
 import { panelApiKey } from '../../../client/panel';
 import type { ToolCall } from '../../../core/client/types';
 import { ResolveAgentModelKey, ResolveAgentTaskIdKey, ResolveAgentTaskStateKey, ResolveDetachableTaskKey } from '../../../client/contracts';
+import { AgentMessagesKey, shortSummary } from '../agentMessages';
 import { toolLabel } from '../../lib/toolMeta';
 import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
@@ -20,6 +21,7 @@ const panelApi = inject(panelApiKey, undefined);
 
 interface AgentInput {
   description?: string;
+  prompt?: string;
   subagentType?: string;
   runInBackground?: boolean;
 }
@@ -30,6 +32,7 @@ function parseAgentInput(arg: string): AgentInput {
     const obj = JSON.parse(arg) as Record<string, unknown>;
     return {
       description: typeof obj['description'] === 'string' ? obj['description'] : undefined,
+      prompt: typeof obj['prompt'] === 'string' ? obj['prompt'] : undefined,
       subagentType: typeof obj['subagent_type'] === 'string' ? obj['subagent_type'] : undefined,
       runInBackground: obj['run_in_background'] === true,
     };
@@ -50,6 +53,17 @@ const agentTarget = computed(
   () => props.tool.agentId ?? resolveAgentTaskId?.(props.tool.id),
 );
 const canOpenAgent = computed(() => agentTarget.value !== undefined);
+const messages = inject(AgentMessagesKey, undefined);
+const brief = computed(() => {
+  const id = agentTarget.value;
+  if (id && messages) {
+    const sent = [...messages.notes.values()].filter(
+      (note) => note.agentId === id && (note.direction === 'relay' || note.direction === 'direct'),
+    ).at(-1);
+    if (sent) return shortSummary(sent.summary || sent.text, 42);
+  }
+  return shortSummary(input.value.prompt ?? '', 42) || undefined;
+});
 const resolveAgentTaskState = inject(ResolveAgentTaskStateKey, undefined);
 const taskState = computed(() =>
   input.value.runInBackground
@@ -129,6 +143,7 @@ function onOpenAgent(): void {
           <span class="ag-avatar" aria-hidden="true"><Icon name="robot" size="lg" /></span>
           <span class="ag-text">
             <span class="ag-title">{{ task }}</span>
+            <span v-if="brief" class="ag-brief">{{ brief }}</span>
             <span v-if="modelLine" class="ag-model">{{ modelLine }}</span>
           </span>
           <Spinner v-if="displayStatus === 'running'" size="xs" class="ag-spin" />
@@ -192,6 +207,14 @@ function onOpenAgent(): void {
   color: var(--color-text);
 }
 .ag-model {
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ag-brief {
+  font-size: var(--text-sm);
   color: var(--color-text-muted);
   overflow: hidden;
   text-overflow: ellipsis;

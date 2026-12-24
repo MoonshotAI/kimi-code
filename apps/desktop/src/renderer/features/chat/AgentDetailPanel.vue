@@ -1,7 +1,11 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, onBeforeUnmount, provide, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Icon, Spinner } from '../../ui';
+import { Icon, IconButton, Input, isImeKeyEvent, Spinner } from '../../ui';
+import { Button } from '../../ui';
+import { AgentMessagesKey, canMessage } from './agentMessages';
+import { useTaskActions } from '../../client/composables';
+const { cancelAgentTask } = useTaskActions();
 
 import { usePanelScroll } from '../../client/composables';
 import { ModelDisplayKey, SubagentEffortKey } from '../../client/contracts';
@@ -48,6 +52,22 @@ provide(
 );
 
 const isBash = computed(() => props.member.kind === 'bash');
+const messages = inject(AgentMessagesKey, undefined);
+const knownAgent = computed(() => messages?.members.has(props.member.id) && props.member.kind === 'subagent');
+const writable = computed(() => knownAgent.value && props.running && canMessage(props.member) && !props.loading && !props.loadError);
+const draft = computed({
+  get: () => messages?.drafts.get(props.member.id) ?? '',
+  set: (value: string) => messages?.drafts.set(props.member.id, value),
+});
+const sendLabel = computed(() => t('conversation.messageTo', { name: props.member.name }));
+function submitNote(event?: KeyboardEvent): void {
+  if (event && isImeKeyEvent(event)) return;
+  const text = draft.value.trim();
+  const id = props.member.id;
+  if (!text || !writable.value || !messages?.send(id, text)) return;
+  messages.drafts.delete(id);
+  void nextTick(() => { if (props.member.id === id) panelScroll.follow(); });
+}
 
 const PROMPT_CLAMP_LINES = 6;
 
@@ -221,12 +241,19 @@ const metaLabel = computed(() => {
 
 <template>
   <div class="agent-panel">
+    <div v-if="member.status === 'running'" class="agent-head">
+      <span class="agent-head-name"><Icon name="robot" size="sm" />{{ member.name }}</span>
+      <Button variant="secondary" size="xs" @click="cancelAgentTask(member.id)">
+        <Icon name="stop" size="sm" />{{ t('tasks.stop') }}
+      </Button>
+    </div>
     <div ref="scroller" class="agent-transcript" data-panel-content @scroll.passive="onTranscriptScroll">
       <div class="agent-transcript-inner">
         <div v-if="metaLabel" class="agent-meta" data-row-key="meta">
           <span class="agent-meta-text">{{ metaLabel }}</span>
         </div>
         <section v-if="promptText" class="agent-prompt" data-row-key="prompt">
+          <span v-if="knownAgent" class="agent-origin">{{ t('conversation.mainAgent') }}</span>
           <div class="agent-prompt-bubble">
             <div class="agent-prompt-wrap" :class="{ 'is-clamped': isPromptClamped }">
               <div
@@ -272,6 +299,7 @@ const metaLabel = computed(() => {
           <ChatPane
             v-else
             :turns="transcriptTurns"
+            :message-agent-id="knownAgent ? member.id : undefined"
             :turn-active="running"
             :session-loading="loading && transcriptTurns.length === 0"
             :has-more-messages="hasMore"
@@ -289,7 +317,16 @@ const metaLabel = computed(() => {
         </template>
       </div>
     </div>
-    <JumpToBottomPill :show="showJump" @click="jumpToBottom()" />
+    <div v-if="writable" :key="member.id" class="agent-composer">
+      <JumpToBottomPill :show="showJump" @click="jumpToBottom()" />
+      <div class="agent-input">
+        <Input v-model="draft" :aria-label="sendLabel" :placeholder="sendLabel" embedded @keydown.enter.stop="submitNote" />
+        <IconButton :label="sendLabel" :tooltip="sendLabel" :disabled="!draft.trim()" @click="submitNote()">
+          <Icon name="send" />
+        </IconButton>
+      </div>
+    </div>
+    <JumpToBottomPill v-else :show="showJump" @click="jumpToBottom()" />
   </div>
 </template>
 
@@ -303,6 +340,47 @@ const metaLabel = computed(() => {
   background: var(--color-bg);
 }
 
+.agent-origin {
+  align-self: flex-end;
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+  margin-bottom: var(--space-1);
+}
+.agent-composer { position: relative; flex: none; padding: var(--space-3); }
+.agent-composer :deep(.jump-pill) { bottom: 100%; }
+.agent-input {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3);
+  border-radius: var(--radius-lg);
+  border: var(--p-hairline) solid var(--color-line-strong);
+  box-shadow: var(--shadow-xs);
+  background: var(--color-surface-overlay);
+}
+.agent-input :deep(input) { min-width: 0; }
+.agent-input:focus-within { border-color: var(--color-text-muted); }
+.agent-input :deep(button) { border-radius: 50%; color: var(--color-bg); background: var(--color-text); }
+.agent-input :deep(button:hover:not(:disabled)) { color: var(--color-bg); background: var(--color-text); opacity: 0.85; }
+.agent-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: var(--p-hairline) solid var(--color-line);
+}
+.agent-head-name {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-base);
+  color: var(--color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .agent-meta {
   flex: none;
   display: flex;

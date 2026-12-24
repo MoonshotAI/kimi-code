@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Dialog, Input } from '../../ui';
+import { Button, Dialog, Icon, IconButton, Input } from '../../ui';
 import {
   canPickLocalPluginDirectory,
   CUSTOM_INSTALL_ROW_ID,
@@ -25,7 +25,6 @@ import {
   canDropWorkspaceFolders,
   isPluginVersionAhead,
   partitionDroppedItems,
-  resolveFilePath,
 } from '../../core/lib';
 import PluginOverwriteDialog from './PluginOverwriteDialog.vue';
 import PluginPermissionDialog from './PluginPermissionDialog.vue';
@@ -70,6 +69,8 @@ interface PendingPermissionConfirm {
 
 const source = ref('');
 const dragOver = ref(false);
+let dragDepth = 0;
+const dropError = ref<'file' | 'multiple' | undefined>(undefined);
 const pendingOverwrite = ref<{ source: string; conflict: PluginInstallConflict; grant: InstallGrant } | null>(null);
 const pendingConfirm = ref<PendingPermissionConfirm | null>(null);
 const previewPending = ref(false);
@@ -88,9 +89,16 @@ const overwriteComparison = computed(() =>
         installedRows.value,
       ),
 );
-const failure = computed(() =>
-  describeCustomPluginInstallError(state.rowErrors[CUSTOM_INSTALL_ROW_ID], source.value, t),
-);
+const failure = computed(() => {
+  if (dropError.value !== undefined) {
+    return t(
+      dropError.value === 'multiple'
+        ? 'settings.plugins.customInstallDropMultipleError'
+        : 'settings.plugins.customInstallDropFileError',
+    );
+  }
+  return describeCustomPluginInstallError(state.rowErrors[CUSTOM_INSTALL_ROW_ID], source.value, t);
+});
 
 watch(
   () => props.open,
@@ -107,7 +115,9 @@ watch(
       });
     }
     source.value = '';
+    dragDepth = 0;
     dragOver.value = false;
+    dropError.value = undefined;
     pendingOverwrite.value = null;
     pendingConfirm.value = null;
     state.rowErrors[CUSTOM_INSTALL_ROW_ID] = undefined;
@@ -115,6 +125,7 @@ watch(
 );
 
 watch(source, () => {
+  dropError.value = undefined;
   if (state.rowErrors[CUSTOM_INSTALL_ROW_ID] !== undefined) {
     state.rowErrors[CUSTOM_INSTALL_ROW_ID] = undefined;
   }
@@ -270,20 +281,43 @@ async function browseLocalFolder(): Promise<void> {
   if (picked) source.value = picked;
 }
 
+function onDragEnter(event: DragEvent): void {
+  event.preventDefault();
+  if (busy.value || !canDrop) return;
+  dragDepth += 1;
+  dragOver.value = true;
+}
+
+function onDragOver(event: DragEvent): void {
+  event.preventDefault();
+  if (busy.value || !canDrop) return;
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+  dragOver.value = true;
+}
+
+function onDragLeave(event: DragEvent): void {
+  event.preventDefault();
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (dragDepth === 0) dragOver.value = false;
+}
+
 function onDrop(event: DragEvent): void {
+  event.preventDefault();
+  dragDepth = 0;
   dragOver.value = false;
   if (busy.value || !canDrop) return;
   const { folderPaths, files } = partitionDroppedItems(event);
+  if (folderPaths.length + files.length > 1) {
+    dropError.value = 'multiple';
+    return;
+  }
   const folder = folderPaths[0];
   if (folder !== undefined) {
+    dropError.value = undefined;
     source.value = folder;
     return;
   }
-  const file = files[0];
-  if (file !== undefined && file.name.toLowerCase().endsWith('.zip')) {
-    const path = resolveFilePath(file);
-    if (path) source.value = path;
-  }
+  if (files.length > 0) dropError.value = 'file';
 }
 </script>
 
@@ -305,9 +339,10 @@ function onDrop(event: DragEvent): void {
       class="pp-custom-form"
       :class="{ 'pp-custom-form--drag': dragOver }"
       @submit.prevent="submit"
-      @dragover.prevent="canDrop && (dragOver = true)"
-      @dragleave.prevent="dragOver = false"
-      @drop.prevent="onDrop"
+      @dragenter="onDragEnter"
+      @dragover="onDragOver"
+      @dragleave="onDragLeave"
+      @drop="onDrop"
     >
       <label class="pp-custom-label" for="plugin-custom-source">{{ t('plugins.addPluginSourceLabel') }}</label>
       <div class="pp-input-row">
@@ -319,17 +354,17 @@ function onDrop(event: DragEvent): void {
           :placeholder="t('settings.plugins.customInstallPlaceholder')"
           :aria-label="t('settings.plugins.customInstall')"
         />
-        <Button
+        <IconButton
           v-if="canBrowseFolder"
           type="button"
-          variant="secondary"
-          size="sm"
           class="pp-browse-btn"
+          :label="t('settings.plugins.browseFolder')"
+          :tooltip="t('settings.plugins.browseFolder')"
           :disabled="busy || previewPending"
           @click="browseLocalFolder"
         >
-          {{ t('settings.plugins.browseFolder') }}
-        </Button>
+          <Icon name="folder" />
+        </IconButton>
       </div>
       <p v-if="failure" class="pp-error" role="alert">{{ failure }}</p>
       <p v-else class="pp-custom-hint">{{ t('settings.plugins.customInstallHint') }}</p>
@@ -377,9 +412,9 @@ function onDrop(event: DragEvent): void {
   border-radius: var(--radius-md);
 }
 
-.pp-custom-form--drag {
-  outline: 2px dashed var(--color-accent);
-  outline-offset: 6px;
+.pp-custom-form--drag :deep(.ui-input) {
+  border-color: var(--color-accent);
+  box-shadow: var(--p-focus-ring);
 }
 
 .pp-custom-label {

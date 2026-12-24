@@ -47,6 +47,7 @@ import type {
   AppMcpEntryConfig,
   AppMcpEntryContent,
   AppMcpParseResult,
+  AppMcpTestResult,
   AppMcpServerLocator,
   AppPluginCapabilities,
   AppPluginDiagnosticReportInput,
@@ -1867,6 +1868,15 @@ export class DaemonKimiWebApi implements KimiWebApi {
   async parseMcpEntries(text: string, options?: ReadRequestOptions): Promise<AppMcpParseResult> {
     const data = await this.http.post<WireMcpParseResult>('/mcp/entries:parse', { text }, { ...options, sensitive: true });
     return toAppMcpParseResult(data);
+  }
+
+  async testMcpEntry(name: string, entry: AppMcpEntryConfig, target: AppMcpEditTarget = { scope: 'global' }): Promise<AppMcpTestResult> {
+    const data = await this.http.post<{ status: 'connected' | 'needs-auth' | 'failed'; message: string; tool_count?: number }>('/mcp/entries::test', {
+      name,
+      entry,
+      ...(target.scope === 'project' ? { project_id: target.projectId } : {}),
+    }, { sensitive: true });
+    return { status: data.status, message: data.message, ...(data.tool_count === undefined ? {} : { toolCount: data.tool_count }) };
   }
 
   async saveMcpEntries(

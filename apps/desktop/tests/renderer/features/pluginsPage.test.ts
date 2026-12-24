@@ -423,7 +423,7 @@ async function openAddPluginDialog(label = 'Add plugin'): Promise<void> {
 describe('ExtensionsView', () => {
   it('opens on the marketplace tab by default and switches to installed or marketplace on focus requests', async () => {
     await mountPanel('en');
-    expect(host.querySelector('.ext-page-tab.is-active')?.textContent?.trim()).toBe('Marketplace');
+    expect(host.querySelector('.ext-page-tab.is-active')?.textContent?.trim()).toBe('Extension Marketplace');
 
     requestPluginsInstalledListFocus();
     await settle();
@@ -431,7 +431,7 @@ describe('ExtensionsView', () => {
 
     requestMarketplaceFocus();
     await settle();
-    expect(host.querySelector('.ext-page-tab.is-active')?.textContent?.trim()).toBe('Marketplace');
+    expect(host.querySelector('.ext-page-tab.is-active')?.textContent?.trim()).toBe('Extension Marketplace');
   });
 
   it('opens a plugin detail once the marketplace finishes loading', async () => {
@@ -506,7 +506,7 @@ describe('ExtensionsView', () => {
     await mountPanel();
     expect(
       [...host.querySelectorAll<HTMLButtonElement>('.ext-page-tab')].map((tab) => tab.textContent?.trim()),
-    ).toEqual(['Marketplace', 'Installed']);
+    ).toEqual(['Extension Marketplace', 'Installed']);
     expect(host.querySelector('.ext-subbar')).toBeNull();
     app?.unmount();
 
@@ -552,7 +552,7 @@ describe('ExtensionsView', () => {
 
     const topTabLabels = () =>
       [...host.querySelectorAll<HTMLButtonElement>('.ext-page-tab')].map((tab) => tab.textContent?.trim());
-    expect(topTabLabels()).toEqual(['Marketplace', 'Team Catalog', 'Staging Catalog', 'Installed']);
+    expect(topTabLabels()).toEqual(['Extension Marketplace', 'Team Catalog', 'Staging Catalog', 'Installed']);
     expect(host.querySelector('.ext-subbar')).toBeNull();
     const publicSectionTitles = [...host.querySelectorAll<HTMLElement>('.pp-section')]
       .filter((section) => section.style.display !== 'none')
@@ -585,7 +585,7 @@ describe('ExtensionsView', () => {
     expect(host.querySelector('.pp-view--results .pp-plain-list')).not.toBeNull();
     expect([...host.querySelectorAll('.ext-item__name')].map((el) => el.textContent)).toEqual(['Sprint Board']);
 
-    clickButton('Marketplace');
+    clickButton('Extension Marketplace');
     await settle();
     expect(search().value).toBe('vercel');
     expect([...host.querySelectorAll('.ext-item__name')].map((el) => el.textContent)).toEqual(['Vercel']);
@@ -623,8 +623,8 @@ describe('ExtensionsView', () => {
 
     customGroupData.splice(1, 1);
     await settle();
-    expect(topTabLabels()).toEqual(['Marketplace', 'Team Catalog', 'Installed']);
-    expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('Marketplace');
+    expect(topTabLabels()).toEqual(['Extension Marketplace', 'Team Catalog', 'Installed']);
+    expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('Extension Marketplace');
   });
 
   it('renders a ready custom marketplace tab immediately while the public catalog is still loading or unavailable', async () => {
@@ -749,7 +749,7 @@ describe('ExtensionsView', () => {
 
     host.querySelector<HTMLButtonElement>('.plugin-details__header [aria-label="Back"]')!.click();
     await settle();
-    clickButton('Marketplace');
+    clickButton('Extension Marketplace');
     await settle();
     clickButton('Capability Kit');
     await settle();
@@ -915,7 +915,7 @@ describe('ExtensionsView', () => {
     );
     await mountPanel();
     const pageTabs = [...host.querySelectorAll<HTMLButtonElement>('.ext-page-tab')];
-    expect(pageTabs.map((tab) => tab.textContent?.trim())).toEqual(['Marketplace', 'Installed']);
+    expect(pageTabs.map((tab) => tab.textContent?.trim())).toEqual(['Extension Marketplace', 'Installed']);
     const input = host.querySelector<HTMLInputElement>('.ext-search input')!;
 
     await viewAllResults(input, 'vercel');
@@ -929,7 +929,7 @@ describe('ExtensionsView', () => {
     await submitSearch(input, 'cloud');
     expect([...host.querySelectorAll('.ext-item__name')].map((el) => el.textContent)).toEqual(['CloudBase']);
 
-    clickButton('Marketplace');
+    clickButton('Extension Marketplace');
     await settle();
     expect(input.value).toBe('vercel');
     expect([...host.querySelectorAll('.ext-item__name')].map((el) => el.textContent)).toEqual(['Vercel']);
@@ -1055,7 +1055,7 @@ describe('ExtensionsView', () => {
     await settle();
 
     const details = host.querySelector('.plugin-details');
-    expect(host.querySelector('.plugin-details__header')?.textContent).toContain('Marketplace / Kimi Computer Use');
+    expect(host.querySelector('.plugin-details__header')?.textContent).toContain('Extension Marketplace / Kimi Computer Use');
     expect(details?.textContent).toContain('Official');
     expect(details?.textContent).toContain('Introduction');
     expect(details?.textContent).toContain('Full GUI automation introduction');
@@ -1267,7 +1267,7 @@ describe('ExtensionsView', () => {
     await settle();
 
     expect(host.querySelector('.plugin-details')).toBeNull();
-    expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('Marketplace');
+    expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('Extension Marketplace');
   });
 
   it('shows marketplace error states for refresh failure, unavailable catalog, and initial load failure', async () => {
@@ -3636,7 +3636,7 @@ describe('ExtensionsView', () => {
 
     clickButton('去市场看看');
     await settle();
-    expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('市场');
+    expect(host.querySelector('.ext-page-tab[aria-selected="true"]')?.textContent?.trim()).toBe('扩展市场');
     expect(fakes.track).toHaveBeenCalledWith('extension_manage_tab_switched', { level: 'primary', target_tab: 'market' });
   });
 
