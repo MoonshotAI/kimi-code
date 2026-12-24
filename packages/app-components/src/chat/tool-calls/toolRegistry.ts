@@ -23,52 +23,29 @@ import WaitForTool from './WaitForTool.vue';
 import BackgroundTaskTool from './BackgroundTaskTool.vue';
 import WebFetchTool from './WebFetchTool.vue';
 import SelectToolsTool from './SelectToolsTool.vue';
-import ForwardMessageTool from './ForwardMessageTool.vue';
-import SendMessageTool from './SendMessageTool.vue';
-import TurnProgressTool from './TurnProgressTool.vue';
-import WrapUpTool from './WrapUpTool.vue';
-import ProjectThreadTool from './ProjectThreadTool.vue';
-import ProjectFileTool from './ProjectFileTool.vue';
-import RoleWriteTool from './RoleWriteTool.vue';
+import ProjectTool from './ProjectTool.vue';
 import { isProjectLineTool, projectOutputName } from '../projectTools';
 
 type ToolRenderer = Component;
 
-const PROJECT_LINE_TOOLS = {
-  forwardmessage: ForwardMessageTool,
-  sendmessage: SendMessageTool,
-  wrapup: WrapUpTool,
-  rolewrite: RoleWriteTool,
-  roledelete: RoleWriteTool,
-  threadcreate: ProjectThreadTool,
-  threadstop: ProjectThreadTool,
-  resolvethreadinteraction: ProjectThreadTool,
-  write: ProjectFileTool,
-} as Partial<Record<string, ToolRenderer>>;
+const PROJECT_LINE_TOOLS: ReadonlySet<string> = new Set([
+  'forwardmessage', 'sendmessage', 'wrapup', 'rolewrite', 'roledelete', 'threadcreate', 'threadstop', 'resolvethreadinteraction',
+]);
+const PROJECT_QUERY_TOOLS: ReadonlySet<string> = new Set(['threadconfigure', 'threadlist', 'listmodels']);
 
-const PROJECT_TOOLS = {
-  turnprogress: TurnProgressTool,
-  threadconfigure: ProjectThreadTool,
-  threadlist: ProjectThreadTool,
-  listmodels: ProjectThreadTool,
-} as Partial<Record<string, ToolRenderer>>;
-
-function projectToolRenderer(name: string, tool: ToolCall): ToolRenderer | undefined {
-  if (name === 'turnprogress' || tool.status !== 'error') {
-    const always = PROJECT_TOOLS[name];
-    if (always !== undefined) return always;
-  }
-  if (!isProjectLineTool(tool) || (name === 'write' && projectOutputName(tool) === undefined)) return undefined;
-  return PROJECT_LINE_TOOLS[name];
+function isProjectTool(name: string, tool: ToolCall): boolean {
+  if (name === 'turnprogress') return true;
+  if (PROJECT_QUERY_TOOLS.has(name)) return tool.status !== 'error';
+  if (!isProjectLineTool(tool)) return false;
+  return PROJECT_LINE_TOOLS.has(name) || (name === 'write' && projectOutputName(tool) !== undefined);
 }
 
 export function resolveToolRenderer(tool: ToolCall, options?: { notifyUserEnabled?: boolean }): ToolRenderer {
   if (tool.mcpAuth) return McpAuthorizationTool as ToolRenderer;
   if (isBrowserTool(tool)) return BrowserTool;
   const name = normalizeToolName(tool.name);
-  const projectTool = projectToolRenderer(name, tool);
-  if (projectTool !== undefined) return projectTool;
-  switch (name) {
+  const project = isProjectTool(name, tool);
+  switch (project ? '' : name) {
     case 'bash':
       return BashTool;
     case 'read':
@@ -117,6 +94,6 @@ export function resolveToolRenderer(tool: ToolCall, options?: { notifyUserEnable
     case 'select_tools':
       return SelectToolsTool;
     default:
-      return GenericTool;
+      return project ? ProjectTool : GenericTool;
   }
 }

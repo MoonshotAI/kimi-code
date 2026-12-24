@@ -144,6 +144,7 @@ export function waitReasonText(t: ThreadTranslator, locale: string, thread: AppP
         : t('projects.wait.usageLimitAt', { time: clockTime(locale, reason.resumeAt) });
     case 'worktree':
       return t(reason.step === 'setup' ? 'projects.wait.worktreeSetup' : 'projects.wait.worktreeCreating');
+    case undefined:
     default:
       return t('projects.status.queued');
   }
@@ -159,6 +160,7 @@ function worktreeProblem(t: ThreadTranslator, thread: AppProjectThread, worktree
       return t('projects.place.offline');
     case 'broken':
       return t('projects.place.broken');
+    case undefined:
     default:
       return undefined;
   }
