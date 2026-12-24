@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, renameSync, writeFileSync } from 'node:fs';
 import { mkdtemp, mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -510,9 +510,48 @@ describe('maybeRelaunchWithStagedNativeUpdate', () => {
       expect(await readFile(exePath)).toEqual(Buffer.alloc(STAGED_EXE_SIZE, 1));
     });
 
-    it('copies the working program back when its backup stays locked', async () => {
+    it('puts the working program back once its backup is released', async () => {
       await seedStagedUpdate(exePath, STAGED_VERSION);
-      fsMocks.renameBlocker = (_src, dst) => dst === exePath;
+      let rollbacks = 0;
+      fsMocks.copyBlocked = true;
+      fsMocks.renameBlocker = (src, dst) => {
+        if (dst !== exePath) return false;
+        if (src !== `${exePath}.bak`) return true;
+        rollbacks += 1;
+        return rollbacks === 1;
+      };
+      const { spawnImpl } = createSpawnMock({});
+
+      await expect(maybeRelaunchWithStagedNativeUpdate(makeDeps(exePath, { spawnImpl }))).resolves.toBe(false);
+
+      expect(await readFile(exePath, 'utf-8')).toBe('old-binary');
+    });
+
+    it('copies the working program back when its backup stays locked, and counts the failure', async () => {
+      await seedStagedUpdate(exePath, STAGED_VERSION);
+      let moves = 0;
+      fsMocks.renameBlocker = (src, dst) => {
+        if (src === `${exePath}.bak`) return true;
+        if (dst !== exePath || !src.endsWith(stagedExeFileName(STAGED_VERSION))) return false;
+        moves += 1;
+        return moves === 1;
+      };
+      const { spawnImpl } = createSpawnMock({});
+
+      await expect(maybeRelaunchWithStagedNativeUpdate(makeDeps(exePath, { spawnImpl }))).resolves.toBe(false);
+
+      expect(await readFile(exePath, 'utf-8')).toBe('old-binary');
+      expect((await readUpdateInstallState()).lastFailure).toMatchObject({ version: STAGED_VERSION, attempts: 1 });
+      expect((await readdir(join(exePath, '..'))).filter((name) => /\.\d+\.bak$/.test(name))).toEqual([]);
+    });
+
+    it('never deletes the working program when putting it back reports an error', async () => {
+      await seedStagedUpdate(exePath, STAGED_VERSION);
+      fsMocks.renameBlocker = (src, dst) => {
+        if (dst !== exePath) return false;
+        if (src === `${exePath}.bak`) renameSync(src, dst);
+        return true;
+      };
       const { spawnImpl } = createSpawnMock({});
 
       await expect(maybeRelaunchWithStagedNativeUpdate(makeDeps(exePath, { spawnImpl }))).resolves.toBe(false);

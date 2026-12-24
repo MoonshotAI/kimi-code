@@ -206,20 +206,22 @@ async function untilUnlocked(
   }
 }
 
-async function rollback(bakPath: string, exePath: string): Promise<boolean> {
+async function rollback(bakPath: string, exePath: string): Promise<'moved' | 'copied' | 'failed'> {
   try {
     await untilUnlocked(() => rename(bakPath, exePath), ROLLBACK_RETRY_DELAYS_MS);
-    return true;
+    return 'moved';
   } catch (error) {
     logSwap('failed to move the previous exe back, copying it', { exePath, bakPath, error: String(error) });
   }
+  const copyPath = `${exePath}.${Date.now()}.bak`;
   try {
-    await copyFile(bakPath, exePath);
-    return true;
-  } catch (copyError) {
-    logSwap('failed to put the previous exe back', { exePath, bakPath, error: String(copyError) });
-    await unlink(exePath).catch(() => {});
-    return false;
+    await copyFile(bakPath, copyPath);
+    await untilUnlocked(() => rename(copyPath, exePath), ROLLBACK_RETRY_DELAYS_MS);
+    return 'copied';
+  } catch (error) {
+    logSwap('failed to put the previous exe back', { exePath, bakPath, error: String(error) });
+    await unlink(copyPath).catch(() => {});
+    return 'failed';
   }
 }
 
@@ -459,7 +461,8 @@ export async function maybeRelaunchWithStagedNativeUpdate(
           exePath: deps.exePath,
           error: String(error),
         });
-        if (!(await rollback(bakPath, deps.exePath))) {
+        const restored = await rollback(bakPath, deps.exePath);
+        if (restored === 'failed') {
           logSwap('rollback failed, keeping recovery artifacts', {
             exePath: deps.exePath,
             bakPath,
@@ -467,7 +470,7 @@ export async function maybeRelaunchWithStagedNativeUpdate(
           await recordSwapFailure(staged.version);
           return false;
         }
-        if (attempt < SWAP_ATTEMPTS && isTransientWindowsLock(error)) continue;
+        if (restored === 'moved' && attempt < SWAP_ATTEMPTS && isTransientWindowsLock(error)) continue;
         return await failSwap();
       }
     }
