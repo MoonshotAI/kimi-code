@@ -37,3 +37,5 @@ export { useUiPreferencesStore, uiPreferencesStore } from './uiPreferences';
 export { useCliSessionImportStore, cliSessionImportStore } from './cliSessionImport';
 export { useProjectsStore, projectsStore, type SidebarProject } from './projects';
 export { useProjectWorktreesStore, projectWorktreesStore, type ProjectWorktreesBusy } from './projectWorktrees';
+export { useProjectNewsStore, projectNewsStore, type ProjectNews } from './projectNews';
+export { useSidebarOrderStore, sidebarOrderStore, sortProjects, PROJECT_PAGE_ORDERS, type ProjectOrder, type ProjectPageOrder } from './sidebarOrder';

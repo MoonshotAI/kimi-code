@@ -2782,6 +2782,11 @@ export interface AppProjectPaths {
   rolesDir: string;
 }
 
+export interface AppProjectThreadFinish {
+  threadId: string;
+  at: string;
+}
+
 export interface AppProjectSummary {
   id: string;
   name: string;
@@ -2803,6 +2808,9 @@ export interface AppProjectSummary {
   archivedAt?: string;
   threadCounts?: AppProjectThreadCounts;
   files: AppProjectFile[];
+  lastActivityAt?: string;
+  folderMissing?: boolean;
+  recentFinishes?: AppProjectThreadFinish[];
   createdAt: string;
   updatedAt: string;
 }

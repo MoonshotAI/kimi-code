@@ -63,6 +63,7 @@ export function routeLocation(): Pick<Location, 'pathname'> {
 interface StandaloneMainViewRoute {
   open: (view: StandaloneMainView) => void;
   close: () => void;
+  leaveToDraft: () => void;
 }
 
 const standaloneMainViewRoute = shallowRef<StandaloneMainViewRoute | null>(null);
@@ -343,7 +344,7 @@ export function createSessionRoute(deps: SessionRouteDeps) {
     return binding;
   }
 
-  standaloneMainViewRoute.value = { open: openMainView, close: closeMainView };
+  standaloneMainViewRoute.value = { open: openMainView, close: closeMainView, leaveToDraft };
 
   return {
     writeSessionUrl,
