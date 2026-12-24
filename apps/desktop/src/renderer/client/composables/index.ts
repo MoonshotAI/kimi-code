@@ -126,3 +126,4 @@ export * from './usePermissionDefaults';
 export * from './useWorktreeManageDialogs';
 export * from './useCliSessionImportNotice';
 export * from './useCliSessionImportActions';
+export * from './useUserWatching';

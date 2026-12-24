@@ -56,7 +56,8 @@ import {
   type UiPluginHostViewKind,
 } from './client/plugins';
 import { getKimiWebApi } from './api';
-import { useAccount, useConfirmDialog, useExtensionsNavigation, useSelectionQuoteBubble, useUpdateStatus, useSidebarSessionLists, useSessionToasts, useFlatSessions, useSessionActions, useConversationStatus, useDocumentBaseTitle, useModelSwitching, useManagedAccount, useActiveSkills, useQueuedPrompts, usePromptPipeline, useSendDrafts, useSendGates, registerSendFlowHost, useSideChat, useSessionActivity, useConversationViews, useMainTranscript, useTaskViews, useConversations, usePendingInteractions, useKimiConnection, useActiveSession, useWorkspaceBoot, useSessionSelection, useSessionModes, useSessionPermission } from './client/composables';
+import { useAccount, useConfirmDialog, useExtensionsNavigation, useSelectionQuoteBubble, useUpdateStatus, useSidebarSessionLists, useSessionToasts, useFlatSessions, useSessionActions, useConversationStatus, useDocumentBaseTitle, useModelSwitching, useManagedAccount, useActiveSkills, useQueuedPrompts, usePromptPipeline, useSendDrafts, useSendGates, registerSendFlowHost, useSideChat, useSessionActivity, useConversationViews, useMainTranscript, useTaskViews, useConversations, useKimiConnection, useActiveSession, useWorkspaceBoot, useSessionSelection, useSessionModes, useSessionPermission } from './client/composables';
+import { runComposerMenuEdit } from './editor/runtime';
 import { startMentionTooltip } from './editor/transcript';
 import { sweepPendingQuotes, captureQuoteSource, PANEL_QUOTE_CONTAINER, type SelectionActionPayload } from './client/lib';
 import type { OpenMediaRequest, ToolMedia, TurnAttachment } from './types';
@@ -77,7 +78,6 @@ import type { AppConfig } from './api/types';
 import { isPurePreviewFile, modelDisplayName, subagentEffortSuffix } from './core/lib';
 import { isAllowedRemotePluginInstallSource, parsePluginInstallQuery, stripPluginInstallQuery } from './core/lib';
 import { useSessionMentions, useAppearance } from './core/composables';
-import { sessionDisplayStatus, type SessionDisplayStatus } from './core/lib';
 import { Icon, IconButton, inAppMenuOpen, inAppTooltipOpen, StatusDot } from './ui';
 import { isBrowserHostFloatingOccluded, isBrowserHostModalOccluded } from './lib/browserHostOcclusion';
 import { hasCustomTitleBar, hasDesktopBridge, isMacosDesktop, isWindowsDesktop } from './core/lib';
@@ -159,7 +159,6 @@ const { loadMoreMessagesError, goal } = useConversationViews();
 const { turns, getFileUrl, getSessionMediaUrl } = useMainTranscript();
 const { activeAppTasks, findBashCommandForTask, swarmMembersByToolCallId } = useTaskViews();
 const { auxiliaryConversations } = useConversations();
-const { questions, pendingApprovals } = usePendingInteractions();
 const { watchTaskOutput, unwatchTaskOutput, taskOutputOf } = useKimiConnection();
 const { sessionLoading, mainView } = storeToRefs(sessionShellStore());
 const { running: agentRunningOf } = agentStatesStore();
@@ -254,8 +253,6 @@ const {
   mobileWorkspaceGroups,
   pinnedSessions,
   pinnedEntries,
-  attentionBySession,
-  activeLastTurnReason,
   activeSessionTitle,
   sessions: allSessions,
 } = useSessionViews();
@@ -367,19 +364,6 @@ function toggleSessionUnread(id: string): void {
   if (unreadBySession.value[id]) sessionViewsStore().clearUnread(id);
   else sessionViewsStore().markManualUnread(id);
 }
-
-  const activeDisplayStatus = computed<SessionDisplayStatus>(() => {
-  const id = activeSessionId.value;
-  const session = allSessions.value.find((s) => s.id === id);
-  return sessionDisplayStatus({
-    busy: session?.busy ?? false,
-    unread: unreadBySession.value[id ?? ''] ?? false,
-    questionCount: questions.value.length,
-    approvalCount: pendingApprovals.value.length,
-    pendingInteraction: session?.pendingInteraction,
-    lastTurnReason: activeLastTurnReason.value ?? undefined,
-  });
-});
 
 usePageTitle({ title: desktopBridge ? 'Kimi Code' : documentBaseTitle });
 
@@ -1740,8 +1724,6 @@ function openPr(url: string): void {
       :active-workspace-id="activeWorkspaceId"
       :active-id="activeSessionId"
       :main-view="mainView"
-      :attention-by-session="attentionBySession"
-      :unread-by-session="unreadBySession"
       :pinned-ids="pinnedSessionIds"
       :status="status"
       :session-title="activeSessionTitle"
