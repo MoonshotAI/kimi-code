@@ -3,6 +3,7 @@ import {
   findMoved,
   findRegistration,
   operationInProgress,
+  repositoryState,
   WORKTREE_LOCK_REASON,
   type WorktreeRegistration,
 } from './lossCheck';
@@ -16,7 +17,7 @@ import {
   type WorktreeHost,
 } from './worktreeHost';
 import { IN_USE } from './worktreeRemoval';
-import { checkSubmodules } from './worktreeSubmodules';
+import { checkSubmodules, exists } from './worktreeSubmodules';
 
 export async function forgetWorktree(
   host: WorktreeHost,
@@ -34,8 +35,10 @@ export async function forgetWorktree(
     const report = await host.report(claimed);
     if (!report.folderKnown) throw new Error(`Could not check this worktree. ${report.error ?? ''}`.trim());
     if (report.folder !== 'broken' && report.folder !== 'moved') throw new Error(REFUSALS[report.folder]);
-    const registration =
-      report.folder === 'moved'
+    const repositoryGone = (await repositoryState(claimed.repoRoot)) !== 'present';
+    const registration = repositoryGone
+      ? undefined
+      : report.folder === 'moved'
         ? await findMoved(host.git, claimed)
         : await findRegistration(host.git, claimed);
     const path = registration?.path ?? claimed.path;
@@ -45,7 +48,7 @@ export async function forgetWorktree(
       await unlockIfSafe(host, claimed, registration);
     }
     await dropRecord(host, projectId, worktreeId);
-    return { worktreeId, forgotten: true, path };
+    return { worktreeId, forgotten: true, ...((await exists(path)) ? { path } : {}) };
   } catch (error) {
     if (claimed !== undefined) {
       await updateClaimed(host, projectId, claimed, { operation: undefined }).catch(() => {});

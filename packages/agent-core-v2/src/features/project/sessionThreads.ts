@@ -86,6 +86,8 @@ export interface ISessionThreadsService {
   deliver(message: PendingProjectMessage): Promise<DeliveredAs>;
   /** Puts a waiting message into the receiver's running turn. */
   deliverNow(messageId: string): Promise<void>;
+  /** True while a thread waits for something that lets it start without the user; the session must stay open. */
+  startsByItself(): boolean;
   /** For the coordinator: where the thread works and who shares the main folder. */
   folderSummary(threadId: string): string;
 }

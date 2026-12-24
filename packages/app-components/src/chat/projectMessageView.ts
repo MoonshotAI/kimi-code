@@ -29,6 +29,8 @@ export interface ProjectReportItem {
 
 const COORDINATOR_AGENT_ID = 'main';
 const ENVELOPE = /^\[(?:Forwarded from User via Coordinator|(?:Message|Steer)\s+from)[^\]]*\]\s*/i;
+const PROMPT_SECTIONS = /^(?:<(thread_role|thread_constraints)>[\s\S]*?<\/\1>\s*)+/;
+const TITLE_HEADING = /^# [^\n]*\n\s*\n/;
 const INLINE_NOTE = /^\[Coordinator note:\s*([\s\S]*?)\]\s*/i;
 const REPORT_HEADLINE = /^Thread ".*" \([^\s()]+\) finished its turn \(status: (\w+)\)\.[^\S\n]*(?:\n+|$)/;
 
@@ -42,6 +44,10 @@ export function projectMessageText(turn: ChatTurn): { body: string; note?: strin
   if (inline !== null) body = body.slice(inline[0].length);
   const note = turn.projectMessage?.note?.trim() || inline?.[1]?.trim();
   return { body: body.trim(), ...(note ? { note } : {}) };
+}
+
+export function threadBriefText(body: string): string {
+  return body.replace(PROMPT_SECTIONS, '').replace(TITLE_HEADING, '').trim();
 }
 
 export function projectMessageReportOf(turn: ChatTurn): { report: AppProjectMessageReport; body: string } | undefined {

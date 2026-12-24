@@ -96,7 +96,7 @@ const fsActionRequestSchema = {
 } as const;
 
 const fsActionResponseSchema = {
-  oneOf: [
+  anyOf: [
     openApiDocumentEnvelopeJsonSchema(fsListResponseSchema),
     openApiDocumentEnvelopeJsonSchema(fsReadResponseSchema),
     openApiDocumentEnvelopeJsonSchema(fsListManyResponseSchema),
@@ -476,7 +476,7 @@ function patchFsAction(paths: Record<string, unknown>): void {
 
   operation['description'] = appendDescription(
     operation['description'],
-    'The request and response schemas depend on the `fs:<action>` path tail and are represented as OpenAPI `oneOf` unions.',
+    'The request and response schemas depend on the `fs:<action>` path tail and are represented as OpenAPI unions; every action answers an error with `data: null`.',
   );
   operation['requestBody'] = {
     required: true,

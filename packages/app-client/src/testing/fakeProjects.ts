@@ -605,6 +605,21 @@ export function createFakeProjects(
       worktreesChanged(fixture);
       return results;
     },
+    forgetProjectWorktrees: async (projectId, worktreeIds) => {
+      const fixture = find(projectId);
+      const results = worktreeIds.map((worktreeId) => {
+        const worktree = fixture.worktrees.items.find((item) => item.id === worktreeId);
+        if (worktree === undefined) return { worktreeId, forgotten: false, error: 'not found' };
+        if (worktree.threadId !== undefined) return { worktreeId, forgotten: false, error: 'in use' };
+        if (worktree.attention !== 'broken' && worktree.attention !== 'moved') {
+          return { worktreeId, forgotten: false, error: 'can be removed instead' };
+        }
+        fixture.worktrees.items = fixture.worktrees.items.filter((item) => item !== worktree);
+        return { worktreeId, forgotten: true, path: worktree.path };
+      });
+      worktreesChanged(fixture);
+      return results;
+    },
     leaveProjectWorktreesOnBranch: async (projectId, worktreeIds) => {
       const fixture = find(projectId);
       const items = fixture.worktrees.items.filter((item) => worktreeIds.includes(item.id));

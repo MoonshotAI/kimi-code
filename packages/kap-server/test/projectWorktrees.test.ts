@@ -70,6 +70,7 @@ describe('server-v2 project worktrees', () => {
         ['GET', '/worktrees'],
         ['POST', '/worktrees:inspect', { worktree_ids: ['wt-1'] }],
         ['POST', '/worktrees:remove', { worktree_ids: ['wt-1'], allow: 'files' }],
+        ['POST', '/worktrees:forget', { worktree_ids: ['wt-1'] }],
         ['POST', '/worktrees:leave_on_branch', { worktree_ids: ['wt-1'] }],
         ['GET', '/worktrees:merge_preview'],
         ['POST', '/worktrees:merge', { thread_ids: ['thread-1'] }],
@@ -107,6 +108,7 @@ describe('server-v2 project worktrees', () => {
           id: 'wt-2',
           state: 'kept',
           keptReason: 'unmerged',
+          cleanup: { status: 'failed', exitCode: 4, outputTail: 'busy', at: Date.UTC(2026, 0, 2) },
           lastThreadId: 'thread-gone',
           lastThreadTitle: 'Old work',
           releasedAt: Date.UTC(2026, 0, 2),
@@ -149,6 +151,7 @@ describe('server-v2 project worktrees', () => {
         id: 'wt-2',
         state: 'kept',
         kept_reason: 'unmerged',
+        cleanup: { status: 'failed', exit_code: 4, output_tail: 'busy', at: '2026-01-02T00:00:00.000Z' },
         thread_title: 'Old work',
         size_bytes: 42,
         released_at: '2026-01-02T00:00:00.000Z',
@@ -221,6 +224,27 @@ describe('server-v2 project worktrees', () => {
       expect((await post(`/projects/${id}/${action}`, body)).code).toBe(ErrorCode.VALIDATION_FAILED);
     });
 
+    it('stops tracking only what the engine lets go and says where the folder is', async () => {
+      const { id } = await createProject('forget');
+      const fake = useFakeProjectWorktrees(fixture.server);
+      fake.records = [
+        worktreeRecord(id, { id: 'wt-broken', state: 'attention', attention: 'broken' }),
+        worktreeRecord(id, { id: 'wt-fine' }),
+      ];
+
+      const forgotten = await post(`/projects/${id}/worktrees:forget`, {
+        worktree_ids: ['wt-broken', 'wt-fine', 'wt-broken'],
+      });
+
+      expect(forgotten.data).toEqual({
+        results: [
+          { worktree_id: 'wt-broken', forgotten: true, path: '/worktrees/wt-broken' },
+          { worktree_id: 'wt-fine', forgotten: false, error: 'not broken' },
+        ],
+      });
+      expect(fake.records.map((record) => record.id)).toEqual(['wt-fine']);
+    });
+
     it('leaves commits on the branch only when every worktree is known', async () => {
       const { id } = await createProject('leave');
       const fake = useFakeProjectWorktrees(fixture.server);
@@ -241,7 +265,11 @@ describe('server-v2 project worktrees', () => {
       fake.preview = {
         targetBranch: 'main',
         mainFolderDirtyFiles: ['x.txt'],
-        items: [{ ...item, threadId: 'thread-1' }, { ...item, threadId: 'thread-2' }, { ...item, threadId: 'thread-3' }],
+        items: [
+          { ...item, threadId: 'thread-1', log: [{ sha: 'abc1234', subject: 'Fix login' }] },
+          { ...item, threadId: 'thread-2' },
+          { ...item, threadId: 'thread-3', ready: false, blockedBy: 'conflict', conflictFiles: ['a.txt'] },
+        ],
       };
       fake.mergeResults = [
         { threadId: 'thread-1', status: 'merged', branchDeleted: true },
@@ -255,8 +283,15 @@ describe('server-v2 project worktrees', () => {
         target_branch: 'main',
         main_folder_dirty_files: ['x.txt'],
         items: [
-          { thread_id: 'thread-1', worktree_id: 'wt-1', commits: 3, files_changed: 2, ready: true },
-          { thread_id: 'thread-3' },
+          {
+            thread_id: 'thread-1',
+            worktree_id: 'wt-1',
+            commits: 3,
+            files_changed: 2,
+            ready: true,
+            log: [{ sha: 'abc1234', subject: 'Fix login' }],
+          },
+          { thread_id: 'thread-3', ready: false, blocked_by: 'conflict', conflict_files: ['a.txt'] },
         ],
       });
       const merged = await post(`/projects/${id}/worktrees:merge`, { thread_ids: ['thread-1', 'thread-2'] });
