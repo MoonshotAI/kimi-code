@@ -177,7 +177,7 @@ onMounted(load);
       </div>
     </div>
 
-    <div class="sections" :class="{ 'is-off': off }" :inert="off !== undefined">
+    <div class="sections" :class="{ 'is-off': off }" :inert="off !== undefined || undefined">
       <SettingsSection :title="t('projectWorktrees.mode.title')" :hint="off ? undefined : t('projectWorktrees.mode.hint')">
         <div class="ps-group">
           <div role="radiogroup" :aria-label="t('projectWorktrees.mode.title')" class="modes">
@@ -312,7 +312,7 @@ onMounted(load);
         </div>
       </SettingsSection>
     </div>
-    <div class="sections" :class="{ 'is-off': listOff }" :inert="listOff">
+    <div class="sections" :class="{ 'is-off': listOff }" :inert="listOff || undefined">
       <ProjectWorktreesSection :project-id="projectId" @open-thread="settings.openThread" @view-changes="settings.viewChanges" />
     </div>
   </template>

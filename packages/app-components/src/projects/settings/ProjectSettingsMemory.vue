@@ -3,8 +3,8 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Icon, Input, Spinner, Textarea, isImeKeyEvent } from '@moonshot-ai/app-ui';
 import type { AppProjectMemoryEntry } from '@moonshot-ai/app-core/api';
-import { getClientApi } from '@moonshot-ai/app-client/client';
-import { agentStatesStore, projectsStore } from '@moonshot-ai/app-client/stores';
+import { useCoordinatorRequest } from '@moonshot-ai/app-client/composables';
+import { projectsStore } from '@moonshot-ai/app-client/stores';
 import ConfirmDialog from '../../dialogs/ConfirmDialog.vue';
 import DraftFoot from './DraftFoot.vue';
 import NoteRow from './NoteRow.vue';
@@ -186,9 +186,7 @@ const ask = ref('');
 const asking = ref(false);
 const askStatus = ref('');
 const coordinator = computed(() => project.value?.coordinatorSessionId);
-const coordinatorRunning = computed(
-  () => coordinator.value !== undefined && agentStatesStore().running(coordinator.value, 'main'),
-);
+const { running: coordinatorRunning, ask: askCoordinator } = useCoordinatorRequest(coordinator);
 
 async function send(): Promise<void> {
   const text = ask.value.trim();
@@ -197,12 +195,7 @@ async function send(): Promise<void> {
   askStatus.value = '';
   askedAt.value = Object.fromEntries(entries.value.map((entry) => [entry.file, entry.updatedAt]));
   try {
-    await getClientApi().submitPrompt(coordinator.value, {
-      promptId: `project_memory_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
-      agentId: 'main',
-      delivery: 'queue',
-      content: [{ type: 'text', text: t('projectSettings.memory.askPrompt', { text }) }],
-    });
+    await askCoordinator(t('projectSettings.memory.askPrompt', { text }));
     ask.value = '';
   } catch (failure) {
     asking.value = false;
