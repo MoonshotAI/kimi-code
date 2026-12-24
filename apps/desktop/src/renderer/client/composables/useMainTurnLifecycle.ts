@@ -18,6 +18,7 @@ import { promptStore } from '../stores/prompt';
 import { sessionRatingStore } from '../stores/sessionRating';
 import { sessionRuntimeStore } from '../stores/sessionRuntime';
 import { sessionsStore } from '../stores/sessions';
+import { sessionViewsStore } from '../stores/sessionViews';
 import { warningsStore } from '../stores/warnings';
 import { useConfirmDialog } from './useConfirmDialog';
 import type { ConversationEntry, ConversationPoolListener } from './useConversations';
@@ -282,6 +283,13 @@ function createMainTurnLifecycle() {
       if (item.type === 'user_message') {
         if (item.placement === 'opener') noteAgentRunRecorded(entry.sessionId, item.prompt_ids[0]);
         pruneEchoedPrompts(entry.sessionId);
+        if (
+          item.origin.kind === 'user' ||
+          item.origin.kind === 'skill' ||
+          item.origin.kind === 'plugin_command'
+        ) {
+          sessionViewsStore().clearUnread(entry.sessionId);
+        }
       }
       if (item.type === 'system' && item.kind === 'compaction') settleMainCompaction(entry, false);
     },

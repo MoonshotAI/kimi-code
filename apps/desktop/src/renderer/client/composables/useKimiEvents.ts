@@ -25,6 +25,7 @@ import { sessionAccessStore } from '../stores/sessionAccess';
 import { sessionListStore } from '../stores/sessionList';
 import { sessionRuntimeStore } from '../stores/sessionRuntime';
 import { sessionsStore } from '../stores/sessions';
+import { sessionViewsStore } from '../stores/sessionViews';
 import { uiPreferencesStore } from '../stores/uiPreferences';
 import { warningsStore } from '../stores/warnings';
 import { workspacesStore } from '../stores/workspaces';
@@ -139,8 +140,24 @@ function createKimiEvents() {
     ) {
       return;
     }
-    const wasMainTurnActive = sessionsStore().sessions.find((s) => s.id === meta.sessionId)?.mainTurnActive === true;
+    const previousSession = sessionsStore().sessions.find((s) => s.id === meta.sessionId);
+    const wasMainTurnActive = previousSession?.mainTurnActive === true;
     applyEvent(appEvent, meta.sessionId);
+
+    const nextLastPrompt =
+      appEvent.type === 'sessionWorkChanged'
+        ? appEvent.session?.lastPrompt
+        : appEvent.type === 'sessionMetaUpdated'
+          ? appEvent.lastPrompt
+          : undefined;
+    if (
+      previousSession !== undefined &&
+      nextLastPrompt !== undefined &&
+      nextLastPrompt !== '' &&
+      nextLastPrompt !== previousSession.lastPrompt
+    ) {
+      sessionViewsStore().clearUnread(meta.sessionId);
+    }
 
     if (
       appEvent.type === 'approvalRequested' &&

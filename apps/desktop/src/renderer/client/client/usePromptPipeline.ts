@@ -45,6 +45,7 @@ import { movedQueue, promptStore } from '../stores/prompt';
 import { sessionListStore } from '../stores/sessionList';
 import { sessionRatingStore } from '../stores/sessionRating';
 import { sessionsStore } from '../stores/sessions';
+import { sessionViewsStore } from '../stores/sessionViews';
 import { workspacesStore } from '../stores/workspaces';
 import { useWarningActions } from '../composables/useWarningActions';
 import { useWorkspaceViews } from '../composables/useWorkspaceViews';
@@ -282,9 +283,12 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
           ...(args === undefined ? {} : { args }),
         }],
       });
+      sessionViewsStore().clearUnread(sid);
       return true;
     }
-    return modelProvider.activateSkill(skillName, args, attachments, sid, opts);
+    const activated = await modelProvider.activateSkill(skillName, args, attachments, sid, opts);
+    if (activated && sid !== undefined) sessionViewsStore().clearUnread(sid);
+    return activated;
   }
 
   async function runSessionWorktreeAction(
@@ -752,6 +756,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
         return outcome;
       }
       const missing = noteAnswered();
+      sessionViewsStore().clearUnread(sid);
       if (opts?.throughWorktreeHold === true) {
         sentToWorktreeHold.set(sid, { promptId, prompt });
         outcome = 'ok';
@@ -785,12 +790,14 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
     } catch (err) {
       if (!opts?.throughWorktreeHold && transcriptHasPrompt?.(sid, promptId) === true) {
         promptStore().removeOptimisticMessage(sid, tempId);
+        sessionViewsStore().clearUnread(sid);
         outcome = 'ok';
         return outcome;
       }
       if (!opts?.throughWorktreeHold && queuedOnServer(sid, promptId)) {
         noteAnswered();
         promptStore().patchOptimisticMessage(sid, tempId, { 'kimiWeb.queued': true, ...markDelivery(false) });
+        sessionViewsStore().clearUnread(sid);
         outcome = 'queued';
         return outcome;
       }
@@ -898,6 +905,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
     if (worktreeBlocksSend(sid)) return 'rejected';
     if (queueHeld(sid)) {
       promptStore().enqueueForSession(sid, prompt, editText);
+      sessionViewsStore().clearUnread(sid);
       return 'queued';
     }
     return submitPromptInternal(sid, prompt, { delivery: 'steer', editText });
@@ -935,12 +943,16 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
       if (result.steered && result.promptIds.includes(input.promptId)) {
         promptStore().patchOptimisticMessage(sid, tempId, { 'kimiWeb.queued': true });
         promptStore().dropQueueEntry(sid, input.promptId);
+        sessionViewsStore().clearUnread(sid);
         return 'ok';
       }
       promptStore().removeOptimisticMessage(sid, tempId);
       return 'rejected';
     } catch (err) {
-      if (transcriptHasPrompt?.(sid, input.promptId) === true) return 'ok';
+      if (transcriptHasPrompt?.(sid, input.promptId) === true) {
+        sessionViewsStore().clearUnread(sid);
+        return 'ok';
+      }
       promptStore().removeOptimisticMessage(sid, tempId);
       if (!isDaemonApiError(err) || err.code !== PROMPT_NOT_FOUND_CODE) {
         pushOperationFailure('steerQueued', err, { sessionId: sid });
@@ -969,6 +981,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
     const sid = sessionsStore().activeSessionId;
     if (!sid) return;
     promptStore().enqueueForSession(sid, prompt, editText);
+    sessionViewsStore().clearUnread(sid);
   }
 
   function flushQueueHead(sid: string): void {
@@ -1076,6 +1089,7 @@ export function createPromptPipeline(deps: PromptPipelineDeps) {
         return api.continueSession(sid);
       });
       if (result === null) return 'rejected';
+      sessionViewsStore().clearUnread(sid);
       if (isMainTurnRunning?.(sid) !== true && lastAgentTurnId?.(sid) === turnIdBefore) {
         promptStore().beginContinueTurnStart(sid);
       }

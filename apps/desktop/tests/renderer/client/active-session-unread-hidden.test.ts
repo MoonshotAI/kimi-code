@@ -6,6 +6,7 @@ import type {
   KimiEventConnection,
   KimiEventHandlers,
   KimiWebApi,
+  PromptSubmission,
 } from '../../../src/renderer/core/api';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
@@ -120,6 +121,11 @@ describe('active session unread on turn end', () => {
         total: 1,
       })),
       getSession: vi.fn(async (id: string) => ({ id, archived: false, workspaceId: 'workspace-1' })),
+      updateSession: vi.fn(async (id: string) => ({ session: session(id) })),
+      submitPrompt: vi.fn(async (_sid: string, input: PromptSubmission) => ({
+        promptId: input.promptId,
+        userMessageId: input.promptId,
+      })),
       getSessionGoal: vi.fn(async () => null),
       getSessionWarnings: vi.fn(async () => []),
       getGitStatus: vi.fn(async () => ({
@@ -190,6 +196,127 @@ describe('active session unread on turn end', () => {
 
       await hooks.useSessionSelection().selectSession(target.id);
       expect(stores.sessionViewsStore().unreadBySession[target.id]).not.toBe(true);
+
+      sessionViewsStore().markManualUnread(target.id);
+      expect(stores.sessionViewsStore().unreadBySession[target.id]).toBe(true);
+
+      handlers!.onConversation?.(target.id, 'main', {
+        type: 'turn.started',
+        turn: turn('background-wakeup-turn', 3, 'running'),
+      });
+      expect(stores.sessionViewsStore().unreadBySession[target.id]).toBe(true);
+      handlers!.onConversation?.(target.id, 'main', {
+        type: 'turn.ended',
+        turn: {
+          ...turn('background-wakeup-turn', 3, 'completed'),
+          outcome: 'interrupted',
+        },
+      });
+      handlers!.onAgentState?.(target.id, 'main', agentState('idle'));
+      expect(stores.sessionViewsStore().unreadBySession[target.id]).toBe(true);
+
+      const pipeline = hooks.usePromptPipeline();
+      const sent = await pipeline.sendPrompt(pipeline.createPromptEnvelope({ text: 'follow up' }));
+      expect(sent).toBe('ok');
+      expect(stores.sessionViewsStore().unreadBySession[target.id]).not.toBe(true);
+
+      await hooks.useSessionSelection().selectSession(other.id);
+      await vi.waitFor(() => {
+        expect(connection.subscribeConversation).toHaveBeenCalledWith(other.id, 'main');
+      });
+      await hooks.useSessionSelection().selectSession(target.id);
+      handlers!.onAgentState?.(other.id, 'main', agentState('running'));
+      handlers!.onConversation?.(other.id, 'main', {
+        type: 'turn.started',
+        turn: turn('other-turn-1', 0, 'running'),
+      });
+      handlers!.onConversation?.(other.id, 'main', {
+        type: 'turn.ended',
+        turn: turn('other-turn-1', 0, 'completed'),
+      });
+      handlers!.onAgentState?.(other.id, 'main', agentState('idle'));
+      expect(stores.sessionViewsStore().unreadBySession[other.id]).toBe(true);
+
+      handlers!.onConversation?.(other.id, 'main', {
+        type: 'turn.started',
+        turn: turn('other-cron-turn', 1, 'running'),
+      });
+      handlers!.onConversation?.(other.id, 'main', {
+        type: 'item.ended',
+        turn_id: 'other-cron-turn',
+        item: {
+          item_id: 'cron-item-1',
+          type: 'user_message',
+          status: 'ended',
+          created_at: '2026-08-24T10:01:00.000Z',
+          prompt_ids: [],
+          placement: 'opener',
+          origin: {
+            kind: 'cron',
+            job_id: 'job-1',
+            schedule: '0 * * * *',
+            recurring: true,
+            coalesced_count: 1,
+            stale: false,
+          },
+          text: 'scheduled check',
+          attachments: [],
+          skills: [],
+        },
+      });
+      expect(stores.sessionViewsStore().unreadBySession[other.id]).toBe(true);
+      handlers!.onConversation?.(other.id, 'main', {
+        type: 'turn.ended',
+        turn: {
+          ...turn('other-cron-turn', 1, 'completed'),
+          outcome: 'interrupted',
+        },
+      });
+      handlers!.onAgentState?.(other.id, 'main', agentState('idle'));
+      expect(stores.sessionViewsStore().unreadBySession[other.id]).toBe(true);
+
+      handlers!.onConversation?.(other.id, 'main', {
+        type: 'turn.started',
+        turn: turn('other-user-turn', 2, 'running'),
+      });
+      handlers!.onConversation?.(other.id, 'main', {
+        type: 'item.ended',
+        turn_id: 'other-user-turn',
+        item: {
+          item_id: 'user-item-2',
+          type: 'user_message',
+          status: 'ended',
+          created_at: '2026-08-24T10:02:00.000Z',
+          prompt_ids: ['p-2'],
+          placement: 'opener',
+          origin: { kind: 'user' },
+          text: 'continue from another window',
+          attachments: [],
+          skills: [],
+        },
+      });
+      expect(stores.sessionViewsStore().unreadBySession[other.id]).not.toBe(true);
+      handlers!.onConversation?.(other.id, 'main', {
+        type: 'turn.ended',
+        turn: {
+          ...turn('other-user-turn', 2, 'completed'),
+          outcome: 'interrupted',
+        },
+      });
+      handlers!.onAgentState?.(other.id, 'main', agentState('idle'));
+      expect(stores.sessionViewsStore().unreadBySession[other.id]).not.toBe(true);
+
+      sessionViewsStore().markUnread(other.id);
+      expect(stores.sessionViewsStore().unreadBySession[other.id]).toBe(true);
+      handlers!.onEvent(
+        {
+          type: 'sessionMetaUpdated',
+          sessionId: other.id,
+          lastPrompt: 'new prompt from another client',
+        },
+        { sessionId: other.id },
+      );
+      expect(stores.sessionViewsStore().unreadBySession[other.id]).not.toBe(true);
     } finally {
       connection.close();
     }
