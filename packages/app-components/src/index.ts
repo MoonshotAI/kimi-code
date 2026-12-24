@@ -175,6 +175,12 @@ export { usePluginCapabilityGuides, usePluginDetails, type PluginSourceView } fr
 export { pluginErrorMessage } from './plugins/pluginErrorMessage';
 export { default as HostsPanel } from './settings/HostsPanel.vue';
 export { default as WorktreesPanel } from './settings/WorktreesPanel.vue';
+export { default as ProjectSettings } from './projects/ProjectSettings.vue';
+export { default as DeleteProjectDialog } from './projects/DeleteProjectDialog.vue';
+export { default as DeleteThreadsDialog } from './projects/DeleteThreadsDialog.vue';
+export { default as MergeCard } from './projects/MergeCard.vue';
+export { default as DiskFullCard } from './projects/DiskFullCard.vue';
+export { default as FreeSpaceDialog } from './projects/FreeSpaceDialog.vue';
 export { default as WorktreeManageDialogHost } from './worktree/ManageDialogHost.vue';
 export { default as SecondaryModelSettings } from './settings/SecondaryModelSettings.vue';
 

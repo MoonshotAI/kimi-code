@@ -38,7 +38,11 @@ const goal = useAutosave({
 const instructions = useDraftText({
   key: () => `${projectId}:instructions`,
   current: () => settings.project.value?.instructions ?? '',
-  refresh: async () => (await store.loadProject(projectId, { background: true }))?.instructions ?? '',
+  refresh: async () => {
+    const latest = await store.loadProject(projectId, { background: true });
+    if (latest === null) throw new Error(store.loadErrorById[projectId] ?? '');
+    return latest.instructions;
+  },
   save: (text) => store.updateInstructions(projectId, text),
 });
 

@@ -153,6 +153,8 @@ export default {
     roles: 'Roles',
     outputs: 'Files the threads made',
     uploads: 'Files and notes you added here',
+    checking: 'Checking what would be deleted',
+    unknown: 'What would be deleted couldn’t be checked, so the project can’t be deleted now. {detail}',
     scripts: 'Setup and cleanup scripts',
     namesMore: '{names} and {n} more',
     folder: 'Your folder {path} and its code',

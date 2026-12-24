@@ -14,6 +14,7 @@ import type {
   AppThreadUsage,
   AppMainFolderUser,
 } from '@moonshot-ai/app-core/api';
+import { projectThreadCountsOf } from '../lib/projectThreads';
 
 export const PROJECT_FIXTURE_NOW = '2026-12-24T11:00:00.000Z';
 export const PROJECT_FIXTURE_ID = 'atlas';
@@ -181,21 +182,6 @@ export function projectDetailFixture(overrides: Partial<AppProjectDetail> = {}):
 export function projectSummaryOf(detail: AppProjectDetail): AppProjectSummary {
   const { instructions: _i, memory: _m, outputs: _o, roles: _r, paths: _p, ...summary } = detail;
   return summary;
-}
-
-export function projectThreadCountsOf(
-  threads: readonly AppProjectThread[],
-): NonNullable<AppProjectSummary['threadCounts']> {
-  const count = (...statuses: AppProjectThread['status'][]) =>
-    threads.filter((thread) => statuses.includes(thread.status)).length;
-  return {
-    waitingOnYou: count('waiting_on_you'),
-    working: count('working'),
-    queued: count('queued'),
-    idle: count('idle', 'stopped', 'interrupted'),
-    done: count('done'),
-    failed: count('failed'),
-  };
 }
 
 export function mimeTypeOf(name: string): string | undefined {

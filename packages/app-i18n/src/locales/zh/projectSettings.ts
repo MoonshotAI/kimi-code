@@ -152,6 +152,8 @@ export default {
     roles: '角色',
     outputs: '线程生成的文件',
     uploads: '你添加到这里的文件和笔记',
+    checking: '正在检查会删除什么',
+    unknown: '无法检查会删除什么，所以现在不能删除项目。{detail}',
     scripts: '准备脚本和清理脚本',
     namesMore: '{names} 等，另有 {n} 个',
     folder: '你的文件夹 {path} 和其中的代码',

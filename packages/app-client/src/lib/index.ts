@@ -20,6 +20,7 @@ export * from './browserScreenshotRecovery';
 export * from './sessionExecutionReadiness';
 export * from './sessionReferences';
 export * from './threadReferences';
+export * from './projectThreads';
 export { buildPromptContent } from './browserReferenceSubmission';
 
 export * from './commandPrompt';
