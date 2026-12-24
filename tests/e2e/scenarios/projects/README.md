@@ -19,6 +19,7 @@
 | `ordinary-session-beside-a-project-works-as-before` | 项目的线程在工作时，旁边的普通会话保留自己的工具、面板和侧栏位置，不知道项目的存在 | #6506（Projects 重做） | 契约：项目不改变普通会话。造景：文件和回复 |
 | `chinese-project-has-a-chinese-welcome-and-labels` | 界面是中文时，新项目的欢迎语和右侧面板的标签都是中文 | #6506（Projects 重做） | 现状：中文措辞。全部文案的中英对齐由 `packages/app-i18n/test` 保证 |
 | `notification-choices-survive-a-restart` | 用户选哪些线程可以发通知，重启后选择还在 | #6506（Projects 重做） | 契约：通知的选择保存在项目里。只在 Desktop：测试用的浏览器不给 Web 通知权限，设置里这几项是灰的。造景：选了哪一项 |
+| `messages-that-wait-survive-quitting-and-arrive-once-in-order` | 三个线程都在工作时，用户给一个线程排了三条消息，又从项目对话转了一条给另一个；退出重开后线程标成中断，消息还排着，没有线程自己开工；点“全部继续”后每条只到一次，次序不变 | #6506（Projects 重做） | 契约：重启不丢消息、不重发、不改次序，用户没点继续就不开工。造景：线程名和消息 |
 
 只在 Desktop、Web：TUI 和 ACP 没有 Projects。
 

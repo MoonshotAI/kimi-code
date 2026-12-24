@@ -324,6 +324,7 @@
     {"file": "projects/read-only-thread-changes-no-file.spec.ts", "features": ["133", "L29"]},
     {"file": "projects/ordinary-session-beside-a-project-works-as-before.spec.ts", "features": ["55", "133", "L29"]},
     {"file": "projects/chinese-project-has-a-chinese-welcome-and-labels.spec.ts", "features": ["133"]},
-    {"file": "projects/notification-choices-survive-a-restart.spec.ts", "features": ["135", "K187"]}
+    {"file": "projects/notification-choices-survive-a-restart.spec.ts", "features": ["135", "K187"]},
+    {"file": "projects/messages-that-wait-survive-quitting-and-arrive-once-in-order.spec.ts", "features": ["133", "136", "K196", "K197", "L29", "L37"]}
   ]
 }
