@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { mkdtemp, mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -24,6 +24,7 @@ const fsMocks = vi.hoisted(() => ({
   renameBlocker: null as null | ((src: string, dst: string) => boolean),
   renameErrorCode: undefined as string | undefined,
   linkError: null as string | null,
+  copyBlocked: false,
 }));
 
 vi.mock('node:fs/promises', async (importOriginal) => {
@@ -38,6 +39,13 @@ vi.mock('node:fs/promises', async (importOriginal) => {
         throw Object.assign(new Error('injected rename failure'), { code: fsMocks.renameErrorCode });
       }
       return actual.rename(src, dst);
+    },
+    copyFile: async (
+      src: Parameters<typeof actual.copyFile>[0],
+      dst: Parameters<typeof actual.copyFile>[1],
+    ) => {
+      if (fsMocks.copyBlocked) throw new Error('injected copy failure');
+      return actual.copyFile(src, dst);
     },
     link: async (
       src: Parameters<typeof actual.link>[0],
@@ -190,6 +198,7 @@ describe('maybeRelaunchWithStagedNativeUpdate', () => {
     fsMocks.renameBlocker = null;
     fsMocks.renameErrorCode = undefined;
     fsMocks.linkError = null;
+    fsMocks.copyBlocked = false;
   });
 
   afterEach(async () => {
@@ -440,91 +449,85 @@ describe('maybeRelaunchWithStagedNativeUpdate', () => {
     expect((await readUpdateInstallState()).lastFailure).toMatchObject({ version: STAGED_VERSION, attempts: 1 });
   });
 
-  describe('when another program briefly holds the downloaded file', () => {
-    function lockStagedExe(failures: number, code: string): { attempts: number } {
+  describe('when another program holds the files on Windows', () => {
+    beforeEach(() => {
+      vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+      fsMocks.renameErrorCode = 'EBUSY';
+    });
+
+    function lockStagedExe(failures: number): { attempts: number } {
       const seen = { attempts: 0 };
-      fsMocks.renameErrorCode = code;
-      fsMocks.renameBlocker = (src, dst) => {
-        if (dst !== exePath || !src.endsWith(stagedExeFileName(STAGED_VERSION))) return false;
+      fsMocks.renameBlocker = (src) => {
+        if (!src.endsWith(stagedExeFileName(STAGED_VERSION))) return false;
         seen.attempts += 1;
         return seen.attempts <= failures;
       };
       return seen;
     }
 
-    it.each(['EBUSY', 'EPERM', 'EACCES'])('installs the update on Windows once %s clears', async (code) => {
-      vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    it.each(['EBUSY', 'EPERM', 'EACCES'])('installs the update once %s clears', async (code) => {
+      fsMocks.renameErrorCode = code;
       await seedStagedUpdate(exePath, STAGED_VERSION);
-      const seen = lockStagedExe(2, code);
+      lockStagedExe(2);
       const { calls, spawnImpl } = createSpawnMock({});
 
       await expect(maybeRelaunchWithStagedNativeUpdate(makeDeps(exePath, { spawnImpl }))).resolves.toBe(true);
 
-      expect(seen.attempts).toBe(3);
       expect(calls.map((call) => call.args)).toEqual([['--version'], ['--flag', 'value']]);
       expect(await readFile(exePath)).toEqual(Buffer.alloc(STAGED_EXE_SIZE, 1));
       expect(existsSync(`${exePath}.bak`)).toBe(false);
       expect((await readUpdateInstallState()).lastFailure ?? null).toBeNull();
     });
 
-    it('keeps the working program and records one failure when the file stays locked', async () => {
-      vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    it('never moves the working program while the downloaded one is locked', async () => {
       await seedStagedUpdate(exePath, STAGED_VERSION);
-      const seen = lockStagedExe(Number.POSITIVE_INFINITY, 'EBUSY');
+      const moved: string[] = [];
+      fsMocks.renameBlocker = (src) => {
+        if (src === exePath) moved.push(src);
+        return src.endsWith(stagedExeFileName(STAGED_VERSION));
+      };
       const { spawnImpl } = createSpawnMock({});
 
       await expect(maybeRelaunchWithStagedNativeUpdate(makeDeps(exePath, { spawnImpl }))).resolves.toBe(false);
 
-      expect(seen.attempts).toBe(4);
+      expect(moved).toEqual([]);
       expect(await readFile(exePath, 'utf-8')).toBe('old-binary');
       expect((await readUpdateInstallState()).lastFailure).toMatchObject({ version: STAGED_VERSION, attempts: 1 });
     });
 
-    it('keeps the working program in place while it waits', async () => {
-      vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    it('tries once more when the downloaded program is locked again at the last moment', async () => {
       await seedStagedUpdate(exePath, STAGED_VERSION);
-      const whileWaiting: string[] = [];
-      fsMocks.renameErrorCode = 'EBUSY';
+      let moves = 0;
       fsMocks.renameBlocker = (src, dst) => {
-        if (dst !== exePath || !src.endsWith(stagedExeFileName(STAGED_VERSION))) return false;
-        setTimeout(() => {
-          whileWaiting.push(existsSync(exePath) ? readFileSync(exePath, 'utf-8') : 'missing');
-        }, 25);
-        return true;
+        if (dst !== exePath || src === `${exePath}.bak`) return false;
+        moves += 1;
+        return moves === 1;
       };
       const { spawnImpl } = createSpawnMock({});
 
-      await maybeRelaunchWithStagedNativeUpdate(makeDeps(exePath, { spawnImpl }));
+      await expect(maybeRelaunchWithStagedNativeUpdate(makeDeps(exePath, { spawnImpl }))).resolves.toBe(true);
 
-      expect(whileWaiting.slice(0, 3)).toEqual(['old-binary', 'old-binary', 'old-binary']);
+      expect(await readFile(exePath)).toEqual(Buffer.alloc(STAGED_EXE_SIZE, 1));
     });
 
-    it('puts the working program back once its own file is released too', async () => {
-      vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+    it('copies the working program back when its backup stays locked', async () => {
       await seedStagedUpdate(exePath, STAGED_VERSION);
-      let rollbacks = 0;
-      fsMocks.renameErrorCode = 'EBUSY';
-      fsMocks.renameBlocker = (src, dst) => {
-        if (dst !== exePath) return false;
-        if (src !== `${exePath}.bak`) return true;
-        rollbacks += 1;
-        return rollbacks === 1;
-      };
+      fsMocks.renameBlocker = (_src, dst) => dst === exePath;
       const { spawnImpl } = createSpawnMock({});
 
       await expect(maybeRelaunchWithStagedNativeUpdate(makeDeps(exePath, { spawnImpl }))).resolves.toBe(false);
 
       expect(await readFile(exePath, 'utf-8')).toBe('old-binary');
-      expect(existsSync(`${exePath}.bak`)).toBe(false);
     });
 
     it.each([
       { platform: 'win32', code: 'ENOENT' },
       { platform: 'linux', code: 'EBUSY' },
-    ] as const)('does not try again for $code on $platform', async ({ platform, code }) => {
+    ] as const)('does not wait for $code on $platform', async ({ platform, code }) => {
       vi.spyOn(process, 'platform', 'get').mockReturnValue(platform);
+      fsMocks.renameErrorCode = code;
       await seedStagedUpdate(exePath, STAGED_VERSION);
-      const seen = lockStagedExe(1, code);
+      const seen = lockStagedExe(1);
       const { spawnImpl } = createSpawnMock({});
 
       await expect(maybeRelaunchWithStagedNativeUpdate(makeDeps(exePath, { spawnImpl }))).resolves.toBe(false);
@@ -790,6 +793,7 @@ describe('maybeRelaunchWithStagedNativeUpdate', () => {
   it('keeps recovery artifacts when both the swap-in rename and the rollback fail', async () => {
     await seedStagedUpdate(exePath, STAGED_VERSION);
     fsMocks.renameBlocker = (_src, dst) => dst === exePath;
+    fsMocks.copyBlocked = true;
     const { calls, spawnImpl } = createSpawnMock({});
     const relaunched = await maybeRelaunchWithStagedNativeUpdate(makeDeps(exePath, { spawnImpl }));
 

@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { readdir, readFile, rename, rmdir, stat, unlink, utimes } from 'node:fs/promises';
+import { copyFile, readdir, readFile, rename, rmdir, stat, unlink, utimes } from 'node:fs/promises';
 import { constants as osConstants } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -58,7 +58,9 @@ function isAlreadyExists(error: unknown): boolean {
 }
 
 const WINDOWS_LOCK_CODES: ReadonlySet<string> = new Set(['EBUSY', 'EPERM', 'EACCES']);
-const SWAP_RETRY_DELAYS_MS = [50, 200, 450];
+const SWAP_RETRY_DELAYS_MS: readonly number[] = [50, 200, 450, 1300];
+const SWAP_ATTEMPTS = 2;
+const ROLLBACK_RETRY_DELAYS_MS: readonly number[] = [50, 200, 450];
 
 function isTransientWindowsLock(error: unknown): boolean {
   const code = typeof error === 'object' && error !== null ? (error as { code?: string }).code : undefined;
@@ -188,19 +190,36 @@ async function discardClaimedUpdate(claimedPath: string): Promise<void> {
   await unlink(claimedPath).catch(() => {});
 }
 
-async function rollback(bakPath: string, exePath: string): Promise<boolean> {
+async function untilUnlocked(
+  move: () => Promise<void>,
+  delays: readonly number[],
+): Promise<void> {
   for (let attempt = 0; ; attempt += 1) {
     try {
-      await rename(bakPath, exePath);
-      return true;
+      await move();
+      return;
     } catch (error) {
-      const delay = SWAP_RETRY_DELAYS_MS[attempt];
-      if (delay === undefined || !isTransientWindowsLock(error)) {
-        logSwap('failed to put the previous exe back', { exePath, bakPath, error: String(error) });
-        return false;
-      }
+      const delay = delays[attempt];
+      if (delay === undefined || !isTransientWindowsLock(error)) throw error;
       await sleep(delay);
     }
+  }
+}
+
+async function rollback(bakPath: string, exePath: string): Promise<boolean> {
+  try {
+    await untilUnlocked(() => rename(bakPath, exePath), ROLLBACK_RETRY_DELAYS_MS);
+    return true;
+  } catch (error) {
+    logSwap('failed to move the previous exe back, copying it', { exePath, bakPath, error: String(error) });
+  }
+  try {
+    await copyFile(bakPath, exePath);
+    return true;
+  } catch (copyError) {
+    logSwap('failed to put the previous exe back', { exePath, bakPath, error: String(copyError) });
+    await unlink(exePath).catch(() => {});
+    return false;
   }
 }
 
@@ -409,7 +428,21 @@ export async function maybeRelaunchWithStagedNativeUpdate(
         bakPath = `${deps.exePath}.${process.pid}.bak`;
       }
     }
-    for (let attempt = 0; ; attempt += 1) {
+    const failSwap = async (): Promise<boolean> => {
+      await recordSwapFailure(staged.version);
+      return discard();
+    };
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        await untilUnlocked(() => rename(stagedExe, stagedExe), SWAP_RETRY_DELAYS_MS);
+      } catch (error) {
+        logSwap('staged exe cannot be moved, keeping the current exe', {
+          exePath: deps.exePath,
+          error: String(error),
+        });
+        return await failSwap();
+      }
+
       try {
         await rename(deps.exePath, bakPath);
       } catch (error) {
@@ -434,12 +467,8 @@ export async function maybeRelaunchWithStagedNativeUpdate(
           await recordSwapFailure(staged.version);
           return false;
         }
-        const delay = SWAP_RETRY_DELAYS_MS[attempt];
-        if (delay === undefined || !isTransientWindowsLock(error)) {
-          await recordSwapFailure(staged.version);
-          return await discard();
-        }
-        await sleep(delay);
+        if (attempt < SWAP_ATTEMPTS && isTransientWindowsLock(error)) continue;
+        return await failSwap();
       }
     }
 
