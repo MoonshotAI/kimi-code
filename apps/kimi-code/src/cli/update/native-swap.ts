@@ -195,7 +195,10 @@ async function rollback(bakPath: string, exePath: string): Promise<boolean> {
       return true;
     } catch (error) {
       const delay = SWAP_RETRY_DELAYS_MS[attempt];
-      if (delay === undefined || !isTransientWindowsLock(error)) return false;
+      if (delay === undefined || !isTransientWindowsLock(error)) {
+        logSwap('failed to put the previous exe back', { exePath, bakPath, error: String(error) });
+        return false;
+      }
       await sleep(delay);
     }
   }

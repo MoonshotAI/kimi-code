@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdtemp, mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -441,11 +441,10 @@ describe('maybeRelaunchWithStagedNativeUpdate', () => {
   });
 
   describe('when another program briefly holds the downloaded file', () => {
-    function lockStagedExe(failures: number, code: string): { attempts: number; oldProgramInPlace: boolean[] } {
-      const seen = { attempts: 0, oldProgramInPlace: [] as boolean[] };
+    function lockStagedExe(failures: number, code: string): { attempts: number } {
+      const seen = { attempts: 0 };
       fsMocks.renameErrorCode = code;
       fsMocks.renameBlocker = (src, dst) => {
-        if (src === exePath) seen.oldProgramInPlace.push(existsSync(exePath));
         if (dst !== exePath || !src.endsWith(stagedExeFileName(STAGED_VERSION))) return false;
         seen.attempts += 1;
         return seen.attempts <= failures;
@@ -461,7 +460,7 @@ describe('maybeRelaunchWithStagedNativeUpdate', () => {
 
       await expect(maybeRelaunchWithStagedNativeUpdate(makeDeps(exePath, { spawnImpl }))).resolves.toBe(true);
 
-      expect(seen).toEqual({ attempts: 3, oldProgramInPlace: [true, true, true] });
+      expect(seen.attempts).toBe(3);
       expect(calls.map((call) => call.args)).toEqual([['--version'], ['--flag', 'value']]);
       expect(await readFile(exePath)).toEqual(Buffer.alloc(STAGED_EXE_SIZE, 1));
       expect(existsSync(`${exePath}.bak`)).toBe(false);
@@ -479,6 +478,25 @@ describe('maybeRelaunchWithStagedNativeUpdate', () => {
       expect(seen.attempts).toBe(4);
       expect(await readFile(exePath, 'utf-8')).toBe('old-binary');
       expect((await readUpdateInstallState()).lastFailure).toMatchObject({ version: STAGED_VERSION, attempts: 1 });
+    });
+
+    it('keeps the working program in place while it waits', async () => {
+      vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+      await seedStagedUpdate(exePath, STAGED_VERSION);
+      const whileWaiting: string[] = [];
+      fsMocks.renameErrorCode = 'EBUSY';
+      fsMocks.renameBlocker = (src, dst) => {
+        if (dst !== exePath || !src.endsWith(stagedExeFileName(STAGED_VERSION))) return false;
+        setTimeout(() => {
+          whileWaiting.push(existsSync(exePath) ? readFileSync(exePath, 'utf-8') : 'missing');
+        }, 25);
+        return true;
+      };
+      const { spawnImpl } = createSpawnMock({});
+
+      await maybeRelaunchWithStagedNativeUpdate(makeDeps(exePath, { spawnImpl }));
+
+      expect(whileWaiting.slice(0, 3)).toEqual(['old-binary', 'old-binary', 'old-binary']);
     });
 
     it('puts the working program back once its own file is released too', async () => {
