@@ -376,21 +376,7 @@ export class DocumentPointer {
 			}
 			return nonAutoCursor(inheritedCursor(hit.element)) ?? "default";
 		}
-		if (hit.element instanceof TextControl) {
-			const own = nonAutoCursor(hit.element[layoutSymbol].style.cursor);
-			if (own !== undefined) return own;
-			const borders = bordersOf(hit.element[layoutSymbol].style);
-			const rect = hit.element.getBoundingClientRect();
-			if (
-				x < rect.x + borders.left ||
-				x >= rect.x + rect.width - borders.right ||
-				y < rect.y + borders.top ||
-				y >= rect.y + rect.height - borders.bottom
-			) {
-				return "default";
-			}
-			return "text";
-		}
+		if (hit.element instanceof TextControl) return nonAutoCursor(hit.element[layoutSymbol].style.cursor) ?? "text";
 		if (hit.element instanceof AnsiComponentElement) {
 			if (context?.legacyLinkAt?.(hit.element, x, y)) return "pointer";
 			const cursor = nonAutoCursor(inheritedCursor(hit.element));

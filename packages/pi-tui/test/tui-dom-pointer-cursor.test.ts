@@ -1074,7 +1074,7 @@ describe("TuiDomScreen OSC 22 pointer cursor", () => {
 		assert.deepStrictEqual(harness.oscSince(clickMark), []);
 	});
 
-	it("shows default on Input and TextArea borders and text inside, and keeps explicit cursor until drag selects", async (t) => {
+	it("shows text over the whole box of Input and TextArea, borders included, and keeps explicit cursor until drag selects", async (t) => {
 		const harness = setup(t, 50, 16);
 		const input = new Input();
 		Object.assign(input.style, { width: 16, height: 3, borderStyle: "solid", flexShrink: 0 });
@@ -1090,55 +1090,35 @@ describe("TuiDomScreen OSC 22 pointer cursor", () => {
 		const inputRect = input.getBoundingClientRect();
 		const inputContentX = inputRect.x + 2;
 		const inputContentY = inputRect.y + 1;
-		const inputBorders: Array<readonly [number, number]> = [
+		const areaRect = textArea.getBoundingClientRect();
+		const areaContentX = areaRect.x + 2;
+		const areaContentY = areaRect.y + 1;
+		const cells: Array<readonly [number, number]> = [
 			[inputRect.x, inputRect.y],
 			[inputRect.x + 5, inputRect.y],
 			[inputRect.x + inputRect.width - 1, inputRect.y + 1],
 			[inputRect.x, inputRect.y + 1],
 			[inputRect.x + 5, inputRect.y + inputRect.height - 1],
-		];
-		for (const [borderX, borderY] of inputBorders) {
-			await harness.move(inputContentX, inputContentY);
-			const borderMark = harness.mark();
-			await harness.move(borderX, borderY);
-			assert.deepStrictEqual(harness.oscSince(borderMark), [osc("default")]);
-		}
-		const inputContents: Array<readonly [number, number]> = [
 			[inputContentX, inputContentY],
 			[inputRect.x + inputRect.width - 2, inputContentY],
-		];
-		for (const [textX, textY] of inputContents) {
-			await harness.move(inputRect.x + 5, inputRect.y);
-			const textMark = harness.mark();
-			await harness.move(textX, textY);
-			assert.deepStrictEqual(harness.oscSince(textMark), [osc("text")]);
-		}
-
-		const areaRect = textArea.getBoundingClientRect();
-		const areaContentX = areaRect.x + 2;
-		const areaContentY = areaRect.y + 1;
-		const areaBorders: Array<readonly [number, number]> = [
 			[areaRect.x + 5, areaRect.y],
 			[areaRect.x + 5, areaRect.y + areaRect.height - 1],
 			[areaRect.x, areaRect.y + 2],
 			[areaRect.x + areaRect.width - 1, areaRect.y + 2],
-		];
-		for (const [borderX, borderY] of areaBorders) {
-			await harness.move(areaContentX, areaContentY);
-			const borderMark = harness.mark();
-			await harness.move(borderX, borderY);
-			assert.deepStrictEqual(harness.oscSince(borderMark), [osc("default")]);
-		}
-		const areaContents: Array<readonly [number, number]> = [
 			[areaContentX, areaContentY],
 			[areaContentX, areaContentY + 1],
 		];
-		for (const [textX, textY] of areaContents) {
-			await harness.move(areaRect.x + 5, areaRect.y);
-			const textMark = harness.mark();
-			await harness.move(textX, textY);
-			assert.deepStrictEqual(harness.oscSince(textMark), [osc("text")]);
+		const outsideX = inputRect.x + inputRect.width + 10;
+		for (const [x, y] of cells) {
+			await harness.move(outsideX, 0);
+			const mark = harness.mark();
+			await harness.move(x, y);
+			assert.deepStrictEqual(harness.oscSince(mark), [osc("text")], `cell ${x},${y}`);
 		}
+		const borderMark = harness.mark();
+		harness.send(pressSeq(inputRect.x, inputRect.y), releaseSeq(inputRect.x, inputRect.y));
+		await harness.draw();
+		assert.deepStrictEqual(harness.oscSince(borderMark), []);
 
 		input.style.cursor = "not-allowed";
 		await harness.move(inputContentX, inputContentY);
