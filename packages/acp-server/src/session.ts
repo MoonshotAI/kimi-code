@@ -83,6 +83,10 @@ function leadingText(blocks: readonly ContentBlock[]): string | undefined {
   return undefined;
 }
 
+function isBlankText(block: ContentBlock): boolean {
+  return block.type === 'text' && block.text.trim().length === 0;
+}
+
 const TURN_AGENT_BUSY_CODE = 'turn.agent_busy';
 const SESSION_OCCUPIED_CODE = 'session.occupied';
 const SESSION_STALE_CODE = 'session.stale';
@@ -494,7 +498,11 @@ export class AcpSession {
         return this.driveBuiltinCommand(intent.name, intent.args, commands.commands);
       }
       if (intent.kind === 'skill') {
-        return this.driveSkillActivation(intent.skillName, intent.args);
+        const attached = await this.preparePromptContent(blocks.slice(1).filter((block) => !isBlankText(block)));
+        if (attached === undefined) {
+          return { stopReason: 'cancelled' };
+        }
+        return this.driveSkillActivation(intent.skillName, intent.args, attached);
       }
       if (intent.kind === 'unknown') {
         return this.driveUnknownCommand(intent.name);
@@ -576,11 +584,20 @@ export class AcpSession {
     return { stopReason: 'end_turn' };
   }
 
-  private driveSkillActivation(skillName: string, args: string): Promise<PromptResponse> {
+  private driveSkillActivation(
+    skillName: string,
+    args: string,
+    content: readonly ContentPart[],
+  ): Promise<PromptResponse> {
     this.assertNoActiveTurn();
     const promptId = randomUUID();
     return this.driveLaunch(promptId, () =>
-      this.agent.activateSkill({ name: skillName, ...(args.length > 0 ? { args } : {}), promptId }),
+      this.agent.activateSkill({
+        name: skillName,
+        ...(args.length > 0 ? { args } : {}),
+        ...(content.length > 0 ? { content } : {}),
+        promptId,
+      }),
     );
   }
 
@@ -664,8 +681,16 @@ export class AcpSession {
         return;
       }
       launchPromise.then(
-        () => undefined,
+        () => {
+          if (driver.cancelRequested === true && !driver.settled && driver.turnId === undefined) {
+            void this.agent.cancel({ promptId }).catch(() => {});
+          }
+        },
         (error: unknown) => {
+          if (driver.cancelRequested === true && error instanceof Error && error.name === 'AbortError') {
+            this.finishDriverTurn(driver, { stopReason: 'cancelled' }, undefined);
+            return;
+          }
           this.settleDriver(driver, () => { reject(mapPromptLaunchError(error, this.sessionId)); });
         },
       );

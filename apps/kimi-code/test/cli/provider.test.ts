@@ -425,14 +425,14 @@ describe('kimi provider add', () => {
   });
 
   it('names the environment variable a registry provider reads its key from', async () => {
-    serveCatalog({ kohub: { ...REGISTRY_BODY.kohub, env: ['KOHUB_API_KEY'] } });
+    serveCatalog({ acme: { ...REGISTRY_BODY.acme, env: ['ACME_API_KEY'] } });
     const { harness } = await makeRegistryHarness({ providers: {} } as KimiConfig);
     const { deps, stdout } = makeDeps(harness);
 
     await tryRun(() => handleProviderAdd(deps, REGISTRY_URL, {}));
 
     expect(stdout.at(-1)).toBe(
-      'provider "kohub" declares credential env var "KOHUB_API_KEY" — set api_key_env under [provider_registries] in config.toml to use it\n',
+      'provider "acme" declares credential env var "ACME_API_KEY" — set api_key_env under [provider_registries] in config.toml to use it\n',
     );
   });
 
