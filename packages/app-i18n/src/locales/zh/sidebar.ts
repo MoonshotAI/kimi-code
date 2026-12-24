@@ -1,6 +1,9 @@
 export default {
   projectOpenFailed: '无法打开项目',
   projectRenameFailed: '无法重命名项目',
+  projectModelReplaced: '模型 {requested} 已不可用，此项目现在使用 {used}。',
+  projectModelMissing: '模型 {requested} 已不可用，请在项目设置中选择其他模型。',
+  projectEffortDropped: '{model} 不支持你选择的思考强度，已改用它的默认值。',
   projectRestoreFailed: '无法恢复项目',
   projectArchiveFailed: '无法归档项目',
   sessionsHeader: '会话',

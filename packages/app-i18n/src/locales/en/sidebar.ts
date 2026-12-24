@@ -1,6 +1,9 @@
 export default {
   projectOpenFailed: "Couldn't open the project",
   projectRenameFailed: "Couldn't rename the project",
+  projectModelReplaced: 'Model {requested} is no longer available. This project uses {used} now.',
+  projectModelMissing: 'Model {requested} is no longer available. Choose another one in the project settings.',
+  projectEffortDropped: '{model} does not support the effort you chose, so it uses its own default.',
   projectRestoreFailed: "Couldn't restore the project",
   projectArchiveFailed: "Couldn't archive the project",
   sessionsHeader: 'sessions',

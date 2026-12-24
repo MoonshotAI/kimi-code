@@ -89,15 +89,16 @@ function shell() {
   ] as never;
   const selected: string[] = [];
   const notifyError = vi.fn();
+  const notifyWarning = vi.fn();
   scope = effectScope();
   const made = scope.run(() => useProjectShell({
     activeSession: shallowRef<AppSession | undefined>(undefined),
     panel: { activeTab: ref(null), panelTabs: ref([]), panelVisible: ref(false), panelExpanded: ref(false), openTab: vi.fn(), hidePanel: vi.fn(), showPanel: vi.fn(), openDiffDetail: vi.fn(), toggleExpanded: vi.fn() } as never,
     areaWidth: ref(1200), mobile: ref(false),
     chat: () => ({ appendToComposer: vi.fn(), revealMessage: vi.fn() }), details: () => null,
-    selectSession: (id) => selected.push(id), leaveSession: vi.fn(), notifyError, locale: ref('en'), t: (key) => key,
+    selectSession: (id) => selected.push(id), leaveSession: vi.fn(), notifyError, notifyWarning, modelName: (id) => id.toUpperCase(), locale: ref('en'), t: (key, params) => (params ? `${key} ${JSON.stringify(params)}` : key),
   }))!;
-  return { made, selected, notifyError };
+  return { made, selected, notifyError, notifyWarning };
 }
 
 describe('review: requests shown above the project chat', () => {
@@ -170,5 +171,20 @@ describe('review: opening projects from the sidebar', () => {
     projectsStore().projects = [{ id: 'bare', name: 'Bare' }] as never;
     await Promise.all([made.openProject('bare'), made.openProject('bare')]);
     expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [{ requested: 'old', used: 'new' }, 'sidebar.projectModelReplaced {"requested":"OLD","used":"NEW"}'],
+    [{ requested: 'old' }, 'sidebar.projectModelMissing {"requested":"OLD"}'],
+    [{ requested: 'old', used: 'old', droppedThinking: 'high' }, 'sidebar.projectEffortDropped {"model":"OLD"}'],
+  ])('says once which model the new chat uses when the stored one cannot be used: %o', async (fallback, text) => {
+    vi.spyOn(api, 'createProjectSession').mockResolvedValue({
+      session: session('chat-new', 'bare'), project: { id: 'bare', name: 'Bare', coordinatorSessionId: 'chat-new' },
+      modelFallback: { setting: 'coordinator_model', ...fallback },
+    } as never);
+    const { made, notifyWarning } = shell();
+    projectsStore().projects = [{ id: 'bare', name: 'Bare' }] as never;
+    await Promise.all([made.openProject('bare'), made.openProject('bare')]);
+    expect(notifyWarning.mock.calls).toEqual([[text]]);
   });
 });

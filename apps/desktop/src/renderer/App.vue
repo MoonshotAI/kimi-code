@@ -1160,6 +1160,8 @@ const projectShell = useProjectShell({
   details: () => panelTabsRef.value?.projectDetails() ?? null,
   selectSession: (sessionId) => handleSelectSession({ sessionId, source: 'sidebar' }),
   leaveSession: handleCreateSession,
+  notifyWarning: (title) => client.notify({ severity: 'warning', title }),
+  modelName: (id) => modelDisplayName(id, client.models.value) ?? id,
   notifyError: (title, error, retry) => {
     const message = error instanceof Error ? error.message : undefined;
     if (retry === undefined) client.notify({ severity: 'error', title, message });

@@ -1,6 +1,6 @@
 import { computed, nextTick, ref, watch, type InjectionKey, type Ref } from 'vue';
 import type { Translator } from '@moonshot-ai/app-core/contracts';
-import type { AppProjectDetail, AppSession } from '@moonshot-ai/app-core/api';
+import type { AppProjectDetail, AppProjectModelFallback, AppSession } from '@moonshot-ai/app-core/api';
 import { openProjectThread as revealThread, useProject, useProjectPane, type usePanelTabs } from '@moonshot-ai/app-client/composables';
 import { projectsStore, sessionsStore } from '@moonshot-ai/app-client/stores';
 
@@ -32,6 +32,8 @@ export interface ProjectShellOptions {
   selectSession: (sessionId: string) => void;
   leaveSession: () => void;
   notifyError: (title: string, error: unknown, retry?: () => void) => void;
+  notifyWarning: (title: string) => void;
+  modelName: (id: string) => string;
   locale: Ref<string>;
   t: Translator;
 }
@@ -155,6 +157,13 @@ export function useProjectShell(options: ProjectShellOptions) {
     return false;
   }
 
+  function modelFallbackText(fallback: AppProjectModelFallback): string {
+    const requested = options.modelName(fallback.requested);
+    if (fallback.used === undefined) return t('sidebar.projectModelMissing', { requested });
+    if (fallback.used === fallback.requested) return t('sidebar.projectEffortDropped', { model: requested });
+    return t('sidebar.projectModelReplaced', { requested, used: options.modelName(fallback.used) });
+  }
+
   let opening = 0;
   const creating = new Map<string, Promise<AppSession>>();
 
@@ -164,6 +173,7 @@ export function useProjectShell(options: ProjectShellOptions) {
     const task = store.createProjectSession(id, { setAsPrimary: true, locale: options.locale.value })
       .then((result) => {
         sessionsStore().upsertSessionSorted(result.session);
+        if (result.modelFallback !== undefined) options.notifyWarning(modelFallbackText(result.modelFallback));
         return result.session;
       })
       .finally(() => creating.delete(id));

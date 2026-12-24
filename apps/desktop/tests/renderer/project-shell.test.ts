@@ -64,7 +64,7 @@ function setup(options: { session?: AppSession; threads?: AppProjectThread[]; wi
   const chat = { appendToComposer: vi.fn(), revealMessage: vi.fn() };
   const details = { focusSection: vi.fn(), editRole: vi.fn() };
   const activeSession = shallowRef<AppSession | undefined>(options.session ?? coordinator);
-  const calls = { selectSession: vi.fn(), leaveSession: vi.fn(), notifyError: vi.fn() };
+  const calls = { selectSession: vi.fn(), leaveSession: vi.fn(), notifyError: vi.fn(), notifyWarning: vi.fn(), modelName: (id: string) => id };
   scope = effectScope();
   const shell = scope.run(() => useProjectShell({
     activeSession, panel: panel as never, areaWidth: ref(options.width ?? 1171), mobile: ref(options.mobile ?? false),
