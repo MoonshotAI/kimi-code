@@ -4,6 +4,8 @@ import { projectModelCatalog } from './model-catalog';
 
 type ModelList = Awaited<ReturnType<Klient['global']['kosong']['listModels']>>;
 
+const KIMI_CODE_ALIAS_PREFIX = 'kimi-code/';
+
 export interface ModelSwitch {
   readonly from: string;
   readonly to: string;
@@ -39,7 +41,8 @@ export async function* usableModels(klient: Klient): AsyncGenerator<string> {
 }
 
 function isMissingCredential(error: unknown): boolean {
-  return (error as { readonly code?: unknown } | undefined)?.code === 'auth.token_missing';
+  const { code, name } = (error ?? {}) as { readonly code?: unknown; readonly name?: unknown };
+  return code === 'auth.token_missing' || name === 'AuthCredentialEnvMissingError';
 }
 
 async function* replacementModels(klient: Klient, models: ModelList, removed: string): AsyncGenerator<string> {
@@ -52,7 +55,8 @@ async function* replacementModels(klient: Klient, models: ModelList, removed: st
   for (const item of siblings) {
     if (item !== preferred) yield item.model;
   }
-  if (preferred === undefined || siblings.includes(preferred)) return;
+  const signedOut = siblings.length === 0 && removed.startsWith(KIMI_CODE_ALIAS_PREFIX);
+  if (preferred === undefined || siblings.includes(preferred) || signedOut) return;
   try {
     await klient.global.auth.ensureReady(preferred.model);
   } catch {
@@ -88,8 +92,11 @@ export async function switchFromRemovedModel(klient: Klient, agent: AgentHandle)
 
 async function useSupportedThinking(agent: AgentHandle, models: ModelList, model: string): Promise<void> {
   const entry = projectModelCatalog(models).find((item) => item.id === model);
-  if (entry?.thinkingSupported !== true) return;
   const level = await agent.getThinking();
-  if (level === 'off' || (entry.supportEfforts ?? ['on']).includes(level)) return;
-  await agent.setThinking(entry.defaultThinkingEffort);
+  if (entry === undefined || level === 'off') return;
+  if (!entry.thinkingSupported) {
+    await agent.setThinking('off');
+    return;
+  }
+  if (!(entry.supportEfforts ?? ['on']).includes(level)) await agent.setThinking(entry.defaultThinkingEffort);
 }

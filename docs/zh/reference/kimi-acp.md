@@ -78,7 +78,7 @@ Kimi 自己发起回合时（汇报已完成的后台任务、`Stop` hook 拦截
 
 `kimi acp` 启动时会在后台刷新供应商的模型列表，不影响会话创建。刷新后列表有变化时，已打开的会话会收到 `config_option_update`。如需关闭启动刷新，在 `config.toml` 的 `[model_catalog]` 中设置 `refresh_on_start = false`，或设置环境变量 `KIMI_CODE_MODEL_CATALOG_REFRESH_ON_START=0`。
 
-会话使用的模型不再可用时，`kimi acp` 会把会话切换到同一供应商的其他模型；该供应商没有其他模型时，切换到默认模型，并提示你。两者都没有时，需要你自己选择模型。没有可用的默认模型时，新会话使用第一个已配置凭据且可用的模型，不会修改 `config.toml` 中的 `default_model`。
+会话使用的模型不再可用时，`kimi acp` 会把会话切换到同一供应商的其他模型；该供应商没有其他模型时，切换到默认模型，并提示你。两者都没有，或者你退出了 Kimi Code 登录时，需要你自己选择模型。没有可用的默认模型时，新会话使用第一个已配置凭据且可用的模型，不会修改 `config.toml` 中的 `default_model`。
 
 在模式选择器中，Auto（`auto`）可以自动批准敏感操作，仍遵守显式拒绝规则。YOLO（`yolo`）自动批准常规操作，遇到敏感操作仍可能请求确认。
 

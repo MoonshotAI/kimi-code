@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { removeDirectory, startHttpFixture, writeKimiConfig, type HttpEndpoint, type KimiConfig } from '@moonshot-ai/testkit/fixtures';
 import { createFakeModel, held, say as answer, type FakeModel } from '@moonshot-ai/testkit/model';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createTestClient, type TestClient } from './_helpers/acpClient';
 
@@ -227,6 +227,80 @@ describe('when a provider registry removes a model without naming a replacement'
     await expect(answered).resolves.toMatchObject({ stopReason: 'end_turn' });
     const updates = JSON.stringify(acp.sessionUpdates());
     expect(updates.indexOf('is no longer available')).toBeGreaterThan(updates.indexOf('hello'));
+  });
+
+  it('does not report a switch the user has already replaced with their own pick', async () => {
+    const kept = { [REMAINING]: model('acme', 'remaining'), 'acme/picked': model('acme', 'picked') };
+    const acp = await boot({ models: { ...registryModels(), ...kept } });
+    const { sessionId } = await open(acp);
+    await acp.waitForSessionUpdate('available_commands_update');
+    llm.script(held('answer', answer('hello')));
+    const answered = say(acp, sessionId);
+    await llm.hold('answer').reached();
+    await writeConfig({ defaultModel: undefined, models: kept });
+    await acp.waitForSessionUpdate('config_option_update');
+
+    await acp.send('session/set_model', { sessionId, modelId: 'acme/picked' });
+    llm.hold('answer').release();
+    await answered;
+
+    expect(JSON.stringify(acp.sessionUpdates())).not.toContain('is no longer available');
+  });
+
+  it('recovers when the user sets a default model after the removal', async () => {
+    const providers = { ...registryProvider(), other: { type: 'openai', baseUrl: llm.baseUrl, apiKey: 'sk-test' } } as const;
+    const models = { 'other/remaining': model('other', 'remaining') };
+    const acp = await boot({ providers, models: { ...registryModels(), ...models } });
+    const { sessionId } = await open(acp);
+    await acp.waitForSessionUpdate('available_commands_update');
+    await writeConfig({ defaultModel: undefined, providers, models });
+    const main = acp.server.klient.session(sessionId).agent('main');
+    await vi.waitFor(async () => {
+      expect(await acp.server.klient.global.kosong.listModels()).toHaveLength(1);
+    });
+    expect(await main.getModel()).toBe(REMOVED);
+
+    await writeConfig({ defaultModel: 'other/remaining', providers, models });
+    await switchReported(acp);
+
+    expect(await main.getModel()).toBe('other/remaining');
+  });
+
+  it('keeps a Kimi Code session where it is when the user signs out', async () => {
+    const other = { type: 'openai', baseUrl: llm.baseUrl, apiKey: 'sk-test' } as const;
+    const models = { 'other/remaining': model('other', 'remaining') };
+    const acp = await boot({
+      defaultModel: 'other/remaining',
+      providers: { 'managed:kimi-code': { type: 'kimi', baseUrl: llm.baseUrl, apiKey: 'sk-test' }, other },
+      models: { 'kimi-code/removed': model('managed:kimi-code', 'removed'), ...models },
+      extra: {},
+    });
+    const { sessionId } = await open(acp);
+    await acp.send('session/set_model', { sessionId, modelId: 'kimi-code/removed' });
+
+    await writeConfig({ defaultModel: 'other/remaining', providers: { other }, models, extra: {} });
+    await vi.waitFor(async () => {
+      expect(await acp.server.klient.global.kosong.listModels()).toHaveLength(1);
+    });
+
+    await expect(say(acp, sessionId)).rejects.toThrow('kimi-code/removed');
+    expect(llm.requests()).toEqual([]);
+  });
+
+  it('turns thinking off when the remaining model does not support it', async () => {
+    const acp = await boot({
+      models: {
+        [REMOVED]: { ...model('acme', 'removed'), capabilities: ['thinking'], supportEfforts: ['max'], defaultEffort: 'max' },
+        [REMAINING]: model('acme', 'remaining'),
+      },
+    });
+    const { sessionId } = await open(acp);
+    await acp.send('session/set_config_option', { sessionId, configId: 'thinking', value: 'max' });
+
+    await writeConfig({ defaultModel: undefined, models: { [REMAINING]: model('acme', 'remaining') } });
+    await switchReported(acp);
+
+    expect(await acp.server.klient.session(sessionId).agent('main').getThinking()).toBe('off');
   });
 
   it('opens a session on the next model when the first one cannot be used', async () => {

@@ -384,8 +384,11 @@ export class AcpSession {
       this.klient.events.on('kosong.changed', () => {
         void this.modelCatalogChanged();
       }),
-      this.klient.events.on('kosong.models.changed', ({ removed }) => {
-        if (removed.length > 0) void this.modelsRemoved();
+      this.klient.events.on('kosong.models.changed', () => {
+        void this.modelsConfigured();
+      }),
+      this.klient.events.on('config.sectionChanged', ({ domain }) => {
+        if (domain === 'defaultModel') void this.modelsConfigured();
       }),
     );
     const unsubscribeTerminal = this.acpConnection.onTerminalCreated((event) => {
@@ -541,7 +544,7 @@ export class AcpSession {
     return run;
   }
 
-  private async modelsRemoved(): Promise<void> {
+  private async modelsConfigured(): Promise<void> {
     if (!this.knownToClient) {
       this.modelCatalogStale = true;
       return;
@@ -1361,6 +1364,7 @@ export class AcpSession {
     const hasSuffix = id.endsWith(suffix);
     const baseId = hasSuffix ? id.slice(0, -suffix.length) : id;
     await this.changeModel(() => this.agent.setModel(baseId));
+    this.unreportedModelSwitch = undefined;
     this.currentModelId = baseId;
     this.currentThinkingLevel = await this.agent.getThinking();
     if (hasSuffix) {
