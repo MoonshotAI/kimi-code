@@ -281,12 +281,12 @@ export const putProjectRoleRequestSchema = z.object({
   name: z.string().min(1).max(60).optional(),
   icon: projectIconIdSchema.optional(),
   color: projectColorSchema.optional(),
-  description: z.string().min(1).optional(),
+  description: z.string().optional(),
   when_to_use: z.string().optional(),
   tools: z.array(z.string().min(1)).optional(),
   disallowed_tools: z.array(z.string().min(1)).optional(),
-  model: z.string().min(1).optional(),
-  thinking: z.string().min(1).optional(),
+  model: z.string().optional(),
+  thinking: z.string().optional(),
   prompt: z.string().min(1).optional(),
   raw: z.string().min(1).optional(),
 });
@@ -326,19 +326,6 @@ export const addProjectFileJsonRequestSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('text'),
     content: z.string().min(1),
-    name: z.string().optional(),
-    note: z.string().optional(),
-  }),
-  z.object({
-    kind: z.literal('uploaded'),
-    name: z.string().min(1),
-    content: z.string(),
-    mime_type: z.string().optional(),
-    note: z.string().optional(),
-  }),
-  z.object({
-    kind: z.literal('workspace'),
-    path: z.string().min(1),
     name: z.string().optional(),
     note: z.string().optional(),
   }),
@@ -602,9 +589,9 @@ export const sessionThreadParamSchema = z.object({
   thread_id: z.string().min(1),
 });
 
-export const sessionMessageParamSchema = z.object({
+export const sessionMessageActionParamSchema = z.object({
   session_id: z.string().min(1),
-  message_id: z.string().min(1),
+  tail: z.string().min(1),
 });
 
 export const projectMessageReportSchema = z.object({
