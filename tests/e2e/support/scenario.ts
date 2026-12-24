@@ -497,7 +497,7 @@ function assertObjective(objective: string): void {
   }
 }
 
-function workspaceFileCheck(verb: 'dropFile' | 'mention' | 'mentionBy' | 'attach' | 'pasteImage' | 'addAttachment' | 'removeAttachment' | 'sendFeedback' | 'expectTurnChanges' | 'expectGitChanges' | 'previewTreeFile' | 'sendTreeFile'): (path: string) => void {
+function workspaceFileCheck(verb: 'dropFile' | 'mention' | 'mentionBy' | 'attach' | 'pasteImage' | 'addAttachment' | 'removeAttachment' | 'sendFeedback' | 'expectTurnChanges' | 'expectGitChanges' | 'expandUnchangedLines' | 'previewTreeFile' | 'sendTreeFile'): (path: string) => void {
   return (path) => {
     if (!/^[!-~]+$/.test(path) || workspaceKey(path) !== path || path.endsWith('/')) {
       throw new Error(`${verb}() takes a file as a normalized path relative to the workspace, without spaces, like "src/app.ts", got ${JSON.stringify(path)}`);
@@ -751,6 +751,10 @@ const PRECHECKS: { readonly [V in Verb]?: (...args: Parameters<Actions[V]>) => v
   expectApproval: assertApprovalExpectation,
   expectTurnChanges: assertTurnChanges,
   expectGitChanges: assertGitChanges,
+  expandUnchangedLines: (path, lines) => {
+    workspaceFileCheck('expandUnchangedLines')(path);
+    if (lines.length === 0) throw new Error('expandUnchangedLines() needs the unchanged lines to reveal, got none');
+  },
   expectTodos: assertTodos,
   openTask: lineCheck('openTask'),
   sendFeedback: assertFeedbackOptions,
@@ -1710,7 +1714,7 @@ class ScenarioSession {
           async () => {
             const key = workspaceKey(path);
             await seedFiles(root, { [key]: content });
-            this.declared.set(key, contentDigest(content));
+            if (!this.gitWorkspace || !key.startsWith('.git/')) this.declared.set(key, contentDigest(content));
           },
           stepOptions({ action: 'workspace.write', args: [path, content] }, callerLocation()),
         ),

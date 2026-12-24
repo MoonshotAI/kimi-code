@@ -6915,6 +6915,53 @@
         },
         "type": "object"
       },
+      "PostSessionsResponseCommit": {
+        "additionalProperties": false,
+        "properties": {
+          "author": {
+            "type": "string"
+          },
+          "body": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "local": {
+            "type": "boolean"
+          },
+          "parents": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "sha": {
+            "type": "string"
+          },
+          "short_sha": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "sha",
+          "short_sha",
+          "parents",
+          "author",
+          "email",
+          "date",
+          "subject",
+          "body",
+          "local"
+        ],
+        "type": "object"
+      },
       "PostSessionsResponseEntriesValue": {
         "additionalProperties": false,
         "nullable": true,
@@ -6986,6 +7033,78 @@
           "conflicted"
         ],
         "type": "string"
+      },
+      "PostSessionsResponseFileIndexStatus": {
+        "enum": [
+          "modified",
+          "added",
+          "deleted",
+          "renamed",
+          "copied",
+          "typechange",
+          "untracked",
+          "conflicted",
+          "unchanged"
+        ],
+        "type": "string"
+      },
+      "PostSessionsResponseFileStagedStats": {
+        "additionalProperties": false,
+        "properties": {
+          "additions": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "binary": {
+            "type": "boolean"
+          },
+          "deletions": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "additions",
+          "deletions"
+        ],
+        "type": "object"
+      },
+      "PostSessionsResponseFiles": {
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "index_status": {
+              "$ref": "#/components/schemas/PostSessionsResponseFileIndexStatus"
+            },
+            "path": {
+              "type": "string"
+            },
+            "renamed_from": {
+              "type": "string"
+            },
+            "staged_stats": {
+              "$ref": "#/components/schemas/PostSessionsResponseFileStagedStats"
+            },
+            "uncommitted_stats": {
+              "$ref": "#/components/schemas/PostSessionsResponseFileStagedStats"
+            },
+            "unstaged_stats": {
+              "$ref": "#/components/schemas/PostSessionsResponseFileStagedStats"
+            },
+            "worktree_status": {
+              "$ref": "#/components/schemas/PostSessionsResponseFileIndexStatus"
+            }
+          },
+          "required": [
+            "path",
+            "index_status",
+            "worktree_status"
+          ],
+          "type": "object"
+        },
+        "type": "array"
       },
       "PostSessionsResponseItems": {
         "items": {
@@ -24041,7 +24160,21 @@
                   },
                   {
                     "properties": {
+                      "commit_limit": {
+                        "maximum": 200,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "include_file_details": {
+                        "type": "boolean"
+                      },
                       "include_pull_request": {
+                        "type": "boolean"
+                      },
+                      "include_refs": {
+                        "type": "boolean"
+                      },
+                      "include_repo_operation": {
                         "type": "boolean"
                       },
                       "include_untracked": {
@@ -24054,6 +24187,29 @@
                         },
                         "type": "array"
                       },
+                      "revision": {
+                        "properties": {
+                          "base": {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "ref": {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "scope": {
+                            "enum": [
+                              "commit",
+                              "branch"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "scope"
+                        ],
+                        "type": "object"
+                      },
                       "root": {
                         "minLength": 1,
                         "type": "string"
@@ -24063,12 +24219,39 @@
                   },
                   {
                     "properties": {
+                      "base": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "context_lines": {
+                        "maximum": 2000,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "original_path": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
                       "path": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "ref": {
                         "minLength": 1,
                         "type": "string"
                       },
                       "root": {
                         "minLength": 1,
+                        "type": "string"
+                      },
+                      "scope": {
+                        "enum": [
+                          "uncommitted",
+                          "staged",
+                          "unstaged",
+                          "commit",
+                          "branch"
+                        ],
                         "type": "string"
                       }
                     },
@@ -24523,6 +24706,15 @@
                             "branch": {
                               "type": "string"
                             },
+                            "commits": {
+                              "items": {
+                                "$ref": "#/components/schemas/PostSessionsResponseCommit"
+                              },
+                              "type": "array"
+                            },
+                            "default_branch": {
+                              "type": "string"
+                            },
                             "deletions": {
                               "maximum": 9007199254740991,
                               "minimum": 0,
@@ -24537,8 +24729,44 @@
                               },
                               "type": "object"
                             },
+                            "files": {
+                              "$ref": "#/components/schemas/PostSessionsResponseFiles"
+                            },
                             "head": {
                               "type": "string"
+                            },
+                            "operation": {
+                              "additionalProperties": false,
+                              "nullable": true,
+                              "properties": {
+                                "kind": {
+                                  "enum": [
+                                    "rebase",
+                                    "merge",
+                                    "cherry-pick",
+                                    "revert",
+                                    "bisect"
+                                  ],
+                                  "type": "string"
+                                },
+                                "onto": {
+                                  "type": "string"
+                                },
+                                "step": {
+                                  "exclusiveMinimum": true,
+                                  "maximum": 9007199254740991,
+                                  "type": "integer"
+                                },
+                                "total": {
+                                  "exclusiveMinimum": true,
+                                  "maximum": 9007199254740991,
+                                  "type": "integer"
+                                }
+                              },
+                              "required": [
+                                "kind"
+                              ],
+                              "type": "object"
                             },
                             "pullRequest": {
                               "additionalProperties": false,
@@ -24581,6 +24809,76 @@
                                 "failed"
                               ],
                               "type": "string"
+                            },
+                            "refs": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "full_name": {
+                                    "type": "string"
+                                  },
+                                  "is_head": {
+                                    "type": "boolean"
+                                  },
+                                  "kind": {
+                                    "enum": [
+                                      "local",
+                                      "remote"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "sha": {
+                                    "type": "string"
+                                  },
+                                  "upstream": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "name",
+                                  "full_name",
+                                  "kind",
+                                  "sha"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "revision": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "additions": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "base": {
+                                  "type": "string"
+                                },
+                                "commit": {
+                                  "$ref": "#/components/schemas/PostSessionsResponseCommit"
+                                },
+                                "deletions": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": 0,
+                                  "type": "integer"
+                                },
+                                "files": {
+                                  "$ref": "#/components/schemas/PostSessionsResponseFiles"
+                                },
+                                "merge_base": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "files",
+                                "additions",
+                                "deletions"
+                              ],
+                              "type": "object"
                             },
                             "stats_error": {
                               "type": "string"
@@ -24628,6 +24926,9 @@
                           "additionalProperties": false,
                           "nullable": true,
                           "properties": {
+                            "binary": {
+                              "type": "boolean"
+                            },
                             "diff": {
                               "type": "string"
                             },
