@@ -41,6 +41,21 @@ interface FsEntryWire {
   is_directory?: boolean;
 }
 
+const ACCESS_DENIED = process.platform === 'win32' ? 'EPERM' : 'EACCES';
+
+async function denyAccess(path: string): Promise<() => Promise<void>> {
+  if (process.platform !== 'win32') {
+    const { mode } = await stat(path);
+    await chmod(path, 0o000);
+    return () => chmod(path, mode);
+  }
+  const user = execFileSync('whoami', { encoding: 'utf8' }).trim();
+  execFileSync('icacls', [path, '/deny', `${user}:(RX)`]);
+  return async () => {
+    execFileSync('icacls', [path, '/remove:d', user]);
+  };
+}
+
 const directoryLinkTypes = process.platform === 'win32' ? (['dir', 'junction'] as const) : (['dir'] as const);
 
 describe('server-v2 /api/v1 fs routes', () => {
@@ -336,17 +351,18 @@ describe('server-v2 /api/v1 fs routes', () => {
     expect(body.code).toBe(ErrorCode.FS_IS_DIRECTORY);
   });
 
-  it.skipIf(process.platform === 'win32')('fs:read maps a permission-denied host error to FS_PERMISSION_DENIED', async () => {
+  it('fs:read maps a permission-denied host error to FS_PERMISSION_DENIED', async () => {
     if (process.getuid?.() === 0) return;
     const file = join(work!, 'locked.txt');
     await writeFile(file, 'secret');
-    await chmod(file, 0o000);
+    const allowAccess = await denyAccess(file);
     try {
+      await expect(readFile(file)).rejects.toMatchObject({ code: ACCESS_DENIED });
       const id = await createSession();
       const body = await postFs<null>(id, 'read', { path: 'locked.txt' });
       expect(body.code).toBe(ErrorCode.FS_PERMISSION_DENIED);
     } finally {
-      await chmod(file, 0o644);
+      await allowAccess();
     }
   });
 
@@ -1228,16 +1244,17 @@ describe('server-v2 /api/v1 fs routes', () => {
     expect(missing.code).toBe(ErrorCode.FS_PATH_NOT_FOUND);
   });
 
-  it.skipIf(process.platform === 'win32')('workspace fs:list maps permission errors to FS_PERMISSION_DENIED', async () => {
+  it('workspace fs:list maps permission errors to FS_PERMISSION_DENIED', async () => {
     if (process.getuid?.() === 0) return;
     const blocked = join(work!, 'blocked');
     await mkdir(blocked);
-    await chmod(blocked, 0o000);
+    const allowAccess = await denyAccess(blocked);
     try {
+      await expect(readdir(blocked)).rejects.toMatchObject({ code: ACCESS_DENIED });
       const body = await postWorkspaceList<null>({ workspace: blocked });
       expect(body.code).toBe(ErrorCode.FS_PERMISSION_DENIED);
     } finally {
-      await chmod(blocked, 0o755);
+      await allowAccess();
     }
   });
 
