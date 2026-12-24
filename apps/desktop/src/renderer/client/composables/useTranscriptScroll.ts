@@ -126,6 +126,7 @@ export function useTranscriptScroll(options: TranscriptScrollOptions): Transcrip
     const el = scroller.value;
     if (layout.dockHeight !== published.dockHeight) {
       published.dockHeight = layout.dockHeight;
+      dockHeight.value = layout.dockHeight;
       const wrap = el?.firstElementChild;
       if (wrap instanceof HTMLElement) wrap.style.paddingBottom = `${layout.dockHeight + dockFadePx}px`;
       schedulePublish();
