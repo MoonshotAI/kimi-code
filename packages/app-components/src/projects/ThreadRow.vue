@@ -26,7 +26,7 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   open: [];
   openBrowser: [browserId: string];
-  menu: [target: HTMLElement | MouseEvent];
+  menu: [event: MouseEvent];
 }>();
 
 const { t, locale } = useI18n();
@@ -104,7 +104,7 @@ const name = computed(() =>
         :aria-expanded="menuOpen === true"
         aria-haspopup="menu"
         :tabindex="focusable ? 0 : -1"
-        @click="emit('menu', $event.currentTarget as HTMLElement)"
+        @click="emit('menu', $event)"
       ><Icon name="more" size="sm" /></button>
     </span>
   </div>

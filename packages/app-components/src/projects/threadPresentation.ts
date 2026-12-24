@@ -190,7 +190,7 @@ export function threadNote(
 }
 
 export interface ThreadPlace {
-  icon: 'git-branch' | 'folder' | 'eye';
+  icon: 'worktree-branch' | 'folder' | 'eye';
   text: string;
   detail?: string;
   tone: 'quiet' | 'warning';
@@ -205,15 +205,15 @@ export function threadPlace(
   const { workspace } = thread;
   if (thread.waitReason?.kind === 'worktree' || thread.waitReason?.kind === 'disk') {
     const disk = thread.waitReason.kind === 'disk';
-    return { icon: 'git-branch', text: waitReasonText(t, locale, thread), tone: disk ? 'warning' : 'quiet' };
+    return { icon: 'worktree-branch', text: waitReasonText(t, locale, thread), tone: disk ? 'warning' : 'quiet' };
   }
   if (workspace?.kind === 'worktree') {
     const problem = worktreeProblem(t, thread, context.worktree);
-    if (problem !== undefined) return { icon: 'git-branch', text: problem, detail: workspace.path, tone: 'warning' };
+    if (problem !== undefined) return { icon: 'worktree-branch', text: problem, detail: workspace.path, tone: 'warning' };
     const branch = workspace.branch ?? t('projects.place.worktree');
     return thread.readOnly === true
       ? { icon: 'eye', text: t('projects.place.readOnlyWorktree', { branch }), detail: workspace.path, tone: 'quiet' }
-      : { icon: 'git-branch', text: branch, detail: workspace.path, tone: 'quiet' };
+      : { icon: 'worktree-branch', text: branch, detail: workspace.path, tone: 'quiet' };
   }
   if (thread.readOnly === true) return { icon: 'eye', text: t('projects.place.readOnly'), detail: workspace?.path, tone: 'quiet' };
   const users = context.mainFolderUsers ?? [];

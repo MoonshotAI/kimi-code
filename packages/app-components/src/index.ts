@@ -32,8 +32,28 @@ export { default as SessionAdminTable } from './admin/SessionAdminTable.vue';
 export { default as SessionAdminView } from './admin/SessionAdminView.vue';
 export { default as ProjectsHub } from './projects/ProjectsHub.vue';
 export { default as ProjectPanel } from './projects/ProjectPanel.vue';
-export { default as ProjectOverviewPanel } from './projects/ProjectOverviewPanel.vue';
-export { default as ProjectThreadPanel } from './projects/ProjectThreadPanel.vue';
+export { default as ProjectThreadsPane } from './projects/ProjectThreadsPane.vue';
+export { default as ProjectThreadHost } from './projects/ProjectThreadHost.vue';
+export { default as ProjectChatNotices } from './projects/ProjectChatNotices.vue';
+export { default as ThreadList } from './projects/ThreadList.vue';
+export { default as ThreadMark } from './projects/ThreadMark.vue';
+export { default as ThreadNotice } from './projects/ThreadNotice.vue';
+export { default as ThreadRow } from './projects/ThreadRow.vue';
+export { default as ThreadSwitcher } from './projects/ThreadSwitcher.vue';
+export { default as ThreadView } from './projects/ThreadView.vue';
+export { default as RoleIcon } from './projects/RoleIcon.vue';
+export { default as IconColorPicker } from './projects/IconColorPicker.vue';
+export { default as IconColorButton } from './projects/IconColorButton.vue';
+export * from './projects/roleIcons';
+export { default as QuestionStrip } from './chat/QuestionStrip.vue';
+export {
+  ThreadApprovalCardKey,
+  toUiQuestion,
+  type ThreadApprovalResponse,
+  type ThreadInteraction,
+  type WaitingThreadQuestion,
+} from './chat/threadInteraction';
+export { EditProjectRoleKey } from './chat/projectChatContext';
 export { default as ActivityNotice } from './chat/ActivityNotice.vue';
 export { default as ActivityRun } from './chat/ActivityRun.vue';
 export { default as AgentDetailPanel } from './chat/AgentDetailPanel.vue';
