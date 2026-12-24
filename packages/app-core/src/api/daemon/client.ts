@@ -67,7 +67,6 @@ import type {
   AppProjectFile,
   AppProjectMemoryDetail,
   AppProjectMemoryEntry,
-  AppProjectRole,
   AppProjectSummary,
   AppProjectThread,
   AppPluginUiGovernance,
