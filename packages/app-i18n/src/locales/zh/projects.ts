@@ -157,7 +157,7 @@ export default {
     answeredByCoordinator: '协调者回答了 {name}',
     approvedByCoordinator: '协调者批准了 {name} 的请求',
     rejectedByCoordinator: '协调者拒绝了 {name} 的请求',
-    dismissedByCoordinator: '协调者忽略了 {name} 的请求',
+    answeredTooLate: '协调者的回答来晚了',
     roleChanged: '修改了角色 {name}',
     roleAdded: '新增了角色 {name}',
     roleDeleted: '删除了角色 {name}',

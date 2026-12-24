@@ -141,17 +141,17 @@ describe('what the coordinator decided for a thread', () => {
     return words(mount(ProjectThreadTool, { tool }).host);
   };
 
-  it.fails.each([
+  it.each([
     ['approved', 'The coordinator approved a request from Guide'],
     ['rejected', 'The coordinator turned down a request from Guide'],
   ])('says that a request was %s', (decision, text) => {
     expect(resolve({ interaction_id: 'a1', decision }, { resolved: true, already_resolved: false, thread_id: guide.id, thread_title: 'Guide', kind: 'approval' })).toBe(text);
   });
 
-  it.fails('does not claim an answer that came too late, without a name', () => {
+  it('does not claim an answer that came too late, without a name', () => {
     const late = recorded.main.flatMap((turn) => turn.items as { name?: string; output?: string; input?: object }[])
       .filter((item) => item.name === 'ResolveThreadInteraction')[1]!;
-    expect(resolve(late.input!, JSON.parse(late.output!) as object)).not.toBe('The coordinator answered');
+    expect(resolve(late.input!, JSON.parse(late.output!) as object)).toMatch(/^The coordinator’s answer came too late/);
   });
 });
 

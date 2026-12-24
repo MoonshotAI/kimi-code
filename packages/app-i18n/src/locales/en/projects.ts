@@ -157,7 +157,7 @@ export default {
     answeredByCoordinator: 'The coordinator answered {name}',
     approvedByCoordinator: 'The coordinator approved a request from {name}',
     rejectedByCoordinator: 'The coordinator turned down a request from {name}',
-    dismissedByCoordinator: 'The coordinator dismissed a request from {name}',
+    answeredTooLate: 'The coordinator’s answer came too late',
     roleChanged: 'Changed the role {name}',
     roleAdded: 'Added the role {name}',
     roleDeleted: 'Deleted the role {name}',
