@@ -39,6 +39,7 @@ describe('project fixtures', () => {
     });
     expect(usage.threads).toHaveLength(128);
     expect(usage.threadsDone).toBe(86);
+    expect(detail.threadCounts).toEqual({ waitingOnYou: 3, working: 10, queued: 4, idle: 20, done: 86, failed: 5 });
   });
 });
 
