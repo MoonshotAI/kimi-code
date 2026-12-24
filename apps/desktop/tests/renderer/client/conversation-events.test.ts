@@ -1131,11 +1131,10 @@ describe('conversation events in the client', () => {
       predictionId: expect.any(String),
       expectedTurnId: 0,
     });
-    const { modeStore } = await import('../../../src/renderer/client/stores/mode');
-    modeStore().setPlanMode(true);
+    h.hooks.useSessionModes().setPlanMode(true);
     expect(h.hooks.usePromptPrediction().promptPrediction.value).toBeNull();
     expect(h.hooks.usePromptPrediction().acceptPromptPrediction('tab')).toBeNull();
-    modeStore().setPlanMode(false);
+    h.hooks.useSessionModes().setPlanMode(false);
     await vi.waitFor(() => expect(h.hooks.usePromptPrediction().promptPrediction.value?.text).toBe('next step'));
     expect(h.hooks.usePromptPrediction().acceptPromptPrediction('tab')).toBe('next step');
     expect(h.hooks.usePromptPrediction().promptPrediction.value).toMatchObject({ accepted: true });

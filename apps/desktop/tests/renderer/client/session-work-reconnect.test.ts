@@ -669,16 +669,15 @@ describe('Kimi client session work reconnect baseline', () => {
       const { startKimiClient } = await import('../../../src/renderer/client/client/startKimiClient');
       startKimiClient();
       const hooks = await import('../../../src/renderer/client/composables');
-      const stores = await import('../../../src/renderer/client/stores');
       await hooks.useWorkspaceBoot().load();
       await hooks.useSessionSelection().selectSession(target.id);
       expect(handlers).toBeDefined();
       await new Promise((resolve) => setTimeout(resolve, 150));
-      expect(stores.modeStore().swarmMode).toBe(false);
+      expect(hooks.useSessionModes().swarmMode.value).toBe(false);
 
-      stores.modeStore().setSwarmMode(true);
+      hooks.useSessionModes().setSwarmMode(true);
 
-      await vi.waitFor(() => expect(stores.modeStore().swarmMode).toBe(true));
+      await vi.waitFor(() => expect(hooks.useSessionModes().swarmMode.value).toBe(true));
     } finally {
       connection.close();
     }
@@ -1230,7 +1229,6 @@ describe('Kimi client session work reconnect baseline', () => {
       startKimiClient();
       const { STORAGE_KEYS } = await import('../../../src/renderer/core/lib');
       const hooks = await import('../../../src/renderer/client/composables');
-      const stores = await import('../../../src/renderer/client/stores');
       await hooks.useWorkspaceBoot().load();
       await hooks.useSessionSelection().selectSession(target.id);
       expect(handlers).toBeDefined();
@@ -1240,11 +1238,11 @@ describe('Kimi client session work reconnect baseline', () => {
       await new Promise((resolve) => setTimeout(resolve, 150));
 
       handlers!.onAgentState?.(target.id, 'main', agentState('idle', { towerMode: true }));
-      await vi.waitFor(() => expect(stores.modeStore().towerMode).toBe(true));
+      await vi.waitFor(() => expect(hooks.useSessionModes().towerMode.value).toBe(true));
       expect(JSON.parse(storageData.get(STORAGE_KEYS.towerMode) ?? '{}')).toEqual({ [target.id]: true });
 
       handlers!.onAgentState?.(target.id, 'main', agentState('idle'));
-      await vi.waitFor(() => expect(stores.modeStore().towerMode).toBe(false));
+      await vi.waitFor(() => expect(hooks.useSessionModes().towerMode.value).toBe(false));
       expect(JSON.parse(storageData.get(STORAGE_KEYS.towerMode) ?? '{}')).toEqual({});
     } finally {
       connection.close();

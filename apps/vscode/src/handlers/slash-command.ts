@@ -1,7 +1,7 @@
 import type { Stats } from "node:fs";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import * as vscode from "vscode";
 
 import type { SessionRuntime } from "../runtime/session-runtime";
@@ -301,7 +301,7 @@ function defaultExportName(sessionId: string, now: Date): string {
 }
 
 function resolveUserPath(value: string, workDir: string): string {
-  const expanded = value === "~" ? homedir() : value.startsWith("~/") ? join(homedir(), value.slice(2)) : value;
+  const expanded = value === "~" ? homedir() : value.startsWith("~/") || (value.startsWith("~\\") && sep === "\\") ? join(homedir(), value.slice(2)) : value;
   return isAbsolute(expanded) ? expanded : resolve(workDir, expanded);
 }
 
