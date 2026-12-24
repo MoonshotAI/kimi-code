@@ -435,4 +435,53 @@ describe('usePlugins custom marketplaces', () => {
     expect(apiMock.listPluginMarketplace).toHaveBeenCalledTimes(1);
     expect(plugins.state.catalogLoaded).toBe(true);
   });
+
+  it('merges maintainers preferring catalog and custom marketplace entries over installed plugin summaries', async () => {
+    apiMock.listCustomPluginMarketplaces.mockResolvedValueOnce([
+      {
+        ...acmeInternal,
+        entries: [
+          {
+            id: 'acme-notes',
+            displayName: 'Acme Notes',
+            version: '1.2.0',
+            maintainers: ['alice', 'bob'],
+            installSource: 'https://catalog.example.com/packages/acme-notes-1.2.0.zip',
+          },
+          {
+            id: 'acme-board',
+            displayName: 'Acme Board',
+            version: '2.0.0',
+            installSource: 'https://catalog.example.com/packages/acme-board-2.0.0.zip',
+          },
+          {
+            id: 'acme-lint',
+            displayName: 'Acme Lint',
+            version: '0.3.0',
+            maintainers: ['dave'],
+            installSource: 'git@git.example.com:team/acme-lint.git#main',
+          },
+        ],
+      },
+    ]);
+    apiMock.listPluginsState.mockResolvedValueOnce({
+      plugins: [
+        { ...installed('acme-notes', '1.0.0'), maintainers: ['legacy-owner'] },
+        { ...installed('acme-board', '2.0.0'), maintainers: ['carol'] },
+      ],
+      uiPluginsEnabled: true,
+    });
+
+    const plugins = usePlugins({ locale: 'en' });
+    await plugins.refresh(true);
+
+    const customById = new Map(plugins.customMarketplaceRows.value.map((row) => [row.id, row]));
+    expect(customById.get('acme-notes')?.maintainers).toEqual(['alice', 'bob']);
+    expect(customById.get('acme-board')?.maintainers).toEqual(['carol']);
+    expect(customById.get('acme-lint')?.maintainers).toEqual(['dave']);
+
+    const installedById = new Map(plugins.installedRows.value.map((row) => [row.id, row]));
+    expect(installedById.get('acme-notes')?.maintainers).toEqual(['alice', 'bob']);
+    expect(installedById.get('acme-board')?.maintainers).toEqual(['carol']);
+  });
 });

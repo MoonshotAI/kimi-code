@@ -53,6 +53,7 @@ Place `kimi.plugin.json` at the root of the plugin directory. All UI slots and p
   "version": "1.0.0",
   "apiVersion": 1,
   "description": "Minimalist sprint board, split inspector, and live session status card",
+  "maintainers": ["alice"],
   "icon": "./icon.svg",
   "main": "./dist/index.js",
   "pages": [
@@ -181,7 +182,7 @@ Kimi Code never executes plugin JavaScript directly inside the host `kap-server`
   "permissions": { "scopes": ["plugins:manage"] }
   ```
 
-  The host fetches each index only while the plugin is enabled and the user has approved `"plugins:manage"`. The index is `{ "plugins": [...] }`, `{ "entries": [...] }`, or a top-level array; each item needs `id` (or legacy `name`), a remote install source (`zipUrl`, `installSource`, or `source`; `./relative.zip` paths resolve against the index URL), and optionally `name` (or `displayName`), `description`, `version`, `iconUrl`, `homepage`, and `locale.<tag>.name` (or `locale.<tag>.displayName`). Local paths, `file://`, UNC paths, and URLs with credentials are dropped. Each source becomes a category pill next to **All**, **Official**, and **Curated**; installed items show the native installed mark, and a higher remote SemVer shows **Update**. `plugin_validate` reports an error when `marketplaces` is declared without `"plugins:manage"`.
+  The host fetches each index only while the plugin is enabled and the user has approved `"plugins:manage"`. The index is `{ "plugins": [...] }`, `{ "entries": [...] }`, or a top-level array; each item needs `id` (or legacy `name`), a remote install source (`zipUrl`, `installSource`, or `source`; `./relative.zip` paths resolve against the index URL), and optionally `name` (or `displayName`), `description`, `version`, `maintainers` (such as `["alice"]`), `iconUrl`, `homepage`, and `locale.<tag>.name` (or `locale.<tag>.displayName`). Local paths, `file://`, UNC paths, and URLs with credentials are dropped. Each source becomes a category pill next to **All**, **Official**, and **Curated**; installed items show the native installed mark, and a higher remote SemVer shows **Update**. `plugin_validate` reports an error when `marketplaces` is declared without `"plugins:manage"`.
 - **Secrets & Diagnostics**:
   - Declare `"type": "secret"` in top-level `settings`; values are encrypted in `ui-secrets.json`, resolved in memory via `await ctx.settings.get()`, and destroyed automatically on uninstall.
   - All sandbox runtime errors, crashes, blocked network calls, and denied permission checks are appended automatically to `~/.kimi-code/plugin-data/<plugin-id>/diagnostics.log`.

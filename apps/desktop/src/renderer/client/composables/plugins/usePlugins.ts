@@ -86,6 +86,7 @@ export interface PluginViewModel {
   displayName: string;
   shortDescription?: string;
   longDescription?: string;
+  maintainers?: readonly string[];
   iconUrl?: string;
   shareLink?: string;
   updateAvailable: boolean;
@@ -990,6 +991,19 @@ function resolvePluginShareUrl(shareUrl?: string): string | undefined {
     : undefined;
 }
 
+function resolvePluginMaintainers(
+  ...candidates: Array<readonly string[] | undefined>
+): readonly string[] | undefined {
+  for (const candidate of candidates) {
+    if (candidate === undefined || candidate.length === 0) continue;
+    const normalized = [
+      ...new Set(candidate.map((item) => item.trim()).filter((item) => item.length > 0)),
+    ];
+    if (normalized.length > 0) return normalized;
+  }
+  return undefined;
+}
+
 function makeRow(
   parts: {
     catalogEntry?: AppPluginMarketplaceEntry;
@@ -1011,6 +1025,11 @@ function makeRow(
     installedPlugin === undefined || installedPlugin.origin === 'custom'
       ? resolvePluginShareUrl(customEntry?.shareUrl)
       : undefined;
+  const maintainers = resolvePluginMaintainers(
+    catalogEntry?.maintainers,
+    customEntry?.maintainers,
+    installedPlugin?.maintainers,
+  );
   return {
     id,
     installId: catalogEntry?.capabilityId ?? capability?.id ?? catalogEntry?.id ?? installedPlugin?.id ?? id,
@@ -1039,6 +1058,7 @@ function makeRow(
       nonEmptyString(installedPlugin?.longDescription) ??
       nonEmptyString(installedPlugin?.description) ??
       nonEmptyString(capability?.description),
+    ...(maintainers !== undefined ? { maintainers } : {}),
     iconUrl:
       nonEmptyString(catalogEntry?.iconUrl) ??
       nonEmptyString(customEntry?.iconUrl) ??
@@ -1057,6 +1077,7 @@ function makeCustomRow(
   installedPlugin: AppPluginSummary | undefined,
 ): PluginViewModel {
   const shareLink = resolvePluginShareUrl(entry.shareUrl);
+  const maintainers = resolvePluginMaintainers(entry.maintainers, installedPlugin?.maintainers);
   return {
     id: entry.id,
     installId: `${key}:${entry.id}`,
@@ -1075,6 +1096,7 @@ function makeCustomRow(
       nonEmptyString(entry.longDescription) ??
       nonEmptyString(installedPlugin?.longDescription) ??
       nonEmptyString(installedPlugin?.description),
+    ...(maintainers !== undefined ? { maintainers } : {}),
     iconUrl:
       nonEmptyString(entry.iconUrl) ??
       nonEmptyString(installedPlugin?.icon) ??
@@ -1462,11 +1484,17 @@ export function usePlugins(options: { locale?: MaybeRefOrGetter<string> } = {}) 
           const nextIconUrl = nonEmptyString(existing.iconUrl) ?? nonEmptyString(entry.iconUrl);
           const nextShareUrl =
             resolvePluginShareUrl(existing.shareUrl) ?? resolvePluginShareUrl(entry.shareUrl);
-          if (nextIconUrl !== existing.iconUrl || nextShareUrl !== existing.shareUrl) {
+          const nextMaintainers = resolvePluginMaintainers(existing.maintainers, entry.maintainers);
+          if (
+            nextIconUrl !== existing.iconUrl ||
+            nextShareUrl !== existing.shareUrl ||
+            nextMaintainers !== existing.maintainers
+          ) {
             customEntriesById.set(key, {
               ...existing,
               ...(nextIconUrl !== undefined ? { iconUrl: nextIconUrl } : {}),
               ...(nextShareUrl !== undefined ? { shareUrl: nextShareUrl } : {}),
+              ...(nextMaintainers !== undefined ? { maintainers: nextMaintainers } : {}),
             });
           }
         }

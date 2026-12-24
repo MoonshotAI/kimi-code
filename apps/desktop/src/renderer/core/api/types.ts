@@ -1703,6 +1703,7 @@ export interface AppPluginSummary {
   shortDescription?: string;
   longDescription?: string;
   version?: string;
+  maintainers?: readonly string[];
   enabled: boolean;
   state: 'ok' | 'error';
   skillCount: number;
@@ -1899,6 +1900,7 @@ export interface AppPluginMarketplaceEntry {
   homepage?: string;
   keywords?: string[];
   version?: string;
+  maintainers?: readonly string[];
   sha256sum?: string;
   source: string;
   capabilityId?: string;
@@ -1924,6 +1926,7 @@ export interface AppCustomPluginMarketplaceEntry {
   shortDescription?: string;
   longDescription?: string;
   version?: string;
+  maintainers?: readonly string[];
   iconUrl?: string;
   homepage?: string;
   shareUrl?: string;

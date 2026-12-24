@@ -85,6 +85,7 @@ export interface PluginManifest {
   readonly description?: string;
   readonly keywords?: readonly string[];
   readonly author?: PluginAuthor;
+  readonly maintainers?: readonly string[];
   readonly homepage?: string;
   readonly license?: string;
   readonly skills?: readonly string[];
@@ -243,6 +244,7 @@ export interface PluginSummary {
   readonly shortDescription?: string;
   readonly longDescription?: string;
   readonly version?: string;
+  readonly maintainers?: readonly string[];
   readonly enabled: boolean;
   readonly state: PluginState;
   readonly skillCount: number;

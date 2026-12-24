@@ -326,6 +326,9 @@ function toPluginSummaryWire(
     short_description: summary.shortDescription,
     long_description: summary.longDescription,
     version: summary.version,
+    ...(summary.maintainers !== undefined && summary.maintainers.length > 0
+      ? { maintainers: [...summary.maintainers] }
+      : {}),
     enabled: summary.enabled,
     state: summary.state,
     skill_count: summary.skillCount,

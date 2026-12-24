@@ -11,6 +11,8 @@ import type {
 export const CUSTOM_MARKETPLACE_FETCH_TIMEOUT_MS = 5000;
 export const CUSTOM_MARKETPLACE_MAX_BYTES = 2 * 1024 * 1024;
 const CUSTOM_MARKETPLACE_MAX_ENTRIES = 500;
+const CUSTOM_MARKETPLACE_MAX_MAINTAINERS = 20;
+const MAINTAINER_MAX_LENGTH = 128;
 const INSTALL_SOURCE_MAX_LENGTH = 2048;
 
 const PLUGIN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -77,6 +79,43 @@ function resolveIcon(raw: string | undefined, marketplaceUrl: string): string | 
   return isCredentialFreeHttpUrl(raw) ? raw : undefined;
 }
 
+function normalizeMaintainerName(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (
+    trimmed.length === 0 ||
+    trimmed.length > MAINTAINER_MAX_LENGTH ||
+    hasAsciiControlCharacter(trimmed)
+  ) {
+    return undefined;
+  }
+  return trimmed;
+}
+
+function resolveMaintainers(raw: RawRecord): string[] | undefined {
+  const rawMaintainers = raw['maintainers'];
+  if (Array.isArray(rawMaintainers)) {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const item of rawMaintainers) {
+      const normalized = normalizeMaintainerName(item);
+      if (normalized === undefined || seen.has(normalized)) continue;
+      seen.add(normalized);
+      out.push(normalized);
+      if (out.length >= CUSTOM_MARKETPLACE_MAX_MAINTAINERS) break;
+    }
+    if (out.length > 0) return out;
+  }
+  const rawAuthor = raw['author'];
+  const fallbackAuthor =
+    typeof rawAuthor === 'string'
+      ? normalizeMaintainerName(rawAuthor)
+      : isRecord(rawAuthor)
+        ? normalizeMaintainerName(rawAuthor['name'])
+        : undefined;
+  return fallbackAuthor === undefined ? undefined : [fallbackAuthor];
+}
+
 function localizedText(raw: RawRecord, locale: string | undefined): RawRecord | undefined {
   if (locale === undefined || !isRecord(raw['locale'])) return undefined;
   const table = raw['locale'];
@@ -126,6 +165,7 @@ export function normalizeCustomMarketplaceEntry(
       : firstString(localized, ['longDescription', 'long_description', 'description'])) ??
     firstString(raw, ['longDescription', 'long_description', 'description']);
   const version = firstString(raw, ['version']);
+  const maintainers = resolveMaintainers(raw);
   const homepage = firstString(raw, ['homepage']);
   const shareUrl = firstString(raw, ['shareUrl', 'share_url']);
   const sha256sum = firstString(raw, ['sha256sum', 'sha256']);
@@ -136,6 +176,7 @@ export function normalizeCustomMarketplaceEntry(
     ...(shortDescription !== undefined ? { short_description: shortDescription } : {}),
     ...(longDescription !== undefined ? { long_description: longDescription } : {}),
     ...(version !== undefined ? { version } : {}),
+    ...(maintainers !== undefined ? { maintainers } : {}),
     ...(iconUrl !== undefined ? { icon_url: iconUrl } : {}),
     ...(homepage !== undefined && isCredentialFreeHttpUrl(homepage) ? { homepage } : {}),
     ...(shareUrl !== undefined && isCredentialFreeHttpUrl(shareUrl) ? { share_url: shareUrl } : {}),

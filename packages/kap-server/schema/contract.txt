@@ -677,6 +677,8 @@ GET /api/v1/plugins response 200.data.plugins[].id: string
 GET /api/v1/plugins response 200.data.plugins[].installed_at: string
 GET /api/v1/plugins response 200.data.plugins[].locally_modified: boolean optional
 GET /api/v1/plugins response 200.data.plugins[].long_description: string optional
+GET /api/v1/plugins response 200.data.plugins[].maintainers: array optional
+GET /api/v1/plugins response 200.data.plugins[].maintainers[]: string
 GET /api/v1/plugins response 200.data.plugins[].managed: boolean optional
 GET /api/v1/plugins response 200.data.plugins[].mcp_server_count: number
 GET /api/v1/plugins response 200.data.plugins[].origin: enum "custom"|"marketplace"|"unknown"
@@ -711,6 +713,8 @@ GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces[].
 GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces[].entries[].id: string
 GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces[].entries[].install_source: string
 GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces[].entries[].long_description: string optional
+GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces[].entries[].maintainers: array optional
+GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces[].entries[].maintainers[]: string
 GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces[].entries[].sha256sum: string optional
 GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces[].entries[].share_url: string optional
 GET /api/v1/plugins/custom-marketplaces response 200.data.custom_marketplaces[].entries[].short_description: string optional
@@ -738,6 +742,8 @@ GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces[].entries[
 GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces[].entries[].id: string
 GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces[].entries[].install_source: string
 GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces[].entries[].long_description: string optional
+GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces[].entries[].maintainers: array optional
+GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces[].entries[].maintainers[]: string
 GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces[].entries[].sha256sum: string optional
 GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces[].entries[].share_url: string optional
 GET /api/v1/plugins/marketplace response 200.data.custom_marketplaces[].entries[].short_description: string optional
@@ -857,6 +863,8 @@ GET /api/v1/plugins/{tail} response 200<code=0>.data.id: string
 GET /api/v1/plugins/{tail} response 200<code=0>.data.installed_at: string
 GET /api/v1/plugins/{tail} response 200<code=0>.data.locally_modified: boolean optional
 GET /api/v1/plugins/{tail} response 200<code=0>.data.long_description: string optional
+GET /api/v1/plugins/{tail} response 200<code=0>.data.maintainers: array optional
+GET /api/v1/plugins/{tail} response 200<code=0>.data.maintainers[]: string
 GET /api/v1/plugins/{tail} response 200<code=0>.data.managed: boolean optional
 GET /api/v1/plugins/{tail} response 200<code=0>.data.manifest_kind: enum "kimi-plugin-dir"|"kimi-plugin-root" optional
 GET /api/v1/plugins/{tail} response 200<code=0>.data.manifest_path: string optional
@@ -2848,6 +2856,8 @@ POST /api/v1/plugins response 200<code=0>.data.id: string
 POST /api/v1/plugins response 200<code=0>.data.installed_at: string
 POST /api/v1/plugins response 200<code=0>.data.locally_modified: boolean optional
 POST /api/v1/plugins response 200<code=0>.data.long_description: string optional
+POST /api/v1/plugins response 200<code=0>.data.maintainers: array optional
+POST /api/v1/plugins response 200<code=0>.data.maintainers[]: string
 POST /api/v1/plugins response 200<code=0>.data.managed: boolean optional
 POST /api/v1/plugins response 200<code=0>.data.mcp_server_count: number
 POST /api/v1/plugins response 200<code=0>.data.origin: enum "custom"|"marketplace"|"unknown"

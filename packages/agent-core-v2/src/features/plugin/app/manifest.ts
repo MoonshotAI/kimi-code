@@ -77,6 +77,10 @@ const PluginManifestFileBaseSchema = z.object({
   author: z
     .union([z.string(), z.object({ name: z.string().optional(), email: z.string().optional() })])
     .optional(),
+  maintainers: z
+    .array(z.string().trim().min(1))
+    .transform((entries) => [...new Set(entries)])
+    .optional(),
   homepage: z.string().optional(),
   license: z.string().optional(),
   main: PluginMainEntrySchema.optional(),
@@ -328,6 +332,8 @@ export async function parseManifest(pluginRoot: string): Promise<ParsedManifestR
         }
       : baseInterface;
 
+  const maintainers = readMaintainers(raw['maintainers']);
+
   const manifest: PluginManifest = {
     id,
     name,
@@ -340,6 +346,7 @@ export async function parseManifest(pluginRoot: string): Promise<ParsedManifestR
     homepage: stringField(raw, 'homepage'),
     license: stringField(raw, 'license'),
     author: readAuthor(raw['author']),
+    ...(maintainers !== undefined ? { maintainers } : {}),
     skills,
     rootSkillFallback,
     agents,
@@ -1165,12 +1172,29 @@ async function normalizePluginMcpServer(input: {
 }
 
 function readAuthor(raw: unknown): PluginManifest['author'] {
-  if (typeof raw === 'string') return { name: raw };
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    return trimmed.length === 0 ? undefined : { name: trimmed };
+  }
   if (!isObject(raw)) return undefined;
   const name = stringField(raw, 'name');
   const email = stringField(raw, 'email');
   if (name === undefined && email === undefined) return undefined;
   return { name, email };
+}
+
+function readMaintainers(raw: unknown): readonly string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const entry of raw) {
+    if (typeof entry !== 'string') continue;
+    const trimmed = entry.trim();
+    if (trimmed.length === 0 || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+  }
+  return out.length === 0 ? undefined : out;
 }
 
 function readInterface(raw: unknown): PluginInterface | undefined {

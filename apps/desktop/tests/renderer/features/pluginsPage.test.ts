@@ -4214,4 +4214,60 @@ describe('ExtensionsView', () => {
     ).toBe(nearLimitDataUri);
   });
 
+  it('renders maintainers in plugin details only when present and keeps list rows minimal', async () => {
+    rowData.push(
+      row('sprint-board', {
+        installedPlugin: installed('sprint-board', 'custom', {
+          displayName: 'Sprint Board',
+          version: '1.2.0',
+          maintainers: ['alice', 'bob'],
+        }),
+        displayName: 'Sprint Board',
+        shortDescription: 'Track sprint tasks across active sessions',
+        maintainers: ['alice', 'bob'],
+      }),
+      row('plain-notes', {
+        installedPlugin: installed('plain-notes', 'custom', {
+          displayName: 'Plain Notes',
+          version: '0.4.0',
+        }),
+        displayName: 'Plain Notes',
+        shortDescription: 'Lightweight workspace scratchpad',
+      }),
+    );
+
+    await mountPanel('zh');
+    clickButton('已安装');
+    await settle();
+
+    expect(host.querySelector('.ext-item')?.textContent).not.toContain('alice, bob');
+
+    clickButton('Sprint Board');
+    await settle();
+    const detailsWithMaintainers = host.querySelector('.plugin-details')!;
+    expect(
+      [...detailsWithMaintainers.querySelectorAll('.plugin-details__section-title')].map((el) =>
+        el.textContent?.trim(),
+      ),
+    ).toContain('维护者');
+    expect(detailsWithMaintainers.querySelector('.plugin-details__maintainers')?.textContent?.trim()).toBe(
+      'alice, bob',
+    );
+    expect(detailsWithMaintainers.querySelector('.plugin-details__current-version')?.textContent?.trim()).toBe(
+      'v1.2.0',
+    );
+
+    clickButton('已安装');
+    await settle();
+    clickButton('Plain Notes');
+    await settle();
+    const detailsWithoutMaintainers = host.querySelector('.plugin-details')!;
+    expect(detailsWithoutMaintainers.querySelector('.plugin-details__maintainers')).toBeNull();
+    expect(
+      [...detailsWithoutMaintainers.querySelectorAll('.plugin-details__section-title')].map((el) =>
+        el.textContent?.trim(),
+      ),
+    ).not.toContain('维护者');
+  });
+
 });

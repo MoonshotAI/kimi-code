@@ -2109,6 +2109,7 @@ describe('server-v2 /api/v1 plugins', () => {
           locale: { 'zh-CN': { displayName: 'Acme 笔记' } },
           description: 'Team notes',
           version: '1.2.0',
+          maintainers: [' alice ', 'bob', 'alice'],
           zipUrl: './packages/acme-notes-1.2.0.zip',
           iconUrl: 'javascript:alert(1)',
         },
@@ -2131,6 +2132,7 @@ describe('server-v2 /api/v1 plugins', () => {
       JSON.stringify({
         name: 'acme-catalog',
         version: '1.0.0',
+        maintainers: ['alice', 'bob'],
         marketplaces: [
           { id: 'acme-internal', title: 'Acme Internal', url: teamCatalogUrl },
           { id: 'acme-down', title: 'Acme Down', url: `${downCatalog.baseUrl}/plugins/marketplace` },
@@ -2146,7 +2148,13 @@ describe('server-v2 /api/v1 plugins', () => {
           plugin_id: string;
           title: string;
           error?: string;
-          entries: Array<{ id: string; display_name: string; install_source: string; icon_url?: string }>;
+          entries: Array<{
+            id: string;
+            display_name: string;
+            install_source: string;
+            icon_url?: string;
+            maintainers?: string[];
+          }>;
         }>;
       }>('GET', `/api/v1/plugins/marketplace${query}`);
       expect(result.body.code).toBe(0);
@@ -2172,6 +2180,21 @@ describe('server-v2 /api/v1 plugins', () => {
       expect(await listCustom()).toBeUndefined();
       expect(catalogFetches()).toBe(0);
 
+      const installedResult = await call<{ plugins: Array<{ id: string; maintainers?: string[] }> }>(
+        'GET',
+        '/api/v1/plugins',
+      );
+      expect(installedResult.body.code).toBe(0);
+      expect(
+        installedResult.body.data.plugins.find((item) => item.id === 'acme-catalog')?.maintainers,
+      ).toEqual(['alice', 'bob']);
+      const detailResult = await call<{ id: string; maintainers?: string[] }>(
+        'GET',
+        '/api/v1/plugins/acme-catalog',
+      );
+      expect(detailResult.body.code).toBe(0);
+      expect(detailResult.body.data.maintainers).toEqual(['alice', 'bob']);
+
       await putGovernance({ approve_permissions: true });
       const approved = await listCustom('?locale=zh-CN');
       expect(approved?.map((m) => [m.id, m.plugin_id, m.title])).toEqual([
@@ -2186,6 +2209,7 @@ describe('server-v2 /api/v1 plugins', () => {
           short_description: 'Team notes',
           long_description: 'Team notes',
           version: '1.2.0',
+          maintainers: ['alice', 'bob'],
           install_source: new URL('./packages/acme-notes-1.2.0.zip', teamCatalogUrl).href,
         },
         {

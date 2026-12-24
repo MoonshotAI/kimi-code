@@ -144,6 +144,7 @@ export default {
     skills: 'Skills',
     introduction: 'Introduction',
     version: 'Version',
+    maintainers: 'Maintainers',
     skillGuide: 'Usage guide',
     back: 'Back',
     moreActions: 'More actions',

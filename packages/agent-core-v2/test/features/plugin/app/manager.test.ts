@@ -1473,4 +1473,57 @@ describe('PluginManager', () => {
       await rm(fixture.dir, { recursive: true, force: true });
     }
   });
+
+  it('exposes declared maintainers on summaries and falls back to author.name or interface.developerName', async () => {
+    const explicitDir = await mkdtemp(join(tmpdir(), 'plugin-maintainers-explicit-'));
+    const authorDir = await mkdtemp(join(tmpdir(), 'plugin-maintainers-author-'));
+    const developerDir = await mkdtemp(join(tmpdir(), 'plugin-maintainers-developer-'));
+    try {
+      await writeFile(
+        join(explicitDir, 'kimi.plugin.json'),
+        JSON.stringify({
+          id: 'sprint-board',
+          name: 'Sprint Board',
+          maintainers: [' alice ', 'bob', 'alice'],
+          author: { name: 'carol' },
+        }),
+        'utf8',
+      );
+      await writeFile(
+        join(authorDir, 'kimi.plugin.json'),
+        JSON.stringify({
+          id: 'release-notes',
+          name: 'Release Notes',
+          author: { name: ' carol ' },
+        }),
+        'utf8',
+      );
+      await writeFile(
+        join(developerDir, 'kimi.plugin.json'),
+        JSON.stringify({
+          id: 'schema-guard',
+          name: 'Schema Guard',
+          interface: { developerName: ' dave ' },
+        }),
+        'utf8',
+      );
+
+      const manager = new PluginManager({ kimiHomeDir: home });
+      await manager.load();
+      await manager.install(explicitDir);
+      await manager.install(authorDir);
+      await manager.install(developerDir);
+
+      const byId = new Map(manager.summaries().map((item) => [item.id, item]));
+      expect(byId.get('sprint-board')?.maintainers).toEqual(['alice', 'bob']);
+      expect(byId.get('release-notes')?.maintainers).toEqual(['carol']);
+      expect(byId.get('schema-guard')?.maintainers).toEqual(['dave']);
+      expect(byId.get('demo')?.maintainers).toBeUndefined();
+      expect(manager.info('sprint-board')?.maintainers).toEqual(['alice', 'bob']);
+    } finally {
+      await rm(explicitDir, { recursive: true, force: true });
+      await rm(authorDir, { recursive: true, force: true });
+      await rm(developerDir, { recursive: true, force: true });
+    }
+  });
 });

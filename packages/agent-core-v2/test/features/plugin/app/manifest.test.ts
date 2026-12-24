@@ -4,7 +4,11 @@ import { dirname, join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 
-import { parseManifest, PLUGIN_SYSTEM_PROMPT_MAX_BYTES } from '#/features/plugin/app/manifest';
+import {
+  parseManifest,
+  PLUGIN_SYSTEM_PROMPT_MAX_BYTES,
+  PluginManifestFileSchema,
+} from '#/features/plugin/app/manifest';
 
 describe('plugin manifest parser', () => {
   let dir: string;
@@ -393,6 +397,27 @@ describe('plugin manifest parser', () => {
     expect((await parseWith({ name: 'demo', author: { url: 'https://example.com' } })).manifest?.author)
       .toBeUndefined();
     expect((await parseWith({ name: 'demo', keywords: ['finance', 3] })).manifest?.keywords).toBeUndefined();
+  });
+
+  it('trims, filters, and deduplicates optional maintainers in the manifest parser and file schema', async () => {
+    const parsed = await parseWith({
+      name: 'sprint-board',
+      maintainers: [' alice ', 'bob', 'alice', '   ', ''],
+    });
+    expect(parsed.manifest?.maintainers).toEqual(['alice', 'bob']);
+    expect(parsed.diagnostics).toEqual([]);
+
+    expect((await parseWith({ name: 'sprint-board', maintainers: ['   '] })).manifest?.maintainers)
+      .toBeUndefined();
+    expect((await parseWith({ name: 'sprint-board' })).manifest).not.toHaveProperty('maintainers');
+
+    expect(
+      PluginManifestFileSchema.parse({
+        id: 'sprint-board',
+        name: 'Sprint Board',
+        maintainers: [' alice ', 'bob', 'alice'],
+      }).maintainers,
+    ).toEqual(['alice', 'bob']);
   });
 
   it('names every runtime field a plugin declares that Kimi plugins do not support', async () => {

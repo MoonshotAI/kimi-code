@@ -144,6 +144,7 @@ export default {
     skills: '技能',
     introduction: '介绍',
     version: '版本',
+    maintainers: '维护者',
     skillGuide: '使用指引',
     back: '返回',
     moreActions: '更多操作',

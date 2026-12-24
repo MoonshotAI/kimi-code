@@ -196,4 +196,68 @@ describe('normalizeCustomMarketplaceEntry', () => {
       await catalog.close();
     }
   });
+
+  it('normalizes maintainers with deduplication, length and control-character limits, 20-item cap, and author fallback', () => {
+    const many = Array.from({ length: 25 }, (_, index) => `maintainer-${index + 1}`);
+    const parsed = normalizeCustomMarketplaceEntry(
+      {
+        id: 'sprint-board',
+        source: 'https://plugins.example.com/sprint-board.zip',
+        maintainers: [
+          ' alice ',
+          'bob',
+          'alice',
+          '',
+          '   ',
+          'x'.repeat(129),
+          'bad\nname',
+          'bad\u0000name',
+          42,
+          ...many,
+        ],
+        author: 'ignored-when-maintainers-present',
+      },
+      MARKETPLACE_URL,
+    );
+    expect(parsed?.maintainers).toHaveLength(20);
+    expect(parsed?.maintainers?.slice(0, 4)).toEqual([
+      'alice',
+      'bob',
+      'maintainer-1',
+      'maintainer-2',
+    ]);
+
+    expect(
+      normalizeCustomMarketplaceEntry(
+        {
+          id: 'string-author-plugin',
+          source: 'https://plugins.example.com/string-author.zip',
+          author: ' alice ',
+        },
+        MARKETPLACE_URL,
+      )?.maintainers,
+    ).toEqual(['alice']);
+
+    expect(
+      normalizeCustomMarketplaceEntry(
+        {
+          id: 'object-author-plugin',
+          source: 'https://plugins.example.com/object-author.zip',
+          author: { name: ' bob ', email: 'bob@example.com' },
+        },
+        MARKETPLACE_URL,
+      )?.maintainers,
+    ).toEqual(['bob']);
+
+    const invalidAuthor = normalizeCustomMarketplaceEntry(
+      {
+        id: 'invalid-author-plugin',
+        source: 'https://plugins.example.com/invalid-author.zip',
+        maintainers: ['   ', 'bad\tcontrol'],
+        author: { name: 'x'.repeat(129) },
+      },
+      MARKETPLACE_URL,
+    );
+    expect(invalidAuthor).not.toHaveProperty('maintainers');
+  });
 });

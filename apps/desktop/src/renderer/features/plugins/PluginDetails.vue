@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { toRef } from 'vue';
+import { computed, toRef } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Badge, Button, Icon, Link } from '../../ui';
 import {
@@ -66,6 +66,12 @@ const {
   onOpenWebbridgeGuide: () => emit('openWebbridgeGuide'),
   onRequestCuPermissions: () => emit('requestCuPermissions'),
 });
+
+const maintainersLabel = computed(() =>
+  props.row.maintainers && props.row.maintainers.length > 0
+    ? props.row.maintainers.join(', ')
+    : '',
+);
 </script>
 <template>
   <section class="plugin-details">
@@ -141,10 +147,16 @@ const {
           <Icon name="external-link" size="sm" />
         </Link>
       </section>
-      <section v-if="currentVersionLabel" class="plugin-details__section">
-        <h4 class="plugin-details__section-title">{{ t('settings.plugins.version') }}</h4>
-        <p class="plugin-details__description plugin-details__current-version">{{ currentVersionLabel }}</p>
-      </section>
+      <div v-if="currentVersionLabel || maintainersLabel" class="plugin-details__meta-row">
+        <section v-if="currentVersionLabel" class="plugin-details__section">
+          <h4 class="plugin-details__section-title">{{ t('settings.plugins.version') }}</h4>
+          <p class="plugin-details__description plugin-details__current-version">{{ currentVersionLabel }}</p>
+        </section>
+        <section v-if="maintainersLabel" class="plugin-details__section">
+          <h4 class="plugin-details__section-title">{{ t('settings.plugins.maintainers') }}</h4>
+          <p class="plugin-details__description plugin-details__maintainers">{{ maintainersLabel }}</p>
+        </section>
+      </div>
       <PluginUiGovernanceSection v-if="row.installedPlugin && !row.installedPlugin.managed" :row="row" />
       <PluginCapabilities
         :capabilities="capabilities"
@@ -264,6 +276,22 @@ const {
   font-size: var(--text-base);
   line-height: 20px;
   white-space: pre-wrap;
+}
+
+.plugin-details__meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  column-gap: 48px;
+  row-gap: 20px;
+}
+
+.plugin-details__meta-row > .plugin-details__section {
+  min-width: 0;
+}
+
+.plugin-details__maintainers {
+  overflow-wrap: anywhere;
 }
 
 .plugin-details__homepage {
