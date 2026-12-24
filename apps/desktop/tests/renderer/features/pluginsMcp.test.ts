@@ -504,7 +504,7 @@ describe('ExtensionsView MCP tab', () => {
     await settle();
 
     const pg = rowByTitle('pg');
-    expect(pg.querySelector('.ext-scope-hint')?.getAttribute('aria-label')).toContain('会覆盖同名全局扩展');
+    expect(pg.querySelector('.ext-scope-hint')?.getAttribute('aria-label')).toContain('会覆盖同名全局 MCP');
     expect(pg.textContent).not.toContain('已被覆盖');
     expect(pg.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true');
   });
@@ -844,7 +844,7 @@ describe('ExtensionsView MCP tab', () => {
 
     const confirm = [...document.body.querySelectorAll<HTMLElement>('[role="dialog"]')]
       .find((item) => item.textContent?.includes('已存在同名 MCP 服务器'));
-    expect(confirm?.textContent).toContain('「KC 项目 1」项目中存在同名扩展，在该项目会话中当前同名全局扩展将被项目扩展覆盖');
+    expect(confirm?.textContent).toContain('「KC 项目 1」项目中存在同名 MCP，在该项目会话中当前同名全局 MCP 将被项目 MCP 覆盖');
     [...confirm!.querySelectorAll<HTMLButtonElement>('button')]
       .find((item) => item.textContent?.trim() === '继续添加')!
       .click();

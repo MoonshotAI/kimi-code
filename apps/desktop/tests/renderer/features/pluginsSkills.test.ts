@@ -828,7 +828,7 @@ describe('ExtensionsView skills tab', () => {
       vi.useRealTimers();
     }
     await settle();
-    expect(document.querySelector('.ui-tip__bubble')?.textContent).toBe('「KC 项目 1」项目中存在同名扩展，在该项目会话中当前同名全局扩展将被项目扩展覆盖');
+    expect(document.querySelector('.ui-tip__bubble')?.textContent).toBe('「KC 项目 1」项目中存在同名 Skill，在该项目会话中当前同名全局 Skill 将被项目 Skill 覆盖');
 
     row.querySelector<HTMLButtonElement>('.ext-item__main')!.click();
     await settle();
@@ -857,7 +857,7 @@ describe('ExtensionsView skills tab', () => {
     await settle();
 
     const row = rowByTitle('deploy');
-    expect(row.querySelector('.ext-scope-hint')?.getAttribute('aria-label')).toBe('会覆盖同名全局扩展');
+    expect(row.querySelector('.ext-scope-hint')?.getAttribute('aria-label')).toBe('会覆盖同名全局 Skill');
     expect(row.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true');
   });
 
