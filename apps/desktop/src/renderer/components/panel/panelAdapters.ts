@@ -1,7 +1,6 @@
 import type { ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
 
 import type { Ref } from 'vue';
-import type { AppProjectFile, AppProjectOutput, AppProjectThread } from '@moonshot-ai/app-core/api';
 import type { ChatTurn, FilePreviewRequest } from '@moonshot-ai/app-core/client';
 import type { useFilePreview, usePanelTabs } from '@moonshot-ai/app-client/composables';
 import type { PanelTab } from '@moonshot-ai/app-client/composables';
@@ -11,7 +10,6 @@ import type {
   CompactionTabPayload,
   DiffTabPayload,
   FileTabPayload,
-  ProjectThreadTabPayload,
   TurnDiffTabPayload,
 } from '@moonshot-ai/app-client/panel';
 import type { PromptAttachment, SideChatTurnError } from '@moonshot-ai/app-client/client';
@@ -43,11 +41,16 @@ export interface PanelAdapterCtx {
   diffStale: Ref<boolean>;
   onOpenMedia: (payload: OpenMediaRequest) => void;
   openFile: (target: FilePreviewRequest) => void;
-  activeProjectId?: Ref<string | undefined>;
-  onOpenProjectsHub?: () => void;
-  onPreviewProjectFile?: (projectId: string, file: AppProjectFile) => void;
-  onPreviewProjectOutput?: (projectId: string, output: AppProjectOutput) => void;
-  onRequestCreateRole?: (prompt: string) => void;
+  project?: () => ProjectPanelContext | undefined;
+}
+
+export interface ProjectPanelContext {
+  projectId: string;
+  changes?: { agentId: string; path: string };
+  previewFile: (request: { fileId: string; path?: string }) => void;
+  requestRolePrompt: (request: { roleId?: string; mode: 'describe' | 'change' }) => void;
+  openSettings: (section?: string) => void;
+  openBrowserTab: (browserId: string) => void;
 }
 
 export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<string, unknown> | null {
@@ -223,42 +226,27 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
     }
     case 'inspector':
       return {};
-    case 'project': {
-      const projectId = ctx.activeProjectId?.value;
-      if (!projectId) return null;
-      return {
-        projectId,
-        onPreviewFile: (file: AppProjectFile) => ctx.onPreviewProjectFile?.(projectId, file),
-        onPreviewOutput: (output: AppProjectOutput) => ctx.onPreviewProjectOutput?.(projectId, output),
-        onOpenHub: () => ctx.onOpenProjectsHub?.(),
-        onRequestCreateRole: (prompt: string) => ctx.onRequestCreateRole?.(prompt),
-      };
-    }
-    case 'project-overview': {
+    case 'project-threads': {
       const sessionId = client.activeSessionId.value;
-      if (!sessionId) return null;
+      const project = ctx.project?.();
+      if (!sessionId || project === undefined) return null;
       return {
         sessionId,
-        projectId: ctx.activeProjectId?.value,
-        onOpenThread: (thread: AppProjectThread) =>
-          panel.openProjectThreadTab(sessionId, thread.id, thread.title),
+        projectId: project.projectId,
+        onOpenMedia: ctx.onOpenMedia,
+        onOpenFile: (path: string) => ctx.openFile({ path }),
+        onOpenBrowserTab: project.openBrowserTab,
       };
     }
-    case 'project-thread': {
-      const payload = tab.payload as ProjectThreadTabPayload;
-      const target: AgentTabPayload = {
-        sessionId: payload.sessionId,
-        subagentId: payload.threadId,
-      };
+    case 'project-details': {
+      const project = ctx.project?.();
+      if (project === undefined) return null;
       return {
-        sessionId: payload.sessionId,
-        threadId: payload.threadId,
-        turns: panel.agentPanelTurnsOf(target),
-        running: panel.agentPanelRunningOf(target),
-        loading: panel.agentPanelLoadingOf(target),
-        cwd: client.status.value.cwd,
-        onOpenOverview: () => panel.openProjectOverviewPanel(),
-        onOpenMedia: ctx.onOpenMedia,
+        projectId: project.projectId,
+        sessionId: client.activeSessionId.value ?? undefined,
+        onPreviewFile: project.previewFile,
+        onRequestRolePrompt: project.requestRolePrompt,
+        onOpenSettings: project.openSettings,
       };
     }
     default:

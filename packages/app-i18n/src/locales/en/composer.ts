@@ -87,4 +87,8 @@ export default {
   linkEditInvalidUrl: 'Enter a valid http(s) URL',
   linkEditSave: 'Save',
   linkRemove: 'Remove link',
+  threadCanEdit: 'Can edit files',
+  threadCanEditHint: 'Changes files and runs commands',
+  threadReadOnly: 'Read-only',
+  threadReadOnlyHint: 'Reads and answers, but changes nothing',
 } as const;

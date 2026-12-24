@@ -62,6 +62,10 @@ import type {
 } from '@moonshot-ai/app-components';
 import type { SlashCommand } from '@moonshot-ai/app-core/lib';
 import { feedbackTurnTarget } from '../../composables/useDesktopFeedback';
+import ProjectChatHeader from '../projects/ProjectChatHeader.vue';
+import ProjectDock from '../projects/ProjectDock.vue';
+import ProjectStartActions from '../projects/ProjectStartActions.vue';
+import { ProjectShellKey } from '../projects/useProjectShell';
 import TurnFeedbackActions from '../feedback/TurnFeedbackActions.vue';
 import TurnFeedbackStatus from '../feedback/TurnFeedbackStatus.vue';
 
@@ -84,6 +88,7 @@ const props = defineProps<{
   mainView?: MainView;
   panelTabs?: PanelTab[];
   availableTabs?: PanelLauncherItem[];
+  covered?: boolean;
 }>();
 
 const feedbackCommands: readonly SlashCommand[] = [{ name: '/feedback', desc: 'feedback.send', noArgs: true }];
@@ -127,6 +132,8 @@ const screenshotProps = computed(() => ({
   onConfigureScreenshotShortcut: configureScreenshotShortcut,
 }));
 
+const projectShell = inject(ProjectShellKey, null);
+const isProjectSession = computed(() => projectShell?.projectId.value !== undefined);
 const client = useKimiWebClient();
 const { respondQuestion, respondApproval } = useApprovalActions();
 const { anyOverlayOpen } = useAppDialogs();
@@ -198,7 +205,7 @@ const showTrustDialog = computed(
 
 const sessionInfoSessionId = computed(() => props.sessionId ?? '');
 const sessionInfoEligible = computed(() =>
-  !props.mobile && (props.mainView ?? 'chat') === 'chat' && !isEmptyDraft.value,
+  !props.mobile && (props.mainView ?? 'chat') === 'chat' && !isEmptyDraft.value && !isProjectSession.value,
 );
 const conversationWidth = computed(() => props.conversationWidth ?? 0);
 const activeSessionId = computed(() => props.sessionId);
@@ -512,7 +519,9 @@ const sessionInfoAnimated = useSessionInfoMotion({
 });
 
 const pendingQuestion = computed<UIQuestion | undefined>(() =>
-  questions.value.length > 0 ? questions.value[0] : undefined,
+  isProjectSession.value
+    ? questions.value.find((question) => question.agentId === undefined || question.agentId === 'main')
+    : questions.value[0],
 );
 
 const questionBusyKind = computed<'answer' | 'dismiss' | undefined>(() => {
@@ -790,10 +799,6 @@ function handleResumeTurn(): void {
   emit('continue');
 }
 
-const isProjectSession = computed(() =>
-  Boolean(props.sessionId && sessionsStore().sessions.find((s) => s.id === props.sessionId)?.projectId),
-);
-
 function handleForkTurn(payload: { turnIndex: number }): void {
   if (!props.sessionId || isProjectSession.value) return;
   void client.forkSession(props.sessionId, payload.turnIndex);
@@ -843,8 +848,22 @@ async function selectAllRegion(target: EventTarget | null): Promise<void> {
   if (chat) selectContentsOf(chat);
 }
 
+function projectThreadViewFor(event: KeyboardEvent): Element | null {
+  if (!isProjectSession.value) return null;
+  const inside = event.target instanceof Element ? event.target.closest('[data-thread-view]') : null;
+  return inside ?? (props.covered === true ? document.querySelector('.project-left [data-thread-view], .project-left') : null);
+}
+
 function onKeyDown(event: KeyboardEvent): void {
   if (event.target instanceof Element && event.target.closest('.terminal-host') !== null) {
+    return;
+  }
+  const threadView = projectThreadViewFor(event);
+  if (threadView !== null) {
+    if (isSelectAllKeyEvent(event) && !anyOverlayOpen.value && !isEditableTarget(event.target)) {
+      event.preventDefault();
+      selectContentsOf(threadView);
+    }
     return;
   }
   onTranscriptKeyDown(event);
@@ -904,7 +923,7 @@ function fillComposerDraft(value: string, mode: 'replace' | 'append' = 'replace'
 
 useComposerAutoFocus({
   sessionId: () => props.sessionId,
-  mobile: () => props.mobile === true,
+  mobile: () => props.mobile === true || props.covered === true,
   starting: () => starting.value,
   dockedComposer: dockedComposerRef,
   emptyComposer: emptyComposerRef,
@@ -918,13 +937,18 @@ const showEmptyToggles = computed(
   () => !props.mobile && turns.value.length === 0 && !sessionLoading.value,
 );
 
-defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, insertComposerPathMention, insertScreenshotAnnotation, addComposerFiles, hasInsertableComposer, isComposerEmpty, clearComposerAfterDispatch, focusComposer, openModelMenu: (targetSid?: string) => (dockedComposerRef.value ?? emptyComposerRef.value)?.openModelMenu?.(targetSid), notifyUndone, selectAllRegion, focusGoal, closeDockPanel, composerPopupOpen });
+function revealMessage(messageId: string): void {
+  void nextTick(() => (chatPaneRef.value as { revealMessage?: (id: string) => void } | null)?.revealMessage?.(messageId));
+}
+
+defineExpose({ revealMessage, loadComposerForEdit, fillComposerDraft, insertComposerQuote, insertComposerPathMention, insertScreenshotAnnotation, addComposerFiles, hasInsertableComposer, isComposerEmpty, clearComposerAfterDispatch, focusComposer, openModelMenu: (targetSid?: string) => (dockedComposerRef.value ?? emptyComposerRef.value)?.openModelMenu?.(targetSid), notifyUndone, selectAllRegion, focusGoal, closeDockPanel, composerPopupOpen });
 </script>
 
 <template>
   <section class="con" :class="{ mobile }">
+    <ProjectChatHeader v-if="!mobile && isProjectSession" />
     <ChatHeader
-      v-if="!mobile && !(turns.length === 0 && !sessionLoading)"
+      v-else-if="!mobile && !(turns.length === 0 && !sessionLoading)"
       :session-info-enabled="sessionInfoVisible"
       :debug-context-enabled="debugModeEnabled && Boolean(sessionId)"
       :debug-context-active="showDebugContext"
@@ -1141,6 +1165,7 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
                 <TurnFeedbackStatus :target="feedbackTurnTarget(sessionId, turn)" />
               </template>
             </ChatPane>
+            <ProjectStartActions v-if="isProjectSession" />
             </ErrorBoundary>
           </template>
         </div>
@@ -1185,6 +1210,7 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
       >
         <template #notice>
           <HostNotice class="dock-host-notice" :host-id="activeHostId" />
+          <ProjectDock v-if="isProjectSession" />
         </template>
       </ChatDock>
       <JumpToBottomPill

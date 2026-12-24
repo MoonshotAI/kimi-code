@@ -79,6 +79,7 @@ export default {
   newTab: 'New tab',
   closeTab: 'Close tab',
   pageUsedBy: '{name} is using this page',
+  coordinator: 'Coordinator',
   pageYours: 'You are in control of this page',
   expand: 'Expand panel',
   collapse: 'Restore panel',

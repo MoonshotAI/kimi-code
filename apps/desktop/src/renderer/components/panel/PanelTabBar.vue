@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { browserApprovalBrowserIds } from '../../lib/browserPageDialogs';
-import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
+import { computed, inject, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Favicon, Icon, IconButton, Kbd, Menu, MenuItem, Spinner, Tooltip } from '@moonshot-ai/app-ui';
 import { ICONS, type IconName } from '@moonshot-ai/app-ui/icons';
@@ -25,6 +25,7 @@ import { PanelContextMenu, PanelTabLabel } from '@moonshot-ai/app-components';
 import { panelLauncherItems } from '../../lib/panelLauncher';
 import { registerBrowserOverlayMenu } from '../../lib/browserOverlayMenu';
 import { browserTabMenuItems, isBrowserTabAction, type BrowserTabAction } from '../../lib/browserTabMenu';
+import { BrowserPageControlKey } from '../browser/pageControl';
 import { focusAfterTabClose, focusClosedPanelToggle } from './tabCloseFocus';
 import { panelTabContextItems, usePanelTabContextMenu } from '../../lib/panelTabContextMenu';
 import { useNativeTerminal } from '../../composables/useNativeTerminal';
@@ -45,7 +46,6 @@ const props = defineProps<{
   canForkBrowser: boolean;
   browserStates: Record<string, { url: string; muted?: boolean }>;
   canOpenBtw: boolean;
-  pageControls?: Readonly<Record<string, { threadTitle: string; control: 'thread' | 'user' }>>;
 }>();
 
 const emit = defineEmits<{
@@ -95,13 +95,14 @@ function controlStatus(tab: PanelTab): 'running' | 'paused' | 'unknown' | undefi
   return tab.type === 'browser' ? (tab.payload as BrowserTabPayload | undefined)?.controlled?.status : undefined;
 }
 
+const pageControls = inject(BrowserPageControlKey, null);
 function pageControlOf(tab: PanelTab): { icon: IconName; label: string } | null {
   if (tab.type !== 'browser') return null;
-  const state = props.pageControls?.[(tab.payload as BrowserTabPayload | undefined)?.browserId ?? ''];
-  if (state === undefined) return null;
+  const state = pageControls?.stateOf((tab.payload as BrowserTabPayload | undefined)?.browserId ?? '') ?? null;
+  if (state === null) return null;
   return state.control === 'user'
     ? { icon: 'hand', label: t('panel.pageYours') }
-    : { icon: 'robot', label: t('panel.pageUsedBy', { name: state.threadTitle }) };
+    : { icon: 'robot', label: t('panel.pageUsedBy', { name: state.threadTitle ?? t('panel.coordinator') }) };
 }
 
 function tabTooltipText(tab: PanelTab): string | undefined {

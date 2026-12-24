@@ -1,0 +1,11 @@
+export { default as DeleteProjectDialog } from '../projects-placeholders/DeleteProjectDialog.vue';
+export { default as DiskFullCard } from '../projects-placeholders/DiskFullCard.vue';
+export { default as FreeSpaceDialog } from '../projects-placeholders/FreeSpaceDialog.vue';
+export { default as MergeCard } from '../projects-placeholders/MergeCard.vue';
+export { default as NewProjectDialog } from '../projects-placeholders/NewProjectDialog.vue';
+export { default as ProjectChatNotices } from '../projects-placeholders/ProjectChatNotices.vue';
+export { default as ProjectDetailsPane } from '../projects-placeholders/ProjectDetailsPane.vue';
+export { default as ProjectSettings } from '../projects-placeholders/ProjectSettings.vue';
+export { default as ProjectThreadHost } from '../projects-placeholders/ProjectThreadHost.vue';
+export { default as ProjectThreadsPane } from '../projects-placeholders/ProjectThreadsPane.vue';
+export { default as QuestionStrip } from '../projects-placeholders/QuestionStrip.vue';

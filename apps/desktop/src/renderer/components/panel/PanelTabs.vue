@@ -12,10 +12,9 @@ import {
   useUiPlugins,
   type UiPluginPanelEntry,
 } from '@moonshot-ai/app-client/plugins';
-import { filesStore, projectsStore } from '@moonshot-ai/app-client/stores';
+import { filesStore } from '@moonshot-ai/app-client/stores';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import type { useFilePreview, usePanelTabs } from '@moonshot-ai/app-client/composables';
-import type { AppProjectFile, AppProjectOutput } from '@moonshot-ai/app-core/api';
 import type { FilePreviewRequest } from '@moonshot-ai/app-core/client';
 import { hasDesktopBridge } from '@moonshot-ai/app-core/lib';
 import { ResizeHandle, useFileStaleness } from '@moonshot-ai/app-components';
@@ -30,7 +29,6 @@ import PanelBrowserTab from '../browser/PanelBrowserTab.vue';
 import type {
   BrowserTabPayload,
   PanelLauncherType,
-  ProjectThreadTabPayload,
   PluginTabPayload,
   TermTabPayload,
   TurnDiffTabPayload,
@@ -39,7 +37,8 @@ import { isDebugModeEnabled, setTraceEnabled } from '@moonshot-ai/app-client/tra
 import { createSideChatCloseGuard, panelCloseTargets, type PanelCloseAction } from '@moonshot-ai/app-client/panel';
 import type { SelectionActionPayload } from '@moonshot-ai/app-client/lib';
 import { panelComponents } from './panelComponents';
-import { panelTabProps, type PanelAdapterCtx } from './panelAdapters';
+import { panelTabProps, type PanelAdapterCtx, type ProjectPanelContext } from './panelAdapters';
+import type { ProjectDetailsHandle } from '../projects/useProjectShell';
 import type { OpenMediaRequest } from '../../types';
 import { getNativeBrowserBridge } from '../../lib/nativeBrowser';
 import { registerBrowserOverlayDialog } from '../../lib/browserOverlayDialog';
@@ -61,10 +60,8 @@ const props = defineProps<{
   browserOccluded: boolean;
   onQuoteAction: (payload: SelectionActionPayload) => void;
   activeProjectId?: string;
-  onOpenProjectsHub?: () => void;
-  onPreviewProjectFile?: (projectId: string, file: AppProjectFile) => void;
-  onPreviewProjectOutput?: (projectId: string, output: AppProjectOutput) => void;
-  onRequestCreateRole?: (prompt: string) => void;
+  project?: ProjectPanelContext;
+  covering?: boolean;
 }>();
 const emit = defineEmits<{
   openBrowserSettings: [section: BrowserSettingsSection];
@@ -96,11 +93,6 @@ const presentedTabs = computed(() => props.panel.panelTabs.value.filter(tab => {
   if (tab.type === 'btw' && props.activeProjectId) return false;
   return desktopBridge || (tab.type !== 'browser' && tab.type !== 'term');
 }).map(tab => {
-  if (tab.type === 'project-thread' && tab.payload !== undefined) {
-    const payload = tab.payload as ProjectThreadTabPayload;
-    const liveThread = projectsStore().threadsFor(payload.sessionId).find((item) => item.id === payload.threadId);
-    return liveThread && liveThread.title !== tab.title ? { ...tab, title: liveThread.title } : tab;
-  }
   if (tab.type === 'plugin') {
     const payload = tab.payload as PluginTabPayload | undefined;
     if (!payload) return tab;
@@ -205,8 +197,6 @@ watch(
 const restoredDiffPath = filesStore().selectedDiffPath;
 if (restoredDiffPath) void loadFileDiff(restoredDiffPath, { preserveCurrent: true, root: filesStore().selectedDiffRoot });
 
-const activeProjectIdRef = computed(() => props.activeProjectId);
-
 const adapterCtx: PanelAdapterCtx = {
   panel: props.panel,
   client,
@@ -215,11 +205,7 @@ const adapterCtx: PanelAdapterCtx = {
   diffStale: diffTracker.stale,
   onOpenMedia: props.onOpenMedia,
   openFile: (target) => (props.openFile ?? props.panel.openFilePreview)(target),
-  activeProjectId: activeProjectIdRef,
-  onOpenProjectsHub: () => props.onOpenProjectsHub?.(),
-  onPreviewProjectFile: (projectId, file) => props.onPreviewProjectFile?.(projectId, file),
-  onPreviewProjectOutput: (projectId, output) => props.onPreviewProjectOutput?.(projectId, output),
-  onRequestCreateRole: (prompt) => props.onRequestCreateRole?.(prompt),
+  project: () => props.project,
 };
 
 const activeBinding = computed(() => {
@@ -240,7 +226,9 @@ const activeBinding = computed(() => {
   const key =
     tab.type === 'turn-diff' && tab.payload !== undefined
       ? `${tab.id}:${(tab.payload as TurnDiffTabPayload).turnId}:${(tab.payload as TurnDiffTabPayload).change.path}`
-      : tab.id;
+      : tab.type === 'project-threads' || tab.type === 'project-details'
+        ? `${tab.id}:${client.activeSessionId.value}`
+        : tab.id;
   const cache = tab.type === 'agent' || tab.type === 'turn-diff' ? tab.type : null;
   return { tabId: tab.id, key, component, props: bindings, cache };
 });
@@ -314,10 +302,6 @@ async function runBrowserTabAction(tabId: string, action: BrowserTabAction): Pro
   if (!source?.payload) return;
   if ((action === 'new-right' || action === 'duplicate') && !props.canOpenBrowser) return;
   const payload = source.payload as BrowserTabPayload;
-  if (action === 'pin' || action === 'unpin') {
-    props.panel.setTabPinned(tabId, action === 'pin');
-    return;
-  }
   if (action === 'new-right') {
     const tab = props.panel.openTab('browser', { browserId: createBrowserId() } satisfies BrowserTabPayload);
     props.panel.moveTabAfter(tab.id, tabId);
@@ -417,9 +401,7 @@ async function onAddTab(type: PanelLauncherType): Promise<void> {
     return;
   }
   let landed: Promise<unknown> | void = undefined;
-  if (type === 'project') props.panel.openProjectPanel();
-  else if (type === 'project-overview') props.panel.openProjectOverviewPanel();
-  else if (type === 'diff') props.panel.openDiffDetail();
+  if (type === 'diff') props.panel.openDiffDetail();
   else if (type === 'files') props.panel.openFilesPanel();
   else if (type === 'inspector') props.panel.openTab('inspector');
   else if (type === 'term') landed = props.onOpenTerm();
@@ -437,7 +419,7 @@ async function onAddTab(type: PanelLauncherType): Promise<void> {
     window.removeEventListener('blur', onUserAction);
     document.removeEventListener('visibilitychange', onUserAction);
   };
-  if (type !== 'diff' && type !== 'files' && type !== 'inspector' && type !== 'project' && type !== 'project-overview') {
+  if (type !== 'diff' && type !== 'files' && type !== 'inspector') {
     document.addEventListener('pointerdown', onUserAction, true);
     document.addEventListener('keydown', onUserAction, true);
     window.addEventListener('blur', onUserAction);
@@ -471,9 +453,13 @@ function activatePanelTab(id: string): void {
   props.panel.activateTab(id);
 }
 
-const activePanelRef = ref<{
+const activePanelRef = ref<({
   focusInput?: () => void;
-} | null>(null);
+} & Partial<ProjectDetailsHandle>) | null>(null);
+function projectDetails(): ProjectDetailsHandle | null {
+  const pane = activePanelRef.value;
+  return pane?.focusSection && pane.editRole ? { focusSection: pane.focusSection, editRole: pane.editRole } : null;
+}
 function focusSideChatInput(): void {
   activePanelRef.value?.focusInput?.();
 }
@@ -632,7 +618,7 @@ function onOpenPluginPanel(entry: UiPluginPanelEntry): void {
   });
 }
 
-defineExpose({ focusSideChatInput, openBrowserUrl, browserShortcut, requestClose, openLauncherTab: onAddTab, syncActiveBrowserBounds, rootEl, pfcHostEl, pluginHostSlotEl, activePluginHostEntry });
+defineExpose({ projectDetails, focusSideChatInput, openBrowserUrl, browserShortcut, requestClose, openLauncherTab: onAddTab, syncActiveBrowserBounds, rootEl, pfcHostEl, pluginHostSlotEl, activePluginHostEntry });
 const pfcHostH = ref(0);
 const terminalArea = ref<HTMLElement | null>(null);
 useTerminalArea('panelTabs', terminalArea, () => !props.panel.panelVisible.value || props.layoutMoving, pfcHostH);
@@ -666,7 +652,7 @@ watch(() => props.layoutMoving === true, (moving, _wasMoving, onCleanup) => {
   follow();
   onCleanup(() => cancelAnimationFrame(frame));
 });
-watch([props.panel.panelVisible, props.panel.panelExpanded], () => void nextTick(syncActiveBrowserBounds));
+watch([props.panel.panelVisible, props.panel.panelExpanded, () => props.covering], () => void nextTick(syncActiveBrowserBounds));
 function setPreviewWidth(width: number): void {
   rootEl.value?.style.setProperty('--preview-w', `${width}px`);
   shellEl.value?.style.setProperty('--preview-w', `${width}px`);
@@ -689,14 +675,14 @@ watch(
   <aside
     ref="rootEl"
     class="global-preview"
-    :class="{ open: panel.panelVisible.value, mobile: isMobile, expanded: panel.panelExpanded.value, moving: layoutMoving && !panel.panelDragging.value }"
+    :class="{ open: panel.panelVisible.value, mobile: isMobile, expanded: panel.panelExpanded.value || covering, moving: layoutMoving && !panel.panelDragging.value }"
     role="complementary"
     :aria-label="t('layout.detailPanelAria')"
     :aria-hidden="!panel.panelVisible.value"
     :inert="!panel.panelVisible.value"
   >
     <ResizeHandle
-      v-if="panel.panelVisible.value && !isMobile && !panel.panelExpanded.value"
+      v-if="panel.panelVisible.value && !isMobile && !panel.panelExpanded.value && !covering"
       class="panel-resize"
       :storage-key="panel.PREVIEW_WIDTH_KEY"
       :default-width="panel.previewDefaultWidth.value"
@@ -715,7 +701,7 @@ watch(
         :revealed-tab-id="panel.revealedTabId.value"
         :expanded="panel.panelExpanded.value"
         :visible="panel.panelVisible.value"
-        :can-expand="props.panel.panelCanExpand.value && (!isMobile || isWideMobile)"
+        :can-expand="!covering && props.panel.panelCanExpand.value && (!isMobile || isWideMobile)"
         :can-open-diff="Boolean(client.activeSessionId.value)"
         :can-open-files="Boolean(activeWorkspaceId)"
         :can-open-term="canOpenTerm"
@@ -723,13 +709,10 @@ watch(
         :can-fork-browser="Boolean(client.activeSessionId.value) && !Boolean(activeProjectId)"
         :browser-states="browserStates"
         :can-open-btw="Boolean(client.activeSessionId.value) && !Boolean(activeProjectId)"
-        :can-open-project="Boolean(activeProjectId)"
-        :can-open-project-overview="Boolean(activeProjectId)"
         @activate="activatePanelTab"
         @move="panel.moveTab"
         @move-to-bottom="moveTerminalToBottom"
         @close="requestClose('close', $event)"
-        @toggle-pin="panel.togglePinTab($event)"
         @close-others="requestClose('others', $event)"
         @close-to-right="requestClose('right', $event)"
         @close-all="requestClose('all')"
@@ -891,8 +874,6 @@ watch(
           :can-open-term="canOpenTerm"
           :can-open-browser="canOpenBrowser"
           :can-open-btw="Boolean(client.activeSessionId.value) && !Boolean(activeProjectId)"
-          :can-open-project="Boolean(activeProjectId)"
-          :can-open-project-overview="Boolean(activeProjectId)"
           @open="onAddTab"
           @open-plugin="onOpenPluginPanel"
         />
