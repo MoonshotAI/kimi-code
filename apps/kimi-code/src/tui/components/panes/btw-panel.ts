@@ -15,6 +15,7 @@ import {
 import { setLegacyUserSelect } from '@moonshot-ai/pi-tui/dom';
 
 import { CHROME_GUTTER, THINKING_PREVIEW_LINES } from '#/tui/constant/rendering';
+import { FAILURE_MARK, STATUS_BULLET, SUCCESS_MARK } from '#/tui/constant/symbols';
 import { currentTheme } from '#/tui/theme';
 import type { ColorPalette } from '#/tui/theme/colors';
 import type { KimiMarkdownTheme } from '#/tui/theme/pi-tui-theme';
@@ -26,7 +27,19 @@ import { Markdown } from '../markdown/markdown';
 
 type BtwPanelPhase = 'running' | 'done' | 'failed';
 
+export type BtwToolCallStatus = 'running' | 'done' | 'error';
+
+export interface BtwToolCall {
+  readonly toolCallId: string;
+  readonly toolName: string;
+  readonly summary?: string;
+  readonly summaryKeep?: 'head' | 'tail';
+  readonly chip?: string;
+  readonly status: BtwToolCallStatus;
+}
+
 const MIN_COLLAPSED_PANEL_LINES = 3;
+const MAX_VISIBLE_BTW_TOOL_CALLS = 4;
 const CLOSE_LABEL = 'Esc close';
 
 const paintBorder = (text: string): string => currentTheme.fg('border', text);
@@ -35,6 +48,8 @@ interface BtwTurn {
   readonly prompt: string;
   answer: string;
   thinking: string;
+  thinkingOffsetAtLastTool: number;
+  toolCalls: readonly BtwToolCall[];
   error?: string;
   phase: BtwPanelPhase;
 }
@@ -202,6 +217,8 @@ export class BtwPanelComponent extends VStack {
       prompt: normalized,
       answer: '',
       thinking: '',
+      thinkingOffsetAtLastTool: 0,
+      toolCalls: [],
       phase: 'running',
     });
     this.contentRevision += 1;
@@ -231,12 +248,21 @@ export class BtwPanelComponent extends VStack {
     this.contentRevision += 1;
   }
 
+  setToolCalls(toolCalls: readonly BtwToolCall[]): void {
+    const turn = this.currentTurn();
+    if (turn === undefined) return;
+    turn.toolCalls = [...toolCalls];
+    turn.thinkingOffsetAtLastTool = turn.thinking.length;
+    this.contentRevision += 1;
+  }
+
   markDone(resultSummary?: string): void {
     const turn = this.currentTurn();
     if (turn === undefined) return;
     if (turn.answer.trim().length === 0 && resultSummary !== undefined) {
       turn.answer = resultSummary;
     }
+    turn.toolCalls = settleRunningToolCalls(turn.toolCalls, 'done');
     this.transientNotices.length = 0;
     turn.phase = 'done';
     this.contentRevision += 1;
@@ -249,6 +275,8 @@ export class BtwPanelComponent extends VStack {
         prompt: '',
         answer: '',
         thinking: '',
+        thinkingOffsetAtLastTool: 0,
+        toolCalls: [],
         error,
         phase: 'failed',
       });
@@ -256,6 +284,7 @@ export class BtwPanelComponent extends VStack {
       this.contentRevision += 1;
       return;
     }
+    turn.toolCalls = settleRunningToolCalls(turn.toolCalls, 'error');
     turn.error = error;
     this.transientNotices.length = 0;
     turn.phase = 'failed';
@@ -410,8 +439,11 @@ export class BtwPanelComponent extends VStack {
     const prompt = currentTheme.fg('accent', `Q: ${turn.prompt}`);
     const lines = [...new Text(prompt, 0, 0).render(width)];
     const answer = turn.answer.trim();
-    const thinking = turn.thinking.trim();
+    const hasTools = turn.toolCalls.length > 0;
     if (answer.length > 0) {
+      if (hasTools) {
+        lines.push(renderBtwToolTrailLine(turn.toolCalls, width));
+      }
       const theme: KimiMarkdownTheme =
         turn.phase === 'running'
           ? { ...this.options.markdownTheme, transient: true }
@@ -419,15 +451,20 @@ export class BtwPanelComponent extends VStack {
       lines.push(
         ...new Markdown(answer, 0, 0, theme, undefined, createMarkdownOptions()).render(width),
       );
-    } else if (thinking.length > 0) {
-      const thinkingLines = new Text(currentTheme.fg('textDim', thinking), 0, 0).render(width);
-      const visibleThinking =
-        thinkingLines.length > THINKING_PREVIEW_LINES
-          ? thinkingLines.slice(thinkingLines.length - THINKING_PREVIEW_LINES)
-          : thinkingLines;
-      lines.push(...visibleThinking);
-    } else if (turn.error === undefined) {
-      lines.push(currentTheme.fg('textDim', 'Waiting for answer…'));
+    } else if (hasTools) {
+      lines.push(...renderBtwToolProgressLines(turn.toolCalls, width));
+      const allSettled = turn.toolCalls.every((call) => call.status !== 'running');
+      const trailingThinking = turn.thinking.slice(turn.thinkingOffsetAtLastTool).trim();
+      if (allSettled && trailingThinking.length > 0) {
+        lines.push(...renderThinkingPreview(trailingThinking, width));
+      }
+    } else {
+      const thinking = turn.thinking.trim();
+      if (thinking.length > 0) {
+        lines.push(...renderThinkingPreview(thinking, width));
+      } else if (turn.error === undefined) {
+        lines.push(currentTheme.fg('textDim', 'Waiting for answer…'));
+      }
     }
     if (turn.error !== undefined) {
       const error = currentTheme.fg('error', turn.error);
@@ -470,4 +507,341 @@ export class BtwPanelComponent extends VStack {
     this.followTail = next === this.maxScrollTop;
     return true;
   }
+}
+
+function settleRunningToolCalls(
+  toolCalls: readonly BtwToolCall[],
+  terminalStatus: 'done' | 'error',
+): readonly BtwToolCall[] {
+  if (!toolCalls.some((call) => call.status === 'running')) return toolCalls;
+  return toolCalls.map((call) =>
+    call.status === 'running' ? { ...call, status: terminalStatus } : call,
+  );
+}
+
+function renderThinkingPreview(thinking: string, width: number): readonly string[] {
+  const thinkingLines = new Text(currentTheme.fg('textDim', thinking), 0, 0).render(width);
+  return thinkingLines.length > THINKING_PREVIEW_LINES
+    ? thinkingLines.slice(thinkingLines.length - THINKING_PREVIEW_LINES)
+    : thinkingLines;
+}
+
+function truncatePlain(text: string, maxCols: number): string {
+  if (maxCols <= 0) return '';
+  if (visibleWidth(text) <= maxCols) return text;
+  if (maxCols === 1) return '…';
+  let result = '';
+  let used = 0;
+  for (const ch of text) {
+    const w = visibleWidth(ch);
+    if (used + w > maxCols - 1) break;
+    result += ch;
+    used += w;
+  }
+  return `${result}…`;
+}
+
+function fitSummaryText(text: string, maxCols: number, keep: 'head' | 'tail'): string {
+  if (maxCols <= 0) return '';
+  if (visibleWidth(text) <= maxCols) return text;
+  if (maxCols === 1) return '…';
+  if (keep === 'head') return truncatePlain(text, maxCols);
+
+  const chars = Array.from(text);
+  let tail = '';
+  let used = 0;
+  for (let i = chars.length - 1; i >= 0; i--) {
+    const ch = chars[i]!;
+    const w = visibleWidth(ch);
+    if (used + w > maxCols - 1) break;
+    tail = ch + tail;
+    used += w;
+  }
+  const slashMatch = /[/\\]/.exec(tail);
+  if (
+    slashMatch !== null &&
+    slashMatch.index > 0 &&
+    slashMatch.index <= 6 &&
+    visibleWidth(tail.slice(slashMatch.index)) >= Math.min(12, maxCols - 1)
+  ) {
+    return `…${tail.slice(slashMatch.index)}`;
+  }
+  return `…${tail}`;
+}
+
+function renderBtwToolProgressLines(toolCalls: readonly BtwToolCall[], width: number): string[] {
+  const safeWidth = Math.max(1, width);
+  if (toolCalls.length <= MAX_VISIBLE_BTW_TOOL_CALLS) {
+    return toolCalls.map((call) => renderBtwToolCallLine(call, safeWidth));
+  }
+  const visibleCount = MAX_VISIBLE_BTW_TOOL_CALLS - 1;
+  const hiddenCount = toolCalls.length - visibleCount;
+  const noun = hiddenCount === 1 ? 'call' : 'calls';
+  const foldedLine = truncateToWidth(
+    currentTheme.fg('textDim', `  … +${String(hiddenCount)} earlier tool ${noun}`),
+    safeWidth,
+  );
+  return [
+    foldedLine,
+    ...toolCalls.slice(-visibleCount).map((call) => renderBtwToolCallLine(call, safeWidth)),
+  ];
+}
+
+function renderBtwToolCallLine(call: BtwToolCall, width: number): string {
+  const safeWidth = Math.max(1, width);
+  const mark =
+    call.status === 'done'
+      ? currentTheme.fg('success', SUCCESS_MARK)
+      : call.status === 'error'
+        ? currentTheme.fg('error', FAILURE_MARK)
+        : currentTheme.fg('primary', STATUS_BULLET);
+  const namePlain = call.toolName.length > 0 ? call.toolName : 'Tool';
+  const styledName =
+    call.status === 'error'
+      ? currentTheme.fg('error', namePlain)
+      : currentTheme.fg('primary', namePlain);
+  const baseCols = 2 + visibleWidth(namePlain);
+  if (baseCols >= safeWidth) {
+    return truncateToWidth(`${mark}${styledName}`, safeWidth);
+  }
+
+  const summaryPlain = call.summary?.trim() ?? '';
+  const chipPlain =
+    call.status !== 'running' && call.chip !== undefined && call.chip.length > 0
+      ? ` · ${call.chip}`
+      : '';
+  const styledChip =
+    chipPlain.length === 0
+      ? ''
+      : call.status === 'error'
+        ? currentTheme.fg('error', chipPlain)
+        : currentTheme.fg('textDim', chipPlain);
+
+  if (summaryPlain.length === 0) {
+    const tail = call.status === 'running' ? currentTheme.fg('textDim', ' …') : styledChip;
+    return truncateToWidth(`${mark}${styledName}${tail}`, safeWidth);
+  }
+
+  const remCols = safeWidth - baseCols - 1;
+  if (remCols <= 0) {
+    return truncateToWidth(`${mark}${styledName}`, safeWidth);
+  }
+  if (call.status === 'running') {
+    if (remCols === 1) {
+      return `${mark}${styledName} ${currentTheme.fg('textDim', '…')}`;
+    }
+    const fitted = fitSummaryText(summaryPlain, remCols - 1, call.summaryKeep ?? 'head');
+    return truncateToWidth(
+      `${mark}${styledName} ${currentTheme.fg('text', fitted)}${currentTheme.fg('textDim', '…')}`,
+      safeWidth,
+    );
+  }
+
+  let finalChip = '';
+  let chipCols = 0;
+  if (chipPlain.length > 0) {
+    const fullChipCols = visibleWidth(chipPlain);
+    const summaryCols = visibleWidth(summaryPlain);
+    if (call.status === 'error') {
+      if (remCols - fullChipCols >= Math.min(summaryCols, 14)) {
+        finalChip = styledChip;
+        chipCols = fullChipCols;
+      } else if (remCols >= 18) {
+        const shortChip = truncatePlain(chipPlain, Math.max(8, Math.floor(remCols * 0.45)));
+        finalChip = currentTheme.fg('error', shortChip);
+        chipCols = visibleWidth(shortChip);
+      }
+    } else if (remCols - fullChipCols >= Math.min(summaryCols, 18)) {
+      finalChip = styledChip;
+      chipCols = fullChipCols;
+    }
+  }
+
+  const summaryBudget = Math.max(1, remCols - chipCols);
+  const fitted = fitSummaryText(summaryPlain, summaryBudget, call.summaryKeep ?? 'head');
+  return truncateToWidth(
+    `${mark}${styledName} ${currentTheme.fg('textMuted', fitted)}${finalChip}`,
+    safeWidth,
+  );
+}
+
+interface TrailSegment {
+  text: string;
+  readonly isError: boolean;
+  count: number;
+  readonly readLabels?: string[];
+}
+
+function buildDisambiguatedReadLabels(toolCalls: readonly BtwToolCall[]): Map<number, string> {
+  const byBase = new Map<string, Set<string>>();
+  for (const call of toolCalls) {
+    if (call.toolName !== 'Read' || call.summary === undefined) continue;
+    const normalized = call.summary.trim().replaceAll('\\', '/');
+    if (normalized.length === 0) continue;
+    const base = normalized.split('/').at(-1) ?? normalized;
+    let paths = byBase.get(base);
+    if (paths === undefined) {
+      paths = new Set<string>();
+      byBase.set(base, paths);
+    }
+    paths.add(normalized);
+  }
+
+  const result = new Map<number, string>();
+  for (const [index, call] of toolCalls.entries()) {
+    if (call.toolName !== 'Read' || call.summary === undefined) continue;
+    const normalized = call.summary.trim().replaceAll('\\', '/');
+    if (normalized.length === 0) continue;
+    const parts = normalized.split('/').filter((part) => part.length > 0);
+    const base = parts.at(-1) ?? normalized;
+    const ambiguous = (byBase.get(base)?.size ?? 0) > 1;
+    const label =
+      ambiguous && parts.length >= 2
+        ? `${parts.at(-2)!}/${base}`
+        : normalized.length <= 20
+          ? normalized
+          : base;
+    result.set(index, fitSummaryText(label, 28, 'tail'));
+  }
+  return result;
+}
+
+function shortTrailArg(call: BtwToolCall, readLabel: string | undefined): string {
+  if (readLabel !== undefined) return readLabel;
+  const raw = call.summary?.trim() ?? '';
+  if (raw.length === 0) return '';
+  if ((call.toolName === 'Grep' || call.toolName === 'Glob') && raw.startsWith('"')) {
+    const closingQuote = raw.indexOf('"', 1);
+    if (closingQuote > 1) {
+      return fitSummaryText(raw.slice(0, closingQuote + 1), 22, 'head');
+    }
+  }
+  return fitSummaryText(raw, 24, call.summaryKeep ?? 'head');
+}
+
+function renderBtwToolTrailLine(toolCalls: readonly BtwToolCall[], width: number): string {
+  const safeWidth = Math.max(1, width);
+  const hasRunning = toolCalls.some((call) => call.status === 'running');
+  const allErrors = toolCalls.every((call) => call.status === 'error');
+  const mark = hasRunning
+    ? currentTheme.fg('primary', STATUS_BULLET)
+    : allErrors
+      ? currentTheme.fg('error', FAILURE_MARK)
+      : currentTheme.fg('success', SUCCESS_MARK);
+  if (safeWidth <= 2) return truncateToWidth(mark, safeWidth);
+
+  const readLabels = buildDisambiguatedReadLabels(toolCalls);
+  const segments: TrailSegment[] = [];
+  for (const [index, call] of toolCalls.entries()) {
+    const name = call.toolName.length > 0 ? call.toolName : 'Tool';
+    if (call.status === 'error') {
+      const prefix = allErrors ? '' : '✗ ';
+      const arg = shortTrailArg(call, readLabels.get(index));
+      const reason =
+        call.chip !== undefined && call.chip.length > 0
+          ? ` (${truncatePlain(call.chip, 18)})`
+          : '';
+      segments.push({
+        text: `${prefix}${name}${arg.length > 0 ? ` ${arg}` : ''}${reason}`,
+        isError: true,
+        count: 1,
+      });
+      continue;
+    }
+    if (name === 'Read') {
+      const label = readLabels.get(index) ?? shortTrailArg(call, undefined);
+      const prev = segments.at(-1);
+      if (prev !== undefined && !prev.isError && prev.readLabels !== undefined) {
+        prev.count += 1;
+        if (label.length > 0 && !prev.readLabels.includes(label)) {
+          prev.readLabels.push(label);
+          prev.text = `Read ${prev.readLabels.join(', ')}`;
+        }
+        continue;
+      }
+      const initialLabels = label.length > 0 ? [label] : [];
+      segments.push({
+        text: initialLabels.length > 0 ? `Read ${initialLabels.join(', ')}` : 'Read',
+        isError: false,
+        count: 1,
+        readLabels: initialLabels,
+      });
+      continue;
+    }
+    const arg = shortTrailArg(call, undefined);
+    segments.push({
+      text: arg.length > 0 ? `${name} ${arg}` : name,
+      isError: false,
+      count: 1,
+    });
+  }
+
+  const availCols = safeWidth - 2;
+  const separator = currentTheme.fg('textDim', ' · ');
+  const styleSegment = (seg: TrailSegment): string =>
+    seg.isError ? currentTheme.fg('error', seg.text) : currentTheme.fg('textDim', seg.text);
+
+  const totalWidth = segments.reduce(
+    (sum, seg, idx) => sum + (idx > 0 ? 3 : 0) + visibleWidth(seg.text),
+    0,
+  );
+  if (totalWidth <= availCols) {
+    return truncateToWidth(`${mark}${segments.map(styleSegment).join(separator)}`, safeWidth);
+  }
+
+  const totalCalls = toolCalls.length;
+  const kept: TrailSegment[] = [];
+  let usedCols = 0;
+  let coveredCalls = 0;
+  let overflowSegment: TrailSegment | undefined;
+  for (const seg of segments) {
+    const nextCalls = coveredCalls + seg.count;
+    const remainingCalls = totalCalls - nextCalls;
+    const moreWidth = remainingCalls > 0 ? visibleWidth(` +${String(remainingCalls)} more`) : 0;
+    const segCols = (kept.length > 0 ? 3 : 0) + visibleWidth(seg.text);
+    if (usedCols + segCols + moreWidth <= availCols) {
+      kept.push(seg);
+      usedCols += segCols;
+      coveredCalls = nextCalls;
+    } else {
+      overflowSegment = seg;
+      break;
+    }
+  }
+
+  if (kept.length > 0) {
+    const remainingCalls = totalCalls - coveredCalls;
+    if (overflowSegment !== undefined && remainingCalls > 0) {
+      const afterPartialRemaining = Math.max(1, remainingCalls - 1);
+      const partialMore = ` +${String(afterPartialRemaining)} more`;
+      const partialBudget = availCols - usedCols - 3 - visibleWidth(partialMore);
+      if (partialBudget >= 16) {
+        const partialSeg: TrailSegment = {
+          ...overflowSegment,
+          text: truncatePlain(overflowSegment.text, partialBudget),
+        };
+        return truncateToWidth(
+          `${mark}${[...kept, partialSeg].map(styleSegment).join(separator)}${currentTheme.fg('textDim', partialMore)}`,
+          safeWidth,
+        );
+      }
+    }
+    const moreSuffix =
+      remainingCalls > 0 ? currentTheme.fg('textDim', ` +${String(remainingCalls)} more`) : '';
+    return truncateToWidth(
+      `${mark}${kept.map(styleSegment).join(separator)}${moreSuffix}`,
+      safeWidth,
+    );
+  }
+
+  const first = segments[0]!;
+  const extraCalls = totalCalls - 1;
+  const suffixPlain = extraCalls > 0 && availCols > 14 ? ` +${String(extraCalls)} more` : '';
+  const firstBudget = Math.max(1, availCols - visibleWidth(suffixPlain));
+  const clippedFirst: TrailSegment = {
+    ...first,
+    text: truncatePlain(first.text, firstBudget),
+  };
+  const suffixStyled = suffixPlain.length > 0 ? currentTheme.fg('textDim', suffixPlain) : '';
+  return truncateToWidth(`${mark}${styleSegment(clippedFirst)}${suffixStyled}`, safeWidth);
 }

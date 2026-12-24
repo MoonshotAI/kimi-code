@@ -105,6 +105,18 @@ describe('aggregateProcessMetrics', () => {
     });
   });
 
+  it('reports the engine utility process separately from other helper processes', () => {
+    const result = aggregateProcessMetrics([
+      makeMetric('Utility', 50, 0.25),
+      { ...(makeMetric('Utility', 210_000, 4) as object), name: 'kimi-engine' } as never,
+    ]);
+    expect(result).toMatchObject({
+      engine_working_set_bytes: 210_000 * 1024,
+      other_working_set_bytes: 50 * 1024,
+      other_cpu_seconds: 0.25,
+    });
+  });
+
   it('omits cpu fields when no process in the group reports cumulative usage', () => {
     const result = aggregateProcessMetrics([makeMetric('Tab', 100), makeMetric('GPU', 500, 2)]);
     expect(result.renderer_cpu_seconds).toBeUndefined();
@@ -330,6 +342,23 @@ describe('desktop system metrics collector', () => {
     startDesktopSystemMetrics();
     await vi.advanceTimersByTimeAsync(1_500);
     expect(lastSample()['session_count']).toBeUndefined();
+  });
+
+  it('reports the engine process mode and how long the main and engine event loops were blocked', async () => {
+    startDesktopSystemMetrics({
+      engineProcess: 'utility',
+      engineEventLoopDelay: () => Promise.resolve({ p99Ms: 12, maxMs: 48 }),
+      mainEventLoop: { take: () => ({ p99Ms: 21, maxMs: 64 }), dispose: () => {} },
+    });
+    await vi.advanceTimersByTimeAsync(1_500);
+
+    expect(lastSample()).toMatchObject({
+      engine_process: 'utility',
+      main_event_loop_delay_p99_ms: 21,
+      main_event_loop_delay_max_ms: 64,
+      engine_event_loop_delay_p99_ms: 12,
+      engine_event_loop_delay_max_ms: 48,
+    });
   });
 
   it('adds the count and RSS of descendant processes Chromium does not report', async () => {
