@@ -188,13 +188,17 @@ async function unlock(
 }
 
 async function giveUp(host: WorktreeHost, projectId: string, claimed: ProjectWorktreeRecord): Promise<void> {
-  const untouched = claimed.state !== 'removing';
-  await (untouched
-    ? updateClaimed(host, projectId, claimed, { operation: undefined })
-    : updateClaimed(host, projectId, claimed, await settle(host, claimed, await host.report(claimed)))
-  ).catch((error: unknown) => {
+  try {
+    if (claimed.state !== 'removing') {
+      await updateClaimed(host, projectId, claimed, { operation: undefined });
+      return;
+    }
+    const report = await host.report(claimed);
+    if (host.isClosing() || !report.folderKnown) return;
+    await updateClaimed(host, projectId, claimed, await settle(host, claimed, report));
+  } catch (error) {
     host.warn(`could not restore the record of the worktree at ${claimed.path}`, error);
-  });
+  }
 }
 
 async function restoreGitFile(path: string, registration: WorktreeRegistration): Promise<void> {

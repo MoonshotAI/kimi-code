@@ -1,6 +1,7 @@
 export default {
   projectOpenFailed: '无法打开项目',
   projectRenameFailed: '无法重命名项目',
+  projectRestoreFailed: '无法恢复项目',
   projectArchiveFailed: '无法归档项目',
   sessionsHeader: '会话',
   workspaces: '项目',

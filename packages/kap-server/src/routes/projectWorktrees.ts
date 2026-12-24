@@ -13,6 +13,8 @@ import { ErrorCode } from '../protocol/error-codes';
 import { projectIdParamSchema } from '../protocol/rest-project';
 import {
   approveProjectScriptRequestSchema,
+  forgetProjectWorktreesRequestSchema,
+  forgetProjectWorktreesResponseSchema,
   initProjectRepoRequestSchema,
   inspectProjectWorktreesRequestSchema,
   inspectProjectWorktreesResponseSchema,
@@ -122,6 +124,26 @@ export function registerProjectWorktreeRoutes(app: ProjectWorktreesRouteHost, co
       }),
   );
   app.post(removeRoute.path, removeRoute.options, removeRoute.handler as Parameters<PostRouteHost['post']>[2]);
+
+  const forgetRoute = defineRoute(
+    {
+      method: 'POST',
+      path: '/projects/{project_id}/worktrees::forget',
+      params: projectIdParamSchema,
+      body: forgetProjectWorktreesRequestSchema,
+      success: { data: forgetProjectWorktreesResponseSchema },
+      errors: projectErrors,
+      description:
+        'Stop tracking worktrees whose folder is no longer a working git worktree or was moved (attention "broken" or "moved"). Deletes nothing: path says where the folder is. Refused per worktree for any other state and while a thread holds it',
+      tags: ['projects'],
+      operationId: 'forgetProjectWorktrees',
+    },
+    (req, reply) =>
+      answer(req, reply, async () => ({
+        results: await worktrees.forget(req.params.project_id, req.body.worktree_ids),
+      })),
+  );
+  app.post(forgetRoute.path, forgetRoute.options, forgetRoute.handler as Parameters<PostRouteHost['post']>[2]);
 
   const leaveRoute = defineRoute(
     {

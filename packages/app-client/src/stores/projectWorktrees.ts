@@ -9,6 +9,7 @@ import type {
   AppProjectScriptKind,
   AppProjectScriptState,
   AppProjectWorktree,
+  AppProjectWorktreeForgetResult,
   AppProjectWorktreeInventory,
   AppProjectWorktreeRemoval,
   AppWorktreeLossCheck,
@@ -107,6 +108,15 @@ export const useProjectWorktreesStore = defineStore('kimi.projectWorktrees', () 
   ): Promise<AppProjectWorktreeRemoval[]> {
     return whileBusy(projectId, 'removing', () =>
       getClientApi().removeProjectWorktrees(projectId, input),
+    );
+  }
+
+  function forget(
+    projectId: string,
+    worktreeIds: string[],
+  ): Promise<AppProjectWorktreeForgetResult[]> {
+    return whileBusy(projectId, 'removing', () =>
+      getClientApi().forgetProjectWorktrees(projectId, worktreeIds),
     );
   }
 
@@ -209,6 +219,7 @@ export const useProjectWorktreesStore = defineStore('kimi.projectWorktrees', () 
     load,
     inspect,
     remove,
+    forget,
     leaveOnBranch,
     initRepo,
     loadMergePreview,
