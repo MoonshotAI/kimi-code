@@ -413,10 +413,12 @@ export class AcpSession {
       this.session.events.on('skills.changed', () => {
         void this.refreshSkills().then(() => this.emitAvailableCommandsUpdate({ onlyIfChanged: true }));
       }),
-      this.klient.events.on('kosong.changed', ({ retired_default: retired }) => {
-        if (retired !== undefined && (retired.from === this.chosenModelId || retired.from === this.replacedModel?.to)) {
-          this.replacedModel = { from: this.replacedModel?.from ?? retired.from_display_name, to: retired.to };
-        }
+      this.klient.events.on('kosong.model.retired', ({ from, to, fromDisplayName }) => {
+        if (from !== this.chosenModelId && from !== this.replacedModel?.to) return;
+        this.replacedModel = { from: this.replacedModel?.from ?? fromDisplayName, to };
+        void this.modelCatalogChanged();
+      }),
+      this.klient.events.on('kosong.changed', () => {
         void this.modelCatalogChanged();
       }),
       this.klient.events.on('kosong.models.changed', () => {
