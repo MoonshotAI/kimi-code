@@ -414,6 +414,18 @@ describe('checking for updates', () => {
     expect(desktop.checkForUpdates).toHaveBeenCalledOnce();
   });
 
+  it('marks a failed check with an error icon and leaves other results without one', async () => {
+    desktop.checkForUpdates.mockResolvedValueOnce({ outcome: 'error', message: 'x' });
+    await click(msg('settings.checkUpdateBtn'));
+    const failed = screen.getByText(msg('settings.updateCheckFailed'));
+    expect(failed.closest('.settings-row')?.querySelector('svg[data-icon="exclamation"]')).not.toBeNull();
+
+    desktop.checkForUpdates.mockResolvedValueOnce({ outcome: 'latest' });
+    await click(msg('settings.checkUpdateBtn'));
+    const latest = screen.getByText(msg('settings.updateCheckLatest'));
+    expect(latest.closest('.settings-row')?.querySelector('svg[data-icon="exclamation"]')).toBeNull();
+  });
+
   it('asks once while a check runs and points to the dialog when downloads are manual', async () => {
     await flip('settings.autoDownloadUpdate');
     expect(desktop.setUpdateAutoDownload.mock.calls).toEqual([[false]]);
@@ -479,6 +491,7 @@ describe('switching to a test environment', () => {
       desktop.saveRuntimeEnvironment.mockResolvedValueOnce(result);
       await click(msg('settings.runtimeEnvironmentEnable'));
       expect(textOf(screen.getByRole('alert'))).toBe(message);
+      expect(screen.getByRole('alert').querySelector('svg[data-icon="exclamation"]')).toBeNull();
     };
     await write('{');
     expect(enable().disabled).toBe(false);
@@ -567,6 +580,7 @@ describe('switching to a test environment', () => {
     await reveal(10);
     expect(editor().value).toBe('{"KIMI');
     expect(textOf(screen.getByRole('alert'))).toBe(msg('settings.runtimeEnvironmentLoadFailed', { error: 'Unexpected end' }));
+    expect(screen.getByRole('alert').querySelector('svg[data-icon="exclamation"]')).not.toBeNull();
     desktop.saveRuntimeEnvironment.mockResolvedValueOnce({ status: 'cancelled' });
     editor().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }));
     await settle(8);
