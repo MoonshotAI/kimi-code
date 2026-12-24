@@ -47,6 +47,59 @@ describe('watchStartupMilestones', () => {
   });
 });
 
+describe('visible and usable milestones', () => {
+  it('reports ui-visible once the splash is gone and ui-usable once the composer is no longer blocked', async () => {
+    const blocked = ref(true);
+    const milestones = watchStartupMilestones(ref(true), ref('session'), blocked);
+    report.mockClear();
+
+    blocked.value = false;
+    await nextTick();
+    blocked.value = true;
+    await nextTick();
+    expect(report).not.toHaveBeenCalled();
+
+    milestones.markSplashGone();
+    milestones.markSplashGone();
+    expect(report.mock.calls).toEqual([['ui-visible', undefined]]);
+
+    blocked.value = false;
+    await nextTick();
+    blocked.value = true;
+    await nextTick();
+    blocked.value = false;
+    await nextTick();
+    expect(report.mock.calls).toEqual([['ui-visible', undefined], ['ui-usable', undefined]]);
+  });
+
+  it('reports ui-usable with ui-visible when nothing blocks the composer', () => {
+    const milestones = watchStartupMilestones(ref(true), ref('session'), ref(false));
+    report.mockClear();
+    milestones.markSplashGone();
+    expect(report.mock.calls).toEqual([['ui-visible', undefined], ['ui-usable', undefined]]);
+  });
+
+  it('waits for the frame to be painted before reporting', () => {
+    const frames: Array<() => void> = [];
+    const timers: Array<() => void> = [];
+    vi.stubGlobal('requestAnimationFrame', (run: () => void) => frames.push(run));
+    vi.stubGlobal('setTimeout', (run: () => void) => timers.push(run));
+    vi.stubGlobal('document', { visibilityState: 'visible' });
+    try {
+      const milestones = watchStartupMilestones(ref(true), ref('session'), ref(false));
+      report.mockClear();
+      milestones.markSplashGone();
+      expect(report).not.toHaveBeenCalled();
+      for (const run of frames.splice(0)) run();
+      expect(report).not.toHaveBeenCalled();
+      for (const run of timers.splice(0)) run();
+      expect(report.mock.calls).toEqual([['ui-visible', undefined], ['ui-usable', undefined]]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe('reportStartupMilestone', () => {
   it('is a no-op without the desktop bridge and never throws', () => {
     vi.stubGlobal('window', {});

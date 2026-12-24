@@ -321,7 +321,7 @@ const {
   openMostRecentWorkspaceByRoot,
   getUsage,
 } = client;
-watchStartupMilestones(initialized, bootStage);
+const startupMilestones = watchStartupMilestones(initialized, bootStage, useWorkspaceTrust().trustReadPending);
 
 const isMobile = useIsMobile();
 
@@ -3376,7 +3376,7 @@ function openPr(url: string): void {
     />
 
     <!-- Global connecting splash on first load (until the daemon round-trips) -->
-    <Transition name="gload-fade">
+    <Transition name="gload-fade" @after-leave="startupMilestones.markSplashGone">
       <GlobalLoading
         v-if="!initialized"
         :issue="connectIssue"
