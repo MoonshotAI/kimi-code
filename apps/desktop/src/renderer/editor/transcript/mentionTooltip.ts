@@ -201,7 +201,6 @@ export function buildAttachmentMediaPopover(
     fullscreenLabel?: string;
     errorLabel?: string;
     stateLabel?: (state: 'loading' | 'uploading' | 'unavailable') => string | undefined;
-    onCopy?: () => void;
     onFullscreen?: () => void;
   } = {},
 ): {
@@ -333,7 +332,6 @@ export function buildAttachmentMediaPopover(
           copy.innerHTML = `${copyIcon}<span></span>`;
           copy.lastChild!.textContent = copyLabel;
         }, COPY_FEEDBACK_MS());
-        opts.onCopy?.();
       })();
     });
     actions.append(copy);

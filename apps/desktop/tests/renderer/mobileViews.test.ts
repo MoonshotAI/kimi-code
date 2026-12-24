@@ -285,6 +285,16 @@ describe('Mobile session navigation and fixed project pagination', () => {
     app.mount(host);
   }
 
+  it('strips local /devices/<id> prefix from the address bar on mount outside RC mode', async () => {
+    setupViewportForShell(false);
+    window.history.replaceState(null, '', '/devices/dev-remote-1/?mTab=devices');
+    const activeIdRef = ref('');
+    mountShell(activeIdRef);
+    await nextTick();
+    expect(window.location.pathname).toBe('/');
+    expect(window.location.search).toContain('mTab=devices');
+  });
+
   it('updates the URL to the created session path after the first message in a draft chat', async () => {
     setupViewportForShell(false);
     window.history.replaceState(null, '', '/?rc=1');
