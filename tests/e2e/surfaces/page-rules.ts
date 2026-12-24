@@ -48,6 +48,7 @@ interface Member {
 interface Departure {
   readonly at: number;
   readonly counts: boolean;
+  readonly answered: boolean;
   readonly keys: readonly string[];
 }
 
@@ -195,7 +196,7 @@ function flickered(state: Conversation, sample: PageSample, finished: boolean): 
 const keyOf = ({ slot, text }: SampledText): string => `${slot}\n${text}`;
 const textOf = (key: string): string => key.slice(key.indexOf('\n') + 1);
 
-function watch(watched: Watched, texts: readonly SampledText[], at: number, height: number, finished: boolean, answered = false): { readonly flash: string | undefined; readonly dim: string | undefined } {
+function watch(watched: Watched, texts: readonly SampledText[], at: number, height: number, finished: boolean, acted: boolean, answer: { readonly before: boolean; readonly now: boolean }): { readonly flash: string | undefined; readonly dim: string | undefined } {
   const now = new Set(texts.map(keyOf));
   const back = new Set<Departure>();
   const dimmed: string[] = [];
@@ -216,14 +217,14 @@ function watch(watched: Watched, texts: readonly SampledText[], at: number, heig
   }
   for (const key of now) {
     const seen = watched.texts.get(key);
-    if (seen?.gone?.counts === true && seen.gone.keys.every((other) => now.has(other))) back.add(seen.gone);
+    if (seen?.gone?.counts === true && (!seen.gone.answered || answer.now) && seen.gone.keys.every((other) => now.has(other))) back.add(seen.gone);
     watched.texts.set(key, { height, gone: undefined });
   }
   const leaving = [...watched.texts].filter(([key, seen]) => seen.gone === undefined && !now.has(key));
   const changed = texts.some(({ slot }) => slot === CHANGES);
   const keys = leaving.map(([key]) => key).filter((key) => !PASSING.test(textOf(key)) && !(changed && key.startsWith(`${CHANGES}\n`)));
   const loading = leaving.some(([key]) => textOf(key).startsWith('Loading'));
-  for (const [, seen] of leaving) seen.gone = { at, counts: keys.length > 0 && !answered && !loading && (finished || height < seen.height - JUMP), keys };
+  for (const [, seen] of leaving) seen.gone = { at, counts: keys.length > 0 && !acted && !loading && (finished || height < seen.height - JUMP), answered: answer.before && !answer.now, keys };
   const returnedTexts = [...back].flatMap(({ keys: returned }) => returned.map(textOf));
   const away = Math.max(0, ...[...back].map((departure) => at - departure.at));
   return {
@@ -240,6 +241,7 @@ export function describeFrame(sample: PageSample): string {
     ...(sample.composer === undefined || sample.composer === '' ? [] : [`input ${JSON.stringify(sample.composer)}`]),
     ...(sample.working === '' ? [] : [`says ${JSON.stringify(sample.working)}`]),
     ...(sample.waiting === '' ? [] : [`says ${JSON.stringify(sample.waiting)}`]),
+    ...(sample.answering ? ['sending the answer'] : []),
     ...(sample.queued.length === 0 ? [] : [`queued ${JSON.stringify(sample.queued)}`]),
     ...(sample.covered ? ['covered'] : []),
     ...(sample.settled ? [] : ['changed again before it was read']),
@@ -682,7 +684,7 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
       const place = `${since} ${sample.width} ${sample.height}`;
       const watched = known?.since === place ? known : { since: place, texts: new Map<string, Seen>(), opacities: new Map() };
       areas.set(name, watched);
-      const { flash, dim } = watch(watched, texts, sample.at, height, finished, name === 'dock' ? sample.at - answeredAt.at < ACTION_MS : name.startsWith('row ') && sample.at - current.actedAt < ACTION_MS);
+      const { flash, dim } = watch(watched, texts, sample.at, height, finished, name === 'dock' ? sample.at - answeredAt.at < ACTION_MS : name.startsWith('row ') && sample.at - current.actedAt < ACTION_MS, { before: name === 'dock' && previous?.answering === true, now: name === 'dock' && sample.answering });
       report('flash', flash);
       report('dim', dim);
     }

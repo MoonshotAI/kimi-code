@@ -60,6 +60,7 @@ export interface PageSample {
   readonly wheeled: number;
   readonly searches: number;
   readonly sends: number;
+  readonly answering: boolean;
   readonly rows: readonly SampledRow[];
   readonly areas: readonly SampledArea[];
 }
@@ -96,6 +97,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
   const PASSING = '[data-worktree-create-block], .composer-placeholder-overlay, .sending-placeholder, .se .act, .msg-time, .a-time, svg';
   const SCROLLS = '.jump-pill, .conversation-toc';
   const CHANGES = '.sif-diff-button';
+  const ANSWERING = '.dock-approval button:disabled, .dock-question [aria-busy="true"]';
   const NO_TEXTS: readonly SampledText[] = [];
   const AREAS: readonly (readonly [name: string, selector: string])[] = [
     ['popup', '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], .ui-menu-floating'],
@@ -339,6 +341,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
       wheeled: Math.round(wheeled),
       searches,
       sends,
+      answering: [...document.querySelectorAll(ANSWERING)].some((element) => element.getClientRects().length > 0),
       rows,
       areas: sampleAreas(),
     };
