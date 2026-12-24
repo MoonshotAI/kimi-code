@@ -466,8 +466,16 @@ export interface ModelUse {
   readonly modelPauses?: Readonly<Record<string, ModelPause>>;
 }
 
+/** What the project says about the models of its coordinator. */
+export interface CoordinatorSetting {
+  readonly models: readonly ProjectRoleModel[];
+  readonly thinking?: string;
+}
+
 /** What is stored about the coordinator beside its conversation. */
 export interface CoordinatorRecord extends ModelUse {
+  /** The one that the chat last took over; it may have changed while the chat was closed. */
+  readonly setting?: CoordinatorSetting;
   /** Set while its turn waits for a connection. */
   readonly waitReason?: ThreadWaitReason;
 }
