@@ -383,7 +383,7 @@ test.fails('R: a call that still waits its turn is refused once the thread is re
   expect(await exists(late)).toBe(false);
 });
 
-test.fails('U: deleting a thread keeps what it used in the total of the project', async ({ open, model }) => {
+test('U: deleting a thread keeps what it used in the total of the project', async ({ open, model }) => {
   const engine = await open();
   model.lane('main').unscripted({ reply: say('Noted.') });
   engine.lane('Alpha').script(withUsage({ input: 1000, output: 100 }, say('Done.')));
@@ -394,7 +394,11 @@ test.fails('U: deleting a thread keeps what it used in the total of the project'
   const store = engine.get(IProjectStoreService);
   const before = await store.usage(engine.projectId);
   await engine.threads.delete(id);
-  expect((await store.usage(engine.projectId)).total.output).toBe(before.total.output);
+  const after = await store.usage(engine.projectId);
+  expect(after.total.output).toBe(before.total.output);
+  expect(after.roles.map(({ threads, usage }) => [threads, usage.output])).toEqual([[0, 100]]);
+  await engine.restart();
+  expect((await engine.get(IProjectStoreService).usage(engine.projectId)).total.output).toBe(before.total.output);
 });
 
 test('W: quitting right after a thread finished does not lose its report', async ({ open, model }) => {

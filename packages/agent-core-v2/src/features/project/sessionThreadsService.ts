@@ -183,6 +183,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   private readonly deleting = new Set<string>();
   private owedReports: OwedReport[] = [];
   private inherited: ReadonlySet<string> = new Set();
+  private deletedUsage: Record<string, ThreadUsage> = {};
   private readonly threadsFilePath: string;
 
   private project: KimiProjectMeta | undefined;
@@ -819,6 +820,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     const copied = file.sessionId !== undefined && file.sessionId !== this.sessionCtx.sessionId;
     // What a copied thread used is counted in the session it was copied from.
     this.coordinatorUsage = copied ? undefined : file.coordinatorUsage;
+    this.deletedUsage = copied ? {} : { ...file.deletedUsage };
     this.inherited = new Set(copied ? file.threads.map((thread) => thread.id) : file.inherited);
     for (const stored of file.threads) {
       const wasOpen = !copied && (stored.status === 'working' || file.running.has(stored.id));
@@ -1784,6 +1786,12 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
         await this.agentLifecycle.remove(agent);
       }
       await this.giveBackFolder(threadId, 'deleted');
+      const thread = this.threadsById.get(threadId);
+      if (thread?.usage !== undefined) {
+        const role = thread.role ?? '';
+        this.deletedUsage[role] = sumUsage(this.deletedUsage[role], thread.usage);
+        this.announceProjectAfterSave('usage');
+      }
       this.threadsById.delete(threadId);
       this.placements.delete(threadId);
       this.queues.drop(threadId);
@@ -2021,6 +2029,15 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     });
   }
 
+  private announceProjectAfterSave(area: ProjectChangeArea): void {
+    queueMicrotask(() => {
+      void this.save().then(
+        () => this.announceProject(area),
+        () => undefined,
+      );
+    });
+  }
+
   private announceProject(area: ProjectChangeArea): void {
     const projectId = this.sessionProject.projectId;
     if (projectId === undefined || this.disposed) return;
@@ -2074,6 +2091,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       queueOrder: this.queues.order(),
       placements: [...this.placements.values()],
       owedReports: this.owedReports,
+      deletedUsage: this.deletedUsage,
       inherited: [...this.inherited],
       running: [...this.runtimes]
         .filter(([, runtime]) => runtime.phase === 'running' && runtime.promptOnly !== true && runtime.stop === undefined)

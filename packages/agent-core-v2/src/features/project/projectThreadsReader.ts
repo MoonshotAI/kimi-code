@@ -30,6 +30,8 @@ interface SessionThreads {
   readonly coordinatorUsage?: ThreadUsage;
   /** Threads copied by a fork; what they did before is counted in the session they came from. */
   readonly inherited: ReadonlySet<string>;
+  /** What deleted threads had used, by role id; '' for threads without a role. */
+  readonly deletedUsage: Readonly<Record<string, ThreadUsage>>;
 }
 
 export class ProjectThreadsReader {
@@ -69,15 +71,21 @@ export class ProjectThreadsReader {
       const role = thread.role ?? null;
       byRole.set(role, [...(byRole.get(role) ?? []), thread.usage]);
     }
+    const threadsOfRole = new Map([...byRole].map(([role, usages]) => [role, usages.length]));
+    const deleted = sessions.flatMap((session) => Object.entries(session.deletedUsage));
+    for (const [role, usage] of deleted) {
+      const key = role === '' ? null : role;
+      byRole.set(key, [...(byRole.get(key) ?? []), usageOf(usage)]);
+    }
     return {
       threadsDone: threads.filter((thread) => thread.status === 'done').length,
       filesMade,
-      total: sum([coordinator, ...threads.map((thread) => thread.usage)]),
+      total: sum([coordinator, ...[...byRole.values()].flat()]),
       coordinator,
       threads,
       roles: [...byRole].map(([role, usages]) => ({
         role,
-        threads: usages.length,
+        threads: threadsOfRole.get(role) ?? 0,
         usage: sum(usages),
       })),
     };
@@ -145,6 +153,7 @@ export class ProjectThreadsReader {
         sessionId,
         threads: threads.map((thread) => ({ ...thread, usage: undefined })),
         inherited: new Set(threads.map((thread) => thread.id)),
+        deletedUsage: {},
       };
     }
     return {
@@ -152,6 +161,7 @@ export class ProjectThreadsReader {
       threads,
       ...(parsed.coordinatorUsage === undefined ? {} : { coordinatorUsage: parsed.coordinatorUsage }),
       inherited: new Set(parsed.inherited ?? []),
+      deletedUsage: parsed.deletedUsage ?? {},
     };
   }
 
