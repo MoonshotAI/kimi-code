@@ -43,13 +43,15 @@ onBeforeUnmount(() => {
           @keydown="onKeydown"
         />
         <span v-if="$slots.lead" class="settings-subpage-lead"><slot name="lead" /></span>
-        <h3 class="settings-subpage-title">{{ title }}</h3>
+        <h3 class="settings-subpage-title settings-heading">{{ title }}</h3>
       </div>
       <p v-if="description" class="settings-subpage-desc">{{ description }}</p>
     </header>
     <slot />
   </section>
 </template>
+
+<style scoped src="./settings-heading.css"></style>
 
 <style scoped>
 .settings-subpage {
@@ -75,15 +77,6 @@ onBeforeUnmount(() => {
   display: inline-flex;
   flex: none;
   align-items: center;
-}
-.settings-subpage-title {
-  margin: 0;
-  min-width: 0;
-  font-family: var(--font-ui);
-  font-size: var(--text-lg);
-  font-weight: var(--weight-medium);
-  line-height: var(--space-6);
-  color: var(--color-text);
 }
 .settings-subpage-desc {
   margin: var(--space-1) 0 0;

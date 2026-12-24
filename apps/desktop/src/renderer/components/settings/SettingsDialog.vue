@@ -250,7 +250,7 @@ defineExpose({ confirmDiscard });
   <Dialog :open="true" :close-on-esc="false" forward-esc :aria-label="t('settings.title')" size="xl" height="fixed" :panel-class="'settings-dialog'" :panel-style="settingsSubpage.fitHeight.value === null ? undefined : { height: `${settingsSubpage.fitHeight.value}px` }" :padded="false" level="grouped" @close="requestClose">
     <div ref="dialogRef" class="sd">
       <header class="settings-topbar">
-        <h2 class="settings-dialog-title">{{ t('settings.title') }}</h2>
+        <h2 class="settings-dialog-title settings-heading">{{ t('settings.title') }}</h2>
         <IconButton size="sm" :label="t('settings.close')" :tooltip="t('settings.close')" @click="requestClose">
           <Icon name="close" size="md" />
         </IconButton>
@@ -299,7 +299,7 @@ defineExpose({ confirmDiscard });
 
       <div ref="bodyRef" class="body" :class="{ scrolling: bodyScrolling }" @scroll="onBodyScroll">
         <header v-if="!subpageOpen" class="settings-page-head">
-          <h3 v-if="activeTabDef" class="settings-page-title">{{ t(activeTabDef.labelKey) }}</h3>
+          <h3 v-if="activeTabDef" class="settings-page-title settings-heading">{{ t(activeTabDef.labelKey) }}</h3>
           <div ref="pageActionsRef" class="settings-page-actions" />
         </header>
         <GeneralPanel
@@ -405,6 +405,7 @@ defineExpose({ confirmDiscard });
 </template>
 
 <style scoped src="../../features/settings/settings-common.css"></style>
+<style scoped src="../../features/settings/settings-heading.css"></style>
 
 <style scoped>
 .sd {
@@ -426,15 +427,6 @@ defineExpose({ confirmDiscard });
   padding-inline: var(--space-4) calc((var(--space-12) - var(--icon-button-sm)) / 2);
   border-bottom: var(--p-hairline) solid var(--color-line);
   grid-area: topbar;
-}
-.settings-dialog-title {
-  margin: 0;
-  min-width: 0;
-  font-family: var(--font-ui);
-  font-size: var(--text-lg);
-  font-weight: var(--weight-medium);
-  line-height: var(--space-6);
-  color: var(--color-text);
 }
 
 .settings-tabs {
@@ -518,15 +510,6 @@ defineExpose({ confirmDiscard });
   gap: var(--space-4);
   min-height: var(--space-8);
   margin-bottom: var(--space-6);
-}
-.settings-page-title {
-  margin: 0;
-  min-width: 0;
-  font-family: var(--font-ui);
-  font-size: var(--text-lg);
-  font-weight: var(--weight-medium);
-  line-height: var(--space-6);
-  color: var(--color-text);
 }
 .settings-page-actions {
   display: flex;

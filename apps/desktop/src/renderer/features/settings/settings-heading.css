@@ -1,0 +1,9 @@
+.settings-heading {
+  margin: 0;
+  min-width: 0;
+  font-family: var(--font-ui);
+  font-size: var(--text-lg);
+  font-weight: var(--weight-medium);
+  line-height: var(--space-6);
+  color: var(--color-text);
+}
