@@ -1,13 +1,13 @@
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { createTestHome, nodeShellCommand } from '@moonshot-ai/testkit/fixtures';
+import { createTestHome, nodeShellCommand, startFakeMcpHttpServer } from '@moonshot-ai/testkit/fixtures';
 import { agent, bash, held, say, write } from '@moonshot-ai/testkit/model';
 import { homeFixtures, modelFixtures, useNetworkGuard, type HomeFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
 import { expect, onTestFinished, test as base, vi } from 'vitest';
 
 import { createTestClient } from './_helpers/acpClient';
-import { editorFixtures, type EditorFixtures } from './_helpers/editor';
+import { editorFixtures, type EditorFixtures, type EditorOptions } from './_helpers/editor';
 
 useNetworkGuard();
 
@@ -103,6 +103,63 @@ test('answers a prompt that a hook blocks as a refusal without calling the model
   expect(await session.prompt('Here is my password.')).toMatchObject({ stopReason: 'refusal' });
 
   expect(model.requests('main')).toEqual([]);
+});
+
+async function cancelWhileSessionStarts(openEditor: EditorFixtures['openEditor'], text: string, config: EditorOptions['config'] = {}) {
+  let connect = (): void => {};
+  const connected = new Promise<void>((resolve) => { connect = resolve; });
+  const docs = await startFakeMcpHttpServer({
+    tools: [{ name: 'search', description: 'Search the docs.', inputSchema: { properties: {} }, reply: 'found 2 pages' }],
+    intercept: async (request) => {
+      if (request.rpcMethods.includes('initialize')) await connected;
+      return undefined;
+    },
+  });
+  onTestFinished(async () => {
+    connect();
+    await docs.close();
+  });
+  const { client, openSession } = await openEditor({ config: { ...config, extra: { mcp: { startup_wait_ms: 20_000 } } } });
+  const session = await openSession({ mcpServers: [{ type: 'http', name: 'docs', url: docs.url, headers: [] }] });
+  await vi.waitFor(() => { expect(docs.requests).not.toEqual([]); });
+  const answer = session.prompt(text);
+  session.cancel();
+  await client.send('session/set_mode', { sessionId: session.id, modeId: 'auto' });
+  connect();
+  return { session, answer: await answer };
+}
+
+test('stops a prompt cancelled while the session still starts without running its hook', { timeout: 30_000 }, async ({ openEditor, model, testHome }) => {
+  const [started, gate] = [join(testHome.workspace, 'hook-started'), join(testHome.workspace, 'gate')];
+  const hook = `const fs=require('fs');fs.writeFileSync('hook-started','');const timer=setInterval(()=>{if(fs.existsSync('gate')||!fs.existsSync('hook-started'))clearInterval(timer)},20);`;
+
+  const { session, answer } = await cancelWhileSessionStarts(openEditor, 'Delete every log file.', {
+    hooks: [{ event: 'UserPromptSubmit', command: nodeShellCommand(hook) }],
+  });
+
+  expect(answer).toMatchObject({ stopReason: 'cancelled' });
+  await expect(readFile(started)).rejects.toMatchObject({ code: 'ENOENT' });
+  await writeFile(gate, '');
+  model.script(say('There are no log files.'));
+  expect(await session.prompt('List the log files instead.')).toMatchObject({ stopReason: 'end_turn' });
+  expect(session.shownTexts()).toEqual(['There are no log files.']);
+  expect(model.requests('main')).toHaveLength(1);
+  expect(model.requests('main')[0]?.texts('user').join('\n')).not.toContain('Delete every log file.');
+});
+
+test('answers a skill command cancelled while the session still starts as cancelled and keeps it from the model', { timeout: 30_000 }, async ({ openEditor, model, testHome }) => {
+  const skill = join(testHome.workspace, '.kimi-code', 'skills', 'cleanup');
+  await mkdir(skill, { recursive: true });
+  await writeFile(join(skill, 'SKILL.md'), '---\nname: cleanup\ndescription: Clean up files.\n---\n\nDelete the files.\n');
+
+  const { session, answer } = await cancelWhileSessionStarts(openEditor, '/skill:cleanup every log file');
+
+  expect(answer).toMatchObject({ stopReason: 'cancelled' });
+  model.script(say('There are no log files.'));
+  expect(await session.prompt('List the log files instead.')).toMatchObject({ stopReason: 'end_turn' });
+  expect(session.shownTexts()).toEqual(['There are no log files.']);
+  expect(model.requests('main')).toHaveLength(1);
+  expect(model.requests('main')[0]?.texts('user').join('\n')).not.toContain('every log file');
 });
 
 test('stops the command in the editor terminal when the user cancels', { timeout: 30_000 }, async ({ openEditor, model }) => {

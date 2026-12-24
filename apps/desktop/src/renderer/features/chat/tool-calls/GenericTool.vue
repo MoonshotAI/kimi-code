@@ -2,7 +2,7 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { OpenMediaRequest } from '../../../core/client/types';
-import { computerUseArgFields, toolChip, toolGlyph } from '../../lib/toolMeta';
+import { computerUseArgFields, toolGlyph } from '../../lib/toolMeta';
 import MediaTool from './MediaTool.vue';
 import ToolDisclosure from './ToolDisclosure.vue';
 import ToolPanel from './ToolPanel.vue';
@@ -16,15 +16,6 @@ const glyph = computed(() => toolGlyph(props.tool.name));
 const { t } = useI18n();
 const { status, label, summary, summaryFull, hasOutput } = useToolCard(props, t);
 const argFields = computed(() => computerUseArgFields(t, props.tool.name, props.tool.arg));
-const chip = computed(() =>
-  toolChip(t, {
-    name: props.tool.name,
-    arg: props.tool.arg,
-    output: props.tool.output,
-    timing: props.tool.timing,
-    status: props.tool.status,
-  }),
-);
 
 const outputLines = computed(() => {
   if (!hasMedia.value) return props.tool.output;
@@ -49,8 +40,7 @@ const { open } = useToolCardExpansion(props, canExpand);
     <template #leading><span class="gl" v-html="glyph" /></template>
     <span class="tl-name">{{ label }}</span>
     <span v-if="summary" class="tl-dim">{{ summary }}</span>
-    <span v-if="chip" class="tl-faint">{{ chip }}</span>
-    <span v-else-if="tool.timing" class="tl-faint">{{ tool.timing }}</span>
+    <span v-if="tool.timing" class="tl-faint">{{ tool.timing }}</span>
     <template #body>
       <ToolPanel scroll>
         <dl v-if="argFields.length > 0" class="gt-fields">

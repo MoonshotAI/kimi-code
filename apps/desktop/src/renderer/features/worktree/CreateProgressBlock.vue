@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import type { AppSessionWorktree } from '../../core/api';
 import { Icon, Spinner } from '../../ui';
 import { useHistoryState } from '../chat/historyState';
-import { recallCreateRun, rememberCreateRun } from './createBlockMemory';
+import { noteCreateBlockShown, recallCreateRun, rememberCreateRun } from './createBlockMemory';
 import { createBlockView } from './createPresentation';
 import WorktreeCommand from './WorktreeCommand.vue';
 import WorktreeOutput from './WorktreeOutput.vue';
@@ -15,6 +15,7 @@ const props = defineProps<{
 }>();
 
 const { t } = useI18n();
+const entering = props.sessionId === undefined || props.sessionId === null || noteCreateBlockShown(props.sessionId);
 
 watch(
   () => [props.sessionId, props.worktree] as const,
@@ -49,7 +50,7 @@ function toggle(): void {
 </script>
 
 <template>
-  <div class="wcb" :class="{ open: effectiveOpen }" data-worktree-create-block>
+  <div class="wcb" :class="{ open: effectiveOpen, 'is-entering': entering }" data-worktree-create-block>
     <component
       :is="view.expandable ? 'button' : 'div'"
       class="wcb-head disclosure-head"
@@ -106,6 +107,9 @@ function toggle(): void {
   background: var(--color-bg);
   font-family: var(--font-ui);
   text-align: left;
+}
+
+.wcb.is-entering {
   animation: kimi-card-in var(--duration-base) var(--ease-out);
 }
 .wcb-head {

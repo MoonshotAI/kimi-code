@@ -85,6 +85,14 @@ export const usePromptStore = defineStore('kimi.prompt', () => {
       const promptId = message.metadata?.['kimiWeb.promptId'] as string;
       if (!listed.has(promptId) && (canceled.has(promptId) || withdrawn?.has(promptId) === true)) {
         changed = true;
+        if (!canceled.has(promptId) && message.metadata?.['kimiWeb.unanswered'] === true) {
+          remaining.push({ ...message, metadata: { ...message.metadata, 'kimiWeb.missingFromQueue': true } });
+        }
+        continue;
+      }
+      if (listed.has(promptId) && message.metadata?.['kimiWeb.missingFromQueue'] === true) {
+        changed = true;
+        remaining.push({ ...message, metadata: { ...message.metadata, 'kimiWeb.missingFromQueue': undefined } });
         continue;
       }
       if (dequeued.has(promptId) && message.metadata?.['kimiWeb.queued'] === true && message.metadata?.['kimiWeb.dequeued'] !== true) {

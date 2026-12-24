@@ -571,6 +571,7 @@ describe('devices on a phone', () => {
   const mac = device('dev-mac', 'Office Mac');
   const windows = device('dev-pc', 'Home PC', { platform: 'win32', client_version: '', last_remote_access_at: '2026-01-05T10:00:00.000Z' });
   const old = device('dev-old', 'Attic laptop', { status: 'offline', platform: 'Ubuntu 24.04' });
+  const windowsLink = 'https://code-rc.kimi.com/devices/dev-pc/?rc=1';
 
   function devices(overrides: Partial<KimiWebApi> = {}): Partial<KimiWebApi> {
     return { listRemoteControlDevices: vi.fn(async () => ({ devices: [old, windows, mac] })), ...overrides };
@@ -652,10 +653,9 @@ describe('devices on a phone', () => {
 
   it('offers the link of another device as text and as a code', async () => {
     await openShell({ api: devices(), path: '/?mView=device&mId=dev-pc' });
-    const link = `${location.origin}/devices/dev-pc/?rc=1`;
-    expect(code()).toBe(`data:,${link}`);
+    expect(code()).toBe(`data:,${windowsLink}`);
     await tap('Copy link');
-    expect(writeText.mock.calls).toEqual([[link]]);
+    expect(writeText.mock.calls).toEqual([[windowsLink]]);
   });
 
   it('never leaves the code of the previous device behind', async () => {
@@ -675,7 +675,7 @@ describe('devices on a phone', () => {
     expect(code()).toBeNull();
     answers[2]!();
     await settle();
-    expect(code()).toBe(`data:,${location.origin}/devices/dev-pc/?rc=1`);
+    expect(code()).toBe(`data:,${windowsLink}`);
   });
 
   it('shows the details and copies the link of the device', async () => {
@@ -711,7 +711,7 @@ describe('devices on a phone', () => {
 
   it('does not offer to disconnect the device in use when only the address tells which one it is', async () => {
     const getRemoteControlStatus = async () => { throw new Error('offline'); };
-    await openShell({ api: devices({ getRemoteControlStatus }), path: '/devices/dev-pc/?mView=device&mId=dev-pc' });
+    await openShell({ api: devices({ getRemoteControlStatus }), path: '/devices/dev-pc/?rc=1&mView=device&mId=dev-pc' });
     expect(shown(['Home PC', 'Online'])).toEqual(['Home PC', 'Online']);
     expect(shown(['Take offline', 'Delete', 'Switch to this device'])).toEqual([]);
 
