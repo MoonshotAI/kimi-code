@@ -92,6 +92,7 @@
     {"file": "config/invalid-config-sections-are-shown.spec.ts", "features": ["63", "116", "G15", "G20", "K006", "K045", "K125", "T23"]},
     {"file": "config/invalid-config-sections-do-not-block-sessions.spec.ts", "features": ["38", "A02", "C12", "G07", "G20", "K032", "K046"]},
     {"file": "config/permission-rules-from-the-config-file-apply.spec.ts", "features": ["32", "A14", "G20", "K104", "L06", "T57"]},
+    {"file": "config/private-folder-stays-out-of-reads-and-searches.spec.ts", "features": ["G20", "L01", "L04", "L05"]},
     {"file": "config/session-whose-model-was-removed-reopens.spec.ts", "features": ["38", "A02", "C12", "G19", "K032", "K046", "T08", "K105"]},
     {"file": "config/slow-mcp-server-tools-reach-the-first-request.spec.ts", "features": ["129", "A33", "G16", "T70"]},
     {"file": "config/stop-hook-continuation-reaches-acp-editor.spec.ts", "features": ["A27", "G11"]},

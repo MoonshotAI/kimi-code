@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { copyFile, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, normalize, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -166,6 +166,7 @@ export interface ScenarioOptions {
   readonly ripgrep?: true;
   readonly signedOutGh?: true;
   readonly workspace?: Readonly<Record<string, string | Uint8Array>>;
+  readonly folderLinks?: Readonly<Record<string, string>>;
   readonly homeFiles?: Readonly<Record<string, string>>;
   readonly releasedSession?: true | string;
   readonly newerReleaseSession?: string;
@@ -948,6 +949,9 @@ class ScenarioSession {
       seedFiles(home.home, options.homeFiles ?? {}),
       seedFiles(join(home.root, OUTSIDE_FOLDER), options.outsideFiles ?? {}),
     ]);
+    for (const [link, folder] of Object.entries(options.folderLinks ?? {})) {
+      await symlink(join(home.workspace, workspaceKey(folder)), join(home.workspace, workspaceKey(link)), 'junction');
+    }
     if (options.ripgrep) {
       const { rgPath } = await import('@vscode/ripgrep');
       const bin = userBinOf(home);
@@ -1846,6 +1850,7 @@ class ScenarioSession {
       requests: this.model === undefined ? [] : requestSummaries(this.model),
       setup: {
         workspace: Object.keys(options.workspace ?? {}),
+        folderLinks: options.folderLinks ?? {},
         homeFiles: Object.keys(options.homeFiles ?? {}),
         outsideFiles: Object.keys(options.outsideFiles ?? {}),
         git: options.git === undefined ? null : { branches: Object.keys(options.git.branches ?? {}) },
