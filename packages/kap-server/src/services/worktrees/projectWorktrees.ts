@@ -1,4 +1,4 @@
-import { statfs } from 'node:fs/promises';
+import { stat, statfs } from 'node:fs/promises';
 
 import {
   Error2,
@@ -6,6 +6,7 @@ import {
   IProjectStoreService,
   IProjectWorktreeService,
   ISessionThreadsService,
+  IWorktreeService,
   getLiveSessionById,
   type KimiProjectMeta,
   type ProjectFreeSpacePlan as CoreFreeSpacePlan,
@@ -90,6 +91,10 @@ export class ProjectWorktrees {
     return {
       repo: toWireRepo(repo),
       settings: toWireSettings(project.worktree),
+      default_dir:
+        repo.repoRoot === undefined
+          ? undefined
+          : this.core.accessor.get(IWorktreeService).worktreesDir(repo.repoRoot),
       items: records.map((record) => toWireWorktree(record, titles)),
       free_bytes: space?.freeBytes,
       low_disk: space?.low ?? false,
@@ -157,7 +162,7 @@ export class ProjectWorktrees {
 
   async scripts(projectId: string): Promise<ProjectScriptState[]> {
     await this.project(projectId);
-    return (await this.engine.scripts(projectId)).map(toWireScript);
+    return Promise.all((await this.engine.scripts(projectId)).map(toWireScript));
   }
 
   async writeScript(projectId: string, kind: ProjectScriptKind, content: string): Promise<ProjectScriptState> {
@@ -311,7 +316,8 @@ function toWireSpacePlan(plan: CoreFreeSpacePlan): ProjectFreeSpacePlan {
   };
 }
 
-function toWireScript(script: CoreScriptState): ProjectScriptState {
+async function toWireScript(script: CoreScriptState): Promise<ProjectScriptState> {
+  const file = await stat(script.path).catch(() => undefined);
   return {
     kind: script.kind,
     content: script.content,
@@ -321,6 +327,7 @@ function toWireScript(script: CoreScriptState): ProjectScriptState {
     approved_content: script.approvedContent,
     status: script.status,
     path: script.path,
+    changed_at: file === undefined ? undefined : iso(file.mtimeMs),
     changed_by:
       script.changedBy === undefined
         ? undefined

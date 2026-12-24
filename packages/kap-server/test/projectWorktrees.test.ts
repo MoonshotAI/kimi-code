@@ -129,6 +129,7 @@ describe('server-v2 project worktrees', () => {
       expect(listed.data).toMatchObject({
         repo: { is_repo: true, repo_root: '/repo', head_branch: 'main', dirty_files: 0 },
         settings: { mode: 'coordinator', reuse: true, max_spares: 5, spare_ttl_days: 7 },
+        default_dir: expect.stringContaining(join(fixture.home, 'worktrees')),
         free_bytes: 7,
         low_disk: true,
         waiting_threads: 1,

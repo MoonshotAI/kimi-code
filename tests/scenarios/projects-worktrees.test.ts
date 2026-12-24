@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { IProjectWorktreeService } from '@moonshot-ai/agent-core-v2';
+import { IProjectWorktreeService, ISessionManager } from '@moonshot-ai/agent-core-v2';
 import type { RunningServer } from '@moonshot-ai/kap-server';
 import type {
   ListWorktreesResponse,
@@ -29,8 +29,8 @@ type EngineStage = 'create' | 'scripts' | 'reuse' | 'merge' | 'space';
 
 const BUILT_STAGES: ReadonlySet<EngineStage> = new Set<EngineStage>([]);
 
-function needs(stage: EngineStage) {
-  return test.skipIf(!BUILT_STAGES.has(stage));
+function missing(stage: EngineStage): boolean {
+  return !BUILT_STAGES.has(stage);
 }
 
 const OWNED = 40950;
@@ -253,7 +253,7 @@ describe('Project worktrees', () => {
     expect(branches(project.root)).toContain('kimi/recorded');
   });
 
-  needs('create')('W-01 the worktree of a thread is refused by the global routes', async ({ kap, model }) => {
+  test.skipIf(missing('create'))('W-01 the worktree of a thread is refused by the global routes', async ({ kap, model }) => {
     const project = await setUp(kap, model);
     const thread = await project.run(
       'Owner',
@@ -274,7 +274,7 @@ describe('Project worktrees', () => {
     expect(existsSync(join(path, 'new.txt'))).toBe(true);
   });
 
-  needs('create')('W-02 the coordinator chooses a worktree per thread and both kinds run at once', async ({ kap, model }) => {
+  test.skipIf(missing('create'))('W-02 the coordinator chooses a worktree per thread and both kinds run at once', async ({ kap, model }) => {
     const project = await setUp(kap, model);
     project.lane('Apart').script(held('apart', call('Write', { path: 'apart.txt', content: 'a\n' })), say('Done.'));
     project.lane('Shared').script(held('shared', call('Write', { path: 'shared.txt', content: 's\n' })), say('Done.'));
@@ -307,7 +307,7 @@ describe('Project worktrees', () => {
     expect(told).toContain('main folder');
   });
 
-  needs('create').for([
+  test.skipIf(missing('create')).for([
     ['always', { read_only: true }],
     ['never', { worktree: true }],
     ['coordinator', {}],
@@ -320,7 +320,7 @@ describe('Project worktrees', () => {
     expect(project.requestText('Main', 1)).toContain(project.root);
   });
 
-  needs('create').for([
+  test.skipIf(missing('create')).for([
     ['none', 'not_a_repo'],
     ['no_commits', 'no_commits'],
   ] as const)('W-03 a folder with repository "%s" reports %s and is shared', async ([repository, reason], { kap, model }) => {
@@ -331,7 +331,7 @@ describe('Project worktrees', () => {
     expect(await project.worktrees()).toMatchObject({ repo: { unavailable_reason: reason }, items: [] });
   });
 
-  needs('create')('W-04 uncommitted changes stay out of a new worktree unless asked for', async ({ kap, model }) => {
+  test.skipIf(missing('create'))('W-04 uncommitted changes stay out of a new worktree unless asked for', async ({ kap, model }) => {
     const project = await setUp(kap, model);
     await writeFile(join(project.root, 'app.txt'), 'changed by the owner\n');
     await writeFile(join(project.root, 'draft.txt'), 'draft\n');
@@ -349,7 +349,7 @@ describe('Project worktrees', () => {
     expect(await readFile(join(project.root, 'app.txt'), 'utf-8')).toBe('changed by the owner\n');
   });
 
-  needs('create')('W-05 done keeps unmerged commits and frees an unchanged worktree', async ({ kap, model }) => {
+  test.skipIf(missing('create'))('W-05 done keeps unmerged commits and frees an unchanged worktree', async ({ kap, model }) => {
     const project = await setUp(kap, model);
     const worker = await project.run(
       'Worker',
@@ -370,7 +370,7 @@ describe('Project worktrees', () => {
     expect(branches(project.root)).not.toContain(readerBranch);
   });
 
-  needs('create')('W-06 an edited copy of an ignored file is work, an unchanged one is not', async ({ kap, model }) => {
+  test.skipIf(missing('create'))('W-06 an edited copy of an ignored file is work, an unchanged one is not', async ({ kap, model }) => {
     const project = await setUp(kap, model, {
       files: { 'app.txt': 'one\n', '.gitignore': '.env\n', '.worktreeinclude': '.env\n' },
     });
@@ -388,7 +388,7 @@ describe('Project worktrees', () => {
     expect(await readFile(join(workspaceOf(editor).path, '.env'), 'utf-8')).toBe('KEY=2\n');
   });
 
-  needs('create')('W-07 a stopped thread stays in its worktree and continues there', async ({ kap, model }) => {
+  test.skipIf(missing('create'))('W-07 a stopped thread stays in its worktree and continues there', async ({ kap, model }) => {
     const project = await setUp(kap, model);
     const { id } = await project.start(
       'Stopped',
@@ -418,7 +418,7 @@ describe('Project worktrees', () => {
     ]);
   });
 
-  needs('create')('W-08 deleting a thread keeps its files until they are removed on purpose', async ({ kap, model }) => {
+  test.skipIf(missing('create'))('W-08 deleting a thread keeps its files until they are removed on purpose', async ({ kap, model }) => {
     const project = await setUp(kap, model);
     const thread = await project.run(
       'Deleted',
@@ -446,7 +446,7 @@ describe('Project worktrees', () => {
     expect(gitOutput(project.root, 'show', `${branch}:app.txt`)).toBe('two');
   });
 
-  needs('create').for([
+  test.skipIf(missing('create')).for([
     ['free', false],
     ['open in the main folder', true],
   ] as const)('W-09 a reopened thread gets files when it first needs them, its branch being %s', async ([, taken], { kap, model }) => {
@@ -471,11 +471,10 @@ describe('Project worktrees', () => {
     );
     expect(await readFile(join(again.path, 'app.txt'), 'utf-8')).toBe('two\n');
     expect(again.link).toBe('attached');
-    if (taken) expect(again.branch).not.toBe(first.branch);
-    else expect(again.branch).toBe(first.branch);
+    expect(again.branch === first.branch).toBe(!taken);
   });
 
-  needs('scripts')('W-10 a restart during setup leaves no half-made worktree', async ({ kap, model }) => {
+  test.skipIf(missing('scripts'))('W-10 a restart during setup leaves no half-made worktree', async ({ kap, model }) => {
     const project = await setUp(kap, model);
     const started = join(kap.home.root, 'setup-started');
     await project.approve('setup', `touch '${started}'\nsleep 60\n`);
@@ -492,7 +491,7 @@ describe('Project worktrees', () => {
     expect(gitOutput(project.root, 'worktree', 'list', '--porcelain').match(/^worktree /gm)).toHaveLength(1);
   });
 
-  needs('create')('W-11 a worktree folder deleted by hand is reported and made again', async ({ kap, model }) => {
+  test.skipIf(missing('create'))('W-11 a worktree folder deleted by hand is reported and made again', async ({ kap, model }) => {
     const project = await setUp(kap, model);
     const thread = await project.run(
       'Vanished',
@@ -518,14 +517,16 @@ describe('Project worktrees', () => {
     expect(await readFile(join(again.path, 'app.txt'), 'utf-8')).toBe('two\n');
   });
 
-  needs('create')('W-12 moving the coordinator leaves threads in their worktrees', async ({ kap, model }) => {
+  test.skipIf(missing('create'))('W-12 moving the coordinator leaves threads in their worktrees', async ({ kap, model }) => {
     const project = await setUp(kap, model);
     const thread = await project.run('Unmoved', { worktree: true }, say('Done.'));
     const { path } = workspaceOf(thread);
     const target = join(kap.home.root, 'moved-workspace');
     await mkdir(target);
 
-    await kap.rest.post(`/api/v1/sessions/${project.sessionId}/profile`, { metadata: { cwd: target } });
+    await kap.server.core.accessor
+      .get(ISessionManager)
+      .move({ sessionId: project.sessionId, workDir: target });
     const after = await project.message(
       thread.id,
       'Write.',
@@ -538,7 +539,7 @@ describe('Project worktrees', () => {
     expect(existsSync(join(target, 'after-move.txt'))).toBe(false);
   });
 
-  needs('create')('W-13 a deleted project leaves worktrees that the global page can remove', async ({ kap, model }) => {
+  test.skipIf(missing('create'))('W-13 a deleted project leaves worktrees that the global page can remove', async ({ kap, model }) => {
     const project = await setUp(kap, model);
     const thread = await project.run(
       'Leftover',
@@ -558,7 +559,7 @@ describe('Project worktrees', () => {
     expect(branches(project.root)).toContain(branch);
   });
 
-  needs('create')('W-14 status and diff follow the thread', async ({ kap, model }) => {
+  test.skipIf(missing('create'))('W-14 status and diff follow the thread', async ({ kap, model }) => {
     const project = await setUp(kap, model);
     const thread = await project.run(
       'Changer',
@@ -581,7 +582,7 @@ describe('Project worktrees', () => {
     await expect(gitStatus(kap, project.sessionId, { root: path })).rejects.toMatchObject({ code: PATH_ESCAPES });
   });
 
-  needs('scripts')('W-15 only the approved setup script runs', async ({ kap, model }) => {
+  test.skipIf(missing('scripts'))('W-15 only the approved setup script runs', async ({ kap, model }) => {
     const project = await setUp(kap, model);
     const stored = join(kap.home.dataDir, 'approvals', 'projects', project.id, 'setup.sh');
     const approved = await project.approve('setup', 'echo approved > setup-marker\n');
@@ -615,7 +616,7 @@ describe('Project worktrees', () => {
     expect((await project.worktreeOf(failed.id))?.setup).toMatchObject({ status: 'failed', exit_code: 3 });
   });
 
-  needs('reuse')('W-16 spares are reused clean, limited in number and in age', async ({ kap, model }) => {
+  test.skipIf(missing('reuse'))('W-16 spares are reused clean, limited in number and in age', async ({ kap, model }) => {
     const project = await setUp(kap, model, { files: { 'app.txt': 'one\n', '.gitignore': 'dist/\n' } });
     const cleaned = join(kap.home.root, 'cleaned');
     await project.approve('cleanup', `echo "$KIMI_WORKTREE_PATH" >> '${cleaned}'\nrm -rf dist\n`);
@@ -658,7 +659,7 @@ describe('Project worktrees', () => {
     expect((await project.worktrees()).items).toEqual([]);
   });
 
-  needs('merge')('W-17 clean work is merged and a conflict or unsaved work leaves the main folder alone', async ({ kap, model }) => {
+  test.skipIf(missing('merge'))('W-17 clean work is merged and a conflict or unsaved work leaves the main folder alone', async ({ kap, model }) => {
     const project = await setUp(kap, model, { files: { 'app.txt': 'one\n', 'other.txt': 'o\n', 'third.txt': 't\n' } });
     const change = (title: string, file: string) =>
       project.run(title, { worktree: true }, call('Bash', { command: `echo ${title} > ${file} && ${COMMIT}` }), say('Done.'));
@@ -702,7 +703,7 @@ describe('Project worktrees', () => {
     expect(await readFile(join(project.root, 'third.txt'), 'utf-8')).toBe('mine\n');
   });
 
-  needs('space')('W-18 low disk frees spares first and then makes threads wait', async ({ kap, model }) => {
+  test.skipIf(missing('space'))('W-18 low disk frees spares first and then makes threads wait', async ({ kap, model }) => {
     const project = await setUp(kap, model);
     const reader = await project.run('Reader', { worktree: true }, say('Done.'));
     const worker = await project.run(

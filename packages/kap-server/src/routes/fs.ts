@@ -35,7 +35,6 @@ import {
   fsGitStatusRequestSchema,
   fsGitStatusBatchRequestSchema,
   fsPullRequestRequestSchema,
-  fsThreadRootSchema,
   fsPullRequestBatchRequestSchema,
   fsGrepRequestSchema,
   fsListManyRequestSchema,
@@ -209,6 +208,8 @@ interface ThreadFs {
   readonly root: string;
   readonly scope: FsScope;
 }
+
+type OpenThread = (agentId: string | undefined) => Promise<ThreadFs | undefined>;
 
 async function threadWorktree(
   core: Scope,
@@ -435,16 +436,10 @@ export function registerFsRoutes(app: FsRouteHost, core: Scope): void {
         if ((fsAction === 'open' || fsAction === 'open-in' || fsAction === 'reveal') && environmentFs.environmentId !== LOCAL_ENVIRONMENT_ID) {
           throw new Error(`filesystem action ${fsAction} is unavailable on environment ${environmentFs.environmentId}`);
         }
-        if (session !== undefined && (fsAction === 'git_status' || fsAction === 'git_status:batch' || fsAction === 'diff')) {
-          const threadRoot = fsThreadRootSchema.safeParse(req.body ?? {});
-          if (!threadRoot.success) {
-            reply.send(buildValidationEnvelope(threadRoot.error.issues, req.id));
-            return;
-          }
-          if (threadRoot.data.agent_id !== undefined) {
-            thread = await acquireThreadFs(core, session, threadRoot.data.agent_id);
-          }
-        }
+        const openThread: OpenThread = async (agentId) => {
+          if (session !== undefined && agentId !== undefined) thread = await acquireThreadFs(core, session, agentId);
+          return thread;
+        };
         switch (fsAction) {
           case 'list':
             await handleList(environmentFs.fs, req, reply);
@@ -471,10 +466,10 @@ export function registerFsRoutes(app: FsRouteHost, core: Scope): void {
             await handleGrep(environmentFs.fs, req, reply);
             return;
           case 'git_status':
-            await handleGitStatus(environmentFs.fs, thread, req, reply);
+            await handleGitStatus(environmentFs.fs, openThread, req, reply);
             return;
           case 'git_status:batch':
-            await handleGitStatusBatch(environmentFs.fs, thread, req, reply);
+            await handleGitStatusBatch(environmentFs.fs, openThread, req, reply);
             return;
           case 'pull_request':
             await handlePullRequest(environmentFs.fs, req, reply);
@@ -483,7 +478,7 @@ export function registerFsRoutes(app: FsRouteHost, core: Scope): void {
             await handlePullRequestBatch(environmentFs.fs, req, reply);
             return;
           case 'diff':
-            await handleDiff(environmentFs.fs, thread, req, reply);
+            await handleDiff(environmentFs.fs, openThread, req, reply);
             return;
           case 'open':
             await handleOpen(environmentFs.fs, req, reply);
@@ -971,7 +966,7 @@ async function handleGrep(fs: IProjectFsService, req: Req, reply: Reply): Promis
 
 async function handleGitStatus(
   fs: IProjectFsService,
-  thread: ThreadFs | undefined,
+  openThread: OpenThread,
   req: Req,
   reply: Reply,
 ): Promise<void> {
@@ -980,13 +975,14 @@ async function handleGitStatus(
     reply.send(buildValidationEnvelope(parsed.error.issues, req.id));
     return;
   }
+  const thread = await openThread(parsed.data.agent_id);
   const data = await (await rootedFs(fs, thread, parsed.data.root)).gitStatus(parsed.data);
   reply.send(okEnvelope(data, req.id));
 }
 
 async function handleGitStatusBatch(
   fs: IProjectFsService,
-  thread: ThreadFs | undefined,
+  openThread: OpenThread,
   req: Req,
   reply: Reply,
 ): Promise<void> {
@@ -995,7 +991,7 @@ async function handleGitStatusBatch(
     reply.send(buildValidationEnvelope(parsed.error.issues, req.id));
     return;
   }
-  const data = await gitStatusBatch(fs, thread, parsed.data);
+  const data = await gitStatusBatch(fs, await openThread(parsed.data.agent_id), parsed.data);
   reply.send(okEnvelope(data, req.id));
 }
 
@@ -1024,7 +1020,7 @@ async function handlePullRequest(fs: IProjectFsService, req: Req, reply: Reply):
 
 async function handleDiff(
   fs: IProjectFsService,
-  thread: ThreadFs | undefined,
+  openThread: OpenThread,
   req: Req,
   reply: Reply,
 ): Promise<void> {
@@ -1033,6 +1029,7 @@ async function handleDiff(
     reply.send(buildValidationEnvelope(parsed.error.issues, req.id));
     return;
   }
+  const thread = await openThread(parsed.data.agent_id);
   const data = await (await rootedFs(fs, thread, parsed.data.root)).diff(parsed.data);
   reply.send(okEnvelope(data, req.id));
 }

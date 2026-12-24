@@ -39,10 +39,6 @@ export const fsGitStatusRequestSchema = z.object({
 });
 export type FsGitStatusRequest = z.infer<typeof fsGitStatusRequestSchema>;
 
-export const fsThreadRootSchema = z.object({
-  agent_id: z.string().min(1).optional(),
-});
-
 export const fsPullRequestRequestSchema = z.object({
   root: z.string().min(1).optional(),
 });
