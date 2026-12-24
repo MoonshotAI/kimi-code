@@ -1,5 +1,5 @@
 
-import type { AppTask, SessionPlan } from '../api/types';
+import type { AppProjectMessageReport, AppTask, SessionPlan } from '../api/types';
 import type { ConversationContinuation, ConversationRequestDebug, ModelContextSource, ModelContextTool } from '../conversation/types';
 import type { SessionEnvironmentKind } from '../lib/sessionWorktree';
 
@@ -197,6 +197,8 @@ export interface ProjectMessageTurnData {
   forwarded?: boolean;
   note?: string;
   pending?: boolean;
+  report?: AppProjectMessageReport;
+  recipients?: string[];
 }
 
 export interface FilePreviewRequest {

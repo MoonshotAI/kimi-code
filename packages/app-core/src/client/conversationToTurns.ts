@@ -1,4 +1,5 @@
 import type { AppMessage, AppMessageContent, AppTurnError, AppTurnRetry, SessionPlan } from '../api/types';
+import { camelKeys } from '../lib/caseKeys';
 import { isModelSupportedImageMime } from '../lib/mediaMime';
 import { normalizeToolName } from '../lib/normalizeToolName';
 import { isNotifyUserTool } from '../lib/notifyUser';
@@ -348,6 +349,8 @@ function projectTurns(
             ...(origin.delivery !== undefined ? { delivery: origin.delivery } : {}),
             ...(origin.forwarded === true ? { forwarded: true } : {}),
             ...(origin.note !== undefined ? { note: origin.note } : {}),
+            ...(origin.report !== undefined ? { report: camelKeys(origin.report) } : {}),
+            ...(origin.recipients !== undefined ? { recipients: [...origin.recipients] } : {}),
           },
         };
         out.push(chat);

@@ -1,4 +1,5 @@
 import type { AppThreadUsage, HostRoutingControls, KimiEventConnection, KimiWebApi } from '@moonshot-ai/app-core/api';
+import { createFakeProjects, type FakeProjects } from './fakeProjects';
 
 const FAKE_HOME = '/home/user';
 
@@ -310,8 +311,26 @@ function emptyDaemon(): KimiWebApi {
   };
 }
 
-export function createFakeKimiWebApi(scripted: Partial<KimiWebApi & HostRoutingControls> = {}): KimiWebApi {
+export interface FakeKimiWebApiOptions {
+  projects?: true | FakeProjects;
+}
+
+export function createFakeKimiWebApi(
+  scripted: Partial<KimiWebApi & HostRoutingControls> = {},
+  options: FakeKimiWebApiOptions = {},
+): KimiWebApi {
   const daemon = emptyDaemon();
+  if (options.projects !== undefined) {
+    const backend = options.projects === true ? createFakeProjects() : options.projects;
+    Object.assign(daemon, backend.api);
+    daemon.connectEvents = (handlers) => {
+      const stop = backend.onEvent((event) => {
+        const sessionId = 'sessionId' in event && typeof event.sessionId === 'string' ? event.sessionId : '';
+        handlers.onEvent(event, { sessionId });
+      });
+      return { ...idleEventConnection(), close: stop };
+    };
+  }
   if (scripted.listSessionThreads !== undefined && scripted.listSessionThreadsSnapshot === undefined) {
     const listThreads = scripted.listSessionThreads;
     daemon.listSessionThreadsSnapshot = async (sessionId, options) => ({

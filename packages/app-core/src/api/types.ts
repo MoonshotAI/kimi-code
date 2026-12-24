@@ -2332,7 +2332,7 @@ export interface KimiWebApi {
   downloadProjectFile(
     projectId: string,
     fileId: string,
-    opts?: MediaBlobOptions & { maxBytes?: number },
+    opts?: MediaBlobOptions & { maxBytes?: number; path?: string; head?: number },
   ): Promise<Blob>;
   createProjectSession(projectId: string, input?: CreateProjectSessionInput): Promise<ProjectSessionActionResult>;
   attachProjectSession(projectId: string, input: AttachProjectSessionInput): Promise<ProjectSessionActionResult>;
@@ -3168,6 +3168,7 @@ export interface AppProjectWorktree {
     outputTail?: string;
     at: string;
   };
+  cleanup?: { status: 'ok' | 'failed'; exitCode?: number; outputTail?: string; at: string };
   includedFiles?: { path: string; sha256: string }[];
   sizeBytes?: number;
   loss?: AppWorktreeLossCheck;
@@ -3192,6 +3193,7 @@ export interface AppProjectRepoInfo {
 export interface AppProjectWorktreeInventory {
   repo: AppProjectRepoInfo;
   settings: AppProjectWorktreeSettings;
+  defaultDir?: string;
   items: AppProjectWorktree[];
   freeBytes?: number;
   lowDisk: boolean;
@@ -3225,6 +3227,8 @@ export interface AppProjectMergePreview {
     filesChanged: number;
     ready: boolean;
     blockedBy?: 'working' | 'uncommitted' | 'conflict' | 'main_dirty';
+    conflictFiles?: string[];
+    log?: { sha: string; subject: string }[];
   }[];
 }
 
@@ -3254,5 +3258,6 @@ export interface AppProjectScriptState {
   approvedContent?: string;
   status: 'none' | 'approved' | 'needs_review';
   path: string;
+  changedAt?: string;
   changedBy?: { threadId: string; title: string };
 }
