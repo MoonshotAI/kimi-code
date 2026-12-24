@@ -112,7 +112,7 @@ const shown = () => session.allEvents.filter(({ event }) => event === 'hook.resu
 
 async function sendIntoReply(how: string, text: string): Promise<void> {
   if (how === 'a waiting message') await loop().steer([(await session.rpc.prompt(input(text)))!.id]);
-  else expect(await session.rpc.steer(input(text))).toMatchObject({ steered: true });
+  else await session.rpc.steer(input(text));
 }
 
 it.each(['a new message', 'a waiting message'])('%s sent into a reply is refused by the prompt script before the model sees it, and the reply goes on', async (how) => {
@@ -200,6 +200,7 @@ it('a message taken back while the script is still checking it is never sent', a
   await model().hold('reply').reached();
   waiting.set(1, deferred());
   const steered = await session.rpc.steer(input('Never mind this.'));
+  expect(steered).toMatchObject({ steered: true });
   await vi.waitFor(() => { expect(scripts.started).toBe(2); }, WAIT);
   loop().cancel({ promptId: steered.prompt_id });
   waiting.get(1)!.resolve();
