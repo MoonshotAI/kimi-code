@@ -13,50 +13,27 @@ export type ComposerEmits = {
   login: [];
   configureModel: [];
 };
-
-let composerMenuSequence = 0;
 </script>
 
 <script setup lang="ts">
-import { useComposerNativeMenuHost } from './nativeMenus';
-import { applyModelMenuDraft } from './modelMenuDraft';
-import { modelRetirement, modelRetirementNotice } from './modelMenuShared';
 import BrowserReferenceDetails from './BrowserReferenceDetails.vue';
-import { resolveContextUsageParts } from './ContextComposition.vue';
-import ContextSummaryBody, { resolveCompactPhase } from './ContextSummaryBody.vue';
 import { useBrowserReferenceDetails } from './browserReferenceDetails';
 import { useComposerBrowserReferenceHost, restoreBrowserCaptureBookmark, browserMentionReference, browserReferenceAnchor, type BrowserCaptureResource } from './browserReferences';
 import type { BrowserCapture, BrowserReference } from '../../core/browserReference';
 import { newAttId, type AttachmentEntry } from '../../editor/features/attachment';
 import { composerSnapshotDocument, docToText, type ComposerDocumentSnapshot } from '../../editor/model';
-import type { NativeMenuItem } from '../../core/nativeMenu';
-import { measureNaturalWidth, prepareWithSegments } from '@chenglou/pretext';
 import { v4 as randomUUID } from 'uuid';
-import { computed, h, nextTick, onMounted, onUnmounted, ref, shallowRef, useId, watch, watchEffect } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, useId, watch, watchEffect } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
-import { MANAGED_KIMI_CODE_PROVIDER_ID, type AppModel, type ReadRequestOptions, type SessionContextSummary, type ThinkingLevel } from '../../core/api';
-import type { ModelSelectMenuAction, ModelSelectMenuPayload } from '../../core/modelSelectMenu';
-import { analyzeLeadingSlashCommand, basename, buildSlashItems, formatShortcutText, formatTokens, providerDisplayName, type SlashCommand } from '../../core/lib';
+import { analyzeLeadingSlashCommand, basename, buildSlashItems, formatShortcutText, type SlashCommand } from '../../core/lib';
 import { placeholderText } from '../../core/lib';
-import { useAppearance, useContextInspector } from '../../core/composables';
-import type { IconName } from '../../ui/icons/icons';
-import type { PermissionMode } from '../../core/client/types';
-import {
-  commitLevel,
-  effectiveThinkingLevel,
-  effortLabel,
-  isThinkingOn,
-  levelDeclaredBy,
-  resolveEffortDescription,
-  thinkingLevelForModelSwitch,
-} from '../../core/lib';
-import { openAgentSettings, openHostSettings, useInlineSlashTrigger, useInputHistory, useIsMobile, useRunningSendMode, useSlashMenu, useWorkspaceFiles, useWorkspaceViews, useSessionMentionSearch, useConversationStatus, useModelProvider, useModelSwitching, useActiveSkills, usePromptPipeline, usePromptPrediction, useChatGate, useQueuedPrompts, useCompactionStatus, useMainTranscript, useConversationViews, useSessionActivity, useActiveSession, useSessionModes, useSessionPermission } from '../../client/composables';
+import { openAgentSettings, openHostSettings, useInlineSlashTrigger, useInputHistory, useIsMobile, useRunningSendMode, useSlashMenu, useWorkspaceFiles, useWorkspaceViews, useSessionMentionSearch, useConversationStatus, useActiveSkills, usePromptPipeline, usePromptPrediction, useQueuedPrompts, useConversationViews, useSessionActivity, useActiveSession, useSessionModes } from '../../client/composables';
 import { useMentionMenu, type MentionEntry } from '../../client/composables';
 import { useUiPlugins } from '../../client/plugins';
 import { useComposerDraft } from '../../client/composables';
 import { useAttachmentPreview, useAttachmentUpload, useComposerAttachments, useComposerSubmit, useSubmitDecision } from '../../client/composables';
-import { effortSwitchStore, hostsStore, sessionsStore, modelsStore, configStore, warningsStore, modeStore } from '../../client/stores';
+import { hostsStore, configStore, warningsStore } from '../../client/stores';
 import {
   createComposerEditor,
   discardStashedEditorState,
@@ -69,22 +46,15 @@ import { mayStartWithSlashCommand, submitNormalizedText } from '../../editor/mod
 import {
   attachmentKind,
   composerAttachmentStore,
-  orderedModelProviders,
-  providerModelsForMenu,
-  recentModelsForMenu,
   commandNeedsProjectTrust,
   planFolderAttachment,
 } from '../../client/lib';
-import { getClientApi, sessionObservationOptions, toast } from '../../client/client';
+import { toast } from '../../client/client';
 import { composerSessionScope } from '../../core/lib';
 import {
-  ContextRing,
   Icon,
   IconButton,
   Input,
-  Kbd,
-  Menu,
-  MenuItem,
   Spinner,
   Tooltip,
   trackMenuSurface,
@@ -93,12 +63,10 @@ import { resolveComposerBinding } from '../../client/contracts';
 import BottomSheet from '../dialogs/BottomSheet.vue';
 import MediaLightbox from '../chat/MediaLightbox.vue';
 import ComposerMediaRail from './ComposerMediaRail.vue';
-import ComposerScreenshotShortcut from './ComposerScreenshotShortcut.vue';
 import MentionMenu from './MentionMenu.vue';
 import SlashMenu from './SlashMenu.vue';
-import ModelSelectMenu from './ModelSelectMenu.vue';
-import ModelSelectSheet from './ModelSelectSheet.vue';
-import { clampModelMenuMaxHeight } from './modelMenuLayout';
+import ComposerAddMenu, { type AddMenuItemId } from './ComposerAddMenu.vue';
+import ComposerToolbar from './ComposerToolbar.vue';
 
 const props = defineProps<{
   variant?: 'full' | 'side-chat';
@@ -125,12 +93,10 @@ const isSideChat = computed(() => props.variant === 'side-chat');
 const composerStatusNote = computed(() => props.sessionSubmitBlockedReason ?? props.statusNote);
 
 const { t, locale } = useI18n();
-const providerCatalog = modelsStore();
-const { turns } = useMainTranscript();
 const { goal, activationBadges } = useConversationViews();
 const { activity, inFlight, working, isStartingFirstPrompt: starting } = useSessionActivity();
 const { activeSessionEnvironment, activeSessionId: sessionId } = useActiveSession();
-const { uploadImage, cancelScheduledCompaction } = usePromptPipeline();
+const { uploadImage } = usePromptPipeline();
 const {
   promptPrediction,
   promptPredictionHasTurn,
@@ -139,17 +105,11 @@ const {
   handlePromptPredictionInput,
   handlePromptPredictionSubmit,
 } = usePromptPrediction();
-const { chatGateVerdict: gateVerdict } = useChatGate();
 const { queued } = useQueuedPrompts();
-const { compaction, pendingCompaction } = useCompactionStatus();
-const { thinking } = storeToRefs(modeStore());
 const { planMode, planArmed, swarmMode, towerMode, goalMode, togglePlanMode, toggleSwarmMode, toggleTowerMode, toggleGoalMode } = useSessionModes();
-const { setPermission } = useSessionPermission();
-const { models, recentModelIds: recentIds, refreshAllProviders } = useModelProvider();
-const { selectModel, saveModelSelection, setSessionModel, setThinking } = useModelSwitching();
 const { skills, skillsLoaded } = useActiveSkills();
 const { status } = useConversationStatus();
-const { config, experimentalFlags } = storeToRefs(configStore());
+const { experimentalFlags } = storeToRefs(configStore());
 const { pushWarning } = warningsStore();
 const {
   sessionMentionsAvailable,
@@ -168,8 +128,6 @@ const stopButtonVisible = computed(() =>
     : working.value || activeSessionEnvironment.value === 'settingUp',
 );
 const sending = computed(() => !isSideChat.value && inFlight.value);
-const compacting = computed(() => compaction.value?.status === 'running');
-const compactPhase = computed(() => resolveCompactPhase(compaction.value, pendingCompaction.value));
 const { searchFiles } = useWorkspaceFiles();
 
 const isMobile = useIsMobile();
@@ -420,7 +378,6 @@ async function showBrowserReference(id: string, anchor?: HTMLElement): Promise<v
   if (result.locate && browserReferenceHost !== null && !(await browserReferenceHost.locate(capture))) pushWarning({ severity: 'warning', title: t('browserReference.stale') });
 }
 
-
 async function acceptBrowserCapture(resource: BrowserCaptureResource, comment: string, bookmark: string, signal: AbortSignal, includeScreenshot = true): Promise<boolean> {
   const ed = editor;
   if (ed === null || signal.aborted) return false;
@@ -636,6 +593,7 @@ watch(text, () => {
 });
 watch(locale, () => {
   editor?.refreshAttachmentLabels();
+  if (slashOpen.value) updateSlashMenu();
 });
 
 const history = useInputHistory({
@@ -890,10 +848,6 @@ function onSlashSheetClose(): void {
 function onMentionSheetClose(): void {
   closeMentionMenu();
 }
-function onAddSheetClose(): void {
-  closeAddMenu();
-}
-
 const slashMenuRef = ref<InstanceType<typeof SlashMenu> | null>(null);
 const mentionMenuRef = ref<InstanceType<typeof MentionMenu> | null>(null);
 const slashMenuEl = computed(() => slashMenuRef.value?.el ?? null);
@@ -953,7 +907,7 @@ function handleInput(): void {
     updateSlashMenu();
     updateMentionMenu();
   }
-  if (slashOpen.value || mentionOpen.value || addMenuOpen.value) closeAddMenu();
+  if (slashOpen.value || mentionOpen.value || toolbar.value?.addMenuOpen === true) closeAddMenu();
 }
 
 function insertFolderPaths(paths: string[]): void {
@@ -1209,24 +1163,8 @@ function handleKeydown(e: KeyboardEvent): boolean {
   }
 
   if (e.key === 'Escape') {
-    if (addMenuOpen.value) {
+    if (toolbar.value?.closeTopMenu() === true) {
       e.preventDefault();
-      closeAddMenu();
-      return true;
-    }
-    if (dropdownOpen.value) {
-      e.preventDefault();
-      closeDropdown();
-      return true;
-    }
-    if (permDropdownOpen.value) {
-      e.preventDefault();
-      closePermDropdown();
-      return true;
-    }
-    if (ctxCardOpen.value) {
-      e.preventDefault();
-      closeCtxCard();
       return true;
     }
   }
@@ -1400,107 +1338,47 @@ function insertNewlineAtCaret(): void {
   editor.insertNewlineAtCaret();
 }
 
-const sendLabel = computed(() => t('composer.send'));
 const hasUpload = computed(() => !!uploadImage);
 
-const dropdownOpen = ref(false);
-const permDropdownOpen = ref(false);
-const ctxCardOpen = ref(false);
-const ctxCardPinned = ref(false);
-let ctxHoverCloseTimer: ReturnType<typeof setTimeout> | null = null;
-const addMenuOpen = ref(false);
-type MenuHandle = InstanceType<typeof Menu>;
-const toolbarRef = ref<HTMLElement | null>(null);
-const addMenuRef = ref<HTMLElement | null>(null);
-const addSheetRef = ref<HTMLElement | null>(null);
-const permPillRef = ref<HTMLElement | null>(null);
-const ctxBtnRef = ref<HTMLElement | null>(null);
-const ctxCardRef = ref<MenuHandle | null>(null);
-const modelPillRef = ref<HTMLElement | null>(null);
+const toolbar = ref<InstanceType<typeof ComposerToolbar> | null>(null);
+const addMenu = ref<InstanceType<typeof ComposerAddMenu> | null>(null);
 
-const { contextInspectorEnabled } = useContextInspector();
-const ctxSnapshot = shallowRef<SessionContextSummary | null>(null);
-const ctxLoading = ref(false);
-const ctxError = ref('');
-const ctxCardLeft = ref('');
-const ctxCardMaxWidth = ref('');
-const ctxCardMaxHeight = ref('');
-const ctxCardDropDown = ref(false);
-const ctxCardStyle = computed<Record<string, string>>(() => {
-  const style: Record<string, string> = {};
-  if (ctxCardLeft.value) {
-    style.left = ctxCardLeft.value;
-    style.right = 'auto';
-  }
-  if (ctxCardMaxWidth.value) style.maxWidth = ctxCardMaxWidth.value;
-  if (ctxCardMaxHeight.value) style.maxHeight = ctxCardMaxHeight.value;
-  return style;
-});
-let ctxFetchToken = 0;
+const addMenuProps = computed(() => ({
+  open: toolbar.value?.addMenuOpen === true,
+  hasUpload: hasUpload.value,
+  canCaptureScreenshot: props.onCaptureScreenshot !== undefined,
+  canConfigureShortcut: props.onConfigureScreenshotShortcut !== undefined,
+  shortcutKeys: props.screenshotShortcutKeys,
+  shortcutUnavailable: props.screenshotShortcutUnavailable,
+  shortcutFailureReason: props.screenshotShortcutFailureReason,
+}));
 
-trackMenuSurface(addMenuOpen, addMenuRef);
-
-function menuElement(menu: MenuHandle | null): HTMLElement | null {
-  return menu?.el ?? null;
+function closeAddMenu(): void {
+  toolbar.value?.closeAddMenu();
 }
 
-const addScrollRef = ref<HTMLElement | null>(null);
-const addThumb = ref<{ top: number; height: number } | null>(null);
-let addScrollObserver: ResizeObserver | null = null;
-
-function updateAddScrollState(): void {
-  const el = addScrollRef.value;
-  if (!el) return;
-  const { scrollTop, scrollHeight, clientHeight } = el;
-  if (scrollHeight <= clientHeight + 1) {
-    addThumb.value = null;
-    return;
-  }
-  const menuStyle = getComputedStyle(el);
-  const inset =
-    parseFloat(menuStyle.getPropertyValue('--menu-scrollbar-track-inset')) || 0;
-  const minThumb =
-    parseFloat(menuStyle.getPropertyValue('--menu-scrollbar-thumb-min')) || 24;
-  const track = clientHeight - inset * 2;
-  const height = Math.max(minThumb, (clientHeight / scrollHeight) * track);
-  const maxScroll = scrollHeight - clientHeight;
-  const top = el.offsetTop + inset + (scrollTop / maxScroll) * (track - height);
-  addThumb.value = { top, height };
+function dismissAddMenu(): void {
+  closeAddMenu();
+  focus();
 }
 
-function onAddMenuScroll(): void {
-  updateAddScrollState();
+function closeTokenMenus(): void {
+  closeSlashMenu();
+  closeMentionMenu();
 }
 
-watch(addMenuOpen, async (open) => {
-  addScrollObserver?.disconnect();
-  addScrollObserver = null;
-  addThumb.value = null;
-  if (!open) return;
-  await nextTick();
-  updateAddScrollState();
-  if (typeof ResizeObserver === 'function' && addScrollRef.value) {
-    addScrollObserver = new ResizeObserver(updateAddScrollState);
-    addScrollObserver.observe(addScrollRef.value);
-  }
-});
-onUnmounted(() => {
-  addScrollObserver?.disconnect();
-  addScrollObserver = null;
-});
-const modelMenuRight = ref('');
-const modelMenuStyle = computed<Record<string, string>>(() => {
-  const style: Record<string, string> = {};
-  if (modelMenuRight.value) style.right = modelMenuRight.value;
-  return style;
-});
+function onContextUsageOpened(): void {
+  slashOpen.value = false;
+  closeMentionMenu();
+}
+
+function compactContext(): void {
+  emit('command', { cmd: '/compact', attachments: [], preserveDraft: true });
+}
 
 const anyPopupOpen = computed(
   () =>
-    dropdownOpen.value ||
-    permDropdownOpen.value ||
-    ctxCardOpen.value ||
-    addMenuOpen.value ||
+    toolbar.value?.anyMenuOpen === true ||
     slashOpen.value ||
     mentionOpen.value,
 );
@@ -1508,10 +1386,7 @@ const anyPopupOpen = computed(
 function closeOverlays(): void {
   closeSlashMenu();
   closeMentionMenu();
-  closeAddMenu();
-  closeDropdown();
-  closePermDropdown();
-  closeCtxCard();
+  toolbar.value?.closeMenus();
   closeMediaAttachment();
   browserDetails.close();
 }
@@ -1530,227 +1405,7 @@ function fillDraft(value: string, mode: 'replace' | 'append' = 'replace'): void 
   loadForEdit(next);
 }
 
-defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScreenshotAnnotation, insertPathMention, addFiles, loadAttachmentsForEdit, restoreDraftEntries, focus, openModelMenu: (targetSid?: string) => { if (!dropdownOpen.value) toggleDropdown(targetSid); }, closeOverlays, anyPopupOpen, isEmpty, clearAfterDispatch });
-
-function hasAnyToolbarMenuOpen(): boolean {
-  return dropdownOpen.value || permDropdownOpen.value || ctxCardOpen.value || addMenuOpen.value;
-}
-
-function toggleDropdown(targetSid?: string): void {
-  const opening = !dropdownOpen.value;
-  if (opening) void refreshAllProviders();
-  if (nativeModelMenu?.available && !isMobile.value && modelPillRef.value !== null) {
-    closePermDropdown();
-    closeCtxCard();
-    closeAddMenu();
-    if (opening) prepareModelMenu(targetSid);
-    nativeModelMenu.toggle(modelPillRef.value, { initialFocus: 'first-item' });
-    return;
-  }
-  if (opening) prepareModelMenu(targetSid);
-  dropdownOpen.value = opening;
-  if (opening) {
-    if (!isMobile.value) {
-      updateModelMenuPosition();
-      document.addEventListener('click', onDocClick, true);
-    }
-    permDropdownOpen.value = false;
-    closeCtxCard();
-    addMenuOpen.value = false;
-  } else if (!hasAnyToolbarMenuOpen()) {
-    document.removeEventListener('click', onDocClick, true);
-  }
-}
-
-function closeDropdown(): void {
-  nativeModelMenu?.close();
-  dropdownOpen.value = false;
-  if (!hasAnyToolbarMenuOpen()) {
-    document.removeEventListener('click', onDocClick, true);
-  }
-}
-
-function togglePermDropdown(): void {
-  if (nativePermissionMenu?.available && !isMobile.value && permPillRef.value !== null) {
-    closeDropdown();
-    closeCtxCard();
-    closeAddMenu();
-    nativePermissionMenu.toggle(permPillRef.value, { initialFocus: 'first-item' });
-    return;
-  }
-  permDropdownOpen.value = !permDropdownOpen.value;
-  if (permDropdownOpen.value) {
-    updatePermissionMenuPosition();
-    dropdownOpen.value = false;
-    closeCtxCard();
-    addMenuOpen.value = false;
-    document.addEventListener('click', onDocClick, true);
-  } else if (!hasAnyToolbarMenuOpen()) {
-    document.removeEventListener('click', onDocClick, true);
-  }
-}
-
-function closePermDropdown(): void {
-  nativePermissionMenu?.close();
-  permDropdownOpen.value = false;
-  if (!hasAnyToolbarMenuOpen()) {
-    document.removeEventListener('click', onDocClick, true);
-  }
-}
-
-function clearCtxHoverCloseTimer(): void {
-  if (ctxHoverCloseTimer !== null) {
-    clearTimeout(ctxHoverCloseTimer);
-    ctxHoverCloseTimer = null;
-  }
-}
-
-function openCtxCard(pinned: boolean): void {
-  clearCtxHoverCloseTimer();
-  ctxCardPinned.value = pinned;
-  if (!ctxCardOpen.value) {
-    ctxCardOpen.value = true;
-    closeDropdown();
-    closePermDropdown();
-    addMenuOpen.value = false;
-    slashOpen.value = false;
-    closeMentionMenu();
-    document.addEventListener('click', onDocClick, true);
-  }
-}
-
-function toggleCtxCard(): void {
-  if (ctxCardOpen.value && ctxCardPinned.value) {
-    closeCtxCard();
-    return;
-  }
-  openCtxCard(true);
-}
-
-function ContextSummaryContent() {
-  return h(ContextSummaryBody, {
-    snapshot: ctxSnapshot.value,
-    ctxUsed: status.value?.ctxUsed,
-    ctxMax: status.value?.ctxMax,
-    loopControl: config.value?.loopControl,
-    loading: ctxLoading.value,
-    error: ctxError.value,
-    canCompact: canCompactContext.value,
-    compactPhase: compactPhase.value,
-    showDivider: true,
-    onCompact: handleCompactFromCard,
-    onCancelCompact: handleCancelScheduledCompact,
-  });
-}
-
-function closeCtxCard(): void {
-  clearCtxHoverCloseTimer();
-  ctxCardPinned.value = false;
-  ctxCardOpen.value = false;
-  if (!hasAnyToolbarMenuOpen()) {
-    document.removeEventListener('click', onDocClick, true);
-  }
-}
-
-function onCtxTriggerPointerEnter(event: PointerEvent): void {
-  if (event.pointerType !== 'mouse') return;
-  clearCtxHoverCloseTimer();
-  if (dropdownOpen.value || permDropdownOpen.value || addMenuOpen.value) return;
-  if (!ctxCardOpen.value) openCtxCard(false);
-}
-
-function onCtxCardPointerEnter(event: PointerEvent): void {
-  if (event.pointerType !== 'mouse') return;
-  clearCtxHoverCloseTimer();
-}
-
-function onCtxSurfacePointerLeave(event: PointerEvent): void {
-  if (event.pointerType !== 'mouse' || !ctxCardOpen.value || ctxCardPinned.value) return;
-  clearCtxHoverCloseTimer();
-  ctxHoverCloseTimer = setTimeout(() => {
-    ctxHoverCloseTimer = null;
-    if (!ctxCardPinned.value) closeCtxCard();
-  }, 150);
-}
-
-function toggleAddMenu(): void {
-  addMenuOpen.value = !addMenuOpen.value;
-  if (addMenuOpen.value) {
-    closeDropdown();
-    closePermDropdown();
-    closeCtxCard();
-    closeSlashMenu();
-    closeMentionMenu();
-    document.addEventListener('click', onDocClick, true);
-    void nextTick(() => {
-      const root = isMobile.value ? addSheetRef.value : addMenuRef.value;
-      root?.querySelector<HTMLElement>('.am-row')?.focus();
-    });
-  } else if (!hasAnyToolbarMenuOpen()) {
-    document.removeEventListener('click', onDocClick, true);
-  }
-}
-
-function closeAddMenu(): void {
-  addMenuOpen.value = false;
-  if (!hasAnyToolbarMenuOpen()) {
-    document.removeEventListener('click', onDocClick, true);
-  }
-}
-
-const addItems = computed(() => {
-  const items: { id: string; icon: IconName; nameKey: string; descKey?: string; shortcutKeys?: string[]; action: () => void }[] = [];
-  if (hasUpload.value) {
-    items.push({ id: 'files', icon: 'attachment', nameKey: 'composer.addFiles', descKey: 'composer.addFilesDesc', action: onAddFiles });
-  }
-  if (props.onCaptureScreenshot !== undefined) {
-    items.push({ id: 'screenshot', icon: 'screenshot', nameKey: 'composer.addScreenshot', descKey: 'composer.addScreenshotDesc', shortcutKeys: props.screenshotShortcutKeys, action: onAddScreenshot });
-  }
-  if (isMobile.value) {
-    items.push({ id: 'slash', icon: 'terminal', nameKey: 'composer.addSlash', descKey: 'composer.addSlashDesc', action: onAddSlashMenu });
-    items.push({ id: 'mention', icon: 'at', nameKey: 'composer.addMention', descKey: 'composer.addMentionDesc', action: onAddMentionMenu });
-  }
-  items.push({ id: 'goal', icon: 'target', nameKey: 'status.goalLabel', descKey: 'composer.addGoalDesc', action: onAddGoalMode });
-  items.push({ id: 'plan', icon: 'file-edit', nameKey: 'status.planLabel', descKey: 'composer.addPlanDesc', action: onAddPlanMode });
-  items.push({ id: 'swarm', icon: 'sparkles', nameKey: 'status.swarmLabel', descKey: 'composer.addSwarmDesc', action: onAddSwarmMode });
-  if (towerEnabled.value) {
-    items.push({ id: 'tower', icon: 'tower', nameKey: 'status.towerLabel', descKey: 'composer.addTowerDesc', action: onAddTowerMode });
-  }
-  if (uiPluginsEnabled.value) {
-    items.push({ id: 'plugin-dev', icon: 'plugin', nameKey: 'status.pluginDevLabel', descKey: 'composer.addPluginDevDesc', action: onAddPluginDevMode });
-  }
-  if (isSideChat.value) {
-    return items.filter((item) => item.id === 'files');
-  }
-  return items;
-});
-
-function selectAddItem(item: { id?: string; action: () => void }): void {
-  item.action();
-  if (isMobile.value && item.id === 'files') return;
-  focus();
-}
-
-function onAddMenuKeydown(e: KeyboardEvent): void {
-  if (e.key === 'Escape') {
-    e.preventDefault();
-    closeAddMenu();
-    focus();
-    return;
-  }
-  if (e.key === 'Tab') {
-    closeAddMenu();
-    return;
-  }
-  if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-  e.preventDefault();
-  const root = isMobile.value ? addSheetRef.value : addMenuRef.value;
-  const items = Array.from(root?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
-  if (items.length === 0) return;
-  const index = items.indexOf(document.activeElement as HTMLElement);
-  const next = e.key === 'ArrowDown' ? (index + 1) % items.length : (index - 1 + items.length) % items.length;
-  items[next]?.focus();
-}
+defineExpose({ loadForEdit, fillDraft, rememberInHistory, insertQuote, insertScreenshotAnnotation, insertPathMention, addFiles, loadAttachmentsForEdit, restoreDraftEntries, focus, openModelMenu: (targetSid?: string) => { toolbar.value?.openModelMenu(targetSid); }, closeOverlays, anyPopupOpen, isEmpty, clearAfterDispatch });
 
 function onAddFiles(): void {
   if (isMobile.value && document.activeElement instanceof HTMLElement) {
@@ -1826,160 +1481,28 @@ function onAddPluginDevMode(): void {
   if (!pluginDevOn.value) togglePluginDevMode();
 }
 
-function onDocClick(e: MouseEvent): void {
-  const target = e.target as Node;
-  const insideToolbar = toolbarRef.value?.contains(target) ?? false;
-  const insideAddMenu = addMenuRef.value?.contains(target) ?? false;
-  const insideCtxSheet = target instanceof Element && target.closest('.m-ctx-sheet-body') !== null;
-  if (!insideToolbar && !insideAddMenu && !insideCtxSheet) {
-    closeDropdown();
-    closePermDropdown();
-    closeCtxCard();
-    closeAddMenu();
-  }
+const addActions: Record<AddMenuItemId, () => void> = {
+  files: onAddFiles,
+  screenshot: onAddScreenshot,
+  slash: onAddSlashMenu,
+  mention: onAddMentionMenu,
+  goal: onAddGoalMode,
+  plan: onAddPlanMode,
+  swarm: onAddSwarmMode,
+  tower: onAddTowerMode,
+  'plugin-dev': onAddPluginDevMode,
+};
+
+function pickAddItem(id: AddMenuItemId): void {
+  addActions[id]();
+  if (isMobile.value && id === 'files') return;
+  focus();
 }
-
-onUnmounted(() => {
-  clearCtxHoverCloseTimer();
-  document.removeEventListener('click', onDocClick, true);
-});
-
-const pct = computed(() => {
-  const max = status.value?.ctxMax ?? 0;
-  if (max <= 0) return 0;
-  return Math.min(100, Math.max(0, Math.ceil(((status.value?.ctxUsed ?? 0) / max) * 100)));
-});
-
-const ctxCardUsage = computed(() =>
-  resolveContextUsageParts(
-    ctxSnapshot.value,
-    status.value?.ctxUsed,
-    status.value?.ctxMax,
-    config.value?.loopControl,
-    {
-      used: (n) => t('inspector.usedAmount', { n }),
-      usedShare: (pct) => t('inspector.usedShare', { pct }),
-      total: (n) => t('inspector.totalAmount', { n }),
-    },
-  ),
-);
-
-const ctxTooltip = computed(() => {
-  const usedRaw = status.value?.ctxUsed ?? 0;
-  const maxRaw = status.value?.ctxMax ?? 0;
-  const used = formatTokens(usedRaw);
-  const max = formatTokens(maxRaw);
-  const base = contextInspectorEnabled.value && maxRaw > 0
-    ? t('inspector.ringTooltipWithMax', { used, remaining: formatTokens(Math.max(0, maxRaw - usedRaw)), max, pct: pct.value })
-    : t('status.ctxTooltip', { used, max, pct: pct.value });
-  if (compactPhase.value === 'queued') return `${t('inspector.compactQueued')} · ${base}`;
-  if (compactPhase.value === 'compacting') return `${t('inspector.compactingContext')} · ${base}`;
-  return base;
-});
-
-async function refreshCtxSnapshot(options?: ReadRequestOptions): Promise<void> {
-  const sid = sessionId.value;
-  if (!ctxCardOpen.value || !sid) {
-    ctxLoading.value = false;
-    return;
-  }
-  if (ctxSnapshot.value && ctxSnapshot.value.session_id !== sid) {
-    ctxSnapshot.value = null;
-  }
-  const token = ++ctxFetchToken;
-  ctxLoading.value = true;
-  ctxError.value = '';
-  try {
-    const next = await getClientApi().getSessionContextSummary(sid, undefined, options);
-    if (token !== ctxFetchToken || !ctxCardOpen.value || sessionId.value !== sid) return;
-    ctxSnapshot.value = next;
-  } catch (err) {
-    if (token !== ctxFetchToken || !ctxCardOpen.value || sessionId.value !== sid) return;
-    if (err instanceof Error && err.name === 'AbortError') return;
-    ctxError.value = err instanceof Error ? err.message : String(err);
-  } finally {
-    if (token === ctxFetchToken) ctxLoading.value = false;
-  }
-}
-
-watch(sessionId, () => {
-  ctxSnapshot.value = null;
-  ctxError.value = '';
-  ctxLoading.value = false;
-  closeCtxCard();
-});
-
-const canCompactContext = computed(() => {
-  if (!ctxCardOpen.value || !sessionId.value) return false;
-  if (running.value || turns.value === undefined) return true;
-  return turns.value.length > 0;
-});
-
-watch(
-  [ctxCardOpen, sessionId, () => status.value?.ctxUsed, () => running.value, compacting],
-  ([open, sid, used, isRunning, isCompacting], [wasOpen, prevSid, prevUsed, wasRunning, wasCompacting]) => {
-    if (!open) {
-      ctxLoading.value = false;
-      return;
-    }
-    if (
-      wasOpen &&
-      sid === prevSid &&
-      used === prevUsed &&
-      isRunning === wasRunning &&
-      isCompacting &&
-      !wasCompacting
-    ) {
-      return;
-    }
-    void refreshCtxSnapshot(wasOpen ? sessionObservationOptions(sid ?? undefined) : undefined).then(() => {
-      if (ctxCardOpen.value) void nextTick(clampCtxCardToViewport);
-    });
-  },
-);
-
-function handleCompactFromCard(): void {
-  closeCtxCard();
-  emit('command', { cmd: '/compact', attachments: [], preserveDraft: true });
-}
-
-function handleCancelScheduledCompact(): void {
-  closeCtxCard();
-  void cancelScheduledCompaction();
-}
-
-function onCtxCardKeydown(event: KeyboardEvent): void {
-  if (event.key !== 'Escape' || !ctxCardOpen.value) return;
-  event.preventDefault();
-  closeCtxCard();
-  ctxBtnRef.value?.focus();
-}
-
-const currentModel = computed(() =>
-  models.value?.find((m) => m.id === status.value?.modelId),
-);
-const thinkingLevel = computed(() => effectiveThinkingLevel(currentModel.value, thinking.value));
-
-function formatThinkingSuffix(model: AppModel | undefined, level: ThinkingLevel): string {
-  if (!isThinkingOn(level)) return '';
-  const hasEfforts = (model?.supportEfforts?.length ?? 0) > 0;
-  if (hasEfforts && level !== 'on') return t('composer.thinkingSuffixEffort', { level: effortLabel(level) });
-  return t('composer.thinkingSuffix');
-}
-
-const thinkingSuffix = computed(() => formatThinkingSuffix(currentModel.value, thinkingLevel.value));
 
 const planOn = computed(() => planArmed.value === true || planMode.value === true);
 const swarmOn = computed(() => swarmMode.value === true);
 const towerOn = computed(() => towerMode.value === true);
 const pluginDevOn = computed(() => pluginDevMode.value === true);
-const hasModeChips = computed(
-  () =>
-    !isSideChat.value &&
-    (swarmOn.value ||
-      (towerOn.value && towerEnabled.value) ||
-      (pluginDevOn.value && uiPluginsEnabled.value)),
-);
 const goalStatus = computed(() => goal.value?.status ?? activationBadges.value?.goal?.status ?? null);
 const goalActive = computed(() => goalStatus.value !== null && goalStatus.value !== 'complete');
 
@@ -1991,236 +1514,6 @@ function clearWorkMode(): void {
   else if (workMode.value === 'plan') togglePlanMode();
 }
 
-const PERM_MODES: { mode: PermissionMode; icon: IconName; color: string; labelKey: string; descKey: string }[] = [
-  { mode: 'manual', icon: 'hand', color: 'var(--color-text)', labelKey: 'status.permissionManual', descKey: 'status.permissionManualDesc' },
-  { mode: 'yolo', icon: 'shield-question', color: 'var(--color-warning)', labelKey: 'status.permissionYolo', descKey: 'status.permissionYoloDesc' },
-  { mode: 'auto', icon: 'full-access', color: 'var(--color-danger)', labelKey: 'status.permissionAuto', descKey: 'status.permissionAutoDesc' },
-];
-
-const menuMeasureRef = ref<HTMLElement | null>(null);
-const permissionDescriptionWidth = ref('');
-const permissionMenuLeft = ref('');
-const permissionMenuMaxWidth = ref('');
-const permissionMenuMaxHeight = ref('');
-const permMenuDropDown = ref(false);
-function menuDescStyle(width: string): Record<string, string> {
-  const style: Record<string, string> = {};
-  if (width) style['--composer-menu-desc-width'] = width;
-  return style;
-}
-const permissionMenuStyle = computed<Record<string, string>>(() => ({
-  ...menuDescStyle(permissionDescriptionWidth.value),
-  ...(permissionMenuLeft.value ? { left: permissionMenuLeft.value } : {}),
-  ...(permissionMenuMaxWidth.value ? { maxWidth: permissionMenuMaxWidth.value } : {}),
-  ...(permissionMenuMaxHeight.value ? { maxHeight: permissionMenuMaxHeight.value } : {}),
-}));
-
-function updatePermissionMenuPosition(): void {
-  const anchor = permPillRef.value;
-  const toolbar = toolbarRef.value;
-  if (!anchor || !toolbar) {
-    permissionMenuLeft.value = '';
-    return;
-  }
-  permissionMenuLeft.value = `${Math.max(0, Math.round(anchor.getBoundingClientRect().left - toolbar.getBoundingClientRect().left))}px`;
-}
-
-function updateModelMenuPosition(): void {
-  const anchor = modelPillRef.value;
-  const toolbar = toolbarRef.value;
-  if (!anchor || !toolbar) {
-    modelMenuRight.value = '';
-    return;
-  }
-  const anchorRect = anchor.getBoundingClientRect();
-  modelMenuRight.value = `${Math.max(0, Math.round(toolbar.getBoundingClientRect().right - anchorRect.right))}px`;
-  const viewportTop = window.visualViewport?.offsetTop ?? 0;
-  webModelMenuMaxHeight.value = clampModelMenuMaxHeight(anchorRect.top - viewportTop);
-}
-let menuMeasureFrame: number | null = null;
-
-function cssPx(value: string): number {
-  const n = Number.parseFloat(value);
-  return Number.isFinite(n) ? n : 0;
-}
-
-function canvasFont(style: CSSStyleDeclaration): string {
-  return `${style.fontStyle || 'normal'} ${style.fontWeight || '400'} ${style.fontSize} ${style.fontFamily}`;
-}
-
-function letterSpacingPx(style: CSSStyleDeclaration): number {
-  return style.letterSpacing === 'normal' ? 0 : cssPx(style.letterSpacing);
-}
-
-function measureTextWidth(text: string, style: CSSStyleDeclaration): number {
-  if (!text) return 0;
-  const prepared = prepareWithSegments(text, canvasFont(style), {
-    letterSpacing: letterSpacingPx(style),
-  });
-  return measureNaturalWidth(prepared);
-}
-
-function measureMenuDescriptions(): void {
-  const probe = menuMeasureRef.value?.querySelector<HTMLElement>('.pd-desc');
-  if (!probe) return;
-  const style = getComputedStyle(probe);
-  const permissionWidth = Math.max(
-    0,
-    ...PERM_MODES.map((opt) => measureTextWidth(t(opt.descKey), style)),
-  );
-  permissionDescriptionWidth.value = permissionWidth > 0 ? `${Math.ceil(permissionWidth)}px` : '';
-}
-
-function scheduleMenuDescriptionMeasure(): void {
-  if (typeof window === 'undefined') return;
-  if (menuMeasureFrame !== null) {
-    window.cancelAnimationFrame(menuMeasureFrame);
-  }
-  void nextTick(() => {
-    menuMeasureFrame = window.requestAnimationFrame(() => {
-      menuMeasureFrame = null;
-      measureMenuDescriptions();
-    });
-  });
-}
-
-watch(
-  locale,
-  () => {
-    scheduleMenuDescriptionMeasure();
-    if (slashOpen.value) updateSlashMenu();
-  },
-  { immediate: true },
-);
-
-onMounted(() => {
-  scheduleMenuDescriptionMeasure();
-  void document.fonts?.ready.then(scheduleMenuDescriptionMeasure);
-});
-
-onUnmounted(() => {
-  if (menuMeasureFrame !== null) {
-    window.cancelAnimationFrame(menuMeasureFrame);
-    menuMeasureFrame = null;
-  }
-});
-
-function choosePermission(mode: PermissionMode): void {
-  setPermission(mode);
-  closePermDropdown();
-}
-
-const permInfo = computed(() => PERM_MODES.find((p) => p.mode === status.value?.permission));
-const permLabel = computed(() => (permInfo.value ? t(permInfo.value.labelKey) : ''));
-const permIcon = computed<IconName>(() => permInfo.value?.icon ?? 'hand');
-
-const toolbarLabelsCollapsed = ref(false);
-const modelPillCollapsed = ref(false);
-const modelPillGone = ref(false);
-const mpNameRef = ref<HTMLElement | null>(null);
-const toolbarRightRef = ref<HTMLElement | null>(null);
-let labelsCollapsedAt = 0;
-let modelCollapsedAt = 0;
-let modelGoneAt = 0;
-
-function toolbarCollapseTokens(): { valveFloor: number; expandMargin: number } {
-  const style = toolbarRef.value ? getComputedStyle(toolbarRef.value) : null;
-  return {
-    valveFloor: style ? lengthToken(style, '--composer-valve-floor', 56) : 56,
-    expandMargin: style ? lengthToken(style, '--composer-valve-expand-margin', 48) : 48,
-  };
-}
-
-function rightClusterOverflows(right: HTMLElement): boolean {
-  const boxLeft = right.getBoundingClientRect().left;
-  for (const el of right.querySelectorAll('.ctx-group, .model-pill, .stop, .send')) {
-    const rect = el.getBoundingClientRect();
-    if (rect.width > 0 && rect.left < boxLeft - 1) return true;
-  }
-  return false;
-}
-
-function lengthToken(style: CSSStyleDeclaration, name: string, fallback: number): number {
-  const raw = style.getPropertyValue(name).trim();
-  const value = parseFloat(raw);
-  if (!Number.isFinite(value)) return fallback;
-  return raw.endsWith('em') ? value * parseFloat(style.fontSize) : value;
-}
-
-function textCrushed(el: HTMLElement): boolean {
-  return (
-    el.scrollWidth > el.clientWidth + 1 ||
-    (el.clientWidth === 0 && (el.textContent?.length ?? 0) > 0)
-  );
-}
-
-function measureToolbarCollapse(): void {
-  if (isMobile.value) {
-    if (modelPillCollapsed.value) modelPillCollapsed.value = false;
-    if (toolbarLabelsCollapsed.value) toolbarLabelsCollapsed.value = false;
-    if (modelPillGone.value) modelPillGone.value = false;
-    return;
-  }
-  const toolbar = toolbarRef.value;
-  if (!toolbar) return;
-  const { valveFloor, expandMargin } = toolbarCollapseTokens();
-  const width = toolbar.getBoundingClientRect().width;
-  const right = toolbarRightRef.value;
-
-  if (modelPillGone.value) {
-    if (width > modelGoneAt + expandMargin) {
-      modelPillGone.value = false;
-      void nextTick(measureToolbarCollapse);
-    }
-    return;
-  }
-  if (modelPillCollapsed.value) {
-    if (width > modelCollapsedAt + expandMargin) {
-      modelPillCollapsed.value = false;
-      void nextTick(measureToolbarCollapse);
-      return;
-    }
-    if (right && rightClusterOverflows(right)) {
-      modelGoneAt = width;
-      modelPillGone.value = true;
-      if (dropdownOpen.value) closeDropdown();
-      void nextTick(measureToolbarCollapse);
-    }
-    return;
-  }
-  if (toolbarLabelsCollapsed.value && width > labelsCollapsedAt + expandMargin) {
-    toolbarLabelsCollapsed.value = false;
-    void nextTick(measureToolbarCollapse);
-    return;
-  }
-
-  const nameEl = mpNameRef.value;
-  const valveExhausted =
-    nameEl !== null &&
-    textCrushed(nameEl) &&
-    nameEl.getBoundingClientRect().width < valveFloor;
-  if (!valveExhausted) return;
-  if (!toolbarLabelsCollapsed.value) {
-    labelsCollapsedAt = width;
-    toolbarLabelsCollapsed.value = true;
-  } else {
-    modelCollapsedAt = width;
-    modelPillCollapsed.value = true;
-  }
-  void nextTick(measureToolbarCollapse);
-}
-
-let toolbarLabelObserver: ResizeObserver | null = null;
-onMounted(() => {
-  if (typeof ResizeObserver === 'undefined' || !toolbarRef.value) return;
-  toolbarLabelObserver = new ResizeObserver(measureToolbarCollapse);
-  toolbarLabelObserver.observe(toolbarRef.value);
-});
-onUnmounted(() => {
-  toolbarLabelObserver?.disconnect();
-  toolbarLabelObserver = null;
-});
-const { fontScale } = useAppearance();
 const hostSetupId = computed(() => {
   const hostId = visibleWorkspace.value?.hostId;
   if (hostId === undefined || hostsStore().displayState(hostId) !== 'ready') return undefined;
@@ -2231,451 +1524,6 @@ function openHostSetup(): void {
   const hostId = hostSetupId.value;
   if (hostId !== undefined) openHostSettings(hostId);
 }
-
-const currentProvider = computed(() => currentModel.value?.provider ?? '');
-const menuProvider = ref('');
-const recentModelsSnapshot = ref<AppModel[]>([]);
-const providerModelsSnapshot = ref<AppModel[]>([]);
-const webModelMenuMaxHeight = ref(480);
-const modelDropdownRef = ref<InstanceType<typeof ModelSelectMenu> | null>(null);
-trackMenuSurface(dropdownOpen, modelDropdownRef);
-const menuDraftModelId = ref<string | undefined>(status.value?.modelId);
-const menuDraftEffortSegment = ref<string>();
-let menuSelectionPicked = false;
-let menuOpenedSessionId: string | null | undefined;
-let menuTargetSessionId: string | null | undefined;
-let menuAnchorModelId: string | undefined;
-let menuOpenedInSheet = false;
-let discardMenuDraftOnClose = false;
-
-const menuModel = computed(() =>
-  models.value?.find((model) => model.id === menuDraftModelId.value) ?? currentModel.value,
-);
-const menuDefaultThinkingLevel = computed(() =>
-  effectiveThinkingLevel(
-    menuModel.value,
-    thinkingLevelForModelSwitch(
-      menuModel.value,
-      menuTargetSessionId === sessionId.value ? thinking.value : undefined,
-      menuTargetSessionId !== sessionId.value || menuModel.value?.id !== currentModel.value?.id,
-    ),
-  ),
-);
-const menuThinkingLevel = computed(() =>
-  menuDraftEffortSegment.value === undefined
-    ? menuDefaultThinkingLevel.value
-    : commitLevel(menuModel.value, menuDraftEffortSegment.value),
-);
-
-const previewingCurrentSession = computed(
-  () => dropdownOpen.value && menuOpenedSessionId === sessionId.value && menuTargetSessionId === sessionId.value,
-);
-const pillModelLabel = computed(() => {
-  if (previewingCurrentSession.value && menuModel.value !== undefined) {
-    return menuModel.value.displayName || menuModel.value.model;
-  }
-  return status.value?.model ?? '';
-});
-const pillThinkingSuffix = computed(() =>
-  previewingCurrentSession.value
-    ? formatThinkingSuffix(menuModel.value, menuThinkingLevel.value)
-    : thinkingSuffix.value,
-);
-const modelIconLabel = computed(() => `${pillModelLabel.value}${pillThinkingSuffix.value}`);
-const pillRetirementNotice = computed(() => {
-  const model = previewingCurrentSession.value && menuModel.value !== undefined ? menuModel.value : currentModel.value;
-  const retirement = model === undefined ? undefined : modelRetirement(model, models.value ?? [], locale.value);
-  return retirement === undefined ? undefined : modelRetirementNotice(retirement, t);
-});
-const modelPillTooltip = computed(() => {
-  if (dropdownOpen.value) return null;
-  const notice = pillRetirementNotice.value;
-  if (!modelPillCollapsed.value) return notice ?? null;
-  return notice === undefined ? modelIconLabel.value : `${modelIconLabel.value}\n${notice}`;
-});
-
-watch(
-  [
-    permLabel,
-    swarmOn,
-    towerOn,
-    pluginDevOn,
-    pillThinkingSuffix,
-    pillModelLabel,
-    pillRetirementNotice,
-    () => stopButtonVisible.value,
-    gateVerdict,
-    hostSetupId,
-    () => models.value?.length,
-    fontScale,
-    locale,
-  ],
-  () => {
-    if (toolbarLabelsCollapsed.value) toolbarLabelsCollapsed.value = false;
-    if (modelPillCollapsed.value) modelPillCollapsed.value = false;
-    if (modelPillGone.value) modelPillGone.value = false;
-    void nextTick(measureToolbarCollapse);
-  },
-);
-onMounted(() => {
-  void document.fonts?.ready.then(measureToolbarCollapse);
-});
-
-const menuProviders = computed(() =>
-  orderedModelProviders(models.value ?? []).map((id) => ({ id, label: providerDisplayName(id, t, providerCatalog.activeProviders) })),
-);
-
-function syncModelMenuSnapshots(catalog: readonly AppModel[], anchorModelId: string | undefined): void {
-  recentModelsSnapshot.value = recentModelsForMenu(catalog, recentIds.value ?? [], anchorModelId);
-  providerModelsSnapshot.value = menuProvider.value
-    ? providerModelsForMenu(catalog, menuProvider.value, anchorModelId)
-    : [];
-}
-
-function prepareModelMenu(targetSid?: string): void {
-  const catalog = models.value ?? [];
-  menuOpenedSessionId = sessionId.value;
-  menuTargetSessionId = typeof targetSid === 'string' ? targetSid : sessionId.value;
-  menuOpenedInSheet = isMobile.value;
-  discardMenuDraftOnClose = false;
-  const isBackgroundTarget =
-    menuTargetSessionId !== null && menuTargetSessionId !== undefined && menuTargetSessionId !== sessionId.value;
-  const initialModelId = isBackgroundTarget
-    ? sessionsStore().sessions.find((session) => session.id === menuTargetSessionId)?.model
-    : status.value?.modelId;
-  const initialModel = catalog.find((model) => model.id === initialModelId);
-  menuAnchorModelId = initialModelId;
-  menuDraftModelId.value = initialModelId;
-  menuDraftEffortSegment.value = undefined;
-  menuSelectionPicked = false;
-  menuProvider.value = initialModel?.provider || currentProvider.value || orderedModelProviders(catalog)[0] || '';
-  syncModelMenuSnapshots(catalog, initialModelId);
-}
-
-watch(models, (catalog) => {
-  if (!dropdownOpen.value) return;
-  const nextCatalog = catalog ?? [];
-  if (menuProvider.value === '' || !nextCatalog.some((model) => model.provider === menuProvider.value)) {
-    menuProvider.value =
-      nextCatalog.find((model) => model.id === menuAnchorModelId)?.provider ||
-      currentProvider.value ||
-      orderedModelProviders(nextCatalog)[0] ||
-      '';
-  }
-  const draftModel =
-    menuDraftModelId.value === undefined
-      ? undefined
-      : nextCatalog.find((model) => model.id === menuDraftModelId.value);
-  if (menuDraftModelId.value !== undefined && draftModel === undefined) {
-    menuDraftModelId.value = nextCatalog.some((model) => model.id === menuAnchorModelId)
-      ? menuAnchorModelId
-      : undefined;
-    menuDraftEffortSegment.value = undefined;
-  } else if (
-    menuDraftEffortSegment.value !== undefined &&
-    !levelDeclaredBy(draftModel, menuDraftEffortSegment.value)
-  ) {
-    menuDraftEffortSegment.value = undefined;
-  }
-  syncModelMenuSnapshots(nextCatalog, menuAnchorModelId);
-});
-
-const menuEffortDescriptions = computed<Record<string, string>>(() => {
-  if (menuModel.value?.provider !== MANAGED_KIMI_CODE_PROVIDER_ID) return {};
-  const config = effortSwitchStore().config;
-  if (config?.descriptions?.enable !== true) return {};
-  const lang = locale.value === 'zh' ? 'zh' : 'en';
-  const descriptions: Record<string, string> = {};
-  for (const effort of Object.keys(config.descriptions.items)) {
-    const text = resolveEffortDescription(config, effort, lang);
-    if (text !== undefined) descriptions[effort] = text;
-  }
-  return descriptions;
-});
-
-const modelSelectMenuPayload = computed<ModelSelectMenuPayload>(() => ({
-  models: models.value ?? [],
-  recentModels: recentModelsSnapshot.value,
-  providerModels: providerModelsSnapshot.value,
-  providers: menuProviders.value,
-  activeProvider: menuProvider.value,
-  activeProviderLabel: providerDisplayName(menuProvider.value, t, providerCatalog.activeProviders),
-  ...(menuModel.value?.id === undefined ? {} : { currentModelId: menuModel.value.id }),
-  ...(menuThinkingLevel.value === undefined ? {} : { currentEffort: menuThinkingLevel.value }),
-  effortDescriptions: menuEffortDescriptions.value,
-}));
-
-function onModelSelectAction(action: ModelSelectMenuAction): void {
-  const catalog = models.value ?? [];
-  if (action.type === 'select-provider') {
-    if (!catalog.some((model) => model.provider === action.providerId)) return;
-    menuProvider.value = action.providerId;
-    providerModelsSnapshot.value = providerModelsForMenu(catalog, action.providerId, menuDraftModelId.value);
-    return;
-  }
-  if (action.type === 'select-effort') {
-    if (!levelDeclaredBy(menuModel.value, action.effort)) return;
-    menuDraftEffortSegment.value = action.effort;
-    menuSelectionPicked = true;
-    return;
-  }
-  if (action.type === 'select-option') return;
-  const selected = catalog.find((model) => model.id === action.modelId);
-  if (selected === undefined) return;
-  menuSelectionPicked = true;
-  if (selected.id !== menuDraftModelId.value) menuDraftEffortSegment.value = undefined;
-  menuDraftModelId.value = selected.id;
-  if (action.effort !== undefined) {
-    menuDraftEffortSegment.value = levelDeclaredBy(selected, action.effort) ? action.effort : undefined;
-  }
-  if (action.fromSearch === true) {
-    menuProvider.value = selected.provider;
-    providerModelsSnapshot.value = providerModelsForMenu(catalog, selected.provider, selected.id);
-  }
-}
-
-function commitModelMenuDraft(): void {
-  if (discardMenuDraftOnClose) {
-    discardMenuDraftOnClose = false;
-    return;
-  }
-  const modelId = menuDraftModelId.value;
-  const targetSid = menuTargetSessionId;
-  if (modelId === undefined || sessionId.value !== menuOpenedSessionId) return;
-  if (targetSid !== null && targetSid !== undefined && targetSid !== sessionId.value) {
-    if (menuThinkingLevel.value !== undefined) void setSessionModel(targetSid, modelId, menuThinkingLevel.value);
-    return;
-  }
-  const effort =
-    menuDraftEffortSegment.value !== undefined && menuThinkingLevel.value !== menuDefaultThinkingLevel.value
-      ? menuThinkingLevel.value
-      : undefined;
-  void applyModelMenuDraft(
-    { modelId, ...(effort === undefined ? {} : { effort }), picked: menuSelectionPicked },
-    {
-      currentModelId: status.value?.modelId,
-      currentSessionId: sessionId.value,
-      getCurrentModelId: () => status.value?.modelId,
-      getCurrentSessionId: () => sessionId.value,
-      selectModel: (id) => selectModel(id),
-      setThinking: (level) => setThinking(level),
-      saveSelection: (id) => saveModelSelection(id),
-    },
-  );
-}
-
-function dismissModelMenu(): void {
-  discardMenuDraftOnClose = true;
-  closeDropdown();
-}
-
-const showSignIn = computed(() => gateVerdict.value === 'login');
-const showPickModel = computed(() => gateVerdict.value === 'pick-model');
-const showConfigureModel = computed(() => gateVerdict.value === 'configure-model');
-
-const permDropdownRef = ref<MenuHandle | null>(null);
-
-function clampToolbarPopupToViewport(options: {
-  menu: HTMLElement | null;
-  anchor: HTMLElement | null;
-  align: 'left' | 'right' | 'center';
-  setOffset: (value: string) => void;
-  setMaxWidth: (value: string) => void;
-  setMaxHeight: (value: string) => void;
-  setDropDown: (value: boolean) => void;
-}): void {
-  const { menu, anchor, align, setOffset, setMaxWidth, setMaxHeight, setDropDown } = options;
-  const toolbar = toolbarRef.value;
-  if (!menu || !toolbar) return;
-  const style = getComputedStyle(menu);
-  const gap = cssPx(style.getPropertyValue('--space-1')) || 4;
-  const margin = cssPx(style.getPropertyValue('--space-2')) || 8;
-  const vv = window.visualViewport;
-  const viewportTop = vv?.offsetTop ?? 0;
-  const viewportBottom = viewportTop + (vv?.height ?? window.innerHeight);
-  const rect = toolbar.getBoundingClientRect();
-  if (rect.width > 0) {
-    const viewportLeft = vv?.offsetLeft ?? 0;
-    const viewportRight = viewportLeft + (vv?.width ?? window.innerWidth);
-    const minLeft = Math.min(rect.right, Math.max(rect.left, viewportLeft + margin));
-    const maxRight = Math.max(minLeft, Math.min(rect.right, viewportRight - margin));
-    const availableWidth = Math.max(0, Math.floor(maxRight - minLeft));
-    if (availableWidth > 0) {
-      const maxWidthPx = `${availableWidth}px`;
-      menu.style.maxWidth = maxWidthPx;
-      setMaxWidth(maxWidthPx);
-      if (anchor) {
-        const anchorRect = anchor.getBoundingClientRect();
-        if (anchorRect.width > 0) {
-          if (align === 'right') {
-            menu.style.right = '0px';
-          } else {
-            menu.style.left = '0px';
-            menu.style.right = 'auto';
-          }
-          const menuW = Math.min(menu.offsetWidth, availableWidth);
-          if (align === 'right') {
-            const rightEdge = Math.min(Math.max(anchorRect.right, minLeft + menuW), maxRight);
-            const offsetPx = `${Math.round(rect.right - rightEdge)}px`;
-            menu.style.right = offsetPx;
-            setOffset(offsetPx);
-          } else if (align === 'center') {
-            const centeredLeft = anchorRect.left + anchorRect.width / 2 - menuW / 2;
-            const leftEdge = Math.max(Math.min(centeredLeft, maxRight - menuW), minLeft);
-            const offsetPx = `${Math.round(leftEdge - rect.left)}px`;
-            menu.style.left = offsetPx;
-            setOffset(offsetPx);
-          } else {
-            const leftEdge = Math.max(Math.min(anchorRect.left, maxRight - menuW), minLeft);
-            const offsetPx = `${Math.round(leftEdge - rect.left)}px`;
-            menu.style.left = offsetPx;
-            setOffset(offsetPx);
-          }
-        }
-      }
-    }
-  }
-  const above = rect.top - viewportTop - gap - margin;
-  const below = viewportBottom - rect.bottom - gap - margin;
-  if (menu.offsetHeight > above && below > above) {
-    setDropDown(true);
-    setMaxHeight(`${Math.max(Math.floor(below), 0)}px`);
-  } else {
-    setDropDown(false);
-    setMaxHeight(`${Math.max(Math.floor(above), 0)}px`);
-  }
-}
-
-function clampModelMenuToViewport(): void {
-  updateModelMenuPosition();
-}
-
-function clampPermissionMenuToViewport(): void {
-  clampToolbarPopupToViewport({
-    menu: menuElement(permDropdownRef.value),
-    anchor: permPillRef.value,
-    align: 'left',
-    setOffset: (value) => { permissionMenuLeft.value = value; },
-    setMaxWidth: (value) => { permissionMenuMaxWidth.value = value; },
-    setMaxHeight: (value) => { permissionMenuMaxHeight.value = value; },
-    setDropDown: (value) => { permMenuDropDown.value = value; },
-  });
-}
-
-function clampCtxCardToViewport(): void {
-  if (isMobile.value) return;
-  clampToolbarPopupToViewport({
-    menu: menuElement(ctxCardRef.value),
-    anchor: ctxBtnRef.value,
-    align: 'center',
-    setOffset: (value) => { ctxCardLeft.value = value; },
-    setMaxWidth: (value) => { ctxCardMaxWidth.value = value; },
-    setMaxHeight: (value) => { ctxCardMaxHeight.value = value; },
-    setDropDown: (value) => { ctxCardDropDown.value = value; },
-  });
-}
-
-function onViewportResize(): void {
-  if (!isMobile.value) closeDropdown();
-  closePermDropdown();
-  closeCtxCard();
-}
-
-function addModelMenuViewportListeners(): void {
-  window.addEventListener('resize', onViewportResize);
-  window.visualViewport?.addEventListener('resize', onViewportResize);
-}
-
-function removeModelMenuViewportListeners(): void {
-  window.removeEventListener('resize', onViewportResize);
-  window.visualViewport?.removeEventListener('resize', onViewportResize);
-}
-
-watch([dropdownOpen, permDropdownOpen, ctxCardOpen], ([modelOpen, permOpen, ctxOpen]) => {
-  if (modelOpen || permOpen || ctxOpen) addModelMenuViewportListeners();
-  else removeModelMenuViewportListeners();
-});
-
-watch(ctxCardOpen, async (open) => {
-  if (!open) return;
-  ctxCardDropDown.value = false;
-  ctxCardLeft.value = '';
-  ctxCardMaxWidth.value = '';
-  ctxCardMaxHeight.value = '';
-  await nextTick();
-  clampCtxCardToViewport();
-});
-
-watch(dropdownOpen, async (open) => {
-  if (!open || isMobile.value) return;
-  updateModelMenuPosition();
-  await nextTick();
-  modelDropdownRef.value?.el?.focus();
-});
-
-watch(permDropdownOpen, async (open) => {
-  if (!open) return;
-  permMenuDropDown.value = false;
-  permissionMenuMaxWidth.value = '';
-  permissionMenuMaxHeight.value = '';
-  await nextTick();
-  clampPermissionMenuToViewport();
-});
-
-watch(
-  [
-    pillThinkingSuffix,
-    permissionDescriptionWidth,
-    pillModelLabel,
-    () => models.value?.length,
-    () => recentModelsSnapshot.value.length,
-    locale,
-    fontScale,
-  ],
-  () => {
-    if (dropdownOpen.value && !isMobile.value) void nextTick(clampModelMenuToViewport);
-    if (permDropdownOpen.value) void nextTick(clampPermissionMenuToViewport);
-  },
-);
-
-onUnmounted(() => {
-  removeModelMenuViewportListeners();
-});
-
-const nativeMenuHost = useComposerNativeMenuHost();
-const nativeMenuId = `composer-${++composerMenuSequence}`;
-const nativePermissionItems = computed<NativeMenuItem[]>(() => PERM_MODES.map(option => ({
-  kind: 'item', id: option.mode, label: t(option.labelKey), description: t(option.descKey), icon: option.icon,
-  selected: option.mode === status.value?.permission,
-  ...(option.mode === 'manual' ? {} : { tone: option.mode === 'auto' ? 'danger' as const : 'warning' as const }),
-})));
-const nativePermissionMenu = nativeMenuHost?.register({
-  id: `${nativeMenuId}-permission`, width: 220, autoWidth: true, placement: 'top-start',
-  items: () => nativePermissionItems.value,
-  onSelect: id => { if (PERM_MODES.some(option => option.mode === id)) choosePermission(id as PermissionMode); },
-});
-const nativeModelMenu = nativeMenuHost?.register({
-  id: `${nativeMenuId}-models`, width: 240, maxHeight: 480, placement: 'top-end',
-  items: () => [],
-  modelMenu: () => modelSelectMenuPayload.value,
-  onSelect: () => {},
-  onModelAction: onModelSelectAction,
-  onClose: (payload) => { if (payload.reason !== 'escape') commitModelMenuDraft(); },
-});
-if (nativePermissionMenu !== undefined) watch(nativePermissionMenu.open, open => { permDropdownOpen.value = open; });
-if (nativeModelMenu !== undefined) watch(nativeModelMenu.open, open => { dropdownOpen.value = open; });
-watch(permDropdownOpen, open => { if (!open) nativePermissionMenu?.close(); });
-watch(dropdownOpen, (open, wasOpen) => {
-  if (open) return;
-  nativeModelMenu?.close();
-  if (wasOpen && (!nativeModelMenu?.available || menuOpenedInSheet)) commitModelMenuDraft();
-});
-watch(() => status.value?.modelId, (modelId) => {
-  if (!dropdownOpen.value) menuDraftModelId.value = modelId;
-});
-watchEffect(() => { if (nativePermissionMenu?.open.value) nativePermissionMenu.refresh(); });
-watchEffect(() => { if (nativeModelMenu?.open.value) nativeModelMenu.refresh(); });
-watch(sessionId, () => { closeDropdown(); closePermDropdown(); });
 </script>
 
 <template>
@@ -2720,7 +1568,7 @@ watch(sessionId, () => { closeDropdown(); closePermDropdown(); });
       <span class="m-pred-text">{{ mobilePredictionText }}</span>
       <Icon name="key-tab" size="md" class="m-pred-tab" aria-hidden="true" />
     </button>
-    <div class="composer-card" :class="{ 'labels-collapsed': toolbarLabelsCollapsed, 'has-media': activeMediaEntries.length > 0 }">
+    <div class="composer-card" :class="{ 'has-media': activeMediaEntries.length > 0 }">
       <ComposerMediaRail
         v-if="activeMediaEntries.length > 0"
         :entries="activeMediaEntries"
@@ -2754,35 +1602,15 @@ watch(sessionId, () => { closeDropdown(); closePermDropdown(); });
           @back="leaveMentionSessionMenu"
         />
 
-        <Transition name="ui-menu-pop">
-          <div v-if="addMenuOpen && !isMobile" ref="addMenuRef" class="add-menu" @click.stop @keydown="onAddMenuKeydown">
-            <div ref="addScrollRef" class="am-scroll" role="menu" @scroll="onAddMenuScroll">
-              <div v-for="item in addItems" :key="item.id" class="am-entry">
-                <button
-                  type="button"
-                  class="am-row"
-                  role="menuitem"
-                  @mousedown.prevent
-                  @click="selectAddItem(item)"
-                >
-                  <span class="am-icon"><Icon :name="item.icon" size="sm" /></span>
-                  <span class="am-name">{{ t(item.nameKey) }}</span>
-                  <span v-if="item.descKey" class="am-desc">{{ t(item.descKey) }}</span>
-                </button>
-                <ComposerScreenshotShortcut
-                  v-if="item.id === 'screenshot' && props.onConfigureScreenshotShortcut"
-                  class="am-shortcut"
-                  :keys="item.shortcutKeys ?? []"
-                  :unavailable="props.screenshotShortcutUnavailable"
-                  :failure-reason="props.screenshotShortcutFailureReason"
-                  @configure="onConfigureScreenshotShortcut"
-                />
-                <Kbd v-else-if="item.shortcutKeys?.length" class="am-shortcut" :keys="item.shortcutKeys" />
-              </div>
-            </div>
-            <div v-if="addThumb" class="scroll-thumb" :style="{ top: `${addThumb.top}px`, height: `${addThumb.height}px` }" />
-          </div>
-        </Transition>
+        <ComposerAddMenu
+          v-if="!isSideChat && !isMobile"
+          ref="addMenu"
+          v-bind="addMenuProps"
+          @pick="pickAddItem"
+          @close="closeAddMenu"
+          @dismiss="dismissAddMenu"
+          @configure-shortcut="onConfigureScreenshotShortcut"
+        />
 
         <div class="input-row">
           <div
@@ -2818,319 +1646,28 @@ watch(sessionId, () => { closeDropdown(); closePermDropdown(); });
         @change="handleFileInputChange"
       />
 
-      <div ref="toolbarRef" class="toolbar" :inert="composerStatusNote !== undefined || undefined">
-        <div ref="menuMeasureRef" class="menu-measure" aria-hidden="true">
-          <span class="pd-desc" />
-        </div>
-
-        <div class="toolbar-left">
-          <IconButton
-            v-if="isSideChat && hasUpload"
-            class="composer-attach"
-            size="md"
-            :label="t('composer.addFilesDesc')"
-            :tooltip="t('composer.addFilesDesc')"
-            @mousedown.prevent
-            @click.stop="onAddFiles"
-          >
-            <Icon name="attachment" />
-          </IconButton>
-          <IconButton
-            v-else-if="!isSideChat"
-            class="composer-attach"
-            size="md"
-            :label="t('composer.addMenu')"
-            :tooltip="t('composer.addMenu')"
-            aria-haspopup="menu"
-            :aria-expanded="addMenuOpen"
-            @mousedown.prevent
-            @click.stop="toggleAddMenu"
-          >
-            <Icon name="plus" />
-          </IconButton>
-
-          <Tooltip v-if="status && !isSideChat" :text="toolbarLabelsCollapsed ? permLabel : null">
-            <span
-              ref="permPillRef"
-              class="perm-pill"
-              :class="['perm-' + status.permission, { open: permDropdownOpen }]"
-              role="button"
-              tabindex="0"
-              :aria-label="permLabel"
-              @click.stop="togglePermDropdown"
-              @keydown.enter="togglePermDropdown"
-              @keydown.space.prevent="togglePermDropdown"
-            >
-              <Icon class="perm-pill-icon" :name="permIcon" size="md" />
-              <span class="perm-pill-label">{{ permLabel }}</span>
-            </span>
-          </Tooltip>
-
-          <Transition name="ui-menu-pop">
-            <Menu
-              v-if="permDropdownOpen && status && (!nativePermissionMenu?.available || isMobile)"
-              ref="permDropdownRef"
-              class="perm-dropdown"
-              :class="{ 'flip-down': permMenuDropDown }"
-              :style="permissionMenuStyle"
-              @click.stop
-            >
-              <MenuItem
-                v-for="opt in PERM_MODES"
-                :key="opt.mode"
-                class="pd-row"
-                :class="{ 'is-current': opt.mode === status.permission }"
-                :active="opt.mode === status.permission"
-                role="menuitemradio"
-                :aria-checked="opt.mode === status.permission"
-                @click="choosePermission(opt.mode)"
-              >
-                <span class="pd-icon"><Icon :name="opt.icon" size="md" :style="{ color: opt.color }" /></span>
-                <span class="pd-info">
-                  <span class="pd-name" :style="{ color: opt.color }">{{ t(opt.labelKey) }}</span>
-                  <span class="pd-desc">{{ t(opt.descKey) }}</span>
-                </span>
-                <span class="pd-check"><Icon v-if="opt.mode === status.permission" name="check" size="sm" style="color: var(--color-accent)" /></span>
-              </MenuItem>
-            </Menu>
-          </Transition>
-
-          <div v-if="hasModeChips" class="mode-chips">
-            <span v-if="swarmOn && !isSideChat" class="swarm-chip">
-              <Tooltip :text="t('status.swarmTooltip')">
-                <Icon class="swarm-ic" name="sparkles" size="md" />
-                <span class="swarm-label">{{ t('status.swarmLabel') }}</span>
-              </Tooltip>
-              <IconButton
-                class="swarm-x"
-                size="sm"
-                :label="t('status.swarmDismiss')"
-                :tooltip="t('status.swarmDismiss')"
-                @mousedown.prevent
-                @click.stop="void toggleSwarmMode()"
-              >
-                <Icon name="close" size="sm" />
-              </IconButton>
-            </span>
-
-            <span v-if="towerOn && towerEnabled && !isSideChat" class="tower-chip">
-              <Icon class="tower-ic" name="tower" size="md" />
-              <span class="tower-label">{{ t('status.towerLabel') }}</span>
-              <IconButton
-                class="tower-x"
-                size="sm"
-                :label="t('status.towerDismiss')"
-                :tooltip="t('status.towerDismiss')"
-                @mousedown.prevent
-                @click.stop="void toggleTowerMode()"
-              >
-                <Icon name="close" size="sm" />
-              </IconButton>
-            </span>
-
-            <span v-if="pluginDevOn && uiPluginsEnabled && !isSideChat" class="plugin-dev-chip">
-              <Tooltip :text="t('status.pluginDevTooltip')">
-                <Icon class="plugin-dev-ic" name="plugin" size="md" />
-                <span class="plugin-dev-label">{{ t('status.pluginDevLabel') }}</span>
-              </Tooltip>
-              <IconButton
-                class="plugin-dev-x"
-                size="sm"
-                :label="t('status.pluginDevDismiss')"
-                :tooltip="t('status.pluginDevDismiss')"
-                @mousedown.prevent
-                @click.stop="togglePluginDevMode()"
-              >
-                <Icon name="close" size="sm" />
-              </IconButton>
-            </span>
-          </div>
-        </div>
-
-        <div ref="toolbarRightRef" class="toolbar-right">
-          <template v-if="status && !hideContext && !isSideChat">
-            <button
-              v-if="contextInspectorEnabled"
-              ref="ctxBtnRef"
-              type="button"
-              class="ctx-group ctx-trigger"
-              :class="{ open: ctxCardOpen, 'is-queued': compactPhase === 'queued' }"
-              aria-haspopup="dialog"
-              :aria-expanded="ctxCardOpen"
-              :aria-label="ctxTooltip"
-              @pointerenter="onCtxTriggerPointerEnter"
-              @pointerleave="onCtxSurfacePointerLeave"
-              @click.stop="toggleCtxCard"
-              @keydown="onCtxCardKeydown"
-            >
-              <ContextRing :pct="pct" :indeterminate="compacting" />
-              <Icon v-if="compactPhase === 'queued'" class="ctx-queued-icon" name="clock" size="sm" />
-            </button>
-            <Tooltip v-else :text="ctxTooltip">
-              <span
-                class="ctx-group"
-                role="img"
-                tabindex="0"
-                :aria-label="ctxTooltip"
-              >
-                <ContextRing :pct="pct" :indeterminate="compacting" />
-              </span>
-            </Tooltip>
-          </template>
-
-          <Tooltip v-if="status && !isSideChat && hostSetupId" :text="modelPillCollapsed ? t('login.configureHostModelsAction') : null">
-          <button
-            type="button"
-            class="model-pill login-pill"
-            :class="{ 'icon-only': modelPillCollapsed, 'model-gone': modelPillGone }"
-            :aria-label="modelPillCollapsed ? t('login.configureHostModelsAction') : undefined"
-            @click.stop="openHostSetup"
-          >
-            <Icon v-if="modelPillCollapsed" name="bolt" size="md" />
-            <template v-else>
-              <Icon name="bolt" size="sm" />
-              <span ref="mpNameRef" class="mp-name">{{ t('login.configureHostModelsAction') }}</span>
-            </template>
-          </button>
-          </Tooltip>
-          <Tooltip v-else-if="status && !isSideChat && (gateVerdict === 'ok' || (gateVerdict === 'upgrade' && currentModel))" :text="modelPillTooltip">
-          <button
-            ref="modelPillRef"
-            type="button"
-            class="model-pill"
-            :class="{ open: dropdownOpen, 'icon-only': modelPillCollapsed, 'model-gone': modelPillGone }"
-            :aria-haspopup="isMobile ? 'dialog' : 'menu'"
-            :aria-expanded="dropdownOpen"
-            :aria-label="modelPillCollapsed ? modelIconLabel : undefined"
-            @click.stop="toggleDropdown()"
-          >
-            <Icon v-if="modelPillCollapsed" :name="pillRetirementNotice === undefined ? 'model' : 'alert-triangle'" size="md" :class="{ 'mp-retiring': pillRetirementNotice !== undefined }" />
-            <template v-else>
-              <Icon v-if="pillRetirementNotice !== undefined" name="alert-triangle" size="sm" class="mp-retiring" />
-              <span ref="mpNameRef" class="mp-name">{{ pillModelLabel }}</span>
-              <span v-if="pillThinkingSuffix" class="think-suffix">{{ pillThinkingSuffix }}</span>
-              <Icon class="cv" name="chevron-down" size="sm" />
-            </template>
-          </button>
-          </Tooltip>
-          <Tooltip v-else-if="status && !isSideChat && (showPickModel || (gateVerdict === 'upgrade' && !currentModel))" :text="modelPillCollapsed ? t('login.pickModelAction') : null">
-          <button
-            ref="modelPillRef"
-            type="button"
-            class="model-pill"
-            :class="{ open: dropdownOpen, 'icon-only': modelPillCollapsed, 'model-gone': modelPillGone }"
-            :aria-haspopup="isMobile ? 'dialog' : 'menu'"
-            :aria-expanded="dropdownOpen"
-            :aria-label="modelPillCollapsed ? t('login.pickModelAction') : undefined"
-            @click.stop="toggleDropdown()"
-          >
-            <Icon v-if="modelPillCollapsed" name="model" size="md" />
-            <template v-else>
-              <Icon name="model" size="sm" />
-              <span ref="mpNameRef" class="mp-name">{{ t('login.pickModelAction') }}</span>
-              <Icon class="cv" name="chevron-down" size="sm" />
-            </template>
-          </button>
-          </Tooltip>
-          <Tooltip v-else-if="status && !isSideChat && showConfigureModel" :text="modelPillCollapsed ? t('login.configureModelsAction') : null">
-          <button
-            type="button"
-            class="model-pill login-pill"
-            :class="{ 'icon-only': modelPillCollapsed, 'model-gone': modelPillGone }"
-            :aria-label="modelPillCollapsed ? t('login.configureModelsAction') : undefined"
-            @click.stop="emit('configureModel')"
-          >
-            <Icon v-if="modelPillCollapsed" name="bolt" size="md" />
-            <template v-else>
-              <Icon name="bolt" size="sm" />
-              <span ref="mpNameRef" class="mp-name">{{ t('login.configureModelsAction') }}</span>
-            </template>
-          </button>
-          </Tooltip>
-          <!-- Signed out / no models — the pill slot becomes the sign-in entry
-               (deep-links into the settings account tab). It plays the model
-               pill's role in the collapse: its name is the same valve, and it
-               sheds to its bare icon (then yields entirely) on the same stages. -->
-          <Tooltip v-else-if="status && !isSideChat && showSignIn" :text="modelPillCollapsed ? t('login.action') : null">
-          <button
-            type="button"
-            class="model-pill login-pill"
-            :class="{ 'icon-only': modelPillCollapsed, 'model-gone': modelPillGone }"
-            :aria-label="modelPillCollapsed ? t('login.action') : undefined"
-            @click.stop="emit('login')"
-          >
-            <Icon v-if="modelPillCollapsed" name="log-in" size="md" />
-            <template v-else>
-              <Icon name="log-in" size="sm" />
-              <span ref="mpNameRef" class="mp-name">{{ t('login.action') }}</span>
-            </template>
-          </button>
-          </Tooltip>
-          <Tooltip v-if="stopButtonVisible" :text="t(interruptArmed ? 'composer.interruptConfirm' : 'composer.interruptTitle')">
-            <button
-              class="stop"
-              :class="{ 'is-armed': interruptArmed }"
-              :aria-label="t(interruptArmed ? 'composer.interruptConfirm' : 'composer.interrupt')"
-              @click="emit('interrupt')"
-            >
-              <span v-if="interruptArmed" class="stop-esc" aria-hidden="true">ESC</span>
-              <Icon v-else name="stop" size="sm" />
-            </button>
-          </Tooltip>
-          <Tooltip :text="sendLabel">
-          <button
-            class="send"
-            :class="{ 'is-starting': starting }"
-            :aria-label="sendLabel"
-            :disabled="starting || !canSend"
-            @click="submitComposer()"
-          >
-            <Spinner v-if="starting" size="sm" />
-            <Icon v-else name="send" size="sm" />
-          </button>
-          </Tooltip>
-        </div>
-
-        <Transition name="ui-menu-pop">
-          <ModelSelectMenu
-            v-if="dropdownOpen && status && !nativeModelMenu?.available && !isMobile"
-            ref="modelDropdownRef"
-            class="model-dropdown"
-            :style="modelMenuStyle"
-            :payload="modelSelectMenuPayload"
-            :max-height="webModelMenuMaxHeight"
-            @click.stop
-            @action="onModelSelectAction"
-            @dismiss="dismissModelMenu"
-          />
-        </Transition>
-
-        <Transition name="ui-menu-pop">
-          <Menu
-            v-if="!isMobile && ctxCardOpen && status && !isSideChat"
-            ref="ctxCardRef"
-            role="dialog"
-            class="ctx-card"
-            :class="{ 'flip-down': ctxCardDropDown }"
-            :style="ctxCardStyle"
-            :aria-label="t('inspector.title')"
-            @pointerenter="onCtxCardPointerEnter"
-            @pointerleave="onCtxSurfacePointerLeave"
-            @click.stop
-            @keydown="onCtxCardKeydown"
-          >
-            <div class="ctx-card-head">
-              <span class="ctx-card-title">{{ t('inspector.title') }}</span>
-              <span v-if="ctxCardUsage" class="ctx-card-usage">
-                <span>{{ ctxCardUsage.used }}</span>
-                <span v-if="ctxCardUsage.detail">{{ ctxCardUsage.detail }}</span>
-              </span>
-            </div>
-
-            <ContextSummaryContent />
-          </Menu>
-        </Transition>
-      </div>
+      <ComposerToolbar
+        ref="toolbar"
+        :inert="composerStatusNote !== undefined || undefined"
+        :is-side-chat="isSideChat"
+        :has-upload="hasUpload"
+        :hide-context="props.hideContext"
+        :host-setup-id="hostSetupId"
+        :stop-button-visible="stopButtonVisible"
+        :interrupt-armed="props.interruptArmed"
+        :starting="starting"
+        :can-send="canSend"
+        :is-inside-add-menu="(target) => addMenu?.el?.contains(target) ?? false"
+        @add-files="onAddFiles"
+        @add-menu-opened="closeTokenMenus"
+        @context-opened="onContextUsageOpened"
+        @compact="compactContext"
+        @host-setup="openHostSetup"
+        @configure-model="emit('configureModel')"
+        @login="emit('login')"
+        @interrupt="emit('interrupt')"
+        @send="submitComposer()"
+      />
 
       <Transition name="trust-overlay">
         <div
@@ -3163,16 +1700,6 @@ watch(sessionId, () => { closeDropdown(); closePermDropdown(); });
     </div>
   </div>
 
-  <Teleport to="body">
-    <ModelSelectSheet
-      v-if="status && isMobile"
-      :model-value="dropdownOpen"
-      :payload="modelSelectMenuPayload"
-      @update:model-value="(open) => { if (!open) closeDropdown(); }"
-      @action="onModelSelectAction"
-      @dismiss="dismissModelMenu"
-    />
-  </Teleport>
   <!-- Mobile menu sheets: the slash / mention / add popups as grab-handle
        bottom sheets (the inline popups' viewport clamp is unreliable under
        the iOS software keyboard). Teleported to <body> — the composer card's
@@ -3251,46 +1778,14 @@ watch(sessionId, () => { closeDropdown(); closePermDropdown(); });
       />
     </BottomSheet>
   </Teleport>
-  <Teleport to="body">
-    <BottomSheet
-      :model-value="isMobile && addMenuOpen"
-      :restore-focus-on-close="false"
-      @update:model-value="onAddSheetClose"
-    >
-      <div ref="addSheetRef" class="msheet-add" role="menu" @keydown="onAddMenuKeydown">
-        <div v-for="item in addItems" :key="item.id" class="am-entry">
-          <button
-            type="button"
-            class="am-row"
-            role="menuitem"
-            @click="selectAddItem(item)"
-          >
-            <span class="am-icon"><Icon :name="item.icon" size="sm" /></span>
-            <span class="am-name">{{ t(item.nameKey) }}</span>
-            <span v-if="item.descKey" class="am-desc">{{ t(item.descKey) }}</span>
-          </button>
-          <ComposerScreenshotShortcut
-            v-if="item.id === 'screenshot' && props.onConfigureScreenshotShortcut"
-            class="am-shortcut"
-            :keys="item.shortcutKeys ?? []"
-            :unavailable="props.screenshotShortcutUnavailable"
-            :failure-reason="props.screenshotShortcutFailureReason"
-            @configure="onConfigureScreenshotShortcut"
-          />
-          <Kbd v-else-if="item.shortcutKeys?.length" class="am-shortcut" :keys="item.shortcutKeys" />
-        </div>
-      </div>
-    </BottomSheet>
-    <BottomSheet
-      :model-value="isMobile && ctxCardOpen && Boolean(status) && !isSideChat"
-      :title="t('inspector.title')"
-      @update:model-value="(open) => { if (!open) closeCtxCard(); }"
-    >
-      <div v-if="status" class="m-ctx-sheet-body">
-        <ContextSummaryContent />
-      </div>
-    </BottomSheet>
-  </Teleport>
+  <ComposerAddMenu
+    v-if="!isSideChat && isMobile"
+    v-bind="addMenuProps"
+    @pick="pickAddItem"
+    @close="closeAddMenu"
+    @dismiss="dismissAddMenu"
+    @configure-shortcut="onConfigureScreenshotShortcut"
+  />
 </div>
 </template>
 
@@ -3699,127 +2194,8 @@ watch(sessionId, () => { closeDropdown(); closePermDropdown(); });
   max-height: calc(var(--app-height, 100dvh) * 0.7);
 }
 
-.model-pill.model-gone { display: none; }
-
-.composer-attach {
-  width: var(--composer-control-size);
-  height: var(--composer-control-size);
-  border-radius: var(--radius-full);
-  flex: none;
-}
-
-.add-menu {
-  position: absolute;
-  bottom: calc(100% + var(--space-2));
-  left: 0;
-  right: 0;
-  z-index: var(--z-dropdown);
-  background: var(--color-menu-bg-frost);
-  -webkit-backdrop-filter: var(--p-menu-backdrop);
-  backdrop-filter: var(--p-menu-backdrop);
-  border: var(--p-hairline) solid var(--color-line);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-menu);
-  padding: var(--space-1-5) var(--space-3);
-  display: flex;
-  flex-direction: column;
-  gap: var(--menu-rows-seam);
-  font-family: var(--font-ui);
-  transform-origin: bottom left;
-}
-.am-scroll {
-  max-height: var(--p-add-menu-h);
-  margin: 0 calc(-1 * var(--menu-row-hug));
-  padding: 0 var(--menu-row-hug);
-  overflow-y: auto;
-  scrollbar-width: none;
-  display: flex;
-  flex-direction: column;
-  gap: var(--menu-rows-seam);
-}
-.am-scroll::-webkit-scrollbar { display: none; }
-.scroll-thumb {
-  position: absolute;
-  right: var(--menu-scrollbar-edge);
-  width: var(--menu-scrollbar-width);
-  border-radius: var(--radius-full);
-  background: var(--color-menu-scrollbar);
-  transition: background var(--duration-base) var(--ease-out);
-  pointer-events: none;
-  z-index: var(--z-raised);
-}
-.add-menu:hover .scroll-thumb {
-  background: var(--color-menu-scrollbar-hover);
-}
-
 .msheet-search {
   padding: 0 var(--space-4) var(--space-2);
-}
-.msheet-add {
-  display: flex;
-  flex-direction: column;
-  gap: var(--menu-rows-seam);
-  padding: 0 var(--menu-row-hug);
-  font-family: var(--font-ui);
-}
-.am-entry {
-  display: flex;
-  align-items: center;
-  margin: 0 calc(-1 * var(--menu-row-hug));
-  border-radius: var(--radius-menu-row);
-  transition: background var(--duration-base) var(--ease-out);
-}
-.am-entry:hover:not(:has(.am-shortcut button:hover)) { background: var(--color-hover); }
-.am-row {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  align-items: center;
-  gap: var(--menu-row-gap-icon);
-  padding: var(--menu-row-padding-block) var(--menu-row-padding-inline);
-  border: none;
-  border-radius: var(--radius-menu-row);
-  background: none;
-  cursor: pointer;
-  font-size: var(--text-base);
-  color: var(--color-text);
-  text-align: left;
-  transition: background var(--duration-base) var(--ease-out);
-}
-.am-row:focus-visible { background: var(--color-selected); outline: none; }
-@media (hover: none) {
-  .am-row {
-    padding-top: var(--menu-row-touch-padding-block);
-    padding-bottom: var(--menu-row-touch-padding-block);
-  }
-}
-.am-entry:hover:not(:has(.am-shortcut button:hover)) .am-icon,
-.am-row:focus-visible .am-icon { color: var(--color-text); }
-.am-icon {
-  flex: none;
-  width: var(--p-ic-sm);
-  display: flex;
-  justify-content: center;
-  color: var(--color-text-muted);
-  transition: color var(--duration-base) var(--ease-out);
-}
-.am-name {
-  flex: none;
-  font-weight: var(--weight-medium);
-}
-.am-desc {
-  min-width: 0;
-  margin-left: var(--space-1);
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.am-shortcut {
-  flex: none;
-  margin-right: var(--menu-row-padding-inline);
-  color: var(--color-text-muted);
 }
 
 .trust-overlay {
@@ -3879,614 +2255,6 @@ watch(sessionId, () => { closeDropdown(); closePermDropdown(); });
   }
 }
 
-.send {
-  width: var(--composer-send-size);
-  height: var(--composer-send-size);
-  border-radius: var(--radius-full);
-  background: var(--color-send-bg);
-  color: var(--color-send-icon);
-  border: none;
-  box-shadow: var(--shadow-send);
-  padding: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: background var(--duration-slow) var(--ease-out), transform var(--duration-fast) var(--ease-out), box-shadow var(--duration-slow) var(--ease-out);
-  position: relative;
-}
-
-.send:hover:not(:disabled) {
-  background: var(--color-send-bg-hover);
-  box-shadow: var(--shadow-send-hover);
-}
-
-.send:active {
-  transform: scale(0.92);
-}
-
-.send:disabled {
-  cursor: not-allowed;
-  background: var(--color-send-bg-disabled);
-  color: var(--color-send-icon-disabled);
-  opacity: var(--opacity-send-disabled);
-}
-
-.send:disabled:active {
-  transform: none;
-}
-
-.send.is-starting:disabled {
-  background: var(--color-send-bg);
-  color: var(--color-send-icon);
-}
-.send.is-starting :deep(.ui-spinner) {
-  color: var(--color-send-icon);
-}
-
-.send.is-starting :deep(.ui-spinner__track) {
-  stroke: color-mix(in srgb, var(--color-send-icon) 32%, transparent);
-}
-
-.send svg {
-  flex: none;
-  width: var(--composer-send-icon-size);
-  height: var(--composer-send-icon-size);
-}
-
-.stop {
-  width: var(--composer-send-size);
-  height: var(--composer-send-size);
-  border-radius: var(--radius-full);
-  background: var(--color-subtle);
-  color: var(--color-stop-glyph);
-  border: none;
-  box-shadow: var(--shadow-xs);
-  padding: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: background 0.16s ease, color 0.16s ease, transform 0.12s ease;
-}
-.stop.is-armed {
-  background: var(--color-danger-soft);
-  color: var(--color-danger);
-}
-.stop:hover {
-  background: var(--color-danger);
-  color: var(--color-text-on-accent);
-}
-.stop:active {
-  transform: scale(0.92);
-}
-.stop svg {
-  flex: none;
-  width: var(--composer-send-icon-size);
-  height: var(--composer-send-icon-size);
-}
-.stop-esc {
-  font-family: var(--font-ui);
-  font-size: 12px;
-  font-weight: var(--weight-semibold);
-  letter-spacing: 0.02em;
-  line-height: 1;
-  transform: scale(0.72);
-}
-
-.toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  padding: var(--space-1) var(--composer-control-inset) var(--composer-control-inset);
-  position: relative;
-}
-@container (width < 220px) {
-  .toolbar {
-    flex-wrap: wrap;
-  }
-}
-
-.menu-measure {
-  position: absolute;
-  width: max-content;
-  height: 0;
-  overflow: hidden;
-  visibility: hidden;
-  pointer-events: none;
-}
-
-.toolbar-left,
-.toolbar-right {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  min-width: 0;
-}
-.toolbar-left { flex: none; overflow: hidden; }
-.toolbar-right {
-  flex: 1 1 auto;
-  justify-content: flex-end;
-}
-.mode-chips {
-  display: contents;
-}
-
-.perm-pill,
-.swarm-chip,
-.tower-chip,
-.plugin-dev-chip,
-.model-pill {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  height: var(--composer-control-size);
-  padding: 0 var(--space-3);
-  border: var(--p-hairline) solid transparent;
-  border-radius: var(--radius-full);
-  background: transparent;
-  color: var(--color-text);
-  font-family: var(--font-ui);
-  font-size: var(--text-base);
-  font-weight: var(--weight-medium);
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
-  user-select: none;
-  transition: background var(--duration-base) var(--ease-out),
-    color var(--duration-base) var(--ease-out);
-}
-.perm-pill {
-  font-size: var(--text-sm);
-}
-.perm-pill::after,
-.swarm-chip::after,
-.tower-chip::after,
-.plugin-dev-chip::after,
-.model-pill::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: var(--radius-full);
-  background: var(--color-hover);
-  opacity: 0;
-  transition: opacity var(--duration-base) var(--ease-out);
-  pointer-events: none;
-}
-.perm-pill:hover::after,
-.swarm-chip:hover::after,
-.tower-chip:hover::after,
-.plugin-dev-chip:hover::after,
-.model-pill:hover::after {
-  opacity: 1;
-}
-.perm-pill.open,
-.model-pill.open {
-  background: var(--color-accent-soft);
-}
-.swarm-chip,
-.tower-chip,
-.plugin-dev-chip {
-  cursor: default;
-}
-.swarm-x,
-.tower-x,
-.plugin-dev-x {
-  margin-right: calc(var(--composer-control-size) / 2 - var(--space-3) - var(--icon-button-sm) / 2);
-  color: inherit;
-  opacity: 0;
-  transition: opacity var(--duration-base) var(--ease-out);
-}
-.swarm-chip .swarm-x,
-.tower-chip .tower-x,
-.plugin-dev-chip .plugin-dev-x {
-  border-radius: var(--radius-full);
-}
-.swarm-chip:hover .swarm-x,
-.swarm-x:focus-visible,
-.tower-chip:hover .tower-x,
-.tower-x:focus-visible,
-.plugin-dev-chip:hover .plugin-dev-x,
-.plugin-dev-x:focus-visible {
-  opacity: 1;
-}
-@media (hover: none) {
-  .toolbar-left {
-    padding-right: var(--space-2);
-  }
-  .swarm-chip,
-  .tower-chip,
-  .plugin-dev-chip {
-    margin-right: calc((var(--touch-target-min) - var(--icon-button-sm)) / 2 - var(--space-1));
-  }
-  .swarm-x,
-  .tower-x,
-  .plugin-dev-x {
-    opacity: 1;
-    position: relative;
-  }
-  .swarm-x::before,
-  .tower-x::before,
-  .plugin-dev-x::before {
-    content: '';
-    position: absolute;
-    inset: calc(-1 * (var(--touch-target-min) - var(--icon-button-sm)) / 2);
-  }
-}
-
-.perm-pill.perm-manual {
-  color: var(--color-text-muted);
-}
-.perm-pill.perm-yolo {
-  color: var(--color-warning);
-}
-.perm-pill.perm-auto {
-  color: var(--color-danger);
-}
-.perm-pill-icon {
-  flex: none;
-}
-
-.perm-pill,
-.swarm-chip,
-.tower-chip,
-.plugin-dev-chip {
-  flex: none;
-  padding-left: var(--space-2);
-}
-.swarm-ic,
-.swarm-x,
-.tower-ic,
-.tower-x,
-.plugin-dev-ic,
-.plugin-dev-x {
-  flex: none;
-}
-
-.labels-collapsed .perm-pill {
-  width: var(--composer-control-size);
-  height: var(--composer-control-size);
-  padding: 0;
-  justify-content: center;
-  flex: none;
-}
-.labels-collapsed .perm-pill-label { display: none; }
-.labels-collapsed .swarm-chip,
-.labels-collapsed .tower-chip,
-.labels-collapsed .plugin-dev-chip {
-  position: relative;
-  width: var(--composer-control-size);
-  height: var(--composer-control-size);
-  padding: 0;
-  justify-content: center;
-  flex: none;
-}
-.labels-collapsed .swarm-label,
-.labels-collapsed .tower-label,
-.labels-collapsed .plugin-dev-label { display: none; }
-.labels-collapsed .swarm-ic,
-.labels-collapsed .tower-ic,
-.labels-collapsed .plugin-dev-ic { transition: opacity var(--duration-base) var(--ease-out); }
-.labels-collapsed .swarm-chip:hover .swarm-ic,
-.labels-collapsed .tower-chip:hover .tower-ic,
-.labels-collapsed .plugin-dev-chip:hover .plugin-dev-ic { opacity: 0; }
-.labels-collapsed .swarm-x,
-.labels-collapsed .tower-x,
-.labels-collapsed .plugin-dev-x {
-  position: absolute;
-  inset: 0;
-  width: auto;
-  height: auto;
-  margin-right: 0;
-}
-@media (hover: none) {
-  .labels-collapsed .swarm-chip,
-  .labels-collapsed .tower-chip,
-  .labels-collapsed .plugin-dev-chip {
-    width: var(--touch-target-min);
-    height: var(--touch-target-min);
-  }
-  .labels-collapsed .swarm-chip:hover .swarm-ic,
-  .labels-collapsed .tower-chip:hover .tower-ic,
-  .labels-collapsed .plugin-dev-chip:hover .plugin-dev-ic { opacity: 1; }
-  .labels-collapsed .swarm-x,
-  .labels-collapsed .tower-x,
-  .labels-collapsed .plugin-dev-x {
-    inset: 0;
-    width: auto;
-    height: auto;
-    opacity: 1;
-    background: transparent;
-  }
-  .labels-collapsed .swarm-x::before,
-  .labels-collapsed .tower-x::before,
-  .labels-collapsed .plugin-dev-x::before {
-    inset: auto;
-    top: 0;
-    right: 0;
-    width: var(--p-ic-md);
-    height: var(--p-ic-md);
-    border-radius: var(--radius-full);
-    background: var(--color-selected);
-  }
-  .labels-collapsed .swarm-x :deep(svg),
-  .labels-collapsed .tower-x :deep(svg),
-  .labels-collapsed .plugin-dev-x :deep(svg) {
-    position: absolute;
-    top: calc(var(--space-1-5) / 2);
-    right: calc(var(--space-1-5) / 2);
-    width: calc(var(--p-ic-md) - var(--space-1-5));
-    height: calc(var(--p-ic-md) - var(--space-1-5));
-  }
-}
-
-.ctx-group {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-  padding: 2px 0;
-  border-radius: var(--radius-xs);
-}
-.ctx-group:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
-}
-.ctx-trigger {
-  display: inline-flex;
-  justify-content: center;
-  gap: var(--space-1);
-  padding: var(--space-1);
-  border: 0;
-  background: transparent;
-  border-radius: var(--radius-full);
-  cursor: pointer;
-  transition: background var(--duration-base) var(--ease-out);
-}
-.ctx-trigger:hover {
-  background: var(--color-hover);
-}
-.ctx-trigger.open {
-  background: var(--color-accent-soft);
-}
-.ctx-trigger.is-queued {
-  padding-right: var(--space-1-5);
-  padding-left: var(--space-1-5);
-  border-radius: var(--radius-md);
-  background: var(--color-fill-1);
-}
-.ctx-queued-icon {
-  color: var(--color-text-muted);
-}
-.ctx-trigger:focus-visible {
-  outline: none;
-  box-shadow: var(--p-focus-ring);
-}
-
-.ctx-card {
-  position: absolute;
-  bottom: calc(100% + var(--space-1));
-  right: calc(var(--composer-control-inset) + var(--composer-send-size) + var(--space-1));
-  z-index: var(--z-dropdown);
-  width: 268px;
-  max-width: calc(100vw - var(--space-8));
-  padding: var(--space-3);
-  gap: var(--space-2);
-  transform-origin: bottom center;
-  font-family: var(--font-ui);
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-.ctx-card.flip-down {
-  top: calc(100% + var(--space-1));
-  bottom: auto;
-  transform-origin: top center;
-}
-
-.ctx-card-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-}
-.ctx-card-title {
-  font-size: var(--text-base);
-  font-weight: var(--weight-medium);
-  color: var(--color-text);
-}
-.ctx-card-usage {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.model-pill {
-  gap: var(--space-1);
-  line-height: var(--leading-normal);
-  overflow: hidden;
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 320px;
-  transition:
-    background var(--duration-base) var(--ease-out),
-    color var(--duration-base) var(--ease-out),
-    transform var(--duration-fast) var(--ease-out);
-}
-.model-pill:active {
-  transform: scale(0.97);
-}
-.model-pill:focus-visible {
-  outline: none;
-  box-shadow: var(--p-focus-ring);
-}
-.model-pill .mp-name {
-  flex: 0 8 auto;
-  font-weight: var(--weight-medium);
-  color: var(--color-text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-}
-.model-pill .think-suffix {
-  color: var(--color-accent);
-  font-weight: var(--weight-medium);
-  flex: none;
-}
-.model-pill .mp-retiring {
-  color: var(--color-text-muted);
-  flex: none;
-}
-.model-pill .cv {
-  color: var(--color-text-quaternary);
-  flex: none;
-  transition:
-    transform var(--duration-base) var(--ease-out),
-    color var(--duration-base) var(--ease-out);
-}
-.model-pill:hover .cv,
-.model-pill.open .cv {
-  color: var(--color-text-muted);
-}
-.model-pill.open .cv {
-  transform: rotate(180deg);
-}
-
-.model-pill.icon-only {
-  width: var(--composer-control-size);
-  height: var(--composer-control-size);
-  padding: 0;
-  justify-content: center;
-  flex: none;
-}
-
-.model-pill.login-pill {
-  color: var(--color-accent);
-}
-.model-pill.login-pill .mp-name {
-  color: var(--color-accent);
-}
-
-.model-dropdown {
-  position: absolute;
-  bottom: calc(100% + var(--space-2));
-  right: calc(var(--composer-control-inset) + var(--composer-send-size) + var(--space-1));
-  z-index: var(--z-dropdown);
-  transform-origin: bottom right;
-}
-
-.add-menu,
-.model-dropdown,
-.perm-dropdown,
-.ctx-card {
-  --menu-pop-shift: 2px;
-}
-.perm-dropdown.flip-down,
-.ctx-card.flip-down {
-  --menu-pop-shift: -2px;
-}
-
-.perm-dropdown {
-  position: absolute;
-  bottom: calc(100% + var(--space-1));
-  left: var(--composer-control-inset);
-  z-index: var(--z-dropdown);
-  min-width: min(220px, 100%);
-  width: max-content;
-  max-width: 100%;
-  box-sizing: border-box;
-  padding: var(--space-1);
-  gap: 1px;
-  transform-origin: bottom left;
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-
-.perm-dropdown.flip-down {
-  top: calc(100% + var(--space-1));
-  bottom: auto;
-  transform-origin: top left;
-}
-
-.pd-row {
-  display: grid;
-  grid-template-columns: var(--p-ic-md) minmax(0, var(--composer-menu-desc-width, max-content)) var(--p-ic-sm);
-  column-gap: 7px;
-  row-gap: 2px;
-  align-items: start;
-  padding: 6px 7px;
-  border-radius: var(--radius-dropdown-row);
-}
-.pd-row.is-current { background: var(--color-hover); }
-
-.pd-icon {
-  grid-column: 1;
-  grid-row: 1;
-  width: var(--p-ic-md);
-  min-height: 1lh;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  line-height: var(--leading-tight);
-}
-.pd-row .pd-icon :deep(svg) {
-  width: var(--p-ic-md);
-  height: var(--p-ic-md);
-  color: inherit;
-}
-
-.pd-check {
-  grid-column: 3;
-  grid-row: 1;
-  width: var(--p-ic-sm);
-  min-height: 1lh;
-  color: var(--color-accent);
-  font-size: var(--text-base);
-  font-weight: var(--weight-medium);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  line-height: var(--leading-tight);
-}
-.pd-row .pd-check :deep(svg) {
-  width: var(--p-ic-sm);
-  height: var(--p-ic-sm);
-  color: inherit;
-}
-
-.pd-info {
-  display: contents;
-}
-
-.pd-name {
-  grid-column: 2;
-  grid-row: 1;
-  font-family: var(--font-ui);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
-  line-height: var(--leading-tight);
-}
-
-.pd-desc {
-  grid-column: 2;
-  grid-row: 2;
-  width: var(--composer-menu-desc-width, auto);
-  max-width: 100%;
-  overflow-wrap: break-word;
-  font-family: var(--font-ui);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-caption);
-  color: var(--color-text-faint);
-  line-height: var(--leading-tight);
-}
-
 @media (max-width: 640px) {
   .composer {
     padding:
@@ -4504,26 +2272,6 @@ watch(sessionId, () => { closeDropdown(); closePermDropdown(); });
     gap: 6px;
     min-width: 0;
   }
-  .send {
-    width: var(--composer-send-size);
-    height: var(--composer-send-size);
-    min-width: var(--composer-send-size);
-    padding: 0;
-    border-radius: var(--radius-full);
-    font-size: 0;
-    align-self: flex-end;
-    position: relative;
-  }
-  .stop {
-    width: var(--composer-send-size);
-    height: var(--composer-send-size);
-    min-width: var(--composer-send-size);
-    padding: 0;
-    border-radius: var(--radius-full);
-    font-size: 0;
-    align-self: flex-end;
-    position: relative;
-  }
 
   .ph :deep(.wm-pill) {
     height: calc(var(--composer-mobile-input-size) * 1.5);
@@ -4531,37 +2279,8 @@ watch(sessionId, () => { closeDropdown(); closePermDropdown(); });
     padding-right: calc((var(--composer-mobile-input-size) * 1.5 - var(--wm-x-size)) / 2);
   }
 
-  .model-dropdown {
-    right: var(--composer-control-inset);
-    left: auto;
-  }
-
   .ph {
     font-size: var(--composer-mobile-input-size);
-  }
-  .model-pill,
-  .attach-btn {
-    font-size: var(--text-base);
-  }
-  .toolbar {
-    gap: 6px;
-    min-width: 0;
-  }
-  .toolbar-left,
-  .toolbar-right {
-    min-width: 0;
-  }
-  .model-pill {
-    max-width: min(52vw, 220px);
-  }
-  .model-pill .mp-name {
-    max-width: min(40vw, 170px);
-  }
-  .pd-name {
-    font-size: var(--text-base);
-  }
-  .pd-desc {
-    font-size: var(--text-xs);
   }
 }
 
@@ -4586,18 +2305,10 @@ watch(sessionId, () => { closeDropdown(); closePermDropdown(); });
 }
 
 @media (max-width: 640px) and (hover: none) {
-  .send,
-  .stop,
-  .attach-btn,
-  .expand-btn,
-  .model-pill {
+  .expand-btn {
     position: relative;
   }
-  .send::before,
-  .stop::before,
-  .attach-btn::before,
-  .expand-btn::before,
-  .model-pill::before {
+  .expand-btn::before {
     content: "";
     position: absolute;
     inset: -6px;
@@ -4605,21 +2316,6 @@ watch(sessionId, () => { closeDropdown(); closePermDropdown(); });
   .expand-btn::before {
     inset: -11px;
   }
-  .perm-pill {
-    height: var(--touch-target-min);
-  }
-  .labels-collapsed .perm-pill {
-    width: var(--touch-target-min);
-    height: var(--touch-target-min);
-  }
-}
-</style>
-
-<style scoped>
-.m-ctx-sheet-body {
-  padding: var(--space-1) var(--space-4) calc(var(--space-4) + var(--safe-bottom, 0px));
-  font-family: var(--font-ui);
-  color: var(--color-text);
 }
 </style>
 

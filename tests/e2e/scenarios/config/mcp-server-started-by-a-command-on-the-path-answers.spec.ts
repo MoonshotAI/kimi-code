@@ -1,12 +1,12 @@
 import { call, say } from '@moonshot-ai/testkit/model';
 
-import { expect, scenario } from '../../support/scenario';
+import { expect, scenario, TIMEOUTS } from '../../support/scenario';
 
 const PING = { name: 'ping', description: 'Check the local tool server.', inputSchema: { properties: {}, required: [] }, reply: 'pong from the local tool server' };
 
 scenario(
   'starts a stdio MCP server the config names by a bare command on the PATH, like npx, and hands its answer to the model',
-  { mcp: { local: { transport: 'stdio', tools: [PING] } }, config: { defaultPermissionMode: 'auto', extra: { mcp: { startup_wait_ms: 10_000 } } } },
+  { mcp: { local: { transport: 'stdio', tools: [PING] } }, config: { defaultPermissionMode: 'auto', extra: { mcp: { startup_wait_ms: TIMEOUTS.server / 2 } } } },
   async ({ product, model }) => {
     model.script(call('mcp__local__ping', {}), say('The local tool server answered.'));
 

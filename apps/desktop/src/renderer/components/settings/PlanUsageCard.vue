@@ -12,7 +12,7 @@ import {
   usageSeverity,
 } from '../../core/lib';
 import { track } from '../../lib/track';
-import { PlanUpgradeCard } from '../../features';
+import PlanUpgradeCard from '../../features/settings/PlanUpgradeCard.vue';
 import { Button, Spinner, Tooltip } from '../../ui';
 
 const props = defineProps<{
