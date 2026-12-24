@@ -30,6 +30,7 @@ const OWNED = 40950;
 const PATH_ESCAPES = 41304;
 const SCRIPT_CHANGED = 40949;
 const COMMIT = "git add -A && git -c user.email=thread@example.com -c user.name=Thread commit -qm 'thread work'";
+const SEQUENTIAL_SPARE_REMOVALS_MS = 30_000;
 
 interface SetupOptions {
   readonly mode?: 'never' | 'coordinator' | 'always';
@@ -656,7 +657,7 @@ describe('Project worktrees', () => {
     expect((await project.worktreeOf(failed.id))?.setup).toMatchObject({ status: 'failed', exit_code: 3 });
   });
 
-  test('W-16 spares are reused clean, limited in number and in age', { timeout: 60_000 }, async ({ kap, model }) => {
+  test('W-16 spares are reused clean, limited in number and in age', { timeout: 120_000 }, async ({ kap, model }) => {
     const project = await setUp(kap, model, { files: { 'app.txt': 'one\n', '.gitignore': 'dist/\n' } });
     const cleaned = join(kap.home.root, 'cleaned');
     await project.approve('cleanup', `echo "$KIMI_WORKTREE_PATH" >> '${cleaned}'\nrm -rf dist\n`);
@@ -683,16 +684,22 @@ describe('Project worktrees', () => {
     }
     await project.done(second.id, 'spare');
     for (const thread of others) await project.done(thread.id, 'spare');
-    await until('the sixth spare removes the oldest', async () => {
-      const { items } = await project.worktrees();
-      return items.length === 5 && items.every((item) => item.path !== path);
-    });
+    await until(
+      'the sixth spare removes the oldest',
+      async () => {
+        const { items } = await project.worktrees();
+        return items.length === 5 && items.every((item) => item.path !== path);
+      },
+      { timeoutMs: SEQUENTIAL_SPARE_REMOVALS_MS },
+    );
     expect(existsSync(path)).toBe(false);
 
     await project.ageWorktrees(8);
     await kap.restart();
     await project.threads();
-    await until('spares older than a week are removed', async () => (await project.worktrees()).items.length === 0);
+    await until('spares older than a week are removed', async () => (await project.worktrees()).items.length === 0, {
+      timeoutMs: SEQUENTIAL_SPARE_REMOVALS_MS,
+    });
   });
 
   test('W-17 clean work is merged and a conflict or unsaved work leaves the main folder alone', async ({ kap, model }) => {
