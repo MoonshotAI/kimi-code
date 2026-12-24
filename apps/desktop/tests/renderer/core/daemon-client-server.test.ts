@@ -125,10 +125,10 @@ describe('the folders a project is made of', () => {
     expect(await api.getWorkspaceProjectConfigDirs(other)).toEqual([slashPathOf(extra)]);
 
     const home = await api.getFsHome();
-    expect(home.home).toBe(slashPathOf(kap.home.home));
+    expect(home.home).toBe(kap.home.home);
     expect(home.recentRoots).toContain(slashPathOf(extra));
     const browsed = await api.browseFs(kap.home.home);
-    expect(browsed.entries).toContainEqual({ name: 'main-folder', path: slashPathOf(root), isDir: true });
+    expect(browsed.entries).toContainEqual({ name: 'main-folder', path: root, isDir: true });
 
     await api.deleteWorkspace(added.id);
     expect((await api.listWorkspaces()).map((workspace) => workspace.id)).not.toContain(added.id);
