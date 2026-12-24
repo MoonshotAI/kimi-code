@@ -30,6 +30,7 @@ import ThreadSteps from './ThreadSteps.vue';
 import ThreadTitle from './ThreadTitle.vue';
 import { threadPlace, waitReasonText } from './threadPresentation';
 import { useThreadActions } from './useThreadActions';
+import { useThreadCommands } from './useThreadCommands';
 
 const props = defineProps<{
   sessionId: string;
@@ -75,6 +76,11 @@ const roles = computed(() => props.roles ?? []);
 const agentState = computed(() => agentStatesStore().stateOf(props.sessionId, threadId.value));
 const agentUsage = computed(() => agentStatesStore().usageOf(props.sessionId, threadId.value));
 const working = computed(() => props.running || props.thread.status === 'working');
+const compaction = computed(() => (agentState.value?.compacting === true
+  ? { status: 'running' as const, ...(agentState.value.compactingStartedAt === undefined ? {} : { startedAt: agentState.value.compactingStartedAt }) }
+  : null));
+const pendingCompaction = computed(() => agentState.value?.pendingCompaction);
+const busy = computed(() => working.value || compaction.value !== null);
 const turns = computed(() => store.mergedThreadTurns(props.sessionId, threadId.value, props.turns));
 const queued = computed(() => store.queuedThreadPromptsFor(props.sessionId, threadId.value));
 const steps = computed(() => (working.value ? props.thread.turnProgress ?? [] : []));
@@ -174,7 +180,7 @@ watch(() => [props.highlightMessageId, turns.value] as const, async ([messageId]
 
 const { armed: escArmed, press: pressEsc, reset: resetEsc } = useEscInterrupt({
   sessionId: () => `${props.sessionId}:${threadId.value}`,
-  working: () => working.value,
+  working: () => busy.value,
   interrupt,
 });
 
@@ -184,7 +190,7 @@ function interrupt(): void {
 }
 
 function onKeydown(event: KeyboardEvent): void {
-  if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || !working.value || composerRef.value?.anyPopupOpen === true) return;
+  if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || !busy.value || composerRef.value?.anyPopupOpen === true) return;
   event.preventDefault();
   event.stopPropagation();
   pressEsc();
@@ -196,6 +202,7 @@ type ComposerPayload = {
   restoreText?: string;
   restoreEntries?: AttachmentEntry[];
   snapshot?: ComposerDocumentSnapshot;
+  skills?: { name: string; path?: string }[];
 };
 
 function giveBack(scope: string, payload: ComposerPayload): void {
@@ -241,8 +248,9 @@ async function send(payload: ComposerPayload, delivery: 'queue' | 'steer'): Prom
     await store.submitThreadPrompt(sessionId, {
       promptId: `thread_${randomUUID()}`,
       agentId: target,
-      delivery,
+      delivery: payload.skills === undefined ? delivery : 'queue',
       content,
+      ...(payload.skills !== undefined ? { skills: payload.skills } : {}),
       ...(payload.snapshot !== undefined ? { metadata: { kimi_code_composer: payload.snapshot } } : {}),
     });
   } catch (error) {
@@ -253,6 +261,15 @@ async function send(payload: ComposerPayload, delivery: 'queue' | 'steer'): Prom
   const title = untouched ? titleFrom(payload.text) : '';
   if (title !== '') void actions.rename(target, title);
 }
+
+const commands = useThreadCommands({
+  sessionId: () => props.sessionId,
+  threadId: () => threadId.value,
+  state: () => agentState.value,
+  scope: () => draftScope.value,
+  giveBack,
+  onSent: () => panelScroll.follow(),
+});
 
 const reopening = ref(false);
 async function continueInNewWorktree(): Promise<void> {
@@ -335,6 +352,8 @@ defineExpose({ focusComposer });
           :queued="queued"
           :working="working"
           :turn-active="running"
+          :compaction="compaction"
+          :pending-compaction="pendingCompaction"
           :session-loading="loading"
           :has-more-messages="hasMore"
           :loading-more="loadingMore"
@@ -344,6 +363,7 @@ defineExpose({ focusComposer });
           @open-media="emit('openMedia', $event)"
           @quote-action="quote"
           @load-older-messages="emit('loadOlder')"
+          @cancel-compaction="commands.cancelScheduled"
           @reorder-queue="({ from, to }) => store.reorderQueuedThreadPrompt(sessionId, thread.id, from, to)"
         >
           <template #after-turns>
@@ -363,7 +383,7 @@ defineExpose({ focusComposer });
       </ThreadNotice>
       <ThreadNotice v-else-if="thread.status === 'failed'" :title="t('projects.thread.failed')" :text="thread.lastTurn?.reason" :action="t('projects.thread.retry')" @act="actions.retry(thread.id)" />
       <ThreadNotice v-else-if="thread.status === 'interrupted'" :title="t('projects.thread.interruptedTitle')" :text="t('projects.thread.interruptedBody')" :action="t('projects.thread.continue')" @act="actions.continueAll([thread.id])" />
-      <ThreadNotice v-else-if="thread.status === 'queued'" quiet :title="t('projects.thread.waitingToStart')" :text="waitReasonText(t, locale, thread)" />
+      <ThreadNotice v-else-if="thread.status === 'queued' && !compaction" quiet :title="t('projects.thread.waitingToStart')" :text="waitReasonText(t, locale, thread)" />
       <ThreadNotice v-else-if="setupFailed" :title="t('projects.thread.setupFailed')" :text="t('projects.thread.setupFailedBody')" />
       <ThreadNotice v-if="thread.readOnlyViolation" :title="t('projects.thread.readOnlyViolation')" :text="thread.readOnlyViolation.files.join(', ')" />
       <div v-if="question" class="thread-view-card" role="group" :aria-label="t('projects.status.waitingOnYou')">
@@ -378,19 +398,21 @@ defineExpose({ focusComposer });
         :target-agent-id="thread.id"
         :draft-scope-key="draftScope"
         :placeholder-text="question && acceptsOwnAnswer ? t('projects.thread.ownAnswer') : t('projects.thread.message', { title: thread.title })"
-        :working-override="working"
+        :working-override="busy"
         :interrupt-armed="escArmed"
         :model-id-override="modelId"
         :thinking-override="thinking"
         :ctx-used-override="agentUsage?.contextTokens"
         :ctx-max-override="agentUsage?.contextLimit"
         :compacting-override="agentState?.compacting"
+        :compact-queued-override="pendingCompaction !== undefined"
         :on-select-model-override="onModel"
         :read-only="thread.readOnly === true"
         :queued-override="queued"
         @update:read-only="onReadOnly"
         @submit="send($event, 'queue')"
         @steer="send($event, 'steer')"
+        @command="commands.run"
         @steer-queued="actions.run('sendQueuedNow', () => store.sendQueuedNow(sessionId, thread.id, $event))"
         @interrupt="interrupt"
       />

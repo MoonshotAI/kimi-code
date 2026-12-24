@@ -12,6 +12,7 @@ import {
   IAgentToolPolicyService,
   IAgentSkillService,
   IAgentSwarmService,
+  IAgentFullCompactionService,
   CoreLoopEvent,
   IEventBus,
   IEventService,
@@ -138,6 +139,7 @@ async function resolvePromptFromSession(session: ISessionScopeHandle, agentId?: 
     binding: agent.accessor.get(IAgentEnvironmentBindingService),
     environment: agent.accessor.get(IAgentEnvironmentService),
     swarm: agent.accessor.get(IAgentSwarmService),
+    compaction: agent.accessor.get(IAgentFullCompactionService),
   };
 }
 
@@ -514,7 +516,7 @@ function moveQueuedAction(ctx: PromptActionCtx): void {
 
 function abortQueuedAction(ctx: PromptActionCtx): void {
   const { resolved, session_id, req, reply, id } = ctx;
-  if (!resolved.prompt.loop.cancel(id)?.canceled) {
+  if (!resolved.prompt.loop.cancel(id)?.canceled && !resolved.compaction.cancel(id)) {
     throw new Error2(ErrorCodes.PROMPT_NOT_FOUND, `prompt ${id} is not queued`);
   }
   requestLog(req)?.info({ session_id, agent_id: resolved.agentId, prompt_id: id }, 'queued prompt aborted');

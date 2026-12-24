@@ -1,5 +1,5 @@
 import { until } from '@moonshot-ai/testkit/fixtures';
-import { call, held, say, type FakeModel, type Lane } from '@moonshot-ai/testkit/model';
+import { call, held, say, type FakeModel, type Lane, type ReplyStep } from '@moonshot-ai/testkit/model';
 import { expect, test as base } from 'vitest';
 
 import { formatCoordinatorState } from '#/features/project/projectStateText';
@@ -20,7 +20,7 @@ const compactionsOf = (engine: ProjectEngine, id: string) => engine.thread(id).c
 const lastWords = (lane: Lane) => lane.requests().at(-1)!.userTextsSinceReply.join('\n');
 
 /** A thread that answered its brief and has nothing to do. */
-async function idleThread(engine: ProjectEngine, model: FakeModel, title: string, ...replies: Parameters<Lane['script']>) {
+async function idleThread(engine: ProjectEngine, model: FakeModel, title: string, ...replies: ReplyStep[]) {
   model.lane('main').unscripted({ reply: say('Noted.') });
   const lane = engine.lane(title);
   lane.script(say(`${title} is ready.`), ...replies);

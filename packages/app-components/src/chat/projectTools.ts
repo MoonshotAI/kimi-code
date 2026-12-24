@@ -7,11 +7,14 @@ const LINE_TOOLS = new Set([
   'forwardmessage',
   'threadcreate',
   'threadstop',
+  'threadcompact',
   'resolvethreadinteraction',
   'rolewrite',
   'roledelete',
   'wrapup',
 ]);
+
+const hidesFailure = (tool: ToolCall): boolean => tool.status === 'error' && projectToolKind(tool) !== 'threadcompact';
 
 export interface ProjectLineScope {
   readonly outputsDir?: string;
@@ -33,11 +36,11 @@ export function projectOutputName(tool: ToolCall, scope: ProjectLineScope | unde
 }
 
 export function isProjectLineCall(tool: ToolCall): boolean {
-  return tool.status !== 'error' && LINE_TOOLS.has(projectToolKind(tool));
+  return !hidesFailure(tool) && LINE_TOOLS.has(projectToolKind(tool));
 }
 
 export function isProjectLineTool(tool: ToolCall, scope: ProjectLineScope | undefined): boolean {
-  if (scope === undefined || tool.status === 'error') return false;
+  if (scope === undefined || hidesFailure(tool)) return false;
   return isProjectLineCall(tool) || projectOutputName(tool, scope) !== undefined;
 }
 

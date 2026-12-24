@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n';
 import { Icon } from '@moonshot-ai/app-ui';
 
 export type ActivityKind =
-  | 'started' | 'stopped' | 'failed' | 'answered' | 'role' | 'file' | 'work' | 'browser' | 'interrupted' | 'worktree';
+  | 'started' | 'stopped' | 'compacted' | 'failed' | 'answered' | 'role' | 'file' | 'work' | 'browser' | 'interrupted' | 'worktree';
 
 export interface ActivityItem {
   id: string;

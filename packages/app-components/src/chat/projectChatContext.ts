@@ -1,6 +1,7 @@
 import { computed, inject, type ComputedRef, type InjectionKey } from 'vue';
 import { OpenThreadLinkKey } from '@moonshot-ai/app-core/contracts';
 import { projectsStore, sessionsStore } from '@moonshot-ai/app-client/stores';
+import type { AppThreadCompaction } from '@moonshot-ai/app-core/api';
 import type { ProjectLineScope } from './projectTools';
 
 export interface ProjectChatContext {
@@ -10,6 +11,7 @@ export interface ProjectChatContext {
   titles: ComputedRef<Record<string, string>>;
   titleOf: (threadId: string) => string;
   queuedFor: (messageId: string) => string[];
+  compactionOf: (threadId: string, compactionId: string) => AppThreadCompaction | undefined;
   linked: ComputedRef<boolean>;
   openPeer: (threadId: string, messageId?: string) => void;
   sendNow: (messageId: string) => void;
@@ -46,6 +48,8 @@ export function createProjectChatContext(options: {
     titles,
     titleOf: (threadId) => titles.value[threadId] ?? threadId,
     queuedFor: (messageId) => queued.value.get(messageId) ?? [],
+    compactionOf: (threadId, compactionId) =>
+      store.threadsFor(sessionId()).find((thread) => thread.id === threadId)?.compactions?.find(({ id }) => id === compactionId),
     linked: computed(() => resolveThreadLink?.() !== undefined),
     openPeer: (threadId, messageId) => resolveThreadLink?.()?.(threadId, messageId),
     sendNow: (messageId) => {

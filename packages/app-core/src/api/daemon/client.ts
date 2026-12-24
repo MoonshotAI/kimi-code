@@ -1168,10 +1168,10 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return { continued: data.continued };
   }
 
-  async compactSession(sessionId: string, instruction?: string): Promise<{ acceptedAs: 'compact' | 'queue'; promptId: string }> {
+  async compactSession(sessionId: string, instruction?: string, agentId?: string): Promise<{ acceptedAs: 'compact' | 'queue'; promptId: string }> {
     const data = await this.http.post<{ accepted_as: 'compact' | 'queue'; prompt_id: string }>(
       `/sessions/${encodeURIComponent(sessionId)}:compact`,
-      instruction ? { instruction } : {},
+      { ...(instruction ? { instruction } : {}), ...(agentId === undefined ? {} : { agent_id: agentId }) },
     );
     return { acceptedAs: data.accepted_as, promptId: data.prompt_id };
   }
@@ -1424,6 +1424,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
     if (options?.skillPath !== undefined) body['path'] = options.skillPath;
     if (options?.metadata !== undefined) body['metadata'] = options.metadata;
     if (options?.promptId !== undefined) body['prompt_id'] = options.promptId;
+    if (options?.agentId !== undefined) body['agent_id'] = options.agentId;
     if (args !== undefined && args.length > 0) body['args'] = args;
     if (attachments !== undefined && attachments.length > 0) {
       body['attachments'] = attachments.map(toWireMessageContent);

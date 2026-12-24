@@ -31,6 +31,8 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   { name: '/export',     desc: 'commands.export.desc', noArgs: true },
 ];
 
+export const THREAD_SLASH_COMMANDS: readonly SlashCommand[] = SLASH_COMMANDS.filter((item) => item.name === '/compact');
+
 export const MODE_COMMANDS = {
   '/plan': 'plan',
   '/goal': 'goal',
@@ -179,12 +181,12 @@ export function skillCommandArgs(cmd: string, skillName: string, restoreText?: s
 
 export function buildSlashItems(
   skills: ReadonlyArray<{ name: string; description: string; source?: string; path?: string; workspaceDir?: string }> = [],
-  opts?: { towerEnabled?: boolean; extraBuiltins?: readonly SlashCommand[] },
+  opts?: { towerEnabled?: boolean; extraBuiltins?: readonly SlashCommand[]; builtins?: readonly SlashCommand[] },
 ): SlashCommand[] {
-  const builtins =
-    opts?.towerEnabled === true
+  const builtins = opts?.builtins ??
+    (opts?.towerEnabled === true
       ? SLASH_COMMANDS
-      : SLASH_COMMANDS.filter((item) => item.name !== '/tower');
+      : SLASH_COMMANDS.filter((item) => item.name !== '/tower'));
   const skillItems: SlashCommand[] = skills.map((s) => ({
     name: s.source === 'builtin' ? `/${s.name}` : `/${SKILL_COMMAND_PREFIX}${s.name}`,
     desc: s.description,

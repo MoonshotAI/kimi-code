@@ -623,12 +623,52 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     }
   }
 
+  async function activateThreadSkill(
+    sessionId: string,
+    threadId: string,
+    skill: { name: string; path?: string; args?: string },
+    request: { promptId: string; content: AppMessageContent[]; metadata?: Record<string, unknown> },
+  ): Promise<void> {
+    const { promptId, content, metadata } = request;
+    const snapshot = metadata?.['kimi_code_composer'];
+    await sendOptimistically(
+      threadKey(sessionId, threadId),
+      {
+        id: `opt_${promptId}`,
+        promptId,
+        sessionId,
+        role: 'user',
+        content,
+        createdAt: new Date().toISOString(),
+        metadata: {
+          'kimiWeb.promptId': promptId,
+          ...(snapshot !== undefined ? { 'kimiWeb.composerSnapshot': snapshot } : {}),
+          origin: {
+            kind: 'skill_activation',
+            trigger: 'user-slash',
+            skillName: skill.name,
+            skillPath: skill.path,
+            skillArgs: skill.args,
+          },
+        },
+      },
+      async () => {
+        await getClientApi().activateSkill(sessionId, skill.name, skill.args, content, {
+          agentId: threadId,
+          promptId,
+          skillPath: skill.path,
+          metadata,
+        });
+        return undefined;
+      },
+    );
+  }
+
   async function submitThreadPrompt(
     sessionId: string,
     request: PromptSubmission,
   ): Promise<void> {
     const agentId = request.agentId ?? 'main';
-    const key = threadKey(sessionId, agentId);
     const promptId = request.promptId;
     const steered = request.delivery === 'steer';
     const snapshot = request.metadata?.['kimi_code_composer'];
@@ -643,17 +683,37 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
         'kimiWeb.promptId': promptId,
         ...(steered ? { 'kimiWeb.steered': true, 'kimiWeb.steerPhase': 'sending' } : {}),
         ...(snapshot !== undefined ? { 'kimiWeb.composerSnapshot': snapshot } : {}),
+        ...(request.skills === undefined || request.skills.length === 0
+          ? {}
+          : {
+              origin: {
+                kind: 'user',
+                skillActivations: request.skills.map(({ name, path, args }) => ({ skillName: name, skillPath: path, skillArgs: args })),
+              },
+            }),
       },
     };
+    await sendOptimistically(
+      threadKey(sessionId, agentId),
+      optimistic,
+      async () => (await getClientApi().submitPrompt(sessionId, request)).acceptedAs,
+    );
+  }
+
+  async function sendOptimistically(
+    key: string,
+    optimistic: AppMessage,
+    deliver: () => Promise<'turn' | 'steer' | 'queue' | undefined>,
+  ): Promise<void> {
     optimisticThreadPromptsByKey.value = {
       ...optimisticThreadPromptsByKey.value,
       [key]: [...(optimisticThreadPromptsByKey.value[key] ?? []), optimistic],
     };
 
     try {
-      const ack = await getClientApi().submitPrompt(sessionId, request);
+      const acceptedAs = await deliver();
       const current = optimisticThreadPromptsByKey.value[key] ?? [];
-      if (ack.acceptedAs === 'queue' || ack.acceptedAs === 'steer') {
+      if (acceptedAs === 'queue' || acceptedAs === 'steer') {
         optimisticThreadPromptsByKey.value = {
           ...optimisticThreadPromptsByKey.value,
           [key]: current.map((item) =>
@@ -662,8 +722,8 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
                   ...item,
                   metadata: {
                     ...item.metadata,
-                    ...(ack.acceptedAs === 'queue' ? { 'kimiWeb.queued': true } : {}),
-                    ...(ack.acceptedAs === 'steer' ? { 'kimiWeb.steerPhase': 'accepted' } : {}),
+                    ...(acceptedAs === 'queue' ? { 'kimiWeb.queued': true } : {}),
+                    ...(acceptedAs === 'steer' ? { 'kimiWeb.steerPhase': 'accepted' } : {}),
                   },
                 }
               : item,
@@ -951,6 +1011,9 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     sendPendingNow,
     setThreadQueue,
     submitThreadPrompt,
+    activateThreadSkill,
+    compactThread: (sessionId: string, threadId: string, instruction?: string) =>
+      getClientApi().compactSession(sessionId, instruction, threadId),
     pendingProjectMessageTurnsFor,
     mergedThreadTurns,
     queuedThreadPromptsFor,

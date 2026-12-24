@@ -4447,7 +4447,17 @@
             "minimum": 0,
             "type": "integer"
           },
+          "interrupted": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
           "queued": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "stopped": {
             "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
@@ -4469,7 +4479,9 @@
           "queued",
           "idle",
           "done",
-          "failed"
+          "failed",
+          "stopped",
+          "interrupted"
         ],
         "type": "object"
       },
@@ -5344,6 +5356,10 @@
                   "minLength": 1,
                   "type": "string"
                 },
+                "thread_id": {
+                  "minLength": 1,
+                  "type": "string"
+                },
                 "tool_call_id": {
                   "minLength": 1,
                   "type": "string"
@@ -5458,6 +5474,10 @@
                   "type": "object"
                 },
                 "session_id": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "thread_id": {
                   "minLength": 1,
                   "type": "string"
                 },
@@ -5679,6 +5699,11 @@
             "type": "integer"
           },
           "step_index": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "turn_number": {
             "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"
@@ -6376,6 +6401,9 @@
           },
           "browser": {
             "$ref": "#/components/schemas/PostSessionsThreadsResponseOkBrowser"
+          },
+          "compactions": {
+            "$ref": "#/components/schemas/PostSessionsThreadsResponseOkCompactions"
           },
           "created_at": {},
           "disallowed_tools": {
@@ -8815,6 +8843,37 @@
           "control"
         ],
         "type": "object"
+      },
+      "PostSessionsThreadsResponseOkCompactions": {
+        "description": "Compactions that the coordinator started, newest last.",
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "at": {},
+            "id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "state": {
+              "enum": [
+                "running",
+                "done",
+                "failed"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "state",
+            "at"
+          ],
+          "type": "object"
+        },
+        "type": "array"
       },
       "PostSessionsThreadsResponseOkLastTurn": {
         "additionalProperties": false,
@@ -28877,6 +28936,11 @@
             "application/json": {
               "schema": {
                 "properties": {
+                  "agent_id": {
+                    "description": "The project thread that gets the skill; the main agent when absent. A working thread takes it after its turn.",
+                    "minLength": 1,
+                    "type": "string"
+                  },
                   "args": {
                     "type": "string"
                   },
@@ -29388,6 +29452,9 @@
                             },
                             "browser": {
                               "$ref": "#/components/schemas/PostSessionsThreadsResponseOkBrowser"
+                            },
+                            "compactions": {
+                              "$ref": "#/components/schemas/PostSessionsThreadsResponseOkCompactions"
                             },
                             "created_at": {},
                             "disallowed_tools": {
@@ -31672,6 +31739,11 @@
             "application/json": {
               "schema": {
                 "properties": {
+                  "agent_id": {
+                    "description": "A project thread to compact; the main agent when absent.",
+                    "minLength": 1,
+                    "type": "string"
+                  },
                   "instruction": {
                     "type": "string"
                   },

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { atlasProjectFixture, createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 
-const toggles = vi.hoisted(() => ({ swarm: vi.fn(), plan: vi.fn(), goal: vi.fn() }));
+const toggles = vi.hoisted(() => ({ swarm: vi.fn(), plan: vi.fn(), goal: vi.fn(), command: vi.fn(), cancelMain: vi.fn(), locale: 'en' as 'en' | 'zh' }));
 
 vi.mock('@moonshot-ai/app-markdown', () => ({ Markdown: { template: '<div />' }, createHistoryImageCache: () => ({}), HistoryImageCacheKey: Symbol('cache') }));
 
@@ -35,7 +35,13 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
       activationBadges: vue.ref([]),
       models: vue.ref([]),
       recentModelIds: vue.ref([]),
-      skills: vue.ref([]),
+      skills: vue.ref([
+        { name: 'stamp', description: 'Put a stamp on it', source: 'project', path: '/w/stamp/SKILL.md' },
+        { name: 'route', description: 'Find the way', source: 'user', path: '/w/route/SKILL.md' },
+      ]),
+      compact: toggles.command,
+      activateSkill: toggles.command,
+      cancelScheduledCompaction: toggles.cancelMain,
       skillsLoaded: vue.ref(true),
       chatGateVerdict: vue.ref(null),
       experimentalFlags: vue.ref({}),
@@ -58,7 +64,7 @@ vi.mock('@moonshot-ai/app-client/client', async (importOriginal) => {
 import type { KimiWebApi } from '@moonshot-ai/app-core/api';
 import type { ChatTurn } from '@moonshot-ai/app-core/client/types';
 import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
-import { approvalsStore, projectsStore, sessionsStore, warningsStore } from '@moonshot-ai/app-client/stores';
+import { agentStatesStore, approvalsStore, projectsStore, sessionsStore, warningsStore } from '@moonshot-ai/app-client/stores';
 import { discardStashedEditorState, liveComposerEditorFor } from '@moonshot-ai/app-composer/runtime';
 import ChatPane from '../src/chat/ChatPane.vue';
 import ThreadView from '../src/projects/ThreadView.vue';
@@ -101,6 +107,8 @@ afterEach(async () => {
   discardStashedEditorState(`project-thread:${sessionId}:tests`);
   host?.remove();
   approvalsStore().questionsBySession = {};
+  agentStatesStore().resetAgentStates();
+  toggles.locale = 'en';
   projectsStore().resetProjects();
   sessionsStore().activeSessionId = undefined;
   resetClientApi();
@@ -124,7 +132,7 @@ function findChatPane(root: VNode): ComponentInternalInstance {
 async function openThread(id: string, turns: ChatTurn[] = []) {
   const thread = { ...fixture.threads.find((item) => item.id === id)!, status: 'idle' as const };
   app = createApp({ render: () => h(ThreadView, { sessionId, thread, expanded: false, turns, running: false, roles: fixture.detail.roles }) });
-  app.use(createKimiI18n({ locale: 'en' }));
+  app.use(createKimiI18n({ locale: toggles.locale }));
   app.config.errorHandler = () => {};
   app.config.warnHandler = () => {};
   app.mount(host);
@@ -134,6 +142,10 @@ async function openThread(id: string, turns: ChatTurn[] = []) {
   const editor = liveComposerEditorFor(`project-thread:${sessionId}:${id}`)!;
   return {
     text: () => editor.getText(),
+    async type(value: string) {
+      editor.insertTextAt(0, value);
+      for (let i = 0; i < 5; i += 1) await nextTick();
+    },
     async send(value: string) {
       editor.insertTextAt(0, value);
       await nextTick();
@@ -229,7 +241,7 @@ describe('review: typing in the composer of a thread', () => {
     expect(submit).not.toHaveBeenCalled();
   });
 
-  it.each(['/compact keep the test names', '/plan', '/goal ship it', '/review', '/unknown'])('sends %s to the thread as plain text', async (value) => {
+  it.each(['/plan', '/goal ship it', '/review', '/unknown'])('sends %s to the thread as plain text', async (value) => {
     const submit = vi.spyOn(api, 'submitPrompt').mockResolvedValue({ acceptedAs: 'turn' } as never);
     const composer = await openThread('tests');
     await composer.send(value);
@@ -244,6 +256,82 @@ describe('review: typing in the composer of a thread', () => {
     await composer.send('/swarm');
     expect(toggles.swarm).not.toHaveBeenCalled();
     expect(host.querySelector('#composer-slash-menu, .slash-menu')).toBeNull();
+  });
+});
+
+describe('commands in the composer of a thread', () => {
+  const options = () => [...host.querySelectorAll('[role="option"]')].map((item) => [
+    item.querySelector('.slash-name')?.textContent,
+    item.querySelector('.slash-desc')?.textContent,
+  ]);
+  const setState = (state: Record<string, unknown>) => agentStatesStore().setState(sessionId, 'tests', {
+    status: 'idle', compacting: false, planMode: false, swarmMode: false, towerMode: false, ...state,
+  } as never);
+
+  it.each([
+    ['en', 'Compact the conversation history'],
+    ['zh', '压缩会话历史'],
+  ] as const)('offers /compact and the skills only (%s)', async (locale, description) => {
+    toggles.locale = locale;
+    const composer = await openThread('tests');
+    await composer.type('/');
+    await vi.waitFor(() => expect(options()).toHaveLength(3));
+    expect(options()[0]).toEqual(['compact', description]);
+    expect(options().slice(1).toSorted()).toEqual([['route', 'Find the way'], ['stamp', 'Put a stamp on it']]);
+  });
+
+  it('compacts that thread only and leaves the project chat alone', async () => {
+    const compact = vi.spyOn(api, 'compactSession').mockResolvedValue({ acceptedAs: 'compact', promptId: 'c1' });
+    const composer = await openThread('tests');
+    await composer.send('/compact keep the test names');
+    expect(compact.mock.calls).toEqual([[sessionId, 'keep the test names', 'tests']]);
+    expect(composer.text()).toBe('');
+    expect(toggles.command).not.toHaveBeenCalled();
+  });
+
+  it('gives the text back and says why when the thread cannot be compacted', async () => {
+    const { DaemonApiError } = await import('@moonshot-ai/app-core/api');
+    vi.spyOn(api, 'compactSession').mockRejectedValue(new DaemonApiError({ code: 40910, msg: 'No messages to compact', requestId: 'r' }));
+    const composer = await openThread('tests');
+    await composer.send('/compact keep the test names');
+    await vi.waitFor(() => expect(composer.text()).toBe('/compact keep the test names'));
+    expect(warningsStore().warnings.at(-1)?.title).toBe('Session is busy — wait for the current turn to finish, then compact again.');
+  });
+
+  it('shows the progress of a compaction, whoever started it, and stops or cancels only that one', async () => {
+    const compact = vi.spyOn(api, 'compactSession').mockResolvedValue({ acceptedAs: 'compact', promptId: 'c1' });
+    const abort = vi.spyOn(api, 'abortQueuedPrompt').mockResolvedValue({ aborted: true });
+    const composer = await openThread('tests', [{ id: 'a1', role: 'assistant', text: 'Ready', createdAt: '2026-12-24T00:00:00.000Z' } as ChatTurn]);
+    setState({ compacting: true });
+    await vi.waitFor(() => expect(host.textContent).toContain('Compacting context'));
+    await composer.send('/compact');
+    expect(compact).not.toHaveBeenCalled();
+    setState({ pendingCompaction: { promptId: 'c2' } });
+    await nextTick();
+    findChatPane(app!._instance!.subTree).emit('cancelCompaction');
+    await vi.waitFor(() => expect(abort.mock.calls).toEqual([[sessionId, 'tests', 'c2']]));
+    expect(toggles.cancelMain).not.toHaveBeenCalled();
+    setState({});
+    await nextTick();
+    expect(host.textContent).not.toContain('Compacting context');
+  });
+
+  it.each(['/stamp blue', '/skill:stamp blue'])('gives the skill of %s to that thread', async (value) => {
+    const activate = vi.spyOn(api, 'activateSkill').mockResolvedValue({ activated: true, skillName: 'stamp' });
+    const submit = vi.spyOn(api, 'submitPrompt').mockResolvedValue({ acceptedAs: 'turn' } as never);
+    const composer = await openThread('tests');
+    await composer.send(value);
+    expect(activate.mock.calls.map(([sid, name, args, , request]) => [sid, name, args, request?.agentId])).toEqual([[sessionId, 'stamp', 'blue', 'tests']]);
+    expect(submit).not.toHaveBeenCalled();
+    expect(toggles.command).not.toHaveBeenCalled();
+    expect(composer.text()).toBe('');
+  });
+
+  it('gives a skill back that could not be started', async () => {
+    vi.spyOn(api, 'activateSkill').mockRejectedValue(new Error('offline'));
+    const composer = await openThread('tests');
+    await composer.send('/stamp blue');
+    await vi.waitFor(() => expect(composer.text()).toBe('/stamp blue'));
   });
 });
 

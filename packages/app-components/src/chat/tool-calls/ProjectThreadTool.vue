@@ -8,7 +8,7 @@ import ActivityLine, { type ActivityKind } from '../ActivityLine.vue';
 import { useHistoryState } from '../historyState';
 import { useProjectChatContext } from '../projectChatContext';
 import { THREAD_BRIEF_REF } from '../projectMessageView';
-import { projectToolKind, toolThread } from '../projectTools';
+import { projectToolKind, projectToolResult, toolThread } from '../projectTools';
 import { parseArgRecord, str } from './toolArgs';
 import ToolDisclosure from './ToolDisclosure.vue';
 
@@ -40,11 +40,30 @@ const line = computed<{ kind: ActivityKind; title: string } | undefined>(() => {
       return { kind: 'started', title: props.tool.status === 'running' ? 'projects.activity.starting' : 'projects.activity.started' };
     case 'threadstop':
       return { kind: 'stopped', title: 'projects.activity.stopped' };
+    case 'threadcompact':
+      return compaction.value.failed
+        ? { kind: 'failed', title: 'projects.activity.compactFailed' }
+        : { kind: 'compacted', title: compaction.value.running ? 'projects.activity.compacting' : 'projects.activity.compacted' };
     case 'resolvethreadinteraction':
       return { kind: 'answered', title: answerTitle(str(args.value.decision)) };
     default:
       return undefined;
   }
+});
+
+const compaction = computed(() => {
+  if (props.tool.status === 'error') {
+    return { failed: true, running: false, reason: props.tool.resultText ?? props.tool.output?.join('\n') };
+  }
+  const compactionId = str(projectToolResult(props.tool).compaction_id);
+  const found = compactionId === undefined || first.value.id === undefined
+    ? undefined
+    : context.compactionOf(first.value.id, compactionId);
+  return {
+    failed: found?.state === 'failed',
+    running: props.tool.status === 'running' || found?.state === 'running',
+    reason: found?.reason,
+  };
 });
 
 function answerTitle(decision: string | undefined): string {
@@ -69,6 +88,7 @@ const body = computed(() => {
     const reason = str(args.value.reason);
     return `${t('projects.activity.stoppedBody.coordinator')}${reason ? `\n\n${reason}` : ''}`;
   }
+  if (kind.value === 'threadcompact') return compaction.value.failed ? compaction.value.reason ?? '' : '';
   return answerText.value;
 });
 
