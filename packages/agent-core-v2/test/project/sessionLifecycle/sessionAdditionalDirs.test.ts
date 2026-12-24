@@ -161,6 +161,23 @@ describe('additional directories of a session', () => {
     expect(dirsOf(session)).toEqual([docs]);
     expect(dirsOf(sibling)).toEqual([docs]);
     expect(await listed(OPEN)).toBeUndefined();
+
+    await restartApp();
+    expect(dirsOf(await sessions().resume(SIBLING))).toEqual([docs]);
+    expect(dirsOf(await open(COPY))).toEqual([docs]);
+  });
+
+  it('resumes a session saved before directories were recorded, with none of its own', async () => {
+    const session = await open(OPEN);
+    const statePath = join(session.accessor.get(ISessionContext).sessionDir, 'state.json');
+    expect(JSON.parse(await readFile(statePath, 'utf8'))).not.toHaveProperty('additionalDirs');
+    await restartApp();
+
+    const resumed = (await sessions().resume(OPEN))!;
+    expect(dirsOf(resumed)).toEqual([]);
+    expect(own(resumed).missingWarning).toBeUndefined();
+    await own(resumed).add({ path: docs, persist: false });
+    expect(await listed(OPEN)).toEqual([docs]);
   });
 
   it('loads the saved directories on resume and adds the ones asked for', async () => {

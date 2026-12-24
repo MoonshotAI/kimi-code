@@ -21,11 +21,11 @@ import {
   ITelemetryService,
   SyncDescriptor,
 } from '@moonshot-ai/agent-core-v2';
-import { createFakeModel, fakeModelConfig, say, type FakeModel } from '@moonshot-ai/testkit/model';
+import { agent, createFakeModel, fakeModelConfig, say, write, type FakeModel } from '@moonshot-ai/testkit/model';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { SessionSummary } from '@moonshot-ai/klient';
-import { createGitWorktree, fakeMcpServer, removeDirectory, slashPathOf, writeKimiConfig } from '@moonshot-ai/testkit/fixtures';
+import { createGitRepository, createGitWorktree, fakeMcpServer, removeDirectory, slashPathOf, writeKimiConfig } from '@moonshot-ai/testkit/fixtures';
 
 import { filterSessionSummariesByCwd } from '../src/server';
 import { createTestClient, type TestClient } from './_helpers/acpClient';
@@ -637,6 +637,49 @@ describe('acp-server session lifecycle', () => {
       expect(await listedDirs(c, sessionId)).toEqual([gone, kept]);
     },
     30_000,
+  );
+
+  it.each(['still open', 'closed'])(
+    'asks again before the agent or its sub agent writes to a directory that a reload of a session that is %s left out',
+    async (state) => {
+      model = createFakeModel();
+      await model.listen();
+      homeDir = await realpath(await mkdtemp(join(tmpdir(), 'acp-lifecycle-')));
+      const cwd = join(homeDir, 'repo');
+      const extra = join(homeDir, 'extra');
+      await createGitRepository(cwd, { files: { 'README.md': 'hello\n' } });
+      await mkdir(extra);
+      await writeKimiConfig(homeDir, { ...fakeModelConfig(model), defaultPermissionMode: 'manual' });
+      client = await createTestClient({ homeDir });
+      const c = client;
+      let asked = 0;
+      c.onRequest('session/request_permission', () => {
+        asked += 1;
+        return { outcome: { outcome: 'selected', optionId: 'reject' } };
+      });
+      await c.send('initialize', { protocolVersion: 1, clientCapabilities: {} });
+      const { sessionId } = (await c.send('session/new', { cwd, mcpServers: [], additionalDirectories: [extra] })) as { sessionId: string };
+      const writeBoth = async (name: string): Promise<void> => {
+        model!.script(
+          write({ path: join(extra, `main-${name}.txt`), content: 'x' }),
+          agent({ description: `Write ${name}`, prompt: 'Write the file.' }),
+          say('Done.'),
+        );
+        model!.lane('subagent').script(write({ path: join(extra, `sub-${name}.txt`), content: 'x' }), say('Tried.'));
+        await c.send('session/prompt', { sessionId, prompt: [{ type: 'text', text: 'Write the files.' }] });
+      };
+
+      await writeBoth('before');
+      expect(asked).toBe(0);
+      expect((await readdir(extra)).toSorted()).toEqual(['main-before.txt', 'sub-before.txt']);
+
+      if (state === 'closed') await c.send('session/close', { sessionId });
+      await c.send('session/load', { sessionId, cwd, mcpServers: [] });
+      await writeBoth('after');
+      expect(asked).toBe(2);
+      expect((await readdir(extra)).toSorted()).toEqual(['main-before.txt', 'sub-before.txt']);
+    },
+    60_000,
   );
 
   it(
