@@ -124,7 +124,10 @@ export type SystemBridge = Omit<NativeTerminalBridge, 'inspectNativeTerminals'> 
   getPreventSleepState: () => Promise<PreventSleepState>;
   setPreventLidSleep: (enabled: boolean) => Promise<PreventSleepState>;
   log: (level: 'info' | 'warn' | 'error', message: string, detail?: unknown) => void;
-  reportStartupMilestone: (milestone: 'ui-mounted' | 'ui-ready' | 'boot-stage', stage?: string) => void;
+  reportStartupMilestone: (
+    milestone: 'ui-mounted' | 'ui-ready' | 'ui-visible' | 'ui-usable' | 'boot-stage',
+    stage?: string,
+  ) => void;
   track: (event: string, properties?: Record<string, unknown>) => void;
   isScreenshotSupported: () => boolean;
   captureScreenshot: () => Promise<ScreenshotCaptureResult>;
@@ -192,11 +195,14 @@ export const systemBridge: SystemBridge = {
     ipcRenderer.send('kimi:renderer-log', { level, message, detail });
   },
   reportStartupMilestone: (milestone, stage) => {
-    if (milestone !== 'ui-mounted' && milestone !== 'ui-ready' && milestone !== 'boot-stage') return;
     if (milestone === 'boot-stage') {
       if (typeof stage === 'string' && stage !== '') ipcRenderer.send('kimi:startup-milestone', { milestone, stage });
       return;
     }
+    if (
+      milestone !== 'ui-mounted' && milestone !== 'ui-ready' &&
+      milestone !== 'ui-visible' && milestone !== 'ui-usable'
+    ) return;
     ipcRenderer.send('kimi:startup-milestone', { milestone });
   },
   track: (event, properties) => {
