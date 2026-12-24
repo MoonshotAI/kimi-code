@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import './settings-row-label.css';
 import { computed, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { toast } from '../../client/client';
 import { resolveLocalPath } from '../../core/lib';
 import { useConfirmDialog, useHostTextFiles } from '../../client/composables';
-import { Button, Icon, Spinner, Textarea } from '../../ui';
+import { Button, Icon, Textarea } from '../../ui';
 import SettingsSubpage from './SettingsSubpage.vue';
+import { BlockState, InlineNotice, SettingsRow, SettingsSection } from './ui';
 import { useSettingsSubpage } from './useSettingsSubpage';
 
 const emit = defineEmits<{
@@ -31,11 +31,9 @@ let operationGeneration = 0;
 let lineEnding = '\n';
 
 const dirty = computed(() => !loading.value && loadError.value === '' && draft.value !== savedContent.value);
-const statusText = computed(() => {
-  if (dirty.value) return t('settings.globalAgentsMdUnsaved');
-  if (revision.value === null && !loading.value && loadError.value === '') return t('settings.globalAgentsMdCreateHint');
-  return '';
-});
+const showCreateHint = computed(
+  () => !dirty.value && revision.value === null && !loading.value && loadError.value === '',
+);
 
 watch(open, (value) => emit('openChange', value), { immediate: true });
 watch(dirty, (value) => emit('dirtyChange', value), { immediate: true });
@@ -141,23 +139,20 @@ defineExpose({ confirmDiscard, reset });
 </script>
 
 <template>
-  <section v-if="!open" class="global-agents-md-section">
-    <h3 class="global-agents-md-section-title">{{ t('settings.customInstructionsSection') }}</h3>
-    <div class="global-agents-md-group">
-      <button
-        type="button"
-        class="global-agents-md-row"
-        data-settings-subpage-origin="globalAgentsMd"
-        @click="openPage($event.currentTarget)"
-      >
-        <span class="settings-row-label">
-          {{ t('settings.globalAgentsMdTitle') }}
-          <span class="global-agents-md-hint">{{ t('settings.globalAgentsMdHint') }}</span>
-        </span>
-        <Icon name="chevron-right" size="md" />
-      </button>
-    </div>
-  </section>
+  <SettingsSection v-if="!open" :title="t('settings.customInstructionsSection')">
+    <SettingsRow
+      variant="two-line"
+      interactive
+      :label="t('settings.globalAgentsMdTitle')"
+      :description="t('settings.globalAgentsMdHint')"
+      data-settings-subpage-origin="globalAgentsMd"
+      @click="openPage($event.currentTarget)"
+    >
+      <template #trail>
+        <Icon name="chevron-right" size="md" class="global-agents-md-chevron" />
+      </template>
+    </SettingsRow>
+  </SettingsSection>
 
   <SettingsSubpage
     v-else
@@ -166,22 +161,23 @@ defineExpose({ confirmDiscard, reset });
     :description="t('settings.globalAgentsMdDescription')"
     @back="onBack"
   >
-    <div v-if="loading" class="global-agents-md-loading" role="status">
-      <Spinner size="sm" />
-      <span>{{ t('settings.globalAgentsMdLoading') }}</span>
+    <div v-if="loading" role="status" :aria-label="t('settings.globalAgentsMdLoading')">
+      <BlockState state="loading" />
     </div>
-    <div v-else-if="loadError" class="global-agents-md-load-error">
-      <div>
-        <p role="alert">{{ t('settings.globalAgentsMdLoadFailed') }}</p>
-        <p class="global-agents-md-error-detail">{{ loadError }}</p>
-      </div>
-      <Button variant="secondary" @click="load">{{ t('settings.globalAgentsMdRetry') }}</Button>
+    <div v-else-if="loadError" role="alert">
+      <BlockState
+        state="error"
+        :title="t('settings.globalAgentsMdLoadFailed')"
+        :hint="loadError"
+        :retry-label="t('settings.globalAgentsMdRetry')"
+        @retry="load"
+      />
     </div>
-    <template v-else>
+    <div v-else class="global-agents-md-body">
       <Textarea
         :model-value="draft"
         class="global-agents-md-editor"
-        :rows="12"
+        :resize="false"
         :aria-label="t('settings.globalAgentsMdTitle')"
         :placeholder="t('settings.globalAgentsMdPlaceholder')"
         autocomplete="off"
@@ -190,112 +186,62 @@ defineExpose({ confirmDiscard, reset });
         spellcheck="false"
         @update:model-value="onDraftChange"
       />
-      <div v-if="saveError" class="global-agents-md-save-error">
-        <p role="alert">{{ t('settings.globalAgentsMdSaveFailed') }}</p>
-        <p class="global-agents-md-error-detail">{{ saveError }}</p>
-      </div>
       <div class="global-agents-md-footer">
-        <span class="global-agents-md-status" role="status">{{ statusText }}</span>
+        <div class="global-agents-md-footer-status">
+          <InlineNotice v-if="saveError" tone="error" role="alert" data-tone="error">
+            {{ t('settings.globalAgentsMdSaveFailed') }}
+            <span class="global-agents-md-error-detail">{{ saveError }}</span>
+          </InlineNotice>
+          <InlineNotice v-else-if="dirty" tone="warning" data-tone="warning">
+            {{ t('settings.globalAgentsMdUnsaved') }}
+          </InlineNotice>
+          <span v-else-if="showCreateHint" class="global-agents-md-status" role="status">
+            {{ t('settings.globalAgentsMdCreateHint') }}
+          </span>
+        </div>
         <Button variant="primary" :disabled="!dirty || saving" @click="onSave">
           {{ t('settings.globalAgentsMdSave') }}
         </Button>
       </div>
-    </template>
+    </div>
   </SettingsSubpage>
 </template>
 
 <style scoped>
-.global-agents-md-section { padding: var(--space-4) 0; }
-.global-agents-md-section-title {
-  margin: 0 0 var(--space-3);
-  color: var(--color-text);
-  font-family: var(--font-ui);
-  font-size: var(--text-base);
-  font-weight: var(--weight-medium);
-  letter-spacing: 0;
-}
-.global-agents-md-group {
-  overflow: hidden;
-  border-radius: var(--radius-xl);
-  background: var(--color-surface);
-}
-.global-agents-md-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  width: 100%;
-  min-height: 52px;
-  padding: var(--space-4);
-  border: none;
-  background: transparent;
-  color: var(--color-text);
-  text-align: start;
-  cursor: pointer;
-}
-.global-agents-md-row:hover { background: var(--color-hover); }
-.global-agents-md-row:focus-visible { outline: none; box-shadow: inset var(--p-focus-ring); }
-.global-agents-md-hint {
+.global-agents-md-chevron {
   color: var(--color-text-faint);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-regular);
-  line-height: var(--leading-tight);
 }
-.global-agents-md-loading {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-2);
-  min-height: 280px;
-  color: var(--color-text-muted);
-  font-family: var(--font-ui);
-  font-size: var(--text-sm);
-}
-.global-agents-md-load-error {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-4);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-}
-.global-agents-md-load-error p,
-.global-agents-md-save-error p {
-  margin: 0;
-  color: var(--color-danger);
-  font-family: var(--font-ui);
-  font-size: var(--text-xs);
-  line-height: var(--leading-normal);
-  overflow-wrap: anywhere;
-}
-.global-agents-md-load-error p.global-agents-md-error-detail,
-.global-agents-md-save-error p.global-agents-md-error-detail { margin-top: var(--space-1); }
-.global-agents-md-editor {
-  min-height: 280px;
+.global-agents-md-body .global-agents-md-editor {
+  height: 300px;
+  min-height: 300px;
+  max-height: 300px;
+  padding: var(--space-3) var(--space-4);
+  overflow-y: auto;
   font-family: var(--font-mono);
   font-size: var(--text-sm);
-  line-height: var(--leading-relaxed);
+  line-height: 20px;
   tab-size: 2;
 }
-.global-agents-md-save-error { margin-top: var(--space-2); }
 .global-agents-md-footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  min-height: var(--space-6);
+  min-height: var(--space-8);
   margin-top: var(--space-3);
+}
+.global-agents-md-footer-status {
+  flex: 1;
+  min-width: 0;
+}
+.global-agents-md-error-detail {
+  display: block;
+  overflow-wrap: anywhere;
 }
 .global-agents-md-status {
   color: var(--color-text-faint);
   font-family: var(--font-ui);
   font-size: var(--text-xs);
-}
-@media (max-width: 640px) {
-  .global-agents-md-row {
-    align-items: flex-start;
-  }
-  .global-agents-md-editor { min-height: 240px; }
+  line-height: 18px;
 }
 </style>

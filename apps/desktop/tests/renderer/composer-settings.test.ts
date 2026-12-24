@@ -79,8 +79,8 @@ describe('SettingsDialog Composer inline slash switch', () => {
     const panel = [...document.querySelectorAll<HTMLElement>('section.panel')].find(
       (el) => el.style.display !== 'none',
     )!;
-    const section = [...panel.querySelectorAll<HTMLElement>('section.sec')].find((sec) =>
-      sec.querySelector('.sec-title')?.textContent?.includes('输入框'),
+    const section = [...panel.querySelectorAll<HTMLElement>('section')].find((sec) =>
+      [...sec.querySelectorAll('h3')].some((heading) => heading.textContent?.includes('输入框')),
     )!;
     expect(section).toBeDefined();
     return section;

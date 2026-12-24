@@ -13,11 +13,13 @@ const props = withDefaults(
     description?: string;
     interactive?: boolean;
     disabled?: boolean;
+    as?: 'div' | 'label';
   }>(),
   {
     variant: 'one-line',
     interactive: false,
     disabled: false,
+    as: 'div',
   },
 );
 
@@ -37,7 +39,8 @@ function onKeydown(event: KeyboardEvent): void {
 </script>
 
 <template>
-  <div
+  <component
+    :is="as"
     class="settings-row"
     :class="[`settings-row--${variant}`, { 'is-interactive': interactive, 'is-disabled': disabled }]"
     :role="clickable ? 'button' : undefined"
@@ -60,7 +63,7 @@ function onKeydown(event: KeyboardEvent): void {
       </div>
     </div>
     <div v-if="$slots.trail" class="settings-row__trail"><slot name="trail" /></div>
-  </div>
+  </component>
 </template>
 
 <style scoped>

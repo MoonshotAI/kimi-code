@@ -18,6 +18,7 @@ import { track } from '../../../lib/track';
 import { SegmentedControl, Switch } from '../../../ui';
 import GlobalAgentsMdSetting from '../GlobalAgentsMdSetting.vue';
 import SecondaryModelSettings from '../SecondaryModelSettings.vue';
+import { SettingsRow, SettingsSection } from '../ui';
 
 const props = defineProps<{
   config?: AppConfig | null;
@@ -126,114 +127,185 @@ defineExpose({ confirmDiscard, reset, scrollToRunningSendMode });
   <section class="panel">
     <GlobalAgentsMdSetting ref="globalAgentsMdSettingRef" @open-change="globalAgentsMdOpen = $event" />
 
-    <div v-show="!globalAgentsMdOpen">
-    <SecondaryModelSettings
-      v-if="config"
-      :config="config.secondaryModel"
-      :groups="modelGroups"
-      :model-info-by-id="modelInfoById"
-      @update="updateSecondaryModel"
-    />
-
-    <section class="sec">
-      <h3 class="sec-title">{{ t('settings.composerSection') }}</h3>
-      <div class="settings-group">
-      <div
-        ref="runningSendRowRef"
-        class="row"
-        :class="{ 'row-highlighted': highlightedSetting === 'running-send-mode' }"
-        :data-setting-highlighted="highlightedSetting === 'running-send-mode' ? 'true' : undefined"
-      >
-        <span class="rlabel">
-          {{ t('settings.runningSendMode') }}
-          <span class="hint">{{ t('settings.runningSendModeHint') }}</span>
-        </span>
-        <SegmentedControl
-          :model-value="runningSendMode"
-          :options="runningSendOptions"
-          :aria-label="t('settings.runningSendMode')"
-          @update:model-value="onRunningSendModeChange($event as RunningSendMode)"
+    <div v-show="!globalAgentsMdOpen" class="agent-sections">
+      <div v-if="config" class="agent-secondary-model">
+        <SecondaryModelSettings
+          :config="config.secondaryModel"
+          :groups="modelGroups"
+          :model-info-by-id="modelInfoById"
+          @update="updateSecondaryModel"
         />
       </div>
-      <label class="row">
-        <span class="rlabel">
-          {{ t('settings.pasteImageAutoMention') }}
-          <span class="hint">{{ t('settings.pasteImageAutoMentionHint') }}</span>
-        </span>
-        <Switch
-          :model-value="pasteImageAutoMention"
+
+      <SettingsSection :title="t('settings.composerSection')">
+        <div
+          ref="runningSendRowRef"
+          class="agent-highlight-row"
+          :class="{ 'is-highlighted': highlightedSetting === 'running-send-mode' }"
+          :data-setting-highlighted="highlightedSetting === 'running-send-mode' ? 'true' : undefined"
+        >
+          <SettingsRow
+            variant="two-line"
+            :label="t('settings.runningSendMode')"
+            :description="t('settings.runningSendModeHint')"
+          >
+            <template #trail>
+              <SegmentedControl
+                :model-value="runningSendMode"
+                :options="runningSendOptions"
+                :aria-label="t('settings.runningSendMode')"
+                @update:model-value="onRunningSendModeChange($event as RunningSendMode)"
+              />
+            </template>
+          </SettingsRow>
+        </div>
+        <SettingsRow
+          as="label"
+          variant="two-line"
           :label="t('settings.pasteImageAutoMention')"
-          @update:model-value="setPasteImageAutoMention"
-        />
-      </label>
-      <label class="row">
-        <span class="rlabel">
-          {{ t('settings.inlineSlashTrigger') }}
-          <span class="hint">{{ t('settings.inlineSlashTriggerHint') }}</span>
-        </span>
-        <Switch
-          :model-value="inlineSlashTrigger"
+          :description="t('settings.pasteImageAutoMentionHint')"
+        >
+          <template #trail>
+            <Switch
+              :model-value="pasteImageAutoMention"
+              :label="t('settings.pasteImageAutoMention')"
+              @update:model-value="setPasteImageAutoMention"
+            />
+          </template>
+        </SettingsRow>
+        <SettingsRow
+          as="label"
+          variant="two-line"
           :label="t('settings.inlineSlashTrigger')"
-          @update:model-value="setInlineSlashTrigger"
-        />
-      </label>
-      </div>
-    </section>
+          :description="t('settings.inlineSlashTriggerHint')"
+        >
+          <template #trail>
+            <Switch
+              :model-value="inlineSlashTrigger"
+              :label="t('settings.inlineSlashTrigger')"
+              @update:model-value="setInlineSlashTrigger"
+            />
+          </template>
+        </SettingsRow>
+      </SettingsSection>
 
-    <!-- 消息折叠：两个独立开关，各管一个折叠层级。消息自动折叠默认关（回合
-         工作过程始终平铺，不出现折叠行）；工具调用汇总默认开（现状，
-         结束后折回摘要行）。 -->
-    <section class="sec">
-      <h3 class="sec-title">{{ t('settings.messageFolding') }}</h3>
-      <div class="settings-group">
-      <label class="row">
-        <span class="rlabel">
-          {{ t('settings.turnFolding') }}
-          <span class="hint">{{ t('settings.turnFoldingHint') }}</span>
-        </span>
-        <Switch
-          :model-value="turnFolding"
+      <SettingsSection :title="t('settings.messageFolding')">
+        <SettingsRow
+          as="label"
+          variant="two-line"
           :label="t('settings.turnFolding')"
-          @update:model-value="setTurnFolding"
-        />
-      </label>
-      <label class="row">
-        <span class="rlabel">
-          {{ t('settings.activityRunFolding') }}
-          <span class="hint">{{ t('settings.activityRunFoldingHint') }}</span>
-        </span>
-        <Switch
-          :model-value="activityRunFolding"
+          :description="t('settings.turnFoldingHint')"
+        >
+          <template #trail>
+            <Switch
+              :model-value="turnFolding"
+              :label="t('settings.turnFolding')"
+              @update:model-value="setTurnFolding"
+            />
+          </template>
+        </SettingsRow>
+        <SettingsRow
+          as="label"
+          variant="two-line"
           :label="t('settings.activityRunFolding')"
-          @update:model-value="setActivityRunFolding"
-        />
-      </label>
-      </div>
-    </section>
+          :description="t('settings.activityRunFoldingHint')"
+        >
+          <template #trail>
+            <Switch
+              :model-value="activityRunFolding"
+              :label="t('settings.activityRunFolding')"
+              @update:model-value="setActivityRunFolding"
+            />
+          </template>
+        </SettingsRow>
+      </SettingsSection>
 
-    <section class="sec">
-      <h3 class="sec-title">{{ t('settings.sessionTitleSection') }}</h3>
-      <div class="settings-group">
-      <label class="row">
-        <span class="rlabel">
-          {{ t('settings.autoSessionTitle') }}
-          <span class="hint">{{ t('settings.autoSessionTitleHint') }}</span>
-        </span>
-        <Switch
-          :model-value="config?.autoSessionTitle !== false"
+      <SettingsSection :title="t('settings.sessionTitleSection')">
+        <SettingsRow
+          as="label"
+          variant="two-line"
           :label="t('settings.autoSessionTitle')"
-          @update:model-value="toggleAutoSessionTitle"
-        />
-      </label>
-      </div>
-    </section>
+          :description="t('settings.autoSessionTitleHint')"
+        >
+          <template #trail>
+            <Switch
+              :model-value="config?.autoSessionTitle !== false"
+              :label="t('settings.autoSessionTitle')"
+              @update:model-value="toggleAutoSessionTitle"
+            />
+          </template>
+        </SettingsRow>
+      </SettingsSection>
     </div>
   </section>
 </template>
 
-<style scoped src="../settings-common.css"></style>
-<style scoped src="./panel-common.css"></style>
-
 <style scoped>
-.sec { padding: var(--space-4) 0; }
+.agent-sections {
+  margin-top: var(--space-6);
+}
+.agent-sections > * + * {
+  margin-top: var(--space-6);
+}
+.agent-highlight-row {
+  border-radius: var(--radius-md);
+  transition:
+    background-color var(--duration-slow) var(--ease-out),
+    box-shadow var(--duration-slow) var(--ease-out);
+}
+.agent-highlight-row.is-highlighted {
+  position: relative;
+  z-index: 1;
+  background-color: var(--color-accent-soft);
+  box-shadow: inset 0 0 0 1.5px var(--color-accent-bd);
+  animation: ui-row-highlight var(--duration-flash) var(--ease-out);
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-highlight-row { transition: none; }
+  .agent-highlight-row.is-highlighted { animation: none; }
+}
+
+.agent-secondary-model :deep(.sec) {
+  padding: 0;
+}
+.agent-secondary-model :deep(.sec-title) {
+  margin: 0 0 var(--space-2);
+  line-height: 20px;
+}
+.agent-secondary-model :deep(.settings-group) {
+  overflow: visible;
+  border-radius: 0;
+  background: transparent;
+}
+.agent-secondary-model :deep(.settings-group > .row) {
+  gap: var(--space-6);
+  min-height: 62px;
+  padding: var(--space-3) 0;
+}
+.agent-secondary-model :deep(.rlabel) {
+  gap: 0;
+  max-width: 560px;
+  font-size: var(--text-base);
+  font-weight: var(--weight-regular);
+  line-height: 20px;
+}
+.agent-secondary-model :deep(.sm-model-list-wrap) {
+  margin-inline: var(--space-4) 0;
+}
+.agent-secondary-model :deep(.sm-model-list) {
+  margin-inline: calc(-1 * var(--sm-list-indent)) 0;
+  padding-inline: var(--sm-list-indent) 0;
+}
+.agent-secondary-model :deep(.sm-model-list-wrap.is-scrollable-up)::before {
+  background: linear-gradient(var(--color-bg), transparent);
+}
+.agent-secondary-model :deep(.sm-model-list-wrap.is-scrollable-down)::after {
+  background: linear-gradient(transparent, var(--color-bg));
+}
+.agent-secondary-model :deep(.sm-rule-body) {
+  padding: 0 0 var(--space-4);
+}
+.agent-secondary-model :deep(.sm-rule-saved-wrap.is-clamped)::after {
+  background: linear-gradient(transparent, var(--color-bg));
+}
 </style>

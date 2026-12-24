@@ -128,9 +128,9 @@ it('opens Agent & Sessions on initialTab="agent", scrolls to and highlights runn
 
   const control = document.querySelector<HTMLElement>('[aria-label="Send while running"]')!;
   expect(control).not.toBeNull();
-  const row = control.closest<HTMLElement>('.row')!;
+  const row = control.closest<HTMLElement>('[data-setting-highlighted]')!;
   expect(row.getAttribute('data-setting-highlighted')).toBe('true');
-  expect(row.classList.contains('row-highlighted')).toBe(true);
+  expect(row.classList.contains('is-highlighted')).toBe(true);
   expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center', behavior: 'smooth' });
   expect(scrollIntoView.mock.contexts).toContain(row);
 
