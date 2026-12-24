@@ -52,9 +52,19 @@ export function roleIconName(id: string | undefined): string {
   return ICON_BY_ID[known];
 }
 
+const COLOR_VARS: Record<AppProjectColor, string> = {
+  blue: 'var(--color-role-blue)',
+  indigo: 'var(--color-role-indigo)',
+  violet: 'var(--color-role-violet)',
+  pink: 'var(--color-role-pink)',
+  rose: 'var(--color-role-rose)',
+  green: 'var(--color-role-green)',
+  teal: 'var(--color-role-teal)',
+  grey: 'var(--color-role-grey)',
+};
+
 export function roleColorVar(color: string | undefined): string {
-  const known = ROLE_COLORS.find((c) => c === color) ?? 'grey';
-  return `var(--color-role-${known})`;
+  return COLOR_VARS[ROLE_COLORS.find((c) => c === color) ?? 'grey'];
 }
 
 export function suggestRoleLook(

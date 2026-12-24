@@ -107,7 +107,7 @@ function onAct(action: ThreadMenuAction, thread: AppProjectThread): void {
       <ThreadSwitcher v-if="switching" class="thread-title-switcher" :threads="threads" :roles="roles" :active-thread-id="thread.id" @select="pick" @close="closeSwitcher" />
     </template>
     <IconButton size="sm" :label="t('projects.thread.more')" :class="{ 'is-pressed': menuOpen }" aria-haspopup="menu" @click="menuRef?.show(thread, $event)">
-      <Icon name="more" size="sm" />
+      <Icon name="dots-horizontal" size="sm" />
     </IconButton>
     <ThreadMenu ref="menuRef" @act="onAct" @update:target="menuOpen = $event !== undefined" />
   </div>

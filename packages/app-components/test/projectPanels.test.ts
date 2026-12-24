@@ -1,114 +1,49 @@
 // @vitest-environment jsdom
-import { createApp, h, nextTick, type Component } from 'vue';
+import { createApp, h, nextTick, ref, type Component, type Ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
-import { agentStatesStore, modelsStore, projectsStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
-import { createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
-import type { AppProjectDetail, AppProjectSummary, AppProjectThread } from '@moonshot-ai/app-core/api';
-import ProjectsHub from '../src/projects/ProjectsHub.vue';
-import ProjectPanel from '../src/projects/ProjectPanel.vue';
-import ProjectOverviewPanel from '../src/projects/ProjectOverviewPanel.vue';
+import { projectsStore, warningsStore } from '@moonshot-ai/app-client/stores';
+import { resetProjectPanes, useConfirmDialog } from '@moonshot-ai/app-client/composables';
+import {
+  atlasProjectFixture,
+  createFakeKimiWebApi,
+  emptyProjectFixture,
+  PROJECT_FIXTURE_ID,
+} from '@moonshot-ai/app-client/testing';
+import type { KimiWebApi } from '@moonshot-ai/app-core/api';
+import NewProjectDialog from '../src/projects/NewProjectDialog.vue';
+import ProjectDetailsPane from '../src/projects/ProjectDetailsPane.vue';
 
-vi.mock('@moonshot-ai/app-markdown', () => ({
-  Markdown: {
-    props: ['text'],
-    template: '<div class="md-stub">{{ text }}</div>',
-  },
-}));
+const cleanups: Array<() => void> = [];
 
-const mountedApps: Array<{ unmount: () => void; host: HTMLElement }> = [];
+interface Exposed {
+  focusSection: (kind: 'files' | 'instructions' | 'new-role') => void;
+  editRole: (roleId: string) => void;
+}
 
-function mountComponent(
-  component: Component,
-  props: Record<string, unknown>,
-  options?: { locale?: 'en' | 'zh' },
-): HTMLElement {
+function mount(component: Component, props: Record<string, unknown>, locale: 'en' | 'zh' = 'en') {
   const host = document.createElement('div');
-  document.body.appendChild(host);
-  const app = createApp({ render: () => h(component, props) });
-  app.use(createKimiI18n({ locale: options?.locale ?? 'en' }));
+  document.body.append(host);
+  const exposed: Ref<Exposed | null> = ref(null);
+  const app = createApp({ setup: () => () => h(component, { ref: exposed, ...props }) });
+  app.use(createKimiI18n({ locale }));
   app.mount(host);
-  mountedApps.push({ unmount: () => app.unmount(), host });
-  return host;
+  cleanups.push(() => {
+    app.unmount();
+    host.remove();
+  });
+  return { host, exposed };
 }
 
-function makeProjectDetail(overrides: Partial<AppProjectDetail> = {}): AppProjectDetail {
-  return {
-    id: 'proj_1',
-    name: 'Kimi Research',
-    description: 'Deep synthesis workspace',
-    createdAt: '2026-12-20T00:00:00.000Z',
-    updatedAt: '2026-12-20T01:00:00.000Z',
-    fileCount: 1,
-    memoryCount: 2,
-    roleCount: 0,
-    files: [
-      {
-        id: 'file_1',
-        name: 'architecture.md',
-        kind: 'file',
-        path: '/repo/docs/architecture.md',
-        mimeType: 'text/markdown',
-        createdAt: '2026-12-20T00:10:00.000Z',
-        updatedAt: '2026-12-20T00:10:00.000Z',
-      },
-      {
-        id: 'link_1',
-        name: 'API Spec',
-        kind: 'link',
-        path: 'https://platform.moonshot.cn/docs',
-        createdAt: '2026-12-20T00:12:00.000Z',
-        updatedAt: '2026-12-20T00:12:00.000Z',
-      },
-      {
-        id: 'text_1',
-        name: 'Latency Target',
-        kind: 'text',
-        path: '',
-        content: 'P99 under 150ms',
-        createdAt: '2026-12-20T00:15:00.000Z',
-        updatedAt: '2026-12-20T00:15:00.000Z',
-      },
-    ],
-    instructions: 'Always verify contracts before editing.',
-    memory: [
-      {
-        file: 'MEMORY.md',
-        isIndex: true,
-        updatedAt: '2026-12-20T00:10:00.000Z',
-        size: 120,
-      },
-      {
-        file: 'design.md',
-        isIndex: false,
-        updatedAt: '2026-12-20T00:20:00.000Z',
-        size: 340,
-      },
-    ],
-    outputs: [
-      {
-        id: 'out_1',
-        name: 'report.md',
-        path: 'outputs/report.md',
-        size: 2048,
-        mimeType: 'text/markdown',
-        updatedAt: '2026-12-20T00:45:00.000Z',
-      },
-    ],
-    roles: [],
-    paths: {
-      rootDir: '/tmp/projects/proj_1',
-      filesDir: '/tmp/projects/proj_1/files',
-      memoryDir: '/tmp/projects/proj_1/memory',
-      outputsDir: '/tmp/projects/proj_1/outputs',
-      rolesDir: '/tmp/projects/proj_1/roles',
-    },
-    ...overrides,
-  };
-}
+let api: KimiWebApi;
+let scripted: Partial<KimiWebApi> = {};
 
 beforeEach(() => {
+  scripted = {};
+  api = createFakeKimiWebApi(scripted, { projects: true });
+  initClientApi(api);
+  localStorage.clear();
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -117,333 +52,220 @@ beforeEach(() => {
       disconnect(): void {}
     },
   );
-  initClientApi(createFakeKimiWebApi());
 });
 
 afterEach(() => {
-  while (mountedApps.length > 0) {
-    const entry = mountedApps.pop()!;
-    entry.unmount();
-    entry.host.remove();
-  }
+  while (cleanups.length > 0) cleanups.pop()!();
+  projectsStore().resetProjects();
+  resetClientApi();
+  resetProjectPanes();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  resetClientApi();
-  projectsStore().resetProjects();
-  agentStatesStore().$resetSession('sess_1');
-  sessionsStore().activeSessionId = undefined;
-  modelsStore().models = [];
-  workspacesStore().workspaces = [];
 });
 
-describe('Projects Beta UI panels', () => {
-  it('renders ProjectsHub cards and emits openProject', async () => {
-    const store = projectsStore();
-    vi.spyOn(store, 'loadProjects').mockResolvedValue([]);
-    const summary: AppProjectSummary = {
-      id: 'proj_alpha',
-      name: 'Alpha Project',
-      description: 'Core architecture work',
-      createdAt: '2026-12-20T00:00:00.000Z',
-      updatedAt: '2026-12-20T01:00:00.000Z',
-      fileCount: 3,
-      memoryCount: 2,
-      roleCount: 1,
-      files: [],
-    };
-    store.projects = [summary];
-    store.listLoaded = true;
+async function details(locale: 'en' | 'zh' = 'en', extra: Record<string, unknown> = {}) {
+  const mounted = mount(ProjectDetailsPane, { projectId: PROJECT_FIXTURE_ID, ...extra }, locale);
+  await vi.waitFor(() => expect(mounted.host.querySelector('.dt-section')).not.toBeNull());
+  return mounted;
+}
 
-    const opened: AppProjectSummary[] = [];
-    const host = mountComponent(
-      ProjectsHub,
-      {
-        onOpenProject: (p: AppProjectSummary) => opened.push(p),
-      },
-      { locale: 'en' },
-    );
-    await nextTick();
+function button(scope: ParentNode, name: string): HTMLButtonElement {
+  const found = [...scope.querySelectorAll<HTMLButtonElement>('button')].find(
+    (b) => b.textContent?.trim() === name || b.getAttribute('aria-label') === name,
+  );
+  if (!found) throw new Error(`No button "${name}"`);
+  return found;
+}
 
-    expect(host.textContent).toContain('Alpha Project');
-    expect(host.textContent).toContain('Core architecture work');
-    host.querySelector<HTMLElement>('.ph-card')?.click();
-    expect(opened.map((p) => p.id)).toEqual(['proj_alpha']);
+async function choose(scope: ParentNode, trigger: string, item: string): Promise<void> {
+  button(scope, trigger).click();
+  await vi.waitFor(() => button(document.querySelector('.more-menu')!, item).click());
+  await vi.waitFor(() => expect(document.querySelector('.more-menu')).toBeNull());
+}
+
+function type(input: HTMLInputElement | HTMLTextAreaElement, value: string): void {
+  input.value = value;
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+const dialog = (): HTMLElement | null => document.querySelector('.ui-dialog');
+
+function rowOf(host: HTMLElement, name: string): HTMLElement {
+  const row = host.querySelector<HTMLElement>(`.dt-row[title="${name}"]`);
+  if (!row) throw new Error(`No row "${name}"`);
+  return row;
+}
+
+const titles = (host: HTMLElement): (string | undefined)[] =>
+  [...host.querySelectorAll('.dt-title')].map((el) => el.textContent?.replaceAll(/\s+/g, ' ').trim());
+
+describe('project details', () => {
+  it('shows instructions, files, roles and memory', async () => {
+    const { host } = await details();
+    expect(titles(host)).toEqual(['Instructions', 'Associated Files 42', 'Roles', 'Memory']);
+    expect(host.textContent).toContain('Use strict TypeScript');
+    expect(rowOf(host, 'Reviewer').textContent).toContain('High');
+    expect(rowOf(host, 'MEMORY.md')).toBeTruthy();
   });
 
-  it('renders ProjectPanel with inline title/description editing, bookmarks context list, outputs, and conversational role creation', async () => {
-    const store = projectsStore();
-    const detail = makeProjectDetail();
-    store.detailById = { [detail.id]: detail };
-    vi.spyOn(store, 'loadProject').mockResolvedValue(detail);
-    const updateSpy = vi.spyOn(store, 'updateProject').mockResolvedValue(detail);
-
-    const rolePrompts: string[] = [];
-    const host = mountComponent(
-      ProjectPanel,
-      {
-        projectId: detail.id,
-        onRequestCreateRole: (prompt: string) => rolePrompts.push(prompt),
-      },
-      { locale: 'en' },
-    );
-    await nextTick();
-
-    expect(host.textContent).toContain('Kimi Research');
-    expect(host.textContent).toContain('Deep synthesis workspace');
-    expect(host.textContent).toContain('Always verify contracts before editing.');
-    expect(host.textContent).toContain('architecture.md');
-    expect(host.textContent).toContain('API Spec');
-    expect(host.textContent).toContain('Latency Target');
-    expect(host.textContent).toContain('report.md');
-    expect(host.querySelector('button[aria-label="Edit name and description"]')).toBeNull();
-    expect(host.querySelector('button[aria-label="All projects"]')).toBeNull();
-
-    const titleEl = host.querySelector<HTMLElement>('.pp-title.pp-inline-editable');
-    expect(titleEl).not.toBeNull();
-    titleEl?.click();
-    await nextTick();
-
-    const titleInput = host.querySelector<HTMLInputElement>('.pp-inline-title-input');
-    expect(titleInput).not.toBeNull();
-    titleInput!.value = 'Kimi Research v2';
-    titleInput!.dispatchEvent(new Event('input', { bubbles: true }));
-    titleInput!.dispatchEvent(new Event('blur'));
-    await nextTick();
-    expect(updateSpy).toHaveBeenCalledWith('proj_1', { name: 'Kimi Research v2' });
-
-    const descEl = host.querySelector<HTMLElement>('.pp-desc.pp-inline-editable');
-    expect(descEl).not.toBeNull();
-    descEl?.click();
-    await nextTick();
-
-    const descInput = host.querySelector<HTMLTextAreaElement>('.pp-inline-desc-input');
-    expect(descInput).not.toBeNull();
-    descInput!.value = 'Updated workspace scope';
-    descInput!.dispatchEvent(new Event('input', { bubbles: true }));
-    descInput!.dispatchEvent(new Event('blur'));
-    await nextTick();
-    expect(updateSpy).toHaveBeenCalledWith('proj_1', { description: 'Updated workspace scope' });
-
-    const addRoleBtn = Array.from(host.querySelectorAll<HTMLButtonElement>('.pp-roles-section button')).find(
-      (btn) => btn.textContent?.includes('Add role'),
-    );
-    expect(addRoleBtn).toBeDefined();
-    addRoleBtn?.click();
-    await nextTick();
-    expect(rolePrompts).toHaveLength(1);
-    expect(rolePrompts[0]).toContain('custom role');
+  it('is fully translated', async () => {
+    const { host } = await details('zh');
+    expect(titles(host)).toEqual(['指令', '关联文件 42', '角色', '记忆']);
+    expect(host.innerHTML).not.toContain('projectDetails.');
   });
 
-  it('sends the role creation prompt in the current app language, also after switching it', async () => {
-    const store = projectsStore();
-    const detail = makeProjectDetail({ name: 'Launch Plan' });
-    store.detailById = { [detail.id]: detail };
-    vi.spyOn(store, 'loadProject').mockResolvedValue(detail);
-    const i18n = createKimiI18n({ locale: 'zh' });
-    const inLocale = (locale: 'en' | 'zh', key: string) => i18n.global.t(key, {}, { locale });
-    const prompt = { en: inLocale('en', 'projects.panel.roles.createRolePrompt'), zh: inLocale('zh', 'projects.panel.roles.createRolePrompt') };
-    expect(prompt.zh).not.toBe(prompt.en);
-    const rolePrompts: string[] = [];
-    const host = document.createElement('div');
-    document.body.appendChild(host);
-    const app = createApp({
-      render: () =>
-        h(ProjectPanel, { projectId: detail.id, onRequestCreateRole: (prompt: string) => rolePrompts.push(prompt) }),
+  it('saves edited instructions and returns to reading them', async () => {
+    const { host } = await details();
+    button(host, 'Edit').click();
+    await vi.waitFor(() => expect(document.activeElement?.tagName).toBe('TEXTAREA'));
+    type(host.querySelector('textarea')!, 'Write short sentences.');
+    button(host, 'Save').click();
+    await vi.waitFor(() => expect(host.querySelector('textarea')).toBeNull());
+    expect(host.textContent).toContain('Write short sentences.');
+    expect((await api.getProject(PROJECT_FIXTURE_ID)).instructions).toBe('Write short sentences.');
+  });
+
+  it('keeps the draft and says why when saving fails', async () => {
+    scripted.updateProjectInstructions = () => Promise.reject(new Error('disk full'));
+    const push = vi.spyOn(warningsStore(), 'pushWarning');
+    const { host } = await details();
+    button(host, 'Edit').click();
+    await nextTick();
+    type(host.querySelector('textarea')!, 'New text');
+    button(host, 'Save').click();
+    await vi.waitFor(() => expect(push).toHaveBeenCalled());
+    expect(push.mock.calls[0]![0].title).toContain('disk full');
+    expect(host.querySelector('textarea')!.value).toBe('New text');
+  });
+
+  it('asks for a role in words, or for a change to one', async () => {
+    const asked: unknown[] = [];
+    const { host } = await details('en', { onRequestRolePrompt: (request: unknown) => asked.push(request) });
+    await choose(host, 'Add a role', 'Describe it');
+    const reviewer = atlasProjectFixture().detail.roles.find((role) => role.name === 'Reviewer')!;
+    await choose(rowOf(host, 'Reviewer'), 'More', 'Change with a prompt');
+    expect(asked).toEqual([{ mode: 'describe' }, { roleId: reviewer.id, mode: 'change' }]);
+  });
+
+  it('adds a role with the form', async () => {
+    const { host } = await details();
+    await choose(host, 'Add a role', 'Fill in a form');
+    await vi.waitFor(() => expect(dialog()?.textContent).toContain('New role'));
+    type(dialog()!.querySelector<HTMLInputElement>('.role-name-input')!, 'Designer');
+    await nextTick();
+    button(dialog()!, 'Save').click();
+    await vi.waitFor(() => expect(dialog()).toBeNull());
+    await vi.waitFor(() => rowOf(host, 'Designer'));
+  });
+
+  it('deletes a role only after it is confirmed', async () => {
+    const { host } = await details();
+    const { current, settle } = useConfirmDialog();
+    await choose(rowOf(host, 'Writer'), 'More', 'Delete');
+    await vi.waitFor(() => expect(current.value?.title).toBe('Delete the role “Writer”?'));
+    settle(false);
+    await nextTick();
+    expect(rowOf(host, 'Writer')).toBeTruthy();
+    await choose(rowOf(host, 'Writer'), 'More', 'Delete');
+    await vi.waitFor(() => expect(current.value?.title).toBe('Delete the role “Writer”?'));
+    settle(true);
+    await vi.waitFor(() => expect(host.querySelector('.dt-row[title="Writer"]')).toBeNull());
+  });
+
+  it('opens a section when asked, also before the project has loaded', async () => {
+    const { host, exposed } = mount(ProjectDetailsPane, { projectId: PROJECT_FIXTURE_ID });
+    exposed.value!.focusSection('instructions');
+    await vi.waitFor(() => expect(document.activeElement).toBe(host.querySelector('.ins-area')));
+
+    const role = atlasProjectFixture().detail.roles[1]!;
+    exposed.value!.editRole(role.id);
+    await vi.waitFor(() => expect(dialog()?.querySelector<HTMLInputElement>('.role-name-input')?.value).toBe(role.name));
+    button(dialog()!, 'Cancel').click();
+    await vi.waitFor(() => expect(dialog()).toBeNull());
+
+    exposed.value!.focusSection('new-role');
+    await vi.waitFor(() => expect(dialog()?.textContent).toContain('New role'));
+  });
+
+  it('edits a memory note and adds one under a free name', async () => {
+    const { host } = await details();
+    rowOf(host, 'ci-quirks.md').querySelector<HTMLElement>('.dt-main')!.click();
+    await vi.waitFor(() => expect(dialog()?.querySelector('textarea')?.value).toBeTruthy());
+    expect(button(dialog()!, 'Save').disabled).toBe(true);
+    type(dialog()!.querySelector('textarea')!, 'CI runs in UTC.');
+    await nextTick();
+    button(dialog()!, 'Save').click();
+    await vi.waitFor(() => expect(dialog()).toBeNull());
+    expect((await api.getProjectMemory(PROJECT_FIXTURE_ID, 'ci-quirks.md')).content).toBe('CI runs in UTC.');
+
+    button(host, 'Add a note').click();
+    await vi.waitFor(() => expect(dialog()?.querySelector('.note-name')).toBeTruthy());
+    const name = dialog()!.querySelector<HTMLInputElement>('.note-name')!;
+    type(name, 'CI-quirks');
+    await nextTick();
+    expect(dialog()!.textContent).toContain('There is already a note with this name.');
+    expect(button(dialog()!, 'Save').disabled).toBe(true);
+    type(name, 'releases');
+    type(dialog()!.querySelector('textarea')!, 'Fridays only.');
+    await nextTick();
+    button(dialog()!, 'Save').click();
+    await vi.waitFor(() => rowOf(host, 'releases.md'));
+  });
+
+  it('says that the project did not load, and tries again', async () => {
+    const load = vi.fn().mockRejectedValue(new Error('offline'));
+    scripted.getProject = load;
+    const { host } = mount(ProjectDetailsPane, { projectId: PROJECT_FIXTURE_ID });
+    await vi.waitFor(() => expect(host.textContent).toContain('Couldn’t load this project.'));
+    load.mockResolvedValue(emptyProjectFixture({ id: PROJECT_FIXTURE_ID }).detail);
+    button(host, 'Try again').click();
+    await vi.waitFor(() => expect(host.textContent).toContain('Drop files or folders here.'));
+  });
+});
+
+describe('new project', () => {
+  it('needs a name and a folder, and creates the project', async () => {
+    const created: string[] = [];
+    let closed = 0;
+    mount(NewProjectDialog, {
+      open: true,
+      onPickWorkspaceFolder: async () => '/home/user/Developer/reading-lists',
+      onCreated: (project: { name: string; workspacePath?: string }) =>
+        created.push(`${project.name} ${project.workspacePath}`),
+      onClose: () => (closed += 1),
     });
-    app.use(i18n);
-    app.mount(host);
-    mountedApps.push({ unmount: () => app.unmount(), host });
+    await vi.waitFor(() => expect(document.activeElement).toBe(dialog()!.querySelector('.np-name')));
+    expect(button(dialog()!, 'Create').disabled).toBe(true);
+    type(dialog()!.querySelector<HTMLInputElement>('.np-name')!, '  Reading lists ');
     await nextTick();
-
-    const addRoleButton = (label: string) =>
-      Array.from(host.querySelectorAll<HTMLButtonElement>('.pp-roles-section button')).find((btn) =>
-        btn.textContent?.includes(label),
-      );
-    addRoleButton(inLocale('zh', 'projects.panel.roles.addRole'))?.click();
-    i18n.global.locale.value = 'en';
-    await nextTick();
-    addRoleButton(inLocale('en', 'projects.panel.roles.addRole'))?.click();
-
-    expect(rolePrompts).toEqual([prompt.zh, prompt.en]);
+    expect(button(dialog()!, 'Create').disabled).toBe(true);
+    dialog()!.querySelector<HTMLElement>('.np-folder')!.click();
+    await vi.waitFor(() => expect(dialog()!.textContent).toContain('~/Developer/reading-lists'));
+    await vi.waitFor(() => expect(button(dialog()!, 'Create').disabled).toBe(false));
+    button(dialog()!, 'Create').click();
+    await vi.waitFor(() => expect(created).toEqual(['Reading lists /home/user/Developer/reading-lists']));
+    expect(closed).toBe(1);
   });
 
-  it('renders ProjectOverviewPanel with status groups and model display names (never raw IDs)', async () => {
-    const store = projectsStore();
-    vi.spyOn(store, 'loadSessionThreads').mockResolvedValue([]);
-    modelsStore().models = [
-      {
-        id: 'kimi-k2.5-raw-id',
-        provider: 'managed:kimi-code',
-        model: 'kimi-k2.5-raw-id',
-        displayName: 'Kimi K2.5',
-        maxContextSize: 200000,
-        supportEfforts: ['low', 'medium', 'high'],
-      },
-    ];
-    const threads: AppProjectThread[] = [
-      {
-        id: 'thread_1',
-        title: 'API Schema Audit',
-        brief: 'Audit routes',
-        status: 'waiting_on_you',
-        model: 'kimi-k2.5-raw-id',
-        thinking: 'high',
-        statusNote: 'Approve contract update?',
-        createdAt: '2026-12-20T00:00:00.000Z',
-        updatedAt: '2026-12-20T00:10:00.000Z',
-      },
-      {
-        id: 'thread_2',
-        title: 'Frontend Polishing',
-        brief: 'Refine spacing',
-        status: 'working',
-        model: 'kimi-k2.5-raw-id',
-        thinking: 'medium',
-        turnProgress: [
-          { content: 'Audit CSS tokens', status: 'completed' },
-          { content: 'Align headers', status: 'in_progress' },
-        ],
-        createdAt: '2026-12-20T00:00:00.000Z',
-        updatedAt: '2026-12-20T00:12:00.000Z',
-      },
-    ];
-    store.setSessionThreads('sess_1', threads);
-    agentStatesStore().setUsage('sess_1', 'thread_2', {
-      inputTokens: 170000,
-      outputTokens: 2000,
-      cacheReadTokens: 0,
-      cacheCreationTokens: 0,
-      totalCostUsd: 0,
-      contextTokens: 170000,
-      contextLimit: 200000,
-      turnCount: 3,
-    });
-
-    const opened: AppProjectThread[] = [];
-    const host = mountComponent(
-      ProjectOverviewPanel,
-      {
-        sessionId: 'sess_1',
-        projectId: 'proj_1',
-        onOpenThread: (th: AppProjectThread) => opened.push(th),
-      },
-      { locale: 'en' },
-    );
+  it('sends the language, so the first roles are written in it', async () => {
+    const create = vi.spyOn(projectsStore(), 'createProject').mockResolvedValue(atlasProjectFixture().detail);
+    mount(NewProjectDialog, { open: true, defaultFolder: '/home/user/a' }, 'zh');
     await nextTick();
-
-    expect(host.textContent).toContain('API Schema Audit');
-    expect(host.textContent).toContain('Approve contract update?');
-    expect(host.textContent).toContain('Frontend Polishing');
-    expect(host.textContent).toContain('Align headers');
-    expect(host.textContent).toContain('Kimi K2.5');
-    expect(host.textContent).toContain('85%');
-    expect(host.textContent).toContain('166k / 195k');
-    expect(host.textContent).not.toContain('kimi-k2.5-raw-id');
-    expect(host.textContent).not.toContain('thread_1');
-
-    host.querySelector<HTMLElement>('.ov-card')?.click();
-    expect(opened.map((th) => th.id)).toEqual(['thread_1']);
-    expect(host.querySelector('select')).toBeNull();
-    expect(host.querySelector('input[type="checkbox"]')).toBeNull();
-    expect(host.textContent).not.toContain('New thread');
-
-    const configBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Configure"]');
-    expect(configBtn).not.toBeNull();
-    configBtn?.click();
+    type(dialog()!.querySelector<HTMLInputElement>('.np-name')!, '阅读');
     await nextTick();
-    expect(document.body.querySelector('select')).toBeNull();
-    expect(document.body.querySelectorAll('[role="combobox"]').length).toBeGreaterThanOrEqual(2);
+    button(dialog()!, '创建').click();
+    expect(create).toHaveBeenCalledWith({ name: '阅读', workspacePath: '/home/user/a', locale: 'zh' });
   });
 
-  it('preserves multi-folder workspaces by workspaceId in ProjectsHub and uses app-ui Select', async () => {
-    const store = projectsStore();
-    vi.spyOn(store, 'loadProjects').mockResolvedValue([]);
-    const createSpy = vi.spyOn(store, 'createProject').mockResolvedValue(
-      makeProjectDetail({
-        id: 'proj_multi',
-        name: 'Fullstack Release',
-        workspaceId: 'ws_multi',
-        workspacePath: '/work/frontend',
-      }),
+  it('stays open with the reason when creating fails', async () => {
+    vi.spyOn(projectsStore(), 'createProject').mockRejectedValue(new Error('The folder does not exist'));
+    mount(NewProjectDialog, { open: true, defaultFolder: '/home/user/a' });
+    await nextTick();
+    type(dialog()!.querySelector<HTMLInputElement>('.np-name')!, 'A');
+    await nextTick();
+    button(dialog()!, 'Create').click();
+    await vi.waitFor(() =>
+      expect(dialog()!.querySelector('[role="alert"]')?.textContent).toBe('The folder does not exist'),
     );
-
-    workspacesStore().workspaces = [
-      {
-        id: 'ws_single',
-        name: 'frontend',
-        root: '/work/frontend',
-        kind: 'implicit',
-        additionalDirs: [],
-        sessionCount: 1,
-      },
-      {
-        id: 'ws_multi',
-        name: 'Fullstack App',
-        root: '/work/frontend',
-        kind: 'managed',
-        additionalDirs: ['/work/backend', '/work/shared'],
-        sessionCount: 2,
-      },
-    ];
-    store.projects = [
-      {
-        id: 'proj_existing',
-        name: 'Existing Multi',
-        description: 'Multi-folder card',
-        workspaceId: 'ws_multi',
-        workspacePath: '/work/frontend',
-        createdAt: '2026-12-20T00:00:00.000Z',
-        updatedAt: '2026-12-20T01:00:00.000Z',
-        files: [],
-      },
-    ];
-    store.listLoaded = true;
-
-    const host = mountComponent(ProjectsHub, {}, { locale: 'en' });
-    await nextTick();
-
-    expect(host.textContent).toContain('Fullstack App · 3 folders');
-    expect(host.querySelector('button[aria-label="New chat"]')).toBeNull();
-
-    const newBtn = Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
-      b.textContent?.includes('New project'),
-    );
-    newBtn?.click();
-    await nextTick();
-
-    const nameInput = document.body.querySelector<HTMLInputElement>('input[placeholder*="Q3 Product Launch"]');
-    expect(nameInput).not.toBeNull();
-    nameInput!.value = 'Fullstack Release';
-    nameInput!.dispatchEvent(new Event('input', { bubbles: true }));
-    await nextTick();
-
-    const combo = document.body.querySelector<HTMLButtonElement>('[role="combobox"]');
-    expect(combo).not.toBeNull();
-    combo?.click();
-    await nextTick();
-
-    const options = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="option"]'));
-    const multiOpt = options.find((opt) => opt.textContent?.includes('Fullstack App'));
-    expect(multiOpt).toBeDefined();
-    expect(multiOpt?.textContent).toContain('3 folders');
-    multiOpt?.click();
-    await nextTick();
-
-    expect(document.body.textContent).toContain('3 folders · frontend, backend, shared');
-
-    const submitBtn = Array.from(document.body.querySelectorAll<HTMLButtonElement>('button[type="submit"]')).find(
-      (b) => b.textContent?.includes('Create project'),
-    );
-    expect(submitBtn?.disabled).toBe(false);
-    submitBtn?.closest('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-    await nextTick();
-
-    expect(createSpy).toHaveBeenCalledWith({
-      name: 'Fullstack Release',
-      description: undefined,
-      workspaceId: 'ws_multi',
-      workspacePath: '/work/frontend',
-      instructions: undefined,
-    });
   });
 });

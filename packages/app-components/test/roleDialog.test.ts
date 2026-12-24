@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
 import { createApp, h, nextTick, ref, type Component } from 'vue';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
+import { defaultProjectRolesFixture } from '@moonshot-ai/app-client/testing';
+import type { AppModel, AppProjectRole } from '@moonshot-ai/app-core/api';
 import IconColorButton from '../src/projects/IconColorButton.vue';
+import RoleDialog from '../src/projects/RoleDialog.vue';
 import { ROLE_COLORS, ROLE_ICON_IDS, suggestRoleLook } from '../src/projects/roleIcons';
 
 const cleanups: Array<() => void> = [];
@@ -20,8 +23,20 @@ function mount(component: Component, props: () => Record<string, unknown>, local
   return host;
 }
 
+beforeEach(() => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe(): void {}
+      unobserve(): void {}
+      disconnect(): void {}
+    },
+  );
+});
+
 afterEach(() => {
   while (cleanups.length > 0) cleanups.pop()!();
+  vi.unstubAllGlobals();
 });
 
 function mountPicker(locale: 'en' | 'zh' = 'en') {
@@ -91,5 +106,101 @@ describe('icon and colour picker', () => {
       icon: 'terminal',
       color: 'indigo',
     });
+  });
+});
+
+const MODELS: AppModel[] = [
+  {
+    id: 'kimi-k2.5',
+    provider: 'p',
+    model: 'kimi-k2.5',
+    displayName: 'Kimi K2.5',
+    maxContextSize: 1,
+    capabilities: ['thinking'],
+    supportEfforts: ['low', 'high'],
+  },
+  { id: 'plain', provider: 'p', model: 'plain', maxContextSize: 1, capabilities: [] },
+];
+
+function mountDialog(role?: AppProjectRole) {
+  const events: unknown[][] = [];
+  mount(RoleDialog, () => ({
+    open: true,
+    role,
+    roles: defaultProjectRolesFixture(),
+    models: MODELS,
+    onSave: (input: unknown) => events.push(['save', input]),
+    onDelete: () => events.push(['delete']),
+    onClose: () => events.push(['close']),
+  }));
+  const dialog = document.querySelector<HTMLElement>('.ui-dialog')!;
+  const button = (name: string) =>
+    [...dialog.querySelectorAll('button')].find((b) => b.textContent?.trim() === name) as HTMLButtonElement;
+  const field = <T extends HTMLElement>(name: string) => dialog.querySelector<T>(`[aria-label="${name}"]`)!;
+  const type = async (name: string, value: string) => {
+    const input = field<HTMLInputElement>(name);
+    input.value = value;
+    input.dispatchEvent(new Event('input'));
+    await nextTick();
+  };
+  return { events, dialog, button, field, type };
+}
+
+describe('role dialog', () => {
+  it('waits for a name, and saves a new role with an unused look and the project defaults', async () => {
+    const { events, button, type, field } = mountDialog();
+    await vi.waitFor(() => expect(document.activeElement).toBe(field('Name')));
+    expect(button('Save').disabled).toBe(true);
+    expect(button('Delete role')).toBeUndefined();
+    await type('Name', '   ');
+    expect(button('Save').disabled).toBe(true);
+    await type('Name', ' Designer ');
+    await type('When to use it', 'For screens.');
+    button('Save').click();
+    const taken = defaultProjectRolesFixture();
+    expect(events).toEqual([
+      ['save', { name: 'Designer', ...suggestRoleLook(taken), whenToUse: 'For screens.', model: '', thinking: '', prompt: '' }],
+    ]);
+  });
+
+  it('opens an existing role with everything it has', async () => {
+    const role = defaultProjectRolesFixture()[1]!;
+    const { events, button, field, dialog } = mountDialog(role);
+    expect(dialog.textContent).toContain('Edit role');
+    expect(field<HTMLInputElement>('Name').value).toBe(role.name);
+    expect(field<HTMLTextAreaElement>('Instructions').value).toBe(role.prompt);
+    button('Delete role').click();
+    expect(events).toEqual([['delete']]);
+  });
+
+  it('drops an effort that the chosen model does not have', async () => {
+    const role = { ...defaultProjectRolesFixture()[0]!, model: 'kimi-k2.5', thinking: 'high' };
+    const { events, button, field } = mountDialog(role);
+    field('Model').click();
+    await vi.waitFor(() => expect(document.querySelectorAll('[role="option"]').length).toBe(3));
+    [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((o) => o.textContent?.includes('plain'))!.click();
+    await nextTick();
+    button('Save').click();
+    expect(events[0]![1]).toMatchObject({ model: 'plain', thinking: '' });
+  });
+
+  it('closes an open list with Escape before it closes the dialog', async () => {
+    const { events, field } = mountDialog();
+    const escape = () => new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    field('Model').click();
+    await vi.waitFor(() => expect(document.querySelector('[role="listbox"]')).not.toBeNull());
+    field('Model').dispatchEvent(escape());
+    await vi.waitFor(() => expect(document.querySelector('[role="listbox"]')).toBeNull());
+    expect(events).toEqual([]);
+    field('Model').dispatchEvent(escape());
+    expect(events).toEqual([['close']]);
+  });
+
+  it('is not closed by a click beside it once something was typed', async () => {
+    const { events, type } = mountDialog();
+    const overlay = document.querySelector<HTMLElement>('.ui-dialog__overlay')!;
+    await type('Name', 'Designer');
+    overlay.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    expect(events).toEqual([]);
   });
 });

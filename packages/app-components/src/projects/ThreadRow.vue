@@ -105,7 +105,7 @@ const name = computed(() =>
         aria-haspopup="menu"
         :tabindex="focusable ? 0 : -1"
         @click="emit('menu', $event)"
-      ><Icon name="more" size="sm" /></button>
+      ><Icon name="dots-horizontal" size="sm" /></button>
     </span>
   </div>
 </template>
