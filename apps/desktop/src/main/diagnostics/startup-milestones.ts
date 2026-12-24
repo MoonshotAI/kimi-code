@@ -1,4 +1,6 @@
+import { resolveEngineProcessMode } from '../server/engine-mode';
 import { logStartup, uptimeMs } from './log';
+import type { StartupTimingEvent } from './telemetry-events';
 import { trackDesktopEvent } from './track';
 
 const BOOT_STAGES = new Set(['auth', 'server', 'config', 'sessions', 'session']);
@@ -35,7 +37,11 @@ export function recordRendererMilestone(value: unknown): RendererMilestone | nul
   const phase = parsed.milestone === 'ui-mounted' ? 'ui_mounted' : 'ui_ready';
   if (!reportedPhases.has(phase)) {
     reportedPhases.add(phase);
-    trackDesktopEvent('startup_timing', { phase, duration_ms: uptimeMs() });
+    reportStartupTiming(phase, uptimeMs());
   }
   return parsed;
+}
+
+export function reportStartupTiming(phase: StartupTimingEvent['phase'], durationMs: number): void {
+  trackDesktopEvent('startup_timing', { phase, duration_ms: durationMs, engine_process: resolveEngineProcessMode() });
 }

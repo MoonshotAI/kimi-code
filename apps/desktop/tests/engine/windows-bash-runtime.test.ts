@@ -7,23 +7,32 @@ import { createInterface } from 'node:readline';
 import { text } from 'node:stream/consumers';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { app } from 'electron';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { removeDirectory } from '@moonshot-ai/testkit/fixtures';
 
-vi.mock('electron', () => ({
-  app: { get isPackaged() { return false; }, hasSingleInstanceLock: () => true, getAppPath: vi.fn(() => 'C:\\unused'), getPath: vi.fn(() => 'C:\\unused-user-data'), getVersion: () => 'test' },
-}));
+import type { EngineHostInfo } from '../../src/engine/host';
+import { logWindowsBashSelection, pruneUnusedWindowsBashRuntimes, resolveWindowsBashEnv } from '../../src/engine/windows-bash-runtime';
 
-import { log } from '../../../src/main/diagnostics/log';
-import { logWindowsBashSelection, pruneUnusedWindowsBashRuntimes, resolveWindowsBashEnv } from '../../../src/main/server/windows-bash-runtime';
+const defaultHost: EngineHostInfo = {
+  packaged: false,
+  version: 'test',
+  appPath: 'C:\\unused',
+  resourcesPath: 'C:\\unused-resources',
+  userDataPath: 'C:\\unused-user-data',
+  singleInstance: true,
+};
+let host: EngineHostInfo = defaultHost;
+
+beforeEach(() => {
+  host = defaultHost;
+});
 
 const root = 'C:\\Kimi Code\\resources\\windows-bash';
 const bin = `${root}\\usr\\bin`;
 const bundledFile = (path: string) => path.includes('\\windows-bash\\');
 const standardTemp = win32.join(userInfo().homedir, 'AppData', 'Local', 'Temp');
-const stagedRoot = fileURLToPath(new URL('../../../resources-stage/windows-bash/', import.meta.url));
+const stagedRoot = fileURLToPath(new URL('../../resources-stage/windows-bash/', import.meta.url));
 const systemGit = 'C:\\Program Files\\Git\\cmd\\git.exe';
 
 describe('logWindowsBashSelection', () => {
@@ -46,10 +55,10 @@ describe('logWindowsBashSelection', () => {
     { variant: 'cached fallback', shell: win32.join(cache, 'usr\\bin\\bash.exe'), source: 'fallback', bundled: true },
     { variant: 'override mapped to cache', shell: win32.join(cache, 'usr\\bin\\bash.exe'), override: win32.join(bundle, 'bin\\bash.exe'), source: 'override', bundled: true },
   ])('logs bundled=$bundled source=$source for $variant', async ({ shell, override, source, bundled }) => {
-    vi.mocked(app.getPath).mockReturnValue('D:\\User Data');
+    host = { ...host, userDataPath: 'D:\\User Data' };
     vi.stubEnv('KIMI_SHELL_PATH', override ?? (source === 'override' ? shell : undefined));
-    const info = vi.spyOn(log, 'info').mockImplementation(() => {});
-    await logWindowsBashSelection(shell);
+    const info = vi.fn();
+    await logWindowsBashSelection(host, { info, warn: vi.fn(), error: vi.fn() }, shell);
     expect(info).toHaveBeenCalledExactlyOnceWith(`[kimi-desktop] Windows Bash selected bundled=${bundled} source=${source} path="${shell}"`);
   });
 });
@@ -57,13 +66,13 @@ describe('logWindowsBashSelection', () => {
 describe('resolveWindowsBashEnv', () => {
   it('does nothing outside Windows', async () => {
     const env = {};
-    expect(await resolveWindowsBashEnv({ platform: 'darwin', env, fileExists: () => false })).toBeUndefined();
+    expect(await resolveWindowsBashEnv(host, { platform: 'darwin', env, fileExists: () => false })).toBeUndefined();
     expect(env).toEqual({});
   });
 
   it.each(['KIMI_SHELL_PATH', 'kimi_shell_path'])('preserves an explicit %s and the existing PATH', async (key) => {
     const env = { [key]: 'D:\\Custom\\bash.exe', Path: 'D:\\Tools' };
-    expect(await resolveWindowsBashEnv({ platform: 'win32', env, runtimeRoot: root, fileExists: path => path === env[key] }))
+    expect(await resolveWindowsBashEnv(host, { platform: 'win32', env, runtimeRoot: root, fileExists: path => path === env[key] }))
       .toEqual({ KIMI_SHELL_PATH: env[key] });
     expect(env).toEqual({ [key]: 'D:\\Custom\\bash.exe', Path: 'D:\\Tools' });
   });
@@ -75,7 +84,7 @@ describe('resolveWindowsBashEnv', () => {
     const files = new Set([win32.join(gitDir, 'git.exe')]);
     if (hasGitBash) files.add(win32.join(gitRoot, 'bin', 'bash.exe'));
     const checkSystemBash = vi.fn(async () => true);
-    const runtime = await resolveWindowsBashEnv({ platform: 'win32', env, runtimeRoot: root, checkSystemBash, fileExists: path => files.has(path) || bundledFile(path) });
+    const runtime = await resolveWindowsBashEnv(host, { platform: 'win32', env, runtimeRoot: root, checkSystemBash, fileExists: path => files.has(path) || bundledFile(path) });
     expect(checkSystemBash).toHaveBeenCalledTimes(hasGitBash ? 1 : 0);
     expect(runtime).toEqual(hasGitBash ? { KIMI_SHELL_PATH: win32.join(gitRoot, 'bin', 'bash.exe') } : { KIMI_SHELL_PATH: win32.join(bin, 'bash.exe'), PATH: [bin, gitDir].join(';') });
   });
@@ -83,7 +92,7 @@ describe('resolveWindowsBashEnv', () => {
   it('recovers from a deleted external override when Git Bash is absent', async () => {
     const missing = 'D:\\gone\\bin\\bash.exe';
     const env = { KIMI_SHELL_PATH: missing };
-    const runtime = await resolveWindowsBashEnv({ platform: 'win32', env, runtimeRoot: root, fileExists: bundledFile });
+    const runtime = await resolveWindowsBashEnv(host, { platform: 'win32', env, runtimeRoot: root, fileExists: bundledFile });
     expect(runtime?.KIMI_SHELL_PATH).toBe(win32.join(bin, 'bash.exe'));
   });
 
@@ -94,68 +103,68 @@ describe('resolveWindowsBashEnv', () => {
     const files = new Set([win32.join(userGitCmd, 'git.exe')]);
     if (hasGitOnPath) files.add(win32.join(tools, 'git.exe'));
     const env = { Path: tools, LOCALAPPDATA: localAppData, KIMI_SHELL_PATH: win32.join(bin, 'bash.exe') };
-    const runtime = await resolveWindowsBashEnv({ platform: 'win32', env, runtimeRoot: root, fileExists: path => files.has(path) || bundledFile(path) });
+    const runtime = await resolveWindowsBashEnv(host, { platform: 'win32', env, runtimeRoot: root, fileExists: path => files.has(path) || bundledFile(path) });
     expect(runtime?.['Path']).toBe((hasGitOnPath ? [bin, tools] : [bin, tools, userGitCmd]).join(';'));
     expect(env.Path).toBe(tools);
   });
 
   it.each(['bin\\bash.exe', 'usr\\bin\\bash.exe', 'bin\\sh.exe'])('prepares the scoped environment for a bundled override at %s', async relative => {
     const env = { KIMI_SHELL_PATH: win32.join(root, relative), TMP: standardTemp, USERPROFILE: 'D:\\Home', Path: 'C:\\System' };
-    const runtime = await resolveWindowsBashEnv({ platform: 'win32', env, runtimeRoot: root, fileExists: bundledFile });
+    const runtime = await resolveWindowsBashEnv(host, { platform: 'win32', env, runtimeRoot: root, fileExists: bundledFile });
     expect(runtime).toEqual({ KIMI_SHELL_PATH: win32.join(bin, win32.basename(relative)), HOME: 'D:\\Home', Path: bin + ';C:\\System' });
   });
 
   it('moves an override pointing at an old cached shell onto the current bundle', async () => {
-    vi.mocked(app.getPath).mockReturnValue('D:\\Cache Test');
+    host = { ...host, userDataPath: 'D:\\Cache Test' };
     const env = { KIMI_SHELL_PATH: win32.join('D:\\Cache Test\\windows-bash', 'c'.repeat(64), 'usr\\bin\\sh.exe'), TMP: standardTemp };
-    const runtime = await resolveWindowsBashEnv({ platform: 'win32', env, runtimeRoot: root, fileExists: bundledFile });
+    const runtime = await resolveWindowsBashEnv(host, { platform: 'win32', env, runtimeRoot: root, fileExists: bundledFile });
     expect(runtime).toEqual({ KIMI_SHELL_PATH: win32.join(bin, 'sh.exe'), PATH: bin });
   });
 
   it('propagates unexpected host probe errors', async () => {
     const error = new Error('Host probe failed');
     const checkSystemBash = async () => { throw error; };
-    await expect(resolveWindowsBashEnv({ platform: 'win32', env: {}, checkSystemBash, fileExists: () => true })).rejects.toBe(error);
+    await expect(resolveWindowsBashEnv(host, { platform: 'win32', env: {}, checkSystemBash, fileExists: () => true })).rejects.toBe(error);
   });
 
   it('uses the supplied Windows profile when HOME and the home drive are absent', async () => {
     const env = Object.freeze({ Path: 'C:\\Windows\\System32', TMP: standardTemp, USERPROFILE: 'D:\\User' });
-    expect(await resolveWindowsBashEnv({ platform: 'win32', env, packaged: true, resourcesPath: 'C:\\Kimi Code\\resources', fileExists: bundledFile }))
+    expect(await resolveWindowsBashEnv({ ...host, packaged: true, resourcesPath: 'C:\\Kimi Code\\resources' }, { platform: 'win32', env, fileExists: bundledFile }))
       .toEqual({ KIMI_SHELL_PATH: `${bin}\\bash.exe`, Path: `${bin};C:\\Windows\\System32`, HOME: 'D:\\User' });
   });
 
   it('preserves an explicit HOME ahead of Windows home settings', async () => {
     const env = { TMP: standardTemp, HOME: 'D:\\Custom', HOMEDRIVE: 'H:', HOMEPATH: '\\Home', USERPROFILE: 'D:\\User' };
-    expect(await resolveWindowsBashEnv({ platform: 'win32', env, runtimeRoot: root, fileExists: bundledFile })).not.toHaveProperty('HOME');
+    expect(await resolveWindowsBashEnv(host, { platform: 'win32', env, runtimeRoot: root, fileExists: bundledFile })).not.toHaveProperty('HOME');
   });
 
   it('passes a redirected Windows home to Bash without losing Unicode', async () => {
     const env = { TMP: standardTemp, HOMEDRIVE: 'H:', HOMEPATH: '\\我的目录', USERPROFILE: 'D:\\User' };
-    const runtime = await resolveWindowsBashEnv({ platform: 'win32', env, runtimeRoot: root, fileExists: bundledFile });
+    const runtime = await resolveWindowsBashEnv(host, { platform: 'win32', env, runtimeRoot: root, fileExists: bundledFile });
     expect(runtime?.['HOME']).toBe('H:\\我的目录');
   });
 
   it('resolves the development runtime below resources-stage', async () => {
-    const runtime = await resolveWindowsBashEnv({ platform: 'win32', env: {}, packaged: false, appPath: 'D:\\Code\\desktop', fileExists: bundledFile });
+    const runtime = await resolveWindowsBashEnv({ ...host, packaged: false, appPath: 'D:\\Code\\desktop' }, { platform: 'win32', env: {}, fileExists: bundledFile });
     expect(runtime?.KIMI_SHELL_PATH).toBe('D:\\Code\\desktop\\resources-stage\\windows-bash\\usr\\bin\\bash.exe');
   });
 
   it('keeps one bundled entry first across repeated starts, ignoring case and trailing separators', async () => {
     const env = { PATH: `C:\\Tools;${bin}\\;${bin.toUpperCase()};D:\\Other` };
     const options = { platform: 'win32', env, runtimeRoot: root, fileExists: bundledFile };
-    const runtime = await resolveWindowsBashEnv(options);
+    const runtime = await resolveWindowsBashEnv(host, options);
     expect(runtime?.['PATH']).toBe(`${bin}\\;C:\\Tools;D:\\Other`);
-    expect(await resolveWindowsBashEnv(options)).toEqual(runtime);
+    expect(await resolveWindowsBashEnv(host, options)).toEqual(runtime);
   });
 
   it('supports spaces and non-ASCII paths', async () => {
     const customRoot = 'D:\\用户目录\\Kimi Code Preview\\resources\\windows-bash';
-    const runtime = await resolveWindowsBashEnv({ platform: 'win32', env: {}, runtimeRoot: customRoot, fileExists: bundledFile });
+    const runtime = await resolveWindowsBashEnv(host, { platform: 'win32', env: {}, runtimeRoot: customRoot, fileExists: bundledFile });
     expect(runtime).toEqual({ KIMI_SHELL_PATH: `${customRoot}\\usr\\bin\\bash.exe`, PATH: `${customRoot}\\usr\\bin` });
   });
 
   it('fails clearly when a required runtime file is missing', async () => {
-    await expect(resolveWindowsBashEnv({
+    await expect(resolveWindowsBashEnv(host, {
       platform: 'win32',
       env: {},
       runtimeRoot: root,
@@ -181,7 +190,7 @@ describe('resolveWindowsBashEnv', () => {
         ] as const) {
           if (healthy) await writeFile(brokenShell, 'incomplete executable');
           const env = { PATH: path, LOCALAPPDATA: scratch, TMP: standardTemp, TEMP: standardTemp, SystemRoot: process.env['SystemRoot'], BASH_ENV: join(scratch, 'startup.sh') };
-          const runtime = await resolveWindowsBashEnv({
+          const runtime = await resolveWindowsBashEnv(host, {
             runtimeRoot: root, env, fileExists: candidate => candidate === brokenShell || candidate === fullShell || candidate.startsWith(root),
           });
           expect(runtime?.KIMI_SHELL_PATH).toBe(healthy ? fullShell : win32.join(bin, 'bash.exe'));
@@ -196,7 +205,7 @@ describe('resolveWindowsBashEnv', () => {
     'reads Unicode homes and keeps each live Bash on its own Windows temp directory',
     async () => {
       const scratch = await mkdtemp(join(tmpdir(), 'desktop bash mounts '));
-      vi.mocked(app.getPath).mockReturnValue(join(scratch, 'user-data'));
+      host = { ...host, userDataPath: join(scratch, 'user-data') };
       try {
         async function shell(name: string) {
           const home = join(scratch, '用户 ' + name);
@@ -210,7 +219,7 @@ describe('resolveWindowsBashEnv', () => {
           };
           const override = name === 'one' ? { KIMI_SHELL_PATH: join(stagedRoot, 'bin', 'bash.exe') } : {};
           const checkSystemBash = vi.fn(async () => true);
-          const runtime = await resolveWindowsBashEnv({ checkSystemBash, runtimeRoot: stagedRoot, env: { ...env, ...override } });
+          const runtime = await resolveWindowsBashEnv(host, { checkSystemBash, runtimeRoot: stagedRoot, env: { ...env, ...override } });
           expect(checkSystemBash).not.toHaveBeenCalled();
           expect(runtime?.KIMI_SHELL_PATH).toContain(join(scratch, 'user-data', 'windows-bash'));
           return { exe: runtime!.KIMI_SHELL_PATH, options: { cwd: scratch, env: { ...env, ...runtime }, windowsHide: true } };
@@ -234,9 +243,8 @@ describe('resolveWindowsBashEnv', () => {
           await writeFile(join(leftover, 'usr', 'bin', 'msys-2.0.dll'), '');
           const old = new Date(0);
           for (const dir of [inactive, win32.resolve(one.exe, '../../..'), win32.resolve(two.exe, '../../..')]) await utimes(dir, old, old);
-          vi.spyOn(app, 'isPackaged', 'get').mockReturnValue(true);
           try {
-            await pruneUnusedWindowsBashRuntimes(two.exe);
+            await pruneUnusedWindowsBashRuntimes({ ...host, packaged: true }, two.exe);
             expect(existsSync(inactive)).toBe(false);
             expect(existsSync(leftover)).toBe(false);
             expect(await readFile(join(scratch, '用户 one', 'marker'), 'utf8')).toBe('one');
@@ -261,14 +269,14 @@ describe('resolveWindowsBashEnv', () => {
   it.runIf(process.platform === 'win32' && existsSync(systemGit) && existsSync(join(stagedRoot, 'usr', 'bin', 'bash.exe')))(
     'runs git status with redirected TEMP and Git installed outside Windows PATH', async () => {
       const scratch = await mkdtemp(join(tmpdir(), 'desktop git status '));
-      vi.mocked(app.getPath).mockReturnValue(join(scratch, 'user-data'));
+      host = { ...host, userDataPath: join(scratch, 'user-data') };
       const workspace = join(scratch, 'workspace');
       try {
         await mkdir(workspace);
         const env = { Path: join(process.env['SystemRoot']!, 'System32'), SystemRoot: process.env['SystemRoot'], USERPROFILE: scratch, TEMP: scratch, TMP: scratch };
         await promisify(execFile)(systemGit, ['init', '--quiet'], { cwd: workspace, env, windowsHide: true });
         await writeFile(join(workspace, 'marker'), 'upgrade');
-        const runtime = await resolveWindowsBashEnv({ env, runtimeRoot: stagedRoot });
+        const runtime = await resolveWindowsBashEnv(host, { env, runtimeRoot: stagedRoot });
         expect(runtime?.KIMI_SHELL_PATH).toContain(join(scratch, 'user-data', 'windows-bash'));
         const { stdout } = await promisify(execFile)(runtime!.KIMI_SHELL_PATH, ['-c', 'git status --porcelain'], {
           cwd: workspace, env: { ...env, ...runtime }, windowsHide: true,

@@ -85,10 +85,10 @@ await test('skipped, unverified and stale reports cannot improve journey coverag
   }
 });
 
-function logOf(plan, statuses, repeat = false) {
+function logOf(plan, statuses, repeat = false, progressSource = source) {
   const lines = [];
   const reporter = new ShardProgress({
-    env: { GITHUB_RUN_ID: '3', GITHUB_RUN_ATTEMPT: '1', E2E_COMMIT: run.head_sha, E2E_PROGRESS_SOURCE: source },
+    env: { GITHUB_RUN_ID: '3', GITHUB_RUN_ATTEMPT: '1', E2E_COMMIT: run.head_sha, E2E_PROGRESS_SOURCE: progressSource },
     write: line => lines.push(`2026-12-15T02:03:04.0123456Z ${line}`),
   });
   const tests = plan.map(({ title, file }, index) => ({
@@ -151,6 +151,17 @@ await test('the repeat plan tracks each index separately', () => {
   const plan = { ...catalog, reports: [], repeat: { day, reports: [{ source, projects: [projectName] }] } };
   const log = logOf([item, item, item], ['passed', 'passed'], true);
   assert.equal(partialEvidence(log, plan, run).unconfirmed, 1);
+});
+
+await test('each Desktop repeat job reads only the progress of its own engine process mode', () => {
+  const [item] = catalog.cases;
+  const day = [0, 1, 2, 3, 4, 5, 6].find(d => repeatFiles([item.file], d).length);
+  const engineSource = 'e2e-results-repeat-desktop-inline-engine';
+  const reports = [{ source: 'e2e-results-repeat-desktop', projects: [projectName] }, { source: engineSource, projects: [projectName] }];
+  const plan = { ...catalog, reports: [], repeat: { day, reports } };
+  const log = logOf([item, item, item], ['passed'], true, engineSource);
+  assert.equal(partialEvidence(log, plan, run, 'Repeat cases three times (optional, desktop inline engine)').passed, 1);
+  assert.throws(() => partialEvidence(log, plan, run, 'Repeat cases three times (optional, desktop)'));
 });
 
 await test('a driver failure does not become a product regression or erase the product count', () => {

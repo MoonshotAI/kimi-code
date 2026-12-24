@@ -5,18 +5,14 @@ import { cp, link, mkdir, mkdtemp, open, readdir, realpath, rename, rm, stat, sy
 import { userInfo } from 'node:os';
 import { win32 } from 'node:path';
 import { promisify } from 'node:util';
-import { app } from 'electron';
 import { execFileText, locateWindowsGitBash, ProbeShellNotFoundError, standardWindowsGitRoots, windowsGitExecutablesOnPath } from '@moonshot-ai/agent-core-v2/_base/execEnv/environmentProbe';
 import type { WindowsBashRuntimeEnv } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostServices';
-import { log } from '../diagnostics/log';
+import type { EngineHostInfo, EngineLog } from './host';
 
 interface WindowsBashRuntimeOptions {
   readonly platform?: string;
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly runtimeRoot?: string;
-  readonly packaged?: boolean;
-  readonly appPath?: string;
-  readonly resourcesPath?: string;
   readonly fileExists?: (path: string) => boolean;
   readonly checkSystemBash?: typeof checkSystemBash;
 }
@@ -32,14 +28,14 @@ function normalizedPath(path: string): string {
   return win32.normalize(path).replace(/[\\/]+$/, '').toLowerCase();
 }
 
-function bundledRoot(options: WindowsBashRuntimeOptions = {}): string {
-  return options.runtimeRoot ?? ((options.packaged ?? app.isPackaged)
-    ? win32.join(options.resourcesPath ?? process.resourcesPath, 'windows-bash')
-    : win32.join(options.appPath ?? app.getAppPath(), 'resources-stage', 'windows-bash'));
+function bundledRoot(host: EngineHostInfo, options: WindowsBashRuntimeOptions = {}): string {
+  return options.runtimeRoot ?? (host.packaged
+    ? win32.join(host.resourcesPath, 'windows-bash')
+    : win32.join(host.appPath, 'resources-stage', 'windows-bash'));
 }
 
-function runtimeCache(): string {
-  return win32.join(app.getPath('userData'), 'windows-bash');
+function runtimeCache(host: EngineHostInfo): string {
+  return win32.join(host.userDataPath, 'windows-bash');
 }
 
 async function canonicalPath(path: string): Promise<string> {
@@ -52,19 +48,19 @@ async function sameDirectory(left: string, right: string): Promise<boolean> {
   return canonicalLeft === canonicalRight;
 }
 
-async function bundledShellName(shellPath: string, options?: WindowsBashRuntimeOptions): Promise<string | undefined> {
+async function bundledShellName(host: EngineHostInfo, shellPath: string, options?: WindowsBashRuntimeOptions): Promise<string | undefined> {
   const shell = await canonicalPath(shellPath);
   const root = shell.replace(/\\(?:usr\\)?bin\\(?:bash|sh)\.exe$/, '');
   if (root === shell) return undefined;
-  if (root === await canonicalPath(bundledRoot(options))) return win32.basename(shell);
-  const cache = await canonicalPath(runtimeCache());
+  if (root === await canonicalPath(bundledRoot(host, options))) return win32.basename(shell);
+  const cache = await canonicalPath(runtimeCache(host));
   return /^[a-f0-9]{64}$/.test(win32.relative(cache, root)) ? win32.basename(shell) : undefined;
 }
 
-export async function logWindowsBashSelection(shellPath: string): Promise<void> {
+export async function logWindowsBashSelection(host: EngineHostInfo, log: EngineLog, shellPath: string): Promise<void> {
   const override = process.env['KIMI_SHELL_PATH']?.trim();
-  const bundled = (await bundledShellName(shellPath)) !== undefined;
-  const usedOverride = override && (normalizedPath(shellPath) === normalizedPath(override) || (bundled && await bundledShellName(override)));
+  const bundled = (await bundledShellName(host, shellPath)) !== undefined;
+  const usedOverride = override && (normalizedPath(shellPath) === normalizedPath(override) || (bundled && await bundledShellName(host, override)));
   const source = usedOverride ? 'override' : bundled ? 'fallback' : 'system';
   log.info(`[kimi-desktop] Windows Bash selected bundled=${bundled} source=${source} path="${shellPath}"`);
 }
@@ -95,12 +91,12 @@ async function checkSystemBash(shell: string, env: NodeJS.ProcessEnv, temp: stri
   }
 }
 
-async function rootForTemp(root: string, temp: string): Promise<string> {
+async function rootForTemp(host: EngineHostInfo, root: string, temp: string): Promise<string> {
   const manifest = await stat(win32.join(root, 'source-manifest.json'), { bigint: true });
   const key = createHash('sha256').update(JSON.stringify([
-    root, temp, app.getVersion(), String(manifest.ino), String(manifest.ctimeNs),
+    root, temp, host.version, String(manifest.ino), String(manifest.ctimeNs),
   ])).digest('hex');
-  const cache = runtimeCache();
+  const cache = runtimeCache(host);
   const destination = win32.join(cache, key);
   if (existsSync(destination)) {
     const now = new Date();
@@ -137,13 +133,13 @@ async function rootForTemp(root: string, temp: string): Promise<string> {
 
 let cacheCleanup: Promise<void> | undefined;
 
-export function pruneUnusedWindowsBashRuntimes(shellPath: string): Promise<void> {
-  if (!app.isPackaged || !app.hasSingleInstanceLock()) return Promise.resolve();
-  return cacheCleanup ??= canonicalPath(shellPath).then(pruneRuntimeCache);
+export function pruneUnusedWindowsBashRuntimes(host: EngineHostInfo, shellPath: string): Promise<void> {
+  if (!host.packaged || !host.singleInstance) return Promise.resolve();
+  return cacheCleanup ??= canonicalPath(shellPath).then(shell => pruneRuntimeCache(host, shell));
 }
 
-async function pruneRuntimeCache(shell: string): Promise<void> {
-  const cache = runtimeCache();
+async function pruneRuntimeCache(host: EngineHostInfo, shell: string): Promise<void> {
+  const cache = runtimeCache(host);
   const guard = win32.join(cache, '.prune-msys.dll');
   await rm(guard, { force: true }).catch(() => {});
   const oldest = Date.now() - 7 * 24 * 60 * 60 * 1_000;
@@ -174,12 +170,12 @@ async function pruneRuntimeCache(shell: string): Promise<void> {
   }
 }
 
-export async function resolveWindowsBashEnv(options: WindowsBashRuntimeOptions = {}): Promise<WindowsBashRuntimeEnv | undefined> {
+export async function resolveWindowsBashEnv(host: EngineHostInfo, options: WindowsBashRuntimeOptions = {}): Promise<WindowsBashRuntimeEnv | undefined> {
   if ((options.platform ?? process.platform) !== 'win32') return undefined;
   const env = options.env ?? process.env;
   const shellKey = Object.keys(env).find((name) => name.toUpperCase() === 'KIMI_SHELL_PATH');
   const override = shellKey && env[shellKey]?.trim();
-  const shellName = override ? await bundledShellName(override, options) : undefined;
+  const shellName = override ? await bundledShellName(host, override, options) : undefined;
   const fileExists = options.fileExists ?? existsSync;
   if (!shellName && override && fileExists(override)) return { KIMI_SHELL_PATH: override };
   const pathKey = Object.keys(env).find((name) => name.toUpperCase() === 'PATH') ?? 'PATH';
@@ -198,9 +194,9 @@ export async function resolveWindowsBashEnv(options: WindowsBashRuntimeOptions =
       if (!(error instanceof ProbeShellNotFoundError)) throw error;
     }
   }
-  const root = bundledRoot(options);
+  const root = bundledRoot(host, options);
   checkRuntime(root, fileExists);
-  const runtimeRoot = redirected ? await rootForTemp(root, temp) : root;
+  const runtimeRoot = redirected ? await rootForTemp(host, root, temp) : root;
   if (runtimeRoot !== root) checkRuntime(runtimeRoot, fileExists);
   const binDir = win32.join(runtimeRoot, 'usr', 'bin');
   const entries = env[pathKey]?.split(';').filter(Boolean) ?? [];

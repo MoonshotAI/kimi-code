@@ -88,6 +88,7 @@ export interface AppLaunchedEvent {
 export interface StartupTimingEvent {
   phase: 'main_ready' | 'window_shown' | 'renderer_loaded' | 'renderer_ready' | 'ui_mounted' | 'ui_ready';
   duration_ms: number;
+  engine_process?: 'inline' | 'utility';
 }
 
 export interface RendererCrashedEvent {
@@ -107,6 +108,16 @@ export interface StartupConnectResultEvent {
   failure_phase?: 'spawn' | 'port' | 'handshake' | 'auth' | 'timeout';
   retry_count?: number;
   error_class?: string;
+  engine_process?: 'inline' | 'utility';
+}
+
+export interface EngineProcessExitEvent {
+  reason: string;
+  exit_code: number;
+  uptime_ms: number;
+  restart_count: number;
+  will_restart: boolean;
+  working_set_bytes?: number;
 }
 
 export type StartupFailureScreenShownEvent = Record<string, never>;
@@ -205,6 +216,7 @@ export interface SystemMetricsEvent {
   renderer_process_count: number;
   renderer_working_set_bytes?: number;
   gpu_working_set_bytes?: number;
+  engine_working_set_bytes?: number;
   other_working_set_bytes?: number;
   renderer_cpu_seconds?: number;
   gpu_cpu_seconds?: number;
@@ -216,6 +228,11 @@ export interface SystemMetricsEvent {
   renderer_js_heap_limit_bytes?: number;
   window_count: number;
   session_count?: number;
+  engine_process?: 'inline' | 'utility';
+  main_event_loop_delay_p99_ms?: number;
+  main_event_loop_delay_max_ms?: number;
+  engine_event_loop_delay_p99_ms?: number;
+  engine_event_loop_delay_max_ms?: number;
 }
 
 export type BrowserOperationErrorCode =
@@ -254,6 +271,7 @@ export interface DesktopEventPayloads {
   app_launched: AppLaunchedEvent;
   startup_timing: StartupTimingEvent;
   startup_connect_result: StartupConnectResultEvent;
+  engine_process_exit: EngineProcessExitEvent;
   startup_failure_screen_shown: StartupFailureScreenShownEvent;
   startup_web_assets_wait: StartupWebAssetsWaitEvent;
   app_crashed: AppCrashedEvent;
