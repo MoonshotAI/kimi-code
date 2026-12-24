@@ -445,13 +445,10 @@ describe('runShell', () => {
         '1.2.3-test',
       );
       const [, , startupInput] = mocks.kimiTuiConstructor.mock.calls[0]!;
-      expect(startupInput).toMatchObject({
-        agentProfile: 'local-agent',
-        cliOptions: {
-          worktree: 'fix-login',
-          agentFiles: [normalize(join(launchDir, 'local.md'))],
-        },
-      });
+      expect(startupInput).toMatchObject({ agentProfile: 'local-agent', cliOptions: { worktree: 'fix-login' } });
+      expect(mocks.kimiHarnessConstructor).toHaveBeenCalledWith(
+        expect.objectContaining({ agentFiles: [normalize(join(launchDir, 'local.md'))] }),
+      );
     } finally {
       cwdSpy.mockRestore();
       await rm(launchDir, { recursive: true, force: true });
@@ -643,9 +640,8 @@ describe('runShell', () => {
     }
   });
 
-  it('skips stty when it cannot be resolved outside the untrusted cwd', async () => {
+  it.skipIf(process.platform === 'win32')('skips stty when it cannot be resolved outside the untrusted cwd', async () => {
     stubTuiStartup();
-    if (process.platform === 'win32') return;
     mocks.resolveCommandPath.mockReturnValue(undefined);
     await runShell(minimalCliOptions, '1.2.3-test');
     expect(mocks.resolveCommandPath).toHaveBeenCalledWith('stty');
@@ -1318,6 +1314,27 @@ describe('runShell', () => {
       expect(mocks.shutdownTelemetry).toHaveBeenCalledOnce();
       expect(stdout.text()).toBe(' Bye!\n');
       expect(stderr.text()).toContain(' To resume this session: kimi -r ses-1');
+    } finally {
+      exitSpy.mockRestore();
+      stdout.restore();
+      stderr.restore();
+    }
+  });
+
+  it('leaves out the resume instructions when nothing was said', async () => {
+    stubTuiStartup();
+    mocks.tuiGetCurrentSessionId.mockReturnValue('ses-1');
+    const stdout = captureProcessWrite('stdout');
+    const stderr = captureProcessWrite('stderr');
+    const exitSpy = mockProcessExit();
+    try {
+      await runShell(minimalCliOptions, '1.2.3-test');
+      const [tui] = mocks.kimiTuiConstructor.mock.calls[0]! as [{ onExit: () => Promise<void> }];
+
+      await expectSuccessfulExit(tui.onExit, exitSpy);
+
+      expect(stdout.text()).toBe(' Bye!\n');
+      expect(stderr.text()).toBe('');
     } finally {
       exitSpy.mockRestore();
       stdout.restore();

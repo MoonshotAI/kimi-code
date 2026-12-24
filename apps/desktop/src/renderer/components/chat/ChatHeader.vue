@@ -10,6 +10,7 @@ import { isMacosDesktop, sessionLinksSupported } from '../../core/lib';
 import { OpenInMenu } from '../../features';
 import { track } from '../../client/contracts';
 import { useKimiWebClient } from '../../client/client';
+import { sessionAccessStore } from '../../client/stores/sessionAccess';
 import { useSessionViews, useWorkspaceViews } from '../../client/composables';
 import { Icon, IconButton, isImeKeyEvent, Kbd, Menu, MenuItem, placeAnchoredMenu, Tooltip } from '../../ui';
 import { resolvedBindingKeys } from '../../composables/useShortcuts';
@@ -45,6 +46,7 @@ const { visibleWorkspace, activePanelRoot: panelRoot, isLocalWorkspace } = useWo
 const workspaceName = computed(() => visibleWorkspace.value?.name);
 const { activeSessionTitle: sessionTitle, activeSessionPinned: pinned } = useSessionViews();
 const archived = client.activeSessionArchived;
+const readOnlyBadgeVisible = computed(() => sessionAccessStore().isReadOnly(sessionId.value));
 const sessionInfoTooltip = computed(() =>
   props.sessionInfoEnabled ? t('header.hideSessionInfo') : t('header.showSessionInfo'),
 );
@@ -254,6 +256,7 @@ async function startRename(): Promise<void> {
 }
 
 function commitRename(): void {
+  if (!renaming.value) return;
   const newTitle = renameValue.value.trim();
   if (newTitle && sessionId.value && newTitle !== sessionTitle.value.trim()) {
     void client.renameSession(sessionId.value, newTitle);
@@ -265,7 +268,8 @@ function onRenameEnter(e: KeyboardEvent): void {
   commitRename();
 }
 
-function cancelRename(): void {
+function cancelRename(e: KeyboardEvent): void {
+  if (isImeKeyEvent(e)) return;
   renaming.value = false;
 }
 
@@ -334,6 +338,7 @@ const isDev = import.meta.env.DEV;
       <Tooltip v-else-if="sessionTitle" :text="sessionTitle">
         <span class="ch-ses">{{ sessionTitle }}</span>
       </Tooltip>
+      <span v-if="readOnlyBadgeVisible" class="ch-readonly-badge">{{ t('warnings.sessionOccupied.readOnlyBadge') }}</span>
     </div>
 
     <IconButton
@@ -488,6 +493,19 @@ const isDev = import.meta.env.DEV;
 .ch-id { display: flex; align-items: center; gap: 6px; min-width: 0; flex: none; max-width: 46%; }
 .ch-ws { color: var(--color-text-muted); font-size: var(--text-base); font-weight: var(--weight-medium); flex: none; }
 .ch-sep { color: var(--color-text-faint); flex: none; }
+.ch-readonly-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border: 1px solid var(--color-warning-bd);
+  border-radius: var(--radius-full, 999px);
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
 .ch-ses {
   color: var(--color-text);
   font-size: var(--text-base);

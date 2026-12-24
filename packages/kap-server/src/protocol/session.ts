@@ -31,6 +31,21 @@ export type SessionGit = z.infer<typeof sessionGitSchema>;
 export const sessionLastTurnOutcomeSchema = z.enum(['completed', 'interrupted', 'failed']);
 export type SessionLastTurnOutcome = z.infer<typeof sessionLastTurnOutcomeSchema>;
 
+export const sessionLockHolderSchema = z.object({
+  pid: z.number().int(),
+  hostname: z.string(),
+  client_identity: z.string(),
+  client_display_name: z.string().optional(),
+  started_at: z.number(),
+});
+export type SessionLockHolderWire = z.infer<typeof sessionLockHolderSchema>;
+
+export const sessionAccessSchema = z.object({
+  writable: z.boolean(),
+  holder: sessionLockHolderSchema.optional(),
+});
+export type SessionAccessWire = z.infer<typeof sessionAccessSchema>;
+
 export const sessionSchema = z.object({
   id: z.string().min(1),
   workspace_id: workspaceIdSchema,
@@ -51,6 +66,7 @@ export const sessionSchema = z.object({
   host_id: z.string().optional(),
   client_kind: clientKindSchema.optional(),
   visibility: z.array(visibilityClientKindSchema).optional(),
+  session_access: sessionAccessSchema.optional(),
 });
 
 export type Session = z.infer<typeof sessionSchema>;

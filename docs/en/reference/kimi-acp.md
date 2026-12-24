@@ -8,6 +8,14 @@ kimi acp
 
 Once started, the command prints no banner and immediately waits for the ACP client to send an `initialize` request on stdin. Logs are written to stderr (as well as the diagnostic log under `~/.kimi-code/logs/`), so the ACP channel itself stays clean.
 
+To choose the agent or the Skills directories for every new session, put the global options before `acp`:
+
+```sh
+kimi --agent-file ~/agents/reviewer.md --skills-dir ~/team-skills acp
+```
+
+Relative paths resolve against the directory the editor starts `kimi` in, so prefer absolute paths. `--agent` and `--agent-file` apply to sessions created with `session/new`; loaded, resumed and forked sessions keep the agent they were created with. If the agent file cannot be read or is invalid, the command prints the error and exits with code `1`.
+
 The command exits when the client closes stdin. On `SIGINT`, `SIGTERM` or `SIGHUP` it closes its sessions and the MCP servers and commands it started, then exits with code `128` plus the signal number, for example `143` for `SIGTERM`, within 8 seconds. A second signal exits at once, still stopping those processes.
 
 When Kimi starts a turn on its own — to report a completed background task, to continue after a `Stop` hook blocks, or to run a scheduled task — `kimi acp` sends the reply and tool calls to the IDE through `session/update`, even after the previous `session/prompt` has ended. A new prompt sent while that turn is running receives `turn.agent_busy` and can be retried when the turn is complete.
@@ -57,8 +65,8 @@ With `@agentclientprotocol/sdk@1.x`, the ACP method set is organized by namespac
 | Method | Implemented | Description |
 | --- | --- | --- |
 | `session/new` | Yes | Accepts `cwd` / `mcpServers` / `additionalDirectories`; returns `sessionId` + `configOptions[]` + `modes` |
-| `session/load` | Yes | Restores a session from disk, merges `additionalDirectories`, and replays history via `session/update` before the response settles |
-| `session/resume` | Yes | Lightweight sibling of `session/load`; merges `additionalDirectories` and skips history replay |
+| `session/load` | Yes | Restores a session from disk, merges `additionalDirectories`, and replays history via `session/update` before the response settles. `cwd` must be the session's directory, as returned by `session/list`; any other directory returns `invalidParams (-32602)` |
+| `session/resume` | Yes | Lightweight sibling of `session/load`; merges `additionalDirectories` and skips history replay. `cwd` is checked the same way |
 | `session/list` | Yes | Enumerates sessions on disk, filterable by `cwd` |
 | `session/fork` | Yes | Branches a source session; `cwd` / `additionalDirectories` / `mcpServers` on the request are ignored with a warning |
 | `session/close` | Yes | Best-effort teardown: cancels any in-flight turn, disposes per-session resources, and closes the live session; an unknown id is not an error |

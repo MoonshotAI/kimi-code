@@ -733,12 +733,12 @@ await test('reads the recent runs and the commits since a base through the same 
     calls.push(url);
     const body = url.includes('/compare/')
       ? { status: 'ahead', total_commits: 1, commits: [{ sha: 'c1', author: { login: 'octocat' }, commit: { message: 'fix: one (#1)\n\nbody' } }] }
-      : { workflow_runs: [{ id: 41, run_attempt: 2, status: 'completed', event: 'schedule', head_sha: 'aaa', html_url: 'run-41', created_at: '2026-11-25T20:07:00Z' }] };
+      : { workflow_runs: [{ id: 41, run_attempt: 2, status: 'completed', conclusion: 'success', event: 'schedule', head_sha: 'aaa', html_url: 'run-41', created_at: '2026-11-25T20:07:00Z' }] };
     return new Response(JSON.stringify(body), { status: 200 });
   };
   const github = githubClient({ token: 'YOUR_TOKEN', repo: 'example/repo', apiUrl: 'https://api.example.test', fetchImpl });
   assert.deepEqual(await github.recentRuns({ workflow: 427, event: 'schedule', currentRunId: 42, createdBefore: '2026-11-26T20:07:29Z', most: 14 }), [
-    { id: 41, attempt: 2, sha: 'aaa', url: 'run-41', event: 'schedule', createdAt: '2026-11-25T20:07:00Z', completed: true },
+    { id: 41, attempt: 2, sha: 'aaa', url: 'run-41', event: 'schedule', createdAt: '2026-11-25T20:07:00Z', completed: true, conclusion: 'success' },
   ]);
   assert.deepEqual(await github.commitsBetween('aaa', 'bbb'), { status: 'ahead', total: 1, commits: [{ sha: 'c1', subject: 'fix: one (#1)', author: 'octocat' }] });
   assert.deepEqual(calls, [

@@ -1,6 +1,12 @@
+import { mkdir, writeFile } from 'node:fs/promises';
+
+import { dirname } from 'pathe';
+import lockfile from 'proper-lockfile';
+
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import type { McpOAuthStore } from '#/mcpCore/oauth/store';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
+import { IFileSystemStorageService } from '#/persistence/interface/storage';
 
 export interface IMcpOAuthStore extends McpOAuthStore {
   readonly _serviceBrand: undefined;
@@ -10,6 +16,7 @@ export const IMcpOAuthStore: ServiceIdentifier<IMcpOAuthStore> =
   createDecorator<IMcpOAuthStore>('mcpOAuthStore');
 
 const CREDENTIALS_SCOPE = 'credentials/mcp';
+const LOCK_SCOPE = 'oauth';
 
 export function createMcpOAuthStore(docs: IAtomicDocumentStore): McpOAuthStore {
   return {
@@ -37,7 +44,10 @@ export class McpOAuthStoreAdapter implements IMcpOAuthStore {
 
   private readonly delegate: McpOAuthStore;
 
-  constructor(@IAtomicDocumentStore docs: IAtomicDocumentStore) {
+  constructor(
+    @IAtomicDocumentStore docs: IAtomicDocumentStore,
+    @IFileSystemStorageService private readonly storage: IFileSystemStorageService,
+  ) {
     this.delegate = createMcpOAuthStore(docs);
   }
 
@@ -55,5 +65,19 @@ export class McpOAuthStoreAdapter implements IMcpOAuthStore {
 
   list(prefix?: string): Promise<readonly string[]> {
     return this.delegate.list(prefix);
+  }
+
+  async acquireLock(key: string): Promise<() => Promise<void>> {
+    const target = this.storage.pathFor(LOCK_SCOPE, `mcp-${key}`);
+    if (target === undefined) return async () => {};
+    await mkdir(dirname(target), { recursive: true });
+    await writeFile(target, '', { flag: 'a' });
+    const release = await lockfile.lock(target, {
+      retries: { retries: 600, factor: 1, minTimeout: 100, maxTimeout: 100 },
+      stale: 5_000,
+      realpath: false,
+      onCompromised: () => {},
+    });
+    return () => release().catch(() => {});
   }
 }

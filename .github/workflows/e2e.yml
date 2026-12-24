@@ -78,7 +78,9 @@ name: E2E
 # The unit jobs run every night and on manual runs with the notify input. They
 # call unit-tests.yml, which runs the whole Vitest unit suite on six Windows
 # runners, on two macOS runners and on four Linux runners with the latest LTS
-# Node, which users run before .nvmrc moves to it. The macOS shards wait for
+# Node, which users run before .nvmrc moves to it. The Windows shards wait for
+# the build job and start the CLI it built, or start it from source when that
+# build failed. The macOS shards wait for
 # the macOS E2E jobs, so with the release artifact job below at most three
 # macOS jobs run then. Other manual runs leave the unit jobs out and do not take
 # those runners: a manual desktop-ci run starts the same suite on Windows or
@@ -169,17 +171,18 @@ on:
 permissions:
   contents: read
 
-# Each main commit gets its own group so every merge is tested, and so do
-# each nightly run and each test card, so a manual run on the same branch
-# cannot hold them up or push them out of the queue.
-# Adding a label other than e2e, e2e-macos or e2e-recordings gets a throwaway
-# group so it cannot cancel a running suite.
-# Merging or closing a pull request starts a run that skips every job. It joins
-# the pull request's group, so it stops the suite still running or queued there
-# and frees those runners. A merge is tested again by the push to main.
+# Pushes to main share one group and cancel its running or queued run, so
+# main E2E runs only the latest push. Nightly runs and manual runs (test
+# cards included) each get a group with their run_id, so they never cancel
+# or push out one another or a main push run. Adding a label other than
+# e2e, e2e-macos or e2e-recordings gets a throwaway group so it cannot
+# cancel a running suite.
+# Merging or closing a pull request starts a run that skips every job. It
+# joins the pull request's group, so it stops the suite still running or
+# queued there and frees those runners.
 concurrency:
-  group: e2e-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name == 'push' && github.sha || (github.event_name == 'schedule' || inputs.notify_run_id != '') && github.run_id || (github.event.action == 'labeled' && github.event.label.name != 'e2e' && github.event.label.name != 'e2e-macos' && github.event.label.name != 'e2e-recordings') && github.run_id || '' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: e2e-${{ github.event.pull_request.number || github.ref }}-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || inputs.notify_run_id != '') && github.run_id || (github.event.action == 'labeled' && github.event.label.name != 'e2e' && github.event.label.name != 'e2e-macos' && github.event.label.name != 'e2e-recordings') && github.run_id || '' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 # Run records and the case catalog name the commit under test. On a pull
 # request that is its head, not the merge commit GitHub builds for the run.
@@ -709,7 +712,7 @@ jobs:
       matrix:
         include:
           - { surface: tui, shard: 1, shards: 1 }
-          - { surface: acp, shard: 1, shards: 1 }
+          - { surface: acp, shard: 1, shards: 1, extraProjects: '--project=acp-bare' }
           - { surface: desktop, shard: 1, shards: 4 }
           - { surface: desktop, shard: 2, shards: 4 }
           - { surface: desktop, shard: 3, shards: 4 }
@@ -1074,12 +1077,13 @@ jobs:
 
   windows-unit:
     name: Windows unit tests
-    needs: gate
-    if: ${{ needs.gate.outputs.run == 'true' && (github.event_name == 'schedule' || inputs.notify) }}
+    needs: [gate, build]
+    if: ${{ !cancelled() && needs.gate.outputs.run == 'true' && (github.event_name == 'schedule' || inputs.notify) }}
     uses: ./.github/workflows/unit-tests.yml
     with:
       os: windows-latest
       label: windows
+      cli: ${{ needs.build.result == 'success' && 'e2e-cli' || '' }}
 
   macos-unit:
     name: macOS unit tests
