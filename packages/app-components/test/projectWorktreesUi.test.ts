@@ -283,6 +283,7 @@ describe('stopping to track a worktree', () => {
     Object.assign(worktreeOf('d1'), { state: 'attention', keptReason: undefined, ...patch });
     const { id } = worktreeOf('d1');
     await mount(ProjectSettings, { tab: 'worktrees' });
+    await press('.show-all');
     await press(`[data-worktree="${id}"] [aria-haspopup="menu"]`);
     return id;
   };
