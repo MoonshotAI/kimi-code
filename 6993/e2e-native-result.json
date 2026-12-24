@@ -1,0 +1,2419 @@
+{
+  "status": "done",
+  "fatalError": null,
+  "meta": {
+    "beforeSha": "6474b2089d9d25941a5f483de1a2c4a0ec543274",
+    "afterSha": "c6023fc0b6a04f58b411dc2020ceb0f7624d0dd5",
+    "prNumber": 6993,
+    "beforeBinary": "/workspace/repro-6993-e2e/before/apps/kimi-code/dist-native/bin/linux-x64/kimi",
+    "afterBinary": "/workspace/repro-6993-e2e/after/apps/kimi-code/dist-native/bin/linux-x64/kimi",
+    "beforeVersion": "2.11.0",
+    "afterVersion": "2.11.0",
+    "runnerNodeVersion": "v24.16.0",
+    "kernel": "6.18.44",
+    "arch": "x64",
+    "cpuModel": "AMD EPYC",
+    "cpuCount": 4,
+    "sshClientVersion": "OpenSSH_9.2p1 Debian-2+deb12u10, OpenSSL 3.0.22 25 Aug 2026",
+    "sshdVersion": "OpenSSH_9.2, OpenSSL 3.0.22 25 Aug 2026",
+    "networkMode": "kernel netns (ns6993) + veth pair (10.200.0.1 <-> 10.200.0.2) + real OpenSSH sshd on port 22 + tc netem for 50ms tier; zero userspace delay injection",
+    "muxNote": "PR #6993 sshMultiplexArgs uses os.tmpdir()/kimi-ssh-mux-0; we set private short TMPDIR per client (/tmp/k6993b and /tmp/k6993a, keeping sun_path well below 108 bytes including OpenSSH temp suffix) so ControlPersist masters are isolated and verifiably cleaned to 0 between samples.",
+    "putAutoStartsBridgeNote": "PUT /api/v1/hosts/{id} with enabled:true triggers startPending() -> bridge.start() immediately. putToReadyMs = before PUT to status ready (full bridge connect); readyMs = POST /hosts:connect start to ready response.",
+    "warmupDiscarded": true,
+    "warmupPairsPerConnectScenario": 1,
+    "warmupProxyRequestsPerEndpointPerSide": 2,
+    "percentileMethod": "linear interpolation (type 7): idx = (n-1)*p",
+    "startedAt": "2026-12-24T05:59:51.160Z",
+    "finishedAt": "2026-12-24T06:08:43.556Z",
+    "startupProbe": {
+      "homeDir": "/workspace/repro-6993-e2e/probe-home",
+      "runsPerCase": 8,
+      "discardedWarmups": 1,
+      "cases": {
+        "after_version": {
+          "bin": "/workspace/repro-6993-e2e/after/apps/kimi-code/dist-native/bin/linux-x64/kimi",
+          "args": [
+            "--version"
+          ],
+          "samplesMs": [
+            653.67,
+            651.97,
+            640.53,
+            637.49,
+            724.42,
+            673.39,
+            694.4,
+            696.72
+          ],
+          "medianMs": 663.53,
+          "minMs": 637.49,
+          "maxMs": 724.42,
+          "exitCodes": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "sampleStdout": "2.11.0"
+        },
+        "after_ensure_daemon_probe": {
+          "bin": "/workspace/repro-6993-e2e/after/apps/kimi-code/dist-native/bin/linux-x64/kimi",
+          "args": [
+            "server",
+            "ensure-daemon",
+            "--probe"
+          ],
+          "samplesMs": [
+            707.44,
+            702.87,
+            662.47,
+            689.44,
+            647.16,
+            694.2,
+            679.17,
+            665.75
+          ],
+          "medianMs": 684.31,
+          "minMs": 647.16,
+          "maxMs": 707.44,
+          "exitCodes": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "sampleStdout": "__KIMI_ENSURE_DAEMON__{\"protocol\":1,\"api_level\":2,\"version\":\"2.11.0\"}"
+        },
+        "before_version": {
+          "bin": "/workspace/repro-6993-e2e/before/apps/kimi-code/dist-native/bin/linux-x64/kimi",
+          "args": [
+            "--version"
+          ],
+          "samplesMs": [
+            683.42,
+            717.44,
+            665.83,
+            682.98,
+            664.59,
+            709.76,
+            748.91,
+            662.17
+          ],
+          "medianMs": 683.2,
+          "minMs": 662.17,
+          "maxMs": 748.91,
+          "exitCodes": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "sampleStdout": "2.11.0"
+        }
+      }
+    }
+  },
+  "tiers": {
+    "rttUnshaped": {
+      "label": "无 netem（本机网络命名空间 veth 直连，实测 TCP 握手 RTT）",
+      "nominalNetemRttMs": 0,
+      "netemDelayMsEachWay": null,
+      "qdiscs": {
+        "hostQdisc": "qdisc noqueue 0: root refcnt 2",
+        "nsQdisc": "qdisc noqueue 0: root refcnt 2"
+      },
+      "networkTcpRttMs": {
+        "samplesMs": [
+          0.58,
+          0.46,
+          0.4,
+          0.42,
+          0.49,
+          0.41,
+          0.39,
+          0.65,
+          0.45,
+          0.61
+        ],
+        "medianMs": 0.45,
+        "meanMs": 0.48,
+        "minMs": 0.39,
+        "maxMs": 0.65,
+        "method": "Node net.createConnection TCP SYN to SYN-ACK completion time, sequential, 40ms spacing"
+      },
+      "scenarios": {
+        "hotConnect": {
+          "measuredPairsPerSide": 7,
+          "warmupPairsPerSide": 1,
+          "warmupDiscarded": true,
+          "before": [
+            {
+              "hostId": "hh3",
+              "putToReadyMs": 1746.86,
+              "readyMs": 1732.17,
+              "putMs": 14.7,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 1,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "metaVerifyMs": 7.08
+            },
+            {
+              "hostId": "hh6",
+              "putToReadyMs": 1738.55,
+              "readyMs": 1728.1,
+              "putMs": 10.45,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 1,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "metaVerifyMs": 6.4
+            },
+            {
+              "hostId": "hh7",
+              "putToReadyMs": 1824.19,
+              "readyMs": 1790.04,
+              "putMs": 34.15,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 1,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "metaVerifyMs": 7.75
+            },
+            {
+              "hostId": "hh10",
+              "putToReadyMs": 1858.22,
+              "readyMs": 1847.67,
+              "putMs": 10.54,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 1,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "metaVerifyMs": 5.94
+            },
+            {
+              "hostId": "hh11",
+              "putToReadyMs": 1824.36,
+              "readyMs": 1815.52,
+              "putMs": 8.84,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 1,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "metaVerifyMs": 6.25
+            },
+            {
+              "hostId": "hh14",
+              "putToReadyMs": 1858.04,
+              "readyMs": 1848.72,
+              "putMs": 9.32,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 1,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "metaVerifyMs": 5.37
+            },
+            {
+              "hostId": "hh15",
+              "putToReadyMs": 1971.79,
+              "readyMs": 1957.32,
+              "putMs": 14.48,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 1,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "metaVerifyMs": 5.59
+            }
+          ],
+          "after": [
+            {
+              "hostId": "hh4",
+              "putToReadyMs": 1156.52,
+              "readyMs": 1142.9,
+              "putMs": 13.62,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 2,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "metaVerifyMs": 5.72
+            },
+            {
+              "hostId": "hh5",
+              "putToReadyMs": 1222.41,
+              "readyMs": 1178.22,
+              "putMs": 44.19,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 2,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "metaVerifyMs": 5.98
+            },
+            {
+              "hostId": "hh8",
+              "putToReadyMs": 1152.3,
+              "readyMs": 1140.76,
+              "putMs": 11.54,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 2,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "metaVerifyMs": 5.84
+            },
+            {
+              "hostId": "hh9",
+              "putToReadyMs": 1199.34,
+              "readyMs": 1179.66,
+              "putMs": 19.68,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 2,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "metaVerifyMs": 6.57
+            },
+            {
+              "hostId": "hh12",
+              "putToReadyMs": 1070.84,
+              "readyMs": 1061.61,
+              "putMs": 9.23,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 2,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "metaVerifyMs": 6.51
+            },
+            {
+              "hostId": "hh13",
+              "putToReadyMs": 1054.76,
+              "readyMs": 1044.94,
+              "putMs": 9.82,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 2,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "metaVerifyMs": 5.98
+            },
+            {
+              "hostId": "hh16",
+              "putToReadyMs": 1249.59,
+              "readyMs": 1241.08,
+              "putMs": 8.51,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 2,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "metaVerifyMs": 5.4
+            }
+          ],
+          "summary": {
+            "readyMs": {
+              "before": {
+                "n": 7,
+                "medianMs": 1815.52,
+                "meanMs": 1817.08,
+                "minMs": 1728.1,
+                "maxMs": 1957.32,
+                "p95Ms": 1924.74
+              },
+              "after": {
+                "n": 7,
+                "medianMs": 1142.9,
+                "meanMs": 1141.31,
+                "minMs": 1044.94,
+                "maxMs": 1241.08,
+                "p95Ms": 1222.65
+              },
+              "medianSavedMs": 672.62,
+              "medianChangePct": -37.05
+            },
+            "putToReadyMs": {
+              "before": {
+                "n": 7,
+                "medianMs": 1824.36,
+                "meanMs": 1831.72,
+                "minMs": 1738.55,
+                "maxMs": 1971.79,
+                "p95Ms": 1937.72
+              },
+              "after": {
+                "n": 7,
+                "medianMs": 1156.52,
+                "meanMs": 1157.97,
+                "minMs": 1054.76,
+                "maxMs": 1249.59,
+                "p95Ms": 1241.44
+              },
+              "medianSavedMs": 667.84,
+              "medianChangePct": -36.61
+            },
+            "metaVerifyMs": {
+              "before": {
+                "n": 7,
+                "medianMs": 6.25,
+                "meanMs": 6.34,
+                "minMs": 5.37,
+                "maxMs": 7.75,
+                "p95Ms": 7.55
+              },
+              "after": {
+                "n": 7,
+                "medianMs": 5.98,
+                "meanMs": 6,
+                "minMs": 5.4,
+                "maxMs": 6.57,
+                "p95Ms": 6.55
+              },
+              "medianSavedMs": 0.27,
+              "medianChangePct": -4.32
+            },
+            "auths": {
+              "beforeMean": 1,
+              "afterMean": 1,
+              "beforeValues": [
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1
+              ],
+              "afterValues": [
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1
+              ]
+            },
+            "tcpDelta": {
+              "beforeValues": [
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1
+              ],
+              "afterValues": [
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1
+              ]
+            },
+            "localSshChildren": {
+              "beforeValues": [
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1
+              ],
+              "afterValues": [
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1
+              ]
+            }
+          }
+        },
+        "coldDaemonConnect": {
+          "measuredPairsPerSide": 5,
+          "warmupPairsPerSide": 1,
+          "warmupDiscarded": true,
+          "before": [
+            {
+              "hostId": "hc19",
+              "putToReadyMs": 3323.88,
+              "readyMs": 3317.02,
+              "putMs": 6.86,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 1,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "readyPlusMetaMs": 3324.15,
+              "putToReadyPlusMetaMs": 3330.98,
+              "metaVerifyMs": 7.1
+            },
+            {
+              "hostId": "hc22",
+              "putToReadyMs": 3502.97,
+              "readyMs": 3486.9,
+              "putMs": 16.06,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 1,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "readyPlusMetaMs": 3493.5,
+              "putToReadyPlusMetaMs": 3509.53,
+              "metaVerifyMs": 6.57
+            },
+            {
+              "hostId": "hc23",
+              "putToReadyMs": 3353.63,
+              "readyMs": 3345.13,
+              "putMs": 8.5,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 1,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "readyPlusMetaMs": 3353.02,
+              "putToReadyPlusMetaMs": 3361.41,
+              "metaVerifyMs": 7.78
+            },
+            {
+              "hostId": "hc26",
+              "putToReadyMs": 3656.31,
+              "readyMs": 3642.93,
+              "putMs": 13.38,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 1,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "readyPlusMetaMs": 3650.81,
+              "putToReadyPlusMetaMs": 3664.15,
+              "metaVerifyMs": 7.84
+            },
+            {
+              "hostId": "hc27",
+              "putToReadyMs": 3453.51,
+              "readyMs": 3444.6,
+              "putMs": 8.91,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 1,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "readyPlusMetaMs": 3455.88,
+              "putToReadyPlusMetaMs": 3464.76,
+              "metaVerifyMs": 11.25
+            }
+          ],
+          "after": [
+            {
+              "hostId": "hc20",
+              "putToReadyMs": 2819.25,
+              "readyMs": 2799.68,
+              "putMs": 19.57,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 2,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "readyPlusMetaMs": 2806.75,
+              "putToReadyPlusMetaMs": 2826.28,
+              "metaVerifyMs": 7.03
+            },
+            {
+              "hostId": "hc21",
+              "putToReadyMs": 2834.44,
+              "readyMs": 2821.83,
+              "putMs": 12.61,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 2,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "readyPlusMetaMs": 2829.13,
+              "putToReadyPlusMetaMs": 2841.7,
+              "metaVerifyMs": 7.26
+            },
+            {
+              "hostId": "hc24",
+              "putToReadyMs": 2761.88,
+              "readyMs": 2751.81,
+              "putMs": 10.07,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 2,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "readyPlusMetaMs": 2757.52,
+              "putToReadyPlusMetaMs": 2767.54,
+              "metaVerifyMs": 5.66
+            },
+            {
+              "hostId": "hc25",
+              "putToReadyMs": 2797.41,
+              "readyMs": 2789.68,
+              "putMs": 7.73,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 2,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "readyPlusMetaMs": 2800.52,
+              "putToReadyPlusMetaMs": 2808.22,
+              "metaVerifyMs": 10.81
+            },
+            {
+              "hostId": "hc28",
+              "putToReadyMs": 2842.65,
+              "readyMs": 2832.3,
+              "putMs": 10.34,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 2,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "readyPlusMetaMs": 2841.17,
+              "putToReadyPlusMetaMs": 2851.48,
+              "metaVerifyMs": 8.84
+            }
+          ],
+          "summary": {
+            "readyMs": {
+              "before": {
+                "n": 5,
+                "medianMs": 3444.6,
+                "meanMs": 3447.32,
+                "minMs": 3317.02,
+                "maxMs": 3642.93,
+                "p95Ms": 3611.72
+              },
+              "after": {
+                "n": 5,
+                "medianMs": 2799.68,
+                "meanMs": 2799.06,
+                "minMs": 2751.81,
+                "maxMs": 2832.3,
+                "p95Ms": 2830.21
+              },
+              "medianSavedMs": 644.92,
+              "medianChangePct": -18.72
+            },
+            "putToReadyMs": {
+              "before": {
+                "n": 5,
+                "medianMs": 3453.51,
+                "meanMs": 3458.06,
+                "minMs": 3323.88,
+                "maxMs": 3656.31,
+                "p95Ms": 3625.64
+              },
+              "after": {
+                "n": 5,
+                "medianMs": 2819.25,
+                "meanMs": 2811.13,
+                "minMs": 2761.88,
+                "maxMs": 2842.65,
+                "p95Ms": 2841.01
+              },
+              "medianSavedMs": 634.26,
+              "medianChangePct": -18.37
+            },
+            "readyPlusMetaMs": {
+              "before": {
+                "n": 5,
+                "medianMs": 3455.88,
+                "meanMs": 3455.47,
+                "minMs": 3324.15,
+                "maxMs": 3650.81,
+                "p95Ms": 3619.35
+              },
+              "after": {
+                "n": 5,
+                "medianMs": 2806.75,
+                "meanMs": 2807.02,
+                "minMs": 2757.52,
+                "maxMs": 2841.17,
+                "p95Ms": 2838.76
+              },
+              "medianSavedMs": 649.13,
+              "medianChangePct": -18.78
+            },
+            "putToReadyPlusMetaMs": {
+              "before": {
+                "n": 5,
+                "medianMs": 3464.76,
+                "meanMs": 3466.17,
+                "minMs": 3330.98,
+                "maxMs": 3664.15,
+                "p95Ms": 3633.23
+              },
+              "after": {
+                "n": 5,
+                "medianMs": 2826.28,
+                "meanMs": 2819.04,
+                "minMs": 2767.54,
+                "maxMs": 2851.48,
+                "p95Ms": 2849.52
+              },
+              "medianSavedMs": 638.48,
+              "medianChangePct": -18.43
+            },
+            "auths": {
+              "beforeMean": 1,
+              "afterMean": 1,
+              "beforeValues": [
+                1,
+                1,
+                1,
+                1,
+                1
+              ],
+              "afterValues": [
+                1,
+                1,
+                1,
+                1,
+                1
+              ]
+            },
+            "tcpDelta": {
+              "beforeValues": [
+                1,
+                1,
+                1,
+                1,
+                1
+              ],
+              "afterValues": [
+                1,
+                1,
+                1,
+                1,
+                1
+              ]
+            },
+            "localSshChildren": {
+              "beforeValues": [
+                1,
+                1,
+                1,
+                1,
+                1
+              ],
+              "afterValues": [
+                1,
+                1,
+                1,
+                1,
+                1
+              ]
+            }
+          }
+        },
+        "saveHostFlow": {
+          "measuredPairsPerSide": 5,
+          "warmupPairsPerSide": 1,
+          "warmupDiscarded": true,
+          "before": [
+            {
+              "hostId": "sv31",
+              "testMs": 1974.11,
+              "putMs": 13.49,
+              "connectMs": 3451.91,
+              "totalMs": 5439.51,
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "auths": 2,
+              "metaVerifyMs": 5.41
+            },
+            {
+              "hostId": "sv34",
+              "testMs": 1807.13,
+              "putMs": 10.4,
+              "connectMs": 3382.17,
+              "totalMs": 5199.69,
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "auths": 2,
+              "metaVerifyMs": 9.25
+            },
+            {
+              "hostId": "sv35",
+              "testMs": 2082.61,
+              "putMs": 9.7,
+              "connectMs": 3639.62,
+              "totalMs": 5731.94,
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "auths": 2,
+              "metaVerifyMs": 6.86
+            },
+            {
+              "hostId": "sv38",
+              "testMs": 1916.34,
+              "putMs": 9.46,
+              "connectMs": 3471.76,
+              "totalMs": 5397.56,
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "auths": 2,
+              "metaVerifyMs": 6.46
+            },
+            {
+              "hostId": "sv39",
+              "testMs": 1851.6,
+              "putMs": 14,
+              "connectMs": 3651.53,
+              "totalMs": 5517.13,
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "auths": 2,
+              "metaVerifyMs": 5.69
+            }
+          ],
+          "after": [
+            {
+              "hostId": "sv32",
+              "testMs": 1171.02,
+              "putMs": 14.29,
+              "connectMs": 2639.61,
+              "totalMs": 3824.92,
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "auths": 1,
+              "metaVerifyMs": 8.91
+            },
+            {
+              "hostId": "sv33",
+              "testMs": 1208.37,
+              "putMs": 7.45,
+              "connectMs": 2586.68,
+              "totalMs": 3802.49,
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "auths": 1,
+              "metaVerifyMs": 8.23
+            },
+            {
+              "hostId": "sv36",
+              "testMs": 1161.69,
+              "putMs": 11.36,
+              "connectMs": 2748.99,
+              "totalMs": 3922.04,
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "auths": 1,
+              "metaVerifyMs": 6.19
+            },
+            {
+              "hostId": "sv37",
+              "testMs": 1190.18,
+              "putMs": 9.4,
+              "connectMs": 2596.88,
+              "totalMs": 3796.46,
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "auths": 1,
+              "metaVerifyMs": 7
+            },
+            {
+              "hostId": "sv40",
+              "testMs": 1122,
+              "putMs": 6.85,
+              "connectMs": 2283.3,
+              "totalMs": 3412.14,
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "auths": 1,
+              "metaVerifyMs": 5.24
+            }
+          ],
+          "summary": {
+            "testMs": {
+              "before": {
+                "n": 5,
+                "medianMs": 1916.34,
+                "meanMs": 1926.36,
+                "minMs": 1807.13,
+                "maxMs": 2082.61,
+                "p95Ms": 2060.91
+              },
+              "after": {
+                "n": 5,
+                "medianMs": 1171.02,
+                "meanMs": 1170.65,
+                "minMs": 1122,
+                "maxMs": 1208.37,
+                "p95Ms": 1204.73
+              },
+              "medianSavedMs": 745.32,
+              "medianChangePct": -38.89
+            },
+            "totalMs": {
+              "before": {
+                "n": 5,
+                "medianMs": 5439.51,
+                "meanMs": 5457.17,
+                "minMs": 5199.69,
+                "maxMs": 5731.94,
+                "p95Ms": 5688.98
+              },
+              "after": {
+                "n": 5,
+                "medianMs": 3802.49,
+                "meanMs": 3751.61,
+                "minMs": 3412.14,
+                "maxMs": 3922.04,
+                "p95Ms": 3902.62
+              },
+              "medianSavedMs": 1637.02,
+              "medianChangePct": -30.09
+            },
+            "connectMs": {
+              "before": {
+                "n": 5,
+                "medianMs": 3471.76,
+                "meanMs": 3519.4,
+                "minMs": 3382.17,
+                "maxMs": 3651.53,
+                "p95Ms": 3649.15
+              },
+              "after": {
+                "n": 5,
+                "medianMs": 2596.88,
+                "meanMs": 2571.09,
+                "minMs": 2283.3,
+                "maxMs": 2748.99,
+                "p95Ms": 2727.11
+              },
+              "medianSavedMs": 874.88,
+              "medianChangePct": -25.2
+            },
+            "auths": {
+              "beforeMean": 2,
+              "afterMean": 1,
+              "beforeValues": [
+                2,
+                2,
+                2,
+                2,
+                2
+              ],
+              "afterValues": [
+                1,
+                1,
+                1,
+                1,
+                1
+              ]
+            },
+            "tcpDelta": {
+              "beforeValues": [
+                1,
+                1,
+                1,
+                1,
+                1
+              ],
+              "afterValues": [
+                1,
+                1,
+                1,
+                1,
+                1
+              ]
+            },
+            "localSshChildren": {
+              "beforeValues": [
+                1,
+                1,
+                1,
+                1,
+                1
+              ],
+              "afterValues": [
+                1,
+                1,
+                1,
+                1,
+                1
+              ]
+            }
+          }
+        },
+        "proxyRtt": {
+          "interleaved": true,
+          "perSidePerEndpoint": 20,
+          "endpoints": {
+            "healthz": {
+              "countPerSide": 20,
+              "beforeSamplesMs": [
+                5.53,
+                3.08,
+                3.36,
+                4.11,
+                4.62,
+                3.09,
+                2.07,
+                3.15,
+                2.67,
+                3.71,
+                3,
+                2.88,
+                5.07,
+                2.05,
+                2.44,
+                3.23,
+                2.48,
+                3.09,
+                6.36,
+                5.75
+              ],
+              "afterSamplesMs": [
+                6.06,
+                3.2,
+                5.18,
+                3.51,
+                3.53,
+                3.19,
+                3.83,
+                2.52,
+                3.85,
+                2.39,
+                4.95,
+                2.3,
+                3.94,
+                2.25,
+                3.24,
+                3.07,
+                3.66,
+                2.43,
+                4.99,
+                2.06
+              ],
+              "summary": {
+                "before": {
+                  "n": 20,
+                  "medianMs": 3.12,
+                  "meanMs": 3.59,
+                  "minMs": 2.05,
+                  "maxMs": 6.36,
+                  "p95Ms": 5.78
+                },
+                "after": {
+                  "n": 20,
+                  "medianMs": 3.38,
+                  "meanMs": 3.51,
+                  "minMs": 2.06,
+                  "maxMs": 6.06,
+                  "p95Ms": 5.22
+                },
+                "medianSavedMs": -0.26,
+                "medianChangePct": 8.33
+              }
+            },
+            "meta": {
+              "countPerSide": 20,
+              "beforeSamplesMs": [
+                4.02,
+                4.4,
+                3.13,
+                3.95,
+                4.9,
+                2.7,
+                4.96,
+                4.26,
+                3.49,
+                3.92,
+                2.98,
+                3.35,
+                4.4,
+                3.88,
+                3.79,
+                2.71,
+                3.66,
+                11.28,
+                5.49,
+                5.84
+              ],
+              "afterSamplesMs": [
+                5.81,
+                4.16,
+                3.98,
+                3.26,
+                4.76,
+                2.85,
+                2.73,
+                2.42,
+                3.14,
+                4.37,
+                4.5,
+                3.08,
+                4.24,
+                3.45,
+                8.46,
+                2.92,
+                3.79,
+                3.22,
+                4.62,
+                3.01
+              ],
+              "summary": {
+                "before": {
+                  "n": 20,
+                  "medianMs": 3.94,
+                  "meanMs": 4.36,
+                  "minMs": 2.7,
+                  "maxMs": 11.28,
+                  "p95Ms": 6.11
+                },
+                "after": {
+                  "n": 20,
+                  "medianMs": 3.62,
+                  "meanMs": 3.94,
+                  "minMs": 2.42,
+                  "maxMs": 8.46,
+                  "p95Ms": 5.94
+                },
+                "medianSavedMs": 0.32,
+                "medianChangePct": -8.12
+              }
+            },
+            "workspaces": {
+              "countPerSide": 20,
+              "beforeSamplesMs": [
+                3.81,
+                4.2,
+                4.54,
+                3.53,
+                4.82,
+                4.12,
+                3.51,
+                4.48,
+                4.18,
+                2.78,
+                2.84,
+                4.28,
+                4.25,
+                2.33,
+                2.79,
+                2.77,
+                2.93,
+                3.82,
+                4.37,
+                4.15
+              ],
+              "afterSamplesMs": [
+                4.96,
+                3.65,
+                5.09,
+                2.93,
+                3.67,
+                3.08,
+                2.49,
+                3.37,
+                4.5,
+                3.59,
+                5.09,
+                4.56,
+                4.32,
+                3.35,
+                3.91,
+                2.96,
+                3.99,
+                4.07,
+                4.68,
+                2.31
+              ],
+              "summary": {
+                "before": {
+                  "n": 20,
+                  "medianMs": 3.97,
+                  "meanMs": 3.73,
+                  "minMs": 2.33,
+                  "maxMs": 4.82,
+                  "p95Ms": 4.55
+                },
+                "after": {
+                  "n": 20,
+                  "medianMs": 3.79,
+                  "meanMs": 3.83,
+                  "minMs": 2.31,
+                  "maxMs": 5.09,
+                  "p95Ms": 5.09
+                },
+                "medianSavedMs": 0.18,
+                "medianChangePct": -4.53
+              }
+            }
+          }
+        }
+      }
+    },
+    "rtt50": {
+      "label": "tc netem 双向各 25ms（标称 RTT=50ms）",
+      "nominalNetemRttMs": 50,
+      "netemDelayMsEachWay": 25,
+      "qdiscs": {
+        "hostQdisc": "qdisc netem 8001: root refcnt 5 limit 1000 delay 25ms",
+        "nsQdisc": "qdisc netem 8002: root refcnt 5 limit 1000 delay 25ms"
+      },
+      "networkTcpRttMs": {
+        "samplesMs": [
+          52.21,
+          50.54,
+          50.56,
+          50.57,
+          50.5,
+          50.67,
+          50.56,
+          50.74,
+          50.64,
+          50.6
+        ],
+        "medianMs": 50.59,
+        "meanMs": 50.76,
+        "minMs": 50.5,
+        "maxMs": 52.21,
+        "method": "Node net.createConnection TCP SYN to SYN-ACK completion time, sequential, 40ms spacing"
+      },
+      "scenarios": {
+        "hotConnect": {
+          "measuredPairsPerSide": 7,
+          "warmupPairsPerSide": 1,
+          "warmupDiscarded": true,
+          "before": [
+            {
+              "hostId": "hh45",
+              "putToReadyMs": 2331.83,
+              "readyMs": 2322.54,
+              "putMs": 9.29,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 1,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "metaVerifyMs": 56.28
+            },
+            {
+              "hostId": "hh48",
+              "putToReadyMs": 2463.12,
+              "readyMs": 2456.08,
+              "putMs": 7.04,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 1,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "metaVerifyMs": 56.49
+            },
+            {
+              "hostId": "hh49",
+              "putToReadyMs": 2454.44,
+              "readyMs": 2441.15,
+              "putMs": 13.29,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 1,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "metaVerifyMs": 56.61
+            },
+            {
+              "hostId": "hh52",
+              "putToReadyMs": 2381.49,
+              "readyMs": 2374.24,
+              "putMs": 7.24,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 1,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "metaVerifyMs": 56.02
+            },
+            {
+              "hostId": "hh53",
+              "putToReadyMs": 2304.03,
+              "readyMs": 2296.2,
+              "putMs": 7.83,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 1,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "metaVerifyMs": 58.4
+            },
+            {
+              "hostId": "hh56",
+              "putToReadyMs": 2463.3,
+              "readyMs": 2441.35,
+              "putMs": 21.94,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 1,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "metaVerifyMs": 57.81
+            },
+            {
+              "hostId": "hh57",
+              "putToReadyMs": 2534.36,
+              "readyMs": 2523.95,
+              "putMs": 10.41,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 1,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "metaVerifyMs": 57.76
+            }
+          ],
+          "after": [
+            {
+              "hostId": "hh46",
+              "putToReadyMs": 1705.02,
+              "readyMs": 1696.45,
+              "putMs": 8.57,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 2,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "metaVerifyMs": 58.66
+            },
+            {
+              "hostId": "hh47",
+              "putToReadyMs": 1726.53,
+              "readyMs": 1718.6,
+              "putMs": 7.92,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 2,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "metaVerifyMs": 55.9
+            },
+            {
+              "hostId": "hh50",
+              "putToReadyMs": 1732.01,
+              "readyMs": 1724.65,
+              "putMs": 7.36,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 2,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "metaVerifyMs": 56.35
+            },
+            {
+              "hostId": "hh51",
+              "putToReadyMs": 1670.28,
+              "readyMs": 1664.2,
+              "putMs": 6.08,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 2,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "metaVerifyMs": 56.1
+            },
+            {
+              "hostId": "hh54",
+              "putToReadyMs": 1699.12,
+              "readyMs": 1686.83,
+              "putMs": 12.29,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 2,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "metaVerifyMs": 57.81
+            },
+            {
+              "hostId": "hh55",
+              "putToReadyMs": 1749.5,
+              "readyMs": 1742.92,
+              "putMs": 6.57,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 2,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "metaVerifyMs": 65.14
+            },
+            {
+              "hostId": "hh58",
+              "putToReadyMs": 1871.89,
+              "readyMs": 1864.97,
+              "putMs": 6.92,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 2,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "metaVerifyMs": 56.61
+            }
+          ],
+          "summary": {
+            "readyMs": {
+              "before": {
+                "n": 7,
+                "medianMs": 2441.15,
+                "meanMs": 2407.93,
+                "minMs": 2296.2,
+                "maxMs": 2523.95,
+                "p95Ms": 2503.59
+              },
+              "after": {
+                "n": 7,
+                "medianMs": 1718.6,
+                "meanMs": 1728.37,
+                "minMs": 1664.2,
+                "maxMs": 1864.97,
+                "p95Ms": 1828.36
+              },
+              "medianSavedMs": 722.55,
+              "medianChangePct": -29.6
+            },
+            "putToReadyMs": {
+              "before": {
+                "n": 7,
+                "medianMs": 2454.44,
+                "meanMs": 2418.94,
+                "minMs": 2304.03,
+                "maxMs": 2534.36,
+                "p95Ms": 2513.04
+              },
+              "after": {
+                "n": 7,
+                "medianMs": 1726.53,
+                "meanMs": 1736.34,
+                "minMs": 1670.28,
+                "maxMs": 1871.89,
+                "p95Ms": 1835.17
+              },
+              "medianSavedMs": 727.91,
+              "medianChangePct": -29.66
+            },
+            "metaVerifyMs": {
+              "before": {
+                "n": 7,
+                "medianMs": 56.61,
+                "meanMs": 57.05,
+                "minMs": 56.02,
+                "maxMs": 58.4,
+                "p95Ms": 58.22
+              },
+              "after": {
+                "n": 7,
+                "medianMs": 56.61,
+                "meanMs": 58.08,
+                "minMs": 55.9,
+                "maxMs": 65.14,
+                "p95Ms": 63.2
+              },
+              "medianSavedMs": 0,
+              "medianChangePct": 0
+            },
+            "auths": {
+              "beforeMean": 1,
+              "afterMean": 1,
+              "beforeValues": [
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1
+              ],
+              "afterValues": [
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1
+              ]
+            },
+            "tcpDelta": {
+              "beforeValues": [
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1
+              ],
+              "afterValues": [
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1
+              ]
+            },
+            "localSshChildren": {
+              "beforeValues": [
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1
+              ],
+              "afterValues": [
+                1,
+                1,
+                1,
+                1,
+                1,
+                1,
+                1
+              ]
+            }
+          }
+        },
+        "coldDaemonConnect": {
+          "measuredPairsPerSide": 5,
+          "warmupPairsPerSide": 1,
+          "warmupDiscarded": true,
+          "before": [
+            {
+              "hostId": "hc61",
+              "putToReadyMs": 3994.34,
+              "readyMs": 3983.83,
+              "putMs": 10.51,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 1,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "readyPlusMetaMs": 4040.35,
+              "putToReadyPlusMetaMs": 4050.83,
+              "metaVerifyMs": 56.49
+            },
+            {
+              "hostId": "hc64",
+              "putToReadyMs": 3739.15,
+              "readyMs": 3730.49,
+              "putMs": 8.66,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 1,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "readyPlusMetaMs": 3788.09,
+              "putToReadyPlusMetaMs": 3796.7,
+              "metaVerifyMs": 57.55
+            },
+            {
+              "hostId": "hc65",
+              "putToReadyMs": 3822.79,
+              "readyMs": 3812.21,
+              "putMs": 10.58,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 1,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "readyPlusMetaMs": 3868.94,
+              "putToReadyPlusMetaMs": 3879.49,
+              "metaVerifyMs": 56.7
+            },
+            {
+              "hostId": "hc68",
+              "putToReadyMs": 3298.68,
+              "readyMs": 3291.85,
+              "putMs": 6.83,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 1,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "readyPlusMetaMs": 3347.93,
+              "putToReadyPlusMetaMs": 3354.72,
+              "metaVerifyMs": 56.04
+            },
+            {
+              "hostId": "hc69",
+              "putToReadyMs": 3316.17,
+              "readyMs": 3310.4,
+              "putMs": 5.77,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 1,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "readyPlusMetaMs": 3366.01,
+              "putToReadyPlusMetaMs": 3371.73,
+              "metaVerifyMs": 55.56
+            }
+          ],
+          "after": [
+            {
+              "hostId": "hc62",
+              "putToReadyMs": 3807.04,
+              "readyMs": 3778.56,
+              "putMs": 28.48,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 2,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "readyPlusMetaMs": 3835.43,
+              "putToReadyPlusMetaMs": 3863.88,
+              "metaVerifyMs": 56.84
+            },
+            {
+              "hostId": "hc63",
+              "putToReadyMs": 3155.24,
+              "readyMs": 3141.23,
+              "putMs": 14.01,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 2,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "readyPlusMetaMs": 3203.65,
+              "putToReadyPlusMetaMs": 3217.63,
+              "metaVerifyMs": 62.39
+            },
+            {
+              "hostId": "hc66",
+              "putToReadyMs": 3041.75,
+              "readyMs": 3030.56,
+              "putMs": 11.18,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 2,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "readyPlusMetaMs": 3087.59,
+              "putToReadyPlusMetaMs": 3098.74,
+              "metaVerifyMs": 56.99
+            },
+            {
+              "hostId": "hc67",
+              "putToReadyMs": 3036.19,
+              "readyMs": 3029.44,
+              "putMs": 6.74,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 2,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "readyPlusMetaMs": 3085,
+              "putToReadyPlusMetaMs": 3091.71,
+              "metaVerifyMs": 55.53
+            },
+            {
+              "hostId": "hc70",
+              "putToReadyMs": 2735.12,
+              "readyMs": 2727.75,
+              "putMs": 7.37,
+              "connectSnapshot": "ready",
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "sshRelatedTotal": 2,
+              "auths": 1,
+              "remoteDaemonPidsAtReady": 1,
+              "readyPlusMetaMs": 2784.15,
+              "putToReadyPlusMetaMs": 2791.49,
+              "metaVerifyMs": 56.37
+            }
+          ],
+          "summary": {
+            "readyMs": {
+              "before": {
+                "n": 5,
+                "medianMs": 3730.49,
+                "meanMs": 3625.76,
+                "minMs": 3291.85,
+                "maxMs": 3983.83,
+                "p95Ms": 3949.51
+              },
+              "after": {
+                "n": 5,
+                "medianMs": 3030.56,
+                "meanMs": 3141.51,
+                "minMs": 2727.75,
+                "maxMs": 3778.56,
+                "p95Ms": 3651.09
+              },
+              "medianSavedMs": 699.93,
+              "medianChangePct": -18.76
+            },
+            "putToReadyMs": {
+              "before": {
+                "n": 5,
+                "medianMs": 3739.15,
+                "meanMs": 3634.23,
+                "minMs": 3298.68,
+                "maxMs": 3994.34,
+                "p95Ms": 3960.03
+              },
+              "after": {
+                "n": 5,
+                "medianMs": 3041.75,
+                "meanMs": 3155.07,
+                "minMs": 2735.12,
+                "maxMs": 3807.04,
+                "p95Ms": 3676.68
+              },
+              "medianSavedMs": 697.4,
+              "medianChangePct": -18.65
+            },
+            "readyPlusMetaMs": {
+              "before": {
+                "n": 5,
+                "medianMs": 3788.09,
+                "meanMs": 3682.26,
+                "minMs": 3347.93,
+                "maxMs": 4040.35,
+                "p95Ms": 4006.07
+              },
+              "after": {
+                "n": 5,
+                "medianMs": 3087.59,
+                "meanMs": 3199.16,
+                "minMs": 2784.15,
+                "maxMs": 3835.43,
+                "p95Ms": 3709.07
+              },
+              "medianSavedMs": 700.5,
+              "medianChangePct": -18.49
+            },
+            "putToReadyPlusMetaMs": {
+              "before": {
+                "n": 5,
+                "medianMs": 3796.7,
+                "meanMs": 3690.69,
+                "minMs": 3354.72,
+                "maxMs": 4050.83,
+                "p95Ms": 4016.56
+              },
+              "after": {
+                "n": 5,
+                "medianMs": 3098.74,
+                "meanMs": 3212.69,
+                "minMs": 2791.49,
+                "maxMs": 3863.88,
+                "p95Ms": 3734.63
+              },
+              "medianSavedMs": 697.96,
+              "medianChangePct": -18.38
+            },
+            "auths": {
+              "beforeMean": 1,
+              "afterMean": 1,
+              "beforeValues": [
+                1,
+                1,
+                1,
+                1,
+                1
+              ],
+              "afterValues": [
+                1,
+                1,
+                1,
+                1,
+                1
+              ]
+            },
+            "tcpDelta": {
+              "beforeValues": [
+                1,
+                1,
+                1,
+                1,
+                1
+              ],
+              "afterValues": [
+                1,
+                1,
+                1,
+                1,
+                1
+              ]
+            },
+            "localSshChildren": {
+              "beforeValues": [
+                1,
+                1,
+                1,
+                1,
+                1
+              ],
+              "afterValues": [
+                1,
+                1,
+                1,
+                1,
+                1
+              ]
+            }
+          }
+        },
+        "saveHostFlow": {
+          "measuredPairsPerSide": 5,
+          "warmupPairsPerSide": 1,
+          "warmupDiscarded": true,
+          "before": [
+            {
+              "hostId": "sv73",
+              "testMs": 2246.48,
+              "putMs": 7.34,
+              "connectMs": 3589.72,
+              "totalMs": 5843.54,
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "auths": 2,
+              "metaVerifyMs": 57.51
+            },
+            {
+              "hostId": "sv76",
+              "testMs": 2581.64,
+              "putMs": 8.61,
+              "connectMs": 3692.89,
+              "totalMs": 6283.14,
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "auths": 2,
+              "metaVerifyMs": 55.32
+            },
+            {
+              "hostId": "sv77",
+              "testMs": 2184.37,
+              "putMs": 6.42,
+              "connectMs": 4041,
+              "totalMs": 6231.78,
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "auths": 2,
+              "metaVerifyMs": 56.83
+            },
+            {
+              "hostId": "sv80",
+              "testMs": 2397.1,
+              "putMs": 6.61,
+              "connectMs": 3717.19,
+              "totalMs": 6120.9,
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "auths": 2,
+              "metaVerifyMs": 56.48
+            },
+            {
+              "hostId": "sv81",
+              "testMs": 2313.05,
+              "putMs": 8.2,
+              "connectMs": 4047.55,
+              "totalMs": 6368.8,
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "auths": 2,
+              "metaVerifyMs": 57.06
+            }
+          ],
+          "after": [
+            {
+              "hostId": "sv74",
+              "testMs": 1722.48,
+              "putMs": 7.42,
+              "connectMs": 2464.53,
+              "totalMs": 4194.43,
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "auths": 1,
+              "metaVerifyMs": 56.13
+            },
+            {
+              "hostId": "sv75",
+              "testMs": 1599.09,
+              "putMs": 6.56,
+              "connectMs": 2125.55,
+              "totalMs": 3731.2,
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "auths": 1,
+              "metaVerifyMs": 56.7
+            },
+            {
+              "hostId": "sv78",
+              "testMs": 1856.85,
+              "putMs": 7.92,
+              "connectMs": 2610.62,
+              "totalMs": 4475.39,
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "auths": 1,
+              "metaVerifyMs": 57.07
+            },
+            {
+              "hostId": "sv79",
+              "testMs": 1797.26,
+              "putMs": 6.8,
+              "connectMs": 2422.04,
+              "totalMs": 4226.1,
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "auths": 1,
+              "metaVerifyMs": 57.48
+            },
+            {
+              "hostId": "sv82",
+              "testMs": 1672.58,
+              "putMs": 5.66,
+              "connectMs": 2388.31,
+              "totalMs": 4066.55,
+              "tcpBefore": 0,
+              "tcpAtReady": 1,
+              "tcpDelta": 1,
+              "localSshChildren": 1,
+              "auths": 1,
+              "metaVerifyMs": 56.21
+            }
+          ],
+          "summary": {
+            "testMs": {
+              "before": {
+                "n": 5,
+                "medianMs": 2313.05,
+                "meanMs": 2344.53,
+                "minMs": 2184.37,
+                "maxMs": 2581.64,
+                "p95Ms": 2544.73
+              },
+              "after": {
+                "n": 5,
+                "medianMs": 1722.48,
+                "meanMs": 1729.65,
+                "minMs": 1599.09,
+                "maxMs": 1856.85,
+                "p95Ms": 1844.93
+              },
+              "medianSavedMs": 590.57,
+              "medianChangePct": -25.53
+            },
+            "totalMs": {
+              "before": {
+                "n": 5,
+                "medianMs": 6231.78,
+                "meanMs": 6169.63,
+                "minMs": 5843.54,
+                "maxMs": 6368.8,
+                "p95Ms": 6351.67
+              },
+              "after": {
+                "n": 5,
+                "medianMs": 4194.43,
+                "meanMs": 4138.73,
+                "minMs": 3731.2,
+                "maxMs": 4475.39,
+                "p95Ms": 4425.53
+              },
+              "medianSavedMs": 2037.35,
+              "medianChangePct": -32.69
+            },
+            "connectMs": {
+              "before": {
+                "n": 5,
+                "medianMs": 3717.19,
+                "meanMs": 3817.67,
+                "minMs": 3589.72,
+                "maxMs": 4047.55,
+                "p95Ms": 4046.24
+              },
+              "after": {
+                "n": 5,
+                "medianMs": 2422.04,
+                "meanMs": 2402.21,
+                "minMs": 2125.55,
+                "maxMs": 2610.62,
+                "p95Ms": 2581.4
+              },
+              "medianSavedMs": 1295.15,
+              "medianChangePct": -34.84
+            },
+            "auths": {
+              "beforeMean": 2,
+              "afterMean": 1,
+              "beforeValues": [
+                2,
+                2,
+                2,
+                2,
+                2
+              ],
+              "afterValues": [
+                1,
+                1,
+                1,
+                1,
+                1
+              ]
+            },
+            "tcpDelta": {
+              "beforeValues": [
+                1,
+                1,
+                1,
+                1,
+                1
+              ],
+              "afterValues": [
+                1,
+                1,
+                1,
+                1,
+                1
+              ]
+            },
+            "localSshChildren": {
+              "beforeValues": [
+                1,
+                1,
+                1,
+                1,
+                1
+              ],
+              "afterValues": [
+                1,
+                1,
+                1,
+                1,
+                1
+              ]
+            }
+          }
+        },
+        "proxyRtt": {
+          "interleaved": true,
+          "perSidePerEndpoint": 20,
+          "endpoints": {
+            "healthz": {
+              "countPerSide": 20,
+              "beforeSamplesMs": [
+                55.79,
+                55.59,
+                54.42,
+                57.48,
+                55.26,
+                54.98,
+                54.47,
+                56.1,
+                54.75,
+                56.01,
+                55,
+                55.11,
+                55.12,
+                54.53,
+                54.92,
+                56.2,
+                55.59,
+                55.28,
+                54.31,
+                54.13
+              ],
+              "afterSamplesMs": [
+                55.94,
+                57.48,
+                54.43,
+                54.96,
+                55.23,
+                54.47,
+                55.18,
+                55.17,
+                55.61,
+                66.14,
+                54.35,
+                54.7,
+                57.64,
+                54.4,
+                54.36,
+                54.23,
+                55.23,
+                57.71,
+                55.22,
+                54.31
+              ],
+              "summary": {
+                "before": {
+                  "n": 20,
+                  "medianMs": 55.11,
+                  "meanMs": 55.25,
+                  "minMs": 54.13,
+                  "maxMs": 57.48,
+                  "p95Ms": 56.26
+                },
+                "after": {
+                  "n": 20,
+                  "medianMs": 55.17,
+                  "meanMs": 55.84,
+                  "minMs": 54.23,
+                  "maxMs": 66.14,
+                  "p95Ms": 58.13
+                },
+                "medianSavedMs": -0.06,
+                "medianChangePct": 0.11
+              }
+            },
+            "meta": {
+              "countPerSide": 20,
+              "beforeSamplesMs": [
+                55.3,
+                54.65,
+                55.42,
+                57.17,
+                54.46,
+                55.2,
+                54.76,
+                55.2,
+                57.67,
+                56.89,
+                63.34,
+                56.36,
+                56.44,
+                56.11,
+                56.95,
+                54.52,
+                57.89,
+                55.35,
+                55.17,
+                54.13
+              ],
+              "afterSamplesMs": [
+                56.01,
+                57.2,
+                55.46,
+                56.75,
+                57.36,
+                64.14,
+                56.96,
+                58.03,
+                55.35,
+                54.47,
+                55.95,
+                56.4,
+                54.91,
+                58.3,
+                54.83,
+                54.73,
+                55.98,
+                55.26,
+                55.3,
+                54.83
+              ],
+              "summary": {
+                "before": {
+                  "n": 20,
+                  "medianMs": 55.39,
+                  "meanMs": 56.15,
+                  "minMs": 54.13,
+                  "maxMs": 63.34,
+                  "p95Ms": 58.16
+                },
+                "after": {
+                  "n": 20,
+                  "medianMs": 55.97,
+                  "meanMs": 56.41,
+                  "minMs": 54.47,
+                  "maxMs": 64.14,
+                  "p95Ms": 58.59
+                },
+                "medianSavedMs": -0.58,
+                "medianChangePct": 1.05
+              }
+            },
+            "workspaces": {
+              "countPerSide": 20,
+              "beforeSamplesMs": [
+                56.44,
+                54.86,
+                56.47,
+                62.79,
+                55.07,
+                56.39,
+                55.75,
+                58.91,
+                56.4,
+                55.84,
+                55.52,
+                56.15,
+                56.39,
+                56.42,
+                56.02,
+                54.56,
+                54.24,
+                55.73,
+                55.8,
+                54.47
+              ],
+              "afterSamplesMs": [
+                67.14,
+                55.17,
+                56.22,
+                58.77,
+                55.36,
+                76.2,
+                56.8,
+                56.94,
+                59.21,
+                54.93,
+                55.94,
+                55.18,
+                54.76,
+                54.9,
+                55.79,
+                54.42,
+                58.84,
+                54.13,
+                56.44,
+                55.28
+              ],
+              "summary": {
+                "before": {
+                  "n": 20,
+                  "medianMs": 55.93,
+                  "meanMs": 56.21,
+                  "minMs": 54.24,
+                  "maxMs": 62.79,
+                  "p95Ms": 59.1
+                },
+                "after": {
+                  "n": 20,
+                  "medianMs": 55.86,
+                  "meanMs": 57.62,
+                  "minMs": 54.13,
+                  "maxMs": 76.2,
+                  "p95Ms": 67.59
+                },
+                "medianSavedMs": 0.07,
+                "medianChangePct": -0.13
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "cleanup": {
+    "ns6993StillListed": false,
+    "rootKnownHostsRestored": true,
+    "remainingTestSshOrDaemons": 0
+  }
+}
