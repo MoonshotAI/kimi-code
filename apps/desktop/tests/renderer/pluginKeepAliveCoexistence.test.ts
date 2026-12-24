@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { MessageChannel, type MessagePort as WorkerMessagePort } from 'node:worker_threads';
 import { computed, createApp, defineComponent, h, nextTick, ref, type App } from 'vue';
 import { createPinia } from 'pinia';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -125,36 +124,81 @@ function loadBridge(): Promise<BridgeModule> {
   return cachedBridgeMod;
 }
 
-function adaptWorkerPort(nodePort: WorkerMessagePort): PluginMessagePortLike & {
+interface MicrotaskPort extends PluginMessagePortLike {
   addEventListener: (type: string, fn: (ev: { data: unknown }) => void) => void;
   removeEventListener: (type: string, fn: (ev: { data: unknown }) => void) => void;
-} {
-  const wrappers = new Map<(ev: { data: unknown }) => void, (data: unknown) => void>();
-  return {
-    postMessage(msg: unknown) {
-      nodePort.postMessage(msg);
-    },
-    addEventListener(type: string, listener: (ev: { data: unknown }) => void) {
-      if (type !== 'message') return;
-      const wrapped = (data: unknown) => listener({ data });
-      wrappers.set(listener, wrapped);
-      nodePort.on('message', wrapped);
-    },
-    removeEventListener(type: string, listener: (ev: { data: unknown }) => void) {
-      if (type !== 'message') return;
-      const wrapped = wrappers.get(listener);
-      if (wrapped) {
-        wrappers.delete(listener);
-        nodePort.off('message', wrapped);
-      }
-    },
-    start() {
-      nodePort.start();
-    },
-    close() {
-      nodePort.close();
-    },
+  on: (type: 'message', fn: (data: unknown) => void) => void;
+  off: (type: 'message', fn: (data: unknown) => void) => void;
+  start: () => void;
+  close: () => void;
+}
+
+function createMicrotaskChannel(): { port1: MicrotaskPort; port2: MicrotaskPort } {
+  const makeSide = () => {
+    const domListeners = new Set<(ev: { data: unknown }) => void>();
+    const nodeListeners = new Set<(data: unknown) => void>();
+    let closed = false;
+    return {
+      isClosed: () => closed,
+      deliver(payload: unknown) {
+        if (closed) return;
+        for (const fn of Array.from(domListeners)) fn({ data: payload });
+        for (const fn of Array.from(nodeListeners)) fn(payload);
+      },
+      addDom(type: string, fn: (ev: { data: unknown }) => void) {
+        if (type === 'message') domListeners.add(fn);
+      },
+      removeDom(type: string, fn: (ev: { data: unknown }) => void) {
+        if (type === 'message') domListeners.delete(fn);
+      },
+      addNode(type: string, fn: (data: unknown) => void) {
+        if (type === 'message') nodeListeners.add(fn);
+      },
+      removeNode(type: string, fn: (data: unknown) => void) {
+        if (type === 'message') nodeListeners.delete(fn);
+      },
+      close() {
+        closed = true;
+        domListeners.clear();
+        nodeListeners.clear();
+      },
+    };
   };
+  const left = makeSide();
+  const right = makeSide();
+  const wrap = (self: ReturnType<typeof makeSide>, peer: ReturnType<typeof makeSide>): MicrotaskPort => ({
+    postMessage(msg: unknown) {
+      if (self.isClosed() || peer.isClosed()) return;
+      const cloned = structuredClone(msg);
+      queueMicrotask(() => {
+        peer.deliver(cloned);
+      });
+    },
+    addEventListener(type, listener) {
+      self.addDom(type, listener);
+    },
+    removeEventListener(type, listener) {
+      self.removeDom(type, listener);
+    },
+    on(type, listener) {
+      self.addNode(type, listener);
+    },
+    off(type, listener) {
+      self.removeNode(type, listener);
+    },
+    start() {},
+    close() {
+      self.close();
+    },
+  });
+  return {
+    port1: wrap(left, right),
+    port2: wrap(right, left),
+  };
+}
+
+function adaptWorkerPort(port: MicrotaskPort): MicrotaskPort {
+  return port;
 }
 
 const FULL_PERMISSIONS: AppPluginUiPermissions = {
@@ -215,7 +259,7 @@ function makeSummary(
 
 describe('UI plugin true keepAlive, page+panel coexistence, ctx.i18n, handshake nonce race, RPC timeout, and tool presentation', () => {
   const prevMessageChannel = globalThis.MessageChannel;
-  const openWorkerPorts: WorkerMessagePort[] = [];
+  const openWorkerPorts: MicrotaskPort[] = [];
   const kvData = new Map<string, unknown>();
   let app: App | null = null;
   let mountHost: HTMLDivElement | null = null;
@@ -226,7 +270,7 @@ describe('UI plugin true keepAlive, page+panel coexistence, ctx.i18n, handshake 
   };
 
   function createFakeChildWindow(existingWin?: Window | null) {
-    const received: Array<{ data: Record<string, unknown>; port: WorkerMessagePort | undefined }> = [];
+    const received: Array<{ data: Record<string, unknown>; port: MicrotaskPort | undefined }> = [];
     const win =
       existingWin ??
       ({
@@ -234,7 +278,7 @@ describe('UI plugin true keepAlive, page+panel coexistence, ctx.i18n, handshake 
       } as unknown as Window);
     vi.spyOn(win, 'postMessage').mockImplementation(
       (data: unknown, _origin?: unknown, transfer?: unknown) => {
-        const ports = Array.isArray(transfer) ? (transfer as WorkerMessagePort[]) : undefined;
+        const ports = Array.isArray(transfer) ? (transfer as MicrotaskPort[]) : undefined;
         if (ports?.[0]) openWorkerPorts.push(ports[0]);
         received.push({ data: data as Record<string, unknown>, port: ports?.[0] });
       },
@@ -252,12 +296,12 @@ describe('UI plugin true keepAlive, page+panel coexistence, ctx.i18n, handshake 
     kvData.clear();
     wsHandlers = null;
     (globalThis as { MessageChannel: unknown }).MessageChannel = class {
-      port1: PluginMessagePortLike;
-      port2: WorkerMessagePort;
+      port1: MicrotaskPort;
+      port2: MicrotaskPort;
       constructor() {
-        const raw = new MessageChannel();
+        const raw = createMicrotaskChannel();
         openWorkerPorts.push(raw.port1, raw.port2);
-        this.port1 = adaptWorkerPort(raw.port1);
+        this.port1 = raw.port1;
         this.port2 = raw.port2;
       }
     };
@@ -1200,7 +1244,7 @@ describe('UI plugin true keepAlive, page+panel coexistence, ctx.i18n, handshake 
       retry: true,
     });
 
-    const bootChannel = new MessageChannel();
+    const bootChannel = createMicrotaskChannel();
     openWorkerPorts.push(bootChannel.port1, bootChannel.port2);
     for (const listener of childListeners.get('message') ?? []) {
       listener({
@@ -1212,12 +1256,13 @@ describe('UI plugin true keepAlive, page+panel coexistence, ctx.i18n, handshake 
     await vi.advanceTimersByTimeAsync(600);
     expect(postedToParent).toHaveLength(2);
 
-    const silentChannel = new MessageChannel();
+    const silentChannel = createMicrotaskChannel();
     openWorkerPorts.push(silentChannel.port1, silentChannel.port2);
     const pendingRequests: Array<{ id: string; method: string }> = [];
-    silentChannel.port1.on('message', (raw: Record<string, unknown>) => {
-      if (raw['type'] === 'rpc.request') {
-        pendingRequests.push({ id: String(raw['id']), method: String(raw['method']) });
+    silentChannel.port1.on('message', (raw) => {
+      const msg = raw as Record<string, unknown>;
+      if (msg['type'] === 'rpc.request') {
+        pendingRequests.push({ id: String(msg['id']), method: String(msg['method']) });
       }
     });
     silentChannel.port1.start();

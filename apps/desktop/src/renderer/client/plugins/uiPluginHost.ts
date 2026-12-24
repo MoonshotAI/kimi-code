@@ -483,7 +483,9 @@ interface PluginSandboxInstance {
   mountedViewKey: string | null;
   mountedCallbackTargetId: string | null;
   mountingViewKey: string | null;
+  mountingToken: number;
   keptAlivePanelIds: Set<string>;
+  abortedKeepAliveMounts: Set<string>;
   pendingPanelParams: Map<string, { params: unknown }>;
   sessionSubscribed: boolean;
   watchedSessionIds: Set<string>;
@@ -3069,6 +3071,7 @@ function unmountKeptAlivePanelKey(panelKey: string): void {
   const wasActiveMounted = instance.mountedViewKey === viewKey;
   if (instance.mountingViewKey === viewKey) {
     instance.mountingViewKey = null;
+    instance.abortedKeepAliveMounts.add(panelId);
   }
   if (wasActiveMounted) {
     instance.mountedViewKey = null;
@@ -3676,6 +3679,7 @@ async function handleRpcRequest(
       if (hasOpenParams) {
         if (
           instance.mountedViewKey === `panel:${id}` ||
+          instance.mountingViewKey === `panel:${id}` ||
           instance.keptAlivePanelIds.has(id)
         ) {
           if (instance.primaryPort) {
@@ -5072,6 +5076,7 @@ export function teardownUiPlugin(
   }
   instance.pageFrames.clear();
   instance.keptAlivePanelIds.clear();
+  instance.abortedKeepAliveMounts.clear();
   instance.pendingPanelParams.clear();
 
   if (instance.primaryPort !== null) {
@@ -5187,7 +5192,9 @@ function createSandboxInstanceRecord(init: {
     mountedViewKey: null,
     mountedCallbackTargetId: null,
     mountingViewKey: null,
+    mountingToken: 0,
     keptAlivePanelIds: new Set(),
+    abortedKeepAliveMounts: new Set(),
     pendingPanelParams: new Map(),
     sessionSubscribed: false,
     watchedSessionIds: new Set(),
@@ -6136,14 +6143,44 @@ function syncActiveHostFrameMount(targetInstance?: PluginSandboxInstance): void 
   if (pendingParams !== undefined) {
     instance.pendingPanelParams.delete(target.viewId);
   }
+  if (target.viewKind === 'panel') {
+    instance.abortedKeepAliveMounts.delete(callbackTargetId);
+  }
   const portAtMount = instance.primaryPort;
+  const mountToken = ++instance.mountingToken;
   instance.mountingViewKey = viewKey;
   void invokePortCallback(portAtMount, 'ui.mount', callbackTargetId, {
     viewKind: target.viewKind,
     ...(pendingParams !== undefined ? { hasParams: true, params: pendingParams.params } : {}),
   })
     .then((mounted) => {
-      if (instance.primaryPort !== portAtMount || instance.mountingViewKey !== viewKey) {
+      if (instance.primaryPort !== portAtMount) {
+        return;
+      }
+      if (instance.mountingToken !== mountToken || instance.mountingViewKey !== viewKey) {
+        const aborted =
+          target.viewKind === 'panel' && instance.abortedKeepAliveMounts.delete(callbackTargetId);
+        const latestTarget = activeHostTarget.value;
+        const stillTargeted =
+          latestTarget !== null &&
+          latestTarget.pluginId === instance.pluginId &&
+          `${latestTarget.viewKind}:${latestTarget.viewId}` === viewKey;
+        if (mounted === true && !stillTargeted && instance.mountedViewKey !== viewKey) {
+          if (
+            !aborted &&
+            target.viewKind === 'panel' &&
+            instance.panels.get(callbackTargetId)?.keepAlive === true
+          ) {
+            instance.keptAlivePanelIds.add(callbackTargetId);
+            void invokePortCallback(portAtMount, 'ui.hide', callbackTargetId, {
+              viewKind: 'panel',
+            }).catch(() => {});
+          } else {
+            void invokePortCallback(portAtMount, 'ui.unmount', callbackTargetId, {
+              viewKind: target.viewKind,
+            }).catch(() => {});
+          }
+        }
         return;
       }
       instance.mountingViewKey = null;
@@ -6164,7 +6201,11 @@ function syncActiveHostFrameMount(targetInstance?: PluginSandboxInstance): void 
       }
     })
     .catch((err: unknown) => {
-      if (instance.primaryPort === portAtMount && instance.mountingViewKey === viewKey) {
+      if (
+        instance.primaryPort === portAtMount &&
+        instance.mountingToken === mountToken &&
+        instance.mountingViewKey === viewKey
+      ) {
         instance.mountingViewKey = null;
       }
       reportPluginSandboxCrash(

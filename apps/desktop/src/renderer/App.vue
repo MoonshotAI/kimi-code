@@ -3193,7 +3193,9 @@ function openPr(url: string): void {
   display: none;
 }
 .app.layout-moving:not(.mobile) :deep(.chat-header),
-.app.layout-moving:not(.mobile) :deep(.session-admin .sa-head),
+.app.layout-moving:not(.mobile) :deep(.session-admin .sa-head) {
+  transition: padding-left var(--motion-layout), padding-right var(--motion-layout);
+}
 .app.layout-moving:not(.mobile) :deep(.plugin-page-view .ppv-head) {
   transition: padding-left var(--motion-layout), padding-right var(--motion-layout);
 }
