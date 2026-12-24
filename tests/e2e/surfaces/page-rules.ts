@@ -146,7 +146,7 @@ function jumped(before: PageSample, after: PageSample): string | undefined {
   const still = kept.filter((pair) => !pushedDown(pair, before.rows, after.rows));
   if (still.length === 0) return pushedTooFar(kept, before, after);
   const down = Math.min(...still.map(({ row, old }) => row.top - old.top));
-  return down > HALF_LINE ? `message ${still[0]!.row.position} moved down by ${down} px although no message on screen got shorter` : undefined;
+  return down - Math.max(0, before.room - after.room) > HALF_LINE ? `message ${still[0]!.row.position} moved down by ${down} px although no message on screen got shorter` : undefined;
 }
 
 function movedByItself(before: PageSample, after: PageSample): string | undefined {

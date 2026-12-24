@@ -38,6 +38,7 @@ export interface PageSample {
   readonly path: string;
   readonly composer: string | undefined;
   readonly composerTop: number;
+  readonly room: number;
   readonly covered: boolean;
   readonly cover: string;
   readonly conversation: boolean;
@@ -307,6 +308,7 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
       path: location.pathname,
       composer: composer === null || !visible(composer) ? undefined : squash(composer instanceof HTMLTextAreaElement ? composer.value : composer.textContent),
       composerTop: Math.round(composer?.getBoundingClientRect().top ?? 0),
+      room: Math.round(Number.parseFloat(getComputedStyle(area?.querySelector('.content-wrap') ?? document.body).paddingBottom) || 0),
       covered,
       cover,
       conversation: area !== null,
