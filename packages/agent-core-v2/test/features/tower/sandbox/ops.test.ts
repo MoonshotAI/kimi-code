@@ -2798,6 +2798,46 @@ describe('handover ops and review gates', () => {
     expect((await store.load()).handover).toBeUndefined();
   });
 
+  it('supports scheduling a future handover without switching permission now, rejects past startAt, and cancels via stop', async () => {
+    const store = await setupBuildBranch();
+    currentPermissionMode = 'yolo';
+    towerActive = true;
+
+    const past = await run(ix.createInstance(TowerHandoverStartOp), {
+      vision: 'Too late start',
+      startAt: new Date(Date.now() - 60_000).toISOString(),
+    });
+    expect(past.isError).toBe(true);
+    expect(past.output).toContain('startAt must be a future ISO 8601 timestamp');
+    expect((await store.load()).scheduledHandover).toBeUndefined();
+
+    const startAt = new Date(Date.now() + 3_600_000).toISOString();
+    const scheduled = await run(ix.createInstance(TowerHandoverStartOp), {
+      vision: 'Run after late-night 429 peak subsides',
+      deliveryLevel: 'commercial',
+      startAt,
+      hours: 4,
+    });
+    expect(scheduled.isError).toBeFalsy();
+    expect(scheduled.output).toContain('Handover is SCHEDULED (not started yet)');
+    expect(currentPermissionMode).toBe('yolo');
+    const state = (await store.load());
+    expect(state.handover).toBeUndefined();
+    expect(state.scheduledHandover?.startAt).toBe(startAt);
+    expect(state.scheduledHandover?.hours).toBe(4);
+    expect(state.scheduledHandover?.deliveryLevel).toBe('commercial');
+    expect(state.scheduledHandover?.permissionModeBefore).toBe('yolo');
+    expect(await readFile(join(repo, '.tower', 'HANDOVER.md'), 'utf8').catch(() => '')).toBe('');
+    expect(dispatchedWarnings.some((w) => w.code === 'tower.handover_scheduled')).toBe(true);
+
+    const cancelled = await run(ix.createInstance(TowerHandoverStopOp), { reason: '改主意了' });
+    expect(cancelled.isError).toBeFalsy();
+    expect(cancelled.output).toContain('Scheduled handover');
+    expect((await store.load()).scheduledHandover).toBeUndefined();
+    expect(currentPermissionMode).toBe('yolo');
+    expect(dispatchedWarnings.some((w) => w.code === 'tower.handover_schedule_cancelled')).toBe(true);
+  });
+
   it('records inherited live board at handover start and splits inherited vs new missions in the exit report', async () => {
     const store = await setupBuildBranch();
     await store.registerAgent({

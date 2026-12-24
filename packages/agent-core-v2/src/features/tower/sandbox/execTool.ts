@@ -23,7 +23,9 @@ import {
   syntheticToolFailure,
   type AgentToolPrepared,
 } from '#/agent/toolExecutor/toolPrepared';
+import { generateTaskId } from '@moonshot-ai/core/task/control';
 import { ITowerRateLimitService } from '#/features/tower/towerRateLimit';
+import { IAgentTaskOutputService } from '#/features/task/agent/taskOutput';
 import { IAgentTowerService, TOWER_SANDBOX_OP_METADATA, TOWER_WORKER_PROFILE } from '#/features/tower/tower';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
@@ -39,7 +41,9 @@ import {
   runTowerSandbox,
   TOWER_EXEC_DEFAULT_TIMEOUT_MS,
   TOWER_EXEC_MAX_OUTPUT_CHARS,
+  TOWER_EXEC_MAX_SPILL_CHARS,
   TOWER_EXEC_SYNC_TIMEOUT_MS,
+  type TowerSandboxSpill,
 } from './sandbox';
 import {
   TowerCompleteInputSchema,
@@ -193,6 +197,7 @@ export class TowerExecTool implements ITowerExecTool {
     @IAgentLoopService private readonly loop: IAgentLoopService,
     @IAgentLifecycleService private readonly agentLifecycle: IAgentLifecycleService,
     @IEventDispatcher dispatcher: IEventDispatcher,
+    @IAgentTaskOutputService private readonly taskOutputs: IAgentTaskOutputService,
     @IInstantiationService instantiation: IInstantiationService,
   ) {
     this.taskLifecycle = new AgentTaskLifecycleBridge(dispatcher, scopeContext, toolExecutor);
@@ -295,6 +300,7 @@ export class TowerExecTool implements ITowerExecTool {
         timeoutMs: args.timeout_ms ?? TOWER_EXEC_DEFAULT_TIMEOUT_MS,
         syncTimeoutMs: TOWER_EXEC_SYNC_TIMEOUT_MS,
         maxOutputChars: TOWER_EXEC_MAX_OUTPUT_CHARS,
+        maxSpillChars: TOWER_EXEC_MAX_SPILL_CHARS,
       },
       onInterrupt: (reason) => {
         for (const handler of inflight) {
@@ -309,9 +315,27 @@ export class TowerExecTool implements ITowerExecTool {
     if (result.returnValue !== undefined) sections.push(`return: ${result.returnValue}`);
     if (result.errorMessage !== undefined) sections.push(`Error: ${result.errorMessage}`);
     if (sections.length === 0) sections.push('(no output)');
-    const output = sections.join('\n\n');
+    let output = sections.join('\n\n');
+    if (result.spill !== undefined) {
+      const pointer = await this.saveSpill(result.spill);
+      if (pointer !== undefined) output = `${output}\n\n${pointer}`;
+    }
     if (result.truncated) ctx.set({ truncated: true });
     return result.isError ? failedToolReturn(output) : okTextToolReturn(ctx, output);
+  }
+
+  private async saveSpill(spill: TowerSandboxSpill): Promise<string | undefined> {
+    try {
+      const taskId = generateTaskId('TowerExec');
+      await this.taskOutputs.appendTaskOutput(taskId, spill.text);
+      const outputPath = this.taskOutputs.taskOutputPhysicalPath(taskId);
+      const summary = spill.complete
+        ? `Full output (${String(spill.totalChars)} chars) saved to: ${outputPath}`
+        : `Output exceeded the ${String(TOWER_EXEC_MAX_SPILL_CHARS)}-char spill limit; the first ${String(spill.text.length)} chars (of ${String(spill.totalChars)}) were saved to: ${outputPath}`;
+      return `[${summary} — use Read or Grep on that path to inspect the rest.]`;
+    } catch {
+      return undefined;
+    }
   }
 
   private async read(method: ReadMethod, input: unknown): Promise<unknown> {

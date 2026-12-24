@@ -13,6 +13,7 @@ import {
   type TowerReviewBinding,
   type TowerRosterEntry,
   type TowerState,
+  type TowerHandoverState,
 } from '#/features/tower/protocol/index';
 
 import { handoverDeadlineMs, handoverPhase } from '#/features/tower/handover';
@@ -126,6 +127,7 @@ export interface InitializedTowerStatus extends TowerStateView {
   readonly lastHandover?: {
     readonly startedAt: string;
     readonly vision: string;
+    readonly deliveryLevel?: TowerHandoverState['deliveryLevel'];
     readonly boundaries: string;
     readonly directions: readonly string[];
     readonly forbiddenScopes: readonly string[];
@@ -223,6 +225,7 @@ export async function readTowerStatus(input: ReadTowerStatusInput): Promise<Towe
           lastHandover: {
             startedAt: lastHandover.startedAt,
             vision: lastHandover.vision,
+            ...(lastHandover.deliveryLevel === undefined ? {} : { deliveryLevel: lastHandover.deliveryLevel }),
             boundaries: lastHandover.boundaries,
             directions: lastHandover.directions,
             forbiddenScopes: lastHandover.forbiddenScopes ?? [],

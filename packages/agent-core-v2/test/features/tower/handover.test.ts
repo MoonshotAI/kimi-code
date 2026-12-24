@@ -40,6 +40,9 @@ import {
   isHumanPromptOrigin,
   handoverPhase,
   handoverProgressFingerprint,
+  handoverDeliveryLevel,
+  handoverDeliveryLevelLabel,
+  handoverDeliveryLevelGuidance,
 } from '#/features/tower/handover';
 
 import { appService, testkitAgentFixtures } from '../../harness';
@@ -202,6 +205,7 @@ describe('handover pure rules', () => {
       generatedAtMs: Date.parse('2030-06-01T03:00:00.000Z'),
       handover: handoverFixture({
         vision,
+        deliveryLevel: 'poc',
         inheritedMissionIds: ['M1'],
         preexistingMissionIds: ['M0', 'M1'],
       }),
@@ -250,6 +254,7 @@ describe('handover pure rules', () => {
     expect(md).not.toContain('itemGrants 字段');
     expect(md).toContain('#### `M2` 门派采购货架可见性护栏（已合入）');
     expect(md).not.toContain('`M2` 契约');
+    expect(md).toContain('交付级预期：PoC 原型级');
     expect(md).toContain(vision.replaceAll('\n', '\n> '));
   });
 
@@ -352,6 +357,20 @@ describe('handover pure rules', () => {
     const map = parseMergeCommitsFromActivityLog(log, '2030-06-01T00:00:00.000Z', 'main');
     expect(map.get('feat/a')).toBe('second2');
     expect(map.has('feat/b')).toBe(false);
+  });
+
+  it('resolves delivery level defaults, labels, and per-level discipline guidance', () => {
+    expect(handoverDeliveryLevel({})).toBe('demo');
+    expect(handoverDeliveryLevel({ deliveryLevel: 'poc' })).toBe('poc');
+    expect(handoverDeliveryLevel({ deliveryLevel: 'commercial' })).toBe('commercial');
+    expect(handoverDeliveryLevelLabel('poc')).toBe('PoC 原型级');
+    expect(handoverDeliveryLevelLabel('demo')).toBe('Demo 演示级');
+    expect(handoverDeliveryLevelLabel('commercial')).toBe('商业产品级');
+    expect(handoverDeliveryLevelGuidance('poc')).toContain('原型简化点');
+    expect(handoverDeliveryLevelGuidance('poc')).toContain('严禁描述成商业可用');
+    expect(handoverDeliveryLevelGuidance('demo')).toContain('已知');
+    expect(handoverDeliveryLevelGuidance('commercial')).toContain('回归');
+    expect(handoverDeliveryLevelGuidance('commercial')).toContain('异常');
   });
 
   it('measures progress from mission completion and branch commits rather than notes or journal churn', () => {
@@ -628,6 +647,15 @@ describe('handover engine session flow', () => {
           expect(injectionText).toContain('lastHandover');
           expect(injectionText).toContain('沿用上次红线（默认）');
           expect(injectionText).toContain('沿用上次的默认');
+          expect(injectionText).toContain('exactly these 4 questions');
+          expect(injectionText).toContain('Q3 header `"交付级"`');
+          expect(injectionText).toContain('Q4 header `"时长"`');
+          expect(injectionText).toContain('商业产品级');
+          expect(injectionText).toContain('PoC 原型级');
+          expect(injectionText).not.toContain('exactly these 3 questions');
+          expect(injectionText).toContain('Start timing (`startAt`');
+          expect(injectionText).toContain('OFF-PEAK');
+          expect(injectionText).toContain('at least 60 minutes in the future');
 
           const requests = fakeModel.requests('main');
           const lastRequestText = requests
@@ -695,6 +723,7 @@ describe('handover engine session flow', () => {
 
           const activeState = await store.load();
           expect(activeState.handover?.vision).toBe('Make co-op readable and fun');
+          expect(activeState.handover?.deliveryLevel).toBe('demo');
           expect(agent.get(IAgentPermissionModeService).mode).toBe('auto');
           const journalText = await readFile(join(repo, '.tower', 'HANDOVER.md'), 'utf8');
           expect(journalText).toContain('Make co-op readable and fun');
@@ -711,6 +740,8 @@ describe('handover engine session flow', () => {
           expect(startPromptText).toContain('External entropy');
           expect(startPromptText).toContain('reference only');
           expect(startPromptText).toContain('Take over the live board first');
+          expect(startPromptText).toContain('产物交付级');
+          expect(startPromptText).toContain('Demo 演示级');
 
           fakeModel.script(say('交接简报：已退出，做了这些……'));
           const exitNoticeMarker = '[Handover mode (交接状态) ended — human message received.';

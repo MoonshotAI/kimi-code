@@ -5660,6 +5660,122 @@ describe('AgentTowerService', () => {
       }
     });
 
+    async function setupTowerWithoutHandover(): Promise<{
+      repo: string;
+      store: TowerStore;
+      tower: IAgentTowerService;
+      reconcileTick: () => Promise<void>;
+    }> {
+      const repo = await mkdtemp(join(tmpdir(), 'tower-handover-sched-'));
+      await initGitRepo(repo);
+      await writeFile(join(repo, 'README.md'), '# fixture\n');
+      await execFileAsync('git', ['add', 'README.md'], { cwd: repo });
+      await execFileAsync('git', ['commit', '-m', 'initial'], { cwd: repo });
+      const store = new TowerStore(repo);
+      await store.init('session-main');
+      ix.stub(ISessionContext, { cwd: repo, sessionId: 'session-main' } as unknown as ISessionContext);
+      ix.stub(IAgentLifecycleService, { handleOf: () => undefined } as unknown as IAgentLifecycleService);
+      const tower = ix.get(IAgentTowerService);
+      await tower.enter();
+      const internals = tower as unknown as { reconcileTick(): Promise<void> };
+      return { repo, store, tower, reconcileTick: () => internals.reconcileTick() };
+    }
+
+    it('activates a due scheduled handover with full duration, activation-time board snapshot, and auto permission', async () => {
+      const { repo, store, tower, reconcileTick } = await setupTowerWithoutHandover();
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        vi.setSystemTime(baseTime);
+        const startAt = new Date(baseTime + 60 * 60_000).toISOString();
+        await store.scheduleHandover({
+          vision: '深夜错峰推进守恒闭环',
+          deliveryLevel: 'commercial',
+          boundaries: '不 push',
+          directions: [],
+          verifyCommands: ['pnpm run test'],
+          startAt,
+          hours: 2,
+          permissionModeBefore: 'yolo',
+          scheduledAt: new Date(baseTime).toISOString(),
+        });
+
+        await reconcileTick();
+        expect((await store.load()).handover).toBeUndefined();
+        expect(mode).toBe('yolo');
+
+        await store.plan([{ title: 'Added during waiting window', scope: ['src/wait/**'] }]);
+        const actualStartMs = baseTime + 60 * 60_000 + 2_000;
+        vi.setSystemTime(actualStartMs);
+        await reconcileTick();
+
+        const state = await store.load();
+        expect(state.scheduledHandover).toBeUndefined();
+        expect(state.handover?.deliveryLevel).toBe('commercial');
+        expect(state.handover?.inheritedMissionIds).toEqual([state.missions[0]!.id]);
+        expect(state.handover?.startedAt).toBe(new Date(actualStartMs).toISOString());
+        expect(Date.parse(state.handover!.deadlineAt) - Date.parse(state.handover!.startedAt)).toBe(2 * 3_600_000);
+        expect(mode).toBe('auto');
+        expect(tower.handoverState?.()?.vision).toBe('深夜错峰推进守恒闭环');
+        const journal = await readFile(join(repo, '.tower', 'HANDOVER.md'), 'utf8');
+        expect(journal).toContain('深夜错峰推进守恒闭环');
+        expect(loop.queue.hasPendingRequests()).toBe(true);
+      } finally {
+        vi.useRealTimers();
+        await rm(repo, { recursive: true, force: true });
+      }
+    });
+
+    it('cancels a pending scheduled handover on human message and skips schedules late past the allowed window', async () => {
+      const { repo, store, tower, reconcileTick } = await setupTowerWithoutHandover();
+      vi.useFakeTimers({ toFake: ['Date'] });
+      try {
+        vi.setSystemTime(baseTime);
+        await store.scheduleHandover({
+          vision: 'Should be cancelled by human message',
+          boundaries: '',
+          directions: [],
+          startAt: new Date(baseTime + 30 * 60_000).toISOString(),
+          hours: 2,
+          permissionModeBefore: 'yolo',
+          scheduledAt: new Date(baseTime).toISOString(),
+        });
+
+        publishAsMain(ix, new PromptSubmitted({
+          agentId: 'main',
+          promptId: 'cancel-sched-msg',
+          userMessageId: 'cancel-sched-msg',
+          status: 'queued',
+          content: [{ type: 'text', text: '我回来了，先别自动交接' }],
+          origin: { kind: 'user' },
+          createdAt: new Date().toISOString(),
+        }));
+        await tower.prepareHandoverTurn?.();
+        const afterCancel = await store.load();
+        expect(afterCancel.scheduledHandover).toBeUndefined();
+        expect(afterCancel.handover).toBeUndefined();
+        expect(mode).toBe('yolo');
+
+        await store.scheduleHandover({
+          vision: 'Too late to start now',
+          boundaries: '',
+          directions: [],
+          startAt: new Date(baseTime + 60 * 60_000).toISOString(),
+          hours: 2,
+          permissionModeBefore: 'yolo',
+          scheduledAt: new Date(baseTime + 30 * 60_000).toISOString(),
+        });
+        vi.setSystemTime(baseTime + 60 * 60_000 + 40 * 60_000);
+        await reconcileTick();
+        const afterLate = await store.load();
+        expect(afterLate.scheduledHandover).toBeUndefined();
+        expect(afterLate.handover).toBeUndefined();
+        expect(mode).toBe('yolo');
+      } finally {
+        vi.useRealTimers();
+        await rm(repo, { recursive: true, force: true });
+      }
+    });
+
     it('vetoes AskUserQuestion by tower hook during active handover even when permission is not auto', async () => {
       const { repo, tower } = await setupHandover(2, baseTime);
       try {
@@ -5827,6 +5943,7 @@ describe('TowerModeInjection', () => {
     const now = Date.now();
     const handover: NonNullable<TowerState['handover']> = {
       vision: 'Make exploration rewarding',
+      deliveryLevel: 'commercial',
       boundaries: 'Never push',
       directions: [],
       startedAt: new Date(now).toISOString(),
@@ -5846,12 +5963,16 @@ describe('TowerModeInjection', () => {
     expect(full).toContain('ReadMediaFile');
     expect(full).toContain('reference only, not a spec or a verdict');
     expect(full).not.toContain('Pull external entropy between bets');
+    expect(full).toContain('产物交付级');
+    expect(full).toContain('商业产品级');
 
     appendAssistantTurn(ctx, context, 'assistant one');
     appendAssistantTurn(ctx, context, 'assistant two');
     await injectDynamic(ctx);
     const sparse = lastTowerReminder(context);
     expect(sparse).toContain('Handover mode is still active');
+    expect(sparse).toContain('Delivery bar');
+    expect(sparse).toContain('商业产品级');
     expect(sparse).toContain('Pull external entropy between bets');
     expect(sparse).toContain('Reference only, never a spec to copy');
   });

@@ -6,7 +6,14 @@ import type { ContextMessage } from '#/agent/contextMemory/types';
 import { IFlagService } from '#/app/flag/flag';
 import type { TowerHandoverState } from '#/features/tower/protocol/types';
 import { IAgentTowerService, TOWER_FLAG_ID } from '#/features/tower/tower';
-import { handoverPhase, isHumanPromptOrigin } from '#/features/tower/handover';
+import {
+  handoverDeliveryLevel,
+  handoverDeliveryLevelGuidance,
+  handoverDeliveryLevelLabel,
+  handoverDeliveryLevelShortRule,
+  handoverPhase,
+  isHumanPromptOrigin,
+} from '#/features/tower/handover';
 import TOWER_MODE_EXIT_REMINDER from './tower-mode-exit-reminder.md?raw';
 import TOWER_MODE_FULL_REMINDER from './tower-mode-full-reminder.md?raw';
 import TOWER_MODE_SPARSE_REMINDER from './tower-mode-sparse-reminder.md?raw';
@@ -128,6 +135,7 @@ function renderHandoverReminder(handover: TowerHandoverState, nowMs: number): st
       Math.max(0, Math.ceil((Date.parse(handover.deadlineAt) - nowMs) / 60_000)),
     ),
     '{{VISION}}': handover.vision,
+    '{{DELIVERY_LEVEL}}': `${handoverDeliveryLevelLabel(handoverDeliveryLevel(handover))} — ${handoverDeliveryLevelGuidance(handoverDeliveryLevel(handover))}`,
     '{{BOUNDARIES}}':
       handover.boundaries.trim().length === 0
         ? '(none stated beyond the standing safety boundaries below)'
@@ -152,6 +160,7 @@ function renderHandoverReminder(handover: TowerHandoverState, nowMs: number): st
 function renderHandoverSparseReminder(handover: TowerHandoverState, nowMs: number): string {
   return [
     `Handover mode is still active (phase ${handoverPhase(handover, nowMs)}, deadline ${handover.deadlineAt}). Keep running the loop: domain standard -> concrete evidence-backed gap diagnosis -> frozen acceptance tests first (TDD) -> independent review and verification -> re-diagnose. Never ask the human to choose or loosen tests to pass.`,
+    `Delivery bar (产物交付级): ${handoverDeliveryLevelLabel(handoverDeliveryLevel(handover))} — ${handoverDeliveryLevelShortRule(handoverDeliveryLevel(handover))}.`,
     'Read .tower/HANDOVER.md for the charter, forbiddenScopes, Inherited Live Board, and prior rulings; tend to inherited in-flight work (never cancel/restart live workers to start fresh) alongside new bets, and record declined/changed directions with reasons. Directions given by the human are non-binding hints. Do not sleep or poll workers — end your turn to be woken.',
     'Pull external entropy between bets (WebSearch if in your tools, else FetchURL; view reference screenshots via ReadMediaFile): successful games/software effects and real user feedback, including criticism. Reference only, never a spec to copy; never claim searches or views you did not run.',
   ].join('\n');

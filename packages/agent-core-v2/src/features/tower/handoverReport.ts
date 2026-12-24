@@ -14,7 +14,12 @@ import {
   type TowerStore,
 } from './protocol/index';
 import type { TowerHandoverState } from './protocol/types';
-import { HANDOVER_JOURNAL_FILE } from './handover';
+import {
+  HANDOVER_JOURNAL_FILE,
+  handoverDeliveryLevel,
+  handoverDeliveryLevelLabel,
+  handoverDeliveryLevelShortRule,
+} from './handover';
 
 export const HANDOVER_REPORT_FILE = 'HANDOVER-REPORT.md';
 export const HANDOVER_REPORT_WARNING_CODE = 'tower.handover_report';
@@ -599,6 +604,7 @@ export function renderHandoverReportMarkdown(data: HandoverReportData): string {
     '',
     '### 6. Charter 红线与声明的验证命令',
     '',
+    `- 交付级预期：${handoverDeliveryLevelLabel(handoverDeliveryLevel(data.handover))}（${handoverDeliveryLevelShortRule(handoverDeliveryLevel(data.handover))}）`,
     `- 禁改路径红线（merge gate 强制）：${forbiddenText}`,
     '- 声明的基线验证命令（charter `verifyCommands`）：',
     ...verifyLines,
