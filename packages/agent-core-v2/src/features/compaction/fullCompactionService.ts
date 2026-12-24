@@ -1011,36 +1011,37 @@ export class AgentFullCompactionService extends Service implements IAgentFullCom
     this.loopService.flushReminders();
     const originalRaw = [...this.loopService.rawHistory()];
     const originalHistory = this.loopService.previewRequestContent().messages.map((entry) => contextFromHistoryEntry(entry));
-    const keepThinking = this.shouldKeepUnsignedThinking();
-    let cut = this.computeCut(
-      originalHistory,
-      this.consecutiveOverflowCompactions > 1 ? 0 : DEFAULT_MAX_PRESERVED_TAIL_STEPS,
-      keepThinking,
-    );
-    const latestCommittedIndex = findLatestCommittedAssistantIndex(originalHistory);
-    const latestAnchor = cut.latestUsageIndex >= 0 ? originalHistory[cut.latestUsageIndex]! : undefined;
-    const latestStepHasUsage = latestAnchor !== undefined && cut.latestUsageIndex === latestCommittedIndex;
-    const tokensBefore =
-      latestStepHasUsage
-        ? assistantUsageTotal(latestAnchor)!
-        : this.historyRequestTokens(originalHistory);
-    const latestAnchorUsage = latestStepHasUsage ? assistantUsageOf(latestAnchor) : undefined;
-    const measuredPrefixTokensFor = (activeCut: CompactionCut): number | undefined => {
-      if (activeCut.preservedStepCount > 0) {
-        if (!latestStepHasUsage) return undefined;
-        return latestAnchorUsage !== undefined && inputTotal(latestAnchorUsage) > 0
-          ? inputTotal(latestAnchorUsage)
-          : undefined;
-      }
-      if (activeCut.anchorIndex < 0) return undefined;
-      return assistantUsageTotal(originalHistory[activeCut.anchorIndex]!);
-    };
+    let tokensBefore = 0;
     let retryCount = 0;
     let thinkingEffort = this.loopService.data().thinkingLevel;
 
     try {
       const signal = active.abortController.signal;
       signal.throwIfAborted();
+
+      const keepThinking = this.shouldKeepUnsignedThinking();
+      let cut = this.computeCut(
+        originalHistory,
+        this.consecutiveOverflowCompactions > 1 ? 0 : DEFAULT_MAX_PRESERVED_TAIL_STEPS,
+        keepThinking,
+      );
+      const latestCommittedIndex = findLatestCommittedAssistantIndex(originalHistory);
+      const latestAnchor = cut.latestUsageIndex >= 0 ? originalHistory[cut.latestUsageIndex]! : undefined;
+      const latestStepHasUsage = latestAnchor !== undefined && cut.latestUsageIndex === latestCommittedIndex;
+      tokensBefore = latestStepHasUsage
+        ? assistantUsageTotal(latestAnchor)!
+        : this.historyRequestTokens(originalHistory);
+      const latestAnchorUsage = latestStepHasUsage ? assistantUsageOf(latestAnchor) : undefined;
+      const measuredPrefixTokensFor = (activeCut: CompactionCut): number | undefined => {
+        if (activeCut.preservedStepCount > 0) {
+          if (!latestStepHasUsage) return undefined;
+          return latestAnchorUsage !== undefined && inputTotal(latestAnchorUsage) > 0
+            ? inputTotal(latestAnchorUsage)
+            : undefined;
+        }
+        if (activeCut.anchorIndex < 0) return undefined;
+        return assistantUsageTotal(originalHistory[activeCut.anchorIndex]!);
+      };
 
       await Promise.all([...this.willCompactListeners].map(async (listener) => listener(active)));
 
