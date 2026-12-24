@@ -86,7 +86,7 @@ export interface ISessionThreadsService {
   deliver(message: PendingProjectMessage): Promise<DeliveredAs>;
   /** Puts a waiting message into the receiver's running turn. */
   deliverNow(messageId: string): Promise<void>;
-  /** One line for the coordinator: where the thread works and who shares the main folder. */
+  /** For the coordinator: where the thread works and who shares the main folder. */
   folderSummary(threadId: string): string;
 }
 

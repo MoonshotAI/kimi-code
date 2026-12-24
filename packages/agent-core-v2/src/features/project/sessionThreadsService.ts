@@ -38,8 +38,10 @@ import {
 import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
+import { trackPendingWrite } from '#/session/sessionMetadata/sessionMetadataService';
 
 import { AgentQueues, type QueuedAgentInput } from './agentQueues';
+import { ISessionMainFolderWatch } from './mainFolderWatch';
 import { projectMessageEntry } from './projectMessages';
 import { ISessionProjectService } from './projectSession';
 import { IProjectStoreService } from './projectStore';
@@ -136,7 +138,7 @@ interface ThreadRuntime {
   promptOnly?: boolean;
   explicitTurnId?: number;
   stop?: StopRequest;
-  /** Stopped or done with work left: nothing starts until a new message or a retry. */
+  /** Interrupted, stopped or done with work left: nothing starts until a new message, a retry or "Continue". */
   parked?: boolean;
   /** Go on with the conversation as it is, without a new message. */
   continueTurn?: 'interrupted' | 'retry';
@@ -147,6 +149,9 @@ interface ThreadRuntime {
   startError?: unknown;
   live?: Promise<IAgentScopeHandle>;
   notes: string[];
+  folderNotes?: readonly string[];
+  /** The turn in which the worktree was last confirmed to still belong to this thread. */
+  folderTurnId?: number;
   limitHits: number;
   retryTimer?: ReturnType<typeof setTimeout>;
 }
@@ -177,6 +182,8 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   private closing = false;
   private disposed = false;
   private saveRequested = false;
+  /** False while another process has the session open; its threads.json is not ours to write then. */
+  private ownsSession = false;
   private saving: Promise<void> | undefined;
   private readonly changedThreads = new Set<string>();
   private queueChanged = false;
@@ -197,6 +204,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     @IProjectWorktreeService private readonly worktrees: IProjectWorktreeService,
     @ISessionMetadata private readonly sessionMetadata: ISessionMetadata,
     @ISessionUsageService sessionUsage: ISessionUsageService,
+    @ISessionMainFolderWatch private readonly mainFolderWatch: ISessionMainFolderWatch,
     @ISessionLockService private readonly sessionLocks: ISessionLockService,
     @ref(ISessionMessagingService) private readonly messagingRef: LiveRef<ISessionMessagingService>,
   ) {
@@ -245,10 +253,13 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     }));
     this._register(this.sessionProject.onDidChangeProjectBinding(() => void this.refreshProject()));
     this._register(this.worktrees.onDidChange((event) => {
-      if (event.projectId === this.sessionProject.projectId) this.retryDiskWaits();
+      if (event.projectId !== this.sessionProject.projectId) return;
+      this.retryDiskWaits();
+      void this.noteReleasedWorktrees(event.projectId);
     }));
     this._register({
       dispose: () => {
+        if (this.usageTimer !== undefined) void this.save();
         this.disposed = true;
         clearTimeout(this.usageTimer);
         clearTimeout(this.diskTimer);
@@ -616,6 +627,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
 
   async deliver(message: PendingProjectMessage): Promise<DeliveredAs> {
     await this.whenOpen();
+    if (this.disposed) throw abortError('Session closed');
     const target = message.to;
     const runtime = target === MAIN_AGENT_ID ? undefined : this.runtimeOf(target);
     if (runtime !== undefined) this.requireThread(target);
@@ -658,16 +670,16 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   folderSummary(threadId: string): string {
     const thread = this.threadsById.get(threadId);
     if (thread === undefined) return '';
-    const notes = this.runtimeOf(threadId).notes;
+    const notes = this.runtimeOf(threadId).folderNotes ?? [];
     const suffix = notes.length === 0 ? '' : ` ${notes.join(' ')}`;
     const workspace = thread.workspace;
     if (this.placements.get(threadId)?.lazy !== true && this.placements.has(threadId)) {
-      return 'Works in: decided when the thread starts';
+      return 'not decided yet, chosen when the thread starts';
     }
     if (workspace?.kind === 'worktree') {
       const branch = workspace.branch === undefined ? 'no branch' : workspace.branch;
       const state = workspace.link === 'attached' ? '' : '; folder given back, prepared again when it needs files';
-      return `Works in: ${workspace.path} (worktree on ${branch}, from ${workspace.baseRef} at ${workspace.baseCommit.slice(0, 7)}${state})${suffix}`;
+      return `${workspace.path} (worktree on ${branch}, from ${workspace.baseRef} at ${workspace.baseCommit.slice(0, 7)}${state})${suffix}`;
     }
     const others = [...this.threadsById.values()].filter(
       (other) =>
@@ -677,7 +689,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
         !this.placements.has(other.id),
     );
     const names = others.length === 0 ? 'nobody' : others.map((other) => other.title).join(', ');
-    return `Works in: the main folder, shared with: ${names}${suffix}`;
+    return `the main folder, shared with: ${names}${suffix}`;
   }
 
   private async load(): Promise<void> {
@@ -725,7 +737,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     for (const thread of this.threadsById.values()) {
       const runtime = this.runtimeOf(thread.id);
       const waiting = this.queues.of(thread.id).length > 0;
-      runtime.parked = thread.status === 'stopped' || thread.status === 'done';
+      runtime.parked = ['interrupted', 'stopped', 'done'].includes(thread.status);
       if (thread.status === 'queued' && !waiting) runtime.continueTurn = 'retry';
     }
   }
@@ -768,7 +780,8 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   private async whenOpen(): Promise<void> {
     await this.ready;
     await this.opening;
-    if (this.open || this.closing) return;
+    if (this.open || this.closing || this.disposed) return;
+    this.sessionLocks.hold(this.sessionCtx.sessionId);
     await this.refreshProject();
     this.open = true;
   }
@@ -876,6 +889,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       turnProgress: undefined,
       wrapUp: undefined,
     }));
+    void this.mainFolderWatch.turnStarted(this.requireThread(threadId));
     this.updateGates();
     void this.save();
   }
@@ -892,13 +906,18 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     runtime.promptOnly = undefined;
     runtime.stop = undefined;
 
-    const steered = outcome.type === 'done' && outcome.cause?.reason === 'notify';
+    const steered = outcome.type === 'done' && ['notify', 'steered'].includes(outcome.cause?.reason ?? '');
     if (promptOnly || (steered && stop === undefined)) {
       const waiting = loop !== undefined && (this.hasInboxWork(loop) || loop.loop.state.completionPending);
       if (waiting && runtime.parked !== true) {
         runtime.phase = 'starting';
-        this.openGate(threadId);
-        if (loop.loop.state.held) loop.loop.start();
+        const { epoch } = runtime;
+        // The loop schedules nothing while it still delivers this event.
+        queueMicrotask(() => {
+          if (runtime.epoch !== epoch || this.isClosing(threadId)) return;
+          this.openGate(threadId);
+          if (loop.loop.state.held) loop.loop.start();
+        });
         return;
       }
       if (promptOnly) {
@@ -981,6 +1000,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     turn: ThreadTurnEnd,
     stop: StopRequest | undefined,
   ): Promise<void> {
+    await this.noteReadOnlyViolation(threadId);
     const messaging = this.messagingRef.current;
     const alreadyReported = messaging?.hasSentToCoordinatorInTurn(threadId, turnId) === true;
     messaging?.clearTurnTracking(threadId, turnId);
@@ -993,17 +1013,26 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       stop?.by === 'coordinator' ||
       waitsForUser ||
       goesOnByItself ||
-      (turn.outcome === 'completed' && alreadyReported);
+      (turn.outcome === 'completed' && alreadyReported && thread.readOnlyViolation === undefined);
     if (!skip) await this.report(threadId, turn);
     if (this.threadsById.get(threadId)?.status === 'done' && this.runtimeOf(threadId).phase === 'idle') {
       await this.giveBackFolder(threadId, 'done');
     }
   }
 
+  private async noteReadOnlyViolation(threadId: string): Promise<void> {
+    const thread = this.threadsById.get(threadId);
+    if (thread === undefined) return;
+    const violation = await this.mainFolderWatch.turnEnded(thread);
+    if (violation === undefined && thread.readOnlyViolation === undefined) return;
+    this.update(threadId, (current) => ({ ...current, readOnlyViolation: violation }));
+    void this.save();
+  }
+
   private async report(threadId: string, turn: ThreadTurnEnd): Promise<void> {
     const thread = this.threadsById.get(threadId);
     const messaging = this.messagingRef.current;
-    if (thread === undefined || messaging === undefined || this.closing) return;
+    if (thread === undefined || messaging === undefined || this.closing || this.disposed) return;
     const recap =
       thread.wrapUp?.recap ?? extractLastAssistantSummary(this.agentLifecycle.handleOf(threadId));
     const ended = { ...thread, status: reportedStatus(thread, turn) };
@@ -1120,7 +1149,9 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     clearTimeout(runtime.retryTimer);
     runtime.parked = false;
     if (runtime.phase === 'idle') {
-      runtime.continueTurn = this.queues.of(threadId).length > 0 ? undefined : how;
+      const hasNewInput = this.queues.of(threadId).length > 0;
+      runtime.continueTurn = hasNewInput ? undefined : how;
+      if (hasNewInput && how === 'interrupted') runtime.notes.push(INTERRUPTED_REMINDER);
     }
     this.update(threadId, (current) => ({
       ...current,
@@ -1225,7 +1256,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     runtime.startError = undefined;
     if (!this.placementPending(threadId)) this.markWorking(threadId);
     runtime.started = this.runThread(threadId, epoch).catch((error: unknown) => {
-      if (runtime.epoch !== epoch) return;
+      if (runtime.epoch !== epoch || this.closing || this.disposed) return;
       runtime.phase = 'idle';
       runtime.startError = error;
       runtime.parked = true;
@@ -1353,9 +1384,14 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     return this.serializeFolderWork(threadId, async () => {
       const thread = this.threadsById.get(threadId);
       if (thread === undefined) return undefined;
-      const released = thread.workspace?.kind === 'worktree' && thread.workspace.link !== 'attached';
-      if (!released && !this.placements.has(threadId)) return undefined;
+      const runtime = this.runtimeOf(threadId);
+      const unconfirmed =
+        thread.workspace?.kind === 'worktree' &&
+        (thread.workspace.link !== 'attached' || runtime.folderTurnId !== runtime.turnId);
+      if (!unconfirmed && !this.placements.has(threadId)) return undefined;
+      const turnId = runtime.turnId;
       const reason = await this.takeFolder(threadId, signal);
+      if (reason === undefined) runtime.folderTurnId = turnId;
       await this.save();
       return reason === undefined ? undefined : NO_DISK_MESSAGE;
     });
@@ -1392,6 +1428,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       await this.moveLiveAgent(threadId, placed.workspace);
       this.tellThread(threadId, `Your working folder is now ${placed.workspace.path}. Do not use the folder you worked in before.`);
     }
+    this.runtimeOf(threadId).folderNotes = placed.notes;
     for (const note of placed.notes) this.tellThread(threadId, note);
     return undefined;
   }
@@ -1435,6 +1472,29 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     });
   }
 
+  /** A merge or "Remove" gives a worktree back without this service; its thread then has no folder any more. */
+  private async noteReleasedWorktrees(projectId: string): Promise<void> {
+    const holdsWorktree = (threadId: string): boolean => {
+      const workspace = this.threadsById.get(threadId)?.workspace;
+      return workspace?.kind === 'worktree' && workspace.link === 'attached' && !this.folderWork.has(threadId);
+    };
+    const holders = [...this.threadsById.keys()].filter(holdsWorktree);
+    if (holders.length === 0) return;
+    const records = await this.worktrees.list(projectId).catch(() => undefined);
+    if (records === undefined || this.disposed) return;
+    const { sessionId } = this.sessionCtx;
+    for (const threadId of holders) {
+      const held = records.some((record) => record.threadId === threadId && record.sessionId === sessionId);
+      if (held || !holdsWorktree(threadId)) continue;
+      this.update(threadId, (current) =>
+        current.workspace?.kind === 'worktree'
+          ? { ...current, workspace: { ...current.workspace, link: 'released' } }
+          : current,
+      );
+    }
+    await this.save();
+  }
+
   private async stopBackgroundTasks(threadId: string): Promise<void> {
     if (this.threadsById.get(threadId)?.workspace?.kind !== 'worktree') return;
     const tasks = this.agentLifecycle.handleOf(threadId)?.accessor.get(IAgentTaskService);
@@ -1467,7 +1527,8 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   }
 
   private async startAgent(threadId: string): Promise<IAgentScopeHandle> {
-    await this.whenOpen();
+    await this.ready;
+    await this.opening;
     const record = this.requireThread(threadId);
     if (this.agentLifecycle.handleOf(threadId) === undefined) {
       await this.agentLifecycle.create({
@@ -1804,17 +1865,17 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   private announceProject(area: ProjectChangeArea): void {
     const projectId = this.sessionProject.projectId;
     if (projectId === undefined || this.disposed) return;
-    const store = this.projectStore as IProjectStoreService & {
-      notifyChange?(projectId: string, areas: readonly ProjectChangeArea[]): void;
-    };
-    store.notifyChange?.(projectId, [area]);
+    this.projectStore.notifyChange(projectId, [area]);
   }
 
   private save(): Promise<void> {
     this.saveRequested = true;
-    this.saving ??= this.writePending().finally(() => {
-      this.saving = undefined;
-    });
+    if (this.saving === undefined) {
+      this.saving = this.writePending().finally(() => {
+        this.saving = undefined;
+      });
+      void trackPendingWrite(this.saving);
+    }
     const saving = this.saving;
     saving.catch((error: unknown) => {
       this.log.warn('failed to save session threads.json', {
@@ -1827,6 +1888,11 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
 
   private async writePending(): Promise<void> {
     await this.ready;
+    this.ownsSession ||= !this.disposed && this.sessionLocks.tryHold(this.sessionCtx.sessionId);
+    if (!this.ownsSession) {
+      this.saveRequested = false;
+      return;
+    }
     while (this.saveRequested) {
       await Promise.resolve();
       this.saveRequested = false;
@@ -1835,7 +1901,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   }
 
   private fileContent(): StoredThreadsFile {
-    for (const agentId of [MAIN_AGENT_ID, ...this.threadsById.keys()]) {
+    for (const agentId of this.disposed ? [] : [MAIN_AGENT_ID, ...this.threadsById.keys()]) {
       const inbox = this.readyLoopOf(agentId)?.loop.state.inbox;
       if (inbox === undefined) continue;
       const ids = [...inbox.notify, ...inbox.normal].flatMap((entry) => entry.attributes?.promptId ?? []);

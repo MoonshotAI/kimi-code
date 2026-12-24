@@ -15,6 +15,7 @@ import { modelFixtures, type ModelFixtures } from '@moonshot-ai/testkit/vitest';
 
 import { logSeed, resolveLoggingConfig } from '#/index';
 import type { ServiceIdentifier } from '#/_base/di/instantiation';
+import { Disposable } from '#/_base/di/lifecycle';
 import type { ISessionScopeHandle, Scope } from '#/_base/di/scope';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { bootstrap } from '#/app/composition/bootstrap';
@@ -23,10 +24,11 @@ import { DEFAULT_AGENT_PROFILE_NAME } from '#/app/agentProfileCatalog/agentProfi
 import { ISessionMessagingService } from '#/features/project/sessionMessaging';
 import { ISessionThreadsService } from '#/features/project/sessionThreads';
 import { IProjectStoreService, type CreateProjectInput } from '#/features/project/projectStore';
-import type { ProjectThreadRecord } from '#/features/project/projectTypes';
+import type { KimiProjectMeta, ProjectThreadRecord } from '#/features/project/projectTypes';
 import { IProjectWorktreeService } from '#/features/project/projectWorktrees';
 import type { StoredThreadsFile } from '#/features/project/threadsFile';
 import { IAppendLogStore } from '#/persistence/interface/appendLogStore';
+import { ISessionLockService } from '#/persistence/interface/sessionLock';
 import { getOrRestoreAgent } from '#/session/agentLifecycle/getOrRestoreAgent';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { drainSessionMetadataWrites } from '#/session/sessionMetadata/sessionMetadataService';
@@ -36,6 +38,8 @@ import { stubClientIdentity } from '../../app/bootstrap/stubs';
 export interface ProjectEngineOptions {
   readonly project?: Partial<CreateProjectInput>;
   readonly config?: KimiConfig;
+  /** Project settings the engine reads, whatever the store has. */
+  readonly settings?: Partial<KimiProjectMeta>;
   readonly worktrees?: Partial<IProjectWorktreeService>;
 }
 
@@ -143,15 +147,17 @@ export class ProjectEngine {
 
   async shutDown(): Promise<void> {
     const appendLogs = this.get(IAppendLogStore);
+    const locks = this.get(ISessionLockService);
     this.app.dispose();
     await this.app.instantiation.disposeAsync();
     await appendLogs.drainRetirements();
     await drainSessionMetadataWrites();
+    // A quitting process leaves no lock behind; this one lives on, so drop what was taken during shutdown.
+    if (locks instanceof Disposable) locks.dispose();
   }
 
   /** Quits and opens the app again, optionally with a changed threads.json. */
-  async restart(change?: (file: StoredThreadsFile) => void): Promise<void> {
-    const file = this.threadsFile;
+  async restart(change?: (file: StoredThreadsFile) => void, file = this.threadsFile): Promise<void> {
     await this.shutDown();
     if (change !== undefined) {
       const content = JSON.parse(await readFile(file, 'utf8')) as StoredThreadsFile;
@@ -169,13 +175,19 @@ export class ProjectEngine {
 
   private boot(): void {
     const { worktrees } = this.options;
-    const fake = { onDidChange: () => ({ dispose() {} }), recover: async () => {}, release: async () => undefined, ...worktrees };
+    const fake = { onDidChange: () => ({ dispose() {} }), recover: async () => {}, list: async () => [], release: async () => undefined, ...worktrees };
     const homeDir = this.home.dataDir;
     const env = testEnv({ set: { HOME: this.home.home } });
     this.app = bootstrap({ homeDir, env, clientIdentity: stubClientIdentity }, [
       ...logSeed(resolveLoggingConfig({ homeDir, env })),
       ...(worktrees === undefined ? [] : [[IProjectWorktreeService as ServiceIdentifier<unknown>, fake] as const]),
     ]).app;
+    const store = this.get(IProjectStoreService);
+    const get = store.get.bind(store);
+    store.get = async (projectId) => {
+      const meta = await get(projectId);
+      return meta === undefined ? undefined : { ...meta, ...this.options.settings };
+    };
   }
 }
 

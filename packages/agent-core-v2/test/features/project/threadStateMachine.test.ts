@@ -275,8 +275,7 @@ describe('usage limits', () => {
   });
 
   test('with the setting on, the thread goes on when the limit resets, also after a restart', async ({ open, model }) => {
-    const engine = await open(oneAttempt);
-    await engine.get(IProjectStoreService).update(engine.projectId, { continueAfterLimitReset: true });
+    const engine = await open({ ...oneAttempt, settings: { continueAfterLimitReset: true } });
     engine.lane('Alpha').script(httpError(429, quota), say('Finished.'));
     model.lane('main').unscripted({ reply: say('Noted.') });
     const { id } = await engine.create('Alpha');
@@ -372,6 +371,42 @@ describe('folders', () => {
     await until('it changed it', () => engine.lane('Alpha').requests().length === 3 && engine.thread(id).status === 'idle');
     expect(acquire.mock.calls.map(([input]) => input.readOnly)).toEqual([true, false]);
     expect(engine.thread(id).workspace).toMatchObject({ kind: 'worktree' });
+    await allSettled(engine);
+  });
+
+  test('a worktree given back by a merge is taken again before the next file tool, never used as it is', async ({ open, model }) => {
+    let changed: ((event: { projectId: string }) => void) | undefined;
+    const acquire = vi.fn<IProjectWorktreeService['acquire']>(async ({ reopenOf }) => ({
+      kind: 'ready',
+      workspace: worktree('attached', reopenOf === undefined ? '/tmp' : '/private/tmp'),
+      notes: [],
+    }));
+    const engine = await open({
+      worktrees: {
+        acquire,
+        onDidChange: (listener: (event: { projectId: string }) => void) => {
+          changed = listener;
+          return { dispose() {} };
+        },
+      },
+    });
+    model.lane('main').unscripted({ reply: say('Noted.') });
+    engine.lane('Alpha').script(
+      say('Committed.'),
+      call('Bash', { command: 'true' }),
+      call('Bash', { command: 'true' }),
+      say('Looked.'),
+    );
+    const { id } = await engine.create('Alpha', { worktree: true });
+    await engine.untilStatus(id, 'idle');
+    changed!({ projectId: engine.projectId });
+    await until('the record says so', () => (engine.thread(id).workspace as { link?: string }).link === 'released');
+    await engine.threads.stop(id);
+    await engine.prompt(id, 'look');
+    await until('it looked', () => engine.lane('Alpha').requests().length === 4 && engine.thread(id).status === 'idle');
+    expect(acquire).toHaveBeenCalledTimes(2);
+    expect(engine.thread(id).workspace).toMatchObject({ link: 'attached', path: '/private/tmp' });
+    expect(engine.lane('Alpha').requests()[2]?.rawBody).toContain('Your working folder is now /private/tmp');
     await allSettled(engine);
   });
 
