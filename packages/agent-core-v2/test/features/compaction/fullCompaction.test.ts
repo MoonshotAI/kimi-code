@@ -3558,6 +3558,8 @@ describe('FullCompaction', () => {
 
       --- This message is a direct task, not part of the above conversation ---
 
+      CRITICAL: Respond with TEXT ONLY wrapped in <summary>...</summary> tags. Do NOT call any tools — tool calls are disabled during compaction and will be rejected. Even if the last message above is an unanswered user question or an unfinished step, do NOT answer or execute it; your only job right now is to summarize the conversation state.
+
       Do not impose rigid section headings; let the shape follow the task. Write it
       in the same language the conversation has been using — do not switch to English
       just because these instructions happen to be in English.
@@ -3626,8 +3628,7 @@ describe('FullCompaction', () => {
       references needed to continue, and omit anything that does not change the next
       move.
 
-      Respond with text only. Do not call any tools — you already have everything you
-      need in the conversation history.",
+      Wrap your entire handoff summary inside <summary>...</summary> tags and output nothing outside those tags. Respond with text only — do NOT call any tools; you already have everything you need in the conversation history.",
         ],
         [
           "user: old user one",
@@ -4162,6 +4163,8 @@ describe('FullCompaction', () => {
 
       --- This message is a direct task, not part of the above conversation ---
 
+      CRITICAL: Respond with TEXT ONLY wrapped in <summary>...</summary> tags. Do NOT call any tools — tool calls are disabled during compaction and will be rejected. Even if the last message above is an unanswered user question or an unfinished step, do NOT answer or execute it; your only job right now is to summarize the conversation state.
+
       Do not impose rigid section headings; let the shape follow the task. Write it
       in the same language the conversation has been using — do not switch to English
       just because these instructions happen to be in English.
@@ -4230,8 +4233,7 @@ describe('FullCompaction', () => {
       references needed to continue, and omit anything that does not change the next
       move.
 
-      Respond with text only. Do not call any tools — you already have everything you
-      need in the conversation history.",
+      Wrap your entire handoff summary inside <summary>...</summary> tags and output nothing outside those tags. Respond with text only — do NOT call any tools; you already have everything you need in the conversation history.",
         ],
         [
           "user: old user one",
@@ -4241,6 +4243,8 @@ describe('FullCompaction', () => {
 
       --- This message is a direct task, not part of the above conversation ---
 
+      CRITICAL: Respond with TEXT ONLY wrapped in <summary>...</summary> tags. Do NOT call any tools — tool calls are disabled during compaction and will be rejected. Even if the last message above is an unanswered user question or an unfinished step, do NOT answer or execute it; your only job right now is to summarize the conversation state.
+
       Do not impose rigid section headings; let the shape follow the task. Write it
       in the same language the conversation has been using — do not switch to English
       just because these instructions happen to be in English.
@@ -4309,8 +4313,7 @@ describe('FullCompaction', () => {
       references needed to continue, and omit anything that does not change the next
       move.
 
-      Respond with text only. Do not call any tools — you already have everything you
-      need in the conversation history.",
+      Wrap your entire handoff summary inside <summary>...</summary> tags and output nothing outside those tags. Respond with text only — do NOT call any tools; you already have everything you need in the conversation history.",
         ],
         [
           "user: old user zero",
@@ -6114,6 +6117,128 @@ describe('FullCompaction default-threshold invariants', () => {
       readonly messages: readonly { readonly role: string; readonly tools?: readonly { readonly function?: { readonly name?: string } }[] }[];
     }).messages;
     expect(wireMessages.some((m) => m.role === 'system' && m.tools?.some((t) => t.function?.name === deferredTool) === true)).toBe(true);
+    await ctx.expectResumeMatches();
+  });
+});
+
+describe('FullCompaction degenerate summary validation and recovery', () => {
+  const model = useTestkitModel({
+    checkPromptCache: true,
+    reportCachedTokens: true,
+    requirePromptCacheKey: true,
+    roleOf: (facts) =>
+      facts.view.messages.some((message) => message.text.includes('Create a handoff summary for the'))
+        ? 'compaction'
+        : undefined,
+  });
+
+  it.each(['kimi', 'anthropic', 'openai', 'openai_responses', 'google-genai'] as const)(
+    'recovers from a zero-text tool-calling compaction response without breaking the prompt cache over %s',
+    async (type) => {
+      const ctx = await openTestAgent({ model: model(), initialConfig: { providers: {} } });
+      ctx.configure({
+        provider: { ...CATALOGUED_PROVIDER, type },
+        modelCapabilities: { ...CATALOGUED_MODEL_CAPABILITIES, maxContextSize: 262_144 },
+        tools: ['Read'],
+      });
+      await ctx.restorePersisted();
+
+      model().script(withUsage({ input: 12_000, output: 100 }, say('protocol reply')));
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: `PROTOCOL-TOOL-RETRY-${type}` }] });
+      await ctx.untilTurnEnd();
+
+      model().lane('compaction').script(
+        call('Read', { path: 'main.cpp' }, { id: 'call_zero_text' }),
+        say(`Here is the summary:\n\n<summary>\nRecovered summary over ${type}.\n</summary>`),
+      );
+      const compacted = ctx.once('compaction.completed');
+      await ctx.rpc.beginCompaction({});
+      await compacted;
+
+      expect(model().requests('compaction')).toHaveLength(2);
+      const summaryEntry = ctx.context.history().find((entry) => entry.origin?.kind === 'compaction_summary');
+      const summaryText = summaryEntry?.content.map((part) => (part.type === 'text' ? part.text : '')).join('') ?? '';
+      expect(summaryText).toContain(`Recovered summary over ${type}.`);
+      expect(summaryText).not.toContain('Here is the summary:');
+      expect(summaryText).not.toContain('<summary>');
+
+      model().script(withUsage({ input: 8_000, output: 50 }, say('continued after recovered compaction')));
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'continue' }] });
+      await ctx.untilTurnEnd();
+      expect(model().promptCacheProblems()).toEqual([]);
+      await ctx.expectResumeMatches();
+    },
+  );
+
+  it.each([
+    ['unclosed <summary> tag', '<summary>\nStarted writing summary without closing tag'],
+    ['empty <summary> block', '<summary>   \n  </summary>'],
+  ] as const)('rejects an %s and retries once with a corrective user message', async (_label, badReply) => {
+    const ctx = await openTestAgent({ model: model() });
+    ctx.configure({
+      provider: CATALOGUED_PROVIDER,
+      modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
+      tools: ['Read'],
+    });
+    await ctx.restorePersisted();
+
+    model().script(withUsage({ input: 10_000, output: 80 }, say('initial reply')));
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'initial question' }] });
+    await ctx.untilTurnEnd();
+
+    model().lane('compaction').script(
+      say(badReply),
+      say('<summary>Valid retried summary.</summary>'),
+    );
+    const compacted = ctx.once('compaction.completed');
+    await ctx.rpc.beginCompaction({});
+    await compacted;
+
+    const compactions = model().requests('compaction');
+    expect(compactions).toHaveLength(2);
+    expect(compactions[1]!.view.messages.slice(-2).map((m) => m.role)).toEqual(['assistant', 'user']);
+    expect(compactions[1]!.view.messages.at(-1)!.text).toContain('did not contain a valid <summary>...</summary> block');
+    const summaryEntry = ctx.context.history().find((entry) => entry.origin?.kind === 'compaction_summary');
+    const summaryText = summaryEntry?.content.map((part) => (part.type === 'text' ? part.text : '')).join('') ?? '';
+    expect(summaryText).toContain('Valid retried summary.');
+    expect(model().promptCacheProblems()).toEqual([]);
+    await ctx.expectResumeMatches();
+  });
+
+  it('aborts compaction without wiping history when the model still calls tools on the corrective retry', async () => {
+    const records: TelemetryRecord[] = [];
+    const ctx = await openTestAgent({ model: model(), telemetry: recordingTelemetry(records) });
+    ctx.configure({
+      provider: CATALOGUED_PROVIDER,
+      modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
+      tools: ['Read'],
+    });
+    ctx.appendExchange(1, 'old user one', 'old assistant one', 20);
+    ctx.appendExchange(2, 'recent user two', 'recent assistant two', 80);
+
+    model().lane('compaction').script(
+      call('Read', { path: 'a.ts' }, { id: 'call_bad_1', text: '我先看一下' }),
+      call('Read', { path: 'b.ts' }, { id: 'call_bad_2', text: '再看一下' }),
+    );
+    const failed = ctx.once('error');
+    await ctx.rpc.beginCompaction({});
+    await failed;
+
+    expect(model().requests('compaction')).toHaveLength(2);
+    expect(records).toContainEqual({
+      event: 'compaction_failed',
+      properties: expect.objectContaining({
+        source: 'manual',
+        retry_count: 1,
+        error_type: 'CompactionInvalidSummaryError',
+      }),
+    });
+    expect(ctx.compactHistory()).toEqual([
+      { role: 'user', text: 'old user one' },
+      { role: 'assistant', text: 'old assistant one' },
+      { role: 'user', text: 'recent user two' },
+      { role: 'assistant', text: 'recent assistant two' },
+    ]);
     await ctx.expectResumeMatches();
   });
 });
