@@ -167,19 +167,22 @@ class FrameCache<T> {
  *
  * The component tree the TUI itself holds - the layout root, or its children inside a scrolling viewport - is
  * projected onto elements of the document, which lay it out into the frame TuiAltScreen lays out for the same tree.
- * Everything else works as in TuiAltScreen, on that frame, except text selection and search. Selection selects the
- * text of the elements, as a browser selects the text of a page, and of a dialog. Search finds matches in the text of
- * the elements in the primary scroll view and highlights them where the elements show that text, and its box is an
- * element of the top layer, above all else there. Each frame paints the rows of the components, then the document's
- * own elements over them and the search highlights on their text, then the scroll bars and selection, then the
- * jump-to-end label and overlays, then the document's top layer, with the selection in a dialog right over the
- * dialog, and the flash messages over all of them. Pointer events go to the element under the pointer: in the top
- * layer first; then the root under an overlay, the scrolling element under the jump-to-end label, and a scroll view's
- * element under its scroll bar, where TuiAltScreen gives the event to them; then the rest of the document. Those over
- * the rest then go on as in TuiAltScreen, unless a listener cancelled them: a press selects text and goes to the
- * components, a click opens a link, and the wheel scrolls up and down. In the top layer or not, a press on the scroll
- * bar of a view of the document drags the bar instead, unless a listener cancelled its pointerdown, and over a view
- * that scrolls sideways, the sideways wheel and the wheel with Shift held scroll it sideways.
+ * Everything else works as in TuiAltScreen, on that frame, except text selection, search and jumping between prompts.
+ * Selection selects the text of the elements, as a browser selects the text of a page, and of a dialog. Search finds
+ * matches in the text of the elements in the primary scroll view and highlights them where the elements show that text,
+ * and its box is an element of the top layer, above all else there. Each frame paints the rows of the components, then
+ * the document's own elements over them and the search highlights on their text, then the scroll bars and selection,
+ * then the jump-to-end label and overlays, then the document's top layer, with the selection in a dialog right over the
+ * dialog, and the flash messages over all of them. Pointer events go to the element under the pointer: in the top layer
+ * first; then the root under an overlay, the scrolling element under the jump-to-end label, and a scroll view's element
+ * under its scroll bar, where TuiAltScreen gives the event to them; then the rest of the document. Those over the rest
+ * then go on as in TuiAltScreen, unless a listener cancelled them: a press selects text and goes to the components, a
+ * click opens a link, and the wheel scrolls up and down. In the top layer or not, a press on the scroll bar of a view
+ * of the document drags the bar instead, unless a listener cancelled its pointerdown, and over a view that scrolls
+ * sideways, the sideways wheel and the wheel with Shift held scroll it sideways. The keys that jump between prompts in
+ * TuiAltScreen go on to the document instead, and while neither an element nor an overlay other than the search box
+ * has the focus, a key goes to the root first, as a browser sends it to the body, and on to the focused component
+ * unless a listener cancelled it.
  */
 export class TuiDomScreen extends AltScreenTuiBase {
 	readonly document: TuiDocument;
@@ -348,6 +351,10 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		return true;
 	}
 
+	protected override jumpsBetweenPrompts(): boolean {
+		return false;
+	}
+
 	protected override shouldDeferViewportInput(): boolean {
 		if (super.shouldDeferViewportInput()) return true;
 		const active = this.document.activeElement;
@@ -391,13 +398,18 @@ export class TuiDomScreen extends AltScreenTuiBase {
 			this.dispatchKeyboardTokens(raw);
 			return true;
 		}
+		const legacyOverlayFocused = this.isOverlayFocused() && !this.searchHasFocus();
+		const key = loneKeyPress(raw);
+		if (key !== undefined && !legacyOverlayFocused && !dispatchEvent(this.document.root, keydownEvent(key), true)) {
+			this.requestImmediateRender();
+			return true;
+		}
 
 		// Escape closes a popover with closeOnEscape also while a component that is not made of elements has the focus.
 		if (matchesKey(raw, "escape") && !isKeyRelease(raw)) {
 			const focused = this.getFocusedComponent();
 			const legacyAutocompleteOpen =
 				(focused as { isShowingAutocomplete?: () => boolean } | null)?.isShowingAutocomplete?.() === true;
-			const legacyOverlayFocused = this.isOverlayFocused() && !this.searchHasFocus();
 			if (
 				!legacyAutocompleteOpen &&
 				!legacyOverlayFocused &&
@@ -447,16 +459,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 				continue;
 			}
 			handledAny = true;
-			const info = describeKeyEvent(token);
-			const event = new TuiKeyboardEvent("keydown", {
-				key: info.key,
-				sequence: token,
-				repeat: info.repeat,
-				shiftKey: info.shiftKey,
-				altKey: info.altKey,
-				ctrlKey: info.ctrlKey,
-				metaKey: info.metaKey,
-			});
+			const event = keydownEvent(token);
 			if (!dispatchEvent(target, event, true)) continue;
 			if (matchesKey(token, "escape")) this.runDefaultEscapeAction();
 			else this.focusedTextControl()?.[handleKeySymbol](event);
@@ -908,6 +911,24 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		);
 		return this.extractCursorPosition(this.composeScreen(frame, rows), frame.height);
 	}
+}
+
+function loneKeyPress(raw: string): string | undefined {
+	const [key, ...rest] = splitInputSequences(raw);
+	return key === undefined || rest.length > 0 || isKeyRelease(key) ? undefined : key;
+}
+
+function keydownEvent(key: string): TuiKeyboardEvent {
+	const info = describeKeyEvent(key);
+	return new TuiKeyboardEvent("keydown", {
+		key: info.key,
+		sequence: key,
+		repeat: info.repeat,
+		shiftKey: info.shiftKey,
+		altKey: info.altKey,
+		ctrlKey: info.ctrlKey,
+		metaKey: info.metaKey,
+	});
 }
 
 function parseWithPaddingCell(line: string): ParsedLine {

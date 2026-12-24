@@ -22,8 +22,6 @@ const KEYS = {
 	pageDown: "\x1b[6~",
 	top: "\x1b[1;5H",
 	bottom: "\x1b[1;5F",
-	previousPrompt: "\x1b[1;6A",
-	nextPrompt: "\x1b[1;6B",
 	search: "\x06",
 	up: "\x1b[A",
 	down: "\x1b[B",
@@ -262,7 +260,7 @@ describe("TuiDomScreen interaction", () => {
 	before(() => setCapabilities({ images: null, trueColor: true, hyperlinks: true }));
 	after(() => resetCapabilitiesCache());
 
-	it("scrolls with page keys, the wheel and prompt jumps as TuiAltScreen does", async () => {
+	it("scrolls with page keys and the wheel as TuiAltScreen does", async () => {
 		const pair = new Pair();
 		try {
 			await pair.step("first frame", () => {});
@@ -285,10 +283,6 @@ describe("TuiDomScreen interaction", () => {
 			await pair.input("wheel up over the log past its top", ...Array.from({ length: 4 }, () => wheel("up", 5, 12)));
 			await pair.step("one line per wheel event", (side) => side.tui.setWheelScrollLines(1));
 			await pair.input("wheel up by one line", wheel("up", 5, 5));
-
-			await pair.input("previous prompt", KEYS.previousPrompt);
-			await pair.input("previous prompt again", KEYS.previousPrompt);
-			await pair.input("next prompt", KEYS.nextPrompt);
 		} finally {
 			pair.stop();
 		}
