@@ -62,7 +62,7 @@ async function settle(): Promise<void> {
 
 const session = (id: string, projectId?: string): AppSession => ({ id, title: id, projectId, cwd: '/tmp/atlas', updatedAt: '2026-12-24T00:00:00.000Z' }) as AppSession;
 
-function dock(request: Partial<AppApprovalRequest>) {
+function dock(request: Partial<AppApprovalRequest>, beside?: string) {
   projectsStore().setSessionThreads(sessionId, fixture.threads);
   approvalsStore().approvalsBySession = {
     [sessionId]: [{
@@ -76,7 +76,7 @@ function dock(request: Partial<AppApprovalRequest>) {
   app = createApp({ render: () => h(ProjectDock) });
   app.use(createKimiI18n({ locale: 'en' }));
   app.provide(ProjectShellKey, {
-    projectId: ref('atlas'), sessionId: ref(sessionId), threads, besideThreadId: ref(undefined), openThread: vi.fn(), showChanges: vi.fn(),
+    projectId: ref('atlas'), sessionId: ref(sessionId), threads, besideThreadId: ref(beside), openThread: vi.fn(), showChanges: vi.fn(),
   } as unknown as ProjectShell);
   app.mount(host);
 }
@@ -112,6 +112,20 @@ describe('review: requests shown above the project chat', () => {
     dock({ agentId: 'agent-helper-of-tests' });
     await settle();
     expect(host!.querySelector('.qs')).not.toBeNull();
+  });
+});
+
+describe('a request by the helper of a thread, which carries the id of the thread', () => {
+  it('names the thread', async () => {
+    dock({ agentId: 'agent-helper-of-tests', threadId: 'tests' });
+    await settle();
+    expect(host!.querySelector('.qs')?.textContent).toContain('Fix checkout tests');
+  });
+
+  it('is not repeated above the chat while the thread is open beside it', async () => {
+    dock({ agentId: 'agent-helper-of-tests', threadId: 'tests' }, 'tests');
+    await settle();
+    expect(host!.querySelector('.qs')).toBeNull();
   });
 });
 

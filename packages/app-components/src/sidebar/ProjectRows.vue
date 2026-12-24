@@ -13,6 +13,7 @@ export interface SidebarProject {
   icon?: string;
   color?: AppProjectColor;
   waiting: number;
+  interrupted?: number;
   archived: boolean;
   coordinatorSessionId?: string;
 }
@@ -78,6 +79,16 @@ function onRowKeydown(event: KeyboardEvent, id: string): void {
     event.preventDefault();
     startRename(id);
   }
+}
+
+const attention = (project: SidebarProject): number => project.waiting + (project.interrupted ?? 0);
+
+function attentionText(project: SidebarProject): string {
+  const interrupted = project.interrupted ?? 0;
+  return [
+    project.waiting > 0 ? t('projects.sidebar.waiting', project.waiting) : '',
+    interrupted > 0 ? t('projects.sidebar.interrupted', interrupted) : '',
+  ].filter(Boolean).join('\n');
 }
 
 function openRow(id: string): void {
@@ -148,14 +159,14 @@ defineExpose({ startRename });
           @blur="finishRename(true)"
         >
         <span v-else class="project-name" @dblclick.stop="startRename(project.id)">{{ project.name }}</span>
-        <Tooltip v-if="project.waiting > 0" :text="t('projects.sidebar.waiting', project.waiting)">
-          <span class="project-waiting" :aria-label="t('projects.sidebar.waiting', project.waiting)">
+        <Tooltip v-if="attention(project) > 0" :text="attentionText(project)">
+          <span class="project-waiting" :aria-label="attentionText(project)">
             <svg viewBox="0 0 14 14" aria-hidden="true">
               <circle cx="7" cy="7" r="7" fill="currentColor" />
               <path class="q" d="M5.2 5.5A1.85 1.85 0 1 1 7.7 7.2C7.2 7.4 7 7.65 7 8.15" fill="none" stroke-width="1.3" stroke-linecap="round" />
               <circle class="qd" cx="7" cy="10.35" r=".85" />
             </svg>
-            {{ project.waiting }}
+            {{ attention(project) }}
           </span>
         </Tooltip>
         <span v-if="localRenamingId !== project.id" class="project-acts">

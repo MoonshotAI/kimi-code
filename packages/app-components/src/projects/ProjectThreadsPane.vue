@@ -10,6 +10,7 @@ import ProjectThreadHost from './ProjectThreadHost.vue';
 import ThreadList from './ThreadList.vue';
 import { useLossChecks } from './settings/useLossChecks';
 import type { ThreadMenuAction } from './ThreadMenu.vue';
+import { provideLimitContinues } from './limitContinues';
 import { useThreadActions } from './useThreadActions';
 
 const props = defineProps<{ sessionId: string; projectId: string }>();
@@ -26,6 +27,7 @@ const pane = useProjectPane(computed(() => props.sessionId));
 const actions = useThreadActions(() => props.sessionId);
 const client = useKimiWebClient();
 const creating = ref(false);
+provideLimitContinues(() => props.sessionId);
 
 const threads = computed(() => store.threadsFor(props.sessionId));
 const loaded = computed(() => store.threadsBySession[props.sessionId] !== undefined);
