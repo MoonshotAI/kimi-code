@@ -19,6 +19,7 @@ import WebSocketClient, { WebSocketServer, type WebSocket as NodeWebSocket } fro
 
 import { HOST_API_LEVEL, HOST_PROTOCOL_VERSION } from '../src/services/hosts/hostProtocol';
 import { matchHostProxyPath, proxyHostWebSocket, registerHostProxyRoutes, upstreamHeaders } from '../src/services/hosts/hostProxy';
+import { sshMultiplexArgs } from '../src/services/hosts/sshOptions';
 import { HostBridgeManager } from '../src/services/hosts/hostBridgeManager';
 import { hostWireSchema } from '../src/services/hosts/hostsConfig';
 import { HostRequestError, type HostHttpRequest, type HostHttpResponse, type HostSession } from '../src/services/hosts/hostSession';
@@ -301,6 +302,24 @@ if (!process.argv.some((arg) => arg.includes('--probe'))) process.stdin.resume()
       expect(winArgs.some((arg) => arg.includes('ControlMaster') || arg.includes('ControlPath'))).toBe(false);
     }),
   );
+
+  it('keeps multiplex ControlPath short enough for OpenSSH socket limits under long TMPDIR', () => {
+    vi.stubEnv('TMPDIR', '/var/folders/ym/5rgmxr0d60lgw4409pzqs39m0000gn/T/');
+    try {
+      for (const platform of ['darwin', 'linux'] as const) {
+        const args = sshMultiplexArgs({ platform });
+        const controlPath = args.find((arg) => arg.startsWith('ControlPath='))?.slice('ControlPath='.length);
+        expect(controlPath).toBeDefined();
+        const expandedBytes = Buffer.byteLength(controlPath!.replace('%C', '0'.repeat(40)), 'utf8');
+        const sunPathBytes = platform === 'darwin' ? 104 : 108;
+        expect(expandedBytes + 17).toBeLessThan(sunPathBytes);
+      }
+      const shortTmpArgs = sshMultiplexArgs({ platform: 'darwin', directory: '/tmp' });
+      expect(shortTmpArgs).toContain('ControlPath=/tmp/cm-%C');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 
   it.each([
     ['ssh: Could not resolve hostname dev: Name or service not known', 255, 'host_not_found'],
