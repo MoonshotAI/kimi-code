@@ -128,21 +128,9 @@ function hideLeavingNumber(el: Element): void {
 
 .mp-head {
   display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
   max-width: 100%;
   min-height: var(--mp-gutter);
-  padding: 0;
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--color-text-muted);
-  font-family: var(--font-ui);
-  font-size: var(--text-base);
   line-height: var(--mp-gutter);
-  text-align: left;
-  cursor: pointer;
-  user-select: none;
   transition: color var(--duration-base) var(--ease-out);
 }
 .mp-head:hover {
@@ -333,3 +321,4 @@ function hideLeavingNumber(el: Element): void {
   }
 }
 </style>
+<style scoped src="./fold-head.css"></style>
