@@ -3,10 +3,6 @@ import { Readable, Writable } from 'node:stream';
 import { ndJsonStream, type AgentConnection, type Stream } from '@agentclientprotocol/sdk';
 import {
   bootstrap,
-  drainLogCloses,
-  drainQueryStoreDisposals,
-  drainSessionIndexMirror,
-  drainSessionMetadataWrites,
   getLiveSessionById,
   IAgentEnvironmentOverlay,
   IAgentLifecycleService,
@@ -19,7 +15,6 @@ import {
   IConfigService,
   IEventBus,
   IFlagService,
-  ISessionIndexMirror,
   SyncDescriptor,
   logSeed,
   MAIN_AGENT_ID,
@@ -29,6 +24,7 @@ import {
   resolveConfigPath,
   resolveKimiHome,
   resolveLoggingConfig,
+  shutdownApp,
   type ClientKind,
   type ModelCatalogConfig,
   type Scope,
@@ -162,15 +158,7 @@ export async function runAcpServerWithStream(
       try {
         await appendLogStore.flush();
       } catch {}
-      await drainSessionMetadataWrites();
-      await core.accessor.get(ISessionIndexMirror).drain();
-      core.dispose();
-      await core.instantiation.disposeAsync();
-      await appendLogStore.drainRetirements();
-      await drainSessionIndexMirror();
-      await drainQueryStoreDisposals();
-      await drainSessionMetadataWrites();
-      await drainLogCloses();
+      await shutdownApp(core);
     })();
     return closePromise;
   };

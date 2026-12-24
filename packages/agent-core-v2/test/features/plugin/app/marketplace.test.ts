@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { join } from 'node:path';
+
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   OAuthUnauthorizedError,
@@ -19,6 +21,23 @@ const location = resolveMarketplaceLocation('https://plugins.example.test/catalo
 function parseEntries(...plugins: readonly unknown[]) {
   return parsePluginMarketplace(JSON.stringify({ plugins }), location).plugins;
 }
+
+describe('a Windows home path in a plugin catalog', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('points to the home directory, for the catalog itself and for its plugins', () => {
+    const home = 'C:\\Users\\me';
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
+
+    expect(resolveMarketplaceLocation('~\\catalog.json', '/work')).toMatchObject({ resolved: join(home, 'catalog.json') });
+    expect(parseEntries({ id: 'board', source: '~\\plugins\\board.zip' })).toMatchObject([
+      { source: join(home, 'plugins\\board.zip') },
+    ]);
+  });
+});
 
 describe('a plugin catalog maintained by hand', () => {
   it.each([
