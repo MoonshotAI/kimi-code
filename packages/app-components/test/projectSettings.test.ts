@@ -326,6 +326,60 @@ describe('memory', () => {
     expect(document.querySelector('[data-note="ci-quirks.md"]')).toBeNull();
   });
 
+  it('does not show one note’s change or failure on another note that was opened meanwhile', async () => {
+    let refuse!: () => void;
+    spy('putProjectMemory', () => new Promise((_resolve, reject) => { refuse = () => reject(new Error('disk full')); }));
+    start();
+    await open({ tab: 'memory' });
+    field('[data-note="ci-quirks.md"]').click();
+    await settle(12);
+    type(field('textarea'), 'Mine');
+    await settle();
+    screen.getByRole('button', { name: msg('projectSettings.save') }).click();
+    await settle(12);
+    field('.back').click();
+    await settle();
+    field('[data-note="deploy-notes.md"]').click();
+    await settle(12);
+    const other = field<HTMLTextAreaElement>('textarea').value;
+    type(field('textarea'), 'Other edit');
+    await settle();
+    expect((screen.getByRole('button', { name: msg('projectSettings.save') }) as HTMLButtonElement).disabled).toBe(false);
+    refuse();
+    await settle(12);
+    expect(document.body.textContent).not.toContain('disk full');
+    expect(other).toContain('Deploy the workers');
+    field('.back').click();
+    await settle();
+    expect(textOf(field('[data-note="ci-quirks.md"]'))).toContain(msg('projectSettings.notSaved'));
+  });
+
+  it('stays where the user went when a new note finishes saving, and keeps what they typed since', async () => {
+    const write = fake.api.putProjectMemory!;
+    let release!: () => void;
+    spy('putProjectMemory', async (...args: Parameters<typeof write>) => {
+      await new Promise<void>((resolve) => { release = resolve; });
+      return write(...args);
+    });
+    start();
+    await open({ tab: 'memory' });
+    field('[data-action="add"]').click();
+    await settle();
+    type(field('.field input'), 'steps');
+    type(field('textarea'), 'One');
+    await settle();
+    screen.getByRole('button', { name: msg('projectSettings.save') }).click();
+    await settle();
+    field('.back').click();
+    await settle();
+    field('[data-note="ci-quirks.md"]').click();
+    await settle(12);
+    release();
+    await settle(12);
+    expect(screen.getByRole('heading', { name: 'ci-quirks.md' })).toBeDefined();
+    expect(atlas().memoryContent['steps.md']).toBe('One');
+  });
+
   it('gives a new note a free file name', async () => {
     const save = spy('putProjectMemory');
     start();

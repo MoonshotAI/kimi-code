@@ -63,10 +63,14 @@ watch(
 );
 
 const note = useDraftText({
-  key: () => noteKey(open.value ?? ''),
+  target: () => open.value ?? '',
+  key: noteKey,
   current: () => (open.value === null ? '' : contents.value[open.value]?.text ?? ''),
-  refresh: () => read(open.value!),
-  save: (text) => store.writeMemory(projectId, open.value!, text),
+  refresh: read,
+  save: async (file, text) => {
+    const entry = await store.writeMemory(projectId, file, text);
+    contents.value = { ...contents.value, [file]: { text, updatedAt: entry.updatedAt } };
+  },
 });
 
 const newText = computed(() => draftOf(newKey)?.text ?? '');
@@ -116,7 +120,7 @@ async function focus(selector: string): Promise<void> {
 
 function openNote(file: string): void {
   open.value = file;
-  void read(file).catch((failure: unknown) => { error.value = failure; });
+  void read(file).catch((failure: unknown) => { if (open.value === file) error.value = failure; });
   void focus('textarea');
 }
 
@@ -154,10 +158,14 @@ async function create(): Promise<void> {
   try {
     await store.writeMemory(projectId, name, text);
     contents.value = { ...contents.value, [name]: { text, updatedAt: '' } };
-    clearDraft(newKey);
-    newName.value = '';
-    creating.value = false;
-    open.value = name;
+    if (newText.value === text) {
+      clearDraft(newKey);
+      newName.value = '';
+    }
+    if (creating.value) {
+      creating.value = false;
+      open.value = name;
+    }
   } catch (failure) {
     createFailure.value = failure;
   } finally {
@@ -173,7 +181,7 @@ async function remove(): Promise<void> {
     await store.deleteMemory(projectId, file);
     clearDraft(noteKey(file));
     deleting.value = false;
-    leave();
+    if (open.value === file) leave();
   } catch (failure) {
     deleting.value = false;
     error.value = failure;
@@ -196,7 +204,7 @@ async function send(): Promise<void> {
   askedAt.value = Object.fromEntries(entries.value.map((entry) => [entry.file, entry.updatedAt]));
   try {
     await askCoordinator(t('projectSettings.memory.askPrompt', { text }));
-    ask.value = '';
+    if (ask.value.trim() === text) ask.value = '';
   } catch (failure) {
     asking.value = false;
     askStatus.value = t('projectSettings.memory.askFailed', {
