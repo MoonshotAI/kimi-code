@@ -1,3 +1,7 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -18,7 +22,8 @@ import {
   type ModelSwitchConfirmConfig,
   type ModelSwitchRule,
 } from '#/utils/model-switch-confirm-config';
-import { refreshClientConfigs } from '#/utils/switch-confirm-configs';
+import { currentKimiRegion, resetKimiRegionCache } from '#/utils/region';
+import { refreshClientConfigs, resetSwitchConfirmConfigs } from '#/utils/switch-confirm-configs';
 
 const EFFORT_CLOUD_CONFIG = {
   descriptions: { enable: false, items: {} },
@@ -328,6 +333,80 @@ describe('refreshModelSwitchConfirmConfig', () => {
     await expect(second).resolves.toEqual(CLOUD_CONFIG);
     expect(peekModelSwitchConfirmConfig()).toEqual(CLOUD_CONFIG);
     expect(needsModelSwitchConfirmConfigRefresh()).toBe(false);
+  });
+
+  it('needs a refresh again after the active region switches', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'model-switch-region-'));
+    try {
+      vi.stubEnv('KIMI_CODE_HOME', home);
+      vi.stubEnv('KIMI_CODE_OAUTH_HOST', undefined);
+      vi.stubEnv('KIMI_OAUTH_HOST', undefined);
+      vi.stubEnv('KIMI_CODE_REGION_MARKER', undefined);
+      writeFileSync(join(home, 'region'), 'mainland-cn\n');
+      resetKimiRegionCache();
+      resetSwitchConfirmConfigs();
+
+      expect(currentKimiRegion()).toBe('mainland-cn');
+      const missing = vi.fn(async () => jsonResponse({ name: 'survey_popup', config: CLOUD_CONFIG }));
+      await refreshModelSwitchConfirmConfig({ fetchImpl: missing as typeof fetch });
+      expect(needsModelSwitchConfirmConfigRefresh()).toBe(false);
+
+      writeFileSync(join(home, 'region'), 'global\n');
+      resetKimiRegionCache();
+      expect(currentKimiRegion()).toBe('global');
+      expect(needsModelSwitchConfirmConfigRefresh()).toBe(true);
+
+      const midSwitch = vi.fn(async () => {
+        writeFileSync(join(home, 'region'), 'mainland-cn\n');
+        resetKimiRegionCache();
+        return jsonResponse({ name: 'survey_popup', config: CLOUD_CONFIG });
+      });
+      writeFileSync(join(home, 'region'), 'global\n');
+      resetKimiRegionCache();
+      await refreshModelSwitchConfirmConfig({ fetchImpl: midSwitch as typeof fetch });
+      writeFileSync(join(home, 'region'), 'global\n');
+      resetKimiRegionCache();
+      expect(needsModelSwitchConfirmConfigRefresh()).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+      resetKimiRegionCache();
+      resetSwitchConfirmConfigs();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('resetSwitchConfirmConfigs clears both model and effort switch confirm states', async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({
+        model_switch_confirm: CLOUD_CONFIG,
+        effort_switch_confirm: EFFORT_CLOUD_CONFIG,
+      }),
+    );
+
+    await refreshClientConfigs([MODEL_SWITCH_CONFIRM_CONFIG_NAME, EFFORT_SWITCH_CONFIG_NAME], {
+      fetchImpl: fetchImpl as typeof fetch,
+    });
+    expect(peekModelSwitchConfirmConfig()).toEqual(CLOUD_CONFIG);
+    expect(peekEffortSwitchConfig()).toEqual(EFFORT_CLOUD_CONFIG);
+    expect(needsModelSwitchConfirmConfigRefresh()).toBe(false);
+    expect(needsEffortSwitchConfigRefresh()).toBe(false);
+
+    resetSwitchConfirmConfigs();
+    expect(peekModelSwitchConfirmConfig()).toBeUndefined();
+    expect(peekEffortSwitchConfig()).toBeUndefined();
+    expect(needsModelSwitchConfirmConfigRefresh()).toBe(true);
+    expect(needsEffortSwitchConfigRefresh()).toBe(true);
+
+    const failing = vi.fn(async () => jsonResponse('no', 503));
+    await refreshClientConfigs([MODEL_SWITCH_CONFIRM_CONFIG_NAME, EFFORT_SWITCH_CONFIG_NAME], {
+      fetchImpl: failing as typeof fetch,
+    });
+    expect(needsModelSwitchConfirmConfigRefresh()).toBe(false);
+    expect(needsEffortSwitchConfigRefresh()).toBe(false);
+
+    resetSwitchConfirmConfigs();
+    expect(needsModelSwitchConfirmConfigRefresh()).toBe(true);
+    expect(needsEffortSwitchConfigRefresh()).toBe(true);
   });
 });
 

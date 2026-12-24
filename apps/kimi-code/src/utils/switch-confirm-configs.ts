@@ -1,3 +1,4 @@
+import type { KimiRegion } from '@moonshot-ai/kimi-code-account';
 import {
   EFFORT_SWITCH_CONFIG_NAME,
   ESTIMATED_CACHE_DURATION_CONFIG_NAME,
@@ -25,9 +26,9 @@ export const STARTUP_CLIENT_CONFIG_NAMES = [
   ESTIMATED_CACHE_DURATION_CONFIG_NAME,
 ] as const;
 
-const settled: Record<SwitchConfirmConfigName, boolean> = {
-  [MODEL_SWITCH_CONFIRM_CONFIG_NAME]: false,
-  [EFFORT_SWITCH_CONFIG_NAME]: false,
+const settledRegion: Record<SwitchConfirmConfigName, KimiRegion | undefined> = {
+  [MODEL_SWITCH_CONFIRM_CONFIG_NAME]: undefined,
+  [EFFORT_SWITCH_CONFIG_NAME]: undefined,
 };
 
 function isSwitchConfirmName(name: RegisteredClientConfigName): name is SwitchConfirmConfigName {
@@ -39,17 +40,21 @@ export async function refreshClientConfigs<K extends RegisteredClientConfigName>
   options: ClientConfigFetchOptions = {},
 ): Promise<{ [P in K]: RegisteredClientConfigValue<P> | undefined }> {
   const unique = [...new Set(names)];
+  const region = clientConfigs.region();
   const values = await getClientConfigs(clientConfigs, unique, options);
-  if (options.signal?.aborted !== true) {
+  if (options.signal?.aborted !== true && clientConfigs.region() === region) {
     for (const name of unique) {
-      if (isSwitchConfirmName(name)) settled[name] = true;
+      if (isSwitchConfirmName(name)) settledRegion[name] = region;
     }
   }
   return values;
 }
 
 export function needsClientConfigRefresh(name: SwitchConfirmConfigName): boolean {
-  return !settled[name] && peekClientConfig(clientConfigs, name) === undefined;
+  return (
+    settledRegion[name] !== clientConfigs.region() &&
+    peekClientConfig(clientConfigs, name) === undefined
+  );
 }
 
 export function peekSwitchConfirmConfig<K extends SwitchConfirmConfigName>(
@@ -59,6 +64,12 @@ export function peekSwitchConfirmConfig<K extends SwitchConfirmConfigName>(
 }
 
 export function resetClientConfigCache(name: SwitchConfirmConfigName): void {
-  settled[name] = false;
+  settledRegion[name] = undefined;
   clientConfigs.reset(name);
+}
+
+export function resetSwitchConfirmConfigs(): void {
+  for (const name of SWITCH_CONFIRM_CONFIG_NAMES) {
+    resetClientConfigCache(name);
+  }
 }

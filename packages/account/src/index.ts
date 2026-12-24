@@ -364,6 +364,7 @@ export {
   ClientConfigClient,
   fetchClientConfigs,
   requestClientConfigs,
+  resolveClientConfigsBaseUrl,
 } from './client-configs';
 export type {
   ClientConfigCachePolicy,

@@ -60,10 +60,100 @@ interface CacheEntry {
   readonly data: unknown;
 }
 
+class RequestSlot {
+  settled = false;
+  dead = false;
+  private value: unknown;
+  private activeWaiters = 0;
+  private readonly waiters = new Set<(value: unknown) => void>();
+  private readonly deadListeners: (() => void)[] = [];
+
+  wait(signal: AbortSignal | undefined): Promise<unknown> {
+    if (signal?.aborted === true) {
+      return Promise.resolve(undefined);
+    }
+    if (this.settled) {
+      return Promise.resolve(this.value);
+    }
+    this.activeWaiters += 1;
+    return new Promise<unknown>((resolve) => {
+      let done = false;
+      const onAbort = (): void => {
+        if (done) return;
+        done = true;
+        this.waiters.delete(finish);
+        resolve(undefined);
+        this.activeWaiters -= 1;
+        if (this.activeWaiters === 0 && !this.settled && !this.dead) {
+          this.dead = true;
+          const listeners = this.deadListeners.splice(0);
+          for (const listener of listeners) {
+            listener();
+          }
+        }
+      };
+      const finish = (val: unknown): void => {
+        if (done) return;
+        done = true;
+        signal?.removeEventListener('abort', onAbort);
+        resolve(val);
+      };
+      this.waiters.add(finish);
+      if (signal !== undefined) {
+        if (signal.aborted) {
+          onAbort();
+        } else {
+          signal.addEventListener('abort', onAbort, { once: true });
+        }
+      }
+    });
+  }
+
+  onDead(listener: () => void): void {
+    if (this.dead) {
+      listener();
+      return;
+    }
+    if (!this.settled) {
+      this.deadListeners.push(listener);
+    }
+  }
+
+  resolve(value: unknown): void {
+    if (this.settled) return;
+    this.settled = true;
+    this.value = value;
+    this.deadListeners.length = 0;
+    const current = [...this.waiters];
+    this.waiters.clear();
+    for (const finish of current) {
+      finish(value);
+    }
+  }
+}
+
 interface InFlightEntry {
+  readonly key: string;
+  readonly baseUrl: string;
   readonly accessToken: string | undefined;
+  readonly headersKey: string;
   readonly fetchImpl: typeof fetch | undefined;
-  readonly promise: Promise<unknown>;
+  mayUseDisk: boolean;
+  readonly slot: RequestSlot;
+}
+
+interface PendingItem {
+  readonly index: number;
+  readonly query: ClientConfigQuery;
+  readonly policy: ClientConfigCachePolicy;
+  readonly file: string | undefined;
+  readonly entry: InFlightEntry | undefined;
+  readonly slot: RequestSlot;
+}
+
+interface PendingDiskItem extends PendingItem {
+  readonly file: string;
+  readonly entry: InFlightEntry;
 }
 
 const cacheFileEnvelopeSchema = z.object({
@@ -71,6 +161,16 @@ const cacheFileEnvelopeSchema = z.object({
   fetchedAt: z.number(),
   config: z.unknown(),
 });
+
+export function resolveClientConfigsBaseUrl(
+  region: KimiRegion,
+  baseUrlOverride?: string,
+): string {
+  const trimmed = baseUrlOverride?.trim();
+  const base =
+    trimmed !== undefined && trimmed.length > 0 ? trimmed : KIMI_REGION_PROFILES[region].baseUrl;
+  return base.replace(/\/+$/, '');
+}
 
 export async function requestClientConfigs(
   baseUrl: string,
@@ -80,6 +180,7 @@ export async function requestClientConfigs(
     'path' | 'accessToken' | 'headers' | 'signal' | 'fetchImpl' | 'timeoutMs'
   > = {},
 ): Promise<ClientConfigRequestResult> {
+  if (names.length === 0) return { ok: true, configs: {} };
   const fetchFn = options.fetchImpl ?? fetch;
   const headers: Record<string, string> = {
     ...options.headers,
@@ -118,7 +219,15 @@ export async function requestClientConfigs(
   if (typeof body !== 'object' || body === null || Array.isArray(body)) {
     return { ok: false, kind: 'invalid_schema' };
   }
-  if (batch) return { ok: true, configs: body as Record<string, unknown> };
+  if (batch) {
+    const configs: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(body as Record<string, unknown>)) {
+      if (value !== null) {
+        configs[key] = value;
+      }
+    }
+    return { ok: true, configs };
+  }
   const envelope = body as Record<string, unknown>;
   if (envelope['name'] !== names[0]) return { ok: true, configs: {} };
   return { ok: true, configs: { [names[0]!]: envelope['config'] } };
@@ -132,11 +241,11 @@ export async function fetchClientConfigs<const Q extends readonly ClientConfigQu
     'path' | 'accessToken' | 'headers' | 'signal' | 'fetchImpl' | 'timeoutMs'
   > = {},
 ): Promise<ClientConfigFetchResult<Q>> {
-  const response = await requestClientConfigs(
-    baseUrl,
-    queries.map((query) => query.name),
-    options,
-  );
+  if (queries.length === 0) {
+    return { ok: true, values: [] as unknown as ClientConfigValues<Q> };
+  }
+  const names = [...new Set(queries.map((query) => query.name))];
+  const response = await requestClientConfigs(baseUrl, names, options);
   if (!response.ok) return response;
   const values = queries.map((query) => {
     const raw = response.configs[query.name];
@@ -170,110 +279,118 @@ export class ClientConfigClient {
     queries: Q,
     options: ClientConfigFetchOptions = {},
   ): Promise<ClientConfigValues<Q>> {
+    if (options.signal?.aborted === true || queries.length === 0) {
+      return Array.from({ length: queries.length }) as ClientConfigValues<Q>;
+    }
     const now = options.now ?? Date.now();
     const region = this.region();
+    const baseUrl = this.baseUrl(region);
+    const headersKey = normalizeHeaders(options.headers);
     const results: unknown[] = Array.from({ length: queries.length });
-    const pending: Promise<unknown>[] = [];
-    const toFetch: number[] = [];
+    const waiterPromises: Promise<void>[] = [];
+    const diskItems: PendingDiskItem[] = [];
+    const networkItems: PendingItem[] = [];
 
     for (const [index, query] of queries.entries()) {
       const policy = query.cache ?? 'disk';
       if (policy === 'none') {
-        toFetch.push(index);
+        const slot = new RequestSlot();
+        waiterPromises.push(
+          slot.wait(options.signal).then((value) => {
+            results[index] = value;
+          }),
+        );
+        networkItems.push({
+          index,
+          query,
+          policy: 'none',
+          file: undefined,
+          entry: undefined,
+          slot,
+        });
         continue;
       }
+
       const key = this.cacheKeyFor(region, query.name, options.path);
       const flight = this.inFlight.get(key);
       if (
-        flight !== undefined &&
-        flight.accessToken === options.accessToken &&
-        flight.fetchImpl === options.fetchImpl
+        canReuseInFlight(
+          flight,
+          baseUrl,
+          options.accessToken,
+          headersKey,
+          options.fetchImpl,
+          query.refresh === true,
+        )
       ) {
-        pending.push(
-          flight.promise.then((value) => {
+        waiterPromises.push(
+          flight.slot.wait(options.signal).then((value) => {
             results[index] = value;
           }),
         );
         continue;
       }
-      if (query.refresh === true) {
-        toFetch.push(index);
-        continue;
-      }
-      const hit = this.cache.get(key);
-      if (hit !== undefined && now - hit.fetchedAt < CONFIG_CACHE_TTL_MS) {
-        results[index] = hit.data;
-        continue;
-      }
-      const file = policy === 'disk' ? this.cacheFileFor(region, query.name, options) : undefined;
-      const diskHit = file === undefined ? undefined : await readDiskCache(file, query.schema, now);
-      if (diskHit !== undefined) {
-        this.cache.set(key, diskHit);
-        results[index] = diskHit.data;
-        continue;
-      }
-      toFetch.push(index);
-    }
 
-    if (toFetch.length > 0) {
-      const flights: (InFlightEntry | undefined)[] = toFetch.map(() => undefined);
-      const values = fetchClientConfigs(
-        this.baseUrl(region),
-        toFetch.map((index) => queries[index]!),
-        options,
-      ).then(async (response) => {
-        if (!response.ok || options.signal?.aborted === true) {
-          return toFetch.map(() => undefined);
-        }
-        return Promise.all(
-          toFetch.map(async (index, position) => {
-            const query = queries[index]!;
-            const policy = query.cache ?? 'disk';
-            const value: unknown = response.values[position];
-            const key = this.cacheKeyFor(region, query.name, options.path);
-            if (
-              policy === 'none' ||
-              value === undefined ||
-              this.inFlight.get(key) !== flights[position]
-            ) {
-              return value;
-            }
-            this.cache.set(key, { fetchedAt: now, data: value });
-            if (policy === 'disk') {
-              const file = this.cacheFileFor(region, query.name, options);
-              if (file !== undefined) await writeDiskCache(file, value, now);
-            }
-            return value;
-          }),
-        );
-      });
-      for (const [position, index] of toFetch.entries()) {
-        const query = queries[index]!;
-        const promise = values.then((resolved) => {
-          results[index] = resolved[position];
-        });
-        if ((query.cache ?? 'disk') === 'none') {
-          pending.push(promise);
+      if (query.refresh !== true) {
+        const hit = this.cache.get(key);
+        if (hit !== undefined && now - hit.fetchedAt < CONFIG_CACHE_TTL_MS) {
+          results[index] = hit.data;
           continue;
         }
-        const key = this.cacheKeyFor(region, query.name, options.path);
-        if (query.refresh === true) this.cache.delete(key);
-        const entry: InFlightEntry = {
-          accessToken: options.accessToken,
-          fetchImpl: options.fetchImpl,
-          promise: values.then((resolved) => resolved[position]),
-        };
-        flights[position] = entry;
-        this.inFlight.set(key, entry);
-        pending.push(
-          promise.finally(() => {
-            if (this.inFlight.get(key) === entry) this.inFlight.delete(key);
-          }),
-        );
+      } else {
+        this.cache.delete(key);
+      }
+
+      const file = policy === 'disk' ? this.cacheFileFor(region, query.name, options) : undefined;
+      const shouldReadDisk = policy === 'disk' && query.refresh !== true && file !== undefined;
+      const slot = new RequestSlot();
+      const entry: InFlightEntry = {
+        key,
+        baseUrl,
+        accessToken: options.accessToken,
+        headersKey,
+        fetchImpl: options.fetchImpl,
+        mayUseDisk: shouldReadDisk,
+        slot,
+      };
+      slot.onDead(() => {
+        if (this.inFlight.get(key) === entry) {
+          this.inFlight.delete(key);
+        }
+      });
+      this.inFlight.set(key, entry);
+      waiterPromises.push(
+        slot.wait(options.signal).then((value) => {
+          results[index] = value;
+        }),
+      );
+
+      if (shouldReadDisk) {
+        diskItems.push({
+          index,
+          query,
+          policy: 'disk',
+          file,
+          entry,
+          slot,
+        });
+      } else {
+        networkItems.push({
+          index,
+          query,
+          policy,
+          file,
+          entry,
+          slot,
+        });
       }
     }
 
-    await Promise.all(pending);
+    if (diskItems.length > 0 || networkItems.length > 0) {
+      void this.resolvePendingItems(baseUrl, now, options, diskItems, networkItems);
+    }
+
+    await Promise.all(waiterPromises);
     return results as ClientConfigValues<Q>;
   }
 
@@ -303,16 +420,124 @@ export class ClientConfigClient {
       this.cache.clear();
       this.inFlight.clear();
     } else {
-      const key = this.cacheKeyFor(this.region(), name, path);
-      this.cache.delete(key);
-      this.inFlight.delete(key);
+      for (const region of Object.keys(KIMI_REGION_PROFILES) as KimiRegion[]) {
+        const key = this.cacheKeyFor(region, name, path);
+        this.cache.delete(key);
+        this.inFlight.delete(key);
+      }
+    }
+  }
+
+  private settleItem(item: PendingItem, value: unknown): void {
+    if (item.entry !== undefined && this.inFlight.get(item.entry.key) === item.entry) {
+      this.inFlight.delete(item.entry.key);
+    }
+    item.slot.resolve(value);
+  }
+
+  private async resolvePendingItems(
+    baseUrl: string,
+    now: number,
+    options: ClientConfigFetchOptions,
+    diskItems: readonly PendingDiskItem[],
+    networkItems: PendingItem[],
+  ): Promise<void> {
+    try {
+      if (diskItems.length > 0) {
+        const diskHits = await Promise.all(
+          diskItems.map((item) => readDiskCache(item.file, item.query.schema, now)),
+        );
+        for (const [position, item] of diskItems.entries()) {
+          const diskHit = diskHits[position];
+          if (diskHit !== undefined) {
+            if (!item.slot.dead && this.inFlight.get(item.entry.key) === item.entry) {
+              this.cache.set(item.entry.key, diskHit);
+            }
+            this.settleItem(item, item.slot.dead ? undefined : diskHit.data);
+          } else if (!item.slot.dead) {
+            item.entry.mayUseDisk = false;
+            networkItems.push(item);
+          } else {
+            this.settleItem(item, undefined);
+          }
+        }
+      }
+
+      const unsettledNetworkItems: PendingItem[] = [];
+      for (const item of networkItems) {
+        if (item.slot.dead) {
+          this.settleItem(item, undefined);
+        } else {
+          unsettledNetworkItems.push(item);
+        }
+      }
+      if (unsettledNetworkItems.length === 0) return;
+      const liveNetworkItems = unsettledNetworkItems.toSorted((a, b) => a.index - b.index);
+
+      const batchController = new AbortController();
+      const maybeAbortBatch = (): void => {
+        if (!batchController.signal.aborted && liveNetworkItems.every((item) => item.slot.dead)) {
+          batchController.abort();
+        }
+      };
+      for (const item of liveNetworkItems) {
+        item.slot.onDead(maybeAbortBatch);
+      }
+      maybeAbortBatch();
+      if (batchController.signal.aborted) {
+        for (const item of liveNetworkItems) this.settleItem(item, undefined);
+        return;
+      }
+
+      const response = await fetchClientConfigs(
+        baseUrl,
+        liveNetworkItems.map((item) => item.query),
+        {
+          path: options.path,
+          accessToken: options.accessToken,
+          headers: options.headers,
+          signal: batchController.signal,
+          fetchImpl: options.fetchImpl,
+          timeoutMs: options.timeoutMs,
+        },
+      );
+      if (!response.ok || batchController.signal.aborted) {
+        for (const item of liveNetworkItems) this.settleItem(item, undefined);
+        return;
+      }
+
+      await Promise.all(
+        liveNetworkItems.map(async (item, position) => {
+          const value: unknown = response.values[position];
+          try {
+            if (
+              item.policy !== 'none' &&
+              value !== undefined &&
+              !item.slot.dead &&
+              item.entry !== undefined &&
+              this.inFlight.get(item.entry.key) === item.entry
+            ) {
+              if (item.policy === 'disk' && item.file !== undefined) {
+                await writeDiskCache(item.file, value, now);
+              }
+              if (!item.slot.dead && this.inFlight.get(item.entry.key) === item.entry) {
+                this.cache.set(item.entry.key, { fetchedAt: now, data: value });
+              }
+            }
+          } finally {
+            this.settleItem(item, item.slot.dead ? undefined : value);
+          }
+        }),
+      );
+    } catch {
+      for (const item of [...diskItems, ...networkItems]) {
+        if (!item.slot.settled) this.settleItem(item, undefined);
+      }
     }
   }
 
   private baseUrl(region: KimiRegion): string {
-    const base =
-      this.environment.baseUrlOverride() ?? KIMI_REGION_PROFILES[region].baseUrl;
-    return base.replace(/\/+$/, '');
+    return resolveClientConfigsBaseUrl(region, this.environment.baseUrlOverride());
   }
 
   private cacheKeyFor(region: KimiRegion, name: string, path: string | undefined): string {
@@ -330,6 +555,37 @@ export class ClientConfigClient {
     if (dir === undefined) return undefined;
     return join(dir, `${encodeURIComponent(this.cacheKeyFor(region, name, options.path))}.json`);
   }
+}
+
+function canReuseInFlight(
+  flight: InFlightEntry | undefined,
+  baseUrl: string,
+  accessToken: string | undefined,
+  headersKey: string,
+  fetchImpl: typeof fetch | undefined,
+  refresh: boolean,
+): flight is InFlightEntry {
+  if (flight === undefined) return false;
+  if (flight.slot.dead || flight.slot.settled) return false;
+  if (flight.baseUrl !== baseUrl) return false;
+  if (flight.accessToken !== accessToken) return false;
+  if (flight.headersKey !== headersKey) return false;
+  if (flight.fetchImpl !== fetchImpl) return false;
+  if (refresh && flight.mayUseDisk) return false;
+  return true;
+}
+
+function normalizeHeaders(headers: Readonly<Record<string, string>> | undefined): string {
+  if (headers === undefined) return '';
+  const map = new Map<string, string>();
+  for (const [key, value] of Object.entries(headers)) {
+    const lower = key.toLowerCase();
+    if (lower === 'accept' || lower === 'content-type') continue;
+    map.set(lower, value);
+  }
+  if (map.size === 0) return '';
+  const sorted = [...map.entries()].toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return JSON.stringify(sorted);
 }
 
 function isTimeout(error: unknown, timeout: AbortSignal): boolean {

@@ -22,6 +22,7 @@ import {
 } from '../constant/kimi-tui';
 import {
   refreshClientConfigs,
+  resetSwitchConfirmConfigs,
   SWITCH_CONFIRM_CONFIG_NAMES,
 } from '#/utils/switch-confirm-configs';
 import { refreshKimiRegion } from '#/utils/region';
@@ -197,6 +198,7 @@ export class AuthFlowController {
         await this.host.harness.auth.logout(DEFAULT_OAUTH_PROVIDER_NAME, { reason: 'revoked' });
       } catch {}
     }
+    resetSwitchConfirmConfigs();
     try {
       refreshKimiRegion();
     } catch {}

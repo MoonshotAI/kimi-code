@@ -18,6 +18,7 @@ import { TuiDomScreen } from '@moonshot-ai/pi-tui';
 import { createKimiCodeUserAgent } from '#/cli/host-identity';
 import { fetchCatalogOrBuiltIn } from '#/utils/catalog-fetch';
 import { refreshKimiRegion } from '#/utils/region';
+import { resetSwitchConfirmConfigs } from '#/utils/switch-confirm-configs';
 import { ChoicePickerComponent } from '../components/dialogs/choice-picker';
 import {
   CustomRegistryImportDialogComponent,
@@ -170,6 +171,7 @@ async function handleProviderManagerDeleteSource(
 async function handleProviderDelete(host: SlashCommandHost, providerId: string): Promise<void> {
   if (providerId === DEFAULT_OAUTH_PROVIDER_NAME) {
     await host.harness.auth.logout(DEFAULT_OAUTH_PROVIDER_NAME);
+    resetSwitchConfirmConfigs();
     refreshKimiRegion();
     await host.authFlow.refreshConfigAfterLogout();
     return;
