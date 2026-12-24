@@ -843,7 +843,7 @@ describe('WorktreeService', () => {
       symlinkSync(repo, link, isWindows ? 'junction' : undefined);
       const created = await service.create({ cwd: link, name: 'via-link' });
 
-      expect(created.worktree.path).toBe(join(kimiDir(), 'via-link'));
+      expect(created.worktree.path).toBe(slashPathOf(join(kimiDir(), 'via-link')));
       expect(await service.list(link)).toEqual(await service.list(repo));
     });
 
