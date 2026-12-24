@@ -214,4 +214,5 @@ header { flex: none; display: flex; align-items: center; justify-content: space-
 
 <style>
 .ui-dialog.ui-dialog--fixed-height.project-settings { height: min(780px, calc(var(--app-height, 100vh) - var(--space-8) * 2)); }
+.project-settings :is(.ui-input, .ui-textarea):not([readonly]) { background: var(--color-surface-field-soft); }
 </style>

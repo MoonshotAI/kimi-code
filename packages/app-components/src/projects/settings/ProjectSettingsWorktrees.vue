@@ -168,6 +168,7 @@ onMounted(load);
         </div>
         <Button
           v-if="WITH_BUTTON.has(off)"
+          class="ps-small-button"
           :loading="busy"
           :disabled="(off === 'nested_in_repo' || off === 'folder_missing') && !pickFolder"
           @click="fix"
