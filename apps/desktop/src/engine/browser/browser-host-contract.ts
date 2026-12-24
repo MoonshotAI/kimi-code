@@ -35,6 +35,7 @@ export interface HostBrowserSubagentState {
 export interface HostBrowserSubagent {
   readonly agentId: string;
   readonly generation: number;
+  readonly onDidChangeState: Event<void>;
   state(): HostBrowserSubagentState;
 }
 

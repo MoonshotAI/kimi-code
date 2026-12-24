@@ -129,6 +129,13 @@
       "reason": "Only takes effect in an unpackaged build. With any value it keeps DevTools from opening, skips the quit confirmation and registers no deep-link handler or jump list. With the value quiet, which is what the driver uses unless E2E_HEADED=1, it also keeps the window invisible, off the screen and out of the taskbar, turns off background throttling so that the hidden page keeps rendering, creates no tray icon and, on macOS, keeps the app out of the Dock. These change what the app does to the machine running the test; the conversation behaviour under test is unchanged."
     },
     {
+      "name": "KIMI_DESKTOP_ENGINE_PROCESS",
+      "files": [
+        "tests/e2e/surfaces/desktop.ts"
+      ],
+      "reason": "Chooses which of the two process layouts Desktop ships hosts the engine: inline keeps it in the Electron main process, as stable builds do, and utility runs it in its own Electron utility process, as the other channels do. Unpackaged builds default to utility. The driver sets it only when E2E_DESKTOP_ENGINE_PROCESS is set, which the nightly repeat job does for one Desktop row to cover the stable layout. The renderer, the HTTP and WebSocket API the renderer talks to and every user operation are the same in both layouts; only the process the engine code runs in changes."
+    },
+    {
       "name": "KIMI_DESKTOP_NO_SHELL_ENV",
       "files": [
         "tests/e2e/surfaces/desktop.ts"
