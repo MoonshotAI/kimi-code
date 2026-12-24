@@ -28,7 +28,6 @@ export interface HandoverReportReviewSummary {
   readonly status: string;
   readonly merge: string;
   readonly reviewedCommit: string;
-  readonly decisionExcerpt?: string;
 }
 
 export interface HandoverJournalExcerpt {
@@ -47,9 +46,9 @@ export interface HandoverReportData {
   readonly baseNonMergeCommitTotal?: number;
   readonly missions: readonly TowerMission[];
   readonly latestReviewByBranch: ReadonlyMap<string, HandoverReportReviewSummary>;
-  readonly completionReportByMission?: ReadonlyMap<string, string>;
   readonly mergeCommitByBranch?: ReadonlyMap<string, string>;
   readonly journalExcerpt?: HandoverJournalExcerpt;
+  readonly journalMarkdown?: string;
   readonly unreadInbox: number;
   readonly totalInbox: number;
   readonly runningAgentCount?: number;
@@ -84,8 +83,6 @@ const MISSION_STATUS_LABELS: Record<TowerMission['status'], string> = {
   merged: '已合入',
   abandoned: '已放弃',
 };
-
-const WORKER_SUMMARY_HEADINGS = ['交付结论', '结论', '交付结果', '实测结论', 'Summary', 'summary'];
 
 const PERMISSION_MODE_NOTES: Record<PermissionMode, string> = {
   auto: 'Never Ask：自动执行与决策，拒绝 AskUserQuestion',
@@ -147,30 +144,6 @@ function clipPreservingLines(text: string, maxChars: number): string {
   return `${kept.join('\n').trimEnd()}…`;
 }
 
-function isFileListLine(line: string): boolean {
-  const trimmed = line.trim();
-  if (/^(?:改动文件|提交文件|变更文件|文件清单)(?:\s*[（(][^）)]*[）)])?\s*[:：]?\s*$/u.test(trimmed)) return true;
-  return /^[-*]\s+[\w@./{}*[\]-]+\.(?:ts|tsx|js|jsx|mjs|cjs|json|md|py|go|rs|toml|ya?ml|sql)(?:\s|[（(]|$)/u.test(trimmed);
-}
-
-function stripInlineFileList(line: string): string {
-  return line
-    .replace(/(?:改动文件|提交文件|变更文件|文件清单)(?:\s*[（(][^）)\n]*[）)])?\s*[:：].*$/u, '')
-    .trimEnd();
-}
-
-function isRedFirstLine(line: string): boolean {
-  return /^\s*(?:\d+[.)、]\s*)?\[?\s*RED[- ]?FIRST/iu.test(line);
-}
-
-function extractNumberedBusinessItems(text: string, maxItems = 2, itemMaxChars = 180): string[] {
-  return text
-    .split('\n')
-    .filter((line) => /^\s*\d+[.)、]\s+\S/.test(line) && !isRedFirstLine(line))
-    .slice(0, maxItems)
-    .map((line) => clipOneLine(line, itemMaxChars));
-}
-
 function demoteHeadings(markdown: string): string {
   return markdown.replace(/^(#{1,5})\s+/gm, (_match, hashes: string) => `${hashes}# `);
 }
@@ -220,109 +193,30 @@ export function extractHandoverSummaryExcerpt(journalMarkdown: string): Handover
     }
   }
 
-  const decisions = extractH2Section(journalMarkdown, 'Decisions');
-  const decisionBullets = (decisions ?? '')
-    .split('\n')
-    .filter((line) => /^-\s+\S/.test(line) && !/^\s*[（(]/.test(line))
-    .slice(-6)
-    .map((line) => clipOneLine(line, 260));
-
-  const draft = extractH2Section(journalMarkdown, 'Handoff Draft');
-  let draftExcerpt = '';
-  if (draft !== undefined) {
-    const h3Indices = draft
-      .split('\n')
-      .map((line, index) => (/^###\s+\S/.test(line) ? index : -1))
-      .filter((index) => index !== -1);
-    const draftLines = draft.split('\n');
-    if (h3Indices.length > 0) {
-      const from = h3Indices[Math.max(0, h3Indices.length - 2)]!;
-      draftExcerpt = cleanExcerpt(
-        draftLines
-          .slice(from)
-          .map((line) => (line.startsWith('### ') ? `**${line.slice(4).trim()}**` : line))
-          .join('\n'),
-      );
-    } else {
-      draftExcerpt = clipPreservingLines(
-        draft
-          .split('\n')
-          .filter((line) => line.trim() !== '' && !/^\s*[（(][^\n]*[）)]\s*$/u.test(line))
-          .slice(0, 10)
-          .join('\n'),
-        2000,
-      );
-    }
-  }
+  const diagnosisItems = topLevelBulletItems(extractH2Section(journalMarkdown, 'Diagnosis') ?? '').slice(0, 4);
+  const decisionItems = topLevelBulletItems(extractH2Section(journalMarkdown, 'Decisions') ?? '').slice(-5);
 
   const parts: string[] = [];
-  if (decisionBullets.length > 0) parts.push(['**Decisions 最近记录（原文）：**', ...decisionBullets].join('\n'));
-  if (draftExcerpt.length > 0) parts.push(`**Handoff Draft 最近记录（原文）：**\n\n${draftExcerpt}`);
+  if (diagnosisItems.length > 0) {
+    parts.push(['**业务缺口诊断（Diagnosis 顶层条目原文）：**', ...diagnosisItems.map((i) => `- ${i}`)].join('\n'));
+  }
+  if (decisionItems.length > 0) {
+    parts.push(['**方向与取舍记录（Decisions 原文）：**', ...decisionItems.map((i) => `- ${i}`)].join('\n'));
+  }
   if (parts.length === 0) return undefined;
   return { source: 'journal-fallback', markdown: clipPreservingLines(parts.join('\n\n'), 5000) };
 }
 
-export function extractWorkerReportSummary(reportBody: string, maxChars = 420): string {
-  const normalized = reportBody.replaceAll('\r\n', '\n');
-  for (const heading of WORKER_SUMMARY_HEADINGS) {
-    const section = extractH2Section(normalized, heading);
-    if (section !== undefined && section.trim().length > 0) {
-      return clipPreservingLines(
-        section
-          .split('\n')
-          .filter((line) => !isFileListLine(line))
-          .join('\n'),
-        maxChars,
-      );
-    }
+function topLevelBulletItems(sectionMarkdown: string): string[] {
+  const items: string[] = [];
+  for (const raw of sectionMarkdown.replace(/```[\s\S]*?```/gu, '').split('\n')) {
+    if (/^\s/.test(raw) || /^\s*[（(][^\n]*[）)]\s*$/u.test(raw)) continue;
+    const match = /^(?:\d+[.)、]|[-*])\s+(.*)$/u.exec(raw);
+    if (match === null) continue;
+    const text = match[1]!.trim();
+    if (text.length >= 8) items.push(clipOneLine(text, 300));
   }
-
-  const introRaw = normalized.split(/^##\s+/m)[0] ?? '';
-  const intro = cleanExcerpt(
-    introRaw
-      .split('\n')
-      .filter(
-        (line) =>
-          !/^#\s+/.test(line) &&
-          !isFileListLine(line) &&
-          !isRedFirstLine(line) &&
-          !/^\s*提交\s*[:：].*分支/.test(line),
-      )
-      .map(stripInlineFileList)
-      .join('\n'),
-  );
-  if (intro.length > 0 && (intro.length >= 80 || intro.includes('结论') || intro.includes('Summary'))) {
-    return clipPreservingLines(intro, maxChars);
-  }
-  const numbered = extractNumberedBusinessItems(normalized);
-  if (numbered.length > 0) {
-    return clipPreservingLines(intro.length > 0 ? `${intro}\n${numbered.join('\n')}` : numbered.join('\n'), maxChars);
-  }
-  if (intro.length > 0) return clipPreservingLines(intro, maxChars);
-
-  const firstContent = normalized
-    .split(/^##\s+/m)
-    .slice(1)
-    .find((chunk) => {
-      const title = chunk.split('\n', 1)[0] ?? '';
-      return !/改动文件|提交文件|变更文件|Files Changed/i.test(title);
-    });
-  if (firstContent !== undefined) {
-    const body = firstContent
-      .split('\n')
-      .slice(1)
-      .filter((line) => !isFileListLine(line))
-      .join('\n');
-    const cleaned = cleanExcerpt(body);
-    if (cleaned.length > 0) return clipPreservingLines(cleaned, maxChars);
-  }
-  return clipPreservingLines(cleanExcerpt(normalized), maxChars);
-}
-
-export function extractReviewDecisionSummary(reviewMarkdown: string, maxChars = 650): string | undefined {
-  const section = extractH2Section(reviewMarkdown, 'Decision');
-  if (section === undefined || section.trim() === '') return undefined;
-  return clipPreservingLines(section, maxChars);
+  return items;
 }
 
 export function parseMergeCommitsFromActivityLog(
@@ -397,84 +291,163 @@ function toBlockquoteLines(text: string, indent: string): string[] {
   return text.split('\n').map((line) => (line.trim() === '' ? `${indent}>` : `${indent}> ${line}`));
 }
 
-function firstContextLine(context: string | undefined): string | undefined {
-  if (context === undefined) return undefined;
-  const line = context
+function contextTitleAndSummary(context: string | undefined): { title?: string; summary?: string } {
+  if (context === undefined) return {};
+  const lines = context
     .replaceAll('\r\n', '\n')
     .split('\n')
     .map((l) => l.trim())
-    .find((l) => l.length > 0);
-  if (line === undefined) return undefined;
-  return clipOneLine(line.replace(/^【(.+)】$/u, '$1'), 140);
+    .filter((l) => l.length > 0);
+  const first = lines[0] ?? '';
+  let title: string | undefined;
+  const bracket = /^【(.+)】$/u.exec(first)?.[1];
+  if (bracket !== undefined) {
+    const colon = bracket.lastIndexOf('：');
+    const inner = (colon === -1 ? bracket : bracket.slice(colon + 1))
+      .replace(/（[^）]*(?:kind:|必须|零代码|零仓库|只读)[^）]*）/gu, '')
+      .replace(/[,，]?\s*charter\s*线索.*$/iu, '')
+      .trim();
+    if (inner.length >= 3 && /[\u4e00-\u9fff]/u.test(inner)) title = clipOneLine(inner, 60);
+  } else if (/^(?:零 diff|只读|先读|完整冻结契约|契约见|这是|主 checkout|基线)/iu.test(first)) {
+    const paren = /（([^（）]{8,70})）/u.exec(first)?.[1];
+    const phrase = paren?.split(/[，,]/u)[0]?.replace(/[,，]?\s*charter\s*线索.*$/iu, '').trim();
+    if (phrase !== undefined && phrase.length >= 6 && /[\u4e00-\u9fff]/u.test(phrase)) title = clipOneLine(phrase, 60);
+  } else if (
+    first.length >= 4 &&
+    first.length <= 50 &&
+    !/\.(?:ts|tsx|md)\b|\.tower\/|PID/u.test(first) &&
+    /[\u4e00-\u9fff]/u.test(first)
+  ) {
+    title = clipOneLine(first.replace(/^Bet\s*\d+\s*[·・-]\s*/iu, ''), 60);
+  }
+
+  let summary: string | undefined;
+  for (const line of lines.slice(1)) {
+    if (/^【[^】]*】$/.test(line) || /\.(?:ts|tsx|js|md)\b|Schema|字段|函数|测试|断言|worktree/iu.test(line)) continue;
+    for (const piece of line.split(/[。；]/u)) {
+      const s = piece.trim().replace(/^[-*]\s*/, '');
+      const cjk = (s.match(/[\u4e00-\u9fff]/gu) ?? []).length;
+      if (s.length < 16 || s.length > 160 || cjk < 12 || cjk / s.length < 0.5) continue;
+      if ((s.match(/`/g) ?? []).length > 2 || /[A-Za-z_]\w*\(/u.test(s)) continue;
+      summary = s;
+      break;
+    }
+    if (summary !== undefined) break;
+  }
+  return {
+    ...(title === undefined ? {} : { title }),
+    ...(summary === undefined ? {} : { summary }),
+  };
 }
 
-function renderMissionBlock(mission: TowerMission, data: HandoverReportData): string[] {
-  const statusLabel = MISSION_STATUS_LABELS[mission.status];
-  const contextLine = firstContextLine(mission.context);
-  const headingTitle = contextLine ?? clipOneLine(mission.title, 100);
-  const lines = [`#### \`${mission.id}\` ${headingTitle}（${statusLabel}）`, ''];
-
-  const activeTasks = mission.tasks.filter((task) => task.dropped !== true);
-  const doneTasks = activeTasks.filter((task) => task.done).length;
-  const mergeCommit = data.mergeCommitByBranch?.get(mission.branch);
-  const commitBits = [
-    `\`${mission.branch}\``,
-    ...(mergeCommit !== undefined
-      ? [`merge commit \`${mergeCommit}\``]
-      : mission.completionTip !== undefined
-        ? [`完成提交 \`${shortSha(mission.completionTip)}\``]
-        : []),
-  ];
-  lines.push(`- 分支与提交：${commitBits.join(' · ')}`);
-  if (contextLine !== undefined) {
-    lines.push(`- 内部标题：${clipOneLine(mission.title, 120)}`);
+function journalContractLabels(journalMarkdown: string | undefined): Map<string, string> {
+  const result = new Map<string, string>();
+  if (journalMarkdown === undefined) return result;
+  const section = extractH2Section(journalMarkdown, 'Acceptance Contracts') ?? '';
+  for (const line of section.split('\n')) {
+    const heading = /^###\s+(.+)$/u.exec(line)?.[1];
+    if (heading === undefined) continue;
+    const idMatch = /\bM\d+\b/u.exec(heading);
+    if (idMatch === null || result.has(idMatch[0])) continue;
+    const after = heading.slice(idMatch.index + idMatch[0].length).replace(/^[\s*—–:：·-]+/u, '').trim();
+    if (after.length >= 4 && /[\u4e00-\u9fff]/u.test(after)) result.set(idMatch[0], clipOneLine(after, 200));
   }
+  return result;
+}
 
-  const nonRedTasks = activeTasks.filter((task) => !isRedFirstLine(task.text));
-  const taskPool = nonRedTasks.length > 0 ? nonRedTasks : activeTasks;
-  const shownTasks = taskPool.slice(0, 4);
-  const droppedCount = mission.tasks.filter((task) => task.dropped === true).length;
-  lines.push(
-    `- 任务进度：${String(doneTasks)}/${String(activeTasks.length)} 完成${droppedCount > 0 ? `（另有 ${String(droppedCount)} 项已放弃）` : ''}；任务原文摘录：`,
+function extractH3Section(markdown: string, headingPrefix: string): string | undefined {
+  const lines = markdown.split('\n');
+  const startIdx = lines.findIndex(
+    (l) => /^###\s+\S/.test(l) && l.replace(/^###\s+/, '').trim().startsWith(headingPrefix),
   );
-  for (const task of shownTasks) {
-    const tag = task.acceptance === true ? '[验收] ' : '';
-    lines.push(`  - [${task.done ? 'x' : ' '}] ${tag}${clipOneLine(task.text, 160)}`);
+  if (startIdx === -1) return undefined;
+  let end = lines.length;
+  for (let i = startIdx + 1; i < lines.length; i++) {
+    if (/^#{2,3}\s+\S/.test(lines[i]!)) {
+      end = i;
+      break;
+    }
   }
-  if (taskPool.length > shownTasks.length) {
-    lines.push(`  - （其余 ${String(taskPool.length - shownTasks.length)} 项略，完整任务清单见 mission 文件）`);
-  }
+  return lines.slice(startIdx + 1, end).join('\n');
+}
 
-  const workerReport = data.completionReportByMission?.get(mission.id);
-  const workerSummary = workerReport === undefined ? '' : extractWorkerReportSummary(workerReport, 480);
-  if (workerSummary.length > 0) {
-    lines.push('- worker 交付报告摘录（原文）：', ...toBlockquoteLines(workerSummary, '  '));
-  } else {
-    const lastNote = mission.notes.at(-1);
-    const reportState = mission.status === 'merged' ? '未找到 inbox 完成报告原文' : '尚无 worker 完成报告';
-    lines.push(`- ${reportState}${lastNote === undefined ? '' : `；最近备注：${clipOneLine(lastNote, 160)}`}`);
-  }
-
-  if (mission.kind === 'survey') {
-    lines.push('- 独立 review：survey 任务按协议无需代码评审');
-  } else {
-    const review = data.latestReviewByBranch.get(mission.branch);
-    if (review === undefined) {
-      lines.push('- 独立 review：尚无评审记录');
-    } else {
-      lines.push(
-        `- 独立 review：\`${review.status} / ${review.merge}\` · reviewer \`${review.reviewer}\` · 评审提交 \`${shortSha(review.reviewedCommit)}\``,
-      );
-      if (review.decisionExcerpt !== undefined && review.decisionExcerpt.length > 0) {
-        lines.push('  - reviewer `Decision` 原文摘录：', ...toBlockquoteLines(review.decisionExcerpt, '    '));
+function journalSummaryNames(journalMarkdown: string | undefined): Map<string, string> {
+  const result = new Map<string, string>();
+  if (journalMarkdown === undefined) return result;
+  const chainSection =
+    extractH3Section(extractH2Section(journalMarkdown, 'Final Handoff Summary') ?? '', '合入提交链') ?? '';
+  const lines = chainSection.split('\n').filter((line) => /^\s*(?:\d+[.)、]|[-*])\s/.test(line));
+  for (const boldOnly of [true, false]) {
+    for (const line of lines) {
+      const idMatch = boldOnly ? /\*\*(M\d+)\*\*/u.exec(line) : /\bM\d+\b/u.exec(line);
+      if (idMatch === null || result.has(idMatch[1] ?? idMatch[0])) continue;
+      const id = idMatch[1] ?? idMatch[0];
+      const after = line
+        .slice(idMatch.index + idMatch[0].length)
+        .replace(/^[*`\s—–:：-]+/u, '')
+        .split(/[（(。—]/u)[0]
+        ?.trim();
+      if (after !== undefined && after.length >= 3 && !after.startsWith('契约') && /[\u4e00-\u9fff]/u.test(after)) {
+        result.set(id, clipOneLine(after, 80));
       }
     }
   }
+  return result;
+}
 
-  if (mission.blockers.length > 0) {
-    lines.push(`- 当前阻塞：${mission.blockers.slice(0, 2).map((b) => clipOneLine(b, 160)).join('；')}`);
+function renderMissionBlock(
+  mission: TowerMission,
+  data: HandoverReportData,
+  contractLabels: ReadonlyMap<string, string>,
+  summaryNames: ReadonlyMap<string, string>,
+): string[] {
+  const statusLabel = MISSION_STATUS_LABELS[mission.status];
+  const ctxInfo = contextTitleAndSummary(mission.context);
+  const contractLabel = contractLabels.get(mission.id);
+  const summaryName = summaryNames.get(mission.id);
+  const fallbackMissionTitle = clipOneLine(mission.title.replace(new RegExp(`\\s*${mission.id}$`), ''), 80);
+
+  let headingTitle: string;
+  let businessDesc: string | undefined;
+  if (summaryName !== undefined) {
+    headingTitle = summaryName;
+    businessDesc = contractLabel ?? ctxInfo.summary;
+  } else if (contractLabel !== undefined) {
+    headingTitle = clipOneLine(contractLabel.split(/[，,。]/u)[0]!, 60);
+    businessDesc = contractLabel;
+  } else {
+    headingTitle = ctxInfo.title ?? fallbackMissionTitle;
+    businessDesc = ctxInfo.summary;
+  }
+  const lines = [`#### \`${mission.id}\` ${headingTitle}（${statusLabel}）`, ''];
+  if (businessDesc !== undefined && businessDesc !== headingTitle) {
+    lines.push(`- 业务目标：${businessDesc}`);
   }
 
+  const activeTasks = mission.tasks.filter((task) => task.dropped !== true);
+  const doneTasks = activeTasks.filter((task) => task.done).length;
+  const droppedCount = mission.tasks.filter((task) => task.dropped === true).length;
+  const mergeCommit = data.mergeCommitByBranch?.get(mission.branch);
+  const commitPart =
+    mergeCommit !== undefined
+      ? ` · merge commit \`${mergeCommit}\``
+      : mission.completionTip !== undefined
+        ? ` · 完成提交 \`${shortSha(mission.completionTip)}\``
+        : '';
+  const review = data.latestReviewByBranch.get(mission.branch);
+  const reviewPart =
+    mission.kind === 'survey'
+      ? 'survey 无需代码评审'
+      : review === undefined
+        ? '独立 review 尚无记录'
+        : `独立 review \`${review.status} / ${review.merge}\`（\`${review.reviewer}\` @ \`${shortSha(review.reviewedCommit)}\`）`;
+
+  lines.push(
+    `- 核验状态：验收任务 ${String(doneTasks)}/${String(activeTasks.length)} 完成${droppedCount > 0 ? `（${String(droppedCount)} 项已放弃）` : ''} · 分支 \`${mission.branch}\`${commitPart} · ${reviewPart}`,
+  );
+  if (mission.blockers.length > 0) {
+    lines.push(`- 未解阻塞：${mission.blockers.slice(0, 2).map((b) => clipOneLine(b, 140)).join('；')}`);
+  }
   lines.push('');
   return lines;
 }
@@ -520,11 +493,25 @@ export function renderHandoverReportMarkdown(data: HandoverReportData): string {
   const runningText =
     data.runningAgentCount === undefined ? '见普通 Tower roster' : `${String(data.runningAgentCount)} 个`;
 
+  const contractLabels = journalContractLabels(data.journalMarkdown);
+  const summaryNames = journalSummaryNames(data.journalMarkdown);
+  const shownExcerpt = data.journalExcerpt?.markdown ?? '';
+  const diagnosisItems = data.journalMarkdown === undefined
+    ? []
+    : topLevelBulletItems(extractH2Section(data.journalMarkdown, 'Diagnosis') ?? '')
+      .filter((item) => !shownExcerpt.includes(item.slice(0, 40)))
+      .slice(0, 5);
+  const decisionItems = data.journalMarkdown === undefined
+    ? []
+    : topLevelBulletItems(extractH2Section(data.journalMarkdown, 'Decisions') ?? '')
+      .filter((item) => !shownExcerpt.includes(item.slice(0, 40)))
+      .slice(-5);
+
   const lines: string[] = [
     HANDOVER_REPORT_MARKER,
-    '## 交接班报告（代码生成 · 附原文摘录）',
+    '## 交接班报告（代码生成 · 业务语义版）',
     '',
-    '> 代码负责核验 Git/协议数据并从已落盘文本中原样摘录（各段标注来源），不代替模型撰写业务总结。建议先看 §1 业务速览，再按 §2/§3 逐任务核对交付与独立评审，最后对照 §4 Git 提交硬证据。',
+    '> 退出时零模型调用：报告只摘录主控手记中业务文体段落（交接总结、顶层业务缺口、顶层方向取舍）与各任务契约级业务目标，并附代码核验的 Git/review 事实。字段名、Schema、文件 diff 清单与测试断言不复制进正文（原文索引见 §7）。建议先看 §1/§2 理解业务主线与取舍，再看 §3/§4 各任务状态。',
     '',
     `- 退出原因：${EXIT_KIND_LABELS[data.exitKind]}`,
     `- 时段：${data.handover.startedAt} → ${new Date(data.generatedAtMs).toISOString()}（约 ${hoursText}，原定截止 ${data.handover.deadlineAt}）`,
@@ -537,81 +524,95 @@ export function renderHandoverReportMarkdown(data: HandoverReportData): string {
 
   if (data.journalExcerpt?.source === 'final-summary') {
     lines.push(
-      '> 来源：`.tower/HANDOVER.md` 的 `Final Handoff Summary` 原文摘录（主控手记，非代码现写；请对照 §2/§3 独立评审与 §4 Git 数据复核；子标题层级为排版已下移一级）。',
+      '> 来源：`.tower/HANDOVER.md` 的 `Final Handoff Summary` 原文摘录（主控手记，非代码现写；请对照 §3/§4 核验状态与 §5 Git 数据复核；子标题层级为排版已下移一级）。',
       '',
       demoteHeadings(data.journalExcerpt.markdown),
       '',
     );
   } else if (data.journalExcerpt?.source === 'journal-fallback') {
     lines.push(
-      '主控未写入完整的 `Final Handoff Summary`（可能在收尾前被消息打断退出）。以下摘录 `.tower/HANDOVER.md` 中 `Decisions` 与最近 `Handoff Draft` 原文供参考（主控手记，非代码现写）：',
+      '主控未写入完整的 `Final Handoff Summary`（可能在收尾前被消息打断退出）。以下摘录 `.tower/HANDOVER.md` 中 `Diagnosis` 与 `Decisions` 顶层业务条目原文（主控手记，非代码现写）：',
       '',
-      ...toBlockquoteLines(data.journalExcerpt.markdown, ''),
+      data.journalExcerpt.markdown,
       '',
     );
   } else {
     lines.push(
-      '- 未找到可摘录的 `.tower/HANDOVER.md` 总结内容；请直接阅读下方逐任务的验收项、worker 交付报告摘录与独立 review 结论摘录。',
+      '- 未找到可摘录的 `.tower/HANDOVER.md` 总结或业务条目；请直接阅读下方各任务的业务目标与核验状态。',
       '',
     );
   }
 
+  lines.push('### 2. 业务缺口与方向取舍（主控手记原文）', '');
+  if (diagnosisItems.length === 0 && decisionItems.length === 0) {
+    lines.push('- 主控手记未记录额外的 `Diagnosis` / `Decisions` 业务条目（或已在 §1 摘录）。', '');
+  } else {
+    if (diagnosisItems.length > 0) {
+      lines.push('**业务缺口诊断（Diagnosis 顶层条目）：**', ...diagnosisItems.map((i) => `- ${i}`), '');
+    }
+    if (decisionItems.length > 0) {
+      lines.push('**方向与取舍记录（Decisions 顶层条目）：**', ...decisionItems.map((i) => `- ${i}`), '');
+    }
+  }
+
   if (selection.legacy) {
-    lines.push('### 2. Mission 业务明细（未记录接班快照）', '');
+    lines.push('### 3. Mission 业务目标清单（未记录接班快照）', '');
     if (selection.createdShown.length === 0) {
       lines.push('- （无相关 mission 记录）', '');
     } else {
       for (const mission of selection.createdShown) {
-        lines.push(...renderMissionBlock(mission, data));
+        lines.push(...renderMissionBlock(mission, data, contractLabels, summaryNames));
       }
     }
+    lines.push('### 4. 接班时未完结的遗留 mission', '', '- 未记录接班时未完结任务快照（见上方任务列表）。', '');
   } else {
     lines.push(
-      `### 2. 交接期间新建的 mission（共 ${String(selection.created.length)} 个${selection.created.length > MAX_GROUP_SHOWN ? `，按编号列出前 ${String(MAX_GROUP_SHOWN)} 个` : ''}）`,
+      `### 3. 交接期间新建的 mission（共 ${String(selection.created.length)} 个${selection.created.length > MAX_GROUP_SHOWN ? `，按编号列出前 ${String(MAX_GROUP_SHOWN)} 个` : ''}）`,
       '',
     );
     if (selection.createdShown.length === 0) {
       lines.push('- 交接期间没有新建 mission。', '');
     } else {
       for (const mission of selection.createdShown) {
-        lines.push(...renderMissionBlock(mission, data));
+        lines.push(...renderMissionBlock(mission, data, contractLabels, summaryNames));
       }
     }
 
     lines.push(
-      `### 3. 接班时未完结的遗留 mission（共 ${String(selection.inherited.length)} 个${selection.inherited.length > MAX_GROUP_SHOWN ? `，按编号列出前 ${String(MAX_GROUP_SHOWN)} 个` : ''}）`,
+      `### 4. 接班时未完结的遗留 mission（共 ${String(selection.inherited.length)} 个${selection.inherited.length > MAX_GROUP_SHOWN ? `，按编号列出前 ${String(MAX_GROUP_SHOWN)} 个` : ''}）`,
       '',
     );
     if (selection.inheritedShown.length === 0) {
       lines.push('- 接班时板上没有未完结任务（交接前已合入/放弃的历史 mission 不在此列出）。', '');
     } else {
       for (const mission of selection.inheritedShown) {
-        lines.push(...renderMissionBlock(mission, data));
+        lines.push(...renderMissionBlock(mission, data, contractLabels, summaryNames));
       }
     }
   }
 
   lines.push(
-    `### 4. Git 实测合入结果（${data.base} 分支）`,
+    `### 5. Git 实测合入结果（${data.base} 分支）`,
     '',
     `- base 分支 HEAD：\`${shortSha(data.baseTipAfter)}\`（交接开始时 \`${shortSha(data.handover.baseTipAtStart)}\`）`,
     ...commitLines,
     '',
-    '### 5. Charter 红线与声明的验证命令',
+    '### 6. Charter 红线与声明的验证命令',
     '',
     `- 禁改路径红线（merge gate 强制）：${forbiddenText}`,
     '- 声明的基线验证命令（charter `verifyCommands`）：',
     ...verifyLines,
-    '- 说明：上方只列出声明过的验证命令，不代表每条都已跑过；实际执行与退出码以会话工具调用记录、§1 验证小节和各任务独立评审记录为准。',
+    '- 说明：上方只列出声明过的验证命令，不代表每条都已跑过；实际执行与退出码以会话工具调用记录和 §1 验证小节为准。',
     '',
     '愿景（charter 原文）：',
     '',
     ...toBlockquoteLines(data.handover.vision, ''),
     '',
-    '### 6. 现场残余与完整记录索引',
+    '### 7. 现场残余与完整记录索引',
     '',
     `- 结束时仍在运行的 agent：${runningText}（普通 Tower 保留在途 worker，不强制杀死）；inbox 未读 ${String(data.unreadInbox)} / ${String(data.totalInbox)}`,
-    '- 完整主控手记：`.tower/HANDOVER.md`；mission 定义与评审原文：`.tower/comms/missions/`、`.tower/comms/reviews/`。',
+    '- 完整主控手记：`.tower/HANDOVER.md`；任务验收字段原文：`.tower/comms/missions/`；worker 交付报告全文：`.tower/comms/inbox/`（action 为 complete）；独立评审全文：`.tower/comms/reviews/`。',
+    '- 想看具体改了哪些字段、文件 diff 或测试断言时，直接打开上述目录原文核对；本报告只保留业务层叙述与核验结论。',
     '',
   );
 
@@ -669,23 +670,14 @@ export async function emitHandoverReport(
       const reviews = await store.reviewsFor(mission.branch).catch(() => []);
       const latest = reviews.at(-1);
       if (latest === undefined) return;
-      const reviewText = await readFile(store.abs(latest.file), 'utf8').catch(() => '');
-      const decisionExcerpt = extractReviewDecisionSummary(reviewText);
       latestReviewByBranch.set(mission.branch, {
         reviewer: latest.reviewer,
         status: latest.status,
         merge: latest.merge,
         reviewedCommit: latest.reviewedCommit,
-        ...(decisionExcerpt === undefined ? {} : { decisionExcerpt }),
       });
     }),
   );
-
-  const completionReports = await store.completionReportsByMission().catch(() => undefined);
-  const completionReportByMission =
-    completionReports === undefined
-      ? undefined
-      : new Map([...completionReports.entries()].map(([id, entry]) => [id, entry.body]));
 
   const journalText = await readFile(
     store.abs(join(TOWER_ROOT, HANDOVER_JOURNAL_FILE)),
@@ -714,9 +706,9 @@ export async function emitHandoverReport(
     ...(baseNonMergeCommitTotal === undefined ? {} : { baseNonMergeCommitTotal }),
     missions,
     latestReviewByBranch,
-    ...(completionReportByMission === undefined ? {} : { completionReportByMission }),
     mergeCommitByBranch,
     ...(journalExcerpt === undefined ? {} : { journalExcerpt }),
+    ...(journalText === undefined ? {} : { journalMarkdown: journalText }),
     unreadInbox: inbox.unread,
     totalInbox: inbox.total,
     ...(input.runningAgentCount === undefined ? {} : { runningAgentCount: input.runningAgentCount }),

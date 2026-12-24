@@ -23,8 +23,6 @@ import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import {
   emitHandoverReport,
   extractHandoverSummaryExcerpt,
-  extractReviewDecisionSummary,
-  extractWorkerReportSummary,
   parseMergeCommitsFromActivityLog,
   renderHandoverReportMarkdown,
 } from '#/features/tower/handoverReport';
@@ -157,7 +155,7 @@ describe('handover pure rules', () => {
     expect(md).not.toContain('HANDOVER.md 模型撰写');
   });
 
-  it('lists only open-at-start inherited missions and handover-created missions with business excerpts', () => {
+  it('prints business journal blocks and contract goals without field lists or nested code evidence', () => {
     const mission = (id: string, title: string, status: TowerMission['status']): TowerMission => ({
       id,
       title,
@@ -168,15 +166,37 @@ describe('handover pure rules', () => {
       worktree: `wt-${id}`,
       deps: [],
       status,
-      context: id === 'M2' ? '【Bet 2 · 门派货架可见性护栏】\n详细背景' : undefined,
+      context: id === 'M2' ? '【Bet 2 · Contract v1：门派货架可见性护栏】\n目前门派缺货导致无法补库。' : undefined,
       tasks: [
         { text: 'RED-FIRST：基线红灯探针', done: true, acceptance: true },
-        { text: '实现货架空架过滤与报价区间校验', done: status === 'merged', acceptance: true },
+        { text: 'WorldCacheCreateOperationSchema 增加 itemGrants 字段校验与 Schema 导出', done: true },
       ],
       notes: [],
       blockers: [],
     });
     const vision = `愿景第一段：持续打磨世界模拟的生存动机与经济守恒。\n${'补充第二性原理标尺与玩家体验细节。'.repeat(20)}`;
+    const journal = [
+      '## Diagnosis (Current Gaps With Evidence)',
+      '1. **缺口 #1：门派缺货时看不到外部集市真实货架，玩家采购链停滞。**',
+      '   - 代码证据：playerView.ts 的 itemGrantsSchema 字段定义。',
+      '',
+      '## Decisions (including Declined Directions)',
+      '- **2026-12-22 取舍**：暂缓给 manual.jade 设单一价带，因为同一库存跨境界价值不同。',
+      '',
+      '## Acceptance Contracts (Frozen Before Build)',
+      '### Contract v1 — M2：门派外部集市货架可见性，让缺货门派看到真实在售货架',
+      '',
+      '### Contract v1 — M1：遗留联机大厅稳定性收口',
+      '',
+      '## Final Handoff Summary',
+      '### 交付结论',
+      '完成门派采购护栏与视野收口。',
+      '### 合入提交链',
+      '1. `bd9e8eb74` — **M2** 门派采购货架可见性护栏（`438bc51`）。',
+      '### 实际运行的验证',
+      '- 已实测据此冻结 M3 契约。本轮 M3 之后的门禁结果将逐条补在这里。',
+    ].join('\n');
+
     const md = renderHandoverReportMarkdown({
       exitKind: 'agent-stop',
       generatedAtMs: Date.parse('2030-06-01T03:00:00.000Z'),
@@ -201,15 +221,11 @@ describe('handover pure rules', () => {
             status: 'clean',
             merge: 'merge',
             reviewedCommit: 'abcdef0123',
-            decisionExcerpt: '货架过滤与报价护栏均已独立复核通过',
           },
         ],
       ]),
-      completionReportByMission: new Map([['M2', 'M2 已完成货架可见性修复，外部集市可见 19 个正库存货架。\n\n## 改动文件\n- a.ts']]),
-      journalExcerpt: {
-        source: 'final-summary',
-        markdown: '### 交付结论\n完成门派采购护栏与视野收口',
-      },
+      journalExcerpt: extractHandoverSummaryExcerpt(journal),
+      journalMarkdown: journal,
       unreadInbox: 0,
       totalInbox: 0,
       permissionAfter: 'yolo',
@@ -219,16 +235,21 @@ describe('handover pure rules', () => {
     expect(md).toContain('交接期间新建的 mission（共 1 个');
     expect(md).toContain('接班时未完结的遗留 mission（共 1 个');
     expect(md).not.toContain('pre-closed ancient mission');
-    expect(md).not.toContain('状态计数');
-    const m2Idx = md.indexOf('`M2` Bet 2 · 门派货架可见性护栏');
-    const m1Idx = md.indexOf('`M1` inherited live mission');
+    const m2Idx = md.indexOf('`M2` 门派采购货架可见性护栏');
+    const m1Idx = md.indexOf('`M1` 遗留联机大厅稳定性收口');
     expect(m2Idx).toBeGreaterThan(0);
     expect(m1Idx).toBeGreaterThan(m2Idx);
+    expect(md).not.toContain('brand new handover mission');
     expect(md).toContain('完成门派采购护栏与视野收口');
-    expect(md).toContain('实现货架空架过滤与报价区间校验');
-    expect(md).not.toContain('- [x] [验收] RED-FIRST');
-    expect(md).toContain('外部集市可见 19 个正库存货架');
-    expect(md).toContain('货架过滤与报价护栏均已独立复核通过');
+    expect(md).toContain('门派外部集市货架可见性，让缺货门派看到真实在售货架');
+    expect(md).toContain('门派缺货时看不到外部集市真实货架，玩家采购链停滞');
+    expect(md).toContain('暂缓给 manual.jade 设单一价带');
+    expect(md).toContain('独立 review `clean / merge`');
+    expect(md).not.toContain('itemGrantsSchema');
+    expect(md).not.toContain('WorldCacheCreateOperationSchema');
+    expect(md).not.toContain('itemGrants 字段');
+    expect(md).toContain('#### `M2` 门派采购货架可见性护栏（已合入）');
+    expect(md).not.toContain('`M2` 契约');
     expect(md).toContain(vision.replaceAll('\n', '\n> '));
   });
 
@@ -256,67 +277,68 @@ describe('handover pure rules', () => {
     expect(excerpt?.markdown).not.toContain('不应出现在速览里');
   });
 
-  it('falls back to Decisions and recent Handoff Draft when Final Handoff Summary is missing or unfilled template', () => {
+  it('falls back to Diagnosis and Decisions top-level items when Final Handoff Summary is missing or unfilled', () => {
     const unfilledTemplate = [
+      '## Diagnosis (Current Gaps With Evidence)',
+      '1. 药铺库存被玩家免费采走刷金，破坏游戏经济闭环。',
+      '   - 代码证据 playerView.ts 行号。',
+      '',
       '## Decisions (including Declined Directions)',
       '- 暂缓给 manual.jade 设单一价带：跨境界异质定价',
       '',
       '## Handoff Draft',
-      '- 初始记录',
-      '',
-      '### 04:18 M218 完成进入复审',
       '- M218 四门禁自报全绿',
       '',
       '## Final Handoff Summary',
       '',
       '### 交付结论',
-      '(Overall business outcome against the charter.)',
+      '(Human-facing business outcome placeholder.)',
       '',
       '### 合入提交链',
-      '(Numbered list in merge order.)',
+      '(Numbered list placeholder.)',
     ].join('\n');
     const excerpt = extractHandoverSummaryExcerpt(unfilledTemplate);
     expect(excerpt?.source).toBe('journal-fallback');
+    expect(excerpt?.markdown).toContain('药铺库存被玩家免费采走刷金');
     expect(excerpt?.markdown).toContain('暂缓给 manual.jade 设单一价带');
-    expect(excerpt?.markdown).toContain('M218 四门禁自报全绿');
-    expect(excerpt?.markdown).not.toContain('Overall business outcome');
+    expect(excerpt?.markdown).not.toContain('四门禁自报全绿');
+    expect(excerpt?.markdown).not.toContain('playerView.ts');
+    expect(excerpt?.markdown).not.toContain('placeholder');
   });
 
-  it('extracts worker report conclusion or clean intro without raw file lists and review Decision body', () => {
-    expect(
-      extractWorkerReportSummary('开头说明 commit 与基线信息。\n\n## 结论\n交付了双腿报价护栏，超价提案全部本地拒绝。\n\n## 改动文件\n- a.ts'),
-    ).toBe('交付了双腿报价护栏，超价提案全部本地拒绝。');
-
-    const introOnly = extractWorkerReportSummary(
-      '# M218 交付报告\n\nM218 已完成提交（commit abc1234）。实测结论：105 日多周期交错下总供给与托管守恒闭合，无铸造无蒸发。\n\n改动文件（均在 scope 内）：\n- packages/foo/bar.ts\n- apps/api/src/baz.ts',
-    );
-    expect(introOnly).toContain('105 日多周期交错下总供给与托管守恒闭合');
-    expect(introOnly).not.toContain('packages/foo/bar.ts');
-
-    expect(
-      extractReviewDecisionSummary('---\nround: 1\n---\n\n## Decision\n## Decision\n\n**结论：`clean` + `merge`。**\n\nM214 完整交付了全部冻结要求。\n\n## Checks\n- [x] other'),
-    ).toBe('**结论：`clean` + `merge`。**\n\nM214 完整交付了全部冻结要求。');
-
-    const longParagraphDecision = extractReviewDecisionSummary(
-      `## Decision\nApprove merge (\`clean\` / \`merge\`) at \`abc\`.\n\n${'已领清单复用真实物产名投影且旧摘要路径不变。'.repeat(40)}`,
-      200,
-    );
-    expect(longParagraphDecision).toContain('已领清单复用真实物产名投影');
-    expect(longParagraphDecision!.length).toBeLessThanOrEqual(201);
-
-    const inlineFileListReport = extractWorkerReportSummary(
-      'M217 完成（commit abc1234）。改动文件（共 5 个，均在 scope 内）：apps/api/a.ts, apps/web/b.tsx（playerItems.ts 无需改）。逐项对照任务：\n\n1. [RED-FIRST] 基线探针红灯\n2. [cacheViewOf 保真] 重开面板与刷新后仍显示「沉砂铁」而非「材料」',
-    );
-    expect(inlineFileListReport).toContain('cacheViewOf 保真');
-    expect(inlineFileListReport).toContain('沉砂铁');
-    expect(inlineFileListReport).not.toContain('apps/api/a.ts');
-    expect(inlineFileListReport).not.toContain('RED-FIRST');
-
-    const fileListOnlyLine = extractWorkerReportSummary(
-      'M215 已完成（提交 abc，工作树干净）。\n变更文件：packages/a.ts、apps/b.ts\n逐项对照：\n1. [RED-FIRST] 红灯\n2. [报价护栏] 超价提案本地拒绝',
-    );
-    expect(fileListOnlyLine).toContain('报价护栏');
-    expect(fileListOnlyLine).not.toContain('packages/a.ts');
+  it('derives mission business title and goal from context pure prose without listing field tasks', () => {
+    const mission: TowerMission = {
+      id: 'M3',
+      title: 'Treasury Soak M3',
+      slug: 'treasury-soak',
+      kind: 'build',
+      scope: ['src/**'],
+      branch: 'feat/treasury',
+      worktree: 'wt-3',
+      deps: [],
+      status: 'completed',
+      context: '【Bet 3 · Contract v1：跨季势力金库守恒审计】\n冬季低产会导致部分小宗门金库长期净流出，影响宗门正常发放奖励。\nSchema 字段 settleTickItem 配置。',
+      tasks: [{ text: 'settleTickItem Schema 字段白名单校验与导出', done: true }],
+      notes: [],
+      blockers: [],
+    };
+    const md = renderHandoverReportMarkdown({
+      exitKind: 'agent-stop',
+      generatedAtMs: Date.parse('2030-06-01T03:00:00.000Z'),
+      handover: handoverFixture({ inheritedMissionIds: [], preexistingMissionIds: [] }),
+      base: 'main',
+      baseCommits: [],
+      baseCommitTotal: 0,
+      missions: [mission],
+      latestReviewByBranch: new Map(),
+      unreadInbox: 0,
+      totalInbox: 0,
+      permissionAfter: 'yolo',
+      permissionRestored: true,
+    });
+    expect(md).toContain('`M3` 跨季势力金库守恒审计');
+    expect(md).toContain('冬季低产会导致部分小宗门金库长期净流出');
+    expect(md).not.toContain('settleTickItem');
   });
 
   it('parses merge commits from activity log only for the handover window and target base', () => {
@@ -429,7 +451,8 @@ describe('handover exit report assembly', () => {
           '---',
           '',
           '## Decision',
-          'M65 主机守恒接线完整交付：认领入袋、风化和门派采购双腿全部配平。',
+          'M65 主机守恒接线完整交付：玩家认领入袋、风化和门派采购全程账本一致，不再出现资源铸造或托管漂移。',
+          '修改了 itemGrantsSchema 与 cacheViewOfField 字段定义。',
           '',
         ].join('\n'),
       );
@@ -475,10 +498,19 @@ describe('handover exit report assembly', () => {
       await writeFile(
         join(store.abs('.tower/HANDOVER.md')),
         [
+          '## Diagnosis (Current Gaps With Evidence)',
+          '1. 玩家重放认领遗藏时名称退化，破坏事后复盘体验。',
+          '',
+          '## Acceptance Contracts (Frozen Before Build)',
+          '### Contract v1 — M65：区域遗藏主机守恒接线，保障认领与风化账本一致',
+          '',
           '## Final Handoff Summary（2030-06-01 收口）',
           '',
           '### 交付结论',
           '打通了区域遗藏精确守恒链路 FINAL-BIZ-MARKER。',
+          '',
+          '### 合入提交链',
+          '1. `abc1234` — **M65** 遗藏认领守恒保真（`clean`）。',
           '',
           '## 内部工作记录',
           'INTERNAL-NOTES-MARKER',
@@ -514,12 +546,16 @@ describe('handover exit report assembly', () => {
       expect(report.markdown).toContain('交接期间新建的 mission（共 1 个）');
       expect(report.markdown).toContain('接班时未完结的遗留 mission（共 0 个）');
       expect(report.markdown).not.toContain('Ancient closed mission');
-      expect(report.markdown).toContain('Bet 9 · 区域遗藏主机守恒接线');
-      expect(report.markdown).toContain('沉砂铁');
+      expect(report.markdown).toContain('`M65` 遗藏认领守恒保真');
+      expect(report.markdown).toContain('区域遗藏主机守恒接线，保障认领与风化账本一致');
+      expect(report.markdown).toContain('玩家重放认领遗藏时名称退化，破坏事后复盘体验');
+      expect(report.markdown).not.toContain('沉砂铁');
       expect(report.markdown).not.toContain('旧版返工前交付报告标记');
       expect(report.markdown).not.toContain('should-not-appear.ts');
       expect(report.markdown).toContain('`clean / merge`');
-      expect(report.markdown).toContain('M65 主机守恒接线完整交付');
+      expect(report.markdown).not.toContain('M65 主机守恒接线完整交付');
+      expect(report.markdown).not.toContain('itemGrantsSchema');
+      expect(report.markdown).not.toContain('cacheViewOfField');
       expect(report.markdown).toContain('merge commit `abc1234`');
       expect(report.markdown).not.toContain('old0000');
       expect(report.markdown).not.toContain('bad9999');
