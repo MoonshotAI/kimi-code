@@ -9,7 +9,7 @@ import { homedir, tmpdir, userInfo } from 'node:os';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { PassThrough, type Readable } from 'node:stream';
 import { text } from 'node:stream/consumers';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { crc32, inflateSync } from 'node:zlib';
 
 import { auth, type OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
@@ -610,7 +610,26 @@ describe('programStandIn', () => {
 });
 
 describe('powerShellBrowserStandIn', () => {
-  it.runIf(process.platform === 'win32')('records what an encoded Start-Process would open instead of opening it, and hands every other command to Windows PowerShell', async () => {
+  it.runIf(process.platform === 'win32')('records the address the product opens in the browser', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'browser-stand-in-'));
+    const log = join(directory, 'opened.txt');
+    const source = kimiCliCommand('source');
+    const env = {
+      ...process.env,
+      ...source.env,
+      ...systemBrowserEnv(log),
+      PATH: [await powerShellBrowserStandIn(), process.env['PATH']].join(delimiter),
+    };
+    const url = "http://127.0.0.1:9/device?user_code=TESTKIT-1&note=it's";
+    const openUrl = pathToFileURL(repoPath('apps', 'kimi-code', 'src', 'utils', 'open-url.ts')).href;
+    const script = `import { openUrl } from ${JSON.stringify(openUrl)}; openUrl(${JSON.stringify(url)}, (error) => { throw error; });`;
+
+    execFileSync(process.execPath, [...(source.imports ?? []).flatMap((module) => ['--import', module]), '--input-type=module', '--eval', script], { cwd: directory, env, windowsHide: true });
+
+    expect(await readFile(log, 'utf8')).toBe(`${url}\n`);
+  }, 60_000);
+
+  it.runIf(process.platform === 'win32')('records the quoted address of an encoded Start-Process instead of opening it, and hands every other command to Windows PowerShell', async () => {
     const powershell = join(await powerShellBrowserStandIn(), 'powershell.exe');
     const log = join(await mkdtemp(join(tmpdir(), 'browser-stand-in-')), 'opened.txt');
     const env = { ...process.env, ...systemBrowserEnv(log) };
