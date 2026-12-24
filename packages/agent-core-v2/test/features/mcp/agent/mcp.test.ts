@@ -795,7 +795,8 @@ describe('AgentMcpService', () => {
   it('logs which errors ended a call without a result, but not their text or the arguments', async () => {
     const manager = new FakeMcpManager();
     const refused = Object.assign(new Error('read ECONNRESET 10.0.0.7:8443'), { code: 'ECONNRESET' });
-    const lost = new McpToolOutcomeUnknownError(new TypeError('fetch failed for https://mcp.example.com/?key=secret-key', { cause: refused }));
+    const wrapped = Object.assign(new Error('socket failed', { cause: refused }), { code: 'secret-key in a code' });
+    const lost = new McpToolOutcomeUnknownError(new TypeError('fetch failed for https://mcp.example.com/?key=secret-key', { cause: wrapped }));
     const client: MCPClient = { ...fakeMcpClient(), callTool: async () => { throw lost; } };
     manager.setResolved('s', client, await discoverTools(client));
     createService(manager);
@@ -810,7 +811,7 @@ describe('AgentMcpService', () => {
 
     expect(result.isError).toBe(true);
     expect(warnings).toEqual([
-      { message: 'mcp tool call got no result', payload: { server: 's', tool: 'echo', errors: 'TypeError,Error:ECONNRESET', elapsedMs: expect.any(Number) } },
+      { message: 'mcp tool call got no result', payload: { server: 's', tool: 'echo', errors: 'TypeError,Error,Error:ECONNRESET', elapsedMs: expect.any(Number) } },
     ]);
   });
 

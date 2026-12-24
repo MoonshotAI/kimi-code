@@ -1,7 +1,6 @@
-import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import { call, say } from '@moonshot-ai/testkit/model';
 
-import { expect, scenario } from '../../support/scenario';
+import { expect, scenario, TIMEOUTS } from '../../support/scenario';
 
 const PING = { name: 'ping', description: 'Check the local tool server.', inputSchema: { properties: {}, required: [] }, reply: 'pong from the local tool server' };
 

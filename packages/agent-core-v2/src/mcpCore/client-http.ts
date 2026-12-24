@@ -12,7 +12,9 @@ import {
   KIMI_MCP_CLIENT_VERSION,
   listMcpTools,
   MCP_LIVENESS_PROBE_TIMEOUT_MS,
+  McpReplacedConnectionTimeoutError,
   McpToolListChangeSource,
+  McpToolOutcomeUnknownError,
   toMcpToolResult,
   type SessionEvidence,
   type SessionEvidenceListener,
@@ -45,7 +47,9 @@ export class HttpMcpClient extends McpToolListChangeSource implements MCPClient 
   private pendingSessionEvidence: SessionEvidence | undefined;
   private hardEvidenceFired = false;
   private retired = false;
+  private cutAtLimit = false;
   private readonly activeCalls = new Set<Promise<unknown>>();
+  private readonly maintenance = new Set<AbortController>();
 
   constructor(private readonly config: McpServerHttpConfig, options: HttpMcpClientOptions = {}) {
     super();
@@ -100,8 +104,10 @@ export class HttpMcpClient extends McpToolListChangeSource implements MCPClient 
 
   async finishActiveCalls(limitMs: number): Promise<void> {
     this.retired = true;
-    const limit = timeoutOutcome(limitMs, undefined);
-    await Promise.race([Promise.allSettled(this.activeCalls), limit]);
+    for (const request of this.maintenance) request.abort();
+    const limit = timeoutOutcome(limitMs, 'limit' as const);
+    const settled = Promise.allSettled(this.activeCalls);
+    this.cutAtLimit = (await Promise.race([settled, limit])) === 'limit';
     limit.clear();
   }
 
@@ -115,7 +121,7 @@ export class HttpMcpClient extends McpToolListChangeSource implements MCPClient 
   }
 
   listTools(): Promise<MCPToolDefinition[]> {
-    return listMcpTools(this.client, this.startupTimeoutMs);
+    return this.maintain(undefined, (signal) => listMcpTools(this.client, this.startupTimeoutMs, signal));
   }
 
   async callTool(
@@ -129,13 +135,29 @@ export class HttpMcpClient extends McpToolListChangeSource implements MCPClient 
     this.activeCalls.add(call);
     try {
       return toMcpToolResult(await call);
+    } catch (error) {
+      if (this.cutAtLimit && error instanceof McpToolOutcomeUnknownError) {
+        throw new McpToolOutcomeUnknownError(new McpReplacedConnectionTimeoutError());
+      }
+      throw error;
     } finally {
       this.activeCalls.delete(call);
     }
   }
 
   async ping(signal?: AbortSignal): Promise<void> {
-    await this.client.ping(buildRequestOptions(MCP_LIVENESS_PROBE_TIMEOUT_MS, signal));
+    await this.maintain(signal, (either) => this.client.ping(buildRequestOptions(MCP_LIVENESS_PROBE_TIMEOUT_MS, either)));
+  }
+
+  private async maintain<T>(signal: AbortSignal | undefined, request: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    const abort = new AbortController();
+    if (this.retired) abort.abort();
+    this.maintenance.add(abort);
+    try {
+      return await request(signal === undefined ? abort.signal : AbortSignal.any([signal, abort.signal]));
+    } finally {
+      this.maintenance.delete(abort);
+    }
   }
 
   private async closeStartedClient(): Promise<void> {
