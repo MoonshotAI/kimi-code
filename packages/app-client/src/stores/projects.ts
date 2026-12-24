@@ -528,6 +528,8 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
         delivery: msg.delivery,
         ...(msg.forwarded === true ? { forwarded: true } : {}),
         ...(msg.note !== undefined ? { note: msg.note } : {}),
+        ...(msg.report !== undefined ? { report: msg.report } : {}),
+        ...(msg.recipients !== undefined ? { recipients: msg.recipients } : {}),
         pending: true,
       },
     }));

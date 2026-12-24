@@ -1,6 +1,5 @@
 import type { AppProjectThreadStatus, AppThreadTurnEnd } from '../api/types';
 
-
 export type ConversationItemStatus = 'running' | 'ended';
 
 export type ConversationOutcome = 'completed' | 'interrupted' | 'failed';
