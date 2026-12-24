@@ -78,19 +78,23 @@ describe('Projects, second review', () => {
     }
   });
 
-  test.fails('ThreadList tells the coordinator of all of 60 threads', async ({ kap, model }) => {
+  test('ThreadList tells the coordinator of all of 60 threads, 50 at a time', async ({ kap, model }) => {
     const scenario = await startProject(kap);
     model.lane('main').unscripted({ reply: say('Noted.') });
     for (let index = 0; index < 60; index += 1) {
       await scenario.createThread({ title: `Look at part number ${String(index)} of the plan`, brief: 'x', auto_start: false });
     }
-    model.script(call('ThreadList', {}), say('Looked.'));
+    model.script(call('ThreadList', {}), call('ThreadList', { offset: 50 }), say('Looked.'));
     await kap.prompt(scenario.sessionId, 'Which threads are there?');
-    await until('the list', () => model.requests('main').length === 2);
+    await until('the lists', () => model.requests('main').length === 3);
     await kap.waitIdle(scenario.sessionId);
-    const told = model.requests('main')[1]!.texts('tool').at(-1)!;
+    const pages = model.requests('main')[2]!.texts('tool').map((text) => JSON.parse(text) as {
+      readonly total: number; readonly next_offset?: number; readonly threads: readonly { readonly thread_id: string }[];
+    });
+    expect(pages).toMatchObject([{ total: 60, next_offset: 50 }, { total: 60 }]);
+    expect(pages.map((page) => page.threads.length)).toEqual([50, 10]);
     const { threads } = await scenario.listThreads();
-    expect(threads.filter(({ id }) => told.includes(`"thread_id": "${id}"`))).toHaveLength(60);
+    expect(pages.flatMap((page) => page.threads.map((thread) => thread.thread_id)).toSorted()).toEqual(threads.map(({ id }) => id).toSorted());
   }, 60_000);
 
   test.fails('an approval that a helper of a thread asks for makes the thread wait for the user', async ({ kap, model }) => {

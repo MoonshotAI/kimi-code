@@ -79,6 +79,7 @@ import {
   type DeliveredAs,
   type CreatedProjectThread,
 } from './sessionThreads';
+import { mayBeChangingFiles, shorten, sortByAttention } from './threadOverview';
 import { formatThreadTurnReport, threadReportOf, turnStepOf } from './threadReport';
 import {
   readThreadsFile,
@@ -110,6 +111,8 @@ const USER_PROMPT_ORIGINS: ReadonlySet<PromptOrigin['kind']> = new Set([
 
 /** How long creating a thread waits for its folder before it answers with the thread still queued. */
 const CREATE_WAIT_MS = 15_000;
+const MAX_FOLDER_NAMES = 3;
+const MAX_FOLDER_NAME_CHARS = 40;
 const DISK_RETRY_MS = 60_000;
 const USAGE_FLUSH_MS = 5_000;
 const MAX_TIMER_MS = 2 ** 31 - 1;
@@ -812,8 +815,17 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
         other.workspace?.kind !== 'worktree' &&
         !this.placements.has(other.id),
     );
-    const names = others.length === 0 ? 'nobody' : others.map((other) => other.title).join(', ');
-    return `the main folder, shared with: ${names}${suffix}`;
+    const names = sortByAttention(others)
+      .toSorted((a, b) => Number(mayBeChangingFiles(b)) - Number(mayBeChangingFiles(a)))
+      .slice(0, MAX_FOLDER_NAMES)
+      .map((other) => shorten(other.title, MAX_FOLDER_NAME_CHARS))
+      .join(', ');
+    const more = others.length - MAX_FOLDER_NAMES;
+    const shared =
+      more > 0
+        ? `shared with ${String(others.length)} threads: ${names} and ${String(more)} more`
+        : `shared with: ${others.length === 0 ? 'nobody' : names}`;
+    return `the main folder, ${shared}${suffix}`;
   }
 
   private async load(): Promise<void> {

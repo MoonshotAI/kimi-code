@@ -1,9 +1,10 @@
 import type { ProjectThreadRecord, ProjectWorktreeMode, ThreadWaitReason } from './projectTypes';
+import { shorten } from './threadOverview';
 
 export interface CoordinatorState {
   readonly mode: ProjectWorktreeMode;
   readonly canUseWorktrees: boolean;
-  readonly continuesAfterLimit: boolean;
+  readonly continuesAfterLimit?: boolean;
   readonly threads: readonly ProjectThreadRecord[];
   readonly readyToMerge: readonly string[];
 }
@@ -26,7 +27,7 @@ export function formatCoordinatorState(state: CoordinatorState): string {
       (thread.status === 'working' || thread.status === 'waiting_on_you'),
   );
   const unfinished = threads.flatMap((thread) => {
-    const text = unfinishedText(thread, state.continuesAfterLimit);
+    const text = unfinishedText(thread, state.continuesAfterLimit === true);
     return text === undefined ? [] : [`- ${nameOf(thread)}: ${text}`];
   });
   const mainFolderNames = inMainFolder.map(
@@ -122,7 +123,7 @@ function newest(entries: readonly string[], prefix = ''): readonly string[] {
 
 function reasonText(reason: string | undefined): string {
   if (reason === undefined) return '';
-  return ` (${reason.length > MAX_REASON_CHARS ? `${reason.slice(0, MAX_REASON_CHARS - 1)}…` : reason})`;
+  return ` (${shorten(reason, MAX_REASON_CHARS)})`;
 }
 
 function waitText(reason: ThreadWaitReason | undefined): string {
