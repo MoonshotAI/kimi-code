@@ -241,6 +241,31 @@ describe('Google requests', () => {
     expect(await send([[{ text: 'reminder' }, toolResult]])).toEqual({ status: 200, message: undefined, problems: [] });
   });
 
+  it('keeps pairing and name rejections visible alongside trailing text and checks the observed model only', async () => {
+    const toolResult = { functionResponse: { id: 'c1', name: 'Bash', response: { output: 'ok' } } };
+    const call = { role: 'model', parts: [{ functionCall: { id: 'c1', name: 'Bash', args: {} }, thoughtSignature: 'sig' }] };
+    const opening = { role: 'user', parts: [{ text: 'Run Bash.' }] };
+    const send = async (name: string, middle: unknown[], tail: unknown[]): Promise<{ status: number; problems: readonly string[] }> => {
+      const model = fakeModel();
+      model.script(say('ok'));
+      const contents = [opening, call, ...middle, { role: 'user', parts: tail }];
+      const { status } = await post(model, `/v1beta/models/${name}:generateContent`, {
+        tools: [{ functionDeclarations: [{ name: 'Bash', parametersJsonSchema: OBJECT }] }],
+        contents,
+      });
+      return { status, problems: model.problems() };
+    };
+    expect(await send('gemini-4-neon', [], [{ ...toolResult, functionResponse: { ...toolResult.functionResponse, name: 'Read' } }, { text: 'reminder' }])).toEqual({
+      status: 400,
+      problems: expect.arrayContaining([expect.stringContaining('under the name "Read"'), expect.stringContaining('ends with text after its function responses')]),
+    });
+    expect(await send('gemini-4-neon', [{ role: 'user', parts: [{ text: 'steer' }] }], [toolResult, { text: 'reminder' }])).toEqual({
+      status: 400,
+      problems: expect.arrayContaining([expect.stringContaining('answers function calls without following the turn that makes them'), expect.stringContaining('ends with text after its function responses')]),
+    });
+    expect(await send('gemini-3.7-flash', [], [toolResult, { text: 'reminder' }])).toEqual({ status: 200, problems: [] });
+  });
+
   it('accepts dots and colons in function names and a null parameters field next to parametersJsonSchema', () => {
     expect(acceptanceProblems('google', { tools: [{ functionDeclarations: [{ name: 'mcp:docs.search', parameters: null, parametersJsonSchema: OBJECT }] }], contents: [] })).toEqual([]);
   });
