@@ -89,6 +89,7 @@ export interface ProjectWorktreeRecord {
   readonly leftOnBranch?: boolean;
   readonly leftCommits?: readonly string[];
   readonly rescuedCommits?: readonly string[];
+  readonly landedCommits?: readonly string[];
   readonly attention?: WorktreeAttention;
   readonly setup?: WorktreeScriptRun;
   readonly cleanup?: WorktreeScriptRun;

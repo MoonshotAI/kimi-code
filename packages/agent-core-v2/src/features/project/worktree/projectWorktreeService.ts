@@ -192,6 +192,12 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
     });
   }
 
+  async looksIntact(record: ProjectWorktreeRecord): Promise<boolean> {
+    const homeDir = (await resolveExisting(this.bootstrap.homeDir)).path;
+    const folder = await glanceAtFolder(this.git, record, homeDir).catch(() => undefined);
+    return folder === 'ok';
+  }
+
   async usedByOthers(record: ProjectWorktreeRecord): Promise<boolean> {
     const { openSessionIds } = await this.presence.sessionsUnder(record.path);
     if (openSessionIds.length > 0) return true;
@@ -478,7 +484,13 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
       return { targetBranch: info.headBranch ?? '', mainFolderDirtyFiles: [], items: [] };
     }
     const context = await this.mergeContext(projectId);
-    return previewMerge(this, context, [...candidates.values()]);
+    return previewMerge(this, context, [...candidates.values()], (record) => {
+      if (record.keptReason !== 'unmerged') return;
+      this.keepUp(async () => {
+        await this.releaseRecord(projectId, record.id);
+        await trimSpares(this, projectId);
+      });
+    });
   }
 
   async merge(projectId: string, threadIds: readonly string[]): Promise<readonly ProjectMergeResult[]> {

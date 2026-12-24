@@ -43,7 +43,7 @@ export async function stampOf(root: string, path: string): Promise<string> {
 export async function readChangedFiles(
   git: ProjectGit,
   root: string,
-  options: { readonly skipSubmodules?: boolean } = {},
+  options: { readonly skipSubmodules?: boolean; readonly index?: string } = {},
 ): Promise<readonly ChangedFile[]> {
   const args = [
     'status',
@@ -71,7 +71,7 @@ export async function readChangedFiles(
       if (!found.has(file)) found.set(file, { path: file, ignored: true, staged: false });
     }
   }
-  for (const path of await hiddenEdits(git, root)) {
+  for (const path of await hiddenEdits(git, root, options.index)) {
     if (!found.has(path)) found.set(path, { path, ignored: false, staged: true, deleted: true });
   }
   const changed: ChangedFile[] = [];
@@ -111,8 +111,8 @@ export async function filesUnder(root: string, directory: string, limit: number)
   return files.toSorted();
 }
 
-async function hiddenEdits(git: ProjectGit, root: string): Promise<readonly string[]> {
-  const hidden = hiddenIndexEntries(await git.read(['ls-files', '-v', '-s', '-z'], root));
+async function hiddenEdits(git: ProjectGit, root: string, index?: string): Promise<readonly string[]> {
+  const hidden = hiddenIndexEntries(index ?? (await git.read(['ls-files', '-v', '-s', '-z'], root)));
   const edited: string[] = [];
   for (const entry of hidden) {
     const stat = await lstat(join(root, entry.path)).catch((error: unknown) => {

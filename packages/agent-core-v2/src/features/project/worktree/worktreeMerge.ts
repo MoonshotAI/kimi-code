@@ -50,11 +50,17 @@ export async function previewMerge(
   host: WorktreeHost,
   context: MergeContext,
   candidates: readonly MergeCandidate[],
+  onMerged: (record: ProjectWorktreeRecord) => void,
 ): Promise<ProjectMergePreview> {
   const main = await readMainFolder(host.git, context.mainPath);
   const items: PreviewItem[] = [];
   for (const candidate of candidates) {
-    const item = await previewItem(host, context, candidate, main);
+    const report = await host.report(candidate.record);
+    if (report.checked && report.commits.unmerged === 0) {
+      onMerged(candidate.record);
+      continue;
+    }
+    const item = await previewItem(host, context, candidate, report, main);
     if (item !== undefined) items.push(item);
   }
   return {
@@ -69,14 +75,13 @@ async function previewItem(
   host: WorktreeHost,
   context: MergeContext,
   { threadId, title, record }: MergeCandidate,
+  report: LossReport,
   main: MainFolderState,
 ): Promise<PreviewItem | undefined> {
   const { repoRoot } = context;
-  const report = await host.report(record);
   const tip = tipOf(report);
   const target = record.targetBranch;
   if (tip === undefined || (await host.git.branchCommit(target, repoRoot)) === undefined) return undefined;
-  if (report.checked && report.commits.unmerged === 0) return undefined;
   const commits = Number.parseInt(await host.git.read(['rev-list', '--count', tip, '--not', target], repoRoot), 10);
   const changed = await changedFiles(host.git, repoRoot, target, tip);
   const conflictFiles = await predictConflicts(host.git, repoRoot, target, tip);

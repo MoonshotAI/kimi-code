@@ -14,7 +14,7 @@ export interface SubmoduleCheck {
 
 export async function checkSubmodules(
   git: ProjectGit,
-  root: string | undefined,
+  checkout: { readonly root: string; readonly index: string } | undefined,
   gitDir: string,
 ): Promise<SubmoduleCheck> {
   const modules = join(gitDir, 'modules');
@@ -24,9 +24,9 @@ export async function checkSubmodules(
     const mainStore = join(mainModules, relative(modules, store));
     if (await holdsLocalCommits(git, ['--git-dir', store, '--work-tree', store], store, mainStore)) return { present: true, work: true };
   }
-  const checkouts = root === undefined ? [] : await initializedSubmodules(git, root);
-  for (const checkout of checkouts) {
-    if (await checkoutHoldsWork(git, checkout, modules)) return { present: true, work: true };
+  const checkouts = checkout === undefined ? [] : await initializedSubmodules(git, checkout.root, checkout.index);
+  for (const root of checkouts) {
+    if (await checkoutHoldsWork(git, root, modules)) return { present: true, work: true };
   }
   return { present: stores.length > 0 || checkouts.length > 0, work: false };
 }
@@ -89,8 +89,12 @@ async function allReachableIn(
   return missing.exitCode === 0 && missing.stdout.trim() === '';
 }
 
-async function initializedSubmodules(git: ProjectGit, root: string): Promise<readonly string[]> {
-  const paths = submodulePaths(await git.read(['ls-files', '-v', '-s', '-z'], root));
+async function initializedSubmodules(
+  git: ProjectGit,
+  root: string,
+  index?: string,
+): Promise<readonly string[]> {
+  const paths = submodulePaths(index ?? (await git.read(['ls-files', '-v', '-s', '-z'], root)));
   const initialized: string[] = [];
   for (const path of paths) {
     if (await exists(join(root, path, '.git'))) initialized.push(join(root, path));
