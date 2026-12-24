@@ -6,19 +6,17 @@ import { WORKTREE_DISK_REMINDER_THRESHOLD_BYTES } from '@moonshot-ai/app-core/li
 import { useWorktreeManageDialogs } from '@moonshot-ai/app-client/composables';
 import { track } from '@moonshot-ai/app-client/contracts';
 import { formatWorktreeSize, worktreeManageRow, type WorktreeManageRow } from '@moonshot-ai/app-client/lib';
-import type { AppWorktree } from '@moonshot-ai/app-core/api';
+import type { AppWorktree, WorktreeInspection } from '@moonshot-ai/app-core/api';
 import { worktreesStore } from '@moonshot-ai/app-client/stores';
 import SettingsSection from '../projects/settings/SettingsSection.vue';
 import { sizeText } from '../projects/settings/format';
-import ManageProjectWorktreeRow from '../worktree/ManageProjectWorktreeRow.vue';
+import GlobalProjectWorktrees from '../worktree/GlobalProjectWorktrees.vue';
 import ManageWorktreeRow from '../worktree/ManageWorktreeRow.vue';
 
 const emit = defineEmits<{
   openSession: [sessionId: string];
   manageProject: [projectId: string];
 }>();
-
-const PROJECT_ROWS = 3;
 
 const { t } = useI18n();
 const store = worktreesStore();
@@ -83,7 +81,6 @@ const projects = computed<ProjectView[]>(() => {
     .map((view) => ({ ...view, items: view.items.toSorted((a, b) => (b.sizeBytes ?? 0) - (a.sizeBytes ?? 0)) }))
     .toSorted((a, b) => b.bytes - a.bytes);
 });
-const expandedProjects = reactive(new Set<string>());
 
 const orphans = computed(() => store.items.filter((item) => item.project?.deleted === true));
 const orphanRows = computed(() =>
@@ -95,9 +92,33 @@ const orphanRows = computed(() =>
 );
 const orphanPaths = computed(() => orphanRows.value.filter((row) => row.deletable).map((row) => row.path));
 
-function shownItems(project: ProjectView): AppWorktree[] {
-  return expandedProjects.has(project.id) ? project.items : project.items.slice(0, PROJECT_ROWS);
+const orphanRisks = ref<WorktreeInspection | null>(null);
+watch(() => orphans.value.map((item) => item.path).join('\n'), async (key) => {
+  if (key === '') return;
+  const inspected = await store.inspect(orphans.value.map((item) => item.path));
+  if (key === orphans.value.map((item) => item.path).join('\n')) orphanRisks.value = inspected;
+}, { immediate: true });
+
+function riskOf(row: WorktreeManageRow): { text: string; waiting: boolean } {
+  const risk = orphanRisks.value?.items.find((item) => item.path === row.path);
+  if (risk === undefined) return { text: '', waiting: false };
+  if (risk.uncommittedFiles > 0) {
+    return { text: t('projectWorktrees.kept.uncommittedN', { n: risk.uncommittedFiles }, risk.uncommittedFiles), waiting: true };
+  }
+  if (risk.unpushedCommits > 0) {
+    return { text: t('worktreeManage.shortUnpushed', { n: risk.unpushedCommits }, risk.unpushedCommits), waiting: true };
+  }
+  return { text: t('projectWorktrees.state.spareKept'), waiting: false };
 }
+
+const hasProjectWork = computed(() => projects.value.length > 0 || orphans.value.length > 0);
+const summaryText = computed(() => {
+  const n = store.items.length;
+  const used = store.totalSizeBytes === undefined
+    ? t('projectWorktrees.global.managed')
+    : t('projectWorktrees.global.total', { n, size: sizeText(store.totalSizeBytes) }, n);
+  return reminder.value ? `${used}${t('projectWorktrees.global.reminder')}` : used;
+});
 
 const deletablePaths = computed(() => new Set(groups.value.flatMap((group) => group.deletable)));
 const selectedPaths = computed(() => [...selected].filter((path) => deletablePaths.value.has(path)));
@@ -209,10 +230,73 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="worktrees-panel">
-    <header class="wtp-head">
+    <div v-if="hasProjectWork" class="wtp-summary">
+      <p class="wtp-managed" :class="{ 'is-reminder': reminder }">
+        <Icon v-if="reminder" name="alert-triangle" size="sm" />
+        <span>{{ summaryText }}</span>
+      </p>
+      <IconButton
+        v-if="groups.length === 0"
+        class="wtp-refresh"
+        :label="t('worktreeManage.refresh')"
+        :tooltip="t('worktreeManage.refresh')"
+        :disabled="store.refreshingSizes"
+        @click="refresh"
+      >
+        <Spinner v-if="store.refreshingSizes" size="sm" />
+        <Icon v-else name="refresh" size="md" />
+      </IconButton>
+    </div>
+
+    <GlobalProjectWorktrees
+      v-for="project in projects"
+      :key="project.id"
+      :project-id="project.id"
+      :name="project.name"
+      :items="project.items"
+      :bytes="project.bytes"
+      @manage="emit('manageProject', project.id)"
+    />
+
+    <SettingsSection
+      v-if="orphans.length > 0"
+      class="wtp-project"
+      data-orphans
+      :title="t('projectWorktrees.global.fromDeleted')"
+      :hint="t('projectWorktrees.list.summary', { n: orphans.length, size: sizeText(sizeOf(orphans)) })"
+      :note="t('projectWorktrees.global.fromDeletedNote')"
+    >
+      <template #side>
+        <Button
+          class="wtp-small"
+          variant="secondary"
+          :disabled="orphanPaths.length === 0 || deleteRequestPending"
+          @click="requestDelete(orphanPaths)"
+        >
+          {{ t('projectWorktrees.global.removeAll') }}
+        </Button>
+      </template>
+      <div class="wtp-project-rows">
+        <ManageWorktreeRow
+          v-for="row in orphanRows"
+          :key="row.path"
+          :row="row"
+          :batch-mode="false"
+          :risk="riskOf(row)"
+          :selected="false"
+          :output-open="outputPath === row.path"
+          :pending="deleteRequestPending"
+          @open-session="emit('openSession', $event)"
+          @delete="requestDelete([row.path])"
+          @toggle-output="toggleOutput(row.path)"
+        />
+      </div>
+    </SettingsSection>
+
+    <header v-if="!hasProjectWork || groups.length > 0" class="wtp-head" :class="{ 'is-below': hasProjectWork }">
       <div class="wtp-heading">
         <h3 class="sec-title wtp-title">{{ t('worktreeManage.title') }}</h3>
-        <p v-if="totalText" class="wtp-total" :class="{ 'is-reminder': reminder }">
+        <p v-if="totalText && !hasProjectWork" class="wtp-total" :class="{ 'is-reminder': reminder }">
           <Icon v-if="reminder" name="alert-triangle" size="sm" />
           <span>{{ totalText }}</span>
         </p>
@@ -267,9 +351,6 @@ onBeforeUnmount(() => {
       <span>{{ t('worktreeManage.loading') }}</span>
     </div>
     <div v-else-if="store.items.length === 0" class="settings-group wtp-state">{{ t('worktreeManage.empty') }}</div>
-    <p v-if="projects.length > 0" class="wtp-managed">
-      {{ t('projectWorktrees.global.managed') }}
-    </p>
 
     <section v-for="group in groups" :key="group.key" class="settings-group wtp-card">
       <div class="wtp-card-head">
@@ -305,71 +386,12 @@ onBeforeUnmount(() => {
         </div>
       </Transition>
     </section>
-
-    <SettingsSection
-      v-for="project in projects"
-      :key="project.id"
-      class="wtp-project"
-      :data-project="project.id"
-      :title="project.name"
-      :hint="t('projectWorktrees.list.summary', { n: project.items.length, size: sizeText(project.bytes) })"
-    >
-      <template #side>
-        <Button class="wtp-small" variant="secondary" @click="emit('manageProject', project.id)">
-          {{ t('projectWorktrees.global.manageInProject') }}
-        </Button>
-      </template>
-      <div class="wtp-project-rows">
-        <ManageProjectWorktreeRow v-for="item in shownItems(project)" :key="item.path" :worktree="item" />
-        <button
-          v-if="shownItems(project).length < project.items.length"
-          type="button"
-          class="wtp-show-all"
-          @click="expandedProjects.add(project.id)"
-        >
-          {{ t('projectWorktrees.list.showAll', { n: project.items.length }) }}
-        </button>
-      </div>
-    </SettingsSection>
-
-    <SettingsSection
-      v-if="orphans.length > 0"
-      class="wtp-project"
-      data-orphans
-      :title="t('projectWorktrees.global.fromDeleted')"
-      :hint="t('projectWorktrees.list.summary', { n: orphans.length, size: sizeText(sizeOf(orphans)) })"
-      :note="t('projectWorktrees.global.fromDeletedNote')"
-    >
-      <template #side>
-        <Button
-          class="wtp-small"
-          variant="secondary"
-          :disabled="orphanPaths.length === 0 || deleteRequestPending"
-          @click="requestDelete(orphanPaths)"
-        >
-          {{ t('projectWorktrees.global.removeAll') }}
-        </Button>
-      </template>
-      <div class="wtp-project-rows">
-        <ManageWorktreeRow
-          v-for="row in orphanRows"
-          :key="row.path"
-          :row="row"
-          :batch-mode="false"
-          :selected="false"
-          :output-open="outputPath === row.path"
-          :pending="deleteRequestPending"
-          @open-session="emit('openSession', $event)"
-          @delete="requestDelete([row.path])"
-          @toggle-output="toggleOutput(row.path)"
-        />
-      </div>
-    </SettingsSection>
   </div>
 </template>
 
 <style scoped src="./settings-common.css"></style>
 <style scoped src="../lib/disclosure-head.css"></style>
+<style scoped src="../worktree/global-worktrees.css"></style>
 <style scoped>
 .worktrees-panel {
   display: flex;
@@ -382,6 +404,7 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: var(--space-3);
 }
+.wtp-head.is-below { align-items: center; margin-top: var(--space-2); }
 .wtp-heading { min-width: 0; }
 .wtp-title {
   margin: 0;
@@ -476,13 +499,7 @@ onBeforeUnmount(() => {
   block-size: 0;
   opacity: 0;
 }
-.wtp-managed { margin: 0; font-size: var(--text-sm); line-height: 20px; color: var(--color-text-muted); }
-.wtp-project { padding: var(--space-2) 0 0; }
-.wtp-small { height: 28px; border-radius: var(--radius-md); font-size: var(--text-sm); }
-.wtp-project-rows { overflow: hidden; border-radius: var(--radius-xl); background: var(--color-well); }
-.wtp-project-rows > :is(.project-worktree, .wtp-show-all):not(:first-child) { border-top: var(--p-hairline) solid var(--color-line); }
-.wtp-project-rows > .manage-row:first-child { border-top: 0; }
-.wtp-show-all { width: 100%; height: 38px; padding: 0 var(--space-4); border-width: 0; background: none; color: var(--color-text-muted); font: inherit; font-size: var(--text-sm); text-align: left; cursor: pointer; }
-.wtp-show-all:hover { color: var(--color-text); }
-.wtp-show-all:focus-visible { outline: none; box-shadow: inset var(--p-focus-ring); }
+.wtp-summary { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.wtp-managed { display: flex; align-items: flex-start; gap: var(--space-1-5); margin: 0; font-size: var(--text-sm); line-height: 20px; color: var(--color-text-muted); }
+.wtp-managed.is-reminder svg { flex: none; margin-top: 3px; color: var(--color-warning); }
 </style>

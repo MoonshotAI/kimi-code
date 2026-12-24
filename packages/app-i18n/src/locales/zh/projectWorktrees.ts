@@ -271,6 +271,8 @@ export default {
   },
   global: {
     managed: '属于项目的工作树在项目中管理。',
+    total: '{n} 个工作树占用 {size}。属于项目的工作树在项目中管理。',
+    reminder: '建议移除不再需要的工作树以释放空间。',
     manageInProject: '在项目中管理',
     fromDeleted: '来自已删除的项目',
     fromDeletedNote: '移除之前，你会看到每个工作树会丢失什么。',
