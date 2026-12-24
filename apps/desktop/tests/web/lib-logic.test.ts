@@ -218,6 +218,7 @@ describe('workspace path input', () => {
   it('recognizes the supported absolute path forms', () => {
     expect(isWorkspacePathInput('/tmp/project')).toBe(true);
     expect(isWorkspacePathInput('~/project')).toBe(true);
+    expect(isWorkspacePathInput('~\\project')).toBe(true);
     expect(isWorkspacePathInput('C:\\project')).toBe(true);
     expect(isWorkspacePathInput('C:/project')).toBe(true);
     expect(isWorkspacePathInput('\\\\server\\share')).toBe(true);
@@ -230,6 +231,11 @@ describe('workspace path input', () => {
     expect(parseWorkspacePathInput('///tmp//project/', '').target).toBe('/tmp/project');
     expect(parseWorkspacePathInput('/tmp/project\\', '').target).toBe('/tmp/project\\');
     expect(parseWorkspacePathInput('~/project', '/home/alice').target).toBe('/home/alice/project');
+    expect(parseWorkspacePathInput('~\\project', 'C:\\Users\\alice')).toMatchObject({
+      target: 'C:\\Users\\alice\\project',
+      parent: 'C:\\Users\\alice',
+      base: 'project',
+    });
   });
 
   it('preserves Windows root separators in parent paths', () => {

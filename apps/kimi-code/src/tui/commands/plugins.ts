@@ -1,6 +1,7 @@
 import { homedir as osHomedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 
+import { homeRelativePath } from '@moonshot-ai/agent-core-v2/_base/utils/paths';
 import {
   isRemoteOrGitPluginSource,
   log,
@@ -955,8 +956,8 @@ async function reloadPlugins(host: SlashCommandHost): Promise<void> {
 function resolvePluginInstallSource(source: string, workDir: string): string {
   const trimmed = source.trim();
   if (isRemoteOrGitPluginSource(trimmed)) return trimmed;
-  if (trimmed === '~') return osHomedir();
-  if (trimmed.startsWith('~/')) return join(osHomedir(), trimmed.slice(2));
+  const inHome = homeRelativePath(trimmed, osHomedir());
+  if (inHome !== undefined) return join(osHomedir(), inHome);
   return isAbsolute(trimmed) ? trimmed : resolve(workDir, trimmed);
 }
 
