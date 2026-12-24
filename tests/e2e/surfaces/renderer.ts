@@ -252,6 +252,7 @@ const CHANGES_WIDE_FROM = 1000;
 const FULL_WINDOW_FROM = 1440;
 const COLLAPSE_SIDEBAR = 'Collapse sidebar';
 const EXPAND_SIDEBAR = 'Expand sidebar';
+const SESSION_SIDEBAR = 'aside.side';
 const CHANGES_TREE_OVERLAY = '.cp-tree-frame.is-overlay';
 const CHANGES_OPTIONS = 'Display options';
 const CHANGES_OPTIONS_MENU = '.ctb-display-menu';
@@ -1532,6 +1533,12 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     else await this.expectNarrowChanges(verb, panel);
   }
 
+  private async windowWidth(verb: string): Promise<number> {
+    const box = await this.page.locator('html').boundingBox();
+    if (box === null) throw new Error(`${verb} could not measure the window.\n${await this.describe()}`);
+    return box.width;
+  }
+
   private async changesWidth(verb: string, panel: Locator): Promise<number> {
     const box = await panel.locator(CHANGES_VIEW).boundingBox();
     if (box === null) throw new Error(`${verb} found no Changes view on the screen.\n${await this.describe()}`);
@@ -1539,7 +1546,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   }
 
   private async toggleChangesTree(verb: string, panel: Locator): Promise<void> {
-    const fullWindow = (await this.page.evaluate(() => window.innerWidth)) >= FULL_WINDOW_FROM;
+    const fullWindow = (await this.windowWidth(verb)) >= FULL_WINDOW_FROM;
     if (fullWindow || (await this.changesWidth(verb, panel)) >= CHANGES_COMPACT_BELOW) {
       await this.press(verb, CHANGES_TREE, panel.getByRole('button', { name: CHANGES_TREE, exact: true }));
       return;
@@ -1555,10 +1562,11 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   private async expectWideChanges(verb: string, panel: Locator): Promise<void> {
     await this.press(verb, EXPAND_DETAIL_PANEL, panel.getByRole('button', { name: EXPAND_DETAIL_PANEL, exact: true }));
     await this.wait('the right panel to expand', async () => ((await panel.getByRole('button', { name: COLLAPSE_DETAIL_PANEL, exact: true }).isVisible()) ? true : undefined));
-    const room = await this.page.evaluate(() => window.innerWidth - (document.querySelector('aside.side')?.getBoundingClientRect().width ?? 0));
-    const sidebarInTheWay = room < CHANGES_WIDE_FROM;
+    const collapse = this.page.getByRole('button', { name: COLLAPSE_SIDEBAR, exact: true });
+    const sidebar = (await collapse.isVisible()) ? ((await this.page.locator(SESSION_SIDEBAR).boundingBox())?.width ?? 0) : 0;
+    const sidebarInTheWay = (await this.windowWidth(verb)) - sidebar < CHANGES_WIDE_FROM;
     if (sidebarInTheWay) {
-      await this.press(verb, COLLAPSE_SIDEBAR, this.page.getByRole('button', { name: COLLAPSE_SIDEBAR, exact: true }));
+      await this.press(verb, COLLAPSE_SIDEBAR, collapse);
       await this.wait(`the Changes view to be at least ${String(CHANGES_WIDE_FROM)} pixels wide without the sidebar`, async () => ((await this.changesWidth(verb, panel)) >= CHANGES_WIDE_FROM ? true : undefined));
     }
     const tree = panel.getByRole('complementary', { name: CHANGES_TREE, exact: true });
