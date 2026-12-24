@@ -97,7 +97,7 @@ export class SessionExternalHooksService
     if (onWillClose !== undefined) {
       this._register(
         onWillClose((event) => {
-          if (event.sessionId !== this.context.sessionId || event.reason === 'reclaim') return;
+          if (event.sessionId !== this.context.sessionId || event.reason === 'reclaim' || event.suppressExternalHooks === true) return;
           event.waitUntil(this.triggerSessionEnd(event.reason));
         }),
       );

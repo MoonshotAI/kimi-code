@@ -16,6 +16,7 @@ import {
   IProviderDiscoveryService,
   ISessionIndex,
   ISessionIndexMirror,
+  ISessionLockService,
   ISessionManager,
   ICapabilityService,
   IPluginService,
@@ -412,6 +413,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   const sessionIndexMirror = core.accessor.get(ISessionIndexMirror);
   const mcpOAuth = core.accessor.get(IMcpOAuthService);
   const appendLogStore = core.accessor.get(IAppendLogStore);
+  const sessionLocks = core.accessor.get(ISessionLockService);
   let memorySampler: EngineMemorySampler | undefined;
 
   const close = async (): Promise<void> => {
@@ -457,6 +459,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
       await drainSessionIndexMirror();
       await drainQueryStoreDisposals();
       await drainSessionMetadataWrites();
+      sessionLocks.releaseAll();
       await drainLogCloses();
     } finally {
       try {

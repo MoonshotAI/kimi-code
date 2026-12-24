@@ -66,7 +66,7 @@ export interface EditorKeyboardHost {
     imageAttachmentIds: readonly number[];
     videoAttachmentIds: readonly number[];
   }): boolean;
-  releaseStagingMedia(mediaAttachmentIds: readonly number[]): void;
+  recallStagingMedia(mediaAttachmentIds: readonly number[]): void;
   recallLastQueued(): QueuedMessage | undefined;
   isSteeringQueuedMessages(): boolean;
   showError(msg: string): void;
@@ -347,7 +347,7 @@ export class EditorKeyboardController {
           return;
         }
         if (!host.validateMediaCapabilities(extraction)) {
-          host.releaseStagingMedia([
+          host.recallStagingMedia([
             ...extraction.imageAttachmentIds,
             ...extraction.videoAttachmentIds,
           ]);
@@ -355,7 +355,7 @@ export class EditorKeyboardController {
         }
       }
       if (host.state.appState.model.trim().length === 0 || host.session === undefined) {
-        host.releaseStagingMedia([
+        host.recallStagingMedia([
           ...(extraction?.imageAttachmentIds ?? []),
           ...(extraction?.videoAttachmentIds ?? []),
         ]);
