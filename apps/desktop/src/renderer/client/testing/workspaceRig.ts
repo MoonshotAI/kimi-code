@@ -7,13 +7,13 @@ import { createSessionSelection } from '../client/sessionSelection';
 import { createSessionActions } from '../client/sessionActions';
 import { createPromptPipeline, type PromptPipelineDeps } from '../client/usePromptPipeline';
 import { configureWorkspaceHooks } from '../lib/workspaceHooks';
-import { workspaceModeActions } from '../lib/workspaceModeActions';
-import { useGoalActions } from '../composables/useGoalActions';
+import { createGoalActions } from '../composables/useGoalActions';
 import { useWarningActions } from '../composables/useWarningActions';
 import { createWorkspaceLifecycle } from '../composables/useWorkspaceLifecycle';
 import { createWorkspaceNavigation, type WorkspaceNavigation } from '../composables/useWorkspaceNavigation';
 import { useFlatSessions } from '../composables/useFlatSessions';
 import { authStore } from '../stores/auth';
+import { modeStore } from '../stores/mode';
 import { permissionsStore } from '../stores/permissions';
 import { sessionListStore } from '../stores/sessionList';
 import { warningsStore } from '../stores/warnings';
@@ -89,7 +89,7 @@ export function createWorkspaceRig(deps: WorkspaceRigDeps) {
   const { openWorkspace, openWorkspaceDraft, openNewSessionDraft } = createWorkspaceNavigation(navigation);
   const { applyWorkspaceEvent } = createWorkspaceLifecycle(navigation);
   configureWorkspaceHooks(deps.persistSessionProfile);
-  const { createGoalObjective, createGoal, controlGoal, editGoalObjective } = useGoalActions({ t, promptPipeline });
+  const { createGoalObjective, createGoal, controlGoal, editGoalObjective } = createGoalActions({ t, promptPipeline });
   const { refreshSessionWarnings } = useWarningActions();
   const { ensureFlatSessions, loadMoreFlatSessions } = useFlatSessions();
 
@@ -145,7 +145,15 @@ export function createWorkspaceRig(deps: WorkspaceRigDeps) {
     runSessionWorktreeAction: promptPipeline.runSessionWorktreeAction,
     refreshSessionWarnings,
     markSessionWarningShown: warningsStore().markSessionWarningShown,
-    ...workspaceModeActions(promptPipeline.sendTowerPrompt),
+    setPlanMode: modeStore().setPlanMode,
+    togglePlanMode: modeStore().togglePlanMode,
+    setSwarmMode: modeStore().setSwarmMode,
+    toggleSwarmMode: modeStore().toggleSwarmMode,
+    setTowerMode: modeStore().setTowerMode,
+    toggleTowerMode: modeStore().toggleTowerMode,
+    setGoalMode: modeStore().setGoalMode,
+    toggleGoalMode: modeStore().toggleGoalMode,
+    sendTowerPrompt: promptPipeline.sendTowerPrompt,
     createGoalObjective,
     createGoal,
     controlGoal,

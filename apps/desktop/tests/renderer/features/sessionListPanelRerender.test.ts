@@ -26,6 +26,9 @@ const fakes = vi.hoisted(() => ({
     workspaces: Array<{ id: string }>;
   },
   client: null as unknown as Record<string, unknown>,
+  lists: null as unknown as Record<string, unknown>,
+  listStore: null as unknown as Record<string, unknown>,
+  actions: null as unknown as Record<string, ReturnType<typeof vi.fn>>,
   pinned: null as unknown as Record<string, ReturnType<typeof vi.fn>>,
   cliImport: {
     desktopApp: false,
@@ -35,6 +38,7 @@ const fakes = vi.hoisted(() => ({
 }));
 
 vi.mock('../../../src/renderer/client/stores', () => ({
+  sessionListStore: () => fakes.listStore,
   sessionViewsStore: () => fakes.views,
   configStore: () => ({ config: null }),
   sessionsStore: () => fakes.sessions,
@@ -57,11 +61,21 @@ vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
       pendingBySession: computed(() => fakes.views.pendingBySession),
     }),
     usePinnedOrdering: () => fakes.pinned,
+    useSidebarSessionLists: () => fakes.lists,
+    useFlatSessions: () => ({ ensureFlatSessions: vi.fn() }),
+    useSessionActions: () => ({ forkSession: fakes.actions.forkSession, reloadSession: vi.fn() }),
+    useSessionToasts: () => ({
+      archiveSessionWithToast: vi.fn(),
+      deleteSessionWithToast: vi.fn(),
+      restoreSessionWithToast: vi.fn(),
+      exportSessionWithToast: vi.fn(),
+    }),
+    useSessionAdmin: () => ({ openSessionAdmin: vi.fn() }),
+    useWorkspaceBoot: () => ({ initialized: fakes.client.initialized }),
   };
 });
 vi.mock('../../../src/renderer/client/client', () => ({
   SESSIONS_EXPAND_BATCH: 20,
-  useKimiWebClient: () => fakes.client,
 }));
 
 import SessionListPanel from '../../../src/renderer/features/sidebar/SessionListPanel.vue';
@@ -161,17 +175,24 @@ beforeEach(() => {
     pinnedWorkspaceIds: [],
     workspaces: Array.from({ length: GROUPS }, (_, i) => ({ id: `ws-${i}` })),
   });
-  fakes.client = {
-    flatSessions: ref([]),
-    flatSessionsHasMore: ref(false),
-    flatSessionsLoadingMore: ref(false),
+  fakes.client = { initialized: ref(false) };
+  fakes.lists = {
+    sidebarFlatSessions: ref([]),
+    sidebarFlatSessionsHasMore: ref(false),
     doneSessions: ref([]),
     doneSessionsHasMore: ref(false),
-    doneSessionsLoadingMore: ref(false),
-    initialized: ref(false),
-    ensureFlatSessions: vi.fn(),
-    ensureDoneSessions: vi.fn(),
+    ensureSidebarFlatSessions: vi.fn(),
+    loadMoreSidebarFlatSessions: vi.fn(),
+    loadMoreDoneSessions: vi.fn(),
   };
+  fakes.listStore = {
+    flatSessionsLoadingMore: ref(false),
+    doneSessionsLoadingMore: ref(false),
+    loadMoreSessions: vi.fn(),
+    ensureDoneSessions: vi.fn(),
+    renameSession: vi.fn(),
+  };
+  fakes.actions = { forkSession: vi.fn() };
   fakes.pinned = {
     pinSession: vi.fn(),
     unpinSession: vi.fn(),
@@ -338,9 +359,9 @@ describe('SessionListPanel re-render scope', () => {
     app?.unmount();
     saveSidebarViewMode(mode);
     saveCollapsedWorkspaces(['ws-1']);
-    fakes.client.sidebarFlatSessions = ref([session(1, 0)]);
-    fakes.client.sidebarFlatSessionsHasMore = ref(true);
-    fakes.client.loadMoreSidebarFlatSessions = vi.fn();
+    fakes.lists.sidebarFlatSessions = ref([session(1, 0)]);
+    fakes.lists.sidebarFlatSessionsHasMore = ref(true);
+    fakes.lists.loadMoreSidebarFlatSessions = vi.fn();
     vi.stubGlobal('matchMedia', () => ({ matches: false }));
     const scroll = vi.fn();
     Element.prototype.scrollIntoView = scroll;
@@ -364,7 +385,7 @@ describe('SessionListPanel re-render scope', () => {
 
     expect(loadSidebarViewMode()).toBe(mode);
     expect(loadCollapsedWorkspaces()).toEqual(mode === 'flat' ? ['ws-1'] : []);
-    expect(fakes.client.loadMoreSidebarFlatSessions).not.toHaveBeenCalled();
+    expect(fakes.lists.loadMoreSidebarFlatSessions).not.toHaveBeenCalled();
     expect(scroll.mock.contexts).toEqual([row]);
     expect(row?.classList.contains('se-locate-flash')).toBe(true);
   });
@@ -375,7 +396,7 @@ describe('SessionListPanel re-render scope', () => {
 
     expect(loadSidebarViewMode()).toBe('flat');
     expect(loadCollapsedWorkspaces()).toEqual(['ws-1']);
-    expect(fakes.client.loadMoreSidebarFlatSessions).not.toHaveBeenCalled();
+    expect(fakes.lists.loadMoreSidebarFlatSessions).not.toHaveBeenCalled();
     expect(rowOf(target)).toBeNull();
     expect(scroll).not.toHaveBeenCalled();
   });
@@ -404,7 +425,11 @@ describe('SessionListPanel re-render scope', () => {
     fakes.views.unpinnedWorkspaceGroups = [other];
     fakes.views.pinnedWorkspaceGroups = [pinned];
     fakes.workspaces.pinnedWorkspaceIds = ['ws-0'];
-    fakes.client.flatSessions = ref([session(0, 0), session(1, 0)]);
+    app?.unmount();
+    fakes.lists.flatSessions = ref([session(0, 0), session(1, 0)]);
+    fakes.lists.sidebarFlatSessions = ref([session(1, 0)]);
+    app = installTestPlugins(createApp(SessionListPanel, { statusTab: 'open' }));
+    app.mount(host);
     await nextTick();
 
     host.querySelector<HTMLButtonElement>('.side-section-view')!.click();
@@ -867,17 +892,17 @@ describe('SessionListPanel menu actions', () => {
       fakes.views.unpinnedWorkspaceGroups = fakes.views.workspaceGroups;
     } else if (place === 'flat') {
       saveSidebarViewMode('flat');
-      fakes.client.flatSessions = ref(listed);
+      fakes.lists.sidebarFlatSessions = ref(listed);
     } else if (place !== 'grouped') {
       if (place === 'flat done') saveSidebarViewMode('flat');
-      fakes.client.doneSessions = ref(listed);
+      fakes.lists.doneSessions = ref(listed);
     }
     await mountPanel(place.endsWith('done') ? 'done' : 'open');
     return target;
   }
 
   it.each(PLACES)('saves the new name of a session renamed in the %s list', async (place) => {
-    fakes.client.renameSession = vi.fn(async () => {});
+    fakes.listStore.renameSession = vi.fn(async () => {});
     const { id, title } = await show(place);
 
     await chooseFor(title, 'Rename');
@@ -887,16 +912,16 @@ describe('SessionListPanel menu actions', () => {
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     await nextTick();
 
-    expect(fakes.client.renameSession).toHaveBeenCalledExactlyOnceWith(id, 'Release checklist');
+    expect(fakes.listStore.renameSession).toHaveBeenCalledExactlyOnceWith(id, 'Release checklist');
   });
 
   it.each(PLACES)('forks the session chosen in the %s list', async (place) => {
-    fakes.client.forkSession = vi.fn(async () => {});
+    fakes.actions.forkSession = vi.fn(async () => {});
     const { id, title } = await show(place);
 
     await chooseFor(title, 'Fork session');
 
-    expect(fakes.client.forkSession).toHaveBeenCalledExactlyOnceWith(id);
+    expect(fakes.actions.forkSession).toHaveBeenCalledExactlyOnceWith(id);
   });
 
   it('copies the full path of a project, not its name', async () => {

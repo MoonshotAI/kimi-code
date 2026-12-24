@@ -23,18 +23,20 @@ import { showOnlyWorkspace } from '../../../src/renderer/client/testing/workspac
 
 const onboardedSource = vi.hoisted(() => ({ read: (): boolean => true }));
 
-const client = vi.hoisted(() => ({
-  setOnboarded: vi.fn(),
+const onboarding = vi.hoisted(() => ({
   onboarded: {
     get value(): boolean {
       return onboardedSource.read();
     },
   },
+  setOnboarded: vi.fn(),
+}));
+
+const client = vi.hoisted(() => ({
   activeSessionId: { value: '' as string },
   startSessionAndSendPrompt: vi.fn(),
   refreshAllProviders: vi.fn(),
   selectSession: vi.fn(),
-  checkAuth: vi.fn(async () => 'proceed' as const),
   load: vi.fn(async () => undefined),
   getOAuthRegion: vi.fn(async () => 'mainland-cn' as const),
 }));
@@ -47,12 +49,41 @@ const workspaceActions = vi.hoisted(() => ({ addWorkspaceByPath: vi.fn() }));
 
 vi.mock('../../../src/renderer/client/composables/useWorkspaceTrustState', () => ({ useWorkspaceTrustState: () => trustState }));
 vi.mock('../../../src/renderer/client/composables/useWorkspaceActions', () => ({ useWorkspaceActions: () => workspaceActions }));
-vi.mock('../../../src/renderer/client/client', () => ({ useKimiWebClient: () => client }));
+vi.mock('../../../src/renderer/client/composables/useOnboarding', () => ({ useOnboarding: () => onboarding }));
+vi.mock('../../../src/renderer/client/composables/useModelProvider', async (importOriginal) => {
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables/useModelProvider')>()),
+    useModelProvider: () => ({ refreshAllProviders: client.refreshAllProviders, getOAuthRegion: client.getOAuthRegion }),
+  };
+});
+vi.mock('../../../src/renderer/client/composables/usePromptPipeline', async (importOriginal) => {
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables/usePromptPipeline')>()),
+    usePromptPipeline: () => ({ startSessionAndSendPrompt: client.startSessionAndSendPrompt }),
+  };
+});
+vi.mock('../../../src/renderer/client/composables/useWorkspaceBoot', async (importOriginal) => {
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables/useWorkspaceBoot')>()),
+    useWorkspaceBoot: () => ({ load: client.load }),
+  };
+});
+vi.mock('../../../src/renderer/client/composables/useSessionSelection', async (importOriginal) => {
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables/useSessionSelection')>()),
+    useSessionSelection: () => ({ selectSession: client.selectSession }),
+  };
+});
+vi.mock('../../../src/renderer/client/composables/useActiveSession', async (importOriginal) => {
+  return {
+    ...(await importOriginal<typeof import('../../../src/renderer/client/composables/useActiveSession')>()),
+    useActiveSession: () => ({ activeSessionId: client.activeSessionId }),
+  };
+});
 vi.mock('../../../src/renderer/client/composables/useIsMobile', () => ({ useIsMobile: () => ref(false) }));
 
 beforeEach(() => {
   vi.resetAllMocks();
-  client.checkAuth.mockResolvedValue('proceed');
   client.load.mockResolvedValue(undefined);
   client.getOAuthRegion.mockResolvedValue('mainland-cn');
   client.activeSessionId.value = '';
@@ -372,7 +403,7 @@ it('goes from the first-run guide to the provider page and remembers that the gu
 
   dialogs.handleWizardAddProvider();
 
-  expect(client.setOnboarded.mock.calls).toEqual([[true]]);
+  expect(onboarding.setOnboarded.mock.calls).toEqual([[true]]);
   expect(dialogs.showOnboarding.value).toBe(false);
   expect(dialogs.showSettings.value).toBe(true);
   expect(dialogs.settingsInitialTab.value).toBe('providers');

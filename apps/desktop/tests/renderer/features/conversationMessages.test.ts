@@ -13,6 +13,9 @@ vi.mock('../../../src/renderer/client/lib/mediaPreview', () => ({
   },
 }));
 
+import { useActiveSession } from '../../../src/renderer/client/composables/useActiveSession';
+import { usePromptPipeline } from '../../../src/renderer/client/composables/usePromptPipeline';
+import { useSessionSelection } from '../../../src/renderer/client/composables/useSessionSelection';
 import { SelectionContextMenuKey, setComposerKeymapResolver } from '../../../src/renderer/client/contracts';
 import type { AppQueuedInput } from '../../../src/renderer/core/api';
 import type { CompactionItem, ConversationTurn } from '../../../src/renderer/core/conversation';
@@ -117,7 +120,7 @@ describe('forking from a reply', () => {
     expect([fork('a0').disabled, fork('a1').disabled]).toEqual([true, true]);
 
     finish(appSessionOf('forked'));
-    await eventually(() => expect(rig.client.activeSessionId.value).toBe('forked'));
+    await eventually(() => expect(useActiveSession().activeSessionId.value).toBe('forked'));
   });
 
   it('says so and stays in the conversation when the copy cannot be made', async () => {
@@ -128,7 +131,7 @@ describe('forking from a reply', () => {
 
     button(msg('conversation.forkFromHere'), messageOf('a1')).click();
     await eventually(() => expect(toasts()).toContain(msg('warnings.operationFailedTitle')));
-    expect(rig.client.activeSessionId.value).toBe(rig.sessionId);
+    expect(useActiveSession().activeSessionId.value).toBe(rig.sessionId);
     expect(button(msg('conversation.forkFromHere'), messageOf('a1')).disabled).toBe(false);
   });
 });
@@ -175,12 +178,12 @@ describe('older messages', () => {
 
     button(msg('conversation.loadOlder')).click();
     await settle();
-    await rig.client.selectSession(other);
+    await useSessionSelection().selectSession(other);
     await eventually(() => expect(shown()).toEqual(['u4', 'a4']));
     answer(older);
     await settle();
     expect(shown()).toEqual(['u4', 'a4']);
-    await rig.client.selectSession(rig.sessionId);
+    await useSessionSelection().selectSession(rig.sessionId);
     await eventually(() => expect(shown()).toContain('u2'));
     expect(shown()).not.toContain('u4');
   });
@@ -190,7 +193,7 @@ describe('a conversation that is slow to open', () => {
   it('shows that it is loading, not the previous conversation', async () => {
     const rig = await openConversation({ turns: talk });
     const slow = addSession(undefined);
-    void rig.client.selectSession(slow);
+    void useSessionSelection().selectSession(slow);
     await eventually(() => expect(document.body.textContent).toContain(msg('conversation.loading')));
     expect(shown()).toEqual([]);
     rig.frame({ type: 'turns', turns: [exchange(0, 'Slow question', 'Slow answer')], has_more: false }, slow);
@@ -301,11 +304,11 @@ describe('messages waiting in the queue', () => {
     const other = addSession([exchange(0, 'Other question', 'Other answer')]);
     button('And push it').click();
     await settle();
-    await rig.client.selectSession(other);
+    await useSessionSelection().selectSession(other);
     release({ aborted: true });
     await settle();
     expect(textOf(composer())).toBe('');
-    await rig.client.selectSession(rig.sessionId);
+    await useSessionSelection().selectSession(rig.sessionId);
     await eventually(() => expect(textOf(composer())).toBe('And push it'));
   });
 
@@ -314,7 +317,8 @@ describe('messages waiting in the queue', () => {
       const onSteerQueued = vi.fn();
       const submitPrompt = vi.fn((_sid: string, _input: { promptId: string }) => new Promise(() => {}));
       const rig = await open({ api: { submitPrompt, ...api } as never, on: { onSteerQueued } });
-      void rig.client.sendPrompt(rig.client.createPromptEnvelope({ text: 'Tell the team' }));
+      const { sendPrompt, createPromptEnvelope } = usePromptPipeline();
+      void sendPrompt(createPromptEnvelope({ text: 'Tell the team' }));
       await eventually(() => expect(button('Tell the team').closest('[aria-busy="true"]')).not.toBeNull());
       return { rig, onSteerQueued, promptId: submitPrompt.mock.calls[0]![1].promptId };
     };

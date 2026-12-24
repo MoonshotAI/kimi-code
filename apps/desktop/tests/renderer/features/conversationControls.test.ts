@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 
 vi.mock('../../../src/renderer/markdown', () => import('./helpers/plainMarkdown'));
 
+import { usePromptPipeline } from '../../../src/renderer/client/composables/usePromptPipeline';
+import { useSessionSelection } from '../../../src/renderer/client/composables/useSessionSelection';
 import { useWorkspaceNavigation } from '../../../src/renderer/client/composables/useWorkspaceNavigation';
 import { OpenInServiceKey } from '../../../src/renderer/client/contracts';
 import { approvalsStore, sessionsStore } from '../../../src/renderer/client/stores';
@@ -778,9 +780,9 @@ describe('moving to another conversation', () => {
     { on: 'a desktop', mobile: false, ready: true },
     { on: 'a phone, where the keyboard would cover it', mobile: true, ready: false },
   ])('has the composer ready for typing: $ready on $on', async ({ mobile, ready }) => {
-    const rig = await openConversation({ turns: talk, props: { mobile } });
+    await openConversation({ turns: talk, props: { mobile } });
     composer().blur();
-    await rig.client.selectSession(addSession([exchange(0, 'Which host?', 'It runs on localhost.')]));
+    await useSessionSelection().selectSession(addSession([exchange(0, 'Which host?', 'It runs on localhost.')]));
     await eventually(() => expect(document.body.textContent).toContain('It runs on localhost.'));
     await settle();
     expect(document.activeElement === composer()).toBe(ready);
@@ -792,10 +794,11 @@ describe('moving to another conversation', () => {
       accept = () => resolve({ promptId: 'p1' });
     }));
     const created = addSession([]);
-    const rig = await openConversation({ turns: talk, api: { submitPrompt, createSession: async () => appSessionOf(created), updateSession: async () => appSessionOf(created) } as never });
+    await openConversation({ turns: talk, api: { submitPrompt, createSession: async () => appSessionOf(created), updateSession: async () => appSessionOf(created) } as never });
     useWorkspaceNavigation().openWorkspaceDraft('workspace-1');
     await settle();
-    const started = rig.client.startSessionAndSendPrompt('workspace-1', rig.client.createPromptEnvelope({ text: 'Move it to 9090' }));
+    const { startSessionAndSendPrompt, createPromptEnvelope } = usePromptPipeline();
+    const started = startSessionAndSendPrompt('workspace-1', createPromptEnvelope({ text: 'Move it to 9090' }));
     await eventually(() => expect(submitPrompt).toHaveBeenCalledTimes(1));
     await settle();
     const field = () => document.querySelector<HTMLElement>('[data-composer-input], .ProseMirror')!;

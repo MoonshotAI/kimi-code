@@ -2,10 +2,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, containing, msg, screen, settle, typeInto, within } from './features/helpers/dom';
 import { openAllPluginsManager, useAppDialogs } from '../../src/renderer/client/composables/useAppDialogs';
-import { useWorkspaceNavigation } from '../../src/renderer/client/composables/useWorkspaceNavigation';
+import { useActiveSession, useSessionRoute, useWorkspaceNavigation } from '../../src/renderer/client/composables';
 import { toastWithManage } from '../../src/renderer/client/composables/useWorktreeManageDialogs';
 import { useUiPlugins } from '../../src/renderer/client/plugins';
-import { hostsStore, sessionsStore } from '../../src/renderer/client/stores';
+import { hostsStore, sessionShellStore, sessionsStore } from '../../src/renderer/client/stores';
 import { DaemonApiError, type KimiWebApi } from '../../src/renderer/core/api';
 import {
   animationsDone,
@@ -182,7 +182,7 @@ describe('searching sessions and projects', () => {
 
   it('opens a project it found and shows it even when the list was flat and folded', async () => {
     const { sessions, workspaces, cache } = scene();
-    const { client } = await openSidebar({ sessions, workspaces });
+    await openSidebar({ sessions, workspaces });
     titled('api').click();
     await settle();
     screen.getByLabel('List options').click();
@@ -200,7 +200,7 @@ describe('searching sessions and projects', () => {
 
     expect(order(['web', 'api', 'Fix login', 'Add cache'])).toEqual(['web', 'Fix login', 'api', 'Add cache']);
     expect(shown.at(-1)).toBe(api.id);
-    await eventually(() => expect(client.activeSessionId.value).toBe(cache.id));
+    await eventually(() => expect(useActiveSession().activeSessionId.value).toBe(cache.id));
   });
 
   it('unfolds the pinned section for a pinned project', async () => {
@@ -635,13 +635,13 @@ describe('the tabs for open sessions, finished sessions and projects', () => {
   });
 
   it('opens the session management from the list options', async () => {
-    const { client } = await openSidebar(finished());
+    await openSidebar(finished());
     screen.getByLabel('List options').click();
     await settle();
     await choose(screen.getByRole('menu'), 'Manage Sessions');
     await menuGone();
-    expect(client.mainView.value).toBe('sessionAdmin');
-    client.closeSessionAdmin();
+    expect(sessionShellStore().mainView).toBe('sessionAdmin');
+    useSessionRoute().closeSessionAdmin();
   });
 
   it('says that nothing is finished yet and that there is no project', async () => {
@@ -682,19 +682,19 @@ describe('the buttons around the list', () => {
   });
 
   it('switches to the extensions and back', async () => {
-    const { client } = await openSidebar({ workspaces: [web] });
+    await openSidebar({ workspaces: [web] });
     const button = screen.getByRole('button', { name: 'Extensions' });
 
     button.click();
     await settle();
-    expect(client.mainView.value).toBe('extensions');
+    expect(sessionShellStore().mainView).toBe('extensions');
     button.click();
     await settle();
-    expect(client.mainView.value).not.toBe('extensions');
+    expect(sessionShellStore().mainView).not.toBe('extensions');
 
     openAllPluginsManager();
     await settle();
-    expect(client.mainView.value).toBe('extensions');
+    expect(sessionShellStore().mainView).toBe('extensions');
     button.click();
     await settle();
   });

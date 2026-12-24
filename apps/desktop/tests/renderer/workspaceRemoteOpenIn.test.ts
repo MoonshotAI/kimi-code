@@ -14,9 +14,6 @@ import { createWorkspaceOpenIn } from '../../src/renderer/lib/workspaceOpenIn';
 import ChatHeader from '../../src/renderer/components/chat/ChatHeader.vue';
 import WorkspaceHome from '../../src/renderer/components/chat/WorkspaceHome.vue';
 
-const mocks = vi.hoisted(() => ({ client: null as unknown }));
-
-vi.mock('../../src/renderer/client/client', () => ({ useKimiWebClient: () => mocks.client }));
 vi.mock('../../src/renderer/lib/browserOverlayMenu', () => ({
   registerBrowserOverlayMenu: () => ({ available: false, open: ref(false), close() {}, refresh() {}, toggle() {} }),
 }));
@@ -43,7 +40,6 @@ async function openDropdownLabels(): Promise<string[]> {
 
 function setupShell(renderChild: () => VNode) {
   const onRemoteOpenFailed = vi.fn();
-  mocks.client = { activeSessionId: ref(''), activeSessionArchived: ref(false), activeSessionEnvironment: ref('local') };
   const { isLocalWorkspace, visibleWorkspace, activePanelRoot } = useWorkspaceViews();
   const { openInService, openWorkspaceInDefaultApp } = createWorkspaceOpenIn({
     isLocalWorkspace: () => isLocalWorkspace.value,

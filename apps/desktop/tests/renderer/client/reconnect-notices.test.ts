@@ -24,7 +24,8 @@ it('keeps a single visible warning per connection error away from the composer d
       return api.connectEvents(handlers);
     },
   }));
-  const { connectEventsIfNeeded } = await import('../../../src/renderer/client/client/useKimiWebClient');
+  const { useKimiConnection } = await import('../../../src/renderer/client/composables');
+  const { connectEventsIfNeeded } = useKimiConnection();
   connectEventsIfNeeded();
   if (!events) throw new Error('The event client did not connect.');
   const store = warningsStore();
