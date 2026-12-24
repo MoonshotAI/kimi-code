@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { isoDateTimeSchema } from './primitives';
+import { projectMessageReportSchema } from './rest-project';
 
 export const conversationStatusSchema = z.enum(['running', 'ended']);
 export type ConversationStatus = z.infer<typeof conversationStatusSchema>;
@@ -122,6 +123,8 @@ export const userMessageOriginSchema = z.discriminatedUnion('kind', [
     delivery: z.enum(['turn', 'steer']),
     forwarded: z.boolean().optional(),
     note: z.string().optional(),
+    report: projectMessageReportSchema.optional(),
+    recipients: z.array(z.string().min(1)).optional(),
   }),
   z.object({ kind: z.literal('system') }),
 ]);

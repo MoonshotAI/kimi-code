@@ -1,3 +1,6 @@
+import type { AppProjectThreadStatus, AppThreadTurnEnd } from '../api/types';
+
+
 export type ConversationItemStatus = 'running' | 'ended';
 
 export type ConversationOutcome = 'completed' | 'interrupted' | 'failed';
@@ -95,6 +98,15 @@ export type ConversationOrigin =
       readonly delivery?: 'turn' | 'steer';
       readonly forwarded?: boolean;
       readonly note?: string;
+      readonly report?: {
+        readonly status: AppProjectThreadStatus;
+        readonly outcome: AppThreadTurnEnd['outcome'];
+        readonly reason?: string;
+        readonly step_index?: number;
+        readonly step_count?: number;
+        readonly branch?: string;
+      };
+      readonly recipients?: readonly string[];
     }
   | { readonly kind: 'retry' }
   | { readonly kind: 'system' };
