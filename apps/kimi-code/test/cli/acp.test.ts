@@ -1,4 +1,8 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+
 import { Command, Option } from 'commander';
+import { join } from 'pathe';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@moonshot-ai/acp-server', () => ({
@@ -11,6 +15,7 @@ vi.mock('#/cli/headless-exit', () => ({
 
 import { runAcpServer } from '@moonshot-ai/acp-server';
 
+import { createProgram } from '#/cli/commands';
 import { finalizeHeadlessRun } from '#/cli/headless-exit';
 import { registerAcpCommand } from '#/cli/sub/acp';
 import { PROMPT_CLEANUP_TIMEOUT_MS } from '#/constant/app';
@@ -138,6 +143,56 @@ describe('kimi acp', () => {
     const stderr = stderrSpy.mock.calls.map((call: unknown[]) => String(call[0])).join('');
     expect(stderr).toContain("--environment");
     expect(stderr).toContain('acp');
+  });
+
+  describe('with launch options before `acp`', () => {
+    let dir: string;
+
+    beforeEach(async () => {
+      dir = await mkdtemp(join(tmpdir(), 'acp-launch-'));
+    });
+
+    afterEach(async () => {
+      await rm(dir, { recursive: true, force: true });
+    });
+
+    function launch(...args: string[]) {
+      const program = createProgram(
+        '0.0.0-test',
+        vi.fn(),
+        vi.fn(),
+        vi.fn(),
+        vi.fn(),
+      ).exitOverride();
+      return program.parseAsync(['node', 'kimi', ...args, 'acp']);
+    }
+
+    it('starts the server with the given agent file and skills directories', async () => {
+      const agentFile = join(dir, 'reviewer.md');
+      await writeFile(agentFile, '---\nname: reviewer\ndescription: Review changes\n---\nReview.\n');
+
+      await launch('--agent-file', agentFile, '--skills-dir', dir);
+
+      expect(vi.mocked(runAcpServer).mock.calls[0]?.[0]).toMatchObject({
+        agentFiles: [agentFile],
+        agentProfile: 'reviewer',
+        skillDirs: [dir],
+      });
+    });
+
+    it('starts the server with the given agent name', async () => {
+      await launch('--agent', 'reviewer');
+
+      expect(vi.mocked(runAcpServer).mock.calls[0]?.[0]).toMatchObject({ agentProfile: 'reviewer' });
+    });
+
+    it('refuses to start when the agent file cannot be read', async () => {
+      await expect(launch('--agent-file', join(dir, 'missing.md'))).rejects.toThrow(ExitCalled);
+
+      expect(runAcpServer).not.toHaveBeenCalled();
+      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(stderrSpy.mock.calls.map((call: unknown[]) => String(call[0])).join('')).toContain('Failed to read agent file');
+    });
   });
 
   it('signs in without starting the ACP server when --login is passed, and leaves the process to exit on its own with 0', async () => {

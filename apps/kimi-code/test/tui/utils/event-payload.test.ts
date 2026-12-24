@@ -30,6 +30,13 @@ describe('streaming tool argument payload helpers', () => {
 
     expect(parseStreamingArgs(oversized)).toEqual({ command: 'echo ok' });
   });
+
+  it('shows a command as it will run while the rest of its arguments is still arriving', () => {
+    const command = 'printf "a\\b/c"\n\tcat <<EOF\r\n\b\f';
+    const arriving = `{"command":${JSON.stringify(command).replace('/', String.raw`\/`)},"description":"Pri`;
+
+    expect(parseStreamingArgs(arriving)).toEqual({ command });
+  });
 });
 
 describe('error payload formatting', () => {

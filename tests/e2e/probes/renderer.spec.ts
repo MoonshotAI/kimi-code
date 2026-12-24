@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 
+import { findMenuOverlayWindow } from '../surfaces/desktop';
 import { readSidebar, RendererSurface } from '../surfaces/renderer';
 import { SecondTab } from '../surfaces/second-tab';
 
@@ -385,4 +386,45 @@ test('controlGoal refuses an ambiguous close action', async ({ page }) => {
     </div>
   `);
   await expect(renderer(page).controlGoal('pause')).rejects.toThrow('multiple Close panel buttons');
+});
+
+test('menu and browser overlay helpers ignore toast overlay windows that share the browser-overlay.html prefix', async ({ page, context }) => {
+  const withUrl = (target: Page, url: string): Page =>
+    new Proxy(target, {
+      get(current, prop, receiver) {
+        if (prop === 'url') return () => url;
+        const value = Reflect.get(current, prop, receiver) as unknown;
+        return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(current) : value;
+      },
+    });
+
+  const toast = withUrl(await context.newPage(), 'app://renderer/browser-overlay.html?surface=toast');
+  const closedOverlay = withUrl(await context.newPage(), 'app://renderer/browser-overlay.html');
+  await closedOverlay.close();
+  const overlay = withUrl(await context.newPage(), 'app://renderer/browser-overlay.html');
+  const windows = [page, toast, closedOverlay, overlay];
+
+  expect(findMenuOverlayWindow([page, toast, closedOverlay])).toBeUndefined();
+  expect(findMenuOverlayWindow(windows)).toBe(overlay);
+
+  await page.setContent(conversation(['upload', reply('Waiting')]));
+  await toast.setContent(`
+    <div role="dialog" aria-label="Decoy toast dialog">Toast decoy</div>
+    <div role="menu"><button role="menuitem">Toast menu decoy</button></div>
+  `);
+  await overlay.setContent(`
+    <div id="upload" role="dialog" aria-label="Allow upload?">
+      <ul><li>/project/receipt.txt</li></ul>
+      <button onclick="document.getElementById('upload').style.display = 'none'">Allow once</button>
+    </div>
+    <div id="page-alert" role="dialog">
+      <p>Leave this page?</p>
+      <button onclick="document.getElementById('page-alert').remove()">Stay</button>
+    </div>
+  `);
+
+  const driver = new RendererSurface(page, '/project', async () => findMenuOverlayWindow(windows)!, undefined, undefined);
+  await driver.answerUpload(() => windows, 'allow', '/project/receipt.txt');
+  await driver.expectPageDialog(() => windows, 'Leave this page?', 'user');
+  await driver.answerPageDialog(() => windows, 'Leave this page?', 'Stay');
 });

@@ -1,4 +1,5 @@
 import { getClientApi } from './api';
+import { syncSessionAccessFromDetail } from './sessionOccupancy';
 import type { AppSession, ReadRequestOptions } from '../../core/api';
 import { sessionReadScope } from './observationScope';
 import { isDaemonApiError } from '../../core/api';
@@ -56,6 +57,7 @@ export function createSessionSelection(deps: SessionSelectionDeps) {
     try {
       const session = await getClientApi().getSession(sessionId, options);
       if (options?.signal?.aborted) return 'error';
+      syncSessionAccessFromDetail(session);
       if (sessionListStore().hasDeletedTombstone(sessionId)) return 'not-found';
       if (!session.archived && sessionListStore().hasArchiveTombstone(sessionId)) return 'not-found';
       if (!sessionsStore().sessions.some((s) => s.id === session.id)) {

@@ -23,14 +23,18 @@ import {
   ElementDialog,
   fadeUnlessFocused,
   indented,
+  listView,
   PointerPressTracker,
-  ruledFrame,
+  revealRow,
+  RULED_FRAME_STYLE,
   showChoice,
   showText,
   singleLine,
   span,
   wrappedText,
 } from './dialog-elements';
+import { scrollingFrame } from './form-elements';
+import { KeyHints } from './key-hints';
 
 interface WorkspaceChoice {
   readonly workspace: ManagedWorkspace;
@@ -80,7 +84,7 @@ interface ChoiceRow {
 interface SelectorElements {
   readonly root: Box;
   readonly searchHint: Span;
-  readonly hint: TextBlock;
+  readonly hint: KeyHints;
   readonly warning: Box;
   readonly search: Box;
   readonly query: Span;
@@ -314,21 +318,21 @@ export class WorkspaceSelectorComponent extends ElementDialog<SelectorElements> 
     const query = span('', { color: themeColor('text') });
     const searchLine = singleLine('');
     searchLine.append(span('Search: ', { color: themeColor('primary') }), query);
-    const hint = singleLine('', { color: themeColor('textMuted') });
+    const hint = new KeyHints('textMuted', { paddingLeft: 1 });
     const warning = new Box();
     warning.append(...wrappedText(1, DISABLED_WORKSPACE_WARNING, 'warning'));
     const footerNote = singleLine('', { color: themeColor('textMuted') });
     const footer = new Box();
     footer.append(blankRow(), indented(1, footerNote));
     const elements: SelectorElements = {
-      root: ruledFrame(),
+      root: scrollingFrame(RULED_FRAME_STYLE),
       searchHint,
       hint,
       warning,
       search: indented(1, searchLine),
       query,
       noMatches: indented(3, singleLine('No matches', { color: themeColor('textMuted') })),
-      rows: new Box(),
+      rows: listView(),
       footer,
       footerNote,
       choices: [],
@@ -341,7 +345,7 @@ export class WorkspaceSelectorComponent extends ElementDialog<SelectorElements> 
     });
     elements.root.append(
       indented(1, title),
-      indented(1, hint),
+      hint.element,
       warning,
       blankRow(),
       elements.search,
@@ -357,11 +361,12 @@ export class WorkspaceSelectorComponent extends ElementDialog<SelectorElements> 
     const view = this.list.view();
     const shown = view.items.slice(view.page.start, view.page.end);
     elements.searchHint.hidden = view.query.length > 0;
-    showText(elements.hint, this.hint());
+    elements.hint.text = this.hint();
     elements.warning.hidden = this.warning === undefined;
     elements.search.hidden = view.query.length === 0;
     showText(elements.query, view.query);
     elements.noMatches.hidden = shown.length > 0;
+    elements.rows.hidden = !elements.noMatches.hidden;
     if (
       elements.choices.length !== shown.length ||
       elements.choices.some((row, offset) => row.choice !== shown[offset])
@@ -393,6 +398,7 @@ export class WorkspaceSelectorComponent extends ElementDialog<SelectorElements> 
         row.choice.workspace.disabled ? 'textDim' : 'text',
       );
     });
+    revealRow(elements.choices[view.selectedIndex - view.page.start]?.element);
     const footerNote = this.footerNote();
     elements.footer.hidden = footerNote === undefined;
     showText(elements.footerNote, footerNote ?? '');
