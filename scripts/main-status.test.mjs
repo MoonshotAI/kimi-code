@@ -319,18 +319,18 @@ await test('watches both workflows by their names, may rerun jobs, and keeps eac
   assert.equal(read('e2e.yml').match(/if: .*github\.event_name == 'push' && failure\(\).*\n.*\n {8}with:\n {10}name: e2e-results-/g)?.length, 4);
 });
 
-function concurrencyOf(eventName, { sha = 'abc', runId = 1, number, action, label, notifyRunId = '' } = {}) {
+function concurrencyOf(eventName, { sha = 'abc', runId = 1, number, action, label, notifyRunId = '', branch = 'main', notify = false } = {}) {
   const text = readFileSync(new URL('../.github/workflows/e2e.yml', import.meta.url), 'utf8');
   const block = /\nconcurrency:\n {2}group: (.+)\n {2}cancel-in-progress: (.+)\n/.exec(text);
   assert.ok(block);
   const github = {
     event_name: eventName,
-    ref: number === undefined ? 'refs/heads/main' : `refs/pull/${number}/merge`,
+    ref: number === undefined ? `refs/heads/${branch}` : `refs/pull/${number}/merge`,
     sha,
     run_id: runId,
     event: { action, label: label === undefined ? undefined : { name: label }, pull_request: number === undefined ? undefined : { number } },
   };
-  const inputs = { notify_run_id: notifyRunId };
+  const inputs = { notify_run_id: notifyRunId, notify };
   const evaluate = expression => runInNewContext(expression.replaceAll(/\b(github|inputs)((?:\.\w+)+)/g, (_, root, path) => `${root}${path.replaceAll('.', '?.')}`), { github, inputs });
   const group = block[1].replaceAll(/\$\{\{(.+?)\}\}/g, (_, expression) => evaluate(expression.trim()));
   const cancels = evaluate(/^\$\{\{(.+)\}\}$/.exec(block[2])[1].trim());
@@ -363,6 +363,16 @@ await test('shares one main push group that cancels superseded pushes and leaves
   const docsLabel = concurrencyOf('pull_request', { number: 7, action: 'labeled', label: 'docs', runId: 504 });
   assert.notEqual(docsLabel.group, sync.group);
   assert.notEqual(docsLabel.group, pushA.group);
+});
+
+await test('a manual run cancels the older manual run on its own branch only, and never a run that reports to Feishu', () => {
+  const manual = options => concurrencyOf('workflow_dispatch', { branch: 'fix/a', ...options });
+  const older = manual({ runId: 1 });
+  const newer = manual({ sha: 'new', runId: 2 });
+  assert.deepEqual([newer.group, newer.cancels], [older.group, true]);
+  const others = [manual({ branch: 'fix/b', runId: 3 }), manual({ notify: true, runId: 4 }), manual({ notifyRunId: '9', runId: 5 }), concurrencyOf('workflow_dispatch', { runId: 6 }), concurrencyOf('push'), concurrencyOf('pull_request', { number: 7, action: 'synchronize' })];
+  assert.equal(new Set([older, ...others].map(run => run.group)).size, others.length + 1);
+  assert.deepEqual([others[1].cancels, others[2].cancels], [false, false]);
 });
 
 await test('ignores runs cancelled by a newer push instead of rerunning or reporting them', async () => {

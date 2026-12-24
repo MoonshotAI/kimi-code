@@ -20,9 +20,13 @@ function temp(t) {
   return dir;
 }
 
-function evaluate(expression, github) {
-  const code = expression.replaceAll(/\b(github|inputs)((?:\.\w+)+)/g, (_, root, path) => root + path.replaceAll('.', '?.'));
-  return runInNewContext(code, { github, inputs: { notify_run_id: '' } });
+function evaluate(expression, github, { inputs = {}, needs = {} } = {}) {
+  const code = expression
+    .replaceAll('needs.*.result', 'results')
+    .replaceAll(/!cancelled\(\)/g, 'true')
+    .replaceAll(/\b(github|inputs|needs)((?:\.\w+)+)/g, (_, root, path) => root + path.replaceAll('.', '?.'));
+  const results = Object.values(needs).map(({ result }) => result);
+  return runInNewContext(code, { github, inputs: { notify_run_id: '', ...inputs }, needs, results, contains: (all, item) => all.includes(item) });
 }
 
 function pullRequestRun(action, { number = 7, draft = false, label } = {}) {
@@ -53,7 +57,7 @@ await test('no job runs without the gate, so a run that only stops others takes 
   const github = { event_name: 'pull_request', event };
   const ignoresSkippedNeeds = Object.entries(jobs).filter(([id, { needs, if: condition }]) => id !== 'gate' && (needs === undefined || /always\(\)|!cancelled\(\)/.test(condition ?? '')));
   for (const [id, { if: condition }] of ignoresSkippedNeeds) {
-    const expression = /^\$\{\{(.+)\}\}$/.exec(condition)[1].replaceAll(/always\(\)|!cancelled\(\)/g, 'true').replaceAll(/needs\.\w+\.(?:outputs\.\w+|result)/g, "'skipped'");
+    const expression = /^\$\{\{([\s\S]+)\}\}$/.exec(condition.trim())[1].replaceAll(/always\(\)/g, 'true').replaceAll(/needs\.\w+\.(?:outputs\.\w+|result)/g, "'skipped'");
     assert.equal(Boolean(evaluate(expression, github)), false, id);
   }
   assert.ok(ignoresSkippedNeeds.length > 0);
@@ -158,6 +162,103 @@ function pullRequestGate(t, files, labels = {}) {
   return { ...Object.fromEntries(lines), summary: readFileSync(summary, 'utf8') };
 }
 
+function scope(t, event, inputs = {}) {
+  const dir = temp(t);
+  const files = { GITHUB_OUTPUT: join(dir, 'output'), GITHUB_STEP_SUMMARY: join(dir, 'summary') };
+  for (const file of Object.values(files)) writeFileSync(file, '');
+  const values = event === 'workflow_dispatch'
+    ? { ...Object.fromEntries(Object.entries(workflow.on.workflow_dispatch.inputs).map(([name, { default: value }]) => [name, value])), ...inputs }
+    : {};
+  const github = { event_name: event, event: {} };
+  const environment = step => Object.fromEntries(Object.entries(step.env).map(([name, value]) => {
+    const expression = /^\$\{\{(.+)\}\}$/.exec(value);
+    if (expression === null) return [name, value];
+    return [name, /^ (?:github\.event_name|inputs\.\w+) $/.test(expression[1]) ? String(evaluate(expression[1], github, { inputs: values }) ?? '') : ''];
+  }));
+  for (const id of ['decide', 'scope']) {
+    const step = jobs.gate.steps.find(item => item.id === id);
+    execFileSync('bash', ['-c', 'gh() { return 1; }\n' + step.run], { stdio: ['ignore', 'pipe', 'ignore'], env: { ...environment(step), PATH: process.env.PATH, ...files } });
+  }
+  const outputs = Object.fromEntries(readFileSync(files.GITHUB_OUTPUT, 'utf8').trim().split('\n').map(line => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
+  const names = list => JSON.parse(list).map(({ surface, shard, shards }) => `${surface} ${shard}/${shards}`);
+  return { ...outputs, windows: names(outputs.windows), macos_jobs: names(outputs.macos_jobs) };
+}
+
+const ALL_SURFACES = 'tui acp desktop web';
+const ALL_WINDOWS = ['tui 1/1', 'acp 1/1', ...['desktop', 'web'].flatMap(surface => [1, 2, 3, 4].map(shard => `${surface} ${shard}/4`))];
+
+await test('a manual run takes the user scenarios on Linux unless its inputs ask for more or for less', t => {
+  const file = 'scenarios/turn/stop-running-command.spec.ts';
+  for (const [name, [inputs, expected]] of Object.entries({
+    'no inputs': [{}, { linux: ALL_SURFACES, windows: [], self_tests: 'false', extras: 'false', filter: '' }],
+    'one surface': [{ surface: 'web' }, { linux: 'web', windows: [], self_tests: 'false', extras: 'false' }],
+    'Windows only': [{ system: 'windows' }, { linux: '', windows: ALL_WINDOWS, self_tests: 'false' }],
+    'one surface on both': [{ surface: 'tui', system: 'both' }, { linux: 'tui', windows: ['tui 1/1'] }],
+    everything: [{ system: 'both', full: true }, { linux: ALL_SURFACES, windows: ALL_WINDOWS, self_tests: 'true', extras: 'true' }],
+    'one surface with its self-tests': [{ surface: 'acp', full: true }, { linux: 'acp', self_tests: 'true', extras: 'false' }],
+    'chosen cases': [{ cases: ` ${file}  self-test/send.spec.ts:12 `, system: 'both' }, {
+      linux: ALL_SURFACES, windows: ['tui 1/1', 'acp 1/1', 'desktop 1/1', 'web 1/1'], self_tests: 'true', extras: 'false',
+      cases: `${file} self-test/send.spec.ts:12`, filter: `--pass-with-no-tests ${file} self-test/send.spec.ts:12`,
+    }],
+    'one surface on macOS': [{ surface: 'web', macos: true }, { macos: 'true', macos_jobs: ['web 1/2', 'web 2/2'] }],
+    'the nightly checks': [{ notify: true, surface: 'web', cases: file }, { linux: ALL_SURFACES, windows: ALL_WINDOWS, self_tests: 'true', extras: 'true', filter: '' }],
+  })) {
+    const actual = scope(t, 'workflow_dispatch', inputs);
+    for (const [key, value] of Object.entries(expected)) assert.deepEqual(actual[key], value, `${name}: ${key}`);
+  }
+  for (const event of ['schedule', 'push']) {
+    const { linux, windows, extras, filter } = scope(t, event);
+    assert.deepEqual([linux, windows, extras, filter], [ALL_SURFACES, ALL_WINDOWS, String(event === 'schedule'), ''], event);
+  }
+  for (const cases of ['$(id)', 'a.spec.ts;id', '--grep=x', "a'b", '*']) assert.throws(() => scope(t, 'workflow_dispatch', { cases }), cases);
+});
+
+await test('every surface follows the choice of the gate, and a mistyped case fails before the build', () => {
+  for (const name of ALL_SURFACES.split(' ')) {
+    assert.equal(jobs[name].if, `contains(needs.gate.outputs.linux, '${name}')`);
+  }
+  for (const name of [...ALL_SURFACES.split(' '), 'windows', 'macos']) {
+    assert.match(jobs[name].steps.find(step => step.id === 'suite').run, /playwright test \$\{\{ needs\.gate\.outputs\.filter \}\} (?:--project=|\$\{\{ matrix\.projects \}\}$)/, name);
+  }
+  for (const name of ['desktop', 'web']) assert.match(jobs[name].strategy.matrix.shard, /fromJSON\(needs\.gate\.outputs\.cases != '' && '\[1\]' \|\| /);
+  const { steps } = jobs.build;
+  const check = steps.findIndex(step => step.name === 'Check that each chosen case exists');
+  assert.ok(check > 0 && check < steps.findIndex(step => step.run === 'pnpm run build'));
+  assert.doesNotMatch(steps[check].run, /pass-with-no-tests/);
+});
+
+await test('Windows waits for Linux to pass, while nightly runs start it right after the build with the same steps', () => {
+  const linux = ALL_SURFACES.split(' ');
+  assert.deepEqual(jobs.windows.needs, ['gate', 'build', ...linux]);
+  assert.deepEqual(jobs['windows-nightly'].needs, ['gate', 'build']);
+  for (const key of ['runs-on', 'timeout-minutes', 'env', 'strategy', 'steps']) assert.deepEqual(jobs['windows-nightly'][key], jobs.windows[key], key);
+  function starts(event, { build = 'success', windows = '[{}]', inputs, ...changed } = {}) {
+    const needs = { gate: { result: 'success', outputs: { windows } }, build: { result: build } };
+    for (const name of linux) needs[name] = { result: changed[name] ?? (build === 'success' ? 'success' : 'skipped') };
+    const allowed = name => evaluate(/^\$\{\{([\s\S]+)\}\}$/.exec(jobs[name].if.trim())[1], { event_name: event, event: {} }, { inputs, needs });
+    return [allowed('windows'), Boolean(allowed('windows-nightly')) && build === 'success'];
+  }
+  const leftOut = Object.fromEntries(linux.map(name => [name, 'skipped']));
+  const neither = [false, false];
+  const afterLinux = [true, false];
+  const atOnce = [false, true];
+  for (const [name, expected, ...run] of [
+    ['a green pull request', afterLinux, 'pull_request'],
+    ['a red Linux job', neither, 'pull_request', { desktop: 'failure' }],
+    ['a Linux job out of time', neither, 'pull_request', { web: 'cancelled' }],
+    ['a failed build', neither, 'pull_request', { build: 'failure' }],
+    ['nothing selected', neither, 'pull_request', { build: 'skipped', windows: '' }],
+    ['a push to main', neither, 'push'],
+    ['a red manual run', neither, 'workflow_dispatch', { tui: 'failure' }],
+    ['a manual run on Windows only', afterLinux, 'workflow_dispatch', leftOut],
+    ['a manual run on Linux only', neither, 'workflow_dispatch', { windows: '[]' }],
+    ['a green night', atOnce, 'schedule'],
+    ['a red night', atOnce, 'schedule', { acp: 'failure' }],
+    ['a red manual run of the nightly checks', atOnce, 'workflow_dispatch', { acp: 'failure', inputs: { notify: true } }],
+    ['a night without a build', neither, 'schedule', { build: 'failure' }],
+  ]) assert.deepEqual(starts(...run), expected, name);
+});
+
 await test('a pull request runs only the part of the suite its files can break, and its label runs everything', t => {
   const scenario = 'tests/e2e/scenarios/turn/stop-running-command.spec.ts';
   const documents = [
@@ -201,7 +302,7 @@ await test('a run without self-tests keeps every surface, takes fewer shards and
   assert.equal(jobs.gate.outputs.self_tests, '${{ steps.decide.outputs.self_tests }}');
   const flag = "${{ needs.gate.outputs.self_tests == 'false' && '1' || '' }}";
   const flagged = Object.entries(jobs).filter(([, { steps }]) => steps?.some(step => step.env?.E2E_SCENARIOS_ONLY !== undefined));
-  assert.deepEqual(flagged.map(([name]) => name), ['build', 'tui', 'acp', 'desktop', 'web', 'windows']);
+  assert.deepEqual(flagged.map(([name]) => name), ['build', 'tui', 'acp', 'desktop', 'web', 'windows', 'windows-nightly']);
   for (const [name, { needs, steps }] of flagged) {
     assert.ok([needs].flat().includes('gate'), name);
     assert.ok(steps.every(step => (step.env?.E2E_SCENARIOS_ONLY ?? flag) === flag), name);
@@ -250,7 +351,7 @@ await test('a PR summary counts first results, rejects stale reports and disting
     status: 'passed', errors: [], failures: [], cases, shard: null,
   };
   const command = jobs['pr-summary'].steps.at(-1).run;
-  function read(report, download = 'success', upstreamFailed = false) {
+  function read(report, download = 'success', upstreamFailed = false, windows = 'success') {
     const summary = join(dir, 'summary');
     writeFileSync(summary, '');
     const path = join(reportDir, 'e2e-results.json');
@@ -258,7 +359,7 @@ await test('a PR summary counts first results, rejects stale reports and disting
     else writeFileSync(path, JSON.stringify(report));
     execFileSync('bash', ['-c', command], {
       cwd: new URL('../../', import.meta.url),
-      env: { ...process.env, RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: summary, RESULTS_DOWNLOAD: download, UPSTREAM_FAILED: String(upstreamFailed),
+      env: { ...process.env, RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: summary, RESULTS_DOWNLOAD: download, UPSTREAM_FAILED: String(upstreamFailed), WINDOWS_RESULT: windows,
         GITHUB_RUN_ID: '42', GITHUB_RUN_ATTEMPT: '1', E2E_COMMIT: 'head' },
     });
     return readFileSync(summary, 'utf8');
@@ -268,6 +369,13 @@ await test('a PR summary counts first results, rejects stale reports and disting
   assert.match(read(result), /全部通过[\s\S]*适用 2 项，已核实结束 2 项/);
   assert.match(jobs['pr-summary'].steps.at(-1).env.UPSTREAM_FAILED, /needs\.\*\.result/);
   assert.match(read(result, 'success', true), /用例通过，作业未成功/);
+  const withWindows = { ...catalog, reports: [...catalog.reports, { source: 'e2e-results-windows-acp', platform: 'win32', projects: ['acp'], shard: null }] };
+  writeFileSync(join(catalogDir, 'catalog.json'), JSON.stringify(withWindows));
+  assert.match(jobs['pr-summary'].steps.at(-1).env.WINDOWS_RESULT, /needs\.windows\.result/);
+  assert.match(read(result), /证据不足[\s\S]*适用 4 项[\s\S]*缺报 1 片/);
+  const linuxRed = { ...result, status: 'failed', failures: [{ ...cases[0], status: 'failed' }], cases: [{ ...cases[0], status: 'failed' }, cases[1]] };
+  assert.match(read(linuxRed, 'success', true, 'skipped'), /有失败[\s\S]*适用 2 项[\s\S]*缺报 0 片[\s\S]*Windows 没有启动/);
+  writeFileSync(join(catalogDir, 'catalog.json'), JSON.stringify(catalog));
   const excluded = { ...cases[0], title: 'other platform', status: 'skipped' };
   assert.match(read({ ...result, cases: [...cases, excluded] }), /意外跳过 0 项.*1 条适用范围外/);
   assert.match(read({ ...result, cases: [...cases, cases[0]] }), /证据不足/);
