@@ -116,10 +116,10 @@ test('queues one sorted batch after the main agent prompt even with subagent ori
   await submit(loop, task);
   expect(turns).toEqual([true]);
   const history = userTexts(loop.rawHistory());
-  expect(history.filter((text) => text === task || ordered.includes(text))).toEqual([task, ...ordered]);
+  expect(history.filter((text) => text === task || ordered.includes(text))).toEqual([task, ordered[1]!, ordered[0]!, ordered[2]!]);
   expect(modelUserTexts(model.requests()[0]!)).toEqual(history);
   expect(remind.mock.calls.map((batch) => userTexts(batch).filter((text) => ordered.includes(text))))
-    .toEqual([ordered]);
+    .toEqual([[ordered[0]!, ordered[2]!]]);
 });
 
 test('undo removes a user prompt and the injection prepended for that prompt', async ({ agent, model }) => {
