@@ -105,3 +105,4 @@ export * from './useCliSessionImportNotice';
 export * from './useCliSessionImportActions';
 export * from './useProject';
 export * from './useProjectPane';
+export * from './useProjectNotifications';

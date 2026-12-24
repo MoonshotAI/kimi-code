@@ -36,6 +36,7 @@ import { useInteractionNotifications } from './useInteractionNotifications';
 import { useMainConversation } from './useMainConversation';
 import { useModelProvider } from './useModelProvider';
 import { useOptimisticPrompts } from './useOptimisticPrompts';
+import { useProjectNotifications } from './useProjectNotifications';
 import { usePinnedOrdering } from './usePinnedOrdering';
 import { useSessionHost } from './useSessionHost';
 import { useSessionMutations } from './useSessionMutations';
@@ -62,6 +63,7 @@ function createKimiEvents() {
     onApprovalRequested,
     onQuestionRequested,
   } = useInteractionNotifications();
+  useProjectNotifications(isUserWatching);
   const { loadWorkspaces } = useWorkspaceLoader();
   const { unpinWorkspace } = usePinnedOrdering();
   const { reconcileSessionWorkAfterReconnect } = useSessionWorkReconcile();
