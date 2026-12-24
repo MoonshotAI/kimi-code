@@ -209,10 +209,14 @@ it('shows in the thread the approval that a helper of this thread asks for', asy
   expect(host.querySelector('.approval-stub')).not.toBeNull();
 });
 
-it.fails('marks a project in the sidebar whose threads were interrupted', () => {
-  const row = (failed: number): string => {
-    projectsStore().projects = [{ id: 'atlas', name: 'Atlas', coordinatorSessionId: SESSION, threadCounts: { waitingOnYou: 0, working: 0, queued: 0, idle: 0, done: 0, failed } }] as never;
-    return mount(ProjectRows, { projects: projectsStore().sidebarProjects }).host.innerHTML.replaceAll(/v-\d+/g, '');
+it('marks a project in the sidebar whose threads were interrupted', () => {
+  const mark = (waitingOnYou: number, interrupted: number): Element | null => {
+    projectsStore().projects = [{ id: 'atlas', name: 'Atlas', coordinatorSessionId: SESSION, threadCounts: { waitingOnYou, working: 0, queued: 0, idle: 0, done: 0, failed: 0, interrupted } }] as never;
+    return mount(ProjectRows, { projects: projectsStore().sidebarProjects }).host.querySelector('.project-waiting');
   };
-  expect(row(2)).not.toBe(row(0));
+  expect(mark(0, 0)).toBeNull();
+  expect(words(mark(0, 2))).toBe('2');
+  expect(mark(0, 2)!.getAttribute('aria-label')).toBe('2 threads were interrupted');
+  expect(words(mark(1, 2))).toBe('3');
+  expect(mark(1, 2)!.getAttribute('aria-label')).toBe('1 thread is waiting on you\n2 threads were interrupted');
 });

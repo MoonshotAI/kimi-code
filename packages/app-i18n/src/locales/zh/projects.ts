@@ -9,6 +9,7 @@ export default {
     delete: '删除',
     more: '更多',
     waiting: '{n} 个线程在等你',
+    interrupted: '{n} 个线程被中断了',
   },
   pane: {
     threads: '线程',

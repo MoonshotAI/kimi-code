@@ -2766,6 +2766,8 @@ export interface AppProjectThreadCounts {
   idle: number;
   done: number;
   failed: number;
+  stopped?: number;
+  interrupted?: number;
 }
 
 export interface AppProjectPaths {

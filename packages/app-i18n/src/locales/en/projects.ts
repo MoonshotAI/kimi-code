@@ -9,6 +9,7 @@ export default {
     delete: 'Delete',
     more: 'More',
     waiting: '{n} thread is waiting on you | {n} threads are waiting on you',
+    interrupted: '{n} thread was interrupted | {n} threads were interrupted',
   },
   pane: {
     threads: 'Threads',
