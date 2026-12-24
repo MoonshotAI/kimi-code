@@ -34,16 +34,46 @@ import { isProjectLineTool, projectOutputName } from '../projectTools';
 
 type ToolRenderer = Component;
 
+const PROJECT_LINE_TOOLS = {
+  forwardmessage: ForwardMessageTool,
+  sendmessage: SendMessageTool,
+  wrapup: WrapUpTool,
+  rolewrite: RoleWriteTool,
+  roledelete: RoleWriteTool,
+  threadcreate: ProjectThreadTool,
+  threadstop: ProjectThreadTool,
+  resolvethreadinteraction: ProjectThreadTool,
+  write: ProjectFileTool,
+} as Partial<Record<string, ToolRenderer>>;
+
+const PROJECT_TOOLS = {
+  turnprogress: TurnProgressTool,
+  threadconfigure: ProjectThreadTool,
+  threadlist: ProjectThreadTool,
+  listmodels: ProjectThreadTool,
+} as Partial<Record<string, ToolRenderer>>;
+
+function projectToolRenderer(name: string, tool: ToolCall): ToolRenderer | undefined {
+  if (name === 'turnprogress' || tool.status !== 'error') {
+    const always = PROJECT_TOOLS[name];
+    if (always !== undefined) return always;
+  }
+  if (!isProjectLineTool(tool) || (name === 'write' && projectOutputName(tool) === undefined)) return undefined;
+  return PROJECT_LINE_TOOLS[name];
+}
+
 export function resolveToolRenderer(tool: ToolCall, options?: { notifyUserEnabled?: boolean }): ToolRenderer {
   if (tool.mcpAuth) return McpAuthorizationTool as ToolRenderer;
   if (isBrowserTool(tool)) return BrowserTool;
-  switch (normalizeToolName(tool.name)) {
+  const name = normalizeToolName(tool.name);
+  const projectTool = projectToolRenderer(name, tool);
+  if (projectTool !== undefined) return projectTool;
+  switch (name) {
     case 'bash':
       return BashTool;
     case 'read':
       return ReadTool;
     case 'write':
-      return isProjectLineTool(tool) && projectOutputName(tool) !== undefined ? ProjectFileTool : EditTool;
     case 'edit':
     case 'multi_edit':
       return EditTool;
@@ -86,25 +116,6 @@ export function resolveToolRenderer(tool: ToolCall, options?: { notifyUserEnable
       return SkillTool;
     case 'select_tools':
       return SelectToolsTool;
-    case 'forwardmessage':
-      return isProjectLineTool(tool) ? ForwardMessageTool : GenericTool;
-    case 'sendmessage':
-      return isProjectLineTool(tool) ? SendMessageTool : GenericTool;
-    case 'turnprogress':
-      return TurnProgressTool;
-    case 'wrapup':
-      return isProjectLineTool(tool) ? WrapUpTool : GenericTool;
-    case 'rolewrite':
-    case 'roledelete':
-      return isProjectLineTool(tool) ? RoleWriteTool : GenericTool;
-    case 'threadcreate':
-    case 'threadstop':
-    case 'resolvethreadinteraction':
-      return isProjectLineTool(tool) ? ProjectThreadTool : GenericTool;
-    case 'threadconfigure':
-    case 'threadlist':
-    case 'listmodels':
-      return tool.status === 'error' ? GenericTool : ProjectThreadTool;
     default:
       return GenericTool;
   }
