@@ -31,6 +31,7 @@ import type { ProjectScriptKind } from './projectWorktrees';
 import { ISessionThreadsService } from './sessionThreads';
 
 const FILE_MUTATION_TOOLS: ReadonlySet<string> = new Set(['Write', 'Edit', 'NotebookEdit']);
+const BUILT_IN_BROWSER_TOOL = 'mcp__desktop_browser__run';
 const MAX_AGENT_DEPTH = 16;
 
 export interface IAgentProjectGuardService {
@@ -197,7 +198,11 @@ export class AgentProjectGuardService extends Disposable implements IAgentProjec
         'This thread is read-only. You may read workspace files and write notes/deliverables to the project memory/ or outputs/ directories.',
       );
     }
-    if (isMcpToolName(toolName) && context.prepared?.readOnlyHint !== true) {
+    if (
+      isMcpToolName(toolName) &&
+      toolName !== BUILT_IN_BROWSER_TOOL &&
+      context.prepared?.readOnlyHint !== true
+    ) {
       return this.deny('This thread is read-only.');
     }
     if (toolName === 'Bash') {

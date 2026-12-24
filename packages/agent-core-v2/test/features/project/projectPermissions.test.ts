@@ -322,6 +322,22 @@ describe('project permissions through the real policy chain', () => {
       expect(await decide(call('mcp__files__read', {}, { readOnlyHint: true }))).toBe('allowed');
     });
 
+    it('may use the built-in browser, but not to reach the approvals folder', async () => {
+      const decide = chainOf(agentId);
+      const browser = 'mcp__desktop_browser__run';
+      expect(
+        await decide(call(browser, { operation: 'tab.navigate', tabId: 't', url: 'https://example.com' })),
+      ).toBe('allowed');
+      expect(
+        await decide(
+          call(browser, {
+            operation: 'page.dialog.respond',
+            files: [join(homeDir, 'approvals', 'projects', 'p', 'setup.sh')],
+          }),
+        ),
+      ).toContain('approvals');
+    });
+
     it('may still write notes and deliverables', async () => {
       const decide = chainOf(agentId);
       expect(await decide(file('Write', join(paths.memoryDir, 'note.md')))).toBe('allowed');
