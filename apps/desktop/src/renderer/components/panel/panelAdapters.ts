@@ -15,7 +15,7 @@ import type {
 import type { PromptAttachment, SideChatTurnError } from '../../client/client';
 import type { OpenMediaRequest } from '../../types';
 import { isWindowsPath, normalizeRelativePath, pathRelativeTo, resolveLocalPath } from '../../core/lib';
-import { useFileDiffs, useWorkspaceFiles, useWorkspaceTrust, useWorkspaceViews } from '../../client/composables';
+import { useWorkspaceTrust, useWorkspaceViews } from '../../client/composables';
 import { filesStore } from '../../client/stores';
 import { focusAfterTabClose } from './tabCloseFocus';
 
@@ -46,8 +46,6 @@ export interface PanelAdapterCtx {
 export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<string, unknown> | null {
   const { panel, client, filePreview } = ctx;
   const { activeWorkspaceId, activePanelRoots } = useWorkspaceViews();
-  const { loadFileDiff } = useFileDiffs();
-  const { loadGitStatus } = useWorkspaceFiles();
   const closeThis = () => {
     panel.closeTab(tab.id);
     focusAfterTabClose();
@@ -123,42 +121,24 @@ export function panelTabProps(tab: PanelTab, ctx: PanelAdapterCtx): Record<strin
       const root = (tab.payload as DiffTabPayload | undefined)?.root;
       const sessionId = client.activeSessionId.value;
       const { root: panelRoot, roots } = activePanelRoots.value;
-      const status = root === undefined || sessionId === null ? undefined : filesStore().gitStatusForRoot(sessionId, root);
-      const changes = root === undefined
-        ? client.changes.value
-        : Object.entries(status?.entries ?? {}).map(([path, state]) => ({ path, status: state })).sort((a, b) => a.path.localeCompare(b.path));
-      const gitInfo = root === undefined
-        ? client.gitInfo.value
-        : status === undefined ? null : { branch: status.branch, ahead: status.ahead, behind: status.behind };
+      const turns = client.turns?.value ?? [];
+      let latestTurnNumber: number | null = null;
+      for (let i = turns.length - 1; i >= 0; i -= 1) {
+        const turn = turns[i];
+        if (turn?.role === 'assistant' && typeof turn.daemonTurnId === 'number') {
+          latestTurnNumber = turn.daemonTurnId;
+          break;
+        }
+      }
       return {
-        mode: panel.detailDiffMode.value,
-        changes,
-        gitInfo,
-        reading: sessionId === null ? 'unavailable' : filesStore().gitStatusReading(sessionId, root),
-        roots,
-        fileDiff: filesStore().fileDiffLines,
-        fullTexts: filesStore().fileDiffTexts,
-        emptyFile: filesStore().fileDiffEmptyFile,
-        selectedDiffPath: filesStore().selectedDiffPath,
-        fileDiffLoading: filesStore().fileDiffLoading,
-        stale: ctx.diffStale.value,
-        refreshing: filesStore().fileDiffRefreshing,
+        sessionId,
         cwd: root ?? panelRoot,
+        root: root ?? panelRoot,
+        roots,
+        turnNumber: latestTurnNumber,
         onSelectRoot: (nextRoot: string) => panel.openDiffDetail(nextRoot),
-        onOpen: (path: string) => void panel.selectDiffFile(path, root),
         onOpenFile: (path: string) => panel.openFilePreview({ path: root === undefined ? path : resolveLocalPath(root, path) }),
-        onBack: () => {
-          panel.detailDiffMode.value = 'list';
-          panel.detailDiffPath.value = null;
-          filesStore().clearFileDiff();
-        },
-        onReload: () => {
-          if (sessionId !== null) void loadGitStatus(sessionId, root === undefined ? undefined : { root });
-        },
-        onRefresh: () => {
-          const path = filesStore().selectedDiffPath;
-          if (path) void loadFileDiff(path, root === undefined ? { preserveCurrent: true } : { preserveCurrent: true, root });
-        },
+        onOpenFileTab: (path: string) => panel.openFilePreview({ path: root === undefined ? path : resolveLocalPath(root, path) }),
       };
     }
     case 'turn-diff': {

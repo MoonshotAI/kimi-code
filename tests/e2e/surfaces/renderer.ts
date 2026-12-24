@@ -206,14 +206,14 @@ const TURN_FILE_STATS = '.tf-add, .tf-del';
 const TURN_DIFF_TAB = 'Turn Diff';
 const CHANGES_TAB = 'Changes';
 const CHANGES_SHORTCUT = 'Control+Shift+G';
-const CHANGES_LIST_MODE = 'List';
-const CHANGES_COUNT = '.dv-change-count';
-const CHANGES_ROW = 'button.ch-row';
-const CHANGES_BADGE = '.badge';
-const CHANGES_PATH = '.fpath';
-const CHANGES_CLEAN = 'Working tree clean, no changes';
-const CHANGES_BACK = 'Back';
-const GIT_BADGES: { readonly [S in GitFileStatus]: string } = { added: '+', modified: 'M', deleted: '−' };
+const CHANGES_COUNT = '.chdr-fc';
+const CHANGES_FILE = '.cfc[data-path]';
+const CHANGES_STATUS = '.cfc-stg';
+const CHANGES_EXPAND = 'Expand';
+const CHANGES_ADDED = '.cdl-row.is-add .cdl-code, .cdl-code.is-add';
+const CHANGES_REMOVED = '.cdl-row.is-del .cdl-code, .cdl-code.is-del';
+const CHANGES_CLEAN = 'Working tree clean';
+const GIT_BADGES: { readonly [S in GitFileStatus]: string } = { added: 'A', modified: 'M', deleted: 'D' };
 const ARCHIVED_TITLE = 'Archived sessions';
 const ARCHIVED_ROW = '.archive-row';
 const ARCHIVED_NAME = '.archive-name';
@@ -579,6 +579,10 @@ export async function diffChanges(scope: Locator): Promise<ChangedLines | undefi
     }
     return added.length || removed.length ? { added, removed } : undefined;
   });
+}
+
+async function cardChangesShown(card: Locator): Promise<ChangedLines> {
+  return { added: await card.locator(CHANGES_ADDED).allTextContents(), removed: await card.locator(CHANGES_REMOVED).allTextContents() };
 }
 
 function occurrences(texts: readonly string[], text: string): number {
@@ -1208,8 +1212,6 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.page.keyboard.press(CHANGES_SHORTCUT);
     try {
       await this.wait('the Changes tab to open', async () => ((await panel.getByRole('tab', { name: CHANGES_TAB, exact: true, selected: true }).count()) > 0 ? true : undefined));
-      const listMode = panel.getByRole('tab', { name: CHANGES_LIST_MODE, exact: true });
-      if ((await listMode.getAttribute('aria-selected', { timeout: TIMEOUTS.wait })) !== 'true') await this.press(verb, CHANGES_LIST_MODE, listMode);
       const wanted = wantedGitList(files);
       const alternative = control && wantedGitList(control.against);
       await observe(`the Changes view to show ${describeGitList(wanted)}`, {
@@ -1220,10 +1222,11 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
         difference: async list => `${verb} wanted the Changes view to show ${describeGitList(wanted)}, but it shows ${describeGitList(list)}.\n${await this.describe()}`,
       });
       for (const [path, change] of Object.entries(files)) {
-        await this.press(verb, path, panel.locator(CHANGES_ROW).filter({ has: this.page.getByText(path, { exact: true }) }));
-        await this.expectDiff(verb, `the Changes diff of ${JSON.stringify(path)}`, panel, path, change, control?.against[path], true);
-        await this.press(verb, CHANGES_BACK, panel.getByRole('button', { name: CHANGES_BACK, exact: true }));
-        await this.wait('the Changes list to come back', async () => ((await panel.locator(CHANGES_ROW).count()) > 0 ? true : undefined));
+        const card = panel.locator(`${CHANGES_FILE}[data-path=${JSON.stringify(path)}]`);
+        await card.scrollIntoViewIfNeeded({ timeout: TIMEOUTS.wait });
+        const expand = card.getByRole('button', { name: `${CHANGES_EXPAND} ${path.split('/').at(-1) ?? path}`, exact: true, expanded: false });
+        if ((await expand.count()) > 0) await this.press(verb, CHANGES_EXPAND, expand);
+        await this.expectDiff(verb, `the Changes diff of ${JSON.stringify(path)}`, card, path, change, control?.against[path], true, cardChangesShown);
       }
     } finally {
       if ((await tab.count()) > 0) await this.press(verb, CLOSE_TAB, this.panelTabClose(tab.first()));
@@ -1245,12 +1248,10 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   }
 
   private async gitListReading(panel: Locator): Promise<GitListReading> {
-    const files: string[] = [];
-    for (const row of await panel.locator(CHANGES_ROW).all()) {
-      const badge = (await row.locator(CHANGES_BADGE).allTextContents()).join('');
-      const path = (await row.locator(CHANGES_PATH).allTextContents()).join('');
-      files.push(`${badge} ${path}`);
-    }
+    const files = await panel.locator(CHANGES_FILE).evaluateAll(
+      (cards, status) => cards.map((card) => `${[...card.querySelectorAll(status)].map((badge) => badge.textContent ?? '').join('')} ${card.getAttribute('data-path') ?? '?'}`),
+      CHANGES_STATUS,
+    );
     return {
       count: squashed((await panel.locator(CHANGES_COUNT).allTextContents()).join('')),
       files: files.toSorted(),
@@ -1260,13 +1261,14 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
 
   private async expectDiff(
     verb: string, label: string, panel: Locator, path: string, change: FileChange, alternative: FileChange | undefined, waitForRefresh: boolean,
+    read: (scope: Locator) => Promise<ChangedLines | undefined> = diffChanges,
   ): Promise<void> {
     const wanted = changedLinesOf(change);
     const matches = (lines: ChangedLines, expected: ChangedLines) => sameRows(lines.added, expected.added) && sameRows(lines.removed, expected.removed);
     await observe(`${label} to show its changed lines`, {
       read: async () => {
         if ((await panel.getByText(endingInPath(path)).count()) === 0) return undefined;
-        return diffChanges(panel);
+        return read(panel);
       },
       matches: lines => matches(lines, wanted),
       alternative: alternative && (lines => matches(lines, changedLinesOf(alternative))),

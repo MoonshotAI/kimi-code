@@ -7,6 +7,7 @@ import type {
   TurnFileHistoryChange,
 } from '../../core/api';
 import type { DiffViewLine } from '../../core/client/types';
+import { useIsMobile } from '../composables/useIsMobile';
 import { clientPinia } from './pinia';
 
 export type ChangesPanelScope = 'turn' | GitChangeScope;
@@ -39,6 +40,7 @@ export interface ChangesViewState {
   loading: boolean;
   refreshing: boolean;
   error: string | null;
+  gitMissing: boolean;
   statusVersion: number;
   expandedContextByPath: Record<string, number>;
 }
@@ -58,7 +60,7 @@ const PREFS_STORAGE_KEY = 'kimi.changes-panel.prefs.v1';
 function defaultPrefs(): ChangesDisplayPrefs {
   return {
     layout: 'unified',
-    wrap: false,
+    wrap: useIsMobile().value,
     wordHighlight: true,
     hideWhitespace: false,
     groupByFolder: false,
@@ -109,6 +111,7 @@ function createViewState(): ChangesViewState {
     loading: false,
     refreshing: false,
     error: null,
+    gitMissing: false,
     statusVersion: 0,
     expandedContextByPath: {},
   };
@@ -265,12 +268,13 @@ export const useChangesStore = defineStore('kimi.changes', () => {
     view.error = null;
   }
 
-  function failViewLoad(key: string, seq: number, message: string): void {
+  function failViewLoad(key: string, seq: number, message: string, gitMissing = false): void {
     if (!isViewSeqCurrent(key, seq)) return;
     const view = viewOf(key);
     view.loading = false;
     view.refreshing = false;
     view.error = message;
+    view.gitMissing = gitMissing;
   }
 
   function applyDefaultCollapse(key: string, paths: readonly string[]): void {

@@ -8,16 +8,11 @@ import { noopProductTracker, setProductTracker } from '../../src/renderer/client
 import { createFakeKimiWebApi, appSession, sessionWorktree } from '../../src/renderer/client/testing';
 import { panelTabProps, type PanelAdapterCtx } from '../../src/renderer/components/panel/panelAdapters';
 
-const fileDiffs = vi.hoisted(() => ({ loadFileDiff: vi.fn() }));
 const trust = vi.hoisted(() => ({ gateSubmitForTrust: vi.fn(() => true) }));
 
 vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/renderer/client/composables')>();
-  return {
-    ...actual,
-    useFileDiffs: () => ({ ...actual.useFileDiffs(), loadFileDiff: fileDiffs.loadFileDiff }),
-    useWorkspaceTrust: () => trust,
-  };
+  return { ...actual, useWorkspaceTrust: () => trust };
 });
 
 interface TreeProps {
@@ -108,7 +103,6 @@ beforeEach(() => {
   sessionsStore().setSessions([makeSession('s1', 'wm_1', '/a'), makeSession('s2', 'wm_2', '/x')]);
   openSession('s1');
   filesStore().fileTreeRootByWorkspace = {};
-  filesStore().selectedDiffPath = null;
   setProductTracker(noopProductTracker);
 });
 
@@ -193,42 +187,20 @@ describe('desktop file preview panel adapter workspace roots', () => {
 });
 
 describe('diff panel adapter workspace roots', () => {
-  it.each([undefined, '/b'])('tells the panel how reading the git status is going (root %s)', (root) => {
-    const tab = { id: 'diff-1', type: 'diff', payload: root === undefined ? {} : { root } } as PanelTab;
-    const ctx = {
-      panel: { detailDiffMode: ref('list'), detailDiffPath: ref(null) },
-      client: { ...storeBackedClient(), changes: ref([]), gitInfo: ref(null) },
-      diffStale: ref(false),
-    } as unknown as PanelAdapterCtx;
-    const reading = (): unknown => (panelTabProps(tab, ctx) as { reading: string }).reading;
-    const key = root === undefined ? 's1' : `s1\0${root}`;
-    filesStore().clearSessionGitStatus('s1');
-
-    expect(reading()).toBe('loading');
-    filesStore().setGitStatusProblem(key, 'failed');
-    expect(reading()).toBe('failed');
-    filesStore().setGitStatusProblem(key, 'unavailable');
-    expect(reading()).toBe('unavailable');
-    filesStore().clearSessionGitStatus('s1');
-  });
-
-  it('uses the selected root for status, file diff, refresh and file preview', () => {
+  it('passes the selected root, latest assistant turn and file preview opener to the Changes panel', () => {
     const adapter = panelTabProps;
-    const status = { branch: 'feature', ahead: 2, behind: 1, entries: { 'src/a.ts': 'modified' }, additions: 3, deletions: 1, pullRequest: null };
-    filesStore().gitStatusBySessionRoot = { s1: { '/b': status } };
-    filesStore().selectedDiffPath = 'src/a.ts';
     const tab = { id: 'diff-1', type: 'diff', payload: { root: '/b' } } as PanelTab;
     const panel = {
-      detailDiffMode: ref('list'),
-      detailDiffPath: ref(null),
       openDiffDetail: vi.fn(),
-      selectDiffFile: vi.fn(),
       openFilePreview: vi.fn(),
     };
     const client = {
       ...storeBackedClient(),
-      changes: ref([]),
-      gitInfo: ref(null),
+      turns: ref([
+        { id: 'u1', role: 'user' },
+        { id: 'a1', role: 'assistant', daemonTurnId: 4 },
+        { id: 'a2', role: 'assistant', daemonTurnId: 9 },
+      ]),
     };
     const ctx = {
       panel,
@@ -243,34 +215,20 @@ describe('diff panel adapter workspace roots', () => {
     const props = adapter(tab, ctx) as {
       roots: string[];
       cwd: string;
-      changes: { path: string; status: string }[];
-      gitInfo: { branch: string };
+      root: string;
+      turnNumber: number | null;
       onSelectRoot: (root: string) => void;
-      onOpen: (path: string) => void;
-      onRefresh: () => void;
       onOpenFile: (path: string) => void;
-      reading: string;
-      onReload: () => void;
     };
-    expect(props.reading).toBe('ready');
     expect(props.roots).toEqual(['/a', '/b']);
     expect(props.cwd).toBe('/b');
-    expect(props.gitInfo.branch).toBe('feature');
-    expect(props.changes).toEqual([{ path: 'src/a.ts', status: 'modified' }]);
+    expect(props.root).toBe('/b');
+    expect(props.turnNumber).toBe(9);
 
     props.onSelectRoot('/a');
-    props.onOpen('src/a.ts');
-    props.onRefresh();
     props.onOpenFile('src/a.ts');
     expect(panel.openDiffDetail).toHaveBeenCalledExactlyOnceWith('/a');
-    expect(panel.selectDiffFile).toHaveBeenCalledExactlyOnceWith('src/a.ts', '/b');
-    expect(fileDiffs.loadFileDiff).toHaveBeenCalledExactlyOnceWith('src/a.ts', { preserveCurrent: true, root: '/b' });
     expect(panel.openFilePreview).toHaveBeenCalledExactlyOnceWith({ path: '/b/src/a.ts' });
-
-    const getGitStatus = vi.fn().mockResolvedValue(status);
-    initClientApi(createFakeKimiWebApi({ getGitStatus } as never));
-    props.onReload();
-    expect(getGitStatus).toHaveBeenCalledExactlyOnceWith('s1', { root: '/b' }, { root: '/b' });
   });
 });
 
@@ -294,20 +252,6 @@ describe('choosing a file in the tree next to an open file', () => {
     expect(panel.activateTab.mock.calls).toEqual(shared ? [['file-2']] : []);
     expect(panel.updateTabPayload.mock.calls).toEqual(shared ? [] : [['file-1', { path: picked }]]);
   });
-});
-
-it('returns from one change to the list of changes', () => {
-  filesStore().selectedDiffPath = 'src/a.ts';
-  const panel = { detailDiffMode: ref('detail'), detailDiffPath: ref<string | null>('src/a.ts') };
-  const props = panelTabProps({ id: 'diff-1', type: 'diff', payload: {} } as PanelTab, {
-    panel,
-    client: { ...storeBackedClient(), changes: ref([]), gitInfo: ref(null) },
-    diffStale: ref(false),
-  } as unknown as PanelAdapterCtx) as { onBack: () => void };
-  props.onBack();
-  expect(panel.detailDiffMode.value).toBe('list');
-  expect(panel.detailDiffPath.value).toBeNull();
-  expect(filesStore().selectedDiffPath).toBeNull();
 });
 
 it.each([
