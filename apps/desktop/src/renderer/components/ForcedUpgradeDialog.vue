@@ -6,7 +6,11 @@ import { formatDuration } from '../core/lib';
 import { Markdown } from '../markdown';
 import { useUpdateStatus } from '../client/composables';
 import { configStore } from '../client/stores';
-import { createForcedUpgradeController, resolveForcedUpgradeChannel } from '../lib/forcedUpgrade';
+import {
+  CLIENT_UPGRADE_POLICY_CONFIG_NAME,
+  createForcedUpgradeController,
+  resolveForcedUpgradeChannel,
+} from '../lib/forcedUpgrade';
 import { getKimiWebApi } from '../api';
 
 const emit = defineEmits<{ 'update:visible': [value: boolean] }>();
@@ -25,7 +29,7 @@ const controller = createForcedUpgradeController({
   ready,
   status: update.status,
   channel,
-  fetchPolicy: () => getKimiWebApi().getClientConfig('client_upgrade_policy', { background: false }),
+  fetchPolicy: () => getKimiWebApi().getClientConfig(CLIENT_UPGRADE_POLICY_CONFIG_NAME, { background: false }),
   check: update.check,
   download: update.download,
   install: update.install,

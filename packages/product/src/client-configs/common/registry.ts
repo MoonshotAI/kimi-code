@@ -175,28 +175,20 @@ export const cacheHintConfigSchema = z.object({
 
 export type CacheHintConfig = z.infer<typeof cacheHintConfigSchema>;
 
-export const CLIENT_CONFIG_REGISTRY = {
-  [MODEL_SWITCH_CONFIRM_CONFIG_NAME]: {
-    schema: modelSwitchConfirmConfigSchema,
-    cache: 'memory',
-    refresh: true,
-  },
-  [EFFORT_SWITCH_CONFIG_NAME]: {
-    schema: effortSwitchConfigSchema,
-    cache: 'memory',
-    refresh: true,
-  },
-  [RECOMMENDED_EFFORT_CONFIG_NAME]: { schema: recommendedEffortConfigSchema, cache: 'disk' },
-  [ESTIMATED_CACHE_DURATION_CONFIG_NAME]: { schema: cacheHintConfigSchema, cache: 'disk' },
-  [CLIENT_UPGRADE_POLICY_CONFIG_NAME]: { schema: clientUpgradePolicySchema, cache: 'none' },
+export const CLIENT_CONFIG_SCHEMAS = {
+  [MODEL_SWITCH_CONFIRM_CONFIG_NAME]: modelSwitchConfirmConfigSchema,
+  [EFFORT_SWITCH_CONFIG_NAME]: effortSwitchConfigSchema,
+  [RECOMMENDED_EFFORT_CONFIG_NAME]: recommendedEffortConfigSchema,
+  [ESTIMATED_CACHE_DURATION_CONFIG_NAME]: cacheHintConfigSchema,
+  [CLIENT_UPGRADE_POLICY_CONFIG_NAME]: clientUpgradePolicySchema,
 } as const;
 
-export type RegisteredClientConfigName = keyof typeof CLIENT_CONFIG_REGISTRY;
+export type RegisteredClientConfigName = keyof typeof CLIENT_CONFIG_SCHEMAS;
 
 export type RegisteredClientConfigValue<K extends RegisteredClientConfigName> = z.infer<
-  (typeof CLIENT_CONFIG_REGISTRY)[K]['schema']
+  (typeof CLIENT_CONFIG_SCHEMAS)[K]
 >;
 
 export function isRegisteredClientConfig(name: string): name is RegisteredClientConfigName {
-  return Object.hasOwn(CLIENT_CONFIG_REGISTRY, name);
+  return Object.hasOwn(CLIENT_CONFIG_SCHEMAS, name);
 }

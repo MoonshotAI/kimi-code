@@ -4,6 +4,7 @@ export {
   ClientConfigClient,
   fetchClientConfigs,
   requestClientConfigs,
+  resolveClientConfigsBaseUrl,
   type ClientConfigCachePolicy,
   type ClientConfigEnvironment,
   type ClientConfigFetchOptions,

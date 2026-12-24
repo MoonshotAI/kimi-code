@@ -24,12 +24,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function parseChannelPolicy(raw: unknown): ClientUpgradeChannelPolicy {
   const record = isRecord(raw) ? raw : {};
   return {
-    cliMinVersion: minimumVersion(record['cli_min_version']),
-    desktopMinVersion: minimumVersion(record['desktop_min_version']),
+    cliMinVersion: minimumVersion(record['cli_min_version'] ?? record['cliMinVersion']),
+    desktopMinVersion: minimumVersion(record['desktop_min_version'] ?? record['desktopMinVersion']),
   };
 }
 
-export const clientUpgradePolicySchema = z.unknown().transform((raw): ClientUpgradePolicy => {
+export function parseClientUpgradePolicy(raw: unknown): ClientUpgradePolicy {
   const record = isRecord(raw) ? raw : {};
   const rawChannels = isRecord(record['channels']) ? record['channels'] : {};
   const channels: Record<string, ClientUpgradeChannelPolicy> = {};
@@ -41,7 +41,11 @@ export const clientUpgradePolicySchema = z.unknown().transform((raw): ClientUpgr
     ...parseChannelPolicy(record),
     channels,
   };
-});
+}
+
+export const clientUpgradePolicySchema = z
+  .unknown()
+  .transform((raw): ClientUpgradePolicy => parseClientUpgradePolicy(raw));
 
 export function resolveUpgradeMinimumVersion(
   policy: ClientUpgradePolicy,

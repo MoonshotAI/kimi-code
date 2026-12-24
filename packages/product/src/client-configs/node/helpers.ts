@@ -6,10 +6,40 @@ import type {
 } from '@moonshot-ai/kimi-code-account';
 
 import {
-  CLIENT_CONFIG_REGISTRY,
+  CLIENT_CONFIG_SCHEMAS,
+  CLIENT_UPGRADE_POLICY_CONFIG_NAME,
+  EFFORT_SWITCH_CONFIG_NAME,
+  ESTIMATED_CACHE_DURATION_CONFIG_NAME,
+  MODEL_SWITCH_CONFIRM_CONFIG_NAME,
+  RECOMMENDED_EFFORT_CONFIG_NAME,
   type RegisteredClientConfigName,
   type RegisteredClientConfigValue,
 } from '../common';
+
+export const CLIENT_CONFIG_REGISTRY = {
+  [MODEL_SWITCH_CONFIRM_CONFIG_NAME]: {
+    schema: CLIENT_CONFIG_SCHEMAS[MODEL_SWITCH_CONFIRM_CONFIG_NAME],
+    cache: 'memory',
+    refresh: true,
+  },
+  [EFFORT_SWITCH_CONFIG_NAME]: {
+    schema: CLIENT_CONFIG_SCHEMAS[EFFORT_SWITCH_CONFIG_NAME],
+    cache: 'memory',
+    refresh: true,
+  },
+  [RECOMMENDED_EFFORT_CONFIG_NAME]: {
+    schema: CLIENT_CONFIG_SCHEMAS[RECOMMENDED_EFFORT_CONFIG_NAME],
+    cache: 'disk',
+  },
+  [ESTIMATED_CACHE_DURATION_CONFIG_NAME]: {
+    schema: CLIENT_CONFIG_SCHEMAS[ESTIMATED_CACHE_DURATION_CONFIG_NAME],
+    cache: 'disk',
+  },
+  [CLIENT_UPGRADE_POLICY_CONFIG_NAME]: {
+    schema: CLIENT_CONFIG_SCHEMAS[CLIENT_UPGRADE_POLICY_CONFIG_NAME],
+    cache: 'none',
+  },
+} as const satisfies Record<RegisteredClientConfigName, Omit<ClientConfigQuery, 'name'>>;
 
 export interface ClientConfigReadOptions extends ClientConfigFetchOptions {
   readonly cache?: ClientConfigCachePolicy;

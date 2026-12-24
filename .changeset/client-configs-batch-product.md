@@ -2,4 +2,4 @@
 "@moonshot-ai/kimi-code-product": minor
 ---
 
-Add a shared `client-configs` registry for `model_switch_confirm`, `effort_switch_confirm`, `recommended_effort`, `estimated_cache_duration`, and `client_upgrade_policy`, with per-name schemas, cache policies, and `getClientConfig` / `getClientConfigs` / `peekClientConfig` helpers. The schemas, parsers, `matchModelSwitchRule`, and `matchEffortSwitchRule` are also exported from the browser-safe `./client-configs/common` entry point.
+Add browser-safe schemas, idempotent parsers, `CLIENT_CONFIG_SCHEMAS`, `matchModelSwitchRule`, and `matchEffortSwitchRule` in `./client-configs/common` for `model_switch_confirm`, `effort_switch_confirm`, `recommended_effort`, `estimated_cache_duration`, and `client_upgrade_policy`, and add `CLIENT_CONFIG_REGISTRY`, `getClientConfig`, `getClientConfigs`, and `peekClientConfig` in `./client-configs/node`.

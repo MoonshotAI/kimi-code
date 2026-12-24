@@ -10,11 +10,13 @@ import { z } from 'zod';
 import {
   ClientConfigClient,
   CLIENT_CONFIG_REGISTRY,
+  CLIENT_CONFIG_SCHEMAS,
   fetchClientConfigs,
   getClientConfig,
   getClientConfigs,
   peekClientConfig,
   requestClientConfigs,
+  type RegisteredClientConfigName,
 } from '#/client-configs/node/index';
 import { clientUpgradePolicySchema, isUpgradeRequired, resolveUpgradeMinimumVersion } from '#/client-configs/common/upgrade-policy';
 
@@ -994,5 +996,34 @@ describe('client config registry', () => {
     });
     expect(peekClientConfig(client, 'model_switch_confirm')).toBeUndefined();
     expect(peekClientConfig(client, 'effort_switch_confirm')).toBeUndefined();
+  });
+
+  it('keeps every registered schema idempotent across kap-server and desktop reparsing', () => {
+    const samples: Record<RegisteredClientConfigName, unknown> = {
+      model_switch_confirm: {
+        enable: true,
+        rules: [{ session_type: 'old', from: 'k2', to: ['k3'], hint: { en: 'hi' } }],
+      },
+      effort_switch_confirm: {
+        descriptions: { enable: true, items: { high: { en: 'Deep', zh: '深入' } } },
+        confirm: { enable: true, rules: [{ session_type: 'all', from: 'low', to: 'high' }] },
+      },
+      recommended_effort: {
+        k3: { version: 2, recommended_default_effort: 'high' },
+      },
+      estimated_cache_duration: CONFIG,
+      client_upgrade_policy: {
+        cli_min_version: '0.9.0',
+        desktop_min_version: '1.4.0',
+        channels: { stable: { cli_min_version: '0.8.0', desktop_min_version: '1.2.0' } },
+      },
+    };
+
+    for (const [name, sample] of Object.entries(samples) as [RegisteredClientConfigName, unknown][]) {
+      const schema = CLIENT_CONFIG_SCHEMAS[name];
+      const once = schema.parse(sample);
+      const twice = schema.parse(once);
+      expect(twice).toEqual(once);
+    }
   });
 });
