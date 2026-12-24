@@ -64,6 +64,7 @@ import { zipArchive, zipDirectory } from '#/fixtures/zip';
 import { fakeModelConfig } from '#/model/provider-config';
 import { warmModuleGraph } from '#/vitest/global-setup';
 import { useKimiServices } from '#/vitest/index';
+import { useFileWatching } from '#/vitest/preset';
 import { holdTimeout, nextTimeout } from '#/vitest/timers';
 
 const BLOCKED_CONNECTION = `await new Promise((resolve) => {
@@ -921,10 +922,24 @@ describe('useIsolatedTestProcess', () => {
   });
 
   it('keeps product and git settings of the machine out of the test', () => {
-    expect(Object.keys(process.env).filter((key) => key.startsWith('KIMI_') && !(key in TEST_ENV_DEFAULTS))).toEqual([]);
+    expect(Object.keys(process.env).filter((key) => key.startsWith('KIMI_') && !(key in TEST_ENV_DEFAULTS))).toEqual(process.platform === 'darwin' ? ['KIMI_CODE_WATCH'] : []);
     expect(process.env['KIMI_CODE_HOME']).toBeUndefined();
     expect(process.env['GIT_CONFIG_NOSYSTEM']).toBe('1');
     for (const [key, value] of Object.entries(TEST_ENV_DEFAULTS)) expect(process.env[key]).toBe(value);
+  });
+});
+
+describe('file watching', () => {
+  it('is off by default on macOS only', () => {
+    expect(process.env['KIMI_CODE_WATCH']).toBe(process.platform === 'darwin' ? '0' : undefined);
+  });
+
+  describe('with useFileWatching', () => {
+    useFileWatching();
+
+    it.each(['first', 'second'])('is on for the %s test', () => {
+      expect(process.env['KIMI_CODE_WATCH']).toBeUndefined();
+    });
   });
 });
 

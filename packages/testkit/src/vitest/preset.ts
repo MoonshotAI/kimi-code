@@ -16,6 +16,8 @@ export interface IsolatedTestProcessOptions {
   readonly network?: NetworkGuardOptions;
 }
 
+const FILE_WATCHING_ENV: Readonly<Record<string, string>> = process.platform === 'darwin' ? { KIMI_CODE_WATCH: '0' } : {};
+
 export function useIsolatedTestProcess(options: IsolatedTestProcessOptions = {}): void {
   const systemTemp = tmpdir();
   const resolvedTemp = realpathSync.native(systemTemp);
@@ -24,7 +26,7 @@ export function useIsolatedTestProcess(options: IsolatedTestProcessOptions = {})
   const homeEnv = osHomeEnv(root);
   for (const appData of [homeEnv.APPDATA, homeEnv.LOCALAPPDATA]) mkdirSync(appData, { recursive: true });
   const tempEnv = { TMPDIR: temp, TMP: temp, TEMP: temp };
-  const restoreEnv = isolateProcessEnv({ keep: options.keep, set: { ...homeEnv, ...tempEnv, ...options.set } });
+  const restoreEnv = isolateProcessEnv({ keep: options.keep, set: { ...homeEnv, ...tempEnv, ...FILE_WATCHING_ENV, ...options.set } });
   afterAll(async () => {
     restoreEnv();
     const removals = await Promise.allSettled([removeProcessDirectory(temp), removeProcessDirectory(root)]);
@@ -41,6 +43,12 @@ export function useIsolatedTestProcess(options: IsolatedTestProcessOptions = {})
   beforeEach(restoreStubs);
   afterEach(restoreStubs);
   afterEach(failPassingRetry);
+}
+
+export function useFileWatching(): void {
+  beforeEach(() => {
+    vi.stubEnv('KIMI_CODE_WATCH', undefined);
+  });
 }
 
 async function removeProcessDirectory(path: string): Promise<void> {
