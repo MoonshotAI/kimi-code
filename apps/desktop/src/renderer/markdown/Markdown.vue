@@ -755,6 +755,7 @@ function scheduleFileLinkProcessing(): void {
 
 watch(() => props.text, scheduleFileLinkProcessing);
 watch(() => props.streaming, scheduleFileLinkProcessing);
+watch(previewSources, scheduleFileLinkProcessing);
 watch(() => props.resolveFilePath, refreshFileLinkResolutions);
 watch(
   () => [
