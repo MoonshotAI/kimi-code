@@ -460,7 +460,7 @@ describe('searching in the open conversation', () => {
   });
 
   it('closes when the user moves on to an empty conversation, where there is nothing to search', async () => {
-    const { rig } = await openSearch();
+    await openSearch();
     await searchFor('port');
     await useSessionSelection().selectSession(addSession([]));
     await eventually(() => expect(screen.queryByRole('search')).toBeNull());

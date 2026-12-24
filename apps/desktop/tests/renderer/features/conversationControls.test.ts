@@ -780,7 +780,7 @@ describe('moving to another conversation', () => {
     { on: 'a desktop', mobile: false, ready: true },
     { on: 'a phone, where the keyboard would cover it', mobile: true, ready: false },
   ])('has the composer ready for typing: $ready on $on', async ({ mobile, ready }) => {
-    const rig = await openConversation({ turns: talk, props: { mobile } });
+    await openConversation({ turns: talk, props: { mobile } });
     composer().blur();
     await useSessionSelection().selectSession(addSession([exchange(0, 'Which host?', 'It runs on localhost.')]));
     await eventually(() => expect(document.body.textContent).toContain('It runs on localhost.'));

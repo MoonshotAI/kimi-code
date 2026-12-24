@@ -81,8 +81,6 @@
     "apps/desktop/src/renderer/markdown/MarkdownFilePathLinks.test.ts": 3,
     "apps/desktop/src/shared/browser-data.ts": 1,
     "apps/desktop/tests/main/browser/browser-view.test.ts": 1,
-    "apps/desktop/tests/renderer/features/conversationControls.test.ts": 1,
-    "apps/desktop/tests/renderer/features/conversationSearch.test.ts": 1,
     "apps/kimi-code/test/cli/update/native-swap.test.ts": 1,
     "apps/kimi-code/test/cli/update/preflight.test.ts": 1,
     "apps/kimi-code/test/cli/v2-run-print.test.ts": 10,

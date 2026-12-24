@@ -72,7 +72,6 @@ vi.mock('../../../src/renderer/client/composables', async (importOriginal) => {
     }),
     useSessionAdmin: () => ({ openSessionAdmin: vi.fn() }),
     useWorkspaceBoot: () => ({ initialized: fakes.client.initialized }),
-    useActiveSession: () => ({ activeSessionId: fakes.client.activeSessionId }),
   };
 });
 vi.mock('../../../src/renderer/client/client', () => ({
