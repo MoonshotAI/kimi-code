@@ -210,6 +210,7 @@ export default {
     openThread: '打开线程',
     leave: '留在它的分支上',
     note: '应用创建的分支合并后会被删除，对应的工作树变为备用。没有选中的线程保持原样。',
+    hooks: '这次合并不会运行 Git 钩子：{hooks}。',
     notNow: '以后再说',
     mergeN: '合并 {n} 个',
     merge: '合并',
