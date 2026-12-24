@@ -25,6 +25,7 @@ export interface WorktreeHost {
   readonly worktrees: IWorktreeService;
   readonly scriptFiles: ProjectScripts;
   now(): number;
+  isClosing(): boolean;
   requireProject(projectId: string): Promise<KimiProjectMeta>;
   mainFolder(meta: KimiProjectMeta, sessionId?: string): string | undefined;
   report(record: ProjectWorktreeRecord, options?: { readonly ignoreDeletions?: boolean }): Promise<LossReport>;

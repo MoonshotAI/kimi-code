@@ -73,6 +73,16 @@
         ],
         "type": "object"
       },
+      "DeleteSessionsThreadsResponseOkWorktreeKeptReason": {
+        "enum": [
+          "uncommitted",
+          "unmerged",
+          "unchecked",
+          "merge_in_progress",
+          "submodule"
+        ],
+        "type": "string"
+      },
       "DeleteWorkspacesResponseOk": {
         "additionalProperties": false,
         "properties": {
@@ -695,6 +705,70 @@
           "code": {
             "enum": [
               41201
+            ],
+            "type": "number"
+          },
+          "data": {
+            "enum": [
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
+      "ErrorFsGitUnavailable": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              40908
+            ],
+            "type": "number"
+          },
+          "data": {
+            "enum": [
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
+      "ErrorFsIsDirectory": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              40906
             ],
             "type": "number"
           },
@@ -1585,6 +1659,38 @@
         ],
         "type": "object"
       },
+      "ErrorProjectMergeBlocked": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              40951
+            ],
+            "type": "number"
+          },
+          "data": {
+            "enum": [
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
       "ErrorProjectNotFound": {
         "additionalProperties": false,
         "properties": {
@@ -1617,12 +1723,140 @@
         ],
         "type": "object"
       },
+      "ErrorProjectRoleNotFound": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              40427
+            ],
+            "type": "number"
+          },
+          "data": {
+            "enum": [
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
+      "ErrorProjectScriptChanged": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              40949
+            ],
+            "type": "number"
+          },
+          "data": {
+            "enum": [
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
+      "ErrorProjectStateInvalid": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              40948
+            ],
+            "type": "number"
+          },
+          "data": {
+            "enum": [
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
       "ErrorProjectUntrusted": {
         "additionalProperties": false,
         "properties": {
           "code": {
             "enum": [
               40946
+            ],
+            "type": "number"
+          },
+          "data": {
+            "enum": [
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
+      "ErrorProjectWorktreeNotFound": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              40426
             ],
             "type": "number"
           },
@@ -4075,7 +4309,13 @@
         ],
         "type": "object"
       },
-      "GetProjectsResponseProject": {
+      "GetProjectsMemoryResponseOkEntries": {
+        "items": {
+          "$ref": "#/components/schemas/PutProjectsMemoryResponseOk"
+        },
+        "type": "array"
+      },
+      "GetProjectsResponseOkProject": {
         "additionalProperties": false,
         "properties": {
           "archived_at": {},
@@ -4111,10 +4351,7 @@
             "type": "string"
           },
           "files": {
-            "items": {
-              "$ref": "#/components/schemas/PostProjectsFilesResponseOk"
-            },
-            "type": "array"
+            "$ref": "#/components/schemas/GetProjectsResponseOkProjectFiles"
           },
           "icon": {
             "pattern": "^[a-z0-9-]{1,40}$",
@@ -4134,10 +4371,10 @@
             "type": "string"
           },
           "notifications": {
-            "$ref": "#/components/schemas/GetProjectsResponseProjectNotifications"
+            "$ref": "#/components/schemas/GetProjectsResponseOkProjectNotifications"
           },
           "thread_counts": {
-            "$ref": "#/components/schemas/GetProjectsResponseProjectThreadCounts"
+            "$ref": "#/components/schemas/GetProjectsResponseOkProjectThreadCounts"
           },
           "updated_at": {},
           "workspace_id": {
@@ -4148,7 +4385,7 @@
             "type": "string"
           },
           "worktree": {
-            "$ref": "#/components/schemas/GetProjectsResponseProjectWorktree"
+            "$ref": "#/components/schemas/GetProjectsWorktreesResponseOkSettings"
           }
         },
         "required": [
@@ -4161,7 +4398,13 @@
         ],
         "type": "object"
       },
-      "GetProjectsResponseProjectNotifications": {
+      "GetProjectsResponseOkProjectFiles": {
+        "items": {
+          "$ref": "#/components/schemas/PostProjectsFilesResponseOkData"
+        },
+        "type": "array"
+      },
+      "GetProjectsResponseOkProjectNotifications": {
         "additionalProperties": false,
         "properties": {
           "coordinator": {
@@ -4186,7 +4429,7 @@
         ],
         "type": "object"
       },
-      "GetProjectsResponseProjectThreadCounts": {
+      "GetProjectsResponseOkProjectThreadCounts": {
         "additionalProperties": false,
         "properties": {
           "done": {
@@ -4230,7 +4473,387 @@
         ],
         "type": "object"
       },
-      "GetProjectsResponseProjectWorktree": {
+      "GetProjectsRolesResponseOk": {
+        "additionalProperties": false,
+        "properties": {
+          "color": {
+            "$ref": "#/components/schemas/PatchProjectsRequestColor"
+          },
+          "description": {
+            "type": "string"
+          },
+          "disallowed_tools": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "file": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "icon": {
+            "pattern": "^[a-z0-9-]{1,40}$",
+            "type": "string"
+          },
+          "id": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "name": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "raw": {
+            "type": "string"
+          },
+          "thinking": {
+            "type": "string"
+          },
+          "tools": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "updated_at": {},
+          "when_to_use": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "file",
+          "description",
+          "prompt",
+          "raw",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "GetProjectsScriptsResponseOkScript": {
+        "additionalProperties": false,
+        "properties": {
+          "approved_at": {},
+          "approved_content": {
+            "type": "string"
+          },
+          "approved_sha256": {
+            "type": "string"
+          },
+          "changed_at": {},
+          "changed_by": {
+            "$ref": "#/components/schemas/GetSessionsThreadsResponseOkMainFolderUser"
+          },
+          "content": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "setup",
+              "cleanup"
+            ],
+            "type": "string"
+          },
+          "path": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "none",
+              "approved",
+              "needs_review"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "content",
+          "status",
+          "path"
+        ],
+        "type": "object"
+      },
+      "GetProjectsUsageResponseOkThreadStatus": {
+        "enum": [
+          "working",
+          "waiting_on_you",
+          "idle",
+          "done",
+          "failed",
+          "stopped",
+          "interrupted",
+          "queued"
+        ],
+        "type": "string"
+      },
+      "GetProjectsUsageResponseOkTotal": {
+        "additionalProperties": false,
+        "properties": {
+          "cache_creation": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "cache_read": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "input": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "output": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "turns": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "updated_at": {}
+        },
+        "required": [
+          "input",
+          "output",
+          "cache_read",
+          "cache_creation",
+          "turns",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "GetProjectsWorktreesResponseOkItems": {
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "attention": {
+              "enum": [
+                "missing",
+                "moved",
+                "broken",
+                "offline"
+              ],
+              "type": "string"
+            },
+            "base_commit": {
+              "type": "string"
+            },
+            "base_ref": {
+              "type": "string"
+            },
+            "branch": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "branch_created_by_app": {
+              "type": "boolean"
+            },
+            "cleanup": {
+              "additionalProperties": false,
+              "properties": {
+                "at": {},
+                "exit_code": {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                },
+                "output_tail": {
+                  "type": "string"
+                },
+                "status": {
+                  "enum": [
+                    "ok",
+                    "failed"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "status",
+                "at"
+              ],
+              "type": "object"
+            },
+            "created_at": {},
+            "id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "included_files": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "path": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "sha256": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path",
+                  "sha256"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "kept_reason": {
+              "$ref": "#/components/schemas/DeleteSessionsThreadsResponseOkWorktreeKeptReason"
+            },
+            "last_thread_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "last_thread_title": {
+              "type": "string"
+            },
+            "left_on_branch": {
+              "type": "boolean"
+            },
+            "loss": {
+              "$ref": "#/components/schemas/PostProjectsWorktreesInspectResponseOkItem"
+            },
+            "name": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "path": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "project_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "released_at": {},
+            "repo_root": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "session_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "setup": {
+              "additionalProperties": false,
+              "properties": {
+                "at": {},
+                "exit_code": {
+                  "maximum": 9007199254740991,
+                  "minimum": -9007199254740991,
+                  "type": "integer"
+                },
+                "output_tail": {
+                  "type": "string"
+                },
+                "script_sha256": {
+                  "type": "string"
+                },
+                "status": {
+                  "enum": [
+                    "ok",
+                    "failed",
+                    "skipped"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "status",
+                "at"
+              ],
+              "type": "object"
+            },
+            "size_bytes": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "state": {
+              "$ref": "#/components/schemas/GetWorktreesResponseItemProjectState"
+            },
+            "target_branch": {
+              "type": "string"
+            },
+            "thread_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "thread_title": {
+              "type": "string"
+            },
+            "updated_at": {}
+          },
+          "required": [
+            "id",
+            "project_id",
+            "path",
+            "repo_root",
+            "name",
+            "branch_created_by_app",
+            "base_ref",
+            "base_commit",
+            "target_branch",
+            "state",
+            "created_at",
+            "updated_at"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "GetProjectsWorktreesResponseOkRepo": {
+        "additionalProperties": false,
+        "properties": {
+          "dirty_files": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "head_branch": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "is_repo": {
+            "type": "boolean"
+          },
+          "repo_root": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "unavailable_reason": {
+            "enum": [
+              "not_a_repo",
+              "no_commits",
+              "nested_in_repo",
+              "folder_missing",
+              "git_missing"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "is_repo",
+          "dirty_files"
+        ],
+        "type": "object"
+      },
+      "GetProjectsWorktreesResponseOkSettings": {
         "additionalProperties": false,
         "properties": {
           "dir": {
@@ -4266,44 +4889,6 @@
           "spare_ttl_days"
         ],
         "type": "object"
-      },
-      "GetProjectsRolesResponse": {
-        "oneOf": [
-          {
-            "additionalProperties": false,
-            "properties": {
-              "code": {
-                "enum": [
-                  0
-                ],
-                "type": "number"
-              },
-              "data": {
-                "$ref": "#/components/schemas/PostProjectsResponseOkDataRole"
-              },
-              "details": {},
-              "msg": {
-                "type": "string"
-              },
-              "request_id": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "code",
-              "msg",
-              "data",
-              "request_id"
-            ],
-            "type": "object"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorValidationFailed"
-          },
-          {
-            "$ref": "#/components/schemas/ErrorProjectNotFound"
-          }
-        ]
       },
       "GetProvidersResponseItems": {
         "items": {
@@ -5056,6 +5641,23 @@
         ],
         "type": "object"
       },
+      "GetSessionsThreadsResponseOkMainFolderUser": {
+        "additionalProperties": false,
+        "properties": {
+          "thread_id": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "thread_id",
+          "title"
+        ],
+        "type": "object"
+      },
       "GetSessionsThreadsResponseOkPendingMessageReport": {
         "additionalProperties": false,
         "properties": {
@@ -5063,13 +5665,13 @@
             "type": "string"
           },
           "outcome": {
-            "$ref": "#/components/schemas/GetSessionsThreadsResponseOkThreadLastTurnOutcome"
+            "$ref": "#/components/schemas/GetSessionsThreadsResponseOkPendingMessageReportOutcome"
           },
           "reason": {
             "type": "string"
           },
           "status": {
-            "$ref": "#/components/schemas/PatchSessionsThreadsRequestStatus"
+            "$ref": "#/components/schemas/GetProjectsUsageResponseOkThreadStatus"
           },
           "step_count": {
             "maximum": 9007199254740991,
@@ -5087,6 +5689,16 @@
           "outcome"
         ],
         "type": "object"
+      },
+      "GetSessionsThreadsResponseOkPendingMessageReportOutcome": {
+        "enum": [
+          "completed",
+          "failed",
+          "stopped",
+          "interrupted",
+          "blocked"
+        ],
+        "type": "string"
       },
       "GetSessionsThreadsResponseOkThread": {
         "additionalProperties": false,
@@ -5148,7 +5760,7 @@
                 "type": "string"
               },
               "outcome": {
-                "$ref": "#/components/schemas/GetSessionsThreadsResponseOkThreadLastTurnOutcome"
+                "$ref": "#/components/schemas/GetSessionsThreadsResponseOkPendingMessageReportOutcome"
               },
               "reason": {
                 "type": "string"
@@ -5203,7 +5815,7 @@
             "type": "string"
           },
           "status": {
-            "$ref": "#/components/schemas/PatchSessionsThreadsRequestStatus"
+            "$ref": "#/components/schemas/GetProjectsUsageResponseOkThreadStatus"
           },
           "status_note": {
             "type": "string"
@@ -5242,40 +5854,7 @@
           },
           "updated_at": {},
           "usage": {
-            "additionalProperties": false,
-            "properties": {
-              "cache_creation": {
-                "minimum": 0,
-                "type": "number"
-              },
-              "cache_read": {
-                "minimum": 0,
-                "type": "number"
-              },
-              "input": {
-                "minimum": 0,
-                "type": "number"
-              },
-              "output": {
-                "minimum": 0,
-                "type": "number"
-              },
-              "turns": {
-                "maximum": 9007199254740991,
-                "minimum": 0,
-                "type": "integer"
-              },
-              "updated_at": {}
-            },
-            "required": [
-              "input",
-              "output",
-              "cache_read",
-              "cache_creation",
-              "turns",
-              "updated_at"
-            ],
-            "type": "object"
+            "$ref": "#/components/schemas/GetProjectsUsageResponseOkTotal"
           },
           "wait_reason": {
             "oneOf": [
@@ -5454,15 +6033,11 @@
         ],
         "type": "object"
       },
-      "GetSessionsThreadsResponseOkThreadLastTurnOutcome": {
-        "enum": [
-          "completed",
-          "failed",
-          "stopped",
-          "interrupted",
-          "blocked"
-        ],
-        "type": "string"
+      "GetSessionsThreadsResponseOkThreads": {
+        "items": {
+          "$ref": "#/components/schemas/GetSessionsThreadsResponseOkThread"
+        },
+        "type": "array"
       },
       "GetSkillsParamScope": {
         "anyOf": [
@@ -6095,7 +6670,7 @@
             "type": "number"
           },
           "data": {
-            "$ref": "#/components/schemas/GetProjectsResponseProject"
+            "$ref": "#/components/schemas/GetProjectsResponseOkProject"
           },
           "details": {},
           "msg": {
@@ -6125,19 +6700,6 @@
             "$ref": "#/components/schemas/ErrorInternalError"
           }
         ]
-      },
-      "PatchSessionsThreadsRequestStatus": {
-        "enum": [
-          "working",
-          "waiting_on_you",
-          "idle",
-          "done",
-          "failed",
-          "stopped",
-          "interrupted",
-          "queued"
-        ],
-        "type": "string"
       },
       "PostCapabilitiesInstallResponse": {
         "oneOf": [
@@ -7028,7 +7590,51 @@
           }
         ]
       },
+      "PostProjectsAccessGrantResponse": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/PatchProjectsResponseOk"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorValidationFailed"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorProjectNotFound"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorProjectStateInvalid"
+          }
+        ]
+      },
       "PostProjectsFilesResponseOk": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              0
+            ],
+            "type": "number"
+          },
+          "data": {
+            "$ref": "#/components/schemas/PostProjectsFilesResponseOkData"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
+      "PostProjectsFilesResponseOkData": {
         "additionalProperties": false,
         "properties": {
           "child_count": {
@@ -7131,10 +7737,7 @@
                 "type": "string"
               },
               "files": {
-                "items": {
-                  "$ref": "#/components/schemas/PostProjectsFilesResponseOk"
-                },
-                "type": "array"
+                "$ref": "#/components/schemas/GetProjectsResponseOkProjectFiles"
               },
               "icon": {
                 "pattern": "^[a-z0-9-]{1,40}$",
@@ -7153,17 +7756,14 @@
                 "type": "integer"
               },
               "memory": {
-                "items": {
-                  "$ref": "#/components/schemas/PutProjectsMemoryResponseOk"
-                },
-                "type": "array"
+                "$ref": "#/components/schemas/GetProjectsMemoryResponseOkEntries"
               },
               "name": {
                 "minLength": 1,
                 "type": "string"
               },
               "notifications": {
-                "$ref": "#/components/schemas/GetProjectsResponseProjectNotifications"
+                "$ref": "#/components/schemas/GetProjectsResponseOkProjectNotifications"
               },
               "outputs": {
                 "items": {
@@ -7237,12 +7837,12 @@
               },
               "roles": {
                 "items": {
-                  "$ref": "#/components/schemas/PostProjectsResponseOkDataRole"
+                  "$ref": "#/components/schemas/GetProjectsRolesResponseOk"
                 },
                 "type": "array"
               },
               "thread_counts": {
-                "$ref": "#/components/schemas/GetProjectsResponseProjectThreadCounts"
+                "$ref": "#/components/schemas/GetProjectsResponseOkProjectThreadCounts"
               },
               "updated_at": {},
               "workspace_id": {
@@ -7253,7 +7853,7 @@
                 "type": "string"
               },
               "worktree": {
-                "$ref": "#/components/schemas/GetProjectsResponseProjectWorktree"
+                "$ref": "#/components/schemas/GetProjectsWorktreesResponseOkSettings"
               }
             },
             "required": [
@@ -7287,70 +7887,33 @@
         ],
         "type": "object"
       },
-      "PostProjectsResponseOkDataRole": {
-        "additionalProperties": false,
+      "PostProjectsScriptsSetupApproveRequest": {
         "properties": {
-          "color": {
-            "$ref": "#/components/schemas/PatchProjectsRequestColor"
-          },
-          "description": {
-            "type": "string"
-          },
-          "disallowed_tools": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "file": {
+          "sha256": {
             "minLength": 1,
-            "type": "string"
-          },
-          "icon": {
-            "pattern": "^[a-z0-9-]{1,40}$",
-            "type": "string"
-          },
-          "id": {
-            "minLength": 1,
-            "type": "string"
-          },
-          "model": {
-            "type": "string"
-          },
-          "name": {
-            "minLength": 1,
-            "type": "string"
-          },
-          "prompt": {
-            "type": "string"
-          },
-          "raw": {
-            "type": "string"
-          },
-          "thinking": {
-            "type": "string"
-          },
-          "tools": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "updated_at": {},
-          "when_to_use": {
             "type": "string"
           }
         },
         "required": [
-          "id",
-          "name",
-          "file",
-          "description",
-          "prompt",
-          "raw",
-          "updated_at"
+          "sha256"
         ],
         "type": "object"
+      },
+      "PostProjectsScriptsSetupApproveResponse": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/PutProjectsScriptsResponseOk"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorValidationFailed"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorProjectNotFound"
+          },
+          {
+            "$ref": "#/components/schemas/ErrorProjectScriptChanged"
+          }
+        ]
       },
       "PostProjectsSessionsResponseOk": {
         "additionalProperties": false,
@@ -7365,7 +7928,7 @@
             "additionalProperties": false,
             "properties": {
               "project": {
-                "$ref": "#/components/schemas/GetProjectsResponseProject"
+                "$ref": "#/components/schemas/GetProjectsResponseOkProject"
               },
               "session": {
                 "$ref": "#/components/schemas/Session"
@@ -7390,6 +7953,68 @@
           "msg",
           "data",
           "request_id"
+        ],
+        "type": "object"
+      },
+      "PostProjectsWorktreesInspectRequest": {
+        "properties": {
+          "worktree_ids": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 256,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "worktree_ids"
+        ],
+        "type": "object"
+      },
+      "PostProjectsWorktreesInspectResponseOkItem": {
+        "additionalProperties": false,
+        "properties": {
+          "checked": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": "string"
+          },
+          "in_use": {
+            "type": "boolean"
+          },
+          "merge_in_progress": {
+            "type": "boolean"
+          },
+          "submodule_work": {
+            "type": "boolean"
+          },
+          "uncommitted_files": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "unmerged_commits": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "worktree_id": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "worktree_id",
+          "checked",
+          "uncommitted_files",
+          "unmerged_commits",
+          "merge_in_progress",
+          "submodule_work",
+          "in_use"
         ],
         "type": "object"
       },
@@ -8800,6 +9425,34 @@
           "is_index",
           "size",
           "updated_at"
+        ],
+        "type": "object"
+      },
+      "PutProjectsScriptsResponseOk": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              0
+            ],
+            "type": "number"
+          },
+          "data": {
+            "$ref": "#/components/schemas/GetProjectsScriptsResponseOkScript"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
         ],
         "type": "object"
       },
@@ -18487,50 +19140,72 @@
     },
     "/api/v1/projects": {
       "get": {
-        "description": "List all Projects",
+        "description": "List Projects. archived selects active Projects (\"false\", the default), archived ones (\"true\") or both (\"all\")",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "archived",
+            "required": false,
+            "schema": {
+              "enum": [
+                "true",
+                "false",
+                "all"
+              ],
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": false,
-                  "properties": {
-                    "code": {
-                      "enum": [
-                        0
-                      ],
-                      "type": "number"
-                    },
-                    "data": {
+                  "oneOf": [
+                    {
                       "additionalProperties": false,
                       "properties": {
-                        "projects": {
-                          "items": {
-                            "$ref": "#/components/schemas/GetProjectsResponseProject"
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "projects": {
+                              "items": {
+                                "$ref": "#/components/schemas/GetProjectsResponseOkProject"
+                              },
+                              "type": "array"
+                            }
                           },
-                          "type": "array"
+                          "required": [
+                            "projects"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
                         }
                       },
                       "required": [
-                        "projects"
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
                       ],
                       "type": "object"
                     },
-                    "details": {},
-                    "msg": {
-                      "type": "string"
-                    },
-                    "request_id": {
-                      "type": "string"
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
                     }
-                  },
-                  "required": [
-                    "code",
-                    "msg",
-                    "data",
-                    "request_id"
-                  ],
-                  "type": "object"
+                  ]
                 }
               }
             },
@@ -18542,7 +19217,7 @@
         ]
       },
       "post": {
-        "description": "Create a new Project",
+        "description": "Create a new Project with its default roles. locale selects the language of the default roles",
         "requestBody": {
           "content": {
             "application/json": {
@@ -18632,8 +19307,19 @@
     },
     "/api/v1/projects/{project_id}": {
       "delete": {
-        "description": "Delete a Project and its managed files",
+        "description": "Delete a Project and its managed files. The main folder, the coordinator session and the worktrees of its threads stay; \"keep\" is the only value of worktrees",
         "parameters": [
+          {
+            "in": "query",
+            "name": "worktrees",
+            "required": false,
+            "schema": {
+              "enum": [
+                "keep"
+              ],
+              "type": "string"
+            }
+          },
           {
             "in": "path",
             "name": "project_id",
@@ -18644,6 +19330,31 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "worktrees": {
+                        "enum": [
+                          "keep"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -18700,6 +19411,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorProjectNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectStateInvalid"
                     }
                   ]
                 }
@@ -18739,6 +19453,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorProjectNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectStateInvalid"
                     }
                   ]
                 }
@@ -18752,7 +19469,7 @@
         ]
       },
       "patch": {
-        "description": "Update Project metadata directly",
+        "description": "Update Project settings. Absent fields stay as they are and null clears a field. The main folder cannot change while a thread is working. archived hides the Project from the default list",
         "parameters": [
           {
             "in": "path",
@@ -18866,7 +19583,6 @@
                   "worktree": {
                     "properties": {
                       "dir": {
-                        "minLength": 1,
                         "type": "string"
                       },
                       "max_spares": {
@@ -18917,6 +19633,12 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorProjectNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionBusy"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectStateInvalid"
                     }
                   ]
                 }
@@ -19019,6 +19741,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorProjectNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectStateInvalid"
                     }
                   ]
                 }
@@ -19061,17 +19786,48 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "oneOf": [
-                    {
-                      "$ref": "#/components/schemas/PatchProjectsResponseOk"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ErrorValidationFailed"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ErrorProjectNotFound"
-                    }
-                  ]
+                  "$ref": "#/components/schemas/PostProjectsAccessGrantResponse"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/access/revoke": {
+      "post": {
+        "description": "Take back read access to a path granted to this Project",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostWorktreesLookupRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostProjectsAccessGrantResponse"
                 }
               }
             },
@@ -19085,7 +19841,7 @@
     },
     "/api/v1/projects/{project_id}/files": {
       "post": {
-        "description": "Pin a file path, link, or inline text snippet to Project shared context",
+        "description": "Add to the files of a Project: a file or folder on this computer by path, a link, or a text snippet as JSON, or an uploaded file as multipart, which is stored unchanged",
         "parameters": [
           {
             "in": "path",
@@ -19104,38 +19860,16 @@
                 "schema": {
                   "oneOf": [
                     {
-                      "additionalProperties": false,
-                      "properties": {
-                        "code": {
-                          "enum": [
-                            0
-                          ],
-                          "type": "number"
-                        },
-                        "data": {
-                          "$ref": "#/components/schemas/PostProjectsFilesResponseOk"
-                        },
-                        "details": {},
-                        "msg": {
-                          "type": "string"
-                        },
-                        "request_id": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "code",
-                        "msg",
-                        "data",
-                        "request_id"
-                      ],
-                      "type": "object"
+                      "$ref": "#/components/schemas/PostProjectsFilesResponseOk"
                     },
                     {
                       "$ref": "#/components/schemas/ErrorValidationFailed"
                     },
                     {
                       "$ref": "#/components/schemas/ErrorProjectNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectStateInvalid"
                     }
                   ]
                 }
@@ -19151,7 +19885,7 @@
     },
     "/api/v1/projects/{project_id}/files/{file_id}": {
       "delete": {
-        "description": "Delete an uploaded file, output file, or unlink a workspace reference",
+        "description": "Delete an uploaded or output file, or unlink a file, folder or link from a Project",
         "parameters": [
           {
             "in": "path",
@@ -19227,7 +19961,90 @@
                       "$ref": "#/components/schemas/ErrorValidationFailed"
                     },
                     {
+                      "$ref": "#/components/schemas/ErrorFileNotFound"
+                    },
+                    {
                       "$ref": "#/components/schemas/ErrorProjectNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectStateInvalid"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "projects"
+        ]
+      },
+      "patch": {
+        "description": "Point a file or folder of a Project at a new path, rename it or change its note",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "name": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "note": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/PostProjectsFilesResponseOk"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorFileNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectStateInvalid"
                     }
                   ]
                 }
@@ -19243,8 +20060,26 @@
     },
     "/api/v1/projects/{project_id}/files/{file_id}/content": {
       "get": {
-        "description": "Read raw content of a Project reference file or output file for preview",
+        "description": "Read the raw content of a Project file or output file. path selects a file inside a folder and may not leave it; head returns only the first bytes. The ETag changes with the content. Errors carry the usual envelope with the HTTP status their code starts with",
         "parameters": [
+          {
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "head",
+            "required": false,
+            "schema": {
+              "maximum": 65536,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
           {
             "in": "path",
             "name": "project_id",
@@ -19271,6 +20106,350 @@
                 "schema": {
                   "format": "binary",
                   "type": "string"
+                }
+              }
+            },
+            "description": "Default Response"
+          },
+          "304": {
+            "description": "The content still matches If-None-Match"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorValidationFailed"
+                }
+              }
+            },
+            "description": "Default Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorFsPermissionDenied"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorFileNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectNotFound"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorFsIsDirectory"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectStateInvalid"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorFsPathEscapesSession"
+                }
+              }
+            },
+            "description": "Default Response"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorInternalError"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/files/{file_id}/entries": {
+      "get": {
+        "description": "List what a folder of a Project holds, folders first. path is relative to that folder and may not leave it",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "path",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "entries": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "child_count": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "is_directory": {
+                                    "type": "boolean"
+                                  },
+                                  "mime_type": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "path": {
+                                    "type": "string"
+                                  },
+                                  "size": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "updated_at": {}
+                                },
+                                "required": [
+                                  "name",
+                                  "path",
+                                  "is_directory",
+                                  "updated_at"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "file_id": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "path": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "file_id",
+                            "path",
+                            "entries"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorFileNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectStateInvalid"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorFsPathEscapesSession"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/files:search": {
+      "get": {
+        "description": "Find files and folders of a Project by name, looking up to six levels into its folders. path is set for items inside a folder",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "items": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "file_id": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "is_directory": {
+                                    "type": "boolean"
+                                  },
+                                  "name": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "path": {
+                                    "type": "string"
+                                  },
+                                  "size": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "updated_at": {}
+                                },
+                                "required": [
+                                  "file_id",
+                                  "name",
+                                  "is_directory",
+                                  "updated_at"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "items"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectStateInvalid"
+                    }
+                  ]
                 }
               }
             },
@@ -19359,6 +20538,87 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorProjectNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectStateInvalid"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/memory": {
+      "get": {
+        "description": "List the memory files of a Project",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "entries": {
+                              "$ref": "#/components/schemas/GetProjectsMemoryResponseOkEntries"
+                            }
+                          },
+                          "required": [
+                            "entries"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectStateInvalid"
                     }
                   ]
                 }
@@ -19451,6 +20711,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorProjectNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectStateInvalid"
                     }
                   ]
                 }
@@ -19544,6 +20807,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorProjectNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectStateInvalid"
                     }
                   ]
                 }
@@ -19627,6 +20893,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorProjectNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectStateInvalid"
                     }
                   ]
                 }
@@ -19642,7 +20911,7 @@
     },
     "/api/v1/projects/{project_id}/roles/{role}": {
       "delete": {
-        "description": "Delete a Project custom role preset",
+        "description": "Delete a role of a Project by its id",
         "parameters": [
           {
             "in": "path",
@@ -19719,6 +20988,12 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorProjectNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectRoleNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectStateInvalid"
                     }
                   ]
                 }
@@ -19732,7 +21007,7 @@
         ]
       },
       "get": {
-        "description": "Read a Project custom role preset",
+        "description": "Read a role of a Project by its id",
         "parameters": [
           {
             "in": "path",
@@ -19758,7 +21033,48 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GetProjectsRolesResponse"
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/GetProjectsRolesResponseOk"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectRoleNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectStateInvalid"
+                    }
+                  ]
                 }
               }
             },
@@ -19770,7 +21086,7 @@
         ]
       },
       "put": {
-        "description": "Create or update a Project custom role preset",
+        "description": "Change the role with this id, or create one when role is \"new\". Absent fields stay as they are and an empty string clears a field. changes lists what differs from before",
         "parameters": [
           {
             "in": "path",
@@ -19800,7 +21116,6 @@
                     "$ref": "#/components/schemas/PatchProjectsRequestColor"
                   },
                   "description": {
-                    "minLength": 1,
                     "type": "string"
                   },
                   "disallowed_tools": {
@@ -19815,7 +21130,6 @@
                     "type": "string"
                   },
                   "model": {
-                    "minLength": 1,
                     "type": "string"
                   },
                   "name": {
@@ -19824,7 +21138,6 @@
                     "type": "string"
                   },
                   "prompt": {
-                    "minLength": 1,
                     "type": "string"
                   },
                   "raw": {
@@ -19832,7 +21145,6 @@
                     "type": "string"
                   },
                   "thinking": {
-                    "minLength": 1,
                     "type": "string"
                   },
                   "tools": {
@@ -19857,7 +21169,319 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GetProjectsRolesResponse"
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "changes": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "after": {
+                                    "type": "string"
+                                  },
+                                  "before": {
+                                    "type": "string"
+                                  },
+                                  "field": {
+                                    "enum": [
+                                      "name",
+                                      "when_to_use",
+                                      "model",
+                                      "thinking",
+                                      "prompt",
+                                      "icon",
+                                      "color"
+                                    ],
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "field"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "created": {
+                              "type": "boolean"
+                            },
+                            "role": {
+                              "$ref": "#/components/schemas/GetProjectsRolesResponseOk"
+                            }
+                          },
+                          "required": [
+                            "role",
+                            "created",
+                            "changes"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectRoleNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectStateInvalid"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/scripts": {
+      "get": {
+        "description": "Read the setup and cleanup scripts of a Project and whether their current content is approved",
+        "operationId": "listProjectScripts",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "scripts": {
+                              "items": {
+                                "$ref": "#/components/schemas/GetProjectsScriptsResponseOkScript"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "scripts"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectNotFound"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/scripts/cleanup:approve": {
+      "post": {
+        "description": "Approve the cleanup script of a Project. sha256 names the content that was reviewed; the call fails if the script has changed since",
+        "operationId": "approveProjectCleanupScript",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostProjectsScriptsSetupApproveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostProjectsScriptsSetupApproveResponse"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/scripts/setup:approve": {
+      "post": {
+        "description": "Approve the setup script of a Project. sha256 names the content that was reviewed; the call fails if the script has changed since",
+        "operationId": "approveProjectSetupScript",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostProjectsScriptsSetupApproveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PostProjectsScriptsSetupApproveResponse"
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/scripts/{kind}": {
+      "put": {
+        "description": "Replace a script of a Project. The last approved version keeps running until the new one is approved",
+        "operationId": "putProjectScript",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "enum": [
+                "setup",
+                "cleanup"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutProjectsInstructionsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/PutProjectsScriptsResponseOk"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectNotFound"
+                    }
+                  ]
                 }
               }
             },
@@ -19871,7 +21495,7 @@
     },
     "/api/v1/projects/{project_id}/sessions": {
       "post": {
-        "description": "Create a new Coordinator session linked to this Project",
+        "description": "Create a new Coordinator session linked to this Project, with the Project's coordinator model and thinking level and a short welcome",
         "parameters": [
           {
             "in": "path",
@@ -19927,10 +21551,16 @@
                       "$ref": "#/components/schemas/ErrorValidationFailed"
                     },
                     {
+                      "$ref": "#/components/schemas/ErrorAuthModelNotResolved"
+                    },
+                    {
                       "$ref": "#/components/schemas/ErrorWorkspaceNotFound"
                     },
                     {
                       "$ref": "#/components/schemas/ErrorProjectNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectStateInvalid"
                     }
                   ]
                 }
@@ -19944,7 +21574,7 @@
         ]
       }
     },
-    "/api/v1/projects/{project_id}/sessions{attach}": {
+    "/api/v1/projects/{project_id}/sessions:attach": {
       "post": {
         "description": "Attach an existing session into this Project",
         "parameters": [
@@ -19994,6 +21624,1123 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorSessionNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWireVersionTooLow"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionOccupied"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionStale"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectStateInvalid"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/usage": {
+      "get": {
+        "description": "Token usage of a Project in total, for the coordinator, for each thread and for each role",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "coordinator": {
+                              "$ref": "#/components/schemas/GetProjectsUsageResponseOkTotal"
+                            },
+                            "files_made": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "roles": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "role": {
+                                    "nullable": true,
+                                    "type": "string"
+                                  },
+                                  "threads": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "usage": {
+                                    "$ref": "#/components/schemas/GetProjectsUsageResponseOkTotal"
+                                  }
+                                },
+                                "required": [
+                                  "role",
+                                  "threads",
+                                  "usage"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "threads": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "role": {
+                                    "type": "string"
+                                  },
+                                  "session_id": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "status": {
+                                    "$ref": "#/components/schemas/GetProjectsUsageResponseOkThreadStatus"
+                                  },
+                                  "thread_id": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "title": {
+                                    "type": "string"
+                                  },
+                                  "usage": {
+                                    "$ref": "#/components/schemas/GetProjectsUsageResponseOkTotal"
+                                  }
+                                },
+                                "required": [
+                                  "session_id",
+                                  "thread_id",
+                                  "title",
+                                  "status",
+                                  "usage"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "threads_done": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "total": {
+                              "$ref": "#/components/schemas/GetProjectsUsageResponseOkTotal"
+                            }
+                          },
+                          "required": [
+                            "threads_done",
+                            "files_made",
+                            "total",
+                            "coordinator",
+                            "threads",
+                            "roles"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectStateInvalid"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/worktrees": {
+      "get": {
+        "description": "List the worktrees of a Project's threads with the state of its repository, its worktree settings and free disk space. capabilities names the optional parts this server supports",
+        "operationId": "listProjectWorktrees",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "capabilities": {
+                              "items": {
+                                "enum": [
+                                  "scripts",
+                                  "reuse",
+                                  "merge",
+                                  "space"
+                                ],
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "default_dir": {
+                              "minLength": 1,
+                              "type": "string"
+                            },
+                            "free_bytes": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "items": {
+                              "$ref": "#/components/schemas/GetProjectsWorktreesResponseOkItems"
+                            },
+                            "low_disk": {
+                              "type": "boolean"
+                            },
+                            "ready_to_merge": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "repo": {
+                              "$ref": "#/components/schemas/GetProjectsWorktreesResponseOkRepo"
+                            },
+                            "settings": {
+                              "$ref": "#/components/schemas/GetProjectsWorktreesResponseOkSettings"
+                            },
+                            "waiting_threads": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "repo",
+                            "settings",
+                            "items",
+                            "low_disk",
+                            "waiting_threads",
+                            "ready_to_merge",
+                            "capabilities"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectNotFound"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/worktrees:free_space": {
+      "get": {
+        "description": "Group the worktrees of a Project by what removing them would lose, with the space each group frees",
+        "operationId": "planProjectFreeSpace",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "free_bytes": {
+                              "maximum": 9007199254740991,
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "groups": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "bytes": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "kind": {
+                                    "enum": [
+                                      "nothing",
+                                      "unmerged",
+                                      "files"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  "worktree_ids": {
+                                    "items": {
+                                      "minLength": 1,
+                                      "type": "string"
+                                    },
+                                    "type": "array"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "worktree_ids",
+                                  "bytes"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "low": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "free_bytes",
+                            "low",
+                            "groups"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectNotFound"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/worktrees:init_repo": {
+      "post": {
+        "description": "Run git init in the main folder of a Project. Commits nothing, so unavailable_reason stays \"no_commits\" until the first commit",
+        "operationId": "initProjectRepo",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {},
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "$ref": "#/components/schemas/GetProjectsWorktreesResponseOkRepo"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorFsGitUnavailable"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/worktrees:inspect": {
+      "post": {
+        "description": "Report what removing each worktree would lose. checked is false, with error set, when that could not be determined or the worktree is not part of the Project",
+        "operationId": "inspectProjectWorktrees",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostProjectsWorktreesInspectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "items": {
+                              "items": {
+                                "$ref": "#/components/schemas/PostProjectsWorktreesInspectResponseOkItem"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "items"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectNotFound"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/worktrees:leave_on_branch": {
+      "post": {
+        "description": "Leave the unmerged commits of these worktrees on their branches, so that they no longer hold the worktrees back. Returns the updated worktrees",
+        "operationId": "leaveProjectWorktreesOnBranch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostProjectsWorktreesInspectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "items": {
+                              "$ref": "#/components/schemas/GetProjectsWorktreesResponseOkItems"
+                            }
+                          },
+                          "required": [
+                            "items"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectWorktreeNotFound"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/worktrees:merge": {
+      "post": {
+        "description": "Merge the committed work of threads into the target branch, one after the other. A conflict leaves the main folder unchanged and asks the thread to resolve it in its worktree",
+        "operationId": "mergeProjectThreads",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "thread_ids": {
+                    "items": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "maxItems": 64,
+                    "minItems": 1,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "thread_ids"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "results": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "blocked_by": {
+                                    "type": "string"
+                                  },
+                                  "branch_deleted": {
+                                    "type": "boolean"
+                                  },
+                                  "conflict_files": {
+                                    "items": {
+                                      "type": "string"
+                                    },
+                                    "type": "array"
+                                  },
+                                  "error": {
+                                    "type": "string"
+                                  },
+                                  "status": {
+                                    "enum": [
+                                      "merged",
+                                      "conflict",
+                                      "blocked",
+                                      "failed"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  "thread_id": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "thread_id",
+                                  "status"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "results"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectMergeBlocked"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/worktrees:merge_preview": {
+      "get": {
+        "description": "Show what merging the work of threads into the target branch would do. thread_ids is a comma-separated list; without it every thread with a worktree is considered",
+        "operationId": "previewProjectMerge",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "thread_ids",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "items": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "blocked_by": {
+                                    "enum": [
+                                      "working",
+                                      "uncommitted",
+                                      "conflict",
+                                      "main_dirty"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  "branch": {
+                                    "type": "string"
+                                  },
+                                  "commits": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "conflict_files": {
+                                    "items": {
+                                      "type": "string"
+                                    },
+                                    "type": "array"
+                                  },
+                                  "files_changed": {
+                                    "maximum": 9007199254740991,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "log": {
+                                    "items": {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "sha": {
+                                          "minLength": 1,
+                                          "type": "string"
+                                        },
+                                        "subject": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "sha",
+                                        "subject"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "maxItems": 20,
+                                    "type": "array"
+                                  },
+                                  "ready": {
+                                    "type": "boolean"
+                                  },
+                                  "thread_id": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  },
+                                  "title": {
+                                    "type": "string"
+                                  },
+                                  "worktree_id": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "thread_id",
+                                  "title",
+                                  "worktree_id",
+                                  "branch",
+                                  "commits",
+                                  "files_changed",
+                                  "ready"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "main_folder_dirty_files": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "target_branch": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "target_branch",
+                            "main_folder_dirty_files",
+                            "items"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectNotFound"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/worktrees:remove": {
+      "post": {
+        "description": "Remove worktrees of a Project. allow states what may be lost: \"nothing\", \"unmerged\" (commits that are not in the target branch) or \"files\" (uncommitted files as well). save_copies first copies the uncommitted files into the Project folder. Each worktree succeeds or fails on its own",
+        "operationId": "removeProjectWorktrees",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "allow": {
+                    "enum": [
+                      "nothing",
+                      "unmerged",
+                      "files"
+                    ],
+                    "type": "string"
+                  },
+                  "save_copies": {
+                    "type": "boolean"
+                  },
+                  "worktree_ids": {
+                    "items": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "maxItems": 256,
+                    "minItems": 1,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "worktree_ids",
+                  "allow"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "results": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "error": {
+                                    "type": "string"
+                                  },
+                                  "removed": {
+                                    "type": "boolean"
+                                  },
+                                  "saved_to": {
+                                    "type": "string"
+                                  },
+                                  "worktree_id": {
+                                    "minLength": 1,
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "worktree_id",
+                                  "removed"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "results"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
                     },
                     {
                       "$ref": "#/components/schemas/ErrorProjectNotFound"
@@ -21885,7 +24632,7 @@
     },
     "/api/v1/sessions/{session_id}/agents/{agent_id}/queue/{tail}": {
       "post": {
-        "description": "Move or abort a queued prompt by prompt_id",
+        "description": "Move, abort or send_now a queued prompt by prompt_id. send_now hands it to the running turn; without a running turn it fails and the prompt stays queued",
         "operationId": "queueAction",
         "parameters": [
           {
@@ -21953,6 +24700,12 @@
                           "properties": {
                             "aborted": {
                               "type": "boolean"
+                            },
+                            "sent": {
+                              "enum": [
+                                true
+                              ],
+                              "type": "boolean"
                             }
                           },
                           "type": "object"
@@ -21981,6 +24734,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorPromptNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionBusy"
                     },
                     {
                       "$ref": "#/components/schemas/ErrorWireVersionTooLow"
@@ -24628,6 +27384,112 @@
         ]
       }
     },
+    "/api/v1/sessions/{session_id}/messages/{tail}": {
+      "post": {
+        "description": "Act on a message between the agents of a Project that waits in a queue: {message_id}:send_now hands it to the running turn of its receiver. Without a running turn the message stays queued and the call fails",
+        "operationId": "projectMessageAction",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "tail",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "sent": {
+                              "enum": [
+                                true
+                              ],
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "sent"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorPromptNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionBusy"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWireVersionTooLow"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionOccupied"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionStale"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectStateInvalid"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "projects"
+        ]
+      }
+    },
     "/api/v1/sessions/{session_id}/profile": {
       "post": {
         "description": "Update session profile (title, metadata, agent_config)",
@@ -26052,7 +28914,7 @@
     },
     "/api/v1/sessions/{session_id}/threads": {
       "get": {
-        "description": "List all Project Threads in a session",
+        "description": "List all Project Threads in a session, the messages waiting for an agent, and the threads that work in the main folder now",
         "parameters": [
           {
             "in": "path",
@@ -26084,21 +28946,7 @@
                           "properties": {
                             "main_folder_users": {
                               "items": {
-                                "additionalProperties": false,
-                                "properties": {
-                                  "thread_id": {
-                                    "minLength": 1,
-                                    "type": "string"
-                                  },
-                                  "title": {
-                                    "type": "string"
-                                  }
-                                },
-                                "required": [
-                                  "thread_id",
-                                  "title"
-                                ],
-                                "type": "object"
+                                "$ref": "#/components/schemas/GetSessionsThreadsResponseOkMainFolderUser"
                               },
                               "type": "array"
                             },
@@ -26178,10 +29026,7 @@
                               "type": "string"
                             },
                             "threads": {
-                              "items": {
-                                "$ref": "#/components/schemas/GetSessionsThreadsResponseOkThread"
-                              },
-                              "type": "array"
+                              "$ref": "#/components/schemas/GetSessionsThreadsResponseOkThreads"
                             }
                           },
                           "required": [
@@ -26207,7 +29052,22 @@
                       "type": "object"
                     },
                     {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
                       "$ref": "#/components/schemas/ErrorSessionNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWireVersionTooLow"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionOccupied"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionStale"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectStateInvalid"
                     }
                   ]
                 }
@@ -26221,7 +29081,7 @@
         ]
       },
       "post": {
-        "description": "Create and optionally start a Project Thread in a session",
+        "description": "Create and optionally start a Project Thread in a session. worktree asks for a worktree of its own; base, branch and include_uncommitted say how that worktree starts",
         "parameters": [
           {
             "in": "path",
@@ -26314,6 +29174,18 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorSessionNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWireVersionTooLow"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionOccupied"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionStale"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectStateInvalid"
                     }
                   ]
                 }
@@ -26329,7 +29201,7 @@
     },
     "/api/v1/sessions/{session_id}/threads/{thread_id}": {
       "delete": {
-        "description": "Stop and delete a Project Thread",
+        "description": "Stop and delete a Project Thread. Its worktree is released without losing work; worktree says what became of it",
         "parameters": [
           {
             "in": "path",
@@ -26386,14 +29258,7 @@
                                   "type": "string"
                                 },
                                 "kept_reason": {
-                                  "enum": [
-                                    "uncommitted",
-                                    "unmerged",
-                                    "unchecked",
-                                    "merge_in_progress",
-                                    "submodule"
-                                  ],
-                                  "type": "string"
+                                  "$ref": "#/components/schemas/DeleteSessionsThreadsResponseOkWorktreeKeptReason"
                                 },
                                 "state": {
                                   "$ref": "#/components/schemas/GetWorktreesResponseItemProjectState"
@@ -26429,10 +29294,25 @@
                       "type": "object"
                     },
                     {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
                       "$ref": "#/components/schemas/ErrorSessionNotFound"
                     },
                     {
                       "$ref": "#/components/schemas/ErrorThreadNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWireVersionTooLow"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionOccupied"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionStale"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectStateInvalid"
                     }
                   ]
                 }
@@ -26446,7 +29326,7 @@
         ]
       },
       "patch": {
-        "description": "Configure or stop a Project Thread directly",
+        "description": "Configure a Project Thread, then stop it or try it again when action is set. browser reports the browser page the thread uses, or null when it has none",
         "parameters": [
           {
             "in": "path",
@@ -26540,7 +29420,7 @@
                     "type": "string"
                   },
                   "status": {
-                    "$ref": "#/components/schemas/PatchSessionsThreadsRequestStatus"
+                    "$ref": "#/components/schemas/GetProjectsUsageResponseOkThreadStatus"
                   },
                   "status_note": {
                     "$ref": "#/components/schemas/PatchProjectsRequestWorkspaceId"
@@ -26578,6 +29458,127 @@
                     },
                     {
                       "$ref": "#/components/schemas/ErrorThreadNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWireVersionTooLow"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionOccupied"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionStale"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectStateInvalid"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Default Response"
+          }
+        },
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/v1/sessions/{session_id}/threads:continue": {
+      "post": {
+        "description": "Continue interrupted Project Threads: those in thread_ids, or all of them without it",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "thread_ids": {
+                    "items": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "code": {
+                          "enum": [
+                            0
+                          ],
+                          "type": "number"
+                        },
+                        "data": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "threads": {
+                              "$ref": "#/components/schemas/GetSessionsThreadsResponseOkThreads"
+                            }
+                          },
+                          "required": [
+                            "threads"
+                          ],
+                          "type": "object"
+                        },
+                        "details": {},
+                        "msg": {
+                          "type": "string"
+                        },
+                        "request_id": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "msg",
+                        "data",
+                        "request_id"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorValidationFailed"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorThreadNotFound"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorWireVersionTooLow"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionOccupied"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorSessionStale"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectStateInvalid"
                     }
                   ]
                 }
@@ -26982,7 +29983,7 @@
     },
     "/api/v1/sessions/{session_id}/{tail}": {
       "post": {
-        "description": "Filesystem action dispatcher. Supported actions: list, read, list_many, stat, stat_many, mkdir, search, grep, git_status, git_status:batch, pull_request, pull_request:batch, diff, open, open-in, reveal. The request and response schemas depend on the `fs:<action>` path tail and are represented as OpenAPI `oneOf` unions.",
+        "description": "Filesystem action dispatcher. Supported actions: list, read, list_many, stat, stat_many, mkdir, search, grep, git_status, git_status:batch, pull_request, pull_request:batch, diff, open, open-in, reveal. git_status, git_status:batch and diff accept agent_id, the id of a Project thread: their root then defaults to the worktree of that thread, which they may read in addition to the session folders. The request and response schemas depend on the `fs:<action>` path tail and are represented as OpenAPI `oneOf` unions.",
         "operationId": "fsAction",
         "parameters": [
           {
