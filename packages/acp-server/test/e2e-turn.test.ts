@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -418,12 +418,12 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     ).rejects.toThrow(/-32602/);
   }, 30_000);
 
-  it('replays a file tool card at the session directory, even when the editor loads the session from another one', async () => {
+  it('replays a file tool card at the session directory, even when the editor loads the session through a link to it', async () => {
     const c = await boot();
     const project = join(homeDir!, 'project');
-    const elsewhere = join(homeDir!, 'elsewhere');
+    const link = join(homeDir!, 'link');
     await mkdir(project);
-    await mkdir(elsewhere);
+    await symlink(project, link, 'junction');
     await writeFile(join(project, 'notes.txt'), 'hello\n');
     model!.script(call('Read', { path: 'notes.txt' }, { id: 'call_read' }), say('read it'));
 
@@ -432,7 +432,7 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     await c.send('session/prompt', { sessionId: created.sessionId, prompt: [{ type: 'text', text: 'read the notes' }] });
 
     const beforeLoad = c.sessionUpdates().length;
-    await c.send('session/load', { sessionId: created.sessionId, cwd: elsewhere, mcpServers: [] });
+    await c.send('session/load', { sessionId: created.sessionId, cwd: link, mcpServers: [] });
     type ToolCallWire = { sessionUpdate?: string; toolCallId?: string; locations?: Array<{ path: string }> };
     const replayed = c
       .sessionUpdates()
@@ -914,7 +914,7 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     const mediaPath = join(homeDir!, 'picture.png');
     await writeFile(mediaPath, Buffer.from(solidPngBase64(1, 1), 'base64'));
     const args = JSON.stringify({ path: mediaPath });
-    model!.script(call('ReadMediaFile', { path: mediaPath }, { id: 'call_media', argumentChunks: 2 }));
+    model!.script(call('Read', { path: mediaPath }, { id: 'call_media', argumentChunks: 2 }));
     model!.script(say('done'));
 
     const mediaResult = (await c.send('session/prompt', {
@@ -929,8 +929,8 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
       .filter((u) => u?.toolCallId?.endsWith(':call_media'));
     expect(mediaUpdates[0]?.sessionUpdate).toBe('tool_call');
     expect(mediaUpdates[0]?.status).toBe('pending');
-    expect(mediaUpdates[0]?.title).toBe('ReadMediaFile');
-    expect(mediaUpdates[0]?.kind).toBe('other');
+    expect(mediaUpdates[0]?.title).toBe('Read');
+    expect(mediaUpdates[0]?.kind).toBe('read');
     expect(mediaUpdates[0]?.rawInput).toBeUndefined();
     expect(textOf(mediaUpdates[0])).toBe('');
     const mediaPartial = textOf(mediaUpdates[1]);
@@ -944,7 +944,7 @@ describe('acp-server real prompt turn (scripted LLM)', () => {
     expect(textOf(mediaUpdates[2])).toBe(args);
     expect(mediaUpdates[3]?.sessionUpdate).toBe('tool_call_update');
     expect(mediaUpdates[3]?.status).toBe('in_progress');
-    expect(mediaUpdates[3]?.kind).toBe('other');
+    expect(mediaUpdates[3]?.kind).toBe('read');
     expect(mediaUpdates[3]?.rawInput).toEqual({ path: mediaPath });
 
     const terminal = mediaUpdates.at(-1);
@@ -1368,6 +1368,16 @@ describe('mapPromptLaunchError', () => {
     });
     const mapped = mapPromptLaunchError(error, 'sess-x');
     expect(mapped.code).toBe(-32600);
+  });
+
+  it.each([
+    ['session.occupied', 'Another client holds this session', 'Another client holds this session'],
+    ['session.stale', 'wire.jsonl changed at offset 42', 'Session was updated by another client. Close and reopen the session, then retry.'],
+  ])('maps %s to invalidRequest with its code and a message the user can act on', (code, message, shown) => {
+    const mapped = mapPromptLaunchError(Object.assign(new Error(message), { code }), 'sess-x');
+    expect(mapped.code).toBe(-32600);
+    expect(mapped.data).toEqual({ code });
+    expect(mapped.message).toContain(shown);
   });
 
   it('maps a generic rejection to a fixed internalError without leaking the raw message', () => {

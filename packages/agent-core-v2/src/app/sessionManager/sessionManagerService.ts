@@ -325,6 +325,7 @@ export class SessionManager implements ISessionManager {
       work({
         archive: () => this.archiveInner(sessionId),
         restore: () => this.restoreInner(sessionId),
+        closeForHandoff: () => this.closeForHandoffInner(sessionId),
       }),
     );
   }
@@ -386,6 +387,14 @@ export class SessionManager implements ISessionManager {
       await this.runControllerOperation(entry, (controller) => controller.archive(sessionId));
     }
     this.reclaimed.delete(sessionId);
+  }
+
+  private async closeForHandoffInner(sessionId: string): Promise<void> {
+    const entry = this.owners.get(sessionId);
+    if (entry === undefined) return;
+    await this.runControllerOperation(this.retainController(entry), (controller) =>
+      controller.closeForHandoff(sessionId),
+    );
   }
 
   async archive(sessionId: string): Promise<void> {

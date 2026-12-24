@@ -40,9 +40,8 @@
  *   included.
  * - `setModel` / `setPermission` / `setPlanMode` / `getPlan` / `clearPlan` /
  *   `getContext` / `getUsage` / `listCommands` / `runCommand` →
- *   the `klient.session(id).agent(id)` facade; `cancel` → the same facade
- *   plus `ISessionInitService.cancelInit` (v1's cascade to the session-level
- *   /init run); `setThinking` / `compact` /
+ *   the `klient.session(id).agent(id)` facade; `cancel` → the same facade;
+ *   `setThinking` / `compact` /
  *   `cancelCompaction` / `undoHistory` / `clearContext` / `importContext` →
  *   agent-scope services through the live
  *   session handle (no facade exists); `getStatus` → the same six-slice
@@ -64,7 +63,8 @@
  *   the klient `agent.activateSkill` facade returning the submission receipt
  *   (admission only, without waiting for turn start);
  *   `generateAgentsMd` →
- *   `ISessionInitService` through the session scope; `getSessionWarnings` →
+ *   `ISessionInitService` through the session scope (submits the /init
+ *   prompt to the main agent); `getSessionWarnings` →
  *   rebuilt over the profile's cached AGENTS.md warning plus the engine's
  *   `prepareSystemPromptContext` (no v2 aggregate service exists).
  * - `createGoal` / `editGoalObjective` / `getGoal` / `pauseGoal` / `resumeGoal` / `cancelGoal` →
@@ -151,7 +151,7 @@ import type { FsSuggestRequest, FsSuggestResponse, FsSuggestStreamEvent } from '
 import { ProjectFsService } from '@moonshot-ai/agent-core-v2/project/projectFs/fsService';
 import { ILogService } from '@moonshot-ai/agent-core-v2/_base/log/log';
 import { IAppendLogStore } from '@moonshot-ai/agent-core-v2/persistence/interface/appendLogStore';
-import { ISessionLockService } from '@moonshot-ai/agent-core-v2/persistence/interface/sessionLock';
+import { ISessionLockService, sessionOccupiedError } from '@moonshot-ai/agent-core-v2/persistence/interface/sessionLock';
 import { ISessionRunGate } from '@moonshot-ai/agent-core-v2/session/sessionActivity/sessionRunGate';
 import { IWireService } from '@moonshot-ai/agent-core-v2/wire/wire';
 import {
@@ -261,6 +261,9 @@ import {
   type ProjectInstanceLease,
   type ClientKind,
   IImageLimitsService,
+  ISessionTakeoverService,
+  type SessionTakeoverMode,
+  type SessionTakeoverResult,
 } from '@moonshot-ai/agent-core-v2';
 import {
   RPCError,
@@ -1439,8 +1442,14 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   /** The live session handle, or the error v1 raises for a non-active session. */
   private requireLiveSession(sessionId: string): ISessionScopeHandle {
     const handle = this.liveSession(sessionId);
-    if (handle === undefined) throw SDKRpcClientV2.sessionNotFound(sessionId);
-    return handle;
+    if (handle !== undefined) return handle;
+    const takeoverService = this.engineAccessor.get(ISessionTakeoverService);
+    if (takeoverService.wasTakenOverLocally(sessionId)) {
+      const { holder } = takeoverService.sessionAccess(sessionId);
+      const occupied = sessionOccupiedError(sessionId, holder);
+      throw new KimiError(ErrorCodes.SESSION_OCCUPIED, occupied.message, { details: occupied.details });
+    }
+    throw SDKRpcClientV2.sessionNotFound(sessionId);
   }
 
   /**
@@ -1824,10 +1833,11 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       environmentCwd: input.environmentCwd,
       mainAgentBinding:
         (input.environmentId !== undefined && input.environmentId !== 'local') ||
+        input.agentProfile !== undefined ||
         input.model !== undefined ||
         input.thinking !== undefined
           ? {
-              profile: DEFAULT_AGENT_PROFILE_NAME,
+              profile: input.agentProfile ?? DEFAULT_AGENT_PROFILE_NAME,
               model: input.model,
               thinking: input.thinking,
             }
@@ -2086,7 +2096,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       await main?.accessor.get(IAgentPluginService).refreshSessionStart();
       await main
         ?.accessor.get(IAgentChangeNotifierService)
-        .notifyAllChanges({ previousSubagentNames: reloadGuard?.previousSubagentNames });
+        .notifyAllChanges();
       this.wireSession(handle);
       return this.resumedSessionSummary(handle);
     });
@@ -2327,6 +2337,8 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
         });
       }
       return result;
+    } catch (error) {
+      throw isError2(error) && isKimiErrorCode(error.code) ? restateEngineError(error) : error;
     } finally {
       lease.release();
     }
@@ -2501,22 +2513,14 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   }
 
   /**
-   * Facade (`agentLoopService.cancelFromUser`) plus the session-level init
-   * run: v1's cancel cascades from the agent's turn to every foreground
-   * subagent run of the session, and /init is the one session-level run v2
-   * keeps off the agent turn lane — its abort controller lives in
-   * `ISessionInitService` (a silent no-op when no init is running). With a
-   * `promptId` only that prompt is cancelled: its turn when it is running,
-   * otherwise the prompt itself before its turn starts; /init is left alone.
+   * Facade (`agentLoopService.cancelFromUser`). With a `promptId` only that
+   * prompt is cancelled: its turn when it is running, otherwise the prompt
+   * itself before its turn starts.
    */
   override async cancel(input: CancelRpcInput): Promise<void> {
-    const session = this.requireLiveSession(input.sessionId);
-    if (input.promptId !== undefined) {
-      const agent = await this.agentFacade(input.sessionId);
-      return agent.cancel({ promptId: input.promptId });
-    }
-    session.accessor.get(ISessionInitService).cancelInit();
+    this.requireLiveSession(input.sessionId);
     const agent = await this.agentFacade(input.sessionId);
+    if (input.promptId !== undefined) return agent.cancel({ promptId: input.promptId });
     return agent.cancel();
   }
 
@@ -2574,8 +2578,12 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     );
   }
 
-  override async takeOverSessionLock(input: SessionIdRpcInput): Promise<void> {
-    this.engineAccessor.get(ISessionLockService).takeover(input.sessionId);
+  override async takeOverSessionLock(
+    input: SessionIdRpcInput & { mode?: SessionTakeoverMode },
+  ): Promise<SessionTakeoverResult> {
+    return this.engineAccessor
+      .get(ISessionTakeoverService)
+      .takeover(input.sessionId, { mode: input.mode });
   }
 
   /**
@@ -2783,20 +2791,17 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   }
 
   /**
-   * Through the session scope (`ISessionInitService.generateAgentsMd`, the
-   * engine's port of v1's `Session.generateAgentsMd`) — a session-level
-   * operation pinned to the main agent on both engines, so
-   * `interactiveAgentId` does not apply; the main agent is materialized first
-   * (v1 creates it eagerly at createSession). The success path is a real
-   * subagent LLM round (`/init` brief), so parity covers only the model-less
-   * rejection: both engines fail with `session.init_failed`, with different
-   * messages (v1 wraps the provider-resolution failure, v2 preflights the
-   * missing binding) — pinned in the parity tests.
+   * Through the session scope (`ISessionInitService.generateAgentsMd`) — a
+   * session-level operation pinned to the main agent, so `interactiveAgentId`
+   * does not apply; the main agent is materialized first. It returns once the
+   * `/init` prompt is submitted to the main agent; the turn that writes
+   * AGENTS.md follows on the event stream. A main agent without a model
+   * binding fails with `session.init_failed`.
    */
   override async generateAgentsMd(input: SessionIdRpcInput): Promise<void> {
     const session = this.requireLiveSession(input.sessionId);
     await this.materializeMainAgent(session);
-    await session.accessor.get(ISessionInitService).generateAgentsMd();
+    session.accessor.get(ISessionInitService).generateAgentsMd();
   }
 
   /**

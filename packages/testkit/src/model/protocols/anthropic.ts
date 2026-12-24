@@ -1,5 +1,5 @@
-import { anthropicRequestProblems } from '#/model/acceptance/anthropic';
-import { emissionsOf, type Emission } from '#/model/emission';
+import { anthropicRejections } from '#/model/acceptance/anthropic';
+import { deltasOf, emissionsOf, unsignedText, type Emission } from '#/model/emission';
 import { jsonResponse, objectArguments, SSE_HEADERS, type ProtocolCodec, type ResolvedUsage } from '#/model/protocols/codec';
 import { pickedFields, promptSegment, type PromptPrefix } from '#/model/prompt-cache';
 import { asArray, asRecord, optionalString, stringOf } from '#/model/protocols/json';
@@ -10,7 +10,7 @@ export const anthropicCodec: ProtocolCodec = {
   name: 'anthropic',
   matches: (path) => path.endsWith('/messages') && !path.endsWith('/chat/completions'),
   parseRequest,
-  requestProblems: anthropicRequestProblems,
+  rejections: anthropicRejections,
   promptPrefix,
   encodeStream(step, context) {
     const emissions = emissionsOf({ ...step, interleaveCalls: false }, (callIndex, call) => context.callId(callIndex, call));
@@ -24,13 +24,13 @@ export const anthropicCodec: ProtocolCodec = {
         content: [],
         stop_reason: null,
         stop_sequence: null,
-        usage: { ...inputUsage(context.usage), output_tokens: 0 },
+        usage: { ...inputUsage(context.usage), output_tokens: context.asServed === true ? 1 : 0 },
       },
     });
     const blocks = blockIndexes(emissions);
     const segments = emissions.map((emission, unit) => ({
       unit,
-      data: `${unit === 0 ? start : ''}${eventsOf(emission, blocks[unit] ?? 0)}`,
+      data: `${unit === 0 ? start : ''}${eventsOf(emission, blocks[unit] ?? 0, context.asServed === true, unit === 0)}`,
     }));
     const trailer = [
       emissions.length === 0 ? start : '',
@@ -88,18 +88,23 @@ function blockIndexes(emissions: readonly Emission[]): number[] {
   });
 }
 
-function eventsOf(emission: Emission, index: number): string {
+function eventsOf(emission: Emission, index: number, asServed: boolean, first: boolean): string {
+  const ping = asServed && first ? event('ping', { type: 'ping' }) : '';
+  const deltas = (text: string, delta: (piece: string) => Record<string, unknown>): string =>
+    deltasOf(text, asServed).map((piece) => event('content_block_delta', { type: 'content_block_delta', index, delta: delta(piece) })).join('');
   switch (emission.type) {
     case 'text':
       return [
         event('content_block_start', { type: 'content_block_start', index, content_block: { type: 'text', text: '' } }),
-        event('content_block_delta', { type: 'content_block_delta', index, delta: { type: 'text_delta', text: emission.text } }),
+        ping,
+        deltas(unsignedText(emission), (text) => ({ type: 'text_delta', text })),
         event('content_block_stop', { type: 'content_block_stop', index }),
       ].join('');
     case 'think':
       return [
         event('content_block_start', { type: 'content_block_start', index, content_block: { type: 'thinking', thinking: '', signature: '' } }),
-        event('content_block_delta', { type: 'content_block_delta', index, delta: { type: 'thinking_delta', thinking: emission.text } }),
+        ping,
+        deltas(emission.text, (thinking) => ({ type: 'thinking_delta', thinking })),
         emission.signature === undefined
           ? ''
           : event('content_block_delta', { type: 'content_block_delta', index, delta: { type: 'signature_delta', signature: emission.signature } }),
@@ -111,14 +116,14 @@ function eventsOf(emission: Emission, index: number): string {
         event('content_block_stop', { type: 'content_block_stop', index }),
       ].join('');
     case 'call-start':
-      return event('content_block_start', {
-        type: 'content_block_start',
-        index,
-        content_block: { type: 'tool_use', id: emission.id, name: emission.call.name, input: {} },
-      });
+      return [
+        event('content_block_start', { type: 'content_block_start', index, content_block: { type: 'tool_use', id: emission.id, name: emission.call.name, input: {} } }),
+        ping,
+        asServed ? event('content_block_delta', { type: 'content_block_delta', index, delta: { type: 'input_json_delta', partial_json: '' } }) : '',
+      ].join('');
     case 'call-arguments':
       return [
-        event('content_block_delta', { type: 'content_block_delta', index, delta: { type: 'input_json_delta', partial_json: emission.piece } }),
+        deltas(emission.piece, (piece) => ({ type: 'input_json_delta', partial_json: piece })),
         emission.last ? event('content_block_stop', { type: 'content_block_stop', index }) : '',
       ].join('');
   }

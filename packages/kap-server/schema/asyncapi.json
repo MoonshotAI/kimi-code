@@ -34,6 +34,30 @@
         "ping": {
           "$ref": "#/components/messages/ping"
         },
+        "plugin_hook_invoke": {
+          "$ref": "#/components/messages/plugin_hook_invoke"
+        },
+        "plugin_hook_register": {
+          "$ref": "#/components/messages/plugin_hook_register"
+        },
+        "plugin_hook_result": {
+          "$ref": "#/components/messages/plugin_hook_result"
+        },
+        "plugin_hook_unregister": {
+          "$ref": "#/components/messages/plugin_hook_unregister"
+        },
+        "plugin_tool_call": {
+          "$ref": "#/components/messages/plugin_tool_call"
+        },
+        "plugin_tool_register": {
+          "$ref": "#/components/messages/plugin_tool_register"
+        },
+        "plugin_tool_result": {
+          "$ref": "#/components/messages/plugin_tool_result"
+        },
+        "plugin_tool_unregister": {
+          "$ref": "#/components/messages/plugin_tool_unregister"
+        },
         "pong": {
           "$ref": "#/components/messages/pong"
         },
@@ -149,6 +173,9 @@
               "type": "string"
             },
             "plan_mode": {
+              "type": "boolean"
+            },
+            "plugin_dev_mode": {
               "type": "boolean"
             },
             "profile_revision": {
@@ -938,6 +965,359 @@
         "summary": "Heartbeat sent by the server every 10 seconds; clients answer with pong. The server closes a connection that sends nothing for 20 seconds, and a client that receives nothing for 25 seconds should reconnect.",
         "title": "Ping"
       },
+      "plugin_hook_invoke": {
+        "contentType": "application/json",
+        "name": "plugin.hook.invoke",
+        "payload": {
+          "properties": {
+            "call_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "event": {
+              "$ref": "#/components/schemas/PluginHookRegisterEvent"
+            },
+            "hook_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "payload": {
+              "additionalProperties": {},
+              "propertyNames": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "plugin_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "session_id": {
+              "type": "string"
+            },
+            "type": {
+              "const": "plugin.hook.invoke",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "call_id",
+            "hook_id",
+            "plugin_id",
+            "event",
+            "payload"
+          ],
+          "type": "object"
+        },
+        "summary": "Callback sent to the connection that registered a runtime plugin JS hook when the hook event fires (3s fail-open timeout); client replies with plugin.hook.result.",
+        "title": "Plugin Hook Invoke"
+      },
+      "plugin_hook_register": {
+        "contentType": "application/json",
+        "name": "plugin.hook.register",
+        "payload": {
+          "properties": {
+            "event": {
+              "$ref": "#/components/schemas/PluginHookRegisterEvent"
+            },
+            "hook_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "matcher": {
+              "type": "string"
+            },
+            "plugin_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "request_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "session_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": {
+              "const": "plugin.hook.register",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "hook_id",
+            "plugin_id",
+            "event"
+          ],
+          "type": "object"
+        },
+        "summary": "Register a runtime plugin JS hook handler scoped to this WebSocket connection and optional session_id; requires ui_plugins enabled and hooks:register granted on plugin_id.",
+        "title": "Plugin Hook Register"
+      },
+      "plugin_hook_result": {
+        "contentType": "application/json",
+        "name": "plugin.hook.result",
+        "payload": {
+          "properties": {
+            "call_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "error": {
+              "type": "string"
+            },
+            "result": {
+              "anyOf": [
+                {
+                  "additionalProperties": {},
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": {
+              "const": "plugin.hook.result",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "call_id"
+          ],
+          "type": "object"
+        },
+        "summary": "Return the structured output of a plugin.hook.invoke callback matched by call_id.",
+        "title": "Plugin Hook Result"
+      },
+      "plugin_hook_unregister": {
+        "contentType": "application/json",
+        "name": "plugin.hook.unregister",
+        "payload": {
+          "properties": {
+            "hook_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "request_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": {
+              "const": "plugin.hook.unregister",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "hook_id"
+          ],
+          "type": "object"
+        },
+        "summary": "Unregister a runtime plugin JS hook handler by hook_id on this connection.",
+        "title": "Plugin Hook Unregister"
+      },
+      "plugin_tool_call": {
+        "contentType": "application/json",
+        "name": "plugin.tool.call",
+        "payload": {
+          "properties": {
+            "agent_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "args": {
+              "additionalProperties": {},
+              "propertyNames": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "call_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "plugin_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "session_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "tool_name": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": {
+              "const": "plugin.tool.call",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "call_id",
+            "plugin_id",
+            "tool_name",
+            "args",
+            "session_id",
+            "agent_id"
+          ],
+          "type": "object"
+        },
+        "summary": "Callback sent to the connection that registered a runtime plugin tool when an agent invokes it; client replies with plugin.tool.result.",
+        "title": "Plugin Tool Call"
+      },
+      "plugin_tool_register": {
+        "contentType": "application/json",
+        "name": "plugin.tool.register",
+        "payload": {
+          "properties": {
+            "description": {
+              "type": "string"
+            },
+            "has_present": {
+              "type": "boolean"
+            },
+            "has_title": {
+              "type": "boolean"
+            },
+            "name": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "overwrite": {
+              "type": "boolean"
+            },
+            "parameters": {
+              "additionalProperties": {},
+              "propertyNames": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "plugin_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "request_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "session_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": {
+              "const": "plugin.tool.register",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "plugin_id",
+            "name",
+            "description",
+            "parameters"
+          ],
+          "type": "object"
+        },
+        "summary": "Register a runtime plugin tool scoped to this WebSocket connection and optional session_id; requires ui_plugins enabled and tools:register granted on plugin_id.",
+        "title": "Plugin Tool Register"
+      },
+      "plugin_tool_result": {
+        "contentType": "application/json",
+        "name": "plugin.tool.result",
+        "payload": {
+          "properties": {
+            "call_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "error": {
+              "type": "string"
+            },
+            "is_error": {
+              "type": "boolean"
+            },
+            "output": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "additionalProperties": {},
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              ]
+            },
+            "result": {},
+            "type": {
+              "const": "plugin.tool.result",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "call_id"
+          ],
+          "type": "object"
+        },
+        "summary": "Return the output or error of a plugin.tool.call callback matched by call_id.",
+        "title": "Plugin Tool Result"
+      },
+      "plugin_tool_unregister": {
+        "contentType": "application/json",
+        "name": "plugin.tool.unregister",
+        "payload": {
+          "properties": {
+            "name": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "plugin_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "request_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "session_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": {
+              "const": "plugin.tool.unregister",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "request_id",
+            "plugin_id",
+            "name"
+          ],
+          "type": "object"
+        },
+        "summary": "Unregister a runtime plugin tool previously registered on this connection.",
+        "title": "Plugin Tool Unregister"
+      },
       "pong": {
         "contentType": "application/json",
         "name": "pong",
@@ -1177,6 +1557,20 @@
                         "question"
                       ],
                       "type": "string"
+                    },
+                    "session_access": {
+                      "properties": {
+                        "holder": {
+                          "$ref": "#/components/schemas/SessionEventSessionSessionSessionAccessHolder"
+                        },
+                        "writable": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "writable"
+                      ],
+                      "type": "object"
                     },
                     "title": {
                       "type": "string"
@@ -1862,6 +2256,41 @@
                 "type",
                 "revision",
                 "changed",
+                "event_created_at"
+              ],
+              "type": "object"
+            },
+            {
+              "properties": {
+                "event_created_at": {
+                  "type": "string"
+                },
+                "holder": {
+                  "$ref": "#/components/schemas/SessionEventSessionSessionSessionAccessHolder"
+                },
+                "reason": {
+                  "enum": [
+                    "takeover",
+                    "released",
+                    "acquired"
+                  ],
+                  "type": "string"
+                },
+                "session_id": {
+                  "type": "string"
+                },
+                "type": {
+                  "const": "event.session.access_changed",
+                  "type": "string"
+                },
+                "writable": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "type",
+                "session_id",
+                "writable",
                 "event_created_at"
               ],
               "type": "object"
@@ -2799,6 +3228,9 @@
           "model": {
             "type": "string"
           },
+          "protocol": {
+            "type": "string"
+          },
           "provider": {
             "type": "string"
           },
@@ -2864,6 +3296,33 @@
           "type": "object"
         },
         "type": "array"
+      },
+      "PluginHookRegisterEvent": {
+        "enum": [
+          "PreToolUse",
+          "PostToolUse",
+          "PostToolUseFailure",
+          "PermissionRequest",
+          "PermissionResult",
+          "UserPromptSubmit",
+          "UserPromptQueued",
+          "TurnStarted",
+          "Stop",
+          "StopFailure",
+          "Interrupt",
+          "SessionStart",
+          "SessionEnd",
+          "SessionHeartbeat",
+          "SubagentStart",
+          "SubagentStop",
+          "TaskStarted",
+          "PreCompact",
+          "PostCompact",
+          "Notification",
+          "PostToolBatch",
+          "CwdChanged"
+        ],
+        "type": "string"
       },
       "ResponseTask": {
         "properties": {
@@ -2974,6 +3433,34 @@
           "acp"
         ],
         "type": "string"
+      },
+      "SessionEventSessionSessionSessionAccessHolder": {
+        "properties": {
+          "client_display_name": {
+            "type": "string"
+          },
+          "client_identity": {
+            "type": "string"
+          },
+          "hostname": {
+            "type": "string"
+          },
+          "pid": {
+            "maximum": 9007199254740991,
+            "minimum": -9007199254740991,
+            "type": "integer"
+          },
+          "started_at": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "pid",
+          "hostname",
+          "client_identity",
+          "started_at"
+        ],
+        "type": "object"
       },
       "SessionEventSessionSessionVisibility": {
         "items": {
@@ -4255,6 +4742,24 @@
         },
         {
           "$ref": "#/components/messages/pong"
+        },
+        {
+          "$ref": "#/components/messages/plugin_tool_register"
+        },
+        {
+          "$ref": "#/components/messages/plugin_tool_unregister"
+        },
+        {
+          "$ref": "#/components/messages/plugin_tool_result"
+        },
+        {
+          "$ref": "#/components/messages/plugin_hook_register"
+        },
+        {
+          "$ref": "#/components/messages/plugin_hook_unregister"
+        },
+        {
+          "$ref": "#/components/messages/plugin_hook_result"
         }
       ]
     },
@@ -4299,6 +4804,12 @@
         },
         {
           "$ref": "#/components/messages/queue"
+        },
+        {
+          "$ref": "#/components/messages/plugin_tool_call"
+        },
+        {
+          "$ref": "#/components/messages/plugin_hook_invoke"
         },
         {
           "$ref": "#/components/messages/turns"

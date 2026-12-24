@@ -40,7 +40,7 @@ import { ToolOutputAccumulator } from '#/tool/output-accumulator';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { literalRulePattern, matchesGlobRuleSubject } from '#/tool/rule-match';
 import { renderPrompt } from '#/_base/utils/render-prompt';
-import { sliceOnCodePointBoundary } from '#/_base/text/code-points';
+import { sliceOnCodePointBoundary } from '@moonshot-ai/core/utils/code-points';
 import { isAbortError, userCancellationReason } from '#/_base/utils/abort';
 import bashDescriptionTemplate from './bash.md?raw';
 import {
@@ -400,7 +400,7 @@ export class BashTool implements IBashTool {
     const stop = ({ reason, abandon }: BashStopContext): void => {
       if (proc.exitCode === null && leavesRunning(reason)) {
         leftRunning = true;
-        stopReason = `The session closed and left this command running (pid ${String(proc.pid)}). It is no longer tracked; stop it with kill when it is not needed.`;
+        stopReason = view.host.osKind === 'Windows' ? KEPT_ON_WINDOWS : `The session closed and left this command running (pid ${String(proc.pid)}). It is no longer tracked; stop it with kill when it is not needed.`;
         setFields('running', null);
         proc.unref?.();
         lease.dispose();
@@ -706,6 +706,10 @@ async function hydrateBuilderFromFile(path: string, builder: ToolOutputAccumulat
 function shellQuote(s: string): string {
   return `'${s.replaceAll("'", "'\\''")}'`;
 }
+
+// `proc.pid` is Git Bash's launcher there, which ends with this process while the command goes on.
+const KEPT_ON_WINDOWS =
+  'The session closed and left this command running. It is no longer tracked. When it is not needed, find its Windows process ID by its port or command line, then stop it with `taskkill //T //F //PID <pid>`.';
 
 const WINDOWS_NUL_REDIRECT = /(\d?&?>+\s*)[Nn][Uu][Ll](?=\s|$|[|&;)\n])/g;
 

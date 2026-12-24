@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
   clientBannerDefinition,
+  currentResourceConfigSystem,
   resourceConfigShownStateFile,
   selectResourceConfigItem,
   writeResourceConfigShownState,
@@ -171,6 +172,22 @@ describe('client_banner selection', () => {
       { system: 'win' },
     );
     expect(result).toMatchObject({ mainText: 'Windows only' });
+  });
+
+  it.each([
+    ['win32', 'Windows only'],
+    ['darwin', 'Mac only'],
+  ] as const)('shows a client running on %s the entry for its system', async (platform, mainText) => {
+    const result = await select(
+      {
+        banner_tips: [
+          tip({ banner_maintext: 'Mac only', banner_system: ['mac'] }),
+          tip({ banner_maintext: 'Windows only', banner_system: ['win'] }),
+        ],
+      },
+      { system: currentResourceConfigSystem(platform) },
+    );
+    expect(result).toMatchObject({ mainText });
   });
 
   it('shows entries when platform is missing, empty, all, or cli', async () => {

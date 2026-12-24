@@ -461,6 +461,30 @@ describe('server-v2 /api/v1/workspaces', () => {
     expect(unknown.body.code).toBe(40410);
   });
 
+  it('refuses a file wherever a workspace needs a folder and leaves the workspace as it was', async () => {
+    const root = join(home as string, 'folders-only');
+    const promoted = join(root, 'promoted');
+    const file = join(root, 'notes.txt');
+    await mkdir(promoted, { recursive: true });
+    await writeFile(file, 'x');
+
+    const created = await postJson<null>('/api/v1/workspaces', { root: file });
+    expect(created.body).toMatchObject({ code: 40409, msg: `root ${file} is not a directory` });
+
+    const { id } = (await postJson<WorkspaceWire>('/api/v1/workspaces', { root, additional_dirs: [promoted] })).body.data;
+    const widened = await patchJson<null>(`/api/v1/workspaces/${id}`, { additional_dirs: [file] });
+    expect(widened.body).toMatchObject({ code: 40409, msg: `path ${file} is not a directory` });
+
+    await rm(promoted, { recursive: true, force: true });
+    await writeFile(promoted, 'now a file');
+    const primary = await postJson<null>(`/api/v1/workspaces/${id}/primary`, { path: promoted });
+    expect(primary.body).toMatchObject({ code: 40409, msg: `path ${promoted} is not a directory` });
+
+    const listed = (await getJson<ListWire>('/api/v1/workspaces')).body.data.items;
+    expect(listed.find((item) => item.id === id)).toMatchObject({ root: slashPathOf(root), additional_dirs: [slashPathOf(promoted)] });
+    expect(listed.map((item) => item.root)).not.toContain(slashPathOf(file));
+  });
+
   it('create ignores the primary local.toml additional_dir and leaves the file untouched', async () => {
     const root = home as string;
     const extra = join(root, 'toml-extra');

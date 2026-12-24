@@ -31,6 +31,7 @@ import { extractMediaAttachments, imageExtensionForMime } from '../utils/image-p
 import { resolveHostUserInput } from '../commands/resolve';
 import type { PendingExit, QueuedMessage } from '../types';
 import type { TUIState } from '../tui-state';
+import type { PromptInput } from '../components/editor/prompt-input';
 import type { BtwPanelController } from './btw-panel';
 import type { StreamingUIController } from './streaming-ui';
 import type { SurveyController } from './survey-controller';
@@ -65,7 +66,7 @@ export interface EditorKeyboardHost {
     imageAttachmentIds: readonly number[];
     videoAttachmentIds: readonly number[];
   }): boolean;
-  releaseStagingMedia(mediaAttachmentIds: readonly number[]): void;
+  recallStagingMedia(mediaAttachmentIds: readonly number[]): void;
   recallLastQueued(): QueuedMessage | undefined;
   isSteeringQueuedMessages(): boolean;
   showError(msg: string): void;
@@ -104,15 +105,18 @@ export class EditorKeyboardController {
     private readonly imageStore: ImageAttachmentStore,
   ) {}
 
+  private get editor(): PromptInput {
+    return this.host.state.editor;
+  }
+
   install(): void {
-    const { host } = this;
-    const editor = host.state.editor;
+    const { host, editor } = this;
 
     editor.onSubmit = (text: string) => {
       if (host.surveyController.handleSubmit(text)) return;
       host.promptPredictionController?.handleSubmit(text);
       const behavior = resolveFollowUpBehavior(host.state.appState.followUpBehavior);
-      host.handleUserInput(text, FOLLOW_UP_KEYMAP[behavior][editor.submitKey]);
+      host.handleUserInput(text, FOLLOW_UP_KEYMAP[behavior][this.editor.submitKey]);
     };
 
     editor.onPreInput = (data: string) => {
@@ -133,7 +137,7 @@ export class EditorKeyboardController {
       if (this.pendingExit) this.clearPendingExit();
       host.promptPredictionController?.handleEditorChange(text);
       host.surveyController.handleEditorChange(text);
-      if (text === '') queueMicrotask(() => host.retainSkillVariantSelection?.(editor.getText()));
+      if (text === '') queueMicrotask(() => host.retainSkillVariantSelection?.(this.editor.getText()));
       else host.retainSkillVariantSelection?.(text);
       host.updateEditorBorderHighlight(text);
       if (text.length === 0) host.modelMigration?.retry();
@@ -142,8 +146,8 @@ export class EditorKeyboardController {
         trimmed.startsWith('/goal') ||
         trimmed.startsWith('[paste #') ||
         (trimmed.startsWith('/') && trimmed.includes('[paste #'));
-      if (editor.inputMode !== 'bash' && mightBeGoal) {
-        host.updateGoalLengthWarning(editor.getExpandedText());
+      if (this.editor.inputMode !== 'bash' && mightBeGoal) {
+        host.updateGoalLengthWarning(this.editor.getExpandedText());
       } else {
         host.updateGoalLengthWarning(undefined);
       }
@@ -151,28 +155,28 @@ export class EditorKeyboardController {
 
     let browseMode: 'prompt' | 'bash' | null = null;
     editor.setHistoryFilter((entry: string) => {
-      const mode = browseMode ?? editor.inputMode;
+      const mode = browseMode ?? this.editor.inputMode;
       return mode === 'bash' ? entry.startsWith('!') : true;
     });
 
     editor.onRecall = (entry: string, direction: 1 | -1) => {
       host.restoreInputHistoryEntry?.(direction, entry);
       if (entry.startsWith('!')) {
-        editor.setInputMode('bash');
+        this.editor.setInputMode('bash');
         return entry.slice(1);
       }
-      editor.setInputMode('prompt');
+      this.editor.setInputMode('prompt');
       return undefined;
     };
 
     editor.onHistoryDraftSave = () => {
       host.beginInputHistoryRecall?.();
-      browseMode = editor.inputMode;
-      return editor.inputMode;
+      browseMode = this.editor.inputMode;
+      return this.editor.inputMode;
     };
     editor.onHistoryDraftRestore = (state: unknown) => {
       host.restoreInputHistoryDraft?.();
-      editor.setInputMode(state as 'prompt' | 'bash');
+      this.editor.setInputMode(state as 'prompt' | 'bash');
       browseMode = null;
     };
 
@@ -230,8 +234,8 @@ export class EditorKeyboardController {
         return;
       }
 
-      if (editor.getText().length > 0) {
-        editor.setText('');
+      if (this.editor.getText().length > 0) {
+        this.editor.setText('');
       }
       this.armPendingExit('ctrl-c', CTRL_C_HINT);
     };
@@ -332,8 +336,8 @@ export class EditorKeyboardController {
         host.state.appState.isCompacting ||
         host.isSteeringQueuedMessages()
       ) return;
-      const text = (editor.getExpandedText?.() ?? editor.getText()).trim();
-      const editorIsBash = editor.inputMode === 'bash';
+      const text = (this.editor.getExpandedText?.() ?? this.editor.getText()).trim();
+      const editorIsBash = this.editor.inputMode === 'bash';
       let extraction: ReturnType<typeof extractMediaAttachments> | undefined;
       if (!editorIsBash && text.length > 0) {
         try {
@@ -343,7 +347,7 @@ export class EditorKeyboardController {
           return;
         }
         if (!host.validateMediaCapabilities(extraction)) {
-          host.releaseStagingMedia([
+          host.recallStagingMedia([
             ...extraction.imageAttachmentIds,
             ...extraction.videoAttachmentIds,
           ]);
@@ -351,7 +355,7 @@ export class EditorKeyboardController {
         }
       }
       if (host.state.appState.model.trim().length === 0 || host.session === undefined) {
-        host.releaseStagingMedia([
+        host.recallStagingMedia([
           ...(extraction?.imageAttachmentIds ?? []),
           ...(extraction?.videoAttachmentIds ?? []),
         ]);
@@ -370,7 +374,7 @@ export class EditorKeyboardController {
             extraction.videoAttachmentIds.length > 0 ? extraction.videoAttachmentIds : undefined,
           inlineSkillActivations: activations.length > 0 ? activations : undefined,
         });
-        editor.setText('');
+        this.editor.setText('');
       }
       host.steerQueuedMessagesIntoRunningTurn(true);
       host.updateQueueDisplay();
@@ -403,11 +407,11 @@ export class EditorKeyboardController {
       if (host.state.appState.streamingPhase === 'idle' && !host.state.appState.isCompacting && host.state.scheduledCompaction === undefined) return false;
       const recalled = host.recallLastQueued();
       if (recalled !== undefined) {
-        editor.setText(recalled.text);
+        this.editor.setText(recalled.text);
         const mode = recalled.mode === 'bash' ? 'bash' : 'prompt';
-        if (editor.inputMode !== mode) {
-          editor.inputMode = mode;
-          editor.onInputModeChange?.(mode);
+        if (this.editor.inputMode !== mode) {
+          this.editor.inputMode = mode;
+          this.editor.onInputModeChange?.(mode);
         }
         host.updateQueueDisplay();
         host.state.ui.requestRender();
@@ -497,9 +501,8 @@ export class EditorKeyboardController {
   }
 
   private clearEditorTextIfPresent(): boolean {
-    const editor = this.host.state.editor;
-    if (editor.getText().length === 0) return false;
-    editor.setText('');
+    if (this.editor.getText().length === 0) return false;
+    this.editor.setText('');
     return true;
   }
 

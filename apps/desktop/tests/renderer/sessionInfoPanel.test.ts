@@ -3,26 +3,26 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, h, nextTick, reactive, type App } from 'vue';
-import { useContextInspector } from '@moonshot-ai/app-core/composables';
-import { createKimiI18n } from '@moonshot-ai/app-i18n';
-import { Icon, IconResolverKey } from '@moonshot-ai/app-ui';
-import { getIcon, type IconName } from '@moonshot-ai/app-ui/icons';
-import { noopProductTracker, setProductTracker } from '@moonshot-ai/app-client/contracts';
-import type { SessionContextInfoState, SessionFolderInfoRow } from '@moonshot-ai/app-client/stores';
-import { appSession, sessionWorktree } from '@moonshot-ai/app-client/testing';
-import type { AppSession, AppSessionWorktree, AppWorktreeSetup, GitStatusEntry } from '@moonshot-ai/app-core/api';
-import type { SessionWorktreeDisplay } from '@moonshot-ai/app-components/support';
+import { useContextInspector } from '../../src/renderer/core/composables';
+import { createKimiI18n } from '../../src/renderer/i18n';
+import { Icon, IconResolverKey } from '../../src/renderer/ui';
+import { getIcon, type IconName } from '../../src/renderer/ui/icons/icons';
+import { noopProductTracker, setProductTracker } from '../../src/renderer/client/contracts';
+import type { SessionContextInfoState, SessionFolderInfoRow } from '../../src/renderer/client/stores';
+import { appSession, sessionWorktree } from '../../src/renderer/client/testing';
+import type { AppSession, AppSessionWorktree, AppWorktreeSetup, GitStatusEntry } from '../../src/renderer/core/api';
+import type { SessionWorktreeDisplay } from '../../src/renderer/features/support';
 
 import SessionInfoContext from '../../src/renderer/components/chat/SessionInfoContext.vue';
 import SessionInfoFolder from '../../src/renderer/components/chat/SessionInfoFolder.vue';
 import SessionInfoPanel from '../../src/renderer/components/chat/SessionInfoPanel.vue';
-import { ActivityNotice } from '@moonshot-ai/app-components';
+import { ActivityNotice } from '../../src/renderer/features';
 import {
   ContextComposition,
   resolveCompactPhase,
   resolveContextUsageParts,
   resolveContextWindowCapacity,
-} from '@moonshot-ai/app-components/support';
+} from '../../src/renderer/features/support';
 import sessionInfoFolderSource from '../../src/renderer/components/chat/SessionInfoFolder.vue?raw';
 import sessionInfoPanelSource from '../../src/renderer/components/chat/SessionInfoPanel.vue?raw';
 import sessionInfoTabsSource from '../../src/renderer/components/chat/SessionInfoTabs.vue?raw';
@@ -30,16 +30,16 @@ import conversationPaneSource from '../../src/renderer/components/chat/Conversat
 import appSource from '../../src/renderer/App.vue?raw';
 import chatHeaderSource from '../../src/renderer/components/chat/ChatHeader.vue?raw';
 import chatDockSource from '../../src/renderer/components/chat/ChatDock.vue?raw';
-import chatPaneSource from '../../../../packages/app-components/src/chat/ChatPane.vue?raw';
-import turnFoldSource from '../../../../packages/app-components/src/chat/TurnFold.vue?raw';
-import pullRequestStateSource from '../../../../packages/app-components/src/worktree/SessionPullRequestState.vue?raw';
+import chatPaneSource from '../../src/renderer/features/chat/ChatPane.vue?raw';
+import turnFoldSource from '../../src/renderer/features/chat/TurnFold.vue?raw';
+import pullRequestStateSource from '../../src/renderer/features/worktree/SessionPullRequestState.vue?raw';
 
 const sessionInfoHeadingSource = readFileSync(
   resolve(__dirname, '../../src/renderer/components/chat/session-info-heading.css'),
   'utf8',
 );
 const markdownWideTableStyle = readFileSync(
-  resolve(__dirname, '../../../../packages/app-components/src/chat/markdown-wide-table.css'),
+  resolve(__dirname, '../../src/renderer/features/chat/markdown-wide-table.css'),
   'utf8',
 );
 
@@ -63,15 +63,15 @@ const sessionState = vi.hoisted(() => ({
   workspaceIdForSession: (session: { workspaceId?: string }) => session.workspaceId ?? '',
 }));
 
-vi.mock('@moonshot-ai/app-client/stores', () => ({
+vi.mock('../../src/renderer/client/stores', () => ({
   sessionsStore: () => sessionState,
   workspacesStore: () => sessionState,
 }));
 
-vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
+vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
   const { toRef } = await import('vue');
   return {
-    ...(await importOriginal<typeof import('@moonshot-ai/app-client/composables')>()),
+    ...(await importOriginal<typeof import('../../src/renderer/client/composables')>()),
     useSessionInfo: () => store,
     useWorkspaceViews: () => ({ mergedWorkspaces: toRef(() => sessionState.mergedWorkspaces) }),
   };

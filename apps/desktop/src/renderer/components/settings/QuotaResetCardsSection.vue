@@ -7,8 +7,8 @@ import {
   extractQuotaResetPercent,
   formatQuotaResetCardRowTitle,
   formatQuotaResetTimestamp,
-} from '@moonshot-ai/app-core/lib';
-import { Button, Dialog, Icon, Spinner, Tooltip } from '@moonshot-ai/app-ui';
+} from '../../core/lib';
+import { Button, Dialog, Icon, Spinner, Tooltip } from '../../ui';
 
 const props = withDefaults(
   defineProps<{
@@ -215,9 +215,9 @@ function onNoQuotaOpenChange(open: boolean): void {
   </Dialog>
 </template>
 
-<style scoped src="@moonshot-ai/app-components/settings-common.css"></style>
+<style scoped src="../../features/settings/settings-common.css"></style>
 
-<style scoped src="@moonshot-ai/app-components/plan-usage.css"></style>
+<style scoped src="../../features/settings/plan-usage.css"></style>
 
 <style scoped>
 .qr-sec-head {

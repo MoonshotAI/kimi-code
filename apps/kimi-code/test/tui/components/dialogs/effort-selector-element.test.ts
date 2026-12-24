@@ -131,7 +131,7 @@ describe('EffortSelectorComponent on the new host', () => {
     ]);
   });
 
-  it('ends a cut row with one …, where the lines ended it with ...', async () => {
+  it('moves the efforts and the key hints that do not fit to further rows, where the lines cut them', async () => {
     const shown = await Promise.all(
       [false, true].map(async (asElements) => {
         const panel = selector(FULL, vi.fn());
@@ -145,7 +145,47 @@ describe('EffortSelectorComponent on the new host', () => {
     );
     const [before, after] = shown;
     expect(before!.filter((row) => row.includes('Off'))).toEqual(['     Off    [ Low ]    Med...']);
-    expect(after!.filter((row) => row.includes('Off'))).toEqual(['     Off    [ Low ]    Mediu…']);
+    const from = after!.findIndex((row) => row.includes('Select thinking effort'));
+    const efforts = after!.findIndex((row) => row.includes('Off'));
+    expect(after!.slice(efforts, efforts + 4)).toEqual([
+      '     Off    [ Low ]',
+      '     Medium      High',
+      '     Max',
+      '  Light reasoning.',
+    ]);
+    const hints = after!.slice(from + 1, after!.findIndex((row) => row.includes('Note:')));
+    expect(hints.map((row) => row.trim())).toEqual(['←→ switch · Enter select ·', 'Alt+S session-only ·', 'Esc cancel']);
+  });
+
+  it('picks an effort on a further row with the pointer, and passes from row to row with ←/→', async () => {
+    const picked: string[] = [];
+    const screen = await showOnDomHost(selector(FULL, (effort) => picked.push(effort)), { width: 30 });
+    const shows = async (label: string): Promise<void> => {
+      await screen.vt.waitForRender();
+      expect(screen.vt.getViewport().join('\n')).toContain(`[ ${label} ]`);
+    };
+    try {
+      pastClickGuard(screen);
+      for (const label of ['Off', 'Medium', 'Max', 'High', 'Low']) {
+        pointer(35, label)(screen);
+        await shows(label);
+      }
+      for (const label of ['Medium', 'High', 'Max']) {
+        key(RIGHT)(screen);
+        await shows(label);
+      }
+      for (const label of ['High', 'Medium', 'Low']) {
+        key(LEFT)(screen);
+        await shows(label);
+      }
+      for (const label of ['Off', 'High', 'Max']) {
+        pointer(0, label)(screen);
+        pointer(0, label, 'm')(screen);
+      }
+      expect(picked).toEqual(['off', 'high', 'max']);
+    } finally {
+      screen.state.ui.stop();
+    }
   });
 
   it('copies the efforts without the brackets or the indentation', async () => {
