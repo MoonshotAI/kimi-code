@@ -89,6 +89,7 @@
     "ignore": "^5.3.2",
     "immer": "^11.1.0",
     "jimp": "^1.6.1",
+    "jpeg-js": "^0.4.4",
     "js-yaml": "^4.1.1",
     "jsonc-parser": "^3.3.1",
     "linkedom": "^0.18.12",

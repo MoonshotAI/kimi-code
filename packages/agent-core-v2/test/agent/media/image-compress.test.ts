@@ -399,6 +399,25 @@ describe('compressImageForModel — byte budget', () => {
     expect(result.data[25]).toBe(2);
   });
 
+  it('re-encodes an over-budget opaque PNG into a smaller pixel-identical lossless PNG', async () => {
+    const png = await texturedPng(800, 600);
+    const source = await Jimp.fromBuffer(Buffer.from(png));
+    const previousRgbSize = (await source.getBuffer('image/png', { deflateLevel: 9, colorType: 2 })).length;
+
+    const result = await compressImageForModel(png, 'image/png', { byteBudget: previousRgbSize });
+    expect(result.changed).toBe(true);
+    expect(result.mimeType).toBe('image/png');
+    expect(result.kind).toBe('lossless');
+    expect(result.width).toBe(800);
+    expect(result.height).toBe(600);
+    expect(result.finalByteLength).toBeLessThanOrEqual(previousRgbSize);
+    expect(result.finalByteLength).toBeLessThan(previousRgbSize * 0.85);
+
+    const decoded = await Jimp.fromBuffer(Buffer.from(result.data));
+    expect(decoded.bitmap.data.length).toBe(source.bitmap.data.length);
+    expect(Buffer.compare(decoded.bitmap.data, source.bitmap.data)).toBe(0);
+  });
+
   it('fits the capped 2000px edge in lossless PNG before trying lossy fallbacks', async () => {
     const png = await randomNoisePng(2400, 600);
     const probe = await compressImageForModel(png, 'image/png', {

@@ -847,6 +847,9 @@ importers:
       jimp:
         specifier: ^1.6.1
         version: 1.6.1
+      jpeg-js:
+        specifier: ^0.4.4
+        version: 0.4.4
       js-yaml:
         specifier: ^4.1.1
         version: 4.1.1
