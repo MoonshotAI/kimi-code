@@ -38,6 +38,7 @@ import type {
   ProjectUsage,
   RoleFieldChange,
   ThreadBrowserState,
+  ThreadPermissionMode,
   ThreadTurnEnd,
   ThreadUsage,
   ThreadWaitReason,
@@ -84,6 +85,7 @@ function toWireProjectOutput(output: ProjectOutputEntry): ProjectOutput {
     path: output.path,
     size: output.size,
     mime_type: output.mimeType,
+    thread_id: output.threadId,
     updated_at: iso(output.updatedAt),
   };
 }
@@ -319,7 +321,10 @@ export function fromWireBrowserState(
   };
 }
 
-export function toWireProjectThread(thread: ProjectThreadRecord): ProjectThread {
+export function toWireProjectThread(
+  thread: ProjectThreadRecord,
+  effectivePermissionMode: ThreadPermissionMode,
+): ProjectThread {
   return {
     id: thread.id,
     title: thread.title,
@@ -341,7 +346,15 @@ export function toWireProjectThread(thread: ProjectThreadRecord): ProjectThread 
         : { recap: thread.wrapUp.recap, ask: thread.wrapUp.ask, updated_at: iso(thread.wrapUp.updatedAt) },
     model: thread.model,
     thinking: thread.thinking,
-    model_switches: thread.modelSwitches?.map((item) => ({ ...item, at: iso(item.at) })),
+    model_switches: thread.modelSwitches?.map(({ from, to, reason, at, resetsAt }) => ({
+      from,
+      to,
+      reason,
+      at: iso(at),
+      resets_at: resetsAt === undefined ? undefined : iso(resetsAt),
+    })),
+    permission_mode: thread.permissionMode,
+    effective_permission_mode: effectivePermissionMode,
     workspace: thread.workspace === undefined ? undefined : toWireWorkspace(thread.workspace),
     read_only_violation:
       thread.readOnlyViolation === undefined

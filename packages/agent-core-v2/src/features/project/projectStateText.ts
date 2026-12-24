@@ -1,10 +1,13 @@
-import type { ProjectThreadRecord, ProjectWorktreeMode, ThreadWaitReason } from './projectTypes';
+import type { ProjectThreadRecord, ProjectWorktreeMode, ThreadModelSwitch, ThreadWaitReason } from './projectTypes';
+import { describeRoleLimits } from './roleAccess';
 import { percentFull, shorten } from './threadOverview';
 
 export interface CoordinatorState {
   readonly mode: ProjectWorktreeMode;
   readonly canUseWorktrees: boolean;
   readonly continuesAfterLimit?: boolean;
+  /** The first model of each role that lists some, by role id. */
+  readonly firstModels?: ReadonlyMap<string, string>;
   readonly threads: readonly ProjectThreadRecord[];
   readonly readyToMerge: readonly string[];
 }
@@ -52,6 +55,10 @@ export function formatCoordinatorState(state: CoordinatorState): string {
   if (unfinished.length > 0) {
     lines.push('Threads that did not finish or wait:', ...newest(unfinished, '- '));
   }
+  const elsewhere = threads.flatMap((thread) => otherModelText(thread, state.firstModels));
+  if (elsewhere.length > 0) {
+    lines.push('Threads that use another model than the first of their role:', ...newest(elsewhere, '- '));
+  }
   lines.push(...nearlyFullLines(threads));
   const ready = state.readyToMerge.length;
   if (ready > 0) {
@@ -86,6 +93,7 @@ export function formatThreadState(
     thread?.readOnly === true
       ? 'You may not change files there: write only to memory/ and outputs/, and run only shell commands that read.'
       : 'You may change files there.',
+    ...describeRoleLimits(thread?.roleLimits?.access),
     '</project_state>',
   );
   return lines.join('\n');
@@ -113,6 +121,24 @@ function unfinishedText(thread: ProjectThreadRecord, continuesAfterLimit: boolea
     case 'done':
       return undefined;
   }
+}
+
+const SWITCH_TEXT: Readonly<Record<ThreadModelSwitch['reason'], string>> = {
+  quota: 'is out of quota',
+  unavailable: 'is not available',
+  failed: 'did not answer',
+};
+
+function otherModelText(
+  thread: ProjectThreadRecord,
+  firstModels: ReadonlyMap<string, string> | undefined,
+): readonly string[] {
+  const { model, roleModel, role, status } = thread;
+  const first = role === undefined ? undefined : firstModels?.get(role);
+  if (status === 'done' || typeof roleModel !== 'string' || first === undefined || roleModel === first) return [];
+  const last = thread.modelSwitches?.at(-1);
+  const why = last !== undefined && last.to === model ? ` (${last.from} ${SWITCH_TEXT[last.reason]})` : '';
+  return [`- ${nameOf(thread)}: ${model ?? roleModel}${why}`];
 }
 
 /** In steps, so that the text does not change with every turn. */

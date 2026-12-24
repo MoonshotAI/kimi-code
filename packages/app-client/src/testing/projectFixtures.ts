@@ -91,6 +91,7 @@ export function projectThreadFixture(overrides: Partial<AppProjectThread> = {}):
     status: 'idle',
     model: 'kimi-k2.5',
     thinking: 'medium',
+    effectivePermissionMode: 'yolo',
     createdAt: ago(DAY),
     updatedAt: ago(5 * MINUTE),
     ...overrides,

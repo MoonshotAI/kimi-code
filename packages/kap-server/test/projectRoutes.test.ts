@@ -760,7 +760,8 @@ describe('project routes', () => {
       turnProgress: [{ content: 'one', status: 'completed' }],
       wrapUp: { recap: 'done', ask: 'ok?', updatedAt: AT },
       model: 'x', thinking: 'low',
-      modelSwitches: [{ from: 'w', to: 'x', reason: 'quota', at: AT }],
+      modelSwitches: [{ from: 'w', to: 'x', reason: 'quota', at: AT, resetsAt: AT }],
+      permissionMode: 'auto',
       workspace: { kind: 'worktree', worktreeId: 'wt-1', path: '/w', branch: 'kimi/a', baseRef: 'main', baseCommit: 'abc', link: 'attached' },
       readOnlyViolation: { files: ['a.ts'], at: AT },
       usage: USAGE,
@@ -830,13 +831,13 @@ describe('project routes', () => {
       const threads = useFakeSessionThreads(server, sessionId);
       threads.records = [projectThread({ id: 't' })];
       const body = {
-        title: 'T', model: 'x', thinking: 'low', role: 'writer', role_prompt: '', read_only: false, disallowed_tools: [], status: 'done', status_note: null,
+        title: 'T', model: 'x', thinking: 'low', role: 'writer', role_prompt: '', read_only: false, disallowed_tools: [], status: 'done', status_note: null, permission_mode: null,
         action: 'stop', mark_done: true, reason: 'Enough', browser: { browser_id: 'b', control: 'thread' },
       };
       expect(Object.keys(body).toSorted()).toEqual(Object.keys(updateSessionThreadRequestSchema.shape).toSorted());
       expect((await call('PATCH', `/sessions/${sessionId}/threads/t`, body)).code).toBe(0);
       expect(threads.calls).toEqual([
-        { method: 'configure', args: ['t', { title: 'T', model: 'x', thinking: 'low', role: 'writer', rolePrompt: '', readOnly: false, disallowedTools: [], status: 'done', statusNote: null }] },
+        { method: 'configure', args: ['t', { title: 'T', model: 'x', thinking: 'low', role: 'writer', rolePrompt: '', readOnly: false, disallowedTools: [], status: 'done', statusNote: null, permissionMode: null }] },
         { method: 'setBrowserState', args: ['t', { browserId: 'b', url: undefined, activity: undefined, control: 'thread' }] },
         { method: 'stop', args: ['t', { reason: 'Enough', markDone: true, by: 'user' }] },
       ]);

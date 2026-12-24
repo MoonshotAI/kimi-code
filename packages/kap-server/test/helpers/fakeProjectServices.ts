@@ -210,6 +210,10 @@ export class FakeSessionThreads {
     return this.records.find((record) => record.id === threadId);
   }
 
+  permissionModeOf(threadId: string): 'yolo' | 'auto' {
+    return this.records.find((record) => record.id === threadId)?.permissionMode ?? 'yolo';
+  }
+
   async create(input: CreateProjectThreadInput): Promise<ProjectThreadRecord> {
     this.calls.push({ method: 'create', args: [input] });
     const record = projectThread({ id: 'thread-new', title: input.title });
@@ -299,6 +303,7 @@ export function useFakeSessionThreads(server: RunningServer, sessionId: string):
   return replaceMethods(session.accessor.get(ISessionThreadsService), new FakeSessionThreads(), [
     'list',
     'get',
+    'permissionModeOf',
     'create',
     'configure',
     'stop',
