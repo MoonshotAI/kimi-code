@@ -63,7 +63,7 @@ function setup(options: { session?: AppSession; threads?: AppProjectThread[]; wi
     hidePanel: vi.fn(() => { panelVisible.value = false; }),
   };
   const chat = { appendToComposer: vi.fn(), revealMessage: vi.fn() };
-  const details = { focusSection: vi.fn(), editRole: vi.fn() };
+  const details = { editRole: vi.fn() };
   const activeSession = shallowRef<AppSession | undefined>(options.session ?? coordinator);
   const calls = { selectSession: vi.fn<(id: string) => void>(), leaveSession: vi.fn(), pickFolder: vi.fn(async (): Promise<string | undefined> => '/moved/atlas'), notifyError: vi.fn(), notifyWarning: vi.fn(), modelName: (id: string) => id };
   scope = effectScope();
@@ -248,12 +248,6 @@ describe('projects', () => {
     expect(chat.appendToComposer).toHaveBeenCalledWith('projectDetails.rolePrompt.change {"name":"Reviewer"}');
   });
 
-  it('open Details at the section a welcome button names', async () => {
-    const { shell, details, activeType } = setup({ threads: [] });
-    await shell.openDetailsAt('instructions');
-    expect(activeType.value).toBe('project-details');
-    expect(details.focusSection).toHaveBeenCalledWith('instructions');
-  });
 });
 
 it('joins a path inside a folder entry with the separator of its platform', () => {

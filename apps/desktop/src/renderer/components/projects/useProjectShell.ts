@@ -7,10 +7,8 @@ import { projectsStore, sessionsStore } from '@moonshot-ai/app-client/stores';
 export const PROJECT_PANEL_BESIDE_MIN = 800;
 
 export type ProjectSettingsTab = 'general' | 'notifications' | 'memory' | 'worktrees' | 'usage';
-export type ProjectDetailsSection = 'files' | 'instructions' | 'new-role';
 
 export interface ProjectDetailsHandle {
-  focusSection: (section: ProjectDetailsSection) => void;
   editRole: (roleId: string) => void;
 }
 
@@ -93,12 +91,6 @@ export function useProjectShell(options: ProjectShellOptions) {
   function showDetails(): void {
     pane.showDetails();
     panel.openTab('project-details');
-  }
-
-  async function openDetailsAt(section: ProjectDetailsSection): Promise<void> {
-    showDetails();
-    await nextTick();
-    options.details()?.focusSection(section);
   }
 
   async function editRole(roleId: string): Promise<void> {
@@ -303,7 +295,6 @@ export function useProjectShell(options: ProjectShellOptions) {
     project,
     name,
     threads,
-    threadsLoaded,
     pane,
     panelOpen: panel.panelVisible,
     expandedThreadId,
@@ -313,7 +304,6 @@ export function useProjectShell(options: ProjectShellOptions) {
     fixedTabActive,
     showThreads,
     showDetails,
-    openDetailsAt,
     editRole,
     showChat,
     showChanges,

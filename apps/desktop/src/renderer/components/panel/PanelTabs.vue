@@ -472,7 +472,7 @@ const activePanelRef = ref<({
 } & Partial<ProjectDetailsHandle>) | null>(null);
 function projectDetails(): ProjectDetailsHandle | null {
   const pane = activePanelRef.value;
-  return pane?.focusSection && pane.editRole ? { focusSection: pane.focusSection, editRole: pane.editRole } : null;
+  return pane?.editRole ? { editRole: pane.editRole } : null;
 }
 function focusSideChatInput(): void {
   activePanelRef.value?.focusInput?.();

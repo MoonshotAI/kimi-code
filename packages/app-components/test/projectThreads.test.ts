@@ -125,9 +125,11 @@ describe('thread list', () => {
   it('puts failed, stopped and interrupted threads under Idle and queued ones under Working, with the reason', () => {
     const list = (['failed', 'stopped', 'interrupted', 'queued'] as const).map((status) =>
       projectThreadFixture({ id: status, title: status, status, ...(status === 'queued' ? { waitReason: { kind: 'disk' } } : {}) }));
+    list.push(projectThreadFixture({ id: 'offline', title: 'offline', status: 'queued', waitReason: { kind: 'offline' } }));
     const { host, events } = mountList({ threads: list });
     const names = (group: string) => rows(section(host, group)).map((row) => row.querySelector('.thread-row-main')!.getAttribute('aria-label'));
     expect(names('Working').join()).toContain('Needs disk space');
+    expect(names('Working').join()).toContain('No network');
     expect(names('Idle').join()).toMatch(/Couldn’t finish.*Stopped.*Interrupted|Interrupted.*Couldn’t finish/s);
     expect(section(host, 'Idle').querySelectorAll('.is-failed, .is-stopped, .is-interrupted')).toHaveLength(3);
     button(host, 'Continue all').click();

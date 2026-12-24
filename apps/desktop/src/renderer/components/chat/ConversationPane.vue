@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n';
 import type { ChatTurn, ConversationStatus, OpenMediaRequest, QueuedPromptView, TaskItem, TurnAttachment, UIQuestion } from '../../types';
 import type { QuestionResponse } from '../../api/types';
 import { useSidebarTabs } from '@moonshot-ai/app-core/composables';
-import { BottomSheet, ChatPane, JumpToBottomPill, TurnFailedCard } from '@moonshot-ai/app-components';
+import { BottomSheet, ChatPane, JumpToBottomPill, ModelSwitchLine, TurnFailedCard, useCoordinatorSwitches } from '@moonshot-ai/app-components';
 import { HostNotice, resolveCompactPhase, WorkspaceIcon } from '@moonshot-ai/app-components/support';
 import { hostsStore } from '@moonshot-ai/app-client/stores';
 import { ErrorBoundary } from '@moonshot-ai/app-components';
@@ -64,7 +64,6 @@ import type { SlashCommand } from '@moonshot-ai/app-core/lib';
 import { feedbackTurnTarget } from '../../composables/useDesktopFeedback';
 import ProjectChatHeader from '../projects/ProjectChatHeader.vue';
 import ProjectDock from '../projects/ProjectDock.vue';
-import ProjectStartActions from '../projects/ProjectStartActions.vue';
 import { ProjectShellKey } from '../projects/useProjectShell';
 import TurnFeedbackActions from '../feedback/TurnFeedbackActions.vue';
 import TurnFeedbackStatus from '../feedback/TurnFeedbackStatus.vue';
@@ -155,6 +154,11 @@ const compaction = client.compaction;
 const pendingCompaction = client.pendingCompaction;
 const compactPhase = computed(() => resolveCompactPhase(compaction.value, pendingCompaction?.value));
 const hasMoreMessages = client.hasMoreMessages;
+const modelSwitches = useCoordinatorSwitches({
+  sessionId: () => props.sessionId,
+  turns: () => turns.value,
+  hasEarlierTurns: () => hasMoreMessages.value,
+});
 const loadingMore = client.loadingMoreMessages;
 const {
   workspacesView: workspaces,
@@ -1164,7 +1168,9 @@ defineExpose({ revealMessage, loadComposerForEdit, fillComposerDraft, insertComp
               @reorder-queue="handleReorderQueue"
               @steer-queued="emit('steerQueued', $event)"
             >
-              <template v-if="isProjectSession" #after-turns><ProjectStartActions /></template>
+              <template v-if="modelSwitches.size > 0" #after-turn="{ turn }">
+                <ModelSwitchLine v-for="item in modelSwitches.get(turn.id)" :key="`${item.at}:${item.to}`" class="model-switch-line" :item="item" />
+              </template>
               <template v-if="supportsReplyFeedback" #assistant-reply-actions="{ turn }">
                 <TurnFeedbackActions :target="feedbackTurnTarget(sessionId, turn)" />
               </template>
@@ -1337,6 +1343,8 @@ defineExpose({ revealMessage, loadComposerForEdit, fillComposerDraft, insertComp
 .con.is-project {
   --transcript-gutter: 0px;
 }
+
+.model-switch-line { margin-top: 14px; }
 
 .empty-drag {
   position: absolute;

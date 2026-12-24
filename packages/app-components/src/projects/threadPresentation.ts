@@ -3,6 +3,7 @@ import type {
   AppProjectThread,
   AppProjectThreadStatus,
   AppProjectWorktree,
+  AppThreadWaitReason,
 } from '@moonshot-ai/app-core/api';
 import { isReadOnlyAccess } from './roleAccess';
 
@@ -160,8 +161,27 @@ export interface ThreadNote {
   tone: 'quiet' | 'warning';
 }
 
-export function waitsForUsageLimit(thread: AppProjectThread): boolean {
-  return thread.status === 'queued' && thread.waitReason?.kind === 'usage_limit';
+export interface RetryableWait {
+  title: string;
+  text?: string;
+  action: string;
+}
+
+export function retryableWait(t: ThreadTranslator, locale: string, reason: AppThreadWaitReason | undefined, limitContinues = true): RetryableWait | undefined {
+  if (reason?.kind === 'offline') {
+    return { title: t('projects.wait.offlineTitle'), text: t('projects.wait.offlineBody'), action: t('projects.wait.retryNow') };
+  }
+  if (reason?.kind !== 'usage_limit') return undefined;
+  const continuesAt = limitContinues ? reason.resumeAt : undefined;
+  return {
+    title: t('projects.wait.usageLimit'),
+    ...(continuesAt === undefined ? {} : { text: t('projects.wait.usageLimitAt', { time: clockTime(locale, continuesAt) }) }),
+    action: t('projects.thread.retry'),
+  };
+}
+
+export function canRetryWait(thread: AppProjectThread): boolean {
+  return thread.status === 'queued' && (thread.waitReason?.kind === 'usage_limit' || thread.waitReason?.kind === 'offline');
 }
 
 export function waitReasonText(t: ThreadTranslator, locale: string, thread: AppProjectThread, limitContinues = true): string {
@@ -175,6 +195,8 @@ export function waitReasonText(t: ThreadTranslator, locale: string, thread: AppP
       return reason.resumeAt === undefined || !limitContinues
         ? t('projects.wait.usageLimit')
         : t('projects.wait.usageLimitAt', { time: clockTime(locale, reason.resumeAt) });
+    case 'offline':
+      return t('projects.wait.offline');
     case 'worktree':
       return t(reason.step === 'setup' ? 'projects.wait.worktreeSetup' : 'projects.wait.worktreeCreating');
     case undefined:

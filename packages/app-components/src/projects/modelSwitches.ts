@@ -1,5 +1,7 @@
+import { computed, type ComputedRef } from 'vue';
 import type { AppThreadModelSwitch } from '@moonshot-ai/app-core/api';
 import type { ChatTurn } from '@moonshot-ai/app-core/client/types';
+import { useCoordinatedProject } from './useSessionProject';
 
 export function switchesByTurn(
   turns: readonly ChatTurn[],
@@ -15,4 +17,16 @@ export function switchesByTurn(
     if (turn !== undefined) byTurn.set(turn.id, [...(byTurn.get(turn.id) ?? []), item]);
   }
   return byTurn;
+}
+
+export function useCoordinatorSwitches(options: {
+  sessionId: () => string | null | undefined;
+  turns: () => readonly ChatTurn[];
+  hasEarlierTurns: () => boolean;
+}): ComputedRef<Map<string, AppThreadModelSwitch[]>> {
+  const project = useCoordinatedProject(options.sessionId);
+  return computed(() => {
+    const switches = project.value?.modelSwitches ?? [];
+    return switches.length === 0 ? new Map() : switchesByTurn(options.turns(), switches, options.hasEarlierTurns());
+  });
 }
