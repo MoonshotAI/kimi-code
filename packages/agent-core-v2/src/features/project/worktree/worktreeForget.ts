@@ -2,12 +2,15 @@ import type { ProjectWorktreeForgotten, ProjectWorktreeRecord } from '../project
 import {
   findMoved,
   findRegistration,
+  madeByApp,
   operationInProgress,
+  readHeadLog,
   repositoryState,
   WORKTREE_LOCK_REASON,
   type WorktreeRegistration,
 } from './lossCheck';
-import { createBranch, freeBranchName } from './worktreeBranches';
+import { createBranch, freeBranchName, newBranchName } from './worktreeBranches';
+import { checkCommits } from './worktreeCommits';
 import {
   claimRecord,
   dropRecord,
@@ -24,7 +27,7 @@ export async function forgetWorktree(
   projectId: string,
   worktreeId: string,
 ): Promise<ProjectWorktreeForgotten> {
-  const operation = startOperation('remove');
+  const operation = startOperation(host, 'remove');
   let claimed: ProjectWorktreeRecord | undefined;
   try {
     claimed = await claimRecord(host, projectId, worktreeId, operation, (record) =>
@@ -43,7 +46,7 @@ export async function forgetWorktree(
         : await findRegistration(host.git, claimed);
     const path = registration?.path ?? claimed.path;
     if (await host.usedByOthers({ ...claimed, path })) throw new Error(IN_USE);
-    if (registration !== undefined) {
+    if (registration !== undefined && madeByApp(claimed, registration)) {
       await keepLooseCommits(host, claimed, registration);
       await unlockIfSafe(host, claimed, registration);
     }
@@ -68,8 +71,20 @@ const REFUSALS = {
 async function keepLooseCommits(
   host: WorktreeHost,
   record: ProjectWorktreeRecord,
-  { head, branch }: WorktreeRegistration,
+  { head, branch, adminDir }: WorktreeRegistration,
 ): Promise<void> {
+  const { abandoned } = await checkCommits(host.git, {
+    repoRoot: record.repoRoot,
+    head,
+    branch: record.branch,
+    targetBranch: record.targetBranch,
+    baseCommit: record.baseCommit,
+    rescuedCommits: record.rescuedCommits,
+    headLog: await readHeadLog(adminDir),
+  });
+  for (const commit of abandoned) {
+    await createBranch(host.git, record.repoRoot, await newBranchName(host.git, record.repoRoot), commit);
+  }
   if (head === undefined || branch !== undefined) return;
   const { git } = host;
   const { repoRoot } = record;

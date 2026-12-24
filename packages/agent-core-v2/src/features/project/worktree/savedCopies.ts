@@ -1,7 +1,6 @@
 import { cp, mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-
-import { dirname, join } from 'pathe';
+import { dirname, join } from 'node:path';
 
 import { splitNul } from '#/features/worktree/app/worktreePorcelain';
 
@@ -17,6 +16,7 @@ export interface SaveCopiesInput {
   readonly branch?: string;
   readonly head?: string;
   readonly files: readonly WorktreeFileStamp[];
+  readonly autostash?: string;
   readonly savedAt: number;
 }
 
@@ -27,6 +27,9 @@ export async function saveCopies(git: ProjectGit, input: SaveCopiesInput): Promi
     if (input.head !== undefined) {
       await writePatch(git, worktreePath, join(target, 'changes.patch'), ['HEAD']);
       await writePatch(git, worktreePath, join(target, 'staged.patch'), ['--cached', 'HEAD']);
+    }
+    if (input.autostash !== undefined) {
+      await writePatch(git, worktreePath, join(target, 'autostash.patch'), [`${input.autostash}^1`, input.autostash]);
     }
     for (const file of files) {
       if (file.sha256 === DELETED_FILE) continue;
@@ -42,6 +45,7 @@ export async function saveCopies(git: ProjectGit, input: SaveCopiesInput): Promi
       worktree: worktreePath,
       branch: input.branch,
       commit: input.head,
+      autostash: input.autostash,
       files,
       savedAt: new Date(input.savedAt).toISOString(),
     };

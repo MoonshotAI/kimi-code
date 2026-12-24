@@ -7,7 +7,7 @@ import { dirname, join } from 'pathe';
 import { IEnvironmentService } from '#/app/environment/environment';
 import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
 import { Error2, ErrorCodes } from '#/errors';
-import { localProgram } from '#/features/worktree/app/worktreeService';
+import { localProgram } from '#/features/worktree/app/worktreeProcess';
 
 import type {
   ApprovalsFileV1,
@@ -16,6 +16,7 @@ import type {
   ProjectWorktreeRecord,
   WorktreeScriptRun,
 } from '../projectWorktrees';
+import { ScriptProcesses } from './scriptProcesses';
 import { isMissingError } from './worktreePaths';
 
 export const PROJECT_SCRIPT_KINDS: readonly ProjectScriptKind[] = ['setup', 'cleanup'];
@@ -27,7 +28,7 @@ const OUTPUT_TAIL_BYTES = 4_000;
 export type ApprovedScript =
   | { readonly status: 'none' }
   | { readonly status: 'unapproved' }
-  | { readonly status: 'approved'; readonly path: string; readonly sha256: string };
+  | { readonly status: 'approved'; readonly content: Uint8Array; readonly sha256: string };
 
 type ChangedBy = NonNullable<ProjectScriptState['changedBy']>;
 
@@ -117,10 +118,9 @@ export class ProjectScripts {
       const content = await readOptional(this.editablePath(projectId, kind));
       return { status: isBlank(content) ? 'none' : 'unapproved' };
     }
-    const path = this.storedPath(projectId, kind);
-    const stored = await readOptional(path);
+    const stored = await readOptional(this.storedPath(projectId, kind));
     if (stored === undefined || hashOf(stored) !== approval.sha256) return { status: 'unapproved' };
-    return { status: 'approved', path, sha256: approval.sha256 };
+    return { status: 'approved', content: stored, sha256: approval.sha256 };
   }
 
   async run(
@@ -131,7 +131,7 @@ export class ProjectScripts {
     const script = await this.approved(record.projectId, kind);
     if (script.status === 'none') return undefined;
     if (script.status === 'unapproved') return { status: 'skipped', at: this.now() };
-    const result = await this.execute(script.path, record, options);
+    const result = await this.execute(script.content, record, options);
     if (options.signal?.aborted === true) {
       throw new Error2(ErrorCodes.WORKTREE_CANCELLED, 'Worktree operation cancelled.');
     }
@@ -145,7 +145,7 @@ export class ProjectScripts {
   }
 
   private async execute(
-    script: string,
+    content: Uint8Array,
     record: ProjectWorktreeRecord,
     options: { readonly mainPath?: string; readonly reused?: boolean; readonly signal?: AbortSignal },
   ): Promise<{ readonly exitCode?: number; readonly outputTail: string }> {
@@ -153,6 +153,9 @@ export class ProjectScripts {
     if (bash === undefined) return { outputTail: 'bash was not found on PATH.' };
     const logDir = await mkdtemp(join(tmpdir(), 'kimi-script-'));
     const outputFile = join(logDir, 'output.log');
+    const script = join(logDir, 'script.sh');
+    await writeFile(script, content, { mode: 0o500 });
+    const marker = `KIMI_SCRIPT_RUN=${randomUUID()}`;
     await this.environments.ready;
     const lease = this.environments.acquire({ environmentId: LOCAL_ENVIRONMENT_ID }, ['process']);
     try {
@@ -160,6 +163,7 @@ export class ProjectScripts {
         cwd: record.path,
         outputFile,
         env: {
+          KIMI_SCRIPT_RUN: marker.slice(marker.indexOf('=') + 1),
           KIMI_PROJECT_ID: record.projectId,
           KIMI_WORKTREE_PATH: record.path,
           KIMI_MAIN_PATH: options.mainPath ?? '',
@@ -167,6 +171,8 @@ export class ProjectScripts {
           KIMI_WORKTREE_REUSED: options.reused === true ? '1' : '',
         },
       });
+      const started = new ScriptProcesses(lease.environment.process!, proc.pid, marker);
+      const watching = started.watch();
       try {
         proc.stdin.on('error', () => {});
         proc.stdin.end();
@@ -180,10 +186,12 @@ export class ProjectScripts {
         if (proc.signalLeftovers?.('SIGTERM') === true && !(await noneLeft(proc.signalLeftovers.bind(proc)))) {
           proc.signalLeftovers('SIGKILL');
         }
+        await started.stopRest();
         const outputTail = await tailOf(outputFile);
         if (ended) return { exitCode, outputTail };
         return { outputTail: `${outputTail}\nStopped after ${Math.round(this.timeoutMs / 1000)} seconds.`.trim() };
       } finally {
+        watching.dispose();
         void proc.dispose();
       }
     } catch (error) {

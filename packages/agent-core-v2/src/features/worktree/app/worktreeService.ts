@@ -11,11 +11,12 @@ import { ISessionPresence } from '#/app/sessionPresence/sessionPresence';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import type { WorktreeSetupFinishedEvent } from '#/app/telemetry/events';
 import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
-import { resolveProgramPath } from '#/environment/programPath';
 import { Error2, ErrorCodes, isError2 } from '#/errors';
+import { filesAtRisk } from '#/features/project/worktree/lossCheck';
 import { ProjectWorktreeOwners } from '#/features/project/worktree/ownership';
+import { ProjectGit } from '#/features/project/worktree/projectGit';
+import { readChangedFiles } from '#/features/project/worktree/worktreeFiles';
 import { IHostFileSystem } from '#/os/interface/hostFileSystem';
-import type { IHostProcess } from '#/os/interface/hostProcess';
 
 import {
   IWorktreeService,
@@ -34,6 +35,7 @@ import {
 } from './worktree';
 import { canonicalPath, resolveWorktreeCheckout, worktreesDirFor } from './worktreeCheckout';
 import { copyIncludedFiles } from './worktreeInclude';
+import { cancelledError, localProgram, waitForProcess, type RunOptions, type RunResult } from './worktreeProcess';
 import { generateWorktreeName, normalizeWorktreeName } from './worktreeName';
 import { coreWorktreeErrorCode, isDiskFullErrorText } from './worktreeTelemetry';
 import {
@@ -46,8 +48,6 @@ import {
 } from './worktreePorcelain';
 
 const GIT_TIMEOUT_MS = 60_000;
-const KILL_GRACE_MS = 2_000;
-const OUTPUT_GRACE_MS = 1_000;
 const MAX_NAME_ATTEMPTS = 20;
 const INCLUDE_FILE = '.worktreeinclude';
 const LEFTOVER_REMOVAL_ATTEMPTS = 11;
@@ -75,14 +75,7 @@ interface CreationPlan {
   readonly branch: string | undefined;
   readonly sourceDirty: boolean;
   readonly managed: boolean;
-}
-
-export interface RunOptions {
-  readonly cwd: string;
-  readonly stdin?: string;
-  readonly timeoutMs?: number;
-  readonly signal?: AbortSignal;
-  readonly onOutput?: (text: string) => void;
+  readonly lockReason: string | undefined;
 }
 
 interface GitOptions {
@@ -90,12 +83,6 @@ interface GitOptions {
   readonly signal?: AbortSignal;
   readonly onOutput?: (text: string) => void;
   readonly untimed?: boolean;
-}
-
-export interface RunResult {
-  readonly exitCode: number;
-  readonly stdout: string;
-  readonly stderr: string;
 }
 
 export class WorktreeService implements IWorktreeService {
@@ -376,6 +363,7 @@ export class WorktreeService implements IWorktreeService {
       commit,
       branch,
       sourceDirty: status.stdout !== '',
+      lockReason: nonEmpty(input.lockReason),
       managed: sameDir(parent, await canonicalPath(this.fs, this.worktreesDir(repo.root))),
     };
   }
@@ -424,10 +412,11 @@ export class WorktreeService implements IWorktreeService {
     signal: AbortSignal | undefined,
     onOutput: (text: string) => void,
   ): Promise<void> {
+    const lock = plan.lockReason === undefined ? [] : ['--lock', '--reason', plan.lockReason];
     const args =
       plan.branch === undefined
-        ? ['worktree', 'add', '--detach', '--', plan.path, plan.commit]
-        : ['worktree', 'add', '--', plan.path, plan.branch];
+        ? ['worktree', 'add', ...lock, '--detach', '--', plan.path, plan.commit]
+        : ['worktree', 'add', ...lock, '--', plan.path, plan.branch];
     const added = await this.git(args, plan.sourceRoot, {
       signal,
       onOutput,
@@ -630,7 +619,10 @@ export class WorktreeService implements IWorktreeService {
         this.inspectIndex(worktree.path),
       ]);
       if (status.exitCode !== 0) throw gitFailed(`Could not read the status of ${worktree.path}.`, status);
-      uncommittedFiles = countStatusEntries(status.stdout) + indexInfo.hiddenEdits;
+      uncommittedFiles =
+        countStatusEntries(status.stdout) +
+        indexInfo.hiddenEdits +
+        (await this.countIgnoredWork(worktree.path, repo.root));
       hasSubmodules = indexInfo.hasSubmodules;
     }
     const [sessions, uniqueCommits] = await Promise.all([
@@ -651,6 +643,14 @@ export class WorktreeService implements IWorktreeService {
       ...(hasSubmodules ? { hasSubmodules: true } : {}),
       ...(target.entry.locked ? { locked: true } : {}),
     };
+  }
+
+  private async countIgnoredWork(path: string, repoRoot: string): Promise<number> {
+    const owned = await (await ProjectWorktreeOwners.load(join(this.bootstrap.homeDir, 'projects'))).ownerOf(path);
+    if (owned === undefined) return 0;
+    const changed = await readChangedFiles(new ProjectGit(this.environments), path);
+    const atRisk = await filesAtRisk(owned.record, changed, { mainPath: repoRoot });
+    return atRisk.filter((file) => file.ignored).length;
   }
 
   private async inspectIndex(root: string): Promise<{ readonly hiddenEdits: number; readonly hasSubmodules: boolean }> {
@@ -816,133 +816,9 @@ export class WorktreeService implements IWorktreeService {
   }
 }
 
-export async function waitForProcess(proc: IHostProcess, options: RunOptions): Promise<RunResult> {
-  const startedAt = Date.now();
-  let stdout = '';
-  let stderr = '';
-  const emitOutput = (text: string): void => {
-    try {
-      options.onOutput?.(text);
-    } catch {}
-  };
-  let streamError: unknown;
-  const output = Promise.all([
-    drain(proc.stdout, (text) => {
-      stdout += text;
-      emitOutput(text);
-    }),
-    drain(proc.stderr, (text) => {
-      stderr += text;
-      emitOutput(text);
-    }),
-  ]).catch((error: unknown) => {
-    streamError = error;
-  });
-  proc.stdin.on('error', () => {});
-  proc.stdin.end(options.stdin);
-
-  const exit = proc.wait().catch(() => -1);
-  const outcome = await firstOutcome(exit, options.timeoutMs, options.signal);
-  if (outcome !== 'exit') await terminate(proc, exit);
-  const exitCode = await exit;
-  if (outcome === 'exit') {
-    const drainMs =
-      options.timeoutMs === undefined
-        ? undefined
-        : Math.max(OUTPUT_GRACE_MS, options.timeoutMs - (Date.now() - startedAt));
-    const drainOutcome = await firstOutcome(
-      output.then(() => 0),
-      drainMs,
-      options.signal,
-    );
-    if (drainOutcome === 'abort') throw cancelledError();
-    if (drainOutcome === 'timeout') {
-      const note = `output stream did not close within ${(options.timeoutMs ?? 0) / 1000}s`;
-      return { exitCode: -1, stdout, stderr: stderr === '' ? note : `${stderr.trimEnd()}\n${note}` };
-    }
-    if (streamError !== undefined) {
-      const detail = streamError instanceof Error ? streamError.message : 'output stream failed';
-      const note = `failed to read process output: ${detail}`;
-      return { exitCode: -1, stdout, stderr: stderr === '' ? note : `${stderr.trimEnd()}\n${note}` };
-    }
-    return { exitCode, stdout, stderr };
-  }
-  await settlesWithin(output, OUTPUT_GRACE_MS);
-  if (outcome === 'abort') throw cancelledError();
-  const note = `timed out after ${(options.timeoutMs ?? 0) / 1000}s`;
-  return { exitCode: -1, stdout, stderr: stderr === '' ? note : `${stderr.trimEnd()}\n${note}` };
-}
-
-async function firstOutcome(
-  exit: Promise<number>,
-  timeoutMs: number | undefined,
-  signal: AbortSignal | undefined,
-): Promise<'exit' | 'timeout' | 'abort'> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let onAbort: (() => void) | undefined;
-  const timedOut = new Promise<'timeout'>((resolve) => {
-    if (timeoutMs !== undefined) {
-      timer = setTimeout(() => {
-        resolve('timeout');
-      }, timeoutMs);
-    }
-  });
-  const aborted = new Promise<'abort'>((resolve) => {
-    onAbort = () => {
-      resolve('abort');
-    };
-    if (signal?.aborted === true) onAbort();
-    else signal?.addEventListener('abort', onAbort, { once: true });
-  });
-  try {
-    return await Promise.race([exit.then(() => 'exit' as const), timedOut, aborted]);
-  } finally {
-    clearTimeout(timer);
-    if (onAbort !== undefined) signal?.removeEventListener('abort', onAbort);
-  }
-}
-
-async function terminate(proc: IHostProcess, exit: Promise<number>): Promise<void> {
-  await proc.kill('SIGTERM').catch(() => {});
-  if (await settlesWithin(exit, KILL_GRACE_MS)) return;
-  await proc.kill('SIGKILL').catch(() => {});
-}
-
-async function settlesWithin(promise: Promise<unknown>, ms: number): Promise<boolean> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const elapsed = new Promise<false>((resolve) => {
-    timer = setTimeout(() => {
-      resolve(false);
-    }, ms);
-  });
-  try {
-    return await Promise.race([promise.then(() => true as const), elapsed]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function drain(stream: AsyncIterable<Uint8Array | string>, sink: (text: string) => void): Promise<void> {
-  const decoder = new TextDecoder();
-  for await (const chunk of stream) {
-    const text = typeof chunk === 'string' ? chunk : decoder.decode(chunk, { stream: true });
-    if (text !== '') sink(text);
-  }
-  const rest = decoder.decode();
-  if (rest !== '') sink(rest);
-}
-
 function compareWorktrees(a: KimiWorktree, b: KimiWorktree): number {
   if (a.managed !== b.managed) return a.managed ? -1 : 1;
   return a.name.localeCompare(b.name) || a.path.localeCompare(b.path);
-}
-
-export function localProgram(command: string, cwd: string): string | undefined {
-  try {
-    return resolveProgramPath(command, { cwd });
-  } catch {
-    return undefined;
-  }
 }
 
 function nonEmpty(value: string | undefined): string | undefined {
@@ -983,10 +859,6 @@ function errorText(error: unknown): string {
     return typeof stderr === 'string' && stderr !== '' ? stderr : error.message;
   }
   return error instanceof Error ? error.message : String(error);
-}
-
-function cancelledError(): Error2 {
-  return new Error2(ErrorCodes.WORKTREE_CANCELLED, 'Worktree operation cancelled.');
 }
 
 function notGitRepo(cwd: string, result?: RunResult): Error2 {

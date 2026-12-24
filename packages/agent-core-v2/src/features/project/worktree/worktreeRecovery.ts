@@ -35,9 +35,11 @@ async function recoverRecord(
   orphan: boolean,
 ): Promise<void> {
   const interrupted = record.operation;
-  const operation = startOperation(interrupted?.kind ?? 'release', {
+  const operation = startOperation(host, interrupted?.kind ?? 'release', {
     ...(interrupted?.removal === undefined ? {} : { removal: interrupted.removal }),
     ...(interrupted?.createdBranch === undefined ? {} : { createdBranch: interrupted.createdBranch }),
+    ...(interrupted?.trash === undefined ? {} : { trash: interrupted.trash }),
+    ...(interrupted?.discarded === undefined ? {} : { discarded: interrupted.discarded }),
     ...(interrupted?.startCommits === undefined ? {} : { startCommits: interrupted.startCommits }),
   });
   try {
@@ -76,5 +78,5 @@ async function recoveredState(
 
 async function lockAgain(host: WorktreeHost, record: ProjectWorktreeRecord): Promise<void> {
   const registration = await findRegistration(host.git, record);
-  if (registration !== undefined && registration.lockReason === undefined) await lockWorktree(host, record);
+  if (registration?.marker === record.id && registration.lockReason === undefined) await lockWorktree(host, record);
 }
