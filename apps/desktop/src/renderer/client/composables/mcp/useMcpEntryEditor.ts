@@ -4,6 +4,7 @@ import type {
   AppMcpEntry,
   AppMcpEntryConfig,
   AppMcpParseError,
+  AppMcpParseResult,
   AppMcpParsedServer,
   AppMcpServerConflict,
 } from '../../../core/api';
@@ -72,6 +73,7 @@ export function useMcpEntryEditor(options: {
   const selectedNames = ref<string[]>([]);
   const testing = ref(false);
   const testResult = ref<McpTestResult | null>(null);
+  const duplicateNames = ref<string[]>([]);
 
   let pendingSave: PendingSave | null = null;
   let pendingTransport: string | undefined;
@@ -100,10 +102,13 @@ export function useMcpEntryEditor(options: {
     (isEdit.value || recognizedServers.value.length < 2 || selectedServers.value.length > 0),
   );
 
-  async function parseNow(value: string): Promise<{ servers: AppMcpParsedServer[]; errors: AppMcpParseError[] }> {
+  async function parseNow(value: string): Promise<AppMcpParseResult> {
     try {
-      return await getClientApi().parseMcpEntries(value);
+      const result = await getClientApi().parseMcpEntries(value);
+      duplicateNames.value = result.duplicates ?? [];
+      return result;
     } catch (error) {
+      duplicateNames.value = [];
       return { servers: [], errors: [{ code: 'invalid-json', message: mcpErrorMessage(error) }] };
     }
   }
@@ -116,6 +121,7 @@ export function useMcpEntryEditor(options: {
     overwriteConflicts.value = [];
     pendingSave = null;
     testResult.value = null;
+    duplicateNames.value = [];
   }
 
   function cancelRecognize(): void {
@@ -139,6 +145,7 @@ export function useMcpEntryEditor(options: {
       recognizedCount.value = null;
       recognizedServers.value = [];
       selectedNames.value = [];
+      duplicateNames.value = [];
       return;
     }
     const generation = recognizeGeneration;
@@ -148,6 +155,7 @@ export function useMcpEntryEditor(options: {
         .parseMcpEntries(value)
         .then((result) => {
           if (generation !== recognizeGeneration) return;
+          duplicateNames.value = result.duplicates ?? [];
           const valid = result.errors.length === 0 && result.servers.length > 0;
           recognizedCount.value = valid ? result.servers.length : null;
           recognizedServers.value = valid ? result.servers : [];
@@ -158,6 +166,7 @@ export function useMcpEntryEditor(options: {
           recognizedCount.value = null;
           recognizedServers.value = [];
           selectedNames.value = [];
+          duplicateNames.value = [];
         });
     }, RECOGNIZE_DEBOUNCE_MS);
   }
@@ -178,6 +187,7 @@ export function useMcpEntryEditor(options: {
       recognizedCount.value = null;
       recognizedServers.value = [];
       selectedNames.value = [];
+      duplicateNames.value = [];
       activeController?.abort();
       activeController = undefined;
       if (!isOpen) return;
@@ -223,6 +233,7 @@ export function useMcpEntryEditor(options: {
     recognizedServers.value = [];
     selectedNames.value = [];
     testResult.value = null;
+    duplicateNames.value = [];
     activeController?.abort();
     activeController = undefined;
     submitting.value = false;
@@ -425,6 +436,7 @@ export function useMcpEntryEditor(options: {
     selectedServers,
     testing,
     testResult,
+    duplicateNames,
     canTest,
     canSave,
     cancel,

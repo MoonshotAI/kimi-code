@@ -107,6 +107,7 @@ const {
   selectedServers,
   testing,
   testResult,
+  duplicateNames,
   canTest,
   canSave,
   cancel,
@@ -171,6 +172,11 @@ const projectNotice = computed(() =>
   shadowedByProject.value.length === 0
     ? ''
     : t('plugins.mcp.projectShadowedNotice', { names: shadowedByProject.value.map((name) => `「${name}」`).join('、') }),
+);
+const duplicateNotice = computed(() =>
+  duplicateNames.value.length === 0
+    ? ''
+    : t('plugins.mcp.duplicateNamesNotice', { names: duplicateNames.value.map((name) => `「${name}」`).join('、') }),
 );
 
 const structureMessage = computed(() => {
@@ -370,6 +376,7 @@ async function copyTestError(): Promise<void> {
               <span class="mcp-form__server-transport">{{ t(`plugins.mcp.transport${server.transport === 'stdio' ? 'Stdio' : server.transport === 'http' ? 'Http' : 'Sse'}`) }}</span>
             </div>
           </div>
+          <p v-if="duplicateNotice" class="mcp-form__project-notice">{{ duplicateNotice }}</p>
         </div>
 
         <div v-else class="mcp-form__hint-row">
@@ -387,6 +394,7 @@ async function copyTestError(): Promise<void> {
             <span>{{ testing ? t('plugins.mcp.testing') : t('plugins.mcp.testConnection') }}</span>
           </button>
         </div>
+        <p v-if="duplicateNotice && !hasMultipleRecognized" class="mcp-form__project-notice">{{ duplicateNotice }}</p>
         <p v-if="projectNotice && !hasMultipleRecognized" class="mcp-form__project-notice">{{ projectNotice }}</p>
       </template>
 

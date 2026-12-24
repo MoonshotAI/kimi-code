@@ -170,6 +170,7 @@ export default {
     exampleTag: '示例',
     hint: '参考示例格式填写，支持远程（Streamable HTTP）与本地命令（stdio）配置',
     recognized: '已识别 {count} 个 MCP 服务器',
+    duplicateNamesNotice: '发现重复名称{names}，已只保留最后一个',
     projectShadowedNotice: '当前项目已有同名配置，仍使用项目里的{names}；其他项目如无同名配置，将使用全局配置。',
     testConnection: '测试连接',
     testing: '连接中…',

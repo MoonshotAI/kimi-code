@@ -1,4 +1,5 @@
 import { dirname, join } from 'pathe';
+import { parseTree, type ParseError } from 'jsonc-parser';
 
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import { Disposable } from '#/_base/di/lifecycle';
@@ -89,6 +90,7 @@ export interface McpParseError {
 export interface McpParseResult {
   readonly servers: readonly McpParsedServer[];
   readonly errors: readonly McpParseError[];
+  readonly duplicates?: readonly string[];
 }
 
 export interface McpEntryTestResult {
@@ -307,7 +309,8 @@ export class McpConfigEditor extends Disposable implements IMcpConfigEditor {
       if ('error' in result) errors.push(result.error);
       else servers.push(result.server);
     }
-    return { servers, errors };
+    const duplicates = duplicateMcpNames(trimmed);
+    return { servers, errors, ...(duplicates.length > 0 ? { duplicates } : {}) };
   }
 
   async test(
@@ -833,6 +836,29 @@ function parseJsonLoosely(text: string): LooseJson {
       return { ok: false, message: describeError(error) };
     }
   }
+}
+
+function duplicateMcpNames(text: string): string[] {
+  const errors: ParseError[] = [];
+  const root = parseTree(text, errors, { disallowComments: true, allowTrailingComma: false });
+  if (root?.type !== 'object' || errors.length > 0) return [];
+  let container = root;
+  const servers = root.children?.find((node) => node.type === 'property' && node.children?.[0]?.value === 'mcpServers');
+  if (servers !== undefined) {
+    const value = servers.children?.[1];
+    if (value?.type !== 'object') return [];
+    container = value;
+  }
+  const seen = new Set<string>();
+  const duplicates: string[] = [];
+  for (const property of container.children ?? []) {
+    if (property.type !== 'property') continue;
+    const name = property.children?.[0]?.value;
+    if (typeof name !== 'string') continue;
+    if (seen.has(name) && !duplicates.includes(name)) duplicates.push(name);
+    seen.add(name);
+  }
+  return duplicates;
 }
 
 const ENTRY_KEYS = new Set(['command', 'url', 'type', 'transport', 'args', 'env', 'headers']);

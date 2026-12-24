@@ -514,6 +514,7 @@ export interface WireMcpParseResult {
     field?: string;
     message: string;
   }[];
+  duplicates?: string[];
 }
 
 export type WireSessionCancelResult = z.infer<typeof sessionCancelResponseSchema>;

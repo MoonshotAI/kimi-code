@@ -676,6 +676,25 @@ describe('ExtensionsView MCP tab', () => {
     expect(hintText()).toBe(exampleHint);
   });
 
+  it('shows a quiet notice for duplicate names in one pasted JSON object', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    apiMock.parseMcpEntries.mockResolvedValue({
+      servers: [{ name: 'docs', transport: 'http', entry: { url: 'https://last.example.com/mcp' } }],
+      errors: [],
+      duplicates: ['docs'],
+    });
+    await mountView();
+    await openMcpTab();
+    await openAddMcpDialog();
+    await settle();
+
+    await typeJson('{"mcpServers":{"docs":{"url":"https://first.example.com/mcp"},"docs":{"url":"https://last.example.com/mcp"}}}');
+
+    expect(dialog()?.querySelector('.mcp-form__project-notice')?.textContent)
+      .toBe('发现重复名称「docs」，已只保留最后一个');
+    expect(dialogButton('保存').disabled).toBe(false);
+  });
+
   it('keeps every recognized row in the scroll list without a batch notice', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     await mountView();

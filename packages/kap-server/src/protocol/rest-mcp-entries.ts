@@ -76,6 +76,7 @@ export const parseMcpEntriesResponseSchema = z.object({
     z.object({ name: z.string(), transport: mcpEntryTransportSchema, entry: mcpEntryConfigSchema }),
   ),
   errors: z.array(mcpParseErrorSchema),
+  duplicates: z.array(z.string()).optional(),
 });
 
 export const testMcpEntryRequestSchema = z.object({

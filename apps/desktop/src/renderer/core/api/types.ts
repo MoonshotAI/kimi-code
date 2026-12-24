@@ -1874,6 +1874,7 @@ export interface AppMcpParseError {
 export interface AppMcpParseResult {
   servers: AppMcpParsedServer[];
   errors: AppMcpParseError[];
+  duplicates?: string[];
 }
 
 export interface AppMcpTestResult {

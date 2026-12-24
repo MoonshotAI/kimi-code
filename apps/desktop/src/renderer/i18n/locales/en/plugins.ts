@@ -170,6 +170,7 @@ export default {
     exampleTag: 'Example',
     hint: 'Follow the example format. Supports remote (Streamable HTTP) and local command (stdio) configurations',
     recognized: '{count} MCP server recognized | {count} MCP servers recognized',
+    duplicateNamesNotice: 'Duplicate name {names} found. Only the last one is kept',
     projectShadowedNotice: 'The current project already has a same-named configuration and will keep using {names} from the project. Other projects without a same-named configuration will use the global configuration.',
     testConnection: 'Test connection',
     testing: 'Connecting…',

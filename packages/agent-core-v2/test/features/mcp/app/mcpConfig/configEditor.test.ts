@@ -168,6 +168,17 @@ describe('McpConfigEditor.parse', () => {
     expect(result.errors).toEqual([expect.objectContaining(expected)]);
   });
 
+  it('reports duplicate names while preserving the last JSON value', () => {
+    const result = createEditor().parse(
+      '{"mcpServers":{"docs":{"url":"https://first.example.com/mcp"},"docs":{"url":"https://last.example.com/mcp"}}}',
+    );
+    expect(result.duplicates).toEqual(['docs']);
+    expect(result.servers).toEqual([
+      { name: 'docs', transport: 'http', entry: { url: 'https://last.example.com/mcp' } },
+    ]);
+    expect(result.errors).toEqual([]);
+  });
+
   it('keeps valid servers next to invalid ones', () => {
     const result = createEditor().parse(
       '{ "ok": { "command": "npx" }, "bad": { "type": "http" } }',

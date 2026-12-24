@@ -1210,6 +1210,7 @@ export function toAppMcpParseResult(wire: WireMcpParseResult): AppMcpParseResult
       ...(error.field === undefined ? {} : { field: error.field }),
       message: error.message,
     })),
+    ...(wire.duplicates === undefined ? {} : { duplicates: [...wire.duplicates] }),
   };
 }
 

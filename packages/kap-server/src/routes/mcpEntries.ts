@@ -147,6 +147,7 @@ export function registerMcpEntriesRoutes(app: McpEntriesRouteHost, core: Scope):
               entry: server.entry,
             })),
             errors: result.errors.map(toParseErrorWire),
+            ...(result.duplicates === undefined ? {} : { duplicates: [...result.duplicates] }),
           },
           req.id,
         ),
