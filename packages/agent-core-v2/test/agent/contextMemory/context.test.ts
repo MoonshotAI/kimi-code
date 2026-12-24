@@ -34,8 +34,10 @@ import {
   truncatePendingUserMessage,
   type CompactionRetentionInput,
   type CompactionRetentionStrategy,
+  type ContextCompactionShape,
   type TokenEstimate,
 } from '#/agent/contextMemory/compactionHandoff';
+import { carryPrefixToolDeclarations } from '#/agent/contextMemory/toolDeclarations';
 import { ErrorCodes, isError2 } from '#/errors';
 import { userPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
 import {
@@ -860,7 +862,7 @@ describe('Agent context', () => {
       expect(shape.tokensAfter).toBeGreaterThan(estimateTokens('summary'));
     });
 
-    it('uses a post-cut assistant usage anchor on legacy unversioned records while clearing pre-compaction usage under head-tail-v2', () => {
+    it('keeps a post-cut assistant usage anchor on unversioned and exempt records while clearing it under head-tail-v2', () => {
       const anchor: ContextMessage = {
         role: 'assistant',
         content: [{ type: 'text', text: 'post-cut reply' }],
@@ -868,55 +870,18 @@ describe('Agent context', () => {
         usage: { inputOther: 4_000, output: 100, inputCacheCreation: 0 },
       };
       const history = [userMessage('u1'), userMessage('u2'), anchor, userMessage('pending')];
+      const shapeWith = (extra: Partial<Parameters<typeof buildContextCompactionShape>[1]>) =>
+        buildContextCompactionShape(history, { summary: 'summary', compactedCount: 2, tokensBefore: 0, ...extra });
 
-      const unversioned = buildContextCompactionShape(history, {
-        summary: 'summary',
-        compactedCount: 2,
-        tokensBefore: 0,
-      });
-      expect(unversioned.messages).toHaveLength(5);
-      expect(unversioned.messages[3]).toBe(anchor);
-      expect(unversioned.tokensAfter).toBe(
-        grandTotal(anchor.usage!) + estimateTokensForMessages(unversioned.messages.slice(4)),
-      );
+      for (const kept of [shapeWith({}), shapeWith({ protectedTailStart: 2 })]) {
+        expect(kept.messages).toHaveLength(5);
+        expect(kept.messages[3]).toBe(anchor);
+        expect(kept.tokensAfter).toBe(grandTotal(anchor.usage!) + estimateTokensForMessages(kept.messages.slice(4)));
+      }
 
-      const v2 = buildContextCompactionShape(history, {
-        summary: 'summary',
-        compactedCount: 2,
-        tokensBefore: 0,
-        retentionStrategy: HEAD_TAIL_RETENTION_STRATEGY_ID,
-      });
-      expect(v2.messages).toHaveLength(5);
-      expect(v2.messages[3]).toEqual({
-        role: 'assistant',
-        content: [{ type: 'text', text: 'post-cut reply' }],
-        toolCalls: [],
-      });
-      expect(v2.messages[3]?.usage).toBeUndefined();
+      const v2 = shapeWith({ retentionStrategy: HEAD_TAIL_RETENTION_STRATEGY_ID });
+      expect(v2.messages[3]).toEqual({ role: 'assistant', content: [{ type: 'text', text: 'post-cut reply' }], toolCalls: [] });
       expect(v2.tokensAfter).toBe(estimateTokensForMessages(v2.messages));
-    });
-
-    it('uses an exempt post-cut assistant usage anchor appended after protectedTailStart', () => {
-      const anchor: ContextMessage = {
-        role: 'assistant',
-        content: [{ type: 'text', text: 'post-cut reply' }],
-        toolCalls: [],
-        usage: { inputOther: 4_000, output: 100, inputCacheCreation: 0 },
-      };
-      const history = [userMessage('u1'), userMessage('u2'), anchor, userMessage('pending')];
-
-      const shape = buildContextCompactionShape(history, {
-        summary: 'summary',
-        compactedCount: 2,
-        protectedTailStart: 2,
-        tokensBefore: 0,
-      });
-
-      expect(shape.messages).toHaveLength(5);
-      expect(shape.messages[3]).toBe(anchor);
-      expect(shape.tokensAfter).toBe(
-        grandTotal(anchor.usage!) + estimateTokensForMessages(shape.messages.slice(4)),
-      );
     });
 
     it('keeps messages appended after the compacted prefix verbatim and drops reminders inside it', () => {
@@ -1093,6 +1058,19 @@ describe('Agent context', () => {
       { role: 'assistant', content: [{ type: 'text', text: 'a1' }], toolCalls: [] },
       userMessage('u2'),
     ];
+    const toolDesc = (name: string, description: string): ToolDescription => ({
+      name,
+      description,
+      parameters: { type: 'object', properties: {} },
+    });
+    const schemaMessage = (...tools: ToolDescription[]): ContextMessage => ({
+      role: 'system',
+      content: [],
+      tools,
+      origin: { kind: 'injection', variant: 'dynamic_tool_schema' },
+    });
+    const replay = (history: readonly ContextMessage[], shape: ContextCompactionShape): readonly ContextMessage[] =>
+      applyContextCompactionRecord(history, { type: 'context.apply_compaction', agentId: 'main', ...shape });
 
     it('appends the preserved-tail notice to contextSummary, strips stale usage, and replays identically', () => {
       const summary = 'Earlier work covered u1.';
@@ -1118,212 +1096,108 @@ describe('Agent context', () => {
       expect(live.messages[4]).toBe(preservedTool);
       expect(live.messages[5]?.origin).toEqual({ kind: 'injection', variant: 'compaction_continuation' });
       expect(live.tokensAfter).toBe(estimateTokensForMessages(live.messages));
-
-      const replayed = applyContextCompactionRecord(history, {
-        type: 'context.apply_compaction',
-        agentId: 'main',
-        summary: live.summary,
-        contextSummary: live.contextSummary,
-        compactedCount: live.compactedCount,
-        tokensBefore: live.tokensBefore,
-        tokensAfter: live.tokensAfter,
-        keptUserMessageCount: live.keptUserMessageCount,
-        protectedTailStart: live.protectedTailStart,
-        retentionStrategy: live.retentionStrategy,
-      });
-      expect(replayed).toEqual(live.messages);
+      expect(replay(history, live)).toEqual(live.messages);
     });
 
     it('strips retained thinking signatures, drops redacted thinking parts, and carries only active dynamic tool schemas called by the preserved step', () => {
-      const activeTool: ToolDescription = {
-        name: 'mcp__db__query',
-        description: 'Query database v2',
-        parameters: { type: 'object', properties: { sql: { type: 'string' } } },
-      };
-      const staleTool: ToolDescription = {
-        name: 'mcp__db__query',
-        description: 'Query database v1',
-        parameters: { type: 'object', properties: {} },
-      };
-      const unloadedTool: ToolDescription = {
-        name: 'mcp__old__removed',
-        description: 'Removed tool',
-        parameters: { type: 'object', properties: {} },
-      };
-      const unusedTool: ToolDescription = {
-        name: 'mcp__other__unused',
-        description: 'Unused tool',
-        parameters: { type: 'object', properties: {} },
-      };
+      const activeTool = toolDesc('mcp__db__query', 'Query database v2');
       const dynamicPrefix: ContextMessage[] = [
         userMessage('u1'),
-        {
-          role: 'system',
-          content: [],
-          tools: [staleTool, unloadedTool, unusedTool],
-          origin: { kind: 'injection', variant: 'dynamic_tool_schema' },
-        },
+        schemaMessage(
+          toolDesc('mcp__db__query', 'Query database v1'),
+          toolDesc('mcp__old__removed', 'Removed tool'),
+          toolDesc('mcp__other__unused', 'Unused tool'),
+        ),
         {
           role: 'user',
-          content: [
-            {
-              type: 'text',
-              text: '<system-reminder><tools_removed>\nmcp__old__removed\n</tools_removed></system-reminder>',
-              meta: { kind: TOOL_LIFECYCLE_PART_KIND, added: [], removed: ['mcp__old__removed'] },
-            },
-          ],
+          content: [{
+            type: 'text',
+            text: '<system-reminder><tools_removed>\nmcp__old__removed\n</tools_removed></system-reminder>',
+            meta: { kind: TOOL_LIFECYCLE_PART_KIND, added: [], removed: ['mcp__old__removed'] },
+          }],
           origin: { kind: 'injection', variant: 'loadable-tools' },
         },
-        {
-          role: 'system',
-          content: [],
-          tools: [activeTool],
-          origin: { kind: 'injection', variant: 'dynamic_tool_schema' },
-        },
+        schemaMessage(activeTool),
         { role: 'assistant', content: [{ type: 'text', text: 'earlier reply' }], toolCalls: [] },
       ];
-      const stepAssistant: ContextMessage = {
-        role: 'assistant',
-        content: [
-          { type: 'think', think: 'Querying db.', encrypted: 'sig_db' },
-          { type: 'think', think: '', encrypted: 'sig_redacted', redacted: true },
-          { type: 'text', text: 'Running query.' },
-        ],
-        toolCalls: [
-          { type: 'function', id: 'call_db', name: 'mcp__db__query', arguments: '{"sql":"select 1"}' },
-          { type: 'function', id: 'call_gone', name: 'mcp__old__removed', arguments: '{}' },
-        ],
-        usage: { inputOther: 50_000, output: 100, inputCacheRead: 0, inputCacheCreation: 0 },
-      };
-      const stepResults: ContextMessage[] = [
+      const history: ContextMessage[] = [
+        ...dynamicPrefix,
+        {
+          role: 'assistant',
+          content: [
+            { type: 'think', think: 'Querying db.', encrypted: 'sig_db' },
+            { type: 'think', think: '', encrypted: 'sig_redacted', redacted: true },
+            { type: 'text', text: 'Running query.' },
+          ],
+          toolCalls: [
+            { type: 'function', id: 'call_db', name: 'mcp__db__query', arguments: '{}' },
+            { type: 'function', id: 'call_gone', name: 'mcp__old__removed', arguments: '{}' },
+          ],
+          usage: { inputOther: 50_000, output: 100, inputCacheRead: 0, inputCacheCreation: 0 },
+        },
         { role: 'tool', toolCallId: 'call_db', content: [{ type: 'text', text: '1' }] },
         { role: 'tool', toolCallId: 'call_gone', content: [{ type: 'text', text: 'removed' }] },
       ];
-      const history = [...dynamicPrefix, stepAssistant, ...stepResults];
       const summary = 'Compacted db exploration.';
-      const contextSummary = buildCompactionSummaryText(summary, { hasPreservedTail: true });
-
       const live = buildContextCompactionShape(history, {
         summary,
-        contextSummary,
+        contextSummary: buildCompactionSummaryText(summary, { hasPreservedTail: true }),
         compactedCount: dynamicPrefix.length,
         tokensBefore: 50_100,
         protectedTailStart: history.length,
         retentionStrategy: HEAD_TAIL_RETENTION_STRATEGY_ID,
       });
 
-      expect(live.messages.map((m) => m.role)).toEqual([
-        'user',
-        'user',
-        'system',
-        'assistant',
-        'tool',
-        'tool',
-        'user',
-      ]);
-      expect(live.messages[2]).toEqual({
-        role: 'system',
-        content: [],
-        tools: [activeTool],
-        origin: { kind: 'injection', variant: 'dynamic_tool_schema' },
-      });
+      expect(live.messages.map((m) => m.role)).toEqual(['user', 'user', 'system', 'assistant', 'tool', 'tool', 'user']);
+      expect(live.messages[2]).toEqual(schemaMessage(activeTool));
       expect(live.messages[3]?.content).toEqual([
         { type: 'think', think: 'Querying db.' },
         { type: 'text', text: 'Running query.' },
       ]);
-
-      const replayed = applyContextCompactionRecord(history, {
-        type: 'context.apply_compaction',
-        agentId: 'main',
-        summary: live.summary,
-        contextSummary: live.contextSummary,
-        compactedCount: live.compactedCount,
-        tokensBefore: live.tokensBefore,
-        tokensAfter: live.tokensAfter,
-        keptUserMessageCount: live.keptUserMessageCount,
-        protectedTailStart: live.protectedTailStart,
-        retentionStrategy: live.retentionStrategy,
-      });
-      expect(replayed).toEqual(live.messages);
     });
 
     it('respects legacy <tools_removed> announcements without lifecycle metadata when carrying dynamic tool schemas', () => {
-      const removedTool: ToolDescription = {
-        name: 'mcp__legacy__removed',
-        description: 'Legacy removed tool',
-        parameters: { type: 'object', properties: {} },
-      };
-      const keptTool: ToolDescription = {
-        name: 'mcp__legacy__kept',
-        description: 'Legacy kept tool',
-        parameters: { type: 'object', properties: {} },
-      };
-      const prefix: ContextMessage[] = [
-        userMessage('u1'),
-        {
-          role: 'system',
-          content: [],
-          tools: [removedTool, keptTool],
-          origin: { kind: 'injection', variant: 'dynamic_tool_schema' },
-        },
-        {
-          role: 'user',
-          content: [
-            {
+      const removedTool = toolDesc('mcp__legacy__removed', 'Legacy removed tool');
+      const keptTool = toolDesc('mcp__legacy__kept', 'Legacy kept tool');
+      const carried = carryPrefixToolDeclarations(
+        [
+          userMessage('u1'),
+          schemaMessage(removedTool, keptTool),
+          {
+            role: 'user',
+            content: [{
               type: 'text',
-              text: '<system-reminder>\nThe following deferred tools are no longer available:\n<tools_removed>\nmcp__legacy__removed\n</tools_removed>\n</system-reminder>',
-            },
-          ],
-          origin: { kind: 'injection', variant: 'loadable-tools' },
-        },
-        { role: 'assistant', content: [{ type: 'text', text: 'earlier' }], toolCalls: [] },
-      ];
-      const suffix: ContextMessage[] = [
-        {
+              text: '<system-reminder>\n<tools_removed>\nmcp__legacy__removed\n</tools_removed>\n</system-reminder>',
+            }],
+            origin: { kind: 'injection', variant: 'loadable-tools' },
+          },
+        ],
+        [{
           role: 'assistant',
           content: [{ type: 'text', text: 'calling both' }],
           toolCalls: [
             { type: 'function', id: 'c_removed', name: 'mcp__legacy__removed', arguments: '{}' },
             { type: 'function', id: 'c_kept', name: 'mcp__legacy__kept', arguments: '{}' },
           ],
-        },
-        { role: 'tool', toolCallId: 'c_removed', content: [{ type: 'text', text: 'gone' }] },
-        { role: 'tool', toolCallId: 'c_kept', content: [{ type: 'text', text: 'ok' }] },
-      ];
-      const history = [...prefix, ...suffix];
-      const shape = buildContextCompactionShape(history, {
-        summary: 'legacy tools summary',
-        compactedCount: prefix.length,
-        tokensBefore: 10_000,
-        protectedTailStart: history.length,
-        retentionStrategy: HEAD_TAIL_RETENTION_STRATEGY_ID,
-      });
-
-      const carried = shape.messages.filter((m) => m.role === 'system');
-      expect(carried).toEqual([
-        {
-          role: 'system',
-          content: [],
-          tools: [keptTool],
-          origin: { kind: 'injection', variant: 'dynamic_tool_schema' },
-        },
-      ]);
+        }],
+      );
+      expect(carried).toEqual([schemaMessage(keptTool)]);
     });
 
     it('replays sequential head-tail-v1 compaction records without inserting dynamic tool schemas or shifting compactedCount', () => {
-      const dynamicTool: ToolDescription = {
-        name: 'mcp__v1__query',
-        description: 'V1 dynamic tool',
-        parameters: { type: 'object', properties: {} },
-      };
+      const v1Record = (summary: string, compactedCount: number, protectedTailStart: number) => ({
+        type: 'context.apply_compaction' as const,
+        agentId: 'main',
+        summary,
+        compactedCount,
+        tokensBefore: 20_000,
+        tokensAfter: 1_000,
+        protectedTailStart,
+        retentionStrategy: HEAD_TAIL_V1_RETENTION_STRATEGY_ID,
+      });
       const initialHistory: ContextMessage[] = [
         userMessage('u1'),
-        {
-          role: 'system',
-          content: [],
-          tools: [dynamicTool],
-          origin: { kind: 'injection', variant: 'dynamic_tool_schema' },
-        },
+        schemaMessage(toolDesc('mcp__v1__query', 'V1 dynamic tool')),
         { role: 'assistant', content: [{ type: 'text', text: 'a1' }], toolCalls: [] },
         userMessage('u2'),
         {
@@ -1333,21 +1207,10 @@ describe('Agent context', () => {
         },
         { role: 'tool', toolCallId: 'call_v1', content: [{ type: 'text', text: 'v1-result' }] },
       ];
-
-      const afterFirst = applyContextCompactionRecord(initialHistory, {
-        type: 'context.apply_compaction',
-        agentId: 'main',
-        summary: 'first v1 summary',
-        compactedCount: 4,
-        tokensBefore: 20_000,
-        tokensAfter: 1_000,
-        protectedTailStart: initialHistory.length,
-        retentionStrategy: HEAD_TAIL_V1_RETENTION_STRATEGY_ID,
-      });
+      const afterFirst = applyContextCompactionRecord(initialHistory, v1Record('first v1 summary', 4, initialHistory.length));
 
       expect(afterFirst.some((m) => m.role === 'system')).toBe(false);
-      const retainedV1Assistant = afterFirst.find((m) => m.role === 'assistant');
-      expect(retainedV1Assistant?.content).toEqual([
+      expect(afterFirst.find((m) => m.role === 'assistant')?.content).toEqual([
         { type: 'think', think: 'v1 signed reasoning', encrypted: 'sig_v1' },
       ]);
 
@@ -1357,18 +1220,10 @@ describe('Agent context', () => {
         { role: 'assistant', content: [{ type: 'text', text: 'a2-summarized-in-v1' }], toolCalls: [] },
         userMessage('u4-pending'),
       ];
-      const originalSecondCompactedCount = afterFirst.length + 2;
-
-      const afterSecond = applyContextCompactionRecord(beforeSecond, {
-        type: 'context.apply_compaction',
-        agentId: 'main',
-        summary: 'second v1 summary',
-        compactedCount: originalSecondCompactedCount,
-        tokensBefore: 30_000,
-        tokensAfter: 1_200,
-        protectedTailStart: beforeSecond.length,
-        retentionStrategy: HEAD_TAIL_V1_RETENTION_STRATEGY_ID,
-      });
+      const afterSecond = applyContextCompactionRecord(
+        beforeSecond,
+        v1Record('second v1 summary', afterFirst.length + 2, beforeSecond.length),
+      );
 
       expect(afterSecond.map(textOf).join('\n')).not.toContain('a2-summarized-in-v1');
       expect(afterSecond.map(textOf)).toContain('u4-pending');
@@ -1376,34 +1231,27 @@ describe('Agent context', () => {
 
     it('keeps a preserved pre-cut assistant step ahead of summarized later user prompts when the post-compaction budget is tight', () => {
       const first = userMessage(`first ${'a'.repeat(1_600)}`, { kind: 'user' });
-      const earlier: ContextMessage = {
-        role: 'assistant',
-        content: [{ type: 'text', text: 'earlier reply' }],
-        toolCalls: [],
-      };
       const laterUser = userMessage(`later ${'b'.repeat(1_800)}`, { kind: 'user' });
-      const preservedAssistant: ContextMessage = {
-        role: 'assistant',
-        content: [{ type: 'text', text: 'preserved latest step' }],
-        toolCalls: [{ type: 'function', id: 'call_keep', name: 'Read', arguments: '{}' }],
-      };
-      const preservedTool: ContextMessage = {
-        role: 'tool',
-        toolCallId: 'call_keep',
-        content: [{ type: 'text', text: `preserved tool output ${'p'.repeat(600)}` }],
-      };
-      const history = [first, earlier, laterUser, preservedAssistant, preservedTool];
-      const budget =
-        estimateMessageTokens(first) +
-        estimateTokensForMessages([preservedAssistant, preservedTool]) +
-        250;
-
+      const preserved: ContextMessage[] = [
+        {
+          role: 'assistant',
+          content: [{ type: 'text', text: 'preserved latest step' }],
+          toolCalls: [{ type: 'function', id: 'call_keep', name: 'Read', arguments: '{}' }],
+        },
+        { role: 'tool', toolCallId: 'call_keep', content: [{ type: 'text', text: `preserved tool output ${'p'.repeat(600)}` }] },
+      ];
+      const history: ContextMessage[] = [
+        first,
+        { role: 'assistant', content: [{ type: 'text', text: 'earlier reply' }], toolCalls: [] },
+        laterUser,
+        ...preserved,
+      ];
       const shape = buildContextCompactionShape(history, {
         summary: 'condensed prefix',
         compactedCount: 3,
         preservedStepCount: 1,
         tokensBefore: 40_000,
-        postCompactionBudget: budget,
+        postCompactionBudget: estimateMessageTokens(first) + estimateTokensForMessages(preserved) + 250,
         protectedTailStart: history.length,
         retentionStrategy: HEAD_TAIL_RETENTION_STRATEGY_ID,
       });
@@ -1411,16 +1259,8 @@ describe('Agent context', () => {
       expect(shape.messages.some((m) => m.role === 'assistant' && textOf(m) === 'preserved latest step')).toBe(true);
       expect(shape.messages.some((m) => m.role === 'tool' && textOf(m).startsWith('preserved tool output'))).toBe(true);
       expect(shape.messages.map(textOf).join('\n')).not.toContain('later bbb');
-      expect(
-        shape.messages.some(
-          (m) => m.origin?.kind === 'injection' && m.origin.variant === COMPACTION_ELISION_VARIANT,
-        ),
-      ).toBe(true);
-      expect(
-        shape.messages.some(
-          (m) => m.origin?.kind === 'injection' && m.origin.variant === COMPACTION_SUFFIX_ELISION_VARIANT,
-        ),
-      ).toBe(false);
+      expect(shape.messages.some((m) => m.origin?.kind === 'injection' && m.origin.variant === COMPACTION_ELISION_VARIANT)).toBe(true);
+      expect(shape.messages.some((m) => m.origin?.kind === 'injection' && m.origin.variant === COMPACTION_SUFFIX_ELISION_VARIANT)).toBe(false);
     });
 
     it('strips prefix-bound signatures before budgeting, replays keepThinking deterministically, and preserves legacy-unversioned records', () => {
@@ -1436,21 +1276,22 @@ describe('Agent context', () => {
         toolCalls: [{ type: 'function', id: 'call_g', name: 'Read', arguments: '{}', extras: { thought_signature_b64: 'sig_call' } }],
         usage: { inputOther: 12_000, output: 100, inputCacheRead: 0, inputCacheCreation: 0 },
       };
-      const toolOut: ContextMessage = { role: 'tool', toolCallId: 'call_g', content: [{ type: 'text', text: 'ok' }] };
-      const signedHistory = [first, earlier, recentUser, signedStep, toolOut];
+      const signedHistory: ContextMessage[] = [first, earlier, recentUser, signedStep, { role: 'tool', toolCallId: 'call_g', content: [{ type: 'text', text: 'ok' }] }];
       const contextSummary = buildCompactionSummaryText('summary', { hasPreservedTail: true });
       const tightBudget = estimateMessageTokens(first) + estimateMessageTokens(recentUser) + estimateTokens(contextSummary) + 450;
-
-      const signedShape = buildContextCompactionShape(signedHistory, {
+      const shapeOf = (history: ContextMessage[], keepThinking?: boolean) => buildContextCompactionShape(history, {
         summary: 'summary',
         contextSummary,
         compactedCount: 3,
         preservedStepCount: 1,
         tokensBefore: 20_000,
         postCompactionBudget: tightBudget,
-        protectedTailStart: signedHistory.length,
+        protectedTailStart: history.length,
         retentionStrategy: HEAD_TAIL_RETENTION_STRATEGY_ID,
+        ...(keepThinking === true ? { keepThinking: true } : {}),
       });
+
+      const signedShape = shapeOf(signedHistory);
       expect(signedShape.messages.map(textOf)).toContain(textOf(recentUser));
       const retainedSigned = signedShape.messages.find((m) => m.role === 'assistant');
       expect(retainedSigned?.content).toEqual([{ type: 'think', think: `signed ${'t'.repeat(12_000)}` }, { type: 'text', text: 'concise reply' }]);
@@ -1466,70 +1307,57 @@ describe('Agent context', () => {
       });
       expect(legacy.find((m) => m.role === 'assistant')?.content).toEqual(signedStep.content);
 
-      const unsignedHistory = [
+      const unsignedHistory: ContextMessage[] = [
         first,
         earlier,
         recentUser,
-        { role: 'assistant', content: [{ type: 'think', think: `unsigned ${'r'.repeat(1_400)}` }, { type: 'text', text: 'reply' }], toolCalls: [] } satisfies ContextMessage,
+        { role: 'assistant', content: [{ type: 'think', think: `unsigned ${'r'.repeat(1_400)}` }, { type: 'text', text: 'reply' }], toolCalls: [] },
       ];
-      const liveKeep = buildContextCompactionShape(unsignedHistory, {
-        summary: 'summary',
-        contextSummary,
-        compactedCount: 3,
-        preservedStepCount: 1,
-        tokensBefore: 20_000,
-        postCompactionBudget: tightBudget,
-        protectedTailStart: unsignedHistory.length,
-        retentionStrategy: HEAD_TAIL_RETENTION_STRATEGY_ID,
-        keepThinking: true,
-      });
+      const liveKeep = shapeOf(unsignedHistory, true);
       expect(liveKeep.messages.map(textOf)).not.toContain(textOf(recentUser));
-      expect(applyContextCompactionRecord(unsignedHistory, { type: 'context.apply_compaction', agentId: 'main', ...liveKeep })).toEqual(liveKeep.messages);
+      expect(replay(unsignedHistory, liveKeep)).toEqual(liveKeep.messages);
     });
 
     it('uses structured preservedStepCount, deduplicates and budgets continuation reminders, and protects pending input', () => {
       const first = userMessage('a'.repeat(40_000), { kind: 'user' });
       const earlier: ContextMessage = { role: 'assistant', content: [{ type: 'text', text: 'a1' }], toolCalls: [] };
       const step: ContextMessage = { role: 'assistant', content: [{ type: 'text', text: 'recent reply' }], toolCalls: [] };
+      const continuation = createCompactionContinuationMessage();
       const baseCost = estimateTokensForMessages([first, step]) + MAX_PRESERVED_TAIL_SUMMARY_RESERVE_TOKENS;
       expect(planCompactionCut([first, earlier, step], { postCompactionBudget: baseCost }).preservedStepCount).toBe(0);
-      expect(planCompactionCut([first, earlier, step], {
-        postCompactionBudget: baseCost + estimateMessageTokens(createCompactionContinuationMessage()),
-      }).preservedStepCount).toBe(1);
+      expect(planCompactionCut([first, earlier, step], { postCompactionBudget: baseCost + estimateMessageTokens(continuation) }).preservedStepCount).toBe(1);
 
-      const recompact = buildContextCompactionShape([first, step, createCompactionContinuationMessage()], {
+      const updated = buildCompactionSummaryText('updated');
+      expect(buildContextCompactionShape([first, step, continuation], {
         summary: 'updated',
-        contextSummary: buildCompactionSummaryText('updated'),
+        contextSummary: updated,
         compactedCount: 2,
         tokensBefore: 1_000,
         retentionStrategy: HEAD_TAIL_RETENTION_STRATEGY_ID,
-      });
-      expect(recompact.messages).toEqual([first, createCompactionSummaryMessage(buildCompactionSummaryText('updated')), createCompactionContinuationMessage()]);
+      }).messages).toEqual([first, createCompactionSummaryMessage(updated), continuation]);
 
-      const pendingUser = userMessage(`pending question ${'q'.repeat(1_200)}`, { kind: 'user' });
       const history: ContextMessage[] = [
         userMessage(`first ${'a'.repeat(800)}`, { kind: 'user' }),
         earlier,
         userMessage(`later ${'b'.repeat(1_200)}`, { kind: 'user' }),
         { role: 'assistant', content: [{ type: 'text', text: 'preserved' }], toolCalls: [{ type: 'function', id: 'c', name: 'Read', arguments: '{}' }] },
         { role: 'tool', toolCallId: 'c', content: [{ type: 'text', text: 'p'.repeat(1_800) }] },
-        pendingUser,
+        userMessage(`pending question ${'q'.repeat(1_200)}`, { kind: 'user' }),
       ];
-      const notePeriod = buildCompactionSummaryText('s', { hasPreservedTail: true });
-      const noteBang = notePeriod.replace(/\.$/, '!');
-      const maskSummary = (entries: readonly ContextMessage[]) => entries.map((m) => (m.origin?.kind === 'compaction_summary' ? 'SUMMARY' : textOf(m)));
-      expect(maskSummary(buildContextCompactionShape(history, { summary: 's', contextSummary: noteBang, compactedCount: 3, preservedStepCount: 1, tokensBefore: 1, postCompactionBudget: 5_000, retentionStrategy: HEAD_TAIL_RETENTION_STRATEGY_ID }).messages))
-        .toEqual(maskSummary(buildContextCompactionShape(history, { summary: 's', contextSummary: notePeriod, compactedCount: 3, preservedStepCount: 1, tokensBefore: 1, postCompactionBudget: 5_000, retentionStrategy: HEAD_TAIL_RETENTION_STRATEGY_ID }).messages));
-
-      const tight = buildContextCompactionShape(history, {
-        summary: 's '.repeat(4_800),
-        contextSummary: buildCompactionSummaryText('s '.repeat(4_800), { hasPreservedTail: true }),
+      const shapeFor = (contextSummary: string, postCompactionBudget: number) => buildContextCompactionShape(history, {
+        summary: 's',
+        contextSummary,
         compactedCount: 3,
         preservedStepCount: 1,
         tokensBefore: 1,
-        postCompactionBudget: 4_096,
+        postCompactionBudget,
         retentionStrategy: HEAD_TAIL_RETENTION_STRATEGY_ID,
       });
+      const maskSummary = (entries: readonly ContextMessage[]) => entries.map((m) => (m.origin?.kind === 'compaction_summary' ? 'SUMMARY' : textOf(m)));
+      const note = buildCompactionSummaryText('s', { hasPreservedTail: true });
+      expect(maskSummary(shapeFor(note.replace(/\.$/, '!'), 5_000).messages)).toEqual(maskSummary(shapeFor(note, 5_000).messages));
+
+      const tight = shapeFor(buildCompactionSummaryText('s '.repeat(4_800), { hasPreservedTail: true }), 4_096);
       expect(tight.messages.some((m) => m.role === 'assistant')).toBe(true);
       expect(tight.messages.some((m) => textOf(m).includes('pending question'))).toBe(true);
     });

@@ -87,6 +87,14 @@ describe('Anthropic unsigned historic thinking legalization', () => {
     { role: 'user' as const, content: [{ type: 'text' as const, text: 'Follow up' }] },
   ];
 
+  const encodeFor = (model: string, messages = historyWithUnsignedHistoricThinking) =>
+    anthropicProtocol.encode(
+      testModule({
+        model: { ...TEST_MODEL, spec: { ...TEST_MODEL.spec, provider: 'anthropic', name: model }, thinking: { effort: 'medium' } },
+        messages,
+      }),
+    );
+
   it.each([
     'claude-sonnet-4-5',
     'claude-opus-5-5',
@@ -94,16 +102,7 @@ describe('Anthropic unsigned historic thinking legalization', () => {
     'claude-mythos-preview',
     'claude-unknown-future',
   ])('strips unsigned historic thinking blocks on %s while preserving fresh signed thinking', (model) => {
-    const request = anthropicProtocol.encode(
-      testModule({
-        model: {
-          ...TEST_MODEL,
-          spec: { ...TEST_MODEL.spec, provider: 'anthropic', name: model },
-          thinking: { effort: 'medium' },
-        },
-        messages: historyWithUnsignedHistoricThinking,
-      }),
-    );
+    const request = encodeFor(model);
 
     expect(acceptanceProblems('anthropic', request.params)).toEqual([]);
     expect(request.params.messages[1]).toEqual({
@@ -119,17 +118,22 @@ describe('Anthropic unsigned historic thinking legalization', () => {
     });
   });
 
+  it('preserves unsigned historic thinking on non-Claude Anthropic-compatible gateways', () => {
+    expect(encodeFor('custom-anthropic-gateway').params.messages[1]).toEqual({
+      role: 'assistant',
+      content: [
+        { type: 'thinking', thinking: 'old plan' },
+        { type: 'text', text: 'Preserved reply' },
+      ],
+    });
+  });
+
   it('drops an assistant turn left empty after stripping unsigned thinking', () => {
-    const request = anthropicProtocol.encode(
-      testModule({
-        model: { ...TEST_MODEL, spec: { ...TEST_MODEL.spec, provider: 'anthropic', name: 'claude-opus-5-6' }, thinking: { effort: 'medium' } },
-        messages: [
-          { role: 'user', content: [{ type: 'text', text: 'Prompt' }] },
-          { role: 'assistant', content: [{ type: 'think', think: 'only thought' }], toolCalls: [] },
-          { role: 'user', content: [{ type: 'text', text: 'Continue' }] },
-        ],
-      }),
-    );
+    const request = encodeFor('claude-opus-5-6', [
+      { role: 'user', content: [{ type: 'text', text: 'Prompt' }] },
+      { role: 'assistant', content: [{ type: 'think', think: 'only thought' }], toolCalls: [] },
+      { role: 'user', content: [{ type: 'text', text: 'Continue' }] },
+    ]);
     expect(acceptanceProblems('anthropic', request.params)).toEqual([]);
     expect(request.params.messages).toHaveLength(1);
   });
