@@ -20,18 +20,18 @@ import {
   KIMI_CODE_OAUTH_KEY,
   KIMI_CODE_PROVIDER_NAME,
   resolveKimiCodeOAuthKey,
-} from './managed-kimi-code';
+} from './oauth-config';
 import {
   fetchManagedUserInfo,
   kimiCodeUserInfoUrl,
   type ManagedUserInfoResult,
-} from './managed-userinfo';
+} from './user-info';
 import {
   fetchManagedUsage,
   kimiCodeUsageUrl,
   type FetchManagedUsageError,
   type ManagedQuota,
-} from './managed-usage';
+} from './usage';
 import {
   fetchManagedQuotaResetCardEligibility,
   fetchManagedQuotaResetCards,
@@ -42,17 +42,17 @@ import {
   type ManagedQuotaResetCardEligibilityResult,
   type ManagedQuotaResetCardsResult,
   type ManagedQuotaResetCardUseResult,
-} from './managed-quota-reset-cards';
+} from './quota-reset-cards';
 import {
   fetchManagedAccountProfile,
   fetchManagedWorkspaces,
   kimiCodeWorkspacesUrl,
   type ManagedAccountProfile,
   type ManagedAccountProfileResult,
-  type ManagedEndpointFetchOptions,
   type ManagedWorkspacesResult,
   type WorkspaceTarget,
-} from './managed-workspaces';
+} from './workspaces';
+import type { ManagedEndpointFetchOptions } from './request';
 import { OAuthManager, type LoginOptions, type OAuthManagerOptions } from './oauth-manager';
 import { FileTokenStorage, type TokenStorage } from './storage';
 import { cacheBusinessId, tokenIdentity, userIdFromAccessToken } from './token-identity';
@@ -355,7 +355,7 @@ export class KimiOAuthToolkit {
     ) {
       return previous.done;
     }
-    const done = fetchManagedWorkspaces(managedWorkspacesUrl(baseUrl), accessToken, {
+    const done = fetchManagedWorkspaces(kimiCodeWorkspacesUrl(baseUrl), accessToken, {
       ...this.managedRequestInit(),
       timeoutMs: BUSINESS_ID_REQUEST_TIMEOUT_MS,
     })
@@ -391,7 +391,7 @@ export class KimiOAuthToolkit {
   ): Promise<ManagedWorkspacesResult> {
     return this.withManagedAccessToken(providerName, options, (accessToken) =>
       fetchManagedWorkspaces(
-        managedWorkspacesUrl(options.baseUrl),
+        kimiCodeWorkspacesUrl(options.baseUrl),
         accessToken,
         this.managedRequestInit(),
       ),
@@ -404,8 +404,8 @@ export class KimiOAuthToolkit {
   ): Promise<ManagedAccountProfileResult> {
     return this.withManagedAccessToken(providerName, options, (accessToken) =>
       fetchManagedAccountProfile({
-        userInfoUrl: managedUserInfoUrl(options.baseUrl),
-        workspacesUrl: managedWorkspacesUrl(options.baseUrl),
+        userInfoUrl: kimiCodeUserInfoUrl(options.baseUrl),
+        workspacesUrl: kimiCodeWorkspacesUrl(options.baseUrl),
         accessToken,
         ...this.managedRequestInit(),
       }),
@@ -489,8 +489,8 @@ export class KimiOAuthToolkit {
       }
 
       const profileRes = await fetchManagedAccountProfile({
-        userInfoUrl: managedUserInfoUrl(options.baseUrl),
-        workspacesUrl: managedWorkspacesUrl(options.baseUrl),
+        userInfoUrl: kimiCodeUserInfoUrl(options.baseUrl),
+        workspacesUrl: kimiCodeWorkspacesUrl(options.baseUrl),
         accessToken: switchedAccessToken,
         ...this.managedRequestInit(),
       });
@@ -521,7 +521,7 @@ export class KimiOAuthToolkit {
   ): Promise<AuthManagedUsageResult> {
     return this.withManagedAccessToken(providerName, options, async (accessToken) => {
       const result = await fetchManagedUsage(
-        managedUsageUrl(options.baseUrl),
+        kimiCodeUsageUrl(options.baseUrl),
         accessToken,
         this.managedRequestInit(),
       );
@@ -539,7 +539,7 @@ export class KimiOAuthToolkit {
   ): Promise<AuthManagedUserInfoResult> {
     return this.withManagedAccessToken(providerName, options, async (accessToken) => {
       const result = await fetchManagedUserInfo(
-        managedUserInfoUrl(options.baseUrl),
+        kimiCodeUserInfoUrl(options.baseUrl),
         accessToken,
         this.managedRequestInit(),
       );
@@ -646,7 +646,7 @@ export class KimiOAuthToolkit {
       return error;
     }
     const workspacesResult = await fetchManagedWorkspaces(
-      managedWorkspacesUrl(options.baseUrl),
+      kimiCodeWorkspacesUrl(options.baseUrl),
       accessToken,
       this.managedRequestInit(),
     );
@@ -791,21 +791,6 @@ function defaultKimiHome(): string {
   const override = process.env['KIMI_CODE_HOME'];
   if (override !== undefined && override.length > 0) return override;
   return join(homedir(), '.kimi-code');
-}
-
-function managedUsageUrl(baseUrl: string | undefined): string {
-  if (baseUrl === undefined) return kimiCodeUsageUrl();
-  return `${baseUrl.replace(/\/+$/, '')}/usages`;
-}
-
-function managedUserInfoUrl(baseUrl: string | undefined): string {
-  if (baseUrl === undefined) return kimiCodeUserInfoUrl();
-  return `${baseUrl.replace(/\/+$/, '')}/me`;
-}
-
-function managedWorkspacesUrl(baseUrl: string | undefined): string {
-  if (baseUrl === undefined) return kimiCodeWorkspacesUrl();
-  return `${baseUrl.replace(/\/+$/, '')}/workspaces`;
 }
 
 function normalizeOAuthHost(oauthHost: string): string {

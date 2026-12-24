@@ -1,11 +1,11 @@
 import { z } from 'zod';
 
-import { fetchManagedJson, type ManagedEndpointFetchOptions } from './managed-fetch';
-import { kimiCodeBaseUrl } from './managed-usage';
+import { fetchManagedJson, type ManagedEndpointFetchOptions } from './request';
+import { resolveKimiCodeBaseUrl } from './endpoints';
 import { isRecord } from './utils';
 
-export function kimiCodeUserInfoUrl(): string {
-  return `${kimiCodeBaseUrl()}/me`;
+export function kimiCodeUserInfoUrl(baseUrl?: string): string {
+  return `${resolveKimiCodeBaseUrl(baseUrl)}/me`;
 }
 
 export const managedUserInfoPhoneSchema = z.object({

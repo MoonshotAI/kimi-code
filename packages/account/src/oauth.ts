@@ -10,7 +10,7 @@ import {
   OAuthWorkspaceSwitchError,
   RetryableRefreshError,
 } from './errors';
-import type { WorkspaceTarget } from './managed-workspaces';
+import type { WorkspaceTarget } from './workspaces';
 import type { DeviceAuthorization, DeviceHeaders, OAuthFlowConfig, OAuthRequestHeaders, TokenInfo } from './types';
 import { isRecord } from './utils';
 

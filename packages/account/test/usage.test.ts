@@ -1,14 +1,12 @@
 import { describe, it, expect, vi } from 'vitest';
 
+import { isManagedKimiCodeBaseUrl, kimiCodeBaseUrl } from '../src/endpoints';
 import {
   fetchManagedUsage,
-  formatDuration,
-  isManagedKimiCodeBaseUrl,
-  kimiCodeBaseUrl,
   kimiCodeUsageUrl,
   managedUsageResultSchema,
   parseManagedUsagePayload,
-} from '../src/managed-usage';
+} from '../src/usage';
 
 describe('kimiCodeBaseUrl', () => {
   it('strips trailing slashes from the KIMI_CODE_BASE_URL override', () => {
@@ -49,17 +47,6 @@ describe('isManagedKimiCodeBaseUrl', () => {
     expect(isManagedKimiCodeBaseUrl(undefined)).toBe(false);
     expect(isManagedKimiCodeBaseUrl('')).toBe(false);
     expect(isManagedKimiCodeBaseUrl('not a url')).toBe(false);
-  });
-});
-
-describe('formatDuration', () => {
-  it('formats days/hours/minutes', () => {
-    expect(formatDuration(0)).toBe('0s');
-    expect(formatDuration(45)).toBe('45s');
-    expect(formatDuration(90)).toBe('1m');
-    expect(formatDuration(3600)).toBe('1h');
-    expect(formatDuration(3661)).toBe('1h 1m');
-    expect(formatDuration(86_400 + 7200 + 600)).toBe('1d 2h 10m');
   });
 });
 

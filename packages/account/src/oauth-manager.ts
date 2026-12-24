@@ -15,7 +15,7 @@ import {
   OAuthUnauthorizedError,
   OAuthWorkspaceSwitchError,
 } from './errors';
-import type { WorkspaceTarget } from './managed-workspaces';
+import type { WorkspaceTarget } from './workspaces';
 import {
   pollDeviceToken,
   refreshAccessToken,

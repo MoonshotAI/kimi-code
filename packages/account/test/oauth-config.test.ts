@@ -6,7 +6,7 @@ import {
   resolveKimiCodeOAuthKey,
   resolveKimiCodeOAuthRef,
   resolveKimiCodeRuntimeAuth,
-} from '../src/managed-kimi-code';
+} from '../src/oauth-config';
 
 describe('managed OAuth environment', () => {
   it('keeps the legacy credential key for the default production environment', () => {

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 
 import {
+  formatDuration,
   formatTokenCount,
   quotaUsageRows,
   renderProgressBar,
@@ -9,6 +10,17 @@ import {
   usagePercent,
   usagePercentFromRatio,
 } from '#/utils/usage/usage-format';
+
+describe('formatDuration', () => {
+  it('formats days/hours/minutes', () => {
+    expect(formatDuration(0)).toBe('0s');
+    expect(formatDuration(45)).toBe('45s');
+    expect(formatDuration(90)).toBe('1m');
+    expect(formatDuration(3600)).toBe('1h');
+    expect(formatDuration(3661)).toBe('1h 1m');
+    expect(formatDuration(86_400 + 7200 + 600)).toBe('1d 2h 10m');
+  });
+});
 
 describe('formatTokenCount', () => {
   it('passes small values through unchanged', () => {

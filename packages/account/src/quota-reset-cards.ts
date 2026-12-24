@@ -2,8 +2,8 @@ import {
   fetchManagedJson,
   type ManagedEndpointError,
   type ManagedEndpointFetchOptions,
-} from './managed-fetch';
-import { kimiCodeBaseUrl } from './managed-usage';
+} from './request';
+import { kimiCodeBaseUrl, normalizeBaseUrl } from './endpoints';
 import { isRecord } from './utils';
 
 export type QuotaResetCardStatus = 'available' | 'used' | 'expired';
@@ -77,7 +77,7 @@ export type ManagedQuotaResetCardUseResult =
   | ManagedQuotaResetCardsError;
 
 export function resolveQuotaResetCardsBaseUrl(baseUrl?: string): string {
-  return (baseUrl ?? kimiCodeBaseUrl()).trim().replace(/\/+$/, '');
+  return normalizeBaseUrl((baseUrl ?? kimiCodeBaseUrl()).trim());
 }
 
 export function kimiCodeQuotaResetCardsUrl(
