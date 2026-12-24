@@ -15,6 +15,7 @@ import { IProjectStoreService } from './projectStore';
 import { formatCoordinatorState, formatThreadState } from './projectStateText';
 import { IProjectWorktreeService } from './projectWorktrees';
 import { ISessionThreadsService } from './sessionThreads';
+import { sortByAttention } from './threadOverview';
 import {
   PROJECT_MEMORY_INDEX_FILE,
   PROJECT_MEMORY_MAX_BYTES,
@@ -156,6 +157,7 @@ export class AgentProjectContextInjectionService
     return formatCoordinatorState({
       mode: snapshot.meta.worktree?.mode ?? DEFAULT_WORKTREE_SETTINGS.mode,
       canUseWorktrees: repo?.isRepo === true && repo.unavailableReason === undefined,
+      continuesAfterLimit: snapshot.meta.continueAfterLimitReset === true,
       threads,
       readyToMerge: merge?.items.filter((item) => item.ready).map((item) => item.title) ?? [],
     });
@@ -193,6 +195,8 @@ export function truncateMemoryIndex(content: string): {
   }
   return { text: joined, truncated };
 }
+
+const MAX_LISTED_THREADS = 50;
 
 function formatFullProjectContext(
   snapshot: ProjectSnapshot,
@@ -300,11 +304,13 @@ function formatFullProjectContext(
 
   if (threads.length > 0) {
     lines.push('', '<project_threads>');
-    for (const thread of threads) {
+    for (const thread of sortByAttention(threads).slice(0, MAX_LISTED_THREADS)) {
       const modelMeta = [thread.model, thread.thinking].filter((v): v is string => v !== undefined).join(' · ');
       const suffix = modelMeta.length > 0 ? ` (${modelMeta})` : '';
       lines.push(`- [${thread.status}] ${thread.title} (${thread.id})${suffix}`);
     }
+    const hidden = threads.length - MAX_LISTED_THREADS;
+    if (hidden > 0) lines.push(`- ${String(hidden)} more, see ThreadList`);
     lines.push('</project_threads>');
   }
 

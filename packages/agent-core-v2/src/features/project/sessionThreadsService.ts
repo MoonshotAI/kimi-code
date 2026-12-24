@@ -79,6 +79,7 @@ import {
   type DeliveredAs,
   type CreatedProjectThread,
 } from './sessionThreads';
+import { mayBeChangingFiles, shorten, sortByAttention } from './threadOverview';
 import { formatThreadTurnReport, threadReportOf, turnStepOf } from './threadReport';
 import {
   readThreadsFile,
@@ -88,7 +89,7 @@ import {
   type StoredThreadsFile,
   type ThreadPlacement,
 } from './threadsFile';
-import { readUsageLimit, usageLimitBackoffMs } from './threadUsageLimit';
+import { readUsageLimit, usageLimitBackoffMs, usageLimitFloorMs, usageLimitResetOf } from './threadUsageLimit';
 
 export { formatThreadTurnReportHeadline } from './threadReport';
 
@@ -102,7 +103,7 @@ const FOLDER_TOOLS: ReadonlySet<string> = new Set([
   'Agent',
 ]);
 
-const STORED_PROMPT_ORIGINS: ReadonlySet<PromptOrigin['kind']> = new Set([
+const USER_PROMPT_ORIGINS: ReadonlySet<PromptOrigin['kind']> = new Set([
   'user',
   'skill_activation',
   'plugin_command',
@@ -110,6 +111,8 @@ const STORED_PROMPT_ORIGINS: ReadonlySet<PromptOrigin['kind']> = new Set([
 
 /** How long creating a thread waits for its folder before it answers with the thread still queued. */
 const CREATE_WAIT_MS = 15_000;
+const MAX_FOLDER_NAMES = 3;
+const MAX_FOLDER_NAME_CHARS = 40;
 const DISK_RETRY_MS = 60_000;
 const USAGE_FLUSH_MS = 5_000;
 const MAX_TIMER_MS = 2 ** 31 - 1;
@@ -299,8 +302,14 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     }
   }
 
-  hasThread(threadId: string): boolean {
-    return this.threadsById.has(threadId);
+  threadIdOf(agentId: string): string | undefined {
+    const seen = new Set<string>();
+    let owner: string | undefined = agentId;
+    while (owner !== undefined && !this.threadsById.has(owner) && !seen.has(owner)) {
+      seen.add(owner);
+      owner = this.parentAgents.get(owner);
+    }
+    return owner !== undefined && this.threadsById.has(owner) ? owner : undefined;
   }
 
   getSync(threadId: string): ProjectThreadRecord | undefined {
@@ -438,9 +447,10 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       const resolved = await resolveProjectModel(this.providerCatalog, {
         model: patch.model ?? existing.model,
         thinking: patch.thinking ?? existing.thinking,
+        thinkingIsStored: patch.thinking === undefined,
       });
       model = resolved.modelId ?? model;
-      thinking = resolved.thinking ?? thinking;
+      thinking = resolved.thinking;
     }
     const role =
       patch.role === undefined
@@ -460,7 +470,9 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       if (patch.model !== undefined && model !== undefined && model !== existing.model) {
         await loop.setModel(model);
       }
-      if (patch.thinking !== undefined && thinking !== undefined) loop.setThinking(thinking);
+      if (thinking !== undefined && (patch.thinking !== undefined || thinking !== existing.thinking)) {
+        loop.setThinking(thinking);
+      }
       if (disallowedTools !== undefined) loop.update({ disallowedTools: [...disallowedTools] });
     }
     const runtime = this.runtimeOf(threadId);
@@ -489,7 +501,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       title,
       ...(role === undefined ? {} : { role: role.id, roleName: role.name }),
       ...(model === undefined ? {} : { model }),
-      ...(thinking === undefined ? {} : { thinking }),
+      thinking,
       rolePrompt,
       ...(patch.readOnly === undefined ? {} : { readOnly: patch.readOnly }),
       ...(disallowedTools === undefined ? {} : { disallowedTools }),
@@ -546,6 +558,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       by,
       ...(reason === undefined ? {} : { reason }),
       ...turnStepOf(existing.turnProgress),
+      ...(turnId === undefined ? {} : { turnNumber: turnId }),
       at: Date.now(),
     };
     this.update(threadId, (current) => ({
@@ -591,9 +604,9 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   async retry(threadId: string): Promise<ProjectThreadRecord> {
     await this.whenOpen();
     const thread = this.requireThread(threadId);
-    const waitsForLimit = thread.status === 'queued' && thread.waitReason?.kind === 'usage_limit';
     const ended = ['failed', 'stopped', 'interrupted'].includes(thread.status);
-    if (this.runtimeOf(threadId).phase === 'running' || (!ended && !waitsForLimit)) return thread;
+    if (this.runtimeOf(threadId).phase === 'running' || (!ended && !waitsForUsageLimit(thread))) return thread;
+    this.runtimeOf(threadId).limitHits = 0;
     this.goOn(threadId, thread.status === 'interrupted' ? 'interrupted' : 'retry');
     this.pump();
     await this.save();
@@ -756,6 +769,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     if (runtime !== undefined) runtime.parked = false;
     const wasIdle = runtime === undefined ? loop?.canDispatchImmediately() === true : runtime.phase === 'idle';
     loop?.submit(item.entry);
+    if (runtime !== undefined && this.usageLimitMayBeOver(target)) this.goOn(target, 'retry');
     this.pump();
     return wasIdle && (runtime === undefined || runtime.phase !== 'idle') ? 'turn' : 'queue';
   }
@@ -811,8 +825,17 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
         other.workspace?.kind !== 'worktree' &&
         !this.placements.has(other.id),
     );
-    const names = others.length === 0 ? 'nobody' : others.map((other) => other.title).join(', ');
-    return `the main folder, shared with: ${names}${suffix}`;
+    const names = sortByAttention(others)
+      .toSorted((a, b) => Number(mayBeChangingFiles(b)) - Number(mayBeChangingFiles(a)))
+      .slice(0, MAX_FOLDER_NAMES)
+      .map((other) => shorten(other.title, MAX_FOLDER_NAME_CHARS))
+      .join(', ');
+    const more = others.length - MAX_FOLDER_NAMES;
+    const shared =
+      more > 0
+        ? `shared with ${String(others.length)} threads: ${names} and ${String(more)} more`
+        : `shared with: ${others.length === 0 ? 'nobody' : names}`;
+    return `the main folder, ${shared}${suffix}`;
   }
 
   private async load(): Promise<void> {
@@ -993,7 +1016,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     if (mayComeFromClosing && this.isLoopClosing(agentId)) return;
     if (event.type === 'prompt.submitted' || event.type === 'prompt.notified') {
       this.trackPrompt(agentId, event.message);
-      this.noteWork(agentId);
+      this.noteWork(agentId, event.message);
     } else if (event.type === 'prompt.canceled' && event.canceled) {
       this.removeFromQueue(agentId, [event.promptId]);
       if (event.startingTurnId !== undefined) this.afterRetractedTurn(agentId);
@@ -1090,10 +1113,10 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   ): ThreadTurnEnd {
     const runtime = this.runtimeOf(threadId);
     const thread = this.requireThread(threadId);
-    const steps = turnStepOf(thread.turnProgress);
+    const steps = { ...turnStepOf(thread.turnProgress), turnNumber: turnId };
     const at = Date.now();
     if (stop !== undefined) {
-      const turn = thread.lastTurn ?? { outcome: 'stopped', by: stop.by, at };
+      const turn = thread.lastTurn ?? { outcome: 'stopped', by: stop.by, turnNumber: turnId, at };
       this.update(threadId, (current) => ({ ...current, turnProgress: undefined }));
       return turn;
     }
@@ -1104,7 +1127,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     if (outcome.type === 'done') {
       const explicit = runtime.explicitTurnId === turnId && thread.status !== 'working';
       status = this.hasOpenQuestion(threadId) ? 'waiting_on_you' : explicit ? thread.status : 'idle';
-      turn = { outcome: 'completed', at };
+      turn = { outcome: 'completed', turnNumber: turnId, at };
       runtime.limitHits = 0;
     } else if (outcome.type === 'failed') {
       turn = { outcome: 'failed', reason: errorText(outcome.error ?? 'Unknown error'), ...steps, at };
@@ -1113,7 +1136,10 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       if (limit !== undefined) {
         runtime.limitHits += 1;
         runtime.continueTurn = 'retry';
-        const wait = limit.retryAfterMs ?? this.backoffWhenContinuing(runtime);
+        const wait =
+          limit.retryAfterMs === undefined
+            ? this.backoffWhenContinuing(runtime)
+            : Math.max(limit.retryAfterMs, usageLimitFloorMs(runtime.limitHits));
         waitReason = { kind: 'usage_limit', ...(wait === undefined ? {} : { resumeAt: at + wait }) };
       }
     } else if (outcome.type === 'aborted') {
@@ -1229,8 +1255,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
 
   private trackPrompt(agentId: string, entry: UserMessage): void {
     const id = entry.attributes?.promptId;
-    const origin = (entry.attributes?.origin as PromptOrigin | undefined) ?? { kind: 'user' };
-    if (id === undefined || !STORED_PROMPT_ORIGINS.has(origin.kind) || this.queues.has(agentId, id)) return;
+    if (id === undefined || !isFromUser(entry) || this.queues.has(agentId, id)) return;
     const createdAt = Date.parse(entry.attributes?.createdAt ?? '');
     this.addToQueue(agentId, { id, createdAt: Number.isNaN(createdAt) ? Date.now() : createdAt, entry });
     if (agentId === MAIN_AGENT_ID) queueMicrotask(() => this.putUserPromptFirst(id));
@@ -1250,7 +1275,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   }
 
   /** A prompt reached a thread's loop. With its gate open the turn starts right now and takes a slot. */
-  private noteWork(agentId: string): void {
+  private noteWork(agentId: string, entry: UserMessage): void {
     if (agentId === MAIN_AGENT_ID || agentId === this.replaying) return;
     const runtime = this.runtimeOf(agentId);
     if (runtime.phase !== 'idle') {
@@ -1263,6 +1288,10 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       return;
     }
     runtime.parked = false;
+    if (isFromUser(entry) && waitsForUsageLimit(this.threadsById.get(agentId))) {
+      runtime.limitHits = 0;
+      this.goOn(agentId, 'retry');
+    }
     queueMicrotask(() => this.pump());
   }
 
@@ -1281,7 +1310,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
         this.update(agentId, (current) => ({ ...current, status: 'idle' }));
       }
       if (stop !== undefined && stop.by !== 'coordinator' && thread?.lastTurn !== undefined) {
-        void this.report(agentId, thread.lastTurn);
+        void this.report(agentId, { ...thread.lastTurn, turnNumber: undefined });
       }
       if (thread?.status === 'done') void this.giveBackFolder(agentId, 'done');
       this.pump();
@@ -1814,7 +1843,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     clearTimeout(runtime.retryTimer);
     runtime.retryTimer = undefined;
     if (thread?.waitReason?.kind !== 'usage_limit' || this.project?.continueAfterLimitReset !== true) return;
-    const resumeAt = thread.waitReason.resumeAt ?? Date.now() + usageLimitBackoffMs(runtime.limitHits);
+    const resumeAt = usageLimitResetOf(thread, runtime.limitHits);
     if (thread.waitReason.resumeAt === undefined) {
       this.update(threadId, (current) => ({ ...current, waitReason: { kind: 'usage_limit', resumeAt } }));
       void this.save();
@@ -1832,6 +1861,13 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       void this.save();
     }, delay);
     runtime.retryTimer.unref?.();
+  }
+
+  /** A message of the coordinator does not wake a thread before the reset; only the user may try at any time. */
+  private usageLimitMayBeOver(threadId: string): boolean {
+    const thread = this.threadsById.get(threadId);
+    if (thread?.waitReason?.kind !== 'usage_limit') return false;
+    return Date.now() >= usageLimitResetOf(thread, this.runtimeOf(threadId).limitHits);
   }
 
   private armDiskRetry(): void {
@@ -1868,13 +1904,8 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   }
 
   private addUsage(agentId: string, added: Omit<ThreadUsage, 'updatedAt'>): void {
-    let owner = agentId;
-    const seen = new Set<string>();
-    while (owner !== MAIN_AGENT_ID && !this.threadsById.has(owner) && !seen.has(owner)) {
-      seen.add(owner);
-      owner = this.parentAgents.get(owner) ?? MAIN_AGENT_ID;
-    }
-    if (owner === MAIN_AGENT_ID) {
+    const owner = this.threadIdOf(agentId);
+    if (owner === undefined) {
       this.coordinatorUsage = sumUsage(this.coordinatorUsage, added);
       return;
     }
@@ -1892,15 +1923,9 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   }
 
   private hasOpenQuestion(threadId: string): boolean {
-    return (
-      interactions.findAll({
-        resolved: false,
-        tags: {
-          [INTERACTION_TAG_SESSION_ID]: this.sessionCtx.sessionId,
-          [INTERACTION_TAG_AGENT_ID]: threadId,
-        },
-      }).length > 0
-    );
+    return interactions
+      .findAll({ resolved: false, tags: { [INTERACTION_TAG_SESSION_ID]: this.sessionCtx.sessionId } })
+      .some(({ tags }) => this.threadIdOf(String(tags[INTERACTION_TAG_AGENT_ID])) === threadId);
   }
 
   private canSteer(agentId: string, loop: IAgentLoopService): boolean {
@@ -2116,12 +2141,18 @@ function reminderEntry(text: string): UserMessage {
   }) as UserMessage;
 }
 
+function isFromUser(entry: UserMessage): boolean {
+  const origin = (entry.attributes?.origin as PromptOrigin | undefined) ?? { kind: 'user' };
+  return USER_PROMPT_ORIGINS.has(origin.kind);
+}
+
+function waitsForUsageLimit(thread: ProjectThreadRecord | undefined): boolean {
+  return thread?.status === 'queued' && thread.waitReason?.kind === 'usage_limit';
+}
+
 /** A thread that cannot run even if a slot is free. */
 function isBlocked(thread: ProjectThreadRecord): boolean {
-  return (
-    thread.status === 'queued' &&
-    (thread.waitReason?.kind === 'usage_limit' || thread.waitReason?.kind === 'disk')
-  );
+  return waitsForUsageLimit(thread) || (thread.status === 'queued' && thread.waitReason?.kind === 'disk');
 }
 
 /** The status the turn left behind, also when the thread is already busy with its next message. */

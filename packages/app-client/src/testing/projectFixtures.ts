@@ -161,7 +161,7 @@ export function projectDetailFixture(overrides: Partial<AppProjectDetail> = {}):
     workspacePath: `${HOME}/Developer/billing-api`,
     coordinatorSessionId: `session_${id}`,
     files: [],
-    threadCounts: { waitingOnYou: 0, working: 0, queued: 0, idle: 0, done: 0, failed: 0 },
+    threadCounts: { waitingOnYou: 0, working: 0, queued: 0, idle: 0, done: 0, failed: 0, stopped: 0, interrupted: 0 },
     createdAt: ago(9 * DAY),
     updatedAt: ago(DAY),
     instructions: '',

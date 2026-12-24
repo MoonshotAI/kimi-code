@@ -180,7 +180,7 @@ describe('project routes', () => {
     it('hides archived projects unless asked for them and counts threads', async () => {
       const store = useFakeProjectStore(server);
       store.metas = [projectMeta({ id: 'active' }), projectMeta({ id: 'old', archivedAt: AT })];
-      store.counts = { waitingOnYou: 1, working: 2, queued: 3, idle: 4, done: 5, failed: 6 };
+      store.counts = { waitingOnYou: 1, working: 2, queued: 3, idle: 4, done: 5, failed: 6, stopped: 7, interrupted: 8 };
       const ids = async (query: string) =>
         (await call<{ projects: { id: string }[] }>('GET', `/projects${query}`)).data.projects.map((project) => project.id);
       expect(await ids('')).toEqual(['active']);
@@ -190,7 +190,7 @@ describe('project routes', () => {
       expect((await call('GET', '/projects?archived=maybe')).code).toBe(ErrorCode.VALIDATION_FAILED);
       const listed = await call<{ projects: unknown[] }>('GET', '/projects');
       expect(listed.data.projects[0]).toMatchObject({
-        thread_counts: { waiting_on_you: 1, working: 2, queued: 3, idle: 4, done: 5, failed: 6 },
+        thread_counts: { waiting_on_you: 1, working: 2, queued: 3, idle: 4, done: 5, failed: 6, stopped: 7, interrupted: 8 },
       });
     });
 
@@ -303,7 +303,7 @@ describe('project routes', () => {
         filesMade: 2,
         total: USAGE,
         coordinator: USAGE,
-        threads: [{ sessionId: 's', threadId: 't', title: 'T', role: 'writer', status: 'done', usage: USAGE }],
+        threads: [{ sessionId: 's', threadId: 't', title: 'T', role: 'writer', roleName: 'Writer', status: 'done', usage: USAGE }],
         roles: [{ role: null, threads: 1, usage: USAGE }],
       };
       expect((await call('GET', '/projects/p/usage')).data).toEqual({
@@ -311,7 +311,7 @@ describe('project routes', () => {
         files_made: 2,
         total: WIRE_USAGE,
         coordinator: WIRE_USAGE,
-        threads: [{ session_id: 's', thread_id: 't', title: 'T', role: 'writer', status: 'done', usage: WIRE_USAGE }],
+        threads: [{ session_id: 's', thread_id: 't', title: 'T', role: 'writer', role_name: 'Writer', status: 'done', usage: WIRE_USAGE }],
         roles: [{ role: null, threads: 1, usage: WIRE_USAGE }],
       });
     });
@@ -704,10 +704,10 @@ describe('project routes', () => {
         report: { status: 'failed', outcome: 'failed', reason: 'R', stepIndex: 1, stepCount: 2, branch: 'kimi/a' },
       };
       useFakeSessionMessaging(server, sessionId).pending = [message];
-      const users = vi.spyOn(server.core.accessor.get(IProjectWorktreeService), 'usersOfMainFolder').mockResolvedValue([{ threadId: 'slot', title: 'slot' }]);
+      const users = vi.spyOn(server.core.accessor.get(IProjectWorktreeService), 'usersOfMainFolder').mockResolvedValue({ users: [{ threadId: 'slot', title: 'slot' }], others: 2 });
       onTestFinished(() => users.mockRestore());
 
-      const { data } = await call<{ threads: Record<string, unknown>[]; pending_messages: Record<string, unknown>[]; main_folder_users: unknown }>('GET', `/sessions/${sessionId}/threads`);
+      const { data } = await call<{ threads: Record<string, unknown>[]; pending_messages: Record<string, unknown>[]; main_folder_users: unknown; main_folder_others: unknown }>('GET', `/sessions/${sessionId}/threads`);
       expect(listSessionThreadsResponseSchema.strict().safeParse(data).error).toBeUndefined();
       expect(Object.keys(data.threads[0]!).toSorted()).toEqual(Object.keys(projectThreadSchema.shape).toSorted());
       expect(data.threads[0]).toMatchObject({
@@ -726,6 +726,7 @@ describe('project routes', () => {
       expect(Object.keys(data.pending_messages[0]!).toSorted()).toEqual(Object.keys(pendingProjectMessageSchema.shape).toSorted());
       expect(data.pending_messages[0]).toMatchObject({ report: { step_index: 1, step_count: 2, branch: 'kimi/a' }, recipients: ['full', 'slot'] });
       expect(data.main_folder_users).toEqual([{ thread_id: 'slot', title: 'slot' }]);
+      expect(data.main_folder_others).toBe(2);
     });
 
     it('passes every field of a new thread on', async () => {

@@ -253,12 +253,9 @@ export function registerPromptsRoutes(app: PromptRouteHost, core: Scope, _conver
           clientKind,
         );
         if (legacy) {
-          const statusPromise = waitForLegacyPromptStatus(
-            outcome.prompt,
-            outcome.events,
-            outcome.promptId,
-            outcome.acceptedAs,
-          );
+          const statusPromise = outcome.wasAcceptedEarlier === true && outcome.acceptedAs !== 'queue'
+            ? Promise.resolve<PromptStatus>('running')
+            : waitForLegacyPromptStatus(outcome.prompt, outcome.events, outcome.promptId, outcome.acceptedAs);
           void statusPromise.then((status) => {
             attempt.succeed(projectLegacyPromptItem(outcome, status));
           });
@@ -608,6 +605,7 @@ interface SubmissionOutcome {
   readonly createdAt: string;
   readonly metadata?: Record<string, unknown>;
   readonly acceptedAs: 'turn' | 'steer' | 'queue';
+  readonly wasAcceptedEarlier?: boolean;
   readonly prompt: IAgentLoopService;
   readonly events: IEventBus;
 }
@@ -760,6 +758,36 @@ export async function runPromptSubmission(
   return projectSubmissionAck(outcome);
 }
 
+function acceptedBeforeRestart(
+  resolved: { readonly prompt: IAgentLoopService; readonly events: IEventBus },
+  promptId: string,
+  body: PromptSubmission,
+): SubmissionOutcome | undefined {
+  const { prompt, events } = resolved;
+  const waiting = prompt.promptSnapshot(promptId);
+  const isQueued = waiting?.state === 'pending';
+  if (!isQueued && !prompt.hasRestoredPrompt(promptId)) return undefined;
+  const message = isQueued ? waiting.message : prompt.history().find((entry) => entry.id === promptId);
+  const sent = body.content.flatMap((part) => (part.type === 'text' ? [part.text.trim()] : []));
+  if (message !== undefined) {
+    const text = message.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n');
+    if (!sent.every((part) => text.includes(part))) {
+      throw new Error2(ErrorCodes.PROMPT_ID_CONFLICT, `prompt_id '${promptId}' is already used by a different request`);
+    }
+  }
+  return {
+    promptId,
+    userMessageId: waiting?.userMessageId ?? promptId,
+    content: message === undefined ? projectPromptContentParts(contentToCoreParts(body.content)) : projectUserContent(message),
+    createdAt: waiting?.createdAt ?? new Date().toISOString(),
+    ...(body.metadata === undefined ? {} : { metadata: body.metadata }),
+    acceptedAs: isQueued ? 'queue' : 'turn',
+    wasAcceptedEarlier: true,
+    prompt,
+    events,
+  };
+}
+
 async function performPromptSubmission(
   core: Scope,
   session_id: string,
@@ -791,20 +819,33 @@ async function performPromptSubmission(
         );
       }
     }
-    await assertPromptFileRefs(body.content, core.accessor.get(IFileService));
-    await assertPromptPathRefs(body.content);
-    if (body.skills !== undefined) {
-      await assertActivatableSkills(
-        session.accessor.get(ISessionSkillCatalog),
-        body.skills,
+    let resolvedSessionMedia: Awaited<ReturnType<typeof resolvePromptSessionMediaRefs>>;
+    try {
+      await assertPromptFileRefs(body.content, core.accessor.get(IFileService));
+      await assertPromptPathRefs(body.content);
+      if (body.skills !== undefined) {
+        await assertActivatableSkills(
+          session.accessor.get(ISessionSkillCatalog),
+          body.skills,
+        );
+      }
+      resolvedSessionMedia = await resolvePromptSessionMediaRefs(
+        body.content,
+        session.accessor.get(ISessionMediaStore),
+        core.accessor.get(IFileService),
       );
+    } catch (error) {
+      const agents = (await session.accessor.get(ISessionMetadata).read()).agents;
+      if (agents?.[body.agent_id ?? MAIN_AGENT_ID] !== undefined) {
+        resolved ??= await resolvePromptFromSession(session, body.agent_id).catch(() => undefined);
+      }
+      const earlier = resolved === undefined ? undefined : acceptedBeforeRestart(resolved, promptId, body);
+      if (earlier !== undefined) return earlier;
+      throw error;
     }
-    const resolvedSessionMedia = await resolvePromptSessionMediaRefs(
-      body.content,
-      session.accessor.get(ISessionMediaStore),
-      core.accessor.get(IFileService),
-    );
     resolved ??= await resolvePromptFromSession(session, body.agent_id);
+    const earlier = acceptedBeforeRestart(resolved, promptId, body);
+    if (earlier !== undefined) return earlier;
     let preparedMedia: PromptMediaPreparation | undefined;
     let enqueued = false;
     try {

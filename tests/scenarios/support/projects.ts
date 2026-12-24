@@ -73,7 +73,7 @@ export interface ProjectMessageOriginDto {
   readonly message_id: string;
   readonly from_agent_id: string;
   readonly summary: string;
-  readonly report?: { readonly status: string; readonly outcome: string; readonly reason?: string };
+  readonly report?: { readonly status: string; readonly outcome: string; readonly reason?: string; readonly turn_number?: number };
   readonly recipients?: readonly string[];
 }
 

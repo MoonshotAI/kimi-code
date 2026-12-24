@@ -724,7 +724,7 @@ async function readWaitSnapshot(
   live: ISessionScopeHandle | undefined;
 }> {
   const live = getLiveSessionById(core.accessor, id);
-  const pendingInteractions = listPendingInteractions(id);
+  const pendingInteractions = listPendingInteractions(id, live);
   let baseSession: Session;
   if (live !== undefined) {
     baseSession = await toLiveWireSession(core, live);

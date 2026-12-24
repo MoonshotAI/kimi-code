@@ -756,18 +756,22 @@ describe('thread worktrees', () => {
     expect(await h.service.remove(PROJECT_ID, ['wt-x'], { allow: 'files' })).toMatchObject([{ removed: false }]);
   });
 
-  it('lists the threads that write in the main folder', async () => {
+  it('lists the threads that may be changing files in the main folder and counts the others', async () => {
     h.threads = [
       { id: 'a', title: 'A', status: 'working' },
       { id: 'b', title: 'B', status: 'done' },
       { id: 'c', title: 'C', status: 'working', readOnly: true },
       { id: 'd', title: 'D', status: 'idle', workspace: { kind: 'worktree' } },
       { id: 'e', title: 'E', status: 'idle', workspace: { kind: 'main', path: h.repo } },
+      { id: 'f', title: 'F', status: 'waiting_on_you' },
+      { id: 'g', title: 'G', status: 'stopped' },
+      { id: 'h', title: 'H', status: 'queued', waitReason: { kind: 'slot' } },
+      { id: 'i', title: 'I', status: 'queued', waitReason: { kind: 'worktree', step: 'setup' } },
     ] as ProjectThreadRecord[];
-    expect(await h.service.usersOfMainFolder(SESSION_ID)).toEqual([
-      { threadId: 'a', title: 'A' },
-      { threadId: 'e', title: 'E' },
-    ]);
+    expect(await h.service.usersOfMainFolder(SESSION_ID)).toEqual({
+      users: [{ threadId: 'a', title: 'A' }, { threadId: 'f', title: 'F' }],
+      others: 3,
+    });
   });
 
   it('knows which agents a session move must leave alone', () => {

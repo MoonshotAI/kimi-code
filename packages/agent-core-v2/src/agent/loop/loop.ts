@@ -337,6 +337,9 @@ export interface IAgentLoopService extends EffectiveProfileReader {
   flushReminders(): void;
 
   promptSnapshot(id: string): PromptSnapshot | undefined;
+
+  /** True for a prompt that ran before this agent was last loaded. */
+  hasRestoredPrompt(id: string): boolean;
 }
 
 export const IAgentLoopService = createDecorator<IAgentLoopService>('agentLoopService');

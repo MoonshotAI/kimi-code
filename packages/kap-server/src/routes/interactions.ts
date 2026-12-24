@@ -51,8 +51,9 @@ export function registerInteractionsRoutes(app: InteractionRouteHost, core: Scop
     },
     async (req, reply) => {
       const { session_id } = req.params;
+      const session = getLiveSessionById(core.accessor, session_id);
       const exists =
-        getLiveSessionById(core.accessor, session_id) !== undefined ||
+        session !== undefined ||
         (await core.accessor.get(ISessionIndex).get(session_id)) !== undefined;
       if (!exists) {
         reply.send(
@@ -60,7 +61,7 @@ export function registerInteractionsRoutes(app: InteractionRouteHost, core: Scop
         );
         return;
       }
-      reply.send(okEnvelope({ items: listPendingInteractions(session_id) }, req.id));
+      reply.send(okEnvelope({ items: listPendingInteractions(session_id, session) }, req.id));
     },
   );
   app.get(

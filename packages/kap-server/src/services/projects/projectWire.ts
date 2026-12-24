@@ -130,6 +130,8 @@ function toWireThreadCounts(counts: CoreProjectThreadCounts): ProjectThreadCount
     idle: counts.idle,
     done: counts.done,
     failed: counts.failed,
+    stopped: counts.stopped,
+    interrupted: counts.interrupted,
   };
 }
 
@@ -217,11 +219,13 @@ export function toWireProjectUsage(usage: CoreProjectUsage): ProjectUsage {
       thread_id: thread.threadId,
       title: thread.title,
       role: thread.role,
+      role_name: thread.roleName,
       status: thread.status,
       usage: toWireThreadUsage(thread.usage),
     })),
     roles: usage.roles.map((role) => ({
       role: role.role,
+      role_name: role.roleName,
       threads: role.threads,
       usage: toWireThreadUsage(role.usage),
     })),
@@ -331,6 +335,7 @@ export function toWireMessageReport(
     reason: report.reason,
     step_index: report.stepIndex,
     step_count: report.stepCount,
+    turn_number: report.turnNumber,
     branch: report.branch,
   };
 }

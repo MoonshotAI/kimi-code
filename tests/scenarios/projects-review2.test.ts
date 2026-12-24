@@ -13,7 +13,7 @@ const quota = (retryAfterSeconds: number) => httpError(429, {
 });
 
 describe('Projects, second review', () => {
-  test.fails('a message from the user starts a thread again once its usage limit has reset', async ({ kap, model }) => {
+  test('a message from the user starts a thread again once its usage limit has reset', async ({ kap, model }) => {
     const scenario = await startProject(kap);
     model.lane('main').unscripted({ reply: say('Noted.') });
     const lane = model.route('guide', (request) => request.metadata?.agentRole !== 'main' && request.rawBody.includes('Translate the guide.'));
@@ -31,7 +31,7 @@ describe('Projects, second review', () => {
     }
   });
 
-  test.fails('a thread out of quota goes on after a restart without opening the project', async ({ kap, model }) => {
+  test('a thread out of quota goes on after a restart without opening the project', async ({ kap, model }) => {
     const scenario = await startProject(kap);
     await kap.rest.patch(scenario.projectPath, { continue_after_limit_reset: true });
     model.lane('main').unscripted({ reply: say('Noted.') });
@@ -50,7 +50,7 @@ describe('Projects, second review', () => {
     }
   });
 
-  test.for(['main', 'thread'])('a prompt sent again with the same id after a restart does not run twice (%s)', { fails: true, timeout: 90_000 }, async (where, { model }) => {
+  test.for(['main', 'thread'])('a prompt sent again with the same id after a restart does not run twice (%s)', { timeout: 90_000 }, async (where, { model }) => {
     const home = await createTestHome('projects-review2');
     await model.listen();
     await writeKimiConfig(home.dataDir, fakeModelConfig(model));
@@ -78,22 +78,26 @@ describe('Projects, second review', () => {
     }
   });
 
-  test.fails('ThreadList tells the coordinator of all of 60 threads', async ({ kap, model }) => {
+  test('ThreadList tells the coordinator of all of 60 threads, 50 at a time', async ({ kap, model }) => {
     const scenario = await startProject(kap);
     model.lane('main').unscripted({ reply: say('Noted.') });
     for (let index = 0; index < 60; index += 1) {
       await scenario.createThread({ title: `Look at part number ${String(index)} of the plan`, brief: 'x', auto_start: false });
     }
-    model.script(call('ThreadList', {}), say('Looked.'));
+    model.script(call('ThreadList', {}), call('ThreadList', { offset: 50 }), say('Looked.'));
     await kap.prompt(scenario.sessionId, 'Which threads are there?');
-    await until('the list', () => model.requests('main').length === 2);
+    await until('the lists', () => model.requests('main').length === 3);
     await kap.waitIdle(scenario.sessionId);
-    const told = model.requests('main')[1]!.texts('tool').at(-1)!;
+    const pages = model.requests('main')[2]!.texts('tool').map((text) => JSON.parse(text) as {
+      readonly total: number; readonly next_offset?: number; readonly threads: readonly { readonly thread_id: string }[];
+    });
+    expect(pages).toMatchObject([{ total: 60, next_offset: 50 }, { total: 60 }]);
+    expect(pages.map((page) => page.threads.length)).toEqual([50, 10]);
     const { threads } = await scenario.listThreads();
-    expect(threads.filter(({ id }) => told.includes(`"thread_id": "${id}"`))).toHaveLength(60);
+    expect(pages.flatMap((page) => page.threads.map((thread) => thread.thread_id)).toSorted()).toEqual(threads.map(({ id }) => id).toSorted());
   }, 60_000);
 
-  test.fails('an approval that a helper of a thread asks for makes the thread wait for the user', async ({ kap, model }) => {
+  test('an approval that a helper of a thread asks for makes the thread wait for the user', async ({ kap, model }) => {
     const scenario = await startProject(kap);
     model.lane('main').unscripted({ reply: say('Noted.') });
     model.scriptFor('Clean up.', call('Agent', { description: 'Clean', prompt: 'Clean the cache.', subagent_type: 'coder' }), say('Clean.'));
@@ -103,6 +107,8 @@ describe('Projects, second review', () => {
     const waits = async () => (await scenario.thread('Cleaner')).status === 'waiting_on_you' && (await scenario.detail()).thread_counts?.['waiting_on_you'] === 1;
     try {
       await expect(until('the thread to wait for the user', waits, { timeoutMs: 3_000 })).resolves.toBe(true);
+      expect(approval).toMatchObject({ thread_id: (await scenario.thread('Cleaner')).id });
+      expect(approval.agent_id).not.toBe((await scenario.thread('Cleaner')).id);
     } finally {
       await kap.answer(scenario.sessionId, approval.interaction_id, { kind: 'approval', decision: 'rejected' });
       await scenario.waitForThreads({ Cleaner: 'idle' });

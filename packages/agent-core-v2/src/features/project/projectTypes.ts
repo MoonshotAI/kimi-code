@@ -265,6 +265,8 @@ export interface ThreadTurnEnd {
   readonly by?: 'user' | 'coordinator' | 'app';
   readonly stepIndex?: number;
   readonly stepCount?: number;
+  /** The number of the turn in the thread's transcript. */
+  readonly turnNumber?: number;
   readonly at: number;
 }
 
@@ -308,6 +310,8 @@ export interface ProjectThreadCounts {
   readonly idle: number;
   readonly done: number;
   readonly failed: number;
+  readonly stopped: number;
+  readonly interrupted: number;
 }
 
 export interface ProjectUsage {
@@ -320,11 +324,14 @@ export interface ProjectUsage {
     readonly threadId: string;
     readonly title: string;
     readonly role?: string;
+    readonly roleName?: string;
     readonly status: ProjectThreadStatus;
     readonly usage: ThreadUsage;
   }[];
   readonly roles: readonly {
     readonly role: string | null;
+    /** The name when a thread last got the role, for a role that was deleted since. */
+    readonly roleName?: string;
     readonly threads: number;
     readonly usage: ThreadUsage;
   }[];
@@ -375,6 +382,7 @@ export interface ProjectMessageReport {
   readonly reason?: string;
   readonly stepIndex?: number;
   readonly stepCount?: number;
+  readonly turnNumber?: number;
   readonly branch?: string;
 }
 

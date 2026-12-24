@@ -118,6 +118,8 @@ export const projectThreadCountsSchema = z.object({
   idle: z.number().int().nonnegative(),
   done: z.number().int().nonnegative(),
   failed: z.number().int().nonnegative(),
+  stopped: z.number().int().nonnegative(),
+  interrupted: z.number().int().nonnegative(),
 });
 export type ProjectThreadCounts = z.infer<typeof projectThreadCountsSchema>;
 
@@ -548,6 +550,7 @@ export const projectUsageSchema = z.object({
       thread_id: z.string().min(1),
       title: z.string(),
       role: z.string().optional(),
+      role_name: z.string().optional(),
       status: projectThreadStatusSchema,
       usage: threadUsageSchema,
     }),
@@ -555,6 +558,7 @@ export const projectUsageSchema = z.object({
   roles: z.array(
     z.object({
       role: z.string().nullable(),
+      role_name: z.string().optional(),
       threads: z.number().int().nonnegative(),
       usage: threadUsageSchema,
     }),
@@ -614,6 +618,7 @@ export const projectMessageReportSchema = z.object({
   reason: z.string().optional(),
   step_index: z.number().int().nonnegative().optional(),
   step_count: z.number().int().nonnegative().optional(),
+  turn_number: z.number().int().nonnegative().optional(),
   branch: z.string().optional(),
 });
 export type ProjectMessageReport = z.infer<typeof projectMessageReportSchema>;
@@ -651,6 +656,7 @@ export const listSessionThreadsResponseSchema = z.object({
   threads: z.array(projectThreadSchema),
   pending_messages: z.array(pendingProjectMessageSchema).optional(),
   main_folder_users: z.array(mainFolderUserSchema).optional(),
+  main_folder_others: z.number().int().nonnegative().optional(),
 });
 export type ListSessionThreadsResponse = z.infer<typeof listSessionThreadsResponseSchema>;
 

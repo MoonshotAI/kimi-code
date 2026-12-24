@@ -95,7 +95,7 @@ const detail: z.input<typeof projectDetailSchema> = {
   notifications: { enabled: true, coordinator: false, threads: 'needs_you_or_finished' },
   worktree: { mode: 'always', dir: '/wt', reuse: true, max_spares: 3, spare_ttl_days: 14 },
   archived_at: AT,
-  thread_counts: { waiting_on_you: 1, working: 2, queued: 3, idle: 4, done: 5, failed: 6 },
+  thread_counts: { waiting_on_you: 1, working: 2, queued: 3, idle: 4, done: 5, failed: 6, stopped: 7, interrupted: 8 },
   files: [
     { id: 'f1', kind: 'folder', name: 'gone', path: '/gone', missing: true, child_count: 0, created_at: AT, updated_at: AT },
   ],
@@ -151,7 +151,7 @@ describe('project responses', () => {
       notifications: { enabled: true, coordinator: false, threads: 'needs_you_or_finished' },
       worktree: { mode: 'always', dir: '/wt', reuse: true, maxSpares: 3, spareTtlDays: 14 },
       archivedAt: AT,
-      threadCounts: { waitingOnYou: 1, working: 2, queued: 3, idle: 4, done: 5, failed: 6 },
+      threadCounts: { waitingOnYou: 1, working: 2, queued: 3, idle: 4, done: 5, failed: 6, stopped: 7, interrupted: 8 },
       files: [
         { id: 'f1', kind: 'folder', name: 'gone', path: '/gone', missing: true, childCount: 0, createdAt: AT, updatedAt: AT },
       ],

@@ -72,7 +72,7 @@ describe('sidebar projects', () => {
     await store.archiveProject('billing', true);
     await store.renameProject('web', 'Website');
     expect(store.sidebarProjects).toEqual([
-      { id: 'atlas', name: 'Atlas Reader', icon: 'file-text', color: 'indigo', waiting: 3, interrupted: 0, archived: false, coordinatorSessionId: SID },
+      { id: 'atlas', name: 'Atlas Reader', icon: 'file-text', color: 'indigo', waiting: 3, interrupted: 3, archived: false, coordinatorSessionId: SID },
       { id: 'web', name: 'Website', icon: undefined, color: undefined, waiting: 1, interrupted: 0, archived: false, coordinatorSessionId: 'session_web' },
       { id: 'billing', name: 'Billing API v2', icon: undefined, color: undefined, waiting: 0, interrupted: 0, archived: true, coordinatorSessionId: 'session_billing' },
     ]);

@@ -210,6 +210,11 @@ describe('stored project data', () => {
       await expect(store.update(id, { workspacePath: other })).rejects.toMatchObject({
         code: ErrorCodes.SESSION_BUSY,
       });
+      const asking = { threads: [thread('a', 'waiting_on_you')] };
+      await writeThreads('s1', { ...asking, running: ['a'] } as typeof asking);
+      await expect(store.update(id, { workspacePath: other })).rejects.toMatchObject({
+        code: ErrorCodes.SESSION_BUSY,
+      });
       expect(await store.update(id, { workspacePath: workspace, name: 'Same folder' })).toMatchObject({
         workspaceId: 'ws_before',
       });
@@ -411,7 +416,7 @@ describe('stored project data', () => {
     it('counts by status and takes a thread left working by an earlier run as interrupted', async () => {
       const { id } = await store.create({ name: 'Counts', workspacePath: workspace });
       expect(await store.threadCounts(id)).toEqual({
-        waitingOnYou: 0, working: 0, queued: 0, idle: 0, done: 0, failed: 0,
+        waitingOnYou: 0, working: 0, queued: 0, idle: 0, done: 0, failed: 0, stopped: 0, interrupted: 0,
       });
       await store.update(id, { coordinatorSessionId: 's1' });
       await writeThreads('s1', {
@@ -428,13 +433,13 @@ describe('stored project data', () => {
         ],
       });
       expect(await store.threadCounts(id)).toEqual({
-        waitingOnYou: 1, working: 1, queued: 1, idle: 1, done: 1, failed: 4,
+        waitingOnYou: 1, working: 1, queued: 1, idle: 1, done: 1, failed: 1, stopped: 1, interrupted: 2,
       });
     });
 
     it('reads a threads file of version 1', async () => {
       await cp(V1_HOME, homeDir, { recursive: true });
-      expect(await store.threadCounts(OLD_PROJECT)).toMatchObject({ waitingOnYou: 1, done: 1, failed: 1 });
+      expect(await store.threadCounts(OLD_PROJECT)).toMatchObject({ waitingOnYou: 1, done: 1, interrupted: 1 });
       expect((await store.usage(OLD_PROJECT)).roles).toMatchObject([
         { role: 'code-reviewer', threads: 1 },
         { role: null, threads: 2 },
@@ -447,7 +452,7 @@ describe('stored project data', () => {
       await writeThreads('s1', {
         coordinatorUsage: tokens(5),
         threads: [
-          thread('a', 'done', { role: 'writer', usage: tokens(10, 2) }),
+          thread('a', 'done', { role: 'writer', roleName: 'Writer', usage: tokens(10, 2) }),
           thread('b', 'idle', { usage: tokens(100) }),
         ],
       });
@@ -466,6 +471,7 @@ describe('stored project data', () => {
         ['s2', 'c'],
       ]);
       expect(usage.roles.find((role) => role.role === 'writer')).toMatchObject({
+        roleName: 'Writer',
         threads: 2,
         usage: { input: 1010, turns: 3 },
       });

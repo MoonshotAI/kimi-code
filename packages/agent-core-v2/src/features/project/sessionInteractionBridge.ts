@@ -94,24 +94,21 @@ export class SessionInteractionBridge extends Disposable implements ISessionInte
   }
 
   pendingForThread(threadId: string): readonly Interaction[] {
-    return interactions.findAll({
-      resolved: false,
-      tags: {
-        [INTERACTION_TAG_SESSION_ID]: this.sessionCtx.sessionId,
-        [INTERACTION_TAG_AGENT_ID]: threadId,
-      },
-    }).filter((item) => item.kind === 'question' || item.kind === 'approval');
+    return this.pendingThreadInteractions().filter((item) => this.threadIdOf(item) === threadId);
   }
 
   pendingThreadInteractions(): readonly Interaction[] {
     return interactions.findAll({
       resolved: false,
       tags: { [INTERACTION_TAG_SESSION_ID]: this.sessionCtx.sessionId },
-    }).filter((item) => {
-      if (item.kind !== 'question' && item.kind !== 'approval') return false;
-      const agentId = item.tags[INTERACTION_TAG_AGENT_ID];
-      return typeof agentId === 'string' && agentId !== MAIN_AGENT_ID && this.threads.hasThread(agentId);
-    });
+    }).filter(
+      (item) => (item.kind === 'question' || item.kind === 'approval') && this.threadIdOf(item) !== undefined,
+    );
+  }
+
+  private threadIdOf(interaction: Interaction): string | undefined {
+    const agentId = interaction.tags[INTERACTION_TAG_AGENT_ID];
+    return typeof agentId === 'string' ? this.threads.threadIdOf(agentId) : undefined;
   }
 
   async resolveInteraction(
@@ -146,8 +143,8 @@ export class SessionInteractionBridge extends Disposable implements ISessionInte
       );
     }
 
-    const agentId = pending.tags[INTERACTION_TAG_AGENT_ID];
-    if (typeof agentId !== 'string' || agentId === MAIN_AGENT_ID || !this.threads.hasThread(agentId)) {
+    const threadId = this.threadIdOf(pending);
+    if (threadId === undefined) {
       throw new Error2(
         ErrorCodes.REQUEST_INVALID,
         `Interaction "${id}" does not belong to a Project Thread`,
@@ -166,10 +163,10 @@ export class SessionInteractionBridge extends Disposable implements ISessionInte
         resolved: ok,
         alreadyResolved: !ok,
         interactionId: id,
-        threadId: agentId,
+        threadId,
         kind: 'question',
         message: ok
-          ? `Answered question for thread "${agentId}".`
+          ? `Answered question for thread "${threadId}".`
           : 'Interaction was already resolved before your response arrived.',
       };
     }
@@ -191,10 +188,10 @@ export class SessionInteractionBridge extends Disposable implements ISessionInte
         resolved: ok,
         alreadyResolved: !ok,
         interactionId: id,
-        threadId: agentId,
+        threadId,
         kind: 'approval',
         message: ok
-          ? `Recorded approval decision "${input.decision}" for thread "${agentId}".`
+          ? `Recorded approval decision "${input.decision}" for thread "${threadId}".`
           : 'Interaction was already resolved before your decision arrived.',
       };
     }
@@ -231,9 +228,9 @@ export class SessionInteractionBridge extends Disposable implements ISessionInte
     const mode = this.coordinatorMode();
 
     for (const item of pending) {
-      const threadId = item.tags[INTERACTION_TAG_AGENT_ID] as string;
-      const thread = this.threads.getSync(threadId);
-      if (thread === undefined) continue;
+      const threadId = this.threadIdOf(item);
+      const thread = threadId === undefined ? undefined : this.threads.getSync(threadId);
+      if (threadId === undefined || thread === undefined) continue;
 
       this.trackedThreadByInteraction.set(item.id, threadId);
       const statusNote = summarizeInteractionNote(item);

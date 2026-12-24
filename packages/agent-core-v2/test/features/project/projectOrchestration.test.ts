@@ -5,8 +5,10 @@ import { describe, expect, test as base } from 'vitest';
 import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { PROJECT_THREAD_PROFILE_DEF } from '#/features/project/projectProfiles';
 import { IProjectStoreService } from '#/features/project/projectStore';
+import { IThreadListTool, type ThreadListInput } from '#/features/project/tools/threadListTool';
 import { PROJECT_EXCLUDED_TOOLS, PROJECT_THREAD_PROFILE } from '#/features/project/projectTypes';
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
+import { getOrRestoreAgent } from '#/session/agentLifecycle/getOrRestoreAgent';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 
 import { projectEngineFixtures, type ProjectEngine, type ProjectEngineFixtures } from './projectEngine';
@@ -90,6 +92,70 @@ describe('project threads and messages', () => {
     expect(listed.threads).toContainEqual(
       expect.objectContaining({ thread_id: id, status: 'stopped', last_turn: expect.objectContaining({ by: 'coordinator' }) }),
     );
+  });
+
+  test('ThreadList stays short with 1,000 threads, puts what needs attention first, and reaches every thread', async ({ open, model }) => {
+    const engine = await open();
+    model.lane('main').unscripted({ reply: say('Noted.') });
+    const { id } = await engine.create('Seed', { autoStart: false });
+    const states = ['done', 'idle', 'failed', 'stopped', 'interrupted'] as const;
+    await engine.restart((file) => {
+      const seed = file.threads.find((thread) => thread.id === id)!;
+      const threads = Array.from({ length: 1000 }, (_, index) => ({
+        ...seed,
+        id: `thread-${String(index)}`,
+        title: `Part ${String(index)} ${'of a long plan '.repeat(7)}`.trim(),
+        lastSummary: 'A long summary. '.repeat(20),
+        status: states[index % states.length]!,
+        lastTurn: { outcome: 'failed' as const, reason: 'A long reason. '.repeat(40), at: 1 },
+        createdAt: index,
+      }));
+      Object.assign(file, { threads });
+    });
+    const tool = (await getOrRestoreAgent(engine.session, MAIN_AGENT_ID))!.accessor.get(IThreadListTool);
+    const list = async (args: ThreadListInput) => {
+      const { content } = await tool.execute!({ args, context: { turnId: 1 } } as Parameters<NonNullable<typeof tool.execute>>[0]);
+      const text = (content as { text: string }[])[0]!.text;
+      expect(text.length).toBeLessThan(32_000);
+      return JSON.parse(text) as {
+        total: number;
+        by_status: Record<string, number>;
+        matching?: number;
+        next_offset?: number;
+        threads: { thread_id: string; status: string; works_in: string }[];
+      };
+    };
+    const first = await list({});
+    expect(first).toMatchObject({ total: 1000, by_status: { failed: 200, interrupted: 200, stopped: 200, idle: 200, done: 200 } });
+    expect(first.threads.length).toBeGreaterThan(20);
+    expect(first.threads.length).toBeLessThanOrEqual(50);
+    expect(new Set(first.threads.map((thread) => thread.status))).toEqual(new Set(['failed']));
+    expect(first.threads[0]!.works_in).toMatch(/^the main folder, shared with 799 threads: .+ and 796 more$/);
+
+    const failed = await list({ status: ['failed'], query: 'PART 997' });
+    expect(failed).toMatchObject({ total: 1000, matching: 1, threads: [{ thread_id: 'thread-997' }] });
+
+    const found = new Set(first.threads.map((thread) => thread.thread_id));
+    let offset = first.next_offset;
+    while (offset !== undefined) {
+      const page = await list({ offset });
+      for (const thread of page.threads) found.add(thread.thread_id);
+      offset = page.next_offset;
+    }
+    expect(found.size).toBe(1000);
+  }, 120_000);
+
+  test('asking ThreadList the same again in one turn is polling, reading on is not', async ({ open, model }) => {
+    const engine = await open();
+    model.script(...[0, 1, 2, 3].map((offset) => call('ThreadList', { offset })), say('Read all.'));
+    await engine.prompt(MAIN_AGENT_ID, 'read');
+    const read = await model.lane('main').waitForRequest(4);
+    expect(read.texts('tool').join('\n')).not.toContain('Do NOT poll');
+    model.script(...[0, 1, 2].map(() => call('ThreadList', {})));
+    await engine.prompt(MAIN_AGENT_ID, 'poll');
+    expect((await model.lane('main').waitForRequest(7)).texts('tool').at(-1)).toContain('Do NOT poll');
+    await until('the coordinator is idle', async () => (await engine.loop(MAIN_AGENT_ID)).canDispatchImmediately());
+    expect(model.requests('main')).toHaveLength(8);
   });
 
   test('one message goes to several threads as one record; threads can only write to the coordinator', async ({ open, model }) => {

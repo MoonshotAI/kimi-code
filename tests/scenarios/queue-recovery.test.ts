@@ -1,5 +1,6 @@
-import type { KapFrame, KapSocket } from '@moonshot-ai/testkit/kap';
-import { held, say } from '@moonshot-ai/testkit/model';
+import { createTestHome, writeKimiConfig } from '@moonshot-ai/testkit/fixtures';
+import { KapProcess, type KapFrame, type KapSocket } from '@moonshot-ai/testkit/kap';
+import { fakeModelConfig, held, say } from '@moonshot-ai/testkit/model';
 import { expect, test as base } from 'vitest';
 
 import { scenarioFixtures, type ScenarioFixtures } from './support/scenario';
@@ -164,4 +165,41 @@ test('retrying a withdrawn queued prompt does not enqueue it again or displace a
     { text: first, prompt_ids: ['build'] },
     { text: last, prompt_ids: ['save'] },
   ]);
+});
+
+test('a prompt sent again after a restart is recognised, also once a compaction has replaced it', { timeout: 90_000 }, async ({ model }) => {
+  const home = await createTestHome('prompt-ids');
+  await model.listen();
+  await writeKimiConfig(home.dataDir, fakeModelConfig(model));
+  model.lane('main').unscripted({ reply: say('Done.') });
+  model.lane('compaction').script(say('Summary: the build was checked.'));
+  const kap = await KapProcess.start({ home });
+  try {
+    const { id } = await kap.createSession();
+    const prompts = `/api/v1/sessions/${id}/prompts`;
+    const submit = async (text: string, promptId: string) => {
+      const receipt = await kap.prompt(id, text, { promptId });
+      await kap.waitIdle(id);
+      return receipt;
+    };
+    await submit('Check the build.', 'build');
+    await kap.compact(id);
+    await kap.waitIdle(id);
+    await submit('Save a local copy.', 'save');
+    const before = model.requests('main').length;
+    await kap.restart();
+
+    await expect(submit('Check the build.', 'build')).resolves.toMatchObject({ prompt_id: 'build', submitted: true });
+    await expect(submit('Share the draft.', 'save')).rejects.toMatchObject({ code: 40927 });
+    await expect(kap.rest.post(prompts, { prompt_id: 'save', content: [{ type: 'text', text: 'Save a local copy.' }] }))
+      .resolves.toMatchObject({ prompt_id: 'save', status: 'running' });
+    await kap.waitIdle(id);
+    expect(model.requests('main')).toHaveLength(before);
+
+    await submit('Share the draft.', 'share');
+    expect(model.requests('main')).toHaveLength(before + 1);
+  } finally {
+    await kap.close();
+    await home.remove();
+  }
 });
