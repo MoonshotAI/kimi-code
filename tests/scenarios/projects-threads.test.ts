@@ -50,7 +50,7 @@ describe('Project threads', () => {
     for (const role of chinese.roles) expect(role.prompt, role.id).toMatch(/[\u4e00-\u9fff]/);
   });
 
-  test.fails('S-02 the coordinator learns how each of three threads ended [needs E2]', async ({ kap, model }) => {
+  test('S-02 the coordinator learns how each of three threads ended', async ({ kap, model }) => {
     const scenario = await startProject(kap);
     const create = (title: string) => call('ThreadCreate', { title, brief: `${title}: do your part.` });
     model.script(batch(create('Finisher'), create('Asker'), create('Failer')), say('Three threads are working.'));
@@ -95,7 +95,7 @@ describe('Project threads', () => {
     }
   });
 
-  test.fails('S-03 a stopped thread says who stopped it, why and at which step [needs E2]', async ({ kap, model }) => {
+  test('S-03 a stopped thread says who stopped it, why and at which step', async ({ kap, model }) => {
     const scenario = await startProject(kap);
     model.lane('main').unscripted({ reply: say('Noted.') });
     const progress = call('TurnProgress', {
@@ -129,7 +129,7 @@ describe('Project threads', () => {
     expect((await scenario.projectMessages('main')).filter((message) => message.from_agent_id === logs.id)).toEqual([]);
   });
 
-  test.fails('S-04 a thread that was working when the app closed is interrupted and can continue [needs E2]', async ({ kap, model }) => {
+  test('S-04 a thread that was working when the app closed is interrupted and can continue', async ({ kap, model }) => {
     const scenario = await startProject(kap);
     model.lane('main').unscripted({ reply: say('Noted.') });
     model.scriptFor('Index the archive.', held('index', say('Never said.')), say('The archive is indexed.'));
@@ -150,7 +150,7 @@ describe('Project threads', () => {
     await kap.waitIdle(scenario.sessionId);
   });
 
-  test.fails('S-05 only as many threads work at once as the project allows, and the oldest goes next [needs E2]', async ({ kap, model }) => {
+  test('S-05 only as many threads work at once as the project allows, and the oldest goes next', async ({ kap, model }) => {
     const scenario = await startProject(kap, { max_concurrent_threads: 2 });
     const names = ['One', 'Two', 'Three', 'Four'];
     model.lane('main').unscripted({ reply: say('Noted.') });
@@ -180,7 +180,7 @@ describe('Project threads', () => {
     await kap.waitIdle(scenario.sessionId);
   });
 
-  test.fails('S-06 a thread out of quota goes on by itself after the reset when the project allows it [needs E2]', async ({ kap, model }) => {
+  test('S-06 a thread out of quota goes on by itself after the reset when the project allows it', async ({ kap, model }) => {
     const scenario = await startProject(kap);
     await kap.rest.patch(scenario.projectPath, { continue_after_limit_reset: true });
     model.lane('main').unscripted({ reply: say('Noted.') });
@@ -195,7 +195,7 @@ describe('Project threads', () => {
     await kap.waitIdle(scenario.sessionId);
   });
 
-  test.fails('S-06 a thread out of quota otherwise waits for the user [needs E2]', async ({ kap, model }) => {
+  test('S-06 a thread out of quota otherwise waits for the user', async ({ kap, model }) => {
     const scenario = await startProject(kap);
     model.lane('main').unscripted({ reply: say('Noted.') });
     const lane = model.scriptFor('Translate the guide.', httpError(429, { ...QUOTA_ERROR, retryAfterSeconds: 1 }), say('The guide is translated.'));
@@ -232,7 +232,7 @@ describe('Project threads', () => {
     expect((await scenario.listThreads()).pending_messages).toEqual([]);
   });
 
-  test.fails('S-08 one message from the coordinator reaches three threads [needs E2]', async ({ kap, model }) => {
+  test('S-08 one message from the coordinator reaches three threads', async ({ kap, model }) => {
     const scenario = await startProject(kap);
     model.lane('main').unscripted({ reply: say('Noted.') });
     const ids: string[] = [];
@@ -257,7 +257,7 @@ describe('Project threads', () => {
     }
   });
 
-  test.fails('S-09 usage adds up over turns and helpers, and survives a restart [needs E2]', async ({ kap, model }) => {
+  test('S-09 usage adds up over turns and helpers, and survives a restart', async ({ kap, model }) => {
     const scenario = await startProject(kap);
     const spent: UsageSpec[] = [
       { input: 100, output: 10, cacheRead: 0, cacheWrite: 0 },

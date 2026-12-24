@@ -13,7 +13,7 @@ function queuedIds(frame: KapFrame): string[] {
 }
 
 describe('Project queues', () => {
-  test.fails('S-11 what waits for a busy thread survives a restart and arrives once, in order [needs E2]', async ({ kap, model }) => {
+  test('S-11 what waits for a busy thread survives a restart and arrives once, in order', async ({ kap, model }) => {
     const scenario = await startProject(kap);
     model.lane('main').unscripted({ reply: say('Noted.') });
     const lane = model.scriptFor('Pack the boxes.', held('packing', say('Never said.')));
@@ -98,7 +98,7 @@ describe('Project queues', () => {
     expect(lane.requests()[2]?.userTextsSinceReply.join('\n')).toContain('Then archive them.');
   });
 
-  test.fails('S-13 send now hands a waiting coordinator message to the running thread [needs E2]', async ({ kap, model }) => {
+  test('S-13 send now hands a waiting coordinator message to the running thread', async ({ kap, model }) => {
     const scenario = await startProject(kap);
     model.lane('main').unscripted({ reply: say('Noted.') });
     const lane = model.scriptFor('Paint the fence.', held('painting', call('TurnProgress', { items: [{ content: 'Paint', status: 'in_progress' }] })), say('Painted it green.'));
@@ -119,7 +119,7 @@ describe('Project queues', () => {
     expect((await scenario.projectMessages(thread.id)).filter((item) => item.summary === 'Colour')).toHaveLength(1);
   });
 
-  test.fails('S-13 send now without a running turn is refused and keeps what is waiting [needs E2]', async ({ kap, model }) => {
+  test('S-13 send now without a running turn is refused and keeps what is waiting', async ({ kap, model }) => {
     const scenario = await startProject(kap, { max_concurrent_threads: 1 });
     model.lane('main').unscripted({ reply: say('Noted.') });
     model.scriptFor('Guard the door.', held('guarding', say('The door is safe.')));
