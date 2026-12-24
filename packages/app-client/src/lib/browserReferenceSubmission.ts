@@ -31,6 +31,11 @@ export function buildPromptMetadata(prompt: Pick<PromptEnvelope, 'text' | 'attac
   return { kimi_code_composer: withoutOmittedBrowserScreenshots(snapshot), display_text: composerDisplayText(snapshot) };
 }
 
+export function buildSkillArgs(args: string | undefined, snapshot: ComposerDocumentSnapshot | undefined): string | undefined {
+  if (snapshot !== undefined) return withSessionReferences(stripAttachmentLinks(browserReferenceText(args ?? '', snapshot))) || undefined;
+  return args === undefined ? undefined : withSessionReferences(stripAttachmentLinks(args));
+}
+
 function withoutOmittedBrowserScreenshots(snapshot: ComposerDocumentSnapshot): ComposerDocumentSnapshot {
   const captures = snapshot.browserCaptures ?? [];
   const kept = new Set(captures.filter((capture) => capture.target.kind === 'region' || snapshot.browserReferences?.some((reference) => reference.captureId === capture.id && reference.includeScreenshot !== false)).map((capture) => capture.id));

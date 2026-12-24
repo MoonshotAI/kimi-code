@@ -613,12 +613,17 @@ const emit = defineEmits<{
   resumeTurn: [];
   forkTurn: [payload: { turnIndex: number }];
   quoteAction: [payload: SelectionActionPayload];
+  cancelCompaction: [];
 }>();
 
 const panelApi = inject(panelApiKey, undefined);
 
 const onOpenMedia = (payload: OpenMediaRequest) =>
   emit('openMedia', { ...payload, images: payload.images ?? collectTurnImages(props.turns) });
+function cancelScheduledCompaction(): void {
+  if (props.threadId === undefined) void client.cancelScheduledCompaction();
+  else emit('cancelCompaction');
+}
 const onDetach = (toolCallId: string) => void detachTask(toolCallId);
 
 const selectionContextMenu = inject(SelectionContextMenuKey, undefined);
@@ -1657,7 +1662,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
         :compacting="isCompacting"
         :instruction="pendingCompaction?.instruction"
         :started-at="compaction?.startedAt"
-        @cancel="void client.cancelScheduledCompaction()"
+        @cancel="cancelScheduledCompaction"
       />
       <div
         class="chat-row"
@@ -2037,7 +2042,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
       :compacting="isCompacting"
       :instruction="pendingCompaction?.instruction"
       :started-at="compaction?.startedAt"
-      @cancel="void client.cancelScheduledCompaction()"
+      @cancel="cancelScheduledCompaction"
     />
 
     <!-- Inline queue — pending user messages shown after the running turn.

@@ -296,6 +296,20 @@ export interface ThreadReadOnlyViolation {
   readonly at: number;
 }
 
+/** How much of the model's context window the conversation of a thread takes. */
+export interface ThreadContext {
+  readonly tokens: number;
+  readonly limit: number;
+}
+
+/** A compaction that the coordinator started. */
+export interface ThreadCompaction {
+  readonly id: string;
+  readonly state: 'running' | 'done' | 'failed';
+  readonly reason?: string;
+  readonly at: number;
+}
+
 export interface ThreadBrowserState {
   readonly browserId: string;
   readonly url?: string;
@@ -372,6 +386,9 @@ export interface ProjectThreadRecord {
   readonly readOnlyViolation?: ThreadReadOnlyViolation;
   readonly usage?: ThreadUsage;
   readonly browser?: ThreadBrowserState;
+  /** Absent while nothing was measured or the model has no known limit. */
+  readonly context?: ThreadContext;
+  readonly compactions?: readonly ThreadCompaction[];
   readonly createdAt: number;
   readonly updatedAt: number;
 }

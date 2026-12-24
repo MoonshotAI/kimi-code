@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Emitter } from '#/_base/event';
 import type { ILogService } from '#/_base/log/log';
 import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import { AgentProjectContextInjectionService } from '#/features/project/projectContextInjection';
+import { AgentProjectContextInjectionService, KIMI_PROJECT_CONTEXT_REMINDER_VARIANT } from '#/features/project/projectContextInjection';
 import type { ISessionProjectService } from '#/features/project/projectSession';
 import { SessionProjectService } from '#/features/project/projectSessionService';
 import { ProjectStoreService } from '#/features/project/projectStoreService';
@@ -63,8 +63,8 @@ describe('what agents of a project are told and can do with roles', () => {
   function reader(agentId: string, repo = true): () => Promise<string | undefined> {
     let provider: ContextInjectionProvider | undefined;
     const reminder = {
-      register: (_variant: string, next: ContextInjectionProvider) => {
-        provider = next;
+      register: (variant: string, next: ContextInjectionProvider) => {
+        if (variant === KIMI_PROJECT_CONTEXT_REMINDER_VARIANT) provider = next;
         return { dispose: () => {} };
       },
     } as unknown as IAgentReminderService;

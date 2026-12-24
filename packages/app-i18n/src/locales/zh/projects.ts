@@ -148,6 +148,9 @@ export default {
     started: '已启动 {name}',
     startedMany: '已启动 {threads}',
     stopped: '{name} 已停止',
+    compacting: '正在压缩 {name} 的上下文',
+    compacted: '已压缩 {name} 的上下文',
+    compactFailed: '未能压缩 {name} 的上下文',
     stoppedBody: {
       user: '你停止了它。',
       userAt: '你在第 {current} 步（共 {total} 步）停止了它。',

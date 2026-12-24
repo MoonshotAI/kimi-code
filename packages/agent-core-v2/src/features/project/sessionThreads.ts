@@ -1,6 +1,7 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import type { IAgentScopeHandle } from '#/_base/di/scope';
 import type { Event } from '#/_base/event';
+import type { SubmitManualCompactionAck } from '#/features/compaction/fullCompaction';
 
 import type { ProjectModelFallback } from './projectModels';
 import type {
@@ -45,6 +46,12 @@ export interface ConfigureProjectThreadInput {
   readonly statusNote?: string | null;
 }
 
+export interface CompactProjectThreadInput {
+  readonly instruction?: string;
+  readonly promptId?: string;
+  readonly by: 'user' | 'coordinator';
+}
+
 export type DeliveredAs = 'turn' | 'steer' | 'queue';
 
 export interface ISessionThreadsService {
@@ -65,6 +72,15 @@ export interface ISessionThreadsService {
       readonly by?: 'user' | 'coordinator';
     },
   ): Promise<ProjectThreadRecord>;
+  /**
+   * Starts to compact the conversation of a thread and returns at once. It is no turn: it changes no status and
+   * takes no slot; what arrives meanwhile waits and then starts the thread. The coordinator may only compact a
+   * thread that has nothing to do; for the user it waits for the running turn.
+   */
+  compact(threadId: string, input: CompactProjectThreadInput): Promise<SubmitManualCompactionAck>;
+  /** The share of the context window in use, in whole percent. */
+  contextPercent(threadId: string): number | undefined;
+  isCompacting(threadId: string): boolean;
   continueInterrupted(threadIds?: readonly string[]): Promise<readonly ProjectThreadRecord[]>;
   retry(threadId: string): Promise<ProjectThreadRecord>;
   setBrowserState(threadId: string, state: ProjectThreadRecord['browser'] | undefined): Promise<void>;

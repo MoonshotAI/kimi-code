@@ -585,6 +585,7 @@ export interface AppSkillActivationOptions {
   metadata?: Record<string, unknown>;
   skillPath?: string;
   promptId?: string;
+  agentId?: string;
 }
 
 export interface AppMessage {
@@ -2083,7 +2084,7 @@ export interface KimiWebApi {
   moveQueuedPrompt(sessionId: string, agentId: string, promptId: string, beforePromptId?: string): Promise<void>;
   cancelSession(sessionId: string, options?: { agentId?: string; includeBackground?: boolean }): Promise<{ cancelled: boolean }>;
   continueSession(sessionId: string): Promise<{ continued: true }>;
-  compactSession(sessionId: string, instruction?: string): Promise<{ acceptedAs: 'compact' | 'queue'; promptId: string }>;
+  compactSession(sessionId: string, instruction?: string, agentId?: string): Promise<{ acceptedAs: 'compact' | 'queue'; promptId: string }>;
   undoSession(sessionId: string, turnId: string, agentId?: string): Promise<readonly string[]>;
   generateSessionTitle(
     sessionId: string,
@@ -2998,6 +2999,13 @@ export interface AppThreadBrowserState {
   control: 'thread' | 'user';
 }
 
+export interface AppThreadCompaction {
+  id: string;
+  state: 'running' | 'done' | 'failed';
+  reason?: string;
+  at: string;
+}
+
 export interface AppProjectUsage {
   threadsDone: number;
   filesMade: number;
@@ -3048,6 +3056,7 @@ export interface AppProjectThread {
   readOnlyViolation?: AppThreadReadOnlyViolation;
   usage?: AppThreadUsage;
   browser?: AppThreadBrowserState;
+  compactions?: AppThreadCompaction[];
   createdAt: string;
   updatedAt: string;
 }

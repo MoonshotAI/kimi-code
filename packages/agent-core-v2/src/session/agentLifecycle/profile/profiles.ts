@@ -42,6 +42,7 @@ const AGENT_TOOLS = [
   'ThreadConfigure',
   'ThreadList',
   'ThreadStop',
+  'ThreadCompact',
   'ResolveThreadInteraction',
   'ForwardMessage',
   'RoleWrite',

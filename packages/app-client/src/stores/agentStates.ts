@@ -21,8 +21,10 @@ export const useAgentStatesStore = defineStore('kimi.agentStates', () => {
   const bySession = ref<Record<string, Record<string, AgentEntry>>>({});
 
   function entryFor(sessionId: string, agentId: string): AgentEntry {
-    const agents = (bySession.value[sessionId] ??= {});
-    return (agents[agentId] ??= {});
+    bySession.value[sessionId] ??= {};
+    const agents = bySession.value[sessionId];
+    agents[agentId] ??= {};
+    return agents[agentId];
   }
 
   function stateOf(sessionId: string, agentId: string): AppAgentState | undefined {

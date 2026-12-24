@@ -9,6 +9,8 @@ export interface SkillActivationInput {
   readonly clientMetadata?: readonly Readonly<Record<string, unknown>>[];
   readonly content?: readonly ContentPart[];
   readonly attachments?: readonly PromptFileAttachment[];
+  /** Wait for the running turn to end instead of going into it. */
+  readonly delivery?: 'queue';
 }
 
 export interface PromptSkillActivation {

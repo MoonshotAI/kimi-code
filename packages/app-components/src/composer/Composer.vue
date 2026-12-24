@@ -71,7 +71,7 @@ import { computed, h, nextTick, onMounted, onUnmounted, ref, shallowRef, useId, 
 import { useI18n } from 'vue-i18n';
 import { MANAGED_KIMI_CODE_PROVIDER_ID, type AppModel, type ReadRequestOptions, type SessionContextSummary, type ThinkingLevel } from '@moonshot-ai/app-core/api';
 import type { ModelSelectMenuAction, ModelSelectMenuPayload } from '@moonshot-ai/app-core/model-select-menu';
-import { analyzeLeadingSlashCommand, basename, buildSlashItems, formatShortcutText, formatTokens, providerDisplayName, type SlashCommand } from '@moonshot-ai/app-core/lib';
+import { analyzeLeadingSlashCommand, basename, buildSlashItems, formatShortcutText, formatTokens, providerDisplayName, SLASH_COMMANDS, THREAD_SLASH_COMMANDS, type SlashCommand } from '@moonshot-ai/app-core/lib';
 import { placeholderText } from '@moonshot-ai/app-core/lib';
 import { useAppearance, useContextInspector } from '@moonshot-ai/app-core/composables';
 import type { IconName } from '@moonshot-ai/app-ui/icons';
@@ -171,6 +171,7 @@ const props = defineProps<{
   ctxUsedOverride?: number;
   ctxMaxOverride?: number;
   compactingOverride?: boolean;
+  compactQueuedOverride?: boolean;
   onSelectModelOverride?: (modelId: string, thinking?: ThinkingLevel) => void;
   workingOverride?: boolean;
   queuedOverride?: readonly { id: string }[];
@@ -227,7 +228,7 @@ const compacting = computed(() =>
 );
 const compactPhase = computed(() =>
   isThread.value
-    ? (compacting.value ? 'compacting' : 'idle')
+    ? (compacting.value ? 'compacting' : props.compactQueuedOverride === true ? 'queued' : 'idle')
     : resolveCompactPhase(client.compaction?.value, client.pendingCompaction?.value),
 );
 const { searchFiles } = useWorkspaceFiles();
@@ -374,14 +375,16 @@ watch(promptPredictionSuggestion, (suggestion) => {
 });
 
 const highlightCommands = computed(() =>
-  buildSlashItems([], {
-    towerEnabled: towerEnabled.value,
-    extraBuiltins: [...(props.extraBuiltinCommands ?? []), ...builtinPluginDevCommands.value],
-  }),
+  isThread.value
+    ? THREAD_SLASH_COMMANDS
+    : buildSlashItems([], {
+        towerEnabled: towerEnabled.value,
+        extraBuiltins: [...(props.extraBuiltinCommands ?? []), ...builtinPluginDevCommands.value],
+      }),
 );
 
 const pendingCommandArgument = computed(() => {
-  if (isSecondary.value || !mayStartWithSlashCommand(text.value)) return null;
+  if (isSideChat.value || !mayStartWithSlashCommand(text.value)) return null;
   const match = analyzeLeadingSlashCommand(submitNormalizedText(text.value), highlightCommands.value);
   if (!match?.item.argHint) return null;
   const hasArgument = text.value.slice(match.argumentRange.start, match.argumentRange.end).trim() !== '';
@@ -740,7 +743,7 @@ onMounted(() => {
       title: client.sessionLinkTitle,
       loadTitle: client.loadSessionLinkTitle,
     },
-    recognizeSlashCommands: !isSecondary.value,
+    recognizeSlashCommands: !isSideChat.value,
     slashCommands: highlightCommands.value,
     attachments: {
       initialEntries,
@@ -998,6 +1001,9 @@ function insertMentionEntry(entry: MentionEntry, range: { start: number; end: nu
   );
 }
 
+const NOT_FOR_THREADS: ReadonlySet<string> = new Set(
+  SLASH_COMMANDS.filter((item) => !THREAD_SLASH_COMMANDS.includes(item)).map((item) => item.name),
+);
 const { inlineSlashTrigger } = useInlineSlashTrigger();
 const {
   pluginDevMode,
@@ -1037,7 +1043,7 @@ const {
   inlineSlashEnabled: () => inlineSlashTrigger.value,
   insertSkillMention: insertMentionEntry,
   replaceText: (value, range) => editor?.replaceTextRange(range, value),
-  extraBuiltins: () => mergedExtraBuiltinCommands.value,
+  extraBuiltins: () => (isThread.value ? [] : mergedExtraBuiltinCommands.value),
   beforeExecute: (cmd) =>
     findPluginSlashCommand(cmd) !== undefined ||
     props.sessionSubmitBlockedReason === undefined ||
@@ -1082,7 +1088,9 @@ const {
   clearDraft,
   towerEnabled: () => towerEnabled.value && !isProjectSession.value && !isThread.value,
   excludedBuiltins: () =>
-    isProjectSession.value || isThread.value
+    isThread.value
+      ? NOT_FOR_THREADS
+      : isProjectSession.value
       ? new Set(['/plan', '/goal', '/swarm', '/tower', '/btw', '/fork'])
       : undefined,
   resolveDesc: (item) => (item.isSkill ? item.desc : t(item.desc)),
@@ -1264,7 +1272,7 @@ function handleInput(): void {
   resetHistoryBrowse();
   if (!isSideChat.value) {
     client.handlePromptPredictionInput();
-    if (!isThread.value) updateSlashMenu();
+    updateSlashMenu();
     updateMentionMenu();
   }
   if (slashOpen.value || mentionOpen.value || addMenuOpen.value) closeAddMenu();
@@ -1919,10 +1927,24 @@ function persistPillsForDeparture(
 }
 
 function submitCommandContext() {
-  return {
+  const context = {
     skillMentions: editor?.getSkillMentions() ?? [],
     skills: skills.value,
     skillsLoaded: skillsLoaded.value,
+  };
+  if (isThread.value) {
+    return {
+      ...context,
+      working: false,
+      running: false,
+      queueLength: 0,
+      goalMode: false,
+      towerEnabled: false,
+      builtins: THREAD_SLASH_COMMANDS,
+    };
+  }
+  return {
+    ...context,
     working: working.value,
     running: running.value,
     queueLength: queued.value.length,
@@ -1936,7 +1958,7 @@ function currentSubmitDecision(): SubmitDecision {
   if (props.submitDisabled === true) return { kind: 'noop' };
   const trimmed = text.value.trim();
   const assembly = submitAssembly();
-  if (isSecondary.value) {
+  if (isSideChat.value) {
     if (!trimmed && assembly.promptAttachments.length === 0) return { kind: 'noop' };
     if (pillGate.value.uploading || pillGate.value.errored || pillGate.value.missing) return { kind: 'noop' };
     const rewritten = rewriteForSubmit(trimmed, assembly);
@@ -1970,7 +1992,7 @@ const canSend = computed(() => {
   }
   const assembly = submitAssembly();
   const blocked = pillGate.value.uploading || pillGate.value.errored || pillGate.value.missing;
-  if (isSecondary.value) return (trimmed !== '' || assembly.promptAttachments.length > 0) && !blocked;
+  if (isSideChat.value) return (trimmed !== '' || assembly.promptAttachments.length > 0) && !blocked;
   return decideSubmitKind({
     text: trimmed,
     blocked,
@@ -2075,6 +2097,10 @@ function handleRunningSend(delivery: 'steer' | 'queue'): void {
   if (executeInstantPluginCommandIfMatched()) return;
   if (sending.value) return;
   const decision = currentSubmitDecision();
+  if (isThread.value && ['skill-command', 'skill-activation', 'unresolved-skill-command'].includes(decision.kind)) {
+    handleSubmit();
+    return;
+  }
   const isCompact = decision.kind === 'builtin-command' && (decision.cmd === '/compact' || decision.cmd.startsWith('/compact '));
   const isPluginDevToggle = decision.kind === 'builtin-command' && decision.cmd === '/plugin-dev';
   if (

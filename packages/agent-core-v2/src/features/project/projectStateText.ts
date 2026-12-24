@@ -1,5 +1,5 @@
 import type { ProjectThreadRecord, ProjectWorktreeMode, ThreadWaitReason } from './projectTypes';
-import { shorten } from './threadOverview';
+import { percentFull, shorten } from './threadOverview';
 
 export interface CoordinatorState {
   readonly mode: ProjectWorktreeMode;
@@ -11,6 +11,9 @@ export interface CoordinatorState {
 
 const MAX_LISTED_THREADS = 20;
 const MAX_REASON_CHARS = 160;
+const NEARLY_FULL_PERCENT = 80;
+const FULLNESS_STEP = 5;
+const MAX_LISTED_FULL_THREADS = 10;
 
 const MODE_TEXT: Readonly<Record<ProjectWorktreeMode, string>> = {
   never: 'off. Every thread works in the main folder.',
@@ -49,6 +52,7 @@ export function formatCoordinatorState(state: CoordinatorState): string {
   if (unfinished.length > 0) {
     lines.push('Threads that did not finish or wait:', ...newest(unfinished, '- '));
   }
+  lines.push(...nearlyFullLines(threads));
   const ready = state.readyToMerge.length;
   if (ready > 0) {
     lines.push(
@@ -109,6 +113,24 @@ function unfinishedText(thread: ProjectThreadRecord, continuesAfterLimit: boolea
     case 'done':
       return undefined;
   }
+}
+
+/** In steps, so that the text does not change with every turn. */
+function nearlyFullLines(threads: readonly ProjectThreadRecord[]): readonly string[] {
+  const full = threads
+    .flatMap((thread) => {
+      const percent = percentFull(thread.context) ?? 0;
+      const step = Math.floor(percent / FULLNESS_STEP) * FULLNESS_STEP;
+      return percent < NEARLY_FULL_PERCENT ? [] : [{ thread, step }];
+    })
+    .toSorted((a, b) => Number(a.thread.status === 'done') - Number(b.thread.status === 'done') || b.step - a.step);
+  if (full.length === 0) return [];
+  const hidden = full.length - MAX_LISTED_FULL_THREADS;
+  return [
+    'Threads whose context is nearly full (see ThreadCompact):',
+    ...full.slice(0, MAX_LISTED_FULL_THREADS).map(({ thread, step }) => `- ${nameOf(thread)}: ${String(step)}% full`),
+    ...(hidden > 0 ? [`- ${String(hidden)} more, see ThreadList`] : []),
+  ];
 }
 
 /** The last entries of a list ordered by age. The rest is counted roughly, so that the text seldom changes. */

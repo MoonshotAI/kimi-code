@@ -2,6 +2,8 @@ import { join, normalize } from 'pathe';
 
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import { Disposable } from '#/_base/di/lifecycle';
+import { isCompactionSummaryMessage } from '#/agent/contextMemory/compactionHandoff';
+import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IAgentReminderService } from '#/features/reminder/reminderService';
 import type { ContextInjectionContext, ContextInjectionResult } from '#/features/reminder/types';
@@ -15,6 +17,7 @@ import { IProjectStoreService } from './projectStore';
 import { formatCoordinatorState, formatThreadState } from './projectStateText';
 import { IProjectWorktreeService } from './projectWorktrees';
 import { ISessionThreadsService } from './sessionThreads';
+import { missingThreadTask } from './threadTask';
 import { sortByAttention } from './threadOverview';
 import {
   PROJECT_MEMORY_INDEX_FILE,
@@ -27,6 +30,7 @@ import {
 } from './projectTypes';
 
 export const KIMI_PROJECT_CONTEXT_REMINDER_VARIANT = 'kimi_project_context';
+export const PROJECT_THREAD_TASK_REMINDER_VARIANT = 'project_thread_task';
 
 const PROJECT_DELETED_TEXT = [
   '<project_updates>',
@@ -61,6 +65,7 @@ export class AgentProjectContextInjectionService
     @ISessionThreadsService private readonly threads?: ISessionThreadsService,
     @ISessionWorkspaceContext private readonly workspaceCtx?: ISessionWorkspaceContext,
     @IProjectWorktreeService private readonly worktrees?: IProjectWorktreeService,
+    @IAgentLoopService private readonly loop?: IAgentLoopService,
   ) {
     super();
     this._register(
@@ -69,6 +74,17 @@ export class AgentProjectContextInjectionService
         (context) => this.provideContext(context),
       ),
     );
+    if (scopeContext.agentId !== MAIN_AGENT_ID) {
+      this._register(reminder.register(PROJECT_THREAD_TASK_REMINDER_VARIANT, () => this.provideTask()));
+    }
+  }
+
+  /** A compaction may shorten the brief and drops changes of the role; a thread must always have both in full. */
+  private async provideTask(): Promise<string | undefined> {
+    const history = this.loop?.history() ?? [];
+    if (!history.some(isCompactionSummaryMessage)) return undefined;
+    const thread = await this.threads?.get(this.scopeContext.agentId).catch(() => undefined);
+    return thread === undefined ? undefined : missingThreadTask(thread, history);
   }
 
   private async provideContext(

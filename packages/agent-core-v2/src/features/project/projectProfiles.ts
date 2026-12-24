@@ -15,6 +15,7 @@ export const PROJECT_COORDINATOR_TOOL_NAMES = [
   'ThreadConfigure',
   'ThreadList',
   'ThreadStop',
+  'ThreadCompact',
   'ResolveThreadInteraction',
   'ForwardMessage',
   'RoleWrite',

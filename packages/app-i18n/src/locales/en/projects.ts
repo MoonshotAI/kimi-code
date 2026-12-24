@@ -148,6 +148,9 @@ export default {
     started: 'Started {name}',
     startedMany: 'Started {threads}',
     stopped: '{name} stopped',
+    compacting: 'Compacting {name}',
+    compacted: 'Compacted {name}',
+    compactFailed: 'Could not compact {name}',
     stoppedBody: {
       user: 'You stopped it.',
       userAt: 'You stopped it at step {current} of {total}.',
