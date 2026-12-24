@@ -1,4 +1,5 @@
 
+import { camelKeys } from '../../lib/caseKeys';
 import type {
   AppCapabilityInstallProgress,
   AppCapabilityStatus,
@@ -23,17 +24,15 @@ import type {
   AppPluginMcpServerInfo,
   AppPluginSkillInfo,
   AppPluginSummary,
-  AppPendingProjectMessage,
   AppProjectChangeArea,
   AppProjectDetail,
   AppProjectFile,
   AppProjectMemoryDetail,
   AppProjectMemoryEntry,
-  AppProjectOutput,
-  AppProjectRole,
-  AppRoleFieldChange,
   AppProjectSummary,
   AppProjectThread,
+  PutProjectRoleResult,
+  SessionThreadsSnapshot,
   AppPluginUiGovernance,
   AppPluginUiManifest,
   AppPluginUiPermissions,
@@ -95,16 +94,14 @@ import type {
   WirePluginMcpServerInfo,
   WirePluginSkillInfo,
   WirePluginSummary,
-  WirePendingProjectMessage,
   WireProjectDetail,
   WireProjectFile,
   WireProjectMemoryDetail,
   WireProjectMemoryEntry,
-  WireProjectOutput,
-  WireProjectRole,
-  WireRoleFieldChange,
   WireProjectSummary,
   WireProjectThread,
+  WireListSessionThreadsResponse,
+  WirePutProjectRoleResponse,
   WirePluginUiGovernance,
   WirePluginUiManifest,
   WirePluginUiPermissions,
@@ -286,6 +283,7 @@ export function toAppWorktree(wire: WireWorktree): AppWorktree {
     origin: wire.origin,
     sizeBytes: wire.size_bytes,
     sessions: (wire.sessions ?? []).map(toAppWorktreeSessionRef),
+    ...(wire.project === undefined ? {} : { project: camelKeys(wire.project) }),
   };
 }
 
@@ -1478,155 +1476,44 @@ function isPlainAutoReview(raw: unknown): AppConfig['autoReview'] {
 }
 
 export function toAppProjectFile(wire: WireProjectFile): AppProjectFile {
-  return {
-    id: wire.id,
-    kind: wire.kind,
-    name: wire.name,
-    path: wire.path,
-    ...(wire.content === undefined ? {} : { content: wire.content }),
-    ...(wire.size === undefined ? {} : { size: wire.size }),
-    ...(wire.mime_type === undefined ? {} : { mimeType: wire.mime_type }),
-    ...(wire.note === undefined ? {} : { note: wire.note }),
-    createdAt: wire.created_at,
-    updatedAt: wire.updated_at,
-  };
-}
-
-export function toAppProjectOutput(wire: WireProjectOutput): AppProjectOutput {
-  return {
-    id: wire.id,
-    name: wire.name,
-    path: wire.path,
-    size: wire.size,
-    ...(wire.mime_type === undefined ? {} : { mimeType: wire.mime_type }),
-    updatedAt: wire.updated_at,
-  };
+  return camelKeys(wire);
 }
 
 export function toAppProjectMemoryEntry(wire: WireProjectMemoryEntry): AppProjectMemoryEntry {
-  return {
-    file: wire.file,
-    isIndex: wire.is_index,
-    size: wire.size,
-    updatedAt: wire.updated_at,
-    ...(wire.content === undefined ? {} : { content: wire.content }),
-  };
+  return camelKeys(wire);
 }
 
 export function toAppProjectMemoryDetail(wire: WireProjectMemoryDetail): AppProjectMemoryDetail {
-  return {
-    file: wire.file,
-    content: wire.content,
-    isIndex: wire.is_index,
-    updatedAt: wire.updated_at,
-  };
+  return camelKeys(wire);
 }
 
-export function toAppProjectRole(wire: WireProjectRole): AppProjectRole {
+export function toPutProjectRoleResult(wire: WirePutProjectRoleResponse): PutProjectRoleResult {
+  const { role, created, changes } = camelKeys(wire);
   return {
-    id: wire.id,
-    name: wire.name,
-    file: wire.file,
-    description: wire.description,
-    ...(wire.when_to_use === undefined ? {} : { whenToUse: wire.when_to_use }),
-    ...(wire.tools === undefined ? {} : { tools: [...wire.tools] }),
-    ...(wire.disallowed_tools === undefined ? {} : { disallowedTools: [...wire.disallowed_tools] }),
-    ...(wire.model === undefined ? {} : { model: wire.model }),
-    ...(wire.thinking === undefined ? {} : { thinking: wire.thinking }),
-    prompt: wire.prompt,
-    raw: wire.raw,
-    updatedAt: wire.updated_at,
-  };
-}
-
-export function toAppRoleFieldChange(wire: WireRoleFieldChange): AppRoleFieldChange {
-  return {
-    field: wire.field === 'when_to_use' ? 'whenToUse' : wire.field,
-    ...(wire.before === undefined ? {} : { before: wire.before }),
-    ...(wire.after === undefined ? {} : { after: wire.after }),
+    role,
+    created,
+    changes: changes.map((change) => ({
+      ...change,
+      field: change.field === 'when_to_use' ? 'whenToUse' : change.field,
+    })),
   };
 }
 
 export function toAppProjectSummary(wire: WireProjectSummary): AppProjectSummary {
-  return {
-    id: wire.id,
-    name: wire.name,
-    description: wire.description,
-    ...(wire.workspace_id === undefined ? {} : { workspaceId: wire.workspace_id }),
-    ...(wire.workspace_path === undefined ? {} : { workspacePath: wire.workspace_path }),
-    ...(wire.coordinator_session_id === undefined ? {} : { coordinatorSessionId: wire.coordinator_session_id }),
-    ...(wire.default_thread_model === undefined ? {} : { defaultThreadModel: wire.default_thread_model }),
-    ...(wire.default_thread_thinking === undefined ? {} : { defaultThreadThinking: wire.default_thread_thinking }),
-    ...(wire.max_concurrent_threads === undefined ? {} : { maxConcurrentThreads: wire.max_concurrent_threads }),
-    ...(wire.authorized_paths === undefined ? {} : { authorizedPaths: [...wire.authorized_paths] }),
-    files: wire.files.map(toAppProjectFile),
-    createdAt: wire.created_at,
-    updatedAt: wire.updated_at,
-  };
+  return camelKeys(wire);
 }
 
 export function toAppProjectDetail(wire: WireProjectDetail): AppProjectDetail {
-  return {
-    ...toAppProjectSummary(wire),
-    instructions: wire.instructions,
-    memory: wire.memory.map(toAppProjectMemoryEntry),
-    outputs: wire.outputs.map(toAppProjectOutput),
-    roles: wire.roles.map(toAppProjectRole),
-    paths: {
-      rootDir: wire.paths.root_dir,
-      filesDir: wire.paths.files_dir,
-      memoryDir: wire.paths.memory_dir,
-      outputsDir: wire.paths.outputs_dir,
-      rolesDir: wire.paths.roles_dir,
-    },
-  };
+  return camelKeys(wire);
 }
 
 export function toAppProjectThread(wire: WireProjectThread): AppProjectThread {
-  return {
-    id: wire.id,
-    title: wire.title,
-    brief: wire.brief,
-    ...(wire.role === undefined ? {} : { role: wire.role }),
-    ...(wire.role_prompt === undefined ? {} : { rolePrompt: wire.role_prompt }),
-    ...(wire.read_only === undefined ? {} : { readOnly: wire.read_only }),
-    ...(wire.disallowed_tools === undefined ? {} : { disallowedTools: [...wire.disallowed_tools] }),
-    status: wire.status,
-    ...(wire.status_note === undefined ? {} : { statusNote: wire.status_note }),
-    ...(wire.last_summary === undefined ? {} : { lastSummary: wire.last_summary }),
-    ...(wire.turn_progress === undefined
-      ? {}
-      : { turnProgress: wire.turn_progress.map((item) => ({ content: item.content, status: item.status })) }),
-    ...(wire.wrap_up === undefined
-      ? {}
-      : {
-          wrapUp: {
-            recap: wire.wrap_up.recap,
-            ...(wire.wrap_up.ask === undefined ? {} : { ask: wire.wrap_up.ask }),
-            updatedAt: wire.wrap_up.updated_at,
-          },
-        }),
-    ...(wire.model === undefined ? {} : { model: wire.model }),
-    ...(wire.thinking === undefined ? {} : { thinking: wire.thinking }),
-    createdAt: wire.created_at,
-    updatedAt: wire.updated_at,
-  };
+  return camelKeys(wire);
 }
 
-export function toAppPendingProjectMessage(wire: WirePendingProjectMessage): AppPendingProjectMessage {
-  return {
-    id: wire.id,
-    from: wire.from,
-    fromLabel: wire.from_label,
-    to: wire.to,
-    targetLabel: wire.target_label,
-    summary: wire.summary,
-    content: wire.content,
-    delivery: wire.delivery,
-    ...(wire.forwarded === true ? { forwarded: true } : {}),
-    ...(wire.note === undefined ? {} : { note: wire.note }),
-    createdAt: wire.created_at,
-  };
+export function toSessionThreadsSnapshot(wire: WireListSessionThreadsResponse): SessionThreadsSnapshot {
+  const { threads, pendingMessages = [], mainFolderUsers = [] } = camelKeys(wire);
+  return { threads, pendingMessages, mainFolderUsers };
 }
 
 export function wireEventSessionId(wire: WireEvent): string {

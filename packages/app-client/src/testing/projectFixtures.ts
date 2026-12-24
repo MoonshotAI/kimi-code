@@ -14,6 +14,7 @@ import type {
   AppThreadUsage,
   AppMainFolderUser,
 } from '@moonshot-ai/app-core/api';
+import { projectThreadCountsOf } from '../lib/projectThreads';
 
 export const PROJECT_FIXTURE_NOW = '2026-12-24T11:00:00.000Z';
 export const PROJECT_FIXTURE_ID = 'atlas';
@@ -181,21 +182,6 @@ export function projectDetailFixture(overrides: Partial<AppProjectDetail> = {}):
 export function projectSummaryOf(detail: AppProjectDetail): AppProjectSummary {
   const { instructions: _i, memory: _m, outputs: _o, roles: _r, paths: _p, ...summary } = detail;
   return summary;
-}
-
-export function projectThreadCountsOf(
-  threads: readonly AppProjectThread[],
-): NonNullable<AppProjectSummary['threadCounts']> {
-  const count = (...statuses: AppProjectThread['status'][]) =>
-    threads.filter((thread) => statuses.includes(thread.status)).length;
-  return {
-    waitingOnYou: count('waiting_on_you'),
-    working: count('working'),
-    queued: count('queued'),
-    idle: count('idle', 'stopped', 'interrupted'),
-    done: count('done'),
-    failed: count('failed'),
-  };
 }
 
 export function mimeTypeOf(name: string): string | undefined {
@@ -425,7 +411,7 @@ function textOf(name: string): string {
   if (name.endsWith('.json')) return '{\n  "papers": 200,\n  "p50": 4.1,\n  "p95": 9.8,\n  "failed": 0\n}';
   if (name.endsWith('.bib')) return '@article{small2026,\n  title = {Reading on\n    small screens},\n  year = {2026}\n}';
   if (name.endsWith('.png')) {
-    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 100"><rect width="160" height="100" fill="#d5dae1"/></svg>';
+    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 100"><rect width="160" height="100" fill="currentColor"/></svg>';
   }
   return `# ${name.replace(/\.\w+$/, '').replaceAll('-', ' ')}\n`;
 }
