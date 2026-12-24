@@ -9,14 +9,18 @@ import {
   isMediaPart,
   mediaKindOfPart,
   mediaPlaceholderText,
-  readToolLifecycleMeta,
-  scanToolDeclarations,
   type ContentPart,
   type ToolDescription,
 } from '@moonshot-ai/core/llm/message';
 import { isSkillActivationPart } from '@moonshot-ai/core/llm/origin';
 import { ErrorCodes, Error2 } from '#/errors';
 import { wrapSystemReminder } from '#/features/reminder/systemReminder';
+import {
+  collectLoadedDynamicTools,
+  collectRemovedDynamicToolNames,
+  DYNAMIC_TOOL_SCHEMA_VARIANT,
+  isDynamicToolSchemaMessage,
+} from '#/features/toolSelect/dynamicTools';
 import { isUserPromptSubmitHookPart } from './hookParts';
 import type { ContextMessage, PromptOrigin } from './types';
 
@@ -24,7 +28,8 @@ export const COMPACT_USER_MESSAGE_MAX_TOKENS = 20_000;
 export const COMPACT_USER_MESSAGE_HEAD_TOKENS = 2_000;
 export const COMPACTION_ELISION_VARIANT = 'compaction_elision';
 export const COMPACTION_SUFFIX_ELISION_VARIANT = 'compaction_suffix_elision';
-export const HEAD_TAIL_RETENTION_STRATEGY_ID = 'head-tail-v1';
+export const HEAD_TAIL_V1_RETENTION_STRATEGY_ID = 'head-tail-v1';
+export const HEAD_TAIL_RETENTION_STRATEGY_ID = 'head-tail-v2';
 
 const COMPACT_USER_MESSAGE_TAIL_TOKENS = COMPACT_USER_MESSAGE_MAX_TOKENS - COMPACT_USER_MESSAGE_HEAD_TOKENS;
 const MIN_TRUNCATED_INPUT_BUDGET_TOKENS = 192;
@@ -87,7 +92,12 @@ interface SuffixUnit {
 
 export const defaultCompactionRetention: CompactionRetentionStrategy = {
   id: HEAD_TAIL_RETENTION_STRATEGY_ID,
-  retain: retainHeadTail,
+  retain: retainHeadTailV2,
+};
+
+export const headTailV1Retention: CompactionRetentionStrategy = {
+  id: HEAD_TAIL_V1_RETENTION_STRATEGY_ID,
+  retain: retainHeadTailV1,
 };
 
 const legacyUnversionedRetention: CompactionRetentionStrategy = {
@@ -113,13 +123,86 @@ const legacyUnversionedRetention: CompactionRetentionStrategy = {
 
 export function resolveCompactionRetentionStrategy(id?: string): CompactionRetentionStrategy {
   if (id === HEAD_TAIL_RETENTION_STRATEGY_ID) return defaultCompactionRetention;
+  if (id === HEAD_TAIL_V1_RETENTION_STRATEGY_ID) return headTailV1Retention;
   if (id === undefined) return legacyUnversionedRetention;
   throw new Error2(ErrorCodes.STORAGE_DECODE_FAILED, `Unknown compaction retention strategy: ${id}`, {
     details: { retentionStrategy: id },
   });
 }
 
-function retainHeadTail(input: CompactionRetentionInput): CompactionRetentionResult {
+function retainHeadTailV1(input: CompactionRetentionInput): CompactionRetentionResult {
+  const prefix = input.history.slice(0, input.compactedCount);
+  const suffix = dropLeadingToolResults(input.history.slice(input.compactedCount));
+  const droppedCount = Math.min(Math.max(input.droppedCount ?? 0, 0), prefix.length);
+  const summaryTokens = input.estimate.message(input.summaryMessage);
+  const available = Number.isFinite(input.maxTokens)
+    ? Math.max(0, input.maxTokens - summaryTokens)
+    : Number.POSITIVE_INFINITY;
+
+  if (droppedCount === 0 && available >= COMPACT_USER_MESSAGE_MAX_TOKENS + input.estimate.messages(suffix)) {
+    const selection = selectCompactionUserMessages(
+      collectCompactableUserMessages(prefix),
+      COMPACT_USER_MESSAGE_MAX_TOKENS,
+      COMPACT_USER_MESSAGE_HEAD_TOKENS,
+      input.estimate.message,
+    );
+    return {
+      beforeSummary: withUserElision(selection, false),
+      afterSummary: suffix,
+      keptUserMessageCount: selection.head.length + selection.tail.length,
+      keptHeadUserMessageCount: selection.elided ? selection.head.length : undefined,
+    };
+  }
+
+  const unsummarized = takeUnsummarizedLeadingMessages(
+    collectCompactableUserMessages(prefix.slice(0, droppedCount)),
+    available,
+    input.estimate.message,
+  );
+  const summarizedUsers = collectCompactableUserMessages(prefix.slice(droppedCount));
+  const firstUser = droppedCount === 0 ? summarizedUsers[0] : undefined;
+  const laterUsers = firstUser === undefined ? summarizedUsers : summarizedUsers.slice(1);
+  const firstUserTokens = firstUser === undefined ? 0 : input.estimate.message(firstUser);
+  const head = takePinnedLeadingMessages(
+    laterUsers,
+    available - unsummarized.usedTokens - firstUserTokens,
+    input.estimate.message,
+  );
+  const headMessages = firstUser === undefined ? head.messages : [firstUser, ...head.messages];
+  const headUsedTokens = firstUserTokens + head.usedTokens;
+  const suffixSpan = retainSuffixMessagesV1(
+    suffix,
+    Math.max(0, available - unsummarized.usedTokens - headUsedTokens),
+    input.estimate,
+  );
+  const tail = takeTrailingMessages(
+    laterUsers.slice(head.messages.length),
+    Math.min(
+      COMPACT_USER_MESSAGE_TAIL_TOKENS,
+      Math.max(0, available - unsummarized.usedTokens - headUsedTokens - suffixSpan.usedTokens),
+    ),
+    input.estimate.message,
+  );
+
+  const summarizedTotal = sumTokens(summarizedUsers, input.estimate.message);
+  const omittedSummarizedTokens = Math.max(0, summarizedTotal - headUsedTokens - tail.usedTokens);
+  const omittedCount = unsummarized.omittedCount +
+    (laterUsers.length - head.messages.length - tail.messages.length);
+  const selection: CompactionUserSelection<ContextMessage> = {
+    head: [...unsummarized.messages, ...headMessages],
+    tail: tail.messages,
+    elided: omittedCount > 0 || unsummarized.omittedTokens + omittedSummarizedTokens > 0,
+    omittedTokens: unsummarized.omittedTokens + omittedSummarizedTokens,
+  };
+  return {
+    beforeSummary: withUserElision(selection, unsummarized.omittedCount > 0),
+    afterSummary: suffixSpan.messages,
+    keptUserMessageCount: selection.head.length + selection.tail.length,
+    keptHeadUserMessageCount: selection.elided ? selection.head.length : undefined,
+  };
+}
+
+function retainHeadTailV2(input: CompactionRetentionInput): CompactionRetentionResult {
   const prefix = input.history.slice(0, input.compactedCount);
   const suffix = dropLeadingToolResults(input.history.slice(input.compactedCount));
   const fullSuffix = prependCarriedToolDeclarations(prefix, suffix);
@@ -153,19 +236,42 @@ function retainHeadTail(input: CompactionRetentionInput): CompactionRetentionRes
   const firstUser = droppedCount === 0 ? summarizedUsers[0] : undefined;
   const laterUsers = firstUser === undefined ? summarizedUsers : summarizedUsers.slice(1);
   const firstUserTokens = firstUser === undefined ? 0 : input.estimate.message(firstUser);
-  const head = takePinnedLeadingMessages(
-    laterUsers,
-    available - unsummarized.usedTokens - firstUserTokens,
-    input.estimate.message,
-  );
+  const hasPreservedExchange = suffix.some((message) => message.role === 'assistant' || message.role === 'tool');
+
+  let head: MessageSpan;
+  let suffixSpan: MessageSpan;
+  if (hasPreservedExchange) {
+    suffixSpan = retainSuffixMessagesV2(
+      suffix,
+      Math.max(0, available - unsummarized.usedTokens - firstUserTokens),
+      input.estimate,
+      prefix,
+    );
+    const remainingForUsers = Math.max(
+      0,
+      available - unsummarized.usedTokens - firstUserTokens - suffixSpan.usedTokens,
+    );
+    head = takeLeadingMessages(
+      laterUsers,
+      Math.min(COMPACT_USER_MESSAGE_HEAD_TOKENS, remainingForUsers),
+      input.estimate.message,
+    );
+  } else {
+    head = takePinnedLeadingMessages(
+      laterUsers,
+      available - unsummarized.usedTokens - firstUserTokens,
+      input.estimate.message,
+    );
+    suffixSpan = retainSuffixMessagesV2(
+      suffix,
+      Math.max(0, available - unsummarized.usedTokens - firstUserTokens - head.usedTokens),
+      input.estimate,
+      prefix,
+    );
+  }
+
   const headMessages = firstUser === undefined ? head.messages : [firstUser, ...head.messages];
   const headUsedTokens = firstUserTokens + head.usedTokens;
-  const suffixSpan = retainSuffixMessages(
-    suffix,
-    Math.max(0, available - unsummarized.usedTokens - headUsedTokens),
-    input.estimate,
-    prefix,
-  );
   const tail = takeTrailingMessages(
     laterUsers.slice(head.messages.length),
     Math.min(
@@ -315,20 +421,17 @@ function takeTrailingMessages<T extends ContextMessage>(
   };
 }
 
-function retainSuffixMessages(
+function retainSuffixMessagesV1(
   suffix: readonly ContextMessage[],
   budget: number,
   estimate: TokenEstimate,
-  prefix: readonly ContextMessage[] = [],
 ): MessageSpan {
   if (suffix.length === 0) return { messages: [], usedTokens: 0, omittedTokens: 0, omittedCount: 0 };
-  const fullSuffix = prependCarriedToolDeclarations(prefix, suffix);
-  if (estimate.messages(fullSuffix) <= budget) {
-    const tokens = estimate.messages(fullSuffix);
-    return { messages: [...fullSuffix], usedTokens: tokens, omittedTokens: 0, omittedCount: 0 };
+  if (estimate.messages(suffix) <= budget) {
+    return { messages: [...suffix], usedTokens: estimate.messages(suffix), omittedTokens: 0, omittedCount: 0 };
   }
 
-  const units = groupSuffixUnits(suffix, estimate.messages);
+  const units = groupSuffixUnits(suffix, estimate.messages, false);
   let trailingStart = units.length;
   while (trailingStart > 0 && !units[trailingStart - 1]!.hasAssistantOrTool) trailingStart -= 1;
   const trailing = units.slice(trailingStart);
@@ -342,14 +445,6 @@ function retainSuffixMessages(
   const elisionTokens = estimate.message(createCompactionSuffixElisionMessage(estimate.messages(suffix), true));
   const spendable = Math.max(0, budget - elisionTokens);
   const selected = new Map<number, readonly ContextMessage[]>();
-  const currentKept = (): ContextMessage[] => {
-    const list: ContextMessage[] = [];
-    for (let i = 0; i < units.length; i++) {
-      const entries = selected.get(i);
-      if (entries !== undefined) list.push(...entries);
-    }
-    return list;
-  };
   let usedTokens = 0;
   let omittedTokens = 0;
   let omittedCount = 0;
@@ -357,13 +452,11 @@ function retainSuffixMessages(
     const unit = units[index]!;
     const isPrimary = index === primaryUnitIndex;
     const allowance = isPrimary ? budget : spendable;
-    selected.set(index, unit.messages);
-    const candidateTokens = estimate.messages(prependCarriedToolDeclarations(prefix, currentKept()));
-    if (candidateTokens <= allowance) {
-      usedTokens = candidateTokens;
+    if (unit.tokens <= allowance - usedTokens) {
+      selected.set(index, unit.messages);
+      usedTokens += unit.tokens;
       continue;
     }
-    selected.delete(index);
     if (isPrimary) {
       const remaining = allowance - usedTokens;
       if (unit.tokens <= remaining + TRUNCATION_NOTICE_SLACK_TOKENS && unit.tokens <= COMPACT_USER_MESSAGE_HEAD_TOKENS) {
@@ -383,7 +476,11 @@ function retainSuffixMessages(
     omittedCount += unit.messages.length;
   }
 
-  const kept = prependCarriedToolDeclarations(prefix, currentKept());
+  const kept: ContextMessage[] = [];
+  for (let index = 0; index < units.length; index++) {
+    const messages = selected.get(index);
+    if (messages !== undefined) kept.push(...messages);
+  }
   if (omittedCount === 0) return { messages: kept, usedTokens, omittedTokens: 0, omittedCount: 0 };
   const elision = createCompactionSuffixElisionMessage(omittedTokens, kept.length > 0);
   return {
@@ -394,8 +491,94 @@ function retainSuffixMessages(
   };
 }
 
-function hasInlineTools(message: ContextMessage): boolean {
-  return message.role === 'system' && message.tools !== undefined && message.tools.length > 0;
+function retainSuffixMessagesV2(
+  suffix: readonly ContextMessage[],
+  budget: number,
+  estimate: TokenEstimate,
+  prefix: readonly ContextMessage[] = [],
+): MessageSpan {
+  if (suffix.length === 0) return { messages: [], usedTokens: 0, omittedTokens: 0, omittedCount: 0 };
+  const fullSuffix = prependCarriedToolDeclarations(prefix, suffix);
+  const fullTokens = estimate.messages(fullSuffix);
+  if (fullTokens <= budget) {
+    return { messages: fullSuffix, usedTokens: fullTokens, omittedTokens: 0, omittedCount: 0 };
+  }
+
+  const units = groupSuffixUnits(suffix, estimate.messages, true);
+  let trailingStart = units.length;
+  while (trailingStart > 0 && !units[trailingStart - 1]!.hasAssistantOrTool) trailingStart -= 1;
+  const trailing = units.slice(trailingStart);
+  const primaryIndex = trailing.findLastIndex((unit) => unit.isRealUser);
+  const primaryUnitIndex = primaryIndex >= 0 ? trailingStart + primaryIndex : -1;
+
+  const order = [
+    ...(primaryUnitIndex >= 0 ? [primaryUnitIndex] : []),
+    ...units.map((_, index) => units.length - 1 - index).filter((index) => index !== primaryUnitIndex),
+  ];
+
+  const elisionTokens = estimate.message(createCompactionSuffixElisionMessage(estimate.messages(suffix), true));
+  const spendable = Math.max(0, budget - elisionTokens);
+  const selected = new Map<number, readonly ContextMessage[]>();
+  let usedTokens = 0;
+  let carriedTokens = 0;
+  let omittedTokens = 0;
+  let omittedCount = 0;
+  const materializeSelectedWith = (candidateIndex: number, candidateMessages: readonly ContextMessage[]): ContextMessage[] => {
+    const combined: ContextMessage[] = [];
+    for (let i = 0; i < units.length; i++) {
+      const entries = i === candidateIndex ? candidateMessages : selected.get(i);
+      if (entries !== undefined) combined.push(...entries);
+    }
+    return combined;
+  };
+  for (const index of order) {
+    const unit = units[index]!;
+    const isPrimary = index === primaryUnitIndex;
+    const allowance = isPrimary ? budget : spendable;
+    const nextCarriedTokens = unit.hasAssistantOrTool
+      ? estimate.messages(carryPrefixToolDeclarations(prefix, materializeSelectedWith(index, unit.messages)))
+      : carriedTokens;
+    const incrementalCost = unit.tokens + Math.max(0, nextCarriedTokens - carriedTokens);
+    if (incrementalCost <= allowance - usedTokens) {
+      selected.set(index, unit.messages);
+      usedTokens += incrementalCost;
+      carriedTokens = nextCarriedTokens;
+      continue;
+    }
+    if (isPrimary) {
+      const remaining = allowance - usedTokens;
+      if (unit.tokens <= remaining + TRUNCATION_NOTICE_SLACK_TOKENS && unit.tokens <= COMPACT_USER_MESSAGE_HEAD_TOKENS) {
+        selected.set(index, unit.messages);
+        usedTokens += unit.tokens;
+        continue;
+      }
+      const truncated = truncatePendingUserMessage(unit.messages[0]!, remaining, estimate);
+      if (truncated !== undefined) {
+        const tokens = estimate.message(truncated);
+        selected.set(index, [truncated]);
+        usedTokens += tokens;
+        continue;
+      }
+    }
+    omittedTokens += unit.tokens;
+    omittedCount += unit.messages.length;
+  }
+
+  const keptRaw: ContextMessage[] = [];
+  for (let index = 0; index < units.length; index++) {
+    const entries = selected.get(index);
+    if (entries !== undefined) keptRaw.push(...entries);
+  }
+  const kept = prependCarriedToolDeclarations(prefix, keptRaw);
+  const finalTokens = estimate.messages(kept);
+  if (omittedCount === 0) return { messages: kept, usedTokens: finalTokens, omittedTokens: 0, omittedCount: 0 };
+  const elision = createCompactionSuffixElisionMessage(omittedTokens, kept.length > 0);
+  return {
+    messages: [elision, ...kept],
+    usedTokens: finalTokens + estimate.message(elision),
+    omittedTokens,
+    omittedCount,
+  };
 }
 
 export function carryPrefixToolDeclarations(
@@ -406,13 +589,11 @@ export function carryPrefixToolDeclarations(
   const declaredInSuffix = new Set<string>();
   const neededNames = new Set<string>();
   for (const message of suffix) {
-    if (message.role === 'system' && message.tools !== undefined) {
-      for (const tool of message.tools) declaredInSuffix.add(tool.name);
+    for (const name of collectRemovedDynamicToolNames(message)) {
+      declaredInSuffix.delete(name);
     }
-    for (const part of message.content) {
-      const lifecycle = readToolLifecycleMeta(part);
-      if (lifecycle === undefined) continue;
-      for (const name of lifecycle.removed) declaredInSuffix.delete(name);
+    if (isDynamicToolSchemaMessage(message)) {
+      for (const tool of message.tools ?? []) declaredInSuffix.add(tool.name);
     }
     if (message.role === 'assistant') {
       for (const call of message.toolCalls) {
@@ -421,31 +602,21 @@ export function carryPrefixToolDeclarations(
     }
   }
   if (neededNames.size === 0) return [];
-  const visibleInPrefix = scanToolDeclarations([], prefix).visible;
+  const visibleInPrefix = collectLoadedDynamicTools(prefix);
   if (visibleInPrefix.size === 0) return [];
-  const targets = new Map<string, ToolDescription>();
-  for (const name of neededNames) {
-    const tool = visibleInPrefix.get(name);
-    if (tool !== undefined) targets.set(name, tool);
+  const tools: ToolDescription[] = [];
+  for (const [name, tool] of visibleInPrefix) {
+    if (neededNames.has(name)) tools.push(tool);
   }
-  if (targets.size === 0) return [];
-  const carried: ContextMessage[] = [];
-  for (let i = prefix.length - 1; i >= 0 && targets.size > 0; i--) {
-    const message = prefix[i]!;
-    if (message.role !== 'system' || message.tools === undefined) continue;
-    const tools: ToolDescription[] = [];
-    for (let t = message.tools.length - 1; t >= 0; t--) {
-      const tool = message.tools[t]!;
-      if (targets.get(tool.name) !== tool) continue;
-      targets.delete(tool.name);
-      tools.push(tool);
-    }
-    if (tools.length === 0) continue;
-    tools.reverse();
-    carried.push(tools.length === message.tools.length ? message : { ...message, tools });
-  }
-  carried.reverse();
-  return carried;
+  if (tools.length === 0) return [];
+  return [
+    {
+      role: 'system',
+      content: [],
+      tools,
+      origin: { kind: 'injection', variant: DYNAMIC_TOOL_SCHEMA_VARIANT },
+    },
+  ];
 }
 
 function prependCarriedToolDeclarations(
@@ -459,6 +630,7 @@ function prependCarriedToolDeclarations(
 function groupSuffixUnits(
   suffix: readonly ContextMessage[],
   estimateMessages: (messages: readonly ContextMessage[]) => number,
+  groupInlineTools: boolean,
 ): SuffixUnit[] {
   const units: SuffixUnit[] = [];
   for (let index = 0; index < suffix.length;) {
@@ -466,7 +638,9 @@ function groupSuffixUnits(
     let end = index + 1;
     if (message.role === 'assistant' && message.toolCalls.length > 0) {
       while (end < suffix.length && suffix[end]!.role === 'tool') end += 1;
-      while (end < suffix.length && hasInlineTools(suffix[end]!)) end += 1;
+      if (groupInlineTools) {
+        while (end < suffix.length && isDynamicToolSchemaMessage(suffix[end]!)) end += 1;
+      }
     }
     const messages = suffix.slice(index, end);
     units.push({

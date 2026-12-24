@@ -1,5 +1,5 @@
 import type { ContextMessage } from '#/agent/contextMemory/types';
-import type { ToolDescription } from '@moonshot-ai/core/llm/message';
+import { readToolLifecycleMeta, type ToolDescription } from '@moonshot-ai/core/llm/message';
 import { isMcpToolName } from '#/tool/toolContract';
 import { wrapSystemReminder } from '#/features/reminder/systemReminder';
 
@@ -108,21 +108,33 @@ export function shapeUnsupportedDynamicToolContext(
   return out;
 }
 
+export function collectRemovedDynamicToolNames(message: ContextMessage): string[] {
+  const removed = new Set<string>();
+  for (const part of message.content) {
+    const lifecycle = readToolLifecycleMeta(part);
+    if (lifecycle !== undefined) {
+      for (const name of lifecycle.removed) removed.add(name);
+    }
+  }
+  if (isLoadableToolsAnnouncement(message)) {
+    const disclosure = announcementDisclosure(message);
+    const announced = disclosure?.kind === 'delta'
+      ? disclosure.removed.map((tool) => tool.name)
+      : matchToolNameBlocks(
+          message.content.map((part) => (part.type === 'text' ? part.text : '')).join(''),
+          TOOLS_REMOVED_BLOCK,
+        );
+    for (const name of announced) removed.add(name);
+  }
+  return [...removed];
+}
+
 export function collectLoadedDynamicTools(
   history: readonly ContextMessage[],
 ): ReadonlyMap<string, ToolDescription> {
   const loaded = new Map<string, ToolDescription>();
   for (const message of history) {
-    if (isLoadableToolsAnnouncement(message)) {
-      const disclosure = announcementDisclosure(message);
-      const removed = disclosure?.kind === 'delta'
-        ? disclosure.removed.map((tool) => tool.name)
-        : matchToolNameBlocks(
-            message.content.map((part) => part.type === 'text' ? part.text : '').join(''),
-            TOOLS_REMOVED_BLOCK,
-          );
-      for (const name of removed) loaded.delete(name);
-    }
+    for (const name of collectRemovedDynamicToolNames(message)) loaded.delete(name);
     if (!isDynamicToolSchemaMessage(message)) continue;
     for (const tool of message.tools ?? []) loaded.set(tool.name, tool);
   }

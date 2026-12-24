@@ -1,8 +1,8 @@
 import { grandTotal, usageSourceOf, type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { wrapSystemReminder } from '#/features/reminder/systemReminder';
 import {
-  carryPrefixToolDeclarations,
   defaultTokenEstimate,
+  HEAD_TAIL_V1_RETENTION_STRATEGY_ID,
   isRealUserInput,
   resolveCompactionRetentionStrategy,
   type CompactionRetentionStrategy,
@@ -17,6 +17,7 @@ export {
   COMPACTION_ELISION_VARIANT,
   COMPACTION_SUFFIX_ELISION_VARIANT,
   HEAD_TAIL_RETENTION_STRATEGY_ID,
+  HEAD_TAIL_V1_RETENTION_STRATEGY_ID,
   buildCompactionElisionText,
   carryPrefixToolDeclarations,
   collectCompactableUserMessages,
@@ -25,6 +26,7 @@ export {
   createCompactionSuffixElisionMessage,
   defaultCompactionRetention,
   defaultTokenEstimate,
+  headTailV1Retention,
   isCompactionSummaryMessage,
   isRealUserInput,
   resolveCompactionRetentionStrategy,
@@ -119,16 +121,15 @@ export function buildContextCompactionShape(
     maxTokens: input.postCompactionBudget ?? Number.POSITIVE_INFINITY,
     estimate,
   });
-  const afterSummary =
-    input.anchorInputTokens === undefined
-      ? retained.afterSummary.map(clearRetainedAssistantUsage)
-      : retained.afterSummary;
-  const rawSuffix = [...afterSummary, ...exemptTail];
-  const carriedSchemas =
-    exemptTail.length === 0
-      ? []
-      : carryPrefixToolDeclarations(committed.slice(0, input.compactedCount), rawSuffix);
-  const suffix = [...carriedSchemas, ...rawSuffix].map(invalidateRetainedAssistantThinking);
+  const isFrozenV1 = strategy.id === HEAD_TAIL_V1_RETENTION_STRATEGY_ID;
+  const afterSummary = isFrozenV1
+    ? retained.afterSummary
+    : retained.afterSummary.map((message) => {
+        const withoutUsage =
+          input.anchorInputTokens === undefined ? clearRetainedAssistantUsage(message) : message;
+        return stripRetainedAssistantThinkingSignatures(withoutUsage);
+      });
+  const suffix = [...afterSummary, ...exemptTail];
   const keptUserMessageCount = input.keptUserMessageCount ?? retained.keptUserMessageCount;
   const keptHeadUserMessageCount = input.keptHeadUserMessageCount ?? retained.keptHeadUserMessageCount;
   const appendedInjectionCount = suffix.filter((message) => message.origin?.kind === 'injection').length;
@@ -239,21 +240,28 @@ function clearRetainedAssistantUsage(message: ContextMessage): ContextMessage {
   return rest;
 }
 
-function invalidateRetainedAssistantThinking(message: ContextMessage): ContextMessage {
+function stripRetainedAssistantThinkingSignatures(message: ContextMessage): ContextMessage {
   if (
     message.role !== 'assistant' ||
-    !message.content.some((part) => part.type === 'think' && part.prefixInvalidated !== true)
+    !message.content.some(
+      (part) => part.type === 'think' && (part.encrypted !== undefined || part.redacted === true),
+    )
   ) {
     return message;
   }
-  return {
-    ...message,
-    content: message.content.map((part) =>
-      part.type === 'think' && part.prefixInvalidated !== true
-        ? { ...part, prefixInvalidated: true }
-        : part,
-    ),
-  };
+  const content: ContextMessage['content'] = [];
+  for (const part of message.content) {
+    if (part.type !== 'think' || (part.encrypted === undefined && part.redacted !== true)) {
+      content.push(part);
+      continue;
+    }
+    if (part.redacted === true || part.think.trim().length === 0) {
+      continue;
+    }
+    const { encrypted: _encrypted, redacted: _redacted, ...unsigned } = part;
+    content.push(unsigned);
+  }
+  return { ...message, content };
 }
 
 export function buildCompactionSummaryText(

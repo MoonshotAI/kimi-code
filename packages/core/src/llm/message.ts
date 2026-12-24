@@ -51,7 +51,6 @@ export interface ThinkPart extends ContentPartBase {
   detailsIndex?: number;
   hidden?: boolean;
   reasoningKey?: string;
-  prefixInvalidated?: true;
 }
 
 export interface ImageURLPart {

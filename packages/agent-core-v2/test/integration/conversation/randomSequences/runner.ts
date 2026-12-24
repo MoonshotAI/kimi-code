@@ -2,6 +2,7 @@ import { rm } from 'node:fs/promises';
 import { PassThrough, Readable } from 'node:stream';
 
 import * as fc from 'fast-check';
+import { estimateMessageTokens } from '@moonshot-ai/core/llm/context-usage';
 import type { ContentPart, ToolDescription } from '@moonshot-ai/core/llm/message';
 import { ONE_PIXEL_PNG_BASE64, startFakeMcpHttpServer, type FakeMcpHttpServer, type FakeMcpTool } from '@moonshot-ai/testkit/fixtures';
 import {
@@ -799,12 +800,30 @@ export class Conversation {
   }
 
   canRejectCompaction(): boolean {
-    return this.summaryPrefix().length > 1;
+    const cut = this.planCut();
+    return (
+      cut.summaryPrefix.length > 1 ||
+      (cut.preservedStepCount > 0 && this.planCut(0).summaryPrefix.length > 1)
+    );
   }
 
   async compact(rejected = false): Promise<boolean> {
-    const prefix = this.summaryPrefix();
-    const dropsOldest = rejected && prefix.length > 1 && shrinkCompactionHistoryAfterOverflow(prefix, 1).length > 0;
+    const thinking = this.loop().resolveRequestParams().model?.thinking;
+    const keepThinking = thinking?.keep === 'all' && thinking.effort !== 'off';
+    const estimate = (message: ContextMessage): number =>
+      estimateMessageTokens(message, { keepThinking });
+    const cut = this.planCut();
+    const prefix = cut.summaryPrefix;
+    let dropsOldest =
+      rejected &&
+      prefix.length > 1 &&
+      shrinkCompactionHistoryAfterOverflow(prefix, 1, estimate).length > 0;
+    if (rejected && !dropsOldest && cut.preservedStepCount > 0) {
+      const fallbackPrefix = this.planCut(0).summaryPrefix;
+      dropsOldest =
+        fallbackPrefix.length > 1 &&
+        shrinkCompactionHistoryAfterOverflow(fallbackPrefix, 1, estimate).length > 0;
+    }
     const cannotComplete = prefix.length === 0 || (rejected && !dropsOldest);
     if (rejected && prefix.length > 0) this.model.lane('compaction').script(httpError(400, { message: CONTEXT_TOO_LONG }));
     if (!cannotComplete) this.declarePendingBreaks({ prefix, dropsOldest });
@@ -1073,12 +1092,8 @@ export class Conversation {
     return sent;
   }
 
-  private planCut(): CompactionCut {
-    return (this.agent.get(IAgentFullCompactionService) as AgentFullCompactionService).planCut();
-  }
-
-  private summaryPrefix(): readonly ContextMessage[] {
-    return this.planCut().summaryPrefix;
+  private planCut(maxPreservedSteps?: number): CompactionCut {
+    return (this.agent.get(IAgentFullCompactionService) as AgentFullCompactionService).planCut(maxPreservedSteps);
   }
 
   private observeAutomaticCompaction(): void {
