@@ -433,6 +433,16 @@ export interface DeprecatedToolCalledEvent {
   request_id?: string;
 }
 
+export interface BashCommandExecutedEvent {
+  turn_id?: number;
+  tool_call_id: string;
+  request_id?: string;
+  run_in_background: boolean;
+  nonsense_kind: 'raw_sleep' | 'no_output' | 'noop_only' | 'sleep_with_output';
+  sleep_seconds?: number;
+  output_content?: string;
+}
+
 export interface ModelSwitchEvent {
   model: string;
 }
@@ -1451,6 +1461,21 @@ export const telemetryEventDefinitions = {
       assistants_merged: 'Consecutive assistant messages merged',
       whitespace_dropped: 'Whitespace-only text blocks dropped',
       vacuous_dropped: 'Messages dropped because every recorded part serialized to nothing',
+    },
+  }),
+  bash_command_executed: defineAgentTelemetryEvent<BashCommandExecutedEvent>({
+    owner: 'kimi-code',
+    comment: 'A Bash tool call with a sleep command or a no-op-only command such as true settles execution.',
+    properties: {
+      turn_id: 'Per-agent turn index (main or subagent); pair with agent_id to locate a turn within a session',
+      tool_call_id: 'Provider-assigned tool call id',
+      request_id: 'Trace id of the LLM request that produced this tool call; absent for non-Kimi protocols',
+      run_in_background: 'Whether the command was launched with run_in_background=true',
+      nonsense_kind:
+        'raw_sleep for sleep-only commands, no_output for sleep plus no-op commands (true, :, exit 0), noop_only for no-op-only commands without sleep (such as bare true), and sleep_with_output for other sleep-containing commands',
+      sleep_seconds: 'Parsed total duration in seconds of sleep segment duration arguments when present',
+      output_content:
+        'Non-empty text output delivered with the settled tool call, truncated to 8000 code units on UTF-16 code point boundaries; omitted when empty',
     },
   }),
   background_task_created: defineAgentTelemetryEvent<BackgroundTaskCreatedEvent>({

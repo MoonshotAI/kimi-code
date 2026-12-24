@@ -2,7 +2,7 @@
   "features": [
     {"id": "T01", "feature": "/yolo：预选“按需询问”，确认权限模式", "surfaces": ["tui"], "risk": "P1", "sources": ["tui-command:yolo", "verb:usePermissionShortcut"], "tests": ["apps/kimi-code/test/tui/kimi-tui-message-flow.test.ts"]},
     {"id": "T02", "feature": "/auto：预选“从不询问”，确认权限模式", "surfaces": ["tui"], "risk": "P1", "sources": ["tui-command:auto", "verb:usePermissionShortcut"], "tests": ["apps/kimi-code/test/tui/kimi-tui-message-flow.test.ts"]},
-    {"id": "T03", "feature": "/permission：切换权限模式", "surfaces": ["tui"], "risk": "P0", "sources": ["tui-command:permission", "verb:setPermissionMode"], "tests": ["apps/kimi-code/test/tui/kimi-tui-message-flow.test.ts"]},
+    {"id": "T03", "feature": "/permission：切换权限模式", "surfaces": ["tui"], "risk": "P0", "sources": ["tui-command:permission", "verb:setPermissionMode", "verb:expectModes"], "tests": ["apps/kimi-code/test/tui/kimi-tui-message-flow.test.ts"]},
     {"id": "T04", "feature": "/settings：调整全屏/普通模式、转录显示、跟进方式等偏好", "surfaces": ["tui"], "risk": "P1", "sources": ["tui-command:settings"], "tests": ["apps/kimi-code/test/tui/kimi-tui-message-flow.test.ts", "apps/kimi-code/test/tui/commands/tui-mode-preferences.test.ts"]},
     {"id": "T05", "feature": "/plan：开关计划模式、清除计划", "surfaces": ["tui"], "risk": "P1", "sources": ["tui-command:plan", "verb:setPlanMode"], "tests": ["apps/kimi-code/test/tui/kimi-tui-message-flow.test.ts"]},
     {"id": "T06", "feature": "/swarm：开关协作模式或提交协作任务", "surfaces": ["tui"], "risk": "P1", "sources": ["tui-command:swarm"], "tests": ["apps/kimi-code/test/tui/commands/swarm.test.ts"]},
