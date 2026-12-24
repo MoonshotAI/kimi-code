@@ -457,6 +457,7 @@ export interface DaemonKimiWebApiOptions {
   tracer?: Tracer;
   credentialStore?: CredentialStore;
   includeHosts?: boolean;
+  reachable?: Promise<void>;
 }
 
 export class DaemonKimiWebApi implements KimiWebApi {
@@ -470,6 +471,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
       identity: opts.identity,
       tracer: this.tracer,
       credentialStore: opts.credentialStore,
+      reachable: opts.reachable,
     });
   }
 

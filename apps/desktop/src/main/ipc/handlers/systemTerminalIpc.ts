@@ -14,6 +14,7 @@ import { isSleepPreventionMode } from '../../../shared/prevent-sleep';
 import { isHttpUrl } from '../../shell/external-links';
 import { cancelScreenshotCapture, captureScreenshot } from '../../screenshot/controller';
 import { log, redactUrlForLog } from '../../diagnostics/log';
+import { whenServerReachable } from '../../server/connect';
 import { updateServerRegionToken } from '../../server/region';
 import { asProviderModelsFetchRequest, fetchProviderModelsViaNet } from '../../system/provider-models-fetch';
 import { createRendererLogWriter } from '../../diagnostics/renderer-log';
@@ -103,6 +104,10 @@ export function registerSystemTerminalIpc(): void {
       throw new Error('Feedback diagnostics are only available to the main window');
     }
     return collectFeedbackDiagnosticsArchive();
+  });
+  ipcMain.handle(IPC.serverReachable, async (event) => {
+    if (event.sender !== undefined && !isAppRendererSender(event.sender)) return;
+    await whenServerReachable();
   });
   ipcMain.handle(IPC.serverCredential, (event, token: unknown) => {
     if (event.sender !== undefined && !isAppRendererSender(event.sender)) return;

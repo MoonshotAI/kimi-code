@@ -189,6 +189,7 @@ const WHITELIST = [
   'togglePluginDebugDevTools',
   'track',
   'updateServerCredential',
+  'whenServerReachable',
   'writeClipboardText',
 ];
 

@@ -998,6 +998,62 @@ describe('DaemonKimiWebApi MCP entries', () => {
   });
 });
 
+describe('DaemonKimiWebApi before the server is reachable', () => {
+  beforeEach(() => {
+    vi.stubGlobal('fetch', vi.fn(async () => envelope({})));
+  });
+
+  function gatedApi(): { api: DaemonKimiWebApi; open: () => void } {
+    let open: () => void = () => {};
+    const reachable = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const api = new DaemonKimiWebApi({
+      origin: 'http://daemon.test',
+      identity: { clientId: 'web_test', clientName: 'test', clientVersion: '0.0.0', clientUiMode: 'test' },
+      reachable,
+    });
+    return { api, open };
+  }
+
+  it('holds requests back, then sends them all once the server is reachable', async () => {
+    const { api, open } = gatedApi();
+    const reads = Promise.all([api.getHealth(), api.getMeta()]);
+    await Promise.resolve();
+    expect(fetch).not.toHaveBeenCalled();
+
+    open();
+    await reads;
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('starts the request timeout only when the request is actually sent', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    try {
+      const { api, open } = gatedApi();
+      const read = api.getHealth();
+      await Promise.resolve();
+      expect(timeout).not.toHaveBeenCalled();
+
+      open();
+      await read;
+      expect(timeout).toHaveBeenCalled();
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
+  it('sends later requests straight away', async () => {
+    const { api, open } = gatedApi();
+    open();
+    await api.getHealth();
+    vi.mocked(fetch).mockClear();
+
+    void api.getHealth();
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+});
+
 describe('DaemonKimiWebApi request timeout budgets', () => {
   beforeEach(() => {
     vi.stubGlobal('fetch', vi.fn());

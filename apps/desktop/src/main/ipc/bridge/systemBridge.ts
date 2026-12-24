@@ -112,6 +112,7 @@ export type SystemBridge = Omit<NativeTerminalBridge, 'inspectNativeTerminals'> 
   collectFeedbackDiagnostics: () => Promise<FeedbackDiagnosticsArchive>;
   onFailureToast: (cb: (kind: DesktopFailureKind, url?: string) => void) => () => void;
   updateServerCredential: (token: string) => Promise<void>;
+  whenServerReachable: () => Promise<void>;
   showOpenDialog: (opts: DialogOptions) => Promise<{ canceled: boolean; filePaths: string[] }>;
   showSaveDialog: (opts: DialogOptions) => Promise<{ canceled: boolean; filePath?: string }>;
   getPathForFile: (file: File) => string | null;
@@ -159,6 +160,9 @@ export const systemBridge: SystemBridge = {
     return () => ipcRenderer.removeListener('kimi:failure-toast', listener);
   },
   updateServerCredential: (token) => ipcRenderer.invoke('kimi:server-credential', token),
+  whenServerReachable: async () => {
+    await ipcRenderer.invoke('kimi:server-reachable');
+  },
   showOpenDialog: (opts) => ipcRenderer.invoke('kimi:dialog-open', opts),
   showSaveDialog: (opts) => ipcRenderer.invoke('kimi:dialog-save', opts),
   getPathForFile: (file) => {
