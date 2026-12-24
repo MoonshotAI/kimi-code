@@ -45,11 +45,19 @@ function asRemoteOpenInRequest(value: unknown): RemoteOpenInRequest | null {
   const host = raw['host'];
   const path = raw['path'];
   const line = raw['line'];
+  const isDirectory = raw['isDirectory'];
   if (typeof appId !== 'string' || typeof host !== 'string' || typeof path !== 'string' || path.trim() === '') {
     return null;
   }
   if (line !== undefined && (typeof line !== 'number' || !Number.isInteger(line) || line < 1)) return null;
-  return { appId, host, path, ...(line !== undefined ? { line } : {}) };
+  if (isDirectory !== undefined && typeof isDirectory !== 'boolean') return null;
+  return {
+    appId,
+    host,
+    path,
+    ...(line !== undefined ? { line } : {}),
+    ...(isDirectory !== undefined ? { isDirectory } : {}),
+  };
 }
 
 function asRendererTrackEvent(

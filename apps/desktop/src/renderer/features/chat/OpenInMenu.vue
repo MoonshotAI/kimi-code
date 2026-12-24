@@ -54,6 +54,7 @@ function executeOpen(id: string): void {
   void openInService.open(id, {
     path: openTargetPath.value!,
     ...(props.line !== undefined ? { line: props.line } : {}),
+    ...(props.filePath === undefined && props.workDir !== undefined ? { isDirectory: true } : {}),
   });
 }
 

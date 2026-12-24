@@ -2,4 +2,4 @@
 "kimi-code-app": minor
 ---
 
-Open remote files in local editors from SSH workspace file previews. Use the Open in menu in an SSH file preview to open the file in VS Code, VS Code Insiders, Cursor, or Zed.
+Open remote SSH workspaces and previewed files in local editors (VS Code, VS Code Insiders, Cursor, or Zed) from the chat header, workspace home, shortcut, and file preview Open in menus.

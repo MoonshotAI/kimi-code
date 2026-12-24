@@ -40,7 +40,7 @@ const mocks = vi.hoisted(() => ({
     (appId: string, path: string) => Promise<{ ok: boolean; error?: string }>
   >(async () => ({ ok: true })),
   openRemoteInApp: vi.fn<
-    (input: { appId: string; host: string; path: string; line?: number }) => Promise<{ ok: boolean; error?: string }>
+    (input: { appId: string; host: string; path: string; line?: number; isDirectory?: boolean }) => Promise<{ ok: boolean; error?: string }>
   >(async () => ({ ok: true })),
   setGlobalShortcut: vi.fn(() => true),
   showMainWindow: vi.fn(),
@@ -539,6 +539,7 @@ describe('open-in remote IPC', () => {
       { ...validPayload, path: '' },
       { ...validPayload, line: '3' },
       { ...validPayload, line: 0 },
+      { ...validPayload, isDirectory: 'yes' },
     ];
     for (const payload of invalid) {
       await expect(handler(IPC.openInRemote)(event, payload)).resolves.toEqual({
@@ -556,6 +557,17 @@ describe('open-in remote IPC', () => {
     ).resolves.toEqual({ ok: true });
     expect(mocks.openRemoteInApp).toHaveBeenCalledExactlyOnceWith(validPayload);
     expect(mocks.trackDesktopEvent).toHaveBeenCalledExactlyOnceWith('native_ipc_used', { channel: 'open-in' });
+
+    mocks.openRemoteInApp.mockClear();
+    await expect(
+      handler(IPC.openInRemote)(event, { appId: 'cursor', host: 'dev@sample-remote-box', path: '/srv', isDirectory: true }),
+    ).resolves.toEqual({ ok: true });
+    expect(mocks.openRemoteInApp).toHaveBeenCalledExactlyOnceWith({
+      appId: 'cursor',
+      host: 'dev@sample-remote-box',
+      path: '/srv',
+      isDirectory: true,
+    });
 
     mocks.trackDesktopEvent.mockClear();
     mocks.openRemoteInApp.mockResolvedValueOnce({ ok: false, error: 'launch failed' });

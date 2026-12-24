@@ -309,15 +309,15 @@ const remoteSshHost = computed(() => {
 });
 const remoteApps = ref<OpenInAppEntry[]>([]);
 watch(
-  remoteSshHost,
-  async (host, _prev, onCleanup) => {
+  [remoteSshHost, openTargetPath] as const,
+  async ([host, targetPath], _prev, onCleanup) => {
     if (host === undefined) {
       remoteApps.value = [];
       return;
     }
     let cancelled = false;
     onCleanup(() => { cancelled = true; });
-    const apps = await listRemoteOpenInApps();
+    const apps = await listRemoteOpenInApps(targetPath || undefined);
     if (!cancelled) remoteApps.value = apps;
   },
   { immediate: true },
@@ -359,7 +359,7 @@ const showOpenInMenu = computed(() =>
       openTargetPath.value.startsWith('/'),
 );
 const canOpenInDefaultApp = computed(
-  () => openWithDefaultApp !== undefined && isOfficeDocumentPath(openTargetPath.value),
+  () => localFiles.value && openWithDefaultApp !== undefined && isOfficeDocumentPath(openTargetPath.value),
 );
 
 const unsupportedFileIsImage = computed(() => fileTypeIcon(openTargetPath.value) === 'ft-image');

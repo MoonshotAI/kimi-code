@@ -100,9 +100,9 @@ export async function openInNativeApp(appId: string, path: string): Promise<bool
 
 const REMOTE_OPEN_IN_ID_SET: ReadonlySet<string> = new Set(REMOTE_OPEN_IN_APP_IDS);
 
-export async function listRemoteOpenInApps(): Promise<OpenInAppOption[]> {
+export async function listRemoteOpenInApps(filePath?: string): Promise<OpenInAppOption[]> {
   if (typeof bridge()?.openRemoteInApp !== 'function') return [];
-  return (await listNativeOpenInApps()).filter((app) => REMOTE_OPEN_IN_ID_SET.has(app.id));
+  return (await listNativeOpenInApps(filePath)).filter((app) => REMOTE_OPEN_IN_ID_SET.has(app.id));
 }
 
 export async function openRemoteInNativeApp(

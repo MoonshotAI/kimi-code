@@ -2,7 +2,7 @@
 import { createApp, h, nextTick, ref, unref, type App, type Ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '../../../src/renderer/i18n';
-import { OpenInServiceKey, type OpenInService } from '../../../src/renderer/client/contracts';
+import { OpenInServiceKey, OpenWithDefaultAppKey, type OpenInService } from '../../../src/renderer/client/contracts';
 import type { AppHost } from '../../../src/renderer/core/api';
 import type { FileData } from '../../../src/renderer/core/client/types';
 import { hostsStore } from '../../../src/renderer/client/stores/hosts';
@@ -80,7 +80,9 @@ async function mountPreview(options: {
   local: boolean;
   line?: number;
   service?: OpenInService;
+  openWithDefaultApp?: (path: string) => Promise<boolean>;
   file?: FileData | null;
+  error?: string;
   loading?: boolean;
   displayPath?: string | Ref<string>;
   downloadUrl?: string;
@@ -93,6 +95,7 @@ async function mountPreview(options: {
     render: () =>
       h(FilePreview, {
         file: options.file === undefined ? TEXT_FILE : options.file,
+        error: options.error,
         loading: options.loading ?? false,
         displayPath: unref(options.displayPath) ?? REMOTE_FILE,
         downloadUrl: options.downloadUrl,
@@ -102,6 +105,9 @@ async function mountPreview(options: {
   });
   app.use(createKimiI18n({ locale: 'en' }));
   app.provide(OpenInServiceKey, service);
+  if (options.openWithDefaultApp !== undefined) {
+    app.provide(OpenWithDefaultAppKey, options.openWithDefaultApp);
+  }
   app.mount(host);
   await nextTick();
   return { host, service };
@@ -175,7 +181,7 @@ describe('FilePreview Open in for SSH workspaces', () => {
 
     await vi.waitFor(() => expect(root.querySelector('.open-in')).not.toBeNull());
     expect(root.querySelector('button[aria-label="Copy path"]')).toBeNull();
-    expect(bridge.listOpenInApps).toHaveBeenCalledWith(undefined);
+    expect(bridge.listOpenInApps).toHaveBeenCalledWith(REMOTE_FILE);
 
     const menu = await openDropdownAndLabels();
     expect(menu.labels).toEqual(['VS Code', 'Cursor']);
@@ -297,5 +303,48 @@ describe('FilePreview Open in for SSH workspaces', () => {
     await vi.waitFor(() => expect(service.catalog).toHaveBeenCalledWith('file', REMOTE_FILE));
     const localMenu = await openDropdownAndLabels();
     expect(localMenu.labels).toEqual(['Typora']);
+  });
+
+  it('passes target filePath when querying remote editors so PDF previews hide code editors', async () => {
+    bridge.listOpenInApps.mockImplementation(async (filePath?: string) =>
+      filePath?.endsWith('.pdf')
+        ? [{ id: 'preview', label: 'Preview', preferred: true }, { id: 'finder', label: 'Finder' }]
+        : [{ id: 'vscode', label: 'VS Code' }],
+    );
+    const displayPath = ref('/srv/docs/manual.pdf');
+    const { host: root } = await mountPreview({
+      local: false,
+      file: null,
+      loading: true,
+      displayPath,
+    });
+
+    await vi.waitFor(() => expect(bridge.listOpenInApps).toHaveBeenCalledWith('/srv/docs/manual.pdf'));
+    expect(root.querySelector('.open-in')).toBeNull();
+    expect(root.querySelector('button[aria-label="Copy path"]')).not.toBeNull();
+
+    displayPath.value = REMOTE_FILE;
+    await vi.waitFor(() => expect(root.querySelector('.open-in')).not.toBeNull());
+  });
+
+  it('hides Open in default app for Office documents in SSH workspaces', async () => {
+    const officeFile: FileData = {
+      path: '/srv/docs/report.docx',
+      content: '',
+      encoding: 'base64',
+      mime: 'application/octet-stream',
+      isBinary: true,
+      size: 4096,
+    };
+    const openWithDefaultApp = vi.fn(async () => true);
+    const { host: root } = await mountPreview({
+      local: false,
+      file: officeFile,
+      displayPath: officeFile.path,
+      openWithDefaultApp,
+    });
+
+    await nextTick();
+    expect(root.textContent).not.toContain('Open in default app');
   });
 });

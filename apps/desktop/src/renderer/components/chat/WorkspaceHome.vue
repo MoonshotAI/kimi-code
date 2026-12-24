@@ -18,6 +18,14 @@ const props = defineProps<{
 const { t } = useI18n();
 
 const remote = computed(() => props.workspaceHostId !== undefined);
+const remoteSshHost = computed(() =>
+  props.workspaceHostId === undefined ? undefined : hostsStore().hostFor(props.workspaceHostId)?.host?.trim() || undefined,
+);
+const showOpenInMenu = computed(
+  () =>
+    Boolean(props.workspaceRoot) &&
+    (!remote.value || (remoteSshHost.value !== undefined && props.workspaceRoot!.startsWith('/'))),
+);
 const hostLabel = computed(() => props.workspaceHostId === undefined ? '' : hostsStore().hostLabel(props.workspaceHostId, t));
 const dirs = computed(() => {
   if (props.workspaceDirs && props.workspaceDirs.length > 0) return props.workspaceDirs;
@@ -47,7 +55,11 @@ function toggleTerminalPanel(): void {
       </div>
     </div>
     <div class="ws-home-actions">
-      <OpenInMenu v-if="workspaceRoot && !remote" :work-dir="workspaceRoot" />
+      <OpenInMenu
+        v-if="showOpenInMenu"
+        :key="remote ? `remote:${remoteSshHost ?? ''}` : 'local'"
+        :work-dir="workspaceRoot"
+      />
       <button
         v-if="terminalStore.available"
         type="button"

@@ -658,7 +658,7 @@ function parseSshDestination(host: string): { user?: string; hostName: string; p
 export function buildRemoteOpenInUrl(
   input: RemoteOpenInRequest,
 ): { ok: true; url: string } | { ok: false; error: string } {
-  const { appId, host, path, line } = input;
+  const { appId, host, path, line, isDirectory } = input;
   if (!isRemoteOpenInAppId(appId)) return { ok: false, error: `unsupported remote open-in app: ${appId}` };
   if (host.length > 512 || CONTROL_CHARS_RE.test(host)) return { ok: false, error: 'invalid ssh destination' };
   const destination = parseSshDestination(host);
@@ -689,9 +689,10 @@ export function buildRemoteOpenInUrl(
         (byte) => byte.toString(16).padStart(2, '0'),
       ).join('')
     : `${user === undefined ? '' : `${user}@`}${hostName}`;
+  const suffix = isDirectory === true ? '?windowId=_blank' : `:${line ?? 1}:1`;
   return {
     ok: true,
-    url: `${scheme}://vscode-remote/ssh-remote+${encodeURIComponent(authority)}${encodedPath}:${line ?? 1}:1`,
+    url: `${scheme}://vscode-remote/ssh-remote+${encodeURIComponent(authority)}${encodedPath}${suffix}`,
   };
 }
 

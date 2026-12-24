@@ -103,6 +103,21 @@ describe('buildRemoteOpenInUrl', () => {
       { appId: 'vscode', host: 'sample-remote-box', path: '/srv/foo\\bar.md' },
       'vscode://vscode-remote/ssh-remote+sample-remote-box/srv/foo%5Cbar.md:1:1',
     ],
+    [
+      'vscode remote workspace directory opens in new window without line suffix',
+      { appId: 'vscode', host: 'alice@dev.example.com', path: '/srv/sample-notes-app', isDirectory: true },
+      'vscode://vscode-remote/ssh-remote+alice%40dev.example.com/srv/sample-notes-app?windowId=_blank',
+    ],
+    [
+      'cursor remote workspace directory with custom port uses hex JSON authority and windowId=_blank',
+      { appId: 'cursor', host: 'ssh://alice@example.com:2222', path: '/home/alice/my project', isDirectory: true },
+      `cursor://vscode-remote/ssh-remote+${hexJson({ hostName: 'example.com', user: 'alice', port: 2222 })}/home/alice/my%20project?windowId=_blank`,
+    ],
+    [
+      'zed remote workspace directory uses zed://ssh folder URL',
+      { appId: 'zed', host: 'alice@dev.example.com', path: '/srv/sample-notes-app', isDirectory: true },
+      'zed://ssh/alice@dev.example.com/srv/sample-notes-app',
+    ],
   ])('builds exact URL for %s', (_name, input, expected) => {
     expect(buildRemoteOpenInUrl(input)).toEqual({ ok: true, url: expected });
   });
