@@ -247,10 +247,10 @@ function confirmReset(): void {
             wrap-title
           >
             <template #badge>
+              <span v-if="hook.matcher" class="plugin-capabilities__hook-matcher">{{ hook.matcher }}</span>
               <span class="plugin-capabilities__hook-timeout">
                 {{ t('settings.plugins.hooksTimeout', { seconds: hook.timeout ?? 30 }) }}
               </span>
-              <span v-if="hook.matcher" class="plugin-capabilities__hook-matcher">{{ hook.matcher }}</span>
             </template>
             <template #detail>
               <span class="plugin-capabilities__hook-command" :title="hook.command">{{ hook.command }}</span>

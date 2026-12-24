@@ -1103,6 +1103,9 @@ describe('ExtensionsView', () => {
     expect(group?.textContent).toContain('PreToolUse');
     expect(group?.textContent).toContain('超时 5s');
     expect(group?.textContent).toContain('Bash');
+    const firstRowTitle = group?.querySelector('.ext-item__title')?.textContent ?? '';
+    expect(firstRowTitle.indexOf('Bash')).toBeGreaterThanOrEqual(0);
+    expect(firstRowTitle.indexOf('Bash')).toBeLessThan(firstRowTitle.indexOf('超时 5s'));
     expect(group?.textContent).toContain('node ./hooks/check.mjs');
     expect(group?.textContent).toContain('SessionStart');
     expect(group?.textContent).toContain('超时 30s');
