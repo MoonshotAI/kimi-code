@@ -7,6 +7,9 @@ export interface CoordinatorState {
   readonly readyToMerge: readonly string[];
 }
 
+const MAX_LISTED_THREADS = 20;
+const MAX_REASON_CHARS = 160;
+
 const MODE_TEXT: Readonly<Record<ProjectWorktreeMode, string>> = {
   never: 'off. Every thread works in the main folder.',
   coordinator:
@@ -25,6 +28,9 @@ export function formatCoordinatorState(state: CoordinatorState): string {
     const text = unfinishedText(thread);
     return text === undefined ? [] : [`- ${nameOf(thread)}: ${text}`];
   });
+  const mainFolderNames = inMainFolder.map(
+    (thread) => `${nameOf(thread)}${thread.readOnly === true ? ', read-only' : ''}`,
+  );
   const lines = [
     '<project_state>',
     `Worktrees: ${
@@ -35,16 +41,16 @@ export function formatCoordinatorState(state: CoordinatorState): string {
     `Working in the main folder: ${
       inMainFolder.length === 0
         ? 'nobody'
-        : inMainFolder
-            .map((thread) => `${nameOf(thread)}${thread.readOnly === true ? ', read-only' : ''}`)
-            .join('; ')
+        : newest(mainFolderNames).join('; ')
     }`,
   ];
-  if (unfinished.length > 0) lines.push('Threads that did not finish or wait:', ...unfinished);
+  if (unfinished.length > 0) {
+    lines.push('Threads that did not finish or wait:', ...newest(unfinished, '- '));
+  }
   const ready = state.readyToMerge.length;
   if (ready > 0) {
     lines.push(
-      `${String(ready)} ${ready === 1 ? 'thread is' : 'threads are'} ready to merge: ${state.readyToMerge.join('; ')}. Merging is up to the user.`,
+      `${String(ready)} ${ready === 1 ? 'thread is' : 'threads are'} ready to merge: ${newest(state.readyToMerge).join('; ')}. Merging is up to the user.`,
     );
   }
   lines.push('</project_state>');
@@ -83,10 +89,10 @@ function unfinishedText(thread: ProjectThreadRecord): string | undefined {
   const reason = thread.lastTurn?.reason;
   switch (thread.status) {
     case 'failed':
-      return `failed${reason === undefined ? '' : ` (${reason})`}`;
+      return `failed${reasonText(reason)}`;
     case 'stopped': {
       const by = thread.lastTurn?.by;
-      return `stopped${by === undefined ? '' : ` by the ${by}`}${reason === undefined ? '' : ` (${reason})`}`;
+      return `stopped${by === undefined ? '' : ` by the ${by}`}${reasonText(reason)}`;
     }
     case 'interrupted':
       return 'interrupted when the app closed';
@@ -98,6 +104,21 @@ function unfinishedText(thread: ProjectThreadRecord): string | undefined {
     case 'done':
       return undefined;
   }
+}
+
+/** The last entries of a list ordered by age. The rest is counted roughly, so that the text seldom changes. */
+function newest(entries: readonly string[], prefix = ''): readonly string[] {
+  const hidden = entries.length - MAX_LISTED_THREADS;
+  if (hidden <= 0) return entries;
+  const step = hidden < 10 ? 1 : hidden < 100 ? 10 : 100;
+  const count = Math.floor(hidden / step) * step;
+  const amount = step === 1 ? String(count) : `at least ${String(count)}`;
+  return [`${prefix}${amount} older ones, see ThreadList`, ...entries.slice(-MAX_LISTED_THREADS)];
+}
+
+function reasonText(reason: string | undefined): string {
+  if (reason === undefined) return '';
+  return ` (${reason.length > MAX_REASON_CHARS ? `${reason.slice(0, MAX_REASON_CHARS - 1)}…` : reason})`;
 }
 
 function waitText(reason: ThreadWaitReason | undefined): string {
