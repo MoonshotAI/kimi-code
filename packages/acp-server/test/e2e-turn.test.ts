@@ -1478,20 +1478,21 @@ describe('acp-server builtin slash commands (local execution, no LLM turn)', () 
     c: TestClient,
     sessionId: string,
     text: string,
-  ): Promise<{ chunk: string; stopReason: string }> {
+  ): Promise<{ chunk: string; chunks: string[]; stopReason: string }> {
     const before = c.sessionUpdates().length;
     const result = (await c.send('session/prompt', {
       sessionId,
       prompt: [{ type: 'text', text }],
     })) as { stopReason: string };
     type Update = { sessionUpdate?: string; content?: { text?: string } };
-    const chunk = c
+    const chunks = c
       .sessionUpdates()
       .slice(before)
       .map((m) => (m.params as { update?: Update }).update)
-      .find((u) => u?.sessionUpdate === 'agent_message_chunk');
-    expect(chunk).toBeDefined();
-    return { chunk: chunk?.content?.text ?? '', stopReason: result.stopReason };
+      .filter((u) => u?.sessionUpdate === 'agent_message_chunk')
+      .map((u) => u?.content?.text ?? '');
+    expect(chunks).not.toEqual([]);
+    return { chunk: chunks[0]!, chunks, stopReason: result.stopReason };
   }
 
   it('/usage answers with the context token usage and never calls the model', async () => {
@@ -1572,7 +1573,7 @@ describe('acp-server builtin slash commands (local execution, no LLM turn)', () 
     expect(model!.requests().length).toBe(0);
   }, 30_000);
 
-  it('/compact triggers engine compaction (fire-and-forget) after a turn', async () => {
+  it('/compact compacts the conversation before it answers', async () => {
     const c = await boot();
     const sessionId = await newSession(c);
 
@@ -1586,10 +1587,10 @@ describe('acp-server builtin slash commands (local execution, no LLM turn)', () 
 
     const { chunk, stopReason } = await runSlash(c, sessionId, '/compact');
     expect(stopReason).toBe('end_turn');
-    expect(chunk).toContain('Context compaction started');
+    expect(chunk).toContain('Compacting conversation context…');
   }, 30_000);
 
-  it('/compact reports the completion summary as a follow-up agent_message_chunk', async () => {
+  it('/compact reports the completion summary before it answers', async () => {
     const c = await boot();
     const sessionId = await newSession(c);
 
@@ -1601,33 +1602,16 @@ describe('acp-server builtin slash commands (local execution, no LLM turn)', () 
     expect(result.stopReason).toBe('end_turn');
     model!.script(say('compaction summary'));
 
-    const { chunk, stopReason } = await runSlash(c, sessionId, '/compact keep it short');
+    const { chunk, chunks, stopReason } = await runSlash(c, sessionId, '/compact keep it short');
     expect(stopReason).toBe('end_turn');
-    expect(chunk).toContain('Context compaction started');
+    expect(chunk).toContain('Compacting conversation context with instruction: keep it short');
 
-    const completion = await waitForChunk(c, 'Compaction completed.');
+    const completion = chunks.at(-1);
+    expect(completion).toContain('Compaction completed.');
     expect(completion).toContain('Messages compacted:');
     expect(completion).toContain('Tokens before:');
     expect(completion).toContain('Tokens after:');
   }, 30_000);
-
-  async function waitForChunk(c: TestClient, needle: string, timeoutMs = 10_000): Promise<string> {
-    type Update = { sessionUpdate?: string; content?: { text?: string } };
-    const deadline = Date.now() + timeoutMs;
-    for (;;) {
-      const hit = c
-        .sessionUpdates()
-        .map((m) => (m.params as { update?: Update }).update)
-        .find(
-          (u) => u?.sessionUpdate === 'agent_message_chunk' && u.content?.text?.includes(needle),
-        );
-      if (hit !== undefined) return hit.content?.text ?? '';
-      if (Date.now() > deadline) {
-        throw new Error(`timed out waiting for an agent_message_chunk containing '${needle}'`);
-      }
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
-  }
 
   it('/compact on an empty history surfaces the engine refusal and never calls the model', async () => {
     const c = await boot();

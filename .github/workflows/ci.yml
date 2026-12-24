@@ -123,7 +123,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
         if: fromJSON(steps.select.outputs.shards) >= matrix.shard
       # Keep the KAP server suite and every tests/scenarios case in these shards.
-      - run: pnpm run test ${{ steps.select.outputs.filters }} --shard=${{ matrix.shard }}/${{ steps.select.outputs.shards }} --passWithNoTests --exclude='**/tests/renderer/core/reconnect/**' --reporter=default --reporter=github-actions --reporter=./scripts/vitest-ci-evidence.mjs
+      - name: Run vitest
+        run: pnpm run test ${{ steps.select.outputs.filters }} --shard=${{ matrix.shard }}/${{ steps.select.outputs.shards }} --passWithNoTests --exclude='**/tests/renderer/core/reconnect/**' --no-color --silent=passed-only --reporter=default --reporter=github-actions --reporter=./scripts/vitest-ci-evidence.mjs
         if: fromJSON(steps.select.outputs.shards) >= matrix.shard
         id: vitest
         env:

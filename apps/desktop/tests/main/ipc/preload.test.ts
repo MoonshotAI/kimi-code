@@ -164,6 +164,7 @@ const WHITELIST = [
   'onUpdateStatus',
   'openExternal',
   'openInApp',
+  'openRemoteInApp',
   'openPluginDebugWindow',
   'setDockIconChoice',
   'setGlobalShortcut',
@@ -498,6 +499,10 @@ describe('kimiDesktop preload bridge', () => {
 
     await exposed.openInApp('ghostty', '/work/dir');
     expect(invoke).toHaveBeenCalledWith('kimi:open-in', 'ghostty', '/work/dir');
+
+    const remoteReq = { appId: 'vscode', path: '/srv/notes.md', host: 'dev@sample-remote-box', line: 3 };
+    await exposed.openRemoteInApp(remoteReq);
+    expect(invoke).toHaveBeenCalledWith('kimi:open-in-remote', remoteReq);
 
     invoke.mockResolvedValueOnce({ opened: true, reused: false });
     await expect(

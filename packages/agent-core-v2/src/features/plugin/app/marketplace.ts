@@ -3,11 +3,8 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import {
-  KIMI_REGION_PROFILES,
-  OAuthUnauthorizedError,
-  RetryableRefreshError,
-} from '@moonshot-ai/kimi-code-account';
+import { OAuthUnauthorizedError, RetryableRefreshError } from '@moonshot-ai/kimi-code-account';
+import { KIMI_REGION_PROFILES } from '#/features/serviceRegion/profile';
 import { gt, valid } from 'semver';
 
 import { isRemoteOrGitPluginSource } from './source';
