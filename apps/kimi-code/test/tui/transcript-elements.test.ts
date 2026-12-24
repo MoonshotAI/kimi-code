@@ -385,6 +385,9 @@ describe('transcript elements on the DOM host', () => {
     await vt.flush();
     screen.scrollBy(-5);
     await vt.waitForRender();
+    for (let frame = 0; frame < 3; frame++) await vt.waitForRender();
+    screen.renderNow();
+    await vt.flush();
     const transcriptRender = vi.spyOn(state.transcriptContainer, 'render');
     const nativeRenders = natives.map((native) => vi.spyOn(native, 'render'));
     const legacyRenders = legacy.map((body) => vi.spyOn(body, 'render'));
