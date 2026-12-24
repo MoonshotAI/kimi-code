@@ -1194,9 +1194,12 @@ body.m-duo-wide .app.mobile :is(.con.mobile, .global-preview.mobile) .composer {
   margin: 0;
   align-items: center;
 }
-.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card:has(.mode-chips) .cin-wrap {
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card:is(.has-media, :has(.mode-chips)) .cin-wrap {
   grid-column: 1 / -1;
-  padding: 12px 16px 4px;
+  padding: 12px 16px 8px;
+}
+.app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card:is(.has-media, :has(.mode-chips)) :is(.composer-attach, .send, .stop) {
+  grid-row: 3;
 }
 .app.mobile :is(.con.mobile, .global-preview.mobile) .composer-card .ph {
   min-height: 24px;
