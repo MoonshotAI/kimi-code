@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import {
   BUSINESS_MEMBERSHIP_REVOKED_MESSAGE,
   BusinessMembershipRevokedError,
-  KimiOAuthToolkit,
+  KimiAccount,
   OAuthConnectionError,
   OAuthError,
   OAuthUnauthorizedError,
@@ -37,7 +37,7 @@ describe('KimiForCodingProvider OAuth error mapping', () => {
   }
 
   it('maps unauthorized token failures to auth.login_required', async () => {
-    vi.spyOn(KimiOAuthToolkit.prototype, 'ensureFresh').mockRejectedValue(
+    vi.spyOn(KimiAccount.prototype, 'ensureFresh').mockRejectedValue(
       new OAuthUnauthorizedError('No token for "kimi-code". Run /login to authenticate.'),
     );
 
@@ -54,7 +54,7 @@ describe('KimiForCodingProvider OAuth error mapping', () => {
     ];
 
     for (const tokenError of tokenErrors) {
-      vi.spyOn(KimiOAuthToolkit.prototype, 'ensureFresh').mockRejectedValue(tokenError);
+      vi.spyOn(KimiAccount.prototype, 'ensureFresh').mockRejectedValue(tokenError);
 
       const auth = resolveAuth();
       const caught = await auth(async () => 'ok').catch((error: unknown) => error);
@@ -71,7 +71,7 @@ describe('KimiForCodingProvider OAuth error mapping', () => {
   });
 
   it('retries once with a renewed token when the model refuses the first one', async () => {
-    vi.spyOn(KimiOAuthToolkit.prototype, 'ensureFresh').mockImplementation(async (_name, options) => (options?.force === true ? 'renewed' : 'stale'));
+    vi.spyOn(KimiAccount.prototype, 'ensureFresh').mockImplementation(async (_name, options) => (options?.force === true ? 'renewed' : 'stale'));
     const used: Array<string | undefined> = [];
 
     const answer = await resolveAuth()(async ({ apiKey }) => {
@@ -85,7 +85,7 @@ describe('KimiForCodingProvider OAuth error mapping', () => {
   });
 
   it('asks to sign in again when the renewed token is refused too', async () => {
-    vi.spyOn(KimiOAuthToolkit.prototype, 'ensureFresh').mockResolvedValue('refused');
+    vi.spyOn(KimiAccount.prototype, 'ensureFresh').mockResolvedValue('refused');
     const refusal = new APIStatusError(401, 'token revoked', false);
     const request = vi.fn<() => Promise<string>>().mockRejectedValue(refusal);
 
@@ -105,7 +105,7 @@ describe('KimiForCodingProvider OAuth error mapping', () => {
 
   it('rethrows unrecognized OAuth errors raw instead of guessing a category', async () => {
     const oauthError = new OAuthError('Token refresh failed (HTTP 400).');
-    vi.spyOn(KimiOAuthToolkit.prototype, 'ensureFresh').mockRejectedValue(oauthError);
+    vi.spyOn(KimiAccount.prototype, 'ensureFresh').mockRejectedValue(oauthError);
 
     const auth = resolveAuth();
     await expect(auth(async () => 'ok')).rejects.toBe(oauthError);
@@ -113,7 +113,7 @@ describe('KimiForCodingProvider OAuth error mapping', () => {
 
   it('preserves REASON_BUSINESS_MEMBER_REMOVED from errorFromLlmMessage without forcing a token refresh', async () => {
     const ensureFreshSpy = vi
-      .spyOn(KimiOAuthToolkit.prototype, 'ensureFresh')
+      .spyOn(KimiAccount.prototype, 'ensureFresh')
       .mockResolvedValue('tok-initial');
 
     const auth = resolveAuth();
@@ -145,7 +145,7 @@ describe('KimiForCodingProvider OAuth error mapping', () => {
   });
 
   it('preserves REASON_BUSINESS_MEMBER_DISABLED when token refresh fails with BusinessMembershipRevokedError', async () => {
-    vi.spyOn(KimiOAuthToolkit.prototype, 'ensureFresh').mockRejectedValue(
+    vi.spyOn(KimiAccount.prototype, 'ensureFresh').mockRejectedValue(
       new BusinessMembershipRevokedError('REASON_BUSINESS_MEMBER_DISABLED'),
     );
 

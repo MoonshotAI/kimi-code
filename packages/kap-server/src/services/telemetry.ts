@@ -5,7 +5,7 @@ import {
   IConfigService,
   type IDisposable,
   IOAuthService,
-  IOAuthToolkit,
+  IKimiAccount,
   ITelemetryService,
   type Scope,
 } from '@moonshot-ai/agent-core-v2';
@@ -41,7 +41,7 @@ export async function initializeServerTelemetry(
   await config.ready;
   if (isServerTelemetryDisabled(core)) return {};
 
-  const auth = core.accessor.get(IOAuthToolkit);
+  const auth = core.accessor.get(IKimiAccount);
   const oauth = core.accessor.get(IOAuthService);
   const appender = createCloudAppender(core.accessor, {
     deviceId: createKimiDeviceId(homeDir),

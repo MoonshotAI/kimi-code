@@ -33,7 +33,7 @@ function managedFlow(facade: KimiAuthFacade) {
   return Reflect.get(facade, 'flow') as Record<'login' | 'switchWorkspace' | 'logout', (...args: readonly unknown[]) => Promise<unknown>>;
 }
 
-interface ToolkitStub {
+interface AccountStub {
   getCachedAccessToken: (...args: readonly unknown[]) => Promise<string | undefined>;
   getCachedIdentity: (
     ...args: readonly unknown[]
@@ -200,7 +200,7 @@ describe('KimiAuthFacade telemetry', () => {
     flush: ReturnType<typeof vi.fn<() => Promise<void>>>;
   };
   let facade: KimiAuthFacade;
-  let toolkit: ToolkitStub;
+  let account: AccountStub;
 
   beforeEach(async () => {
     homeDir = await mkdtemp(join(tmpdir(), 'kimi-auth-facade-tel-'));
@@ -215,7 +215,7 @@ describe('KimiAuthFacade telemetry', () => {
       configPath,
       telemetry,
     });
-    toolkit = Reflect.get(facade, 'toolkit') as ToolkitStub;
+    account = Reflect.get(facade, 'account') as AccountStub;
   });
 
   afterEach(async () => {
@@ -341,7 +341,7 @@ describe('KimiAuthFacade telemetry', () => {
       ok: true,
     });
     const tokenSpy = vi
-      .spyOn(toolkit, 'getCachedAccessToken')
+      .spyOn(account, 'getCachedAccessToken')
       .mockResolvedValue('cached-token');
     telemetry.flush.mockImplementation(async () => {
       expect(logoutSpy).not.toHaveBeenCalled();
@@ -437,9 +437,9 @@ describe('KimiAuthFacade telemetry', () => {
       tokenType: 'Bearer',
       expiresIn: 3600,
     });
-    const authToolkit = Reflect.get(authFacade, 'toolkit') as ToolkitStub;
+    const authAccount = Reflect.get(authFacade, 'account') as AccountStub;
     let identity: { userId: string; businessId: string } | null = null;
-    vi.spyOn(authToolkit, 'getCachedIdentity').mockImplementation(async () => identity);
+    vi.spyOn(authAccount, 'getCachedIdentity').mockImplementation(async () => identity);
     vi.spyOn(managedFlow(authFacade), 'login').mockImplementation(async () => {
       identity = { userId: 'u_biz_1', businessId: 'biz_1' };
       return provisionedLogin;

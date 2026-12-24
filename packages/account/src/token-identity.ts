@@ -4,7 +4,6 @@ import { join } from 'node:path';
 import lockfile from 'proper-lockfile';
 
 import { writeIdentityFile } from './identity-file';
-import type { KimiOAuthToolkit, KimiOAuthWorkspaceOptions } from './toolkit';
 import type { KimiTokenIdentity } from './types';
 import { isRecord } from './utils';
 
@@ -26,25 +25,6 @@ export function tokenIdentity(homeDir: string, accessToken: string): KimiTokenId
   const userId = userIdFromAccessToken(accessToken);
   if (userId === undefined) return {};
   return { userId, businessId: readBusinessIds(homeDir)[userId] };
-}
-
-export async function resolveAccountIdentity(
-  account: Pick<KimiOAuthToolkit, 'getCachedIdentity' | 'ensureIdentity'>,
-  provider: string,
-  auth: KimiOAuthWorkspaceOptions,
-  options: {
-    readonly waitForResolution: boolean;
-    readonly onResolved: (identity: KimiTokenIdentity) => void;
-  },
-): Promise<KimiTokenIdentity | null> {
-  const cached = await account.getCachedIdentity(provider, auth.oauthRef).catch(() => null);
-  if (cached?.userId === undefined || cached.businessId !== undefined) return cached;
-  const resolving = account.ensureIdentity(provider, auth).catch(() => null);
-  if (options.waitForResolution) return (await resolving) ?? cached;
-  void resolving.then((resolved) => {
-    if (resolved !== null) options.onResolved(resolved);
-  });
-  return cached;
 }
 
 export type KimiWorkspaceKind = 'personal' | 'business' | 'unknown';

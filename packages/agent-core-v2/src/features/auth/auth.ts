@@ -3,21 +3,8 @@ import type {
   AuthManagedUsageResult,
   AuthManagedUserInfoResult,
   BearerTokenProvider,
-  KimiOAuthLoginOptions,
-  KimiOAuthLoginResult,
-  KimiOAuthLogoutResult,
-  KimiOAuthQuotaResetCardsListOptions,
-  KimiOAuthQuotaResetCardsOptions,
-  KimiOAuthTokenRef,
-  KimiOAuthWorkspaceOptions,
-  KimiOAuthWorkspaceSwitchResult,
+  KimiAccount,
   KimiTokenIdentity,
-  ManagedAccountProfileResult,
-  ManagedQuotaResetCardEligibilityResult,
-  ManagedQuotaResetCardsResult,
-  ManagedQuotaResetCardUseResult,
-  ManagedWorkspacesResult,
-  WorkspaceTarget,
 } from '@moonshot-ai/kimi-code-account';
 import type { KimiRegion } from '#/features/serviceRegion/profile';
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
@@ -107,63 +94,27 @@ export interface IOAuthService {
 export const IOAuthService: ServiceIdentifier<IOAuthService> =
   createDecorator<IOAuthService>('oauthService');
 
-export interface IOAuthToolkit {
+export interface IKimiAccount extends Pick<KimiAccount,
+  | 'login'
+  | 'logout'
+  | 'getCachedAccessToken'
+  | 'getCachedIdentity'
+  | 'ensureIdentity'
+  | 'tokenProvider'
+  | 'getManagedUsage'
+  | 'getManagedUserInfo'
+  | 'listWorkspaces'
+  | 'getAccountProfile'
+  | 'switchWorkspace'
+  | 'listQuotaResetCards'
+  | 'getQuotaResetCardEligibility'
+  | 'useQuotaResetCard'
+> {
   readonly _serviceBrand: undefined;
-
-  login(providerName?: string, options?: KimiOAuthLoginOptions): Promise<KimiOAuthLoginResult>;
-  logout(providerName?: string, oauthRef?: KimiOAuthTokenRef): Promise<KimiOAuthLogoutResult>;
-  getCachedAccessToken(
-    providerName?: string,
-    oauthRef?: KimiOAuthTokenRef,
-  ): Promise<string | undefined>;
-  getCachedIdentity(
-    providerName?: string,
-    oauthRef?: KimiOAuthTokenRef,
-  ): Promise<KimiTokenIdentity | null>;
-  ensureIdentity(
-    providerName?: string,
-    options?: KimiOAuthWorkspaceOptions,
-  ): Promise<KimiTokenIdentity | null>;
-  tokenProvider(providerName?: string, oauthRef?: KimiOAuthTokenRef): BearerTokenProvider;
-  getManagedUsage(
-    providerName?: string,
-    options?: { readonly oauthRef?: KimiOAuthTokenRef; readonly baseUrl?: string },
-  ): Promise<AuthManagedUsageResult>;
-  getManagedUserInfo(
-    providerName?: string,
-    options?: { readonly oauthRef?: KimiOAuthTokenRef; readonly baseUrl?: string },
-  ): Promise<AuthManagedUserInfoResult>;
-  listWorkspaces(
-    providerName?: string,
-    options?: KimiOAuthWorkspaceOptions,
-  ): Promise<ManagedWorkspacesResult>;
-  getAccountProfile(
-    providerName?: string,
-    options?: KimiOAuthWorkspaceOptions,
-  ): Promise<ManagedAccountProfileResult>;
-  switchWorkspace(
-    target: WorkspaceTarget,
-    providerName?: string,
-    options?: KimiOAuthWorkspaceOptions,
-  ): Promise<KimiOAuthWorkspaceSwitchResult>;
-  listQuotaResetCards(
-    providerName?: string,
-    options?: KimiOAuthQuotaResetCardsListOptions,
-  ): Promise<ManagedQuotaResetCardsResult>;
-  getQuotaResetCardEligibility(
-    cardId: string,
-    providerName?: string,
-    options?: KimiOAuthQuotaResetCardsOptions,
-  ): Promise<ManagedQuotaResetCardEligibilityResult>;
-  useQuotaResetCard(
-    cardId: string,
-    providerName?: string,
-    options?: KimiOAuthQuotaResetCardsOptions,
-  ): Promise<ManagedQuotaResetCardUseResult>;
 }
 
-export const IOAuthToolkit: ServiceIdentifier<IOAuthToolkit> =
-  createDecorator<IOAuthToolkit>('oauthToolkit');
+export const IKimiAccount: ServiceIdentifier<IKimiAccount> =
+  createDecorator<IKimiAccount>('kimiAccount');
 
 export interface IAuthSummaryService {
   readonly _serviceBrand: undefined;

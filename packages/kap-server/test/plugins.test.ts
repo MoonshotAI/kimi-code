@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { IPluginMarketplaceService, IPluginService } from '@moonshot-ai/agent-core-v2';
 import {
   KIMI_CODE_PROVIDER_NAME,
-  KimiOAuthToolkit,
+  KimiAccount,
   OAuthUnauthorizedError,
   resolveKimiCodeOAuthRef,
 } from '@moonshot-ai/kimi-code-account';
@@ -1316,7 +1316,7 @@ describe('server-v2 /api/v1 plugins', () => {
     await server?.close();
     vi.stubEnv('KIMI_CODE_PLUGIN_MARKETPLACE_URL', undefined);
     vi.stubEnv('KIMI_CODE_BASE_URL', services.baseUrl);
-    vi.spyOn(KimiOAuthToolkit.prototype, 'tokenProvider').mockReturnValue({
+    vi.spyOn(KimiAccount.prototype, 'tokenProvider').mockReturnValue({
       getAccessToken: async () => 'managed-token',
     });
     server = await startServer({
@@ -1343,7 +1343,7 @@ describe('server-v2 /api/v1 plugins', () => {
     catalog.plugins[0]!['version'] = undefined;
     vi.stubEnv('KIMI_CODE_PLUGIN_MARKETPLACE_URL', undefined);
     vi.stubEnv('KIMI_CODE_BASE_URL', services.baseUrl);
-    vi.spyOn(KimiOAuthToolkit.prototype, 'tokenProvider').mockReturnValue({
+    vi.spyOn(KimiAccount.prototype, 'tokenProvider').mockReturnValue({
       getAccessToken: async () => 'managed-token',
     });
     server = await startServer({
@@ -1367,7 +1367,7 @@ describe('server-v2 /api/v1 plugins', () => {
     useDemoArtifact({ host: services, requireToken: true });
     vi.stubEnv('KIMI_CODE_PLUGIN_MARKETPLACE_URL', undefined);
     vi.stubEnv('KIMI_CODE_BASE_URL', `${services.baseUrl}/`);
-    vi.spyOn(KimiOAuthToolkit.prototype, 'tokenProvider').mockReturnValue({
+    vi.spyOn(KimiAccount.prototype, 'tokenProvider').mockReturnValue({
       getAccessToken: async () => 'managed-token',
     });
     server = await startServer({
@@ -1411,7 +1411,7 @@ describe('server-v2 /api/v1 plugins', () => {
     const archive = useDemoArtifact({ host: services });
     vi.stubEnv('KIMI_CODE_PLUGIN_MARKETPLACE_URL', undefined);
     vi.stubEnv('KIMI_CODE_BASE_URL', `${services.baseUrl}/`);
-    vi.spyOn(KimiOAuthToolkit.prototype, 'tokenProvider').mockReturnValue({
+    vi.spyOn(KimiAccount.prototype, 'tokenProvider').mockReturnValue({
       getAccessToken: async () => 'managed-token',
     });
     const currentFetch = globalThis.fetch;
@@ -1475,7 +1475,7 @@ describe('server-v2 /api/v1 plugins', () => {
     const archive = useDemoArtifact({ host: services });
     vi.stubEnv('KIMI_CODE_PLUGIN_MARKETPLACE_URL', undefined);
     vi.stubEnv('KIMI_CODE_BASE_URL', `${services.baseUrl}/`);
-    vi.spyOn(KimiOAuthToolkit.prototype, 'tokenProvider').mockReturnValue({
+    vi.spyOn(KimiAccount.prototype, 'tokenProvider').mockReturnValue({
       getAccessToken: async () => 'managed-token',
     });
     const currentFetch = globalThis.fetch;
@@ -1534,7 +1534,7 @@ describe('server-v2 /api/v1 plugins', () => {
     useDemoArtifact({ requireToken: true });
     vi.stubEnv('KIMI_CODE_PLUGIN_MARKETPLACE_URL', undefined);
     vi.stubEnv('KIMI_CODE_BASE_URL', services.baseUrl);
-    vi.spyOn(KimiOAuthToolkit.prototype, 'tokenProvider').mockReturnValue({
+    vi.spyOn(KimiAccount.prototype, 'tokenProvider').mockReturnValue({
       getAccessToken: async () => 'managed-token',
     });
     server = await startServer({
@@ -1564,7 +1564,7 @@ describe('server-v2 /api/v1 plugins', () => {
     const archive = useDemoArtifact({ host: services });
     vi.stubEnv('KIMI_CODE_PLUGIN_MARKETPLACE_URL', undefined);
     vi.stubEnv('KIMI_CODE_BASE_URL', services.baseUrl);
-    vi.spyOn(KimiOAuthToolkit.prototype, 'tokenProvider').mockReturnValue({
+    vi.spyOn(KimiAccount.prototype, 'tokenProvider').mockReturnValue({
       getAccessToken: async () => 'managed-token',
     });
     const currentFetch = globalThis.fetch;
@@ -1614,7 +1614,7 @@ describe('server-v2 /api/v1 plugins', () => {
     vi.stubEnv('KIMI_CODE_OAUTH_HOST', undefined);
     vi.stubEnv('KIMI_OAUTH_HOST', undefined);
     vi.stubEnv('KIMI_CODE_REGION_MARKER', 'on');
-    const tokenProvider = vi.spyOn(KimiOAuthToolkit.prototype, 'tokenProvider').mockReturnValue({
+    const tokenProvider = vi.spyOn(KimiAccount.prototype, 'tokenProvider').mockReturnValue({
       getAccessToken: async () => 'managed-token',
     });
     const currentFetch = globalThis.fetch;
@@ -1681,7 +1681,7 @@ describe('server-v2 /api/v1 plugins', () => {
     vi.stubEnv('KIMI_CODE_OAUTH_HOST', undefined);
     vi.stubEnv('KIMI_OAUTH_HOST', undefined);
     vi.stubEnv('KIMI_CODE_REGION_MARKER', 'on');
-    const tokenProvider = vi.spyOn(KimiOAuthToolkit.prototype, 'tokenProvider').mockReturnValue({
+    const tokenProvider = vi.spyOn(KimiAccount.prototype, 'tokenProvider').mockReturnValue({
       getAccessToken: async () => 'managed-token',
     });
     const currentFetch = globalThis.fetch;
@@ -1764,7 +1764,7 @@ describe('server-v2 /api/v1 plugins', () => {
     const failure = new OAuthUnauthorizedError(
       'Stored token for "kimi-code" was rejected; re-login required.',
     );
-    vi.spyOn(KimiOAuthToolkit.prototype, 'tokenProvider').mockReturnValue({
+    vi.spyOn(KimiAccount.prototype, 'tokenProvider').mockReturnValue({
       getAccessToken: async () => {
         throw failure;
       },
@@ -1791,7 +1791,7 @@ describe('server-v2 /api/v1 plugins', () => {
     await server?.close();
     vi.stubEnv('KIMI_CODE_PLUGIN_MARKETPLACE_URL', undefined);
     vi.stubEnv('KIMI_CODE_BASE_URL', services.baseUrl);
-    vi.spyOn(KimiOAuthToolkit.prototype, 'tokenProvider').mockReturnValue({
+    vi.spyOn(KimiAccount.prototype, 'tokenProvider').mockReturnValue({
       getAccessToken: async () => 'managed-token',
     });
     services.pluginMarketplace(serviceError(401, 'unauthorized'));
@@ -1834,7 +1834,7 @@ describe('server-v2 /api/v1 plugins', () => {
     await server?.close();
     vi.stubEnv('KIMI_CODE_PLUGIN_MARKETPLACE_URL', undefined);
     vi.stubEnv('KIMI_CODE_BASE_URL', services.baseUrl);
-    vi.spyOn(KimiOAuthToolkit.prototype, 'tokenProvider').mockReturnValue({
+    vi.spyOn(KimiAccount.prototype, 'tokenProvider').mockReturnValue({
       getAccessToken: async () => 'managed-token',
     });
     fail();
@@ -1858,7 +1858,7 @@ describe('server-v2 /api/v1 plugins', () => {
     await server?.close();
     vi.stubEnv('KIMI_CODE_PLUGIN_MARKETPLACE_URL', undefined);
     vi.stubEnv('KIMI_CODE_BASE_URL', services.baseUrl);
-    vi.spyOn(KimiOAuthToolkit.prototype, 'tokenProvider').mockReturnValue({
+    vi.spyOn(KimiAccount.prototype, 'tokenProvider').mockReturnValue({
       getAccessToken: async () => 'managed-token',
     });
     const currentFetch = globalThis.fetch;

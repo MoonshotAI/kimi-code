@@ -2,13 +2,13 @@ import {
   isBusinessMembershipRevokedCode,
   KIMI_CODE_PROVIDER_NAME,
   type KimiOAuthTokenRef,
-  type KimiOAuthWorkspaceOptions,
+  type KimiAccountRequestOptions,
   type KimiOAuthWorkspaceSwitchResult,
   type WorkspaceTarget,
   OAuthUnauthorizedError,
   type KimiOAuthLoginOptions,
   type KimiOAuthLoginResult,
-  type KimiOAuthToolkit,
+  type KimiAccount,
   type LoginGrant,
 } from '@moonshot-ai/kimi-code-account';
 import {
@@ -21,7 +21,7 @@ import {
 
 export class ManagedAuthFlow {
   constructor(
-    readonly account: KimiOAuthToolkit,
+    readonly account: KimiAccount,
     private readonly adapter: ManagedKimiConfigAdapter<ManagedKimiConfigShape>,
   ) {}
 
@@ -37,7 +37,7 @@ export class ManagedAuthFlow {
   async switchWorkspace(
     target: WorkspaceTarget,
     providerName?: string,
-    options: KimiOAuthWorkspaceOptions = {},
+    options: KimiAccountRequestOptions = {},
   ): Promise<KimiOAuthWorkspaceSwitchResult & { provision?: ManagedKimiCodeProvisionResult }> {
     const { value, ...result } = await this.account.withWorkspaceGrant<ManagedKimiCodeProvisionResult>(
       target,

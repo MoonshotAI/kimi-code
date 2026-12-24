@@ -10,7 +10,7 @@ import {
 } from '@moonshot-ai/kimi-code-sdk/lite';
 import {
   KIMI_CODE_PROVIDER_NAME,
-  KimiOAuthToolkit,
+  KimiAccount,
 } from '@moonshot-ai/kimi-code-account';
 
 import {
@@ -132,7 +132,7 @@ function nonEmptyString(value: unknown): string | undefined {
 
 async function defaultManagedAccessToken(): Promise<string> {
   const auth = currentKimiManagedRuntimeAuth();
-  return new KimiOAuthToolkit({ homeDir: resolveKimiHome() })
+  return new KimiAccount({ homeDir: resolveKimiHome() })
     .tokenProvider(KIMI_CODE_PROVIDER_NAME, auth.oauthRef)
     .getAccessToken();
 }

@@ -4,7 +4,7 @@ import {
   isBusinessMembershipRevokedCode,
   KIMI_CODE_FLOW_CONFIG,
   KIMI_CODE_PROVIDER_NAME,
-  KimiOAuthToolkit,
+  KimiAccount,
   kimiCodeBaseUrl,
   parseKimiCodeCustomHeaders,
   resolveKimiCodeOAuthRef,
@@ -40,7 +40,7 @@ export class KimiForCodingProvider implements ModelProvider {
   private readonly baseUrl: string;
   private readonly promptCacheKey: string | undefined;
   private readonly defaultHeaders: Record<string, string> | undefined;
-  private readonly toolkit: KimiOAuthToolkit;
+  private readonly account: KimiAccount;
   private readonly homeDir: string;
   private readonly identity: KimiHostIdentity;
   private readonly oauthRef: ManagedKimiOAuthRef;
@@ -61,7 +61,7 @@ export class KimiForCodingProvider implements ModelProvider {
       oauthHost: KIMI_CODE_FLOW_CONFIG.oauthHost,
       baseUrl: this.baseUrl,
     });
-    this.toolkit = new KimiOAuthToolkit({
+    this.account = new KimiAccount({
       homeDir: this.homeDir,
       identity: this.identity,
     });
@@ -142,7 +142,7 @@ export class KimiForCodingProvider implements ModelProvider {
 
   private async buildAuth(force: boolean): Promise<ProviderRequestAuth> {
     try {
-      const apiKey = await this.toolkit.ensureFresh(KIMI_CODE_PROVIDER_NAME, {
+      const apiKey = await this.account.ensureFresh(KIMI_CODE_PROVIDER_NAME, {
         force,
         oauthRef: this.oauthRef,
       });

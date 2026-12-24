@@ -2,7 +2,7 @@ import { resolveKimiHome } from '@moonshot-ai/kimi-code-sdk/lite';
 import {
   fetchManagedUserInfo,
   KIMI_CODE_PROVIDER_NAME,
-  KimiOAuthToolkit,
+  KimiAccount,
   OAuthUnauthorizedError,
 } from '@moonshot-ai/kimi-code-account';
 
@@ -62,16 +62,16 @@ export async function probePluginInstallMembership(
   fetchImpl: typeof fetch = fetch,
 ): Promise<PluginInstallMembershipState> {
   const auth = currentKimiManagedRuntimeAuth();
-  const toolkit = new KimiOAuthToolkit({ homeDir: resolveKimiHome() });
+  const account = new KimiAccount({ homeDir: resolveKimiHome() });
   let token: string | undefined;
   let refreshUnavailable = false;
   try {
-    token = await toolkit.ensureFresh(KIMI_CODE_PROVIDER_NAME, { oauthRef: auth.oauthRef });
+    token = await account.ensureFresh(KIMI_CODE_PROVIDER_NAME, { oauthRef: auth.oauthRef });
   } catch (error) {
     if (error instanceof OAuthUnauthorizedError) return { kind: 'signed-out' };
     refreshUnavailable = true;
     try {
-      token = await toolkit.getCachedAccessToken(KIMI_CODE_PROVIDER_NAME, auth.oauthRef);
+      token = await account.getCachedAccessToken(KIMI_CODE_PROVIDER_NAME, auth.oauthRef);
     } catch {
       return { kind: 'signed-out' };
     }

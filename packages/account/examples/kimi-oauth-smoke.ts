@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import {
   KIMI_CODE_PROVIDER_NAME,
-  KimiOAuthToolkit,
+  KimiAccount,
   type DeviceAuthorization,
   type KimiHostIdentity,
 } from '@moonshot-ai/kimi-code-account';
@@ -15,7 +15,7 @@ async function main(): Promise<void> {
   const keepToken = shouldKeepToken(explicitHomeDir !== undefined);
   const forceLogin = process.env['KIMI_OAUTH_SMOKE_FORCE_LOGIN'] === '1';
 
-  const toolkit = new KimiOAuthToolkit({
+  const account = new KimiAccount({
     homeDir,
     identity: smokeIdentityFromEnv(),
   });
@@ -24,16 +24,16 @@ async function main(): Promise<void> {
 
   try {
     if (forceLogin) {
-      await toolkit.logout(KIMI_CODE_PROVIDER_NAME);
+      await account.logout(KIMI_CODE_PROVIDER_NAME);
       process.stdout.write('cleared existing smoke token\n');
     }
 
-    const login = await toolkit.login(KIMI_CODE_PROVIDER_NAME, {
+    const login = await account.login(KIMI_CODE_PROVIDER_NAME, {
       onDeviceCode: printDeviceCode,
     });
-    const status = await toolkit.status(KIMI_CODE_PROVIDER_NAME);
-    const accessToken = await toolkit.tokenProvider(KIMI_CODE_PROVIDER_NAME).getAccessToken();
-    const usage = await toolkit.getManagedUsage(KIMI_CODE_PROVIDER_NAME);
+    const status = await account.status(KIMI_CODE_PROVIDER_NAME);
+    const accessToken = await account.tokenProvider(KIMI_CODE_PROVIDER_NAME).getAccessToken();
+    const usage = await account.getManagedUsage(KIMI_CODE_PROVIDER_NAME);
 
     if (status.providers[0]?.hasToken !== true) {
       throw new Error('status did not report a stored token after login');
@@ -47,7 +47,7 @@ async function main(): Promise<void> {
     process.stdout.write('oauth smoke passed\n');
   } finally {
     if (!keepToken) {
-      await toolkit.logout(KIMI_CODE_PROVIDER_NAME).catch(() => {});
+      await account.logout(KIMI_CODE_PROVIDER_NAME).catch(() => {});
     }
     if (explicitHomeDir === undefined && !keepToken) {
       await rm(homeDir, { recursive: true, force: true });
@@ -82,7 +82,7 @@ function printDeviceCode(auth: DeviceAuthorization): void {
 }
 
 function printUsage(
-  result: Awaited<ReturnType<KimiOAuthToolkit['getManagedUsage']>>,
+  result: Awaited<ReturnType<KimiAccount['getManagedUsage']>>,
 ): void {
   if (result.kind === 'error') {
     process.stderr.write(`quota request returned: ${result.message}\n`);
