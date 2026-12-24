@@ -54,6 +54,7 @@ import { createNormalizer, FIXED_TIME, normalize, slashPathOf } from '#/fixtures
 import { killProcessTree, nodeShellCommand, readNetworkViolations, TestProcess, type StartTestProcessOptions } from '#/fixtures/process';
 import { childProcessTree, listProcesses, processesLeftBehind, processTree, stopProcesses, trackProcesses, type ProcessEntry } from '#/fixtures/process-tree';
 import { powerShellBrowserStandIn } from '#/fixtures/powershell-browser-stand-in';
+import { programStandIn } from '#/fixtures/program-stand-in';
 import { repoPath } from '#/fixtures/repo';
 import { contentDigest, directoryChanges, snapshotDirectory } from '#/fixtures/snapshot';
 import { systemBrowserEnv } from '#/fixtures/system-browser';
@@ -590,6 +591,22 @@ describe('nodeShellCommand', () => {
     const output = execSync(nodeShellCommand(source), { encoding: 'utf8' });
     expect(JSON.parse(output)).toEqual(['a\nb', 'say "hi"', '50% & $HOME > `x` | %PATH%']);
   });
+});
+
+describe('programStandIn', () => {
+  it('runs the script under the given program name with the arguments, input, output and exit code of the caller', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'program stand-in-'));
+    const program = await programStandIn(directory, 'ssh', `
+      import { readFileSync } from 'node:fs';
+      process.stdout.write(JSON.stringify([process.argv.slice(2), readFileSync(0, 'utf8')]));
+      process.stderr.write('refused');
+      process.exitCode = 7;
+    `);
+    const args = ['-T', "me@example.test's password: ", 'say "hi"', String.raw`C:\\a b\\`, '测'];
+    const result = spawnSync(program, args, { encoding: 'utf8', input: 'typed', windowsHide: true });
+    expect(JSON.parse(result.stdout)).toEqual([args, 'typed']);
+    expect({ status: result.status, stderr: result.stderr }).toEqual({ status: 7, stderr: 'refused' });
+  }, 60_000);
 });
 
 describe('powerShellBrowserStandIn', () => {

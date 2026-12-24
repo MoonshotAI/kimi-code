@@ -33,8 +33,11 @@ import type { DecodeSink, Decoder } from '#/llm/protocol/protocol';
 export type RawUsage = {
   prompt_tokens?: number;
   completion_tokens?: number;
+  total_tokens?: number;
+  cache_creation_input_tokens?: number;
   cached_tokens?: number;
   prompt_tokens_details?: { cached_tokens?: number; cache_write_tokens?: number } | null;
+  completion_tokens_details?: { reasoning_tokens?: number } | null;
 };
 
 export type RawStreamToolCallDelta = {
@@ -248,14 +251,32 @@ export function parseUsage(usage: RawUsage | null | undefined): Partial<TokenUsa
   }
   const promptTokens = usage.prompt_tokens ?? 0;
   const cached = usage.cached_tokens ?? usage.prompt_tokens_details?.cached_tokens;
-  const cacheWrite = usage.prompt_tokens_details?.cache_write_tokens ?? 0;
+  const reportedWrite = usage.prompt_tokens_details?.cache_write_tokens ?? 0;
+  const separate = separateCacheWrite(usage, cached ?? 0, reportedWrite);
+  const cacheWrite = separate ?? reportedWrite;
   return {
-    inputOther: promptTokens - (cached ?? 0) - cacheWrite,
+    inputOther: separate === undefined ? promptTokens - (cached ?? 0) - cacheWrite : promptTokens,
     output: usage.completion_tokens ?? 0,
     inputCacheRead: cached,
     inputCacheCreation: cacheWrite,
     raw: usage as Record<string, unknown>,
   };
+}
+
+function separateCacheWrite(
+  usage: RawUsage,
+  cacheRead: number,
+  reportedWrite: number,
+): number | undefined {
+  const cacheWrite = reportedWrite || (usage.cache_creation_input_tokens ?? 0);
+  const cacheTokens = cacheRead + cacheWrite;
+  const promptTokens = usage.prompt_tokens;
+  if (typeof promptTokens !== 'number' || cacheTokens === 0) return undefined;
+  if (cacheTokens > promptTokens) return cacheWrite;
+  if (typeof usage.total_tokens !== 'number') return undefined;
+  const beyondPrompt = usage.total_tokens - promptTokens - (usage.completion_tokens ?? 0);
+  const reasoning = usage.completion_tokens_details?.reasoning_tokens;
+  return beyondPrompt === cacheTokens && beyondPrompt !== reasoning ? cacheWrite : undefined;
 }
 
 export function replay(response: RawResponse): RawChunk[] {

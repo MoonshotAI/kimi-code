@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { getColorScheme, getRemoteControlRestoreState, savePendingSessionContinue, setColorScheme, setRemoteControlPreviousEnabled, setRemoteControlRestoreEnabled, takePendingSessionContinue } from '../../../src/main/app/ui-state';
-import { getBrowserDownloadsAccess, getBrowserPreferences, getPreventLidSleep, getPreventSystemSleep, getWindowsLidActionAcOriginal, saveBrowserDownloadsAccess, getBrowserRecords, isOnboarded, isUpdateAutoDownloadEnabled, isVibrancyEnabled, getDockIconChoice, loadUiState, markFirstLaunchReported, markOnboarded, saveBrowserPreferences, saveBrowserRecords, saveDockIconChoice, setPreventLidSleep, setPreventSystemSleep, setUpdateAutoDownloadEnabled, setVibrancyEnabled, setWindowsLidActionAcOriginal, shouldReportFirstLaunch } from '../../../src/main/app/ui-state';
+import { getBrowserDownloadsAccess, getBrowserPreferences, getPreventLidSleep, getPreventSystemSleep, getWindowsLidActionAcOriginal, isLinuxNativeTitleBar, saveBrowserDownloadsAccess, getBrowserRecords, isOnboarded, isUpdateAutoDownloadEnabled, isVibrancyEnabled, getDockIconChoice, loadUiState, markFirstLaunchReported, markOnboarded, saveBrowserPreferences, saveBrowserRecords, saveDockIconChoice, setLinuxNativeTitleBar, setPreventLidSleep, setPreventSystemSleep, setUpdateAutoDownloadEnabled, setVibrancyEnabled, setWindowsLidActionAcOriginal, shouldReportFirstLaunch } from '../../../src/main/app/ui-state';
 
 describe('ui-state persistence', () => {
   let dir: string;
@@ -114,6 +114,16 @@ describe('ui-state persistence', () => {
     expect(loadUiState(file)).toEqual({ onboarded: true, vibrancy: false });
     setVibrancyEnabled(true, file);
     expect(isVibrancyEnabled(file)).toBe(true);
+  });
+
+  it('remembers that a Linux user chose the title bar of the system', () => {
+    writeFileSync(file, '{"onboarded":true}', 'utf-8');
+    expect(isLinuxNativeTitleBar(file)).toBe(false);
+    setLinuxNativeTitleBar(true, file);
+    expect(isLinuxNativeTitleBar(file)).toBe(true);
+    expect(loadUiState(file)).toEqual({ onboarded: true, linuxNativeTitleBar: true });
+    setLinuxNativeTitleBar(false, file);
+    expect(isLinuxNativeTitleBar(file)).toBe(false);
   });
 
   it('remembers the color scheme, defaulting to the system theme and skipping no-op writes', () => {
