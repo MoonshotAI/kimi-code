@@ -2,6 +2,7 @@ import type { IDisposable } from '@moonshot-ai/agent-core-v2';
 import { IEnvironmentService } from '@moonshot-ai/agent-core-v2/app/environment/environment';
 import { IImageLimitsService } from '@moonshot-ai/agent-core-v2/agent/media/imageLimits';
 import { IHostEnvironment } from '@moonshot-ai/agent-core-v2/os/interface/hostEnvironment';
+import type { ProcessTree } from '@moonshot-ai/agent-core-v2/os/interface/processTree';
 import { windowsBashRuntimeSeed } from '@moonshot-ai/agent-core-v2/os/backends/node-local/hostServices';
 import { startServer, type ServerStartOptions } from '@moonshot-ai/kap-server';
 import { installGlobalProxyDispatcher, resolveKimiHome } from '@moonshot-ai/kimi-code-sdk';
@@ -42,6 +43,8 @@ export interface EngineHost {
   imageMaxEdgePx(): Promise<number>;
   sessionCount(): Promise<number>;
   wireTelemetry(options: EngineTelemetryOptions): Promise<EngineTelemetry | null>;
+  trackedProcesses(): readonly ProcessTree[];
+  onDidChangeTrackedProcesses(listener: () => void): IDisposable;
   killTrackedProcessesSync(): void;
   close(): Promise<void>;
 }
@@ -108,6 +111,8 @@ export async function createEngineHost(options: EngineHostOptions): Promise<Engi
     imageMaxEdgePx: () => Promise.resolve(server.core.accessor.get(IImageLimitsService).maxEdgePx()),
     sessionCount: () => countSessions(server.core),
     wireTelemetry: (telemetryOptions) => wireEngineTelemetry(server.core, log, telemetryOptions),
+    trackedProcesses: () => environments.trackedProcesses(),
+    onDidChangeTrackedProcesses: (listener) => environments.onDidChangeTrackedProcesses(listener),
     killTrackedProcessesSync,
     close: async () => {
       try {
