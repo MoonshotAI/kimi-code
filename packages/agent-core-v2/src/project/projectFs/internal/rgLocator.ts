@@ -1,3 +1,4 @@
+import { throwIfAborted } from '#/_base/utils/abort';
 import { ErrorCodes, Error2 } from '#/errors';
 import type { Environment } from '#/environment/environment';
 import { installedProgram } from '#/environment/programPath';
@@ -20,12 +21,6 @@ export interface EnsureRgPathOptions {
   readonly signal?: AbortSignal;
   readonly allowCachedFallback?: boolean;
   readonly environment?: Environment;
-}
-
-function throwIfAborted(signal: AbortSignal | undefined): void {
-  if (signal?.aborted === true) {
-    throw new DOMException('Aborted', 'AbortError');
-  }
 }
 
 export async function ensureRgPath(

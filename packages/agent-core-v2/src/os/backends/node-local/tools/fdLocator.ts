@@ -8,7 +8,7 @@ import { dirname, isAbsolute, join } from 'pathe';
 import { kimiRegionProfile, type KimiRegion } from '#/features/serviceRegion/profile';
 import { resolveKimiRegion } from '#/features/serviceRegion/resolve';
 
-import { abortable } from '#/_base/utils/abort';
+import { abortable, throwIfAborted } from '#/_base/utils/abort';
 import { Error2 } from '#/_base/errors/errors';
 import { type Environment, LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
 import { installedProgram } from '#/environment/programPath';
@@ -105,12 +105,6 @@ function cachedFdPath(shareDir: string, environment?: Environment): string {
     }
   }
   return join(shareDir, 'bin', localFdBinaryName());
-}
-
-function throwIfAborted(signal: AbortSignal | undefined): void {
-  if (signal?.aborted === true) {
-    throw new DOMException('Aborted', 'AbortError');
-  }
 }
 
 export function getFdAssetName(

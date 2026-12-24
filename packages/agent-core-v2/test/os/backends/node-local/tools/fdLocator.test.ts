@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { join as nativeJoin } from 'node:path';
 
 import { create as createTar } from 'tar';
 import { ZipFile } from 'yazl';
@@ -269,10 +270,11 @@ describe('ensureFdPath probing and platform downloads', () => {
   it('runs the fd on PATH by its full path on Windows, so one in the project folder is not picked up', async () => {
     Object.defineProperty(process, 'platform', { value: 'win32' });
     vi.stubEnv('PATHEXT', '.EXE');
-    const installed = join(fakeShare, 'tools', 'fd.exe');
-    mkdirSync(join(fakeShare, 'tools'));
+    const tools = nativeJoin(fakeShare, 'tools');
+    const installed = nativeJoin(tools, 'fd.exe');
+    mkdirSync(tools);
     writeFileSync(installed, '', { mode: 0o755 });
-    vi.stubEnv('PATH', join(fakeShare, 'tools'));
+    vi.stubEnv('PATH', tools);
     const probe = probeWith((args) => (args[0] === join(fakeShare, 'bin', 'fd.exe') ? -1 : 0));
 
     await expect(ensureFdPath(probe, { shareDir: fakeShare })).resolves.toEqual({ path: installed, source: 'system-path' });
