@@ -22,10 +22,11 @@ import {
 import { join } from 'pathe';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { HostFileSystem, IAgentLoopService, IBootstrapService, IEventBus, IPluginService, subscribeLegacyTurnEvents, type ProjectedTurnEvent } from '#/index';
+import { HostFileSystem, IAgentLoopService, IBootstrapService, IEventBus, InMemorySkillCatalog, IPluginService, subscribeLegacyTurnEvents, type ProjectedTurnEvent } from '#/index';
 
 import { stubBootstrap } from '../../app/bootstrap/stubs';
 import { recordingTelemetry, type TelemetryRecord } from '../../app/telemetry/stubs';
+import { stubSkill } from '../../features/skill/catalog/stubs';
 import {
   appService,
   createCommandRunner,
@@ -36,6 +37,7 @@ import {
   MOCK_PROVIDER,
   openTestAgent,
   permissionModeServices,
+  skillServices,
   telemetryServices,
   useTestkitModel,
   type TestAgentContext,
@@ -290,7 +292,9 @@ it.each([
 });
 
 it('the model service is told whether a request starts a turn, brings results or shortens the conversation', async () => {
-  await open(execEnvServices({ processRunner: createCommandRunner('the command ran') }));
+  const skills = new InMemorySkillCatalog();
+  skills.register(stubSkill('review'));
+  await open(execEnvServices({ processRunner: createCommandRunner('the command ran') }), skillServices(skills));
   await session.rpc.setModel({ model: MOCK_PROVIDER.model });
   const play = async (text: string, ...steps: Step[]) => {
     await send(text, ...steps);
@@ -312,6 +316,9 @@ it('the model service is told whether a request starts a turn, brings results or
   await play('Answered', say('Yes.'));
   model().lane('compaction').script(say('A shorter story.'), say('Summary.'));
   await play('Too long', httpError(400, { message: 'This model\'s maximum context length is 128000 tokens.' }), say('It fits now.'));
+  model().script(say('Reviewed.'));
+  await session.rpc.activateSkill({ name: 'review' });
+  await loop().settled();
   const compacted = session.once('compaction.completed');
   await session.rpc.beginCompaction({});
   await compacted;
@@ -326,14 +333,15 @@ it('the model service is told whether a request starts a turn, brings results or
   await loop().settled();
 
   const [start, results] = ['turn_start', 'tool_results'];
-  const steered = model().requests()[5]!.metadata?.userInputId;
+  const [steered, skill] = [5, 14].map((request) => model().requests()[request]!.metadata?.userInputId);
   expect(model().requests().map(({ metadata }) => [metadata?.turnTrigger, metadata?.userInputId, metadata?.stepReason])).toEqual([
     ...[start, start, results, results].map((reason) => ['user', 'Sent again', reason]),
     ['user', 'Interrupted', start], ['user', steered, start],
     ['user', 'Stopped', start], ['user', 'Stopped', results],
     ['user', 'Refused', start], ['user', 'Refused', results],
     ['user', 'Answered', start],
-    ['user', 'Too long', start], ['user', 'Too long', 'compact'], ['user', 'Too long', start], ['user', 'Too long', 'compact'],
+    ['user', 'Too long', start], ['user', 'Too long', 'compact'], ['user', 'Too long', start],
+    ['skill', skill, start], ['user', skill, 'compact'],
     ['user', 'Cut off', start], ['user', 'Cut off', results], ['user', 'Cut off', start],
   ]);
 });

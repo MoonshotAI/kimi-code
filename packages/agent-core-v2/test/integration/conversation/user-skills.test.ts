@@ -1,4 +1,4 @@
-import { deferred } from '@moonshot-ai/testkit/fixtures';
+import { deferred, TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import { bash, call, held, say, updateGoal, type ScriptedStep } from '@moonshot-ai/testkit/model';
 import { afterEach, expect, it, vi } from 'vitest';
 
@@ -181,6 +181,19 @@ it.each([
     await sent;
   }, say('Reviewed.'));
   expect(asked()).toEqual([[`${loaded('review')}${message}`]]);
+});
+
+it('a skill the model asks for while the skills are still loading arrives once they are loaded', async () => {
+  const loading = deferred();
+  await open(loading.promise);
+  model().script(call('Skill', { skill: 'review' }), say('Done.'));
+  const ended = session.untilTurnEnd();
+  await session.rpc.prompt({ input: [text('Go.')] });
+  await expect.poll(() => session.allEvents.some(({ event }) => event === 'tool.call.started'), { timeout: TIMEOUTS.wait }).toBe(true);
+  expect(model().requests()).toHaveLength(1);
+  loading.resolve();
+  await ended;
+  expect(asked()).toEqual([['Go.'], [expect.stringContaining('# How to review')]]);
 });
 
 it('skills attached to a message travel with it as one message, which is undone as a whole', async () => {
