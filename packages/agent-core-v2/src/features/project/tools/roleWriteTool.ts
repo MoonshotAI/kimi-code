@@ -12,6 +12,8 @@ import { ISessionProjectService } from '../projectSession';
 import { IProjectStoreService } from '../projectStore';
 import type { ProjectColor, ProjectToolGroup, RoleFieldChange } from '../projectTypes';
 
+const toolGroupSchema = z.enum(PROJECT_TOOL_GROUPS as [ProjectToolGroup, ...ProjectToolGroup[]]);
+
 export const RoleWriteInputSchema = z.object({
   role: z.string().min(1).optional().describe('Id or name of the role to change. Omit it to create a new role.'),
   name: z.string().min(1).max(60).optional().describe('Name shown to the user, e.g. "Code reviewer". Required for a new role.'),
@@ -32,18 +34,19 @@ export const RoleWriteInputSchema = z.object({
   tools: z
     .object({
       off: z
-        .array(z.enum(PROJECT_TOOL_GROUPS as [ProjectToolGroup, ...ProjectToolGroup[]]))
-        .default([])
-        .describe('What threads with this role may not do. With both "edit" and "commands" off they are read-only.'),
+        .array(toolGroupSchema)
+        .optional()
+        .describe('What threads with this role may not do any more, in addition to the present limits. With both "edit" and "commands" off they are read-only.'),
+      allow: z.array(toolGroupSchema).optional().describe('Limits to take back, only when the user asks for it.'),
       servers: z
         .record(z.string(), z.union([z.enum(['all', 'none']), z.array(z.string())]))
-        .default({})
-        .describe('By MCP server name: "all", "none" or the names of the allowed tools.'),
-      new_servers: z.boolean().default(false).describe('Whether MCP servers that are not named may be used.'),
+        .optional()
+        .describe('By MCP server name: "all", "none" or the names of the allowed tools. Servers you do not name keep their choice.'),
+      new_servers: z.boolean().optional().describe('Whether MCP servers that no choice was made for may be used.'),
     })
     .nullable()
     .optional()
-    .describe('What threads with this role may use, only when the user wants to limit it. Replaces the present choice; null allows everything.'),
+    .describe('What threads with this role may use, only when the user wants to limit it. Only what you name changes; <project_roles> shows the present limits. null takes back every limit.'),
   instructions: z
     .string()
     .optional()
@@ -101,8 +104,10 @@ export class RoleWriteTool implements IRoleWriteTool {
         models: args.models,
         model: args.model,
         thinking: args.thinking,
-        access:
-          args.tools && { off: args.tools.off, servers: args.tools.servers, newServers: args.tools.new_servers },
+        ...(args.tools === null ? { access: null } : {}),
+        accessChange: args.tools
+          ? { off: args.tools.off, allow: args.tools.allow, servers: args.tools.servers, newServers: args.tools.new_servers }
+          : undefined,
         prompt: args.instructions,
         icon: args.icon,
         color: args.color,

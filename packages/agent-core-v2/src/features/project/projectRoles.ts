@@ -13,9 +13,11 @@ import type {
 } from './projectTypes';
 import {
   allowsEverything,
+  changeRoleAccess,
   describeRoleAccess,
   describeRoleModels,
   fixedModel,
+  NO_ACCESS,
   readRoleAccess,
   readRoleModels,
   requireRoleModels,
@@ -243,6 +245,11 @@ export function findRole(
   );
 }
 
+/** Without the block at its top the file says nothing about models and tools, whatever it said before. */
+export function hasRoleFields(raw: string): boolean {
+  return isRecord(parseFrontmatter(raw).data);
+}
+
 export function parseRole(id: string, raw: string, updatedAt: number): ProjectRoleEntry {
   const { data, body } = parseFrontmatter(raw);
   const fields = isRecord(data) ? data : {};
@@ -269,6 +276,7 @@ export function parseRole(id: string, raw: string, updatedAt: number): ProjectRo
     ...(model === undefined ? {} : { model }),
     ...(thinking === undefined ? {} : { thinking }),
     ...(access === undefined ? {} : { access }),
+    ...(access === NO_ACCESS ? { accessUnreadable: true } : {}),
     prompt: body.trim(),
     raw,
     updatedAt,
@@ -289,6 +297,9 @@ export function serializeRole(existingRaw: string | undefined, input: WriteProje
   assignModels(fields, input);
   if (input.access === null) delete fields['access'];
   else if (input.access !== undefined) assignAccess(fields, input.access);
+  else if (input.accessChange !== undefined) {
+    assignAccess(fields, changeRoleAccess(readRoleAccess(fields['access']), input.accessChange));
+  }
   const prompt = (input.prompt ?? existing.body).trim();
   const yaml = dumpYaml(fields, { lineWidth: 120, noRefs: true }).trimEnd();
   return `---\n${yaml}\n---\n\n${prompt}\n`;

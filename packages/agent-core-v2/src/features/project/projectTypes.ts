@@ -159,6 +159,7 @@ export interface ProjectRoleAccess {
 export interface RoleLimits {
   readonly access?: ProjectRoleAccess;
   readonly tools?: readonly string[];
+  readonly disallowedTools?: readonly string[];
 }
 
 export interface ProjectRoleEntry {
@@ -179,6 +180,8 @@ export interface ProjectRoleEntry {
   readonly thinking?: string;
   /** Absent: everything, new servers included. */
   readonly access?: ProjectRoleAccess;
+  /** The choice of tools in the file makes no sense, so `access` allows nothing. */
+  readonly accessUnreadable?: true;
   readonly prompt: string;
   readonly raw: string;
   readonly updatedAt: number;

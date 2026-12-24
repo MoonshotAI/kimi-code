@@ -95,6 +95,7 @@ import {
   type AcquireWorktreeInput,
   type AcquireWorktreeResult,
 } from './projectWorktrees';
+import { hasRoleFields } from './projectRoles';
 import { isReadOnlyAccess } from './roleAccess';
 import { NO_ACCESS } from './roleFields';
 import { thinkingWithin, usableRoleModels, type UsableRoleModel } from './roleModelChoice';
@@ -174,7 +175,6 @@ export interface ResolvedRoleConfig {
   readonly models: readonly ProjectRoleModel[];
   readonly model?: string;
   readonly thinking?: string;
-  readonly disallowedTools?: readonly string[];
   readonly limits?: RoleLimits;
 }
 
@@ -478,7 +478,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     );
 
     const threadId = createThreadId(title, this.threadsById);
-    const disallowedTools = mergeStringLists(resolvedRole?.disallowedTools, input.disallowedTools);
+    const disallowedTools = mergeStringLists(undefined, input.disallowedTools);
     const rolePrompt = combineRolePrompts(resolvedRole?.prompt, input.rolePrompt);
     const readOnlyByRole = input.readOnly !== true && isReadOnlyAccess(resolvedRole?.limits?.access);
     const readOnly = input.readOnly === true || readOnlyByRole;
@@ -653,7 +653,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     const disallowedTools =
       role === undefined && patch.disallowedTools === undefined
         ? undefined
-        : (mergeStringLists(role?.disallowedTools, patch.disallowedTools) ?? []);
+        : (patch.disallowedTools ?? []);
 
     const loop = this.agentLifecycle.handleOf(threadId)?.accessor.get(IAgentLoopService);
     if (loop !== undefined) {
@@ -663,7 +663,10 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       if (thinking !== undefined && (patch.thinking !== undefined || thinking !== existing.thinking)) {
         loop.setThinking(thinking);
       }
-      if (disallowedTools !== undefined) loop.update({ disallowedTools: [...disallowedTools] });
+      if (disallowedTools !== undefined) {
+        const limits = role === undefined ? existing.roleLimits : role.limits;
+        loop.update({ disallowedTools: [...(mergeStringLists(limits?.disallowedTools, disallowedTools) ?? [])] });
+      }
     }
     const runtime = this.runtimeOf(threadId);
     if (rolePrompt !== existing.rolePrompt) {
@@ -689,7 +692,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       title,
       ...(role === undefined ? {} : { role: role.id, roleName: role.name, roleLimits: role.limits }),
       ...(model === undefined ? {} : { model }),
-      ...(patch.model === undefined ? {} : { roleModel: null, modelLimits: undefined, failedModels: undefined }),
+      ...(patch.model === undefined || model === existing.model ? {} : { roleModel: null, modelLimits: undefined, failedModels: undefined }),
       ...(patch.thinking === undefined ? {} : { requestedThinking: patch.thinking }),
       thinking,
       rolePrompt,
@@ -1678,15 +1681,29 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     try {
       const role = await this.projectStore.requireReadableRole(projectId, roleId);
       if (role === undefined) return roleLimits ?? {};
+      if (!hasRoleFields(role.raw) && roleLimits !== undefined) {
+        throw new Error2(ErrorCodes.REQUEST_INVALID, 'The role file lost the part that says what the role allows');
+      }
       const limits = limitsOfRole(role);
       if (JSON.stringify(limits) !== JSON.stringify(roleLimits)) {
         this.update(threadId, (current) => ({ ...current, roleLimits: limits }), { keepTime: true });
+        const loop = this.readyLoopOf(threadId);
+        if (loop !== undefined && limits?.disallowedTools?.join() !== roleLimits?.disallowedTools?.join()) {
+          this.hideDisallowedTools(threadId, loop);
+        }
       }
       return limits ?? {};
     } catch (error) {
       this.log.warn('the role of a thread cannot be read', { threadId, roleId, error: errorText(error) });
       return { access: NO_ACCESS };
     }
+  }
+
+  /** The thread does not see these tools at all; the guard refuses them to its helpers. */
+  private hideDisallowedTools(threadId: string, loop: IAgentLoopService): void {
+    const { roleLimits, disallowedTools } = this.requireThread(threadId);
+    const hidden = mergeStringLists(roleLimits?.disallowedTools, disallowedTools) ?? [];
+    if (hidden.length > 0 || (loop.data().disallowedTools?.length ?? 0) > 0) loop.update({ disallowedTools: [...hidden] });
   }
 
   private noteActivity(): void {
@@ -2526,9 +2543,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
         if (record.thinking !== undefined && record.thinking !== restored.thinkingLevel) loop.setThinking(record.thinking);
       }
     }
-    if (record.disallowedTools !== undefined && record.disallowedTools.length > 0) {
-      loop.update({ disallowedTools: [...record.disallowedTools] });
-    }
+    this.hideDisallowedTools(threadId, loop);
     await loop.ready();
     if (!this.threadsById.has(threadId)) {
       const agent = this.agentLifecycle.get(threadId);
@@ -2753,7 +2768,6 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
           limits: limitsOfRole(projectRole),
           model: projectRole.model,
           thinking: projectRole.thinking,
-          disallowedTools: projectRole.disallowedTools,
         };
       }
     }
@@ -2765,7 +2779,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
         name: catalogProfile.name,
         prompt: catalogProfile.description ?? '',
         models: [],
-        disallowedTools: catalogProfile.disallowedTools,
+        limits: catalogProfile.disallowedTools && { disallowedTools: catalogProfile.disallowedTools },
       };
     }
     throw new Error2(
@@ -3020,9 +3034,13 @@ function movedThinkingOf(
   return { movedThinking: { requested: chosen.moved, used: chosen.thinking } };
 }
 
-function limitsOfRole({ access, tools }: ProjectRoleEntry): RoleLimits | undefined {
-  if (access === undefined && tools === undefined) return undefined;
-  return { ...(access === undefined ? {} : { access }), ...(tools === undefined ? {} : { tools }) };
+function limitsOfRole({ access, tools, disallowedTools }: ProjectRoleEntry): RoleLimits | undefined {
+  if (access === undefined && tools === undefined && disallowedTools === undefined) return undefined;
+  return {
+    ...(access === undefined ? {} : { access }),
+    ...(tools === undefined ? {} : { tools }),
+    ...(disallowedTools === undefined ? {} : { disallowedTools }),
+  };
 }
 
 function threadModelOf(

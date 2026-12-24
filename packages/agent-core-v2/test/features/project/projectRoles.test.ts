@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ILogService } from '#/_base/log/log';
 import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { ErrorCodes } from '#/errors';
+import type { WriteProjectRoleInput } from '#/features/project/projectStore';
 import { ProjectStoreService } from '#/features/project/projectStoreService';
 
 describe('project roles', () => {
@@ -227,10 +228,27 @@ describe('project roles', () => {
     it.each([
       ['access: yes please', { off: ['read', 'edit', 'commands', 'browser', 'web', 'helpers'], servers: {}, newServers: false }],
       ['access: {off: web}', { off: ['read', 'edit', 'commands', 'browser', 'web', 'helpers'], servers: {}, newServers: false }],
-      ['access: {off: [web, wings], servers: {a: some, b: [x, 3]}}', { off: ['web'], servers: { a: 'none', b: ['x'] }, newServers: false }],
-    ])('allows nothing that it cannot read: %s', async (yaml, expected) => {
+      ['access: {off: [web, wings]}', { off: ['read', 'edit', 'commands', 'browser', 'web', 'helpers'], servers: {}, newServers: false }],
+    ])('allows nothing and says so when it cannot be read: %s', async (yaml, expected) => {
       await writeFile(join(rolesDir, 'writer.md'), `---\n${yaml}\n---\nWrite.`);
-      expect((await store.readRole(projectId, 'writer'))?.access).toEqual(expected);
+      expect(await store.readRole(projectId, 'writer')).toMatchObject({ access: expected, accessUnreadable: true });
+    });
+
+    it('does not mind upper case, and reads an unknown choice for a server as none', async () => {
+      await writeFile(join(rolesDir, 'writer.md'), '---\naccess: {off: [Commands, " WEB "], servers: {a: some, b: [x, 3]}}\n---\nWrite.');
+      const role = await store.readRole(projectId, 'writer');
+      expect(role?.access).toEqual({ off: ['commands', 'web'], servers: { a: 'none', b: ['x'] }, newServers: false });
+      expect(role).not.toHaveProperty('accessUnreadable');
+    });
+
+    it('can be changed in part; what is not named stays, and taking a limit back is explicit', async () => {
+      const change = async (accessChange: WriteProjectRoleInput['accessChange']) =>
+        (await store.writeRole(projectId, 'writer', { accessChange })).role.access;
+      expect(await change({ off: ['web'] })).toEqual({ off: ['web'], servers: {}, newServers: true });
+      expect(await change({ off: ['commands'], servers: { linear: 'none' } })).toEqual({ off: ['commands', 'web'], servers: { linear: 'none' }, newServers: true });
+      expect(await change({ servers: { figma: ['get'] }, newServers: false })).toEqual({ off: ['commands', 'web'], servers: { linear: 'none', figma: ['get'] }, newServers: false });
+      expect(await change({ allow: ['web'] })).toMatchObject({ off: ['commands'] });
+      await expect(change({ allow: ['edit'], off: ['edit'] })).rejects.toMatchObject({ code: ErrorCodes.REQUEST_INVALID });
     });
   });
 

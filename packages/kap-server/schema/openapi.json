@@ -4542,6 +4542,10 @@
             ],
             "type": "object"
           },
+          "access_unreadable": {
+            "description": "The choice of tools in the role file cannot be read, so access allows nothing.",
+            "type": "boolean"
+          },
           "color": {
             "$ref": "#/components/schemas/PatchProjectsRequestColor"
           },

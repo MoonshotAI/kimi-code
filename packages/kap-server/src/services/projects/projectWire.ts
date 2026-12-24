@@ -129,6 +129,7 @@ export function toWireProjectRole(role: ProjectRoleEntry): ProjectRole {
     model: role.model,
     thinking: role.thinking,
     access: role.access === undefined ? undefined : toWireRoleAccess(role.access),
+    access_unreadable: role.accessUnreadable,
     prompt: role.prompt,
     raw: role.raw,
     updated_at: iso(role.updatedAt),
@@ -321,6 +322,12 @@ export function fromWireBrowserState(
   };
 }
 
+function disallowedToolsOf({ disallowedTools, roleLimits }: ProjectThreadRecord): string[] | undefined {
+  const byRole = roleLimits?.disallowedTools;
+  if (disallowedTools === undefined && byRole === undefined) return undefined;
+  return [...new Set([...(byRole ?? []), ...(disallowedTools ?? [])])];
+}
+
 export function toWireProjectThread(
   thread: ProjectThreadRecord,
   effectivePermissionMode: ThreadPermissionMode,
@@ -333,7 +340,7 @@ export function toWireProjectThread(
     role_name: thread.roleName,
     role_prompt: thread.rolePrompt,
     read_only: thread.readOnly,
-    disallowed_tools: thread.disallowedTools === undefined ? undefined : [...thread.disallowedTools],
+    disallowed_tools: disallowedToolsOf(thread),
     status: thread.status,
     status_note: thread.statusNote,
     last_summary: thread.lastSummary,

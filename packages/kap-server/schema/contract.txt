@@ -1028,7 +1028,7 @@ GET /api/v1/projects/{project_id} response 200<code=0>.data.recent_finishes[].at
 GET /api/v1/projects/{project_id} response 200<code=0>.data.recent_finishes[].thread_id: string minLength=1
 GET /api/v1/projects/{project_id} response 200<code=0>.data.recent_finishes[]: object closed
 GET /api/v1/projects/{project_id} response 200<code=0>.data.roles: array
-GET /api/v1/projects/{project_id} response 200<code=0>.data.roles[]: shape 1dcbf5a5
+GET /api/v1/projects/{project_id} response 200<code=0>.data.roles[]: shape 80eea1a5
 GET /api/v1/projects/{project_id} response 200<code=0>.data.thread_counts: shape d776993f optional
 GET /api/v1/projects/{project_id} response 200<code=0>.data.updated_at: any
 GET /api/v1/projects/{project_id} response 200<code=0>.data.workspace_id: string minLength=1 optional
@@ -1148,7 +1148,7 @@ GET /api/v1/projects/{project_id}/roles/{role} param path:project_id: string min
 GET /api/v1/projects/{project_id}/roles/{role} param path:role: string minLength=1
 GET /api/v1/projects/{project_id}/roles/{role} response 200: oneOf
 GET /api/v1/projects/{project_id}/roles/{role} response 200<code=0>.code: enum 0
-GET /api/v1/projects/{project_id}/roles/{role} response 200<code=0>.data: shape 1dcbf5a5
+GET /api/v1/projects/{project_id}/roles/{role} response 200<code=0>.data: shape 80eea1a5
 GET /api/v1/projects/{project_id}/roles/{role} response 200<code=0>.details: any optional
 GET /api/v1/projects/{project_id}/roles/{role} response 200<code=0>.msg: string
 GET /api/v1/projects/{project_id}/roles/{role} response 200<code=0>.request_id: string
@@ -3814,7 +3814,7 @@ POST /api/v1/projects response 200<code=0>.data.recent_finishes[].at: any
 POST /api/v1/projects response 200<code=0>.data.recent_finishes[].thread_id: string minLength=1
 POST /api/v1/projects response 200<code=0>.data.recent_finishes[]: object closed
 POST /api/v1/projects response 200<code=0>.data.roles: array
-POST /api/v1/projects response 200<code=0>.data.roles[]: shape 1dcbf5a5
+POST /api/v1/projects response 200<code=0>.data.roles[]: shape 80eea1a5
 POST /api/v1/projects response 200<code=0>.data.thread_counts: shape d776993f optional
 POST /api/v1/projects response 200<code=0>.data.updated_at: any
 POST /api/v1/projects response 200<code=0>.data.workspace_id: string minLength=1 optional
@@ -6120,7 +6120,7 @@ PUT /api/v1/projects/{project_id}/roles/{role} response 200<code=0>.data.changes
 PUT /api/v1/projects/{project_id}/roles/{role} response 200<code=0>.data.changes[].field: enum "color"|"icon"|"model"|"models"|"name"|"prompt"|"thinking"|"tools"|"when_to_use"
 PUT /api/v1/projects/{project_id}/roles/{role} response 200<code=0>.data.changes[]: object closed
 PUT /api/v1/projects/{project_id}/roles/{role} response 200<code=0>.data.created: boolean
-PUT /api/v1/projects/{project_id}/roles/{role} response 200<code=0>.data.role: shape 1dcbf5a5
+PUT /api/v1/projects/{project_id}/roles/{role} response 200<code=0>.data.role: shape 80eea1a5
 PUT /api/v1/projects/{project_id}/roles/{role} response 200<code=0>.data: object closed
 PUT /api/v1/projects/{project_id}/roles/{role} response 200<code=0>.details: any optional
 PUT /api/v1/projects/{project_id}/roles/{role} response 200<code=0>.msg: string
@@ -7456,25 +7456,6 @@ shape 1d15fae3.data: enum null nullable
 shape 1d15fae3.details: any optional
 shape 1d15fae3.msg: string
 shape 1d15fae3.request_id: string
-shape 1dcbf5a5.access: shape b6ddc6a1 optional
-shape 1dcbf5a5.color: enum "blue"|"green"|"grey"|"indigo"|"pink"|"rose"|"teal"|"violet" optional
-shape 1dcbf5a5.description: string
-shape 1dcbf5a5.disallowed_tools: array optional
-shape 1dcbf5a5.disallowed_tools[]: string
-shape 1dcbf5a5.file: string minLength=1
-shape 1dcbf5a5.icon: string pattern="^[a-z0-9-]{1,40}$" optional
-shape 1dcbf5a5.id: string minLength=1
-shape 1dcbf5a5.model: string optional
-shape 1dcbf5a5.models: array
-shape 1dcbf5a5.models[]: shape 222fd3e5
-shape 1dcbf5a5.name: string minLength=1
-shape 1dcbf5a5.prompt: string
-shape 1dcbf5a5.raw: string
-shape 1dcbf5a5.thinking: string optional
-shape 1dcbf5a5.tools: array optional
-shape 1dcbf5a5.tools[]: string
-shape 1dcbf5a5.updated_at: any
-shape 1dcbf5a5.when_to_use: string optional
 shape 1ee3e4b4.description: string
 shape 1ee3e4b4.display_name: string
 shape 1ee3e4b4.id: string
@@ -7883,6 +7864,26 @@ shape 7f82b9f5.source<#4>.kind: enum "path"
 shape 7f82b9f5.source<#4>.path: string minLength=1
 shape 7f82b9f5.source<#4>: object
 shape 7f82b9f5.type: enum "image"
+shape 80eea1a5.access: shape b6ddc6a1 optional
+shape 80eea1a5.access_unreadable: boolean optional
+shape 80eea1a5.color: enum "blue"|"green"|"grey"|"indigo"|"pink"|"rose"|"teal"|"violet" optional
+shape 80eea1a5.description: string
+shape 80eea1a5.disallowed_tools: array optional
+shape 80eea1a5.disallowed_tools[]: string
+shape 80eea1a5.file: string minLength=1
+shape 80eea1a5.icon: string pattern="^[a-z0-9-]{1,40}$" optional
+shape 80eea1a5.id: string minLength=1
+shape 80eea1a5.model: string optional
+shape 80eea1a5.models: array
+shape 80eea1a5.models[]: shape 222fd3e5
+shape 80eea1a5.name: string minLength=1
+shape 80eea1a5.prompt: string
+shape 80eea1a5.raw: string
+shape 80eea1a5.thinking: string optional
+shape 80eea1a5.tools: array optional
+shape 80eea1a5.tools[]: string
+shape 80eea1a5.updated_at: any
+shape 80eea1a5.when_to_use: string optional
 shape 835243b5.icon: string optional
 shape 835243b5.id: string
 shape 835243b5.title: string

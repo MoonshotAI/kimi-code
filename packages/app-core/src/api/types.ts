@@ -2770,6 +2770,7 @@ export interface AppProjectRole {
   model?: string;
   thinking?: string;
   access?: AppProjectRoleAccess;
+  accessUnreadable?: boolean;
   prompt: string;
   raw: string;
   updatedAt: string;

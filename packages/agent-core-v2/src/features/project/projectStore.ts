@@ -28,6 +28,7 @@ import type {
   ProjectWorktreeSettings,
   WriteProjectRoleResult,
 } from './projectTypes';
+import type { RoleAccessChange } from './roleFields';
 import type { ProjectScriptKind } from './projectWorktrees';
 
 export interface CreateProjectInput {
@@ -123,6 +124,8 @@ export interface WriteProjectRoleInput {
   readonly thinking?: string;
   /** null allows everything again. */
   readonly access?: ProjectRoleAccess | null;
+  /** Changes only what it names; not together with `access`. */
+  readonly accessChange?: RoleAccessChange;
   readonly prompt?: string;
   readonly raw?: string;
 }
