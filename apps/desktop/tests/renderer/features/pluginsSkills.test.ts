@@ -806,7 +806,7 @@ describe('ExtensionsView skills tab', () => {
 
     const row = rowByTitle('deploy');
     const badge = row.querySelector<HTMLElement>('.ext-scope-hint')!;
-    expect(badge.textContent?.trim()).toBe('在项目「KC 项目 1」中被项目配置覆盖，其他项目仍可用这份');
+    expect(badge.getAttribute('aria-label')).toBe('在项目「KC 项目 1」中被项目配置覆盖，其他项目仍可用这份');
     expect(row.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true');
 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
@@ -822,7 +822,7 @@ describe('ExtensionsView skills tab', () => {
 
     row.querySelector<HTMLButtonElement>('.ext-item__main')!.click();
     await settle();
-    expect(document.querySelector('.skill-details .ext-scope-hint')?.textContent?.trim()).toBe('在项目「KC 项目 1」中被项目配置覆盖，其他项目仍可用这份');
+    expect(document.querySelector('.skill-details .ext-scope-hint')?.getAttribute('aria-label')).toBe('在项目「KC 项目 1」中被项目配置覆盖，其他项目仍可用这份');
     expect(document.querySelector('.skill-details [role="switch"]')?.getAttribute('aria-checked')).toBe('true');
   });
 

@@ -467,7 +467,7 @@ describe('ExtensionsView MCP tab', () => {
     await openMcpTab();
 
     const pg = rowByTitle('pg');
-    expect(pg.querySelector('.ext-scope-hint')?.textContent).toContain('在项目「KC 项目 1」中被项目配置覆盖，其他项目仍可用这份');
+    expect(pg.querySelector('.ext-scope-hint')?.getAttribute('aria-label')).toContain('在项目「KC 项目 1」中被项目配置覆盖，其他项目仍可用这份');
     expect(pg.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true');
   });
 
@@ -494,7 +494,7 @@ describe('ExtensionsView MCP tab', () => {
     await settle();
 
     const pg = rowByTitle('pg');
-    expect(pg.querySelector('.ext-scope-hint')?.textContent).toContain('在项目「KC 项目 1」中优先使用这份');
+    expect(pg.querySelector('.ext-scope-hint')?.getAttribute('aria-label')).toContain('在项目「KC 项目 1」中优先使用这份');
     expect(pg.textContent).not.toContain('已被覆盖');
     expect(pg.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true');
   });
