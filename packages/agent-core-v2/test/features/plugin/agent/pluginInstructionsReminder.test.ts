@@ -70,7 +70,7 @@ describe('plugin_instructions reminder', () => {
   }
 
   async function openAgent(): Promise<IAgentLoopService> {
-    ctx = await openTestAgent(
+    ctx = await openTestAgent({ enableSpContextReminders: true }, 
       { model: model(), cwd: workDir },
       hostEnvironmentServices(homeDir),
       pluginOverride(sections),
@@ -185,7 +185,7 @@ describe('plugin_instructions reminder', () => {
     const firstRecords = await ctx!.persistedWireRecords();
     await ctx!.dispose();
 
-    ctx = createTestAgent(
+    ctx = createTestAgent({ enableSpContextReminders: true }, 
       { model: model(), cwd: workDir, persistence: new InMemoryWireRecordPersistence(firstRecords) },
       hostEnvironmentServices(homeDir),
       pluginOverride(sections),
@@ -198,7 +198,7 @@ describe('plugin_instructions reminder', () => {
     await ctx.dispose();
 
     sections.value = [{ pluginId: 'demo', content: 'Offline plugin edit.' }];
-    ctx = createTestAgent(
+    ctx = createTestAgent({ enableSpContextReminders: true }, 
       { model: model(), cwd: workDir, persistence: new InMemoryWireRecordPersistence(secondRecords) },
       hostEnvironmentServices(homeDir),
       pluginOverride(sections),

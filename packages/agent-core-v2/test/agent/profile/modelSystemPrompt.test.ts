@@ -110,7 +110,7 @@ describe('model system prompt', () => {
             override: true,
             tools: builtin.tools,
             renderSystemPrompt: (context) =>
-              renderPromptTemplateResult(template, context, { skillActive: true }, (base) =>
+              renderPromptTemplateResult(template, context, (base) =>
                 builtin.renderSystemPrompt(base),
               ),
           }),

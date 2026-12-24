@@ -335,7 +335,6 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       thinkingLevel: snapshot.thinkingLevel,
       systemPrompt: snapshot.systemPrompt,
       environmentDisclosure: snapshot.environmentDisclosure,
-      renderGeneration: snapshot.renderGeneration,
       agentsMdPaths: snapshot.agentsMdPaths,
       activeToolNames: snapshot.activeToolNames,
       disallowedTools: snapshot.disallowedTools ?? [],
@@ -577,7 +576,6 @@ export class AgentProfileService extends Disposable implements IAgentProfileServ
       disallowedTools: [...(snapshot.disallowedTools ?? [])],
       subagents: snapshot.subagents === undefined ? undefined : [...snapshot.subagents],
       environmentDisclosure: snapshot.environmentDisclosure,
-      renderGeneration: snapshot.renderGeneration,
     };
   }
 

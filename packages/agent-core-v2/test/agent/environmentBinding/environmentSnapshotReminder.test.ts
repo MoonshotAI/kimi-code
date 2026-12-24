@@ -73,7 +73,7 @@ describe('environment_snapshot reminder', () => {
       primaryByWorkspace: {},
       onDidChange: Event.None as Event<void>,
     });
-    ctx = await openTestAgent(
+    ctx = await openTestAgent({ enableSpContextReminders: true }, 
       { model: model(), cwd: workDir },
       hostEnvironmentServices(homeDir),
       projectInfo,
@@ -81,7 +81,7 @@ describe('environment_snapshot reminder', () => {
     const loop = await bindMain();
 
     await runReminderTurn(ctx, model(), 'first');
-    let texts = reminderTexts(ctx, 'environment_snapshot');
+    const texts = reminderTexts(ctx, 'environment_snapshot');
     expect(texts).toHaveLength(1);
     expect(texts[0]).toContain('<system-reminder>');
     expect(texts[0]).toContain('You are running on **Linux**; the Bash tool executes commands using **bash (`/bin/bash`)**.');
@@ -109,7 +109,7 @@ describe('environment_snapshot reminder', () => {
   });
 
   it('includes Windows notes on Windows hosts', async () => {
-    ctx = await openTestAgent(
+    ctx = await openTestAgent({ enableSpContextReminders: true }, 
       { model: model(), cwd: workDir },
       appService(IHostEnvironment, {
         _serviceBrand: undefined,
@@ -136,7 +136,7 @@ describe('environment_snapshot reminder', () => {
   it('updates when additional dirs or directory listing change and never emits workspace_dirs_change', async () => {
     const change = new Emitter<void>();
     const dirs: string[] = [];
-    ctx = await openTestAgent(
+    ctx = await openTestAgent({ enableSpContextReminders: true }, 
       { model: model(), cwd: workDir },
       hostEnvironmentServices(homeDir),
       sessionService(ISessionProjectInfo, {
@@ -182,7 +182,7 @@ describe('environment_snapshot reminder', () => {
 
   it('re-injects full snapshot after compaction drops it', async () => {
     await writeFile(join(workDir, 'a.txt'), 'a', 'utf-8');
-    ctx = await openTestAgent({ model: model(), cwd: workDir }, hostEnvironmentServices(homeDir));
+    ctx = await openTestAgent({ enableSpContextReminders: true }, { model: model(), cwd: workDir }, hostEnvironmentServices(homeDir));
     await bindMain();
 
     await runReminderTurn(ctx, model());
@@ -201,7 +201,7 @@ describe('environment_snapshot reminder', () => {
   });
 
   it('converges after undo to the fold of visible history and current snapshot', async () => {
-    ctx = await openTestAgent({ model: model(), cwd: workDir }, hostEnvironmentServices(homeDir));
+    ctx = await openTestAgent({ enableSpContextReminders: true }, { model: model(), cwd: workDir }, hostEnvironmentServices(homeDir));
     await bindMain();
 
     await runReminderTurn(ctx, model(), 'turn 1');
@@ -213,7 +213,7 @@ describe('environment_snapshot reminder', () => {
     await ctx.undoHistory(1);
 
     await runReminderTurn(ctx, model(), 'turn after undo');
-    let texts = reminderTexts(ctx, 'environment_snapshot');
+    const texts = reminderTexts(ctx, 'environment_snapshot');
     expect(texts.length).toBeGreaterThan(0);
     expect(texts.at(-1)).toContain('added-after-undo-check.txt');
 
@@ -222,7 +222,7 @@ describe('environment_snapshot reminder', () => {
   });
 
   it('folds persisted disclosures on cold restore without duplicating unchanged snapshot, and catches changes made while closed', async () => {
-    ctx = await openTestAgent(
+    ctx = await openTestAgent({ enableSpContextReminders: true }, 
       { model: model(), cwd: workDir },
       hostEnvironmentServices(homeDir),
     );
@@ -232,7 +232,7 @@ describe('environment_snapshot reminder', () => {
     const firstRecords = await ctx.persistedWireRecords();
     await ctx.dispose();
 
-    ctx = createTestAgent(
+    ctx = createTestAgent({ enableSpContextReminders: true }, 
       { model: model(), cwd: workDir, persistence: new InMemoryWireRecordPersistence(firstRecords) },
       hostEnvironmentServices(homeDir),
     );
@@ -244,7 +244,7 @@ describe('environment_snapshot reminder', () => {
     await ctx.dispose();
 
     await writeFile(join(workDir, 'offline-change.txt'), 'x', 'utf-8');
-    ctx = createTestAgent(
+    ctx = createTestAgent({ enableSpContextReminders: true }, 
       { model: model(), cwd: workDir, persistence: new InMemoryWireRecordPersistence(secondRecords) },
       hostEnvironmentServices(homeDir),
     );
@@ -257,7 +257,7 @@ describe('environment_snapshot reminder', () => {
   });
 
   it('does not inject environment snapshot for subagents', async () => {
-    ctx = await openTestAgent({ model: model(), cwd: workDir }, hostEnvironmentServices(homeDir));
+    ctx = await openTestAgent({ enableSpContextReminders: true }, { model: model(), cwd: workDir }, hostEnvironmentServices(homeDir));
     await bindMain();
     await runReminderTurn(ctx, model(), 'main turn');
     expect(reminderTexts(ctx, 'environment_snapshot')).toHaveLength(1);

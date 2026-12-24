@@ -45,25 +45,13 @@ import {
 
 const agentsProfile: ResolvedAgentProfile = normalizeAgentProfile({
   name: 'agents-profile',
-  systemPrompt: (context) =>
-    typeof context['agentsMd'] === 'string' ? (context['agentsMd'] as string) : '',
+  systemPrompt: () => 'agents profile prompt',
   tools: [],
 });
 
 const contextShapeProfile: ResolvedAgentProfile = normalizeAgentProfile({
   name: 'context-shape-profile',
-  systemPrompt: (context) =>
-    [
-      `cwd:${context.cwd ?? ''}`,
-      `ls:${context.cwdListing ?? 'none'}`,
-      `extra:${context.additionalDirsInfo ?? 'none'}`,
-      `os:${context.osKind ?? 'none'}`,
-      `shell:${context.shellName ?? 'none'}`,
-      `skills:${context.skills ?? 'none'}`,
-      `plugins:${context.pluginSections ?? 'none'}`,
-      `org:${context.organizationInstructions ?? 'none'}`,
-      `paths:${((context['agentsMdPaths'] as readonly string[] | undefined) ?? []).join('|')}`,
-    ].join('\n'),
+  systemPrompt: (context) => `cwd:${context.cwd ?? ''}`,
   tools: ['Read', 'Write'],
 });
 
@@ -166,22 +154,14 @@ describe('AgentLoopService.applyProfile', () => {
     expect(seed?.agentsMd).toContain('project instructions');
   });
 
-  it('provides cwd and agentsMdPaths in context while omitting dynamic listing, os, skills, plugins, and organization fields', async () => {
+  it('provides cwd and agentsMdPaths without dynamic listing, os, skills, plugins, or organization fields', async () => {
     await writeFile(join(workDir, 'AGENTS.md'), 'project instructions', 'utf-8');
     const { profile: svc } = await buildContext();
 
     await svc.applyProfile(contextShapeProfile);
 
-    const prompt = svc.data().systemPrompt;
-    expect(prompt).toContain(`cwd:${workDir}`);
-    expect(prompt).toContain('ls:none');
-    expect(prompt).toContain('extra:none');
-    expect(prompt).toContain('os:none');
-    expect(prompt).toContain('shell:none');
-    expect(prompt).toContain('skills:none');
-    expect(prompt).toContain('plugins:none');
-    expect(prompt).toContain('org:none');
-    expect(prompt).toContain(`paths:${normalize(join(workDir, 'AGENTS.md'))}`);
+    expect(svc.data().systemPrompt).toBe(`cwd:${workDir}`);
+    expect(svc.data().agentsMdPaths).toEqual([normalize(join(workDir, 'AGENTS.md'))]);
   });
 
   it('does not scan directories, call getModelSkillListing, or call enabledSystemPrompts when applying a profile', async () => {
@@ -238,7 +218,6 @@ describe('AgentLoopService.applyProfile', () => {
 
       const prompt = svc.data().systemPrompt;
       expect(prompt).toContain(`cwd:${mappedDir}`);
-      expect(prompt).toContain('ls:none');
       expect(prompt).not.toContain('local-only.txt');
     } finally {
       await rm(mappedDir, { recursive: true, force: true });
@@ -358,7 +337,7 @@ describe('AgentLoopService.applyProfile', () => {
 
     await svc.applyProfile(contextShapeProfile);
 
-    expect(svc.data().systemPrompt).toContain('plugins:none');
+    expect(svc.data().systemPrompt).toBe(`cwd:${workDir}`);
     const events = ctx.newEvents() as readonly { event: string; args?: { code?: string } }[];
     expect(
       events.filter((entry) => entry.args?.code === 'plugin-sections-oversized'),

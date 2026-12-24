@@ -41,7 +41,7 @@ describe('agents_md_context reminder', () => {
   it('injects full AGENTS.md wrapped in project-information prose on first step and stays quiet while unchanged', async () => {
     const filePath = join(workDir, 'AGENTS.md');
     await writeFile(filePath, 'v1 project rules', 'utf-8');
-    ctx = await openTestAgent({ model: model(), cwd: workDir }, hostEnvironmentServices(homeDir));
+    ctx = await openTestAgent({ enableSpContextReminders: true }, { model: model(), cwd: workDir }, hostEnvironmentServices(homeDir));
     const loop = await bindMain();
 
     await runReminderTurn(ctx, model(), 'first');
@@ -61,7 +61,7 @@ describe('agents_md_context reminder', () => {
   });
 
   it('emits nothing on first step when no AGENTS.md exists', async () => {
-    ctx = await openTestAgent({ model: model(), cwd: workDir }, hostEnvironmentServices(homeDir));
+    ctx = await openTestAgent({ enableSpContextReminders: true }, { model: model(), cwd: workDir }, hostEnvironmentServices(homeDir));
     await bindMain();
 
     await runReminderTurn(ctx, model());
@@ -72,7 +72,7 @@ describe('agents_md_context reminder', () => {
   it('injects updated full AGENTS.md content when the file changes and never emits agents_md_change', async () => {
     const filePath = join(workDir, 'AGENTS.md');
     await writeFile(filePath, 'version one', 'utf-8');
-    ctx = await openTestAgent({ model: model(), cwd: workDir }, hostEnvironmentServices(homeDir));
+    ctx = await openTestAgent({ enableSpContextReminders: true }, { model: model(), cwd: workDir }, hostEnvironmentServices(homeDir));
     await bindMain();
 
     await runReminderTurn(ctx, model());
@@ -94,7 +94,7 @@ describe('agents_md_context reminder', () => {
 
   it('re-injects full AGENTS.md after compaction drops the previous copy', async () => {
     await writeFile(join(workDir, 'AGENTS.md'), 'durable rules', 'utf-8');
-    ctx = await openTestAgent({ model: model(), cwd: workDir }, hostEnvironmentServices(homeDir));
+    ctx = await openTestAgent({ enableSpContextReminders: true }, { model: model(), cwd: workDir }, hostEnvironmentServices(homeDir));
     await bindMain();
 
     await runReminderTurn(ctx, model());
@@ -115,7 +115,7 @@ describe('agents_md_context reminder', () => {
   it('converges after undo and keeps at most one live copy state on subsequent turns', async () => {
     const filePath = join(workDir, 'AGENTS.md');
     await writeFile(filePath, 'rules v1', 'utf-8');
-    ctx = await openTestAgent({ model: model(), cwd: workDir }, hostEnvironmentServices(homeDir));
+    ctx = await openTestAgent({ enableSpContextReminders: true }, { model: model(), cwd: workDir }, hostEnvironmentServices(homeDir));
     await bindMain();
 
     await runReminderTurn(ctx, model(), 'turn 1');
@@ -138,7 +138,7 @@ describe('agents_md_context reminder', () => {
   it('folds persisted hash on cold restore without repeating unchanged AGENTS.md, and re-injects when changed offline', async () => {
     const filePath = join(workDir, 'AGENTS.md');
     await writeFile(filePath, 'cold v1', 'utf-8');
-    ctx = await openTestAgent(
+    ctx = await openTestAgent({ enableSpContextReminders: true }, 
       { model: model(), cwd: workDir },
       hostEnvironmentServices(homeDir),
     );
@@ -148,7 +148,7 @@ describe('agents_md_context reminder', () => {
     const firstRecords = await ctx.persistedWireRecords();
     await ctx.dispose();
 
-    ctx = createTestAgent(
+    ctx = createTestAgent({ enableSpContextReminders: true }, 
       { model: model(), cwd: workDir, persistence: new InMemoryWireRecordPersistence(firstRecords) },
       hostEnvironmentServices(homeDir),
     );
@@ -160,7 +160,7 @@ describe('agents_md_context reminder', () => {
     await ctx.dispose();
 
     await writeFile(filePath, 'cold v2 while closed', 'utf-8');
-    ctx = createTestAgent(
+    ctx = createTestAgent({ enableSpContextReminders: true }, 
       { model: model(), cwd: workDir, persistence: new InMemoryWireRecordPersistence(secondRecords) },
       hostEnvironmentServices(homeDir),
     );
@@ -174,7 +174,7 @@ describe('agents_md_context reminder', () => {
 
   it('does not inject AGENTS.md context reminder for subagents', async () => {
     await writeFile(join(workDir, 'AGENTS.md'), 'subagent should not get full context reminder', 'utf-8');
-    ctx = await openTestAgent({ model: model(), cwd: workDir }, hostEnvironmentServices(homeDir));
+    ctx = await openTestAgent({ enableSpContextReminders: true }, { model: model(), cwd: workDir }, hostEnvironmentServices(homeDir));
     await bindMain();
 
     const childLoop = await runSubagentReminderTurn(ctx, model());

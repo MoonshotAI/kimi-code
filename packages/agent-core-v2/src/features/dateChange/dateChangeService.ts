@@ -18,7 +18,6 @@ const DATE_CHANGE_INJECTION_VARIANT = 'date_change';
 interface DateBaseline {
   readonly localDate: string;
   readonly timeZone: string;
-  readonly renderGeneration: number;
 }
 
 interface DateChangeFoldState {
@@ -65,7 +64,6 @@ function baselineFromDisclosure(disclosure: unknown): DateBaseline | undefined {
   return {
     localDate: candidate.localDate,
     timeZone: candidate.timeZone,
-    renderGeneration: typeof candidate.renderGeneration === 'number' ? candidate.renderGeneration : 0,
   };
 }
 
@@ -77,9 +75,6 @@ const dateChangeFold: ReminderFold<DateChangeFoldState> = {
     if (origin?.kind !== 'injection' || origin.variant !== DATE_CHANGE_INJECTION_VARIANT) return state;
     const candidate = baselineFromDisclosure(origin.disclosure);
     if (candidate === undefined) return state;
-    if (state.last !== undefined && candidate.renderGeneration < state.last.renderGeneration) {
-      return state;
-    }
     return { last: candidate };
   },
 };
@@ -115,12 +110,11 @@ export class AgentDateChangeService extends Disposable implements IAgentDateChan
 
   private compute(state: DateChangeFoldState) {
     if (!this.belongsToCurrentCwd()) return undefined;
-    const renderGeneration = this.loop.data().renderGeneration ?? 0;
     const current = currentDateDisclosure(this.clock);
     const baseline = state.last;
     const disclosure: DateInjectionDisclosure = {
       kind: 'date',
-      renderGeneration,
+      renderGeneration: 0,
       localDate: current.localDate,
       timeZone: current.timeZone,
     };

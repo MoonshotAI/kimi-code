@@ -1449,7 +1449,7 @@ describe('AgentToolPolicyService executor enforcement', () => {
     registerAgentProfile({
       name: 'gate-skill-active',
       tools: ['Read', 'Skill'],
-      systemPrompt: (context) => `skill-active:${String(context.skillActive)}`,
+      systemPrompt: () => 'gate-skill-active prompt',
     });
     ctx = await openTestAgent(
       hostEnvironmentServices(homeDir),
@@ -1463,7 +1463,7 @@ describe('AgentToolPolicyService executor enforcement', () => {
     await ctx.get(IAgentLoopService).bindProfile({ profile: 'gate-skill-active', model: MOCK_MODEL });
 
     expect(ctx.get(IAgentToolPolicyService).isToolActive('Skill')).toBe(false);
-    expect(profileService.data().systemPrompt).toBe('skill-active:undefined');
+    expect(profileService.data().systemPrompt).toBe('gate-skill-active prompt');
   });
 
   it('does not reject select_tools, the policy-gated disclosure loading entry', async () => {

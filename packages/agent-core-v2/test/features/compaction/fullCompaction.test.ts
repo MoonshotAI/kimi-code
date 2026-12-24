@@ -8,21 +8,6 @@ vi.mock('#/agent/profile/context', async (importOriginal) => {
   };
 });
 
-function isAgentsMdContextReminder(message: { role?: string; text?: string; content?: unknown }): boolean {
-  if (message.role !== 'user') return false;
-  const text = typeof message.text === 'string' ? message.text : '';
-  return text.startsWith('<system-reminder>') && text.includes('# Project information');
-}
-
-function stripAgentsMdContextReminders<T extends { role?: string; text?: string; content?: unknown }>(items: readonly T[]): T[] {
-  return items.filter((item) => !isAgentsMdContextReminder(item));
-}
-
-function userPromptTexts(messages: readonly { role: string; text?: string }[]): string[] {
-  return messages
-    .filter((m) => m.role === 'user' && !isAgentsMdContextReminder(m))
-    .map((m) => m.text ?? '');
-}
 
 import { appendContext } from '../../agent/contextMemory/stubs';
 import { hostPathClass } from '../../mcpCore/stubs';
@@ -144,10 +129,9 @@ const SNAPSHOT_VISIBLE_TOOLS = [
   'ExitPlanMode',
 ] as const;
 const LARGE_MCP_TOOL = 'mcp__srv__large';
-const EXACT_COMPACTION_PROMPT = 'exact-compaction-prompt';
 const EXACT_COMPACTION_PROFILE: ResolvedAgentProfile = normalizeAgentProfile({
   name: 'exact-compaction-refresh',
-  systemPrompt: () => EXACT_COMPACTION_PROMPT,
+  systemPrompt: (context) => `cwd:${context.cwd ?? ''}`,
   tools: ['Read', 'Write', 'Skill'],
 });
 
@@ -795,7 +779,7 @@ describe('FullCompaction', () => {
       profile.update({ activeToolNames: ['Read'] });
 
       const before = profile.data().systemPrompt;
-      expect(before).toBe(EXACT_COMPACTION_PROMPT);
+      expect(before).toBe(exactCompactionPrompt(workDir));
 
       writeFileSync(join(workDir, 'AGENTS.md'), 'new project instructions', 'utf-8');
       ctx.appendExchange(1, 'old user one', 'old assistant one', 20);
@@ -4410,6 +4394,11 @@ function countEvents(events: ReturnType<TestAgentContext['newEvents']>, type: st
     return (event as { readonly event?: unknown }).event === type;
   }).length;
 }
+
+function exactCompactionPrompt(workDir: string): string {
+  return `cwd:${nativeResolve(workDir)}`;
+}
+
 
 function oauthTestAgentOptions(
   getAccessToken: (options?: { readonly force?: boolean }) => Promise<string>,

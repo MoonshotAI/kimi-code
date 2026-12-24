@@ -34,14 +34,15 @@ describe('builtin agent profiles', () => {
   });
 
   it('uses read-only prompts for explore and plan without dynamic runtime sections', () => {
-    const coderPrompt = profile('coder').renderSystemPrompt({ agentsMd: 'SENTINEL_AGENTS_BODY' }).text;
+    const context = { cwd: '/work', agentsMd: 'SENTINEL_AGENTS_BODY' };
+    const coderPrompt = profile('coder').renderSystemPrompt(context).text;
     expect(coderPrompt).toContain('# Coding');
     expect(coderPrompt).toContain('Before you call a change done');
     expect(coderPrompt).not.toContain('# Project information');
     expect(coderPrompt).not.toContain('SENTINEL_AGENTS_BODY');
 
     for (const name of ['explore', 'plan']) {
-      const prompt = profile(name).renderSystemPrompt({ agentsMd: 'SENTINEL_AGENTS_BODY' }).text;
+      const prompt = profile(name).renderSystemPrompt(context).text;
       expect(prompt).not.toContain('# Coding');
       expect(prompt).not.toContain('Before you call a change done');
       expect(prompt).toContain('distinguish confirmed findings from hypotheses');

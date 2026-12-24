@@ -56,7 +56,7 @@ describe('organization_instructions reminder', () => {
   });
 
   async function openAgent(): Promise<IAgentLoopService> {
-    ctx = await openTestAgent(
+    ctx = await openTestAgent({ enableSpContextReminders: true }, 
       { model: model(), cwd: workDir },
       hostEnvironmentServices(homeDir),
       snapshotOverride(org),
@@ -142,7 +142,7 @@ describe('organization_instructions reminder', () => {
     const firstRecords = await ctx!.persistedWireRecords();
     await ctx!.dispose();
 
-    ctx = createTestAgent(
+    ctx = createTestAgent({ enableSpContextReminders: true }, 
       { model: model(), cwd: workDir, persistence: new InMemoryWireRecordPersistence(firstRecords) },
       hostEnvironmentServices(homeDir),
       snapshotOverride(org),
@@ -155,7 +155,7 @@ describe('organization_instructions reminder', () => {
     await ctx.dispose();
 
     org.value = 'ORGANIZATION v3';
-    ctx = createTestAgent(
+    ctx = createTestAgent({ enableSpContextReminders: true }, 
       { model: model(), cwd: workDir, persistence: new InMemoryWireRecordPersistence(secondRecords) },
       hostEnvironmentServices(homeDir),
       snapshotOverride(org),

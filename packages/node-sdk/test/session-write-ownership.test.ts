@@ -3,18 +3,16 @@ import { join } from 'node:path';
 
 import {
   getLiveSessionById,
-  IAgentLifecycleService,
   IAppendLogStore,
   IFileSystemStorageService,
   ISessionContext,
   ISessionLockService,
   ISessionManager,
   ISessionPermissionModeCoordinator,
-  MAIN_AGENT_ID,
 } from '@moonshot-ai/agent-core-v2';
 import { resetUnexpectedErrorHandler, setUnexpectedErrorHandler } from '@moonshot-ai/agent-core-v2/_base/errors/unexpectedError';
 import { AGENT_WIRE_RECORD_KEY } from '@moonshot-ai/agent-core-v2/wire/record';
-import { createGitRepository, createTestHome, slashPathOf } from '@moonshot-ai/testkit/fixtures';
+import { createGitRepository, createTestHome } from '@moonshot-ai/testkit/fixtures';
 import { createFakeModel, say } from '@moonshot-ai/testkit/model';
 import { expect, it, onTestFinished, vi } from 'vitest';
 

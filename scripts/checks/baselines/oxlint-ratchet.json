@@ -104,7 +104,6 @@
     "packages/agent-core-v2/test/agent/contextMemory/context.test.ts": 1,
     "packages/agent-core-v2/test/agent/contextProjector/projector-tool-exchanges.test.ts": 2,
     "packages/agent-core-v2/test/agent/environmentBinding/environmentBindingService.test.ts": 5,
-    "packages/agent-core-v2/test/agent/profile/apply-profile.test.ts": 2,
     "packages/agent-core-v2/test/agent/profile/binding.test.ts": 8,
     "packages/agent-core-v2/test/agent/profile/profileOps.test.ts": 2,
     "packages/agent-core-v2/test/agent/undo/undo.test.ts": 2,

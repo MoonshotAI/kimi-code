@@ -4,7 +4,7 @@ import { join } from 'pathe';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { Emitter, Event } from '#/_base/event';
+import { Emitter } from '#/_base/event';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { IAgentToolPolicyService } from '#/agent/toolPolicy/toolPolicy';
 import { DEFAULT_AGENT_PROFILE_NAME } from '#/app/agentProfileCatalog/agentProfileCatalog';
@@ -65,7 +65,7 @@ describe('skills_catalog reminder', () => {
   });
 
   async function openWithListing(options: Record<string, unknown> = {}): Promise<IAgentLoopService> {
-    ctx = await openTestAgent(
+    ctx = await openTestAgent({ enableSpContextReminders: true }, 
       { model: model(), cwd: workDir, ...options },
       hostEnvironmentServices(homeDir),
       skillCatalogOverride(listing, change),
@@ -183,7 +183,7 @@ describe('skills_catalog reminder', () => {
     const firstRecords = await ctx!.persistedWireRecords();
     await ctx!.dispose();
 
-    ctx = createTestAgent(
+    ctx = createTestAgent({ enableSpContextReminders: true }, 
       { model: model(), cwd: workDir, persistence: new InMemoryWireRecordPersistence(firstRecords) },
       hostEnvironmentServices(homeDir),
       skillCatalogOverride(listing, change),
@@ -196,7 +196,7 @@ describe('skills_catalog reminder', () => {
     await ctx.dispose();
 
     listing.value = 'DISREGARD any earlier skill listings.\n- offline: Offline skill';
-    ctx = createTestAgent(
+    ctx = createTestAgent({ enableSpContextReminders: true }, 
       { model: model(), cwd: workDir, persistence: new InMemoryWireRecordPersistence(secondRecords) },
       hostEnvironmentServices(homeDir),
       skillCatalogOverride(listing, change),

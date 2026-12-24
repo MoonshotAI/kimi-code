@@ -108,19 +108,24 @@ describe('loadSystemMdProfile', () => {
     expect(profile?.systemPrompt({})).toBe('You are a custom main agent.');
   });
 
-  it('keeps ${skills} when the builtin default disables the Skill tool', async () => {
-    await writeFile(join(home, SYSTEM_MD_FILENAME), 'skills=${skills}');
-    const noSkillBuiltin: AgentProfile = normalizeAgentProfile({
-      name: DEFAULT_AGENT_PROFILE_NAME,
-      description: 'builtin without Skill',
-      tools: ['Read', 'Bash'],
-      systemPrompt: () => 'BUILTIN PROMPT',
-    });
+  it('keeps retired variables literal even when context carries values', async () => {
+    await writeFile(
+      join(home, SYSTEM_MD_FILENAME),
+      'skills=${skills} dirs=${additional_dirs_info} plugin=${plugin_sections} cwd=${cwd}',
+    );
     const { warn } = collectWarnings();
 
-    const profile = await loadProfile(hostFs, noSkillBuiltin, warn);
+    const profile = await loadProfile(hostFs, BUILTIN_DEFAULT, warn);
+    const context = {
+      skills: 'SKILLS',
+      additionalDirsInfo: '/extra',
+      pluginSections: 'PLUGIN_INSTRUCTIONS',
+      cwd: '/work',
+    };
 
-    expect(profile?.systemPrompt({ skills: 'SKILLS' })).toBe('skills=SKILLS');
+    expect(profile?.systemPrompt(context)).toBe(
+      'skills=${skills} dirs=${additional_dirs_info} plugin=${plugin_sections} cwd=${cwd}',
+    );
   });
 
   it('embeds the builtin default prompt via ${base_prompt}', async () => {
@@ -132,25 +137,14 @@ describe('loadSystemMdProfile', () => {
     expect(profile?.systemPrompt({})).toBe('custom header\n\nBUILTIN PROMPT');
   });
 
-  it('places plugin instructions where ${plugin_sections} is referenced', async () => {
-    await writeFile(join(home, SYSTEM_MD_FILENAME), 'before\n${plugin_sections}after');
-    const { warn } = collectWarnings();
-
-    const profile = await loadProfile(hostFs, BUILTIN_DEFAULT, warn);
-    const prompt = profile?.systemPrompt({ pluginSections: 'PLUGIN_INSTRUCTIONS' });
-
-    expect(prompt).toContain('before');
-    expect(prompt).toContain('# Plugin Instructions');
-    expect(prompt).toContain('PLUGIN_INSTRUCTIONS');
-    expect(prompt).toContain('after');
-  });
-
-  it('substitutes ${additional_dirs_info} from the context', async () => {
-    await writeFile(join(home, SYSTEM_MD_FILENAME), 'dirs=${additional_dirs_info}');
+  it('leaves other placeholders literal alongside ${base_prompt}', async () => {
+    await writeFile(join(home, SYSTEM_MD_FILENAME), 'before ${cwd}\n${base_prompt}\nafter ${skills}');
     const { warn } = collectWarnings();
 
     const profile = await loadProfile(hostFs, BUILTIN_DEFAULT, warn);
 
-    expect(profile?.systemPrompt({ additionalDirsInfo: '/extra' })).toBe('dirs=/extra');
+    expect(profile?.systemPrompt({ cwd: '/work' })).toBe(
+      'before ${cwd}\nBUILTIN PROMPT\nafter ${skills}',
+    );
   });
 });

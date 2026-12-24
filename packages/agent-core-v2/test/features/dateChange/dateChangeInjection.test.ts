@@ -158,7 +158,7 @@ describe('AgentDateChangeService', () => {
       variant: 'date_change',
       disclosure: {
         kind: 'date',
-        renderGeneration: 2,
+        renderGeneration: 0,
         localDate: '2026-07-29',
         timeZone: TEST_TIME_ZONE,
       },
@@ -188,7 +188,7 @@ describe('AgentDateChangeService', () => {
     expect(reminders[2]?.origin).toMatchObject({
       disclosure: {
         kind: 'date',
-        renderGeneration: 2,
+        renderGeneration: 0,
         localDate: '2026-07-31',
       },
     });
@@ -285,7 +285,7 @@ describe('AgentDateChangeService', () => {
     }
   });
 
-  it('keeps the newer render-generation disclosure when an older metadata reminder appears later', async () => {
+  it('folds the latest visible date reminder regardless of legacy renderGeneration metadata', async () => {
     updateSystemPrompt(
       profile,
       'You are a deterministic test agent.',
@@ -295,16 +295,30 @@ describe('AgentDateChangeService', () => {
     await stepBoundary(loop);
     expect(dateReminders(context)).toHaveLength(1);
 
-    appendContext(context,{
+    appendContext(context, {
       role: 'user',
-      content: [{ type: 'text', text: 'older metadata reminder' }],
+      content: [{ type: 'text', text: 'high generation older reminder' }],
+      origin: {
+        kind: 'injection',
+        variant: 'date_change',
+        disclosure: {
+          kind: 'date',
+          renderGeneration: 100,
+          localDate: '2026-07-28',
+          timeZone: TEST_TIME_ZONE,
+        },
+      },
+    });
+    appendContext(context, {
+      role: 'user',
+      content: [{ type: 'text', text: 'low generation newer reminder' }],
       origin: {
         kind: 'injection',
         variant: 'date_change',
         disclosure: {
           kind: 'date',
           renderGeneration: 1,
-          localDate: '2026-07-30',
+          localDate: '2026-07-29',
           timeZone: TEST_TIME_ZONE,
         },
       },
@@ -312,7 +326,7 @@ describe('AgentDateChangeService', () => {
 
     await stepBoundary(loop);
 
-    expect(dateReminders(context)).toHaveLength(2);
+    expect(dateReminders(context)).toHaveLength(3);
   });
 
   it('keeps the structured reminder metadata exactly once across undo and the next step', async () => {
@@ -410,7 +424,7 @@ describe('AgentDateChangeService', () => {
       variant: 'date_change',
       disclosure: {
         kind: 'date',
-        renderGeneration: 2,
+        renderGeneration: 0,
         localDate: '2026-07-29',
         timeZone: TEST_TIME_ZONE,
       },

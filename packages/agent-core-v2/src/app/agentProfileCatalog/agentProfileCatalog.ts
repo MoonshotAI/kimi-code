@@ -11,20 +11,9 @@ export interface AgentProfilePromptPrefixContext {
 
 export interface AgentProfileContext {
   readonly cwd?: string;
-  readonly cwdListing?: string;
-  readonly agentsMd?: string;
-  readonly additionalDirsInfo?: string;
-  readonly osKind?: string;
-  readonly shellName?: string;
-  readonly shellPath?: string;
-  readonly skills?: string;
-  readonly skillActive?: boolean;
-  readonly pluginSections?: string;
-  readonly organizationInstructions?: string;
   readonly productName?: string;
   readonly replyRendering?: string;
   readonly builtinInstructions?: string;
-  readonly [key: string]: unknown;
 }
 
 export interface EnvironmentDisclosureSnapshot {
