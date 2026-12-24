@@ -67,6 +67,7 @@ export default {
     broken: 'Can’t check its files',
     setupFailed: 'Setup failed',
     filesLeft: '{n} file left | {n} files left',
+    someFilesLeft: 'Files left',
     notMerged: 'Not merged',
   },
   thread: {

@@ -45,8 +45,8 @@ vi.mock('../src/composer/Composer.vue', async () => {
 import type { AppProjectThread } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
 import { useProjectPane } from '@moonshot-ai/app-client/composables';
-import { approvalsStore, projectsStore, sessionsStore } from '@moonshot-ai/app-client/stores';
-import { atlasProjectFixture, createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
+import { approvalsStore, projectsStore, projectWorktreesStore, sessionsStore } from '@moonshot-ai/app-client/stores';
+import { atlasProjectFixture, createFakeKimiWebApi, projectWorktreeFixture } from '@moonshot-ai/app-client/testing';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import ProjectChatNotices from '../src/projects/ProjectChatNotices.vue';
 import ProjectThreadsPane from '../src/projects/ProjectThreadsPane.vue';
@@ -247,6 +247,20 @@ describe('threads pane', () => {
     byLabel(host, 'Back to threads').click();
     await nextTick();
     expect(host.querySelector<HTMLInputElement>('.thread-find input')!.value).toBe('checkout');
+  });
+
+  it('counts the files left in the worktree of a finished thread', async () => {
+    const { host } = mount(ProjectThreadsPane, { sessionId, projectId: fixture.detail.id });
+    const store = projectWorktreesStore();
+    const inspect = vi.spyOn(store, 'inspect').mockImplementation(async (_id, ids) => ids.map((worktreeId) => ({
+      worktreeId, checked: true, uncommittedFiles: ['a.md', 'b.md'], unmergedCommits: 0, mergeInProgress: false, submoduleWork: false, inUse: false,
+    })));
+    const thread = fixture.threads.find((item) => item.workspace?.kind === 'worktree')!;
+    const worktreeId = thread.workspace?.kind === 'worktree' ? thread.workspace.worktreeId : '';
+    projectsStore().setSessionThreads(sessionId, [{ ...thread, status: 'idle' }]);
+    store.inventoryById = { [fixture.detail.id]: { ...fixture.worktrees, items: [projectWorktreeFixture({ id: worktreeId, state: 'kept', keptReason: 'uncommitted' })] } };
+    await vi.waitFor(() => expect(words(host.querySelector(`[data-thread-row="${thread.id}"]`))).toContain('2 files left'));
+    expect(inspect).toHaveBeenCalledExactlyOnceWith(fixture.detail.id, [worktreeId]);
   });
 
   it('starts an empty thread and puts the cursor in its composer', async () => {
