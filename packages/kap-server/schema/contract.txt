@@ -5259,6 +5259,12 @@ POST /api/v1/worktrees:remove response 200<code=40937>.details: object nullable 
 POST /api/v1/worktrees:remove response 200<code=40937>.msg: string
 POST /api/v1/worktrees:remove response 200<code=40937>.request_id: string
 POST /api/v1/worktrees:remove response 200<code=40937>: object closed
+POST /api/v1/worktrees:remove response 200<code=40950>.code: enum 40950
+POST /api/v1/worktrees:remove response 200<code=40950>.data: enum null nullable
+POST /api/v1/worktrees:remove response 200<code=40950>.details: any optional
+POST /api/v1/worktrees:remove response 200<code=40950>.msg: string
+POST /api/v1/worktrees:remove response 200<code=40950>.request_id: string
+POST /api/v1/worktrees:remove response 200<code=40950>: object closed
 POST /api/v1/worktrees:remove: operation
 PUT /api/v1/fs:content param query:path: string minLength=1
 PUT /api/v1/fs:content param query:revision: anyOf

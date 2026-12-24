@@ -1649,6 +1649,38 @@
         ],
         "type": "object"
       },
+      "ErrorProjectWorktreeOwned": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "enum": [
+              40950
+            ],
+            "type": "number"
+          },
+          "data": {
+            "enum": [
+              null
+            ],
+            "nullable": true,
+            "type": "string"
+          },
+          "details": {},
+          "msg": {
+            "type": "string"
+          },
+          "request_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "msg",
+          "data",
+          "request_id"
+        ],
+        "type": "object"
+      },
       "ErrorPromptIdConflict": {
         "additionalProperties": false,
         "properties": {
@@ -31781,7 +31813,7 @@
     },
     "/api/v1/worktrees": {
       "get": {
-        "description": "List the linked git worktrees of every registered workspace: the ones created for sessions (origin \"product\") and any other (origin \"external\"), each with the sessions working in it. size_bytes is computed in the background and omitted until known; refresh=sizes recomputes every size before answering",
+        "description": "List the linked git worktrees of every registered workspace: the ones created for sessions (origin \"product\") and any other (origin \"external\"), each with the sessions working in it. project names the project whose thread owns the worktree; deleted is true when that project is gone. size_bytes is computed in the background and omitted until known; refresh=sizes recomputes every size before answering",
         "parameters": [
           {
             "in": "query",
@@ -31946,7 +31978,7 @@
     },
     "/api/v1/worktrees:inspect": {
       "post": {
-        "description": "Report what removing each worktree would lose: uncommitted files and commits that are on no remote, plus the sessions working in it. Paths that are not known worktrees fold into errors",
+        "description": "Report what removing each worktree would lose: uncommitted files and commits that are on no remote, plus the sessions working in it. Paths that are not known worktrees, and worktrees that belong to an existing project, fold into errors",
         "requestBody": {
           "content": {
             "application/json": {
@@ -32169,7 +32201,7 @@
     },
     "/api/v1/worktrees:remove": {
       "post": {
-        "description": "Remove a worktree directory and its git registration, even with uncommitted changes, and optionally its local branch. Refused while a session that uses it is running or still setting it up; sessions that used it then report worktree.missing",
+        "description": "Remove a worktree directory and its git registration, even with uncommitted changes, and optionally its local branch. Refused while a session that uses it is running or still setting it up; sessions that used it then report worktree.missing. A worktree that belongs to an existing project is refused; that project removes it",
         "requestBody": {
           "content": {
             "application/json": {
@@ -32305,6 +32337,9 @@
                         "request_id"
                       ],
                       "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorProjectWorktreeOwned"
                     }
                   ]
                 }
