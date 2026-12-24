@@ -786,10 +786,10 @@ describe('ExtensionsView skills tab', () => {
       vi.useRealTimers();
     }
     await settle();
-    expect(document.querySelector('.ui-tip__bubble')?.textContent).toBe('插件 Acme Tools 里有同名技能，当前生效的是插件版本');
+    expect(document.querySelector('.ui-tip__bubble')?.textContent).toBe('当前生效的是插件版本');
   });
 
-  it('marks a global skill as inactive in the current project and keeps the detail status consistent', async () => {
+  it('marks a global skill as overridden by the current project and keeps the detail status consistent', async () => {
     workspacesStore().storedActiveWorkspaceId = 'p-1';
     apiMock.listSkillEntries.mockImplementation(async (query?: AppSkillEntriesQuery) => {
       if (!query?.sources?.includes('custom')) return [];
@@ -806,7 +806,7 @@ describe('ExtensionsView skills tab', () => {
 
     const row = rowByTitle('deploy');
     const badge = row.querySelector<HTMLElement>('.ext-status-badge--muted')!;
-    expect(badge.textContent?.trim()).toBe('当前项目未生效');
+    expect(badge.textContent?.trim()).toBe('已被覆盖');
     expect(row.querySelector('[role="switch"]')).toBeNull();
 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
@@ -818,12 +818,11 @@ describe('ExtensionsView skills tab', () => {
       vi.useRealTimers();
     }
     await settle();
-    expect(document.querySelector('.ui-tip__bubble')?.textContent)
-      .toBe('当前项目使用项目里的同名技能，全局这份在此项目不生效；停用或删除项目里的同名技能后恢复');
+    expect(document.querySelector('.ui-tip__bubble')?.textContent).toBe('当前生效的是项目版本');
 
     row.querySelector<HTMLButtonElement>('.ext-item__main')!.click();
     await settle();
-    expect(document.querySelector('.skill-details .ext-status-badge--muted')?.textContent?.trim()).toBe('当前项目未生效');
+    expect(document.querySelector('.skill-details .ext-status-badge--muted')?.textContent?.trim()).toBe('已被覆盖');
     expect(document.querySelector('.skill-details [role="switch"]')).toBeNull();
   });
 

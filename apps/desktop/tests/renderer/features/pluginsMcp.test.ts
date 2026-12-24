@@ -467,7 +467,7 @@ describe('ExtensionsView MCP tab', () => {
     await openMcpTab();
 
     const pg = rowByTitle('pg');
-    expect(pg.querySelector('.ext-status-badge--muted')?.textContent).toContain('当前项目未生效');
+    expect(pg.querySelector('.ext-status-badge--muted')?.textContent).toContain('已被覆盖');
     expect(pg.querySelector('[role="switch"]')).toBeNull();
   });
 
@@ -494,7 +494,7 @@ describe('ExtensionsView MCP tab', () => {
     await settle();
 
     const pg = rowByTitle('pg');
-    expect(pg.querySelector('.ext-status-badge--muted')?.textContent).toContain('同时覆盖全局同名配置');
+    expect(pg.querySelector('.ext-status-badge--muted')?.textContent).toContain('已被覆盖');
     expect(pg.textContent).not.toContain('当前项目未生效');
     expect(pg.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true');
   });

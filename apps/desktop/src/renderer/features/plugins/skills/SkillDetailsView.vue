@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { inject, ref, toRef } from 'vue';
+import { computed, inject, ref, toRef } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppSkillEntry, AppSkillFileContent, AppSkillFileEntry } from '../../../core/api';
 import { useSkillDetails, useWorkspaceViews } from '../../../client/composables';
@@ -40,6 +40,14 @@ function onMenuSelect(key: string): void {
 }
 
 const { t } = useI18n();
+const overriddenTooltip = computed(() => {
+  const override = props.skill.overriddenBy;
+  if (override === undefined) return undefined;
+  if (override.source === 'plugin') return t('plugins.skills.overriddenByPlugin');
+  if (override.source === 'builtin') return t('plugins.skills.overriddenByBuiltin');
+  if (override.scope === 'project') return t('plugins.skills.overriddenByProject');
+  return t('plugins.skills.overriddenByGlobal');
+});
 const revealInFolder = inject(RevealInFolderKey, undefined);
 const { workspacesView } = useWorkspaceViews();
 const treeComp = ref<{ rootEl: HTMLElement | null } | null>(null);
@@ -98,7 +106,7 @@ const {
             :text="t('plugins.skills.shadowedByProject')"
             :tooltip="t('plugins.skills.shadowedByProjectTooltip')"
           />
-          <StatusBadge v-else-if="skill.overriddenBy" tone="muted" :text="t('plugins.skills.overridden')" />
+          <StatusBadge v-else-if="skill.overriddenBy" tone="muted" :text="t('plugins.skills.overridden')" :tooltip="overriddenTooltip" />
         </div>
         <p v-if="skill.description" class="skill-details__description">{{ skill.description }}</p>
         <p v-if="skill.source === 'plugin'" class="skill-details__note">

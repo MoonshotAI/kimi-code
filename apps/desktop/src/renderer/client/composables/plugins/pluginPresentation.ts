@@ -79,11 +79,9 @@ export function formatPluginOverwriteMeta(side: PluginOverwriteSide, t: Translat
       case 'custom':
         return t('settings.plugins.custom');
       case 'github':
-        return t('plugins.addPluginSourceGithub');
       case 'http_url':
-        return t('plugins.addPluginSourceZip');
       case 'local_path':
-        return t('plugins.addPluginSourceLocal');
+        return t('settings.plugins.custom');
     }
   })();
   if (side.version === undefined || side.version === '') return source;

@@ -1604,7 +1604,7 @@ describe('ExtensionsView', () => {
     submit();
     await settle();
     expect(customDialog()).toBeNull();
-    expect(confirm()?.textContent).toContain('v2.0.0 | ZIP URL');
+    expect(confirm()?.textContent).toContain('v2.0.0 | Custom');
     expect(confirm()?.textContent).toContain('v1.0.0 | From marketplace');
 
     [...confirm()!.querySelectorAll<HTMLButtonElement>('button')]

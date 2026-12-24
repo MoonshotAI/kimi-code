@@ -145,7 +145,8 @@ function openAuthorizationLink(entry: AppMcpEntry): void {
             <StatusBadge
               v-else-if="entry.coversGlobal"
               tone="muted"
-              :text="t('plugins.mcp.coversGlobal')"
+              :text="t('plugins.mcp.overridden')"
+              :tooltip="t('plugins.mcp.shadowedByProjectTooltip')"
             />
             <StatusBadge
               v-else-if="entry.overriddenBy"
