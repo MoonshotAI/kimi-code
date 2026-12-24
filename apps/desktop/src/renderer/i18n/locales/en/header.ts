@@ -45,4 +45,5 @@ export default {
   sessionInfoMoveUp: 'Move up',
   sessionInfoMoveDown: 'Move down',
   sessionInfoResetLayout: 'Reset to default',
+  sessionInfoDragHandle: 'Drag to reorder {name}',
 };

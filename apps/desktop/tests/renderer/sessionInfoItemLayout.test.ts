@@ -7,8 +7,10 @@ import {
   canMoveSessionInfoItem,
   defaultSessionInfoOrder,
   mergeSessionInfoOrder,
+  moveKeyToIndex,
   moveSessionInfoItem,
   normalizeSessionInfoLayout,
+  resolveDropIndex,
 } from '../../src/renderer/core/lib/sessionInfoLayout';
 import {
   loadSessionInfoLayout,
@@ -110,6 +112,7 @@ afterEach(() => {
   sessionsStore().setSessions([]);
   sessionsStore().setActiveSessionId(undefined);
   useContextInspector().setContextInspectorEnabled(false);
+  vi.restoreAllMocks();
   document.body.innerHTML = '';
   localStorage.clear();
   cleanLayout();
@@ -584,5 +587,346 @@ describe('session info layout menu and panel behavior', () => {
     }
     expect(sessionInfoPanelSource).toContain('.si-body > *:has(+ *)::after');
     expect(sessionInfoPanelSource).not.toContain(':has(+ .');
+  });
+});
+
+describe('session info drop target pure rules', () => {
+  const slots = [
+    { key: 'folders', top: 100, height: 34 },
+    { key: 'context', top: 136, height: 34 },
+    { key: 'card:a', top: 172, height: 34 },
+    { key: 'card:b', top: 208, height: 34 },
+    { key: 'opened-tabs', top: 244, height: 34 },
+    { key: 'available-tabs', top: 280, height: 34 },
+  ];
+  const bounds = { top: 100, bottom: 436 };
+
+  it('computes midpoint drop index over all rows including hidden ones and rejects out-of-bounds y', () => {
+    expect(resolveDropIndex(slots, 'available-tabs', 104, bounds)).toBe(0);
+    expect(resolveDropIndex(slots, 'available-tabs', 150, bounds)).toBe(1);
+    expect(resolveDropIndex(slots, 'available-tabs', 180, bounds)).toBe(2);
+    expect(resolveDropIndex(slots, 'folders', 400, bounds)).toBe(5);
+    expect(resolveDropIndex(slots, 'card:a', 180, bounds)).toBe(2);
+    expect(resolveDropIndex(slots, 'card:a', 110, bounds)).toBe(0);
+    expect(resolveDropIndex(slots, 'folders', 99, bounds)).toBeNull();
+    expect(resolveDropIndex(slots, 'folders', 437, bounds)).toBeNull();
+    expect(resolveDropIndex([], 'folders', 200, bounds)).toBeNull();
+  });
+
+  it('reorders full order keys including hidden keys and clamps target index without mutating input', () => {
+    const order = ['folders', 'context', 'card:a', 'card:b', 'opened-tabs', 'available-tabs'];
+    expect(moveKeyToIndex(order, 'available-tabs', 0)).toEqual([
+      'available-tabs', 'folders', 'context', 'card:a', 'card:b', 'opened-tabs',
+    ]);
+    expect(moveKeyToIndex(order, 'card:a', 4)).toEqual([
+      'folders', 'context', 'card:b', 'opened-tabs', 'card:a', 'available-tabs',
+    ]);
+    expect(moveKeyToIndex(order, 'folders', 99)).toEqual([
+      'context', 'card:a', 'card:b', 'opened-tabs', 'available-tabs', 'folders',
+    ]);
+    expect(moveKeyToIndex(order, 'missing', 0)).toEqual(order);
+    expect(order).toEqual(['folders', 'context', 'card:a', 'card:b', 'opened-tabs', 'available-tabs']);
+  });
+});
+
+describe('session info layout drag interactions', () => {
+  const ROW_H = 34;
+  const ROW_STEP = 36;
+  const cleanups: Array<() => void> = [];
+  const captured = new Map<number, HTMLElement>();
+  let setCaptureCalls: number[] = [];
+
+  afterEach(() => {
+    for (const fn of cleanups.splice(0)) fn();
+  });
+
+  function rectFor(top: number, height: number, left: number, width: number): DOMRect {
+    return {
+      x: left,
+      y: top,
+      left,
+      top,
+      right: left + width,
+      bottom: top + height,
+      width,
+      height,
+      toJSON() { return { left, top, width, height }; },
+    };
+  }
+
+  function installPointerEnv(options: { top?: number; height?: number; contentHeight?: number } = {}): { scrollTop: () => number } {
+    setCaptureCalls = [];
+    captured.clear();
+    const proto = HTMLElement.prototype as unknown as Record<string, unknown>;
+    const origSet = proto.setPointerCapture;
+    const origHas = proto.hasPointerCapture;
+    const origRelease = proto.releasePointerCapture;
+    Object.defineProperty(HTMLElement.prototype, 'setPointerCapture', {
+      configurable: true,
+      writable: true,
+      value(this: HTMLElement, id: number) { setCaptureCalls.push(id); captured.set(id, this); },
+    });
+    Object.defineProperty(HTMLElement.prototype, 'hasPointerCapture', {
+      configurable: true,
+      writable: true,
+      value(id: number) { return captured.get(id) !== undefined; },
+    });
+    Object.defineProperty(HTMLElement.prototype, 'releasePointerCapture', {
+      configurable: true,
+      writable: true,
+      value(id: number) { captured.delete(id); },
+    });
+    cleanups.push(() => {
+      const restore = (key: string, value: unknown) => {
+        if (value === undefined) Reflect.deleteProperty(HTMLElement.prototype, key);
+        else Object.defineProperty(HTMLElement.prototype, key, { configurable: true, writable: true, value });
+      };
+      restore('setPointerCapture', origSet);
+      restore('hasPointerCapture', origHas);
+      restore('releasePointerCapture', origRelease);
+    });
+
+    const listTop = options.top ?? 100;
+    const listHeight = options.height ?? 336;
+    let scroll = 0;
+    const baseGetRect = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains('sil-list')) return rectFor(listTop, listHeight, 800, 284);
+      if (this.classList.contains('sil-row') && this.parentElement) {
+        const rows = Array.from(this.parentElement.querySelectorAll('.sil-row'));
+        const index = rows.indexOf(this);
+        return rectFor(listTop - scroll + Math.max(0, index) * ROW_STEP, ROW_H, 804, 276);
+      }
+      return baseGetRect.call(this);
+    });
+
+    const listEl = document.querySelector<HTMLElement>('.sil-list');
+    if (listEl && options.contentHeight !== undefined) {
+      const contentHeight = options.contentHeight;
+      Object.defineProperty(listEl, 'scrollTop', {
+        configurable: true,
+        get: () => scroll,
+        set: (value: number) => { scroll = Math.max(0, Math.min(contentHeight - listHeight, value)); },
+      });
+      Object.defineProperty(listEl, 'scrollHeight', { configurable: true, get: () => contentHeight });
+      Object.defineProperty(listEl, 'clientHeight', { configurable: true, get: () => listHeight });
+    }
+    return { scrollTop: () => scroll };
+  }
+
+  function pointerEvent(type: string, x: number, y: number, pointerId = 1): MouseEvent {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0 });
+    Object.assign(event, { pointerId, isPrimary: true, pointerType: 'mouse' });
+    return event;
+  }
+
+  function downOnGrip(key: string): { x: number; y: number } {
+    const row = rowEl(key);
+    const grip = row.querySelector<HTMLButtonElement>('.sil-grip')!;
+    const r = row.getBoundingClientRect();
+    const point = { x: r.left + 10, y: r.top + ROW_H / 2 };
+    grip.dispatchEvent(pointerEvent('pointerdown', point.x, point.y));
+    return point;
+  }
+
+  function moveTo(x: number, y: number): void {
+    window.dispatchEvent(pointerEvent('pointermove', x, y));
+  }
+
+  function upAt(x: number, y: number): void {
+    window.dispatchEvent(pointerEvent('pointerup', x, y));
+  }
+
+  function menuRowKeys(): string[] {
+    return Array.from(menuEl()!.querySelectorAll('.sil-row')).map(n => n.getAttribute('data-session-info-key') ?? '');
+  }
+
+  it('requires moving past 4px and ignores plain grip clicks without touching storage or visibility', async () => {
+    const root = mountIntegratedPanel();
+    await vi.waitFor(() => expect(panelItemKeys(root)).toEqual(['folders', 'opened-tabs', 'available-tabs']));
+    await openFromContextMenu();
+    installPointerEnv();
+
+    const start = downOnGrip('folders');
+    moveTo(start.x, start.y + 3);
+    await nextTick();
+    expect(document.querySelector('[data-testid="session-info-drag-ghost"]')).toBeNull();
+    upAt(start.x, start.y + 3);
+    await nextTick();
+    expect(localStorage.getItem(STORAGE_KEYS.sessionInfoLayout)).toBeNull();
+    expect(panelItemKeys(root)).toEqual(['folders', 'opened-tabs', 'available-tabs']);
+
+    rowEl('folders').querySelector<HTMLButtonElement>('.sil-grip')!.click();
+    await nextTick();
+    expect(localStorage.getItem(STORAGE_KEYS.sessionInfoLayout)).toBeNull();
+    expect(rowSwitch('folders').getAttribute('aria-checked')).toBe('true');
+    expect(menuEl()).not.toBeNull();
+  });
+
+  it('commits drop once on release with hidden rows in order and reorders panel without rebuilding other cards', async () => {
+    await seedPluginCards();
+    const root = mountIntegratedPanel();
+    await vi.waitFor(() => expect(panelItemKeys(root)).toHaveLength(5));
+    await openFromContextMenu();
+    rowSwitch('card:sched-demo:tasks').click();
+    await nextTick();
+    const storageBeforeDrag = localStorage.getItem(STORAGE_KEYS.sessionInfoLayout);
+    const otherCardBefore = root.querySelector('[data-plugin-card="ship-check:checks"]')!;
+    installPointerEnv();
+
+    const start = downOnGrip('opened-tabs');
+    moveTo(start.x, start.y - 8);
+    await nextTick();
+    expect(setCaptureCalls).toContain(1);
+    expect(document.querySelector('[data-testid="session-info-drag-ghost"]')?.textContent).toContain('已打开标签页');
+    expect(rowEl('opened-tabs').classList.contains('is-drag-source')).toBe(true);
+
+    moveTo(start.x, 104);
+    await nextTick();
+    expect(document.querySelector('[data-testid="session-info-drop-indicator"]')).not.toBeNull();
+    expect(localStorage.getItem(STORAGE_KEYS.sessionInfoLayout)).toBe(storageBeforeDrag);
+    expect(panelItemKeys(root)).toEqual(['folders', 'card:ship-check:checks', 'opened-tabs', 'available-tabs']);
+
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem');
+    upAt(start.x, 104);
+    await nextTick();
+
+    const writes = setItemSpy.mock.calls.filter(([key]) => key === STORAGE_KEYS.sessionInfoLayout);
+    expect(writes).toHaveLength(1);
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEYS.sessionInfoLayout) ?? '{}') as { order: string[]; hidden: string[] };
+    expect(saved.order).toEqual([
+      'opened-tabs', 'folders', 'context', 'card:sched-demo:tasks', 'card:ship-check:checks', 'available-tabs',
+    ]);
+    expect(saved.hidden).toEqual(['card:sched-demo:tasks']);
+    expect(saved.hidden).not.toContain('context');
+    expect(panelItemKeys(root)).toEqual(['opened-tabs', 'folders', 'card:ship-check:checks', 'available-tabs']);
+    expect(menuRowKeys()).toEqual(saved.order);
+    expect(menuEl()).not.toBeNull();
+    expect(document.querySelector('[data-testid="session-info-drag-ghost"]')).toBeNull();
+    expect(document.querySelector('[data-testid="session-info-drop-indicator"]')).toBeNull();
+    expect(root.querySelector('[data-plugin-card="ship-check:checks"]')).toBe(otherCardBefore);
+  });
+
+  it('skips storage writes for in-place drops and cancels on Escape without closing popover', async () => {
+    const root = mountIntegratedPanel();
+    await vi.waitFor(() => expect(panelItemKeys(root)).toEqual(['folders', 'opened-tabs', 'available-tabs']));
+    await openFromContextMenu();
+    installPointerEnv();
+
+    const start = downOnGrip('folders');
+    moveTo(start.x, start.y - 6);
+    await nextTick();
+    expect(document.querySelector('[data-testid="session-info-drag-ghost"]')).not.toBeNull();
+    upAt(start.x, start.y - 6);
+    await nextTick();
+    expect(localStorage.getItem(STORAGE_KEYS.sessionInfoLayout)).toBeNull();
+    expect(menuRowKeys()).toEqual(['folders', 'context', 'opened-tabs', 'available-tabs']);
+
+    const second = downOnGrip('opened-tabs');
+    moveTo(second.x, 104);
+    await nextTick();
+    expect(document.querySelector('[data-testid="session-info-drag-ghost"]')).not.toBeNull();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await nextTick();
+    expect(document.querySelector('[data-testid="session-info-drag-ghost"]')).toBeNull();
+    expect(document.querySelector('[data-testid="session-info-drop-indicator"]')).toBeNull();
+    expect(menuEl()!.querySelector('.is-drag-source')).toBeNull();
+    expect(localStorage.getItem(STORAGE_KEYS.sessionInfoLayout)).toBeNull();
+    expect(menuRowKeys()).toEqual(['folders', 'context', 'opened-tabs', 'available-tabs']);
+    expect(panelItemKeys(root)).toEqual(['folders', 'opened-tabs', 'available-tabs']);
+    expect(menuEl()).not.toBeNull();
+
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(menuEl()).toBeNull());
+  });
+
+  it('cancels drops outside list bounds and blocks outside mousedown from closing popover mid-drag', async () => {
+    const root = mountIntegratedPanel();
+    await vi.waitFor(() => expect(panelItemKeys(root)).toEqual(['folders', 'opened-tabs', 'available-tabs']));
+    await openFromContextMenu();
+    installPointerEnv();
+
+    const start = downOnGrip('folders');
+    moveTo(start.x, 230);
+    await nextTick();
+    expect(document.querySelector('[data-testid="session-info-drop-indicator"]')).not.toBeNull();
+
+    moveTo(start.x, 70);
+    await nextTick();
+    expect(document.querySelector('[data-testid="session-info-drop-indicator"]')).toBeNull();
+    document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    await nextTick();
+    expect(menuEl()).not.toBeNull();
+
+    upAt(start.x, 70);
+    await nextTick();
+    expect(localStorage.getItem(STORAGE_KEYS.sessionInfoLayout)).toBeNull();
+    expect(menuRowKeys()).toEqual(['folders', 'context', 'opened-tabs', 'available-tabs']);
+    expect(panelItemKeys(root)).toEqual(['folders', 'opened-tabs', 'available-tabs']);
+    expect(menuEl()).not.toBeNull();
+  });
+
+  it('drags a hidden row to a new position and unhides it there without storing context in hidden', async () => {
+    const root = mountIntegratedPanel();
+    await vi.waitFor(() => expect(panelItemKeys(root)).toEqual(['folders', 'opened-tabs', 'available-tabs']));
+    await openFromContextMenu();
+    rowSwitch('available-tabs').click();
+    await nextTick();
+    expect(rowEl('available-tabs').classList.contains('is-hidden-item')).toBe(true);
+    installPointerEnv();
+
+    const start = downOnGrip('available-tabs');
+    moveTo(start.x, 104);
+    await nextTick();
+    upAt(start.x, 104);
+    await nextTick();
+
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEYS.sessionInfoLayout) ?? '{}') as { order: string[]; hidden: string[] };
+    expect(saved.order).toEqual(['available-tabs', 'folders', 'context', 'opened-tabs']);
+    expect(saved.hidden).toEqual(['available-tabs']);
+    expect(saved.hidden).not.toContain('context');
+    expect(panelItemKeys(root)).toEqual(['folders', 'opened-tabs']);
+    expect(rowSwitch('available-tabs').getAttribute('aria-checked')).toBe('false');
+
+    rowSwitch('available-tabs').click();
+    await nextTick();
+    expect(panelItemKeys(root)).toEqual(['available-tabs', 'folders', 'opened-tabs']);
+    expect(menuEl()).not.toBeNull();
+  });
+
+  it('moves rows with ArrowUp and ArrowDown on focused drag handles', async () => {
+    mountIntegratedPanel();
+    await openFromContextMenu();
+    const grip = rowEl('available-tabs').querySelector<HTMLButtonElement>('.sil-grip')!;
+    grip.focus();
+    grip.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+    await nextTick();
+    await nextTick();
+    expect(menuRowKeys()).toEqual(['folders', 'context', 'available-tabs', 'opened-tabs']);
+    expect(document.activeElement?.classList.contains('sil-grip')).toBe(true);
+    expect(document.activeElement?.closest('.sil-row')?.getAttribute('data-session-info-key')).toBe('available-tabs');
+    expect(menuEl()).not.toBeNull();
+
+    grip.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+    await nextTick();
+    await nextTick();
+    expect(menuRowKeys()).toEqual(['folders', 'context', 'opened-tabs', 'available-tabs']);
+  });
+
+  it('auto-scrolls an overflowing list near its edge during drag and still cancels cleanly on Escape', async () => {
+    mountIntegratedPanel();
+    await openFromContextMenu();
+    const env = installPointerEnv({ top: 100, height: 240, contentHeight: 600 });
+    const listEl = document.querySelector<HTMLElement>('.sil-list')!;
+    listEl.scrollTop = 30;
+
+    const start = downOnGrip('folders');
+    moveTo(start.x, 335);
+    await vi.waitFor(() => expect(env.scrollTop()).toBeGreaterThan(30));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await nextTick();
+    expect(document.querySelector('[data-testid="session-info-drag-ghost"]')).toBeNull();
+    expect(localStorage.getItem(STORAGE_KEYS.sessionInfoLayout)).toBeNull();
+    expect(menuEl()).not.toBeNull();
   });
 });

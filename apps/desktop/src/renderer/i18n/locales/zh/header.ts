@@ -45,4 +45,5 @@ export default {
   sessionInfoMoveUp: '上移',
   sessionInfoMoveDown: '下移',
   sessionInfoResetLayout: '恢复默认',
+  sessionInfoDragHandle: '拖动排序：{name}',
 };

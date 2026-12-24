@@ -2,6 +2,7 @@ import { computed, ref, toValue, type ComputedRef, type MaybeRefOrGetter } from 
 import {
   defaultSessionInfoOrder,
   mergeSessionInfoOrder,
+  moveKeyToIndex,
   moveSessionInfoItem,
   setSessionInfoItemHidden,
   type SessionInfoLayoutValue,
@@ -35,6 +36,16 @@ export function useSessionInfoItemLayout() {
     updateLayout({ ...storedLayout.value, order: [...nextEffective, ...residual] });
   }
 
+  function moveItemToIndex(key: string, targetIndex: number, cardKeys: readonly string[]): void {
+    const currentOrder = storedLayout.value.order;
+    const effective = mergeSessionInfoOrder(currentOrder, defaultSessionInfoOrder(cardKeys));
+    const nextEffective = moveKeyToIndex(effective, key, targetIndex);
+    if (nextEffective.every((item, index) => item === effective[index])) return;
+    const present = new Set(effective);
+    const residual = currentOrder.filter(item => !present.has(item));
+    updateLayout({ ...storedLayout.value, order: [...nextEffective, ...residual] });
+  }
+
   function setItemHidden(key: string, hidden: boolean): void {
     updateLayout({
       ...storedLayout.value,
@@ -55,6 +66,7 @@ export function useSessionInfoItemLayout() {
     orderedKeys,
     isItemHidden,
     moveItem,
+    moveItemToIndex,
     setItemHidden,
     resetLayout,
     reloadLayoutFromStorage,

@@ -3,6 +3,12 @@ export interface SessionInfoLayoutValue {
   hidden: string[];
 }
 
+export interface SessionInfoListSlot {
+  key: string;
+  top: number;
+  height: number;
+}
+
 const CARD_ITEM_PREFIX = 'card:';
 
 export function sessionInfoCardItemKey(cardKey: string): string {
@@ -97,4 +103,33 @@ export function setSessionInfoItemHidden(
   if (key === 'context') return hidden.filter((item) => item !== 'context');
   const without = hidden.filter((item) => item !== key);
   return hiddenNext ? [...without, key] : without;
+}
+
+export function resolveDropIndex(
+  slots: readonly SessionInfoListSlot[],
+  draggedKey: string,
+  clientY: number,
+  bounds: { top: number; bottom: number },
+): number | null {
+  if (slots.length === 0 || !Number.isFinite(clientY)) return null;
+  if (clientY < bounds.top || clientY > bounds.bottom) return null;
+  let index = 0;
+  for (const slot of slots) {
+    if (slot.key === draggedKey) continue;
+    if (clientY < slot.top + slot.height / 2) return index;
+    index += 1;
+  }
+  return index;
+}
+
+export function moveKeyToIndex(
+  order: readonly string[],
+  key: string,
+  targetIndex: number,
+): string[] {
+  if (!order.includes(key) || !Number.isFinite(targetIndex)) return [...order];
+  const rest = order.filter(item => item !== key);
+  const target = Math.max(0, Math.min(rest.length, Math.trunc(targetIndex)));
+  rest.splice(target, 0, key);
+  return rest;
 }
