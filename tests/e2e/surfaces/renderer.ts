@@ -5675,9 +5675,9 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if ((await current.count()) !== 1) throw new Error(`${verb} needs an open project.\n${await this.describe()}`);
     const name = (await current.innerText({ timeout: TIMEOUTS.wait })).trim();
     await this.chooseInProjectMenu(verb, name, 'Tower Project settings');
-    const settings = this.page.getByRole('dialog', { name: `Tower Project settings, ${name}`, exact: true });
+    const settings = this.page.getByRole('dialog', { name: `Project settings, ${name}`, exact: true });
     await this.press(verb, tab, settings.getByRole('button', { name: tab, exact: true }));
-    return this.page.getByRole('dialog', { name: /^Tower Project settings, / });
+    return this.page.getByRole('dialog', { name: /^Project settings, / });
   }
 
   private async closeProjectSettings(verb: string, settings: Locator): Promise<void> {
