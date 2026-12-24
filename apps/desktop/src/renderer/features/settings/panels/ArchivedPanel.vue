@@ -186,8 +186,9 @@ function archiveTime(iso: string): string {
   </section>
 </template>
 
+<style scoped src="./panel-common.css"></style>
+
 <style scoped>
-.hint { font-family: var(--font-ui); font-size: var(--text-xs); line-height: var(--leading-normal); color: var(--color-text-faint); }
 .setting-card { border-radius: var(--radius-xl); overflow: hidden; background: var(--color-surface); }
 .panel-head { margin-bottom: var(--space-4); }
 .panel-title { margin: 0 0 var(--space-2); font-family: var(--font-ui); font-size: var(--text-base); font-weight: var(--weight-medium); letter-spacing: 0; color: var(--color-text); }

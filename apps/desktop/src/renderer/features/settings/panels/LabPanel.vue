@@ -350,6 +350,7 @@ async function onAutoReviewChange(on: boolean): Promise<void> {
 </template>
 
 <style scoped src="../settings-common.css"></style>
+<style scoped src="./panel-common.css"></style>
 
 <style scoped>
 .sec { padding: var(--space-4) 0; }
@@ -394,14 +395,8 @@ async function onAutoReviewChange(on: boolean): Promise<void> {
   color: var(--color-text-muted);
   white-space: nowrap;
 }
-.hint { font-family: var(--font-ui); font-size: var(--text-xs); line-height: var(--leading-normal); color: var(--color-text-faint); }
 
 @media (max-width: 640px) {
-  .row {
-    align-items: flex-start;
-    flex-direction: column;
-  }
-  .settings-group { margin-inline: 0; }
   .lab-beta-toggle { padding-right: 0; }
 }
 </style>

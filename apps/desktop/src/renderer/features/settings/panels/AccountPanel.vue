@@ -112,6 +112,7 @@ const quotaResetCards = useQuotaResetCards({
 </template>
 
 <style scoped src="../settings-common.css"></style>
+<style scoped src="./panel-common.css"></style>
 
 <style scoped>
 .sec { padding: var(--space-4) 0; }
@@ -157,9 +158,5 @@ const quotaResetCards = useQuotaResetCards({
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-@media (max-width: 640px) {
-  .settings-group { margin-inline: 0; }
 }
 </style>
