@@ -314,6 +314,10 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     patchDetail(projectId, ({ roles }) => ({ roles: roles.filter((item) => item.id !== role) }));
   }
 
+  function retryCoordinator(projectId: string): Promise<void> {
+    return getClientApi().retryCoordinator(projectId);
+  }
+
   async function projectTools(projectId: string): Promise<AppProjectToolServer[]> {
     return getClientApi().projectTools(projectId);
   }
@@ -997,6 +1001,7 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     putRole,
     deleteRole,
     projectTools,
+    retryCoordinator,
     addFile,
     checkFileAccess,
     grantFileAccess,

@@ -261,6 +261,7 @@ function emptyDaemon(): KimiWebApi {
     putProjectRole: () => notScripted('putProjectRole'),
     deleteProjectRole: () => notScripted('deleteProjectRole'),
     projectTools: async () => [],
+    retryCoordinator: async () => {},
     addProjectFile: () => notScripted('addProjectFile'),
     checkProjectFileAccess: () => notScripted('checkProjectFileAccess'),
     grantProjectFileAccess: () => notScripted('grantProjectFileAccess'),

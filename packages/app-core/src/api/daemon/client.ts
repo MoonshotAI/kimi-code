@@ -3336,6 +3336,10 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return camelKeys(data);
   }
 
+  async retryCoordinator(projectId: string): Promise<void> {
+    await this.http.post(`/projects/${encodeURIComponent(projectId)}/retry`, {});
+  }
+
   async continueSessionThreads(sessionId: string, threadIds?: string[]): Promise<AppProjectThread[]> {
     const data = await this.http.post<WireContinueSessionThreadsResponse>(
       `/sessions/${encodeURIComponent(sessionId)}/threads:continue`,

@@ -358,6 +358,10 @@ export function createFakeProjects(
       return { deleted: true, role };
     },
     projectTools: async (projectId) => clone(find(projectId).tools),
+    retryCoordinator: async (projectId) => {
+      find(projectId).detail.waitReason = undefined;
+      changed(projectId, 'meta');
+    },
     addProjectFile: async (projectId, input) => {
       const fixture = find(projectId);
       const path = input.kind === 'link' ? input.url : input.kind === 'text' ? '' : input.path;

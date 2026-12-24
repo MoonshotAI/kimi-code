@@ -223,6 +223,7 @@ const ROUTES = {
   putProjectRole: 'local',
   deleteProjectRole: 'local',
   projectTools: 'local',
+  retryCoordinator: 'local',
   addProjectFile: 'local',
   checkProjectFileAccess: 'local',
   grantProjectFileAccess: 'local',
