@@ -36,13 +36,13 @@ const inProject = (project: string, name: string) => ({
 });
 
 function fill(skills: InMemorySkillCatalog): void {
-  for (const name of ['commit', 'review', 'security', 'retired']) skills.register(stubSkill(name, { content: `# How to ${name}` }));
+  for (const name of ['commit', 'review', 'security']) skills.register(stubSkill(name, { content: `# How to ${name}` }));
   skills.register(stubSkill('release', { metadata: { type: 'flow' } }));
   skills.register(stubSkill('background', { metadata: { type: 'reference' } }));
   skills.register(stubSkill('private', { content: 'Only for the user.', metadata: { disableModelInvocation: true } }));
   skills.register(stubSkill('rename', { content: 'Run "$ARGUMENTS" with "${KIMI_SESSION_ID}".' }));
   skills.register(stubSkill('manual', { content: MANUAL }));
-  for (const name of ['parent', 'child']) {
+  for (const name of ['parent', 'child', 'retired']) {
     skills.register(inProject('A', name));
     skills.registerVariants([inProject('A', name), inProject('B', name)], { replace: true });
   }
@@ -252,16 +252,19 @@ it('while the model works, a skill joins the work at once or waits for the next 
 it('the model loads the instructions of a skill by name, and learns why a skill cannot be used', async () => {
   await open();
   const load = (name: string, args?: string) => call('Skill', { skill: name, args });
-  const refused = ['missing', 'retired', 'Retired', 'private', 'release', 'background'];
+  const copies = ['A', 'B'].map((project) => ({ skill: 'retired', path: `/work/${project}/retired/SKILL.md` }));
+  const refused = [{ skill: 'missing' }, { skill: 'retired' }, { skill: 'Retired' }, ...copies, { skill: 'private' }, { skill: 'release' }, { skill: 'background' }];
   await turn(
     () => session.rpc.prompt({ input: [text('Go.')] }),
-    ...refused.map((name) => load(name)), call('Skill', {}, { invalid: true }), load('rename', 'Tokenizer "Myths"'), load('manual', 'src/app.ts'), say('Done.'),
+    ...refused.map((args) => call('Skill', args)), call('Skill', {}, { invalid: true }), load('rename', 'Tokenizer "Myths"'), load('manual', 'src/app.ts'), say('Done.'),
   );
   const steps = model().requests('main').slice(1).map((request) => [request.texts('tool').at(-1)!.split('\n').slice(0, 2).at(-1), ...request.userTextsSinceReply]);
-  expect(steps.slice(0, 8)).toEqual([
+  expect(steps.slice(0, 10)).toEqual([
     ['Skill "missing" not found in the current skill listing.'],
     ['Skill "retired" is disabled.'],
     ['Skill "Retired" is disabled.'],
+    ['Skill "retired" is disabled.'],
+    ['Skill "retired" is disabled.'],
     ['Skill "private" can only be triggered by the user (model invocation is disabled).'],
     ['Skill "release" is not an inline skill and cannot be invoked by the model in v1.'],
     ['Skill "background" is not an inline skill and cannot be invoked by the model in v1.'],
@@ -278,9 +281,9 @@ it('the model loads the instructions of a skill by name, and learns why a skill 
   expect(manual).toMatch(/dir="\/skills\/manual" args="src\/app\.ts">\nTool output exceeded 50000 characters; .*The first rule\..*The last rule\.\n\nARGUMENTS: src\/app\.ts\n<\/skill-loaded>$/s);
   expect(manual.length).toBeLessThan(10_000);
   expect(await savedAt(/^output_path: (.+)$/m.exec(manual)![1]!)).toBe(`${MANUAL}\n\nARGUMENTS: src/app.ts`);
-  expect(JSON.stringify(model().requests('main').at(-1)!.body)).not.toContain('Only for the user.');
+  expect(JSON.stringify(model().requests('main').at(-1)!.body)).not.toMatch(/Only for the user|retired from/);
   expect(tracked()).toEqual([
-    ...refused.map((name) => ['skill_invoked', name, 'model-tool', 'error']),
+    ...refused.map(({ skill }) => ['skill_invoked', skill, 'model-tool', 'error']),
     ['skill_invoked', 'rename', 'model-tool', 'ok'], ['skill_invoked', 'manual', 'model-tool', 'ok'],
   ]);
 });
