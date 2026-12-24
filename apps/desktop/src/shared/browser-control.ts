@@ -46,13 +46,20 @@ export const BrowserControlOwnershipSchema = Type.Object({
   agents: Type.Optional(Type.Array(Type.Object({ sessionId: BrowserIdSchema, agentId: BrowserIdSchema }))),
   held: Type.Optional(Type.Array(Type.Object({ browserId: BrowserIdSchema, sessionId: BrowserIdSchema, agentId: BrowserIdSchema }))),
 });
-export const BrowserAgentActivitySchema = Type.Object({
-  browserId: BrowserIdSchema,
-  activity: Type.Union([Type.Enum([...BROWSER_CONTROL_ACTIVITIES]), Type.Null()]),
-  target: Type.Optional(Type.String({ maxLength: 80 })),
-  refused: Type.Optional(Type.Boolean()),
-});
-export type BrowserAgentActivity = Static<typeof BrowserAgentActivitySchema>;
+export interface BrowserAgentActivity {
+  browserId: string;
+  activity: BrowserControlActivityKind | null;
+  target?: string;
+  refused?: boolean;
+}
+
+export function isBrowserAgentActivity(value: unknown): value is BrowserAgentActivity {
+  if (value === null || typeof value !== 'object') return false;
+  const { browserId, activity, target } = value as Record<string, unknown>;
+  return typeof browserId === 'string' && (activity === null || typeof activity === 'string') &&
+    (target === undefined || typeof target === 'string');
+}
+
 export type BrowserControlPresentation = Static<typeof BrowserControlPresentationSchema>;
 export type BrowserControlLabels = Static<typeof BrowserControlLabelsSchema>;
 export type BrowserControlDialogLabels = Static<typeof BrowserControlDialogLabelsSchema>;
@@ -124,6 +131,5 @@ export const browserValidators = {
   downloadAction: defineBrowserValidator(BrowserControlDownloadActionSchema),
   BrowserControlConfigSchema: defineBrowserValidator(BrowserControlConfigSchema),
   BrowserControlOwnershipSchema: defineBrowserValidator(BrowserControlOwnershipSchema),
-  agentActivity: defineBrowserValidator(BrowserAgentActivitySchema),
   subagentRun: defineBrowserValidator(BrowserSubagentRunSchema),
 };

@@ -52,7 +52,7 @@ import {
 } from '../../../shared/browser-dialogs';
 import {
   isBrowserControlConfig,
-  browserValidators as controlValidators,
+  isBrowserAgentActivity,
   isBrowserControlOwnership,
   type BrowserAgentActivity,
   type BrowserControlOwnership,
@@ -508,7 +508,7 @@ export const browserBridge: BrowserBridge = {
     return () => ipcRenderer.removeListener('kimi:browser-control-ownership', listener);
   },
   onBrowserAgentActivity: (cb) => {
-    const listener = (_event: unknown, activity: unknown) => { if (controlValidators.agentActivity.Check(activity)) cb(activity); };
+    const listener = (_event: unknown, activity: unknown) => { if (isBrowserAgentActivity(activity)) cb(activity); };
     ipcRenderer.on('kimi:browser-agent-activity', listener);
     return () => ipcRenderer.removeListener('kimi:browser-agent-activity', listener);
   },
