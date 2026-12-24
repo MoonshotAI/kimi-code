@@ -5,7 +5,7 @@ import type { AppProjectRole } from '@moonshot-ai/app-core/api';
 import { modelsStore } from '@moonshot-ai/app-client/stores';
 import MoreMenu, { type MoreMenuItem } from './MoreMenu.vue';
 import RoleIcon from './RoleIcon.vue';
-import { roleModelName } from './roleModels';
+import { roleModelChoice, roleModelName, sameAsProjectText } from './roleModels';
 
 const props = defineProps<{ role: AppProjectRole }>();
 const emit = defineEmits<{ edit: []; prompt: []; delete: [] }>();
@@ -14,7 +14,7 @@ const { t } = useI18n();
 const menuOpen = ref(false);
 
 const models = computed(() => props.role.models.map((entry) => roleModelName(entry.model, modelsStore().models)));
-const first = computed(() => models.value[0] ?? t('projectDetails.roleModels.sameAsProject'));
+const first = computed(() => models.value[0] ?? sameAsProjectText(t, roleModelChoice(props.role).level));
 const all = computed(() => models.value.join(', ') || first.value);
 
 const items = computed<MoreMenuItem[]>(() => [

@@ -1,4 +1,4 @@
-import type { AppModel, AppProjectRoleModel } from '@moonshot-ai/app-core/api';
+import type { AppModel, AppProjectRole, AppProjectRoleModel } from '@moonshot-ai/app-core/api';
 import { defaultThinkingLevelFor, modelDisplayName, segmentsFor } from '@moonshot-ai/app-core/lib';
 import { levelText, type Translate } from './settings/format';
 
@@ -60,6 +60,21 @@ export function rangeText(t: Translate, entry: AppProjectRoleModel, model: AppMo
   if (!own) return t(`projectDetails.roleModels.${spoken ? 'thinkingByDefault' : 'byDefault'}`, values);
   if (from === to) return t(`projectDetails.roleModels.${spoken ? 'thinkingAlways' : 'always'}`, values);
   return t(`projectDetails.roleModels.${spoken ? 'thinkingFromTo' : 'fromTo'}`, values);
+}
+
+export interface RoleModelChoice {
+  entries: AppProjectRoleModel[];
+  level?: string;
+}
+
+export function roleModelChoice(role: Pick<AppProjectRole, 'models' | 'thinking'> | undefined): RoleModelChoice {
+  const entries = role?.models ?? [];
+  return entries.length === 0 && role?.thinking ? { entries, level: role.thinking } : { entries };
+}
+
+export function sameAsProjectText(t: Translate, level: string | undefined): string {
+  const text = t('projectDetails.roleModels.sameAsProject');
+  return level === undefined ? text : `${text} · ${levelText(t, level)}`;
 }
 
 export function moved<T>(list: readonly T[], from: number, to: number): T[] {
