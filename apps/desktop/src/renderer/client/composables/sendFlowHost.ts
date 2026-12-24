@@ -13,6 +13,7 @@ export interface SendFlowComposer {
   ) => boolean;
   isComposerEmpty: () => boolean;
   clearComposerAfterDispatch: (expectedSnapshot?: ComposerDocumentSnapshot) => void;
+  notifyUndone: () => void;
 }
 
 export interface SendFlowHost {

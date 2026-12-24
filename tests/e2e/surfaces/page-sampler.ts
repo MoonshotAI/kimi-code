@@ -218,12 +218,13 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
 
   const endless = (animation: Animation): boolean => animation.effect?.getComputedTiming().iterations === Infinity;
   const targetOf = (animation: Animation): Element | null => (animation.effect instanceof KeyframeEffect ? animation.effect.target : null);
+  const onElement = (animation: Animation): boolean => animation.effect instanceof KeyframeEffect && animation.effect.pseudoElement === null;
 
   const readTexts = (root: Element): readonly SampledText[] => {
     const texts: SampledText[] = [];
     const area = areaOf(root);
     const nested = AREAS.filter(([name]) => name !== area).map(([, selector]) => selector).join(', ');
-    const pulsing = new Set(document.getAnimations().filter(endless).map(targetOf));
+    const pulsing = new Set(document.getAnimations().filter((animation) => endless(animation) && onElement(animation)).map(targetOf));
     const walk = (element: Element, above: number, slot: string): void => {
       const style = getComputedStyle(element);
       if (style.display === 'none') return;
