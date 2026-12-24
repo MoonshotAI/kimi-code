@@ -228,7 +228,7 @@ test.fails('G2: a running thread does not bring the folder of a deleted project 
   expect(await exists(rootDir)).toBe(false);
 });
 
-test.fails('Q: deleting an output never follows a link out of outputs/', async ({ open }) => {
+test('Q: deleting an output never follows a link out of outputs/', async ({ open }) => {
   const engine = await open();
   const store = engine.get(IProjectStoreService);
   const folder = join(engine.home.home, 'mine');

@@ -1,4 +1,4 @@
-import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'pathe';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -342,6 +342,38 @@ describe('stored project data', () => {
       await expect(store.resolveFilePath(id, 'output:report.md')).rejects.toMatchObject({
         code: ErrorCodes.FS_PATH_ESCAPES,
       });
+    });
+
+    it('changes nothing outside the project when one of its folders became a link', async () => {
+      const mine = join(root, 'mine');
+      const { id } = await store.create({ name: 'Links', workspacePath: workspace });
+      const paths = store.pathsOf(id);
+      const upload = await store.addUploadedFile(id, { name: 'a.txt', bytes: Uint8Array.of(1) });
+      await mkdir(join(mine, upload.id), { recursive: true });
+      for (const name of ['note.md', 'MEMORY.md', 'out.txt']) await writeFile(join(mine, name), 'mine');
+      await writeFile(join(mine, 'writer.md'), '---\nname: Writer\n---\nmine');
+      await writeFile(join(mine, upload.id, 'a.txt'), 'mine');
+      for (const dir of [paths.memoryDir, paths.rolesDir, paths.outputsDir, paths.filesDir]) {
+        await rm(dir, { recursive: true });
+        await symlink(mine, dir);
+      }
+      for (const attempt of [
+        () => store.writeMemory(id, 'note', 'x'),
+        () => store.deleteMemory(id, 'note'),
+        () => store.writeRole(id, 'writer', { name: 'x' }),
+        () => store.writeRole(id, undefined, { name: 'Other' }),
+        () => store.deleteRole(id, 'writer'),
+        () => store.deleteFile(id, 'output:out.txt'),
+        () => store.addUploadedFile(id, { name: 'b.txt', bytes: Uint8Array.of(1) }),
+        () => store.deleteFile(id, upload.id),
+      ]) {
+        await expect(attempt(), String(attempt)).rejects.toMatchObject({ code: ErrorCodes.FS_PATH_ESCAPES });
+      }
+      await store.delete(id);
+      expect((await readdir(mine)).toSorted()).toEqual(
+        ['MEMORY.md', 'note.md', 'out.txt', 'writer.md', upload.id].toSorted(),
+      );
+      expect(await readFile(join(mine, upload.id, 'a.txt'), 'utf8')).toBe('mine');
     });
 
     it('stores uploaded bytes unchanged and removes them with the entry', async () => {
