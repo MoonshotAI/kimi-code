@@ -147,6 +147,13 @@ async function settleTurnEvents(
   await waitFor(() => seen.some((event) => event['type'] === 'turn.ended'), 5_000);
 }
 
+async function modelSections(config: Klient['global']['config']): Promise<Record<string, unknown>> {
+  const domains = ['providers', 'providerRegistries', 'models', 'defaultModel', 'defaultProvider', 'thinking'];
+  return Object.fromEntries(
+    await Promise.all(domains.map(async (domain) => [domain, (await config.inspect(domain)).userValue])),
+  );
+}
+
 export function defineKlientConformance(
   transport: string,
   makeTarget: () => Promise<KlientConformanceTarget>,
@@ -544,12 +551,7 @@ export function defineKlientConformance(
 
     it('keeps a registry credential edited while the registry response is in flight', async () => {
       const { config, kosong } = target.klient.global;
-      const domains = ['providers', 'providerRegistries', 'models', 'defaultModel', 'defaultProvider', 'thinking'];
-      const before = Object.fromEntries(
-        await Promise.all(domains.map(async (domain) => [
-          domain, (await config.inspect(domain)).userValue,
-        ])),
-      );
+      const before = await modelSections(config);
       const catalog = createModelCatalog();
       const url = catalog.url;
       const baseUrl = 'https://owned.example.test/v1';
@@ -590,12 +592,7 @@ export function defineKlientConformance(
 
     it('kosong.model.retired names the retired model and its declared replacement', async () => {
       const { config, kosong } = target.klient.global;
-      const domains = ['providers', 'providerRegistries', 'models', 'defaultModel', 'defaultProvider', 'thinking'];
-      const before = Object.fromEntries(
-        await Promise.all(domains.map(async (domain) => [
-          domain, (await config.inspect(domain)).userValue,
-        ])),
-      );
+      const before = await modelSections(config);
       const catalog = await startModelCatalog();
       const baseUrl = 'https://retiring.example.test/v1';
       catalog.providers({
