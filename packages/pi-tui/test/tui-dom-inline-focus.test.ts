@@ -1,5 +1,7 @@
 import assert from "node:assert";
 import { after, before, describe, it } from "node:test";
+import { ScrollView } from "../src/components/scroll-view.ts";
+import { Text } from "../src/components/text.ts";
 import { VStack } from "../src/components/v-stack.ts";
 import { AnsiComponentElement, DOM_ELEMENT, type DomComponent } from "../src/dom/ansi-component-element.ts";
 import { Dialog } from "../src/dom/dialog.ts";
@@ -8,6 +10,7 @@ import { TextBlock } from "../src/dom/text.ts";
 import { Input, TextArea } from "../src/dom/text-control.ts";
 import { resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.ts";
 import { type Component, Container, CURSOR_MARKER, type Focusable } from "../src/tui.ts";
+import { TuiAltScreen } from "../src/tui-alt-screen.ts";
 import { TuiDomScreen } from "../src/tui-dom-screen.ts";
 import { VirtualTerminal } from "./virtual-terminal.ts";
 import { TestTui } from "./test-tui.ts";
@@ -501,5 +504,86 @@ describe("TuiDomScreen inline DomComponent focus ownership, autoFocus, and right
 		tui.host.handleInput("xy");
 		tui.host.handleInput("\x1b[200~ignored\x1b[201~");
 		assert.strictEqual(editor.textArea.value, "ab");
+	});
+});
+
+describe("TuiDomScreen keys while no element has the focus", () => {
+	before(() => setCapabilities({ images: null, trueColor: true, hyperlinks: true }));
+	after(() => resetCapabilitiesCache());
+
+	it("sends a key to the root first, and keeps it from the focused component when a listener cancels it", async () => {
+		const tui = new TestTui(20, 3);
+		const legacy = new LegacyFocusable();
+		tui.host.setLayoutRoot(legacy);
+		tui.host.setFocus(legacy);
+		await tui.start();
+		const keys: string[] = [];
+		tui.document.root.addEventListener("keydown", (event) => {
+			keys.push(event.sequence);
+			if (event.key === "x") event.preventDefault();
+		});
+
+		const paste = "\x1b[200~pasted\x1b[201~";
+		const release = "\x1b[97;1:3u";
+		for (const input of ["a", "x", "\x1b[1;5A", release, "bc", paste]) tui.terminal.sendInput(input);
+		assert.strictEqual(tui.document.activeElement, null);
+		assert.deepStrictEqual(keys, ["a", "x", "\x1b[1;5A"]);
+		assert.deepStrictEqual(legacy.inputs, ["a", "\x1b[1;5A", "bc", paste]);
+		tui.stop();
+	});
+
+	it("leaves the keys to a focused overlay and does not send them to the root", async () => {
+		const tui = new TestTui(20, 3);
+		const legacy = new LegacyFocusable();
+		const overlay = new LegacyFocusable();
+		tui.host.setLayoutRoot(legacy);
+		tui.host.setFocus(legacy);
+		await tui.start();
+		tui.host.showOverlay(overlay, { row: 0, col: 0, width: 10 });
+		await tui.draw();
+		const keys: string[] = [];
+		tui.document.root.addEventListener("keydown", (event) => {
+			keys.push(event.sequence);
+			event.preventDefault();
+		});
+
+		assert.strictEqual(tui.document.activeElement, null);
+		for (const input of ["\x1b[1;5A", "\x1b[1;5B"]) tui.terminal.sendInput(input);
+		assert.deepStrictEqual(keys, []);
+		assert.deepStrictEqual(overlay.inputs, ["\x1b[1;5A", "\x1b[1;5B"]);
+		assert.deepStrictEqual(legacy.inputs, []);
+		tui.stop();
+	});
+
+	it("leaves the prompt keys to the focused component, where TuiAltScreen jumps between the prompts", async () => {
+		const jump = async (create: (terminal: VirtualTerminal) => TuiAltScreen | TuiDomScreen) => {
+			const terminal = new VirtualTerminal(20, 3);
+			const tui = create(terminal);
+			const legacy = new LegacyFocusable();
+			const prompts = new Text(["\x1b]133;A\x07> one", "a", "\x1b]133;A\x07> two", "b", "c", "d"].join("\n"), 0, 0);
+			tui.setLayoutRoot(
+				new VStack([
+					{ component: new ScrollView(prompts, { follow: "end", primary: true, scrollbar: "hidden" }), basis: 0, grow: 1 },
+					{ component: legacy, shrink: 0 },
+				]),
+			);
+			tui.setFocus(legacy);
+			tui.start();
+			await terminal.waitForRender();
+			const tops = [tui.viewportTop];
+			for (const key of ["\x1b[1;6A", "\x1b[1;6A", "\x1b[1;6B"]) {
+				terminal.sendInput(key);
+				await terminal.waitForRender();
+				tops.push(tui.viewportTop);
+			}
+			tui.stop();
+			return { tops, inputs: legacy.inputs };
+		};
+
+		assert.deepStrictEqual(await jump((terminal) => new TuiAltScreen(terminal)), { tops: [4, 2, 0, 2], inputs: [] });
+		assert.deepStrictEqual(await jump((terminal) => new TuiDomScreen(terminal)), {
+			tops: [4, 4, 4, 4],
+			inputs: ["\x1b[1;6A", "\x1b[1;6A", "\x1b[1;6B"],
+		});
 	});
 });

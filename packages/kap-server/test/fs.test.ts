@@ -669,6 +669,18 @@ describe('server-v2 /api/v1 fs routes', () => {
     const id = await createSession();
     const body = await postFs<null>(id, 'git_status', {});
     expect(body.code).toBe(ErrorCode.FS_GIT_UNAVAILABLE);
+    expect(body.details).toEqual({ reason: 'not_a_repository' });
+  });
+
+  it('fs:git_status keeps the code and names the reason when git cannot read the repository', async () => {
+    git(work!, 'init', '-b', 'main');
+    await writeFile(join(work!, 'a.txt'), 'one\n');
+    git(work!, 'add', '-A');
+    await writeFile(join(work!, '.git', 'index'), 'broken');
+    const id = await createSession();
+    const body = await postFs<null>(id, 'git_status', {});
+    expect(body.code).toBe(ErrorCode.FS_GIT_UNAVAILABLE);
+    expect(body.details).toEqual({ reason: 'git_failed' });
   });
 
   it('fs:git_status selects and scopes an additional root', async () => {

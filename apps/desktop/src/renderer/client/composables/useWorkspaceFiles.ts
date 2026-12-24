@@ -2,6 +2,7 @@ import { watch } from 'vue';
 import {
   FS_DIRECTORY_NOT_FOUND_CODE,
   isDaemonApiError,
+  isGitMissingError,
   isFileTooLargeError,
   type AppSession,
   type FsEntry,
@@ -162,6 +163,7 @@ export function useWorkspaceFiles() {
         samePullRequest(s.pullRequest, pr) ? s : { ...s, pullRequest: pr },
       );
     } catch (error) {
+      if (isCurrent()) store.setGitStatusProblem(requestKey, isGitMissingError(error) ? 'unavailable' : 'failed');
       if (!isDaemonApiError(error) || error.code !== FS_DIRECTORY_NOT_FOUND_CODE || !isCurrent()) return;
       if (checkout?.setup.status !== 'ready' || !checkout.path) return;
       const fresh = await getClientApi().getSession(sessionId, options).catch(() => undefined);

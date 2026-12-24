@@ -1100,6 +1100,10 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 		return false;
 	}
 
+	protected jumpsBetweenPrompts(): boolean {
+		return true;
+	}
+
 	/** Focused overlays and components that capture viewport input receive viewport keys instead of the transcript. */
 	protected shouldDeferViewportInput(): boolean {
 		if (this.isTranscriptInert()) return true;
@@ -1230,10 +1234,12 @@ export abstract class AltScreenTuiBase extends TuiBase implements ViewportTUI {
 			return { consume: true };
 		}
 		if (primaryScrollable && keybindings.matches(data, "tui.altScreen.previousPrompt")) {
+			if (!this.jumpsBetweenPrompts()) return undefined;
 			if (!isRelease) this.scrollToPrompt(-1);
 			return { consume: true };
 		}
 		if (primaryScrollable && keybindings.matches(data, "tui.altScreen.nextPrompt")) {
+			if (!this.jumpsBetweenPrompts()) return undefined;
 			if (!isRelease) this.scrollToPrompt(1);
 			return { consume: true };
 		}

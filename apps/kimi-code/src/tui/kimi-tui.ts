@@ -478,6 +478,7 @@ export class KimiTUI {
   private startupNotice: string | undefined;
   private startupResume?: { readonly target: SessionSummary; readonly plan: ResumePlan };
   private resolvedStartupAdditionalDirs?: readonly string[];
+  private lastSessionAdditionalDirs: readonly string[] = [];
   private lastActivityMode: string | undefined;
   private currentLoadingTip: { kind: LoadingTipKind; tip: string | undefined } | undefined =
     undefined;
@@ -3555,7 +3556,7 @@ export class KimiTUI {
     const additionalDirs =
       this.session === undefined && this.state.appState.sessionId === '' && !this.hasSessionHistory
         ? (this.resolvedStartupAdditionalDirs ?? this.options.startup.additionalDirs ?? [])
-        : this.state.appState.additionalDirs;
+        : (this.session?.summary?.sessionAdditionalDirs ?? this.lastSessionAdditionalDirs);
     if (additionalDirs.length > 0) {
       options.additionalDirs = [...additionalDirs];
     }
@@ -3779,6 +3780,9 @@ export class KimiTUI {
 
   private unloadCurrentSession(reason: string): Session | undefined {
     const previous = this.session;
+    if (previous !== undefined) {
+      this.lastSessionAdditionalDirs = previous.summary?.sessionAdditionalDirs ?? [];
+    }
     this.sessionEventUnsubscribe?.();
     this.sessionEventUnsubscribe = undefined;
     this.clearReverseRpcPanels();
@@ -4007,6 +4011,7 @@ export class KimiTUI {
     targetSessionId: string,
     plan?: ResumePlan,
     beforeSwitch?: (session: Session) => Promise<void>,
+    additionalDirs?: readonly string[],
   ): Promise<boolean> {
     return this.programResume.runHeld(async () => {
       await this.waitForSessionAssembly();
@@ -4028,6 +4033,7 @@ export class KimiTUI {
         this.showStatus(`Resuming session ${targetSessionId}…`);
         session = await this.harness.resumeSession({
           id: targetSessionId,
+          additionalDirs,
           replayTurnLimit: REPLAY_FETCH_TURN_LIMIT,
         });
         if (plan?.kind === 'switch') {
@@ -5691,6 +5697,9 @@ export class KimiTUI {
       plan,
       applyStartupModes
         ? (resumed) => this.applyStartupOverridesToResumedSession(resumed, (message) => rejected.push(message))
+        : undefined,
+      applyStartupModes
+        ? resolveAdditionalDirs(this.options.startup.additionalDirs, this.state.appState.workDir)
         : undefined,
     );
     for (const message of rejected) this.showError(message);
