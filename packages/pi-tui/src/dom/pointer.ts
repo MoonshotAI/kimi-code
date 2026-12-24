@@ -392,11 +392,9 @@ export class DocumentPointer {
 			return "text";
 		}
 		if (hit.element instanceof AnsiComponentElement) {
-			const own = nonAutoCursor(hit.element[layoutSymbol].style.cursor);
-			if (own !== undefined) return own;
 			if (context?.legacyLinkAt?.(hit.element, x, y)) return "pointer";
-			const inherited = nonAutoCursor(inheritedCursor(hit.element.parent));
-			if (inherited !== undefined) return inherited;
+			const cursor = nonAutoCursor(inheritedCursor(hit.element));
+			if (cursor !== undefined) return cursor;
 			if (context?.legacyTextAt?.(hit.element, x, y)) return "text";
 			return "default";
 		}

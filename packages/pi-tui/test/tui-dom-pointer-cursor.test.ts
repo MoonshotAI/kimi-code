@@ -541,6 +541,29 @@ describe("TuiDomScreen OSC 22 pointer cursor", () => {
 		assert.deepStrictEqual(harness.oscSince(mark), [osc("default")]);
 	});
 
+	it("resolves links, then its own or the inherited cursor, over an AnsiComponentElement", async (t) => {
+		const harness = setup(t, 40, 10);
+		const container = boxAt(30, 3, "grab");
+		const line = "\x1b]8;;https://example.com\x1b\\visit\x1b]8;;\x1b\\ plain text";
+		const legacy = new AnsiComponentElement(new StaticLines([line]));
+		legacy.style.cursor = "auto";
+		container.append(legacy);
+		await harness.start(container);
+
+		await harness.move(8, 0);
+		assert.deepStrictEqual(harness.oscSince(0), [osc("text")]);
+		let mark = harness.mark();
+		await harness.move(25, 0);
+		assert.deepStrictEqual(harness.oscSince(mark), [osc("default")]);
+
+		mark = harness.mark();
+		legacy.style.cursor = "crosshair";
+		await harness.draw();
+		await harness.move(8, 0);
+		await harness.move(1, 0);
+		assert.deepStrictEqual(harness.oscSince(mark), [osc("crosshair"), osc("pointer")]);
+	});
+
 	it("shows the cursor set directly on an Image style", async (t) => {
 		const harness = setup(t);
 		const image = new Image();
