@@ -13,6 +13,7 @@ import type {
   Session,
   ToolCall,
 } from '@moonshot-ai/kimi-code-sdk';
+import { DOM_ELEMENT, themeColor, type Element } from '@moonshot-ai/pi-tui/dom';
 import { describe, expect, it, vi } from 'vitest';
 import { baseAgentState } from '../helpers/resume-agent';
 
@@ -22,6 +23,7 @@ import type { StreamingUIController } from '#/tui/controllers/streaming-ui';
 import { AgentGroupComponent } from '#/tui/components/messages/agent-group';
 import { AssistantMessageComponent } from '#/tui/components/messages/assistant-message';
 import { StepSummaryComponent } from '#/tui/components/messages/step-summary';
+import { UserMessageComponent } from '#/tui/components/messages/user-message';
 import {
   TRANSCRIPT_KEEP_RECENT_ASSISTANT_COMPLETED,
   TRANSCRIPT_KEEP_RECENT_STEPS,
@@ -1960,6 +1962,19 @@ describe('KimiTUI resume message replay', () => {
     expect(shown(driver).split('/demo:release')).toHaveLength(2);
     expect(shown(driver)).not.toContain('Expanded release instructions');
     expect(shown(driver)).not.toContain('Redacted reasoning');
+  });
+
+  it('brings back a shell command in the shell color, held as a theme color', async () => {
+    const colors = (element: Element): unknown[] => [element.style.color, ...element.children.flatMap(colors)];
+    const driver = await replayIntoDriver([
+      message('user', [{ type: 'text', text: '<bash-input>\nls\n</bash-input>' }], {
+        origin: { kind: 'shell_command', phase: 'input' },
+      }),
+    ]);
+
+    expect(shown(driver)).toContain('$ ls');
+    const echo = driver.state.transcriptContainer.children.find((child) => child instanceof UserMessageComponent);
+    expect(colors(echo![DOM_ELEMENT]())).toContainEqual(themeColor('shellMode'));
   });
 
   it('keeps reminders and instructions meant only for the model out of the restored conversation', async () => {

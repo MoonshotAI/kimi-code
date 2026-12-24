@@ -1,3 +1,5 @@
+import { stripVTControlCharacters } from 'node:util';
+
 import { visibleWidth, wrapTextWithAnsi } from '@moonshot-ai/pi-tui';
 import {
   AnsiComponentElement,
@@ -14,7 +16,7 @@ import {
 
 import { ImageThumbnail } from '#/tui/components/media/image-thumbnail';
 import { USER_MESSAGE_BULLET } from '#/tui/constant/symbols';
-import { currentTheme } from '#/tui/theme';
+import { currentTheme, type ColorToken } from '#/tui/theme';
 import { imageSource, type ImageAttachment } from '#/tui/utils/image-attachment-store';
 import { findInlineSkillTokens } from '#/tui/utils/inline-skill-tokens';
 import { renderMessageLines } from '#/tui/utils/message-lines';
@@ -62,7 +64,7 @@ export class UserMessageComponent extends Box implements DomComponent {
   private readonly skillNames?: readonly string[];
   private readonly attachments: readonly ImageAttachment[];
   private steerPending: boolean;
-  private readonly styledByCaller: boolean;
+  private readonly color: ColorToken | undefined;
   private thumbnails: readonly ImageThumbnail[] = [];
   private dom: MessageElements | undefined;
   private readonly elementLines = new WidthRenderCache();
@@ -74,13 +76,14 @@ export class UserMessageComponent extends Box implements DomComponent {
     bullet?: string,
     skillNames?: readonly string[],
     steerPending = false,
+    color?: ColorToken,
   ) {
     super();
     this.text = text;
     this.marker = bullet ?? USER_MESSAGE_BULLET;
     this.skillNames = skillNames;
     this.steerPending = steerPending;
-    this.styledByCaller = text.includes('\u001B');
+    this.color = color;
     this.attachments = images ?? [];
   }
 
@@ -111,28 +114,21 @@ export class UserMessageComponent extends Box implements DomComponent {
     const marker = shown && this.marker.length > 0 ? currentTheme.boldFg('roleUser', this.marker) : '';
     tree.renderCache.clear();
     tree.markerBlock.replaceChildren(...spansFromAnsi(this.faded(marker)));
-    tree.body.replaceChildren(...(shown ? this.styledSpans(text) : []));
+    tree.body.replaceChildren(...(shown ? spansFromAnsi(this.faded(text)) : []));
   }
 
   private faded(styled: string): string {
     return this.steerPending ? currentTheme.fade(styled) : styled;
   }
 
-  private styledSpans(styled: string): (Span | string)[] {
-    return spansFromAnsi(this.faded(styled));
-  }
-
   private restyleTrees(): void {
     this.elementLines.clear();
-    if (this.dom !== undefined && this.styledByCaller) {
-      this.dom.body.replaceChildren(...this.bodyNodes());
-    }
     if (this.lineTree !== undefined) this.styleText(this.lineTree);
   }
 
   private bodyNodes(): (Span | string)[] {
     if (this.text.length === 0) return [];
-    if (this.styledByCaller) return this.styledSpans(this.colorText(this.text));
+    if (this.color !== undefined) return [stripVTControlCharacters(this.text)];
     return this.segments(this.text).map(({ text, skill }) => (skill ? skillSpan(text) : text));
   }
 
@@ -195,7 +191,7 @@ export class UserMessageComponent extends Box implements DomComponent {
       flexShrink: 0,
       userSelect: 'none',
     });
-    Object.assign(dom.body.style, role);
+    Object.assign(dom.body.style, { ...role, color: themeColor(this.color ?? 'roleUser') });
     if (this.text.length > 0) dom.markerBlock.textContent = this.marker;
     dom.body.append(...this.bodyNodes());
     const content = new Box();

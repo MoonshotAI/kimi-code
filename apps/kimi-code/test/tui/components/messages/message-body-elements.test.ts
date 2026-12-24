@@ -1,5 +1,13 @@
 import { TuiDomScreen, VStack, type Component } from '@moonshot-ai/pi-tui';
-import { AnsiComponentElement, Box, DOM_ELEMENT, ScrollView, type DomComponent, type Element } from '@moonshot-ai/pi-tui/dom';
+import {
+  AnsiComponentElement,
+  Box,
+  DOM_ELEMENT,
+  ScrollView,
+  themeColor,
+  type DomComponent,
+  type Element,
+} from '@moonshot-ai/pi-tui/dom';
 import { VirtualTerminal } from '@moonshot-ai/pi-tui/testing';
 import chalk from 'chalk';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -216,22 +224,35 @@ describe('message bodies on TuiDomScreen', () => {
     }
   });
 
-  it('show a message its caller colored in those colors, as the line renderer does', async () => {
+  it('show a message in the color its caller names, held as a theme color that a theme switch repaints', async () => {
     chalk.level = 3;
-    const command = currentTheme.fg('shellMode', '$ ls -la');
-    const user = new UserMessageComponent(command, undefined, '');
-    const expected = new VirtualTerminal(40, 2);
-    expected.write(
-      new UserMessageComponent(command, undefined, '')
-        .render(40)
-        .map((line, y) => `\u001B[${String(y + 1)};1H${line}`)
-        .join(''),
-    );
-    await expected.flush();
+    const echo = (): UserMessageComponent =>
+      new UserMessageComponent(currentTheme.fg('shellMode', '$ ls -la'), undefined, '', undefined, false, 'shellMode');
+    const drawnAsLines = async (): Promise<string[]> => {
+      const expected = new VirtualTerminal(40, 2);
+      expected.write(
+        echo()
+          .render(40)
+          .map((line, y) => `\u001B[${String(y + 1)};1H${line}`)
+          .join(''),
+      );
+      await expected.flush();
+      return cellColors(expected, 2);
+    };
+    const user = echo();
     const { terminal, screen, paint } = await mount(user, 40);
     try {
       expect(await paint()).toEqual(['', '$ ls -la']);
-      expect(cellColors(terminal, 2)).toEqual(cellColors(expected, 2));
+      expect(cellColors(terminal, 2)).toEqual(await drawnAsLines());
+      const colors = descendants(user[DOM_ELEMENT]()).flatMap(({ style }) => [style.color, style.backgroundColor]);
+      expect(colors).toContainEqual(themeColor('shellMode'));
+      expect(colors.filter((color) => color !== undefined && color.kind !== 'theme')).toEqual([]);
+
+      currentTheme.setPalette(lightColors);
+      screen.document.theme = documentTheme(lightColors);
+      user.invalidate();
+      await paint();
+      expect(cellColors(terminal, 2)).toEqual(await drawnAsLines());
     } finally {
       screen.stop();
     }
