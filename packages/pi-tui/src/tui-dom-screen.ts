@@ -598,6 +598,19 @@ export class TuiDomScreen extends AltScreenTuiBase {
 		}
 	}
 
+	/**
+	 * Runs `scroll`, which scrolls by a turn of the wheel at the cell, and extends a held selection to the text it moved
+	 * under the pointer. A browser extends it at the next move of the pointer, which a terminal reports only once the
+	 * pointer reaches another cell.
+	 */
+	protected override scrollUnderPointer(x: number, y: number, scroll: () => void): void {
+		this.textSelection.extendAcrossScroll(x, y, scroll);
+	}
+
+	protected override movesEndPresses(): boolean {
+		return true;
+	}
+
 	/** @internal Whether a listener cancelled the click the document sent for the release being handled. */
 	override [clickCancelledSymbol](): boolean {
 		return this.pointer.clickCancelled;

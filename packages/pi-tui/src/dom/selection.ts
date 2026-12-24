@@ -812,7 +812,6 @@ class TextCollector {
 }
 
 export class ElementSelectionModel implements SelectionModel<ElementPoint> {
-	readonly clickKeepsSelection = true;
 	private readonly document: TuiDocument;
 	private readonly cells: () => CellBuffer | undefined;
 	private readonly linesBeforeEffects = new Map<AnsiComponentElement, readonly string[]>();
@@ -1141,6 +1140,10 @@ export class PageSelection extends TextSelection<ElementPoint> implements Select
 	override releaseAt(x: number, y: number): SelectionRelease | undefined {
 		this.settle();
 		return super.releaseAt(x, y);
+	}
+
+	protected override releaseExtends(inPlace: boolean): boolean {
+		return !inPlace;
 	}
 
 	override dropDetached(): void {
