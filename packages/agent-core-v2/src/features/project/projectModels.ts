@@ -58,7 +58,8 @@ export async function resolveProjectModel(
     request.thinkingIsStored !== true &&
     requestedThinking !== undefined &&
     supported.length > 0 &&
-    !supported.includes(requestedThinking)
+    !supported.includes(requestedThinking) &&
+    !(requestedThinking === 'off' && canTurnThinkingOff(used))
   ) {
     throw new Error2(
       ErrorCodes.REQUEST_INVALID,
@@ -86,8 +87,13 @@ export async function resolveProjectModel(
   };
 }
 
+/** "off" is the lowest level of a model that has it, although the catalogue does not list it. */
+export function canTurnThinkingOff(model: ModelCatalogItem): boolean {
+  return model.capabilities?.includes('always_thinking') !== true;
+}
+
 export function acceptsStoredThinking(model: ModelCatalogItem, thinking: string): boolean {
-  if (thinking === 'off') return true;
+  if (thinking === 'off') return canTurnThinkingOff(model);
   if (model.support_efforts !== undefined && model.support_efforts.length > 0) {
     return model.support_efforts.includes(thinking);
   }

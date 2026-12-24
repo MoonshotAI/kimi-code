@@ -2,6 +2,14 @@ import { Error2, ErrorCodes } from '#/errors';
 
 import type { ProjectRoleAccess, ProjectRoleModel, ProjectToolGroup } from './projectTypes';
 
+export interface RoleAccessChange {
+  readonly off?: readonly ProjectToolGroup[];
+  /** Takes a limit back. */
+  readonly allow?: readonly ProjectToolGroup[];
+  readonly servers?: ProjectRoleAccess['servers'];
+  readonly newServers?: boolean;
+}
+
 export const MAX_ROLE_MODELS = 20;
 
 export const PROJECT_TOOL_GROUPS: readonly ProjectToolGroup[] = [
@@ -46,12 +54,30 @@ export function requireRoleModels(models: readonly ProjectRoleModel[]): readonly
 export function readRoleAccess(value: unknown): ProjectRoleAccess | undefined {
   if (value === undefined) return undefined;
   if (!isRecord(value) || !Array.isArray(value['off'] ?? []) || !isRecord(value['servers'] ?? {})) return NO_ACCESS;
-  const off = (value['off'] ?? []) as readonly unknown[];
+  const off = ((value['off'] ?? []) as readonly unknown[]).map((group) => String(group).trim().toLowerCase());
+  if (off.some((group) => !PROJECT_TOOL_GROUPS.some((known) => known === group))) return NO_ACCESS;
   const servers = Object.entries((value['servers'] ?? {}) as Readonly<Record<string, unknown>>);
   return {
     off: PROJECT_TOOL_GROUPS.filter((group) => off.includes(group)),
     servers: Object.fromEntries(servers.map(([name, choice]) => [name, readServerChoice(choice)])),
     newServers: value['newServers'] === true,
+  };
+}
+
+/** Changes only what it names. */
+export function changeRoleAccess(
+  present: ProjectRoleAccess | undefined,
+  { off = [], allow = [], servers = {}, newServers }: RoleAccessChange,
+): ProjectRoleAccess {
+  const both = off.find((group) => allow.includes(group));
+  if (both !== undefined) {
+    throw new Error2(ErrorCodes.REQUEST_INVALID, `"${both}" cannot be both allowed and not allowed`);
+  }
+  const old = present ?? { off: [], servers: {}, newServers: true };
+  return {
+    off: PROJECT_TOOL_GROUPS.filter((group) => off.includes(group) || (old.off.includes(group) && !allow.includes(group))),
+    servers: { ...old.servers, ...servers },
+    newServers: newServers ?? old.newServers,
   };
 }
 

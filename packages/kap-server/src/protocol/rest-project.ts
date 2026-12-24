@@ -122,6 +122,10 @@ export const projectRoleSchema = z.object({
   model: z.string().optional(),
   thinking: z.string().optional(),
   access: projectRoleAccessSchema.optional().describe('Absent means everything.'),
+  access_unreadable: z
+    .boolean()
+    .optional()
+    .describe('The choice of tools in the role file cannot be read, so access allows nothing.'),
   prompt: z.string(),
   raw: z.string(),
   updated_at: isoDateTimeSchema,

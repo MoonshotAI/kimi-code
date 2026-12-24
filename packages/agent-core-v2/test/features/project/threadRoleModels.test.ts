@@ -8,6 +8,7 @@ import {
   networkError,
   say,
   thinkSigned,
+  withUsage,
   type FakeModel,
   type Lane,
   type ScriptedStep,
@@ -194,10 +195,10 @@ describe('when the model of the role fails', () => {
     engine.lane('Beta').script(say('Ready.'), FAILURES.quota());
     const later = await engine.create('Beta', { role: 'writer' });
     await engine.untilStatus(later.id, 'idle');
-    await engine.threads.configure(later.id, { model: 'alpha' });
+    await engine.threads.configure(later.id, { model: 'beta' });
     await engine.prompt(later.id, 'more');
     await until('it waits', () => engine.thread(later.id).waitReason?.kind === 'usage_limit');
-    expect(engine.thread(later.id)).toMatchObject({ model: 'alpha', status: 'queued' });
+    expect(engine.thread(later.id)).toMatchObject({ model: 'beta', status: 'queued' });
     expect(engine.thread(later.id).modelSwitches).toBeUndefined();
     await settled(engine);
   });
@@ -233,6 +234,75 @@ describe('when the model of the role fails', () => {
     await settled(engine);
     expect(engine.thread(id).status).toBe('stopped');
     expect(lane.requests()).toHaveLength(before + 1);
+  });
+});
+
+describe('a conversation that is too long for the next model', () => {
+  const tooLong = () =>
+    httpError(400, { type: 'invalid_request_error', message: 'prompt is too long: 60000 tokens > 40000 maximum' });
+  const text = (turn: number, sentences: number) => `Part ${String(turn)}. ${'All work and no play makes a dull thread. '.repeat(sentences)}`;
+
+  async function openWithSmall(open: ProjectEngineFixtures['open'], model: FakeModel): Promise<ProjectEngine> {
+    await model.listen();
+    const small = fakeModelConfig(model, { alias: 'small', modelName: 'small-model', type: 'anthropic', maxContextSize: 40_000 });
+    const attempts = { extra: { loop_control: { max_attempts_per_step: 3 } } };
+    const engine = await open({ config: mergeKimiConfig(config(model), { ...small, defaultModel: 'testkit', ...attempts }) });
+    const models = [{ model: 'alpha' }, { model: 'small' }];
+    await engine.get(IProjectStoreService).writeRole(engine.projectId, 'writer', { models });
+    model.lane(MAIN_AGENT_ID).unscripted({ reply: say('Noted.') });
+    return engine;
+  }
+
+  const over = (engine: ProjectEngine, id: string) => () =>
+    engine.thread(id).model === 'small' && ['idle', 'failed', 'queued'].includes(engine.thread(id).status);
+
+  test('is compacted first, also when the provider refuses the first try, and the turn goes on', async ({ open, model }) => {
+    const engine = await openWithSmall(open, model);
+    const shorter = model.route('shorter', (request) => request.view.model === 'small-model' && !request.rawBody.includes('Do Alpha.'));
+    shorter.script(say('The thread wrote five parts and has to finish it.'));
+    const lane = engine.lane('Alpha');
+    const turns = [1, 2, 3, 4, 5];
+    lane.script(
+      ...turns.map((turn) => withUsage({ input: 12_000 * turn, output: 11_000 }, say(text(turn, 1_000)))),
+      FAILURES.quota(),
+      tooLong(),
+      say('Finished.'),
+    );
+    const { id } = await create(engine);
+    await engine.untilStatus(id, 'idle');
+    for (const turn of turns.slice(1)) {
+      await engine.prompt(id, `write part ${String(turn)}`);
+      await until('the part is written', () => lane.requests().length === turn && engine.thread(id).status === 'idle');
+    }
+    model.expectCacheBreak('the compacted conversation');
+    await engine.prompt(id, 'finish-it');
+    await until('the turn is over', over(engine, id));
+    expect(engine.thread(id)).toMatchObject({ status: 'idle', lastTurn: { outcome: 'completed' } });
+    expect(modelsOf(lane).slice(5)).toEqual(['alpha-model', 'small-model', 'small-model']);
+    expect(shorter.requests()).toHaveLength(1);
+    const last = lane.requests().at(-1)!;
+    for (const kept of ['has to finish it', 'finish-it', 'Do Alpha.']) expect(last.rawBody).toContain(kept);
+    expect(last.rawBody).not.toContain(text(2, 1_000));
+    await settled(engine);
+  });
+
+  test('fails with a report when even a summary does not fit, and works again with a model that is large enough', async ({ open, model }) => {
+    const engine = await openWithSmall(open, model);
+    const lane = engine.lane('Alpha');
+    lane.script(withUsage({ input: 60_000, output: 40_000 }, say(text(1, 4_500))), FAILURES.quota(), tooLong(), say('Finished.'));
+    const { id } = await create(engine);
+    await engine.untilStatus(id, 'idle');
+    await engine.prompt(id, 'finish-it');
+    await until('the turn is over', over(engine, id));
+    expect(engine.thread(id).status).toBe('failed');
+    await until('both reports are there', async () => (await reportsOf(engine)).length === 2);
+    await settled(engine);
+    await engine.threads.configure(id, { model: 'alpha' });
+    await engine.threads.retry(id);
+    await engine.untilStatus(id, 'idle');
+    expect(modelsOf(lane).at(-1)).toBe('alpha-model');
+    expect(lane.requests().at(-1)!.rawBody.split('finish-it')).toHaveLength(2);
+    await settled(engine);
   });
 });
 

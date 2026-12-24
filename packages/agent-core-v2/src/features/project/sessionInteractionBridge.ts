@@ -1,7 +1,6 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
-import { Disposable, type IDisposable } from '#/_base/di/lifecycle';
+import { Disposable } from '#/_base/di/lifecycle';
 import { ILogService } from '#/_base/log/log';
-import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import type { ApprovalDecision, ApprovalRequest } from '#/features/interaction/approval';
 import type { QuestionAnswers, QuestionRequest } from '#/features/interaction/question';
 import { interactions } from '#/human/interaction/facade';
@@ -10,7 +9,6 @@ import {
   INTERACTION_TAG_SESSION_ID,
   type Interaction,
 } from '#/human/interaction/interaction';
-import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { Error2, ErrorCodes } from '#/errors';
 
@@ -49,16 +47,15 @@ export const ISessionInteractionBridge: ServiceIdentifier<ISessionInteractionBri
 export class SessionInteractionBridge extends Disposable implements ISessionInteractionBridge {
   declare readonly _serviceBrand: undefined;
 
+  private disposed = false;
   private readonly forwardedIds = new Set<string>();
   private readonly trackedThreadByInteraction = new Map<string, string>();
-  private mainModeSubscription: IDisposable | undefined;
 
   constructor(
     @ISessionContext private readonly sessionCtx: ISessionContext,
     @ISessionProjectService private readonly sessionProject: ISessionProjectService,
     @ISessionThreadsService private readonly threads: ISessionThreadsService,
     @ISessionMessagingService private readonly messaging: ISessionMessagingService,
-    @IAgentLifecycleService private readonly agentLifecycle: IAgentLifecycleService,
     @ILogService private readonly log: ILogService,
   ) {
     super();
@@ -70,27 +67,18 @@ export class SessionInteractionBridge extends Disposable implements ISessionInte
     });
     this._register({
       dispose: () => {
+        this.disposed = true;
         unsubPending();
         unsubResolve();
-        this.mainModeSubscription?.dispose();
-        this.mainModeSubscription = undefined;
         this.forwardedIds.clear();
         this.trackedThreadByInteraction.clear();
       },
     });
     this._register(
-      this.agentLifecycle.onDidCreateScope((event) => {
-        if (event.context.agentId === MAIN_AGENT_ID) {
-          this.attachMainPermissionListener();
-        }
+      this.threads.onDidChangeThreads(({ threadId }) => {
+        if (threadId !== undefined && this.hasNewForCoordinator(threadId)) void this.reconcilePendingInteractions();
       }),
     );
-    this._register(
-      this.sessionProject.onDidChangeProjectBinding(() => {
-        this.attachMainPermissionListener();
-      }),
-    );
-    this.attachMainPermissionListener();
   }
 
   pendingForThread(threadId: string): readonly Interaction[] {
@@ -167,6 +155,12 @@ export class SessionInteractionBridge extends Disposable implements ISessionInte
     }
 
     if (pending.kind === 'approval') {
+      if (this.threads.permissionModeOf(threadId) !== 'auto') {
+        throw new Error2(
+          ErrorCodes.REQUEST_INVALID,
+          'The user decides about the approvals of this thread, and it waits for them. Do not approve or reject it.',
+        );
+      }
       if (input.decision !== 'approved' && input.decision !== 'rejected') {
         throw new Error2(
           ErrorCodes.REQUEST_INVALID,
@@ -197,30 +191,15 @@ export class SessionInteractionBridge extends Disposable implements ISessionInte
     );
   }
 
-  private attachMainPermissionListener(): void {
-    this.mainModeSubscription?.dispose();
-    this.mainModeSubscription = undefined;
-    if (this.sessionProject.projectId === undefined) return;
-    const mainHandle = this.agentLifecycle.handleOf(MAIN_AGENT_ID);
-    if (mainHandle === undefined) return;
-    const permMode = mainHandle.accessor.get(IAgentPermissionModeService);
-    this.mainModeSubscription = permMode.onDidChangeMode((event) => {
-      if (event.mode === 'auto') {
-        void this.reconcilePendingInteractions();
-      }
-    });
-  }
-
-  private coordinatorMode(): 'manual' | 'yolo' | 'auto' {
-    const mainHandle = this.agentLifecycle.handleOf(MAIN_AGENT_ID);
-    if (mainHandle === undefined) return 'yolo';
-    return mainHandle.accessor.get(IAgentPermissionModeService).mode;
+  /** The thread asked the user while it still could; now the coordinator has to answer. */
+  private hasNewForCoordinator(threadId: string): boolean {
+    if (this.threads.permissionModeOf(threadId) !== 'auto') return false;
+    return this.pendingForThread(threadId).some(({ id }) => !this.forwardedIds.has(id));
   }
 
   private async reconcilePendingInteractions(): Promise<void> {
     if (this.sessionProject.projectId === undefined) return;
     const pending = this.pendingThreadInteractions();
-    const mode = this.coordinatorMode();
 
     for (const item of pending) {
       const threadId = this.threadIdOf(item);
@@ -229,8 +208,9 @@ export class SessionInteractionBridge extends Disposable implements ISessionInte
 
       this.trackedThreadByInteraction.set(item.id, threadId);
       await this.threads.showQuestions(threadId).catch(() => undefined);
+      if (this.disposed) return;
 
-      if (mode === 'auto' && !this.forwardedIds.has(item.id)) {
+      if (this.threads.permissionModeOf(threadId) === 'auto' && !this.forwardedIds.has(item.id)) {
         this.forwardedIds.add(item.id);
         await this.forwardToCoordinator(threadId, thread.title, item);
       }
@@ -282,7 +262,7 @@ function formatForwardedInteractionPrompt(
   interaction: Interaction,
 ): string {
   const lines: string[] = [
-    `Thread "${threadTitle}" (${threadId}) has a pending ${interaction.kind} that requires your decision because you are in auto mode.`,
+    `Thread "${threadTitle}" (${threadId}) has a pending ${interaction.kind} that requires your decision, because the thread may not ask the user.`,
     `interaction_id: ${interaction.id}`,
     '',
   ];

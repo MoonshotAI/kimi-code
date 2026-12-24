@@ -4,6 +4,13 @@ export const PROJECT_THREAD_LABEL_KEY = 'project_thread';
 
 export const PROJECT_THREAD_LABEL_VALUE = 'true';
 
+/** What a thread asks in auto mode goes to the coordinator, who can answer; other agents have nobody to ask then. */
+export function isProjectThreadAgent(
+  meta: { readonly labels?: Readonly<Record<string, string>> } | undefined,
+): boolean {
+  return meta?.labels?.[PROJECT_THREAD_LABEL_KEY] === PROJECT_THREAD_LABEL_VALUE;
+}
+
 export const PROJECT_THREAD_READ_ONLY_LABEL_KEY = 'project_read_only';
 
 export const FORMER_PROJECT_SESSION_KEY = 'former_kimi_project_id';
@@ -152,6 +159,7 @@ export interface ProjectRoleAccess {
 export interface RoleLimits {
   readonly access?: ProjectRoleAccess;
   readonly tools?: readonly string[];
+  readonly disallowedTools?: readonly string[];
 }
 
 export interface ProjectRoleEntry {
@@ -172,6 +180,8 @@ export interface ProjectRoleEntry {
   readonly thinking?: string;
   /** Absent: everything, new servers included. */
   readonly access?: ProjectRoleAccess;
+  /** The choice of tools in the file makes no sense, so `access` allows nothing. */
+  readonly accessUnreadable?: true;
   readonly prompt: string;
   readonly raw: string;
   readonly updatedAt: number;

@@ -105,6 +105,23 @@ describe('what agents of a project are told and can do with roles', () => {
     };
   }
 
+  it('names the model of a thread only when it is not the first of its role, and lists the models of a role', async () => {
+    const { projectId } = sessionProject as { projectId: string };
+    await store.writeRole(projectId, 'writer', { models: [{ model: 'alpha', from: 'low', to: 'high' }, { model: 'beta' }] });
+    const at = 1;
+    threads = [
+      thread('first', { role: 'writer', model: 'alpha', roleModel: 'alpha' }),
+      thread('moved', { role: 'writer', model: 'beta', roleModel: 'beta', modelSwitches: [{ from: 'alpha', to: 'beta', reason: 'quota', at }] }),
+      thread('by-hand', { role: 'writer', model: 'gamma', roleModel: null }),
+      thread('over', { role: 'writer', model: 'beta', roleModel: 'beta', status: 'done' }),
+    ];
+    const text = (await reader(MAIN_AGENT_ID)())!;
+    const state = text.slice(text.indexOf('<project_state>'));
+    expect(state).toContain('than the first of their role:\n- Title moved (moved): beta (alpha is out of quota)\n');
+    for (const other of ['Title first', 'Title by-hand', 'Title over']) expect(state).not.toContain(`- ${other} (`);
+    expect(text).toContain('[models, in this order: alpha, thinking low to high; beta]');
+  });
+
   it('tells a thread nothing about the other threads', async () => {
     threads = [thread('me'), thread('other')];
     const text = (await reader('me')())!;

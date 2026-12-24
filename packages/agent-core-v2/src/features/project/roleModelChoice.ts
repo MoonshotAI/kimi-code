@@ -1,7 +1,7 @@
 import type { ModelCatalogItem } from '#/features/providerCatalog/catalog/model/catalog';
 import type { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
 
-import { acceptsStoredThinking, matchCatalogModel } from './projectModels';
+import { acceptsStoredThinking, canTurnThinkingOff, matchCatalogModel } from './projectModels';
 import type { ProjectRoleModel } from './projectTypes';
 
 export type RoleModelCatalog = Pick<
@@ -54,10 +54,6 @@ export function thinkingWithin(
   const place = Math.min(Math.max(start, low), high);
   const moved = placeOf(requested) !== undefined && place !== start;
   return { thinking: levels[place]!, ...(moved ? { moved: requested! } : {}) };
-}
-
-export function canTurnThinkingOff(item: ModelCatalogItem): boolean {
-  return item.capabilities?.includes('always_thinking') !== true;
 }
 
 /** Such a model may still take the fixed level of an earlier version, for example "on". */

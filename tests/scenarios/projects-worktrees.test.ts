@@ -293,7 +293,7 @@ describe('Project worktrees', () => {
     const shared = running.threads.find((thread) => thread.title === 'Shared')!;
     expect([apart.status, shared.status]).toEqual(['working', 'working']);
     const workspace = workspaceOf(apart);
-    expect(workspace.branch).toMatch(/^kimi\//);
+    expect(workspace.branch).toMatch(/^agent\//);
     expect(gitOutput(workspace.path, 'branch', '--show-current')).toBe(workspace.branch);
     expect(shared.workspace?.kind ?? 'main').toBe('main');
     expect(running.main_folder_users).toEqual([{ thread_id: shared.id, title: 'Shared' }]);

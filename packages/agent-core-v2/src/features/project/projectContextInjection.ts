@@ -16,6 +16,7 @@ import { ISessionProjectService } from './projectSession';
 import { IProjectStoreService } from './projectStore';
 import { formatCoordinatorState, formatThreadState } from './projectStateText';
 import { IProjectWorktreeService } from './projectWorktrees';
+import { describeRoleAccess } from './roleFields';
 import { ISessionThreadsService } from './sessionThreads';
 import { missingThreadTask } from './threadTask';
 import { sortByAttention } from './threadOverview';
@@ -341,8 +342,14 @@ function formatRoleLine(role: ProjectRoleEntry): string {
     return `${model}, thinking ${from ?? 'lowest'} to ${to ?? 'highest'}`;
   });
   const model = models.length === 0 ? '' : ` [${models.length === 1 ? 'model' : 'models, in this order'}: ${models.join('; ')}]`;
+  const lists = [
+    role.tools === undefined ? undefined : `only these tools: ${role.tools.join(', ')}`,
+    role.disallowedTools === undefined ? undefined : `without these tools: ${role.disallowedTools.join(', ')}`,
+  ];
+  const allowed = role.accessUnreadable === true ? 'the choice of tools in its file cannot be read, so nothing is allowed' : describeRoleAccess(role.access);
+  const limits = [...allowed.split('\n'), ...lists].filter((text) => text).join('; ');
   const about = [role.description, role.whenToUse].filter((text) => text).join(' ');
-  return `- ${role.name} (id: ${role.id})${model}${about.length > 0 ? `: ${about}` : ''}`;
+  return `- ${role.name} (id: ${role.id})${model}${limits === '' ? '' : ` [limits: ${limits}]`}${about.length > 0 ? `: ${about}` : ''}`;
 }
 
 function formatProjectDeltaUpdate(

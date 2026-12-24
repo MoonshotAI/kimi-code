@@ -6,6 +6,7 @@ import type { IAgentPermissionModeService } from '#/agent/permissionMode/permiss
 import type { PermissionMode } from '#/agent/permissionPolicy/types';
 import { IAgentStateService } from '#/agent/state/agentState';
 import AUTO_MODE_ENTER_REMINDER from './permission-mode-auto-enter-reminder.md?raw';
+import AUTO_MODE_THREAD_REMINDER from './permission-mode-auto-thread-reminder.md?raw';
 import AUTO_MODE_EXIT_REMINDER from './permission-mode-auto-exit-reminder.md?raw';
 
 const PERMISSION_MODE_INJECTION_VARIANT = 'permission_mode';
@@ -20,12 +21,17 @@ export class PermissionModeInjection extends Service {
     private readonly permissionMode: Pick<IAgentPermissionModeService, 'mode'>,
     injector: IAgentReminderService,
     @IAgentStateService private readonly states: IAgentStateService,
+    private readonly asksCoordinator = false,
   ) {
     super();
     this.states.contributeState(permissionModeLastModeKey);
     this._register(
       injector.register(PERMISSION_MODE_INJECTION_VARIANT, (ctx) => this.reminder(ctx)),
     );
+  }
+
+  private get enterReminder(): string {
+    return this.asksCoordinator ? AUTO_MODE_THREAD_REMINDER : AUTO_MODE_ENTER_REMINDER;
   }
 
   private get lastMode(): PermissionMode | undefined {
@@ -41,10 +47,10 @@ export class PermissionModeInjection extends Service {
     const previousMode = this.lastMode;
     if (currentMode === previousMode) {
       if (injectedPositions.length > 0 || currentMode !== 'auto') return undefined;
-      return AUTO_MODE_ENTER_REMINDER;
+      return this.enterReminder;
     }
     this.lastMode = currentMode;
-    if (currentMode === 'auto') return AUTO_MODE_ENTER_REMINDER;
+    if (currentMode === 'auto') return this.enterReminder;
     if (previousMode === 'auto') return AUTO_MODE_EXIT_REMINDER;
     return undefined;
   }

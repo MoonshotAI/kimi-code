@@ -96,6 +96,40 @@ test('a role without editing and commands makes its threads read-only until the 
   await idle(engine);
 });
 
+test('a list of disallowed tools is followed both ways, beside what was set for the thread alone', async ({ open, model }) => {
+  const engine = await openWith(open, model, null);
+  const store = engine.get(IProjectStoreService);
+  const disallow = (disallowedTools: string[]) => store.writeRole(engine.projectId, 'writer', { disallowedTools });
+  await disallow(['Bash']);
+  engine.lane('Alpha').script(say('One.'), say('Two.'), say('Three.'));
+  const { id } = await engine.create('Alpha', { role: 'writer', disallowedTools: ['Glob'] });
+  await engine.untilStatus(id, 'idle');
+  const offered = async (count: number) => {
+    await engine.prompt(id, `turn ${String(count)}`);
+    await until('it answered', () => engine.lane('Alpha').requests().length === count && engine.thread(id).status === 'idle');
+    const loop = await engine.loop(id);
+    return loop.data().disallowedTools?.toSorted();
+  };
+  expect((await engine.loop(id)).data().disallowedTools?.toSorted()).toEqual(['Bash', 'Glob']);
+  await disallow(['WebSearch']);
+  expect(await offered(2)).toEqual(['Glob', 'WebSearch']);
+  await disallow([]);
+  expect(await offered(3)).toEqual(['Glob']);
+  await idle(engine);
+});
+
+test('a role without limits stays usable when its file loses its first part', async ({ open, model }) => {
+  const engine = await openWith(open, model, null);
+  engine.lane('Alpha').script(say('Ready.'), bash('echo ran'), say('Done.'));
+  const { id } = await engine.create('Alpha', { role: 'writer' });
+  await engine.untilStatus(id, 'idle');
+  await writeFile(join(engine.get(IProjectStoreService).pathsOf(engine.projectId).rolesDir, 'writer.md'), 'Write.');
+  await engine.prompt(id, 'more');
+  await until('it answered', () => engine.lane('Alpha').requests().length === 3 && engine.thread(id).status === 'idle');
+  expect(lastResult(engine)).toContain('ran');
+  await idle(engine);
+});
+
 test('a role that cannot be read allows nothing; a deleted one leaves what it allowed last, also after a restart', async ({ open, model }) => {
   const engine = await openWith(open, model, without('web'));
   engine.lane('Alpha').script(say('Ready.'), bash('echo one'), say('One.'), bash('echo two'), say('Two.'), call('FetchURL', { url: 'https://example.com' }), say('Three.'));

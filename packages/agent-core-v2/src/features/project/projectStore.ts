@@ -28,6 +28,7 @@ import type {
   ProjectWorktreeSettings,
   WriteProjectRoleResult,
 } from './projectTypes';
+import type { RoleAccessChange } from './roleFields';
 import type { ProjectScriptKind } from './projectWorktrees';
 
 export interface CreateProjectInput {
@@ -123,6 +124,8 @@ export interface WriteProjectRoleInput {
   readonly thinking?: string;
   /** null allows everything again. */
   readonly access?: ProjectRoleAccess | null;
+  /** Changes only what it names; not together with `access`. */
+  readonly accessChange?: RoleAccessChange;
   readonly prompt?: string;
   readonly raw?: string;
 }
@@ -216,6 +219,12 @@ export interface IProjectStoreService {
   usage(projectId: string): Promise<ProjectUsage>;
 
   listOutputs(projectId: string): Promise<readonly ProjectOutputEntry[]>;
+  /** For new files, given by their path in outputs/. Without a thread the coordinator made them. */
+  recordOutputAuthor(
+    projectId: string,
+    paths: readonly string[],
+    by: { readonly threadId: string | undefined; readonly since: number },
+  ): Promise<void>;
   resolveFileContent(
     projectId: string,
     fileId: string,

@@ -84,6 +84,7 @@ const CLEANUP_SCRIPT_FILE = 'cleanup.sh';
 const WORKTREES_FILE = 'worktrees.json';
 const APPROVALS_DIR_NAME = 'approvals';
 const SCRIPT_CHANGES_FILE = 'changed-by.json';
+const OUTPUT_AUTHORS_FILE = 'output-authors.json';
 const OUTPUT_FILE_ID_PREFIX = 'output:';
 const DELETED_DIR_NAME = '.deleted';
 const SAVED_DIR_NAME = 'saved';
@@ -975,6 +976,31 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
     }
   }
 
+  async recordOutputAuthor(
+    projectId: string,
+    paths: readonly string[],
+    { threadId, since }: { readonly threadId: string | undefined; readonly since: number },
+  ): Promise<void> {
+    await this.withProjectLock(projectId, async () => {
+      const { approvalsDir, outputsDir } = this.pathsOf(projectId);
+      const file = join(approvalsDir, OUTPUT_AUTHORS_FILE);
+      const authors = await readOutputAuthors(file);
+      const now = Date.now();
+      // Who was recorded while this call ran made the file with a call of its own.
+      const own = paths.filter((path) => (authors[path]?.at ?? 0) < since);
+      if (own.length === 0) return;
+      const kept = await Promise.all(
+        Object.entries(authors).map(async (entry) => ((await fileExists(join(outputsDir, entry[0]))) ? [entry] : [])),
+      );
+      const next = {
+        ...Object.fromEntries(kept.flat()),
+        ...Object.fromEntries(own.map((path) => [path, { ...(threadId === undefined ? {} : { threadId }), at: now }])),
+      };
+      await writeInside(join(approvalsDir, '..', '..'), file, `${JSON.stringify(next, null, 2)}\n`);
+    });
+    this.emitChange(projectId, ['outputs']);
+  }
+
   async recordScriptChange(
     projectId: string,
     kind: ProjectScriptKind,
@@ -1276,9 +1302,15 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
         }
       }
     };
-    await walk(paths.outputsDir);
+    const [authors] = await Promise.all([
+      readOutputAuthors(join(paths.approvalsDir, OUTPUT_AUTHORS_FILE)),
+      walk(paths.outputsDir),
+    ]);
     out.sort((a, b) => b.updatedAt - a.updatedAt);
-    return out;
+    return out.map((output) => {
+      const threadId = Object.hasOwn(authors, output.path) ? authors[output.path]?.threadId : undefined;
+      return threadId === undefined ? output : { ...output, threadId };
+    });
   }
 
   private async listRolesUnchecked(
@@ -1458,6 +1490,34 @@ async function moveIfExists(from: string, to: string): Promise<boolean> {
 
 function sha256(content: string): string {
   return createHash('sha256').update(content).digest('hex');
+}
+
+interface OutputAuthor {
+  readonly threadId?: string;
+  readonly at: number;
+}
+
+async function readOutputAuthors(file: string): Promise<Readonly<Record<string, OutputAuthor>>> {
+  try {
+    const raw: unknown = JSON.parse(await readFile(file, 'utf8'));
+    if (raw === null || typeof raw !== 'object') return {};
+    const entries = Object.entries(raw as Readonly<Record<string, Partial<OutputAuthor> | null>>);
+    return Object.fromEntries(
+      entries.flatMap(([path, author]) => {
+        if (typeof author?.at !== 'number') return [];
+        return [[path, { at: author.at, ...(typeof author.threadId === 'string' ? { threadId: author.threadId } : {}) }]];
+      }),
+    );
+  } catch {
+    return {};
+  }
+}
+
+async function fileExists(path: string): Promise<boolean> {
+  return stat(path).then(
+    () => true,
+    () => false,
+  );
 }
 
 async function readScriptChanges(

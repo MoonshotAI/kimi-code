@@ -191,7 +191,10 @@ export class AgentProjectGuardService extends Disposable implements IAgentProjec
     { record, limits }: OwningThread,
   ): { readonly message: string; readonly exceptNotes: boolean } | undefined {
     const source = isMcpToolName(toolName) ? 'mcp' : 'builtin';
-    if (!isToolActive({ disallowedTools: record?.disallowedTools }, toolName, source)) {
+    if (
+      !isToolActive({ disallowedTools: record?.disallowedTools }, toolName, source) ||
+      !isToolActive({ disallowedTools: limits.disallowedTools }, toolName, source)
+    ) {
       return { message: `This thread may not use the tool ${toolName}.`, exceptNotes: false };
     }
     const called = { name: toolName, origin: mcpToolOriginOf(this.toolRegistry.resolve(toolName)) };

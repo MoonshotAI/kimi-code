@@ -204,9 +204,8 @@ export class SessionProjectService extends Disposable implements ISessionProject
           };
         }
         return {
-          allowedModes: ['yolo'],
-          fallbackMode: 'yolo',
-          reason: 'Project threads are locked to yolo permission mode.',
+          allowedModes: ['yolo', 'auto'],
+          reason: 'The agents of a project only support yolo and auto permission modes.',
         };
       });
     }

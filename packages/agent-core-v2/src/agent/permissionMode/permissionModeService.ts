@@ -20,6 +20,7 @@ import { IAgentReminderService } from '#/features/reminder/reminderService';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
+import { isProjectThreadAgent } from '#/features/project/projectTypes';
 import { ISessionRunGate } from '#/session/sessionActivity/sessionRunGate';
 import {
   type AgentPermissionModeMember,
@@ -69,7 +70,7 @@ export class AgentPermissionModeService
       this._register(this.coordinator.join(this));
     }
     if (parseBooleanEnv(bootstrap.getEnv(PERMISSION_MODE_REMINDER_ENV)) !== false) {
-      this._register(new PermissionModeInjection(this, reminder, this.agentState));
+      this._register(new PermissionModeInjection(this, reminder, this.agentState, isProjectThreadAgent(this.scopeContext.meta)));
     }
     if (this.dispatcher.afterRestore !== undefined) {
       this._register(

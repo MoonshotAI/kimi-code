@@ -162,6 +162,12 @@ export class ProjectEngine {
     this.session = (await this.get(ISessionManager).resume(this.sessionId))!;
   }
 
+  /** Quits and opens the app again without opening the project's chat. */
+  async reboot(): Promise<void> {
+    await this.shutDown();
+    this.boot();
+  }
+
   async close(): Promise<void> {
     await this.shutDown();
     await this.home.remove();
