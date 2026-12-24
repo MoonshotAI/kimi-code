@@ -203,6 +203,40 @@ await test('a store importing the stores barrel is allowed as an intra-package c
   assert.deepEqual(counts, {});
 });
 
+await test('stores count every direct API call, while type references, other methods and hooks do not count', () => {
+  const counts = measure({
+    [SESSIONS_STORE]: [
+      'const api = getClientApi();',
+      'await getDeviceApi(hostId).getMeta();',
+      'await getKimiWebApi().getConfig();',
+      'await fetch(url);',
+      'type Api = ReturnType<typeof getClientApi>;',
+      'client.fetch(url);',
+    ].join('\n'),
+    [WORKSPACES_STORE]: 'export const workspacesStore = () => ({});',
+    'apps/desktop/src/renderer/client/composables/useSessions.ts': 'await getClientApi().listSessions();',
+  });
+  assert.deepEqual(counts, { 'store-direct-api': { [SESSIONS_STORE]: 4 } });
+});
+
+await test('IPC access counts casted window access and every bridge getter, but not bridge types or presence checks', () => {
+  const counts = measure({
+    [CONVERSATION]: [
+      '<script setup lang="ts">',
+      'const casted = (window as { kimiDesktop?: { show(): void } }).kimiDesktop;',
+      '(window as { kimiDesktop?: { hide(): void } })',
+      '  .kimiDesktop?.hide();',
+      'getNativeBrowserBridge()?.browserClose(id);',
+      'getNativeBrowserAutomationBridge();',
+      'getLocalFileBrowserBridge();',
+      'const desktop = hasDesktopBridge();',
+      'casted.getBridge();',
+      '</script>',
+    ].join('\n'),
+  });
+  assert.deepEqual(counts, { 'view-direct-ipc': { [CONVERSATION]: 5 } });
+});
+
 await test('non-browser Vue components count every direct API call and IPC access site', () => {
   const counts = measure({
     [CONVERSATION]: [

@@ -4,7 +4,7 @@ import { delimiter, join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { resolveProgramPath } from '#/environment/programPath';
+import { installedProgram, resolveProgramPath } from '#/environment/programPath';
 
 const PROGRAM = 'kimi-probe.exe';
 
@@ -85,5 +85,45 @@ describe('resolveProgramPath', () => {
     expect(lookup({ cwd: workspace, pathEnv: earlierDir })).toBe(installed);
 
     expect(() => lookup({ cwd: cwd(), pathEnv: earlierDir })).toThrow(/refusing cwd match/);
+  });
+});
+
+describe('installedProgram', () => {
+  const platform = process.platform;
+  let root: string;
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), 'kimi-installed-program-'));
+    vi.stubEnv('PATHEXT', '.EXE;.CMD');
+  });
+
+  afterEach(() => {
+    Object.defineProperty(process, 'platform', { value: platform });
+    vi.unstubAllEnvs();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  function install(...segments: string[]): string {
+    const path = join(root, ...segments);
+    mkdirSync(join(path, '..'), { recursive: true });
+    writeFileSync(path, '', { mode: 0o755 });
+    return path;
+  }
+
+  it('picks the first program on PATH on Windows, wherever its folder is', () => {
+    Object.defineProperty(process, 'platform', { value: 'win32' });
+    const inProject = install('project', '.pixi', 'bin', 'probe.exe');
+    const outside = install('tools', 'probe.cmd');
+    install('project', 'probe.exe');
+
+    expect(installedProgram('probe', [join(inProject, '..'), join(outside, '..')].join(delimiter))).toBe(inProject);
+    expect(installedProgram('probe', ['.', '', join(outside, '..')].join(delimiter))).toBe(outside);
+    expect(installedProgram('probe', '')).toBeUndefined();
+  });
+
+  it('leaves the search to other systems, which never look in the working directory', () => {
+    Object.defineProperty(process, 'platform', { value: 'linux' });
+
+    expect(installedProgram('probe', '')).toBe('probe');
   });
 });

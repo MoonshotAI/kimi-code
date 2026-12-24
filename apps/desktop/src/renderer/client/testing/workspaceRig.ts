@@ -6,15 +6,14 @@ import { createSessionRoute } from '../client/sessionRoute';
 import { createSessionSelection } from '../client/sessionSelection';
 import { createSessionActions } from '../client/sessionActions';
 import { createPromptPipeline, type PromptPipelineDeps } from '../client/usePromptPipeline';
-import { configureWorkspaceHooks } from '../lib/workspaceHooks';
 import { createGoalActions } from '../composables/useGoalActions';
+import { createSessionModes } from '../composables/useSessionModes';
+import { createSessionPermission } from '../composables/useSessionPermission';
 import { useWarningActions } from '../composables/useWarningActions';
 import { createWorkspaceLifecycle } from '../composables/useWorkspaceLifecycle';
 import { createWorkspaceNavigation, type WorkspaceNavigation } from '../composables/useWorkspaceNavigation';
 import { useFlatSessions } from '../composables/useFlatSessions';
 import { authStore } from '../stores/auth';
-import { modeStore } from '../stores/mode';
-import { permissionsStore } from '../stores/permissions';
 import { sessionListStore } from '../stores/sessionList';
 import { warningsStore } from '../stores/warnings';
 
@@ -88,7 +87,8 @@ export function createWorkspaceRig(deps: WorkspaceRigDeps) {
   };
   const { openWorkspace, openWorkspaceDraft, openNewSessionDraft } = createWorkspaceNavigation(navigation);
   const { applyWorkspaceEvent } = createWorkspaceLifecycle(navigation);
-  configureWorkspaceHooks(deps.persistSessionProfile);
+  const sessionModes = createSessionModes(deps);
+  const sessionPermission = createSessionPermission(deps);
   const { createGoalObjective, createGoal, controlGoal, editGoalObjective } = createGoalActions({ t, promptPipeline });
   const { refreshSessionWarnings } = useWarningActions();
   const { ensureFlatSessions, loadMoreFlatSessions } = useFlatSessions();
@@ -145,20 +145,20 @@ export function createWorkspaceRig(deps: WorkspaceRigDeps) {
     runSessionWorktreeAction: promptPipeline.runSessionWorktreeAction,
     refreshSessionWarnings,
     markSessionWarningShown: warningsStore().markSessionWarningShown,
-    setPlanMode: modeStore().setPlanMode,
-    togglePlanMode: modeStore().togglePlanMode,
-    setSwarmMode: modeStore().setSwarmMode,
-    toggleSwarmMode: modeStore().toggleSwarmMode,
-    setTowerMode: modeStore().setTowerMode,
-    toggleTowerMode: modeStore().toggleTowerMode,
-    setGoalMode: modeStore().setGoalMode,
-    toggleGoalMode: modeStore().toggleGoalMode,
+    setPlanMode: sessionModes.setPlanMode,
+    togglePlanMode: sessionModes.togglePlanMode,
+    setSwarmMode: sessionModes.setSwarmMode,
+    toggleSwarmMode: sessionModes.toggleSwarmMode,
+    setTowerMode: sessionModes.setTowerMode,
+    toggleTowerMode: sessionModes.toggleTowerMode,
+    setGoalMode: sessionModes.setGoalMode,
+    toggleGoalMode: sessionModes.toggleGoalMode,
     sendTowerPrompt: promptPipeline.sendTowerPrompt,
     createGoalObjective,
     createGoal,
     controlGoal,
     editGoalObjective,
-    setPermission: permissionsStore().setPermission,
+    setPermission: sessionPermission.setPermission,
     dismissWarning: warningsStore().dismissWarning,
     renameSession: sessionListStore().renameSession,
     regenerateSessionTitle: sessionListStore().regenerateSessionTitle,

@@ -11,10 +11,10 @@ import { getClientApi } from '../client/api';
 import { createPromptPrediction } from '../client/promptPrediction';
 import { approvalsStore } from '../stores/approvals';
 import { configStore } from '../stores/config';
-import { modeStore } from '../stores/mode';
 import { sessionShellStore } from '../stores/sessionShell';
 import { sessionsStore } from '../stores/sessions';
 import { useConversations } from './useConversations';
+import { useSessionModes } from './useSessionModes';
 
 function hasEmptyPromptPredictionInput(sessionId: string): boolean {
   const editor = liveComposerEditorFor(composerSessionScope(sessionId));
@@ -28,6 +28,7 @@ function hasEmptyPromptPredictionInput(sessionId: string): boolean {
 
 function createSharedPromptPrediction() {
   const { hasPendingLocalWork } = useConversations();
+  const { planMode, planArmed, goalMode } = useSessionModes();
 
   function canUsePromptPrediction(sessionId: string): boolean {
     return (
@@ -37,9 +38,9 @@ function createSharedPromptPrediction() {
       !sessionShellStore().sessionLoading &&
       typeof document !== 'undefined' &&
       document.visibilityState === 'visible' &&
-      !modeStore().planMode &&
-      !modeStore().planArmed &&
-      !modeStore().goalMode &&
+      !planMode.value &&
+      !planArmed.value &&
+      !goalMode.value &&
       !hasPendingLocalWork(sessionId) &&
       (approvalsStore().approvalsBySession[sessionId] ?? []).length === 0 &&
       (approvalsStore().questionsBySession[sessionId] ?? []).length === 0
