@@ -1,5 +1,5 @@
 import type { ProjectWorktreeRecord } from '../projectWorktrees';
-import { findRegistration } from './lossCheck';
+import type { LossReport } from './lossCheck';
 import {
   claimRecord,
   endOperation,
@@ -20,6 +20,7 @@ export async function recoverWorktrees(
 ): Promise<void> {
   for (const record of await host.records.read(projectId)) {
     if (operationAlive(record.operation)) continue;
+    if (record.state === 'spare' && record.operation === undefined && (await host.looksIntact(record))) continue;
     try {
       await recoverRecord(host, projectId, record, await isOrphan(record));
     } catch (error) {
@@ -35,9 +36,11 @@ async function recoverRecord(
   orphan: boolean,
 ): Promise<void> {
   const interrupted = record.operation;
-  const operation = startOperation(interrupted?.kind ?? 'release', {
+  const operation = startOperation(host, interrupted?.kind ?? 'release', {
     ...(interrupted?.removal === undefined ? {} : { removal: interrupted.removal }),
     ...(interrupted?.createdBranch === undefined ? {} : { createdBranch: interrupted.createdBranch }),
+    ...(interrupted?.trash === undefined ? {} : { trash: interrupted.trash }),
+    ...(interrupted?.discarded === undefined ? {} : { discarded: interrupted.discarded }),
     ...(interrupted?.startCommits === undefined ? {} : { startCommits: interrupted.startCommits }),
   });
   try {
@@ -52,8 +55,10 @@ async function recoverRecord(
     }
     if (claimed.state === 'preparing') return await rollBackCreation(host, projectId, claimed);
     if (claimed.state === 'removing') return await finishRemoval(host, projectId, claimed);
-    await updateClaimed(host, projectId, claimed, await recoveredState(host, claimed, record, orphan));
-    await lockAgain(host, claimed);
+    const report = await host.report(claimed);
+    await updateClaimed(host, projectId, claimed, await recoveredState(host, claimed, report, record, orphan));
+    const { registration } = report;
+    if (registration?.marker === claimed.id && registration.lockReason === undefined) await lockWorktree(host, claimed);
   } finally {
     endOperation(operation);
   }
@@ -62,19 +67,14 @@ async function recoverRecord(
 async function recoveredState(
   host: WorktreeHost,
   record: ProjectWorktreeRecord,
+  report: LossReport,
   before: ProjectWorktreeRecord,
   orphan: boolean,
 ): Promise<RecordPatch> {
-  const report = await host.report(record);
   const held = record.threadId !== undefined && !orphan && before.operation?.kind !== 'release';
   if (!held) return settle(host, record, report);
   const { updatedAt } = before;
   if (!report.folderKnown) return { operation: undefined, updatedAt };
   if (report.folder === 'ok') return { state: 'in_use', attention: undefined, operation: undefined, updatedAt };
   return { state: 'attention', attention: report.folder, operation: undefined, updatedAt };
-}
-
-async function lockAgain(host: WorktreeHost, record: ProjectWorktreeRecord): Promise<void> {
-  const registration = await findRegistration(host.git, record);
-  if (registration !== undefined && registration.lockReason === undefined) await lockWorktree(host, record);
 }

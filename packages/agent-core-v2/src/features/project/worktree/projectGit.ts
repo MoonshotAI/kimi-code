@@ -1,10 +1,16 @@
+import { existsSync } from 'node:fs';
+import { devNull } from 'node:os';
+
+import { isAbsolute, resolve } from 'pathe';
+
 import { IEnvironmentService } from '#/app/environment/environment';
 import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
 import { Error2, ErrorCodes } from '#/errors';
-import { localProgram, waitForProcess, type RunResult } from '#/features/worktree/app/worktreeService';
+import { localProgram, waitForProcess, type RunResult } from '#/features/worktree/app/worktreeProcess';
 
 const DEFAULT_TIMEOUT_MS = 5 * 60_000;
 const SAFE_CONFIG = ['-c', 'core.fsmonitor=false', '-c', 'core.quotePath=false'];
+const NO_HOOKS = ['-c', `core.hooksPath=${devNull}`];
 
 export interface GitRunOptions {
   readonly stdin?: string;
@@ -13,7 +19,29 @@ export interface GitRunOptions {
 }
 
 export class ProjectGit {
-  constructor(private readonly environments: IEnvironmentService) {}
+  private readonly commonDirs = new Map<string, string>();
+
+  constructor(
+    private readonly environments: IEnvironmentService,
+    private readonly globalArgs: readonly string[] = [...SAFE_CONFIG, ...NO_HOOKS],
+  ) {}
+
+  withHooks(): ProjectGit {
+    return new ProjectGit(this.environments, SAFE_CONFIG);
+  }
+
+  with(...args: readonly string[]): ProjectGit {
+    return new ProjectGit(this.environments, [...this.globalArgs, ...args]);
+  }
+
+  async commonDir(repoRoot: string): Promise<string> {
+    const known = this.commonDirs.get(repoRoot);
+    if (known !== undefined && existsSync(known)) return known;
+    const found = (await this.read(['rev-parse', '--git-common-dir'], repoRoot)).trim();
+    const absolute = isAbsolute(found) ? found : resolve(repoRoot, found);
+    this.commonDirs.set(repoRoot, absolute);
+    return absolute;
+  }
 
   available(cwd: string): boolean {
     return localProgram('git', cwd) !== undefined;
@@ -24,7 +52,7 @@ export class ProjectGit {
     if (program === undefined) {
       throw new Error2(ErrorCodes.WORKTREE_GIT_FAILED, 'git was not found on PATH.', { details: { stderr: '' } });
     }
-    return this.spawn(program, [...SAFE_CONFIG, ...args], cwd, options);
+    return this.spawn(program, [...this.globalArgs, ...args], cwd, options);
   }
 
   async read(args: readonly string[], cwd: string, options: GitRunOptions = {}): Promise<string> {

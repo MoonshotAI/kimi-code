@@ -1,4 +1,4 @@
-import { lstat, readdir, readFile } from 'node:fs/promises';
+import { lstat, readdir, readFile, writeFile } from 'node:fs/promises';
 
 import { dirname, isAbsolute, join, resolve } from 'pathe';
 
@@ -12,6 +12,8 @@ import { comparablePath, isMissingError, pathKey } from './worktreePaths';
 import { checkSubmodules, exists } from './worktreeSubmodules';
 
 export const WORKTREE_LOCK_REASON = 'Kimi Code project worktree';
+
+const MARKER_FILE = 'kimi-project-worktree';
 
 const IN_PROGRESS_ENTRIES = [
   'MERGE_HEAD',
@@ -31,6 +33,7 @@ export interface WorktreeRegistration {
   readonly head?: string;
   readonly branch?: string;
   readonly lockReason?: string;
+  readonly marker?: string;
 }
 
 export interface LossReport {
@@ -44,6 +47,7 @@ export interface LossReport {
   readonly submodulesPresent: boolean;
   readonly commits: CommitCheck;
   readonly mergeInProgress: boolean;
+  readonly autostash?: string;
   readonly submoduleWork: boolean;
   readonly gitNeedsForce: boolean;
   readonly gitVisibleChanges: number;
@@ -56,15 +60,24 @@ export interface LossCheckOptions {
   readonly homeDir: string;
   readonly ignoreDeletions?: boolean;
   readonly mainCopiesAreHarmless?: boolean;
+  readonly at?: string;
 }
 
-const NO_COMMITS: CommitCheck = { unmerged: 0, orphaned: 0, branchMerged: false };
+const NO_COMMITS: CommitCheck = {
+  unmerged: 0,
+  unmergedSinceLeft: 0,
+  landed: [],
+  orphaned: 0,
+  abandoned: [],
+  branchMerged: false,
+};
 
 export async function checkLoss(
   git: ProjectGit,
   record: ProjectWorktreeRecord,
   options: LossCheckOptions,
 ): Promise<LossReport> {
+  const location = options.at ?? record.path;
   let folder: WorktreeFolder | undefined;
   let registration: WorktreeRegistration | undefined;
   const unchecked = (error: string): LossReport => ({
@@ -91,23 +104,37 @@ export async function checkLoss(
       return unchecked(repository === 'gone' ? REPOSITORY_GONE : FOLDER_ERRORS.offline);
     }
     registration = await findRegistration(git, record);
-    folder = await probeFolder(git, record, registration, options.homeDir);
+    folder = await probeFolder(git, { ...record, path: location }, registration, options.homeDir);
+    if (registration !== undefined && (folder === 'ok' || folder === 'missing') && !madeByApp(record, registration)) {
+      folder = 'broken';
+      return unchecked('The app did not make this worktree.');
+    }
     if (folder !== 'ok' && folder !== 'missing') return unchecked(FOLDER_ERRORS[folder]);
     const present = folder === 'ok';
-    const changed = present ? await readChangedFiles(git, record.path) : [];
-    const files = await filesAtRisk(record, changed, options);
-    const submodules =
-      registration === undefined
+    const moved = location !== record.path;
+    const adminDir = registration?.adminDir;
+    const headLog = adminDir === undefined ? undefined : await readHeadLog(adminDir);
+    const index = present ? await git.read(['ls-files', '-v', '-s', '-z'], location) : '';
+    const [changed, submodules, commits] = await Promise.all([
+      present ? readChangedFiles(git, location, { skipSubmodules: moved, index }) : [],
+      adminDir === undefined
         ? { present: false, work: false }
-        : await checkSubmodules(git, present ? record.path : undefined, registration.adminDir);
-    const commits = await checkCommits(git, {
-      repoRoot: record.repoRoot,
-      head: registration?.head,
-      branch: record.branch,
-      targetBranch: record.targetBranch,
-      baseCommit: record.baseCommit,
-    });
+        : checkSubmodules(git, present ? { root: location, index } : undefined, adminDir),
+      checkCommits(git, {
+        repoRoot: record.repoRoot,
+        head: registration?.head,
+        branch: record.branch,
+        targetBranch: record.targetBranch,
+        baseCommit: record.baseCommit,
+        leftCommits: record.leftCommits,
+        rescuedCommits: record.rescuedCommits,
+        landedCommits: record.landedCommits,
+        ...(headLog === undefined ? {} : { headLog }),
+      }),
+    ]);
+    const files = await filesAtRisk(record, changed, options);
     const lockReason = registration?.lockReason;
+    const autostash = registration === undefined ? undefined : await readAutostash(registration.adminDir);
     const gitVisibleChanges = changed.filter((file) => !file.ignored).length;
     return {
       worktreeId: record.id,
@@ -119,6 +146,7 @@ export async function checkLoss(
       submodulesPresent: submodules.present,
       commits,
       mergeInProgress: present && (await operationInProgress(registration!.adminDir)),
+      ...(autostash === undefined ? {} : { autostash }),
       submoduleWork: submodules.work,
       gitNeedsForce: !present || submodules.present || gitVisibleChanges > 0,
       gitVisibleChanges,
@@ -156,7 +184,8 @@ export function toWorktreeLossCheck(
 }
 
 export function unmergedCommits(report: LossReport, record: ProjectWorktreeRecord): number {
-  return record.leftOnBranch === true && report.commits.orphaned === 0 ? 0 : report.commits.unmerged;
+  const left = record.leftOnBranch === true && report.commits.orphaned === 0;
+  return left ? report.commits.unmergedSinceLeft : report.commits.unmerged;
 }
 
 export async function findRegistration(
@@ -172,16 +201,29 @@ export async function findRegistration(
     for (const entry of entries) {
       if ((await pathKey(entry.path)) !== key) continue;
       const lockReason = await readOptional(join(adminDir, 'locked'));
+      const marker = (await readOptional(join(adminDir, MARKER_FILE)))?.trim();
       return {
         path: entry.path,
         adminDir,
         ...(entry.head === undefined ? {} : { head: entry.head }),
         ...(entry.branch === undefined ? {} : { branch: entry.branch }),
         ...(lockReason === undefined ? {} : { lockReason: lockReason.trim() }),
+        ...(marker === undefined ? {} : { marker }),
       };
     }
   }
   return undefined;
+}
+
+export function madeByApp(record: ProjectWorktreeRecord, registration: WorktreeRegistration): boolean {
+  const { marker, lockReason } = registration;
+  return marker === undefined ? lockReason === WORKTREE_LOCK_REASON : marker === record.id;
+}
+
+export async function markWorktree(git: ProjectGit, record: ProjectWorktreeRecord): Promise<void> {
+  const registration = await findRegistration(git, record);
+  if (registration === undefined) throw new Error(`Git does not know the worktree at ${record.path}.`);
+  await writeFile(join(registration.adminDir, MARKER_FILE), `${record.id}\n`);
 }
 
 export async function checkoutOfBranch(
@@ -235,8 +277,8 @@ export async function probeFolder(
     return reachable ? 'missing' : 'offline';
   }
   if (!stat.isDirectory() || registration === undefined) return 'broken';
-  const topLevel = await git.line(['rev-parse', '--show-toplevel'], path);
-  const adminDir = await git.line(['rev-parse', '--absolute-git-dir'], path);
+  const located = await git.line(['rev-parse', '--show-toplevel', '--absolute-git-dir'], path);
+  const [topLevel, adminDir] = located?.split('\n') ?? [];
   if (topLevel === undefined || adminDir === undefined) return 'broken';
   const intact =
     (await pathKey(topLevel)) === (await pathKey(path)) &&
@@ -251,12 +293,11 @@ export async function findMoved(
   if (record.branch === undefined) return undefined;
   const path = await checkoutOfBranch(git, record.repoRoot, record.branch);
   const moved = path === undefined ? undefined : await findRegistration(git, { ...record, path });
-  return moved?.lockReason === WORKTREE_LOCK_REASON ? moved : undefined;
+  return moved?.marker === record.id ? moved : undefined;
 }
 
 async function adminDirectories(git: ProjectGit, repoRoot: string): Promise<ReadonlyMap<string, string>> {
-  const common = (await git.read(['rev-parse', '--git-common-dir'], repoRoot)).trim();
-  const directory = join(isAbsolute(common) ? common : resolve(repoRoot, common), 'worktrees');
+  const directory = join(await git.commonDir(repoRoot), 'worktrees');
   const names = await readdir(directory).catch((error: unknown) => {
     if (isMissingError(error)) return [];
     throw error;
@@ -272,10 +313,10 @@ async function adminDirectories(git: ProjectGit, repoRoot: string): Promise<Read
   return found;
 }
 
-async function filesAtRisk(
+export async function filesAtRisk(
   record: ProjectWorktreeRecord,
   changed: readonly ChangedFile[],
-  options: LossCheckOptions,
+  options: Omit<LossCheckOptions, 'homeDir' | 'at'>,
 ): Promise<readonly ChangedFile[]> {
   const known = new Map(record.includedFiles?.map((file) => [file.path, file.sha256]));
   const { mainPath } = options;
@@ -305,6 +346,18 @@ export async function operationInProgress(adminDir: string): Promise<boolean> {
     if (await exists(join(adminDir, entry))) return true;
   }
   return false;
+}
+
+export async function readHeadLog(adminDir: string): Promise<string> {
+  return (await readOptional(join(adminDir, 'logs', 'HEAD'))) ?? '';
+}
+
+async function readAutostash(adminDir: string): Promise<string | undefined> {
+  for (const file of ['rebase-merge/autostash', 'rebase-apply/autostash', 'MERGE_AUTOSTASH']) {
+    const commit = (await readOptional(join(adminDir, file)))?.trim();
+    if (commit !== undefined && commit !== '') return commit;
+  }
+  return undefined;
 }
 
 async function readOptional(path: string): Promise<string | undefined> {

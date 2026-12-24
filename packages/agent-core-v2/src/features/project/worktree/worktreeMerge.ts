@@ -1,3 +1,6 @@
+import { readdir } from 'node:fs/promises';
+import { resolve } from 'node:path';
+
 import { MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { splitNul } from '#/features/worktree/app/worktreePorcelain';
 
@@ -14,6 +17,7 @@ import { reattachBranch, type RepositoryHead } from './worktreePlacement';
 import { settle } from './worktreeSettle';
 
 const LOG_LIMIT = 20;
+const MERGE_HOOKS = ['pre-merge-commit', 'prepare-commit-msg', 'commit-msg', 'post-merge'];
 
 type PreviewItem = ProjectMergePreview['items'][number];
 
@@ -46,17 +50,24 @@ export async function previewMerge(
   host: WorktreeHost,
   context: MergeContext,
   candidates: readonly MergeCandidate[],
+  onMerged: (record: ProjectWorktreeRecord) => void,
 ): Promise<ProjectMergePreview> {
   const main = await readMainFolder(host.git, context.mainPath);
   const items: PreviewItem[] = [];
   for (const candidate of candidates) {
-    const item = await previewItem(host, context, candidate, main);
+    const report = await host.report(candidate.record);
+    if (report.checked && report.commits.unmerged === 0) {
+      onMerged(candidate.record);
+      continue;
+    }
+    const item = await previewItem(host, context, candidate, report, main);
     if (item !== undefined) items.push(item);
   }
   return {
     targetBranch: context.headBranch ?? candidates[0]?.record.targetBranch ?? '',
     mainFolderDirtyFiles: main.dirty,
     items,
+    skippedHooks: await mergeHooks(host.git, context.mainPath),
   };
 }
 
@@ -64,14 +75,13 @@ async function previewItem(
   host: WorktreeHost,
   context: MergeContext,
   { threadId, title, record }: MergeCandidate,
+  report: LossReport,
   main: MainFolderState,
 ): Promise<PreviewItem | undefined> {
   const { repoRoot } = context;
-  const report = await host.report(record);
   const tip = tipOf(report);
   const target = record.targetBranch;
   if (tip === undefined || (await host.git.branchCommit(target, repoRoot)) === undefined) return undefined;
-  if (report.checked && report.commits.unmerged === 0) return undefined;
   const commits = Number.parseInt(await host.git.read(['rev-list', '--count', tip, '--not', target], repoRoot), 10);
   const changed = await changedFiles(host.git, repoRoot, target, tip);
   const conflictFiles = await predictConflicts(host.git, repoRoot, target, tip);
@@ -123,7 +133,7 @@ export async function mergeCandidate(
 ): Promise<MergeOutcome> {
   const { projectId } = context;
   const { threadId } = candidate;
-  const operation = startOperation('merge');
+  const operation = startOperation(host, 'merge');
   let claimed: ProjectWorktreeRecord | undefined;
   try {
     claimed = await claimRecord(host, projectId, candidate.record.id, operation, (record) =>
@@ -200,7 +210,7 @@ async function mergeClaimed(
   if (reason !== undefined) return blocked(reason, BLOCK_TEXTS[reason]);
   if (report.commits.unmerged === 0) return { record, result: { threadId, status: 'merged' } };
 
-  record = await updateClaimed(host, projectId, record, await reattachBranch(host, context, record, report));
+  record = await updateClaimed(host, projectId, record, await reattachBranch(host, context, record, report, { hooks: false }));
   const merged = await git.run(
     ['merge', '--no-edit', '--ff', '--commit', '--no-squash', '--no-autostash', '--no-overwrite-ignore', `refs/heads/${target}`],
     record.path,
@@ -266,6 +276,13 @@ function tipOf(report: LossReport): string | undefined {
 
 function outputOf(result: { readonly stdout: string; readonly stderr: string }): string {
   return `${result.stderr.trim()}\n${result.stdout.trim()}`.trim();
+}
+
+async function mergeHooks(git: ProjectGit, mainPath: string): Promise<readonly string[]> {
+  const directory = await git.withHooks().line(['rev-parse', '--git-path', 'hooks'], mainPath);
+  if (directory === undefined) return [];
+  const names = await readdir(resolve(mainPath, directory)).catch((): string[] => []);
+  return MERGE_HOOKS.filter((name) => names.includes(name));
 }
 
 async function readMainFolder(git: ProjectGit, mainPath: string): Promise<MainFolderState> {

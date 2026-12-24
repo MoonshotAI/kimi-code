@@ -44,7 +44,9 @@ describe('merging the work of threads', () => {
     await work('busy', 'busy.txt', 'b\n', false);
     h.workingThreads.add('busy');
 
+    write(h.repo, '.git/hooks/post-merge', '#!/bin/sh\n');
     const preview = await h.service.mergePreview(PROJECT_ID);
+    expect(preview.skippedHooks).toEqual(['post-merge']);
     expect(preview).toMatchObject({ targetBranch: 'main', mainFolderDirtyFiles: ['right.txt'] });
     const byThread = new Map(preview.items.map((item) => [item.threadId, item]));
     expect([...byThread.keys()].toSorted()).toEqual(['clash', 'draft', 'left', 'right']);
@@ -95,6 +97,29 @@ describe('merging the work of threads', () => {
     const released = await h.record(worktreeId);
     expect(released).toMatchObject({ state: 'spare', lastThreadId: 't1' });
     expect(released.threadId).toBeUndefined();
+  });
+
+  it('counts a squash merge as merged, takes it off the card, and keeps the branch', async () => {
+    const first = await h.worktree('t1');
+    commit(first.path, 'app.txt', 'draft\n');
+    commit(first.path, 'app.txt', 'final\n');
+    await h.finish('t1');
+    expect((await h.service.mergePreview(PROJECT_ID)).items).toHaveLength(1);
+    git(h.repo, 'merge', '-q', '--squash', first.branch!);
+    git(h.repo, 'commit', '-q', '-m', 'squashed');
+    expect((await h.service.mergePreview(PROJECT_ID)).items).toEqual([]);
+    await h.service.whenIdle();
+    expect(await h.record(first.worktreeId)).toMatchObject({ state: 'spare', branch: first.branch });
+
+    commit(h.repo, 'app.txt', 'changed again\n');
+    await h.service.recover(PROJECT_ID);
+    expect(await h.record(first.worktreeId)).toMatchObject({ state: 'spare' });
+    const next = await h.worktree('t2');
+    expect(next.path).toBe(first.path);
+    expect(branches(h.repo)).toContain(first.branch);
+    git(h.repo, 'branch', '-q', '-D', first.branch!);
+    await h.finish('t2');
+    expect(branches(h.repo)).toEqual(['main']);
   });
 
   it('keeps a branch that the app did not make', async () => {

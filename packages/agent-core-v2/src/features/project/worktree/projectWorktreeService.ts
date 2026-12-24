@@ -47,6 +47,7 @@ import { PROJECT_SCRIPT_KINDS, ProjectScripts } from './projectScripts';
 import { readRepoInfo } from './repoInfo';
 import { forgetWorktree } from './worktreeForget';
 import {
+  abandonOperations,
   claimRecord,
   endOperation,
   operationAlive,
@@ -90,6 +91,7 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
   readonly git: ProjectGit;
   readonly records: WorktreeRecords;
   readonly scriptFiles: ProjectScripts;
+  readonly operations = new Set<string>();
   private readonly changed = this._register(new Emitter<{ projectId: string }>());
   readonly onDidChange: Event<{ projectId: string }> = this.changed.event;
   private readonly startedAt = Date.now();
@@ -122,6 +124,7 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
 
   override dispose(): void {
     this.shutdown.abort();
+    abandonOperations(this);
     super.dispose();
   }
 
@@ -187,6 +190,12 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
       ...(mainPath === undefined ? {} : { mainPath }),
       ...options,
     });
+  }
+
+  async looksIntact(record: ProjectWorktreeRecord): Promise<boolean> {
+    const homeDir = (await resolveExisting(this.bootstrap.homeDir)).path;
+    const folder = await glanceAtFolder(this.git, record, homeDir).catch(() => undefined);
+    return folder === 'ok';
   }
 
   async usedByOthers(record: ProjectWorktreeRecord): Promise<boolean> {
@@ -342,7 +351,7 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
   }
 
   async releaseRecord(projectId: string, worktreeId: string): Promise<ProjectWorktreeRecord> {
-    const operation = startOperation('release');
+    const operation = startOperation(this, 'release');
     try {
       const claimed = await claimRecord(this, projectId, worktreeId, operation, () => ({}));
       const settled = await settle(this, claimed, await this.report(claimed));
@@ -452,11 +461,14 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
       if (!records.some((record) => record.id === id)) throw worktreeNotFound(id);
     }
     for (const id of worktreeIds) {
-      const operation = startOperation('release');
+      const operation = startOperation(this, 'release');
       try {
-        const claimed = await claimRecord(this, projectId, id, operation, () => ({ leftOnBranch: true }));
+        const claimed = await claimRecord(this, projectId, id, operation, () => ({}));
+        const { registration, commits } = await this.report(claimed);
+        const leftCommits = [registration?.head, commits.branchTip].filter((commit) => commit !== undefined);
+        const left = await updateClaimed(this, projectId, claimed, { leftOnBranch: true, leftCommits });
         const settled =
-          claimed.state === 'in_use' ? { operation: undefined } : await settle(this, claimed, await this.report(claimed));
+          left.state === 'in_use' ? { operation: undefined } : await settle(this, left, await this.report(left));
         await updateClaimed(this, projectId, claimed, settled);
       } finally {
         endOperation(operation);
@@ -472,7 +484,13 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
       return { targetBranch: info.headBranch ?? '', mainFolderDirtyFiles: [], items: [] };
     }
     const context = await this.mergeContext(projectId);
-    return previewMerge(this, context, [...candidates.values()]);
+    return previewMerge(this, context, [...candidates.values()], (record) => {
+      if (record.keptReason !== 'unmerged') return;
+      this.keepUp(async () => {
+        await this.releaseRecord(projectId, record.id);
+        await trimSpares(this, projectId);
+      });
+    });
   }
 
   async merge(projectId: string, threadIds: readonly string[]): Promise<readonly ProjectMergeResult[]> {
@@ -557,7 +575,7 @@ export class ProjectWorktreeService extends Disposable implements IProjectWorktr
     const candidates: MergeCandidate[] = [];
     for (const record of await this.records.read(projectId)) {
       const threadId = threadOf(record);
-      if (threadId === undefined) continue;
+      if (threadId === undefined || record.state === 'attention') continue;
       if (threadIds === undefined ? record.state !== 'kept' : !threadIds.includes(threadId)) continue;
       if (record.sessionId !== undefined && record.sessionId !== meta.coordinatorSessionId) continue;
       candidates.push({ threadId, title: known.get(threadId)?.title ?? record.lastThreadTitle ?? threadId, record });

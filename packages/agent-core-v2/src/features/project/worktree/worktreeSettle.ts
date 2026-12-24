@@ -1,7 +1,7 @@
 import type { ProjectWorktreeRecord, WorktreeKeptReason } from '../projectWorktrees';
-import { checkoutOfBranch, type LossReport } from './lossCheck';
+import { checkoutOfBranch, unmergedCommits, type LossReport } from './lossCheck';
 import type { ProjectGit } from './projectGit';
-import { createBranch, deleteBranch, detachHead, freeBranchName } from './worktreeBranches';
+import { createBranch, deleteBranch, detachHead, freeBranchName, newBranchName } from './worktreeBranches';
 import type { RecordPatch, WorktreeHost } from './worktreeHost';
 
 type BranchState = Pick<ProjectWorktreeRecord, 'branch' | 'branchCreatedByApp'>;
@@ -11,7 +11,11 @@ export async function settle(
   record: ProjectWorktreeRecord,
   report: LossReport,
 ): Promise<RecordPatch> {
+  const rescuedCommits = report.folder === 'ok' ? await rescueAbandoned(host, record, report) : record.rescuedCommits;
+  const landedCommits = [...new Set([...(record.landedCommits ?? []), ...report.commits.landed])];
   const released: RecordPatch = {
+    rescuedCommits,
+    landedCommits: landedCommits.length === 0 ? undefined : landedCommits,
     threadId: undefined,
     sessionId: undefined,
     operation: undefined,
@@ -28,7 +32,8 @@ export async function settle(
   const keptReason = reasonToKeep(record, report);
   if (keptReason !== undefined) return { ...released, ...branch, state: 'kept', keptReason };
   const idle = record.cleanup?.status === 'failed' ? 'kept' : 'spare';
-  if (await deleteMergedBranch(host.git, { ...record, ...branch }, report)) {
+  const sameBranch = branch.branch === record.branch;
+  if (sameBranch && (await deleteMergedBranch(host.git, { ...record, ...branch }, report))) {
     return { ...released, state: idle, branch: undefined, branchCreatedByApp: false };
   }
   return { ...released, ...branch, state: idle };
@@ -37,8 +42,31 @@ export async function settle(
 function reasonToKeep(record: ProjectWorktreeRecord, report: LossReport): WorktreeKeptReason | undefined {
   if (report.submoduleWork) return 'submodule';
   if (report.files.length > 0) return 'uncommitted';
-  if (report.commits.unmerged > 0 && record.leftOnBranch !== true) return 'unmerged';
+  const orphansAreOnBranchNow = record.leftOnBranch === true && report.commits.orphaned > 0;
+  const unmerged = orphansAreOnBranchNow ? report.commits.unmergedSinceLeft : unmergedCommits(report, record);
+  if (unmerged > 0) return 'unmerged';
   return undefined;
+}
+
+export async function rescueAbandoned(
+  host: WorktreeHost,
+  record: ProjectWorktreeRecord,
+  report: LossReport,
+): Promise<readonly string[] | undefined> {
+  const { git } = host;
+  const { abandoned } = report.commits;
+  if (abandoned.length === 0) return record.rescuedCommits;
+  const branches: string[] = [];
+  for (const commit of abandoned) {
+    let held = false;
+    for (const branch of branches) held ||= await isAncestor(git, record.repoRoot, commit, `refs/heads/${branch}`);
+    if (held) continue;
+    const branch = await newBranchName(git, record.repoRoot);
+    await createBranch(git, record.repoRoot, branch, commit);
+    branches.push(branch);
+  }
+  host.warn(`commits on no branch in ${record.path} are now on ${branches.join(', ')}`, 'kept');
+  return [...(record.rescuedCommits ?? []), ...abandoned];
 }
 
 async function letGoOfBranch(

@@ -265,6 +265,7 @@ describe('server-v2 project worktrees', () => {
       fake.preview = {
         targetBranch: 'main',
         mainFolderDirtyFiles: ['x.txt'],
+        skippedHooks: ['pre-merge-commit'],
         items: [
           { ...item, threadId: 'thread-1', log: [{ sha: 'abc1234', subject: 'Fix login' }] },
           { ...item, threadId: 'thread-2' },
@@ -282,6 +283,7 @@ describe('server-v2 project worktrees', () => {
       expect(some.data).toMatchObject({
         target_branch: 'main',
         main_folder_dirty_files: ['x.txt'],
+        skipped_hooks: ['pre-merge-commit'],
         items: [
           {
             thread_id: 'thread-1',

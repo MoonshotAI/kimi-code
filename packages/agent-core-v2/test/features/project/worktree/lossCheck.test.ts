@@ -19,7 +19,8 @@ describe('worktree loss check', () => {
   beforeEach(() => {
     env = createTestRepo();
     worktree = join(env.home, 'worktrees', '1224-abcd');
-    git(env.repo, 'worktree', 'add', '-q', '-b', 'kimi/1224-abcd', worktree);
+    const lock = ['--lock', '--reason', 'Kimi Code project worktree'];
+    git(env.repo, 'worktree', 'add', '-q', ...lock, '-b', 'kimi/1224-abcd', worktree);
     record = recordOf(env.repo, worktree);
   });
 
@@ -149,7 +150,10 @@ describe('worktree loss check', () => {
       const report = await check();
       expect(report.commits.unmerged).toBe(2);
       expect(report.commits.branchMerged).toBe(false);
-      expect(toWorktreeLossCheck(report, { ...record, leftOnBranch: true }, false).unmergedCommits).toBe(0);
+      expect((await check({ leftOnBranch: true, leftCommits: [git(worktree, 'rev-parse', 'HEAD')] })).commits).toMatchObject({
+        unmerged: 2,
+        unmergedSinceLeft: 0,
+      });
     });
 
     it('sees a merge, also after the target moved on', async () => {
@@ -166,13 +170,55 @@ describe('worktree loss check', () => {
       commit(worktree, 'b.txt', 'b\n');
       git(env.repo, 'merge', '-q', '--squash', 'kimi/1224-abcd');
       git(env.repo, 'commit', '-q', '-m', 'squashed');
-      expect((await check()).commits.unmerged).toBe(0);
+      const { commits } = await check();
+      expect(commits).toMatchObject({ unmerged: 0, branchMerged: false });
+      expect(commits.landed).toEqual([git(worktree, 'rev-parse', 'HEAD')]);
     });
 
-    it('keeps commits that cancel each other out', async () => {
+    it('sees a squash merge of several commits to the same file, but keeps the branch', async () => {
+      for (const text of ['one\n', 'two\n', 'three\n']) commit(worktree, 'README.md', text);
+      git(env.repo, 'merge', '-q', '--squash', 'kimi/1224-abcd');
+      git(env.repo, 'commit', '-q', '-m', 'squashed');
+      commit(env.repo, 'other.txt', 'later\n');
+      expect((await check()).commits).toMatchObject({ unmerged: 0, branchMerged: false });
+    });
+
+    it('is not sure after the target changed the same lines again, unless it saw the merge before', async () => {
+      const tip = commit(worktree, 'README.md', 'thread\n');
+      git(env.repo, 'merge', '-q', '--squash', 'kimi/1224-abcd');
+      git(env.repo, 'commit', '-q', '-m', 'squashed');
+      commit(env.repo, 'README.md', 'changed again\n');
+      expect((await check()).commits).toMatchObject({ unmerged: 1, branchMerged: false });
+      expect((await check({ landedCommits: [tip] })).commits).toMatchObject({ unmerged: 0, branchMerged: false });
+    });
+
+    it('frees the folder but not the branch for a commit and its revert', async () => {
       commit(worktree, 'a.txt', 'a\n');
       git(worktree, 'revert', '--no-edit', 'HEAD');
+      expect((await check()).commits).toMatchObject({ unmerged: 0, branchMerged: false });
+    });
+
+    it('lets an empty branch go', async () => {
+      commit(env.repo, 'later.txt', 'later\n');
+      expect((await check()).commits).toMatchObject({ unmerged: 0, landed: [], branchMerged: true });
+    });
+
+    it('compares with the target branch of the remote as last fetched, also without tracking', async () => {
+      const remote = join(env.root, 'remote.git');
+      git(env.root, 'init', '-q', '--bare', '-b', 'main', remote);
+      git(env.repo, 'remote', 'add', 'origin', remote);
+      git(env.repo, 'push', '-q', 'origin', 'main');
+      commit(worktree, 'a.txt', 'a\n');
+      commit(worktree, 'a.txt', 'b\n');
+      const other = join(env.root, 'other');
+      git(env.root, 'clone', '-q', remote, other);
+      git(other, 'config', 'user.email', 'test@example.com');
+      git(other, 'config', 'user.name', 'Test');
+      commit(other, 'a.txt', 'b\n', 'squashed on the server');
+      git(other, 'push', '-q', 'origin', 'main');
       expect((await check()).commits.unmerged).toBe(2);
+      git(env.repo, 'fetch', '-q', 'origin');
+      expect((await check()).commits).toMatchObject({ unmerged: 0, branchMerged: false });
     });
 
     it('does not count commits that were only pushed', async () => {
@@ -253,6 +299,29 @@ describe('worktree loss check', () => {
     const bumped = await check();
     expect(bumped.files).toEqual([]);
     expect(bumped.submoduleWork).toBe(true);
+  });
+
+  it('does not count a release tag of a submodule that the main folder has too', async () => {
+    const library = join(env.root, 'library');
+    initRepo(library);
+    commit(library, 'lib.txt', 'lib\n');
+    git(library, 'switch', '-q', '-c', 'release');
+    commit(library, 'lib.txt', 'released\n');
+    git(library, 'tag', 'v1');
+    git(library, 'switch', '-q', 'main');
+    git(library, 'branch', '-q', '-D', 'release');
+    git(env.repo, 'submodule', '-q', 'add', library, 'lib');
+    git(join(env.repo, 'lib'), 'fetch', '-q', '--tags');
+    git(env.repo, 'commit', '-q', '-m', 'add lib');
+    git(worktree, 'merge', '-q', 'main');
+    git(worktree, 'submodule', '-q', 'update', '--init');
+    git(join(worktree, 'lib'), 'fetch', '-q', '--tags');
+    expect((await check()).submoduleWork).toBe(false);
+  });
+
+  it.runIf(process.platform === 'linux')('answers "could not check" for a name that is not UTF-8', async () => {
+    writeFileSync(Buffer.concat([Buffer.from(`${worktree}/`), Buffer.from([0x66, 0xff, 0x2e, 0x74])]), 'mine\n');
+    expect((await check()).checked).toBe(false);
   });
 
   describe('folder', () => {

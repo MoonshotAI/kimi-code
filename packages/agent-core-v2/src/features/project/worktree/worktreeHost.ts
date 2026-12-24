@@ -19,18 +19,20 @@ export const DEFAULT_WORKTREE_SETTINGS: ProjectWorktreeSettings = {
   spareTtlDays: 7,
 };
 
-export type ReportOptions = Pick<LossCheckOptions, 'ignoreDeletions' | 'mainCopiesAreHarmless'>;
+export type ReportOptions = Pick<LossCheckOptions, 'ignoreDeletions' | 'mainCopiesAreHarmless' | 'at'>;
 
 export interface WorktreeHost {
   readonly git: ProjectGit;
   readonly records: WorktreeRecords;
   readonly worktrees: IWorktreeService;
   readonly scriptFiles: ProjectScripts;
+  readonly operations: Set<string>;
   now(): number;
   isClosing(): boolean;
   requireProject(projectId: string): Promise<KimiProjectMeta>;
   mainFolder(meta: KimiProjectMeta, sessionId?: string): string | undefined;
   report(record: ProjectWorktreeRecord, options?: ReportOptions): Promise<LossReport>;
+  looksIntact(record: ProjectWorktreeRecord): Promise<boolean>;
   usedByOthers(record: ProjectWorktreeRecord): Promise<boolean>;
   warn(message: string, error: unknown): void;
 }
@@ -49,12 +51,14 @@ export function operationAlive(operation: ProjectWorktreeOperation | undefined):
 }
 
 export function startOperation(
+  host: Pick<WorktreeHost, 'operations'>,
   kind: ProjectWorktreeOperation['kind'],
-  extra: Pick<ProjectWorktreeOperation, 'removal' | 'createdBranch' | 'startCommits'> = {},
+  extra: Pick<ProjectWorktreeOperation, 'removal' | 'createdBranch' | 'startCommits' | 'trash' | 'discarded'> = {},
 ): ProjectWorktreeOperation {
   const token = randomUUID();
   const liveness = currentProcessLiveness();
   activeOperations.add(token);
+  host.operations.add(token);
   return {
     token,
     kind,
@@ -68,6 +72,10 @@ export function startOperation(
 
 export function endOperation(operation: ProjectWorktreeOperation): void {
   activeOperations.delete(operation.token);
+}
+
+export function abandonOperations(host: Pick<WorktreeHost, 'operations'>): void {
+  for (const token of host.operations) activeOperations.delete(token);
 }
 
 export function worktreeBusy(record: ProjectWorktreeRecord): Error2 {

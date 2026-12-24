@@ -280,6 +280,9 @@ defineExpose({ startRename });
 .project-acts:focus-within {
   display: flex;
 }
+@media (hover: none) {
+  .project-acts { display: flex; }
+}
 .project-acts :deep(.open) {
   background: var(--color-well);
   color: var(--color-text);

@@ -427,6 +427,38 @@ export const VERBS = {
   expectProjectLine: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
   followProjectLine: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
   continueThreads: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
+  addProjectFolder: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
+  expectProjectFiles: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
+  createRole: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
+  expectRole: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
+  changeRoleByPrompt: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
+  expectRoleChange: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
+  writeMemoryNote: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
+  changeProjectSettings: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
+  expectProjectSettings: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
+  expectProjects: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
+  archiveProject: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
+  deleteProject: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
+  forwardToThread: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
+  queueInThread: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
+  sendNowInThread: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
+  expectThreadAt: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
+  returnToProjectChat: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
+  openThread: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
+  expectProjectWorktrees: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
+  expectManagedWorktrees: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
+  markThreadDone: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
+  mergeThreads: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
+  removeProjectWorktree: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
+  deleteThread: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
+  writeSetupScript: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
+  expectSetupScript: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
+  reviewSetupScript: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
+  takeOverThreadPage: { on: ['desktop'], absentBecause: { web: 'Only the Desktop app has a built-in browser that threads can drive.', tui: ONLY_THE_APP_HAS_PROJECTS, acp: ONLY_THE_APP_HAS_PROJECTS }, checksInterface: true },
+  handBackThreadPage: { on: ['desktop'], absentBecause: { web: 'Only the Desktop app has a built-in browser that threads can drive.', tui: ONLY_THE_APP_HAS_PROJECTS, acp: ONLY_THE_APP_HAS_PROJECTS }, checksInterface: true },
+  switchLanguage: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
+  startChineseProject: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
+  expectQueuedInThread: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
 } as const satisfies Readonly<Record<string, VerbSpec>>;
 
 export type Verb = keyof typeof VERBS;
@@ -722,6 +754,54 @@ export interface ThreadExpectation {
 
 export type ThreadAnswerPlace = 'project chat' | 'thread';
 
+export interface ProjectFileRow {
+  readonly name: string;
+  readonly note: string;
+}
+
+export interface ProjectRole {
+  readonly name: string;
+  readonly whenToUse: string;
+  readonly instructions: string;
+  readonly icon: string;
+  readonly colour: string;
+}
+
+export interface RoleChange {
+  readonly field: string;
+  readonly before: string;
+  readonly after: string;
+}
+
+export interface ProjectSettings {
+  readonly name?: string;
+  readonly goal?: string;
+  readonly threadsAtOnce?: number | 'No limit';
+  readonly notifyMe?: boolean;
+  readonly notifyThreads?: 'When they need you' | 'When they need you or finish' | 'Never';
+}
+
+export interface ProjectDeletion {
+  readonly deleted: readonly string[];
+  readonly stays: readonly string[];
+}
+
+
+export interface ProjectWorktreeRow {
+  readonly title: string;
+  readonly status: string;
+}
+
+export interface ScriptReview {
+  readonly changedBy: string;
+  readonly removed: readonly string[];
+  readonly added: readonly string[];
+}
+
+
+export type InterfaceLanguage = 'English' | '简体中文';
+
+
 export interface Control<T> {
   readonly against: T;
 }
@@ -931,6 +1011,38 @@ interface VerbSignatures {
   expectProjectLine(text: string, control?: Control<string>): Promise<void>;
   followProjectLine(text: string, thread: string): Promise<void>;
   continueThreads(): Promise<void>;
+  expectQueuedInThread(title: string, texts: readonly string[], control?: Control<readonly string[]>): Promise<void>;
+  switchLanguage(language: InterfaceLanguage): Promise<void>;
+  startChineseProject(name: string): Promise<void>;
+  takeOverThreadPage(title: string): Promise<void>;
+  handBackThreadPage(title: string): Promise<void>;
+  openThread(title: string): Promise<void>;
+  expectProjectWorktrees(rows: readonly ProjectWorktreeRow[], control?: Control<readonly ProjectWorktreeRow[]>): Promise<void>;
+  expectManagedWorktrees(project: string, titles: readonly string[]): Promise<void>;
+  markThreadDone(title: string): Promise<void>;
+  mergeThreads(titles: readonly string[]): Promise<void>;
+  removeProjectWorktree(title: string, files: readonly string[], choice: 'cancel' | 'remove'): Promise<void>;
+  deleteThread(title: string, files: readonly string[], choice: 'cancel' | 'delete'): Promise<void>;
+  writeSetupScript(text: string): Promise<void>;
+  expectSetupScript(status: string, control?: Control<string>): Promise<void>;
+  reviewSetupScript(review: ScriptReview, choice: 'use' | 'keep'): Promise<void>;
+  forwardToThread(title: string, text: string): Promise<void>;
+  queueInThread(title: string, text: string): Promise<void>;
+  sendNowInThread(title: string, text: string): Promise<void>;
+  expectThreadAt(title: string, text: string): Promise<void>;
+  returnToProjectChat(title: string, text: string): Promise<void>;
+  addProjectFolder(folder: string): Promise<void>;
+  expectProjectFiles(files: readonly ProjectFileRow[], control?: Control<readonly ProjectFileRow[]>): Promise<void>;
+  createRole(role: ProjectRole): Promise<void>;
+  expectRole(role: ProjectRole, control?: Control<ProjectRole>): Promise<void>;
+  changeRoleByPrompt(name: string, text: string): Promise<void>;
+  expectRoleChange(role: string, change: RoleChange, control?: Control<RoleChange>): Promise<void>;
+  writeMemoryNote(file: string, text: string): Promise<void>;
+  changeProjectSettings(settings: ProjectSettings): Promise<void>;
+  expectProjectSettings(settings: ProjectSettings, control?: Control<ProjectSettings>): Promise<void>;
+  expectProjects(names: readonly string[], control?: Control<readonly string[]>): Promise<void>;
+  archiveProject(name: string): Promise<void>;
+  deleteProject(name: string, says: ProjectDeletion): Promise<void>;
 }
 
 export type Actions = { readonly [Name in Verb]: VerbSignatures[Name] };

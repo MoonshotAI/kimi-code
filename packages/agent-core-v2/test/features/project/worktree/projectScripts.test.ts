@@ -130,6 +130,22 @@ describe.skipIf(process.platform === 'win32')('project scripts', () => {
       expect(h.storedRecords()[0]!.setup).toMatchObject({ status: 'ok', outputTail: 'ready' });
     });
 
+    it.each([
+      ['ends', 'exit 0'],
+      ['takes too long', 'sleep 30'],
+    ])('stops a child that detached itself when the script %s', async (_name, ending) => {
+      const scripts = new ProjectScripts(localEnvironments(), h.env.home, () => 1, 3_000);
+      const child = `require('node:child_process').spawn(process.execPath, ['-e', 'require("node:fs").writeFileSync("child.pid", String(process.pid)); setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' }).unref()`;
+      await h.approve(
+        'setup',
+        `'${process.execPath}' -e '${child.replaceAll("'", `'\\''`)}'\nwhile [ ! -s child.pid ]; do sleep 0.1; done\n${ending}\n`,
+      );
+      await scripts.run(recordOf(h.repo, h.repo), 'setup', {});
+      const pid = Number(readFileSync(join(h.repo, 'child.pid'), 'utf8'));
+      expect(pid).toBeGreaterThan(0);
+      expect(() => process.kill(pid, 0)).toThrow();
+    });
+
     it('undoes the worktree when setup is cancelled', async () => {
       await h.approve('setup', 'touch started\nsleep 30\n');
       const controller = new AbortController();
