@@ -340,7 +340,7 @@ export function buildCoordinatorOpeningMessage(
     ? [
         `欢迎来到 **${meta.name}**。我是这个项目的协调者${folder === undefined ? '' : `，在 \`${folder}\` 里工作`}。`,
         '告诉我你想完成什么。我会把工作拆成多个并行的线程。线程会在旁边打开，你也可以在这里输入 @ 和线程名称直接给它发消息。你添加的文件和指令会共享给所有线程。',
-        '我们先从哪里开始？',
+        '先从哪里开始？',
       ]
     : [
         `Welcome to **${meta.name}**. I'm the coordinator of this project${folder === undefined ? '' : `, and I work in \`${folder}\``}.`,

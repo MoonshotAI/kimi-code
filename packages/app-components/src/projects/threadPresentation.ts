@@ -129,9 +129,9 @@ export function threadTime(t: ThreadTranslator, locale: string, iso: string, now
   if (Number.isNaN(at)) return '';
   const age = now - at;
   if (age < MINUTE) return t('sessions.justNow');
-  if (age < HOUR) return `${Math.floor(age / MINUTE)}m`;
-  if (age < DAY) return `${Math.floor(age / HOUR)}h`;
-  if (age < 7 * DAY) return `${Math.floor(age / DAY)}d`;
+  if (age < HOUR) return t('projects.time.minutes', { n: Math.floor(age / MINUTE) });
+  if (age < DAY) return t('projects.time.hours', { n: Math.floor(age / HOUR) });
+  if (age < 7 * DAY) return t('projects.time.days', { n: Math.floor(age / DAY) });
   return formatter(locale, 'date').format(at);
 }
 

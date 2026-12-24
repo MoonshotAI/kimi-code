@@ -238,6 +238,10 @@ describe('what a row and the header say', () => {
     const now = Date.parse(PROJECT_FIXTURE_NOW);
     const at = (minutes: number) => threadTime(t, 'en', new Date(now - minutes * 60_000).toISOString(), now);
     expect([at(4), at(59.9), at(125), at(3 * 1440), at(9 * 1440)]).toEqual(['4m', '59m', '2h', '3d', 'Dec 15']);
+    const zh = createKimiI18n({ locale: 'zh' }).global;
+    const inChinese = (minutes: number) =>
+      threadTime((key, params) => zh.t(key, params ?? {}), 'zh', new Date(now - minutes * 60_000).toISOString(), now);
+    expect([inChinese(4), inChinese(125), inChinese(3 * 1440), inChinese(9 * 1440)]).toEqual(['4 分钟', '2 小时', '3 天', '12月15日']);
   });
 });
 

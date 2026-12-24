@@ -59,7 +59,7 @@ const name = computed(() =>
 <template>
   <div
     class="thread-row"
-    :class="{ 'is-active': active, 'is-waiting': thread.status === 'waiting_on_you', 'is-compact': compact, 'is-menu-open': menuOpen }"
+    :class="{ 'is-active': active, 'is-waiting': thread.status === 'waiting_on_you', 'is-compact': compact, 'is-menu-open': menuOpen, 'is-long-time': locale.startsWith('zh') }"
     :title="thread.title"
     @contextmenu="!compact && emit('menu', $event)"
   >
@@ -116,7 +116,8 @@ const name = computed(() =>
 .thread-row {
   position: relative;
   display: grid;
-  grid-template-columns: 14px minmax(0, 1fr) 22px 104px 42px;
+  --thread-time: 42px;
+  grid-template-columns: 14px minmax(0, 1fr) 22px 104px var(--thread-time);
   align-items: center;
   column-gap: 10px;
   height: 30px;
@@ -126,7 +127,8 @@ const name = computed(() =>
   content-visibility: auto;
   contain-intrinsic-block-size: 30px;
 }
-.thread-row.is-compact { grid-template-columns: 14px minmax(0, 1fr) 104px 42px; }
+.thread-row.is-compact { grid-template-columns: 14px minmax(0, 1fr) 104px var(--thread-time); }
+.thread-row.is-long-time { --thread-time: 54px; }
 .thread-row:hover, .thread-row.is-menu-open { background: var(--color-hover); }
 .thread-row.is-active { background: var(--color-selected); }
 .thread-row > * { pointer-events: none; }
@@ -185,7 +187,7 @@ button.thread-row-side:hover, .is-menu-open .thread-row-more { background: var(-
 .thread-row:not(.is-compact):is(:hover, :focus-within, .is-menu-open) .thread-row-more { display: flex; }
 .thread-row:not(.is-compact):is(:hover, :focus-within, .is-menu-open) .thread-row-time { display: none; }
 @media (hover: none) {
-  .thread-row:not(.is-compact) { grid-template-columns: 14px minmax(0, 1fr) 22px 104px 60px; }
+  .thread-row:not(.is-compact) { grid-template-columns: 14px minmax(0, 1fr) 22px 104px calc(var(--thread-time) + 18px); }
   .thread-row-end { gap: var(--space-1); }
   .thread-row:not(.is-compact) .thread-row-more { display: flex; }
   .thread-row:not(.is-compact):is(:hover, :focus-within, .is-menu-open) .thread-row-time { display: inline; }

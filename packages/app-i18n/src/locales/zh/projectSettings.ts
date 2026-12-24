@@ -128,7 +128,7 @@ export default {
     coordinator: '协调者',
     noRole: '无角色',
     search: '搜索 {n} 个线程',
-    noMatch: '没有线程匹配“{q}”',
+    noMatch: '没有匹配“{q}”的线程',
     showAll: '显示全部 {n} 个',
     showTop: '只显示前 10 个',
   },
