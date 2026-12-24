@@ -3,7 +3,7 @@
     "apps/desktop/src/renderer/client/client/useKimiWebClient.ts": 265
   },
   "facade-lines": {
-    "apps/desktop/src/renderer/client/client/useKimiWebClient.ts": 947
+    "apps/desktop/src/renderer/client/client/useKimiWebClient.ts": 926
   },
   "store-cross-import": {
     "apps/desktop/src/renderer/client/stores/auth.ts": 1,
