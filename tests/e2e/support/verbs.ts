@@ -419,11 +419,14 @@ export const VERBS = {
   logOutOfProvider: { on: ['tui'], absentBecause: { desktop: 'Desktop deletes a provider in Settings, with deleteProvider().', web: 'Web deletes a provider in Settings, with deleteProvider().', acp: PROVIDERS_IN_SETTINGS.acp }, checksInterface: false },
   sendFeedback: { on: ['desktop', 'web'], absentBecause: FEEDBACK_IN_A_DIALOG, checksInterface: true },
   rateReply: { on: ['desktop', 'web'], absentBecause: RATINGS_UNDER_REPLIES, checksInterface: true },
-  createBetaProject: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
-  editProjectPanel: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
-  expectProjectOverview: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
-  sendInProjectThread: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
-  answerInProjectThread: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
+  startProject: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
+  openProject: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
+  expectThreads: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
+  sendInThread: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
+  answerThread: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
+  expectProjectLine: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
+  followProjectLine: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
+  continueThreads: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_HAS_PROJECTS, checksInterface: true },
 } as const satisfies Readonly<Record<string, VerbSpec>>;
 
 export type Verb = keyof typeof VERBS;
@@ -710,25 +713,14 @@ export const PERMISSION_MODE_NAMES: Readonly<Record<PermissionMode, string>> = {
   auto: 'Never Ask',
 };
 
-export interface BetaProjectSpec {
-  readonly name: string;
-  readonly description?: string;
-  readonly instructions?: string;
-}
+export type ThreadStatus = 'waiting on you' | 'working' | 'idle' | 'done' | 'failed' | 'stopped' | 'interrupted' | 'queued';
 
-export interface BetaProjectEdit {
-  readonly instructions?: string;
-  readonly memory?: { readonly file: string; readonly content: string };
-  readonly textFile?: { readonly name: string; readonly content: string };
-}
-
-export type BetaProjectThreadStatus = 'waiting_on_you' | 'working' | 'idle' | 'done';
-
-export interface BetaProjectThreadExpectation {
+export interface ThreadExpectation {
   readonly title: string;
-  readonly status: BetaProjectThreadStatus;
-  readonly summary?: string;
+  readonly status: ThreadStatus;
 }
+
+export type ThreadAnswerPlace = 'project chat' | 'thread';
 
 export interface Control<T> {
   readonly against: T;
@@ -931,11 +923,14 @@ interface VerbSignatures {
   logOutOfProvider(name: string): Promise<void>;
   sendFeedback(text: string, options?: FeedbackOptions): Promise<void>;
   rateReply(reply: string, rating: ReplyRating, feedback?: ReplyFeedback): Promise<void>;
-  createBetaProject(spec: BetaProjectSpec): Promise<void>;
-  editProjectPanel(edit: BetaProjectEdit): Promise<void>;
-  expectProjectOverview(threads: readonly BetaProjectThreadExpectation[]): Promise<void>;
-  sendInProjectThread(title: string, text: string, expectedReply: string): Promise<void>;
-  answerInProjectThread(title: string, option: string): Promise<void>;
+  startProject(name: string): Promise<void>;
+  openProject(name: string): Promise<void>;
+  expectThreads(threads: readonly ThreadExpectation[]): Promise<void>;
+  sendInThread(title: string, text: string, reply: string): Promise<void>;
+  answerThread(title: string, option: string, from: ThreadAnswerPlace): Promise<void>;
+  expectProjectLine(text: string): Promise<void>;
+  followProjectLine(text: string, thread: string): Promise<void>;
+  continueThreads(): Promise<void>;
 }
 
 export type Actions = { readonly [Name in Verb]: VerbSignatures[Name] };

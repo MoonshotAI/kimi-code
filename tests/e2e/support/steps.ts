@@ -277,19 +277,14 @@ export const STEP_TITLES: { readonly [Name in Verb]: (...args: Parameters<Action
   },
   sendFeedback: (text, options) =>
     `用户用 /feedback 提交反馈${quote(text)}，${options?.conversation === true ? '勾选附上这段对话' : '不附对话'}${options?.media === undefined || options.media.length === 0 ? '' : `，选上${options.media.map(quote).join('、')}`}${options?.diagnostics === true ? '，勾选附上诊断日志' : ''}`,
-  createBetaProject: (spec) => `用户打开侧栏 Projects 并新建项目${quote(spec.name)}，进入 Coordinator 会话`,
-  editProjectPanel: (edit) => {
-    const parts = [
-      ...(edit.instructions !== undefined ? ['直接保存指令'] : []),
-      ...(edit.memory !== undefined ? [`直接写入记忆 ${quote(edit.memory.file)}`] : []),
-      ...(edit.textFile !== undefined ? [`直接添加文本文件 ${quote(edit.textFile.name)}`] : []),
-    ];
-    return `用户在右侧 Project 面板中${parts.join('、')}`;
-  },
-  expectProjectOverview: (threads) =>
-    `用户切换到 Overview 标签，检查线程列表依次包含${threads.map((item) => `${quote(item.title)}（${item.status}）`).join('、')}`,
-  sendInProjectThread: (title, text) => `用户点开线程${quote(title)}的面板并直接插话${quote(text)}`,
-  answerInProjectThread: (title, option) => `用户在线程${quote(title)}的面板里选择${quote(option)}并提交回答`,
+  startProject: (name) => `用户从侧栏新建项目${quote(name)}，看到简短的欢迎语`,
+  openProject: (name) => `用户在侧栏打开项目${quote(name)}`,
+  expectThreads: (threads) => `用户在 Threads 里看到${threads.map((item) => `${quote(item.title)}（${item.status}）`).join('、')}`,
+  sendInThread: (title, text) => `用户打开线程${quote(title)}并直接发送${quote(text)}`,
+  answerThread: (title, option, from) => `用户在${from === 'thread' ? '线程' : '项目对话'}里用${quote(option)}回答线程${quote(title)}的问题`,
+  expectProjectLine: (text) => `用户在项目对话里看到一行${quote(text)}`,
+  followProjectLine: (text, thread) => `用户点开${quote(text)}这一行里的线程${quote(thread)}`,
+  continueThreads: () => '用户点击“全部继续”，让中断的线程接着工作',
 };
 
 export const DISK_TITLES = {

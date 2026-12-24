@@ -5,7 +5,7 @@ import { TIMEOUTS } from '@moonshot-ai/testkit/fixtures';
 import type { BrowserContext, Page } from '@playwright/test';
 
 import type { DriverEvidence } from '../support/record-data';
-import type { ApprovalExpectation, ApproveOptions, BetaProjectEdit, BetaProjectSpec, BetaProjectThreadExpectation, Control, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalState, InstallPluginOptions, KimiAccount, PermissionMode, PlanModeState, ProviderEdit, ReopenState, ReplyFeedback, ReplyRating, SessionBadge, SessionListView, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, SwarmMemberStatus, SwarmModeState, TaskExpectation, TaskPanelExpectation, TodoItem, ToolExpectation, TurnChanges, WorktreeRecovery } from '../support/verbs';
+import type { ApprovalExpectation, ApproveOptions, Control, CustomProvider, Diagnostic, FeedbackOptions, Frame, GitChanges, GoalAction, GoalState, InstallPluginOptions, KimiAccount, PermissionMode, PlanModeState, ProviderEdit, ReopenState, ReplyFeedback, ReplyRating, SessionBadge, SessionListView, SignInEnding, SubagentConversation, SubagentExpectation, SurfaceDriver, SwarmMemberStatus, SwarmModeState, TaskExpectation, TaskPanelExpectation, ThreadAnswerPlace, ThreadExpectation, TodoItem, ToolExpectation, TurnChanges, WorktreeRecovery } from '../support/verbs';
 import { REPLAY_TYPES, TRACE, type Recording } from '../support/replay';
 import { RendererSurface, WELCOME_DIALOG, type MenuPage } from './renderer';
 
@@ -134,24 +134,36 @@ export abstract class PageDriver implements SurfaceDriver<'desktop' | 'web'> {
     return this.window().rateReply(reply, rating, feedback);
   }
 
-  createBetaProject(spec: BetaProjectSpec): Promise<void> {
-    return this.window().createBetaProject(spec);
+  startProject(name: string): Promise<void> {
+    return this.window().startProject(name);
   }
 
-  editProjectPanel(edit: BetaProjectEdit): Promise<void> {
-    return this.window().editProjectPanel(edit);
+  openProject(name: string): Promise<void> {
+    return this.window().openProject(name);
   }
 
-  expectProjectOverview(threads: readonly BetaProjectThreadExpectation[]): Promise<void> {
-    return this.window().expectProjectOverview(threads);
+  expectThreads(threads: readonly ThreadExpectation[]): Promise<void> {
+    return this.window().expectThreads(threads);
   }
 
-  sendInProjectThread(title: string, text: string, expectedReply: string): Promise<void> {
-    return this.window().sendInProjectThread(title, text, expectedReply);
+  sendInThread(title: string, text: string, reply: string): Promise<void> {
+    return this.window().sendInThread(title, text, reply);
   }
 
-  answerInProjectThread(title: string, option: string): Promise<void> {
-    return this.window().answerInProjectThread(title, option);
+  answerThread(title: string, option: string, from: ThreadAnswerPlace): Promise<void> {
+    return this.window().answerThread(title, option, from);
+  }
+
+  expectProjectLine(text: string): Promise<void> {
+    return this.window().expectProjectLine(text);
+  }
+
+  followProjectLine(text: string, thread: string): Promise<void> {
+    return this.window().followProjectLine(text, thread);
+  }
+
+  continueThreads(): Promise<void> {
+    return this.window().continueThreads();
   }
 
   quoteReply(word: string, text: string): Promise<void> {
