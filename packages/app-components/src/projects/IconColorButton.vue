@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppProjectColor } from '@moonshot-ai/app-core/api';
+import { trackMenuSurface } from '@moonshot-ai/app-ui';
+import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 import IconColorPicker from './IconColorPicker.vue';
 import RoleIcon from './RoleIcon.vue';
 
@@ -12,47 +14,31 @@ const emit = defineEmits<{
 }>();
 
 const { t } = useI18n();
-const root = ref<HTMLElement | null>(null);
 const button = ref<HTMLButtonElement | null>(null);
 const picker = ref<InstanceType<typeof IconColorPicker> | null>(null);
-const open = ref(false);
+const { open, menuStyle, toggleAnchored, close } = useAnchoredMenu(picker);
+trackMenuSurface(open, computed(() => picker.value?.el));
 
-function close(restoreFocus = false): void {
-  open.value = false;
-  if (restoreFocus) button.value?.focus();
+async function toggle(event: MouseEvent): Promise<void> {
+  await toggleAnchored(event, 'left');
+  if (open.value) picker.value?.focusSelected();
 }
 
-async function toggle(): Promise<void> {
-  open.value = !open.value;
-  if (!open.value) return;
-  await nextTick();
-  picker.value?.focusSelected();
+function onPickerKeydown(event: KeyboardEvent): void {
+  if (event.isComposing) return;
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    event.stopPropagation();
+  } else if (event.key !== 'Tab') {
+    return;
+  }
+  close();
+  button.value?.focus();
 }
-
-function onEscape(event: KeyboardEvent): void {
-  if (!open.value) return;
-  event.preventDefault();
-  event.stopPropagation();
-  close(true);
-}
-
-function onOutside(event: Event): void {
-  if (!root.value?.contains(event.target as Node)) close();
-}
-
-watch(open, (isOpen) => {
-  const change = isOpen ? 'addEventListener' : 'removeEventListener';
-  document[change]('mousedown', onOutside, true);
-  document[change]('focusin', onOutside, true);
-});
-onBeforeUnmount(() => {
-  document.removeEventListener('mousedown', onOutside, true);
-  document.removeEventListener('focusin', onOutside, true);
-});
 </script>
 
 <template>
-  <div ref="root" class="icb" @keydown.esc="onEscape">
+  <div class="icb">
     <button
       ref="button"
       type="button"
@@ -66,21 +52,27 @@ onBeforeUnmount(() => {
     >
       <slot><RoleIcon :icon="icon" :color="color" :size="20" /></slot>
     </button>
-    <IconColorPicker
-      v-if="open"
-      ref="picker"
-      class="icb-picker"
-      :icon="icon"
-      :color="color"
-      :icons="icons"
-      @update:icon="emit('update:icon', $event)"
-      @update:color="emit('update:color', $event)"
-    />
+    <Teleport to="body">
+      <Transition name="ui-menu-pop">
+        <IconColorPicker
+          v-if="open"
+          ref="picker"
+          class="ui-menu-floating icb-picker"
+          :style="menuStyle"
+          :icon="icon"
+          :color="color"
+          :icons="icons"
+          @keydown="onPickerKeydown"
+          @update:icon="emit('update:icon', $event)"
+          @update:color="emit('update:color', $event)"
+        />
+      </Transition>
+    </Teleport>
   </div>
 </template>
 
 <style scoped>
-.icb { position: relative; flex: none; }
+.icb { flex: none; }
 .icb-button {
   display: flex;
   align-items: center;
@@ -98,5 +90,5 @@ onBeforeUnmount(() => {
 .icb-button:disabled { opacity: 0.5; cursor: not-allowed; }
 .icb-button:focus-visible,
 .icb-button.is-open { outline: none; border-color: var(--color-accent); box-shadow: var(--p-focus-ring); }
-.icb-picker { position: absolute; z-index: var(--z-raised); left: 0; top: calc(100% + 6px); }
+.icb-picker.ui-menu-floating { z-index: var(--z-modal-dropdown); }
 </style>

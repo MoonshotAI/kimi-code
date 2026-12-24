@@ -58,46 +58,61 @@ function mountPicker(locale: 'en' | 'zh' = 'en') {
 
 describe('icon and colour picker', () => {
   it('offers eight colours and 24 icons, focuses the chosen icon, and applies a choice at once', async () => {
-    const { host, icon, color, button } = mountPicker();
+    const { icon, color, button } = mountPicker();
     button.click();
-    await nextTick();
-    await nextTick();
-    expect(host.querySelectorAll('[data-color]')).toHaveLength(8);
-    expect(host.querySelectorAll('[data-icon]')).toHaveLength(24);
-    expect(document.activeElement?.getAttribute('data-icon')).toBe('x-eye');
+    await vi.waitFor(() => expect(document.activeElement?.getAttribute('data-icon')).toBe('x-eye'));
+    expect(document.querySelectorAll('[data-color]')).toHaveLength(8);
+    expect(document.querySelectorAll('[data-icon]')).toHaveLength(24);
 
-    host.querySelector<HTMLElement>('[data-color="green"]')!.click();
-    host.querySelector<HTMLElement>('[data-icon="server"]')!.click();
+    document.querySelector<HTMLElement>('[data-color="green"]')!.click();
+    document.querySelector<HTMLElement>('[data-icon="server"]')!.click();
     await nextTick();
     expect([icon.value, color.value]).toEqual(['server', 'green']);
-    expect(host.querySelector('.icb-picker')).not.toBeNull();
-    expect(host.querySelector('[data-icon="server"]')!.getAttribute('aria-pressed')).toBe('true');
+    expect(document.querySelector('.icb-picker')).not.toBeNull();
+    expect(document.querySelector('[data-icon="server"]')!.getAttribute('aria-pressed')).toBe('true');
   });
 
   it('closes on Escape without passing it on, and returns focus to the button', async () => {
-    const { host, button } = mountPicker();
+    const { button } = mountPicker();
     button.click();
-    await nextTick();
-    await nextTick();
+    await vi.waitFor(() => expect(document.activeElement?.getAttribute('data-icon')).toBe('x-eye'));
     let passedOn = false;
     const listen = () => (passedOn = true);
     document.addEventListener('keydown', listen);
     document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     document.removeEventListener('keydown', listen);
     await nextTick();
-    expect(host.querySelector('.icb-picker')).toBeNull();
+    await vi.waitFor(() => expect(document.querySelector('.icb-picker')).toBeNull());
     expect(document.activeElement).toBe(button);
     expect(passedOn).toBe(false);
   });
 
+  it('opens on top of the page, and closes on a click outside or when another menu opens', async () => {
+    const { host, button } = mountPicker();
+    button.click();
+    await nextTick();
+    await nextTick();
+    const picker = document.querySelector<HTMLElement>('.icb-picker')!;
+    expect(host.contains(picker)).toBe(false);
+    expect(picker.classList).toContain('ui-menu-floating');
+    picker.querySelector<HTMLElement>('[data-color="green"]')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    await nextTick();
+    expect(document.querySelector('.icb-picker')).not.toBeNull();
+    document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    await nextTick();
+    await vi.waitFor(() => expect(document.querySelector('.icb-picker')).toBeNull());
+  });
+
   it('names every icon and colour in both languages', async () => {
     for (const locale of ['en', 'zh'] as const) {
-      const { host, button } = mountPicker(locale);
+      const { button } = mountPicker(locale);
       button.click();
-      await nextTick();
-      const labels = [...host.querySelectorAll('.icp button')].map((b) => b.getAttribute('aria-label') ?? '');
+      await vi.waitFor(() => expect(document.querySelectorAll('.icp')).toHaveLength(1));
+      const labels = [...document.querySelectorAll('.icp button')].map((b) => b.getAttribute('aria-label') ?? '');
       expect(labels).toHaveLength(ROLE_COLORS.length + ROLE_ICON_IDS.length);
       expect(labels.filter((l) => l === '' || l.includes('projectDetails'))).toEqual([]);
+      button.click();
+      await vi.waitFor(() => expect(document.querySelector('.icp')).toBeNull());
     }
   });
 
@@ -240,6 +255,20 @@ describe('role dialog', () => {
     await vi.waitFor(() => expect(document.querySelector('[role="listbox"]')).toBeNull());
     expect(events).toEqual([]);
     field('Model').dispatchEvent(escape());
+    expect(events).toEqual([['close']]);
+  });
+
+  it('closes the icon picker with Escape before it closes the dialog', async () => {
+    const { events, field } = mountDialog();
+    field('Icon and colour').click();
+    await vi.waitFor(() => expect(document.querySelector('.icb-picker')).not.toBeNull());
+    await vi.waitFor(() => expect(document.querySelector('.icb-picker')!.contains(document.activeElement)).toBe(true));
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await nextTick();
+    await vi.waitFor(() => expect(document.querySelector('.icb-picker')).toBeNull());
+    expect(document.activeElement).toBe(field('Icon and colour'));
+    expect(events).toEqual([]);
+    field('Icon and colour').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     expect(events).toEqual([['close']]);
   });
 

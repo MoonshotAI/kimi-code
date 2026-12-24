@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppProjectRole, AppProjectThread } from '@moonshot-ai/app-core/api';
 import { Icon, IconButton } from '@moonshot-ai/app-ui';
+import { useAnchoredMenu } from '../composables/useAnchoredMenu';
 import RoleIcon from './RoleIcon.vue';
 import ThreadMenu, { type ThreadMenuAction } from './ThreadMenu.vue';
 import ThreadSwitcher from './ThreadSwitcher.vue';
@@ -21,30 +22,22 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 const role = computed(() => threadRole(props.thread, props.roles));
-const switching = ref(false);
 const renaming = ref(false);
-const rootRef = ref<HTMLElement>();
 const pickRef = ref<HTMLButtonElement>();
 const inputRef = ref<HTMLInputElement>();
+const switcherRef = ref<InstanceType<typeof ThreadSwitcher> | null>(null);
+const { open: switching, menuStyle: switcherStyle, toggleAnchored, close: closeMenu } = useAnchoredMenu(switcherRef);
 const menuRef = ref<InstanceType<typeof ThreadMenu>>();
 const menuOpen = ref(false);
 
-function onOutside(event: PointerEvent): void {
-  if (!rootRef.value?.contains(event.target as Node)) switching.value = false;
-}
-watch(switching, (open) => {
-  if (open) document.addEventListener('pointerdown', onOutside, true);
-  else document.removeEventListener('pointerdown', onOutside, true);
-});
-onBeforeUnmount(() => document.removeEventListener('pointerdown', onOutside, true));
 watch(() => props.thread.id, () => {
-  switching.value = false;
+  closeMenu();
   renaming.value = false;
 });
 
 function closeSwitcher(): void {
-  switching.value = false;
-  void nextTick(() => pickRef.value?.focus());
+  closeMenu();
+  pickRef.value?.focus();
 }
 
 function pick(threadId: string): void {
@@ -81,7 +74,7 @@ function onAct(action: ThreadMenuAction, thread: AppProjectThread): void {
 </script>
 
 <template>
-  <div ref="rootRef" class="thread-title">
+  <div class="thread-title">
     <input
       v-if="renaming"
       ref="inputRef"
@@ -102,9 +95,23 @@ function onAct(action: ThreadMenuAction, thread: AppProjectThread): void {
         aria-haspopup="dialog"
         :aria-expanded="switching"
         :title="thread.title"
-        @click="switching = !switching"
+        @click="toggleAnchored($event, 'left')"
       ><span>{{ thread.title }}</span><Icon name="chevron-down" /></button>
-      <ThreadSwitcher v-if="switching" class="thread-title-switcher" :threads="threads" :roles="roles" :active-thread-id="thread.id" @select="pick" @close="closeSwitcher" />
+      <Teleport to="body">
+        <Transition name="ui-menu-pop">
+          <ThreadSwitcher
+            v-if="switching"
+            ref="switcherRef"
+            class="ui-menu-floating"
+            :style="switcherStyle"
+            :threads="threads"
+            :roles="roles"
+            :active-thread-id="thread.id"
+            @select="pick"
+            @close="closeSwitcher"
+          />
+        </Transition>
+      </Teleport>
     </template>
     <IconButton size="sm" :label="t('projects.thread.more')" :class="{ 'is-pressed': menuOpen }" aria-haspopup="menu" @click="menuRef?.show(thread, $event)">
       <Icon name="dots-horizontal" size="sm" />
@@ -114,7 +121,7 @@ function onAct(action: ThreadMenuAction, thread: AppProjectThread): void {
 </template>
 
 <style scoped>
-.thread-title { position: relative; flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 2px; }
+.thread-title { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 2px; }
 .thread-title-role { margin-left: 6px; }
 .thread-title-pick {
   display: flex;
@@ -135,7 +142,6 @@ function onAct(action: ThreadMenuAction, thread: AppProjectThread): void {
 .thread-title-pick:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -1px; }
 .thread-title-pick > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .thread-title-pick :deep(svg) { flex: none; width: 12px; height: 12px; color: var(--color-text-muted); }
-.thread-title-switcher { position: absolute; z-index: 20; top: 34px; left: 0; }
 .thread-title-input {
   width: 260px;
   max-width: 100%;

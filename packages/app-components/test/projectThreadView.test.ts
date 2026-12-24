@@ -147,11 +147,10 @@ describe('thread view', () => {
   it('switches to another thread from its title', async () => {
     const { host, events } = view(threadOf('tests'));
     host.querySelector<HTMLElement>('.thread-title-pick')!.click();
-    await nextTick();
-    host.querySelector<HTMLElement>('[role=option]')!.click();
+    await vi.waitFor(() => expect(document.querySelector('.thread-switcher [role=option]')).not.toBeNull());
+    document.querySelector<HTMLElement>('.thread-switcher [role=option]')!.click();
     expect(events).toEqual([['switch', 'node']]);
-    await nextTick();
-    expect(host.querySelector('[role=listbox]')).toBeNull();
+    await vi.waitFor(() => expect(document.querySelector('.thread-switcher')).toBeNull());
     expect(document.activeElement).toBe(host.querySelector('.thread-title-pick'));
   });
 
