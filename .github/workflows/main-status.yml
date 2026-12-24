@@ -13,9 +13,10 @@ name: Main status
 # A push that left the driver self-tests to the nightly run cannot show that a
 # surface which broke in a push that ran them works again: only a green push
 # that ran them, or a later red one without them, moves that surface on.
-# CI runs on main share one concurrency group that keeps only the newest
-# waiting run, so a rerun must not start while a newer one waits: it would
-# push that one out. CI runs that were pushed out have no jobs and are ignored.
+# CI runs on main share one concurrency group that cancels the run in progress
+# and keeps only the newest waiting run, so a rerun must not start while a
+# newer one waits: it would push that one out. Cancelled runs with a newer push
+# are ignored.
 # CI has recovered after one green run, E2E after two, because some E2E jobs
 # run close to their time limit and flip back and forth.
 # The main-status-e2e and main-status-ci artifacts remember what was already
