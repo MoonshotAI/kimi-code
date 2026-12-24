@@ -252,7 +252,6 @@ import {
 } from './mappers';
 import type {
   fsDiffResponseSchema,
-  fsGrepResponseSchema,
   fsListResponseSchema,
   fsReadResponseSchema,
   fsSearchResponseSchema,
@@ -449,7 +448,6 @@ function mapSuggestResult(data: WireSearchFilesResult): SuggestFilesResult {
   };
 }
 
-type WireGrepFilesResult = z.infer<typeof fsGrepResponseSchema>;
 
 type WireDiffResult = z.infer<typeof fsDiffResponseSchema>;
 
@@ -2097,39 +2095,6 @@ export class DaemonKimiWebApi implements KimiWebApi {
       },
     );
     return finalResult ?? { items: [], truncated: false };
-  }
-
-  async grepFiles(
-    sessionId: string,
-    input: { pattern: string; regex?: boolean; caseSensitive?: boolean },
-  ): Promise<{
-    files: Array<{
-      path: string;
-      matches: Array<{
-        line: number;
-        col: number;
-        text: string;
-        before: string[];
-        after: string[];
-      }>;
-    }>;
-    filesScanned: number;
-    truncated: boolean;
-    elapsedMs: number;
-  }> {
-    const body: Record<string, unknown> = { pattern: input.pattern };
-    if (input.regex !== undefined) body['regex'] = input.regex;
-    if (input.caseSensitive !== undefined) body['case_sensitive'] = input.caseSensitive;
-    const data = await this.http.post<WireGrepFilesResult>(
-      `/sessions/${encodeURIComponent(sessionId)}/fs:grep`,
-      body,
-    );
-    return {
-      files: data.files,
-      filesScanned: data.files_scanned,
-      truncated: data.truncated,
-      elapsedMs: data.elapsed_ms,
-    };
   }
 
   async getGitStatus(

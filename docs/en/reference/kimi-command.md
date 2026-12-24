@@ -192,7 +192,9 @@ kimi -S "$SID" -p "Run the unit tests and fix any failures"
 | --- | --- |
 | `0` | The task completed normally |
 | `1` | Invalid CLI arguments, model authentication not ready, or an execution error |
+| `3` | `kimi -p "/goal …"`: the goal is blocked |
 | `4` | The session specified via `-S` / `-c` is currently held by another process |
+| `6` | `kimi -p "/goal …"`: the goal is paused, or still unfinished when the run ends |
 
 ## Subcommands
 

@@ -3,11 +3,17 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { ConversationStatus, PermissionMode, PinnedEntry, Session, WorkspaceGroup } from '../../types';
 import type { FsBrowseResult } from '../../core/api';
-import { copyTextToClipboard, type MainView } from '../../core/lib';
+import {
+  copyTextToClipboard,
+  isRcLocation,
+  readDeviceIdFromLocation,
+  stripRcDevicePrefix,
+  type MainView,
+} from '../../core/lib';
 import { toast } from '../../client/client';
 import { useIsWideMobile } from '../../client/composables';
 import { AddWorkspaceDialog, BottomSheet } from '../../features';
-import { Avatar, Button, Icon, Input } from '../../ui';
+import { Avatar, Button, Icon, Input, isImeKeyEvent } from '../../ui';
 import { useRemoteControl } from '../../composables/useRemoteControl';
 import MobileTabBar, { type MobileTabKey } from './MobileTabBar.vue';
 import MobileSessionListView from './MobileSessionListView.vue';
@@ -184,6 +190,13 @@ watch(
 onMounted(() => {
   void rc.open();
   if (typeof window !== 'undefined') {
+    if (!isRcLocation(window.location) && readDeviceIdFromLocation(window.location) !== undefined) {
+      window.history.replaceState(
+        { ...window.history.state },
+        '',
+        stripRcDevicePrefix(window.location.pathname) + window.location.search + window.location.hash,
+      );
+    }
     window.addEventListener('popstate', onPopState);
   }
   if (typeof document === 'undefined') return;
@@ -392,6 +405,10 @@ function submitProjectRename(): void {
   if (!wsMenuId.value || !name) return;
   emit('renameWorkspace', wsMenuId.value, name);
   closeProjectMenu();
+}
+function onRenameEnter(event: KeyboardEvent): void {
+  if (isImeKeyEvent(event)) return;
+  submitProjectRename();
 }
 
 async function copyProjectPath(): Promise<void> {
@@ -690,7 +707,7 @@ defineExpose({ openAddProject });
             v-model="wsRenameValue"
             size="md"
             :placeholder="t('sidebar.rename')"
-            @keydown.enter="void submitProjectRename()"
+            @keydown.enter="onRenameEnter"
           />
           <Button
             variant="primary"
