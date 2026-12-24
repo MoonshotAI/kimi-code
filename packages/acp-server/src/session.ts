@@ -37,7 +37,7 @@ import type { ToolInputDisplay } from '@moonshot-ai/agent-core-v2/tool/toolInput
 
 import type { AcpClient } from './acp-client';
 import type { AcpTerminalCreatedEvent, IAcpConnection } from './acp-fs';
-import { unavailableModelMessage, type UnavailableModel } from './available-model';
+import { replacedModelMessage, unavailableModelMessage, type ReplacedModel, type UnavailableModel } from './available-model';
 import {
   ACP_BUILTIN_SLASH_COMMAND_NAMES,
   ACP_BUILTIN_SLASH_COMMANDS,
@@ -210,6 +210,9 @@ export class AcpSession {
   private knownToClient = false;
   private modelCatalogStale = false;
   private unavailableModel: UnavailableModel | undefined;
+  private chosenModelId = '';
+  private currentModelName = '';
+  private replacedModel: ReplacedModel | undefined;
   private disposed = false;
   private reportedUnavailableModelId: string | undefined;
   private currentThinkingLevel: string = 'off';
@@ -415,6 +418,11 @@ export class AcpSession {
       this.session.events.on('skills.changed', () => {
         void this.refreshSkills().then(() => this.emitAvailableCommandsUpdate({ onlyIfChanged: true }));
       }),
+      this.klient.events.on('kosong.model.retired', ({ from, to, fromDisplayName }) => {
+        if (from !== this.chosenModelId && from !== this.replacedModel?.to) return;
+        this.replacedModel = { from: this.replacedModel?.from ?? fromDisplayName, to };
+        void this.modelCatalogChanged();
+      }),
       this.klient.events.on('kosong.changed', () => {
         void this.modelCatalogChanged();
       }),
@@ -432,6 +440,7 @@ export class AcpSession {
     });
     this.subscriptions.push({ dispose: unsubscribeTerminal });
     await this.readModelSelection();
+    this.chosenModelId = this.currentModelId;
     await this.refreshSkills();
   }
 
@@ -447,6 +456,7 @@ export class AcpSession {
   }
 
   adoptAgentStartedTurns(previous: AcpSession): void {
+    this.replacedModel = previous.replacedModel;
     for (const turnId of previous.agentStartedTurnIds) this.agentStartedTurnIds.add(turnId);
   }
 
@@ -548,11 +558,12 @@ export class AcpSession {
     return this.resolveCommands().commands;
   }
 
-  async announced(): Promise<void> {
+  async announced(policyWarnings: readonly string[] = []): Promise<void> {
     this.knownToClient = true;
     await this.emitAvailableCommandsUpdate();
+    for (const warning of policyWarnings) this.emitWarning('Managed policy', warning);
     if (this.modelCatalogStale) await this.modelCatalogChanged();
-    this.reportUnavailableModel();
+    this.reportModel();
   }
 
   private async modelCatalogChanged(): Promise<void> {
@@ -560,7 +571,7 @@ export class AcpSession {
     if (this.modelCatalogStale) return;
     await this.readModelSelection();
     await this.emitConfigOptionUpdate();
-    this.reportUnavailableModel();
+    this.reportModel();
   }
 
   private async modelsConfigured(): Promise<void> {
@@ -572,14 +583,28 @@ export class AcpSession {
     await this.readModelSelection();
     if (wasAvailable && this.unavailableModel === undefined) return;
     await this.emitConfigOptionUpdate();
+    this.reportModel();
+  }
+
+  private reportModel(): void {
+    if (this.disposed || !this.knownToClient) return;
+    if (!this.notices && this.driver !== undefined && !this.driver.settled) return;
+    this.reportReplacedModel();
     this.reportUnavailableModel();
+  }
+
+  private reportReplacedModel(): void {
+    const model = this.replacedModel;
+    if (model === undefined || model.to !== this.currentModelId) return;
+    this.replacedModel = undefined;
+    this.chosenModelId = model.to;
+    this.emitWarning('Model replaced', replacedModelMessage({ ...model, to: this.currentModelName }));
   }
 
   private reportUnavailableModel(): void {
     const model = this.unavailableModel;
-    if (this.disposed || model?.id === this.reportedUnavailableModelId) return;
+    if (model?.id === this.reportedUnavailableModelId) return;
     if (model?.id === '' && !model.alternatives) return;
-    if (!this.notices && this.driver !== undefined && !this.driver.settled) return;
     this.reportedUnavailableModelId = model?.id;
     if (model !== undefined) this.emitWarning('Model unavailable', unavailableModelMessage(model));
   }
@@ -1016,7 +1041,7 @@ export class AcpSession {
     for (const early of driver.early.splice(0)) {
       if (early.kind !== 'turnEvent') early.dispatch();
     }
-    this.reportUnavailableModel();
+    this.reportModel();
     action();
   }
 
@@ -1427,8 +1452,9 @@ export class AcpSession {
       this.currentModelId = await this.agent.getModel();
       this.currentThinkingLevel = await this.agent.getThinking();
       const models = await this.klient.global.kosong.listModels();
-      const listed = models.some((item) => item.model === this.currentModelId);
-      this.unavailableModel = listed ? undefined : { id: this.currentModelId, alternatives: models.length > 0 };
+      const listed = models.find((item) => item.model === this.currentModelId);
+      this.currentModelName = listed?.display_name ?? this.currentModelId;
+      this.unavailableModel = listed !== undefined ? undefined : { id: this.currentModelId, alternatives: models.length > 0 };
     } catch (error) {
       log.warn('acp: could not read model/thinking state', {
         sessionId: this.sessionId,
@@ -1456,6 +1482,8 @@ export class AcpSession {
     const hasSuffix = id.endsWith(suffix);
     const baseId = hasSuffix ? id.slice(0, -suffix.length) : id;
     await this.agent.setModel(baseId);
+    this.chosenModelId = baseId;
+    this.replacedModel = undefined;
     this.unavailableModel = undefined;
     this.reportedUnavailableModelId = undefined;
     this.currentModelId = baseId;

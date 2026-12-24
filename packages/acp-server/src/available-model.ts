@@ -44,3 +44,12 @@ export function unavailableModelMessage({ id, alternatives }: UnavailableModel):
     ? `Model "${id}" is no longer available. Choose another model to continue.`
     : `Model "${id}" is no longer available, and there are no other models. Sign in or add a provider to continue.`;
 }
+
+export interface ReplacedModel {
+  readonly from: string;
+  readonly to: string;
+}
+
+export function replacedModelMessage({ from, to }: ReplacedModel): string {
+  return `Model "${from}" is no longer offered by its provider. This session now uses "${to}", the replacement the provider chose.`;
+}

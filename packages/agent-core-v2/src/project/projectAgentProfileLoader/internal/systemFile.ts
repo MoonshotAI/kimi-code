@@ -5,10 +5,7 @@ import {
   normalizeAgentProfile,
   type AgentProfile,
 } from '#/app/agentProfileCatalog/agentProfileCatalog';
-import {
-  renderPromptTemplateResult,
-  skillActiveFor,
-} from '#/app/agentProfileCatalog/profile-shared';
+import { renderPromptTemplateResult } from '#/app/agentProfileCatalog/profile-shared';
 import type { IHostFileSystem } from '#/os/interface/hostFileSystem';
 import { HostFsError, OsFsErrors } from '#/os/interface/hostFsErrors';
 
@@ -38,9 +35,6 @@ export async function loadSystemMdProfile(
     return undefined;
   }
   if (text.trim().length === 0) return undefined;
-  const skillActive =
-    (builtinDefault.tools === undefined || skillActiveFor(builtinDefault.tools)) &&
-    !(builtinDefault.disallowedTools ?? []).includes('Skill');
   return normalizeAgentProfile({
     name: DEFAULT_AGENT_PROFILE_NAME,
     description: builtinDefault.description,
@@ -49,8 +43,6 @@ export async function loadSystemMdProfile(
     disallowedTools: builtinDefault.disallowedTools,
     subagents: builtinDefault.subagents,
     renderSystemPrompt: (context) =>
-      renderPromptTemplateResult(text, context, { skillActive }, (ctx) =>
-        builtinDefault.renderSystemPrompt(ctx),
-      ),
+      renderPromptTemplateResult(text, context, (ctx) => builtinDefault.renderSystemPrompt(ctx)),
   });
 }

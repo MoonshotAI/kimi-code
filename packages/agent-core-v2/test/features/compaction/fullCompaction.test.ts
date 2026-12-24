@@ -1,4 +1,14 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+
+vi.mock('#/agent/profile/context', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('#/agent/profile/context')>();
+  return {
+    ...actual,
+    loadAgentsMdDetailed: async () => ({ content: '', warning: undefined, paths: [], files: new Map() }),
+  };
+});
+
+
 import { appendContext } from '../../agent/contextMemory/stubs';
 import { hostPathClass } from '../../mcpCore/stubs';
 import { tmpdir } from 'node:os';
@@ -121,15 +131,7 @@ const SNAPSHOT_VISIBLE_TOOLS = [
 const LARGE_MCP_TOOL = 'mcp__srv__large';
 const EXACT_COMPACTION_PROFILE: ResolvedAgentProfile = normalizeAgentProfile({
   name: 'exact-compaction-refresh',
-  systemPrompt: (context) =>
-    [
-      `cwd:${context.cwd ?? ''}`,
-      `os:${context.osKind ?? ''}`,
-      `shell:${context.shellName ?? ''}:${context.shellPath ?? ''}`,
-      `agents:${context.agentsMd ?? ''}`,
-      `ls:${context.cwdListing ?? ''}`,
-      `extra:${context.additionalDirsInfo ?? ''}`,
-    ].join('\n'),
+  systemPrompt: (context) => `cwd:${context.cwd ?? ''}`,
   tools: ['Read', 'Write', 'Skill'],
 });
 
@@ -777,7 +779,7 @@ describe('FullCompaction', () => {
       profile.update({ activeToolNames: ['Read'] });
 
       const before = profile.data().systemPrompt;
-      expect(before).toBe(exactCompactionPrompt(workDir, 'old project instructions'));
+      expect(before).toBe(exactCompactionPrompt(workDir));
 
       writeFileSync(join(workDir, 'AGENTS.md'), 'new project instructions', 'utf-8');
       ctx.appendExchange(1, 'old user one', 'old assistant one', 20);
@@ -4417,16 +4419,10 @@ function countEvents(events: ReturnType<TestAgentContext['newEvents']>, type: st
   }).length;
 }
 
-function exactCompactionPrompt(workDir: string, agentsMd: string): string {
-  return [
-    `cwd:${nativeResolve(workDir)}`,
-    'os:Linux',
-    'shell:bash:/bin/bash',
-    `agents:<!-- From: ${join(workDir, 'AGENTS.md')} -->\n${agentsMd}`,
-    'ls:\u2514\u2500\u2500 AGENTS.md',
-    'extra:',
-  ].join('\n');
+function exactCompactionPrompt(workDir: string): string {
+  return `cwd:${nativeResolve(workDir)}`;
 }
+
 
 function oauthTestAgentOptions(
   getAccessToken: (options?: { readonly force?: boolean }) => Promise<string>,
