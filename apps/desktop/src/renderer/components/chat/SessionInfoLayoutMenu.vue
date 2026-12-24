@@ -115,10 +115,13 @@ async function openMenu(options?: OpenMenuOptions): Promise<void> {
     options?.anchor ??
     (document.activeElement instanceof HTMLElement ? document.activeElement : undefined);
   const rect = anchor?.getBoundingClientRect();
+  const sidebarEl = document.querySelector<HTMLElement>('aside.session-info');
+  const sidebarRect = sidebarEl?.getBoundingClientRect();
+  const alignRightTo = sidebarRect ? sidebarRect.left - 8 : rect ? rect.right : undefined;
   const x = rect ? rect.left : Math.max(8, window.innerWidth - 288);
-  const y = rect ? rect.bottom + 4 : 52;
+  const y = rect ? rect.bottom + 8 : 56;
   await anchored.place(x, y, {
-    alignRightTo: rect ? rect.right : undefined,
+    alignRightTo,
     flipAboveGap: rect ? rect.height + 8 : 0,
   });
   await nextTick();
