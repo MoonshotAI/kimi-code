@@ -141,7 +141,7 @@ defineExpose({ el: addMenuRef });
           :shortcut-keys="shortcutKeys"
           :shortcut-unavailable="shortcutUnavailable"
           :shortcut-failure-reason="shortcutFailureReason"
-          @pick="emit('pick', item.id)"
+          :pick="() => emit('pick', item.id)"
           @configure-shortcut="emit('configureShortcut')"
         />
       </div>
@@ -164,7 +164,7 @@ defineExpose({ el: addMenuRef });
           :shortcut-keys="shortcutKeys"
           :shortcut-unavailable="shortcutUnavailable"
           :shortcut-failure-reason="shortcutFailureReason"
-          @pick="emit('pick', item.id)"
+          :pick="() => emit('pick', item.id)"
           @configure-shortcut="emit('configureShortcut')"
         />
       </div>

@@ -19,12 +19,13 @@ import ComposerScreenshotShortcut from './ComposerScreenshotShortcut.vue';
 defineProps<{
   item: AddMenuItem;
   keepFocus: boolean;
+  pick: () => void;
   canConfigureShortcut: boolean;
   shortcutKeys?: string[];
   shortcutUnavailable?: boolean;
   shortcutFailureReason?: 'channel-disabled' | 'conflicted' | 'invalid';
 }>();
-const emit = defineEmits<{ pick: []; configureShortcut: [] }>();
+const emit = defineEmits<{ configureShortcut: [] }>();
 
 const { t } = useI18n();
 </script>
@@ -36,7 +37,7 @@ const { t } = useI18n();
       class="am-row"
       role="menuitem"
       @mousedown="keepFocus && $event.preventDefault()"
-      @click="emit('pick')"
+      @click="pick()"
     >
       <span class="am-icon"><Icon :name="item.icon" size="sm" /></span>
       <span class="am-name">{{ t(item.nameKey) }}</span>
