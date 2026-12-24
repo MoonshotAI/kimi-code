@@ -41,7 +41,7 @@ import { trackPendingWrite } from '#/session/sessionMetadata/sessionMetadataServ
 
 import { AgentQueues, type QueuedAgentInput } from './agentQueues';
 import { ISessionMainFolderWatch } from './mainFolderWatch';
-import { projectMessageEntry } from './projectMessages';
+import { newProjectMessageId, projectMessageEntry } from './projectMessages';
 import { resolveProjectModel, type ProjectModelRequest } from './projectModels';
 import { ISessionProjectService } from './projectSession';
 import { IProjectStoreService } from './projectStore';
@@ -84,6 +84,7 @@ import {
   readThreadsFile,
   THREADS_FILE_NAME,
   writeThreadsFile,
+  type OwedReport,
   type StoredThreadsFile,
   type ThreadPlacement,
 } from './threadsFile';
@@ -113,6 +114,8 @@ const DISK_RETRY_MS = 60_000;
 const USAGE_FLUSH_MS = 5_000;
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
+const NO_PROJECT_MESSAGE = 'Threads work only in the chat of a project, and this session does not belong to one.';
+const PROJECT_DELETED = 'Project deleted';
 const NO_DISK_MESSAGE =
   'This thread has no folder to work in yet: there is not enough disk space for its worktree.';
 const INTERRUPTED_REMINDER =
@@ -129,7 +132,7 @@ export interface ResolvedRoleConfig {
 
 interface StopRequest {
   readonly turnId: number;
-  readonly by: 'user' | 'coordinator';
+  readonly by: 'user' | 'coordinator' | 'app';
 }
 
 /** In-memory side of a thread. `phase` says whether it holds one of the project's running slots. */
@@ -178,6 +181,9 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   private readonly parentAgents = new Map<string, string>();
   private readonly folderWork = new Map<string, Promise<unknown>>();
   private readonly deleting = new Set<string>();
+  private owedReports: OwedReport[] = [];
+  private inherited: ReadonlySet<string> = new Set();
+  private deletedUsage: Record<string, ThreadUsage> = {};
   private readonly threadsFilePath: string;
 
   private project: KimiProjectMeta | undefined;
@@ -186,6 +192,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   private open = false;
   private opening: Promise<void> | undefined;
   private closing = false;
+  private stoppingAll = false;
   private disposed = false;
   /** The agent that gets its old queue back right now; that is no new work and unparks nothing. */
   private replaying: string | undefined;
@@ -194,6 +201,8 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   private ownsSession = false;
   private saving: Promise<void> | undefined;
   private readonly changedThreads = new Set<string>();
+  /** Threads whose usage grew since it was last announced; written with the next save, at the latest after 5 s. */
+  private readonly usageChanged = new Set<string>();
   private queueChanged = false;
   private announceScheduled = false;
   private lastCounts = '';
@@ -231,6 +240,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     }));
     this._register(this.agentLifecycle.onDidCreateScope((created) => this.handleAgentCreated(created)));
     this._register(this.agentLifecycle.onWillClose(({ agentId }) => {
+      if (this.sessionProject.projectId === undefined) return;
       if (this.deleting.has(agentId) || !this.isProjectAgent(agentId)) return;
       this.closing = true;
       this.open = false;
@@ -259,7 +269,12 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       if (event.projectId !== this.sessionProject.projectId || !event.areas.includes('meta')) return;
       void this.refreshProject();
     }));
-    this._register(this.sessionProject.onDidChangeProjectBinding(() => void this.refreshProject()));
+    this._register(this.sessionProject.onDidChangeProjectBinding((projectId) => {
+      if (projectId === undefined) {
+        for (const threadId of this.threadsById.keys()) this.openGate(threadId);
+      }
+      void this.refreshProject();
+    }));
     this._register(this.worktrees.onDidChange((event) => {
       if (event.projectId !== this.sessionProject.projectId) return;
       this.retryDiskWaits();
@@ -603,6 +618,64 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     await this.save();
   }
 
+  async stopAll(): Promise<void> {
+    await this.ready;
+    this.open = false;
+    this.stoppingAll = true;
+    this.owedReports = [];
+    try {
+      const idle: Promise<unknown>[] = [];
+      const at = Date.now();
+      for (const thread of this.threadsById.values()) {
+        const runtime = this.runtimeOf(thread.id);
+        const busy = runtime.phase !== 'idle' || ['working', 'queued'].includes(thread.status);
+        runtime.epoch += 1;
+        runtime.preparing?.abort(abortError(PROJECT_DELETED));
+        clearTimeout(runtime.retryTimer);
+        runtime.continueTurn = undefined;
+        runtime.parked = true;
+        this.closeGate(thread.id);
+        const turnId = this.agentLifecycle.handleOf(thread.id)?.accessor.get(IAgentLoopService).loop.state.turn?.id;
+        if (turnId === undefined) runtime.phase = 'idle';
+        else runtime.stop = { turnId, by: 'app' };
+        if (busy) {
+          this.update(thread.id, (current) => ({
+            ...current,
+            status: 'stopped',
+            statusNote: undefined,
+            waitReason: undefined,
+            turnProgress: undefined,
+            lastTurn: { outcome: 'stopped', by: 'app', reason: PROJECT_DELETED, ...turnStepOf(current.turnProgress), at },
+          }));
+        }
+        if (runtime.started !== undefined) idle.push(runtime.started);
+        idle.push(this.endAgentWork(thread.id));
+      }
+      idle.push(this.endAgentWork(MAIN_AGENT_ID));
+      await Promise.all(idle);
+    } finally {
+      this.stoppingAll = false;
+    }
+    await this.save();
+  }
+
+  private async endAgentWork(agentId: string): Promise<void> {
+    this.queues.drop(agentId);
+    this.noteQueueChange();
+    const handle = this.agentLifecycle.handleOf(agentId);
+    if (handle === undefined) return;
+    const service = handle.accessor.get(IAgentLoopService);
+    const { loop } = service;
+    for (const entry of [...loop.state.inbox.normal, ...loop.state.inbox.notify]) {
+      const promptId = entry.attributes?.promptId;
+      if (promptId !== undefined) loop.cancel(promptId);
+    }
+    service.cancel(undefined, abortError(PROJECT_DELETED), { continue: false });
+    const tasks = handle.accessor.get(IAgentTaskService);
+    await Promise.allSettled(tasks.list(true).map((task) => tasks.stop(task.taskId, PROJECT_DELETED)));
+    await loop.waitForIdle();
+  }
+
   ensureLiveAgent(threadId: string): Promise<IAgentScopeHandle> {
     const runtime = this.runtimeOf(threadId);
     runtime.live ??= this.startAgent(threadId).catch((error: unknown) => {
@@ -669,6 +742,9 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     if (runtime !== undefined) this.requireThread(target);
     const loop = this.readyLoopOf(target);
     const item = queuedMessage(message);
+    if (message.report !== undefined && !this.owedReports.some((report) => report.messageId === message.id)) {
+      return 'queue';
+    }
 
     if (message.delivery === 'steer' && loop !== undefined && this.canSteer(target, loop)) {
       this.addToQueue(target, { ...item, steered: true });
@@ -676,6 +752,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       return 'steer';
     }
     this.addToQueue(target, item);
+    this.owedReports = this.owedReports.filter((report) => report.messageId !== message.id);
     if (runtime !== undefined) runtime.parked = false;
     const wasIdle = runtime === undefined ? loop?.canDispatchImmediately() === true : runtime.phase === 'idle';
     loop?.submit(item.entry);
@@ -741,7 +818,10 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   private async load(): Promise<void> {
     const file = await readThreadsFile(this.threadsFilePath);
     const copied = file.sessionId !== undefined && file.sessionId !== this.sessionCtx.sessionId;
-    this.coordinatorUsage = file.coordinatorUsage;
+    // What a copied thread used is counted in the session it was copied from.
+    this.coordinatorUsage = copied ? undefined : file.coordinatorUsage;
+    this.deletedUsage = copied ? {} : { ...file.deletedUsage };
+    this.inherited = new Set(copied ? file.threads.map((thread) => thread.id) : file.inherited);
     for (const stored of file.threads) {
       const wasOpen = !copied && (stored.status === 'working' || file.running.has(stored.id));
       const cannotGoOn = copied && ['working', 'queued'].includes(stored.status);
@@ -763,6 +843,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
             }
           : {}),
         ...(copied && workspace?.kind === 'worktree' ? { workspace: { ...workspace, link: 'released' } } : {}),
+        ...(copied ? { usage: undefined } : {}),
         turnProgress: undefined,
         browser: undefined,
       });
@@ -771,6 +852,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     for (const placement of file.placements) {
       if (this.threadsById.has(placement.threadId)) this.placements.set(placement.threadId, placement);
     }
+    this.owedReports = file.owedReports.filter((report) => this.threadsById.has(report.threadId));
     for (const prompt of file.queuedPrompts) {
       this.queues.add(prompt.agentId, {
         id: prompt.promptId,
@@ -815,8 +897,12 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
         }
         this.armUsageLimit(thread.id);
       }
+      await this.noteReleasedWorktrees(projectId);
       this.retryDiskWaits();
       this.pump();
+      for (const threadId of new Set(this.owedReports.map((report) => report.threadId))) {
+        void this.sendOwedReports(threadId);
+      }
       if (this.threadsById.size > 0) void this.save();
     } catch (error) {
       this.log.warn('failed to reopen project threads', { error: errorText(error) });
@@ -826,15 +912,23 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   private async whenOpen(): Promise<void> {
     await this.ready;
     await this.opening;
-    if (this.open || this.closing || this.disposed) return;
+    if (this.closing || this.disposed) return;
+    if (this.sessionProject.projectId === undefined) {
+      throw new Error2(ErrorCodes.REQUEST_INVALID, NO_PROJECT_MESSAGE);
+    }
+    if (this.open) return;
     this.sessionLocks.hold(this.sessionCtx.sessionId);
     await this.refreshProject();
+    if (this.project === undefined) throw new Error2(ErrorCodes.REQUEST_INVALID, NO_PROJECT_MESSAGE);
     this.open = true;
   }
 
   private async refreshProject(): Promise<void> {
     const projectId = this.sessionProject.projectId;
-    if (projectId === undefined) return;
+    if (projectId === undefined) {
+      this.project = undefined;
+      return;
+    }
     this.project = await this.projectStore.get(projectId).catch(() => this.project);
     if (!this.open || this.disposed) return;
     for (const threadId of this.threadsById.keys()) this.armUsageLimit(threadId);
@@ -851,7 +945,16 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     }
     if (this.isProjectAgent(agentId)) this.followQueueOrder(agentId, handle);
     if (agentId === MAIN_AGENT_ID) return;
-    if (this.sessionProject.projectId === undefined || !this.threadsById.has(agentId)) return;
+    if (!this.threadsById.has(agentId)) return;
+    handle.accessor.get(IAgentLoopService).addLoopHook({
+      id: 'project-thread-needs-project',
+      point: 'turn.starting',
+      hook: () =>
+        this.sessionProject.projectId === undefined
+          ? { type: 'blocked', cause: { by: 'project', reason: 'no_project', message: NO_PROJECT_MESSAGE } }
+          : undefined,
+    });
+    if (this.sessionProject.projectId === undefined) return;
     this.closing = false;
     const runtime = this.runtimeOf(agentId);
     if (runtime.phase === 'running') runtime.phase = 'idle';
@@ -972,9 +1075,10 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
 
     this.addUsage(threadId, { input: 0, output: 0, cacheRead: 0, cacheCreation: 0, turns: 1 });
     const turn = this.settleTurn(threadId, turnId, outcome, stop);
+    this.oweTurnReport(threadId, turnId, turn, stop);
     this.pump();
     void this.save();
-    void this.finishTurn(threadId, turnId, turn, stop);
+    void this.finishTurn(threadId, turn);
   }
 
   /** Applies the status rules of a finished turn (contracts 1.3) and returns what is recorded about it. */
@@ -1038,62 +1142,89 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     return turn;
   }
 
-  private async finishTurn(
+  /** Decides at once whether the coordinator hears of this turn, so that the answer is stored with the status. */
+  private oweTurnReport(
     threadId: string,
     turnId: number,
     turn: ThreadTurnEnd,
     stop: StopRequest | undefined,
-  ): Promise<void> {
-    await this.noteReadOnlyViolation(threadId);
+  ): void {
     const messaging = this.messagingRef.current;
     const alreadyReported = messaging?.hasSentToCoordinatorInTurn(threadId, turnId) === true;
     messaging?.clearTurnTracking(threadId, turnId);
-    const thread = this.threadsById.get(threadId);
-    if (thread === undefined) return;
     const waitsForUser = turn.outcome === 'blocked' || this.hasOpenQuestion(threadId);
     const goesOnByItself =
-      thread.waitReason?.kind === 'usage_limit' && this.project?.continueAfterLimitReset === true;
+      this.threadsById.get(threadId)?.waitReason?.kind === 'usage_limit' &&
+      this.project?.continueAfterLimitReset === true;
     const skip =
       stop?.by === 'coordinator' ||
       waitsForUser ||
       goesOnByItself ||
-      (turn.outcome === 'completed' && alreadyReported && thread.readOnlyViolation === undefined);
-    if (!skip) await this.report(threadId, turn);
+      (turn.outcome === 'completed' && alreadyReported);
+    if (!skip) this.oweReport(threadId, turn);
+  }
+
+  private async finishTurn(threadId: string, turn: ThreadTurnEnd): Promise<void> {
+    const violated = await this.noteReadOnlyViolation(threadId);
+    if (violated && !this.owedReports.some((report) => report.threadId === threadId)) this.oweReport(threadId, turn);
+    await this.sendOwedReports(threadId);
     if (this.threadsById.get(threadId)?.status === 'done' && this.runtimeOf(threadId).phase === 'idle') {
       await this.giveBackFolder(threadId, 'done');
     }
   }
 
-  private async noteReadOnlyViolation(threadId: string): Promise<void> {
+  private async noteReadOnlyViolation(threadId: string): Promise<boolean> {
     const thread = this.threadsById.get(threadId);
-    if (thread === undefined) return;
+    if (thread === undefined) return false;
     const violation = await this.mainFolderWatch.turnEnded(thread);
-    if (violation === undefined && thread.readOnlyViolation === undefined) return;
+    if (violation === undefined && thread.readOnlyViolation === undefined) return false;
     this.update(threadId, (current) => ({ ...current, readOnlyViolation: violation }));
+    return violation !== undefined;
+  }
+
+  private oweReport(threadId: string, turn: ThreadTurnEnd): void {
+    const thread = this.threadsById.get(threadId);
+    if (thread === undefined || this.stoppingAll) return;
+    const recap =
+      thread.wrapUp?.recap ?? extractLastAssistantSummary(this.agentLifecycle.handleOf(threadId));
+    this.owedReports.push({
+      messageId: newProjectMessageId(),
+      threadId,
+      turn,
+      status: reportedStatus(thread, turn),
+      ...(recap === undefined ? {} : { recap }),
+    });
     void this.save();
   }
 
   private async report(threadId: string, turn: ThreadTurnEnd): Promise<void> {
-    const thread = this.threadsById.get(threadId);
+    this.oweReport(threadId, turn);
+    await this.sendOwedReports(threadId);
+  }
+
+  /** A report leaves the owed list in the same step in which it enters the coordinator's queue (see `deliver`). */
+  private async sendOwedReports(threadId: string): Promise<void> {
     const messaging = this.messagingRef.current;
-    if (thread === undefined || messaging === undefined || this.closing || this.disposed) return;
-    const recap =
-      thread.wrapUp?.recap ?? extractLastAssistantSummary(this.agentLifecycle.handleOf(threadId));
-    const ended = { ...thread, status: reportedStatus(thread, turn) };
-    const { summary, content } = formatThreadTurnReport(ended, turn, recap);
-    await messaging
-      .sendMessage({
-        fromAgentId: threadId,
-        to: 'coordinator',
-        summary,
-        content,
-        delivery: 'turn',
-        isSystemFallback: true,
-        report: threadReportOf(ended, turn),
-      })
-      .catch((error: unknown) => {
-        this.log.warn('a thread report did not reach the coordinator', { threadId, error: errorText(error) });
-      });
+    for (const owed of this.owedReports.filter((report) => report.threadId === threadId)) {
+      const thread = this.threadsById.get(threadId);
+      if (thread === undefined || messaging === undefined || this.closing || this.disposed || this.stoppingAll) return;
+      const ended = { ...thread, status: owed.status };
+      const { summary, content } = formatThreadTurnReport(ended, owed.turn, owed.recap);
+      await messaging
+        .sendMessage({
+          id: owed.messageId,
+          fromAgentId: threadId,
+          to: 'coordinator',
+          summary,
+          content,
+          delivery: 'turn',
+          isSystemFallback: true,
+          report: threadReportOf(ended, owed.turn),
+        })
+        .catch((error: unknown) => {
+          this.log.warn('a thread report did not reach the coordinator', { threadId, error: errorText(error) });
+        });
+    }
   }
 
   private trackPrompt(agentId: string, entry: UserMessage): void {
@@ -1520,11 +1651,11 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     });
   }
 
-  /** A merge or "Remove" gives a worktree back without this service; its thread then has no folder any more. */
+  /** A merge or "Remove" gives a worktree back without this service, and a folder can be deleted by hand. */
   private async noteReleasedWorktrees(projectId: string): Promise<void> {
     const holdsWorktree = (threadId: string): boolean => {
       const workspace = this.threadsById.get(threadId)?.workspace;
-      return workspace?.kind === 'worktree' && workspace.link === 'attached' && !this.folderWork.has(threadId);
+      return workspace?.kind === 'worktree' && workspace.link !== 'released' && !this.folderWork.has(threadId);
     };
     const holders = [...this.threadsById.keys()].filter(holdsWorktree);
     if (holders.length === 0) return;
@@ -1532,13 +1663,11 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     if (records === undefined || this.disposed) return;
     const { sessionId } = this.sessionCtx;
     for (const threadId of holders) {
-      const held = records.some((record) => record.threadId === threadId && record.sessionId === sessionId);
-      if (held || !holdsWorktree(threadId)) continue;
-      this.update(threadId, (current) =>
-        current.workspace?.kind === 'worktree'
-          ? { ...current, workspace: { ...current.workspace, link: 'released' } }
-          : current,
-      );
+      const record = records.find((item) => item.threadId === threadId && item.sessionId === sessionId);
+      const link = record === undefined ? 'released' : record.attention === 'missing' ? 'missing' : 'attached';
+      const workspace = this.threadsById.get(threadId)?.workspace;
+      if (!holdsWorktree(threadId) || workspace?.kind !== 'worktree' || workspace.link === link) continue;
+      this.update(threadId, (current) => ({ ...current, workspace: { ...workspace, link } }));
     }
     await this.save();
   }
@@ -1656,9 +1785,16 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
         await this.agentLifecycle.remove(agent);
       }
       await this.giveBackFolder(threadId, 'deleted');
+      const thread = this.threadsById.get(threadId);
+      if (thread?.usage !== undefined) {
+        const role = thread.role ?? '';
+        this.deletedUsage[role] = sumUsage(this.deletedUsage[role], thread.usage);
+        this.announceProjectAfterSave('usage');
+      }
       this.threadsById.delete(threadId);
       this.placements.delete(threadId);
       this.queues.drop(threadId);
+      this.owedReports = this.owedReports.filter((report) => report.threadId !== threadId);
       this.queueChanged = true;
       this.touch(threadId);
     } finally {
@@ -1721,6 +1857,8 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     if (this.usageTimer !== undefined || this.disposed) return;
     this.usageTimer = setTimeout(() => {
       this.usageTimer = undefined;
+      for (const threadId of this.usageChanged) this.touch(threadId);
+      this.usageChanged.clear();
       void this.save().then(
         () => this.announceProject('usage'),
         () => undefined,
@@ -1740,7 +1878,9 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       this.coordinatorUsage = sumUsage(this.coordinatorUsage, added);
       return;
     }
-    this.update(owner, (current) => ({ ...current, usage: sumUsage(current.usage, added) }), { keepTime: true });
+    const thread = this.requireThread(owner);
+    this.threadsById.set(owner, { ...thread, usage: sumUsage(thread.usage, added) });
+    this.usageChanged.add(owner);
   }
 
   /** Tells a thread something at its next step, or at the start of its next turn when it is idle. */
@@ -1888,6 +2028,15 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     });
   }
 
+  private announceProjectAfterSave(area: ProjectChangeArea): void {
+    queueMicrotask(() => {
+      void this.save().then(
+        () => this.announceProject(area),
+        () => undefined,
+      );
+    });
+  }
+
   private announceProject(area: ProjectChangeArea): void {
     const projectId = this.sessionProject.projectId;
     if (projectId === undefined || this.disposed) return;
@@ -1914,6 +2063,10 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
 
   private async writePending(): Promise<void> {
     await this.ready;
+    if (this.sessionProject.projectId === undefined && this.threadsById.size === 0) {
+      this.saveRequested = false;
+      return;
+    }
     this.ownsSession ||= !this.disposed && this.sessionLocks.tryHold(this.sessionCtx.sessionId);
     if (!this.ownsSession) {
       this.saveRequested = false;
@@ -1936,6 +2089,9 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       queuedPrompts: this.queues.prompts(),
       queueOrder: this.queues.order(),
       placements: [...this.placements.values()],
+      owedReports: this.owedReports,
+      deletedUsage: this.deletedUsage,
+      inherited: [...this.inherited],
       running: [...this.runtimes]
         .filter(([, runtime]) => runtime.phase === 'running' && runtime.promptOnly !== true && runtime.stop === undefined)
         .map(([threadId]) => threadId),
