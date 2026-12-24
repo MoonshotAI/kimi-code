@@ -28,7 +28,7 @@ import {
   StdioMessageTooLargeError,
   StdioReadBuffer,
 } from './stdio-read-buffer';
-import type { MCPClient, MCPToolDefinition, MCPToolResult } from './types';
+import type { MCPClient, MCPListedTool, MCPToolResult } from './types';
 
 export interface StdioMcpClientOptions {
   readonly clientName?: string;
@@ -119,7 +119,7 @@ export class StdioMcpClient extends McpToolListChangeSource implements MCPClient
     return this.stderrBuffer.snapshot();
   }
 
-  listTools(): Promise<MCPToolDefinition[]> {
+  listTools(): Promise<MCPListedTool[]> {
     return listMcpTools(this.client, this.startupTimeoutMs);
   }
 

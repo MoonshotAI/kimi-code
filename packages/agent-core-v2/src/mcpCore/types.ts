@@ -1,3 +1,5 @@
+import type { ToolDescription } from '@moonshot-ai/core/llm/message';
+
 import { ErrorCodes, Error2 } from '#/errors';
 
 export interface MCPEmbeddedResourceContents {
@@ -31,8 +33,16 @@ export interface MCPToolDefinition {
   inputSchema: unknown;
 }
 
+export interface MCPListedTool extends MCPToolDefinition {
+  readonly readOnlyHint?: true;
+}
+
+export interface MCPTool extends ToolDescription {
+  readonly readOnlyHint?: true;
+}
+
 export interface MCPClient {
-  listTools(): Promise<MCPToolDefinition[]>;
+  listTools(): Promise<MCPListedTool[]>;
   callTool(
     name: string,
     args: Record<string, unknown>,

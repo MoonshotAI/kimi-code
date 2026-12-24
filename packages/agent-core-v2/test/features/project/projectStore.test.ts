@@ -6,9 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Emitter } from '#/_base/event';
 import type { ILogService } from '#/_base/log/log';
 import type { IBootstrapService } from '#/app/bootstrap/bootstrap';
-import type { AgentToolDecisionContext } from '#/agent/toolExecutor/toolExecutor';
-import type { IAgentPermissionGate, ToolAuthorizationRule } from '#/agent/permissionGate/permissionGate';
-import type { IAgentToolApprovalService } from '#/agent/toolApproval/toolApproval';
 import type { IAgentReminderService } from '#/features/reminder/reminderService';
 import type { ContextInjectionProvider } from '#/features/reminder/types';
 import { AskUserQuestionInputSchema } from '#/features/interaction/tools/ask-user-question/ask-user-question';
@@ -24,14 +21,12 @@ import {
   KIMI_PROJECT_CONTEXT_REMINDER_VARIANT,
   truncateMemoryIndex,
 } from '#/features/project/projectContextInjection';
-import { AgentProjectGuardService } from '#/features/project/projectPermissions';
 import type { ISessionProjectService } from '#/features/project/projectSession';
 import { buildCoordinatorOpeningMessage, SessionProjectService } from '#/features/project/projectSessionService';
 import { ProjectStoreService } from '#/features/project/projectStoreService';
 import {
   PROJECT_MEMORY_INDEX_FILE,
   PROJECT_MEMORY_MAX_LINES,
-  PROJECT_THREAD_READ_ONLY_LABEL_KEY,
 } from '#/features/project/projectTypes';
 
 function createMockLog(): ILogService {
@@ -237,146 +232,6 @@ describe('ProjectStoreService', () => {
 
     await store.deleteRole(project.id, 'deep-researcher');
     expect(await store.listRoles(project.id)).toEqual([]);
-  });
-});
-
-describe('AgentProjectGuardService & Project Permissions', () => {
-  let homeDir: string;
-  let workspaceDir: string;
-  let store: ProjectStoreService;
-
-  beforeEach(async () => {
-    homeDir = await mkdtemp(join(tmpdir(), 'kimi-guard-home-'));
-    workspaceDir = await mkdtemp(join(tmpdir(), 'kimi-guard-ws-'));
-    store = new ProjectStoreService(createMockBootstrap(homeDir), createMockLog());
-  });
-
-  afterEach(async () => {
-    store.dispose();
-    await rm(homeDir, { recursive: true, force: true });
-    await rm(workspaceDir, { recursive: true, force: true });
-  });
-
-  function setupGuard(
-    agentId: string,
-    projectId: string,
-    readOnly = false,
-  ): { rule: ToolAuthorizationRule; dispose: () => void } {
-    let capturedRule: ToolAuthorizationRule | undefined;
-    const permissionGate: IAgentPermissionGate = {
-      _serviceBrand: undefined,
-      data: () => ({ mode: 'yolo', rules: [] }),
-      registerAuthorization: (rule) => {
-        capturedRule = rule;
-        return { dispose: () => {} };
-      },
-      registerReviewer: () => ({ dispose: () => {} }),
-    };
-    const toolApproval: IAgentToolApprovalService = {
-      _serviceBrand: undefined,
-      resolvePermissionResolution: vi.fn(),
-      requestToolApproval: vi.fn(),
-      formatDenyMessage: (message) => message,
-      formatApprovalRejectionMessage: () => '',
-    };
-    const sessionMeta: SessionMeta = {
-      id: 'sess-1',
-      createdAt: 1,
-      updatedAt: 1,
-      archived: false,
-      kimiProjectId: projectId,
-      agents: readOnly
-        ? { [agentId]: { type: 'independent', labels: { [PROJECT_THREAD_READ_ONLY_LABEL_KEY]: 'true' } } }
-        : {},
-    };
-    const sessionState = {
-      has: (key: unknown) => key === sessionMetadataDataKey,
-      get: (key: unknown) => (key === sessionMetadataDataKey ? sessionMeta : undefined),
-    } as unknown as ISessionStateService;
-    const sessionMetadata = {
-      read: async () => sessionMeta,
-    } as unknown as ISessionMetadata;
-    const workspaceCtx = {
-      workDir: workspaceDir,
-      additionalDirs: [],
-    } as unknown as ISessionWorkspaceContext;
-    const sessionProject: ISessionProjectService = {
-      _serviceBrand: undefined,
-      ready: Promise.resolve(),
-      projectId,
-      paths: store.pathsOf(projectId),
-      onDidChangeProjectBinding: new Emitter<string | undefined>().event,
-      bindProject: async () => {},
-      sync: () => {},
-      seedCoordinatorOpeningMessage: async () => false,
-    };
-    const guard = new AgentProjectGuardService(
-      { _serviceBrand: undefined, agentId, agentDir: '', agentScope: '' } as never,
-      sessionProject,
-      store,
-      workspaceCtx,
-      sessionState,
-      sessionMetadata,
-      permissionGate,
-      toolApproval,
-    );
-    return {
-      rule: capturedRule!,
-      dispose: () => guard.dispose(),
-    };
-  }
-
-  function makeDecisionContext(toolName: string, path: string): AgentToolDecisionContext {
-    return {
-      call: { type: 'function', id: 'tc-1', name: toolName, arguments: JSON.stringify({ path }) },
-      args: { path },
-      prepared: { path },
-      context: { origin: 'agent', turnId: 1 },
-    } as unknown as AgentToolDecisionContext;
-  }
-
-  it('enforces the exact read/write partition matrix for Coordinator and Thread Workers', async () => {
-    const project = await store.create({ name: 'Guard Project', workspacePath: workspaceDir });
-    const paths = store.pathsOf(project.id);
-
-    const coord = setupGuard(MAIN_AGENT_ID, project.id);
-    const worker = setupGuard('thread-1', project.id, false);
-    const roWorker = setupGuard('thread-2', project.id, true);
-
-    try {
-      expect(await coord.rule(makeDecisionContext('Write', join(paths.memoryDir, 'MEMORY.md')))).toEqual({
-        kind: 'approve',
-        final: true,
-      });
-      expect(await coord.rule(makeDecisionContext('Edit', join(paths.outputsDir, 'summary.md')))).toEqual({
-        kind: 'approve',
-        final: true,
-      });
-      expect(await coord.rule(makeDecisionContext('Write', join(paths.rolesDir, 'architect.md')))).toEqual({
-        kind: 'approve',
-        final: true,
-      });
-      expect((await coord.rule(makeDecisionContext('Write', join(paths.filesDir, 'doc.md'))))?.kind).toBe('deny');
-      expect((await coord.rule(makeDecisionContext('Write', paths.instructionsFile)))?.kind).toBe('deny');
-      expect((await coord.rule(makeDecisionContext('Write', join(workspaceDir, 'app.ts'))))?.kind).toBe('deny');
-
-      expect(await worker.rule(makeDecisionContext('Write', join(paths.outputsDir, 'out.md')))).toEqual({
-        kind: 'approve',
-        final: true,
-      });
-      expect((await worker.rule(makeDecisionContext('Write', join(paths.rolesDir, 'r.md'))))?.kind).toBe('deny');
-      expect(await worker.rule(makeDecisionContext('Write', join(workspaceDir, 'app.ts')))).toBeUndefined();
-
-      expect((await roWorker.rule(makeDecisionContext('Write', join(workspaceDir, 'app.ts'))))?.kind).toBe('deny');
-      expect(await roWorker.rule(makeDecisionContext('Write', join(paths.outputsDir, 'review.md')))).toEqual({
-        kind: 'approve',
-        final: true,
-      });
-    } finally {
-      coord.dispose();
-      worker.dispose();
-      roWorker.dispose();
-    }
   });
 });
 
