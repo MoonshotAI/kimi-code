@@ -11,9 +11,13 @@ name: E2E
 # self-tests were left out.
 # A pull request runs the suite only when it is ready for review and either
 # carries the e2e label or changes the suite itself, so the shared runner pool
-# is not spent on every push of every PR. It leaves out the self-tests when the
-# only part of the suite it changes is scenarios, which no self-test loads; the
-# e2e label runs everything.
+# is not spent on every push of every PR. The e2e label runs everything. Without
+# it, a pull request that changes only scenarios runs the changed spec files,
+# because no other case loads them. One that changes a driver, testkit or this
+# file runs SMOKE_CASES, a few scenarios that every surface runs, plus the spec
+# files it changes, self-tests included. When it changes more than twenty spec
+# files, it runs every user scenario in shards instead, with the self-tests if
+# it changes one of those. The push to main and the nightly run cover the rest.
 # The suite's READMEs, its AGENTS.md, the feature map and the cache catalog do
 # not count as a change to it: no case depends on them, and pnpm lint checks them.
 # A change to testkit counts as a change to the suite, unless it only touches
@@ -203,19 +207,21 @@ permissions:
   contents: read
 
 # Pushes to main share one group and cancel its running or queued run, so
-# main E2E runs only the latest push. Runs on a pull request and manual runs
-# on the same non-main branch share the branch group and cancel whichever ran
-# before, so one branch never runs two full suites at once. Nightly runs,
-# manual runs on main and manual runs with the notify input (test cards
-# included) each get a group with their run_id, so they never cancel or push
-# out one another or a main push run. Adding a label other than
+# main E2E runs only the latest push. Runs on a pull request share a group by
+# its number: branches of different forks can have the same name. Manual runs
+# on a branch other than main share a group of their own. A pull request runs
+# only a few cases, or none, on every push, so it must not cancel a wider run
+# that someone started by hand. Nightly runs, manual runs on main and manual
+# runs with the notify input (test cards included) each get a group with their
+# run_id, so they never cancel or push out one another or a main push run.
+# Adding a label other than
 # e2e, e2e-macos or e2e-recordings gets a throwaway group so it cannot
 # cancel a running suite.
 # Merging or closing a pull request starts a run that skips every job. It
-# joins the branch's group, so it stops the suite still running or queued
+# joins the pull request's group, so it stops the suite still running or queued
 # there and frees those runners.
 concurrency:
-  group: e2e-${{ github.event.pull_request.head.ref || github.ref_name }}-${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || inputs.notify || inputs.notify_run_id != '')) || (github.event.action == 'labeled' && github.event.label.name != 'e2e' && github.event.label.name != 'e2e-macos' && github.event.label.name != 'e2e-recordings')) && github.run_id || '' }}
+  group: e2e-${{ github.event.pull_request.number || github.ref }}-${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/main' || inputs.notify || inputs.notify_run_id != '')) || (github.event.action == 'labeled' && github.event.label.name != 'e2e' && github.event.label.name != 'e2e-macos' && github.event.label.name != 'e2e-recordings')) && github.run_id || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && !inputs.notify && inputs.notify_run_id == '') }}
 
 # Run records and the case catalog name the commit under test. On a pull
@@ -269,6 +275,13 @@ jobs:
           NOTIFY: ${{ inputs.notify }}
           FULL: ${{ inputs.full }}
           CASES: ${{ inputs.cases }}
+          SMOKE_CASES: >-
+            scenarios/approval/new-session-asks-again.spec.ts
+            scenarios/conversation/chinese-prompt-and-reply.spec.ts
+            scenarios/conversation/continues-after-restart.spec.ts
+            scenarios/files/read-and-edit.spec.ts
+            scenarios/shell/run-command.spec.ts
+            scenarios/turn/stop-mid-turn.spec.ts
         run: |
           set -euo pipefail
           suite_files() {
@@ -318,19 +331,30 @@ jobs:
             fi
             exit 0
           fi
-          files=$(gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)')
-          files=$(suite_files "$files")
-          if reaches_self_tests "$files"; then
+          changes=$(gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" --jq '.[] | [.status, .filename, (.previous_filename // "")] | @tsv')
+          files=$(suite_files "$(awk -F'\t' '{ print $2; if ($3 != "") print $3 }' <<<"$changes")")
+          specs=$(awk -F'\t' '$1 != "removed" { print $2 }' <<<"$changes" | sed -nE 's#^tests/e2e/((scenarios|self-test|surfaces|support)/.+\.spec\.ts)$#\1#p')
+          smoke=''
+          if reaches_self_tests "$files"; then smoke=$(tr ' ' '\n' <<<"$SMOKE_CASES"); fi
+          chosen=$(printf '%s\n' "$smoke" "$specs" | sed '/^$/d' | LC_ALL=C sort -u)
+          if [[ -n "$chosen" ]]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
-            echo "### PR E2E · 已选中（E2E 套件、工作流或相关 testkit 变更）" >> "$GITHUB_STEP_SUMMARY"
-          elif [[ -n "$files" ]]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            self_tests=false
-            echo "### PR E2E · 已选中（套件里只改了场景，要连驱动自测一起跑就加 \`e2e\` 标签）" >> "$GITHUB_STEP_SUMMARY"
+            if ! grep -q '^self-test/' <<<"$specs"; then self_tests=false; fi
+            if (( $(grep -c . <<<"$specs" || true) > 20 )); then
+              echo "### PR E2E · 已选中（改了 20 个以上的用例文件，跑全部用户场景）" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "cases=$(paste -sd ' ' - <<<"$chosen")" >> "$GITHUB_OUTPUT"
+              if [[ -n "$smoke" ]]; then
+                echo "### PR E2E · 已选中（改了驱动、工作流或相关 testkit，跑冒烟场景和改到的用例；跑全部就加 \`e2e\` 标签）" >> "$GITHUB_STEP_SUMMARY"
+              else
+                echo "### PR E2E · 已选中（套件里只改了场景，只跑改到的用例；跑全部就加 \`e2e\` 标签）" >> "$GITHUB_STEP_SUMMARY"
+              fi
+              printf '\n%s\n' "$(sed 's/.*/- `&`/' <<<"$chosen")" >> "$GITHUB_STEP_SUMMARY"
+            fi
           else
             echo "### PR E2E · 仅选测，实际执行 0 项" >> "$GITHUB_STEP_SUMMARY"
             echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "E2E skipped: this pull request does not change the E2E suite or the parts of testkit it loads. Add the \`e2e\` label to run it, or \`e2e-macos\` to run it on macOS as well." >> "$GITHUB_STEP_SUMMARY"
+            echo "E2E skipped: this pull request leaves no changed E2E case to run and does not change the drivers or the parts of testkit they load. Add the \`e2e\` label to run it, or \`e2e-macos\` to run it on macOS as well." >> "$GITHUB_STEP_SUMMARY"
           fi
           echo "self_tests=$self_tests" >> "$GITHUB_OUTPUT"
 
@@ -344,6 +368,7 @@ jobs:
           SURFACE: ${{ inputs.surface }}
           SYSTEM: ${{ inputs.system }}
           CASES: ${{ inputs.cases }}
+          PR_CASES: ${{ steps.decide.outputs.cases }}
           FULL: ${{ inputs.full }}
           WINDOWS_JOBS: |
             [
@@ -371,21 +396,25 @@ jobs:
         run: |
           set -euo pipefail
           surface=all system=both cases='' extras=false
+          # The jobs put these into their commands as they are, so take nothing a shell or Playwright could read as more than a path.
+          choose() {
+            local names name
+            read -ra names <<<"$1"
+            for name in "${names[@]}"; do
+              if [[ ! "$name" =~ ^[A-Za-z0-9_][A-Za-z0-9_./:-]*$ ]]; then
+                echo "::error::cases takes spec file paths separated by spaces. This one has characters it does not accept: $name"
+                exit 1
+              fi
+            done
+            cases="${names[*]}"
+          }
           if [[ "$EVENT" == schedule || "$NOTIFY" == true ]]; then
             extras=true
+          elif [[ "$EVENT" == pull_request ]]; then
+            if [[ -n "$PR_CASES" ]]; then choose "$PR_CASES"; fi
           elif [[ "$EVENT" == workflow_dispatch ]]; then
             surface=$SURFACE system=$SYSTEM
-            if [[ -n "${CASES// }" ]]; then
-              # The jobs put these into their commands as they are, so take nothing a shell or Playwright could read as more than a path.
-              read -ra names <<<"$CASES"
-              for name in "${names[@]}"; do
-                if [[ ! "$name" =~ ^[A-Za-z0-9_][A-Za-z0-9_./:-]*$ ]]; then
-                  echo "::error::cases takes spec file paths separated by spaces. This one has characters it does not accept: $name"
-                  exit 1
-                fi
-              done
-              cases="${names[*]}"
-            fi
+            if [[ -n "${CASES// }" ]]; then choose "$CASES"; fi
             if [[ "$FULL" == true && "$surface" == all && -z "$cases" ]]; then extras=true; fi
             echo "### 手动 E2E · 端 $surface，系统 $system，用例 ${cases:-$([[ "$FULL" == true ]] && echo 全部 || echo 全部用户场景)}" >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -411,7 +440,7 @@ jobs:
       # Scripts look for this step by name to tell which runs left out the self-tests.
       - name: Leave the driver self-tests to the nightly run
         if: steps.decide.outputs.self_tests == 'false'
-        run: echo '### E2E · 只跑用户场景和底层驱动检查，驱动自测留给夜跑' >> "$GITHUB_STEP_SUMMARY"
+        run: echo '### E2E · 本次不跑驱动自测，留给夜跑' >> "$GITHUB_STEP_SUMMARY"
 
       # Observe the exact merge tree independently of the live PR files API.
       # Neither step supplies outputs to the gate, build or test jobs.
@@ -458,7 +487,7 @@ jobs:
       # The suites pass when a project has none of the chosen cases, so a
       # mistyped path has to fail here.
       - name: Check that each chosen case exists
-        if: needs.gate.outputs.cases != ''
+        if: github.event_name == 'workflow_dispatch' && needs.gate.outputs.cases != ''
         env:
           CASES: ${{ needs.gate.outputs.cases }}
           SURFACE: ${{ needs.gate.outputs.surface }}
@@ -474,6 +503,7 @@ jobs:
           E2E_RUN_MACOS: ${{ needs.gate.outputs.macos }}
           E2E_REPEAT_DAY: ${{ (github.event_name == 'schedule' || inputs.notify) && needs.gate.outputs.day || '' }}
           E2E_SCENARIOS_ONLY: ${{ needs.gate.outputs.self_tests == 'false' && '1' || '' }}
+          E2E_CASES: ${{ needs.gate.outputs.cases }}
         run: node scripts/e2e-catalog.mjs --out "${{ runner.temp }}/e2e-catalog/catalog.json"
       - uses: actions/upload-artifact@v7
         with:

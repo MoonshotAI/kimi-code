@@ -26,6 +26,7 @@ export function prSummary({ run, catalog: listed, results, downloaded, upstreamF
     `第 ${run.attempt} 次尝试，适用 ${sum('expected')} 项，已核实结束 ${sum('ran')} 项，其中失败 ${sum('failed')} 项。意外跳过 ${audit.skipped} 项，缺少终态 ${audit.missing} 项。另有 ${audit.excluded} 条适用范围外的跳过记录。`,
     `计划 ${planned.length} 片，缺报 ${absent.length} 片，无法读取 ${unreadable} 份。`,
   ];
+  if (catalog.chosen) lines.push(`本次只跑选中的 ${catalog.chosen.length} 个用例文件，其余由主线和夜跑覆盖。要在这个 PR 上跑全部，加 \`e2e\` 标签。`);
   if (upstreamFailed) lines.push('构建或分片作业有失败或取消，请检查对应作业及归档步骤。');
   if (windowsSkipped) lines.push('Linux 或构建没有全部通过，Windows 没有启动，不计入上面的数量。修好后推送，或重跑失败的作业，Linux 通过后会接着跑 Windows。');
   if (run.attempt > 1) lines.push('本表只核对本次尝试，不合并其他尝试的报告，也不覆盖先前的失败。');

@@ -68,7 +68,7 @@ export function checkExecution(record, catalog, scenarios) {
       continue;
     }
     if (!Array.isArray(result.errors) || result.errors.length || !['passed', 'failed'].includes(result.status)) problems.push(`${source} 运行中断或存在套件错误`);
-    if (result.cases.length === 0) problems.push(`${source} 空报告`);
+    if (result.cases.length === 0 && !catalog.chosen) problems.push(`${source} 空报告`);
     const failed = new Set();
     for (const entry of result.cases) {
       if (!validCase(entry)) {
