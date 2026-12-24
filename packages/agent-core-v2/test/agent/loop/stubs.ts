@@ -515,6 +515,7 @@ export async function runWillBeginStepHooks(
       step: firstStepOfTurn ? 1 : 2,
       messages: loop.rawHistory(),
       profile: { systemPrompt: loop.getSystemPrompt() },
+      append: () => {},
     },
     new AbortController().signal,
   );
