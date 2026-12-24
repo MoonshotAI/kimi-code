@@ -1,39 +1,87 @@
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { defineStore } from 'pinia';
-import type {
-  AddProjectFileInput,
-  AppEvent,
-  AppMessage,
-  AppPendingProjectMessage,
-  AppProjectChangeArea,
-  AppProjectDetail,
-  AppProjectFile,
-  AppProjectMemoryDetail,
-  AppProjectMemoryEntry,
-  AppProjectRole,
-  AppProjectSummary,
-  AppProjectThread,
-  AppQueuedInput,
-  AppSession,
-  AttachProjectSessionInput,
-  CheckProjectPathAccessResult,
-  CreateProjectInput,
-  CreateProjectSessionInput,
-  CreateProjectThreadInput,
-  ProjectSessionActionResult,
-  PromptSubmission,
-  PutProjectRoleInput,
-  UpdateProjectInput,
-  UpdateProjectThreadInput,
+import {
+  isDaemonApiError,
+  PROJECT_NOT_FOUND_CODE,
+  SESSION_BUSY_CODE,
+  type AddProjectFileInput,
+  type AppEvent,
+  type AppMainFolderUser,
+  type AppMessage,
+  type AppPendingProjectMessage,
+  type AppProjectChangeArea,
+  type AppProjectColor,
+  type AppProjectDetail,
+  type AppProjectFile,
+  type AppProjectFileSearchHit,
+  type AppProjectFolderEntry,
+  type AppProjectIconId,
+  type AppProjectMemoryDetail,
+  type AppProjectMemoryEntry,
+  type AppProjectSummary,
+  type AppProjectThread,
+  type AppProjectUsage,
+  type AppQueuedInput,
+  type AppSession,
+  type AppThreadBrowserState,
+  type AttachProjectSessionInput,
+  type CheckProjectPathAccessResult,
+  type CreateProjectInput,
+  type CreateProjectSessionInput,
+  type CreateProjectThreadInput,
+  type DeleteSessionThreadResult,
+  type ProjectSessionActionResult,
+  type PromptSubmission,
+  type PutProjectRoleInput,
+  type PutProjectRoleResult,
+  type SessionThreadsSnapshot,
+  type UpdateProjectInput,
+  type UpdateProjectThreadInput,
 } from '@moonshot-ai/app-core/api';
 import { pendingPromptTurn } from '@moonshot-ai/app-core/client';
 import type { ChatTurn, QueuedPromptView } from '@moonshot-ai/app-core/client/types';
 import { queuedContentAttachment } from '../client/attachmentsToContent';
 import { getClientApi } from '../client/api';
 import { clientLocale } from '../client/deps';
+import { dropRemovedThreads } from '../composables/useProjectPane';
 import { armProjectWelcomeReveal } from '../composables/useProjectWelcomeReveal';
+import { createKeyedRefetch } from '../lib/keyedRefetch';
 import { movedQueue } from '../lib/queueOrder';
 import { clientPinia } from './pinia';
+import { projectWorktreesStore } from './projectWorktrees';
+
+const LIST = 'list';
+const LIST_AREAS: readonly AppProjectChangeArea[] = ['created', 'meta', 'files', 'threads'];
+const DETAIL_AREAS: readonly AppProjectChangeArea[] = [
+  'created',
+  'meta',
+  'instructions',
+  'memory',
+  'files',
+  'outputs',
+  'roles',
+];
+
+export interface SidebarProject {
+  id: string;
+  name: string;
+  icon?: AppProjectIconId;
+  color?: AppProjectColor;
+  waiting: number;
+  archived: boolean;
+  coordinatorSessionId?: string;
+}
+
+interface LoadOptions {
+  background?: boolean;
+}
+
+function without<T>(record: Record<string, T>, key: string): Record<string, T> {
+  if (record[key] === undefined) return record;
+  const next = { ...record };
+  delete next[key];
+  return next;
+}
 
 export const useProjectsStore = defineStore('kimi.projects', () => {
   const projects = ref<AppProjectSummary[]>([]);
@@ -47,99 +95,125 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
   const threadQueueByKey = ref<Record<string, readonly AppQueuedInput[]>>({});
   const optimisticThreadPromptsByKey = ref<Record<string, AppMessage[]>>({});
 
-  let listRefreshInFlight: Promise<AppProjectSummary[]> | null = null;
-  let listDirty = false;
-  const detailInFlight = new Map<string, Promise<AppProjectDetail | null>>();
-  const detailDirty = new Set<string>();
-  const threadsInFlight = new Map<string, Promise<AppProjectThread[]>>();
-  const threadsDirty = new Set<string>();
+  const usageById = ref<Record<string, AppProjectUsage>>({});
+  const mainFolderUsersBySession = ref<Record<string, AppMainFolderUser[]>>({});
+  const loadErrorById = ref<Record<string, string>>({});
+
+  const listRefetch = createKeyedRefetch<AppProjectSummary[], LoadOptions>(
+    (_key, options) => getClientApi().listProjects({ archived: 'all', background: options?.background }),
+    (_key, list) => {
+      projects.value = list;
+      listLoaded.value = true;
+    },
+  );
+  const detailRefetch = createKeyedRefetch<AppProjectDetail, LoadOptions>(
+    (projectId, options) => getClientApi().getProject(projectId, { background: options?.background }),
+    (projectId, detail) => {
+      detailById.value = { ...detailById.value, [projectId]: detail };
+      loadErrorById.value = without(loadErrorById.value, projectId);
+      storeSummary(detail);
+    },
+  );
+  const threadsRefetch = createKeyedRefetch<SessionThreadsSnapshot, LoadOptions>(
+    (sessionId, options) =>
+      getClientApi().listSessionThreadsSnapshot(sessionId, { background: options?.background }),
+    (sessionId, snapshot) => {
+      storeThreads(sessionId, snapshot.threads);
+      setSessionPendingMessages(sessionId, snapshot.pendingMessages);
+      mainFolderUsersBySession.value = {
+        ...mainFolderUsersBySession.value,
+        [sessionId]: snapshot.mainFolderUsers ?? [],
+      };
+    },
+  );
+  const usageRefetch = createKeyedRefetch<AppProjectUsage, LoadOptions>(
+    (projectId, options) =>
+      getClientApi().getProjectUsage(projectId, { background: options?.background }),
+    (projectId, usage) => {
+      usageById.value = { ...usageById.value, [projectId]: usage };
+    },
+  );
+
+  const sidebarProjects = computed<SidebarProject[]>(() =>
+    projects.value.map((project) => ({
+      id: project.id,
+      name: project.name,
+      icon: project.icon,
+      color: project.color,
+      waiting: project.threadCounts?.waitingOnYou ?? 0,
+      archived: project.archivedAt !== undefined,
+      coordinatorSessionId: project.coordinatorSessionId,
+    })),
+  );
+
+  function storeSummary(source: AppProjectSummary | AppProjectDetail): void {
+    const { instructions: _i, memory: _m, outputs: _o, roles: _r, paths: _p, ...summary } =
+      source as AppProjectDetail;
+    const known = projects.value.some((item) => item.id === summary.id);
+    projects.value = known
+      ? projects.value.map((item) => (item.id === summary.id ? summary : item))
+      : [summary, ...projects.value];
+  }
 
   function upsertSummary(summary: AppProjectSummary): void {
-    const idx = projects.value.findIndex((item) => item.id === summary.id);
-    if (idx === -1) {
-      projects.value = [summary, ...projects.value];
-    } else {
-      const next = [...projects.value];
-      next[idx] = summary;
-      projects.value = next;
-    }
-    const existingDetail = detailById.value[summary.id];
-    if (existingDetail !== undefined) {
-      detailById.value = {
-        ...detailById.value,
-        [summary.id]: { ...existingDetail, ...summary },
-      };
-    }
+    listRefetch.outdate(LIST);
+    detailRefetch.outdate(summary.id);
+    storeSummary(summary);
+    const detail = detailById.value[summary.id];
+    if (detail === undefined) return;
+    const { instructions, memory, outputs, roles, paths } = detail;
+    detailById.value = {
+      ...detailById.value,
+      [summary.id]: { ...summary, instructions, memory, outputs, roles, paths },
+    };
   }
 
   function setDetail(detail: AppProjectDetail): void {
-    detailById.value = {
-      ...detailById.value,
-      [detail.id]: detail,
-    };
-    const { instructions: _i, memory: _m, outputs: _o, roles: _r, paths: _p, ...summary } = detail;
-    upsertSummary(summary);
+    listRefetch.outdate(LIST);
+    detailRefetch.outdate(detail.id);
+    detailById.value = { ...detailById.value, [detail.id]: detail };
+    storeSummary(detail);
   }
 
-  async function loadProjects(options?: { background?: boolean }): Promise<AppProjectSummary[]> {
-    if (listRefreshInFlight !== null) {
-      listDirty = true;
-      return listRefreshInFlight;
-    }
+  async function loadProjects(options?: LoadOptions): Promise<AppProjectSummary[]> {
     if (!options?.background) listLoading.value = true;
-    const task = getClientApi()
-      .listProjects({ background: options?.background })
-      .then((list) => {
-        projects.value = list;
-        listLoaded.value = true;
-        return list;
-      })
-      .finally(() => {
-        listLoading.value = false;
-        if (listRefreshInFlight === task) listRefreshInFlight = null;
-        if (listDirty) {
-          listDirty = false;
-          void loadProjects({ background: true });
-        }
-      });
-    listRefreshInFlight = task;
-    return task;
+    try {
+      return await listRefetch.run(LIST, options);
+    } finally {
+      if (!options?.background) listLoading.value = false;
+    }
   }
 
   async function loadProject(
     projectId: string,
-    options?: { background?: boolean },
+    options?: LoadOptions,
   ): Promise<AppProjectDetail | null> {
-    const pending = detailInFlight.get(projectId);
-    if (pending !== undefined) {
-      detailDirty.add(projectId);
-      return pending;
-    }
     if (!options?.background) {
       detailLoadingById.value = { ...detailLoadingById.value, [projectId]: true };
     }
-    const task = getClientApi()
-      .getProject(projectId, { background: options?.background })
-      .then((detail) => {
-        setDetail(detail);
-        return detail;
-      })
-      .catch(() => null)
-      .finally(() => {
-        const next = { ...detailLoadingById.value };
-        delete next[projectId];
-        detailLoadingById.value = next;
-        if (detailInFlight.get(projectId) === task) detailInFlight.delete(projectId);
-        if (detailDirty.delete(projectId)) {
-          void loadProject(projectId, { background: true });
-        }
-      });
-    detailInFlight.set(projectId, task);
-    return task;
+    try {
+      return await detailRefetch.run(projectId, options);
+    } catch (error) {
+      if (isDaemonApiError(error) && error.code === PROJECT_NOT_FOUND_CODE) removeProjectLocal(projectId);
+      loadErrorById.value = {
+        ...loadErrorById.value,
+        [projectId]: error instanceof Error ? error.message : String(error),
+      };
+      return null;
+    } finally {
+      if (!options?.background) detailLoadingById.value = without(detailLoadingById.value, projectId);
+    }
+  }
+
+  function refreshProjects(): void {
+    void loadProjects({ background: true }).catch(() => {});
   }
 
   async function createProject(input: CreateProjectInput): Promise<AppProjectDetail> {
-    const created = await getClientApi().createProject(input);
+    const created = await getClientApi().createProject({
+      ...input,
+      locale: input.locale ?? clientLocale(),
+    });
     setDetail(created);
     return created;
   }
@@ -153,29 +227,43 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     return updated;
   }
 
+  function renameProject(projectId: string, name: string): Promise<AppProjectSummary> {
+    return updateProject(projectId, { name });
+  }
+
+  function archiveProject(projectId: string, archived: boolean): Promise<AppProjectSummary> {
+    return updateProject(projectId, { archived });
+  }
+
   async function deleteProject(projectId: string): Promise<void> {
     await getClientApi().deleteProject(projectId);
     removeProjectLocal(projectId);
   }
 
   function removeProjectLocal(projectId: string): void {
+    listRefetch.outdate(LIST);
+    detailRefetch.forget(projectId);
+    usageRefetch.forget(projectId);
     projects.value = projects.value.filter((item) => item.id !== projectId);
-    if (detailById.value[projectId] !== undefined) {
-      const next = { ...detailById.value };
-      delete next[projectId];
-      detailById.value = next;
-    }
+    detailById.value = without(detailById.value, projectId);
+    usageById.value = without(usageById.value, projectId);
+    loadErrorById.value = without(loadErrorById.value, projectId);
+    projectWorktreesStore().forgetProject(projectId);
+  }
+
+  function patchDetail(
+    projectId: string,
+    patch: (detail: AppProjectDetail) => Partial<AppProjectDetail>,
+  ): void {
+    detailRefetch.outdate(projectId);
+    const detail = detailById.value[projectId];
+    if (detail === undefined) return;
+    detailById.value = { ...detailById.value, [projectId]: { ...detail, ...patch(detail) } };
   }
 
   async function updateInstructions(projectId: string, content: string): Promise<void> {
     await getClientApi().updateProjectInstructions(projectId, content);
-    const existing = detailById.value[projectId];
-    if (existing !== undefined) {
-      detailById.value = {
-        ...detailById.value,
-        [projectId]: { ...existing, instructions: content },
-      };
-    }
+    patchDetail(projectId, () => ({ instructions: content }));
   }
 
   async function readMemory(projectId: string, file: string): Promise<AppProjectMemoryDetail> {
@@ -199,17 +287,21 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
 
   async function putRole(
     projectId: string,
-    role: string,
+    roleId: string,
     input: PutProjectRoleInput,
-  ): Promise<AppProjectRole> {
-    const { role: saved } = await getClientApi().putProjectRole(projectId, role, input);
-    void loadProject(projectId, { background: true });
-    return saved;
+  ): Promise<PutProjectRoleResult> {
+    const result = await getClientApi().putProjectRole(projectId, roleId, input);
+    patchDetail(projectId, ({ roles }) => ({
+      roles: roles.some((role) => role.id === result.role.id)
+        ? roles.map((role) => (role.id === result.role.id ? result.role : role))
+        : [...roles, result.role],
+    }));
+    return result;
   }
 
   async function deleteRole(projectId: string, role: string): Promise<void> {
     await getClientApi().deleteProjectRole(projectId, role);
-    void loadProject(projectId, { background: true });
+    patchDetail(projectId, ({ roles }) => ({ roles: roles.filter((item) => item.id !== role) }));
   }
 
   async function addFile(projectId: string, input: AddProjectFileInput): Promise<AppProjectFile> {
@@ -231,6 +323,40 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     return updated;
   }
 
+  async function revokeFileAccess(projectId: string, path: string): Promise<AppProjectSummary> {
+    const updated = await getClientApi().revokeProjectFileAccess(projectId, path);
+    upsertSummary(updated);
+    return updated;
+  }
+
+  async function relocateFile(
+    projectId: string,
+    fileId: string,
+    path: string,
+  ): Promise<AppProjectFile> {
+    const located = await getClientApi().updateProjectFile(projectId, fileId, { path });
+    patchDetail(projectId, ({ files }) => ({
+      files: files.map((file) => (file.id === fileId ? located : file)),
+    }));
+    return located;
+  }
+
+  async function loadFolder(
+    projectId: string,
+    fileId: string,
+    path?: string,
+  ): Promise<AppProjectFolderEntry[]> {
+    return getClientApi().listProjectFileEntries(projectId, fileId, path);
+  }
+
+  async function searchFiles(projectId: string, q: string): Promise<AppProjectFileSearchHit[]> {
+    return getClientApi().searchProjectFiles(projectId, q);
+  }
+
+  function loadUsage(projectId: string, options?: LoadOptions): Promise<AppProjectUsage> {
+    return usageRefetch.run(projectId, options);
+  }
+
   async function uploadFile(
     projectId: string,
     input: { file: Blob; name?: string; note?: string; signal?: AbortSignal },
@@ -242,11 +368,15 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
 
   async function deleteFile(projectId: string, fileId: string): Promise<void> {
     await getClientApi().deleteProjectFile(projectId, fileId);
-    void loadProject(projectId, { background: true });
+    patchDetail(projectId, ({ files }) => ({ files: files.filter((file) => file.id !== fileId) }));
   }
 
-  async function downloadFile(projectId: string, fileId: string): Promise<Blob> {
-    return getClientApi().downloadProjectFile(projectId, fileId);
+  async function downloadFile(
+    projectId: string,
+    fileId: string,
+    options?: { path?: string; head?: number; signal?: AbortSignal },
+  ): Promise<Blob> {
+    return getClientApi().downloadProjectFile(projectId, fileId, options);
   }
 
   async function fetchProjectSession(sessionId: string): Promise<AppSession | null> {
@@ -285,10 +415,20 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
   }
 
   function setSessionThreads(sessionId: string, threads: AppProjectThread[]): void {
-    threadsBySession.value = {
-      ...threadsBySession.value,
-      [sessionId]: threads,
-    };
+    threadsRefetch.outdate(sessionId);
+    storeThreads(sessionId, threads);
+  }
+
+  function storeThreads(sessionId: string, threads: AppProjectThread[]): void {
+    const previous = threadsBySession.value[sessionId];
+    threadsBySession.value = { ...threadsBySession.value, [sessionId]: threads };
+    const listed = new Set(threads.map((thread) => thread.id));
+    dropRemovedThreads(
+      sessionId,
+      (threadId) =>
+        listed.has(threadId) ||
+        (previous !== undefined && !previous.some((thread) => thread.id === threadId)),
+    );
   }
 
   function pendingMessagesFor(sessionId: string | undefined): readonly AppPendingProjectMessage[] {
@@ -308,35 +448,34 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
 
   async function loadSessionThreads(
     sessionId: string,
-    options?: { background?: boolean },
+    options?: LoadOptions,
   ): Promise<AppProjectThread[]> {
-    const pending = threadsInFlight.get(sessionId);
-    if (pending !== undefined) {
-      threadsDirty.add(sessionId);
-      return pending;
-    }
     if (!options?.background) {
       threadsLoadingBySession.value = { ...threadsLoadingBySession.value, [sessionId]: true };
     }
-    const task = getClientApi()
-      .listSessionThreadsSnapshot(sessionId, { background: options?.background })
-      .then((snapshot) => {
-        setSessionThreads(sessionId, snapshot.threads);
-        setSessionPendingMessages(sessionId, snapshot.pendingMessages);
-        return snapshot.threads;
-      })
-      .catch(() => threadsBySession.value[sessionId] ?? [])
-      .finally(() => {
-        const next = { ...threadsLoadingBySession.value };
-        delete next[sessionId];
-        threadsLoadingBySession.value = next;
-        if (threadsInFlight.get(sessionId) === task) threadsInFlight.delete(sessionId);
-        if (threadsDirty.delete(sessionId)) {
-          void loadSessionThreads(sessionId, { background: true });
-        }
-      });
-    threadsInFlight.set(sessionId, task);
-    return task;
+    try {
+      return (await threadsRefetch.run(sessionId, options)).threads;
+    } catch {
+      return threadsBySession.value[sessionId] ?? [];
+    } finally {
+      if (!options?.background) {
+        threadsLoadingBySession.value = without(threadsLoadingBySession.value, sessionId);
+      }
+    }
+  }
+
+  function upsertThread(sessionId: string, thread: AppProjectThread): void {
+    threadsRefetch.outdate(sessionId);
+    const existing = threadsBySession.value[sessionId];
+    if (existing === undefined) return;
+    const current = existing.find((item) => item.id === thread.id);
+    if (current !== undefined && Date.parse(current.updatedAt) > Date.parse(thread.updatedAt)) return;
+    setSessionThreads(
+      sessionId,
+      current === undefined
+        ? [...existing, thread]
+        : existing.map((item) => (item.id === thread.id ? thread : item)),
+    );
   }
 
   async function createThread(
@@ -344,10 +483,7 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     input: CreateProjectThreadInput,
   ): Promise<AppProjectThread> {
     const created = await getClientApi().createSessionThread(sessionId, input);
-    const existing = threadsBySession.value[sessionId] ?? [];
-    if (!existing.some((t) => t.id === created.id)) {
-      setSessionThreads(sessionId, [...existing, created]);
-    }
+    upsertThread(sessionId, created);
     return created;
   }
 
@@ -357,24 +493,65 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     input: UpdateProjectThreadInput,
   ): Promise<AppProjectThread> {
     const updated = await getClientApi().updateSessionThread(sessionId, threadId, input);
-    const existing = threadsBySession.value[sessionId] ?? [];
-    const idx = existing.findIndex((t) => t.id === updated.id);
-    if (idx === -1) {
-      setSessionThreads(sessionId, [...existing, updated]);
-    } else {
-      const next = [...existing];
-      next[idx] = updated;
-      setSessionThreads(sessionId, next);
-    }
+    upsertThread(sessionId, updated);
     return updated;
   }
 
-  async function deleteThread(sessionId: string, threadId: string): Promise<void> {
-    await getClientApi().deleteSessionThread(sessionId, threadId);
-    const existing = threadsBySession.value[sessionId] ?? [];
+  function stopThread(
+    sessionId: string,
+    threadId: string,
+    options?: { markDone?: boolean; reason?: string },
+  ): Promise<AppProjectThread> {
+    return updateThread(sessionId, threadId, { action: 'stop', ...options });
+  }
+
+  function retryThread(sessionId: string, threadId: string): Promise<AppProjectThread> {
+    return updateThread(sessionId, threadId, { action: 'retry' });
+  }
+
+  function setThreadBrowser(
+    sessionId: string,
+    threadId: string,
+    browser: AppThreadBrowserState | null,
+  ): Promise<AppProjectThread> {
+    return updateThread(sessionId, threadId, { browser });
+  }
+
+  async function continueInterrupted(
+    sessionId: string,
+    threadIds?: string[],
+  ): Promise<AppProjectThread[]> {
+    const threads = await getClientApi().continueSessionThreads(sessionId, threadIds);
+    for (const thread of threads) upsertThread(sessionId, thread);
+    return threads;
+  }
+
+  async function deleteThread(
+    sessionId: string,
+    threadId: string,
+  ): Promise<DeleteSessionThreadResult> {
+    const result = await getClientApi().deleteSessionThread(sessionId, threadId);
     setSessionThreads(
       sessionId,
-      existing.filter((t) => t.id !== threadId),
+      (threadsBySession.value[sessionId] ?? []).filter((thread) => thread.id !== threadId),
+    );
+    return result;
+  }
+
+  async function sendQueuedNow(sessionId: string, agentId: string, promptId: string): Promise<void> {
+    try {
+      await getClientApi().sendQueuedPromptNow(sessionId, agentId, promptId);
+    } catch (error) {
+      if (!isDaemonApiError(error) || error.code !== SESSION_BUSY_CODE) throw error;
+    }
+  }
+
+  async function sendPendingNow(sessionId: string, messageId: string): Promise<void> {
+    await getClientApi().sendPendingProjectMessageNow(sessionId, messageId);
+    threadsRefetch.outdate(sessionId);
+    setSessionPendingMessages(
+      sessionId,
+      (pendingMessagesBySession.value[sessionId] ?? []).filter((message) => message.id !== messageId),
     );
   }
 
@@ -668,25 +845,33 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
       removeProjectLocal(projectId);
       return;
     }
-    if (listLoaded.value) {
-      void loadProjects({ background: true });
-    }
-    if (detailById.value[projectId] !== undefined) {
+    if (listLoaded.value && areas.some((area) => LIST_AREAS.includes(area))) refreshProjects();
+    if (detailById.value[projectId] !== undefined && areas.some((area) => DETAIL_AREAS.includes(area))) {
       void loadProject(projectId, { background: true });
+    }
+    if (usageById.value[projectId] !== undefined && areas.includes('usage')) {
+      void loadUsage(projectId, { background: true }).catch(() => {});
+    }
+  }
+
+  function refreshLoaded(): void {
+    if (listLoaded.value) refreshProjects();
+    for (const projectId of Object.keys(detailById.value)) {
+      void loadProject(projectId, { background: true });
+    }
+    for (const sessionId of Object.keys(threadsBySession.value)) {
+      void loadSessionThreads(sessionId, { background: true });
+    }
+    for (const projectId of Object.keys(usageById.value)) {
+      void loadUsage(projectId, { background: true }).catch(() => {});
     }
   }
 
   function $resetSession(sessionId: string): void {
-    if (threadsBySession.value[sessionId] !== undefined) {
-      const next = { ...threadsBySession.value };
-      delete next[sessionId];
-      threadsBySession.value = next;
-    }
-    if (pendingMessagesBySession.value[sessionId] !== undefined) {
-      const next = { ...pendingMessagesBySession.value };
-      delete next[sessionId];
-      pendingMessagesBySession.value = next;
-    }
+    threadsRefetch.forget(sessionId);
+    threadsBySession.value = without(threadsBySession.value, sessionId);
+    pendingMessagesBySession.value = without(pendingMessagesBySession.value, sessionId);
+    mainFolderUsersBySession.value = without(mainFolderUsersBySession.value, sessionId);
     const prefix = `${sessionId}:`;
     const nextQueues = Object.fromEntries(
       Object.entries(threadQueueByKey.value).filter(([k]) => !k.startsWith(prefix)),
@@ -713,12 +898,13 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     pendingMessagesBySession.value = {};
     threadQueueByKey.value = {};
     optimisticThreadPromptsByKey.value = {};
-    listRefreshInFlight = null;
-    listDirty = false;
-    detailInFlight.clear();
-    detailDirty.clear();
-    threadsInFlight.clear();
-    threadsDirty.clear();
+    usageById.value = {};
+    mainFolderUsersBySession.value = {};
+    loadErrorById.value = {};
+    listRefetch.forget();
+    detailRefetch.forget();
+    threadsRefetch.forget();
+    usageRefetch.forget();
   }
 
   return {
@@ -732,10 +918,16 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     pendingMessagesBySession,
     threadQueueByKey,
     optimisticThreadPromptsByKey,
+    usageById,
+    mainFolderUsersBySession,
+    loadErrorById,
+    sidebarProjects,
     loadProjects,
     loadProject,
     createProject,
     updateProject,
+    renameProject,
+    archiveProject,
     deleteProject,
     updateInstructions,
     readMemory,
@@ -746,6 +938,11 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     addFile,
     checkFileAccess,
     grantFileAccess,
+    revokeFileAccess,
+    relocateFile,
+    loadFolder,
+    searchFiles,
+    loadUsage,
     uploadFile,
     deleteFile,
     downloadFile,
@@ -760,6 +957,12 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     createThread,
     updateThread,
     deleteThread,
+    stopThread,
+    retryThread,
+    continueInterrupted,
+    setThreadBrowser,
+    sendQueuedNow,
+    sendPendingNow,
     setThreadQueue,
     submitThreadPrompt,
     pendingProjectMessageTurnsFor,
@@ -770,6 +973,7 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
     reorderQueuedThreadPrompt,
     cancelThread,
     applyProjectUpdated,
+    refreshLoaded,
     $resetSession,
     resetProjects,
   };
@@ -782,14 +986,14 @@ export function projectsStore() {
 export function handleProjectPushEvent(event: AppEvent): boolean {
   if (event.type === 'projectUpdated') {
     projectsStore().applyProjectUpdated(event.projectId, event.areas);
+    projectWorktreesStore().applyProjectUpdated(event);
     return true;
   }
   if (event.type === 'sessionThreadsUpdated') {
     if (event.threads !== undefined) {
       projectsStore().setSessionThreads(event.sessionId, event.threads);
-    } else {
-      void projectsStore().loadSessionThreads(event.sessionId, { background: true });
     }
+    void projectsStore().loadSessionThreads(event.sessionId, { background: true });
     return true;
   }
   return false;
