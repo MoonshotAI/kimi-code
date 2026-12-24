@@ -70,6 +70,7 @@ describe('server-v2 project worktrees', () => {
         ['GET', '/worktrees'],
         ['POST', '/worktrees:inspect', { worktree_ids: ['wt-1'] }],
         ['POST', '/worktrees:remove', { worktree_ids: ['wt-1'], allow: 'files' }],
+        ['POST', '/worktrees:forget', { worktree_ids: ['wt-1'] }],
         ['POST', '/worktrees:leave_on_branch', { worktree_ids: ['wt-1'] }],
         ['GET', '/worktrees:merge_preview'],
         ['POST', '/worktrees:merge', { thread_ids: ['thread-1'] }],
@@ -221,6 +222,27 @@ describe('server-v2 project worktrees', () => {
     ])('rejects a malformed request to %s', async (action, body) => {
       const { id } = await createProject(`invalid-${Math.random().toString(16).slice(2)}`);
       expect((await post(`/projects/${id}/${action}`, body)).code).toBe(ErrorCode.VALIDATION_FAILED);
+    });
+
+    it('stops tracking only what the engine lets go and says where the folder is', async () => {
+      const { id } = await createProject('forget');
+      const fake = useFakeProjectWorktrees(fixture.server);
+      fake.records = [
+        worktreeRecord(id, { id: 'wt-broken', state: 'attention', attention: 'broken' }),
+        worktreeRecord(id, { id: 'wt-fine' }),
+      ];
+
+      const forgotten = await post(`/projects/${id}/worktrees:forget`, {
+        worktree_ids: ['wt-broken', 'wt-fine', 'wt-broken'],
+      });
+
+      expect(forgotten.data).toEqual({
+        results: [
+          { worktree_id: 'wt-broken', forgotten: true, path: '/worktrees/wt-broken' },
+          { worktree_id: 'wt-fine', forgotten: false, error: 'not broken' },
+        ],
+      });
+      expect(fake.records.map((record) => record.id)).toEqual(['wt-fine']);
     });
 
     it('leaves commits on the branch only when every worktree is known', async () => {

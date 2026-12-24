@@ -30,6 +30,7 @@ import type {
   ProjectScriptKind,
   ProjectScriptState,
   ProjectWorktree,
+  ProjectWorktreeForgotten,
   ProjectWorktreeRemoval,
   ProjectWorktreesResponse,
   RemoveProjectWorktreesRequest,
@@ -126,6 +127,17 @@ export class ProjectWorktrees {
       if (removal === undefined) return { worktree_id: id, removed: false, error: unknownWorktree(id) };
       return { worktree_id: id, removed: removal.removed, saved_to: removal.savedTo, error: removal.error };
     });
+  }
+
+  async forget(projectId: string, worktreeIds: readonly string[]): Promise<ProjectWorktreeForgotten[]> {
+    await this.project(projectId);
+    const results = await this.engine.forget(projectId, [...new Set(worktreeIds)]);
+    return results.map(({ worktreeId, forgotten, path, error }) => ({
+      worktree_id: worktreeId,
+      forgotten,
+      path,
+      error,
+    }));
   }
 
   async leaveOnBranch(projectId: string, worktreeIds: readonly string[]): Promise<ProjectWorktree[]> {

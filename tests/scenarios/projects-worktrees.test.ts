@@ -582,6 +582,37 @@ describe('Project worktrees', () => {
     await expect(gitStatus(kap, project.sessionId, { root: path })).rejects.toMatchObject({ code: PATH_ESCAPES });
   });
 
+  test('W-19 a folder that is no longer a worktree can be let go without losing anything', async ({ kap, model }) => {
+    const project = await setUp(kap, model);
+    const thread = await project.run(
+      'Broken',
+      { worktree: true },
+      call('Bash', { command: `echo two > app.txt && ${COMMIT} && echo notes > notes.txt` }),
+      say('Done.'),
+    );
+    const { path, branch } = workspaceOf(thread);
+    const { id } = await project.done(thread.id, 'kept');
+    await rm(join(path, '.git'));
+    await kap.restart();
+    await kap.session(project.sessionId);
+    const broken = await until('the worktree is reported as broken', async () => {
+      const worktree = await project.worktreeOf(thread.id);
+      return worktree?.attention === 'broken' ? worktree : undefined;
+    });
+    expect(broken).toMatchObject({ id, state: 'attention' });
+
+    expect(await project.remove([id], 'files', true)).toMatchObject([{ removed: false }]);
+    const { results } = await kap.rest.post<{ readonly results: readonly unknown[] }>(
+      `/api/v1/projects/${project.id}/worktrees:forget`,
+      { worktree_ids: [id] },
+    );
+
+    expect(results).toMatchObject([{ worktree_id: id, forgotten: true, path }]);
+    expect((await project.worktrees()).items).toEqual([]);
+    expect(await readFile(join(path, 'notes.txt'), 'utf-8')).toBe('notes\n');
+    expect(gitOutput(project.root, 'show', `${branch}:app.txt`)).toBe('two');
+  });
+
   test.skipIf(missing('scripts'))('W-15 only the approved setup script runs', async ({ kap, model }) => {
     const project = await setUp(kap, model);
     const stored = join(kap.home.dataDir, 'approvals', 'projects', project.id, 'setup.sh');

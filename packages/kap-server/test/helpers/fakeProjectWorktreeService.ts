@@ -11,6 +11,7 @@ import {
   type ProjectScriptKind,
   type ProjectScriptState,
   type ProjectWorktreeCapability,
+  type ProjectWorktreeForgotten,
   type ProjectWorktreeRecord,
   type ProjectWorktreeRemoval,
   type WorktreeLossCheck,
@@ -103,6 +104,16 @@ export class FakeProjectWorktreeService {
     });
   }
 
+  async forget(projectId: string, ids: readonly string[]): Promise<readonly ProjectWorktreeForgotten[]> {
+    const known = await this.list(projectId);
+    return ids.map((worktreeId) => {
+      const record = known.find(({ id }) => id === worktreeId);
+      if (record?.attention !== 'broken') return { worktreeId, forgotten: false, error: 'not broken' };
+      this.records = this.records.filter((other) => other !== record);
+      return { worktreeId, forgotten: true, path: record.path };
+    });
+  }
+
   async leaveOnBranch(_projectId: string, ids: readonly string[]): Promise<void> {
     this.records = this.records.map((record) =>
       ids.includes(record.id) ? { ...record, leftOnBranch: true } : record,
@@ -166,6 +177,7 @@ const FAKED = [
   'list',
   'inspect',
   'remove',
+  'forget',
   'leaveOnBranch',
   'mergePreview',
   'merge',
