@@ -75,4 +75,7 @@ const under = computed(() => (props.item.parents?.length ? props.item.parents.jo
   pointer-events: none;
 }
 .file-tile:is(:hover, :focus-within, .is-active) .file-tile-acts { opacity: 1; pointer-events: auto; }
+@media (hover: none) {
+  .file-tile .file-tile-acts { opacity: 1; pointer-events: auto; }
+}
 </style>

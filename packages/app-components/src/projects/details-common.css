@@ -73,3 +73,6 @@
 .dt-acts { position: relative; z-index: var(--z-raised); flex: none; display: flex; margin-right: -5px; }
 .dt-row .dt-acts { position: absolute; right: 8px; opacity: 0; pointer-events: none; }
 .dt-row:is(:hover, :focus-within, .is-active) .dt-acts { position: relative; right: auto; opacity: 1; pointer-events: auto; }
+@media (hover: none) {
+  .dt-row .dt-acts { position: relative; right: auto; opacity: 1; pointer-events: auto; }
+}

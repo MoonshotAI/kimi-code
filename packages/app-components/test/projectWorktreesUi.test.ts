@@ -118,9 +118,8 @@ describe('worktree page', () => {
     await page({ onPickFolder: async () => '/Volumes/fast' });
     await press('[data-mode="always"]');
     expect(one('[data-mode="always"]').getAttribute('aria-checked')).toBe('true');
-    const spares = screen.getByLabel(msg('projectWorktrees.folder.keepLabel')) as HTMLSelectElement;
-    spares.value = '10';
-    spares.dispatchEvent(new Event('change', { bubbles: true }));
+    await press(`[aria-label^="${msg('projectWorktrees.folder.keepLabel')}"]`);
+    screen.getByRole('menuitemradio', { name: '10' }).click();
     await settle(16);
     await press('[data-folder] .ui-button');
     expect(save.mock.calls.map((call) => call[1])).toEqual([
@@ -140,7 +139,7 @@ describe('worktree page', () => {
     atlas().worktrees.capabilities = [];
     await page();
     expect(all('[data-script] button').every((button) => (button as HTMLButtonElement).disabled)).toBe(true);
-    expect(all('[data-reuse] :is(select, button)').every((control) => (control as HTMLButtonElement).disabled)).toBe(true);
+    expect(all('[data-reuse] button').every((control) => (control as HTMLButtonElement).disabled)).toBe(true);
     expect(one<HTMLButtonElement>('[data-action="space"]').disabled).toBe(true);
     await press('[data-group="attention"] [data-worktree]:nth-child(5) [aria-haspopup="menu"]');
     expect(one<HTMLButtonElement>('[data-item="merge"]').disabled).toBe(true);
@@ -172,6 +171,26 @@ describe('worktree page', () => {
     atlas().worktrees.repo = { isRepo: false, dirtyFiles: 0, unavailableReason: 'not_a_repo' };
     await page();
     expect(all('.sections').map((section) => section.hasAttribute('inert'))).toEqual([true, false]);
+  });
+
+  it.each([
+    ['a row’s menu', '.worktree [aria-haspopup="menu"]'],
+    ['the number of spares', '[data-reuse] [aria-haspopup="menu"]'],
+  ])('closes only %s on Escape, wherever the focus is', async (_name, trigger) => {
+    const close = vi.fn();
+    await page({ onClose: close });
+    for (const focused of ['.ui-menu button:not(:disabled)', '.find input']) {
+      await press(trigger);
+      one(focused).focus();
+      const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+      one(focused).dispatchEvent(event);
+      await settle();
+      expect(event.defaultPrevented).toBe(true);
+      expect(document.querySelector('.ui-menu')).toBeNull();
+      expect(close).not.toHaveBeenCalled();
+    }
+    one('.find input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(close).toHaveBeenCalledOnce();
   });
 
   it('does not offer to remove a worktree in use', async () => {

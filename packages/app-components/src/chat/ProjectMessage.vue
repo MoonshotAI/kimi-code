@@ -201,6 +201,11 @@ button.pm-name:hover, .pm-label:not(:disabled):hover { text-decoration: underlin
 .pm-now { display: none; }
 :is(.pm, .pm-forwarded):is(:hover, :focus-within) .pm-now { display: inline; }
 .pm-queue .pm-now { padding: 0; border: 0; background: none; color: var(--color-link); font: inherit; cursor: pointer; }
+@media (hover: none) {
+  .pm-now { display: inline; }
+  .pm-queue .pm-now { position: relative; }
+  .pm-now::before { content: ''; position: absolute; inset: -11px; }
+}
 .pm-queue .pm-now:hover { text-decoration: underline; text-underline-offset: 3px; }
 .pm-names { display: grid; grid-template-columns: minmax(0, 1fr) auto; margin-top: 8px; line-height: 26px; }
 .pm-names > .pm-name { justify-self: start; max-width: 100%; }
