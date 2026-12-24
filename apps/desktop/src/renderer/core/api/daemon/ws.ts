@@ -542,6 +542,12 @@ export class DaemonEventSocket {
       return;
     }
     if (
+      rawType === 'event.plugin.changed' ||
+      (rawType === 'invalidated' && (rawFrame as { readonly kind?: unknown }).kind === 'plugins')
+    ) {
+      this.pluginBridgeHandlers?.onPluginsChanged?.();
+    }
+    if (
       rawType.startsWith('event.') ||
       rawType === 'session' ||
       rawType === 'workspace' ||

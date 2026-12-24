@@ -70,6 +70,7 @@ export interface UtilityEngineOptions {
   readonly authSecret: string;
   readonly webAssetsDir?: string;
   readonly corsOrigins: readonly string[];
+  readonly port: number;
   readonly deps: MainBridgeDeps;
 }
 
@@ -102,6 +103,7 @@ export async function startUtilityEngine(options: UtilityEngineOptions): Promise
       webAssetsDir: options.webAssetsDir,
       corsOrigins: options.corsOrigins,
       browserControlEnabled: options.deps.browser.control.enabled(),
+      port: options.port,
       parentPid: process.pid,
       preloads: enginePreloads(process.argv, options.info.packaged),
     }]), ENGINE_START_TIMEOUT_MS);

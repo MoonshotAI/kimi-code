@@ -176,6 +176,11 @@ function parseLineRange(suffix: string): string | null {
   return match[2] !== undefined ? `${match[1]}-${match[2]}` : match[1]!;
 }
 
+export function displayBlockToDiff(block: ToolInputDisplay | undefined): ToolCallContent | undefined {
+  const content = block === undefined ? null : displayBlockToAcpContent(block);
+  return content?.type === 'diff' ? content : undefined;
+}
+
 export function displayBlockToAcpContent(block: ToolInputDisplay): ToolCallContent | null {
   if (block.kind === 'diff') {
     return {

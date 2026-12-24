@@ -94,6 +94,7 @@ function options() {
     authSecret: 'launch-secret',
     webAssetsDir: '/app/desktop-dist',
     corsOrigins: ['app://renderer'],
+    port: 0,
     deps: {
       browser: createDesktopBrowserHost({ enabled: () => true, onDidChange: () => () => {} }),
       log: logMock,
@@ -127,7 +128,7 @@ describe('startUtilityEngine', () => {
     expect(args).toEqual([]);
     expect(forkOptions).toMatchObject({ serviceName: ENGINE_SERVICE_NAME, stdio: ['ignore', 'inherit', 'pipe'] });
     expect(start).toHaveBeenCalledWith(
-      { info: HOST_INFO, authSecret: 'launch-secret', webAssetsDir: '/app/desktop-dist', corsOrigins: ['app://renderer'], browserControlEnabled: true, parentPid: process.pid, preloads: [] },
+      { info: HOST_INFO, authSecret: 'launch-secret', webAssetsDir: '/app/desktop-dist', corsOrigins: ['app://renderer'], browserControlEnabled: true, port: 0, parentPid: process.pid, preloads: [] },
       expect.anything(),
     );
     expect({ host: engine.host, port: engine.port, deviceId: engine.deviceId }).toEqual({ host: '127.0.0.1', port: 50999, deviceId: 'device-1' });

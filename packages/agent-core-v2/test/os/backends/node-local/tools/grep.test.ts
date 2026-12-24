@@ -10,6 +10,7 @@ import { AgentToolActivationService } from '#/agent/toolActivation/toolActivatio
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { stubLoopWithHooks } from '../../../../agent/loop/stubs';
 import { AgentToolContribution, type AgentToolContribution as AgentToolContributionRecord } from '#/agent/toolRegistry/toolContribution';
+import { IAgentPermissionRulesService } from '#/agent/permissionRules/permissionRules';
 import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { AgentToolRegistryService } from '#/agent/toolRegistry/toolRegistryService';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
@@ -178,6 +179,7 @@ class GrepTool extends ProductionGrepTool {
     kaos: FakeKaos,
     workspaceConfig: WorkspaceConfig,
     telemetry: ITelemetryService = noopTelemetryService,
+    permissionRules?: IAgentPermissionRulesService,
   ) {
     const environment = createTestEnv(kaos);
     const backend = Object.assign(
@@ -199,6 +201,9 @@ class GrepTool extends ProductionGrepTool {
       environmentService,
       stubWorkspaceContext(workspaceConfig.workspaceDir, workspaceConfig.additionalDirs),
       telemetry,
+      undefined,
+      undefined,
+      permissionRules,
     );
   }
 }
@@ -323,6 +328,7 @@ describe('GrepTool', () => {
           reg.defineInstance(IAgentEnvironmentService, stubAgentEnvironment(backend));
           reg.defineInstance(ISessionWorkspaceContext, stubWorkspaceContext('/workspace'));
           reg.defineInstance(ITelemetryService, noopTelemetryService);
+          reg.definePartialInstance(IAgentPermissionRulesService, { rules: [] });
           reg.definePartialInstance(IOAuthService, {
             getRegion: () => 'mainland-cn',
             getRegionAsync: async () => 'mainland-cn',
@@ -501,6 +507,35 @@ describe('GrepTool', () => {
 
     expect(preparation.prepared.matchesRule?.('TODO*')).toBe(true);
     expect(preparation.prepared.matchesRule?.('FIXME*')).toBe(false);
+  });
+
+  describe('next to files that a Read rule denies', () => {
+    const notice = 'WARNING: stopped searching binary file after match (found "\\0" byte around offset 70000)';
+    const search = async (output: string) => {
+      const kaos = createFakeKaos({ exec: async () => processWithOutput(output), stat: async () => notImplemented('stat') });
+      const rules = { rules: [{ decision: 'deny', scope: 'user', pattern: 'Read(secrets/**)' }] } as unknown as IAgentPermissionRulesService;
+      return (await executeTool(new GrepTool(kaos, workspace, undefined, rules), context({ pattern: 'hit', output_mode: 'content' }))).output;
+    };
+    const denied = `${nullRecord('secrets/key', '1:hidden hit')}\n`;
+
+    it.each(['open.bin', 'src/first\nopen.bin'])('keeps the notice about the binary file %j and drops the denied file after it', async (name) => {
+      const result = await search(`${nullRecord(name, '1:hit')}\n${name}: ${notice}\n${denied}`);
+      expect(result).toContain(`open.bin: ${notice}`);
+      expect(result).not.toMatch(/secrets|hidden/);
+    });
+
+    it('does not show any part of the name of a denied binary file with a line break', async () => {
+      const name = 'secrets/first\nsecond.bin';
+      const result = await search(`${nullRecord(name, '1:hidden hit')}\n${name}: ${notice}\n${nullRecord('src/open.ts', '1:hit')}\n`);
+      expect(result).toContain('src/open.ts:1:hit');
+      expect(result).not.toMatch(/secrets|first|second|hidden/);
+    });
+
+    it('drops a denied name that contains a line that looks like a separator', async () => {
+      const result = await search(`${nullRecord('secrets/first\n--\nsecond', '1:hidden hit')}\n${nullRecord('src/open.ts', '1:hit')}\n`);
+      expect(result).toContain('src/open.ts:1:hit');
+      expect(result).not.toMatch(/secrets|second|hidden/);
+    });
   });
 
   it('returns an explicit non-sensitive message when ripgrep finds no matches', async () => {

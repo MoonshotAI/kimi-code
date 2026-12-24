@@ -98,7 +98,7 @@ function render({ status, reason, window, rows }, repoUrl) {
   const link = (job, text) => `[${text}](${repoUrl}/actions/runs/${job.run}/job/${job.id})`;
   const lines = [
     '### 主线 Linux E2E 耗时', '',
-    `选取本次运行之前发起且已结束的最近 ${window.length} 次 main 推送，仅读首次尝试。按本次配置的普通推送时限对照，包含安装和上传时间。仅供排查，不参与夜跑判定。`,
+    `main 已改为定时触发 E2E，这里只读本次运行之前留下的最近 ${window.length} 次历史 main 推送首次尝试。按本次配置的普通推送时限对照，包含安装和上传时间。仅供排查，不参与夜跑判定。`,
     'P90 和最长耗时仅统计成功作业。接近时限指成功作业用时达到当前时限的 90%。中断包括取消和超时，不能据此推断原因。缺数据包括未执行、名称变更和无法核对的记录。', '',
     '中断时所在步骤和逐次样本见 e2e-push-budget 的 push-budget.json。', '',
     '全跑含驱动自测。只跑场景的推送把自测留给夜跑，分片也更少，所以分开统计。', '',

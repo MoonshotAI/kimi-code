@@ -9,6 +9,8 @@ import { TranscriptContainer } from '#/tui/components/messages/transcript-contai
 import { TranscriptView } from '#/tui/components/messages/transcript-view';
 import { UserMessageComponent } from '#/tui/components/messages/user-message';
 import { CHROME_GUTTER } from '#/tui/constant/rendering';
+import { currentTheme } from '#/tui/theme';
+import { documentTheme } from '#/tui/theme/dom-color';
 import { markTranscriptComponent } from '#/tui/utils/transcript-component-metadata';
 
 const COLUMNS = 80;
@@ -63,21 +65,32 @@ const assistantMarkdown = [
 
 const host = process.argv[2] ?? 'dom';
 if (host !== 'alt' && host !== 'dom') throw new Error(`Unknown host ${host}: pass alt or dom`);
+const PRESENTATION = {
+  turns: { toolCallDensity: 'compact', thinking: 'grouped' },
+  tools: { toolCallDensity: 'compact', thinking: 'grouped' },
+  cards: { toolCallDensity: 'ungrouped', thinking: 'ungrouped' },
+} as const;
 const items = process.argv[3] ?? 'turns';
-if (items !== 'turns' && items !== 'tools') {
+if (!Object.hasOwn(PRESENTATION, items)) {
   throw new Error(
     `Unknown transcript ${items}: pass turns for user and assistant messages, which are element trees, ` +
-      'or tools to put a thinking block and a tool call, which render as lines, in every turn',
+      'tools to put a thinking block and a tool call, which render as lines, in every turn and fold them into groups, ' +
+      'or cards to show the same thinking blocks and tool cards ungrouped',
   );
 }
+const presentation = PRESENTATION[items as keyof typeof PRESENTATION];
 const terminal = new NullTerminal();
 const tui = host === 'dom' ? new TuiDomScreen(terminal) : new TuiAltScreen(terminal, false);
+if (tui instanceof TuiDomScreen) tui.document.theme = documentTheme(currentTheme.palette);
 const transcript = new TranscriptContainer(CHROME_GUTTER, CHROME_GUTTER, tui);
-transcript.setPresentationOptions({
-  fullscreen: true,
-  toolCallDensity: 'compact',
-  thinking: 'grouped',
-});
+transcript.setPresentationOptions({ fullscreen: true, ...presentation });
+const collectGarbage = (globalThis as { gc?: () => void }).gc;
+const heapInUse = (): number => {
+  collectGarbage?.();
+  return process.memoryUsage().heapUsed;
+};
+const heapBefore = heapInUse();
+const buildStart = performance.now();
 let streaming: AssistantMessageComponent | undefined;
 for (let index = 0; index < MESSAGE_COUNT; index++) {
   if (index % 2 === 0) {
@@ -90,7 +103,7 @@ for (let index = 0; index < MESSAGE_COUNT; index++) {
     });
     transcript.addChild(message);
   } else {
-    if (items === 'tools') {
+    if (items !== 'turns') {
       const thinking = new ThinkingComponent('Checking the files this change touches.', true, 'finalized');
       thinking.finalize({ known: true, ms: 3_000 });
       transcript.addChild(thinking);
@@ -110,6 +123,14 @@ for (let index = 0; index < MESSAGE_COUNT; index++) {
 }
 if (streaming === undefined) throw new Error('The benchmark needs an assistant message');
 const assistant = streaming;
+const buildMs = performance.now() - buildStart;
+const heapAfter = heapInUse();
+const megabytes = (bytes: number): string => (bytes / 1024 / 1024).toFixed(1);
+console.log(
+  `build: ${buildMs.toFixed(1)} ms for ${MESSAGE_COUNT} messages; heap ${megabytes(heapAfter)} MB in use, ` +
+    `${megabytes(heapAfter - heapBefore)} MB of it added by the build ` +
+    (collectGarbage === undefined ? '(no gc: run node with --expose-gc to collect garbage first)' : '(after gc)'),
+);
 
 const view = new TranscriptView(transcript);
 const editor = new Text('> ', 0, 0);

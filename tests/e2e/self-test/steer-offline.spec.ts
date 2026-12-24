@@ -3,6 +3,7 @@ import { held, say } from '@moonshot-ai/testkit/model';
 import { expect, selfTest } from '../support/scenario';
 
 const ADDITION = 'Add a title.';
+const DOT = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==', 'base64');
 
 selfTest('steerOffline', {
   positive: {
@@ -12,6 +13,23 @@ selfTest('steerOffline', {
         await product.send('Write the page.');
         await model.hold('writing').reached();
         await product.steerOffline(ADDITION);
+        model.hold('writing').release();
+        await product.waitIdle();
+        await product.expectComposer(ADDITION);
+        await product.submit(ADDITION);
+        await product.waitIdle();
+        await product.expectReply('Titled.');
+        expect(model.requests('main')).toHaveLength(2);
+      },
+    },
+    'gets the message back together with its image': {
+      workspace: { 'dot.png': DOT },
+      provider: { capabilities: ['image_in'] },
+      run: async ({ product, model }) => {
+        model.script(held('writing', say(['The page ', 'is written.']), 1), say('Titled.'));
+        await product.send('Write the page.');
+        await model.hold('writing').reached();
+        await product.steerOffline(ADDITION, 'dot.png');
         model.hold('writing').release();
         await product.waitIdle();
         await product.expectComposer(ADDITION);

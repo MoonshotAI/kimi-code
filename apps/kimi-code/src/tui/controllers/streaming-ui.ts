@@ -566,14 +566,6 @@ export class StreamingUIController {
     }
   }
 
-  markAssistantDirty(): void {
-    this.pendingAssistantFlush = true;
-  }
-
-  markThinkingDirty(): void {
-    this.pendingThinkingFlush = true;
-  }
-
   flushThinkingToTranscript(nextMode: LivePaneState['mode'] = 'idle'): void {
     this.flushNow();
     this._thinkingDraft = '';
@@ -670,36 +662,6 @@ export class StreamingUIController {
     this.resetToolCallState();
     this._currentTurnId = undefined;
     return completedTurnKey;
-  }
-
-  finalizeTurnlessRequest(sendQueued: (item: QueuedMessage) => void): void {
-    const completedTurnKey = this.completeRequest('idle');
-    if (completedTurnKey === undefined) return;
-    const { state } = this.host;
-    if (state.scheduledCompaction !== undefined) {
-      this.heldContinuation = 'none';
-      this.host.setAppState({ streamingPhase: 'waiting' });
-      return;
-    }
-
-    const next = this.host.shiftQueuedMessage();
-    if (next !== undefined) {
-      state.queuedMessageDispatchPending = true;
-      this.host.setAppState({ streamingPhase: 'idle' });
-      this.host.resetLivePane();
-      setTimeout(() => {
-        state.queuedMessageDispatchPending = false;
-        sendQueued(next);
-      }, 0);
-      return;
-    }
-
-    this.host.setAppState({ streamingPhase: 'idle' });
-    this.host.resetLivePane();
-    notifyTerminalOnce(state, `turn-complete:${completedTurnKey}`, {
-      title: 'Kimi Code task complete',
-      body: state.appState.sessionTitle ?? undefined,
-    });
   }
 
   resetContinuation(): void {

@@ -8,6 +8,7 @@ export interface CreateKimiWebApiDeps {
   identity: ClientIdentity;
   tracer: Tracer;
   credentialStore: CredentialStore;
+  reachable?: Promise<void>;
 }
 
 export function createKimiWebApi(deps: CreateKimiWebApiDeps): KimiWebApi {
@@ -17,6 +18,7 @@ export function createKimiWebApi(deps: CreateKimiWebApiDeps): KimiWebApi {
       identity: deps.identity,
       tracer: deps.tracer,
       credentialStore: deps.credentialStore,
+      reachable: deps.reachable,
       includeHosts,
     });
   return new HostRouter(

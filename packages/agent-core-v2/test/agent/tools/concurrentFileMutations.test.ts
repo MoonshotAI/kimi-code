@@ -123,24 +123,32 @@ describe('file changes from agents working at the same time', () => {
     expect(await readFile(file, 'utf8')).toBe(content);
   });
 
-  it.skipIf(process.platform === 'win32')('keeps both edits when one agent reaches the file through a link', async () => {
-    const link = join(dir, 'link.txt');
-    await symlink(file, link);
+  async function expectBothEditsThrough(otherPath: string): Promise<void> {
     const first = agentHeldBeforeWriting();
     const firstResult = runNativeTool(first.tools.edit, { args: editOne(file) });
     await first.reached;
     const second = agentReportingItsTurn();
-    const secondResult = runNativeTool(second.tools.edit, { args: editTwo(link) });
+    const secondResult = runNativeTool(second.tools.edit, { args: editTwo(otherPath) });
     await Promise.race([second.lookedUpFile, secondResult]);
     first.release();
     await Promise.all([firstResult, secondResult]);
 
     expect(await readFile(file, 'utf8')).toBe('ONE\nTWO\n');
+  }
+
+  it('keeps both edits when one agent reaches the file through a link', async () => {
+    const link = join(dir, 'link.txt');
+    await symlink(file, link);
+    await expectBothEditsThrough(link);
   });
 
-  it.skipIf(process.platform === 'win32')('keeps both writes when one agent creates the file through a linked directory', async () => {
+  it.runIf(process.platform === 'win32')('keeps both edits when one agent writes the path in another letter case with forward slashes', async () => {
+    await expectBothEditsThrough(file.toUpperCase().replaceAll('\\', '/'));
+  });
+
+  it('keeps both writes when one agent creates the file through a linked directory', async () => {
     await mkdir(join(dir, 'real'));
-    await symlink(join(dir, 'real'), join(dir, 'linked'));
+    await symlink(join(dir, 'real'), join(dir, 'linked'), 'junction');
     const first = agentHeldBeforeWriting();
     const firstResult = runNativeTool(first.tools.write, {
       args: { path: join(dir, 'linked', 'new.txt'), content: 'one\n' },

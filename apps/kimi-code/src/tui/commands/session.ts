@@ -8,7 +8,6 @@ import { detectInstallSource } from '#/cli/update/source';
 import { copyTextToClipboard } from '#/utils/clipboard/clipboard-text';
 import { detectShellEnvironment } from '#/utils/process/shell-env';
 import { resumeInDirectoryCommand } from '#/utils/resume-command';
-import { toTerminalHyperlink } from '#/utils/terminal-hyperlink';
 import { LLM_NOT_SET_MESSAGE, NO_ACTIVE_SESSION_MESSAGE } from '../constant/kimi-tui';
 import { formatErrorMessage } from '../utils/event-payload';
 import { buildExportMarkdown } from '../utils/export-markdown';
@@ -121,8 +120,7 @@ export async function handleExportMdCommand(host: SlashCommandHost, args: string
     await mkdir(dirname(outputPath), { recursive: true });
     await writeFile(outputPath, md, 'utf-8');
 
-    const linked = toTerminalHyperlink(outputPath, pathToFileURL(outputPath).href);
-    host.showNotice(`Exported ${String(context.history.length)} messages`, linked);
+    host.showNotice(`Exported ${String(context.history.length)} messages`, outputPath, pathToFileURL(outputPath).href);
   } catch (error) {
     const msg = formatErrorMessage(error);
     host.showError(`Failed to export session: ${msg}`);
@@ -147,8 +145,7 @@ export async function handleExportDebugZipCommand(host: SlashCommandHost): Promi
       shellEnv,
       includeGlobalLog: true,
     });
-    const linked = toTerminalHyperlink(result.zipPath, pathToFileURL(result.zipPath).href);
-    host.showNotice('Export complete', linked);
+    host.showNotice('Export complete', result.zipPath, pathToFileURL(result.zipPath).href);
   } catch (error) {
     const msg = formatErrorMessage(error);
     host.showError(`Failed to export session: ${msg}`);

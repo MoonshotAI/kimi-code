@@ -21,7 +21,7 @@ import turnFailedCardSource from '../../src/renderer/features/chat/TurnFailedCar
 import workingIndicatorSource from '../../src/renderer/features/chat/WorkingIndicator.vue?raw';
 
 const mocks = vi.hoisted(() => ({
-  client: null as unknown,
+  client: {} as Record<string, unknown>,
 }));
 
 let apple = false;
@@ -34,10 +34,20 @@ function setApplePlatform(value: boolean): void {
   });
 }
 
+vi.mock('../../src/renderer/client/composables/useOnboarding', () => ({
+  useOnboarding: () => ({ onboarded: ref(true), setOnboarded: vi.fn() }),
+}));
+vi.mock('../../src/renderer/client/stores', async (importOriginal) => {
+  const vue = await import('vue');
+  return {
+    ...(await importOriginal<typeof import('../../src/renderer/client/stores')>()),
+    sessionShellStore: () => vue.reactive({ sessionLoading: mocks.client.sessionLoading }),
+    promptStore: () => vue.reactive({ draftEntryNonce: mocks.client.draftEntryNonce, draftEntry: mocks.client.draftEntry }),
+  };
+});
 vi.mock('../../src/renderer/client/client', () => ({
   sessionObservationOptions: () => ({}),
   turnFileChangesFetcher: () => async () => [],
-  useKimiWebClient: () => mocks.client,
 }));
 
 vi.mock('../../src/renderer/lib/browserOverlayMenu', () => ({
@@ -82,6 +92,32 @@ vi.mock('../../src/renderer/client/composables', async (importOriginal) => ({
     rejectTrust: vi.fn(),
     gateSubmitForTrust: () => true,
   }),
+  useSidebarSessionLists: () => ({ recentSessionsForWorkspace: mocks.client.recentSessionsForWorkspace }),
+  useConversationStatus: () => ({
+    changes: mocks.client.changes,
+    gitInfo: mocks.client.gitInfo,
+    status: mocks.client.status,
+  }),
+  useCompactionStatus: () => ({ compaction: mocks.client.compaction }),
+  useConversationViews: () => ({
+      loadingMoreMessages: mocks.client.loadingMoreMessages,
+      loadOlderMessages: mocks.client.loadOlderMessages,
+      sessionPlans: mocks.client.sessionPlans,
+      todos: mocks.client.todos,
+      goal: mocks.client.goal,
+      hasMoreMessages: mocks.client.hasMoreMessages,
+    }),
+  usePendingInteractions: () => ({ questions: mocks.client.questions, pendingApprovals: mocks.client.pendingApprovals }),
+  useMainTranscript: () => ({ turns: mocks.client.turns }),
+  useSessionActivity: () => ({
+      turnActive: mocks.client.turnActive,
+      activeTurnEnd: mocks.client.activeTurnEnd,
+      isStartingFirstPrompt: mocks.client.isStartingFirstPrompt,
+      activeTurnRetry: mocks.client.activeTurnRetry,
+      activeTurnError: mocks.client.activeTurnError,
+    }),
+  useTaskViews: () => ({ tasks: mocks.client.tasks }),
+  useActiveSession: () => ({ activeSessionId: mocks.client.activeSessionId }),
 }));
 
 interface ConversationPaneExposed {
@@ -109,8 +145,6 @@ let pane: ConversationPaneExposed;
 function mountWorkspace(renderPanel?: () => ReturnType<typeof h>): void {
   const status = computed(() => ({ cwd: '/workspace' }));
   mocks.client = {
-    onboarded: ref(true),
-    dangerousBypassAuth: ref(false),
     turns: ref([{ id: 'turn-1' }]),
     pendingApprovals: ref([]),
     tasks: ref([]),

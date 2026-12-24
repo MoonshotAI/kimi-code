@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { createComposerSnapshot, parseComposerSnapshot, textToDoc, type ComposerDocumentSnapshot } from '../../editor/model';
 import { computed, inject, nextTick, onMounted, onUnmounted, provide, ref, watch, type ComponentPublicInstance } from 'vue';
+import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import type { ChatTurn, ConversationStatus, OpenMediaRequest, QueuedPromptView, TaskItem, TurnAttachment, UIQuestion } from '../../types';
 import type { QuestionResponse } from '../../api/types';
 import { useSidebarTabs } from '../../core/composables';
 import { BottomSheet, ChatPane, JumpToBottomPill, TurnFailedCard } from '../../features';
 import { HostNotice, resolveCompactPhase, WorkspaceIcon } from '../../features/support';
-import { hostsStore } from '../../client/stores';
+import { hostsStore, configStore, sessionShellStore, promptStore } from '../../client/stores';
 import { ErrorBoundary } from '../../features';
 import ChatHeader from './ChatHeader.vue';
 import ViewToggles from './ViewToggles.vue';
@@ -45,8 +46,7 @@ import type { AttachmentEntry } from '../../editor/features/attachment';
 import { FetchTurnFileChangesKey, ModelDisplayKey, ResolveAgentModelKey, ResolveAgentTaskIdKey, ResolveAgentTaskStateKey, ResolveDetachableTaskKey, SubagentEffortKey } from '../../client/contracts';
 import { sessionObservationOptions, toast, turnFileChangesFetcher } from '../../client/client';
 import { track } from '../../lib/track';
-import { useApprovalActions, useComposerAutoFocus, useDebugContextOverlay, useEscInterrupt, useWorkspaceTrust, useWorkspaceViews } from '../../client/composables';
-import { useKimiWebClient } from '../../client/client';
+import { useApprovalActions, useComposerAutoFocus, useDebugContextOverlay, useEscInterrupt, useWorkspaceTrust, useWorkspaceViews, useSidebarSessionLists, useSessionActions, usePromptPipeline, useCompactionStatus, useMainTranscript, useTaskViews, useConversationViews, usePendingInteractions, useSessionActivity, useActiveSession } from '../../client/composables';
 import { sessionRuntimeStore } from '../../client/stores';
 import { useAppDialogs } from '../../client/composables';
 import { restoreSendDraftAtOrigin, seedEntriesForTurnAttachments, type SelectionActionPayload } from '../../client/lib';
@@ -126,46 +126,53 @@ const screenshotProps = computed(() => ({
   screenshotShortcutFailureReason: osGlobalFailures.captureScreenshot,
   onConfigureScreenshotShortcut: configureScreenshotShortcut,
 }));
-
-const client = useKimiWebClient();
+const { draftEntry, draftEntryNonce } = storeToRefs(promptStore());
+const { turns, activeModelContext: modelContext } = useMainTranscript();
+const { tasks } = useTaskViews();
+const {
+  goal,
+  todos,
+  sessionPlans,
+  hasMoreMessages,
+  loadingMoreMessages: loadingMore,
+  loadOlderMessages,
+} = useConversationViews();
+const { questions, pendingApprovals: approvals } = usePendingInteractions();
+const {
+  activity,
+  turnActive,
+  activeTurnError,
+  activeTurnRetry,
+  activeTurnEnd: turnEnd,
+  isStartingFirstPrompt: starting,
+} = useSessionActivity();
+const { activeSessionWorktree: sessionWorktree, activeSessionEnvironment, activeSessionId: currentSessionId } = useActiveSession();
+const { sessionLoading } = storeToRefs(sessionShellStore());
+const { cancelScheduledCompaction, unqueue, reorderQueue } = usePromptPipeline();
+const { compaction, pendingCompaction } = useCompactionStatus();
+const { config } = storeToRefs(configStore());
+const { recentSessionsForWorkspace } = useSidebarSessionLists();
+const { forkSession } = useSessionActions();
 const { respondQuestion, respondApproval } = useApprovalActions();
 const { anyOverlayOpen } = useAppDialogs();
 const { debugModeEnabled, showDebugContext, toggleDebugContext } = useDebugContextOverlay();
 
-const turns = client.turns;
-const modelContext = client.activeModelContext;
-const approvals = client.pendingApprovals;
-const tasks = client.tasks;
-const todos = client.todos;
-const goal = client.goal;
-const sessionPlans = client.sessionPlans;
-const questions = client.questions;
-const turnActive = client.turnActive;
-const starting = client.isStartingFirstPrompt;
-const sessionLoading = client.sessionLoading;
-const compaction = client.compaction;
-const pendingCompaction = client.pendingCompaction;
 const compactPhase = computed(() => resolveCompactPhase(compaction.value, pendingCompaction?.value));
-const hasMoreMessages = client.hasMoreMessages;
-const loadingMore = client.loadingMoreMessages;
 const {
   workspacesView: workspaces,
   activeWorkspaceId,
   visibleWorkspace,
   activePanelRoots: panelRoots,
 } = useWorkspaceViews();
-const draftEntry = client.draftEntry;
 const workspaceName = computed(() => visibleWorkspace.value?.name);
 const activeHostId = computed(() => visibleWorkspace.value?.hostId);
 const hostBlocked = computed(() => hostsStore().blocked(activeHostId.value));
-const sessionWorktree = client.activeSessionWorktree;
 const interruptible = computed(
-  () => props.working === true || client.activeSessionEnvironment.value === 'settingUp',
+  () => props.working === true || activeSessionEnvironment.value === 'settingUp',
 );
-const turnError = computed(() => client.activeTurnError.value ?? null);
-const turnRetry = computed(() => client.activeTurnRetry.value ?? null);
-const turnEnd = client.activeTurnEnd;
-const recentSessions = computed(() => client.recentSessionsForWorkspace(activeWorkspaceId.value));
+const turnError = computed(() => activeTurnError.value ?? null);
+const turnRetry = computed(() => activeTurnRetry.value ?? null);
+const recentSessions = computed(() => recentSessionsForWorkspace(activeWorkspaceId.value));
 
 const {
   trustDenied,
@@ -321,7 +328,7 @@ safeRemove(STORAGE_KEYS.contentAlign);
 const chatPaneRef = ref<InstanceType<typeof ChatPane> | null>(null);
 const emptyComposerRef = ref<ComposerHandle | null>(null);
 const mascotRef = ref<InstanceType<typeof KimiMascotPeek> | null>(null);
-watch(client.draftEntryNonce, () => {
+watch(draftEntryNonce, () => {
   void nextTick(() => mascotRef.value?.playEntrance());
 });
 const dockedComposerRef = ref<ComposerHandle | null>(null);
@@ -510,6 +517,11 @@ const sessionInfoAnimated = useSessionInfoMotion({
   layoutMoving: computed(() => props.layoutMoving === true),
 });
 
+function startSessionInfoEnter(element: Element): void {
+  void (element as HTMLElement).offsetWidth;
+  element.classList.remove('session-info-slide-enter-from');
+}
+
 const pendingQuestion = computed<UIQuestion | undefined>(() =>
   questions.value.length > 0 ? questions.value[0] : undefined,
 );
@@ -592,7 +604,7 @@ const {
   hasMoreMessages,
   loadingMore,
   conversationTocItems,
-  loadOlderMessages: (sessionId) => client.loadOlderMessages(sessionId),
+  loadOlderMessages: (sessionId) => loadOlderMessages(sessionId),
   keyScrollBlocked: (event) => isImeKeyEvent(event) || anyOverlayOpen.value || composerPopupOpen(),
 });
 useTranscriptStabilityProbe(panesRef);
@@ -711,12 +723,12 @@ function handleEditMessage(payload: {
 
 async function handleEditQueued(promptId: string): Promise<void> {
   const item = props.queued?.find((entry) => entry.id === promptId);
-  const originSid = client.activeSessionId.value ?? undefined;
+  const originSid = currentSessionId.value ?? undefined;
   const wasEmpty = isComposerEmpty();
-  if (item === undefined || item.editable === false || !(await client.unqueue(item.id))) return;
+  if (item === undefined || item.editable === false || !(await unqueue(item.id))) return;
   const text = item.editText ?? item.text;
   const snapshot = parseComposerSnapshot(item.snapshot) ?? undefined;
-  if ((client.activeSessionId.value ?? undefined) === originSid) {
+  if ((currentSessionId.value ?? undefined) === originSid) {
     if (wasEmpty && !isComposerEmpty()) {
       const entries = seedEntriesForTurnAttachments(item.attachments ?? []);
       const remembered = snapshot ?? createComposerSnapshot(textToDoc(text, { reviveMentions: true }), entries, entries.map((entry) => entry.attId));
@@ -731,21 +743,21 @@ async function handleEditQueued(promptId: string): Promise<void> {
     snapshot,
     restoreEntries: snapshot === undefined ? seedEntriesForTurnAttachments(item.attachments ?? []) : undefined,
   }, {
-    activeSessionId: () => client.activeSessionId.value ?? undefined,
+    activeSessionId: () => currentSessionId.value ?? undefined,
     composer: () => null,
   });
 }
 
 function handleReorderQueue(payload: { from: number; to: number }): void {
-  const ids = (props.queued ?? []).map((item) => item.id);
+  const ids = (props.queued ?? []).flatMap((item) => (item.sending === true ? [] : [item.id]));
   const moved = ids[payload.from];
   if (moved === undefined || payload.from === payload.to) return;
   const rest = ids.filter((id) => id !== moved);
-  void client.reorderQueue(moved, rest[payload.to]);
+  void reorderQueue(moved, rest[payload.to]);
 }
 
 function handleCancelScheduledCompact(): void {
-  void client.cancelScheduledCompaction?.();
+  void cancelScheduledCompaction();
 }
 
 function handleQuestionAnswer(qid: string, resp: QuestionResponse): void {
@@ -791,7 +803,7 @@ function handleResumeTurn(): void {
 
 function handleForkTurn(payload: { turnIndex: number }): void {
   if (!props.sessionId) return;
-  void client.forkSession(props.sessionId, payload.turnIndex);
+  void forkSession(props.sessionId, payload.turnIndex);
 }
 
 const forkPending = computed(
@@ -1188,7 +1200,7 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
         @click="scrollToBottom(true)"
       />
       </div>
-      <Transition name="session-info-slide" :css="sessionInfoAnimated">
+      <Transition name="session-info-slide" :css="sessionInfoAnimated" @enter="startSessionInfoEnter">
       <SessionInfoPanel
         v-if="sessionInfoVisible"
         :key="sessionInfoMode"
@@ -1196,9 +1208,9 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
         :mode="sessionInfoMode"
         :ctx-used="status.ctxUsed"
         :ctx-max="status.ctxMax"
-        :loop-control="client.config?.value?.loopControl"
+        :loop-control="config?.loopControl"
         :model-id="status.modelId"
-        :running="client.activity.value !== 'idle'"
+        :running="activity !== 'idle'"
         :has-messages="turns.length > 0 || Boolean(working)"
         :compact-phase="compactPhase"
         :tabs="panelTabs ?? []"
@@ -1372,6 +1384,9 @@ defineExpose({ loadComposerForEdit, fillComposerDraft, insertComposerQuote, inse
 .chat-layout > .session-info-slide-leave-active.is-sidebar {
   overflow: hidden;
   transition: width var(--motion-layout);
+}
+.chat-layout > .session-info-slide-leave-active.is-sidebar {
+  width: 0;
 }
 .chat-layout > .session-info-slide-enter-from.is-sidebar,
 .chat-layout > .session-info-slide-leave-to.is-sidebar {

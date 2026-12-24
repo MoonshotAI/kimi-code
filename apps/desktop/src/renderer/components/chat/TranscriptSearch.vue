@@ -349,7 +349,7 @@ onUnmounted(() => {
   border: var(--p-hairline) solid var(--color-line);
   border-radius: var(--radius-2xl);
   box-shadow: var(--shadow-menu);
-  animation: kimi-card-in var(--duration-slow) var(--ease-out);
+  animation: kimi-card-in var(--duration-slow) var(--ease-out) backwards;
 }
 .tsearch.mobile {
   top: var(--space-3);

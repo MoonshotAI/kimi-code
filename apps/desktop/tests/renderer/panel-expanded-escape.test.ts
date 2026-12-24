@@ -7,38 +7,34 @@ import { IconResolverKey, openDialogCount, openMenuCount } from '../../src/rende
 
 const isMobile = ref(false);
 
-vi.mock('../../src/renderer/client/client', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../src/renderer/client/client')>();
+vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
+  const vue = await import('vue');
+  const actual = await importOriginal<typeof import('../../src/renderer/client/composables')>();
   return {
     ...actual,
-    useKimiWebClient: () => ({
-      activeSessionId: ref('session-1'),
-      status: ref({ cwd: '/workspace' }),
-      turns: ref([]),
+    useConfirmDialog: () => ({ confirm: vi.fn(async () => true), isConfirmOpen: ref(false) }),
+    useIsMobile: () => isMobile,
+    useConversationStatus: () => ({ status: ref({ cwd: '/workspace' }) }),
+    useSideChat: () => ({
       sideChatRunningOf: () => false,
       sideChatSendingOf: () => false,
       sideChatTurnsOf: () => [],
       sideChatTargetsOfSession: () => [],
       closeSideChat: vi.fn(),
       openSideChatOn: vi.fn(async () => ({ target: null, sent: false })),
-      startSessionAndOpenSideChat: vi.fn(async () => null),
+    }),
+    usePromptPipeline: () => ({ startSessionAndOpenSideChat: vi.fn(async () => null) }),
+    useMainTranscript: () => ({ turns: vue.ref([]) }),
+    useConversations: () => ({
       auxiliaryConversations: {
         getEntry: vi.fn(() => undefined),
         activate: vi.fn(),
         deactivate: vi.fn(),
         loadOlder: vi.fn(async () => {}),
       },
-      activeAppTasks: ref([]),
     }),
-  };
-});
-
-vi.mock('../../src/renderer/client/composables', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../src/renderer/client/composables')>();
-  return {
-    ...actual,
-    useConfirmDialog: () => ({ confirm: vi.fn(async () => true), isConfirmOpen: ref(false) }),
-    useIsMobile: () => isMobile,
+    useTaskViews: () => ({ activeAppTasks: vue.ref([]) }),
+    useActiveSession: () => ({ activeSessionId: vue.ref('session-1') }),
   };
 });
 

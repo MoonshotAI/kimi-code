@@ -57,6 +57,7 @@ export interface EngineStartRequest {
   readonly webAssetsDir?: string;
   readonly corsOrigins: readonly string[];
   readonly browserControlEnabled: boolean;
+  readonly port: number;
   readonly parentPid: number;
   readonly preloads: readonly string[];
 }

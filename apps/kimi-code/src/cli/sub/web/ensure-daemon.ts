@@ -25,7 +25,9 @@ const SOCKET_FILE = 'daemon.sock';
 const AGENT_SOCKET_FILE = 'forwarded-ssh-agent.sock';
 const POLL_INTERVAL_MS = 200;
 const LOCK_MAX_ATTEMPTS = 225;
-const START_MAX_ATTEMPTS = 150;
+const START_TIMEOUT_MS = 30_000;
+const START_FAST_POLL_INTERVAL_MS = 20;
+const START_FAST_POLL_ATTEMPTS = 20;
 const SOCKET_TIMEOUT_MS = 2_000;
 
 type EnsureDaemonErrorCode =
@@ -125,6 +127,11 @@ async function syncAgentSocket(deps: EnsureDaemonDeps): Promise<void> {
   await rename(temp, linkPath);
 }
 
+function nextStartPollDelay(attempt: number, remainingMs: number): number {
+  const interval = attempt < START_FAST_POLL_ATTEMPTS ? START_FAST_POLL_INTERVAL_MS : POLL_INTERVAL_MS;
+  return Math.min(remainingMs, interval);
+}
+
 async function findOrStart(deps: EnsureDaemonDeps): Promise<EnsureDaemonResult> {
   const socketPath = daemonSocketPath(deps.homeDir);
   const existing = await deps.connectSocket(socketPath);
@@ -140,14 +147,17 @@ async function findOrStart(deps: EnsureDaemonDeps): Promise<EnsureDaemonResult> 
       );
     }
     let closed = false;
-    for (let attempt = 0; attempt < START_MAX_ATTEMPTS; attempt += 1) {
+    let closeRemainingMs = START_TIMEOUT_MS;
+    for (let attempt = 0; closeRemainingMs > 0; attempt += 1) {
       const probe = await deps.connectSocket(socketPath);
       if (probe === undefined) {
         closed = true;
         break;
       }
       probe.close();
-      await deps.wait(POLL_INTERVAL_MS);
+      const delay = nextStartPollDelay(attempt, closeRemainingMs);
+      await deps.wait(delay);
+      closeRemainingMs -= delay;
     }
     if (!closed) {
       throw new EnsureDaemonError(
@@ -158,12 +168,15 @@ async function findOrStart(deps: EnsureDaemonDeps): Promise<EnsureDaemonResult> 
   }
   const logPath = join(deps.homeDir, 'server', LOG_FILE);
   deps.spawnServer(socketPath, logPath, agentSocketPath(deps));
-  for (let attempt = 0; attempt < START_MAX_ATTEMPTS; attempt += 1) {
+  let startRemainingMs = START_TIMEOUT_MS;
+  for (let attempt = 0; startRemainingMs > 0; attempt += 1) {
     const started = await deps.connectSocket(socketPath);
     if (started !== undefined) {
       return { version: deps.version, stream: started.stream };
     }
-    await deps.wait(POLL_INTERVAL_MS);
+    const delay = nextStartPollDelay(attempt, startRemainingMs);
+    await deps.wait(delay);
+    startRemainingMs -= delay;
   }
   throw new EnsureDaemonError('start_timeout', `the kimi server did not start; see ${logPath}`);
 }

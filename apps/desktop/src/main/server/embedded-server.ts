@@ -28,6 +28,7 @@ export interface StartDesktopServerOptions {
   readonly webAssetsDir?: string;
   readonly extraCorsOrigins?: readonly string[];
   readonly logger?: ReturnType<typeof createEngineServerLogger>;
+  readonly port?: number;
 }
 
 export function desktopEngineHostInfo(): EngineHostInfo {
@@ -71,6 +72,7 @@ export async function startDesktopServer(
         authSecret: desktopServerSecret(),
         webAssetsDir: opts.webAssetsDir,
         corsOrigins,
+        port: opts.port ?? 0,
         deps: { browser: browserHost, log, resolveProxy, onSessionDeleted: forgetSessionBrowserDialogs, serverLog },
       }), installMainEnvProxy()]))[0]
       : await startInlineEngine({
@@ -80,6 +82,7 @@ export async function startDesktopServer(
         logger: opts.logger,
         webAssetsDir: opts.webAssetsDir,
         corsOrigins,
+        port: opts.port,
         browser: browserHost,
         resolveProxy,
         onSessionDeleted: forgetSessionBrowserDialogs,
