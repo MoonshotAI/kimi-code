@@ -28,6 +28,7 @@ import {
   type CreateProjectInput,
   type CreateProjectSessionInput,
   type CreateProjectThreadInput,
+  type CreatedProjectThread,
   type DeleteSessionThreadResult,
   type ProjectSessionActionResult,
   type PromptSubmission,
@@ -482,9 +483,10 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
   async function createThread(
     sessionId: string,
     input: CreateProjectThreadInput,
-  ): Promise<AppProjectThread> {
+  ): Promise<CreatedProjectThread> {
     const created = await getClientApi().createSessionThread(sessionId, input);
-    upsertThread(sessionId, created);
+    const { modelFallback: _once, ...thread } = created;
+    upsertThread(sessionId, thread);
     return created;
   }
 

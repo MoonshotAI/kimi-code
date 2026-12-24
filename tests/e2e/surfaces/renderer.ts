@@ -128,6 +128,7 @@ const FORK_FROM_HERE = 'Fork from here';
 const DELETE_SESSION = 'Delete session';
 const PERMANENTLY_DELETE = 'Permanently delete';
 const DETAIL_PANEL = 'Detail panel';
+const OUTSIDE_THREADS = ':not([data-thread-view] *)';
 const THREAD_STATUS: Readonly<Record<string, ThreadStatus>> = {
   'Waiting on you': 'waiting on you',
   Working: 'working',
@@ -2173,7 +2174,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     if (await this.interruptButton().isVisible()) return false;
     if (await this.queueShown()) return false;
     if (await this.turnAwaitsWorktree()) return false;
-    return this.composer().isVisible();
+    return (await this.composer().isVisible()) || (await this.expandedThread().isVisible());
   }
 
   private async turnAwaitsWorktree(): Promise<boolean> {
@@ -4148,7 +4149,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   }
 
   private composer(): Locator {
-    return this.page.getByRole('combobox', { name: 'Message input' });
+    return this.page.getByRole('combobox', { name: 'Message input' }).and(this.page.locator(OUTSIDE_THREADS));
   }
 
   private sidebar(): Locator {
@@ -4171,7 +4172,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   }
 
   private interruptButton(): Locator {
-    return this.page.getByRole('button', { name: INTERRUPT });
+    return this.page.getByRole('button', { name: INTERRUPT }).and(this.page.locator(OUTSIDE_THREADS));
   }
 
   private approveButton(): Locator {
@@ -4368,6 +4369,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
   private conversation(): Locator {
     return this.page
       .locator(LIST)
+      .and(this.page.locator(OUTSIDE_THREADS))
       .filter({ has: this.page.getByRole('button', { name: 'Copy', exact: true }) })
       .first();
   }
@@ -5294,13 +5296,15 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await this.wait(`the project ${JSON.stringify(name)} to open`, async () => ((await this.projectIsOpen(name)) ? true : undefined));
   }
 
-  async expectThreads(threads: readonly ThreadExpectation[]): Promise<void> {
+  async expectThreads(threads: readonly ThreadExpectation[], control?: Control<readonly ThreadExpectation[]>): Promise<void> {
     const verb = 'expectThreads()';
     await this.showThreadList(verb);
-    const wanted = threads.map(({ title, status }) => `${title}: ${status}`).toSorted();
+    const rows = (list: readonly ThreadExpectation[]): string[] => list.map(({ title, status }) => `${title}: ${status}`).toSorted();
+    const wanted = rows(threads);
     await observe('the threads in the list', {
       read: async () => (await this.listedThreads()).toSorted(),
       matches: (shown) => sameRows(shown, wanted),
+      alternative: control && ((shown) => sameRows(shown, rows(control.against))),
       difference: async (shown) => `The Threads view lists ${JSON.stringify(shown)} instead of ${JSON.stringify(wanted)}.\n${await this.describe()}`,
       timeoutMs: TIMEOUTS.server,
     });
@@ -5325,7 +5329,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       const view = await this.openThreadView(verb, title);
       const card = view.getByRole('group', { name: 'Waiting on you', exact: true });
       await this.press(verb, option, this.questionOption(card, option));
-      await this.wait(`the question of ${title} to close`, async () => ((await card.count()) === 0 ? true : undefined));
+      await this.wait(`the question of ${title} to close`, async () => ((await this.questionOption(card, option).count()) === 0 ? true : undefined));
       return;
     }
     await this.showThreadList(verb);
@@ -5337,11 +5341,18 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
       while (!(await card.isVisible()) && (await next.isVisible()) && (await next.isEnabled())) await this.press(verb, 'Next question', next);
     }
     await this.press(verb, option, this.questionOption(card, option));
-    await this.wait(`the question of ${title} to leave the project chat`, async () => ((await card.count()) === 0 ? true : undefined));
+    await this.wait(`the question of ${title} to leave the project chat`, async () => ((await this.questionOption(card, option).count()) === 0 ? true : undefined));
   }
 
-  async expectProjectLine(text: string): Promise<void> {
-    await this.wait(`the project chat to show the line ${JSON.stringify(text)}`, async () => ((await this.projectLines()).some((line) => line.includes(text)) ? true : undefined));
+  async expectProjectLine(text: string, control?: Control<string>): Promise<void> {
+    const shows = (lines: readonly string[], wanted: string): boolean => lines.some((line) => line.includes(wanted));
+    await observe(`the project chat to show the line ${JSON.stringify(text)}`, {
+      read: () => this.projectLines(),
+      matches: (lines) => shows(lines, text),
+      alternative: control && ((lines) => shows(lines, control.against)),
+      difference: async (lines) => `expectProjectLine() wanted the line ${JSON.stringify(text)}, but the project chat has the lines ${JSON.stringify(lines)}.\n${await this.describe()}`,
+      timeoutMs: TIMEOUTS.server,
+    });
   }
 
   async followProjectLine(text: string, thread: string): Promise<void> {
@@ -5372,14 +5383,29 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     return this.page.locator('[data-thread-view]').and(this.page.getByRole('region', { name: title, exact: true }));
   }
 
-  private async showThreadList(verb: string): Promise<void> {
+  private expandedThread(): Locator {
+    return this.page.locator('[data-thread-view]').filter({ has: this.page.getByRole('button', { name: /^Back to the project chat/ }) });
+  }
+
+  private async showProjectPanel(verb: string): Promise<Locator> {
     const panel = this.page.getByRole('complementary', { name: DETAIL_PANEL });
+    const details = this.page.getByRole('button', { name: 'Details', exact: true });
+    await this.wait('the Threads and Details panel', async () => {
+      if (await panel.getByRole('button', { name: 'Threads', exact: true }).isVisible()) return true;
+      if (await details.first().isVisible()) await this.press(verb, 'Details', details.first());
+      return undefined;
+    });
+    return panel;
+  }
+
+  private async showThreadList(verb: string): Promise<void> {
+    const panel = await this.showProjectPanel(verb);
     const find = panel.getByRole('textbox', { name: 'Search threads', exact: true });
     await this.wait('the Threads view', async () => {
       if (await find.isVisible()) return true;
       const back = panel.getByRole('button', { name: 'Back to threads', exact: true });
       if (await back.isVisible()) await this.press(verb, 'Back to threads', back);
-      else if (await panel.getByRole('button', { name: 'Threads', exact: true }).isVisible()) await this.press(verb, 'Threads', panel.getByRole('button', { name: 'Threads', exact: true }));
+      else await this.press(verb, 'Threads', panel.getByRole('button', { name: 'Threads', exact: true }));
       return undefined;
     });
     if ((await find.inputValue({ timeout: TIMEOUTS.wait })) !== '') await find.fill('', { timeout: TIMEOUTS.wait });

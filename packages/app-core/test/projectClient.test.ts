@@ -30,6 +30,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { z } from 'zod';
 
 import { DaemonKimiWebApi } from '../src/api/daemon/client';
+import { DaemonApiError, projectUploadLimit } from '../src/api/errors';
 import { toAppEvent, toWorktreeList } from '../src/api/daemon/mappers';
 import type { UpdateProjectInput, UpdateProjectThreadInput } from '../src/api/types';
 import { conversationToTurns } from '../src/client/conversationToTurns';
@@ -458,6 +459,35 @@ describe('project requests', () => {
     await expect(api().deleteSessionThread('s1', 't1')).resolves.toEqual({
       deleted: true, threadId: 't1', worktree: { id: 'wt-1', state: 'kept', keptReason: 'unmerged' },
     });
+  });
+
+  it('passes on, once, that a stored model is gone', async () => {
+    const wire = { setting: 'role_model', requested: 'old', used: 'new', dropped_thinking: 'max' };
+    const fallback = { setting: 'role_model', requested: 'old', used: 'new', droppedThinking: 'max' };
+    const reply = (data: object) => {
+      fetchMock.mockImplementation(async () => Response.json({ code: 0, msg: '', data }));
+    };
+    reply({ ...thread, model_fallback: wire });
+    const created = await api().createSessionThread('s1', { title: 'T', brief: 'B' });
+    expect(created).toMatchObject({ id: 't1', modelFallback: fallback });
+    const session = { id: 's1', cwd: '/repo', title: 'Atlas', created_at: AT, updated_at: AT, activity: 'idle', archived: false };
+    reply({ project: detail, session, model_fallback: { setting: 'coordinator_model', requested: 'old' } });
+    const result = await api().createProjectSession('p1');
+    expect(result.modelFallback).toEqual({ setting: 'coordinator_model', requested: 'old' });
+    reply({ project: detail, session });
+    await expect(api().createProjectSession('p1')).resolves.not.toHaveProperty('modelFallback');
+  });
+
+  it('says how large an upload may be', async () => {
+    fetchMock.mockImplementation(async () =>
+      Response.json({ code: 41301, msg: 'too large', data: null, details: { limit_bytes: 104_857_600 } }),
+    );
+    const failure: unknown = await api()
+      .uploadProjectFile('p1', { file: new Blob(['x']), name: 'x' })
+      .catch((error: unknown) => error);
+    expect(projectUploadLimit(failure)).toBe(104_857_600);
+    expect(projectUploadLimit(new DaemonApiError({ code: 41301, msg: 'no', requestId: 'r' }))).toBeUndefined();
+    expect(projectUploadLimit(new Error('Offline'))).toBeUndefined();
   });
 
   it('sends queued items now and changes files', async () => {
