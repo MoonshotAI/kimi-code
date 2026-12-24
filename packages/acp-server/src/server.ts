@@ -51,7 +51,7 @@ import { RPCError } from '@moonshot-ai/klient';
 
 import type { AcpClient } from './acp-client';
 import type { IAcpConnection } from './acp-fs';
-import { buildTerminalAuthMethod, TERMINAL_AUTH_METHOD } from './auth-methods';
+import { buildTerminalAuthMethods, isTerminalAuthMethodId, TERMINAL_AUTH_METHODS } from './auth-methods';
 import { acpMcpServersToConfigRecord } from './convert';
 import { log } from './log';
 import { isAcpModeId, type AcpModeId } from './modes';
@@ -167,14 +167,13 @@ export class AcpServer {
     return {
       protocolVersion: negotiated.protocolVersion,
       agentCapabilities,
-      authMethods: [
+      authMethods:
         this.terminalAuthEnv !== undefined || this.terminalAuthLegacyCommand !== undefined
-          ? buildTerminalAuthMethod({
+          ? buildTerminalAuthMethods({
               env: this.terminalAuthEnv,
               legacyCommand: this.terminalAuthLegacyCommand,
             })
-          : TERMINAL_AUTH_METHOD,
-      ],
+          : [...TERMINAL_AUTH_METHODS],
       ...(this.agentInfo ? { agentInfo: this.agentInfo } : {}),
       _meta: { steering: { supported: true } },
     };
@@ -281,7 +280,7 @@ export class AcpServer {
   }
 
   async authenticate(params: AuthenticateRequest): Promise<AuthenticateResponse | void> {
-    if (params.methodId !== 'login') {
+    if (!isTerminalAuthMethodId(params.methodId)) {
       throw RequestError.invalidParams(
         { methodId: params.methodId },
         `Unknown auth method: ${params.methodId}`,
