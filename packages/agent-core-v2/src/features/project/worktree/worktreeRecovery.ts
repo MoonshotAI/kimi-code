@@ -18,23 +18,30 @@ export async function recoverWorktrees(
   projectId: string,
   isOrphan: (record: ProjectWorktreeRecord) => Promise<boolean>,
 ): Promise<void> {
-  for (const record of await host.records.read(projectId)) {
-    if (operationAlive(record.operation)) continue;
-    if (record.state === 'spare' && record.operation === undefined && (await host.looksIntact(record))) continue;
-    try {
-      await recoverRecord(host, projectId, record, await isOrphan(record));
-    } catch (error) {
-      host.warn(`could not recover the worktree at ${record.path}`, error);
+  for (const listed of await host.records.read(projectId)) {
+    let record: ProjectWorktreeRecord | undefined = listed;
+    for (let attempt = 0; record !== undefined && attempt < RECOVERY_ATTEMPTS_PER_RECORD; attempt++) {
+      if (operationAlive(record.operation)) break;
+      if (record.state === 'spare' && record.operation === undefined && (await host.looksIntact(record))) break;
+      try {
+        if (!(await recoverRecord(host, projectId, record, await isOrphan(record)))) break;
+      } catch (error) {
+        host.warn(`could not recover the worktree at ${record.path}`, error);
+        break;
+      }
+      record = (await host.records.read(projectId)).find((candidate) => candidate.id === listed.id);
     }
   }
 }
+
+const RECOVERY_ATTEMPTS_PER_RECORD = 3;
 
 async function recoverRecord(
   host: WorktreeHost,
   projectId: string,
   record: ProjectWorktreeRecord,
   orphan: boolean,
-): Promise<void> {
+): Promise<boolean> {
   const interrupted = record.operation;
   const operation = startOperation(host, interrupted?.kind ?? 'release', {
     ...(interrupted?.removal === undefined ? {} : { removal: interrupted.removal }),
@@ -45,20 +52,29 @@ async function recoverRecord(
   });
   try {
     let changedMeanwhile = false;
+    let stored = undefined as ProjectWorktreeRecord | undefined;
     const claimed = await claimRecord(host, projectId, record.id, operation, (current) => {
       changedMeanwhile = current.updatedAt !== record.updatedAt || current.state !== record.state;
-      return changedMeanwhile ? { operation: current.operation } : {};
+      stored = current;
+      return {};
     });
     if (changedMeanwhile) {
-      await updateClaimed(host, projectId, claimed, { operation: undefined });
-      return;
+      await updateClaimed(host, projectId, claimed, { operation: stored?.operation, updatedAt: stored?.updatedAt });
+      return true;
     }
-    if (claimed.state === 'preparing') return await rollBackCreation(host, projectId, claimed);
-    if (claimed.state === 'removing') return await finishRemoval(host, projectId, claimed);
+    if (claimed.state === 'preparing') {
+      await rollBackCreation(host, projectId, claimed);
+      return false;
+    }
+    if (claimed.state === 'removing') {
+      await finishRemoval(host, projectId, claimed);
+      return false;
+    }
     const report = await host.report(claimed);
     await updateClaimed(host, projectId, claimed, await recoveredState(host, claimed, report, record, orphan));
     const { registration } = report;
     if (registration?.marker === claimed.id && registration.lockReason === undefined) await lockWorktree(host, claimed);
+    return false;
   } finally {
     endOperation(operation);
   }
