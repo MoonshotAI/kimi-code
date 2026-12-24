@@ -44,13 +44,14 @@ vi.mock('../src/composer/Composer.vue', async () => {
 
 import type { AppProjectThread } from '@moonshot-ai/app-core/api';
 import { initClientApi, resetClientApi } from '@moonshot-ai/app-client/client';
-import { useConfirmDialog, useProjectPane } from '@moonshot-ai/app-client/composables';
+import { useProjectPane } from '@moonshot-ai/app-client/composables';
 import { approvalsStore, projectsStore, sessionsStore } from '@moonshot-ai/app-client/stores';
 import { atlasProjectFixture, createFakeKimiWebApi } from '@moonshot-ai/app-client/testing';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import ProjectChatNotices from '../src/projects/ProjectChatNotices.vue';
 import ProjectThreadsPane from '../src/projects/ProjectThreadsPane.vue';
 import ThreadView from '../src/projects/ThreadView.vue';
+import { threadDeletionRequest } from '../src/projects/threadDeletion';
 import { threadTurns } from './fixtures/projectTurns';
 
 const fixture = atlasProjectFixture();
@@ -262,11 +263,23 @@ describe('threads pane', () => {
     await nextTick();
     [...document.querySelectorAll<HTMLElement>('.thread-menu [role=menuitem]')].at(-1)!.click();
     await nextTick();
-    const dialog = useConfirmDialog();
-    expect(dialog.current.value?.title).toBe('Delete “Upgrade to Node 24”?');
+    expect(threadDeletionRequest.value).toMatchObject({ projectId: fixture.detail.id, sessionId, threadIds: ['node'] });
     expect(remove).not.toHaveBeenCalled();
-    dialog.settle(true);
-    await vi.waitFor(() => expect(remove).toHaveBeenCalledWith(sessionId, 'node'));
+    threadDeletionRequest.value!.finish([]);
+  });
+
+  it('asks the same way from the menu of an open thread', async () => {
+    const remove = vi.spyOn(projectsStore(), 'deleteThread').mockResolvedValue(undefined as never);
+    useProjectPane(ref(sessionId)).openThread('d5');
+    const { host } = mount(ProjectThreadsPane, { sessionId, projectId: fixture.detail.id });
+    await nextTick();
+    byLabel(host, 'More').click();
+    await nextTick();
+    [...document.querySelectorAll<HTMLElement>('.thread-menu [role=menuitem]')].at(-1)!.click();
+    await nextTick();
+    expect(threadDeletionRequest.value?.threadIds).toEqual(['d5']);
+    expect(remove).not.toHaveBeenCalled();
+    threadDeletionRequest.value!.finish([]);
   });
 });
 

@@ -78,7 +78,7 @@ afterEach(() => {
 });
 
 describe('review: notes and instructions', () => {
-  it.fails('saves a note into the note it was typed in, also when another note is opened meanwhile', async () => {
+  it('saves a note into the note it was typed in, also when another note is opened meanwhile', async () => {
     await api.putProjectMemory(PROJECT_FIXTURE_ID, 'first.md', 'first text');
     await api.putProjectMemory(PROJECT_FIXTURE_ID, 'second.md', 'second text');
     mount(ProjectSettings, { projectId: PROJECT_FIXTURE_ID, tab: 'memory' });

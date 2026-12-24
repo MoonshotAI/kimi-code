@@ -36,14 +36,15 @@ const goal = useAutosave({
   delay: GOAL_DELAY_MS,
 });
 const instructions = useDraftText({
-  key: () => `${projectId}:instructions`,
+  target: () => projectId,
+  key: (id) => `${id}:instructions`,
   current: () => settings.project.value?.instructions ?? '',
-  refresh: async () => {
-    const latest = await store.loadProject(projectId, { background: true });
-    if (latest === null) throw new Error(store.loadErrorById[projectId] ?? '');
+  refresh: async (id) => {
+    const latest = await store.loadProject(id, { background: true });
+    if (latest === null) throw new Error(store.loadErrorById[id] ?? '');
     return latest.instructions;
   },
-  save: (text) => store.updateInstructions(projectId, text),
+  save: (id, text) => store.updateInstructions(id, text),
 });
 
 const limitOptions = computed(() => [
