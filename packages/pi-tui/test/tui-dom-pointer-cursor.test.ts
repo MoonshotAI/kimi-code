@@ -21,6 +21,7 @@ import {
 } from "../src/dom/index.ts";
 import { hitTest } from "../src/dom/pointer.ts";
 import { scrollbarGeometry } from "../src/dom/scrollbar.ts";
+import { ElementSelectionModel } from "../src/dom/selection.ts";
 import type { Component } from "../src/tui.ts";
 import { TuiDomScreen, type TuiDomScreenOptions } from "../src/tui-dom-screen.ts";
 import { resetCapabilitiesCache, setCapabilities } from "../src/terminal-image.ts";
@@ -449,6 +450,15 @@ describe("TuiDomScreen OSC 22 pointer cursor", () => {
 		assert.deepStrictEqual(harness.oscSince(mark), [osc("pointer")]);
 		await harness.draw();
 		assert.deepStrictEqual(harness.oscSince(mark), [osc("pointer")]);
+	});
+
+	it("hit-tests a press on the page once to start a selection", async (t) => {
+		const harness = setup(t, 40, 10);
+		await harness.start(new TextBlock("hello world"));
+		const pressAt = t.mock.method(ElementSelectionModel.prototype, "pressAt");
+		harness.send(pressSeq(1, 0), dragSeq(4, 0));
+		assert.strictEqual(pressAt.mock.callCount(), 1);
+		assert.ok(harness.tui.host.hasActiveSelection());
 	});
 
 	it("keeps default cursor while dragging a DOM scrollbar over pointer elements and switches on release", async (t) => {

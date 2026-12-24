@@ -615,7 +615,7 @@ export class TuiDomScreen extends AltScreenTuiBase {
 	private syncPointerCursor(): void {
 		if (this.stopped || this.insideMultiplexer) return;
 		const next = this.pointer.cursor({
-			draggingSelection: this.textSelection.draggingSelection,
+			draggingSelection: this.textSelection.dragging,
 			draggingScrollbar: this.draggingScrollbar,
 			onLegacyIndicator: (x, y) =>
 				this.covers.indicator !== undefined && patchCovers(this.covers.indicator, x, y),
