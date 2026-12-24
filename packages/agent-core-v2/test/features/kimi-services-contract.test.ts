@@ -2,21 +2,24 @@ import { serviceError, startKimiServices, type KimiServices } from '@moonshot-ai
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import {
-  fetchChatTitle,
-  fetchCompleteFeedbackUpload,
-  fetchCreateFeedbackUploadUrl,
   fetchManagedAccountProfile,
   fetchManagedUsage,
   fetchManagedUserInfo,
-  fetchSubmitFeedback,
-  fetchUpdateFeedback,
-  kimiCodeFeedbackUrl,
-  kimiCodeToolsUrl,
   pollDeviceToken,
   refreshAccessToken,
   requestDeviceAuthorization,
   type OAuthFlowConfig,
 } from '@moonshot-ai/kimi-code-account';
+import {
+  fetchCompleteFeedbackUpload,
+  fetchCreateFeedbackUploadUrl,
+} from '#/features/feedback/feedbackUploadClient';
+import {
+  fetchSubmitFeedback,
+  fetchUpdateFeedback,
+  kimiCodeFeedbackUrl,
+} from '#/features/feedback/feedbackClient';
+import { fetchChatTitle, kimiCodeToolsUrl } from '#/features/sessionTitle/titleClient';
 import {
   applyManagedKimiCodeConfig,
   fetchManagedKimiCodeModels,

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { fetchChatTitle, kimiCodeToolsUrl } from '../src/managed-tools';
+import { fetchChatTitle, kimiCodeToolsUrl } from '#/features/sessionTitle/titleClient';
 
 describe('kimiCodeToolsUrl', () => {
   it('appends /tools to the default base URL', () => {

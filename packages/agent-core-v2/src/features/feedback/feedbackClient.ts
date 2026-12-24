@@ -1,6 +1,5 @@
-import { readApiErrorMessage } from './api-error';
-import { isRecord } from './utils';
-import { kimiCodeBaseUrl } from './managed-usage';
+import { readApiErrorMessage, kimiCodeBaseUrl } from '@moonshot-ai/kimi-code-account';
+import { isPlainObject as isRecord } from '#/app/config/configPure';
 
 export interface SubmitFeedbackBody {
   readonly session_id?: string;
