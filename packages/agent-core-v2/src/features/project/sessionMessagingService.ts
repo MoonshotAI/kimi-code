@@ -19,6 +19,7 @@ import {
   type SendProjectMessageResult,
 } from './sessionMessaging';
 import { ISessionThreadsService } from './sessionThreads';
+import { plainThreadMentions } from './threadMentions';
 
 const MESSAGES_LOG_FILE = 'messages.jsonl';
 const MAX_UNATTENDED_BOUNCES = 12;
@@ -85,7 +86,7 @@ export class SessionMessagingService extends Disposable implements ISessionMessa
     const fromAgentId = input.fromAgentId;
     const several = typeof input.to !== 'string';
     const to = [...new Set((typeof input.to === 'string' ? [input.to] : input.to).map((id) => id.trim()))];
-    const summary = input.summary.trim();
+    const summary = plainThreadMentions(input.summary).trim();
     const content = input.content.trim();
     const forwarded = input.forwarded === true;
     const note = input.note?.trim();
