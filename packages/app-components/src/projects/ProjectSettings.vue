@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Dialog, Icon, IconButton, Spinner, hasOpenMenuSurface } from '@moonshot-ai/app-ui';
+import { Button, Dialog, Icon, IconButton, Spinner, anyMenuOpen } from '@moonshot-ai/app-ui';
 import { projectsStore } from '@moonshot-ai/app-client/stores';
 import DeleteProjectDialog from './DeleteProjectDialog.vue';
 import ProjectSettingsGeneral from './settings/ProjectSettingsGeneral.vue';
@@ -104,7 +104,7 @@ function select(tab: Tab): void {
 
 function onKeydown(event: KeyboardEvent): void {
   if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return;
-  if (dialog.value?.isTop !== true || hasOpenMenuSurface()) return;
+  if (dialog.value?.isTop !== true || anyMenuOpen.value) return;
   event.preventDefault();
   if (page.value?.onEscape?.() !== true) emit('close');
 }

@@ -104,4 +104,5 @@ export * from './useWorktreeManageDialogs';
 export * from './useCliSessionImportNotice';
 export * from './useCliSessionImportActions';
 export * from './useProject';
+export { useCoordinatorRequest } from './useCoordinatorRequest';
 export * from './useProjectPane';

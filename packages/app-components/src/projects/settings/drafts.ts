@@ -61,11 +61,12 @@ export function useDraftText(options: {
     const pending = draft.value;
     if (pending === undefined || saving.value) return false;
     const key = options.key();
+    const known = seen.value;
     saving.value = true;
     failure.value = null;
     try {
       const now = await options.refresh();
-      if (now !== pending.base && seen.value !== now) {
+      if (now !== pending.base && known !== now) {
         found.value = now;
         seen.value = now;
         return false;
