@@ -164,6 +164,22 @@ describe('project details', () => {
     await vi.waitFor(async () => expect(await stored()).toBe('mine'));
   });
 
+  it('opens unsaved instructions again when the pane comes back, and forgets them on Cancel', async () => {
+    let { host } = await details();
+    button(host, 'Edit').click();
+    await nextTick();
+    type(host.querySelector('textarea')!, 'half a page');
+    await nextTick();
+    cleanups.pop()!();
+    ({ host } = await details());
+    expect(host.querySelector('textarea')?.value).toBe('half a page');
+    button(host, 'Cancel').click();
+    await vi.waitFor(() => expect(host.querySelector('textarea')).toBeNull());
+    cleanups.pop()!();
+    ({ host } = await details());
+    expect(host.querySelector('textarea')).toBeNull();
+  });
+
   it('takes the other version of a note when that is chosen', async () => {
     const { host } = await details();
     rowOf(host, 'ci-quirks.md').querySelector<HTMLElement>('.dt-main')!.click();

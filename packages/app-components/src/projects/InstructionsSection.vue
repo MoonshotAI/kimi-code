@@ -30,8 +30,9 @@ const { text, dirty, theirs, undecided, saving, failure, input, discard, keepMin
 watch(
   () => props.projectId,
   () => {
-    editing.value = false;
+    editing.value = dirty.value;
   },
+  { immediate: true },
 );
 
 async function edit(): Promise<void> {
