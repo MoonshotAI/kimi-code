@@ -34,7 +34,9 @@ const dockAt = (top: number): readonly SampledArea[] => [{ ...area('dock', []), 
 
 const page = [area('sidebar', sessions('One')), area('header', written('One')), area('input', written('Send')), area('dock', written('main'))];
 const card = written('Run command?', 'rm a', 'Reject');
+const nextCard = card.map((item) => ({ ...item, element: item.element + 10 }));
 const asks = (acts: number, wait: number, more: Partial<PageSample> = {}): PageSample => { clock += wait; return frame({ rows: asked, working: 'Working…', areas: [area('dock', card, acts)], ...more }); };
+const asksAgain = (acts: number, wait: number): PageSample => asks(acts, wait, { areas: [area('dock', nextCard, acts)] });
 const answers = (acts: number, wait: number): PageSample => asks(acts, wait, { answering: true });
 const leaves = (acts: number, wait: number): PageSample => asks(acts, wait, { areas: [area('dock', [], acts)] });
 const without = (name: string): readonly SampledArea[] => page.filter((item) => item.name !== name);
@@ -178,7 +180,7 @@ const steady: Record<string, readonly PictureEvent[]> = {
   'steps that close a moment after the user closed them': [frame({ rows: [asked[0]!, row(2, 'assistant', 80, 100, { texts: written('Read', 'a.txt', 'Run') })], working: 'Working…', areas: [area('conversation', [], 1)], at: clock + 5000 }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 100, { texts: written('Read', 'a.txt', 'Run') })], working: 'Working…', areas: [area('conversation', [], 2)], at: clock + 5016 }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 20, { texts: written('Ran') })], working: 'Working…', areas: [area('conversation', [], 2)], at: clock + 5100 }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 20, { texts: written('Ran') })], working: 'Working…', areas: [area('conversation', [], 2)], at: clock + 7000 })],
   'a message that takes a moment to reach the queue of a running turn': [frame({ rows: asked, working: 'Working…', composer: 'next' }), frame({ rows: asked, working: 'Working…', sends: 1 }), frame({ rows: asked, working: 'Working…', sends: 1, queued: ['next'] })],
   'two approval cards in a row that share their buttons': [frame({ areas: [area('dock', written('Run command?', 'rm a', 'Reject'))] }), frame({ areas: [area('dock', [])] }), frame({ areas: [area('dock', written('Run command?', 'rm b', 'Reject'))] })],
-  'the same command asked again after a slow computer took the first answer': [asks(0, 0), answers(1, 0), answers(1, 2000), leaves(1, 0), asks(1, 6900)],
+  'the same command asked again after a slow computer took the first answer': [asks(0, 0), answers(1, 0), answers(1, 2000), leaves(1, 0), asksAgain(1, 6900)],
   'a search that waits for the typing to stop before it moves the conversation': [scrolledUp(300), scrolledUp(300, { searches: 1 }), ...later([scrolledUp(305, { searches: 1 }), scrolledUp(310, { searches: 1 })], 30)],
   'a message sent from just above the end, which the page scrolls down to slowly': [scrolledUp(30), ...arriving(20), ...later([{ ...arriving(12)[0]!, settled: false }], 8), ...later([{ ...arriving(8)[0]!, settled: false }], 16), ...later(arriving(5), 24), ...later(arriving(0), 32)],
   'a new conversation that has no session info until its first message': [frame({ rows: [], areas: [...page, area('info', written('Tokens'))] }), frame({ rows: [], areas: without('header') }), frame({ rows: asked, areas: [...page, area('info', written('Tokens'))] })],
@@ -268,7 +270,8 @@ const broken: Record<string, readonly [rule: string, events: readonly PictureEve
   'an approval card that blinks before anyone answers it': ['flash', [asks(0, 0), leaves(0, 0), asks(0, 0)]],
   'an approval card that blinks long after the pointer passed over it': ['flash', [asks(0, 0), asks(1, 0), asks(1, 2000), leaves(1, 0), asks(1, 0)]],
   'an approval card that blinks while its answer is still on the way': ['flash', [asks(0, 0), answers(1, 0), answers(1, 2000), leaves(1, 0), answers(1, 0)]],
-  'the second of two identical approval cards that blinks': ['flash', [asks(0, 0), answers(1, 0), answers(1, 2000), leaves(1, 0), asks(1, 6900), leaves(1, 2000), asks(1, 0)]],
+  'the second of two identical approval cards that blinks': ['flash', [asks(0, 0), answers(1, 0), answers(1, 2000), leaves(1, 0), asksAgain(1, 6900), leaves(1, 2000), asksAgain(1, 0)]],
+  'an answered approval card that shows up again': ['flash', [asks(0, 0), answers(1, 0), answers(1, 2000), leaves(1, 0), asks(1, 200), leaves(1, 0)]],
   'a permission mode that blinks before the first message': ['flash', [frame({ rows: [], areas: [area('input', written('Always Ask'))] }), frame({ rows: [], areas: [area('input', written('Send'))] }), frame({ rows: [], areas: [area('input', written('Always Ask'))] })]],
   'a permission mode that blinks beside its messages': ['flash', [frame({ rows: asked, areas: [area('input', written('Always Ask'))] }), frame({ rows: asked, areas: [area('input', written('Send'))] }), frame({ rows: asked, areas: [area('input', written('Always Ask'))] })]],
   'a header that blinks before the first message': ['flash', [frame({ rows: [], areas: page }), frame({ rows: [], areas: without('header') }), frame({ rows: [], areas: page })]],
@@ -368,19 +371,19 @@ test('the page observer sees text outside the conversation that leaves and comes
 const cardThatFadesIn = (...steps: readonly string[]): string => `
   const card = document.createElement('p');
   card.textContent = 'Ran 1 command';
-  const fadeIn = () => card.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' });
-  const startLater = (by) => { fadeIn().startTime = document.timeline.currentTime + by; };
-  inFrames(${steps.join(', ')}, ...Array.from({ length: 30 }, () => () => {}));`;
+  const fadeIn = (fill = 'none') => card.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 600, fill });
+  const startLater = (by, fill) => { fadeIn(fill).startTime = document.timeline.currentTime + by; };
+  inFrames(${steps.join(', ')}, ...Array.from({ length: 60 }, () => () => {}));`;
 const SHOW_CARD = "list.querySelector('[role=\"listitem\"]:last-child').append(card);";
 
-test('the page observer accepts a card whose fade-in starts within the step of the page clock', async ({ page }) => {
-  expect(await watch(page, cardThatFadesIn(`() => { ${SHOW_CARD} startLater(0.05); }`))).toEqual([]);
+test('the page observer accepts a card that stays hidden until its fade-in starts', async ({ page }) => {
+  expect(await watch(page, cardThatFadesIn(`() => { ${SHOW_CARD} startLater(50, 'backwards'); }`))).toEqual([]);
 });
 
 for (const [name, steps] of [
   ['is shown before it fades in', [`() => { ${SHOW_CARD} }`, '() => {}', '() => { fadeIn(); }']],
-  ['waits a whole frame for its fade-in', [`() => { ${SHOW_CARD} startLater(17); }`]],
-  ['fades in twice', [`() => { ${SHOW_CARD} fadeIn(); }`, ...Array.from({ length: 14 }, () => '() => {}'), '() => { fadeIn(); }']],
+  ['is fully shown until its fade-in starts', [`() => { ${SHOW_CARD} startLater(50); }`]],
+  ['fades in twice', [`() => { ${SHOW_CARD} fadeIn(); }`, ...Array.from({ length: 45 }, () => '() => {}'), '() => { fadeIn(); }']],
 ] as const) {
   test(`the page observer sees a card that ${name}`, async ({ page }) => {
     expect((await watch(page, cardThatFadesIn(...steps))).join('\n')).toContain('(dim)');

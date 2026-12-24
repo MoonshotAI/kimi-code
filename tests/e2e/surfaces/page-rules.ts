@@ -53,6 +53,7 @@ interface Departure {
 }
 
 interface Seen {
+  element: number;
   height: number;
   gone: Departure | undefined;
 }
@@ -197,7 +198,7 @@ const keyOf = ({ slot, text }: SampledText): string => `${slot}\n${text}`;
 const textOf = (key: string): string => key.slice(key.indexOf('\n') + 1);
 
 function watch(watched: Watched, texts: readonly SampledText[], at: number, height: number, finished: boolean, acted: boolean, answer: { readonly before: boolean; readonly now: boolean }): { readonly flash: string | undefined; readonly dim: string | undefined } {
-  const now = new Set(texts.map(keyOf));
+  const now = new Map(texts.map((item) => [keyOf(item), item.element]));
   const back = new Set<Departure>();
   const dimmed: string[] = [];
   let lowest = 1;
@@ -215,10 +216,10 @@ function watch(watched: Watched, texts: readonly SampledText[], at: number, heig
     seen.dimmed = undefined;
     seen.best = Math.max(seen.best, opacity);
   }
-  for (const key of now) {
+  for (const [key, element] of now) {
     const seen = watched.texts.get(key);
-    if (seen?.gone?.counts === true && (!seen.gone.answered || answer.now) && seen.gone.keys.every((other) => now.has(other))) back.add(seen.gone);
-    watched.texts.set(key, { height, gone: undefined });
+    if (seen?.gone?.counts === true && (!seen.gone.answered || answer.now || seen.element === element) && seen.gone.keys.every((other) => now.has(other))) back.add(seen.gone);
+    watched.texts.set(key, { element, height, gone: undefined });
   }
   const leaving = [...watched.texts].filter(([key, seen]) => seen.gone === undefined && !now.has(key));
   const changed = texts.some(({ slot }) => slot === CHANGES);
@@ -484,7 +485,7 @@ export function pictureProblems(events: readonly PictureEvent[]): readonly Pictu
       for (const entry of sample.areas.find(({ name }) => name === 'sidebar')?.texts ?? []) {
         if (entry.slot === '' || entry.text === UNTITLED) continue;
         titles.sessions.set(entry.slot, entry);
-        if (listing?.texts.has(keyOf(entry)) === false) listing.texts.set(keyOf(entry), { height: 0, gone: undefined });
+        if (listing?.texts.has(keyOf(entry)) === false) listing.texts.set(keyOf(entry), { element: entry.element, height: 0, gone: undefined });
       }
     }
     const before = state.last;

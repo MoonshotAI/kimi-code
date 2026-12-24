@@ -93,7 +93,6 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
   const RESTLESS_FRAMES = 60;
   const HEARTBEAT_MS = 1000;
   const HIDDEN = 0.05;
-  const PAGE_CLOCK_STEP_MS = 0.1;
   const PASSING = '[data-worktree-create-block], .composer-placeholder-overlay, .sending-placeholder, .se .act, .msg-time, .a-time, svg';
   const SCROLLS = '.jump-pill, .conversation-toc';
   const CHANGES = '.sif-diff-button';
@@ -220,23 +219,15 @@ export function samplePage({ report, driverScroll }: { readonly report: string; 
   const endless = (animation: Animation): boolean => animation.effect?.getComputedTiming().iterations === Infinity;
   const targetOf = (animation: Animation): Element | null => (animation.effect instanceof KeyframeEffect ? animation.effect.target : null);
 
-  const startsThisFrame = ({ currentTime, playState }: Animation): boolean => playState === 'running' && typeof currentTime === 'number' && currentTime < 0 && currentTime > -PAGE_CLOCK_STEP_MS;
-  const firstOpacity = (animation: Animation): readonly (readonly [Element, number])[] => {
-    const target = targetOf(animation);
-    const opacity = animation.effect instanceof KeyframeEffect ? animation.effect.getKeyframes()[0]?.['opacity'] : undefined;
-    return target === null || opacity === undefined ? [] : [[target, Number(opacity)]];
-  };
-
   const readTexts = (root: Element): readonly SampledText[] => {
     const texts: SampledText[] = [];
     const area = areaOf(root);
     const nested = AREAS.filter(([name]) => name !== area).map(([, selector]) => selector).join(', ');
     const pulsing = new Set(document.getAnimations().filter(endless).map(targetOf));
-    const starting = new Map(document.getAnimations().filter(startsThisFrame).flatMap(firstOpacity));
     const walk = (element: Element, above: number, slot: string): void => {
       const style = getComputedStyle(element);
       if (style.display === 'none') return;
-      const opacity = above * (pulsing.has(element) ? 1 : starting.get(element) ?? Number(style.opacity));
+      const opacity = above * (pulsing.has(element) ? 1 : Number(style.opacity));
       if (opacity < HIDDEN) return;
       if (style.overflow !== 'visible') {
         const box = element.getBoundingClientRect();
