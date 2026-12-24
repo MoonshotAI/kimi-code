@@ -327,7 +327,7 @@
     "packages/agent-core-v2/test/session/agentLifecycle/agentLifecycle.test.ts": 1,
     "packages/agent-core-v2/test/session/workspaceContext/agentWorkspaceContext.test.ts": 1,
     "packages/kap-server/src/middleware/defineRoute.ts": 24,
-    "packages/kap-server/src/middleware/schema.ts": 10,
+    "packages/kap-server/src/middleware/schema.ts": 4,
     "packages/kap-server/src/protocol/asyncapi.ts": 2,
     "packages/kap-server/src/protocol/envelope.ts": 1,
     "packages/kap-server/src/protocol/pagination.ts": 1,
@@ -528,8 +528,7 @@
     "packages/agent-core-v2/test/agent/undo/undo.test.ts": 1,
     "packages/agent-core-v2/test/app/git/gitService.test.ts": 1,
     "packages/agent-core-v2/test/wire/resume.test.ts": 1,
-    "packages/kap-server/src/middleware/defineRoute.ts": 1,
-    "packages/kap-server/src/middleware/schema.ts": 2
+    "packages/kap-server/src/middleware/defineRoute.ts": 1
   },
   "typescript/no-unnecessary-type-parameters": {
     "apps/desktop/src/renderer/core/lib/storage.ts": 1,
@@ -719,7 +718,6 @@
     "apps/desktop/tests/main/browser/browser-wait.test.ts": 1,
     "apps/desktop/tests/renderer/core/api.test.ts": 2,
     "apps/kimi-code/src/cli/update/source.ts": 1,
-    "packages/agent-core-v2/src/_base/asyncEventQueue.ts": 1,
     "packages/agent-core-v2/src/_base/di/cascadeEngine.ts": 2,
     "packages/agent-core-v2/src/_base/di/fiber.ts": 1,
     "packages/agent-core-v2/src/agent/toolExecutor/toolScheduler.ts": 4,

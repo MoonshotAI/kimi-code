@@ -14,7 +14,7 @@ let clock = 0;
 function frame(more: Partial<PageSample> = {}): PageSample {
   clock += 16;
   return {
-    document: 1, at: clock, settled: true, placed: true, restless: false, path: '/sessions/a', composer: '', composerTop: 700, covered: false, cover: '', conversation: true,
+    document: 1, at: clock, settled: true, placed: true, restless: false, path: '/sessions/a', composer: '', composerTop: 700, room: 200, covered: false, cover: '', conversation: true,
     width: 900, outer: 900, height: 800, window: '1280 900', frames: Math.round(clock / 16), acted: 0, commands: 0, inputs: 0, following: (more.scrollRange ?? 0) - (more.scrollTop ?? 0) <= 2, scrollTop: 0, scrollRange: 0, size: more.rows?.at(-1)?.position ?? 0,
     working: '', waiting: '', queued: [], wheeled: 0, searches: 0, sends: 0, rows: [], areas: [], ...more,
   };
@@ -29,6 +29,8 @@ const lower = (rows: readonly SampledRow[], by: number): readonly SampledRow[] =
 const later = (events: readonly PageSample[], frames: number): readonly PageSample[] => events.map((event) => ({ ...event, at: event.at + frames * 16, frames: event.frames + frames }));
 const asked = [row(1, 'user', 0, 80), row(2, 'assistant', 80, 200)];
 const followed = [...asked, row(3, 'user', 280, 80)];
+
+const dockAt = (top: number): readonly SampledArea[] => [{ ...area('dock', []), top }];
 
 const page = [area('sidebar', sessions('One')), area('header', written('One')), area('input', written('Send')), area('dock', written('main'))];
 const without = (name: string): readonly SampledArea[] => page.filter((item) => item.name !== name);
@@ -163,6 +165,7 @@ const steady: Record<string, readonly PictureEvent[]> = {
   'returning to the latest message smoothly after reading earlier ones': smoothReturnToLatest(),
   'history that moves up for a new message': [frame({ rows: asked }), frame({ rows: [row(1, 'user', -60, 80), row(2, 'assistant', 20, 200), row(3, 'user', 220, 80)], scrollTop: 60, scrollRange: 60 })],
   'steps that fold when the turn ends': [frame({ rows: asked, working: 'Working…', scrollTop: 90, scrollRange: 90 }), frame({ rows: [row(1, 'user', 50, 80), row(2, 'assistant', 130, 150)], scrollTop: 40, scrollRange: 40 })],
+  'history that follows the bar above the input when the goal is done': [frame({ rows: asked, room: 208, areas: dockAt(592), working: 'Working…' }), frame({ rows: lower(asked, 29), room: 179, areas: dockAt(621), working: 'Working…' })],
   'history that follows an input that got shorter': [frame({ rows: asked, composerTop: 600 }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 100, bottom: item.bottom + 100 })) })],
   'history the user scrolled': [frame({ rows: asked }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 100, bottom: item.bottom + 100 })), inputs: 1, scrollTop: 0, scrollRange: 100 })],
   'an input the user cleared': [frame({ rows: asked, composer: 'next' }), frame({ rows: asked })],
@@ -227,6 +230,9 @@ const broken: Record<string, readonly [rule: string, events: readonly PictureEve
   'a command that is drawn again long after the last click': ['flash', commandDrawnAgain(1500)],
   'steps that leave and come back in a conversation the user came back to': ['flash', [frame({ rows: opened('Run', 'ls', 'Done.') }), frame({ path: '/' }), frame({ rows: opened('Run', 'ls', 'Done.') }), frame({ rows: opened('Done.') }), frame({ rows: opened('Run', 'ls', 'Done.') })]],
   'steps of a reply that finished a while ago and are drawn again': ['flash', stepsDrawnAgain(600)],
+  'history that moves further than the bar above the input made room for': ['jump', [frame({ rows: asked, room: 208, areas: dockAt(592), working: 'Working…' }), frame({ rows: lower(asked, 80), room: 179, areas: dockAt(621), working: 'Working…' })]],
+  'history that moves down when only the room below it is lost': ['jump', [frame({ rows: asked, room: 208, areas: dockAt(592), working: 'Working…' }), frame({ rows: lower(asked, 176), room: 32, areas: dockAt(592), working: 'Working…' })]],
+  'history that moves down while the bar above the input opens': ['jump', [frame({ rows: asked, room: 179, working: 'Working…' }), frame({ rows: lower(asked, 29), room: 208, working: 'Working…' })]],
   'history pushed down while the user reads the end': ['jump', [frame({ rows: asked }), frame({ rows: asked.map((item) => ({ ...item, top: item.top + 19, bottom: item.bottom + 19 })) })]],
   'older messages in place of the latest ones': ['jump', [frame({ rows: [row(8, 'assistant', 0, 700)] }), frame({ rows: [row(3, 'user', 0, 80)], size: 8 })]],
   'a finished reply that opens and closes by itself': ['flicker', [frame({ rows: asked }), frame({ rows: [asked[0]!, row(2, 'assistant', 80, 400)], working: 'Working…' }), frame({ rows: asked, working: 'Working…' })]],
@@ -349,6 +355,31 @@ test('the page observer sees text outside the conversation that leaves and comes
   expect(problems[0]).toContain('(flash)');
   expect(problems[0]).toContain('Trip plan');
 });
+
+const messageWithPicture = (text: string, input: string): string => `
+  const sizes = (count) => { for (const row of list.children) row.setAttribute('aria-setsize', String(count)); };
+  const input = document.querySelector('[role=combobox]');
+  inFrames(
+    () => { list.insertAdjacentHTML('beforeend', '<div role="listitem" aria-posinset="3" data-row-key="c"><div data-row-kind="user"><div class="u-bub" data-turn-id="c"><div class="u-media-rail"><button style="width:100%">1</button></div>${text === '' ? '' : `<div class="u-text">${text}</div>`}</div></div></div>'); sizes(3); },
+    () => {},
+    () => { list.lastElementChild.remove(); sizes(2); input.textContent = '${input}'; },
+    () => {},
+  );`;
+
+test('the page observer accepts a message with a picture that goes back to the input', async ({ page }) => {
+  expect(await watch(page, messageWithPicture('Put it on the cover.', 'Put it on the cover.'))).toEqual([]);
+});
+
+for (const [name, text, input] of [
+  ['a message with a picture that leaves while the input holds another text', 'Put it on the cover.', 'Put it away.'],
+  ['a picture sent without text that leaves', '', ''],
+] as const) {
+  test(`the page observer sees ${name}`, async ({ page }) => {
+    const problems = await watch(page, messageWithPicture(text, input));
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain('(message-gone)');
+  });
+}
 
 test('the page observer ignores a change that is undone before it is painted', async ({ page }) => {
   expect(await watch(page, "inFrames(() => { list.style.visibility = 'hidden'; list.getBoundingClientRect(); list.style.visibility = ''; });")).toEqual([]);
