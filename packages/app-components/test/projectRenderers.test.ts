@@ -94,11 +94,12 @@ afterEach(() => {
 });
 
 describe('messages in the project chat', () => {
-  it('shows who wrote to whom, one line each', () => {
+  it('shows who wrote to whom: messages from threads with their text, messages to them in one line', () => {
     const { host } = chat(chatTurns());
     const text = lines(host);
     expect(text[0]).toBe('Started 3 threads');
-    expect(text[1]).toMatch(/^Fix checkout tests ?CI runs in UTC/);
+    expect(text[1]).toMatch(/^Fix checkout tests/);
+    expect(words(host.querySelector('[data-message-id="m2"] .pm-body'))).toMatch(/^CI runs in UTC/);
     expect(text[2]).toMatch(/^Fix checkout tests ?Gift cards have the same end date problem/);
     expect(text[3]).toMatch(/^Faster library search ?finished/);
     expect(text[4]).toMatch(/^Fix checkout tests ?with your message ?The mock is test\/mocks\/payment.ts/);
@@ -231,6 +232,94 @@ describe('messages in the project chat', () => {
     const { host } = mount(ChatPane, { turns: chatTurns(), sessionId: 's1' }, 'zh');
     expect([...host.querySelectorAll('.pm-dir')].map(words).slice(0, 2)).toEqual(['来自', '发给']);
     expect(lines(host)[0]).toBe('已启动 3 个线程');
+  });
+});
+
+describe('telling messages from steps at a glance', () => {
+  const { detail, threads } = atlasProjectFixture();
+  const roleOf = (id: string) => detail.roles.find((role) => role.id === threads.find((thread) => thread.id === id)!.role)!;
+  const icon = (row: Element | null) => row!.querySelector<HTMLElement>('.pm-head .peer-icon')!;
+  const row = (host: HTMLElement, id: string) => host.querySelector(`[data-message-id="${id}"]`)!;
+
+  beforeEach(() => {
+    projectsStore().detailById = { [detail.id]: detail };
+  });
+
+  it('shows a report in a box: role icon in its colour, name, time and text', () => {
+    const { host } = chat(chatTurns());
+    const report = row(host, 'r1');
+    const role = roleOf('search');
+    expect(report.className).toContain('is-box');
+    expect(report.querySelector('.pm-arrow')).toBeNull();
+    expect(icon(report).getAttribute('role')).toBe('img');
+    expect(icon(report).getAttribute('aria-label')).toBe(role.name);
+    expect(icon(report).querySelector<HTMLElement>('.role-icon')!.style.color).toBe(`var(--color-role-${role.color})`);
+    expect([...report.querySelectorAll('.pm-dir, .pm-head > .pm-name, .pm-state, .pm-time')].map(words)).toEqual(['From', 'Faster library search', 'finished', expect.stringMatching(/10:31$/)]);
+    expect(words(report.querySelector('.pm-body'))).toContain('Library search now uses an index');
+  });
+
+  it('shows a message to a thread as one line with an arrow', () => {
+    const { host } = chat(chatTurns());
+    const sent = row(host, 'm4');
+    expect(sent.className).not.toContain('is-box');
+    expect([...sent.querySelector('.pm-head')!.children].map((item) => item.className)).toEqual(['pm-arrow', 'peer-icon', 'pm-name', 'pm-text', 'pm-time', 'pm-toggle']);
+    expect(icon(sent).getAttribute('aria-label')).toBe(roleOf('tests').name);
+    expect(sent.querySelector('.pm-toggle')!.getAttribute('aria-label')).toBe('Open message: To Fix checkout tests');
+    expect(host.querySelector('.act .peer-icon')).toBeNull();
+  });
+
+  it('shows the coordinator with its own icon on the side of the thread, in both directions', () => {
+    const { host } = chat(threadTurns(), { threadId: 'tests' });
+    const [from, to] = ['b-tests', 'm2'].map((id) => row(host, id));
+    expect([from!, to!].map((item) => item.className.includes('is-box'))).toEqual([true, false]);
+    expect([from!, to!].map((item) => icon(item).dataset['peer'])).toEqual(['coordinator', 'coordinator']);
+    expect(host.querySelector<HTMLElement>('.a-sent .peer-icon')!.dataset['peer']).toBe('coordinator');
+  });
+
+  it('has a neutral icon when the role or the thread is gone', () => {
+    projectsStore().detailById = { [detail.id]: { ...detail, roles: [] } };
+    const { host } = chat([
+      reported('a', 'search', 'Faster library search', 'Done.'),
+      reported('b', 'deleted', 'An old thread', 'Done.'),
+      assistant([send('g', ['tests', 'node'], 'Hello')]),
+    ]);
+    expect(['a', 'b', 'g'].map((id) => icon(row(host, id)).dataset['peer'])).toEqual(['neutral', 'neutral', 'neutral']);
+    expect(icon(row(host, 'a')).getAttribute('aria-label')).toBe(roleOf('search').name);
+    expect(icon(row(host, 'b')).getAttribute('aria-hidden')).toBe('true');
+    expect(words(row(host, 'b').querySelector('.pm-name'))).toBe('An old thread');
+  });
+
+  it('gives many reports in a row one box, with the icon of each inside', async () => {
+    const { host } = chat([...manyReports(), ...manyReports().slice(0, 4)]);
+    expect(host.querySelectorAll('.is-box')).toHaveLength(1);
+    host.querySelector<HTMLElement>('.pm-toggle')!.click();
+    await nextTick();
+    expect(host.querySelectorAll('.pm-sub .peer-icon[data-peer="role"]')).toHaveLength(10);
+  });
+
+  it('keeps boxes apart from each other and from lines', () => {
+    const { host } = chat([reported('a', 'search', 'A', 'x'), reported('b', 'node', 'B', 'y'), reported('c', 'tests', 'C', '', { outcome: 'failed', status: 'failed' }), reported('d', 'queue', 'D', '', { outcome: 'stopped', status: 'stopped' })]);
+    expect([...host.querySelectorAll<HTMLElement>('.chat-row')].map((item) => item.style.paddingTop)).toEqual(['', '8px', '8px', '2px']);
+  });
+
+  it('names the receiver of forwarded words with the same icon', () => {
+    const { host } = chat(chatTurns());
+    const receipt = host.querySelector('.u-forward')!;
+    expect(words(receipt)).toBe('Forwarded to Fix checkout tests');
+    expect(receipt.querySelector('.peer-icon')!.getAttribute('aria-label')).toBe(roleOf('tests').name);
+  });
+
+  it('can close a long text that was open from the start, and open it again', async () => {
+    const [first, ...rest] = threadTurns();
+    const { host } = chat([{ ...first!, text: `[Message from Coordinator]\n\n${'A long brief. '.repeat(40)}` }, ...rest], { threadId: 'tests' });
+    const box = host.querySelector('.pm')!;
+    await nextTick();
+    clickText(host, 'Show less');
+    await nextTick();
+    expect(box.querySelector('.is-cut')).not.toBeNull();
+    clickText(host, 'Show more');
+    await nextTick();
+    expect(box.querySelector('.is-cut')).toBeNull();
   });
 });
 
@@ -442,7 +531,7 @@ describe('helpers', () => {
   });
 
   it('uses only icons the app has', async () => {
-    const files = import.meta.glob(['../src/projects/Thread*.vue', '../src/projects/Project*.vue', '../src/projects/thread*.ts', '../src/chat/{ActivityLine,ProjectMessage,QuestionStrip,ThreadQuestion}.vue', '../src/chat/tool-calls/ProjectThreadTool.vue'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+    const files = import.meta.glob(['../src/projects/Thread*.vue', '../src/projects/Project*.vue', '../src/projects/thread*.ts', '../src/chat/{ActivityLine,PeerIcon,ProjectMessage,QuestionStrip,ThreadQuestion}.vue', '../src/chat/tool-calls/ProjectThreadTool.vue'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
     const names = Object.values(files).flatMap((source) => [...source.matchAll(/(?:<Icon [^>]*?\bname="|\bicon: ')([a-z-]+)["']/g)].map((match) => match[1]!));
     expect(names.length).toBeGreaterThan(20);
     expect(names.filter((name) => !(name in ICONS))).toEqual([]);

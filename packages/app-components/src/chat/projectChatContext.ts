@@ -1,7 +1,8 @@
 import { computed, inject, type ComputedRef, type InjectionKey } from 'vue';
 import { OpenThreadLinkKey } from '@moonshot-ai/app-core/contracts';
 import { projectsStore, sessionsStore } from '@moonshot-ai/app-client/stores';
-import type { AppThreadCompaction } from '@moonshot-ai/app-core/api';
+import type { AppProjectRole, AppThreadCompaction } from '@moonshot-ai/app-core/api';
+import { threadRole, threadRoleName } from '../projects/threadPresentation';
 import type { ProjectLineScope } from './projectTools';
 
 export interface ProjectChatContext {
@@ -10,6 +11,7 @@ export interface ProjectChatContext {
   highlightId: ComputedRef<string | undefined>;
   titles: ComputedRef<Record<string, string>>;
   titleOf: (threadId: string) => string;
+  roleOf: (threadId: string) => { name: string; role?: AppProjectRole } | undefined;
   queuedFor: (messageId: string) => string[];
   compactionOf: (threadId: string, compactionId: string) => AppThreadCompaction | undefined;
   linked: ComputedRef<boolean>;
@@ -40,6 +42,11 @@ export function createProjectChatContext(options: {
   });
   const projectId = computed(() => sessionsStore().sessions.find((session) => session.id === sessionId())?.projectId);
   const outputsDir = computed(() => (projectId.value === undefined ? undefined : store.detailById[projectId.value]?.paths.outputsDir));
+  const threadRoles = computed(() => {
+    const roles = (projectId.value === undefined ? undefined : store.detailById[projectId.value]?.roles) ?? [];
+    return new Map(store.threadsFor(sessionId()).map((thread) =>
+      [thread.id, { name: threadRoleName(thread, roles), role: threadRole(thread, roles) }]));
+  });
   const inProject = computed(() => options.threadId?.() !== undefined || Boolean(projectId.value));
   return {
     scope: computed(() => (inProject.value ? { outputsDir: outputsDir.value } : undefined)),
@@ -47,6 +54,7 @@ export function createProjectChatContext(options: {
     highlightId: computed(() => options.highlightId?.()),
     titles,
     titleOf: (threadId) => titles.value[threadId] ?? threadId,
+    roleOf: (threadId) => threadRoles.value.get(threadId),
     queuedFor: (messageId) => queued.value.get(messageId) ?? [],
     compactionOf: (threadId, compactionId) =>
       store.threadsFor(sessionId()).find((thread) => thread.id === threadId)?.compactions?.find(({ id }) => id === compactionId),
