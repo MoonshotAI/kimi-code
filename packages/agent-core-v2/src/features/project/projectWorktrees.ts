@@ -1,5 +1,6 @@
 import { createDecorator, type ServiceIdentifier } from '#/_base/di/instantiation';
 import type { Event } from '#/_base/event';
+import type { ProcessStamp } from '#/_base/utils/processLiveness';
 
 import type { ThreadWaitReason, ThreadWorkspace } from './projectTypes';
 
@@ -39,6 +40,33 @@ export const REBUILDABLE_DIRS: readonly string[] = [
   'Pods',
 ];
 
+export interface WorktreeScriptRun {
+  readonly status: 'ok' | 'failed' | 'skipped';
+  readonly scriptSha256?: string;
+  readonly exitCode?: number;
+  readonly outputTail?: string;
+  readonly at: number;
+}
+
+export interface WorktreeFileStamp {
+  readonly path: string;
+  readonly sha256: string;
+}
+
+export type WorktreeRemovalAllowance = 'nothing' | 'unmerged' | 'files';
+
+export interface ProjectWorktreeOperation extends ProcessStamp {
+  readonly token: string;
+  readonly kind: 'create' | 'attach' | 'release' | 'remove' | 'merge';
+  readonly keepBranch?: boolean;
+  readonly startCommit?: string;
+  readonly removal?: {
+    readonly allow: WorktreeRemovalAllowance;
+    readonly files: readonly WorktreeFileStamp[];
+    readonly savedTo?: string;
+  };
+}
+
 export interface ProjectWorktreeRecord {
   readonly id: string;
   readonly projectId: string;
@@ -58,14 +86,10 @@ export interface ProjectWorktreeRecord {
   readonly keptReason?: WorktreeKeptReason;
   readonly leftOnBranch?: boolean;
   readonly attention?: WorktreeAttention;
-  readonly setup?: {
-    readonly status: 'ok' | 'failed' | 'skipped';
-    readonly scriptSha256?: string;
-    readonly exitCode?: number;
-    readonly outputTail?: string;
-    readonly at: number;
-  };
-  readonly includedFiles?: readonly { readonly path: string; readonly sha256: string }[];
+  readonly setup?: WorktreeScriptRun;
+  readonly cleanup?: WorktreeScriptRun;
+  readonly includedFiles?: readonly WorktreeFileStamp[];
+  readonly operation?: ProjectWorktreeOperation;
   readonly sizeBytes?: number;
   readonly createdAt: number;
   readonly releasedAt?: number;
@@ -112,7 +136,7 @@ export interface ProjectRepoInfo {
   readonly repoRoot?: string;
   readonly headBranch?: string;
   readonly dirtyFiles: number;
-  readonly unavailableReason?: 
+  readonly unavailableReason?:
     | 'not_a_repo'
     | 'no_commits'
     | 'nested_in_repo'
@@ -131,6 +155,11 @@ export interface AcquireWorktreeInput {
   readonly branch?: string;
   readonly includeUncommitted?: boolean;
   readonly reopenOf?: ThreadWorkspace;
+}
+
+export interface AcquireWorktreeOptions {
+  readonly signal?: AbortSignal;
+  readonly onStep?: (step: 'creating' | 'setup') => void;
 }
 
 export type AcquireWorktreeResult =
@@ -160,6 +189,8 @@ export interface ProjectMergePreview {
     readonly filesChanged: number;
     readonly ready: boolean;
     readonly blockedBy?: 'working' | 'uncommitted' | 'conflict' | 'main_dirty';
+    readonly conflictFiles?: readonly string[];
+    readonly log?: readonly { readonly sha: string; readonly subject: string }[];
   }[];
 }
 
@@ -190,11 +221,11 @@ export interface IProjectWorktreeService {
   repoInfo(projectId: string): Promise<ProjectRepoInfo>;
   acquire(
     input: AcquireWorktreeInput,
-    opts?: { readonly signal?: AbortSignal },
+    opts?: AcquireWorktreeOptions,
   ): Promise<AcquireWorktreeResult>;
   release(
     threadId: string,
-    opts: { readonly reason: 'done' | 'deleted' },
+    opts: { readonly reason: 'done' | 'deleted'; readonly sessionId?: string },
   ): Promise<ProjectWorktreeRecord | undefined>;
   list(projectId: string): Promise<readonly ProjectWorktreeRecord[]>;
   ownerOf(
@@ -211,7 +242,7 @@ export interface IProjectWorktreeService {
   remove(
     projectId: string,
     worktreeIds: readonly string[],
-    opts: { readonly allow: 'nothing' | 'unmerged' | 'files'; readonly saveCopies?: boolean },
+    opts: { readonly allow: WorktreeRemovalAllowance; readonly saveCopies?: boolean },
   ): Promise<readonly ProjectWorktreeRemoval[]>;
   leaveOnBranch(projectId: string, worktreeIds: readonly string[]): Promise<void>;
   mergePreview(projectId: string, threadIds?: readonly string[]): Promise<ProjectMergePreview>;

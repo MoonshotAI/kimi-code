@@ -101,6 +101,11 @@ export interface AddWorkspaceProjectFileInput {
   readonly note?: string;
 }
 
+export interface UpdateProjectFileInput {
+  readonly name?: string;
+  readonly note?: string;
+}
+
 export interface WriteProjectRoleInput {
   readonly name?: string;
   readonly icon?: ProjectIconId;
@@ -167,6 +172,11 @@ export interface IProjectStoreService {
   addWorkspaceFile(projectId: string, input: AddWorkspaceProjectFileInput): Promise<ProjectFileEntry>;
   deleteFile(projectId: string, fileId: string): Promise<void>;
   relocateFile(projectId: string, fileId: string, path: string): Promise<ProjectFileEntry>;
+  updateFile(
+    projectId: string,
+    fileId: string,
+    patch: UpdateProjectFileInput,
+  ): Promise<ProjectFileEntry>;
   listFileEntries(
     projectId: string,
     fileId: string,
