@@ -84,6 +84,11 @@ export async function checkLoss(
     ...(registration === undefined ? {} : { registration }),
   });
   try {
+    const repository = await repositoryState(record.repoRoot);
+    if (repository !== 'present') {
+      folder = repository === 'gone' ? 'broken' : 'offline';
+      return unchecked(repository === 'gone' ? REPOSITORY_GONE : FOLDER_ERRORS.offline);
+    }
     registration = await findRegistration(git, record);
     folder = await probeFolder(git, record, registration, options.homeDir);
     if (folder !== 'ok' && folder !== 'missing') return unchecked(FOLDER_ERRORS[folder]);
@@ -123,6 +128,8 @@ export async function checkLoss(
     return unchecked(error instanceof Error ? error.message : String(error));
   }
 }
+
+const REPOSITORY_GONE = 'The main repository of this worktree is gone.';
 
 const FOLDER_ERRORS: Readonly<Record<Exclude<WorktreeFolder, 'ok' | 'missing'>, string>> = {
   offline: 'The drive or folder that holds this worktree is not available.',
@@ -183,6 +190,31 @@ export async function checkoutOfBranch(
 ): Promise<string | undefined> {
   const entries = parseWorktreeList(await git.read(['worktree', 'list', '--porcelain'], repoRoot));
   return entries.find((entry) => entry.branch === branch)?.path;
+}
+
+export async function repositoryState(repoRoot: string): Promise<'present' | 'gone' | 'offline'> {
+  if ((await exists(join(repoRoot, '.git'))) || (await exists(join(repoRoot, 'HEAD')))) return 'present';
+  if (await exists(repoRoot)) return 'gone';
+  return readdir(dirname(repoRoot)).then(
+    () => 'gone' as const,
+    () => 'offline' as const,
+  );
+}
+
+export async function glanceAtFolder(
+  git: ProjectGit,
+  record: ProjectWorktreeRecord,
+  homeDir: string,
+): Promise<WorktreeFolder> {
+  const repository = await repositoryState(record.repoRoot);
+  if (repository !== 'present') return repository === 'gone' ? 'broken' : 'offline';
+  if (!(await exists(record.path))) {
+    return probeFolder(git, record, await findRegistration(git, record), homeDir);
+  }
+  const pointer = await readFile(join(record.path, '.git'), 'utf8').catch(() => '');
+  const adminDir = /^gitdir: (.+)$/m.exec(pointer)?.[1]?.trim();
+  if (adminDir === undefined) return 'broken';
+  return (await exists(resolve(record.path, adminDir))) ? 'ok' : 'broken';
 }
 
 export async function probeFolder(
