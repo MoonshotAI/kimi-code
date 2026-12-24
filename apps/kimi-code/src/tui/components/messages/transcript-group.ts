@@ -187,6 +187,30 @@ function styledSpan(text: string, style: SpanStyle): Span {
   return node;
 }
 
+function subjectParts(item: LogicalTranscriptItem, shown: string): readonly [string, string, string] {
+  const { subject, target } = item.label;
+  if (item.family !== 'tool' || subject === undefined) return [shown, '', ''];
+  const kept = sharedPrefixLength(shown, subject);
+  const start = Math.min(target?.start ?? 0, kept);
+  const end = Math.min(target?.end ?? subject.length, kept);
+  return [shown.slice(0, start), shown.slice(start, end), shown.slice(end)];
+}
+
+function sharedPrefixLength(left: string, right: string): number {
+  let length = 0;
+  while (length < left.length && left[length] === right[length]) length++;
+  return length;
+}
+
+function subjectNodes(item: LogicalTranscriptItem, shown: string): Span[] {
+  const [before, target, after] = subjectParts(item, shown);
+  return [
+    styledSpan(before, { dim: true }),
+    styledSpan(target, { dim: true, userSelect: 'text' }),
+    styledSpan(after, { dim: true }),
+  ];
+}
+
 function singleLineBlock(): TextBlock {
   const block = new TextBlock();
   Object.assign(block.style, { textWrap: 'nowrap', textOverflow: 'ellipsis' });
@@ -371,10 +395,24 @@ export class TranscriptGroupComponent implements DomComponent {
       headBlock.replaceChildren(TITLE_INDENT);
     }
 
+    const titleNodes = (shown: (subject: string) => string): (Span | string)[] => {
+      const { title } = view;
+      if (title.kind !== 'item') return paintNodes(title.text, TITLE_INDENT.length);
+      const { verb, subject } = title.item.label;
+      if (subject === undefined) return paintNodes(verb, TITLE_INDENT.length);
+      const [before, target, after] = subjectParts(title.item, shown(subject));
+      const head = `${verb} ${before}`;
+      const targetAt = TITLE_INDENT.length + visibleWidth(head);
+      const targetSpan = styledSpan('', { userSelect: 'text' });
+      targetSpan.append(...paintNodes(target, targetAt));
+      return [
+        ...paintNodes(head, TITLE_INDENT.length),
+        targetSpan,
+        ...paintNodes(after, targetAt + visibleWidth(target)),
+      ];
+    };
     const suffixNodes = titleSuffixNodes(view, now);
     if (view.title.kind === 'item' && this.model.expanded) {
-      const { verb, subject } = view.title.item.label;
-      const full = subject === undefined ? verb : `${verb} ${subject}`;
       Object.assign(flexBlock.style, {
         flexGrow: 1,
         flexShrink: 1,
@@ -382,7 +420,7 @@ export class TranscriptGroupComponent implements DomComponent {
         textWrap: 'wrap',
         textOverflow: undefined,
       });
-      flexBlock.replaceChildren(...paintNodes(full, TITLE_INDENT.length), ...suffixNodes);
+      flexBlock.replaceChildren(...titleNodes((subject) => subject), ...suffixNodes);
       tailBlock.hidden = true;
       padBlock.hidden = true;
       return;
@@ -395,7 +433,7 @@ export class TranscriptGroupComponent implements DomComponent {
       textWrap: 'nowrap',
       textOverflow: 'ellipsis',
     });
-    flexBlock.replaceChildren(...paintNodes(titleText(view.title), TITLE_INDENT.length));
+    flexBlock.replaceChildren(...titleNodes(oneLine));
     if (suffixNodes.length > 0) {
       tailBlock.hidden = false;
       tailBlock.replaceChildren(...suffixNodes);
@@ -542,7 +580,7 @@ export class TranscriptGroupComponent implements DomComponent {
           textWrap: 'nowrap',
           textOverflow: 'ellipsis',
         });
-        slot.subjectBlock.replaceChildren(styledSpan(firstLine(subject), { dim: true }));
+        slot.subjectBlock.replaceChildren(...subjectNodes(slot.item, firstLine(subject)));
       } else {
         slot.subjectBlock.hidden = true;
         slot.subjectBlock.replaceChildren();
@@ -576,7 +614,7 @@ export class TranscriptGroupComponent implements DomComponent {
       });
       slot.verbBlock.replaceChildren(
         verbSpan,
-        ...(subject === undefined ? [] : [' ', styledSpan(subject, { dim: true })]),
+        ...(subject === undefined ? [] : [' ', ...subjectNodes(slot.item, subject)]),
         ...suffixNodes,
       );
       return;
@@ -598,7 +636,7 @@ export class TranscriptGroupComponent implements DomComponent {
       textWrap: 'wrap',
       textOverflow: undefined,
     });
-    slot.subjectBlock.replaceChildren(styledSpan(subject, { dim: true }), ...suffixNodes);
+    slot.subjectBlock.replaceChildren(...subjectNodes(slot.item, subject), ...suffixNodes);
   }
 
   render(width: number): string[] {
