@@ -538,14 +538,10 @@ export function createFakeProjects(
     },
     updateSessionThread: async (sessionId, threadId, input) => {
       const fixture = findSession(sessionId);
-      const { action, markDone, reason, browser, statusNote, permissionMode, ...rest } = input;
+      const { action, markDone, reason, browser, statusNote, ...rest } = input;
       const patch: Partial<AppProjectThread> = { ...rest };
       if (statusNote !== undefined) patch.statusNote = statusNote ?? undefined;
       if (browser !== undefined) patch.browser = browser ?? undefined;
-      if (permissionMode !== undefined) {
-        patch.permissionMode = permissionMode ?? undefined;
-        patch.effectivePermissionMode = permissionMode ?? 'yolo';
-      }
       if (action === 'stop') {
         const progress = fixture.threads.find((thread) => thread.id === threadId)?.turnProgress;
         const step = progress?.findIndex((item) => item.status === 'in_progress') ?? -1;
