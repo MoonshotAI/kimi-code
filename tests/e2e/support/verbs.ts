@@ -925,10 +925,10 @@ interface VerbSignatures {
   rateReply(reply: string, rating: ReplyRating, feedback?: ReplyFeedback): Promise<void>;
   startProject(name: string): Promise<void>;
   openProject(name: string): Promise<void>;
-  expectThreads(threads: readonly ThreadExpectation[]): Promise<void>;
+  expectThreads(threads: readonly ThreadExpectation[], control?: Control<readonly ThreadExpectation[]>): Promise<void>;
   sendInThread(title: string, text: string, reply: string): Promise<void>;
   answerThread(title: string, option: string, from: ThreadAnswerPlace): Promise<void>;
-  expectProjectLine(text: string): Promise<void>;
+  expectProjectLine(text: string, control?: Control<string>): Promise<void>;
   followProjectLine(text: string, thread: string): Promise<void>;
   continueThreads(): Promise<void>;
 }

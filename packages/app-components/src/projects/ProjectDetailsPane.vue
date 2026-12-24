@@ -95,7 +95,10 @@ function onPaste(event: ClipboardEvent): void {
 }
 
 const roleOpen = ref(false);
-const editedRole = ref<AppProjectRole>();
+const openedRole = ref<AppProjectRole>();
+const editedRole = computed(
+  () => project.value?.roles.find((role) => role.id === openedRole.value?.id) ?? openedRole.value,
+);
 const savingRole = ref(false);
 
 const roleMenu = computed<MoreMenuItem[]>(() => [
@@ -104,8 +107,14 @@ const roleMenu = computed<MoreMenuItem[]>(() => [
 ]);
 
 function openRole(role?: AppProjectRole): void {
-  editedRole.value = role;
+  if (roleOpen.value) return;
+  openedRole.value = role;
   roleOpen.value = true;
+}
+
+async function refreshRoles(): Promise<void> {
+  const loaded = await store.loadProject(props.projectId, { background: true });
+  if (loaded === null) throw new Error(store.loadErrorById[props.projectId] ?? '');
 }
 
 async function saveRole(input: PutProjectRoleInput): Promise<void> {
@@ -277,6 +286,7 @@ watch(
       :roles="project?.roles"
       :models="modelsStore().models"
       :saving="savingRole"
+      :refresh="refreshRoles"
       @save="saveRole"
       @delete="deleteRole(editedRole)"
       @close="roleOpen = false"

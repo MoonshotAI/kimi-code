@@ -148,14 +148,19 @@ describe('spare worktrees', () => {
     const previous = git(first.path, 'rev-parse', 'HEAD');
     const head = commit(h.repo, 'later.txt', 'later\n');
     git(first.path, 'switch', '-q', '-c', 'kimi/1224-next', head);
-    write(first.path, 'half.txt', 'from setup\n');
+    write(first.path, 'node_modules/half.js', 'from setup\n');
     h.editRecords((record) => ({
       ...record,
       state: 'preparing',
       branch: 'kimi/1224-next',
       branchCreatedByApp: true,
       baseCommit: head,
-      operation: { ...DEAD_PROCESS, kind: 'attach', startCommits: [head, previous] },
+      operation: {
+        ...DEAD_PROCESS,
+        kind: 'attach',
+        startCommits: [head, previous],
+        createdBranch: { name: 'kimi/1224-next', commit: head },
+      },
     }));
     await h.service.recover(PROJECT_ID);
     expect(h.storedRecords()).toEqual([]);

@@ -42,15 +42,17 @@ const losses = computed<Loss[]>(() => {
   const detail = project.value;
   if (detail === undefined) return [];
   const scripts = (worktrees.scriptsById[props.projectId] ?? []).some((script) => script.content !== '');
-  return [
-    { id: 'instructions', text: t('projectSettings.danger.instructionsAndMemory') },
-    { id: 'roles', text: t('projectSettings.danger.roles') },
-    { id: 'outputs', text: t('projectSettings.danger.outputs'), names: detail.outputs.map((file) => file.name) },
-    ...(uploads.value.length > 0
-      ? [{ id: 'uploads', text: t('projectSettings.danger.uploads'), names: uploads.value.map((file) => file.name) }]
-      : []),
+  const counted = (id: 'memory' | 'roles' | 'outputs' | 'uploads', names: string[]): Loss[] =>
+    names.length === 0 ? [] : [{ id, text: t(`projectSettings.danger.${id}`, { n: names.length }, names.length), names }];
+  const found: Loss[] = [
+    ...(detail.instructions.trim() === '' ? [] : [{ id: 'instructions', text: t('projectSettings.danger.instructions') }]),
+    ...counted('memory', detail.memory.filter((note) => note.size > 0).map((note) => note.file)),
+    ...counted('roles', detail.roles.map((role) => role.name)),
+    ...counted('outputs', detail.outputs.map((file) => file.name)),
+    ...counted('uploads', uploads.value.map((file) => file.name)),
     ...(scripts ? [{ id: 'scripts', text: t('projectSettings.danger.scripts') }] : []),
   ];
+  return found.length > 0 ? found : [{ id: 'settings', text: t('projectSettings.danger.onlySettings') }];
 });
 const stays = computed(() => {
   const path = project.value?.workspacePath;

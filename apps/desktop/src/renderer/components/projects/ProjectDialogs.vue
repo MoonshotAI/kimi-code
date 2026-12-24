@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { inject } from 'vue';
-import { DeleteProjectDialog, NewProjectDialog, ProjectSettings } from '@moonshot-ai/app-components';
+import { DeleteProjectDialog, DeleteThreadsDialogHost, NewProjectDialog, ProjectSettings } from '@moonshot-ai/app-components';
 import { ProjectShellKey, type ProjectSettingsTab } from './useProjectShell';
 
 defineProps<{
@@ -54,4 +54,5 @@ async function openThread(threadId: string, view: 'thread' | 'changes' = 'thread
       @close="shell.deletingId.value = null"
     />
   </template>
+  <DeleteThreadsDialogHost />
 </template>
