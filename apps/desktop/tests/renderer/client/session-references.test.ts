@@ -16,7 +16,7 @@ import { serializeMention } from '../../../src/renderer/editor/model';
 import { initClientApi, resetClientApi } from '../../../src/renderer/client/client/api';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../../../src/renderer/client/client/deps';
-import { startKimiClient } from '../../../src/renderer/client/client/';
+import { startKimiClient } from '../../../src/renderer/client/client';
 import { buildPromptContent } from '../../../src/renderer/client/lib/browserReferenceSubmission';
 import {
   hasUnresolvedSessionReferences,
