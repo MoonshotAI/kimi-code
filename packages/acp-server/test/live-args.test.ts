@@ -6,7 +6,7 @@ describe('LiveToolArgs', () => {
   let shown: string[];
   let args: LiveToolArgs;
   const show = (id: string, length: number): void => {
-    args.show(id, length, () => shown.push(`${id}@${length}`));
+    args.showArgs(id, length, () => shown.push(`${id}@${length}`));
   };
 
   beforeEach(() => {

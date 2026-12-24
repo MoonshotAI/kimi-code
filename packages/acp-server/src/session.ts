@@ -973,7 +973,7 @@ export class AcpSession {
       return;
     }
     const update = toolCallDeltaToSessionUpdate(this.sessionId, mapped, acc);
-    this.liveArgs.show(key, acc.args.length, () => { this.emit(update); });
+    this.liveArgs.showArgs(key, acc.args.length, () => { this.emit(update); });
   }
 
   private onToolUpdated(event: AgentEventPayloads['tool.updated']): void {
