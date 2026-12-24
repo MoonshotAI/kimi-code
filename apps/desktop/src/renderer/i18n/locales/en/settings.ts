@@ -174,6 +174,7 @@ export default {
     pendingPermissionsBanner: 'This plugin requested new permissions after an update. New permissions stay inactive until authorized.',
     pendingPermissionsBadge: 'Authorize',
     authorizePermissions: 'Authorize',
+    authorizeAndEnable: 'Authorize & enable',
     permissionGateTitle: 'This plugin requires permission approval to run',
     permissionGateDesc: 'Review and allow the declared permissions before running "{name}".',
     permissionGateAction: 'Review & allow permissions',

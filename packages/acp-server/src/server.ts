@@ -1,4 +1,5 @@
-import { realpath } from 'node:fs/promises';
+import { realpath, stat } from 'node:fs/promises';
+import { isAbsolute } from 'node:path';
 
 import {
   agent,
@@ -45,7 +46,7 @@ import type {
   SessionHandle,
   SessionSummary,
 } from '@moonshot-ai/klient';
-import { ErrorCodes, isError2, type IEventBus, type ISessionMediaStore, type VisibilityClientKind } from '@moonshot-ai/agent-core-v2';
+import { ErrorCodes, isError2, type IEventBus, type ISessionMediaStore, type TodoItem, type VisibilityClientKind } from '@moonshot-ai/agent-core-v2';
 import { sameDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
 import { RPCError } from '@moonshot-ai/klient';
 
@@ -55,7 +56,7 @@ import { buildTerminalAuthMethod, TERMINAL_AUTH_METHOD } from './auth-methods';
 import { acpMcpServersToConfigRecord } from './convert';
 import { log } from './log';
 import { isAcpModeId, type AcpModeId } from './modes';
-import { AcpSession, type SteeringResponse } from './session';
+import { AcpSession, rethrowSessionOccupied, type SteeringResponse } from './session';
 import { negotiateVersion } from './version';
 
 const SESSION_NOT_FOUND_CODE = 40404;
@@ -90,9 +91,15 @@ export interface AcpServerOptions {
   readonly terminalAuthLegacyCommand?: string;
   readonly resolveMediaStore?: (sessionId: string) => ISessionMediaStore | undefined;
   readonly resolveSessionMode?: (sessionId: string) => AcpModeId | undefined;
+  readonly resolveTodos?: (sessionId: string) => readonly TodoItem[];
   readonly resolveMainAgentBus: (sessionId: string) => IEventBus | undefined;
   readonly slashCommands?: SlashCommandsResolver;
   readonly agentProfile?: string;
+}
+
+interface SessionState {
+  readonly configOptions: Awaited<ReturnType<AcpSession['configOptions']>>;
+  readonly modes: ReturnType<AcpSession['modeState']>;
 }
 
 export class AcpServer {
@@ -103,6 +110,7 @@ export class AcpServer {
   private readonly terminalAuthLegacyCommand: string | undefined;
   private readonly resolveMediaStore: ((sessionId: string) => ISessionMediaStore | undefined) | undefined;
   private readonly resolveSessionMode: AcpServerOptions['resolveSessionMode'];
+  private readonly resolveTodos: AcpServerOptions['resolveTodos'];
   private readonly resolveMainAgentBus: AcpServerOptions['resolveMainAgentBus'];
   private readonly resolveSlashCommands: (
     session: SessionHandle,
@@ -122,6 +130,7 @@ export class AcpServer {
     this.terminalAuthLegacyCommand = opts.terminalAuthLegacyCommand;
     this.resolveMediaStore = opts.resolveMediaStore;
     this.resolveSessionMode = opts.resolveSessionMode;
+    this.resolveTodos = opts.resolveTodos;
     this.resolveMainAgentBus = opts.resolveMainAgentBus;
     this.agentProfile = opts.agentProfile;
     const slashCommands = opts.slashCommands;
@@ -182,6 +191,8 @@ export class AcpServer {
 
   async newSession(params: NewSessionRequest): Promise<NewSessionResponse> {
     await this.ensureAuthed();
+    await assertWorkingDirectory(params.cwd);
+    await assertAdditionalDirectories(params.additionalDirectories);
     const meta = await this.klient.global.sessions.create({
       workDir: params.cwd,
       additionalDirs: params.additionalDirectories,
@@ -198,7 +209,7 @@ export class AcpServer {
 
   async unstable_forkSession(params: ForkSessionRequest): Promise<ForkSessionResponse> {
     await this.ensureAuthed();
-    this.warnIgnoredAdditionalDirs('session/fork', params.additionalDirectories);
+    await assertAdditionalDirectories(params.additionalDirectories);
     if (params.mcpServers !== undefined && params.mcpServers.length > 0) {
       log.warn('acp: session/fork ignores mcpServers (engine fork keeps the source servers)', {
         servers: params.mcpServers.map((server) => server.name),
@@ -206,7 +217,9 @@ export class AcpServer {
     }
     let forkedId: string;
     try {
-      forkedId = (await this.klient.session(params.sessionId).fork()).id;
+      forkedId = (await this.klient.session(params.sessionId).fork({
+        additionalDirs: params.additionalDirectories ?? [],
+      })).id;
     } catch (error) {
       if (isSessionNotFound(error)) {
         throw RequestError.invalidParams(
@@ -214,7 +227,7 @@ export class AcpServer {
           `Unknown sessionId: ${params.sessionId}`,
         );
       }
-      throw error;
+      rethrowSessionOccupied(error);
     }
     const restored = await this.klient.session(forkedId).restore();
     if (!restored) {
@@ -231,15 +244,16 @@ export class AcpServer {
     const acpSession = await this.resumeAcpSession(params);
     const summary = await this.klient.global.sessions.get(params.sessionId);
     await acpSession.replayHistory(summary?.cwd ?? params.cwd);
-    this.scheduleAvailableCommandsUpdate(acpSession);
-    return { configOptions: await acpSession.configOptions(), modes: acpSession.modeState() };
+    await acpSession.replayPlan(this.resolveTodos?.(params.sessionId) ?? []);
+    await acpSession.emitUsageUpdate();
+    return this.announceSession(acpSession);
   }
 
   async resumeSession(params: ResumeSessionRequest): Promise<ResumeSessionResponse> {
     await this.ensureAuthed();
     const acpSession = await this.resumeAcpSession(params);
-    this.scheduleAvailableCommandsUpdate(acpSession);
-    return { configOptions: await acpSession.configOptions(), modes: acpSession.modeState() };
+    await acpSession.emitUsageUpdate();
+    return this.announceSession(acpSession);
   }
 
   async listSessions(params: ListSessionsRequest): Promise<ListSessionsResponse> {
@@ -270,7 +284,7 @@ export class AcpServer {
           `Unknown sessionId: ${params.sessionId}`,
         );
       }
-      throw error;
+      rethrowSessionOccupied(error);
     }
     const acpSession = this.sessions.get(params.sessionId);
     if (acpSession !== undefined) {
@@ -375,7 +389,7 @@ export class AcpServer {
     const value = (params as { value: unknown }).value;
     switch (params.configId) {
       case 'model':
-        await acpSession.setModel(String(value));
+        await this.setModel(acpSession, String(value));
         break;
       case 'mode': {
         if (!isAcpModeId(value)) {
@@ -411,22 +425,38 @@ export class AcpServer {
         `Unknown sessionId: ${params.sessionId}`,
       );
     }
-    await acpSession.setModel(params.modelId);
+    await this.setModel(acpSession, params.modelId);
     return {};
+  }
+
+  private async setModel(acpSession: AcpSession, modelId: string): Promise<void> {
+    try {
+      await acpSession.setModel(modelId);
+    } catch (error) {
+      if (await acpSession.offersModel(modelId)) throw error;
+      throw RequestError.invalidParams({ modelId }, `Unknown modelId: ${modelId}`);
+    }
   }
 
   private async resumeAcpSession(params: LoadSessionRequest | ResumeSessionRequest): Promise<AcpSession> {
     const { sessionId } = params;
     await this.assertSessionDirectory(sessionId, params.cwd);
+    const saved = (await this.klient.global.sessions.get(sessionId))?.additionalDirs;
+    await assertAdditionalDirectories(params.additionalDirectories, saved);
     const restored = await this.klient.session(sessionId).restore({
       mcpServers: acpMcpServersToConfigRecord(params.mcpServers),
-      additionalDirs: params.additionalDirectories,
-    });
+      additionalDirs: params.additionalDirectories ?? [],
+      additionalDirsMode: 'replace',
+    }).catch(rethrowSessionOccupied);
     if (!restored) {
       throw RequestError.invalidParams({ sessionId }, `Unknown sessionId: ${sessionId}`);
     }
     const acpSession = await this.wireSession(sessionId);
-    this.sessions.get(sessionId)?.dispose();
+    const previous = this.sessions.get(sessionId);
+    if (previous !== undefined) {
+      acpSession.adoptAgentStartedTurns(previous);
+      previous.dispose();
+    }
     this.sessions.set(sessionId, acpSession);
     return acpSession;
   }
@@ -463,20 +493,18 @@ export class AcpServer {
     return acpSession;
   }
 
-  private async activateSession(sessionId: string): Promise<{
-    configOptions: Awaited<ReturnType<AcpSession['configOptions']>>;
-    modes: ReturnType<AcpSession['modeState']>;
-  }> {
+  private async activateSession(sessionId: string): Promise<SessionState> {
     const acpSession = await this.wireSession(sessionId);
     this.sessions.set(sessionId, acpSession);
-    this.scheduleAvailableCommandsUpdate(acpSession);
-    return { configOptions: await acpSession.configOptions(), modes: acpSession.modeState() };
+    return this.announceSession(acpSession);
   }
 
-  private scheduleAvailableCommandsUpdate(acpSession: AcpSession): void {
+  private async announceSession(acpSession: AcpSession): Promise<SessionState> {
+    const state = { configOptions: await acpSession.configOptions(), modes: acpSession.modeState() };
     setTimeout(() => {
-      void acpSession.emitAvailableCommandsUpdate();
+      void acpSession.announced();
     }, 0);
+    return state;
   }
 
   private async bindDefaultModel(agent: AgentHandle): Promise<void> {
@@ -510,12 +538,6 @@ export class AcpServer {
     }
   }
 
-  private warnIgnoredAdditionalDirs(method: string, dirs: readonly string[] | undefined): void {
-    if (dirs === undefined || dirs.length === 0) return;
-    log.warn(`acp: ${method} ignores additionalDirectories (engine merges dirs only on create)`, {
-      dirs,
-    });
-  }
 }
 
 const SET_SESSION_MODEL_METHOD = 'session/set_model';
@@ -587,6 +609,19 @@ export function createAcpAgentApp(getServer: () => AcpServer | Promise<AcpServer
     );
 }
 
+async function assertWorkingDirectory(cwd: string): Promise<void> {
+  if (!isAbsolute(cwd)) {
+    throw RequestError.invalidParams({ cwd }, `cwd must be an absolute path: ${cwd}`);
+  }
+  const directory = await stat(cwd).catch((error: unknown) => {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return undefined;
+    throw error;
+  });
+  if (directory?.isDirectory() === true) return;
+  throw RequestError.invalidParams({ cwd }, `cwd is not an existing directory: ${cwd}`);
+}
+
 async function realpathOrUndefined(path: string): Promise<string | undefined> {
   try {
     return await realpath(path);
@@ -601,6 +636,22 @@ export function filterSessionSummariesByCwd(
 ): readonly SessionSummary[] {
   if (cwd === undefined) return items;
   return items.filter((s) => s.cwd === undefined || sameDir(s.cwd, cwd));
+}
+
+async function assertAdditionalDirectories(
+  dirs: readonly string[] | undefined,
+  saved: readonly string[] = [],
+): Promise<void> {
+  for (const dir of dirs ?? []) {
+    if (!isAbsolute(dir)) {
+      throw RequestError.invalidParams({ additionalDirectory: dir }, `additionalDirectories must be absolute paths: ${dir}`);
+    }
+    if (saved.some((savedDir) => sameDir(savedDir, dir))) continue;
+    const isDirectory = await stat(dir).then((entry) => entry.isDirectory(), () => false);
+    if (!isDirectory) {
+      throw RequestError.invalidParams({ additionalDirectory: dir }, `additionalDirectories must name existing directories: ${dir}`);
+    }
+  }
 }
 
 function sessionSummaryToSessionInfo(summary: SessionSummary): SessionInfo {
@@ -618,5 +669,6 @@ function sessionSummaryToSessionInfo(summary: SessionSummary): SessionInfo {
     cwd: summary.cwd ?? '',
     title,
     updatedAt,
+    ...(summary.additionalDirs === undefined ? {} : { additionalDirectories: [...summary.additionalDirs] }),
   };
 }

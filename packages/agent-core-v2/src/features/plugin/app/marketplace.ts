@@ -3,11 +3,8 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import {
-  KIMI_REGION_PROFILES,
-  OAuthUnauthorizedError,
-  RetryableRefreshError,
-} from '@moonshot-ai/kimi-code-account';
+import { OAuthUnauthorizedError, RetryableRefreshError } from '@moonshot-ai/kimi-code-account';
+import { KIMI_REGION_PROFILES } from '#/features/serviceRegion/profile';
 import { gt, valid } from 'semver';
 
 import { isRemoteOrGitPluginSource } from './source';
@@ -531,7 +528,7 @@ function parseLocale(value: unknown, id: string): PluginMarketplaceLocale | unde
       throw new TypeError(`Plugin marketplace entry ${id} locale "${key}" must be an object.`);
     }
     locale[key] = {
-      displayName: stringField(block, 'displayName'),
+      displayName: stringField(block, 'displayName') ?? stringField(block, 'name'),
       cliDescription: stringField(block, 'cliDescription'),
       longDescription: stringField(block, 'longDescription'),
       shortDescription: stringField(block, 'shortDescription'),

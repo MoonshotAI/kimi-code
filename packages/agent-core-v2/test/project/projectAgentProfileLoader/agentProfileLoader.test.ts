@@ -135,7 +135,6 @@ function workspaceDirsStub(workDir: string, onDidChange: IProjectDirs['onDidChan
     ready: Promise.resolve(),
     primary: workDir,
     additionalDirs: [],
-    sharedAdditionalDirs: [],
     primaryByWorkspace: {},
     onDidChange,
   } as unknown as IProjectDirs;

@@ -109,6 +109,15 @@ Web 驱动保留登录所需的真实值，仅在输出诊断时移除。错误�
 
 `ci.yml` 的 Vitest 分片只在失败或重跑时上传 `ci-evidence-运行号-尝试号-分片号`，保留 14 天。普通成功作业只在日志中输出采样数与判定数。选测后没有运行的分片不产生证据。原测试退出码、选测、超时和重跑方式不变。不得用本报告自动忽略失败。
 
+查某个 PR 的测试失败，先跑下面的命令，不要用 `gh run view --log-failed` 翻原始日志。它直接读 check-run 注解，按分片列出失败用例和断言首行，并对照最近几次失败的 main 运行标出哪些失败在 main 上也存在。全部通过返回 0，有失败返回 1。
+
+```sh
+node scripts/test-infra/pr-failures.mjs 6994
+node scripts/test-infra/pr-failures.mjs https://github.com/MoonshotAI/kimi-code/pull/6994 --main-runs 5
+```
+
+Vitest 分片以 `--no-color --silent=passed-only` 运行：日志不带颜色转义码，通过用例的控制台输出不写入日志，失败用例的控制台输出完整保留。需要看某次运行的完整分类和复跑对照时，再按下面的方式下载证据。
+
 在干净的本地目录下载要比较的 CI 运行的所有尝试。以下命令只读 GitHub，省略证据目录可以分析只有注解的历史运行。
 
 ```sh
