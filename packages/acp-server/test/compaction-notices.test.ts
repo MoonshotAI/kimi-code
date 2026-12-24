@@ -125,6 +125,23 @@ test('cancels both the turn and the compaction waiting for it', { timeout: 30_00
   expect(await compacted).toEqual({ stopReason: 'cancelled' });
 });
 
+test('cancels an automatic compaction that a requested one is waiting for', { timeout: 30_000 }, async ({ session, model }) => {
+  model.lane('compaction').script(held('automatic', say('Summary: the parser was read.')), say('Summary: the parser was read.'));
+  model.script(withUsage({ input: 30_000, output: 10 }, held('reply', say('The parser reads tokens.'))), say('It returns a tree.'));
+  const answer = session.prompt('Explain the parser.');
+  await model.hold('reply').reached();
+  const compacted = session.prompt('/compact');
+  await vi.waitFor(() => { expect(session.shownTexts()).toContainEqual(expect.stringContaining('Context compaction scheduled')); });
+  model.hold('reply').release();
+  expect(await answer).toEqual({ stopReason: 'end_turn' });
+  await model.hold('automatic').reached();
+
+  session.cancel();
+
+  expect(await compacted).toEqual({ stopReason: 'cancelled' });
+  expect(await session.prompt('What does it return?')).toEqual({ stopReason: 'end_turn' });
+});
+
 test('reports a compaction the user stopped as cancelled, not failed', { timeout: 30_000 }, async ({ session, model }) => {
   model.lane('compaction').script(held('summary', say('Summary: the parser was read.')));
   model.script(withUsage({ input: 30_000, output: 10 }, read('parser.ts')));

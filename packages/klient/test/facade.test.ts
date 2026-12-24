@@ -651,6 +651,18 @@ describe('agent mcp / compaction routing', () => {
     });
   });
 
+  it('cancelCompaction cancels only the agent compaction', async () => {
+    const channel = new FakeChannel();
+    const klient = createKlientFromChannel(channel);
+    channel.results.set('agentFullCompactionService.cancel', true);
+
+    await klient.session('s1').agent('main').cancelCompaction();
+
+    expect(channel.calls).toEqual([
+      { scope: { sessionId: 's1', agentId: 'main' }, service: 'agentFullCompactionService', method: 'cancel', args: [] },
+    ]);
+  });
+
   it('compactionSettled waits for the agent compaction service', async () => {
     const channel = new FakeChannel();
     const klient = createKlientFromChannel(channel);

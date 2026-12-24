@@ -1176,6 +1176,14 @@ export class AcpSession {
       compaction.cancelRequested = true;
       this.cancelCompaction(compaction);
     }
+    if (this.compactionPrompts.size > 0 && this.agentStartedTurnIds.size === 0) {
+      void this.agent.cancelCompaction().catch((error: unknown) => {
+        log.warn('acp: cancel of the running compaction failed', {
+          sessionId: this.sessionId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
+    }
     const driver = this.driver;
     if (driver === undefined || driver.settled) return;
     driver.cancelRequested = true;

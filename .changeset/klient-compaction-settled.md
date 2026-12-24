@@ -2,4 +2,4 @@
 "@moonshot-ai/klient": patch
 ---
 
-Add an agent call that resolves once no compaction is running or scheduled.
+Add agent calls that cancel the current compaction and that wait until no compaction is running or scheduled.
