@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 import { slashPathOf } from '@moonshot-ai/testkit/fixtures';
 import { normalize } from 'pathe';
@@ -38,6 +38,7 @@ import {
   ISessionIndex,
   ISessionIndexMirror,
   ISessionLockService,
+  ISessionAdditionalDirs,
   ISessionRunGate,
   ISessionManager,
   ITelemetryService,
@@ -331,6 +332,7 @@ function makeFakeHarness(toolUpdates = false) {
         cwd: process.cwd(),
       }),
     ],
+    [ISessionAdditionalDirs, { missingWarning: undefined }],
     [
       ISessionRunGate,
       {
@@ -992,6 +994,32 @@ describe('runV2Print', () => {
     expect(index.listRecent).not.toHaveBeenCalled();
     expect(sessions.resume.mock.calls.map(([id]) => id)).toEqual(['ses_here']);
     expect(sessions.create).not.toHaveBeenCalled();
+  });
+
+  it('adds --add-dir to a resumed session and warns about a saved directory that is gone', async () => {
+    const stdout = writer();
+    const stderr = writer();
+    const { app, appServices, sessionServices } = makeFakeHarness();
+    sessionServices.set(ISessionAdditionalDirs, { missingWarning: 'Skipped /tmp/gone.' });
+    const index = appServices.get(ISessionIndex) as { get: ReturnType<typeof vi.fn> };
+    index.get.mockResolvedValue({
+      id: 'ses_here',
+      projectId: 'wd_v2',
+      cwd: process.cwd(),
+      environmentCwd: process.cwd(),
+      createdAt: 1,
+      updatedAt: 1,
+      archived: false,
+    });
+    const sessions = appServices.get(ISessionManager) as { resume: ReturnType<typeof vi.fn> };
+    mocks.bootstrap.mockReturnValue({ app });
+    mocks.ensureMainAgent.mockResolvedValue({ agentId: 'main', generation: 1 });
+
+    await runV2Print(opts({ session: 'ses_here', addDirs: ['../extra'] }) as never, '1.2.3-test', { stdout, stderr });
+
+    expect(sessions.resume).toHaveBeenCalledWith('ses_here', expect.objectContaining({ additionalDirs: [resolve(process.cwd(), '../extra')] }));
+    expect(stderr.text()).toContain('Warning: Skipped /tmp/gone.\n');
+    expect(stdout.text()).not.toContain('Skipped');
   });
 
   it('skips newer sessions hidden from the CLI host when continuing in print mode', async () => {

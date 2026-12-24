@@ -64,6 +64,7 @@ export const IPC = {
   selectionContextMenu: 'kimi:selection-context-menu',
   rendererLog: 'kimi:renderer-log',
   startupMilestone: 'kimi:startup-milestone',
+  serverReachable: 'kimi:server-reachable',
   jumpList: 'kimi:jump-list',
   launchAction: 'kimi:launch-action',
   deepLinkAuth: 'kimi:deep-link-auth',

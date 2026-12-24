@@ -154,12 +154,19 @@ export function recoverCwd(meta: Record<string, unknown>): string | undefined {
   return undefined;
 }
 
+export function parseAdditionalDirs(value: unknown): readonly string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const dirs = value.filter((dir): dir is string => typeof dir === 'string' && dir.length > 0);
+  return dirs.length === 0 ? undefined : dirs;
+}
+
 export function buildSessionSummary(fields: {
   id: string;
   projectId: string;
   cwd?: string;
   environmentId?: string;
   environmentCwd?: string;
+  additionalDirs?: readonly string[];
   title?: string;
   lastPrompt?: string;
   createdAt: number;
@@ -177,6 +184,7 @@ export function buildSessionSummary(fields: {
     cwd: fields.cwd,
     environmentId: fields.environmentId,
     environmentCwd: fields.environmentCwd,
+    additionalDirs: fields.additionalDirs,
     title: fields.title,
     lastPrompt: fields.lastPrompt,
     createdAt: fields.createdAt,
@@ -209,6 +217,7 @@ export function summaryEquals(a: SessionSummary, b: SessionSummary): boolean {
     a.cwd === b.cwd &&
     a.environmentId === b.environmentId &&
     a.environmentCwd === b.environmentCwd &&
+    JSON.stringify(a.additionalDirs) === JSON.stringify(b.additionalDirs) &&
     a.title === b.title &&
     a.lastPrompt === b.lastPrompt &&
     a.createdAt === b.createdAt &&
@@ -281,6 +290,7 @@ export async function readSessionSummary(
     cwd: sessionWorkDir(placement, primaryDir),
     environmentId,
     environmentCwd: placement.environmentCwd,
+    additionalDirs: parseAdditionalDirs(meta['additionalDirs']),
     title: typeof meta['title'] === 'string' ? meta['title'] : undefined,
     lastPrompt: typeof meta['lastPrompt'] === 'string' ? meta['lastPrompt'] : undefined,
     createdAt: parseTime(meta['createdAt']),

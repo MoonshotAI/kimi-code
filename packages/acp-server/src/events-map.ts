@@ -167,9 +167,9 @@ export function inferToolKind(name: string): ToolKind {
   }
 }
 
-export function stringifyArgs(args: unknown): string {
+export function stringifyArgs(args: unknown, indent?: number): string {
   try {
-    return JSON.stringify(args) ?? String(args);
+    return JSON.stringify(args, undefined, indent) ?? String(args);
   } catch {
     return String(args);
   }
@@ -211,6 +211,41 @@ export function toolCallLocations(
   );
   if (path === undefined) return undefined;
   return [{ path }];
+}
+
+export function replayedToolTitle(name: string, args: unknown, cwd?: string): string | undefined {
+  if (typeof args !== 'object' || args === null) return undefined;
+  const text = (key: string): string | undefined => {
+    const value = (args as Record<string, unknown>)[key];
+    return typeof value === 'string' && value.length > 0 ? value : undefined;
+  };
+  const titled = (prefix: string, value: string | undefined, max = Infinity): string | undefined =>
+    value === undefined ? undefined : `${prefix}${value.length > max ? `${value.slice(0, max)}…` : value}`;
+  const background = (args as Record<string, unknown>)['run_in_background'] === true;
+  switch (name) {
+    case 'Bash':
+      return titled(background ? 'Starting background: ' : 'Running: ', text('command'), 50);
+    case 'Read':
+      return titled('Reading ', text('path'));
+    case 'Write':
+      return titled('Writing ', text('path'));
+    case 'Edit':
+      return titled('Editing ', text('path'));
+    case 'Glob':
+      return titled('Searching ', text('pattern'));
+    case 'Grep':
+      return titled('Searching for ', text('pattern') && `'${text('pattern')}' in ${text('path') ?? cwd ?? '.'}`);
+    case 'Agent':
+      return titled(`Launching ${background ? 'background ' : ''}${text('resume') === undefined ? (text('subagent_type') ?? 'coder') : 'subagent'} agent: `, text('description'));
+    case 'FetchURL':
+      return titled('Fetching: ', text('url'), 50);
+    case 'WebSearch':
+      return titled('Searching: ', text('query'), 40);
+    case 'Skill':
+      return titled('Invoke skill ', text('skill'));
+    default:
+      return undefined;
+  }
 }
 
 export function toolCallStartToSessionUpdate(

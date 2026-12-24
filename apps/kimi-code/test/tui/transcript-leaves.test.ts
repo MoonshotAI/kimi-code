@@ -73,6 +73,7 @@ const ANSI_LEAVES_LEFT_TO_MIGRATE: Readonly<Record<string, readonly string[]>> =
   ],
   'shell command': ['StickyUserMessageComponent'],
   'long history': ['StickyUserMessageComponent'],
+  'message jumps': ['StickyUserMessageComponent'],
 };
 
 function documentRoot(screen: Screen): Element {
@@ -186,15 +187,34 @@ describe('ANSI leaves in the TuiDomScreen transcript view', () => {
   );
 });
 
+type Seen = Record<string, { onScreen: boolean; inTree: boolean }>;
+
+async function whereShown(name: string, checkpoint: string, texts: readonly string[]): Promise<Seen | undefined> {
+  let seen: Seen | undefined;
+  await playScenario(scenario(name), {
+    host: 'dom',
+    columns: 80,
+    onCheckpoint: (label, screen) => {
+      if (label !== checkpoint) return;
+      const rows = screen.rows();
+      const tree = treeText(screen);
+      seen = Object.fromEntries(
+        texts.map((text) => [
+          text,
+          { onScreen: rows.some((row) => row.includes(text)), inTree: tree.includes(text) },
+        ]),
+      );
+    },
+  });
+  return seen;
+}
+
+function drawnByTree(texts: readonly string[]): Seen {
+  return Object.fromEntries(texts.map((text) => [text, { onScreen: true, inTree: true }]));
+}
+
 describe('text the TuiDomScreen host draws over the element tree', () => {
   it.each([
-    [
-      'the copy flash',
-      'long history',
-      'selected',
-      'Copied!',
-      ['answer 3 line 1', '❯ question number 2'],
-    ],
     [
       'the Jump to bottom indicator',
       'long history',
@@ -202,30 +222,33 @@ describe('text the TuiDomScreen host draws over the element tree', () => {
       'Jump to bottom',
       ['answer 3 line 5', '❯ question number 2'],
     ],
-    ['the input latency overlay', 'input latency', 'typed', 'p50', ['moonshot-v1']],
   ])(
     'shows %s on screen but not in the element tree',
-    async (_what, name, checkpoint, overlay, drawnByTree) => {
-      let seen: Record<string, { onScreen: boolean; inTree: boolean }> | undefined;
-      await playScenario(scenario(name), {
-        host: 'dom',
-        columns: 80,
-        onCheckpoint: (label, screen) => {
-          if (label !== checkpoint) return;
-          const rows = screen.rows();
-          const tree = treeText(screen);
-          seen = Object.fromEntries(
-            [overlay, ...drawnByTree].map((text) => [
-              text,
-              { onScreen: rows.some((row) => row.includes(text)), inTree: tree.includes(text) },
-            ]),
-          );
-        },
-      });
-      expect(seen).toEqual({
+    async (_what, name, checkpoint, overlay, shownByTree) => {
+      expect(await whereShown(name, checkpoint, [overlay, ...shownByTree])).toEqual({
         [overlay]: { onScreen: true, inTree: false },
-        ...Object.fromEntries(drawnByTree.map((text) => [text, { onScreen: true, inTree: true }])),
+        ...drawnByTree(shownByTree),
       });
+    },
+    SCENARIO_TIMEOUT_MS,
+  );
+});
+
+describe('notices the app shows as elements on TuiDomScreen', () => {
+  it.each([
+    [
+      'the copy toast',
+      'long history',
+      'selected',
+      'Copied!',
+      ['answer 3 line 1', '❯ question number 2'],
+    ],
+    ['the input latency panel', 'input latency', 'typed', 'p50', ['moonshot-v1']],
+  ])(
+    'shows %s on screen and in the element tree',
+    async (_what, name, checkpoint, notice, shownByTree) => {
+      const texts = [notice, ...shownByTree];
+      expect(await whereShown(name, checkpoint, texts)).toEqual(drawnByTree(texts));
     },
     SCENARIO_TIMEOUT_MS,
   );

@@ -320,7 +320,7 @@ const {
 const { openWorkspaceDraft, openNewSessionDraft, openMostRecentWorkspaceByRoot } = useWorkspaceNavigation();
 const { addWorkspaceByPath, createWorkspace, saveWorkspace } = useWorkspaceActions();
 const { deleteWorkspace } = useWorkspaceLifecycle();
-watchStartupMilestones(initialized, bootStage);
+const startupMilestones = watchStartupMilestones(initialized, bootStage, useWorkspaceTrust().trustReadPending);
 
 const isMobile = useIsMobile();
 
@@ -3375,14 +3375,13 @@ function openPr(url: string): void {
     />
 
     <!-- Global connecting splash on first load (until the daemon round-trips) -->
-    <Transition name="gload-fade">
-      <GlobalLoading
-        v-if="!initialized"
-        :issue="connectIssue"
-        :stage="bootStage"
-        :retries="bootRetries"
-      />
-    </Transition>
+    <GlobalLoading
+      v-if="!initialized"
+      :issue="connectIssue"
+      :stage="bootStage"
+      :retries="bootRetries"
+      @vue:unmounted="startupMilestones.markSplashGone"
+    />
 
     <!-- Global modal-confirmation host (driven by useConfirmDialog) -->
     <BrowserOverlayConfirmHost :active="browserConfirmUsesNativeSurface" />
@@ -3510,9 +3509,6 @@ function openPr(url: string): void {
 </template>
 
 <style scoped>
-.gload-fade-leave-active { transition: opacity 0.28s ease; }
-.gload-fade-leave-to { opacity: 0; }
-
 .app-shell {
   position: fixed;
   top: var(--app-top, 0px);

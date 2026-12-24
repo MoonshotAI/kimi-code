@@ -1,6 +1,7 @@
 import {
   ErrorCodes,
   IAgentChangeNotifierService,
+  ISessionAdditionalDirs,
   IAgentLoopService,
   IAgentFullCompactionService,
   IAgentLifecycleService,
@@ -42,6 +43,7 @@ import {
   type ISessionScopeHandle,
   type Scope,
   type SessionSummary,
+  sessionWarnings,
 } from '@moonshot-ai/agent-core-v2';
 import type { ServerResponse } from 'node:http';
 import { sameDir } from '@moonshot-ai/agent-core-v2/_base/utils/workdir-slug';
@@ -617,17 +619,11 @@ export function registerSessionsRoutes(
       try {
         const agent = await ensureMainAgent(session);
         const loop = agent.accessor.get(IAgentLoopService);
-        const agentsMdWarning = loop.getAgentsMdWarning();
-        const warnings = [
-          ...(agentsMdWarning === undefined
-            ? []
-            : [{ code: 'agents-md-oversized', message: agentsMdWarning, severity: 'warning' as const }]),
-          ...loop.getManagedFallbackWarnings().map((message) => ({
-            code: 'managed-policy-fallback',
-            message,
-            severity: 'warning' as const,
-          })),
-        ];
+        const warnings = sessionWarnings({
+          agentsMd: loop.getAgentsMdWarning(),
+          missingDirs: session.accessor.get(ISessionAdditionalDirs).missingWarning,
+          managedFallbacks: loop.getManagedFallbackWarnings(),
+        });
         reply.send(okEnvelope({ warnings }, req.id));
       } catch (error) {
         sendMappedError(reply, req, error);

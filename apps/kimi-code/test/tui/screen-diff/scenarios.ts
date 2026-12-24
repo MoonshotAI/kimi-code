@@ -102,7 +102,12 @@ const BALANCED: TranscriptConfig = { toolCallDensity: 'balanced', thinking: 'gro
 const DETAILED: TranscriptConfig = { toolCallDensity: 'detailed', thinking: 'ungrouped' };
 const UNGROUPED: TranscriptConfig = { toolCallDensity: 'ungrouped', thinking: 'ungrouped' };
 
-const KEY = { enter: '\r', ctrlO: '\u000F' } as const;
+const KEY = {
+  enter: '\r',
+  ctrlO: '\u000F',
+  previousMessage: '\u001B[1;5A',
+  nextMessage: '\u001B[1;5B',
+} as const;
 
 function startupInput(host: Host, transcript: TranscriptConfig): KimiTUIStartupInput {
   return {
@@ -861,6 +866,37 @@ async function playLongHistory(screen: Screen): Promise<void> {
   await screen.checkpoint('narrower');
 }
 
+async function playMessageJumps(screen: Screen): Promise<void> {
+  for (let index = 1; index <= 4; index++) {
+    await screen.submit(`question number ${index} with enough words`);
+    await screen.emit(
+      ...turn(index),
+      think(index, `Thinking about question ${index}.`),
+      call(index, `seq-${index}`, 'Bash', { command: `seq ${index + 2}` }),
+      result(
+        index,
+        `seq-${index}`,
+        lines(index + 2, (line) => String(line + 1)),
+      ),
+      say(
+        index,
+        lines(6, (line) => `answer ${index} line ${line}`),
+      ),
+      ...endTurn(index),
+    );
+  }
+  await screen.type('draft');
+  for (const [key, name] of [
+    [KEY.previousMessage, 'previous'],
+    [KEY.nextMessage, 'next'],
+  ] as const) {
+    for (let press = 1; press <= 9; press++) {
+      await screen.press(key);
+      await screen.checkpoint(`${name} ${press}`);
+    }
+  }
+}
+
 export const SCENARIOS: readonly Scenario[] = [
   {
     name: 'startup',
@@ -1304,4 +1340,5 @@ export const SCENARIOS: readonly Scenario[] = [
     },
   },
   { name: 'long history', rows: 20, play: playLongHistory },
+  { name: 'message jumps', rows: 20, play: playMessageJumps },
 ];

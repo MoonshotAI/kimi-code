@@ -5,7 +5,7 @@ import { deleteKittyImage, isImageLine } from "./terminal-image.ts";
 import { CURSOR_MARKER, SEGMENT_RESET, type TUI, TuiBase, type TuiStopOptions } from "./tui.ts";
 import { asciiVisibleWidthWithinLimit, normalizeTerminalOutput, sliceByColumn, visibleWidth } from "./utils.ts";
 
-/** OSC 133 prompt markers at the start of a rendered line. Fullscreen uses them for prompt navigation. */
+/** OSC 133 prompt markers at the start of a rendered line. TuiAltScreen uses them for prompt navigation. */
 const OSC133_ZONE_PREFIX = /^(?:\x1b\]133;[ABC](?:\x07|\x1b\\))+/;
 
 const KITTY_SEQUENCE_PREFIX = "\x1b_G";

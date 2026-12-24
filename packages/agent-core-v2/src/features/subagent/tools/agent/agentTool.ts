@@ -171,7 +171,7 @@ export class SubagentTool implements ISubagentTool {
           background: args.run_in_background,
         },
         approvalRule: this.name,
-        matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, profileNameForDisplay),
+        matchesRule: (ruleArgs, decision) => matchesGlobRuleSubject(ruleArgs, profileNameForDisplay, decision),
       },
     };
   }

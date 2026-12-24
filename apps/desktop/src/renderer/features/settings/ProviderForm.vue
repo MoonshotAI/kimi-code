@@ -256,7 +256,7 @@ watch(
 
 onMounted(() => {
   fill();
-  if (props.mode === 'preset' && catalogState.value === 'idle') void loadCatalog();
+  void loadCatalog();
   if (!managed.value) void loadAllCatalogProviders();
   void loadApiKey();
 });

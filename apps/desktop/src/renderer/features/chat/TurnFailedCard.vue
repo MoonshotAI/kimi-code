@@ -67,7 +67,7 @@ const displayMessage = computed(() => {
   border-radius: var(--radius-lg);
   background: var(--color-danger-soft);
   box-shadow: var(--shadow-xs);
-  animation: kimi-card-in var(--duration-slow) var(--ease-out);
+  animation: kimi-card-in var(--duration-slow) var(--ease-out) backwards;
 }
 .turn-failed :deep(.ui-button) {
   user-select: none;

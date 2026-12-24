@@ -37,6 +37,7 @@ import type { ToolInputDisplay } from '@moonshot-ai/agent-core-v2/tool/toolInput
 
 import type { AcpClient } from './acp-client';
 import type { AcpTerminalCreatedEvent, IAcpConnection } from './acp-fs';
+import { switchFromRemovedModel, type ModelSwitch } from './available-model';
 import {
   ACP_BUILTIN_SLASH_COMMAND_NAMES,
   ACP_BUILTIN_SLASH_COMMANDS,
@@ -102,6 +103,28 @@ function isAgentStartedOrigin(origin: unknown): boolean {
   return typeof origin.kind === 'string' && AGENT_STARTED_ORIGIN_KINDS.has(origin.kind);
 }
 
+function parseArgs(args: string | undefined): unknown {
+  if (args === undefined) return undefined;
+  try {
+    return JSON.parse(args);
+  } catch {
+    return undefined;
+  }
+}
+
+export function rethrowSessionOccupied(error: unknown): never {
+  const code = (error as { readonly code?: unknown } | null | undefined)?.code;
+  const details = error instanceof RPCError ? (error.details as { readonly code?: unknown } | undefined) : undefined;
+  if (code !== SESSION_OCCUPIED_CODE && details?.code !== SESSION_OCCUPIED_CODE) throw error;
+  throw RequestError.invalidRequest({ code: SESSION_OCCUPIED_CODE }, error instanceof Error ? error.message : undefined);
+}
+
+const HANDOFF_REASONS = new Set(['notify', 'prompt_only']);
+
+function continuesInNextTurn({ outcome, continuation }: Extract<LoopEmitted, { type: 'turn.ended' }>): boolean {
+  return continuation === 'turn' && outcome.type === 'done' && outcome.cause?.by === 'loop' && HANDOFF_REASONS.has(outcome.cause.reason);
+}
+
 export function mapPromptLaunchError(error: unknown, sessionId: string): RequestError {
   const code = (error as { readonly code?: unknown } | null | undefined)?.code;
   const message = error instanceof Error ? error.message : String(error);
@@ -165,6 +188,8 @@ interface TurnDriver {
   cancelRequested?: boolean;
   awaitingSteer?: boolean;
   deferredEnd?: TurnEndAnswer;
+  handedOffTurnId?: number;
+  awaitingHandoff?: boolean;
   readonly steeredPromptIds: Set<string>;
   readonly pendingSteeredTurnIds: Set<number>;
   early: EarlyDispatch[];
@@ -183,6 +208,8 @@ export class AcpSession {
   private currentModelId: string = '';
   private knownToClient = false;
   private modelCatalogStale = false;
+  private unreportedModelSwitch: ModelSwitch | undefined;
+  private modelChange: Promise<unknown> = Promise.resolve();
   private currentThinkingLevel: string = 'off';
   private currentModeId: AcpModeId = DEFAULT_MODE_ID;
   private readMode: (() => AcpModeId | undefined) | undefined;
@@ -228,7 +255,7 @@ export class AcpSession {
     this.agent = this.session.agent('main');
     this.interactionBridge = new AcpInteractionBridge(conn, this.session, sessionId, elicitationForm, (dispatch) => {
       this.dispatchUnscoped(dispatch);
-    });
+    }, (turnId, toolCallId) => parseArgs(this.toolCallStreamArgs.get(acpToolCallId(turnId, toolCallId))?.args));
   }
 
   async init(readMode?: () => AcpModeId | undefined): Promise<void> {
@@ -243,6 +270,7 @@ export class AcpSession {
         if (mode !== undefined && mode !== this.currentModeId) void this.publishMode(mode);
       }),
       events.on('turn.started', ({ turnId, origin, promptId }) => {
+        if (this.continueHandedOffTurn(turnId)) return;
         const driver = this.driver;
         if (
           promptId !== undefined &&
@@ -300,19 +328,7 @@ export class AcpSession {
       }),
       events.on('warning', (event) => {
         if (event.code !== 'auto_review_unavailable') return;
-        if (this.notices) {
-          this.emit({
-            sessionId: this.sessionId,
-            update: {
-              sessionUpdate: 'notice',
-              severity: 'warning',
-              title: 'Tool approval review unavailable',
-              description: event.message,
-            },
-          });
-          return;
-        }
-        this.emitLocalChunk(`\n\nWarning: ${event.message}\n\n`);
+        this.emitWarning('Tool approval review unavailable', event.message);
       }),
     );
     const bus = this.resolveMainAgentBus(this.sessionId);
@@ -349,6 +365,7 @@ export class AcpSession {
         });
       }),
       onCoreLoopEvent(bus, 'turn.started', (event) => {
+        if (this.continueHandedOffTurn(event.turnId)) return;
         if (event.trigger === 'notify' && event.message?.content.length === 0) {
           this.agentStartedTurnIds.add(event.turnId);
         }
@@ -367,6 +384,7 @@ export class AcpSession {
       }),
       onCoreLoopEvent(bus, 'turn.ended', (event, envelope) => {
         if (envelope.committed === undefined && event.outcome.type !== 'done') this.closeUnfinishedCalls(event.turnId);
+        if (continuesInNextTurn(event) && this.driver !== undefined) this.driver.handedOffTurnId = event.turnId;
         this.handleCoreTurnEnded(event, envelope.committed);
       }),
       onCoreLoopEvent(bus, 'prompt.canceled', (event) => {
@@ -393,6 +411,12 @@ export class AcpSession {
       this.klient.events.on('kosong.changed', () => {
         void this.modelCatalogChanged();
       }),
+      this.klient.events.on('kosong.models.changed', () => {
+        void this.modelsConfigured();
+      }),
+      this.klient.events.on('config.sectionChanged', ({ domain }) => {
+        if (domain === 'defaultModel') void this.modelsConfigured();
+      }),
     );
     const unsubscribeTerminal = this.acpConnection.onTerminalCreated((event) => {
       this.dispatchUnscoped(() => {
@@ -400,6 +424,7 @@ export class AcpSession {
       });
     });
     this.subscriptions.push({ dispose: unsubscribeTerminal });
+    await this.leaveRemovedModel();
     await this.readModelSelection();
     await this.refreshSkills();
   }
@@ -415,8 +440,12 @@ export class AcpSession {
     }
   }
 
+  adoptAgentStartedTurns(previous: AcpSession): void {
+    for (const turnId of previous.agentStartedTurnIds) this.agentStartedTurnIds.add(turnId);
+  }
+
   dispose(): void {
-    this.cancel();
+    this.cancelPrompt();
     const driver = this.driver;
     if (driver !== undefined) {
       this.settleDriver(driver, () => {
@@ -515,14 +544,69 @@ export class AcpSession {
   async announced(): Promise<void> {
     this.knownToClient = true;
     await this.emitAvailableCommandsUpdate();
+    this.reportModelSwitch();
     if (this.modelCatalogStale) await this.modelCatalogChanged();
   }
 
   private async modelCatalogChanged(): Promise<void> {
     this.modelCatalogStale = !this.knownToClient;
     if (this.modelCatalogStale) return;
+    await this.leaveRemovedModel();
     await this.readModelSelection();
     await this.emitConfigOptionUpdate();
+    this.reportModelSwitch();
+  }
+
+  private async leaveRemovedModel(): Promise<void> {
+    try {
+      const switched = await this.changeModel(() => switchFromRemovedModel(this.klient, this.agent));
+      if (switched !== undefined) this.unreportedModelSwitch = switched;
+    } catch (error) {
+      log.warn('acp: could not switch from a removed model', {
+        sessionId: this.sessionId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  private changeModel<T>(change: () => Promise<T>): Promise<T> {
+    const run = this.modelChange.then(change);
+    this.modelChange = run.catch(() => {});
+    return run;
+  }
+
+  private async modelsConfigured(): Promise<void> {
+    if (!this.knownToClient) {
+      this.modelCatalogStale = true;
+      return;
+    }
+    await this.leaveRemovedModel();
+    if (this.unreportedModelSwitch === undefined) return;
+    await this.readModelSelection();
+    await this.emitConfigOptionUpdate();
+    this.reportModelSwitch();
+  }
+
+  private reportModelSwitch(): void {
+    const switched = this.unreportedModelSwitch;
+    if (switched === undefined) return;
+    if (!this.notices && this.driver !== undefined && !this.driver.settled) return;
+    this.unreportedModelSwitch = undefined;
+    this.emitWarning(
+      'Model switched',
+      `Model "${switched.from}" is no longer available. This session now uses "${switched.to}".`,
+    );
+  }
+
+  private emitWarning(title: string, description: string): void {
+    if (this.notices) {
+      this.emit({
+        sessionId: this.sessionId,
+        update: { sessionUpdate: 'notice', severity: 'warning', title, description },
+      });
+      return;
+    }
+    this.emitLocalChunk(`\n\nWarning: ${description}\n\n`);
   }
 
   async emitAvailableCommandsUpdate({ onlyIfChanged = false } = {}): Promise<void> {
@@ -834,7 +918,15 @@ export class AcpSession {
     driver.pendingSteeredTurnIds.add(turnId);
   }
 
+  private continueHandedOffTurn(turnId: number): boolean {
+    const driver = this.driver;
+    if (driver === undefined || driver.settled) return false;
+    if (driver.awaitingHandoff === true) this.assignDriverTurn(driver, turnId);
+    return driver.turnId === turnId;
+  }
+
   private assignDriverTurn(driver: TurnDriver, turnId: number): void {
+    driver.awaitingHandoff = false;
     driver.pendingSteeredTurnIds.delete(turnId);
     this.agentStartedTurnIds.delete(turnId);
     driver.awaitingSteer = false;
@@ -915,6 +1007,7 @@ export class AcpSession {
     for (const early of driver.early.splice(0)) {
       if (early.kind !== 'turnEvent') early.dispatch();
     }
+    this.reportModelSwitch();
     action();
   }
 
@@ -1160,6 +1253,12 @@ export class AcpSession {
       }
       return;
     }
+    if (event.reason === 'completed' && driver.cancelRequested !== true && driver.handedOffTurnId === event.turnId) {
+      driver.turnId = undefined;
+      driver.awaitingHandoff = true;
+      void this.emitUsageUpdate();
+      return;
+    }
     this.finishDriverTurn(driver, answer, error);
   }
 
@@ -1192,7 +1291,7 @@ export class AcpSession {
     void this.emitUsageUpdate();
   }
 
-  private async emitUsageUpdate(): Promise<void> {
+  async emitUsageUpdate(): Promise<void> {
     try {
       const size = (await this.klient.global.kosong.listModels()).find(
         (item) => item.model === this.currentModelId,
@@ -1236,6 +1335,13 @@ export class AcpSession {
   }
 
   cancel(): void {
+    if (this.driver === undefined || this.driver.settled) {
+      for (const turnId of this.agentStartedTurnIds) this.cancelTurn(turnId);
+    }
+    this.cancelPrompt();
+  }
+
+  private cancelPrompt(): void {
     for (const pending of this.pendingPromptAborts) {
       pending.aborted = true;
     }
@@ -1269,14 +1375,16 @@ export class AcpSession {
       });
       return;
     }
-    for (const turnId of turnIds) {
-      void this.agent.cancel({ turnId }).catch((error) => {
-        log.warn('acp: cancel failed', {
-          sessionId: this.sessionId,
-          error: error instanceof Error ? error.message : String(error),
-        });
+    for (const turnId of turnIds) this.cancelTurn(turnId);
+  }
+
+  private cancelTurn(turnId: number): void {
+    void this.agent.cancel({ turnId }).catch((error) => {
+      log.warn('acp: cancel failed', {
+        sessionId: this.sessionId,
+        error: error instanceof Error ? error.message : String(error),
       });
-    }
+    });
   }
 
   private async readModelSelection(): Promise<void> {
@@ -1309,7 +1417,8 @@ export class AcpSession {
     const suffix = ',thinking';
     const hasSuffix = id.endsWith(suffix);
     const baseId = hasSuffix ? id.slice(0, -suffix.length) : id;
-    await this.agent.setModel(baseId);
+    await this.changeModel(() => this.agent.setModel(baseId));
+    this.unreportedModelSwitch = undefined;
     this.currentModelId = baseId;
     this.currentThinkingLevel = await this.agent.getThinking();
     if (hasSuffix) {
@@ -1359,7 +1468,7 @@ export class AcpSession {
     this.modeChangesInFlight += 1;
     try {
       if (plan) {
-        await this.agent.enterPlan();
+        if (this.readMode?.() !== 'plan') await this.agent.enterPlan();
       } else {
         await this.agent.cancelPlan();
       }

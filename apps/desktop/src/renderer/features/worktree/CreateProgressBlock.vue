@@ -110,7 +110,7 @@ function toggle(): void {
 }
 
 .wcb.is-entering {
-  animation: kimi-card-in var(--duration-base) var(--ease-out);
+  animation: kimi-card-in var(--duration-base) var(--ease-out) backwards;
 }
 .wcb-head {
   color: var(--color-text);

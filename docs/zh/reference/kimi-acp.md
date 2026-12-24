@@ -18,7 +18,9 @@ kimi --agent-file ~/agents/reviewer.md --skills-dir ~/team-skills acp
 
 客户端关闭 stdin 时命令退出。收到 `SIGINT`、`SIGTERM` 或 `SIGHUP` 时，命令会关闭会话以及它拉起的 MCP 服务和命令，然后以 `128` 加信号编号的退出码退出（例如 `SIGTERM` 为 `143`），最多等 8 秒。再收到一次信号会立即退出，这些进程同样会被结束。
 
-Kimi 自己发起回合时（汇报已完成的后台任务、`Stop` hook 拦截后续跑、执行定时任务），`kimi acp` 会通过 `session/update` 把回复和工具调用发送给 IDE，即使上一次 `session/prompt` 已经结束。这时提交新消息会收到 `turn.agent_busy`，可以等这个回合结束后重发。
+agent 停止处理后 `session/prompt` 才会结束：后台任务在 agent 仍在工作时完成，剩余工作仍属于同一个 `session/prompt`。
+
+Kimi 自己发起回合时（汇报已完成的后台任务、`Stop` hook 拦截后续跑、执行定时任务），`kimi acp` 会通过 `session/update` 把回复和工具调用发送给 IDE，即使上一次 `session/prompt` 已经结束。这时提交新消息会收到 `turn.agent_busy`，可以等这个回合结束后重发，也可以用 `session/cancel` 停止这个回合。
 
 当 Agent 完成目标或遇到阻碍时，编辑器会通过 `session/update` 收到完成总结或受阻原因。客户端收到 `end_turn` 后应继续监听该会话的更新，无需开启额外能力。
 
@@ -41,7 +43,7 @@ Kimi 自己发起回合时（汇报已完成的后台任务、`Stop` hook 拦截
 | `sessionCapabilities.close` | `{}` | 支持 `session/close` 拆除存活中的会话 |
 | `sessionCapabilities.delete` | `{}` | 支持 `session/delete` 永久删除会话 |
 | `sessionCapabilities.fork` | `{}` | 支持 `session/fork` 从已有会话分叉 |
-| `sessionCapabilities.additionalDirectories` | `{}` | 额外工作目录，在 `session/new` 以及冷恢复（`session/load` / `session/resume`）时生效 |
+| `sessionCapabilities.additionalDirectories` | `{}` | 单个会话的额外工作目录。`session/new`、`session/load`、`session/resume` 和 `session/fork` 只打开请求中列出的目录；不传或传空列表则不打开任何额外目录。路径必须是已存在的绝对路径（`session/load` 和 `session/resume` 会跳过已随会话保存、但之后被删除的目录），否则返回 `invalidParams (-32602)` |
 | `mcpCapabilities.http` | `true` | 转发 IDE 配置的 HTTP MCP 服务 |
 | `mcpCapabilities.sse` | `true` | 转发 IDE 配置的旧式 SSE MCP 服务 |
 | `auth.logout` | `{}` | 支持 ACP `logout`，丢弃托管供应商的 token |
@@ -65,10 +67,10 @@ Kimi 自己发起回合时（汇报已完成的后台任务、`Stop` hook 拦截
 | 方法 | 状态 | 说明 |
 | --- | --- | --- |
 | `session/new` | 是 | 接受 `cwd` / `mcpServers` / `additionalDirectories`，返回 `sessionId` + `configOptions[]` + `modes`。`cwd` 不是绝对路径或目录不存在时，返回 `invalidParams (-32602)` |
-| `session/load` | 是 | 恢复磁盘会话，合并 `additionalDirectories`，在响应返回前把历史以 `session/update` 同步回放，包括用户消息里的图片、编辑的 diff，以及以 `plan` 发送的当前待办清单。`cwd` 必须是该会话的目录，与 `session/list` 返回的一致；传入其他目录会返回 `invalidParams (-32602)` |
-| `session/resume` | 是 | `session/load` 的轻量兄弟方法，合并 `additionalDirectories`，跳过历史回放。`cwd` 的检查方式相同 |
-| `session/list` | 是 | 枚举磁盘会话，可按 `cwd` 过滤 |
-| `session/fork` | 是 | 从源会话分叉；请求上的 `cwd` / `additionalDirectories` / `mcpServers` 会被忽略并写 warn |
+| `session/load` | 是 | 恢复磁盘会话，使用请求中的 `additionalDirectories`，在响应返回前把历史以 `session/update` 同步回放，包括用户消息里的图片、编辑的 diff，以及以 `plan` 发送的当前待办清单。`cwd` 必须是该会话的目录，与 `session/list` 返回的一致；传入其他目录会返回 `invalidParams (-32602)` |
+| `session/resume` | 是 | `session/load` 的轻量兄弟方法，以同样方式使用 `additionalDirectories`，跳过历史回放。`cwd` 的检查方式相同 |
+| `session/list` | 是 | 枚举磁盘会话，可按 `cwd` 过滤；保存过额外目录的会话会在 `additionalDirectories` 中返回这些目录 |
+| `session/fork` | 是 | 从源会话分叉；打开请求中的 `additionalDirectories`，不继承源会话的额外目录。请求上的 `cwd` / `mcpServers` 会被忽略 |
 | `session/close` | 是 | 尽力拆除：中断进行中的 turn、释放会话级资源并关闭存活会话；未知 id 不算错误 |
 | `session/delete` | 是 | 永久删除会话及其持久化数据。后续的 `session/list` 调用会从列表中排除该会话。未知 ID 返回 `invalidParams (-32602)`。 |
 | `session/prompt` | 是 | 接受 `text` / `image` / `resource` / `resource_link` 内容块，流式输出 `agent_message_chunk`。回合开始之后失败时返回 JSON-RPC 错误：认证失败返回 `authRequired (-32000)`，其他失败返回 `-32603`，`message` 是错误信息，错误码放在 `data.code`。回复被供应商的内容过滤拦下时，以停止原因 `refusal` 结束；回复因模型的输出上限被截断时，以 `max_tokens` 结束；发出 `session/cancel` 之后失败的回合，仍以 `cancelled` 结束。`/compact` 在压缩完成、失败或被取消后才返回；压缩期间发送 `session/cancel` 会停止压缩 |
@@ -77,6 +79,8 @@ Kimi 自己发起回合时（汇报已完成的后台任务、`Stop` hook 拦截
 | `session/set_config_option` | 是 | 统一的 model / thinking / mode picker 分发。值无效时返回 `invalidParams (-32602)` |
 
 `kimi acp` 启动时会在后台刷新供应商的模型列表，不影响会话创建。刷新后列表有变化时，已打开的会话会收到 `config_option_update`。如需关闭启动刷新，在 `config.toml` 的 `[model_catalog]` 中设置 `refresh_on_start = false`，或设置环境变量 `KIMI_CODE_MODEL_CATALOG_REFRESH_ON_START=0`。
+
+会话使用的模型不再可用时，`kimi acp` 会把会话切换到同一供应商的其他模型；该供应商没有其他模型时，切换到默认模型，并提示你。两者都没有，或者你退出了 Kimi Code 登录时，需要你自己选择模型。没有可用的默认模型时，新会话使用第一个已配置凭据且可用的模型，不会修改 `config.toml` 中的 `default_model`。
 
 在模式选择器中，Auto（`auto`）可以自动批准敏感操作，仍遵守显式拒绝规则。YOLO（`yolo`）自动批准常规操作，遇到敏感操作仍可能请求确认。
 
@@ -87,8 +91,8 @@ Kimi 自己发起回合时（汇报已完成的后台任务、`Stop` hook 拦截
 | 方法 | 状态 | 说明 |
 | --- | --- | --- |
 | `session/update` | 是 | 流式推送 `agent_message_chunk` / `tool_call*` / `plan` / `config_option_update` / `available_commands_update`；`user_message_chunk` / `agent_message_chunk` / `agent_thought_chunk` 携带稳定的 `messageId`。客户端声明 `clientCapabilities.session.notices` 时，重试进度以 warning 级别的 `notice` 推送；其他客户端通过 `agent_message_chunk` 收到同样的状态。合成的重试状态不会写入模型历史 |
-| `session/request_permission` | 是 | 工具审批和提问共用此通道。Bash 审批包含完整命令和工作目录。subagent 发起审批时，`toolCall.content` 里有一行 `sub agent · <描述>` 标明来源。已解析的绝对文件路径通过 `toolCall.locations` 提供 |
-| `fs/read_text_file` | 是 | 客户端声明 `fsCapabilities` 时，引擎的文件读取路由到客户端 |
+| `session/request_permission` | 是 | 工具审批和提问共用此通道。Bash 审批包含完整命令和工作目录，写文件的审批包含内容，MCP 调用的审批包含参数。subagent 发起审批时，`toolCall.content` 里有一行 `sub agent · <描述>` 标明来源。已解析的绝对文件路径通过 `toolCall.locations` 提供 |
+| `fs/read_text_file` | 是 | 客户端声明 `fsCapabilities` 时，引擎的文件读取路由到客户端。客户端报告找不到的文件改从磁盘读取。Kimi 自己的会话文件（例如计划）始终直接读写磁盘 |
 | `fs/write_text_file` | 是 | 引擎的文件写入路由到客户端 |
 | `terminal/create` · `output` · `release` · `kill` · `wait_for_exit` | 是 | 客户端声明 `clientCapabilities.terminal` 时，shell 执行通过 reverse-RPC 交给客户端；否则命令在本机运行，运行中已打印的内容以 `tool_call_update` 的文字内容发给客户端 |
 | `elicitation/create` | 是 | 客户端声明 `elicitation.form` 时，ask-user 问题走原生表单；RPC 失败回退 `session/request_permission` |
