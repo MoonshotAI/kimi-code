@@ -39,7 +39,7 @@ export {
 export { readApiErrorDetails, readApiErrorMessage } from './api-error';
 
 export type { DeviceAuthorization, KimiTokenIdentity, OAuthFlowConfig, TokenInfo } from './types';
-export { isCompleteIdentity, workspaceKindOf } from './token-identity';
+export { resolveAccountIdentity, workspaceKindOf } from './token-identity';
 export { FileTokenStorage, type TokenStorage } from './storage';
 export { pollDeviceToken, refreshAccessToken, requestDeviceAuthorization } from './oauth';
 export type { OAuthRefreshOutcome } from './oauth-manager';

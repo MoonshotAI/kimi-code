@@ -1,6 +1,10 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import lockfile from 'proper-lockfile';
+
+import { writeIdentityFile } from './identity-file';
+import type { KimiOAuthToolkit, KimiOAuthWorkspaceOptions } from './toolkit';
 import type { KimiTokenIdentity } from './types';
 import { isRecord } from './utils';
 
@@ -24,8 +28,23 @@ export function tokenIdentity(homeDir: string, accessToken: string): KimiTokenId
   return { userId, businessId: readBusinessIds(homeDir)[userId] };
 }
 
-export function isCompleteIdentity(identity: KimiTokenIdentity): boolean {
-  return identity.userId === undefined || identity.businessId !== undefined;
+export async function resolveAccountIdentity(
+  account: Pick<KimiOAuthToolkit, 'getCachedIdentity' | 'ensureIdentity'>,
+  provider: string,
+  auth: KimiOAuthWorkspaceOptions,
+  options: {
+    readonly waitForResolution: boolean;
+    readonly onResolved: (identity: KimiTokenIdentity) => void;
+  },
+): Promise<KimiTokenIdentity | null> {
+  const cached = await account.getCachedIdentity(provider, auth.oauthRef).catch(() => null);
+  if (cached?.userId === undefined || cached.businessId !== undefined) return cached;
+  const resolving = account.ensureIdentity(provider, auth).catch(() => null);
+  if (options.waitForResolution) return (await resolving) ?? cached;
+  void resolving.then((resolved) => {
+    if (resolved !== null) options.onResolved(resolved);
+  });
+  return cached;
 }
 
 export type KimiWorkspaceKind = 'personal' | 'business' | 'unknown';
@@ -37,16 +56,23 @@ export function workspaceKindOf(
   return identity.businessId.length > 0 ? 'business' : 'personal';
 }
 
-export function cacheBusinessId(homeDir: string, userId: string, businessId: string): void {
-  const businessIds = readBusinessIds(homeDir);
-  if (businessIds[userId] === businessId) return;
+export async function cacheBusinessId(homeDir: string, userId: string, businessId: string): Promise<void> {
+  const path = join(homeDir, KIMI_BUSINESS_ID_CACHE_FILENAME);
   try {
     mkdirSync(homeDir, { recursive: true, mode: 0o700 });
-    writeFileSync(
-      join(homeDir, KIMI_BUSINESS_ID_CACHE_FILENAME),
-      `${JSON.stringify({ version: 1, businessIds: { ...businessIds, [userId]: businessId } })}\n`,
-      { encoding: 'utf-8', mode: 0o600 },
-    );
+    const release = await lockfile.lock(path, {
+      realpath: false,
+      retries: { retries: 10, minTimeout: 10, maxTimeout: 100 },
+      onCompromised: () => {},
+    });
+    try {
+      const businessIds = readBusinessIds(homeDir);
+      if (businessIds[userId] === businessId) return;
+      const next = { version: 1, businessIds: { ...businessIds, [userId]: businessId } };
+      writeIdentityFile(path, `${JSON.stringify(next)}\n`);
+    } finally {
+      await release();
+    }
   } catch {}
 }
 
