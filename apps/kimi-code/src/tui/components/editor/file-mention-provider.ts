@@ -2,6 +2,7 @@ import { accessSync, constants as fsConstants } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 
+import { homeRelativePath } from '@moonshot-ai/agent-core-v2/_base/utils/paths';
 import {
   CombinedAutocompleteProvider,
   fuzzyMatch,
@@ -522,8 +523,8 @@ function normalizePath(path: string): string {
 }
 
 export function resolveMentionDirectory(workDir: string, dir: string): string {
-  if (dir === '~') return normalizePath(homedir());
-  if (dir.startsWith('~/')) return normalizePath(join(homedir(), dir.slice(2)));
+  const inHome = homeRelativePath(dir, homedir());
+  if (inHome !== undefined) return normalizePath(join(homedir(), inHome));
   return normalizePath(resolve(workDir, dir));
 }
 

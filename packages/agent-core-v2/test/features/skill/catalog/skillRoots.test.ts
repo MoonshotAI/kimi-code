@@ -160,6 +160,17 @@ describe('skillRoots', () => {
       expect(paths).toContain(slashPathOf(await realpath(join(root, 'relative'))));
     });
 
+    it('finds a directory written with a Windows home path', async () => {
+      const fs = {
+        realpath: async (path: string) => path,
+        stat: async () => ({ isFile: false, isDirectory: true, size: 0 }),
+      };
+
+      const roots = await configuredRoots(['~\\team\\skills'], [root], 'C:/Users/me', 'extra', fs);
+
+      expect(roots.map((entry) => entry.path)).toEqual(['C:/Users/me/team/skills']);
+    });
+
     it('resolves relative paths against every work dir and absolute paths once, primary first', async () => {
       const homeDir = join(root, 'home');
       const absDir = join(root, 'abs');

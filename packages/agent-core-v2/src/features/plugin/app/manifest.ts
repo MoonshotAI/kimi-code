@@ -2,6 +2,7 @@ import { readdir, readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 
+import { withoutByteOrderMark } from '#/_base/text/encoding';
 import { HookDefSchema, type HookDefConfig } from '#/features/externalHooks/hookConfig';
 import { McpServerConfigSchema, type McpServerConfig } from '#/mcpCore/config-schema';
 
@@ -195,7 +196,7 @@ export async function parseManifest(pluginRoot: string): Promise<ParsedManifestR
 
   let raw: unknown;
   try {
-    raw = JSON.parse(await readFile(manifestPath, 'utf8'));
+    raw = JSON.parse(withoutByteOrderMark(await readFile(manifestPath, 'utf8')));
   } catch (error) {
     return {
       manifestKind,
@@ -1264,7 +1265,7 @@ async function readInterfaceLocales(
       continue;
     }
     try {
-      const raw: unknown = JSON.parse(await readFile(real, 'utf8'));
+      const raw: unknown = JSON.parse(withoutByteOrderMark(await readFile(real, 'utf8')));
       const localized = readLocaleEntry(raw);
       if (localized === undefined) {
         diagnostics.push({
