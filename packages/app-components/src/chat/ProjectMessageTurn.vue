@@ -121,6 +121,7 @@ function openPeer(threadId: string, id?: string): void {
       :open="open"
       :highlight="highlighted !== undefined"
       :data-message-id="view.id"
+      :data-block-key="`message:${view.id}`"
       @toggle="open = !open"
       @open="openPeer($event, view.id)"
     >

@@ -237,6 +237,17 @@ describe('thread worktrees', () => {
       expect(git(h.repo, 'rev-parse', record.branch!)).toBe(tip);
     });
 
+    it('puts loose commits on a branch even when their content is in the target already', async () => {
+      const { path } = await h.worktree('t1');
+      git(path, 'checkout', '-q', '--detach');
+      commit(path, 'a.txt', 'draft\n');
+      const tip = commit(path, 'a.txt', 'a\n');
+      commit(h.repo, 'a.txt', 'a\n');
+      const record = await h.finish('t1');
+      expect(record).toMatchObject({ state: 'spare' });
+      expect(git(h.repo, 'rev-parse', record.branch!)).toBe(tip);
+    });
+
     it('that switched to a branch of its own keeps that branch', async () => {
       const { path } = await h.worktree('t1');
       git(path, 'switch', '-q', '-c', 'my-branch');

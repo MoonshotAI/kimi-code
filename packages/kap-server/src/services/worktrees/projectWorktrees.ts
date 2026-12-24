@@ -305,6 +305,7 @@ function toWireMergePreview(preview: CoreMergePreview): ProjectMergePreview {
   return {
     target_branch: preview.targetBranch,
     main_folder_dirty_files: [...preview.mainFolderDirtyFiles],
+    skipped_hooks: preview.skippedHooks === undefined ? undefined : [...preview.skippedHooks],
     items: preview.items.map((item) => ({
       thread_id: item.threadId,
       title: item.title,

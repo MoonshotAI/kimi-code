@@ -17,6 +17,13 @@ export interface AppNoticeCopyLink {
 export const HistoryStateKey: InjectionKey<Map<string, unknown>> = Symbol('history-state');
 export const PinScrollKey: InjectionKey<(el: HTMLElement, ms?: number) => void> = Symbol('pinScroll');
 
+export interface RevealScroll {
+  reveal(el: HTMLElement): void;
+  userScrolls(): number;
+}
+
+export const RevealScrollKey: InjectionKey<RevealScroll> = Symbol('revealScroll');
+
 export type TranscriptRefreshSource = 'scroll' | 'model';
 
 export interface TranscriptListHandle {

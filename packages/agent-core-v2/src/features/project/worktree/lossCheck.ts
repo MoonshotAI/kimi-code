@@ -66,6 +66,7 @@ export interface LossCheckOptions {
 const NO_COMMITS: CommitCheck = {
   unmerged: 0,
   unmergedSinceLeft: 0,
+  landed: [],
   orphaned: 0,
   abandoned: [],
   branchMerged: false,
@@ -113,11 +114,12 @@ export async function checkLoss(
     const moved = location !== record.path;
     const adminDir = registration?.adminDir;
     const headLog = adminDir === undefined ? undefined : await readHeadLog(adminDir);
+    const index = present ? await git.read(['ls-files', '-v', '-s', '-z'], location) : '';
     const [changed, submodules, commits] = await Promise.all([
-      present ? readChangedFiles(git, location, { skipSubmodules: moved }) : [],
+      present ? readChangedFiles(git, location, { skipSubmodules: moved, index }) : [],
       adminDir === undefined
         ? { present: false, work: false }
-        : checkSubmodules(git, present ? location : undefined, adminDir),
+        : checkSubmodules(git, present ? { root: location, index } : undefined, adminDir),
       checkCommits(git, {
         repoRoot: record.repoRoot,
         head: registration?.head,
@@ -126,6 +128,7 @@ export async function checkLoss(
         baseCommit: record.baseCommit,
         leftCommits: record.leftCommits,
         rescuedCommits: record.rescuedCommits,
+        landedCommits: record.landedCommits,
         ...(headLog === undefined ? {} : { headLog }),
       }),
     ]);
@@ -274,8 +277,8 @@ export async function probeFolder(
     return reachable ? 'missing' : 'offline';
   }
   if (!stat.isDirectory() || registration === undefined) return 'broken';
-  const topLevel = await git.line(['rev-parse', '--show-toplevel'], path);
-  const adminDir = await git.line(['rev-parse', '--absolute-git-dir'], path);
+  const located = await git.line(['rev-parse', '--show-toplevel', '--absolute-git-dir'], path);
+  const [topLevel, adminDir] = located?.split('\n') ?? [];
   if (topLevel === undefined || adminDir === undefined) return 'broken';
   const intact =
     (await pathKey(topLevel)) === (await pathKey(path)) &&
@@ -294,8 +297,7 @@ export async function findMoved(
 }
 
 async function adminDirectories(git: ProjectGit, repoRoot: string): Promise<ReadonlyMap<string, string>> {
-  const common = (await git.read(['rev-parse', '--git-common-dir'], repoRoot)).trim();
-  const directory = join(isAbsolute(common) ? common : resolve(repoRoot, common), 'worktrees');
+  const directory = join(await git.commonDir(repoRoot), 'worktrees');
   const names = await readdir(directory).catch((error: unknown) => {
     if (isMissingError(error)) return [];
     throw error;

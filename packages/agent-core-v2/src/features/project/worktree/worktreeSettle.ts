@@ -12,8 +12,10 @@ export async function settle(
   report: LossReport,
 ): Promise<RecordPatch> {
   const rescuedCommits = report.folder === 'ok' ? await rescueAbandoned(host, record, report) : record.rescuedCommits;
+  const landedCommits = [...new Set([...(record.landedCommits ?? []), ...report.commits.landed])];
   const released: RecordPatch = {
     rescuedCommits,
+    landedCommits: landedCommits.length === 0 ? undefined : landedCommits,
     threadId: undefined,
     sessionId: undefined,
     operation: undefined,
@@ -30,7 +32,8 @@ export async function settle(
   const keptReason = reasonToKeep(record, report);
   if (keptReason !== undefined) return { ...released, ...branch, state: 'kept', keptReason };
   const idle = record.cleanup?.status === 'failed' ? 'kept' : 'spare';
-  if (await deleteMergedBranch(host.git, { ...record, ...branch }, report)) {
+  const sameBranch = branch.branch === record.branch;
+  if (sameBranch && (await deleteMergedBranch(host.git, { ...record, ...branch }, report))) {
     return { ...released, state: idle, branch: undefined, branchCreatedByApp: false };
   }
   return { ...released, ...branch, state: idle };

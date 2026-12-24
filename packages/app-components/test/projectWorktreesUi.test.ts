@@ -422,6 +422,29 @@ describe('merging', () => {
     expect(textOf(one('[data-thread="d3"]'))).toContain('No conflicts');
   });
 
+  it.each([
+    [['pre-merge-commit', 'post-merge'], 'Git hooks are not run for this merge: pre-merge-commit, post-merge.'],
+    [[], undefined],
+    [undefined, undefined],
+  ])('names the Git hooks a merge skips: %o', async (skippedHooks, text) => {
+    const preview = fake.api.getProjectMergePreview!;
+    spy('getProjectMergePreview', async (...args: Parameters<typeof preview>) => ({ ...(await preview(...args)), skippedHooks }));
+    await mount(MergeCard);
+    await press('.ready');
+    expect(document.querySelector('[data-hooks]')?.textContent?.trim()).toBe(text);
+  });
+
+  it('removes the old entry of a thread that went on in a new worktree', async () => {
+    const old = worktreeOf('i13');
+    old.loss = { worktreeId: old.id, checked: true, uncommittedFiles: [], unmergedCommits: 0, mergeInProgress: false, submoduleWork: false, inUse: false };
+    const remove = spy('removeProjectWorktrees', async () => [{ worktreeId: old.id, removed: true }]);
+    const done = vi.fn();
+    await mount(RemoveWorktreeDialog, { worktree: old, onDone: done });
+    await press('[data-action="remove"]');
+    expect(remove.mock.calls[0]![1]).toMatchObject({ worktreeIds: [old.id], allow: 'unmerged' });
+    expect(done).toHaveBeenCalledOnce();
+  });
+
   it('leaves a thread on its branch', async () => {
     const leave = spy('leaveProjectWorktreesOnBranch');
     const id = worktreeOf('d1').id;

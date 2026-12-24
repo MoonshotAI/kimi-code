@@ -32,6 +32,7 @@ export interface WorktreeHost {
   requireProject(projectId: string): Promise<KimiProjectMeta>;
   mainFolder(meta: KimiProjectMeta, sessionId?: string): string | undefined;
   report(record: ProjectWorktreeRecord, options?: ReportOptions): Promise<LossReport>;
+  looksIntact(record: ProjectWorktreeRecord): Promise<boolean>;
   usedByOthers(record: ProjectWorktreeRecord): Promise<boolean>;
   warn(message: string, error: unknown): void;
 }
