@@ -82,6 +82,7 @@ export interface McpConnectionView {
         rawTools: readonly MCPToolDefinition[];
         enabledNames: ReadonlySet<string>;
         deferred: boolean;
+        source?: string;
       }
     | undefined;
   getRemoteServerUrl(name: string): string | undefined;

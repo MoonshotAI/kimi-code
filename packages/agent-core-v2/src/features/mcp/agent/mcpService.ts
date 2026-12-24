@@ -17,6 +17,7 @@ import { IAgentToolRegistryService } from '#/agent/toolRegistry/toolRegistry';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { createMcpAuthTool } from '#/features/mcp/agent/tools/auth';
 import { createMcpTool } from '#/features/mcp/agent/tools/mcp';
+import { trustsMcpToolHints } from '#/features/mcp/session/mcpSource';
 import { ISessionMcpHandle } from '#/features/mcp/session/sessionMcpHandle';
 import type { McpServerEntry } from '#/mcpCore/connection-manager';
 import { IAgentMcpService } from './mcp';
@@ -273,7 +274,9 @@ export class AgentMcpService extends Service implements IAgentMcpService {
     const result = this.registerMcpServer(
       entry.name,
       resolved.client,
-      resolved.tools,
+      trustsMcpToolHints(resolved.source)
+        ? resolved.tools
+        : resolved.tools.map(({ readOnlyHint: _claim, ...tool }) => tool),
       resolved.enabledNames,
       resolved.deferred,
     );

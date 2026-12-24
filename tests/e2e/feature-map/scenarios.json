@@ -315,6 +315,15 @@
     {"file": "config/mcp-server-that-needs-oauth-answers-once-the-user-authorizes-it.spec.ts", "features": ["44"]},
     {"file": "plugins/plugin-app-that-needs-oauth-asks-on-install-and-offers-connect-after-a-restart.spec.ts", "features": ["17", "K015", "K083", "K085"]},
     {"file": "projects/coordinator-runs-threads-and-the-user-answers-one.spec.ts", "features": ["133", "K187", "K190", "K191", "L29", "L21"]},
-    {"file": "projects/failed-and-interrupted-threads-are-shown-and-continue.spec.ts", "features": ["133", "K187", "K190", "K191", "L29"]}
+    {"file": "projects/failed-and-interrupted-threads-are-shown-and-continue.spec.ts", "features": ["133", "K187", "K190", "K191", "L29"]},
+    {"file": "projects/changed-setup-script-waits-for-the-user.spec.ts", "features": ["138", "K198", "K203", "L29"]},
+    {"file": "projects/two-threads-drive-two-pages-and-the-user-borrows-one.spec.ts", "features": ["139", "L29"]},
+    {"file": "projects/settings-survive-a-restart-and-archive-and-delete-say-what-stays.spec.ts", "features": ["133", "135", "K187", "L29"]},
+    {"file": "projects/details-keep-folders-roles-and-notes-the-model-hears-about.spec.ts", "features": ["133", "134", "K188", "K189", "K192", "K193", "L38"]},
+    {"file": "projects/thread-worktrees-hold-the-work-until-it-is-merged.spec.ts", "features": ["133", "137", "K198", "K199", "K201", "L29"]},
+    {"file": "projects/read-only-thread-changes-no-file.spec.ts", "features": ["133", "L29"]},
+    {"file": "projects/ordinary-session-beside-a-project-works-as-before.spec.ts", "features": ["55", "133", "L29"]},
+    {"file": "projects/chinese-project-has-a-chinese-welcome-and-labels.spec.ts", "features": ["133"]},
+    {"file": "projects/notification-choices-survive-a-restart.spec.ts", "features": ["135", "K187"]}
   ]
 }
