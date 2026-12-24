@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'pathe';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 
 import type { LiveRef } from '#/_base/di/instantiation';
 import type { IAgentScopeHandle } from '#/_base/di/scope';
@@ -27,9 +27,11 @@ import {
   MAIN_AGENT_ID,
 } from '#/session/agentLifecycle/agentLifecycle';
 import type { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
+import type { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import type { ISessionContext } from '#/session/sessionContext/sessionContext';
 
 import { PROJECT_THREAD_PROFILE_DEF } from '#/features/project/projectProfiles';
+import type { IProjectWorktreeService } from '#/features/project/projectWorktrees';
 import type { ISessionProjectService } from '#/features/project/projectSession';
 import { ProjectStoreService } from '#/features/project/projectStoreService';
 import {
@@ -141,6 +143,7 @@ function createFakeAgent(agentId: string, opts: CreateAgentOptions = {}): FakeAg
       agent.steered.push(msg);
       return { id: 'p-2', acceptedAs: 'steer' } as const;
     }) as unknown as IAgentLoopService['sendNow'],
+    addLoopHook: vi.fn(() => ({ dispose: () => {} })),
     cancel: vi.fn((_target, reason) => {
       agent.cancelled.push(reason);
       agent.state = 'idle';
@@ -185,6 +188,8 @@ describe('Project Beta Stage 2: Threads, Messaging & Interaction Bridge', () => 
   let threads: SessionThreadsService;
   let messaging: SessionMessagingService;
   let bridge: SessionInteractionBridge;
+  let acquire: Mock<IProjectWorktreeService['acquire']>;
+  let release: Mock<IProjectWorktreeService['release']>;
 
   beforeEach(async () => {
     homeDir = await mkdtemp(join(tmpdir(), 'kimi-proj2-home-'));
@@ -288,6 +293,17 @@ describe('Project Beta Stage 2: Threads, Messaging & Interaction Bridge', () => 
       seedCoordinatorOpeningMessage: async () => false,
     };
 
+    acquire = vi.fn(async () => ({
+      kind: 'ready' as const,
+      workspace: { kind: 'main' as const, path: '/tmp' },
+      notes: [],
+    }));
+    release = vi.fn(async () => undefined);
+    const worktrees = {
+      _serviceBrand: undefined,
+      acquire,
+      release,
+    } as unknown as IProjectWorktreeService;
     const messagingRef: { current: ISessionMessagingService | undefined } = { current: undefined };
     threads = new SessionThreadsService(
       sessionCtx,
@@ -298,6 +314,8 @@ describe('Project Beta Stage 2: Threads, Messaging & Interaction Bridge', () => 
       profileCatalog,
       eventBus,
       createMockLog(),
+      worktrees,
+      { read: async () => ({}), registerAgent: async () => {} } as unknown as ISessionMetadata,
       messagingRef as LiveRef<ISessionMessagingService>,
     );
     messaging = new SessionMessagingService(
@@ -393,6 +411,41 @@ describe('Project Beta Stage 2: Threads, Messaging & Interaction Bridge', () => 
     const stopped = await threads.stop(created.id, { markDone: true });
     expect(stopped.status).toBe('done');
     expect(agent.cancelled.length).toBe(1);
+  });
+
+  it('asks for a folder when a thread is created and gives it back when it is done or deleted, not when it is stopped', async () => {
+    const worktree = {
+      kind: 'worktree',
+      worktreeId: 'wt-1',
+      path: '/worktrees/one',
+      branch: 'kimi/one',
+      baseRef: 'main',
+      baseCommit: 'abc',
+      link: 'attached',
+    } as const;
+    acquire.mockResolvedValue({ kind: 'ready', workspace: worktree, notes: [] });
+    const created = await threads.create({ title: 'One', brief: 'Do it', worktree: true, base: 'main' });
+    expect(acquire.mock.calls[0]?.[0]).toMatchObject({
+      threadId: created.id,
+      threadTitle: 'One',
+      request: true,
+      base: 'main',
+      readOnly: false,
+    });
+    expect(fakeAgents.get(created.id)!.createOpts).toMatchObject({
+      environmentId: 'local',
+      environmentCwd: '/worktrees/one',
+      labels: { project_worktree_id: 'wt-1' },
+    });
+
+    await threads.stop(created.id);
+    expect(release).not.toHaveBeenCalled();
+    await threads.configure(created.id, { status: 'done' });
+    expect(release.mock.calls).toEqual([[created.id, { reason: 'done', sessionId }]]);
+    expect((await threads.get(created.id))?.workspace).toMatchObject({ link: 'released', branch: 'kimi/one' });
+
+    await threads.delete(created.id);
+    expect(release.mock.calls.at(-1)).toEqual([created.id, { reason: 'deleted', sessionId }]);
   });
 
   it('enforces star-topology messaging, steer delivery, and TurnProgress/WrapUp tools', async () => {

@@ -9,7 +9,9 @@ import { Emitter, type Event } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
 import { onCoreTurnLifecycle } from '#/agent/loop/coreLoopEvent';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import { ISessionEventBus } from '#/app/event/eventBus';
+import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
 import { Error2, ErrorCodes, NotImplementedError } from '#/errors';
 import type { ModelCatalogItem } from '#/features/providerCatalog/catalog/model/catalog';
 import { IProviderCatalogService } from '#/features/providerCatalog/catalog/providerCatalogService';
@@ -21,6 +23,7 @@ import {
 import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
+import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 
 import { ISessionProjectService } from './projectSession';
 import { IProjectStoreService } from './projectStore';
@@ -30,12 +33,19 @@ import {
   PROJECT_THREAD_PROFILE,
   PROJECT_THREAD_READ_ONLY_LABEL_KEY,
   PROJECT_THREAD_TITLE_LABEL_KEY,
+  PROJECT_THREAD_WORKTREE_LABEL_KEY,
   type ProjectThreadRecord,
   type ProjectThreadsChangedEvent,
   type ProjectThreadStatus,
+  type ThreadWorkspace,
   type ThreadWrapUp,
   type TurnProgressItem,
 } from './projectTypes';
+import {
+  IProjectWorktreeService,
+  type AcquireWorktreeInput,
+  type AcquireWorktreeResult,
+} from './projectWorktrees';
 import { ISessionMessagingService } from './sessionMessaging';
 import {
   ISessionThreadsService,
@@ -44,6 +54,16 @@ import {
 } from './sessionThreads';
 
 const THREADS_FILE_NAME = 'threads.json';
+
+const FOLDER_TOOLS: ReadonlySet<string> = new Set([
+  'Read',
+  'Write',
+  'Edit',
+  'Bash',
+  'Glob',
+  'Grep',
+  'Agent',
+]);
 
 interface ThreadsFilePayload {
   readonly version: 1;
@@ -82,6 +102,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   private readonly threadsFilePath: string;
   private writeQueue: Promise<unknown> = Promise.resolve();
   private readonly turnHadExplicitStatus = new Map<string, number>();
+  private readonly folderWork = new Map<string, Promise<unknown>>();
 
   constructor(
     @ISessionContext private readonly sessionCtx: ISessionContext,
@@ -92,6 +113,8 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     @ISessionAgentProfileCatalog private readonly profileCatalog: ISessionAgentProfileCatalog,
     @ISessionEventBus eventBus: ISessionEventBus,
     @ILogService private readonly log: ILogService,
+    @IProjectWorktreeService private readonly worktrees: IProjectWorktreeService,
+    @ISessionMetadata private readonly sessionMetadata: ISessionMetadata,
     @ref(ISessionMessagingService) private readonly messagingRef: LiveRef<ISessionMessagingService>,
   ) {
     super();
@@ -106,6 +129,11 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
         onEnded: (event, envelope) => {
           void this.handleTurnEnded(envelope.agentId, event.turnId);
         },
+      }),
+    );
+    this._register(
+      this.agentLifecycle.onDidCreateScope((created) => {
+        this.watchFolderTools(created.context.agentId, created.handle);
       }),
     );
   }
@@ -177,9 +205,21 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     const combinedRolePrompt = combineRolePrompts(resolvedRole?.prompt, input.rolePrompt);
     const readOnly = input.readOnly === true;
 
+    const placed = await this.acquireFolder({
+      threadId,
+      threadTitle: title,
+      readOnly,
+      request: input.worktree,
+      base: input.base,
+      branch: input.branch,
+      includeUncommitted: input.includeUncommitted,
+    });
+    const workspace = placed.kind === 'ready' ? placed.workspace : undefined;
+
     const labels: Record<string, string> = {
       [PROJECT_THREAD_LABEL_KEY]: PROJECT_THREAD_LABEL_VALUE,
       [PROJECT_THREAD_TITLE_LABEL_KEY]: title,
+      ...worktreeLabels(workspace),
       ...(readOnly ? { [PROJECT_THREAD_READ_ONLY_LABEL_KEY]: 'true' } : {}),
       ...(resolvedRole !== undefined ? { project_role: resolvedRole.name } : {}),
     };
@@ -194,6 +234,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
         ...(thinking === undefined ? {} : { thinking }),
       },
       labels,
+      ...workspaceEnvironment(workspace),
     });
 
     const handle = this.agentLifecycle.handleOf(threadId);
@@ -225,6 +266,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       ...(thinking ?? effectiveLoopData?.thinkingLevel
         ? { thinking: thinking ?? effectiveLoopData?.thinkingLevel }
         : {}),
+      ...(workspace === undefined ? {} : { workspace }),
       createdAt: now,
       updatedAt: now,
     };
@@ -310,8 +352,11 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     await this.mutateThreads(() => {
       this.threadsById.set(threadId, updated);
     }, threadId);
+    if (updated.status === 'done' && existing.status !== 'done' && !this.isRunning(threadId)) {
+      await this.releaseFolder(threadId, 'done');
+    }
 
-    return updated;
+    return this.threadsById.get(threadId) ?? updated;
   }
 
   async stop(
@@ -335,7 +380,8 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     await this.mutateThreads(() => {
       this.threadsById.set(threadId, updated);
     }, threadId);
-    return updated;
+    if (updated.status === 'done') await this.releaseFolder(threadId, 'done');
+    return this.threadsById.get(threadId) ?? updated;
   }
 
   async continueInterrupted(
@@ -364,9 +410,38 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       handle?.accessor.get(IAgentLoopService).cancel(undefined, 'Thread deleted');
       await this.agentLifecycle.remove(existingAgent);
     }
+    await this.releaseFolder(threadId, 'deleted');
     await this.mutateThreads(() => {
       this.threadsById.delete(threadId);
     }, threadId);
+  }
+
+  private async ensureFolder(threadId: string, signal?: AbortSignal): Promise<string | undefined> {
+    await this.ready;
+    await this.folderWork.get(threadId)?.catch(() => undefined);
+    const record = this.threadsById.get(threadId);
+    if (record?.workspace?.kind !== 'worktree' || record.workspace.link === 'attached') return undefined;
+    const placed = await this.serializeFolderWork(threadId, () =>
+      this.acquireFolder(
+        {
+          threadId,
+          threadTitle: record.title,
+          readOnly: record.readOnly === true,
+          reopenOf: record.workspace,
+        },
+        signal,
+      ),
+    );
+    if (placed.kind === 'wait') {
+      return 'This thread has no folder to work in yet: there is not enough disk space for its worktree.';
+    }
+    const current = this.threadsById.get(threadId);
+    if (current === undefined) return undefined;
+    await this.moveLiveAgent(threadId, placed.workspace);
+    await this.mutateThreads(() => {
+      this.threadsById.set(threadId, { ...current, workspace: placed.workspace, updatedAt: Date.now() });
+    }, threadId);
+    return undefined;
   }
 
   async ensureLiveAgent(threadId: string): Promise<IAgentScopeHandle> {
@@ -380,6 +455,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       [PROJECT_THREAD_TITLE_LABEL_KEY]: record.title,
       ...(record.readOnly === true ? { [PROJECT_THREAD_READ_ONLY_LABEL_KEY]: 'true' } : {}),
       ...(record.role !== undefined ? { project_role: record.role } : {}),
+      ...worktreeLabels(record.workspace),
     };
 
     await this.agentLifecycle.create({
@@ -392,6 +468,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
         ...(record.thinking === undefined ? {} : { thinking: record.thinking }),
       },
       labels,
+      ...workspaceEnvironment(record.workspace),
     });
 
     const handle = this.agentLifecycle.handleOf(threadId);
@@ -529,6 +606,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     await this.mutateThreads(() => {
       this.threadsById.set(agentId, updated);
     }, agentId);
+    if (updated.status === 'done') await this.releaseFolder(agentId, 'done');
 
     const messaging = this.messagingRef.current;
     if (messaging === undefined) return;
@@ -561,6 +639,97 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
           error: error instanceof Error ? error.message : String(error),
         });
       });
+  }
+
+  private isRunning(threadId: string): boolean {
+    const handle = this.agentLifecycle.handleOf(threadId);
+    return handle?.accessor.get(IAgentLoopService).snapshot().state === 'running';
+  }
+
+  private watchFolderTools(agentId: string, handle: IAgentScopeHandle): void {
+    if (this.sessionProject.projectId === undefined || agentId === MAIN_AGENT_ID) return;
+    handle.accessor.get(IAgentLoopService).addLoopHook({
+      id: 'project-thread-folder',
+      point: 'tool.batch-starting',
+      hook: async (event, signal) => {
+        if (!event.toolCalls.some((call) => FOLDER_TOOLS.has(call.name))) return undefined;
+        const message = await this.ensureFolder(agentId, signal).catch(
+          (error: unknown) =>
+            `This thread's folder could not be prepared: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        if (message === undefined) return undefined;
+        return {
+          blocked: { by: 'project', reason: 'thread_folder_unavailable', message },
+          result: { content: [{ type: 'text', text: message }], isError: true },
+        };
+      },
+    });
+  }
+
+  private acquireFolder(
+    input: Omit<AcquireWorktreeInput, 'projectId' | 'sessionId'>,
+    signal?: AbortSignal,
+  ): Promise<AcquireWorktreeResult> {
+    const projectId = this.sessionProject.projectId;
+    if (projectId === undefined) {
+      return Promise.resolve({
+        kind: 'ready',
+        workspace: { kind: 'main', path: this.sessionCtx.cwd },
+        notes: [],
+      });
+    }
+    return this.worktrees.acquire(
+      { ...input, projectId, sessionId: this.sessionCtx.sessionId },
+      { signal },
+    );
+  }
+
+  private async releaseFolder(threadId: string, reason: 'done' | 'deleted'): Promise<void> {
+    const options = { reason, sessionId: this.sessionCtx.sessionId };
+    await this.serializeFolderWork(threadId, async () => {
+      const released = await this.worktrees.release(threadId, options);
+      const current = this.threadsById.get(threadId);
+      const workspace = current?.workspace;
+      if (current === undefined || workspace?.kind !== 'worktree') return;
+      await this.mutateThreads(() => {
+        this.threadsById.set(threadId, {
+          ...current,
+          workspace: { ...workspace, branch: released?.branch ?? workspace.branch, link: 'released' },
+        });
+      }, threadId);
+    }).catch((error: unknown) => {
+      this.log.warn('failed to release a project thread folder', {
+        threadId,
+        reason,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
+  }
+
+  private serializeFolderWork<T>(threadId: string, work: () => Promise<T>): Promise<T> {
+    const previous = this.folderWork.get(threadId) ?? Promise.resolve();
+    const next = previous.then(work, work);
+    this.folderWork.set(threadId, next);
+    const settle = (): void => {
+      if (this.folderWork.get(threadId) === next) this.folderWork.delete(threadId);
+    };
+    next.then(settle, settle);
+    return next;
+  }
+
+  private async moveLiveAgent(threadId: string, workspace: ThreadWorkspace): Promise<void> {
+    const handle = this.agentLifecycle.handleOf(threadId);
+    if (handle === undefined) return;
+    await handle.accessor.get(IAgentEnvironmentBindingService).rebindLocalWorkDir({
+      cwd: workspace.path,
+    });
+    const meta = (await this.sessionMetadata.read()).agents?.[threadId];
+    if (meta === undefined) return;
+    const { [PROJECT_THREAD_WORKTREE_LABEL_KEY]: _previous, ...labels } = meta.labels ?? {};
+    await this.sessionMetadata.registerAgent(threadId, {
+      ...meta,
+      labels: { ...labels, ...worktreeLabels(workspace) },
+    });
   }
 
   private async resolveCustomRole(
@@ -699,6 +868,18 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     await writeFile(tempPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
     await rename(tempPath, this.threadsFilePath);
   }
+}
+
+function worktreeLabels(workspace: ThreadWorkspace | undefined): Record<string, string> {
+  if (workspace?.kind !== 'worktree' || workspace.link !== 'attached') return {};
+  return { [PROJECT_THREAD_WORKTREE_LABEL_KEY]: workspace.worktreeId };
+}
+
+function workspaceEnvironment(
+  workspace: ThreadWorkspace | undefined,
+): { readonly environmentId?: string; readonly environmentCwd?: string } {
+  if (workspace?.kind !== 'worktree' || workspace.link !== 'attached') return {};
+  return { environmentId: LOCAL_ENVIRONMENT_ID, environmentCwd: workspace.path };
 }
 
 function matchCatalogModel(
