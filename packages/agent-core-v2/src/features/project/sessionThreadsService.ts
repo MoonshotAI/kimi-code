@@ -447,9 +447,10 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       const resolved = await resolveProjectModel(this.providerCatalog, {
         model: patch.model ?? existing.model,
         thinking: patch.thinking ?? existing.thinking,
+        thinkingIsStored: patch.thinking === undefined,
       });
       model = resolved.modelId ?? model;
-      thinking = resolved.thinking ?? thinking;
+      thinking = resolved.thinking;
     }
     const role =
       patch.role === undefined
@@ -469,7 +470,9 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       if (patch.model !== undefined && model !== undefined && model !== existing.model) {
         await loop.setModel(model);
       }
-      if (patch.thinking !== undefined && thinking !== undefined) loop.setThinking(thinking);
+      if (thinking !== undefined && (patch.thinking !== undefined || thinking !== existing.thinking)) {
+        loop.setThinking(thinking);
+      }
       if (disallowedTools !== undefined) loop.update({ disallowedTools: [...disallowedTools] });
     }
     const runtime = this.runtimeOf(threadId);
@@ -498,7 +501,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       title,
       ...(role === undefined ? {} : { role: role.id, roleName: role.name }),
       ...(model === undefined ? {} : { model }),
-      ...(thinking === undefined ? {} : { thinking }),
+      thinking,
       rolePrompt,
       ...(patch.readOnly === undefined ? {} : { readOnly: patch.readOnly }),
       ...(disallowedTools === undefined ? {} : { disallowedTools }),
