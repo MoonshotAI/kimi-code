@@ -36,6 +36,7 @@ export type RestQueryValue = string | number | boolean | undefined;
 export type RestQuery = Record<string, RestQueryValue | readonly RestQueryValue[]>;
 
 export interface DaemonRequestOptions extends ReadRequestOptions {
+  cloud?: boolean;
   allowCodes?: number[];
   timeoutMs?: number;
   sensitive?: boolean;
@@ -240,6 +241,7 @@ function traceResponseHeaders(headers: Headers): Record<string, string> {
 
 export class DaemonHttpClient {
   private readonly backgroundRequests = new BackgroundRequestQueue();
+  private readonly cloudRequests = new BackgroundRequestQueue();
   private readonly tracer: Tracer;
 
   constructor(private readonly opts: DaemonHttpClientOptions) {
@@ -248,6 +250,7 @@ export class DaemonHttpClient {
 
   dispose(): void {
     this.backgroundRequests.dispose();
+    this.cloudRequests.dispose();
   }
 
   async get<T>(path: string, query?: RestQuery, opts?: DaemonRequestOptions): Promise<T> {
@@ -1042,13 +1045,14 @@ export class DaemonHttpClient {
 
     this.backgroundRequests.assertOpen();
     const queuedAt = Date.now();
-    const release = opts.background === true
-      ? await this.backgroundRequests.acquire(callerSignal)
-      : undefined;
+    const queue = opts.cloud === true
+      ? this.cloudRequests
+      : opts.background === true ? this.backgroundRequests : undefined;
+    const release = queue === undefined ? undefined : await queue.acquire(callerSignal);
     try {
       this.backgroundRequests.assertOpen();
-      if (opts.background === true) callerSignal?.throwIfAborted();
-      const queueMs = opts.background === true ? Date.now() - queuedAt : undefined;
+      if (queue !== undefined) callerSignal?.throwIfAborted();
+      const queueMs = queue !== undefined ? Date.now() - queuedAt : undefined;
       const requestId = createRequestId();
       const headers: Record<string, string> = {
         'X-Request-Id': requestId,

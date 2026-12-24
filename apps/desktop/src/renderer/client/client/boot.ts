@@ -31,6 +31,7 @@ import { followUiPreferences, loadPinnedSessions, UI_PREFERENCE_KEYS } from '../
 import { sessionShellStore } from '../stores/sessionShell';
 
 const FIRST_LOAD_AUTH_RETRY_MS = 2000;
+const CLOUD_PREFETCH_IDLE_TIMEOUT_MS = 2000;
 const BOOT_STEP_PENDING_LOG_MS = 10_000;
 
 function bootErrorDetails(error: unknown): Record<string, unknown> {
@@ -95,6 +96,14 @@ async function traceBootStep<T>(
     clearTimeout(pendingTimer);
     signal.removeEventListener('abort', onAbort);
   }
+}
+
+function whenIdle(signal: AbortSignal, task: () => void): void {
+  const run = () => {
+    if (!signal.aborted) task();
+  };
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: CLOUD_PREFETCH_IDLE_TIMEOUT_MS });
+  else setTimeout(run, 0);
 }
 
 export interface WorkspaceBootDeps {
@@ -194,10 +203,7 @@ export function createWorkspaceBoot(deps: WorkspaceBootDeps) {
       const api = getClientApi();
       deps.connectEventsIfNeeded?.();
       bootStage.value = 'server';
-      void modelsStore().loadCatalogProviders();
       void deps.modelProvider.loadProviders();
-      void modelSwitchConfirmStore().refresh({ signal: run.signal });
-      void effortSwitchStore().refresh({ signal: run.signal });
       await Promise.all([
         trace('server', 'health', () => api.getHealth()).catch(() => null),
         trace('server', 'server-meta', (reportError) => configStore().refreshServerMeta(reportError)),
@@ -349,7 +355,14 @@ export function createWorkspaceBoot(deps: WorkspaceBootDeps) {
     } finally {
       if (controller === run && !options.signal.aborted) {
         sessionShellStore().loading = false;
-        if (authResolved) initialized.value = true;
+        if (authResolved) {
+          initialized.value = true;
+          whenIdle(run.signal, () => {
+            void modelsStore().loadCatalogProviders();
+            void modelSwitchConfirmStore().refresh({ signal: run.signal });
+            void effortSwitchStore().refresh({ signal: run.signal });
+          });
+        }
       }
       traceKeyEvent('app:load:complete', {
         status: traceStatus,
