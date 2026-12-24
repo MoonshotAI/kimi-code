@@ -96,6 +96,10 @@ class FakeSessionMetadata implements ISessionMetadata {
     return Promise.resolve();
   }
 
+  commitDeferredWrites(): Promise<void> {
+    return Promise.resolve();
+  }
+
   applyPromptMetadata(lastPrompt: string | undefined): SessionMetaPatch {
     const applyTitle =
       lastPrompt !== undefined && this.meta.titleKind !== 'custom' && isUntitled(this.meta.title);

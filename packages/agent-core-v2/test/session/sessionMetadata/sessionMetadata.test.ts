@@ -129,6 +129,50 @@ describe('SessionMetadata', () => {
     expect((await meta.read()).createdAt).toBeGreaterThan(0);
   });
 
+  it('keeps a new session in memory until its deferred writes are committed, then writes once', async () => {
+    ix.stub(ISessionContext, { ...makeContext(), deferCreationWrites: true });
+    const docs = ix.get(IAtomicDocumentStore);
+    const set = vi.spyOn(docs, 'set');
+    const meta = ix.get(ISessionMetadata);
+
+    await meta.update({ custom: { a: 1 } }, { touchUpdatedAt: false });
+    await meta.registerAgent('main', { homedir: '/tmp/sessions/wd_test/s1/agents/main', type: 'main' });
+    expect(set).not.toHaveBeenCalled();
+    expect(await docs.get(META_SCOPE, 'state.json')).toBeUndefined();
+    expect(await meta.read()).toMatchObject({ custom: { a: 1 }, agents: { main: { type: 'main' } } });
+    const mirroredBeforeCommit = mirror.recorded.length;
+
+    await meta.commitDeferredWrites();
+
+    expect(set).toHaveBeenCalledTimes(1);
+    expect(await docs.get<SessionMeta>(META_SCOPE, 'state.json')).toMatchObject({
+      id: 's1',
+      custom: { a: 1 },
+      agents: { main: { type: 'main' } },
+    });
+    expect(mirror.recorded.length).toBe(mirroredBeforeCommit + 1);
+
+    await meta.update({ custom: { a: 2 } }, { touchUpdatedAt: false });
+    await meta.commitDeferredWrites();
+    expect(set).toHaveBeenCalledTimes(2);
+    expect((await docs.get<SessionMeta>(META_SCOPE, 'state.json'))?.custom).toEqual({ a: 2 });
+  });
+
+  it('writes straight through when a deferring context opens a session that already has a document', async () => {
+    await ix.get(ISessionMetadata).read();
+    ix.stub(ISessionContext, { ...makeContext(), deferCreationWrites: true });
+    const docs = ix.get(IAtomicDocumentStore);
+    const set = vi.spyOn(docs, 'set');
+    const reopened = createFreshMetadata(ix);
+
+    await reopened.update({ custom: { a: 1 } }, { touchUpdatedAt: false });
+
+    expect(set).toHaveBeenCalledTimes(1);
+    expect((await docs.get<SessionMeta>(META_SCOPE, 'state.json'))?.custom).toEqual({ a: 1 });
+    await reopened.commitDeferredWrites();
+    expect(set).toHaveBeenCalledTimes(1);
+  });
+
   it.each([
     { scenario: 'creates for a new session', existing: undefined },
     {

@@ -398,6 +398,7 @@ describe('AgentProfileService.bind', () => {
           readyAwaited = true;
           return notifyReady;
         },
+        whenPersisted: () => notifyReady,
       }),
       hostEnvironmentServices(homeDir),
     );

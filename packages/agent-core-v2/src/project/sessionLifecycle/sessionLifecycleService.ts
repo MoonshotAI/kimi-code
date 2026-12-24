@@ -175,6 +175,7 @@ type MaterializeSessionOptions = Omit<CreateSessionOptions, 'sessionId'> &
     readonly sessionId: string;
     readonly savedDirs?: readonly string[];
     readonly carriedDirs?: readonly string[];
+    readonly deferCreationWrites?: boolean;
   };
 
 type WorkdirWithMcp = ProgramWorkdir & { readonly mcp: IProjectMcpService };
@@ -282,9 +283,14 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     await workdir.skills
       .reloadSources(SESSION_CREATE_RELOAD_SKILL_SOURCES)
       .catch(() => undefined);
-    const handle = await this.materializeSession({ ...effective, sessionId }, environment, workdir);
+    const handle = await this.materializeSession(
+      { ...effective, sessionId, deferCreationWrites: true },
+      environment,
+      workdir,
+    );
     const clientKind = opts.clientKind ?? this.bootstrap.clientKind;
     const visibility = initialVisibility(clientKind);
+    const notify = handle.accessor.get(ISessionNotify);
     try {
       await this.addProjectVisibleClient(clientKind);
       if (environment !== undefined) {
@@ -325,12 +331,20 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         if (defaultSwarmMode) mainHandle.accessor.get(IAgentSwarmService).enter('manual');
       }
       await opts.prepare?.(handle);
-      await this.appendSessionIndexEntry(sessionId, workDir, clientKind, visibility);
+      const written = await Promise.allSettled([
+        handle.accessor.get(ISessionMetadata).commitDeferredWrites(),
+        notify.whenPersisted(),
+        this.appendSessionIndexEntry(sessionId, workDir, clientKind, visibility),
+      ]);
+      for (const result of written) {
+        if (result.status === 'rejected') throw result.reason;
+      }
     } catch (error) {
       const sessionDir = handle.accessor.get(ISessionContext).sessionDir;
       this.sessions.delete(sessionId);
       await this.drainAgents(handle, sessionId).catch(() => {});
       void handle.dispose();
+      await notify.whenPersisted().catch(() => {});
       await this.hostFs.remove(sessionDir).catch(() => {});
       await this.index.remove(sessionId).catch(() => {});
       throw error;
@@ -843,6 +857,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
       sessionScope,
       cwd: environment?.environmentId === LOCAL_ENVIRONMENT_ID ? environment.cwd : opts.workDir,
       clientKind: opts.clientKind,
+      deferCreationWrites: opts.deferCreationWrites,
     });
     const telemetryBinding = bindTelemetryScope(this.telemetry, {
       session_id: opts.sessionId,

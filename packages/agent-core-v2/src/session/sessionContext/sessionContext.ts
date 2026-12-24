@@ -17,6 +17,7 @@ export interface ISessionContext {
   readonly metaScope: string;
   readonly cwd: string;
   readonly clientKind?: ClientKind;
+  readonly deferCreationWrites?: boolean;
   scope(subKey?: string): string;
 }
 
@@ -45,6 +46,7 @@ export function makeSessionContext(input: {
   readonly cwd: string;
   readonly metaScope?: string;
   readonly clientKind?: ClientKind;
+  readonly deferCreationWrites?: boolean;
 }): ISessionContext {
   const { sessionScope } = input;
   return {
@@ -55,6 +57,7 @@ export function makeSessionContext(input: {
     metaScope: input.metaScope ?? sessionScope,
     cwd: input.cwd,
     clientKind: input.clientKind,
+    deferCreationWrites: input.deferCreationWrites,
     scope: (subKey?: string): string =>
       subKey === undefined || subKey === '' ? sessionScope : `${sessionScope}/${subKey}`,
   };

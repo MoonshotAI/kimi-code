@@ -47,6 +47,7 @@ export interface IAppendLogStore {
   drainRetirements(): Promise<void>;
   externallyModified(scope: string, key: string): boolean;
   bindWriteGuard(scope: string, key: string, guard: () => boolean): IDisposable;
+  holdFlush(scope: string, key: string): IDisposable;
 }
 
 export const IAppendLogStore: ServiceIdentifier<IAppendLogStore> =

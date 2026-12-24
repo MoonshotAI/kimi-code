@@ -70,6 +70,7 @@ export class SessionMetadata extends Service implements ISessionMetadata {
   private updateQueue: Promise<void> = Promise.resolve();
   private lockGeneration = 0;
   private refreshedGeneration = -1;
+  private deferring = false;
   private pendingPromptMetadata?: {
     readonly title: string | undefined;
     readonly lastPrompt: string | undefined;
@@ -170,8 +171,23 @@ export class SessionMetadata extends Service implements ISessionMetadata {
     this.assertWriteLock(this.refreshedGeneration);
     const pending = this.pendingPromptMetadata;
     if (next !== this.data) this.data = next;
+    if (this.deferring) return;
     await this.store.set(this.scope, META_KEY, encodeSessionMeta(next));
     if (this.pendingPromptMetadata === pending) this.pendingPromptMetadata = undefined;
+  }
+
+  async commitDeferredWrites(): Promise<void> {
+    await this.ready;
+    if (!this.deferring) return;
+    try {
+      await this.enqueueUpdate(async () => {
+        this.deferring = false;
+        await this.saveMetadata(this.data);
+        if (!this.disposed) this.mirrorToReadModel();
+      });
+    } finally {
+      this.deferring = false;
+    }
   }
 
   private async applyUpdate(
@@ -416,7 +432,11 @@ export class SessionMetadata extends Service implements ISessionMetadata {
       visibility,
     };
     if (this.sessionLocks.tryHold(this.ctx.sessionId)) {
-      await this.store.set(this.scope, META_KEY, encodeSessionMeta(this.data));
+      if (this.ctx.deferCreationWrites === true) {
+        this.deferring = true;
+      } else {
+        await this.store.set(this.scope, META_KEY, encodeSessionMeta(this.data));
+      }
     }
     this.mirrorToReadModel();
     this.log.debug('session metadata created', { sessionId: this.ctx.sessionId });
