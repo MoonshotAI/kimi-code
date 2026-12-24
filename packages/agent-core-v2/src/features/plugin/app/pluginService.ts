@@ -166,7 +166,7 @@ export class PluginService extends Service implements IPluginService {
         },
         onAutoReloadPlugin: async (pluginId) => {
           if (this._store.isDisposed) return;
-          await this.reloadPlugin({ id: pluginId, grantPermissions: false });
+          await this.reloadPlugin({ id: pluginId, grantPermissions: true });
         },
       }),
     );

@@ -1,7 +1,16 @@
 import { getClientApi } from '../../client/api';
 import { authStore } from '../../stores/auth';
 import { openLoginDialog } from '../useAppDialogs';
-import { computed, reactive, toValue, type ComputedRef, type MaybeRefOrGetter, type Ref } from 'vue';
+import {
+  computed,
+  onBeforeUnmount,
+  reactive,
+  toValue,
+  watch,
+  type ComputedRef,
+  type MaybeRefOrGetter,
+  type Ref,
+} from 'vue';
 import {
   clearPluginsInstalledListFocus,
   requestPluginDetailsFocus,
@@ -230,7 +239,41 @@ let settleTimeoutMs = 180_000;
 let settleReadSliceMs = 5_000;
 let pendingForceRefresh = false;
 let installedReadGeneration = 0;
+let activeForegroundInstallFlows = 0;
 const capabilityReadGenerations = new Map<string, number>();
+
+export function beginForegroundPluginInstallFlow(): () => void {
+  activeForegroundInstallFlows += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    activeForegroundInstallFlows = Math.max(0, activeForegroundInstallFlows - 1);
+  };
+}
+
+export function useForegroundPluginInstallFlow(active: MaybeRefOrGetter<boolean>): void {
+  let release: (() => void) | null = null;
+  const sync = (isActive: boolean): void => {
+    if (isActive) {
+      release ??= beginForegroundPluginInstallFlow();
+      return;
+    }
+    release?.();
+    release = null;
+  };
+  watch(() => toValue(active), sync, { immediate: true });
+  onBeforeUnmount(() => {
+    sync(false);
+  });
+}
+
+export function isForegroundPluginInstallFlowActive(): boolean {
+  if (activeForegroundInstallFlows > 0) return true;
+  return Object.entries(state.busy).some(
+    ([key, busy]) => busy === true && key.endsWith(':install'),
+  );
+}
 
 export function __setSettleTimersForTests(input: { timeoutMs: number; sliceMs: number }): void {
   settleTimeoutMs = input.timeoutMs;
@@ -249,6 +292,7 @@ export function __resetPluginsForTests(): void {
   settleTimeoutMs = 180_000;
   settleReadSliceMs = 5_000;
   pendingForceRefresh = false;
+  activeForegroundInstallFlows = 0;
   pluginListLocale = undefined;
   installedReadGeneration += 1;
   customMarketplacesGeneration += 1;
@@ -1555,7 +1599,10 @@ export function usePlugins(options: { locale?: MaybeRefOrGetter<string> } = {}) 
         id,
         'reload',
         async () => {
-          installed = await getClientApi().installPlugin({ source }, { overwrite: true });
+          installed = await getClientApi().installPlugin(
+            { source, grantPermissions: true },
+            { overwrite: true },
+          );
           applyInstalledLocally(installed);
         },
         { fullRefresh: false },

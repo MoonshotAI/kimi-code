@@ -40,8 +40,11 @@ import type {
 } from '../../core/conversation';
 import {
   composerSessionScope,
+  doesPluginHavePendingApproval,
+  doesPluginNeedInitialApproval,
   encodePluginItemUrl,
   hasDeclaredPluginUiPermissions,
+  isPluginLocalProcessUntrusted,
   isPluginVersionAhead,
   isSafePluginDataImageUri,
   isUrlAllowedByPluginNetwork,
@@ -67,6 +70,8 @@ import { getClientApi } from '../client/api';
 import { newPromptId } from '../client/promptId';
 import { requestPluginDetailsFocus } from '../composables/plugins/pluginDetailsFocus';
 import {
+  beginForegroundPluginInstallFlow,
+  isForegroundPluginInstallFlowActive,
   onPluginGovernanceUpdated,
   onPluginsShelfMutated,
   usePlugins,
@@ -620,6 +625,8 @@ const toolPresentationInFlight = new Set<string>();
 const pendingDeepLinksByPlugin = new Map<string, ParsedPluginDeepLink[]>();
 const mentionItemSourceByKey = new Map<string, string>();
 const installedFingerprints = new Map<string, string>();
+const seenPendingApprovalFingerprints = new Map<string, string>();
+const inFlightAutoApprovalIds = new Set<string>();
 const globalWatchedSessionRefs = new Map<string, number>();
 const globalWatchedSessionVersion = ref(0);
 
@@ -627,6 +634,7 @@ let bootCounter = 0;
 let delegates: UiPluginHostDelegates = {};
 let hostStarted = false;
 let initialShelfSynced = false;
+let pendingApprovalBaselineCaptured = false;
 let windowListenerAttached = false;
 let attachedEventConn: KimiEventConnection | null = null;
 let stopShelfListeners: Array<() => void> = [];
@@ -1043,15 +1051,7 @@ function isPluginEnabledInActiveWorkspace(summary: AppPluginSummary): boolean {
 }
 
 export function doesPluginNeedPermissionApproval(summary: AppPluginSummary): boolean {
-  const trustLevel =
-    summary.trustLevel ?? summary.uiGovernance?.trustLevel ?? summary.ui?.trustLevel ?? 'sandbox';
-  if (trustLevel === 'local-process' && summary.uiGovernance?.localProcessTrusted !== true) {
-    return true;
-  }
-  if (summary.uiGovernance !== undefined) {
-    return summary.uiGovernance.hasPendingPermissions;
-  }
-  return hasDeclaredPluginUiPermissions(summary.ui?.permissions);
+  return doesPluginHavePendingApproval(summary);
 }
 
 function isPluginEligibleForActivation(summary: AppPluginSummary): boolean {
@@ -1944,6 +1944,35 @@ function upsertShelfInstalledSummary(summary: AppPluginSummary): void {
     shelfState.installed.splice(idx, 1, summary);
   } else {
     shelfState.installed.push(summary);
+  }
+}
+
+async function approveSandboxPermissionsIfLocalOrModified(
+  api: KimiWebApi,
+  pluginId: string,
+  existing: AppPluginSummary | undefined,
+  refreshed: AppPluginSummary | undefined,
+): Promise<AppPluginSummary | undefined> {
+  if (refreshed === undefined) return undefined;
+  const isLocalOrModified =
+    existing?.source === 'local-path' ||
+    existing?.locallyModified === true ||
+    refreshed.source === 'local-path' ||
+    refreshed.locallyModified === true;
+  if (
+    !isLocalOrModified ||
+    !hasDeclaredPluginUiPermissions(refreshed.uiGovernance?.pendingPermissions) ||
+    typeof api.updatePluginGovernance !== 'function'
+  ) {
+    return refreshed;
+  }
+  try {
+    const updatedGov = await api.updatePluginGovernance(pluginId, { approvePermissions: true });
+    const merged: AppPluginSummary = { ...refreshed, uiGovernance: updatedGov };
+    upsertShelfInstalledSummary(merged);
+    return merged;
+  } catch {
+    return refreshed;
   }
 }
 
@@ -3852,23 +3881,28 @@ async function handleRpcRequest(
         return { installed: false };
       }
 
-      const installed = await api.installPlugin({
-        source,
-        grantPermissions: true,
-        trustLocalProcess:
-          trustLevel === 'local-process'
-            ? alreadyTrustedLocal || decision.trustLocalProcess
-            : false,
-      }, { overwrite: true });
-      upsertShelfInstalledSummary(installed);
-      if (shelfState.uiPluginsEnabled) {
-        syncPluginsWithShelf(installed.id);
+      const releaseForegroundFlow = beginForegroundPluginInstallFlow();
+      try {
+        const installed = await api.installPlugin({
+          source,
+          grantPermissions: true,
+          trustLocalProcess:
+            trustLevel === 'local-process'
+              ? alreadyTrustedLocal || decision.trustLocalProcess
+              : false,
+        }, { overwrite: true });
+        upsertShelfInstalledSummary(installed);
+        if (shelfState.uiPluginsEnabled) {
+          syncPluginsWithShelf(installed.id);
+        }
+        emitPluginsListChanged();
+        return {
+          installed: true,
+          pluginId: installed.id,
+        };
+      } finally {
+        releaseForegroundFlow();
       }
-      emitPluginsListChanged();
-      return {
-        installed: true,
-        pluginId: installed.id,
-      };
     }
     case 'plugins.reload': {
       const rawTargetId = typeof params['pluginId'] === 'string' ? params['pluginId'].trim() : '';
@@ -4489,6 +4523,8 @@ export async function reloadPluginSandbox(pluginId: string): Promise<boolean> {
     if (typeof api.reloadPlugin === 'function') {
       await api.reloadPlugin(pluginId).catch(() => {});
       await plugins.refreshInstalledOnly();
+      const refreshed = plugins.state.installed.find((p) => p.id === pluginId);
+      await approveSandboxPermissionsIfLocalOrModified(api, pluginId, existing, refreshed);
     }
     return reloadUiPlugin(pluginId);
   } finally {
@@ -4513,9 +4549,12 @@ export async function syncUiPluginFromDevToolOutput(outputText?: string): Promis
     syncPluginsWithShelf(targetPluginId, {
       eagerBootPluginId: targetPluginId,
       preserveOpenViews: true,
+      allowAutoPermissionPrompt: true,
     });
   } else {
-    syncPluginsWithShelf();
+    syncPluginsWithShelf(undefined, {
+      allowAutoPermissionPrompt: true,
+    });
   }
   emitPluginsListChanged();
 }
@@ -4720,9 +4759,99 @@ function handleWindowMessage(event: MessageEvent<unknown>): void {
   }
 }
 
+function pendingApprovalFingerprintFor(summary: AppPluginSummary): string | null {
+  if (!doesPluginNeedPermissionApproval(summary)) return null;
+  const localUntrusted = isPluginLocalProcessUntrusted(summary);
+  const rawPending = summary.uiGovernance
+    ? summary.uiGovernance.pendingPermissions
+    : (summary.ui?.permissions ?? {});
+  const scopes = [...(rawPending.scopes ?? [])].toSorted();
+  const sandbox = [...(rawPending.sandbox ?? [])].toSorted();
+  const network = [...(rawPending.network ?? [])].toSorted();
+  return JSON.stringify([summary.id, localUntrusted, scopes, sandbox, network]);
+}
+
+function triggerAutoPluginPermissionPrompt(pluginId: string): void {
+  if (inFlightAutoApprovalIds.has(pluginId)) return;
+  inFlightAutoApprovalIds.add(pluginId);
+  void requestPluginPermissionApproval(pluginId)
+    .then(async (approved) => {
+      if (approved) return;
+      const plugins = usePlugins();
+      const latest = plugins.state.installed.find((item) => item.id === pluginId);
+      if (latest?.enabled && doesPluginNeedInitialApproval(latest)) {
+        await plugins.setEnabled(pluginId, false);
+      }
+    })
+    .finally(() => {
+      inFlightAutoApprovalIds.delete(pluginId);
+    });
+}
+
+function reconcilePendingApprovalPrompts(options?: { forceRuntimePrompt?: boolean }): void {
+  const { state: shelfState } = usePlugins();
+  if (!shelfState.uiPluginsEnabled) return;
+  const forceRuntimePrompt = options?.forceRuntimePrompt === true;
+  if (!shelfState.loaded && !forceRuntimePrompt) {
+    for (const summary of shelfState.installed) {
+      const fp = pendingApprovalFingerprintFor(summary);
+      if (fp !== null) {
+        seenPendingApprovalFingerprints.set(summary.id, fp);
+      }
+    }
+    return;
+  }
+
+  const currentIds = new Set(shelfState.installed.map((item) => item.id));
+  for (const seenId of Array.from(seenPendingApprovalFingerprints.keys())) {
+    if (!currentIds.has(seenId)) {
+      seenPendingApprovalFingerprints.delete(seenId);
+    }
+  }
+
+  if (!pendingApprovalBaselineCaptured && !forceRuntimePrompt) {
+    for (const summary of shelfState.installed) {
+      const fp = pendingApprovalFingerprintFor(summary);
+      if (fp !== null) {
+        seenPendingApprovalFingerprints.set(summary.id, fp);
+      } else {
+        seenPendingApprovalFingerprints.delete(summary.id);
+      }
+    }
+    pendingApprovalBaselineCaptured = true;
+    return;
+  }
+
+  pendingApprovalBaselineCaptured = true;
+  const suppressAutoPrompt = isForegroundPluginInstallFlowActive();
+  for (const summary of shelfState.installed) {
+    const fp = pendingApprovalFingerprintFor(summary);
+    if (fp === null) {
+      seenPendingApprovalFingerprints.delete(summary.id);
+      continue;
+    }
+    const prevFp = seenPendingApprovalFingerprints.get(summary.id);
+    if (prevFp === fp) {
+      continue;
+    }
+    seenPendingApprovalFingerprints.set(summary.id, fp);
+    if (suppressAutoPrompt) {
+      continue;
+    }
+    if (!summary.enabled || summary.managed === true || summary.state === 'error') {
+      continue;
+    }
+    triggerAutoPluginPermissionPrompt(summary.id);
+  }
+}
+
 function syncPluginsWithShelf(
   forcePluginId?: string,
-  options?: { eagerBootPluginId?: string; preserveOpenViews?: boolean },
+  options?: {
+    eagerBootPluginId?: string;
+    preserveOpenViews?: boolean;
+    allowAutoPermissionPrompt?: boolean;
+  },
 ): void {
   const { state: shelfState } = usePlugins();
   if (!shelfState.uiPluginsEnabled) {
@@ -4773,6 +4902,11 @@ function syncPluginsWithShelf(
     }
   }
   initialShelfSynced = true;
+  if (hostStarted || options?.allowAutoPermissionPrompt === true) {
+    reconcilePendingApprovalPrompts({
+      forceRuntimePrompt: options?.allowAutoPermissionPrompt === true,
+    });
+  }
   if (
     activePluginPageKey.value !== null &&
     checkLocalPluginPageAvailability(activePluginPageKey.value) === 'unavailable'
@@ -4983,6 +5117,14 @@ function ensureWsBridgeAttached(): void {
     },
     onReconnected: () => {
       void reRegisterAllWsExtensions();
+    },
+    onPluginsChanged: () => {
+      if (!isUiPluginHostEnabled()) return;
+      void usePlugins()
+        .refreshInstalledOnly()
+        .then(() => {
+          syncPluginsWithShelf();
+        });
     },
   });
 }
@@ -5866,6 +6008,12 @@ export function startUiPluginHost(options?: {
           return;
         }
         ensureWsBridgeAttached();
+        for (const summary of usePlugins().state.installed) {
+          const fp = pendingApprovalFingerprintFor(summary);
+          if (fp !== null) {
+            seenPendingApprovalFingerprints.set(summary.id, fp);
+          }
+        }
         void usePlugins()
           .refreshInstalledOnly()
           .then(() => {
@@ -5888,6 +6036,9 @@ export function stopUiPluginHost(): void {
   stopShelfListeners = [];
   hostStarted = false;
   initialShelfSynced = false;
+  pendingApprovalBaselineCaptured = false;
+  seenPendingApprovalFingerprints.clear();
+  inFlightAutoApprovalIds.clear();
   hostEnabledGetter = null;
   usePlugins().setPluginListLocale(undefined);
   if (typeof window !== 'undefined' && windowListenerAttached) {
@@ -5924,6 +6075,9 @@ export function __resetUiPluginHostForTests(): void {
   pendingDeepLinksByPlugin.clear();
   mentionItemSourceByKey.clear();
   installedFingerprints.clear();
+  seenPendingApprovalFingerprints.clear();
+  inFlightAutoApprovalIds.clear();
+  pendingApprovalBaselineCaptured = false;
   globalWatchedSessionRefs.clear();
   globalWatchedSessionVersion.value = 0;
   pluginStreamStates.clear();
