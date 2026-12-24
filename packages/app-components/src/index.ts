@@ -31,6 +31,7 @@ export { default as SessionAdminPagination } from './admin/SessionAdminPaginatio
 export { default as SessionAdminTable } from './admin/SessionAdminTable.vue';
 export { default as SessionAdminView } from './admin/SessionAdminView.vue';
 export { default as ProjectDetailsPane } from './projects/ProjectDetailsPane.vue';
+export { default as TowerProjectsView } from './projects/TowerProjectsView.vue';
 export { default as NewProjectDialog } from './projects/NewProjectDialog.vue';
 export { default as RoleDialog } from './projects/RoleDialog.vue';
 export { default as RoleIcon } from './projects/RoleIcon.vue';

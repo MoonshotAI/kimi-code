@@ -54,11 +54,12 @@ const { t } = useI18n();
 const props = withDefaults(
   defineProps<{
     statusTab: 'open' | 'done' | 'workspaces';
+    projectsPageOpen?: boolean;
     canEditWorkspace?: boolean;
     workspaceHoverEnabled?: boolean;
     canOpenWorkspaceDirectory?: boolean;
   }>(),
-  { canEditWorkspace: false, workspaceHoverEnabled: false, canOpenWorkspaceDirectory: false },
+  { projectsPageOpen: false, canEditWorkspace: false, workspaceHoverEnabled: false, canOpenWorkspaceDirectory: false },
 );
 
 const emit = defineEmits<{
@@ -864,7 +865,7 @@ defineExpose({
         v-if="statusTab === 'open'"
         ref="projectRowsRef"
         :projects="sidebarProjects"
-        :active-project-id="activeProjectId"
+        :active-project-id="projectsPageOpen ? undefined : activeProjectId"
         :collapsed="projectsSectionCollapsed"
         @update:collapsed="projectsSectionCollapsed = $event"
         @open="emit('openProject', $event)"
