@@ -56,7 +56,7 @@ import { buildTerminalAuthMethod, TERMINAL_AUTH_METHOD } from './auth-methods';
 import { acpMcpServersToConfigRecord } from './convert';
 import { log } from './log';
 import { isAcpModeId, type AcpModeId } from './modes';
-import { AcpSession, type SteeringResponse } from './session';
+import { AcpSession, rethrowSessionOccupied, type SteeringResponse } from './session';
 import { negotiateVersion } from './version';
 
 const SESSION_NOT_FOUND_CODE = 40404;
@@ -224,7 +224,7 @@ export class AcpServer {
           `Unknown sessionId: ${params.sessionId}`,
         );
       }
-      throw error;
+      rethrowSessionOccupied(error);
     }
     const restored = await this.klient.session(forkedId).restore();
     if (!restored) {
@@ -242,12 +242,14 @@ export class AcpServer {
     const summary = await this.klient.global.sessions.get(params.sessionId);
     await acpSession.replayHistory(summary?.cwd ?? params.cwd);
     await acpSession.replayPlan(this.resolveTodos?.(params.sessionId) ?? []);
+    await acpSession.emitUsageUpdate();
     return this.announceSession(acpSession);
   }
 
   async resumeSession(params: ResumeSessionRequest): Promise<ResumeSessionResponse> {
     await this.ensureAuthed();
     const acpSession = await this.resumeAcpSession(params);
+    await acpSession.emitUsageUpdate();
     return this.announceSession(acpSession);
   }
 
@@ -279,7 +281,7 @@ export class AcpServer {
           `Unknown sessionId: ${params.sessionId}`,
         );
       }
-      throw error;
+      rethrowSessionOccupied(error);
     }
     const acpSession = this.sessions.get(params.sessionId);
     if (acpSession !== undefined) {
@@ -439,12 +441,16 @@ export class AcpServer {
     const restored = await this.klient.session(sessionId).restore({
       mcpServers: acpMcpServersToConfigRecord(params.mcpServers),
       additionalDirs: params.additionalDirectories,
-    });
+    }).catch(rethrowSessionOccupied);
     if (!restored) {
       throw RequestError.invalidParams({ sessionId }, `Unknown sessionId: ${sessionId}`);
     }
     const acpSession = await this.wireSession(sessionId);
-    this.sessions.get(sessionId)?.dispose();
+    const previous = this.sessions.get(sessionId);
+    if (previous !== undefined) {
+      acpSession.adoptAgentStartedTurns(previous);
+      previous.dispose();
+    }
     this.sessions.set(sessionId, acpSession);
     return acpSession;
   }
