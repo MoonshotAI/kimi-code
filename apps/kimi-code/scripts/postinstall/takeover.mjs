@@ -5,24 +5,26 @@ import { isPythonLauncher, isUserBin, preserveLauncher, readShim, renameTargetFo
 import { pendingPnpmBin, pnpmBinTargets, pnpmUserPath } from './pnpm.mjs';
 import { commandLocation, firstCommand, npmPackageDir } from './reach.mjs';
 
+const realpath = process.platform === 'win32' ? realpathSync.native : realpathSync;
+
 export const NPM_PATH_REPAIR = 'hash -r && node "$(npm root -g)/@moonshot-ai/kimi-code/dist/main.mjs" doctor path --fix ' +
   '"$(command -v kimi)" "$(command -v kimi-legacy)" && hash -r && kimi --version';
 
 function pointsTo(file, entry, pm, env) {
   if (!file) return false;
   if (pm === 'pnpm' && process.platform !== 'win32') return pnpmBinTargets(file, entry, env);
-  if (realpathSync(file) === entry) return true;
+  if (realpath(file) === entry) return true;
   if (process.platform !== 'win32') return false;
   const target = 'node_modules/@moonshot-ai/kimi-code/dist/main.mjs';
   return readShim(file).replaceAll('\\', '/').includes(target) &&
-    realpathSync(join(dirname(file), target)) === entry;
+    realpath(join(dirname(file), target)) === entry;
 }
 
 function isGlobalNpmBin(file, entry) {
   if (process.platform !== 'win32' && basename(dirname(file)) !== 'bin') return false;
   const prefix = process.platform === 'win32' ? dirname(file) : dirname(dirname(file));
   try {
-    return realpathSync(join(npmPackageDir(prefix, '@moonshot-ai/kimi-code'), 'dist', 'main.mjs')) === entry;
+    return realpath(join(npmPackageDir(prefix, '@moonshot-ai/kimi-code'), 'dist', 'main.mjs')) === entry;
   } catch {
     return false;
   }
@@ -36,7 +38,7 @@ function useDirectly(entry) {
 }
 
 export function ensureKimiCommand(entry, path, options) {
-  const target = realpathSync(entry);
+  const target = realpath(entry);
   try {
     return resolveOrSwitch(target, path, options);
   } catch (error) {

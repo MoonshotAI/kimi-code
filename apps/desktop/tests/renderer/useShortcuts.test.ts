@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { formatShortcutText } from '@moonshot-ai/app-core/lib';
+import { formatShortcutText } from '../../src/renderer/core/lib';
 import type { GlobalShortcutResult } from '../../src/shared/global-shortcut';
 
 const setGlobalShortcut = vi.fn<(action: string, binding: string | null) => Promise<GlobalShortcutResult>>();

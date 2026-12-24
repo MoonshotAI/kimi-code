@@ -12,7 +12,9 @@ import { IAgentLoopService } from '#/agent/loop/loop';
 import { TurnCancel } from '#/agent/loop/turnOps';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
 import { IEventService } from '#/app/event/event';
+import { IPluginService } from '#/features/plugin/app/plugin';
 import { ITelemetryService } from '#/app/telemetry/telemetry';
+import type { SkillInvokedEvent } from '#/app/telemetry/events';
 import { ErrorCodes, Error2 } from '#/errors';
 import type { ContentPart } from '@moonshot-ai/core/llm/message';
 import { skillActivationPart } from '@moonshot-ai/core/llm/origin';
@@ -48,6 +50,7 @@ export interface IAgentSkillService {
   activate(input: SkillActivationInput, options?: SkillSubmitOptions): Promise<PromptWithSkillsResult>;
   promptWithSkills(input: PromptWithSkillsInput, options?: SkillSubmitOptions): Promise<PromptWithSkillsResult>;
   recordModelToolActivation(origin: SkillActivationOrigin): void;
+  recordInvocationFailure(skillName: string, trigger: SkillInvokedEvent['trigger']): void;
   modelToolContext(): ModelToolSkillContext;
 }
 
@@ -68,6 +71,7 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
     @IEventDispatcher private readonly dispatcher: IEventDispatcher,
     @IAgentScopeContext private readonly scopeContext: IAgentScopeContext,
     @IBootstrapService private readonly bootstrap: IBootstrapService,
+    @IPluginService private readonly plugins?: IPluginService,
   ) {
     super();
     if (typeof this.loop.loop?.subscribe === 'function') {
@@ -206,6 +210,10 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
     void this.recordActivation(origin);
   }
 
+  recordInvocationFailure(skillName: string, trigger: SkillInvokedEvent['trigger']): void {
+    this.telemetry.track2('skill_invoked', { skill_name: skillName, trigger, outcome: 'error' });
+  }
+
   modelToolContext(): ModelToolSkillContext {
     const status = this.loop.snapshot();
     if (status.state !== 'running' || status.activeTurnId === undefined || this.modelToolParent?.turnId !== status.activeTurnId) {
@@ -291,12 +299,14 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
   private userActivatableSkill(input: PromptSkillActivation): SkillDefinition {
     const skill = this.catalog.catalog.getSkill(input.name, input.path);
     if (skill === undefined) {
+      this.recordInvocationFailure(input.name, 'user-slash');
       if (this.catalog.catalog.isDisabled(input.name, input.path)) {
         throw new Error2(ErrorCodes.SKILL_NOT_FOUND, `Skill "${input.name}" is disabled`);
       }
       throw new Error2(ErrorCodes.SKILL_NOT_FOUND, `Skill "${input.name}" was not found`);
     }
     if (!isUserActivatableSkillType(skill.metadata.type)) {
+      this.recordInvocationFailure(skill.name, 'user-slash');
       throw new Error2(
         ErrorCodes.SKILL_TYPE_UNSUPPORTED,
         `Skill "${skill.name}" cannot be activated by the user`,
@@ -337,9 +347,20 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
   }
 
   private publishActivation(origin: SkillActivationOrigin): void {
+    const skill = this.catalog.catalog.getSkill(origin.skillName, origin.skillPath);
+    const pluginId = skill?.plugin?.id;
+    const pluginOrigin = pluginId === undefined ? undefined : this.plugins?.pluginOrigin(pluginId);
+    const skillOrigin = skill?.source === 'builtin'
+      ? 'builtin'
+      : pluginId === undefined
+        ? 'custom'
+        : pluginOrigin;
     this.telemetry.track2('skill_invoked', {
       skill_name: origin.skillName,
       trigger: origin.trigger,
+      ...(pluginId === undefined ? {} : { plugin_id: pluginId }),
+      ...(skillOrigin === undefined ? {} : { origin: skillOrigin }),
+      outcome: 'ok',
     });
     if (origin.skillType === 'flow') {
       this.telemetry.track2('flow_invoked', {

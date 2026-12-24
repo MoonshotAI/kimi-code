@@ -1,7 +1,10 @@
+import { delimiter, dirname } from 'node:path';
+
 import {
   bash,
   call,
   createGoal,
+  glob,
   httpError,
   say,
   write,
@@ -9,6 +12,7 @@ import {
   type ScriptedStep,
   type Step,
 } from '@moonshot-ai/testkit/model';
+import { rgPath } from '@vscode/ripgrep';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -19,12 +23,14 @@ import {
   appService,
   createCommandRunner,
   execEnvServices,
+  hostEnvironmentServices,
   openTestAgent,
   permissionModeServices,
   permissionRulesServices,
   telemetryServices,
   useTestkitModel,
   type TestAgentContext,
+  type TestAgentInput,
 } from '../../harness';
 
 type Mode = Parameters<typeof permissionModeServices>[0];
@@ -48,10 +54,11 @@ interface Situation {
   readonly review?: ScriptedStep;
   readonly answer?: Answer;
   readonly nonInteractive?: boolean;
+  readonly services?: readonly TestAgentInput[];
   readonly prepare?: (session: TestAgentContext) => Promise<unknown>;
 }
 
-async function attempt(step: Step, { mode, rules = [], review, answer, nonInteractive, prepare }: Situation) {
+async function attempt(step: Step, { mode, rules = [], review, answer, nonInteractive, services = [], prepare }: Situation) {
   const records: TelemetryRecord[] = [];
   const session = await openTestAgent(
     telemetryServices(recordingTelemetry(records)),
@@ -59,6 +66,7 @@ async function attempt(step: Step, { mode, rules = [], review, answer, nonIntera
     permissionRulesServices(rules),
     execEnvServices({ processRunner: createCommandRunner(RAN) }),
     ...(nonInteractive === true ? [appService(IBootstrapService, stubBootstrap('/tmp/kimi-code-agent-app-v2-test', process.env, { nonInteractive }))] : []),
+    ...services,
     { model: model() },
   );
   try {
@@ -113,6 +121,36 @@ describe('before a tool call runs', () => {
         policy_name: 'user-configured-deny', decision: 'deny',
       }),
     ]);
+  });
+
+  it.each([
+    ['secrets/**', 'deny'],
+    ['./secrets/**', 'deny'],
+    ['././/secrets/**', 'deny'],
+    ['/secrets/**', 'deny'],
+    ['<project>/secrets/**', 'deny'],
+    ['<project>/./secrets/keys/*', 'deny'],
+    ['src/**', 'run'],
+    ['<project>/src/**', 'run'],
+    ['<project>/src/secrets/**', 'run'],
+    ['<project>-old/secrets/**', 'run'],
+  ])('a rule that protects a folder decides about the file search %s: %s', async (pattern, expected) => {
+    vi.stubEnv('PATH', `${dirname(rgPath)}${delimiter}${process.env['PATH']}`);
+    const { result } = await attempt(glob({ pattern: pattern.replace('<project>', process.cwd().replaceAll('\\', '/')) }), {
+      mode: 'yolo',
+      rules: [rule('deny', 'Glob(secrets/**)', 'Keys stay private.')],
+      services: [hostEnvironmentServices('/nonexistent')],
+    });
+    expect(result).toContain(expected === 'run' ? RAN : 'Keys stay private.');
+  });
+
+  it.each(['secrets\\**', 'secrets\\keys/*'])('a rule that protects a folder refuses the file search %s on Windows', async (pattern) => {
+    const { result } = await attempt(glob({ pattern }), {
+      mode: 'yolo',
+      rules: [rule('deny', 'Glob(secrets/**)', 'Keys stay private.')],
+      services: [hostEnvironmentServices('/nonexistent', 'win32')],
+    });
+    expect(result).toContain('Keys stay private.');
   });
 
   it('the user is asked, and the call runs once approved', async () => {

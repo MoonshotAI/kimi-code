@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Dialog } from '@moonshot-ai/app-ui';
-import { useKimiWebClient } from '@moonshot-ai/app-client/client';
+import { Button, Dialog } from '../ui';
+import { useKimiWebClient } from '../client/client';
 
 const emit = defineEmits<{
   relogin: [];

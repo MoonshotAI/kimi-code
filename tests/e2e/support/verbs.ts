@@ -27,9 +27,9 @@ interface VerbSpec {
 
 const ONLY_IN_A_SHELL = "Only the terminal UI runs inside the user's own shell, so only there does leaving the product hand a terminal back to the user.";
 const NO_REASON_OVER_ACP = 'ACP permission options carry only an option id, so an editor cannot send a reason with a rejection.';
-const ONE_PROMPT_AT_A_TIME_OVER_ACP =
-  'ACP has no way to send a message while a turn runs: a second session/prompt is refused (-32600, another turn is already in progress).';
-const NO_FREE_TEXT_OVER_ACP = "ACP's permission request carries only option ids, so an editor cannot send a free-text answer.";
+const NO_QUEUE_OVER_ACP =
+  'ACP has no way to leave a message for the next turn: a second session/prompt is refused while a turn runs (-32600, another turn is already in progress), and _session/steering puts the message into the running turn.';
+const NO_FREE_TEXT_OVER_ACP = "The form and the permission request that ACP editors get for a question offer only its options, so an editor cannot send a free-text answer.";
 const INPUT_IN_THE_EDITOR = "An editor writes prompts in its own input and keeps its own prompt history; the agent behind ACP never sees the user's input.";
 const NO_UNDO_OVER_ACP = 'ACP has no request to withdraw a message from the conversation.';
 const NO_STOP_MARK_OVER_ACP =
@@ -67,6 +67,17 @@ const SESSION_IN_USE_ELSEWHERE = {
 };
 const NO_RELOAD_OVER_ACP =
   'ACP has no request to reload a session, and kimi acp does not publish /reload among its commands, so an editor that sends it gets "Unknown ACP command".';
+const ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY = {
+  desktop: 'These are the keys and window switches of a terminal; the desktop app is driven with its own controls.',
+  web: 'These are the keys and window switches of a terminal; the page is driven with its own controls.',
+  acp: 'The editor owns the input box and the window, so no key reaches the agent.',
+};
+const ONLY_THE_TERMINAL_UI_LISTS_MODES = {
+  desktop: 'Desktop shows each mode in its own composer control, not in one status line.',
+  web: 'The web UI shows each mode in its own composer control, not in one status line.',
+  acp: 'The editor draws its own mode picker from the modes ACP reports.',
+} as const;
+
 const ONLY_THE_TERMINAL_UI_INITS = {
   acp: 'kimi acp does not publish /init among its commands, so an editor that sends it gets "Unknown ACP command".',
   desktop: 'The Desktop slash menu has no /init, and KAP has no request that generates AGENTS.md.',
@@ -79,6 +90,9 @@ const ONLY_THE_TERMINAL_UI_PASTES_FROM_THE_CLIPBOARD = {
   web: 'Web reads a pasted image from a browser paste event, which a test can only fake from inside the page; attach() picks the image through the Add menu instead.',
   acp: 'An editor reads its own clipboard and sends the image as a content block, which attach() covers.',
 };
+const NO_NEW_SESSION_KEY = 'The browser keeps these keys for itself, so the product does not offer them on the Web; the terminal UI and an ACP editor have no such keys.';
+const PASTES_COVERED_ELSEWHERE = 'editPastedText() and submitPastes() paste into the app window and the page; an ACP editor owns its input.';
+const ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY = 'This action presses the keys or uses the mouse of the app window and the page; the terminal UI has its own keys, and an ACP editor owns its input.';
 const NO_FILE_PICKER_IN_THE_TERMINAL = 'The terminal UI has no file picker: it attaches only an image pasted from the clipboard, which pasteImage() covers.';
 const NO_PLUGINS_OVER_ACP =
   'kimi acp publishes no /plugins command and ACP has no request that installs, turns off or removes a plugin; an editor gets the plugins the user manages in the terminal UI or the app.';
@@ -127,8 +141,8 @@ const ONLY_THE_APP_SHOWS_SUBAGENTS = {
   acp: 'ACP has no request that lists the background agents or opens the conversation of one.',
 };
 const ONLY_THE_APP_DRAWS_THE_SWARM_CARD = {
-  tui: 'The driver does not drive Swarm in the terminal UI yet: /swarm asks its own start question, and the members show in an animated progress grid rather than as rows with a status.',
-  acp: 'ACP has no request that turns Swarm mode on, and an editor sees AgentSwarm as one tool call without a row per member.',
+  tui: 'The terminal UI shows Swarm members in an animated progress grid rather than as rows with a status.',
+  acp: 'An editor sees AgentSwarm as one tool call without a row per member.',
 };
 const ONLY_THE_APP_KEEPS_A_TASK_OPEN = {
   tui: "The terminal UI shows a task's output only in its /tasks dialog, which the user closes before going on with the conversation; nothing stays open beside the conversation or comes back after a restart.",
@@ -148,6 +162,16 @@ const ONLY_THE_TERMINAL_UI_HAS_SHELL_MODE = {
   web: 'The web message input has no shell mode and the web UI cannot start a shell.',
 };
 const ONLY_DESKTOP_HAS_A_BROWSER = 'Only the Desktop app has a built-in browser that agents control, and only its settings have a Browser page that turns that control off.';
+const ATTACHMENTS_OPEN_IN_A_TAB = {
+  tui: 'The terminal UI has no file picker, so a sent message shows no attachment to press.',
+  desktop: 'Desktop hands the attachment to a window outside the app; the page opens it in a tab the driver can read.',
+  acp: 'An ACP editor shows the prompt it sent itself.',
+};
+const ONLY_THE_PAGE_LOSES_ITS_NETWORK = {
+  tui: 'The terminal UI runs the engine in its own process, so no network lies between the message input and the turn.',
+  desktop: 'Desktop runs its server on the same machine, so losing the network does not come between the window and the turn.',
+  acp: 'An ACP editor talks to the agent over stdio, which does not depend on the network.',
+};
 const NO_SEPARATE_SERVER = {
   tui: 'The terminal UI runs the engine in its own process; stopping it closes the conversation too.',
   acp: 'An ACP editor starts the agent over stdio; stopping the agent closes the connection the editor sends prompts over.',
@@ -174,6 +198,17 @@ const PROVIDERS_IN_SETTINGS = {
   acp: 'An ACP editor only picks among the models the agent offers; ACP has no request that adds or deletes a provider.',
 };
 
+const AT_THE_TERMINAL_CURSOR = {
+  absentBecause: {
+    acp: INPUT_IN_THE_EDITOR,
+    desktop: 'Desktop takes keys, pastes and the mouse in a text field that the browser edits; apps/desktop/tests/renderer/editor covers what the composer adds to it.',
+    web: 'Web takes keys, pastes and the mouse in a text field that the browser edits; apps/desktop/tests/renderer/editor covers what the composer adds to it.',
+  },
+  unavailableOn: {
+    win32: 'The default fullscreen mode hides the terminal cursor and draws its own, and the Windows console does not tell the driver where a hidden cursor stands.',
+  },
+} as const;
+
 const WINDOWS_CONSOLE = {
   absentBecause: ONLY_IN_A_SHELL,
   unavailableOn: { linux: 'This action needs the Windows console.', darwin: 'This action needs the Windows console.' },
@@ -182,6 +217,7 @@ const WINDOWS_CONSOLE = {
 export const VERBS = {
   pasteWindowsImage: { on: ['tui'], ...WINDOWS_CONSOLE, checksInterface: false },
   expectWindowsConsoleRestored: { on: ['tui'], ...WINDOWS_CONSOLE, checksInterface: true },
+  commentOnReply: { on: ['desktop', 'web'], absentBecause: 'This interaction uses the graphical message input and its controls.', checksInterface: false },
   quoteReply: { on: ['desktop', 'web'], absentBecause: 'This interaction uses the graphical message input and its controls.', checksInterface: false },
   cancelBusySend: { on: ['desktop', 'web'], absentBecause: 'This interaction uses the graphical message input and its controls.', checksInterface: true },
   editPastedText: { on: ['desktop', 'web'], absentBecause: 'This interaction uses the graphical message input and its controls.', checksInterface: false },
@@ -200,15 +236,28 @@ export const VERBS = {
   attach: { on: ['acp', 'desktop', 'web'], absentBecause: { tui: NO_FILE_PICKER_IN_THE_TERMINAL }, checksInterface: false },
   addAttachment: { on: ['desktop', 'web'], absentBecause: NO_ATTACHMENT_LIST, checksInterface: false },
   removeAttachment: { on: ['desktop', 'web'], absentBecause: NO_ATTACHMENT_LIST, checksInterface: false },
-  queue: { on: ['tui', 'desktop', 'web'], absentBecause: ONE_PROMPT_AT_A_TIME_OVER_ACP, checksInterface: false },
-  steer: { on: ['tui', 'desktop', 'web'], absentBecause: ONE_PROMPT_AT_A_TIME_OVER_ACP, checksInterface: false },
-  steerQueued: { on: ['tui', 'desktop', 'web'], absentBecause: ONE_PROMPT_AT_A_TIME_OVER_ACP, checksInterface: false },
+  mentionBy: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: false },
+  editQueued: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: false },
+  discardDraft: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: false },
+  interrupt: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: false },
+  openSessionList: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: false },
+  leaveSessionList: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: true },
+  approveByClick: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: false },
+  scrollBack: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: true },
+  scrollDown: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: true },
+  expectWindowTitle: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: true },
+  lookAway: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: false },
+  lookBack: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: false },
+  expectNotifications: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_DRIVEN_THIS_WAY, checksInterface: true },
+  queue: { on: ['tui', 'desktop', 'web'], absentBecause: NO_QUEUE_OVER_ACP, checksInterface: false },
+  steer: { on: SURFACES, checksInterface: false },
+  steerQueued: { on: ['tui', 'desktop', 'web'], absentBecause: NO_QUEUE_OVER_ACP, checksInterface: false },
   background: { on: ['tui', 'desktop', 'web'], absentBecause: NO_BACKGROUNDING_OVER_ACP, checksInterface: false },
   expectTask: { on: ['tui', 'desktop', 'web'], absentBecause: TASK_LIST_OVER_ACP, checksInterface: true },
   openTask: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_KEEPS_A_TASK_OPEN, checksInterface: false },
   expectTaskPanel: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_KEEPS_A_TASK_OPEN, checksInterface: true },
   expectSubagents: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_SUBAGENTS, checksInterface: true },
-  setSwarmMode: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_DRAWS_THE_SWARM_CARD, checksInterface: false },
+  setSwarmMode: { on: ['tui', 'desktop', 'web'], absentBecause: { acp: 'ACP has no request that turns Swarm mode on.' }, checksInterface: false },
   expectSwarm: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_DRAWS_THE_SWARM_CARD, checksInterface: true },
   expectSubagentConversation: { on: ['desktop', 'web'], absentBecause: ONLY_THE_APP_SHOWS_SUBAGENTS, checksInterface: true },
   expectComposerLayout: { on: ['desktop', 'web'], absentBecause: ONLY_THE_DOCK_HAS_WORK_PILLS, checksInterface: true },
@@ -224,6 +273,7 @@ export const VERBS = {
   rejectPlanAndExit: { on: ['desktop', 'web', 'acp'], absentBecause: NO_REJECT_AND_EXIT_IN_THE_TERMINAL, checksInterface: false },
   expectPlanReview: { on: SURFACES, checksInterface: true },
   answer: { on: SURFACES, checksInterface: false },
+  answerSeveral: { on: SURFACES, checksInterface: false },
   answerOther: { on: ['tui', 'desktop', 'web'], absentBecause: NO_FREE_TEXT_OVER_ACP, checksInterface: false },
   dismissQuestion: { on: SURFACES, checksInterface: false },
   setPermissionMode: { on: SURFACES, checksInterface: false },
@@ -246,6 +296,11 @@ export const VERBS = {
   recallNext: { on: ['tui'], absentBecause: 'The driver only walks forward through directory-scoped input history in the terminal UI.', checksInterface: false },
   submit: { on: ['tui', 'desktop', 'web'], absentBecause: INPUT_IN_THE_EDITOR, checksInterface: false },
   expectComposer: { on: ['tui', 'desktop', 'web'], absentBecause: INPUT_IN_THE_EDITOR, checksInterface: true },
+  typeInComposer: { on: ['tui'], ...AT_THE_TERMINAL_CURSOR, checksInterface: false },
+  pressInComposer: { on: ['tui'], ...AT_THE_TERMINAL_CURSOR, checksInterface: false },
+  pasteBlock: { on: ['tui'], ...AT_THE_TERMINAL_CURSOR, checksInterface: false },
+  selectInComposer: { on: ['tui'], ...AT_THE_TERMINAL_CURSOR, checksInterface: false },
+  expectCaret: { on: ['tui'], ...AT_THE_TERMINAL_CURSOR, checksInterface: true },
   reopenOnAnotherPort: { on: ['web'], absentBecause: ONLY_THE_WEB_UI_HAS_AN_ADDRESS, checksInterface: false, bySession: true },
   reconnect: { on: ['acp'], absentBecause: ONLY_AN_EDITOR_RESUMES, checksInterface: false, bySession: true },
   relaunch: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_IS_RELAUNCHED_FROM_A_SHELL, checksInterface: false, bySession: true },
@@ -269,6 +324,7 @@ export const VERBS = {
     checksInterface: true,
   },
   fork: { on: SURFACES, checksInterface: false },
+  forkAfter: { on: ['desktop', 'web'], absentBecause: 'The terminal UI and an ACP editor fork a session only as a whole; only the windows have a fork button under each reply.', checksInterface: false },
   deleteSession: { on: SURFACES, checksInterface: false },
   archiveSession: { on: ['desktop', 'web'], absentBecause: NO_ARCHIVE, checksInterface: false },
   restoreSession: { on: ['desktop', 'web'], absentBecause: NO_ARCHIVE, checksInterface: false },
@@ -279,6 +335,37 @@ export const VERBS = {
   renameProject: { on: ['desktop', 'web'], absentBecause: NO_PROJECT_LIST, checksInterface: true },
   setProjectPinned: { on: ['desktop', 'web'], absentBecause: NO_PROJECT_LIST, checksInterface: true },
   importProjectDirectory: { on: ['desktop', 'web'], absentBecause: NO_PROJECT_LIST, checksInterface: true },
+  newSessionByKey: { on: ['desktop'], absentBecause: NO_NEW_SESSION_KEY, checksInterface: false },
+  switchSessionByKey: { on: ['desktop'], absentBecause: NO_NEW_SESSION_KEY, checksInterface: true },
+  renameListedSession: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: true },
+  setSessionListView: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: true },
+  expectSessionListView: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: true },
+  foldProject: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: true },
+  expectProjectFolded: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: true },
+  dragPinnedSession: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: false },
+  expectPinnedOrder: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: true },
+  switchPanelTab: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: true },
+  closePanelTab: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: true },
+  expectPanelTabs: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: true },
+  expectOpenFile: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: true },
+  expandPanel: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: true },
+  restorePanelByKey: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: true },
+  searchTreeFile: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: true },
+  findInConversation: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: true },
+  sendPasted: { on: ['tui'], absentBecause: PASTES_COVERED_ELSEWHERE, checksInterface: false },
+  chooseDraftProject: { on: ['web'], absentBecause: PROJECTS_ON_THE_WEB, checksInterface: true },
+  newProject: { on: ['web'], absentBecause: PROJECTS_ON_THE_WEB, checksInterface: false },
+  newSessionIn: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: false },
+  showMoreSessions: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: false },
+  approveByKey: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: false },
+  rejectByKey: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: false },
+  stopByKey: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: true },
+  answerByKey: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: true },
+  dropFile: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: false },
+  submitPastes: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: false },
+  resendFewerPastes: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: false },
+  openSentAttachment: { on: ['web'], absentBecause: ATTACHMENTS_OPEN_IN_A_TAB, checksInterface: true },
+  openLinkedFile: { on: ['desktop', 'web'], absentBecause: ONLY_THE_WINDOWS_ARE_DRIVEN_THIS_WAY, checksInterface: true },
   previewTreeFile: { on: ['desktop', 'web'], absentBecause: 'Only the app and Web show a project file tree and preview.', checksInterface: true },
   reopenFilesPanel: { on: ['desktop', 'web'], absentBecause: 'Only the app and Web keep file previews in a side panel.', checksInterface: true },
   sendTreeFile: { on: ['desktop', 'web'], absentBecause: 'Only the app and Web can add a file to chat from the project tree.', checksInterface: false },
@@ -288,14 +375,7 @@ export const VERBS = {
   reloadPage: { on: ['web'], absentBecause: NO_PAGE_TO_RELOAD, checksInterface: false },
   expectTranscript: { on: SURFACES, checksInterface: true },
   exit: { on: ['tui'], absentBecause: ONLY_IN_A_SHELL, checksInterface: false },
-  expectTerminalRestored: {
-    on: ['tui'],
-    absentBecause: ONLY_IN_A_SHELL,
-    unavailableOn: {
-      win32: 'Windows keeps the input modes in the console rather than in a POSIX terminal, and the driver cannot read them back after the CLI exits yet.',
-    },
-    checksInterface: true,
-  },
+  expectTerminalRestored: { on: ['tui'], absentBecause: ONLY_IN_A_SHELL, checksInterface: true },
   openSession: { on: SURFACES, checksInterface: false },
   openBrokenSession: { on: SURFACES, checksInterface: true },
   searchSession: {
@@ -307,6 +387,7 @@ export const VERBS = {
   init: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_INITS, checksInterface: false },
   useSkill: { on: SURFACES, checksInterface: false },
   switchModel: { on: SURFACES, checksInterface: false },
+  switchModelForSession: { on: ['tui'], absentBecause: 'Only the terminal UI has a separate key (Alt+S) that switches the model without saving it as the default.', checksInterface: true },
   editGlobalInstructions: {
     on: ['desktop', 'web'],
     absentBecause: 'Only Desktop and Web have a settings editor for the global AGENTS.md file.',
@@ -341,6 +422,7 @@ export const VERBS = {
   runShell: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_HAS_SHELL_MODE, checksInterface: false },
   expectShellOutput: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_HAS_SHELL_MODE, checksInterface: true },
   setPlanMode: { on: SURFACES, checksInterface: false },
+  expectModes: { on: ['tui'], absentBecause: ONLY_THE_TERMINAL_UI_LISTS_MODES, checksInterface: true },
   btw: { on: ['tui', 'desktop', 'web'], absentBecause: NO_SIDE_QUESTION_OVER_ACP, checksInterface: false },
   startGoal: { on: ['tui', 'desktop', 'web'], absentBecause: NO_GOAL_OVER_ACP, checksInterface: false },
   controlGoal: { on: ['tui', 'desktop', 'web'], absentBecause: NO_GOAL_OVER_ACP, checksInterface: false },
@@ -359,9 +441,11 @@ export const VERBS = {
   retryConnection: { on: ['desktop'], absentBecause: ONLY_DESKTOP_STARTS_A_LOCAL_SERVER, checksInterface: false },
   stopServer: { on: ['desktop', 'web'], absentBecause: NO_SEPARATE_SERVER, checksInterface: false },
   startServer: { on: ['desktop', 'web'], absentBecause: NO_SEPARATE_SERVER, checksInterface: false },
+  steerOffline: { on: ['web'], absentBecause: ONLY_THE_PAGE_LOSES_ITS_NETWORK, checksInterface: true },
   sendWithoutServer: { on: ['desktop', 'web'], absentBecause: NO_SEPARATE_SERVER, checksInterface: true },
   signIn: { on: SURFACES, checksInterface: false },
   signOut: { on: SURFACES, checksInterface: false },
+  logOutOfProvider: { on: ['tui'], absentBecause: { desktop: 'Desktop deletes a provider in Settings, with deleteProvider().', web: 'Web deletes a provider in Settings, with deleteProvider().', acp: PROVIDERS_IN_SETTINGS.acp }, checksInterface: false },
   sendFeedback: { on: ['desktop', 'web'], absentBecause: FEEDBACK_IN_A_DIALOG, checksInterface: true },
   rateReply: { on: ['desktop', 'web'], absentBecause: RATINGS_UNDER_REPLIES, checksInterface: true },
 } as const satisfies Readonly<Record<string, VerbSpec>>;
@@ -472,6 +556,8 @@ export function firstPromptOf(title: string): string {
   if (title.startsWith(FORK_TITLE)) return firstPromptOf(title.slice(FORK_TITLE.length));
   return title.startsWith(IMPORTED_TITLE) ? title.slice(IMPORTED_TITLE.length) : title;
 }
+
+export type SessionListView = 'flat' | 'grouped';
 
 export type SessionBadge = 'unread' | 'approval' | 'question' | 'none';
 
@@ -611,8 +697,11 @@ export type PlanModeState = 'on' | 'off';
 
 export type SwarmModeState = 'on' | 'off';
 
+export type SessionMode = Exclude<PermissionMode, 'manual'> | 'plan' | 'swarm';
+
 export type SwarmMemberStatus = 'running' | 'finished';
 export type GoalAction = 'pause' | 'resume' | 'cancel';
+export type GoalControl = 'button' | 'command';
 export type GoalState = 'active' | 'paused' | 'blocked' | 'none';
 
 export type TerminalCloseAnswer = 'cancel' | 'terminate';
@@ -652,7 +741,16 @@ export interface Control<T> {
   readonly against: T;
 }
 
+export type ComposerKey = 'left' | 'right' | 'up' | 'down' | 'backspace';
+
+export interface CaretExpectation {
+  readonly before: string;
+  readonly after: string;
+  readonly outOfView?: string;
+}
+
 interface VerbSignatures {
+  commentOnReply(word: string, comment: string): Promise<void>;
   quoteReply(word: string, text: string): Promise<void>;
   cancelBusySend(): Promise<void>;
   editPastedText(original: string, edited: string, preview: string): Promise<void>;
@@ -663,6 +761,19 @@ interface VerbSignatures {
   pasteWindowsImage(text: string, width: number, height: number): Promise<void>;
   pasteImage(path: string, text: string): Promise<void>;
   mention(path: string, text: string): Promise<void>;
+  mentionBy(typed: string, path: string, text: string): Promise<void>;
+  editQueued(text: string, addition: string): Promise<void>;
+  discardDraft(draft: string): Promise<void>;
+  interrupt(): Promise<void>;
+  openSessionList(): Promise<void>;
+  leaveSessionList(): Promise<void>;
+  approveByClick(): Promise<void>;
+  scrollBack(text: string): Promise<void>;
+  scrollDown(text: string): Promise<void>;
+  expectWindowTitle(title: string): Promise<void>;
+  lookAway(): Promise<void>;
+  lookBack(): Promise<void>;
+  expectNotifications(count: number): Promise<void>;
   attach(path: string, text: string): Promise<void>;
   addAttachment(path: string): Promise<void>;
   removeAttachment(path: string): Promise<void>;
@@ -690,6 +801,7 @@ interface VerbSignatures {
   rejectPlanAndExit(): Promise<void>;
   expectPlanReview(text: string, control?: Control<readonly string[]>): Promise<void>;
   answer(option: string): Promise<void>;
+  answerSeveral(options: readonly string[]): Promise<void>;
   answerOther(text: string): Promise<void>;
   dismissQuestion(): Promise<void>;
   setPermissionMode(mode: PermissionMode): Promise<void>;
@@ -707,11 +819,16 @@ interface VerbSignatures {
   continue(): Promise<void>;
   restart(): Promise<void>;
   restartDuringTurn(): Promise<void>;
-  undo(): Promise<void>;
+  undo(prompt?: string): Promise<void>;
   recallPrevious(): Promise<void>;
   recallNext(): Promise<void>;
   submit(text: string): Promise<void>;
   expectComposer(text: string): Promise<void>;
+  typeInComposer(text: string): Promise<void>;
+  pressInComposer(key: ComposerKey, times?: number): Promise<void>;
+  pasteBlock(text: string): Promise<void>;
+  selectInComposer(text: string): Promise<void>;
+  expectCaret(expectation: CaretExpectation): Promise<void>;
   reopenOnAnotherPort(): Promise<void>;
   reconnect(): Promise<void>;
   relaunch(how: Relaunch): Promise<void>;
@@ -727,6 +844,7 @@ interface VerbSignatures {
   refreshWorktrees(sizesMB: Readonly<Record<string, number>>, totalMB: number, open?: string): Promise<void>;
   deleteWorktree(choice: 'keep' | 'delete', uncommittedFiles: number): Promise<void>;
   fork(): Promise<void>;
+  forkAfter(reply: string): Promise<void>;
   deleteSession(title: string): Promise<void>;
   archiveSession(title: string): Promise<void>;
   restoreSession(title: string): Promise<void>;
@@ -737,11 +855,42 @@ interface VerbSignatures {
   renameProject(from: string, to: string): Promise<void>;
   setProjectPinned(name: string, pinned: boolean): Promise<void>;
   importProjectDirectory(directory: string): Promise<void>;
+  newSessionByKey(): Promise<void>;
+  switchSessionByKey(direction: 'previous' | 'next', title: string): Promise<void>;
+  renameListedSession(from: string, to: string): Promise<void>;
+  setSessionListView(view: SessionListView): Promise<void>;
+  expectSessionListView(view: SessionListView): Promise<void>;
+  foldProject(name: string): Promise<void>;
+  expectProjectFolded(name: string, folded: boolean): Promise<void>;
+  dragPinnedSession(title: string, place: 'above' | 'below', other: string): Promise<void>;
+  expectPinnedOrder(titles: readonly string[]): Promise<void>;
+  switchPanelTab(title: string, line: string): Promise<void>;
+  closePanelTab(title: string): Promise<void>;
+  expectPanelTabs(titles: readonly string[], active?: string): Promise<void>;
+  expectOpenFile(line: string): Promise<void>;
+  expandPanel(): Promise<void>;
+  restorePanelByKey(): Promise<void>;
+  searchTreeFile(query: string, path: string, line: string): Promise<void>;
+  findInConversation(query: string, matches: readonly string[]): Promise<void>;
+  sendPasted(pasted: string, question: string): Promise<void>;
+  chooseDraftProject(project: string): Promise<void>;
+  newProject(folder: string, ...more: readonly string[]): Promise<void>;
+  newSessionIn(project: string): Promise<void>;
+  showMoreSessions(project: string): Promise<void>;
+  approveByKey(options?: ApproveOptions): Promise<void>;
+  rejectByKey(): Promise<void>;
+  stopByKey(): Promise<void>;
+  answerByKey(options: readonly string[]): Promise<void>;
+  dropFile(path: string, text: string): Promise<void>;
+  submitPastes(text: string, times: number): Promise<void>;
+  resendFewerPastes(kept: number): Promise<void>;
+  openSentAttachment(name: string, line: string): Promise<void>;
+  openLinkedFile(link: string, line: string): Promise<void>;
   previewTreeFile(path: string, line: string, switchTo?: string): Promise<void>;
   reopenFilesPanel(line: string): Promise<void>;
   sendTreeFile(path: string, text: string): Promise<void>;
   addWorkspace(): Promise<void>;
-  compact(): Promise<void>;
+  compact(instruction?: string): Promise<void>;
   resize(size: WindowSize): Promise<void>;
   reloadPage(): Promise<void>;
   expectTranscript(text: string, expectedCount?: 0 | 1): Promise<void>;
@@ -749,15 +898,16 @@ interface VerbSignatures {
   expectTerminalRestored(): Promise<void>;
   openSession(title: string): Promise<void>;
   openBrokenSession(title: string, problem: string): Promise<void>;
-  searchSession(query: string, title: string): Promise<void>;
+  searchSession(query: string, title: string, open?: 'click' | 'keyboard', firstPrompt?: string): Promise<void>;
   reload(): Promise<void>;
   init(): Promise<void>;
   useSkill(name: string): Promise<void>;
   switchModel(name: string): Promise<void>;
+  switchModelForSession(name: string): Promise<void>;
   editGlobalInstructions(previous: string, draft: string, action: 'save' | 'discard'): Promise<void>;
   setSubagentModel(name: string): Promise<void>;
   setThinkingEffort(effort: string): Promise<void>;
-  installPlugin(name: string): Promise<void>;
+  installPlugin(name: string, options?: InstallPluginOptions): Promise<void>;
   setPluginEnabled(name: string, enabled: boolean): Promise<void>;
   uninstallPlugin(name: string): Promise<void>;
   authorizeMcp(server: string): Promise<void>;
@@ -780,9 +930,10 @@ interface VerbSignatures {
   closeTerminal(answer?: TerminalCloseAnswer): Promise<void>;
   quoteTerminalOutput(line: string, text: string): Promise<void>;
   setPlanMode(state: PlanModeState): Promise<void>;
+  expectModes(modes: readonly SessionMode[]): Promise<void>;
   btw(question: string, reply: string): Promise<void>;
-  startGoal(objective: string): Promise<void>;
-  controlGoal(action: GoalAction): Promise<void>;
+  startGoal(objective: string, by?: GoalControl): Promise<void>;
+  controlGoal(action: GoalAction, by?: GoalControl): Promise<void>;
   expectGoal(state: GoalState): Promise<void>;
   expectTodos(todos: readonly TodoItem[], control?: Control<readonly TodoItem[]>): Promise<void>;
   addProvider(provider: CustomProvider): Promise<void>;
@@ -798,9 +949,11 @@ interface VerbSignatures {
   retryConnection(): Promise<void>;
   stopServer(): Promise<void>;
   startServer(): Promise<void>;
+  steerOffline(text: string): Promise<void>;
   sendWithoutServer(text: string): Promise<void>;
   signIn(ending?: SignInEnding): Promise<void>;
   signOut(): Promise<void>;
+  logOutOfProvider(name: string): Promise<void>;
   sendFeedback(text: string, options?: FeedbackOptions): Promise<void>;
   rateReply(reply: string, rating: ReplyRating, feedback?: ReplyFeedback): Promise<void>;
 }
@@ -827,6 +980,10 @@ export interface SecondClientDriver extends SecondClient {
   frame(): Promise<Frame>;
   describe(): Promise<string>;
   close(): Promise<void>;
+}
+
+export interface InstallPluginOptions {
+  readonly asksToAuthorize?: string;
 }
 
 export type Diagnostic = { readonly name: string; readonly body: string } | { readonly name: string; readonly path: string };
@@ -952,6 +1109,7 @@ export interface SurfaceLaunch {
   readonly mcpAuthorization?: true;
   readonly terminalLagMs?: number;
   readonly sessionLoadLagMs?: number;
+  readonly serverMessageGapMs?: number;
   readonly configuredModel?: string;
   readonly serverToken?: 'typed' | 'corrected';
   readonly kimiCliMigration?: 'with-sessions';

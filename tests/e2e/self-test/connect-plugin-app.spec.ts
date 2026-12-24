@@ -15,7 +15,7 @@ selfTest('connectPluginApp', {
         kimi.pluginMarketplace({ plugins: [publishPlugin(kimi, { id: 'tracker-kit', displayName: 'Tracker Kit', skill, apps: { tracker: mcp('tracker') } })] });
         model.script(say('It can ping.'));
         await product.signIn();
-        await product.installPlugin('Tracker Kit');
+        await product.installPlugin('Tracker Kit', { asksToAuthorize: 'tracker' });
         await product.closeAuthorizationPage('tracker');
         await product.restart();
         await product.connectPluginApp('Tracker Kit', 'tracker');
@@ -33,7 +33,7 @@ selfTest('connectPluginApp', {
       run: async ({ product, kimi, mcp }) => {
         kimi.pluginMarketplace({ plugins: [publishPlugin(kimi, { id: 'tracker-kit', displayName: 'Tracker Kit', apps: { tracker: mcp('tracker') } })] });
         await product.signIn();
-        await product.installPlugin('Tracker Kit');
+        await product.installPlugin('Tracker Kit', { asksToAuthorize: 'tracker' });
         await product.closeAuthorizationPage('tracker');
         await product.restart();
         await product.connectPluginApp('Tracker Kit', 'tracker');

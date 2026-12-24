@@ -39,7 +39,7 @@ export class PluginAgentProfileLoaderService
       : AGENT_PROFILE_SOURCE_PRIORITY.plugin;
     this._register(
       this.plugins.onDidReload((event) => {
-        event.waitUntil(this.reload().catch((error) => {
+        event.waitUntil(this.reload().catch((error: unknown) => {
           this.log.warn(`agent profile loader "${this.sourceId}" reload failed: ${String(error)}`);
         }));
       }),

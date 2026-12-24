@@ -16,6 +16,7 @@ function fakeEntry(overrides: {
   id: 'kimi-cu' | 'kimi-webbridge';
   pluginId?: string;
   supported?: boolean;
+  unsupportedReason?: CapabilityEntry['unsupportedReason'];
   detect?: CapabilityDetectResult | (() => CapabilityDetectResult);
   install?: (report: CapabilityInstallReporter) => Promise<string | undefined>;
   requestPermissions?: () => Promise<void>;
@@ -26,6 +27,7 @@ function fakeEntry(overrides: {
     displayName: overrides.id,
     description: 'fake',
     supported: overrides.supported ?? true,
+    ...(overrides.unsupportedReason === undefined ? {} : { unsupportedReason: overrides.unsupportedReason }),
     detect: () =>
       Promise.resolve(
         typeof overrides.detect === 'function'
@@ -155,6 +157,17 @@ describe('CapabilityService', () => {
     const unsupported = list.find((c) => c.id === 'kimi-webbridge');
     expect(unsupported?.state).toBe('unsupported');
     expect(unsupported?.supported).toBe(false);
+  });
+
+  it('carries the unsupported reason in both status and descriptors', async () => {
+    const reason = { code: 'macos-version' as const, minVersion: '14.0' };
+    const service = fakeService([
+      fakeEntry({ id: 'kimi-cu', pluginId: 'kimi-cu', supported: false, unsupportedReason: reason }),
+    ]);
+
+    const [status] = await service.listCapabilities();
+    expect(status?.unsupportedReason).toEqual(reason);
+    expect(service.describeCapabilities()[0]?.unsupportedReason).toEqual(reason);
   });
 
   it('throws capability.not_found for unknown ids', async () => {

@@ -1,5 +1,5 @@
 import { createUserMessage, type ContentPart, type TextPart, type ToolCall, type ToolMessage } from '@moonshot-ai/core/llm/message';
-import { codePointBoundaryStart, sliceOnCodePointBoundary } from '#/_base/text/code-points';
+import { codePointBoundaryStart, sliceOnCodePointBoundary } from '@moonshot-ai/core/utils/code-points';
 import { isUserPromptSubmitHookPart } from '#/agent/contextMemory/hookParts';
 import type { ContextMessage } from '#/agent/contextMemory/types';
 import { analyzeBashReadOnly } from '#/agent/permissionPolicy/policies/bash-read-only';

@@ -26,7 +26,9 @@ import { registerMcpRoutes } from './mcp';
 import { registerMcpEntriesRoutes } from './mcpEntries';
 import { registerModelCatalogRoutes } from './modelCatalog';
 import { registerOAuthRoutes } from './oauth';
+import { registerPluginAssetRoutes } from './pluginAssets';
 import { registerPluginsRoutes } from './plugins';
+import type { PluginMcpDirectCaller } from '../services/plugins/pluginMcpCaller';
 import { registerPromptsRoutes } from './prompts';
 import { registerRemoteControlRoutes, type RemoteControlRouteOptions } from './remoteControl';
 import { registerResourceConfigsRoutes } from './resourceConfigs';
@@ -83,6 +85,8 @@ export interface RegisterApiV1RoutesOptions {
   readonly managedHost?: boolean;
   readonly webTitle?: string;
   readonly feedbackProxy?: FeedbackProxyResolver;
+  readonly pluginAssetToken?: string;
+  readonly pluginMcpCaller?: PluginMcpDirectCaller;
 }
 
 export async function registerApiV1Routes(
@@ -208,7 +212,23 @@ export async function registerApiV1Routes(
         apiV1 as unknown as Parameters<typeof registerCapabilitiesRoutes>[0],
         core,
       );
-      registerPluginsRoutes(apiV1 as unknown as Parameters<typeof registerPluginsRoutes>[0], core);
+      registerPluginsRoutes(
+        apiV1 as unknown as Parameters<typeof registerPluginsRoutes>[0],
+        core,
+        {
+          serverVersion: opts.serverVersion,
+          assetToken: opts.pluginAssetToken,
+          pluginMcpCaller: opts.pluginMcpCaller,
+        },
+      );
+      if (opts.pluginAssetToken !== undefined) {
+        registerPluginAssetRoutes(
+          apiV1 as unknown as Parameters<typeof registerPluginAssetRoutes>[0],
+          core,
+          opts.pluginAssetToken,
+          opts.serverVersion,
+        );
+      }
       registerInteractionsRoutes(
         apiV1 as unknown as Parameters<typeof registerInteractionsRoutes>[0],
         core,

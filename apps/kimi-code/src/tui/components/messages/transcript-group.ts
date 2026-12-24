@@ -542,7 +542,7 @@ export class TranscriptGroupComponent implements DomComponent {
           textWrap: 'nowrap',
           textOverflow: 'ellipsis',
         });
-        slot.subjectBlock.replaceChildren(styledSpan(oneLine(subject), { dim: true }));
+        slot.subjectBlock.replaceChildren(styledSpan(firstLine(subject), { dim: true }));
       } else {
         slot.subjectBlock.hidden = true;
         slot.subjectBlock.replaceChildren();
@@ -1053,7 +1053,9 @@ export class TranscriptRowComponent implements DomComponent {
   private element: Box | undefined;
   private rowBox: Box | undefined;
   private markerBlock: TextBlock | undefined;
+  private verbBlock: TextBlock | undefined;
   private textBlock: TextBlock | undefined;
+  private statusBlock: TextBlock | undefined;
   private rowLook: PointerLook | undefined;
 
   constructor(
@@ -1081,6 +1083,8 @@ export class TranscriptRowComponent implements DomComponent {
     if (hasDetailLayoutWidth(this.item.display)) {
       this.item.display.setDetailLayoutWidth(next);
     }
+    if (isExpandedComponent(this.item.display)) this.syncElement();
+    else this.syncStatusBlock();
   }
 
   invalidate(): void {
@@ -1122,22 +1126,23 @@ export class TranscriptRowComponent implements DomComponent {
       bold: true,
       color: themeColor(status.kind === 'failed' ? 'error' : 'textDim'),
     });
-    const suffixNodes = statusSuffixNodes(status, now);
-    if (open) {
-      Object.assign(textBlock.style, { textWrap: 'wrap', textOverflow: undefined });
-      textBlock.replaceChildren(
-        verbSpan,
-        ...(subject === undefined ? [] : [' ', styledSpan(subject, { dim: true })]),
-        ...suffixNodes,
-      );
-    } else {
-      Object.assign(textBlock.style, { textWrap: 'nowrap', textOverflow: 'ellipsis' });
-      textBlock.replaceChildren(
-        verbSpan,
-        ...(subject === undefined ? [] : [' ', styledSpan(oneLine(subject), { dim: true })]),
-        ...suffixNodes,
-      );
-    }
+    const columns = this.lastWidth - visibleWidth(marker);
+    const beside =
+      open && subject !== undefined && columns - visibleWidth(rowVerb) - 1 >= MIN_WRAPPED_SUBJECT_WIDTH;
+    const verbBlock = this.verbBlock!;
+    verbBlock.hidden = !beside;
+    verbBlock.replaceChildren(...(beside ? [verbSpan, ' '] : []));
+    Object.assign(
+      textBlock.style,
+      open ? { textWrap: 'wrap', textOverflow: undefined } : { textWrap: 'nowrap', textOverflow: 'ellipsis' },
+    );
+    textBlock.replaceChildren(
+      ...(beside ? [] : [verbSpan, ...(subject === undefined ? [] : [' '])]),
+      ...(subject === undefined ? [] : [styledSpan(open ? subject : firstLine(subject), { dim: true })]),
+      ...statusSuffixNodes(status, now),
+    );
+    this.statusBlock!.replaceChildren(...statusSuffixNodes(status, now));
+    this.syncStatusBlock();
 
     const children: Element[] = [this.rowBox!];
     if (shown && hasRowDetailElement(display)) {
@@ -1206,9 +1211,13 @@ export class TranscriptRowComponent implements DomComponent {
     rowBox.style.flexDirection = 'row';
     const markerBlock = nowrapBlock();
     Object.assign(markerBlock.style, { flexShrink: 0, userSelect: 'none' });
+    const verbBlock = nowrapBlock();
+    verbBlock.style.flexShrink = 0;
     const textBlock = singleLineBlock();
     Object.assign(textBlock.style, { flexGrow: 1, flexBasis: 0 });
-    rowBox.append(markerBlock, textBlock);
+    const statusBlock = nowrapBlock();
+    Object.assign(statusBlock.style, { flexShrink: 0, userSelect: 'none' });
+    rowBox.append(markerBlock, verbBlock, textBlock, statusBlock);
 
     box.addEventListener('click', (event) => {
       if (event.defaultPrevented) return;
@@ -1228,15 +1237,27 @@ export class TranscriptRowComponent implements DomComponent {
     this.element = box;
     this.rowBox = rowBox;
     this.markerBlock = markerBlock;
+    this.verbBlock = verbBlock;
     this.textBlock = textBlock;
+    this.statusBlock = statusBlock;
     return box;
+  }
+
+  private syncStatusBlock(): void {
+    const { textBlock, statusBlock } = this;
+    if (textBlock === undefined || statusBlock === undefined) return;
+    const columns = this.lastWidth - visibleWidth(rowMarker(this.item));
+    statusBlock.hidden =
+      isExpandedComponent(this.item.display) || visibleWidth(textBlock.textContent) <= columns;
   }
 
   private applyRowLook(now: Instant): void {
     const active = this.rowLook !== undefined && this.canToggleAt(now);
     const background = active ? POINTER_BACKGROUNDS[this.rowLook!] : undefined;
     if (this.markerBlock !== undefined) this.markerBlock.style.backgroundColor = background;
+    if (this.verbBlock !== undefined) this.verbBlock.style.backgroundColor = background;
     if (this.textBlock !== undefined) this.textBlock.style.backgroundColor = background;
+    if (this.statusBlock !== undefined) this.statusBlock.style.backgroundColor = background;
   }
 
   private live(now: Instant): boolean {
@@ -1430,6 +1451,10 @@ function diffNodes(added: number, removed: number): (Span | string)[] {
 
 function rowHead(item: LogicalTranscriptItem, status: RowStatus): string {
   return currentTheme.boldFg(status.kind === 'failed' ? 'error' : 'textDim', item.label.rowVerb);
+}
+
+function firstLine(subject: string): string {
+  return oneLine(subject.replaceAll('\r\n', '\n'));
 }
 
 function rowMarker(item: LogicalTranscriptItem): string {

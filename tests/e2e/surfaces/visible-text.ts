@@ -26,7 +26,7 @@ interface PageDocument {
 }
 
 export function visibleTexts(areas: Locator): Promise<string[]> {
-  return areas.evaluateAll((elements: PageElement[]) => {
+  return areas.evaluateAll((elements: unknown[]) => {
     const TEXT = 3;
     const rendered = (element: PageElement): boolean => {
       if (!element.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
@@ -51,6 +51,6 @@ export function visibleTexts(areas: Locator): Promise<string[]> {
         .join('');
     const readElement = (element: PageElement): string =>
       read(element, element.childNodes) + (element.shadowRoot ? read(element, element.shadowRoot.childNodes) : '');
-    return elements.map(readElement);
+    return (elements as PageElement[]).map(readElement);
   });
 }

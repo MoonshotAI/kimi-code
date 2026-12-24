@@ -1,4 +1,5 @@
 import {
+  configureDiagnosticLogs,
   createKimiHarness,
   ErrorCodes,
   flushDiagnosticLogs,
@@ -178,6 +179,7 @@ const MIGRATE_CLI_OPTIONS: CLIOptions = {
 export function main(): void {
   process.title = PROCESS_NAME;
   installCrashHandlers();
+  void configureDiagnosticLogs(resolveKimiHome());
   void maybeRelaunchWithStagedNativeUpdate({
     exePath: process.execPath,
     argv: process.argv,
@@ -219,7 +221,8 @@ function bootstrap(): void {
           }
         })
         .catch(async (error: unknown) => {
-          process.exitCode = 1;
+          const exitCode = Number(process.exitCode) || 1;
+          process.exitCode = exitCode;
           const operation = opts.print === true || opts.prompt !== undefined ? 'run prompt' : 'start shell';
           await logStartupFailure(operation, error);
           process.stderr.write(
@@ -228,7 +231,7 @@ function bootstrap(): void {
             }),
           );
           process.stderr.write(`See log: ${resolveGlobalLogPath(resolveKimiHome())}\n`);
-          process.exit(1);
+          process.exit(exitCode);
         });
     },
     (migrateOptions) => {

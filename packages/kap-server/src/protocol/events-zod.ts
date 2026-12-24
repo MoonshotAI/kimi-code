@@ -5,7 +5,7 @@ import { isoDateTimeSchema } from './primitives';
 import { capabilityInstallProgressSchema } from './rest-capability';
 import { configResponseSchema } from './rest-config';
 import { uiPreferencesChangedSchema } from './rest-ui-preferences';
-import { sessionSchema } from './session';
+import { sessionLockHolderSchema, sessionSchema } from './session';
 import { workspaceSchema } from './workspace';
 
 const eventCreatedAt = { event_created_at: isoDateTimeSchema };
@@ -112,6 +112,15 @@ export const hostChangedEventSchema = z.object({
 
 export const hostGlobalEventSchema = hostChangedEventSchema.extend(eventCreatedAt);
 
+export const sessionAccessChangedEventSchema = z.object({
+  type: z.literal('event.session.access_changed'),
+  session_id: z.string(),
+  writable: z.boolean(),
+  reason: z.enum(['takeover', 'released', 'acquired']).optional(),
+  holder: sessionLockHolderSchema.optional(),
+  ...eventCreatedAt,
+});
+
 export const uiPreferencesGlobalEventSchema = z.object({
   type: z.literal('ui_preferences'),
   revision: z.number().int().min(0),
@@ -128,4 +137,5 @@ export const pushEventSchema = z.discriminatedUnion('type', [
   capabilityGlobalEventSchema,
   hostGlobalEventSchema,
   uiPreferencesGlobalEventSchema,
+  sessionAccessChangedEventSchema,
 ]);

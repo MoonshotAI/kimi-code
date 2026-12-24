@@ -1,9 +1,12 @@
 import assert from "node:assert";
 import { after, before, describe, it, type TestContext } from "node:test";
+import { rgbColor } from "../src/colors.ts";
 import { ScrollView as LegacyScrollView } from "../src/components/scroll-view.ts";
 import { VStack } from "../src/components/v-stack.ts";
 import { AnsiComponentElement, DOM_ELEMENT, type DomComponent } from "../src/dom/ansi-component-element.ts";
+import { Theme } from "../src/dom/color.ts";
 import { Dialog } from "../src/dom/dialog.ts";
+import { setTerminalColors } from "../src/dom/document.ts";
 import { Box, type Element, ScrollView } from "../src/dom/element.ts";
 import type { TuiPointerEvent, TuiWheelEvent } from "../src/dom/events.ts";
 import { Popover } from "../src/dom/popover.ts";
@@ -447,6 +450,37 @@ describe("TuiDomScreen pointer events outside the top layer", () => {
 		} finally {
 			screen.stop();
 		}
+	});
+
+	it("lights up the search's previous and next buttons under the pointer, and more while it presses them", async () => {
+		const tui = new TestTui(60, 8);
+		tui.host.setLayoutRoot(page(column(...lines(3))));
+		await tui.start();
+		setTerminalColors(tui.document, { background: { r: 0, g: 0, b: 0 } });
+		tui.document.theme = new Theme({ text: rgbColor(200, 200, 200) });
+		tui.host.openSearch("line");
+		const rows = await tui.draw();
+		const y = rows.findIndex((row) => row.includes("Next"));
+		const cells = ["Prev", "Next"].map((label): Cell => [rows[y]!.indexOf(label), y]);
+		const looks = async (...inputs: string[]) => {
+			for (const input of inputs) tui.terminal.sendInput(input);
+			await tui.draw();
+			return cells.map(([x]) => tui.cell(x, y).bg.toString(16));
+		};
+		const [idle] = await looks();
+		const [hovered, pressed] = ["101010", "1c1c1c"];
+		const [previous, next] = cells as [Cell, Cell];
+
+		assert.deepStrictEqual(await looks(move(previous)), [hovered, idle]);
+		assert.deepStrictEqual(await looks(move(next)), [idle, hovered]);
+		assert.deepStrictEqual(await looks(press(next)), [idle, pressed]);
+		assert.deepStrictEqual(await looks(release(next)), [idle, hovered]);
+		assert.deepStrictEqual(await looks(press(next), drag([1, 6])), [idle, idle]);
+		assert.deepStrictEqual(await looks(release([1, 6])), [idle, idle]);
+
+		tui.document.theme = null;
+		assert.deepStrictEqual(await looks(move(previous)), [idle, idle]);
+		tui.stop();
 	});
 
 	it("drags the scroll bar down a view in the rest of the document from its thumb, and selects no text", async () => {
