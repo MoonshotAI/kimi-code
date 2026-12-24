@@ -2,7 +2,7 @@ export default {
   tower: 'Give a larger piece of work to one agent. It splits the work into threads and coordinates them.',
   towerMode:
     'Tower mode is for one task inside a session. A Tower Project lasts: it keeps its threads, roles, files and memory.',
-  projects: 'A Tower Project keeps the threads, files and instructions of one piece of work together.',
+  projects: 'For work that takes many threads.',
   projectsSearch: 'No projects match “{query}”.',
   threads: 'The agent splits your work into threads that run side by side. Say what you want done, and they show up here.',
   search: 'No threads match “{query}”. Search looks at titles and roles.',
@@ -28,5 +28,6 @@ export default {
   addRole: 'Add a role',
   addNote: 'Add a note',
   createRepository: 'Create a repository',
+  dismiss: 'Don’t show this again',
   clearSearch: 'Clear search',
 };

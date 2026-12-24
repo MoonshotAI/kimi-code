@@ -5396,7 +5396,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     const verb = 'addProjectFolder()';
     const details = await this.showProjectDetails(verb);
     if (how === 'drop') {
-      await dropFile(this.page, details.getByText('Drop files or folders here.', { exact: true }).or(details.getByRole('button', { name: /^Associated Files/ })).first(), folder);
+      await dropFile(this.page, details.locator('[data-empty="files"]').or(details.getByRole('button', { name: /^Associated Files/ })).first(), folder);
     } else {
       await this.press(verb, 'Add to Associated Files', details.getByRole('button', { name: 'Add to Associated Files', exact: true }));
       await this.press(verb, 'Folder', this.page.getByRole('menuitem', { name: 'Folder', exact: true }));
@@ -5423,12 +5423,12 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
 
   async expectProjectFiles(files: readonly ProjectFileRow[], control?: Control<readonly ProjectFileRow[]>): Promise<void> {
     const verb = 'expectProjectFiles()';
-    const details = await this.showProjectDetails(verb);
+    const details = (await this.showProjectDetails(verb)).getByRole('region', { name: 'Associated Files', exact: true });
     const rows = (list: readonly ProjectFileRow[]): string[] => list.map(({ name, note }) => `${name}, ${note}`).toSorted();
     const wanted = rows(files);
     const modes = details.getByRole('group', { name: 'View', exact: true });
     if (files.length === 0) {
-      await this.wait('Associated Files to be empty', async () => ((await details.getByText('Drop files or folders here.', { exact: true }).isVisible()) ? true : undefined));
+      await this.wait('Associated Files to be empty', async () => ((await details.locator('[data-empty="files"]').isVisible()) ? true : undefined));
       return;
     }
     for (const [view, item] of [['Gallery', '.file-tile'], ['List', '.file-row']] as const) {
@@ -5617,7 +5617,7 @@ export class RendererSurface implements Omit<DriverActionsOn<'desktop' | 'web'>,
     await observe('the projects in the sidebar', {
       read: async () => {
         const shown = (await section.locator('.project-name').allInnerTexts()).map((name) => name.trim());
-        return shown.length === 0 && !(await section.getByText('No projects yet', { exact: true }).isVisible()) ? undefined : shown;
+        return shown.length === 0 && !(await section.locator('[data-empty="projects"]').isVisible()) ? undefined : shown;
       },
       matches: (shown) => sameRows(shown, names),
       alternative: control && ((shown) => sameRows(shown, control.against)),

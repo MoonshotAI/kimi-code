@@ -15,6 +15,11 @@ export const FIGURE_NAMES = [
   'folder',
 ] as const;
 export type FigureName = (typeof FIGURE_NAMES)[number];
+export type EmptyKind = FigureName | 'projects-search' | 'usage-search' | 'files-search' | 'worktrees-search';
+
+export function figureOf(kind: EmptyKind): FigureName {
+  return FIGURE_NAMES.find((name) => name === kind) ?? 'search';
+}
 
 const CODE = 'M-3.5-3.75-7 0l3.5 3.75M3.5-3.75 7 0 3.5 3.75';
 const EYE = 'M-6.75 0C-4-4.75 4-4.75 6.75 0 4 4.75-4 4.75-6.75 0ZM1.75 0a1.75 1.75 0 1 1-3.5 0 1.75 1.75 0 0 1 3.5 0Z';

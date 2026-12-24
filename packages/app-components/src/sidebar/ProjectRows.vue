@@ -30,6 +30,7 @@ const props = withDefaults(defineProps<{
   activeProjectId?: string;
   renamingId?: string | null;
   collapsed?: boolean;
+  hintDismissed?: boolean;
 }>(), { order: 'recent', activeProjectId: undefined, renamingId: undefined });
 
 const emit = defineEmits<{
@@ -39,6 +40,7 @@ const emit = defineEmits<{
   rename: [projectId: string, name: string];
   archive: [projectId: string];
   delete: [projectId: string];
+  dismissHint: [];
   sort: [order: ProjectOrder];
   move: [projectId: string, targetId: string, position: DropPosition];
   'update:renamingId': [projectId: string | null];
@@ -185,7 +187,14 @@ defineExpose({ startRename });
       @drop="onDrop"
       @dragleave="onDragLeave"
     >
-      <ProjectEmpty v-if="projects.length === 0" class="project-none" kind="projects" @act="emit('new')" />
+      <ProjectEmpty
+        v-if="projects.length === 0 && !hintDismissed"
+        class="project-none"
+        kind="projects"
+        boxed
+        @act="emit('new')"
+        @dismiss="emit('dismissHint')"
+      />
       <template v-for="project in projects" :key="project.id">
       <div
         class="project-row"
@@ -278,7 +287,7 @@ defineExpose({ startRename });
 .project-list::-webkit-scrollbar {
   display: none;
 }
-.project-none { --figure-behind: var(--color-sidebar-bg); padding: 6px calc(var(--sb-pad-x) - var(--sb-inset)) 4px; }
+.project-none { margin-top: 2px; }
 .project-row {
   position: relative;
   box-sizing: border-box;

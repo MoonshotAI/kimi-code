@@ -1,7 +1,7 @@
 export default {
   tower: '把一件较大的工作交给智能体，由它拆成多个线程并负责协调。',
   towerMode: 'Tower 模式用于会话里的单个任务。Tower 项目则长期保留自己的线程、角色、文件和记忆。',
-  projects: 'Tower 项目把同一件事的线程、文件和指令放在一起。',
+  projects: '适合需要多个线程的工作。',
   projectsSearch: '没有匹配“{query}”的项目。',
   threads: '智能体会把工作拆成多个并行的线程。说出你想完成的事，线程就会出现在这里。',
   search: '没有匹配“{query}”的线程。搜索范围是标题和角色。',
@@ -25,5 +25,6 @@ export default {
   addRole: '添加角色',
   addNote: '添加笔记',
   createRepository: '创建仓库',
+  dismiss: '不再显示',
   clearSearch: '清除搜索',
 };

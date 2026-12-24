@@ -45,6 +45,7 @@ function mountList(props: Record<string, unknown> = {}, locale: 'en' | 'zh' = 'e
       'onUpdate:folded': (value: Record<string, boolean>) => { state.folded = value; },
       onOpen: record('open'),
       onOpenBrowser: record('openBrowser'),
+      onNew: record('new'),
       onContinueAll: record('continueAll'),
       onRetry: record('retry'),
       onStop: record('stop'),
@@ -107,7 +108,18 @@ describe('thread list', () => {
     expect(rows(host).every((row) => row.querySelector('.thread-row-main')!.getAttribute('aria-label')!.includes('Writer') || row.querySelector('.is-note'))).toBe(true);
     state.search = 'invoice';
     await nextTick();
-    expect(host.querySelector('[role=status]')!.textContent).toBe('No threads match “invoice”');
+    expect(host.querySelector('[role=status]')!.textContent).toBe('No threads match “invoice”. Search looks at titles and roles.');
+    button(host, 'Clear search').click();
+    await nextTick();
+    expect(state.search).toBe('');
+    expect(document.activeElement).toBe(host.querySelector('input'));
+  });
+
+  it('says what threads are for, and starts one', () => {
+    const { host, events } = mountList({ threads: [] });
+    expect(host.querySelector('[data-empty="threads"]')!.textContent).toContain('threads that run side by side');
+    button(host.querySelector<HTMLElement>('[data-empty="threads"]')!, 'New thread').click();
+    expect(events).toEqual([['new']]);
   });
 
   it('puts failed, stopped and interrupted threads under Idle and queued ones under Working, with the reason', () => {

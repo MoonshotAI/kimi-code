@@ -36,7 +36,8 @@ const fakes = vi.hoisted(() => ({
   },
 }));
 
-vi.mock('@moonshot-ai/app-client/stores', () => ({
+vi.mock('@moonshot-ai/app-client/stores', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   sessionViewsStore: () => fakes.views,
   sessionsStore: () => Object.assign(fakes.sessions, { sessions: [] }),
   workspacesStore: () => fakes.workspaces,

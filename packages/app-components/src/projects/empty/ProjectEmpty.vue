@@ -1,15 +1,9 @@
 <script lang="ts">
-import type { FigureName } from './figures';
+import type { EmptyKind } from './figures';
 
-export type ProjectEmptyKind =
-  | FigureName
-  | 'projects-search'
-  | 'usage-search'
-  | 'files-search'
-  | 'worktrees-search';
+export type ProjectEmptyKind = EmptyKind;
 
 interface EmptyText {
-  readonly figure: FigureName;
   readonly text: string;
   readonly more?: string;
   readonly action?: string;
@@ -18,24 +12,24 @@ interface EmptyText {
 const CLEAR = 'projectEmpty.clearSearch';
 
 const EMPTY: Record<ProjectEmptyKind, EmptyText> = {
-  tower: { figure: 'tower', text: 'projectEmpty.tower', more: 'projectEmpty.towerMode', action: 'projectEmpty.newProject' },
-  projects: { figure: 'projects', text: 'projectEmpty.projects', action: 'projectEmpty.newProject' },
-  'projects-search': { figure: 'search', text: 'projectEmpty.projectsSearch', action: CLEAR },
-  threads: { figure: 'threads', text: 'projectEmpty.threads', action: 'projectEmpty.newThread' },
-  search: { figure: 'search', text: 'projectEmpty.search', action: CLEAR },
-  'usage-search': { figure: 'search', text: 'projectEmpty.search', action: CLEAR },
-  'files-search': { figure: 'search', text: 'projectEmpty.filesSearch', action: CLEAR },
-  'worktrees-search': { figure: 'search', text: 'projectEmpty.worktreesSearch', action: CLEAR },
-  instructions: { figure: 'instructions', text: 'projectEmpty.instructions', action: 'projectEmpty.writeInstructions' },
-  files: { figure: 'files', text: 'projectEmpty.files', action: 'projectEmpty.addFiles' },
-  made: { figure: 'made', text: 'projectEmpty.made' },
-  roles: { figure: 'roles', text: 'projectEmpty.roles', action: 'projectEmpty.addRole' },
-  memory: { figure: 'memory', text: 'projectEmpty.memory', action: 'projectEmpty.addNote' },
-  worktrees: { figure: 'worktrees', text: 'projectEmpty.worktrees' },
-  norepo: { figure: 'norepo', text: 'projectEmpty.norepo', action: 'projectEmpty.createRepository' },
-  usage: { figure: 'usage', text: 'projectEmpty.usage' },
-  archive: { figure: 'archive', text: 'projectEmpty.archive' },
-  folder: { figure: 'folder', text: 'projectEmpty.folder' },
+  tower: { text: 'projectEmpty.tower', more: 'projectEmpty.towerMode', action: 'projectEmpty.newProject' },
+  projects: { text: 'projectEmpty.projects', action: 'projectEmpty.newProject' },
+  'projects-search': { text: 'projectEmpty.projectsSearch', action: CLEAR },
+  threads: { text: 'projectEmpty.threads', action: 'projectEmpty.newThread' },
+  search: { text: 'projectEmpty.search', action: CLEAR },
+  'usage-search': { text: 'projectEmpty.search', action: CLEAR },
+  'files-search': { text: 'projectEmpty.filesSearch', action: CLEAR },
+  'worktrees-search': { text: 'projectEmpty.worktreesSearch', action: CLEAR },
+  instructions: { text: 'projectEmpty.instructions', action: 'projectEmpty.writeInstructions' },
+  files: { text: 'projectEmpty.files', action: 'projectEmpty.addFiles' },
+  made: { text: 'projectEmpty.made' },
+  roles: { text: 'projectEmpty.roles', action: 'projectEmpty.addRole' },
+  memory: { text: 'projectEmpty.memory', action: 'projectEmpty.addNote' },
+  worktrees: { text: 'projectEmpty.worktrees' },
+  norepo: { text: 'projectEmpty.norepo', action: 'projectEmpty.createRepository' },
+  usage: { text: 'projectEmpty.usage' },
+  archive: { text: 'projectEmpty.archive' },
+  folder: { text: 'projectEmpty.folder' },
 };
 </script>
 
@@ -43,8 +37,10 @@ const EMPTY: Record<ProjectEmptyKind, EmptyText> = {
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { isMacosDesktop } from '@moonshot-ai/app-core/lib';
+import { Icon, IconButton } from '@moonshot-ai/app-ui';
+import EmptyFigure from './EmptyFigure.vue';
+import { figureOf } from './figures';
 import { useFigureMotion } from './figureMotion';
-import ProjectFigure from './ProjectFigure.vue';
 
 const props = withDefaults(
   defineProps<{
@@ -53,10 +49,11 @@ const props = withDefaults(
     query?: string;
     action?: string | false;
     busy?: boolean;
+    boxed?: boolean;
   }>(),
   { size: 'sm', query: '', action: undefined },
 );
-const emit = defineEmits<{ act: [] }>();
+const emit = defineEmits<{ act: []; dismiss: [] }>();
 defineSlots<{ action?: (props: { label: string }) => unknown }>();
 
 const { t } = useI18n();
@@ -64,7 +61,8 @@ const root = ref<HTMLElement | null>(null);
 const { moving, onLoopEnd } = useFigureMotion(root, () => props.size === 'sm');
 
 const empty = computed(() => EMPTY[props.kind]);
-const isSearch = computed(() => empty.value.figure === 'search');
+const figure = computed(() => figureOf(props.kind));
+const isSearch = computed(() => figure.value === 'search');
 const label = computed(() => {
   if (props.action === false) return '';
   return props.action ?? (empty.value.action === undefined ? '' : t(empty.value.action));
@@ -83,11 +81,12 @@ const more = computed(() => sentences(empty.value.more));
   <div
     ref="root"
     class="project-empty"
-    :class="[`is-${size}`, `is-${empty.figure}`, { 'is-search': isSearch }]"
+    :class="[`is-${size}`, `is-${figure}`, { 'is-search': isSearch, 'is-boxed': boxed }]"
+    :data-figure-area="boxed ? '' : undefined"
     :data-empty="kind"
     @animationiteration="onLoopEnd"
   >
-    <ProjectFigure :name="empty.figure" :moving="moving" />
+    <EmptyFigure :kind="kind" :moving="moving" />
     <div class="project-empty-text">
       <p :role="isSearch ? 'status' : undefined">
         <span v-for="(part, index) in text" :key="index" :class="{ 'is-whole': text.length > 1 }">{{ part }}</span>
@@ -99,6 +98,16 @@ const more = computed(() => sentences(empty.value.more));
         <button type="button" class="project-empty-action" :disabled="busy" @click="emit('act')">{{ label }}</button>
       </slot>
     </div>
+    <IconButton
+      v-if="boxed"
+      class="project-empty-dismiss"
+      size="xs"
+      :label="t('projectEmpty.dismiss')"
+      :title="t('projectEmpty.dismiss')"
+      @click="emit('dismiss')"
+    >
+      <Icon name="close" size="sm" />
+    </IconButton>
   </div>
 </template>
 
@@ -134,6 +143,22 @@ const more = computed(() => sentences(empty.value.more));
 .is-sm.is-usage { --inset: 15px; }
 .is-sm:is(.is-search, .is-norepo) { --inset: 11px; }
 .is-sm:is(.is-archive, .is-worktrees, .is-roles, .is-made, .is-instructions) { --inset: 6px; }
+
+.is-sm.is-boxed {
+  --figure-behind: color-mix(in srgb, var(--color-text-strong) 4%, var(--color-sidebar-bg));
+  position: relative;
+  box-sizing: border-box;
+  flex-flow: column nowrap;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--figure-behind);
+}
+.is-boxed > .project-figure { --figure-width: 2; width: 60px; height: 40px; margin: -6px 0 -4px calc(var(--inset) * -.625); }
+.is-boxed > .project-empty-text { flex: none; }
+.project-empty-dismiss { position: absolute; top: 3px; right: 3px; }
 
 .is-lg,
 .is-xl {

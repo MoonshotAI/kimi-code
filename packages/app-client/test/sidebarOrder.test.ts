@@ -75,6 +75,13 @@ describe('sidebar order', () => {
     expect(store.sessionOrder).toBe('recent');
   });
 
+  it('keeps the hint about projects away once it is dismissed', () => {
+    const store = fresh();
+    expect(store.projectsHintDismissed).toBe(false);
+    store.dismissProjectsHint();
+    expect(fresh().projectsHintDismissed).toBe(true);
+  });
+
   it('survives unknown values', () => {
     storage.set('kimi-web.sidebar-order', JSON.stringify({ projects: 'size', page: 'manual', projectIds: ['a', 1] }));
     const store = fresh();

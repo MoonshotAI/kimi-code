@@ -85,7 +85,7 @@ const title = computed(() => t(`projectDetails.files.${props.kind === 'made' ? '
     <template v-if="items.length > 0" #tools>
       <FilesViewSwitch :view="view" @change="emit('update:view', $event)" />
     </template>
-    <template v-if="kind === 'files'" #add>
+    <template v-if="kind === 'files'" #action>
       <MoreMenu
         class="dt-icon files-add"
         icon="plus"
@@ -127,6 +127,7 @@ const title = computed(() => t(`projectDetails.files.${props.kind === 'made' ? '
 
 <style scoped src="./details-common.css"></style>
 <style scoped>
+.files-body { --thumb-back: var(--color-bg); }
 .files-all { display: block; height: 28px; }
 .files-all.is-indented { margin-left: 22px; }
 .files-first { margin-top: 4px; }

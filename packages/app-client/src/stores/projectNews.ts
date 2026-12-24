@@ -22,6 +22,7 @@ export interface ProjectNews {
 
 export interface ProjectNewsSource {
   readonly threadCounts?: { readonly waitingOnYou: number };
+  readonly waiting?: number;
   readonly recentFinishes?: readonly ProjectThreadFinish[];
 }
 
@@ -79,7 +80,7 @@ export const useProjectNewsStore = defineStore('kimi.projectNews', () => {
 
   function projectNews(summary: ProjectNewsSource): ProjectNews {
     return {
-      waiting: summary.threadCounts?.waitingOnYou ?? 0,
+      waiting: summary.waiting ?? summary.threadCounts?.waitingOnYou ?? 0,
       finished: new Set((summary.recentFinishes ?? []).filter(isNew).map((finish) => finish.threadId)).size,
     };
   }
