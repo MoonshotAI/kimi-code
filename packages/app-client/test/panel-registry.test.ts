@@ -34,9 +34,8 @@ describe('panel registry', () => {
         'files',
         'inspector',
         'plugin',
-        'project',
-        'project-overview',
-        'project-thread',
+        'project-details',
+        'project-threads',
         'term',
         'turn-diff',
       ].sort(),
@@ -61,6 +60,8 @@ describe('panel registry', () => {
       browser: { policy: 'always', restorable: true },
       inspector: { policy: 'singleton', restorable: true },
       plugin: { policy: 'keyed', restorable: true },
+      'project-threads': { policy: 'singleton', restorable: false },
+      'project-details': { policy: 'singleton', restorable: false },
     };
     for (const [type, want] of Object.entries(expected)) {
       const def = panelRegistry[type as PanelTabType];
@@ -68,6 +69,12 @@ describe('panel registry', () => {
       expect(def.restorable, `${type} restorable`).toBe(want.restorable);
       if (want.policy === 'keyed') expect(def.keyOf, `${type} keyOf`).toBeTypeOf('function');
     }
+  });
+
+  it('fixes only the two project tabs', () => {
+    const fixed = Object.values(panelRegistry).filter((def) => def.fixed === true);
+    expect(fixed.map((def) => def.type)).toEqual(['project-threads', 'project-details']);
+    expect(panelLauncherOrder.some((type) => panelRegistry[type].fixed === true)).toBe(false);
   });
 
   it('keys plugin tabs by pluginId:panelId', () => {
@@ -134,10 +141,8 @@ describe('panel registry', () => {
     expect(panelRegistry.term.title(undefined, t)).toBe('panel.tabs.term');
   });
 
-  it('orders launcher entries as project, project-overview, diff, browser, term, files, btw, inspector with registry metadata', () => {
+  it('orders launcher entries as diff, browser, term, files, btw, inspector with registry metadata', () => {
     expect([...panelLauncherOrder]).toEqual([
-      'project',
-      'project-overview',
       'diff',
       'browser',
       'term',

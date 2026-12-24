@@ -147,10 +147,11 @@ export const useProjectsStore = defineStore('kimi.projects', () => {
   );
 
   function storeSummary(source: AppProjectSummary | AppProjectDetail): void {
-    const { instructions: _i, memory: _m, outputs: _o, roles: _r, paths: _p, ...summary } =
+    const { instructions: _i, memory: _m, outputs: _o, roles: _r, paths: _p, ...rest } =
       source as AppProjectDetail;
-    const known = projects.value.some((item) => item.id === summary.id);
-    projects.value = known
+    const known = projects.value.find((item) => item.id === rest.id);
+    const summary = { ...rest, threadCounts: rest.threadCounts ?? known?.threadCounts };
+    projects.value = known !== undefined
       ? projects.value.map((item) => (item.id === summary.id ? summary : item))
       : [summary, ...projects.value];
   }

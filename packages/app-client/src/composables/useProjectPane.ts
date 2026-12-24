@@ -196,7 +196,8 @@ export function useProjectPane(sessionId: Readonly<Ref<string | undefined>>) {
     const { expandedThreadId } = state.value;
     if (expandedThreadId === undefined) return;
     state.value.expandedThreadId = undefined;
-    openThread(expandedThreadId);
+    state.value.threadId = expandedThreadId;
+    state.value.view = 'threads';
   }
 
   function showDetails(path?: ProjectDetailsPath): void {
