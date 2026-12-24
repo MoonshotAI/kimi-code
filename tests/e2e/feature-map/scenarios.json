@@ -184,6 +184,7 @@
     {"file": "layout/narrow-window-keeps-steer-tip-aligned.spec.ts", "features": ["36", "117", "K111", "L06"]},
     {"file": "layout/narrow-window-keeps-the-reply-whole.spec.ts", "features": ["19", "117", "T61"]},
     {"file": "layout/narrow-window-wraps-chinese-text.spec.ts", "features": ["19", "117", "T61"]},
+    {"file": "layout/permission-menu-wraps-within-cap.spec.ts", "features": ["12", "31"]},
     {"file": "model/custom-headers-follow-the-selected-provider.spec.ts", "features": ["G21", "07", "A10", "T08", "K105"]},
     {"file": "model/custom-provider-answers-until-deleted.spec.ts", "features": ["06", "07", "116", "G19", "G21", "K063", "K098", "K105", "K019"]},
     {"file": "model/logged-out-provider-is-gone-and-the-session-moves-on.spec.ts", "features": ["T37"]},

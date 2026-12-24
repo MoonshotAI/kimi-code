@@ -48,6 +48,10 @@ const NO_SESSION_BADGES = {
   tui: 'The terminal UI shows one session at a time; /sessions lists no unread or approval marks.',
   acp: 'An ACP editor keeps its own list of sessions; the agent sends no marks for them.',
 };
+const NO_COMPOSER_MENU_LAYOUT = {
+  tui: 'The terminal UI renders menus as terminal cells rather than positioned popups with a pixel width.',
+  acp: 'An ACP editor renders its own interface; the agent has no composer menu to measure.',
+};
 const NO_TASK_STOP_OVER_ACP = 'An editor cannot stop one background task over ACP; it can only cancel the whole turn.';
 const NO_PAGE_TO_RELOAD = {
   tui: 'A terminal shows the CLI itself; there is no page to reload.',
@@ -320,6 +324,7 @@ export const VERBS = {
   expectSessions: { on: SURFACES, checksInterface: true },
   expectSessionTarget: { on: ['desktop', 'web'], absentBecause: 'The window exposes the current session and identifies the rendered reply the user selected.', checksInterface: true },
   expectSessionBadge: { on: ['desktop', 'web'], absentBecause: NO_SESSION_BADGES, checksInterface: true },
+  expectPermissionMenuLayout: { on: ['desktop', 'web'], absentBecause: NO_COMPOSER_MENU_LAYOUT, checksInterface: true },
   removeWorkspace: { on: ['desktop', 'web'], absentBecause: NO_PROJECT_LIST, checksInterface: false },
   renameProject: { on: ['desktop', 'web'], absentBecause: NO_PROJECT_LIST, checksInterface: true },
   setProjectPinned: { on: ['desktop', 'web'], absentBecause: NO_PROJECT_LIST, checksInterface: true },
@@ -681,6 +686,12 @@ export type SitePermissionSetting = 'Ask' | 'Allow' | 'Block';
 export type WorktreeRecovery = 'retry' | 'local' | { readonly session: string; readonly branch: string };
 export type PlanModeState = 'on' | 'off';
 
+export interface PermissionMenuLayoutExpectation {
+  readonly maxWidth?: number;
+  readonly includeChinese?: boolean;
+  readonly fontScale?: 'normal' | 'large' | 'xlarge';
+}
+
 export type SwarmModeState = 'on' | 'off';
 
 export type SessionMode = Exclude<PermissionMode, 'manual'> | 'plan' | 'swarm';
@@ -835,6 +846,7 @@ interface VerbSignatures {
   expectSessions(titles: readonly string[], control?: Control<readonly string[]>): Promise<void>;
   expectSessionTarget(reply: string, sessionId: string, replyId?: string): Promise<void>;
   expectSessionBadge(title: string, badge: SessionBadge): Promise<void>;
+  expectPermissionMenuLayout(expectation?: PermissionMenuLayoutExpectation): Promise<void>;
   removeWorkspace(): Promise<void>;
   renameProject(from: string, to: string): Promise<void>;
   setProjectPinned(name: string, pinned: boolean): Promise<void>;
