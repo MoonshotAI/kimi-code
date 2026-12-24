@@ -86,13 +86,6 @@ export function normalizeKimiProjectMeta(
   const files = (Array.isArray(raw['files']) ? raw['files'] : [])
     .map((item) => normalizeFile(item, paths))
     .filter((item) => item !== undefined);
-  const authorizedPaths = [
-    ...new Set(
-      (Array.isArray(raw['authorizedPaths']) ? raw['authorizedPaths'] : [])
-        .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
-        .map((item) => normalize(item.trim())),
-    ),
-  ];
   return definedOnly<KimiProjectMeta>({
     version: PROJECT_META_VERSION,
     id: typeof raw['id'] === 'string' && PROJECT_ID_PATTERN.test(raw['id']) ? raw['id'] : projectId,
@@ -110,7 +103,8 @@ export function normalizeKimiProjectMeta(
     maxConcurrentThreads: number(raw['maxConcurrentThreads']),
     continueAfterLimitReset:
       typeof raw['continueAfterLimitReset'] === 'boolean' ? raw['continueAfterLimitReset'] : undefined,
-    authorizedPaths: authorizedPaths.length > 0 ? authorizedPaths : undefined,
+    authorizedPaths: pathList(raw['authorizedPaths']),
+    revokedPaths: pathList(raw['revokedPaths']),
     notifications: validOrUndefined(() =>
       isRecord(raw['notifications'])
         ? requireNotifications({ ...DEFAULT_NOTIFICATION_SETTINGS, ...raw['notifications'] })
@@ -156,6 +150,13 @@ function normalizeFile(item: unknown, paths: ProjectDirectoryPaths): ProjectFile
     createdAt: number(item['createdAt']) ?? 0,
     updatedAt: number(item['updatedAt']) ?? 0,
   });
+}
+
+function pathList(value: unknown): readonly string[] | undefined {
+  const items = (Array.isArray(value) ? value : [])
+    .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    .map((item) => normalize(item.trim()));
+  return items.length > 0 ? [...new Set(items)] : undefined;
 }
 
 function fileKind(raw: unknown): ProjectFileKind | undefined {

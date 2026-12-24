@@ -708,8 +708,11 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
       }
       const existing = meta.authorizedPaths ?? [];
       if (existing.includes(resolvedPath)) return meta;
+      const { revokedPaths = [], ...rest } = meta;
+      const stillRevoked = revokedPaths.filter((item) => item !== resolvedPath);
       const updated: KimiProjectMeta = {
-        ...meta,
+        ...rest,
+        ...(stillRevoked.length > 0 ? { revokedPaths: stillRevoked } : {}),
         authorizedPaths: [...existing, resolvedPath],
         updatedAt: Date.now(),
       };
@@ -830,12 +833,13 @@ export class ProjectStoreService extends Disposable implements IProjectStoreServ
     return this.withProjectLock(projectId, async () => {
       const meta = await this.requireMeta(projectId);
       const revoked = normalize(path.trim());
-      const { authorizedPaths = [], ...rest } = meta;
+      const { authorizedPaths = [], revokedPaths = [], ...rest } = meta;
       const remaining = authorizedPaths.filter((item) => item !== revoked);
       if (remaining.length === authorizedPaths.length) return meta;
       const updated: KimiProjectMeta = {
         ...rest,
         ...(remaining.length > 0 ? { authorizedPaths: remaining } : {}),
+        revokedPaths: [...revokedPaths, revoked],
         updatedAt: Date.now(),
       };
       await this.writeMeta(this.pathsOf(projectId), updated);

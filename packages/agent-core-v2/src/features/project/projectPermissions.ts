@@ -18,12 +18,13 @@ import { ISessionStateService } from '#/session/state/sessionState';
 import { ISessionWorkspaceContext } from '#/session/workspaceContext/workspaceContext';
 import { isMcpToolName } from '#/tool/toolContract';
 
-import { isApprovalsPath, mentionsApprovalsPath } from './approvalsPathGuard';
+import { mentionsPathInto, type PathMentionScope, pointsInto } from './pathMentions';
 import { canonicalPath, isInsideDir, isSameOrInsidePath } from './projectPaths';
 import { ISessionProjectService } from './projectSession';
 import { IProjectStoreService } from './projectStore';
 import {
   PROJECT_THREAD_READ_ONLY_LABEL_KEY,
+  type KimiProjectMeta,
   type ProjectDirectoryPaths,
   type ProjectThreadRecord,
 } from './projectTypes';
@@ -90,8 +91,17 @@ export class AgentProjectGuardService extends Disposable implements IAgentProjec
     const thread = isMain ? undefined : await this.findOwningThread();
     const targets = this.resolveTargets(context, thread);
 
-    if (await this.touchesApprovals(context, targets, thread, paths)) {
+    const approvalsDir = join(dirname(this.projectStore.projectsDir), 'approvals');
+    if (await this.touches(approvalsDir, context, targets, thread, paths)) {
       return this.deny('The approvals folder belongs to the app. Agents cannot read or change it.');
+    }
+
+    const meta = await this.projectStore.get(projectId).catch(() => undefined);
+    if (meta?.revokedPaths !== undefined) {
+      const revoked = await this.findRevoked(meta, context, targets, thread, paths);
+      if (revoked !== undefined) {
+        return this.deny(`The user took back access to ${revoked}. Do not read or change it.`);
+      }
     }
 
     const writes = await Promise.all(
@@ -115,7 +125,6 @@ export class AgentProjectGuardService extends Disposable implements IAgentProjec
       );
     }
 
-    const meta = await this.projectStore.get(projectId).catch(() => undefined);
     const mainFolders = await Promise.all(
       [this.workspaceCtx.workDir, meta?.workspacePath]
         .filter((dir): dir is string => dir !== undefined && dir.length > 0)
@@ -214,40 +223,67 @@ export class AgentProjectGuardService extends Disposable implements IAgentProjec
     return undefined;
   }
 
-  private async touchesApprovals(
+  private async findRevoked(
+    meta: KimiProjectMeta,
+    context: AgentToolDecisionContext,
+    targets: readonly FileTarget[],
+    thread: OwningThread | undefined,
+    paths: ProjectDirectoryPaths,
+  ): Promise<string | undefined> {
+    const allowed = [
+      ...(meta.authorizedPaths ?? []),
+      this.baseDirOf(thread),
+      this.workspaceCtx.workDir,
+      ...this.workspaceCtx.additionalDirs.filter((dir) => meta.revokedPaths?.includes(dir) !== true),
+      paths.rootDir,
+    ];
+    for (const revoked of meta.revokedPaths ?? []) {
+      const inside = allowed.filter((dir) => isSameOrInsidePath(dir, revoked));
+      if (allowed.some((dir) => isSameOrInsidePath(revoked, dir))) continue;
+      const outsideAllowed = targets.filter(
+        (target) => !inside.some((dir) => isSameOrInsidePath(target.path, dir)),
+      );
+      const touched =
+        inside.length === 0
+          ? await this.touches(revoked, context, outsideAllowed, thread, paths)
+          : (await Promise.all(outsideAllowed.map((target) => pointsInto(target.path, revoked)))).includes(true);
+      if (touched) return revoked;
+    }
+    return undefined;
+  }
+
+  private async touches(
+    dir: string,
     context: AgentToolDecisionContext,
     targets: readonly FileTarget[],
     thread: OwningThread | undefined,
     paths: ProjectDirectoryPaths,
   ): Promise<boolean> {
-    const approvalsDir = join(dirname(this.projectStore.projectsDir), 'approvals');
     for (const target of targets) {
-      if (await isApprovalsPath(target.path, approvalsDir)) return true;
+      if (await pointsInto(target.path, dir)) return true;
     }
     const args = context.args as { readonly command?: unknown; readonly cwd?: unknown } | undefined;
     const base = this.baseDirOf(thread);
-    const cwd = typeof args?.cwd === 'string' ? resolve(base, args.cwd) : base;
-    const texts =
-      context.call.name === 'Bash'
-        ? [args?.command]
-        : isMcpToolName(context.call.name)
-          ? stringLeaves(context.args)
-          : [];
+    const scope: PathMentionScope = {
+      homeDir: dirname(this.projectStore.projectsDir),
+      osHomeDir: this.bootstrap.osHomeDir,
+      cwd: typeof args?.cwd === 'string' ? resolve(base, args.cwd) : base,
+      env: {
+        KIMI_PROJECT_FILES: paths.filesDir,
+        KIMI_PROJECT_MEMORY: paths.memoryDir,
+        KIMI_PROJECT_OUTPUTS: paths.outputsDir,
+        KIMI_PROJECT_ROLES: paths.rolesDir,
+      },
+    };
+    const isBash = context.call.name === 'Bash';
+    if (isBash && (await pointsInto(scope.cwd, dir))) return true;
+    const texts = isBash
+      ? stringLeaves(args?.command)
+      : isMcpToolName(context.call.name)
+        ? stringLeaves(context.args)
+        : [];
     for (const text of texts) {
-      if (typeof text !== 'string') continue;
-      const mentioned = await mentionsApprovalsPath(text, {
-        homeDir: dirname(this.projectStore.projectsDir),
-        osHomeDir: this.bootstrap.osHomeDir,
-        approvalsDir,
-        cwd,
-        env: {
-          KIMI_PROJECT_FILES: paths.filesDir,
-          KIMI_PROJECT_MEMORY: paths.memoryDir,
-          KIMI_PROJECT_OUTPUTS: paths.outputsDir,
-          KIMI_PROJECT_ROLES: paths.rolesDir,
-        },
-      });
-      if (mentioned) return true;
+      if (await mentionsPathInto(text, dir, scope)) return true;
     }
     return false;
   }

@@ -496,6 +496,31 @@ describe('project permissions through the real policy chain', () => {
     expect(await chainOf(WRITABLE)(file('Write', join(extra, 'x')))).toContain('read-only');
   });
 
+  it.each([
+    ['coordinator', MAIN_AGENT_ID],
+    ['thread', WRITABLE],
+    ['subagent', READ_ONLY_CHILD],
+  ])('closes a folder that the user took back to the %s, until it is given again', async (_label, agentId) => {
+    const projectId = nodePath.basename(paths.rootDir);
+    const extra = join(root, 'extra');
+    const kept = join(extra, 'kept');
+    await mkdir(kept, { recursive: true });
+    const decide = chainOf(agentId);
+    const read = file('Read', join(extra, 'notes.txt'));
+    await store.grantPathAccess(projectId, extra);
+    expect(await decide(read)).toBe('allowed');
+    await store.revokeAuthorizedPath(projectId, extra);
+    expect(await decide(read)).toContain('took back access');
+    expect(await decide(file('Grep', extra))).toContain('took back access');
+    expect(await decide(bash(`cat "${extra}/notes.txt"`))).toContain('took back access');
+    expect(await decide(file('Read', join(root, 'elsewhere.txt')))).toBe('allowed');
+    await store.grantPathAccess(projectId, kept);
+    expect(await decide(file('Read', join(kept, 'a.txt')))).toBe('allowed');
+    expect(await decide(read)).toContain('took back access');
+    await store.grantPathAccess(projectId, extra);
+    expect(await decide(read)).toBe('allowed');
+  });
+
   it('stays out of the way of the user shell and of sessions without a project', async () => {
     const target = join(homeDir, 'approvals', 'x');
     expect(
