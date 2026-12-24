@@ -141,7 +141,7 @@ export class BashTool implements IBashTool {
           language: 'bash',
         },
         approvalRule: literalRulePattern(this.name, args.command),
-        matchesRule: (ruleArgs) => matchesGlobRuleSubject(ruleArgs, args.command),
+        matchesRule: (ruleArgs, decision) => matchesGlobRuleSubject(ruleArgs, args.command, decision),
         stop: ({ abandon }) => {
           abandon(failedToolReturn('Aborted before command started'));
         },
