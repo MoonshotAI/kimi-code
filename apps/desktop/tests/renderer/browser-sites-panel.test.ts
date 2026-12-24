@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createApp, nextTick, type App } from 'vue';
+import { createApp, h, nextTick, type App } from 'vue';
 import BrowserSitesPanel from '../../src/renderer/components/browser/BrowserSitesPanel.vue';
+import ConfirmDialogHost from '../../src/renderer/features/dialogs/ConfirmDialogHost.vue';
+import { useConfirmDialog } from '../../src/renderer/client/composables/useConfirmDialog';
 import type { NativeBrowserBridge } from '../../src/renderer/lib/nativeBrowser';
 import type { BrowserSiteInfo } from '../../src/shared/browser-sites';
 
@@ -40,13 +42,15 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  useConfirmDialog().settle(false);
   app?.unmount();
   app = undefined;
   host.remove();
+  document.body.innerHTML = '';
 });
 
 async function mount(): Promise<void> {
-  app = createApp(BrowserSitesPanel);
+  app = createApp({ render: () => [h(BrowserSitesPanel), h(ConfirmDialogHost)] });
   app.mount(host);
   await mocks.bridge.browserGetSites.mock.results[0]?.value;
   await nextTick();
@@ -58,8 +62,14 @@ function button(text: string, root: ParentNode = host): HTMLButtonElement {
   return match;
 }
 
-function siteEntry(origin: string): HTMLButtonElement {
-  const match = [...host.querySelectorAll<HTMLButtonElement>('button.row')].find(entry => entry.querySelector('.browser-sites-origin')?.textContent === origin);
+function confirmDialog(): HTMLElement {
+  const match = document.querySelector<HTMLElement>('[role="dialog"]');
+  if (match === null) throw new Error('Missing confirm dialog');
+  return match;
+}
+
+function siteEntry(origin: string): HTMLElement {
+  const match = [...host.querySelectorAll<HTMLElement>('.settings-row')].find(entry => entry.querySelector('.browser-sites-origin')?.textContent === origin);
   if (match === undefined) throw new Error(`Missing site: ${origin}`);
   return match;
 }
@@ -86,7 +96,7 @@ it('loads sites on mount and lists their origins in order while filtering the se
   await mount();
 
   expect(mocks.bridge.browserGetSites).toHaveBeenCalledExactlyOnceWith();
-  expect([...host.querySelectorAll('button .browser-sites-origin')].map(entry => entry.textContent)).toEqual([
+  expect([...host.querySelectorAll('.browser-sites-origin')].map(entry => entry.textContent)).toEqual([
     'https://alpha.example.test',
     'https://other.test',
     'https://zeta.example.test',
@@ -96,7 +106,7 @@ it('loads sites on mount and lists their origins in order while filtering the se
   search.value = '  EXAMPLE.TEST  ';
   search.dispatchEvent(new window.Event('input', { bubbles: true }));
   await nextTick();
-  expect([...host.querySelectorAll('button .browser-sites-origin')].map(entry => entry.textContent)).toEqual([
+  expect([...host.querySelectorAll('.browser-sites-origin')].map(entry => entry.textContent)).toEqual([
     'https://alpha.example.test',
     'https://zeta.example.test',
   ]);
@@ -104,7 +114,7 @@ it('loads sites on mount and lists their origins in order while filtering the se
   search.value = '';
   search.dispatchEvent(new window.Event('input', { bubbles: true }));
   await nextTick();
-  expect([...host.querySelectorAll('button .browser-sites-origin')].map(entry => entry.textContent)).toEqual([
+  expect([...host.querySelectorAll('.browser-sites-origin')].map(entry => entry.textContent)).toEqual([
     'https://alpha.example.test',
     'https://other.test',
     'https://zeta.example.test',
@@ -141,7 +151,7 @@ it('saves Ask for Location once and renders the returned site in the detail view
   expect(permission('camera').textContent?.trim()).toBe('browser.sites.states.allow');
   expect(host.textContent).toContain('browser.sites.cookies:{"count":7}');
 
-  button('browser.sites.backToList').click();
+  button('browser.sites.title').click();
   await nextTick();
   const entry = siteEntry(site.origin);
   expect(entry.textContent).toContain(site.origin);
@@ -214,23 +224,28 @@ describe('settings of one site', () => {
     expect(setting('sound').textContent?.trim()).toBe('browser.sites.soundStates.muted');
   });
 
-  it('deletes the data of the opened site only after the user confirms', async () => {
+  it('deletes the data of the opened site only after the user confirms in a dialog', async () => {
     mocks.bridge.browserClearSiteData.mockResolvedValue({ ...site, cookieCount: 0 });
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
 
     button('browser.sites.deleteData').click();
     await nextTick();
-    expect(host.textContent).toContain(`browser.sites.clearMessage:${JSON.stringify({ origin: site.origin })}`);
-    button('common.cancel').click();
-    await nextTick();
+    expect(confirmDialog().textContent).toContain(`browser.sites.clearMessage:${JSON.stringify({ origin: site.origin })}`);
     expect(mocks.bridge.browserClearSiteData).not.toHaveBeenCalled();
+    button('common.cancel', confirmDialog()).click();
+    await nextTick();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(mocks.bridge.browserClearSiteData).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('browser.sites.cookies:{"count":3}');
 
     button('browser.sites.deleteData').click();
     await nextTick();
-    button('browser.sites.deleteData').click();
+    button('browser.sites.deleteData', confirmDialog()).click();
     await vi.waitFor(() => expect(host.textContent).toContain('browser.sites.cookies:{"count":0}'));
     expect(mocks.bridge.browserClearSiteData).toHaveBeenCalledExactlyOnceWith(site.origin);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
 
-    button('browser.sites.backToList').click();
+    button('browser.sites.title').click();
     await nextTick();
     expect(siteEntry(site.origin).textContent).toContain('{"count":0}');
     expect(siteEntry(other.origin).textContent).toContain('{"count":5}');

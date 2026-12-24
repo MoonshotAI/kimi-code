@@ -2,19 +2,23 @@
 import { computed, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { Button, Icon, Input, Select } from '../../ui';
+import { useConfirmDialog } from '../../client/composables/useConfirmDialog';
+import SettingsSubpage from '../../features/settings/SettingsSubpage.vue';
+import { BlockState, InlineNotice, SettingsRow, SettingsSection } from '../../features/settings/ui';
+import { splitSearchMatches } from '../../lib/highlightMatch';
 import { BROWSER_SITE_PERMISSIONS, isBrowserSiteSetting, type BrowserSiteInfo, type BrowserSitePermission } from '../../../shared/browser-sites';
 import { isBrowserSiteAutoplay } from '../../../shared/browser-autoplay';
 import { isBrowserSiteSound } from '../../../shared/browser-sound';
 import { getNativeBrowserBridge } from '../../lib/nativeBrowser';
 
 const { t } = useI18n();
+const { confirm } = useConfirmDialog();
 const bridge = getNativeBrowserBridge();
 const sites = ref<BrowserSiteInfo[]>([]);
 const selected = ref<BrowserSiteInfo | null>(null);
 const query = ref('');
 const busy = ref(false);
 const error = ref('');
-const confirmingDelete = ref(false);
 const options = computed(() => ['ask', 'allow', 'block'].map((value) => ({ value, label: t(`browser.sites.states.${value}`) })));
 const autoplayOptions = computed(() => ['default', 'allow', 'block'].map((value) => ({ value, label: t(`browser.sites.autoplayStates.${value}`) })));
 const soundOptions = computed(() => ['default', 'on', 'muted'].map((value) => ({ value, label: t(`browser.sites.soundStates.${value}`) })));
@@ -28,53 +32,65 @@ async function refresh(): Promise<void> {
   finally { busy.value = false; }
 }
 
-async function setPermission(permission: BrowserSitePermission, value: string): Promise<void> {
-  if (bridge === null || selected.value === null || !isBrowserSiteSetting(value)) return;
+function backToList(): void {
+  if (busy.value) return;
+  selected.value = null;
+}
+
+async function applySiteUpdate(run: () => Promise<BrowserSiteInfo>): Promise<void> {
   busy.value = true;
   try {
-    const updated = await bridge.browserSetSitePermission(selected.value.origin, permission, value);
+    const updated = await run();
     selected.value = updated;
     sites.value = sites.value.map((site) => site.origin === updated.origin ? updated : site);
     error.value = '';
   } catch { error.value = t('browser.sites.failed'); }
   finally { busy.value = false; }
+}
+
+async function setPermission(permission: BrowserSitePermission, value: string): Promise<void> {
+  if (bridge === null || selected.value === null || !isBrowserSiteSetting(value)) return;
+  const target = bridge;
+  const origin = selected.value.origin;
+  await applySiteUpdate(() => target.browserSetSitePermission(origin, permission, value));
 }
 
 async function setAutoplay(value: string): Promise<void> {
   if (bridge === null || selected.value === null || !isBrowserSiteAutoplay(value)) return;
-  busy.value = true;
-  try {
-    const updated = await bridge.browserSetSiteAutoplay(selected.value.origin, value);
-    selected.value = updated;
-    sites.value = sites.value.map((site) => site.origin === updated.origin ? updated : site);
-    error.value = '';
-  } catch { error.value = t('browser.sites.failed'); }
-  finally { busy.value = false; }
+  const target = bridge;
+  const origin = selected.value.origin;
+  await applySiteUpdate(() => target.browserSetSiteAutoplay(origin, value));
 }
 
 async function setSound(value: string): Promise<void> {
   if (bridge === null || selected.value === null || !isBrowserSiteSound(value)) return;
-  busy.value = true;
-  try {
-    const updated = await bridge.browserSetSiteSound(selected.value.origin, value);
-    selected.value = updated;
-    sites.value = sites.value.map((site) => site.origin === updated.origin ? updated : site);
-    error.value = '';
-  } catch { error.value = t('browser.sites.failed'); }
-  finally { busy.value = false; }
+  const target = bridge;
+  const origin = selected.value.origin;
+  await applySiteUpdate(() => target.browserSetSiteSound(origin, value));
 }
 
-async function clearData(): Promise<void> {
-  if (bridge === null || selected.value === null) return;
-  busy.value = true;
+async function requestClearData(): Promise<void> {
+  if (bridge === null || selected.value === null || busy.value) return;
+  const origin = selected.value.origin;
+  let updated: BrowserSiteInfo | undefined;
   try {
-    const updated = await bridge.browserClearSiteData(selected.value.origin);
-    selected.value = updated;
-    sites.value = sites.value.map((site) => site.origin === updated.origin ? updated : site);
-    confirmingDelete.value = false;
-    error.value = '';
-  } catch { error.value = t('browser.sites.failed'); }
-  finally { busy.value = false; }
+    await confirm({
+      title: t('browser.sites.deleteData'),
+      message: t('browser.sites.clearMessage', { origin }),
+      confirmLabel: t('browser.sites.deleteData'),
+      cancelLabel: t('common.cancel'),
+      variant: 'danger',
+      action: async () => { updated = await bridge.browserClearSiteData(origin); },
+    });
+  } catch {
+    error.value = t('browser.sites.failed');
+    return;
+  }
+  if (updated === undefined) return;
+  const cleared = updated;
+  selected.value = cleared;
+  sites.value = sites.value.map((site) => site.origin === cleared.origin ? cleared : site);
+  error.value = '';
 }
 
 onMounted(() => void refresh());
@@ -82,69 +98,123 @@ onMounted(() => void refresh());
 
 <template>
   <section class="browser-sites">
-    <p v-if="error" class="browser-sites-error" role="status">{{ error }}</p>
-    <template v-if="selected">
-      <header class="browser-sites-navigation">
-        <Button variant="secondary" :disabled="busy" @click="selected = null; confirmingDelete = false"><Icon name="arrow-left" size="sm" />{{ t('browser.sites.backToList') }}</Button>
-        <h3 class="sec-title browser-sites-origin">{{ selected.origin }}</h3>
-      </header>
-      <div class="settings-group">
-        <div class="row">
-          <span class="rlabel">{{ t('browser.sites.autoplay') }}</span>
-          <div class="select-wrap">
-            <Select size="sm" :disabled="busy" :model-value="selected.autoplay ?? 'default'" :options="autoplayOptions" :aria-label="t('browser.sites.autoplay')" @update:model-value="setAutoplay" />
-          </div>
-        </div>
-        <div class="row">
-          <span class="rlabel">{{ t('browser.sites.sound') }}</span>
-          <div class="select-wrap">
-            <Select size="sm" :disabled="busy" :model-value="selected.sound ?? 'default'" :options="soundOptions" :aria-label="t('browser.sites.sound')" @update:model-value="setSound" />
-          </div>
-        </div>
-        <div v-for="permission in BROWSER_SITE_PERMISSIONS" :key="permission" class="row">
-          <span class="rlabel">{{ t(`browser.sites.permissions.${permission}`) }}</span>
-          <div class="select-wrap">
-            <Select size="sm" :disabled="busy" :model-value="selected.permissions[permission] ?? 'ask'" :options="options" :aria-label="t(`browser.sites.permissions.${permission}`)" @update:model-value="(value) => setPermission(permission, value)" />
-          </div>
-        </div>
-      </div>
-      <p>{{ t('browser.sites.cookies', { count: selected.cookieCount }) }}</p>
-      <template v-if="confirmingDelete">
-        <p>{{ t('browser.sites.clearMessage', { origin: selected.origin }) }}</p>
-        <div class="browser-sites-actions">
-          <Button variant="secondary" :disabled="busy" @click="confirmingDelete = false">{{ t('common.cancel') }}</Button>
-          <Button variant="primary" danger :loading="busy" @click="clearData">{{ t('browser.sites.deleteData') }}</Button>
-        </div>
-      </template>
-      <Button v-else variant="secondary" :disabled="busy" @click="confirmingDelete = true">{{ t('browser.sites.deleteData') }}</Button>
-    </template>
+    <SettingsSubpage
+      v-if="selected"
+      :parent-title="t('browser.sites.title')"
+      :title="selected.origin"
+      @back="backToList"
+    >
+      <SettingsSection>
+        <SettingsRow :label="t('browser.sites.autoplay')">
+          <template #trail>
+            <div class="select-wrap">
+              <Select size="sm" :disabled="busy" :model-value="selected.autoplay ?? 'default'" :options="autoplayOptions" :aria-label="t('browser.sites.autoplay')" @update:model-value="setAutoplay" />
+            </div>
+          </template>
+        </SettingsRow>
+        <SettingsRow :label="t('browser.sites.sound')">
+          <template #trail>
+            <div class="select-wrap">
+              <Select size="sm" :disabled="busy" :model-value="selected.sound ?? 'default'" :options="soundOptions" :aria-label="t('browser.sites.sound')" @update:model-value="setSound" />
+            </div>
+          </template>
+        </SettingsRow>
+        <SettingsRow v-for="permission in BROWSER_SITE_PERMISSIONS" :key="permission" :label="t(`browser.sites.permissions.${permission}`)">
+          <template #trail>
+            <div class="select-wrap">
+              <Select size="sm" :disabled="busy" :model-value="selected.permissions[permission] ?? 'ask'" :options="options" :aria-label="t(`browser.sites.permissions.${permission}`)" @update:model-value="(value) => setPermission(permission, value)" />
+            </div>
+          </template>
+        </SettingsRow>
+        <InlineNotice v-if="error" tone="error" class="browser-sites-notice">{{ error }}</InlineNotice>
+      </SettingsSection>
+      <SettingsSection class="browser-sites-data">
+        <SettingsRow :label="t('browser.sites.cookies', { count: selected.cookieCount })">
+          <template #trail>
+            <Button variant="secondary" danger size="xs" :disabled="busy" @click="requestClearData">{{ t('browser.sites.deleteData') }}</Button>
+          </template>
+        </SettingsRow>
+      </SettingsSection>
+    </SettingsSubpage>
     <template v-else>
-      <Input v-model="query" type="search" size="sm" :aria-label="t('browser.sites.search')" :placeholder="t('browser.sites.search')" />
-      <p v-if="!busy && visibleSites.length === 0">{{ t('browser.sites.empty') }}</p>
-      <div class="settings-group">
-        <button v-for="site in visibleSites" :key="site.origin" type="button" class="row" :disabled="busy" @click="selected = site">
-          <span class="rlabel browser-sites-origin">{{ site.origin }}</span>
-          <span class="rvalue-wrap">
-            <span class="rvalue">{{ t('browser.sites.cookies', { count: site.cookieCount }) }}</span>
-            <Icon name="chevron-right" size="sm" />
-          </span>
-        </button>
+      <div class="browser-sites-toolbar">
+        <slot name="nav" />
+        <Input v-model="query" class="browser-sites-search" type="search" size="sm" :aria-label="t('browser.sites.search')" :placeholder="t('browser.sites.search')" />
       </div>
+      <InlineNotice v-if="error" tone="error" class="browser-sites-list-notice">{{ error }}</InlineNotice>
+      <BlockState v-if="!busy && visibleSites.length === 0" state="empty" :title="t('browser.sites.empty')" />
+      <SettingsSection v-else-if="visibleSites.length > 0">
+        <SettingsRow
+          v-for="site in visibleSites"
+          :key="site.origin"
+          interactive
+          :disabled="busy"
+          :data-settings-subpage-origin="site.origin"
+          @click="selected = site"
+        >
+          <div class="browser-sites-origin">
+            <span v-for="(segment, index) in splitSearchMatches(site.origin, query)" :key="index" :class="{ 'browser-sites-match': segment.match }">{{ segment.text }}</span>
+          </div>
+          <template #trail>
+            <span class="browser-sites-cookies">{{ t('browser.sites.cookies', { count: site.cookieCount }) }}</span>
+            <Icon name="chevron-right" size="md" class="browser-sites-chevron" />
+          </template>
+        </SettingsRow>
+      </SettingsSection>
     </template>
   </section>
 </template>
 
-<style scoped src="../../features/settings/settings-common.css"></style>
-
 <style scoped>
-.browser-sites { min-width: 0; display: flex; flex-direction: column; align-items: stretch; gap: var(--space-3); }
-.browser-sites .sec-title, .browser-sites p { margin: 0; }
-.browser-sites p { font-size: var(--ui-b2); color: var(--color-text-muted); }
-.browser-sites .browser-sites-error { color: var(--color-danger); }
-.browser-sites-origin { flex: 1; overflow-wrap: anywhere; text-align: start; min-width: 0; }
-.browser-sites-actions { display: flex; justify-content: flex-end; gap: var(--space-2); }
-.browser-sites-navigation { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-3); }
-.browser-sites .row > .rlabel { flex: 1; min-width: 0; }
-.browser-sites .select-wrap { min-width: min(220px, 50%); max-width: 50%; }
+.browser-sites {
+  min-width: 0;
+  padding-bottom: var(--space-4);
+}
+.browser-sites-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--space-8);
+  margin-bottom: var(--space-3);
+}
+.browser-sites-search {
+  flex: 1 1 160px;
+  width: auto;
+  min-width: 160px;
+}
+.browser-sites-list-notice {
+  margin-bottom: var(--space-3);
+}
+.browser-sites-notice {
+  box-sizing: border-box;
+  min-height: 42px;
+  padding: var(--space-3) 0;
+}
+.browser-sites .settings-section.browser-sites-data {
+  margin-top: var(--space-4);
+}
+.browser-sites-origin {
+  overflow: hidden;
+  color: var(--color-text);
+  font-size: var(--text-base);
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.browser-sites-match {
+  color: var(--color-accent);
+}
+.browser-sites-cookies {
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
+  line-height: 18px;
+  white-space: nowrap;
+}
+.browser-sites-chevron {
+  color: var(--color-text-faint);
+}
+.select-wrap {
+  width: min(220px, 50%);
+}
 </style>
-
