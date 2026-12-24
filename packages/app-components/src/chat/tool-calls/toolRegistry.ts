@@ -43,7 +43,7 @@ export function resolveToolRenderer(tool: ToolCall, options?: { notifyUserEnable
     case 'read':
       return ReadTool;
     case 'write':
-      return isProjectLineTool(tool) && projectOutputName(tool) !== undefined ? ProjectFileTool : EditTool;
+      return (isProjectLineTool(tool) && projectOutputName(tool) !== undefined ? ProjectFileTool : EditTool) as ToolRenderer;
     case 'edit':
     case 'multi_edit':
       return EditTool;
@@ -87,24 +87,24 @@ export function resolveToolRenderer(tool: ToolCall, options?: { notifyUserEnable
     case 'select_tools':
       return SelectToolsTool;
     case 'forwardmessage':
-      return isProjectLineTool(tool) ? ForwardMessageTool : GenericTool;
+      return (isProjectLineTool(tool) ? ForwardMessageTool : GenericTool) as ToolRenderer;
     case 'sendmessage':
-      return isProjectLineTool(tool) ? SendMessageTool : GenericTool;
+      return (isProjectLineTool(tool) ? SendMessageTool : GenericTool) as ToolRenderer;
     case 'turnprogress':
-      return TurnProgressTool;
+      return TurnProgressTool as ToolRenderer;
     case 'wrapup':
-      return isProjectLineTool(tool) ? WrapUpTool : GenericTool;
+      return (isProjectLineTool(tool) ? WrapUpTool : GenericTool) as ToolRenderer;
     case 'rolewrite':
     case 'roledelete':
-      return isProjectLineTool(tool) ? RoleWriteTool : GenericTool;
+      return (isProjectLineTool(tool) ? RoleWriteTool : GenericTool) as ToolRenderer;
     case 'threadcreate':
     case 'threadstop':
     case 'resolvethreadinteraction':
-      return isProjectLineTool(tool) ? ProjectThreadTool : GenericTool;
+      return (isProjectLineTool(tool) ? ProjectThreadTool : GenericTool) as ToolRenderer;
     case 'threadconfigure':
     case 'threadlist':
     case 'listmodels':
-      return tool.status === 'error' ? GenericTool : ProjectThreadTool;
+      return (tool.status === 'error' ? GenericTool : ProjectThreadTool) as ToolRenderer;
     default:
       return GenericTool;
   }
