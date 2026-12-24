@@ -556,6 +556,33 @@ describe('thread worktrees', () => {
       }
     });
 
+    it('undoes a creation whose stopped owner wrote to the record while it was being recovered', async () => {
+      const createdBranch = { name: 'kimi/1224-half', commit: git(h.repo, 'rev-parse', 'HEAD') };
+      const path = join(h.env.home, 'worktrees', 'x', '1224-half');
+      git(h.repo, 'worktree', 'add', '-q', ...LOCK, '-b', 'kimi/1224-half', path);
+      writeRecord(path, {
+        state: 'preparing',
+        threadId: 't1',
+        sessionId: SESSION_ID,
+        operation: { ...DEAD_PROCESS, kind: 'create', createdBranch },
+      });
+      let lateWrite = true;
+      h.threads = Object.assign([], {
+        find: () => {
+          if (lateWrite) h.editRecords((record) => ({ ...record, updatedAt: record.updatedAt + 1 }));
+          lateWrite = false;
+          return undefined;
+        },
+      });
+      h.restart();
+      await h.service.recover(PROJECT_ID);
+      expect(lateWrite).toBe(false);
+      expect(h.storedRecords()).toEqual([]);
+      expect(existsSync(path)).toBe(false);
+      expect(branches(h.repo)).toEqual(['main']);
+      expect(registeredPaths(h.repo)).toEqual([h.repo]);
+    });
+
     it("keeps a branch it cannot prove to have made, and files that may be the user's", async () => {
       const path = join(h.env.home, 'worktrees', 'x', '1224-half');
       writeRecord(path, { state: 'preparing', operation: { ...DEAD_PROCESS, kind: 'create' } });
