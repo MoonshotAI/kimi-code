@@ -540,7 +540,7 @@ describe('SessionProjectService & AskUserQuestion recommended option', () => {
       profileName: 'project-thread',
       setMode: () => {},
     });
-    expect(threadConstraint?.allowedModes).toEqual(['yolo']);
+    expect(threadConstraint?.allowedModes).toEqual(['yolo', 'auto']);
 
     const threadSetMode = vi.fn();
     permCoord.join({ agentId: 'thread-1', profileName: 'project-thread', setMode: threadSetMode });

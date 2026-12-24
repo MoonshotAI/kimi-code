@@ -5,11 +5,14 @@ import type { UserMessage } from '@moonshot-ai/core/llm/message';
 import type { LoopEmitted, TurnOutcome } from '@moonshot-ai/core/loop/index';
 
 import { ref, type LiveRef } from '#/_base/di/instantiation';
-import { Disposable } from '#/_base/di/lifecycle';
+import { Disposable, type IDisposable } from '#/_base/di/lifecycle';
 import type { IAgentScopeHandle } from '#/_base/di/scope';
 import { Emitter, type Event } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
 import { abortError, isAbortError, isUserCancellation, userCancellationReason } from '#/_base/utils/abort';
+import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
+import { DEFAULT_PERMISSION_MODE_SECTION } from '#/agent/permissionMode/configSection';
+import type { PermissionMode } from '#/agent/permissionPolicy/types';
 import type { PromptOrigin } from '#/agent/contextMemory/types';
 import { IAgentEnvironmentBindingService } from '#/agent/environmentBinding/environmentBinding';
 import { CoreLoopEvent } from '#/agent/loop/coreLoopEvent';
@@ -18,6 +21,12 @@ import { historyEntryFromContext } from '#/agent/loop/history';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { agentContextOf } from '#/agent/scopeContext/scopeContext';
 import { ISessionEventBus } from '#/app/event/eventBus';
+import { ManagedPolicyErrors } from '#/app/managedPolicy/errors';
+import {
+  blockedErrorMessage,
+  IManagedPolicyService,
+  permissionModePolicyViolation,
+} from '#/app/managedPolicy/managedPolicy';
 import { LOCAL_ENVIRONMENT_ID } from '#/environment/environment';
 import { Error2, ErrorCodes } from '#/errors';
 import {
@@ -41,6 +50,7 @@ import {
 } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionAgentProfileCatalog } from '#/session/sessionAgentProfileCatalog/sessionAgentProfileCatalog';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
+import { ISessionPermissionModeCoordinator } from '#/session/permissionMode/sessionPermissionModeCoordinator';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import { trackPendingWrite } from '#/session/sessionMetadata/sessionMetadataService';
 
@@ -266,6 +276,9 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
   private announceScheduled = false;
   private lastCounts = '';
   private activityAt: number | undefined;
+  private lastChatPermissionMode: ThreadPermissionMode | undefined;
+  private chatPermission: IAgentPermissionModeService | undefined;
+  private chatModeSubscription: IDisposable | undefined;
   private usageTimer: ReturnType<typeof setTimeout> | undefined;
   private diskTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -283,6 +296,8 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     @ISessionUsageService sessionUsage: ISessionUsageService,
     @ISessionMainFolderWatch private readonly mainFolderWatch: ISessionMainFolderWatch,
     @ISessionLockService private readonly sessionLocks: ISessionLockService,
+    @ISessionPermissionModeCoordinator permissionCoordinator: ISessionPermissionModeCoordinator,
+    @IManagedPolicyService private readonly managedPolicy: IManagedPolicyService,
     @ref(ISessionMessagingService) private readonly messagingRef: LiveRef<ISessionMessagingService>,
   ) {
     super();
@@ -330,6 +345,13 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       if (event.areas.includes('roles')) this.leaveWaits();
       if (event.areas.includes('meta')) void this.refreshProject();
     }));
+    const constraint = permissionCoordinator.constrain?.(({ agentId }) => {
+      const threadId = this.sessionProject.projectId === undefined ? undefined : this.threadIdOf(agentId);
+      if (threadId === undefined) return undefined;
+      const mode = this.permissionModeOf(threadId);
+      return { allowedModes: [mode], fallbackMode: mode, reason: `The permission mode of this thread is ${mode}.` };
+    });
+    if (constraint !== undefined) this._register(constraint);
     this._register(this.providerCatalog.onChanged(() => this.leaveWaits()));
     this._register(this.sessionProject.onDidChangeProjectBinding((projectId) => {
       if (projectId === undefined) {
@@ -344,6 +366,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     }));
     this._register({
       dispose: () => {
+        this.chatModeSubscription?.dispose();
         if (this.usageTimer !== undefined) void this.save();
         this.disposed = true;
         clearTimeout(this.usageTimer);
@@ -357,6 +380,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     const main = this.agentLifecycle.handleOf(MAIN_AGENT_ID);
     if (main !== undefined) {
       this.followQueueOrder(MAIN_AGENT_ID, main);
+      this.followChatPermissionMode(main);
       this.opening = this.openQueues();
     }
   }
@@ -375,8 +399,38 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     return this.threadsById.get(threadId);
   }
 
-  permissionModeOf(_threadId: string): ThreadPermissionMode {
-    return 'yolo';
+  permissionModeOf(threadId: string): ThreadPermissionMode {
+    const chosen = this.threadsById.get(threadId)?.permissionMode ?? this.chatPermissionMode();
+    if (this.refusedByOrganization(chosen) === undefined) return chosen;
+    return chosen === 'auto' ? 'yolo' : 'auto';
+  }
+
+  private chatPermissionMode(): ThreadPermissionMode {
+    return this.chatPermission?.mode === 'auto' ? 'auto' : 'yolo';
+  }
+
+  private refusedByOrganization(mode: ThreadPermissionMode): string | undefined {
+    const pinned = this.managedPolicy.managedConfig?.[DEFAULT_PERMISSION_MODE_SECTION] as PermissionMode | undefined;
+    const policy = this.managedPolicy.policy?.permission ?? {};
+    // A pinned mode that the policy itself forbids counts for nothing, as in a chat.
+    const pin = pinned === undefined || permissionModePolicyViolation(policy, pinned) !== undefined ? undefined : pinned;
+    return permissionModePolicyViolation(policy, mode, pin);
+  }
+
+  /** The threads without a choice of their own have the new mode at once; whoever shows them must hear of it. */
+  private noteChatPermissionMode(): void {
+    const mode = this.chatPermissionMode();
+    if (mode === this.lastChatPermissionMode) return;
+    this.lastChatPermissionMode = mode;
+    for (const { id, permissionMode } of this.threadsById.values()) {
+      if (permissionMode === undefined) this.touch(id);
+    }
+  }
+
+  private followChatPermissionMode(main: IAgentScopeHandle): void {
+    this.chatModeSubscription?.dispose();
+    this.chatPermission = main.accessor.get(IAgentPermissionModeService);
+    this.chatModeSubscription = this.chatPermission.onDidChangeMode(() => this.noteChatPermissionMode());
   }
 
   async roleLimitsOf(threadId: string): Promise<RoleLimits> {
@@ -560,6 +614,13 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       throw new Error2(ErrorCodes.REQUEST_INVALID, 'Thread title must not be empty');
     }
 
+    if (patch.permissionMode !== undefined && patch.permissionMode !== null) {
+      const refused = this.refusedByOrganization(patch.permissionMode);
+      if (refused !== undefined) {
+        throw new Error2(ManagedPolicyErrors.codes.MANAGED_POLICY_BLOCKED, blockedErrorMessage(refused));
+      }
+    }
+
     let model = existing.model;
     let thinking = existing.thinking;
     if (patch.model !== undefined || patch.thinking !== undefined) {
@@ -637,7 +698,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       ...(patch.status === undefined
         ? {}
         : { status: patch.status, ...(patch.status === 'queued' ? {} : { waitReason: undefined }) }),
-      ...(patch.permissionMode === undefined ? {} : { permissionMode: patch.permissionMode ?? undefined }),
+      ...(patch.permissionMode === undefined ? {} : { permissionMode: patch.permissionMode === this.chatPermissionMode() ? undefined : (patch.permissionMode ?? undefined) }),
       statusNote: nextNote(current.statusNote, patch.statusNote),
     }));
     if (patch.status !== undefined) {
@@ -1197,6 +1258,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
       await loop?.ready();
       if (this.disposed || this.closing) return;
       this.open = true;
+      this.noteChatPermissionMode();
       if (loop !== undefined) this.replay(MAIN_AGENT_ID, loop);
       for (const thread of this.threadsById.values()) {
         const workspace = thread.workspace;
@@ -1250,6 +1312,7 @@ export class SessionThreadsService extends Disposable implements ISessionThreads
     if (parent !== undefined) this.parentAgents.set(agentId, parent);
     if (agentId === MAIN_AGENT_ID) {
       this.closing = false;
+      this.followChatPermissionMode(handle);
       this.opening = this.openQueues();
     }
     if (this.isProjectAgent(agentId)) this.followQueueOrder(agentId, handle);
