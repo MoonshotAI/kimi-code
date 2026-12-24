@@ -115,6 +115,7 @@ export default {
   errorCategoryManifest: 'Missing or invalid plugin manifest',
   errorCategorySource: 'Invalid or unrecognized source',
   errorCategoryUnknown: 'Installation failed',
+  pluginCoexist: 'Provided by a plugin. It does not affect your custom configuration.',
   skills: {
     emptyCustom: 'No custom skills yet',
     emptyProject: 'No project skills yet',
@@ -140,6 +141,8 @@ export default {
     deleteScopeProject: 'project "{name}"',
     deleteScopeProjectUnknown: 'this project',
     overridden: 'Overridden',
+    shadowedByProject: 'Inactive in current project',
+    shadowedByProjectTooltip: 'The current project uses its same-named project skill, so this global skill is inactive in this project. It will resume after the same-named project skill is disabled or deleted',
     overriddenByPlugin: 'Plugin {name} has a skill with the same name. The plugin version is active',
     overriddenByProject: 'Project {name} has a skill with the same name. The project version is active',
     overriddenByGlobal: 'A global skill has the same name. The global version is active',

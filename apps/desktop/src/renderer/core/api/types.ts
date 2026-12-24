@@ -1427,6 +1427,7 @@ export interface AppSkillEntry {
   toggleable: boolean;
   type?: string;
   overriddenBy?: AppSkillOverride;
+  shadowedByProject?: { projectId: string };
 }
 
 export interface AppSkillEntriesQuery {

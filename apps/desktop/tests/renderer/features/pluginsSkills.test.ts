@@ -9,6 +9,7 @@ import { DaemonApiError, type AppPluginSummary, type AppSkillEntriesQuery, type 
 import { initClientApi, onToast, resetClientApi, setKimiClientDeps } from '../../../src/renderer/client/client';
 import { createFakeKimiWebApi } from '../../../src/renderer/client/testing';
 import { resolveSkillMarkdownLink, skillDirectoryOf, usePlugins, __resetPluginsForTests } from '../../../src/renderer/client/composables';
+import { workspacesStore } from '../../../src/renderer/client/stores/workspaces';
 
 const fakes = vi.hoisted(() => ({
   workspaces: [
@@ -150,6 +151,9 @@ beforeEach(() => {
   vi.clearAllMocks();
   fakes.macos = false;
   initClientApi(createFakeKimiWebApi(apiMock as never));
+  const workspaceStore = workspacesStore();
+  workspaceStore.workspaces = fakes.workspaces as never;
+  workspaceStore.storedActiveWorkspaceId = 'p-ssh';
   fakes.track.mockReset();
   fakes.toast.mockReset();
   __resetPluginsForTests();
@@ -783,6 +787,44 @@ describe('ExtensionsView skills tab', () => {
     }
     await settle();
     expect(document.querySelector('.ui-tip__bubble')?.textContent).toBe('插件 Acme Tools 里有同名技能，当前生效的是插件版本');
+  });
+
+  it('marks a global skill as inactive in the current project and keeps the detail status consistent', async () => {
+    workspacesStore().storedActiveWorkspaceId = 'p-1';
+    apiMock.listSkillEntries.mockImplementation(async (query?: AppSkillEntriesQuery) => {
+      if (!query?.sources?.includes('custom')) return [];
+      if (query.projectId === 'p-1') {
+        return [skill({
+          name: 'deploy', description: 'Project deploy', scope: 'project', projectId: 'p-1',
+          projectDir: '/work/kimi-code', path: '/work/kimi-code/.kimi-code/skills/deploy/SKILL.md',
+        })];
+      }
+      return [skill({ name: 'deploy', description: 'Global deploy', path: '/Users/me/.kimi-code/skills/deploy/SKILL.md' })];
+    });
+    await mountView();
+    await openSkillsTab();
+
+    const row = rowByTitle('deploy');
+    const badge = row.querySelector<HTMLElement>('.ext-status-badge--muted')!;
+    expect(badge.textContent?.trim()).toBe('当前项目未生效');
+    expect(row.querySelector('[role="switch"]')).toBeNull();
+
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+    try {
+      document.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 10, clientY: 10 }));
+      badge.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 24, clientY: 18 }));
+      vi.advanceTimersByTime(200);
+    } finally {
+      vi.useRealTimers();
+    }
+    await settle();
+    expect(document.querySelector('.ui-tip__bubble')?.textContent)
+      .toBe('当前项目使用项目里的同名技能，全局这份在此项目不生效；停用或删除项目里的同名技能后恢复');
+
+    row.querySelector<HTMLButtonElement>('.ext-item__main')!.click();
+    await settle();
+    expect(document.querySelector('.skill-details .ext-status-badge--muted')?.textContent?.trim()).toBe('当前项目未生效');
+    expect(document.querySelector('.skill-details [role="switch"]')).toBeNull();
   });
 
   it('clears the overridden state of a same-named extra skill after disabling the winning user skill', async () => {

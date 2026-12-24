@@ -115,6 +115,7 @@ export default {
   errorCategoryManifest: '缺少插件清单或清单无效',
   errorCategorySource: '地址无效或无法识别',
   errorCategoryUnknown: '安装失败',
+  pluginCoexist: '来自插件，与你的自定义配置互不影响。',
   skills: {
     emptyCustom: '没有自定义技能',
     emptyProject: '没有项目技能',
@@ -140,6 +141,8 @@ export default {
     deleteScopeProject: '项目「{name}」',
     deleteScopeProjectUnknown: '项目',
     overridden: '已被覆盖',
+    shadowedByProject: '当前项目未生效',
+    shadowedByProjectTooltip: '当前项目使用项目里的同名技能，全局这份在此项目不生效；停用或删除项目里的同名技能后恢复',
     overriddenByPlugin: '插件 {name} 里有同名技能，当前生效的是插件版本',
     overriddenByProject: '项目 {name} 里有同名技能，当前生效的是项目版本',
     overriddenByGlobal: '全局有同名技能，当前生效的是全局版本',

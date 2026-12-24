@@ -100,9 +100,16 @@ const {
               :project-name="entry.scope === 'project' ? projectLabel(entry) : undefined"
               :project-dir="entry.scope === 'project' ? entry.projectDir : undefined"
               :plugin-name="entry.source === 'plugin' ? entry.plugin?.name : undefined"
+              :plugin-tooltip="entry.source === 'plugin' ? t('plugins.pluginCoexist') : undefined"
             />
             <StatusBadge
-              v-if="entry.overriddenBy"
+              v-if="entry.shadowedByProject"
+              tone="muted"
+              :text="t('plugins.skills.shadowedByProject')"
+              :tooltip="t('plugins.skills.shadowedByProjectTooltip')"
+            />
+            <StatusBadge
+              v-else-if="entry.overriddenBy"
               tone="muted"
               :text="t('plugins.skills.overridden')"
               :tooltip="overriddenTooltip(entry)"
@@ -115,7 +122,7 @@ const {
               @select="onMenuSelect(entry, $event)"
             />
             <EnableSwitch
-              v-if="entry.toggleable && !entry.overriddenBy"
+              v-if="entry.toggleable && !entry.overriddenBy && !entry.shadowedByProject"
               :model-value="entry.enabled"
               :disabled="entry.path !== undefined && busy?.[entry.path] === true"
               :label="t('plugins.skills.enableSkill')"
@@ -123,7 +130,7 @@ const {
               @update:model-value="emit('toggle', entry, $event)"
             />
             <EnableSwitch
-              v-else-if="entry.toggleable"
+              v-else-if="entry.toggleable && entry.overriddenBy"
               :model-value="false"
               disabled
               :label="t('plugins.skills.enableSkill')"

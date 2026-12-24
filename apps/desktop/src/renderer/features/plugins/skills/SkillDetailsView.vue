@@ -92,7 +92,13 @@ const {
         <div class="skill-details__name-line">
           <h4 class="skill-details__name">{{ skill.name }}</h4>
           <span class="ext-tag">{{ sourceTag }}</span>
-          <StatusBadge v-if="skill.overriddenBy" tone="muted" :text="t('plugins.skills.overridden')" />
+          <StatusBadge
+            v-if="skill.shadowedByProject"
+            tone="muted"
+            :text="t('plugins.skills.shadowedByProject')"
+            :tooltip="t('plugins.skills.shadowedByProjectTooltip')"
+          />
+          <StatusBadge v-else-if="skill.overriddenBy" tone="muted" :text="t('plugins.skills.overridden')" />
         </div>
         <p v-if="skill.description" class="skill-details__description">{{ skill.description }}</p>
         <p v-if="skill.source === 'plugin'" class="skill-details__note">
@@ -102,7 +108,7 @@ const {
       <div v-if="skill.toggleable || menuItems.length > 0" class="skill-details__actions" @click.stop>
         <RowMenu :items="menuItems" @select="onMenuSelect" />
         <EnableSwitch
-          v-if="skill.toggleable && !skill.overriddenBy"
+          v-if="skill.toggleable && !skill.overriddenBy && !skill.shadowedByProject"
           :model-value="skill.enabled"
           :disabled="busy"
           :label="t('plugins.skills.enableSkill')"
@@ -110,7 +116,7 @@ const {
           @update:model-value="emit('toggle', $event)"
         />
         <EnableSwitch
-          v-else-if="skill.toggleable"
+          v-else-if="skill.toggleable && skill.overriddenBy"
           :model-value="false"
           disabled
           :label="t('plugins.skills.enableSkill')"

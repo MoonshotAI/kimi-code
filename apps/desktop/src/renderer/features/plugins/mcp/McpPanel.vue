@@ -161,6 +161,7 @@ function openAuthorizationLink(entry: AppMcpEntry): void {
               :project-name="entry.scope === 'project' ? projectLabel(entry) : undefined"
               :project-dir="entry.scope === 'project' ? entry.projectDir : undefined"
               :plugin-name="entry.source === 'plugin' ? entry.plugin?.name : undefined"
+              :plugin-tooltip="entry.source === 'plugin' ? t('plugins.pluginCoexist') : undefined"
             />
           </template>
           <template v-if="isMcpAuthInProgress(authState(entry)) || !entry.description" #detail>

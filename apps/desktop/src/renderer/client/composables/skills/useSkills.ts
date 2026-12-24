@@ -1,4 +1,4 @@
-import { computed, type MaybeRefOrGetter } from 'vue';
+import { computed, watch, type MaybeRefOrGetter } from 'vue';
 import type {
   AppPluginSummary,
   AppSkillEntriesQuery,
@@ -10,6 +10,7 @@ import type {
 import { getClientApi } from '../../client/api';
 import { extensionListErrorMessage, useExtensionList } from '../plugins/useExtensionList';
 import { useEnabledPluginEntries, usePlugins } from '../plugins/usePlugins';
+import { useWorkspaceViews } from '../useWorkspaceViews';
 
 function sameSkill(a: AppSkillEntry, b: AppSkillEntry): boolean {
   if (a.source === 'plugin') return b.source === 'plugin' && a.plugin?.id === b.plugin?.id && a.name === b.name;
@@ -23,7 +24,11 @@ export function useSkills(options?: { locale?: MaybeRefOrGetter<string> }) {
   const { entries, loaded, busy, rowErrors } = list;
 
   const visibleEntries = useEnabledPluginEntries(entries);
+  const { activeWorkspaceId, isLocalWorkspace } = useWorkspaceViews();
   let loadedProjectId: string | null | undefined;
+  watch([activeWorkspaceId, isLocalWorkspace], () => {
+    if (loadedProjectId === null) void refresh(null);
+  });
 
   const groups = computed(() => {
     const managedPluginIds = new Set(
@@ -42,20 +47,34 @@ export function useSkills(options?: { locale?: MaybeRefOrGetter<string> }) {
   });
 
   async function refresh(projectId: string | null): Promise<void> {
+    const contextProjectId = projectId ?? (isLocalWorkspace.value ? activeWorkspaceId.value : null);
+    const counterpartQuery: AppSkillEntriesQuery | null = projectId !== null
+      ? { sources: ['custom'], scopes: ['global'] }
+      : contextProjectId === null
+        ? null
+        : { sources: ['custom'], scopes: ['project'], projectId: contextProjectId };
     await list.runRefresh(
       async () => {
         const api = getClientApi();
         const customQuery: AppSkillEntriesQuery = projectId === null
           ? { sources: ['custom'], scopes: ['global'] }
           : { sources: ['custom'], scopes: ['project'], projectId };
-        const [custom, fixed] = await Promise.all([
+        const [custom, fixed, counterpart] = await Promise.all([
           api.listSkillEntries(customQuery),
           api.listSkillEntries({
             sources: ['plugin', 'builtin'],
             ...(projectId === null ? {} : { projectId }),
           }),
+          counterpartQuery === null ? Promise.resolve([]) : api.listSkillEntries(counterpartQuery),
         ]);
-        return [...custom, ...fixed.filter((entry) => !custom.some((existing) => sameSkill(existing, entry)))];
+        const enabledCounterpartNames = new Set(counterpart.filter((entry) => entry.enabled).map((entry) => entry.name.toLocaleLowerCase()));
+        const related = custom.map((entry) => {
+          if (entry.overriddenBy !== undefined || !entry.enabled || !enabledCounterpartNames.has(entry.name.toLocaleLowerCase())) return entry;
+          return projectId === null && contextProjectId !== null
+            ? { ...entry, shadowedByProject: { projectId: contextProjectId } }
+            : entry;
+        });
+        return [...related, ...fixed.filter((entry) => !related.some((existing) => sameSkill(existing, entry)))];
       },
       () => {
         loadedProjectId = projectId;
@@ -70,7 +89,7 @@ export function useSkills(options?: { locale?: MaybeRefOrGetter<string> }) {
 
   async function setEnabled(entry: AppSkillEntry, enabled: boolean): Promise<boolean> {
     const path = entry.path;
-    if (!entry.toggleable || entry.overriddenBy !== undefined || path === undefined || busy[path] === true) return false;
+    if (!entry.toggleable || entry.overriddenBy !== undefined || entry.shadowedByProject !== undefined || path === undefined || busy[path] === true) return false;
     busy[path] = true;
     delete rowErrors[path];
     try {
