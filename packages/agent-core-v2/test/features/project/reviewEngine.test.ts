@@ -106,15 +106,26 @@ test('C: model steps of a thread do not each rewrite threads.json', async ({ ope
   const { id } = await engine.create('Alpha');
   await model.hold('start').reached();
   await engine.threads.list();
-  await new Promise((r) => setTimeout(r, 300));
-  let writes = 0;
-  const watcher = watch(dirname(engine.threadsFile), (_event, name) => {
-    if (name?.startsWith('.tmp-threads-')) writes += 1;
+  const folder = dirname(engine.threadsFile);
+  const seen: string[] = [];
+  const watcher = watch(folder, (_event, name) => {
+    if (name !== null) seen.push(name);
   });
+  // Events of one folder arrive in order, so a marker shows that all earlier writes have been reported.
+  const reportedUpTo = async (marker: string) => {
+    await until(`the watcher reports ${marker}`, async () => {
+      await writeFile(join(folder, marker), String(seen.length));
+      return seen.includes(marker);
+    });
+    return seen.indexOf(marker);
+  };
+  const from = await reportedUpTo('marker-start');
   model.hold('start').release();
   await model.hold('end').reached();
-  await new Promise((r) => setTimeout(r, 300));
+  await engine.threads.list();
+  const to = await reportedUpTo('marker-end');
   watcher.close();
+  const writes = new Set(seen.slice(from, to).filter((name) => name.startsWith('.tmp-threads-'))).size;
   model.hold('end').release();
   await engine.untilStatus(id, 'idle');
   await idle(engine);
@@ -126,19 +137,20 @@ test('D: an ordinary session gets no threads.json', async ({ open }) => {
   const session = await ordinarySession(engine);
   const file = join(session.accessor.get(ISessionContext).sessionDir, 'threads.json');
   await engine.get(ISessionManager).close(session.id);
-  await new Promise((r) => setTimeout(r, 300));
+  await engine.restart();
   expect(await exists(file)).toBe(false);
 });
 
 test('D2: a deleted ordinary session stays deleted', async ({ open }) => {
   const engine = await open();
+  const folders: string[] = [];
   for (let i = 0; i < 5; i += 1) {
     const session = await ordinarySession(engine);
-    const dir = session.accessor.get(ISessionContext).sessionDir;
+    folders.push(session.accessor.get(ISessionContext).sessionDir);
     await engine.get(ISessionManager).delete(session.id);
-    await new Promise((r) => setTimeout(r, 200));
-    expect(await exists(dir)).toBe(false);
   }
+  await engine.restart();
+  expect(await Promise.all(folders.map(exists))).toEqual([false, false, false, false, false]);
 });
 
 test('D3: a thread cannot be made in an ordinary session', async ({ open }) => {
@@ -343,8 +355,15 @@ test('S: stopping the coordinator does not start it again with waiting reports',
   await engine.untilStatus(id, 'idle');
   await until('the report waits', () => engine.messaging.listPendingMessages('main').length === 1);
   (await engine.loop(MAIN_AGENT_ID)).cancel(undefined, userCancellationReason());
-  await new Promise((r) => setTimeout(r, 800));
+  await until('the turn is over', async () => (await engine.loop(MAIN_AGENT_ID)).snapshot().state === 'idle');
+  engine.lane('Beta').script(held('beta', say('Done too.')));
+  const beta = await engine.create('Beta');
+  await model.hold('beta').reached();
+  expect(engine.messaging.listPendingMessages('main')).toHaveLength(1);
   expect(model.lane('main').requests()).toHaveLength(1);
+  model.hold('beta').release();
+  await engine.untilStatus(beta.id, 'idle');
+  await idle(engine);
 });
 
 test('P: a thread cannot rewrite roles or the project file with the shell', async ({ open, model }) => {
@@ -416,8 +435,15 @@ test('W: quitting right after a thread finished does not lose its report', async
   await finished;
   await engine.restart();
   await engine.threads.list();
-  await new Promise((r) => setTimeout(r, 1500));
+  const told = () =>
+    model.lane('main').requests().filter((r) => r.userTextsSinceReply.join('\n').includes('The answer is 42.'));
+  await until('the coordinator is told', () => told().length > 0);
+  await idle(engine);
+  await engine.prompt(MAIN_AGENT_ID, 'anything-else');
+  await until('the coordinator answers', () =>
+    model.lane('main').requests().some((r) => r.userTextsSinceReply.join('\n').includes('anything-else')),
+  );
+  await idle(engine);
   expect(engine.thread(id).status).toBe('idle');
-  const told = model.lane('main').requests().filter((r) => r.rawBody.includes('The answer is 42.'));
-  expect(told).toHaveLength(1);
+  expect(told()).toHaveLength(1);
 });

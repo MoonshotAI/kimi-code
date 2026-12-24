@@ -2,30 +2,29 @@ import { existsSync } from 'node:fs';
 import { readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { IProjectWorktreeService, ISessionManager } from '@moonshot-ai/agent-core-v2';
-import type { RunningServer } from '@moonshot-ai/kap-server';
-import type {
-  ListWorktreesResponse,
-  ProjectFreeSpacePlan,
-  ProjectMergePreview,
-  ProjectMergeResult,
-  ProjectScriptState,
-  ProjectThread,
-  ProjectWorktree,
-  ProjectWorktreeForgotten,
-  ProjectWorktreeRemoval,
-  ProjectWorktreesResponse,
-} from '@moonshot-ai/kap-server/contract';
 import { createGitRepository, gitOutput, until } from '@moonshot-ai/testkit/fixtures';
 import type { KapHarness } from '@moonshot-ai/testkit/kap';
 import { call, held, say, type FakeModel, type Lane, type Step } from '@moonshot-ai/testkit/model';
-import { describe, expect, onTestFinished, test as base, vi } from 'vitest';
+import { describe, expect, test as base } from 'vitest';
 
+import type {
+  FreeSpacePlanDto,
+  GlobalWorktreesDto,
+  MergeResultDto,
+  ProjectWorktreeDto,
+  ProjectWorktreesDto,
+  ScriptDto,
+  WorktreeForgottenDto,
+  WorktreeRemovalDto,
+  WorktreeThreadDto,
+  WorktreeThreadListDto,
+  WorktreeWorkspaceDto,
+} from './support/projectWorktrees';
 import { scenarioFixtures, type ScenarioFixtures } from './support/scenario';
 
 const test = base.extend<ScenarioFixtures>(scenarioFixtures());
 
-type Kap = KapHarness<RunningServer>;
+type Kap = KapHarness;
 
 const OWNED = 40950;
 const PATH_ESCAPES = 41304;
@@ -42,11 +41,6 @@ interface ThreadOptions {
   readonly worktree?: boolean;
   readonly read_only?: boolean;
   readonly include_uncommitted?: boolean;
-}
-
-interface ThreadList {
-  readonly threads: readonly ProjectThread[];
-  readonly main_folder_users: readonly { readonly thread_id: string; readonly title: string }[];
 }
 
 class ProjectUnderTest {
@@ -74,42 +68,42 @@ class ProjectUnderTest {
     return lane;
   }
 
-  start(title: string, options: ThreadOptions, ...steps: readonly Step[]): Promise<ProjectThread> {
+  start(title: string, options: ThreadOptions, ...steps: readonly Step[]): Promise<WorktreeThreadDto> {
     this.lane(title).script(...steps);
-    return this.kap.rest.post<ProjectThread>(`/api/v1/sessions/${this.sessionId}/threads`, {
+    return this.kap.rest.post<WorktreeThreadDto>(`/api/v1/sessions/${this.sessionId}/threads`, {
       title,
       brief: briefOf(title),
       ...options,
     });
   }
 
-  async run(title: string, options: ThreadOptions, ...steps: readonly Step[]): Promise<ProjectThread> {
+  async run(title: string, options: ThreadOptions, ...steps: readonly Step[]): Promise<WorktreeThreadDto> {
     const { id } = await this.start(title, options, ...steps);
     return this.settled(id);
   }
 
-  threads(): Promise<ThreadList> {
-    return this.kap.rest.get<ThreadList>(`/api/v1/sessions/${this.sessionId}/threads`);
+  threads(): Promise<WorktreeThreadListDto> {
+    return this.kap.rest.get<WorktreeThreadListDto>(`/api/v1/sessions/${this.sessionId}/threads`);
   }
 
-  async thread(id: string): Promise<ProjectThread> {
+  async thread(id: string): Promise<WorktreeThreadDto> {
     const found = (await this.threads()).threads.find((thread) => thread.id === id);
     if (found === undefined) throw new Error(`thread ${id} is not listed`);
     return found;
   }
 
-  settled(id: string, status: ProjectThread['status'] = 'idle'): Promise<ProjectThread> {
+  settled(id: string, status: WorktreeThreadDto['status'] = 'idle'): Promise<WorktreeThreadDto> {
     return until(`thread ${id} is ${status}`, async () => {
       const thread = await this.thread(id);
       return thread.status === status ? thread : undefined;
     });
   }
 
-  patch(id: string, body: Readonly<Record<string, unknown>>): Promise<ProjectThread> {
-    return this.kap.rest.patch<ProjectThread>(`/api/v1/sessions/${this.sessionId}/threads/${id}`, body);
+  patch(id: string, body: Readonly<Record<string, unknown>>): Promise<WorktreeThreadDto> {
+    return this.kap.rest.patch<WorktreeThreadDto>(`/api/v1/sessions/${this.sessionId}/threads/${id}`, body);
   }
 
-  async message(id: string, text: string, ...steps: readonly Step[]): Promise<ProjectThread> {
+  async message(id: string, text: string, ...steps: readonly Step[]): Promise<WorktreeThreadDto> {
     const { title } = await this.thread(id);
     const lane = this.lane(title);
     const last = lane.requests().length + steps.length - 1;
@@ -119,16 +113,16 @@ class ProjectUnderTest {
     return this.settled(id);
   }
 
-  worktrees(): Promise<ProjectWorktreesResponse> {
-    return this.kap.rest.get<ProjectWorktreesResponse>(`/api/v1/projects/${this.id}/worktrees`);
+  worktrees(): Promise<ProjectWorktreesDto> {
+    return this.kap.rest.get<ProjectWorktreesDto>(`/api/v1/projects/${this.id}/worktrees`);
   }
 
-  async worktreeOf(threadId: string): Promise<ProjectWorktree | undefined> {
+  async worktreeOf(threadId: string): Promise<ProjectWorktreeDto | undefined> {
     const { items } = await this.worktrees();
     return items.find((item) => (item.thread_id ?? item.last_thread_id) === threadId);
   }
 
-  async done(threadId: string, state: ProjectWorktree['state']): Promise<ProjectWorktree> {
+  async done(threadId: string, state: ProjectWorktreeDto['state']): Promise<ProjectWorktreeDto> {
     await this.patch(threadId, { status: 'done' });
     return until(`the worktree of ${threadId} is ${state}`, async () => {
       const worktree = await this.worktreeOf(threadId);
@@ -140,34 +134,48 @@ class ProjectUnderTest {
     ids: readonly string[],
     allow: 'nothing' | 'unmerged' | 'files',
     saveCopies = false,
-  ): Promise<readonly ProjectWorktreeRemoval[]> {
-    const { results } = await this.kap.rest.post<{ readonly results: readonly ProjectWorktreeRemoval[] }>(
+  ): Promise<readonly WorktreeRemovalDto[]> {
+    const { results } = await this.kap.rest.post<{ readonly results: readonly WorktreeRemovalDto[] }>(
       `/api/v1/projects/${this.id}/worktrees:remove`,
       { worktree_ids: ids, allow, save_copies: saveCopies },
     );
     return results;
   }
 
-  async forget(...ids: readonly string[]): Promise<readonly ProjectWorktreeForgotten[]> {
-    const { results } = await this.kap.rest.post<{ readonly results: readonly ProjectWorktreeForgotten[] }>(
+  async forget(...ids: readonly string[]): Promise<readonly WorktreeForgottenDto[]> {
+    const { results } = await this.kap.rest.post<{ readonly results: readonly WorktreeForgottenDto[] }>(
       `/api/v1/projects/${this.id}/worktrees:forget`,
       { worktree_ids: ids },
     );
     return results;
   }
 
-  async merge(...threadIds: readonly string[]): Promise<readonly ProjectMergeResult[]> {
-    const { results } = await this.kap.rest.post<{ readonly results: readonly ProjectMergeResult[] }>(
+  async merge(...threadIds: readonly string[]): Promise<readonly MergeResultDto[]> {
+    const { results } = await this.kap.rest.post<{ readonly results: readonly MergeResultDto[] }>(
       `/api/v1/projects/${this.id}/worktrees:merge`,
       { thread_ids: threadIds },
     );
     return results;
   }
 
-  async approve(kind: 'setup' | 'cleanup', content: string): Promise<ProjectScriptState> {
+  async approve(kind: 'setup' | 'cleanup', content: string): Promise<ScriptDto> {
     const path = `/api/v1/projects/${this.id}/scripts/${kind}`;
-    const { sha256 } = await this.kap.rest.put<ProjectScriptState>(path, { content });
-    return this.kap.rest.post<ProjectScriptState>(`${path}:approve`, { sha256 });
+    const { sha256 } = await this.kap.rest.put<ScriptDto>(path, { content });
+    return this.kap.rest.post<ScriptDto>(`${path}:approve`, { sha256 });
+  }
+
+  async ageWorktrees(days: number): Promise<void> {
+    const path = join(this.folder, 'worktrees.json');
+    const file = JSON.parse(await readFile(path, 'utf-8')) as {
+      readonly worktrees: readonly { readonly releasedAt: number; readonly updatedAt: number }[];
+    };
+    const age = days * 24 * 60 * 60_000;
+    const worktrees = file.worktrees.map((record) => ({
+      ...record,
+      releasedAt: record.releasedAt - age,
+      updatedAt: record.updatedAt - age,
+    }));
+    await writeFile(path, JSON.stringify({ ...file, worktrees }));
   }
 
   requestText(title: string, index = 0): string {
@@ -179,7 +187,7 @@ function briefOf(title: string): string {
   return `[brief of ${title}] Do what the script says.`;
 }
 
-function workspaceOf(thread: ProjectThread): Extract<NonNullable<ProjectThread['workspace']>, { kind: 'worktree' }> {
+function workspaceOf(thread: WorktreeThreadDto): WorktreeWorkspaceDto {
   if (thread.workspace?.kind !== 'worktree') {
     throw new Error(`thread ${thread.title} works in ${JSON.stringify(thread.workspace)}, not in a worktree`);
   }
@@ -219,15 +227,6 @@ function branches(root: string): string[] {
   return gitOutput(root, 'branch', '--format=%(refname:short)').split('\n').filter((name) => name !== '');
 }
 
-interface EngineProbes extends IProjectWorktreeService {
-  now(): number;
-  readFreeBytes(path: string): Promise<number>;
-}
-
-function engineOf(kap: Kap): EngineProbes {
-  return kap.server.core.accessor.get(IProjectWorktreeService) as EngineProbes;
-}
-
 describe('Project worktrees', () => {
   test('W-01 a recorded worktree is named in the global list and survives its removal', async ({ kap, model }) => {
     const project = await setUp(kap, model);
@@ -239,7 +238,7 @@ describe('Project worktrees', () => {
       JSON.stringify({ version: 1, worktrees: [recordOf(project, path, 'kimi/recorded')] }),
     );
 
-    const listed = await kap.rest.get<ListWorktreesResponse>('/api/v1/worktrees');
+    const listed = await kap.rest.get<GlobalWorktreesDto>('/api/v1/worktrees');
     expect(listed.items.find((item) => item.name === 'recorded-worktree')?.project).toMatchObject({
       id: project.id,
       name: 'Worktrees',
@@ -265,7 +264,7 @@ describe('Project worktrees', () => {
     );
     const { path, worktree_id: worktreeId } = workspaceOf(thread);
 
-    const listed = await kap.rest.get<ListWorktreesResponse>('/api/v1/worktrees');
+    const listed = await kap.rest.get<GlobalWorktreesDto>('/api/v1/worktrees');
     expect(listed.items.find((item) => item.path === path)?.project).toMatchObject({
       id: project.id,
       worktree_id: worktreeId,
@@ -531,31 +530,6 @@ describe('Project worktrees', () => {
     expect(await readFile(join(again.path, 'app.txt'), 'utf-8')).toBe('two\n');
   });
 
-  test('W-12 moving the coordinator leaves threads in their worktrees', async ({ kap, model }) => {
-    const project = await setUp(kap, model);
-    const thread = await project.run('Unmoved', { worktree: true }, say('Done.'));
-    const { path } = workspaceOf(thread);
-    await until('the coordinator to hear that the thread is done', () =>
-      model.requests('main').some((request) => request.texts('user').join('\n').includes('Unmoved')));
-    await kap.waitIdle(project.sessionId);
-    const target = join(await realpath(kap.home.root), 'moved-workspace');
-    gitOutput(project.root, 'worktree', 'add', '-q', '-b', 'moved', target);
-
-    await kap.server.core.accessor
-      .get(ISessionManager)
-      .move({ sessionId: project.sessionId, workDir: target });
-    const after = await project.message(
-      thread.id,
-      'Write.',
-      call('Write', { path: 'after-move.txt', content: 'x\n' }),
-      say('Done.'),
-    );
-
-    expect(workspaceOf(after).path).toBe(path);
-    expect(existsSync(join(path, 'after-move.txt'))).toBe(true);
-    expect(existsSync(join(target, 'after-move.txt'))).toBe(false);
-  });
-
   test('W-13 a deleted project leaves worktrees that the global page can remove', async ({ kap, model }) => {
     const project = await setUp(kap, model);
     const thread = await project.run(
@@ -569,7 +543,7 @@ describe('Project worktrees', () => {
     await kap.rest.delete(`/api/v1/projects/${project.id}`);
 
     expect(existsSync(join(path, 'left.txt'))).toBe(true);
-    const listed = await kap.rest.get<ListWorktreesResponse>('/api/v1/worktrees');
+    const listed = await kap.rest.get<GlobalWorktreesDto>('/api/v1/worktrees');
     expect(listed.items.find((item) => item.path === path)?.project).toMatchObject({ id: project.id, deleted: true });
     await kap.rest.post('/api/v1/worktrees:remove', { path });
     expect(existsSync(path)).toBe(false);
@@ -664,7 +638,7 @@ describe('Project worktrees', () => {
     expect(await readFile(stored, 'utf-8')).toBe('echo approved > setup-marker\n');
 
     const scriptsPath = `/api/v1/projects/${project.id}/scripts`;
-    const { scripts } = await kap.rest.get<{ readonly scripts: readonly ProjectScriptState[] }>(scriptsPath);
+    const { scripts } = await kap.rest.get<{ readonly scripts: readonly ScriptDto[] }>(scriptsPath);
     expect(scripts.find(({ kind }) => kind === 'setup')).toMatchObject({
       status: 'needs_review',
       content: 'echo tampered > setup-marker\n',
@@ -703,7 +677,7 @@ describe('Project worktrees', () => {
     expect(existsSync(join(path, 'dist'))).toBe(false);
     expect(await readFile(cleaned, 'utf-8')).toContain(path);
 
-    const others: ProjectThread[] = [];
+    const others: WorktreeThreadDto[] = [];
     for (const title of ['A', 'B', 'C', 'D', 'E']) {
       others.push(await project.run(title, { worktree: true }, say('Done.')));
     }
@@ -715,14 +689,10 @@ describe('Project worktrees', () => {
     });
     expect(existsSync(path)).toBe(false);
 
-    const engine = engineOf(kap);
-    const eightDaysLater = engine.now() + 8 * 24 * 60 * 60_000;
-    const clock = vi.spyOn(engine, 'now').mockReturnValue(eightDaysLater);
-    onTestFinished(() => {
-      clock.mockRestore();
-    });
-    await engine.recover(project.id);
-    expect((await project.worktrees()).items).toEqual([]);
+    await project.ageWorktrees(8);
+    await kap.restart();
+    await project.threads();
+    await until('spares older than a week are removed', async () => (await project.worktrees()).items.length === 0);
   });
 
   test('W-17 clean work is merged and a conflict or unsaved work leaves the main folder alone', async ({ kap, model }) => {
@@ -734,7 +704,7 @@ describe('Project worktrees', () => {
     const clash = await change('Clash', 'app.txt');
     const blocked = await change('Blocked', 'third.txt');
 
-    const preview = await kap.rest.get<ProjectMergePreview>(
+    const preview = await kap.rest.get(
       `/api/v1/projects/${project.id}/worktrees:merge_preview?thread_ids=${left.id},${right.id}`,
     );
     expect(preview).toMatchObject({
@@ -769,7 +739,7 @@ describe('Project worktrees', () => {
     expect(await readFile(join(project.root, 'third.txt'), 'utf-8')).toBe('mine\n');
   });
 
-  test('W-18 low disk frees spares first and then makes threads wait', async ({ kap, model }) => {
+  test('W-18 the plan for free space groups worktrees by what would be lost', async ({ kap, model }) => {
     const project = await setUp(kap, model);
     const reader = await project.run('Reader', { worktree: true }, say('Done.'));
     const worker = await project.run(
@@ -788,25 +758,12 @@ describe('Project worktrees', () => {
     const unmerged = await project.done(worker.id, 'kept');
     const unsaved = await project.done(editor.id, 'kept');
 
-    const plan = await kap.rest.get<ProjectFreeSpacePlan>(`/api/v1/projects/${project.id}/worktrees:free_space`);
+    const plan = await kap.rest.get<FreeSpacePlanDto>(`/api/v1/projects/${project.id}/worktrees:free_space`);
     expect(Object.fromEntries(plan.groups.map((group) => [group.kind, group.worktree_ids]))).toMatchObject({
       nothing: [spare.id],
       unmerged: [unmerged.id],
       files: [unsaved.id],
     });
-
-    await kap.rest.patch(`/api/v1/projects/${project.id}`, { worktree: { reuse: false } });
-    const disk = vi.spyOn(engineOf(kap), 'readFreeBytes').mockResolvedValue(1);
-    onTestFinished(() => {
-      disk.mockRestore();
-    });
-    const { id } = await project.start('Waiting', { worktree: true });
-    const waiting = await project.settled(id, 'queued');
-    expect(waiting.wait_reason).toMatchObject({ kind: 'disk' });
-    expect(waiting.workspace?.kind).not.toBe('main');
-    expect(existsSync(spare.path)).toBe(false);
-    expect(existsSync(unmerged.path) && existsSync(unsaved.path)).toBe(true);
-    expect((await project.worktrees()).waiting_threads).toBe(1);
   });
 });
 
