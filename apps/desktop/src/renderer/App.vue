@@ -1,16 +1,13 @@
 <script setup lang="ts">
-import { browserCommandTakesControl, browserControlTurn, createBrowserCommandGate, prepareBrowserExecution } from './lib/browserExecutionReadiness';
-import { createBrowserUiCommandQueue, createBrowserUiRequestTracker } from './lib/browserUiCommandQueue';
 import { observeBrowserPermissions } from './lib/browserPermissions';
 import { browserApprovalBrowserIds, observeBrowserPageDialogs } from './lib/browserPageDialogs';
-import { watchBrowserControlPresentation } from './lib/browserControlPresentation';
 import { showBrowserTab, openBrowserLinkTab } from './lib/browserTabVisibility';
-import { browserControlOutOfView, createBrowserLiveView } from './lib/browserLiveView';
+import { useBrowserAutomation } from './components/browser/useBrowserAutomation';
 import { browserFaviconSignature, createBrowserFaviconSource } from './lib/browserFavicons';
 import { setBrowserSeeThroughCovered } from './lib/browserSeeThrough';
 import { commandArgumentText, commandPromptContent, composerSnapshotFromMetadata } from '@moonshot-ai/app-client/lib';
 import type { ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
-import { BrowserFaviconSourceKey, BrowserLiveViewKey, BrowserReceiptReaderKey, ComposerBrowserReferenceHostKey, ComposerNativeMenuHostKey } from '@moonshot-ai/app-components';
+import { BrowserFaviconSourceKey, BrowserReceiptReaderKey, ComposerBrowserReferenceHostKey, ComposerNativeMenuHostKey } from '@moonshot-ai/app-components';
 import { registerBrowserOverlayMenu } from './lib/browserOverlayMenu';
 import { createBrowserAnnotationHost } from './lib/browserAnnotationHost';
 import type { BrowserAnnotationContextRequest } from '../shared/browser-annotation';
@@ -55,7 +52,7 @@ import MobileSettingsSheet from './components/mobile/MobileSettingsSheet.vue';
 import OnboardingWizard from './components/onboarding/OnboardingWizard.vue';
 import { GlobalLoading } from '@moonshot-ai/app-components';
 import { getDeviceApi, useKimiWebClient, promptAttachmentToTurnAttachment, turnFileContentFetcher } from '@moonshot-ai/app-client/client';
-import { approvalsStore, sessionShellStore, sessionViewsStore, workspacesStore, modelsStore, notificationsStore, authStore, sessionsStore, warningsStore, filesStore, permissionsStore, projectsStore, enableSessionRating, modelSwitchConfirmStore, effortSwitchStore, hostsStore, uiPreferencesStore } from '@moonshot-ai/app-client/stores';
+import { approvalsStore, sessionShellStore, sessionViewsStore, workspacesStore, modelsStore, notificationsStore, authStore, sessionsStore, warningsStore, filesStore, projectsStore, enableSessionRating, modelSwitchConfirmStore, effortSwitchStore, hostsStore, uiPreferencesStore } from '@moonshot-ai/app-client/stores';
 import { FetchTurnFileContentKey, InsertPathMentionKey, ModelDisplayKey, OpenWithDefaultAppKey, ResolveSwarmMembersKey, RevealInFolderKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
 import { OpenFileLinkKey, OpenHtmlFileInPanelKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenPluginLinkKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, OpenThreadLinkKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
 import {
@@ -118,7 +115,6 @@ import { useQuitConfirm } from './composables/useQuitConfirm';
 import {
   canUseNativeBrowser,
   getLocalFileBrowserBridge,
-  getNativeBrowserAutomationBridge,
   getNativeBrowserBridge,
 } from './lib/nativeBrowser';
 import { createLocalHtmlOpener, createLocalPagesCapability, localHtmlLinkHandler, openFileOrLocalHtml, reportLocalHtmlOpenFailure } from './lib/localHtmlFiles';
@@ -146,8 +142,6 @@ import { openUpgrade, resolveUpgradeRegion, setUpgradeRegionProbe } from '@moons
 import { setSessionIntent } from './lib/session-intent';
 import type { SessionCreatedSource } from '../shared/track-events';
 import { isAppActionId, type AppActionId } from '../shared/action-ids';
-import { createBrowserId } from '../shared/browser';
-import type { BrowserUiCommandRequest, BrowserUiState } from '../shared/browser-automation';
 import type { BrowserSettingsSection } from '../shared/browser-data';
 
 const pluginDebugId = parsePluginDebugQuery(window.location.search);
@@ -533,17 +527,6 @@ onMounted(() => {
       }
       runShortcutAction(actionId, 'menu');
     }) ?? null;
-  const browserAutomationBridge = getNativeBrowserAutomationBridge();
-  offBrowserAutomationUiRequest =
-    browserAutomationBridge?.onBrowserAutomationUiRequest((request) => {
-      if ('cancel' in request) {
-        browserUiRequests.cancel(request.requestId);
-        return;
-      }
-      browserUiRequests.accept(request.requestId);
-      const receivedAt = Date.now();
-      void enqueueBrowserUiCommand(request.sessionId ?? '', () => handleBrowserAutomationUiRequest(request, receivedAt));
-    }) ?? null;
   offScreenshotHotkey =
     (window as { kimiDesktop?: { onScreenshotHotkey?: (cb: () => void) => () => void } })
       .kimiDesktop?.onScreenshotHotkey?.(() => {
@@ -571,10 +554,6 @@ onUnmounted(() => {
     offMenuAction();
     offMenuAction = null;
   }
-  if (offBrowserAutomationUiRequest !== null) {
-    offBrowserAutomationUiRequest();
-    offBrowserAutomationUiRequest = null;
-  }
   if (offScreenshotHotkey !== null) {
     offScreenshotHotkey();
     offScreenshotHotkey = null;
@@ -601,7 +580,6 @@ onUnmounted(() => {
 
 let offMenuAction: (() => void) | null = null;
 let cancelPendingFeedbackMenu: (() => void) | null = null;
-let offBrowserAutomationUiRequest: (() => void) | null = null;
 let offScreenshotHotkey: (() => void) | null = null;
 let offScreenshotHotkeyResult: (() => void) | null = null;
 
@@ -1008,108 +986,13 @@ watch([activeSessionId, mainView], async ([sessionId, view]) => {
   if (owner && (panel.activeTab.value?.id !== owner.tabId || !panel.panelVisible.value)) panel.withoutMotion(() => showBrowserTab(panel, sessionId, sessionId, owner.tabId));
 });
 
-function browserAutomationUiState(sessionId: string, mainTurnNumber?: number): BrowserUiState {
-  panel.syncBrowserControls(client.getSessionExecutionState);
-  const tabs = panel.sessionBrowserTabs(sessionId);
-  const execution = client.getSessionExecutionState(sessionId, mainTurnNumber);
-  const controlled = tabs.find(tab => {
-    const control = (tab.payload as BrowserTabPayload).controlled;
-    return control?.status === 'running' && (mainTurnNumber === undefined ||
-      (control.controller === undefined && execution.status === 'running' && control.turnId === execution.turnId));
-  });
-  const controller = controlled === undefined ? undefined : (controlled.payload as BrowserTabPayload).controlled?.controller;
-  const viewing = sessionId === client.activeSessionId.value;
-  const active = panel.activeTab.value;
-  return {
-    panelVisible: viewing && panel.panelVisible.value,
-    activeTabId: viewing && active?.type === 'browser' ? active.id : null,
-    ...(controlled === undefined
-      ? { controlledTabId: null, controlledLeaseId: null }
-      : { controlledTabId: controlled.id, controlledLeaseId: (controlled.payload as BrowserTabPayload).controlled!.leaseId }),
-    ...(controller === undefined ? {} : { controlledController: controller }),
-    turnId: execution.turnId,
-    tabs: tabs.map(tab => ({ tabId: tab.id, browserId: (tab.payload as BrowserTabPayload).browserId })),
-    workspaceRoot: client.sessions.value.find(session => session.id === sessionId)?.cwd ?? null,
-    permissionMode: permissionsStore().forSession(sessionId) ?? 'manual',
-  };
-}
-
-const enqueueBrowserUiCommand = createBrowserUiCommandQueue();
-const browserUiRequests = createBrowserUiRequestTracker();
-const blockedBrowserSessions = new Set<string>();
-const sessionResolving = (sessionId: string): boolean => client.getSessionExecutionState(sessionId).resolving === true;
-const browserCommandGate = createBrowserCommandGate({
-  watchResolving: (sessionId, ended) => watch(() => sessionResolving(sessionId), resolving => { if (!resolving) ended(); }, { flush: 'sync' }),
-});
-
-async function handleBrowserAutomationUiRequest(request: BrowserUiCommandRequest, receivedAt: number): Promise<void> {
-  const bridge = getNativeBrowserAutomationBridge();
-  if (bridge === null || !browserUiRequests.isLive(request.requestId)) return;
-  let releaseExecution: (() => void) | undefined;
-  try {
-    await panel.browserPersistenceReady;
-    const { command, sessionId } = request;
-    const controller = 'controller' in request ? request.controller : undefined;
-    const mainTurnNumber = 'mainTurnNumber' in request ? request.mainTurnNumber : undefined;
-    const signal = browserUiRequests.signal(request.requestId);
-    if (!signal) return;
-    if (sessionId === undefined) throw new Error('Browser request has no session identity.');
-    releaseExecution = await browserCommandGate.enter(command.action, sessionId, {
-      receivedAt,
-      controlled: panel.isBrowserSessionControlled(sessionId),
-      resolving: () => sessionResolving(sessionId),
-      prepare: timeoutMs => prepareBrowserExecution(
-        () => client.retainSessionExecution(sessionId),
-        timeoutMs,
-        remainingMs => client.awaitSessionExecutionState(sessionId, remainingMs, mainTurnNumber, signal),
-        signal,
-      ),
-    }, controller !== undefined);
-    if (!browserUiRequests.isLive(request.requestId)) return;
-    panel.syncBrowserControls(client.getSessionExecutionState);
-    const controlTurn = () => controller === undefined
-      ? browserControlTurn(mainTurnNumber, client.getSessionExecutionState(sessionId, mainTurnNumber), blockedBrowserSessions.has(sessionId))
-      : String(controller.run.turnId);
-    if (command.action === 'activate_panel' || command.action === 'switch_tab') {
-      showBrowserTab(panel, sessionId, client.activeSessionId.value, command.action === 'switch_tab' ? command.tabId : undefined);
-      await nextTick();
-      await layoutMotion.whenLayoutSettled();
-      panelTabsRef.value?.syncActiveBrowserBounds();
-    } else if (command.action === 'create_tab') {
-      const turnId = controlTurn();
-      const tab = panel.addSessionBrowserTab(sessionId, { browserId: createBrowserId() });
-      panel.controlBrowserTab(sessionId, tab.id, turnId, controller);
-    } else if (command.action !== 'get_state') {
-      const target = panel.sessionBrowserTabs(sessionId).find(tab => tab.id === command.tabId);
-      if (target === undefined) throw new Error(`Browser tab "${command.tabId}" does not exist.`);
-      if (command.action === 'activate_tab') {
-        panel.controlBrowserTab(sessionId, target.id, controlTurn(), controller);
-        await getNativeBrowserBridge()?.getBrowserState((target.payload as BrowserTabPayload).browserId);
-      }
-      else if (command.action === 'release_tab' || command.action === 'close_tab') {
-        controlTurn();
-        const completed = command.action === 'release_tab'
-          ? panel.releaseBrowserTab(sessionId, target.id, command.expectedLeaseId)
-          : panel.closeSessionBrowserTab(sessionId, target.id, command.expectedLeaseId);
-        if (!completed) throw new Error('Browser control changed; request a new operation under the current control.');
-      }
-    }
-    await nextTick();
-    if (!browserUiRequests.isLive(request.requestId)) return;
-    const state = browserAutomationUiState(sessionId, mainTurnNumber);
-    if (browserCommandTakesControl(command.action) && (state.controlledTabId === null ||
-      (command.action === 'activate_tab' && state.controlledTabId !== command.tabId))) {
-      throw new Error('Browser control changed; request a new operation under the current control.');
-    }
-    bridge.browserAutomationUiRespond({ requestId: request.requestId, ok: true, state });
-  } catch (error) {
-    if (!browserUiRequests.isLive(request.requestId)) return;
-    bridge.browserAutomationUiRespond({ requestId: request.requestId, ok: false, error: error instanceof Error ? error.message : String(error) });
-  } finally {
-    browserUiRequests.cancel(request.requestId);
-    releaseExecution?.();
-  }
-}
+const browserOutOfView = useBrowserAutomation({
+  client,
+  panel,
+  t: (key, params) => (params === undefined ? t(key) : t(key, params)),
+  whenLayoutSettled: () => layoutMotion.whenLayoutSettled(),
+  syncActiveBrowserBounds: () => panelTabsRef.value?.syncActiveBrowserBounds(),
+}).outOfView;
 
 useTerminalActivity(terminalStore, {
   intervalMs: isWindowsDesktop ? 10_000 : 1500,
@@ -1125,8 +1008,6 @@ useTerminalActivity(terminalStore, {
 
 const btwToggleInFlight = new Map<string, Promise<{ sessionId: string | null; agentId: string | null }>>();
 
-watchEffect(() => panel.syncBrowserControls(client.getSessionExecutionState));
-if (getNativeBrowserBridge() !== null) provide(BrowserLiveViewKey, createBrowserLiveView(panel, () => client.activeSessionId.value));
 if (browserFavicons !== null) {
   watch(
     () => browserFaviconSignature(panel.panelTabs.value.flatMap((tab) => tab.type === 'browser'
@@ -1135,47 +1016,6 @@ if (browserFavicons !== null) {
     () => browserFavicons.reload(),
   );
 }
-const browserOutOfView = computed(() => browserControlOutOfView(panel, client.activeSessionId.value));
-const stopBrowserControlPresentation = watchBrowserControlPresentation(() => {
-  const sessions = new Set(panel.controlledBrowserSessions());
-  if (client.activeSessionId.value) sessions.add(client.activeSessionId.value);
-  return [...sessions].flatMap(sessionId => panel.sessionBrowserTabs(sessionId).map(tab => {
-    const payload = tab.payload as BrowserTabPayload;
-    const execution = client.getSessionExecutionState(sessionId);
-    const controller = payload.controlled?.controller;
-    return {
-      browserId: payload.browserId,
-      sessionId,
-      turnId: controller === undefined ? execution.turnId : String(controller.run.turnId),
-      status: payload.controlled?.status ?? 'idle' as const,
-      ...(controller === undefined ? {} : { controller }),
-    };
-  }));
-}, t, state => {
-  blockedBrowserSessions.clear();
-  for (const sessionId of state.sessionIds) {
-    blockedBrowserSessions.add(sessionId);
-    if (panel.controlledBrowserSessions().includes(sessionId)) panel.releaseBrowserMainControl(sessionId);
-  }
-  for (const { sessionId, run } of state.runs) panel.releaseBrowserRun(sessionId, run);
-});
-onUnmounted(stopBrowserControlPresentation);
-const browserExecutionLeases = new Map<string, () => void>();
-watchEffect(() => {
-  const sessions = new Set(panel.controlledBrowserSessions());
-  for (const [sessionId, release] of browserExecutionLeases) {
-    if (sessions.has(sessionId)) continue;
-    release();
-    browserExecutionLeases.delete(sessionId);
-  }
-  for (const sessionId of sessions) {
-    if (!browserExecutionLeases.has(sessionId)) browserExecutionLeases.set(sessionId, client.retainSessionExecution(sessionId));
-  }
-});
-onUnmounted(() => {
-  for (const release of browserExecutionLeases.values()) release();
-});
-
 function toggleBtwPanel(): void {
   if (activeProjectId.value) return;
   if (panel.activeTab.value?.type === 'btw' && panel.panelVisible.value) {
