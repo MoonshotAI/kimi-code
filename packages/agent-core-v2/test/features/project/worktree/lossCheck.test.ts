@@ -255,6 +255,29 @@ describe('worktree loss check', () => {
     expect(bumped.submoduleWork).toBe(true);
   });
 
+  it('does not count a release tag of a submodule that the main folder has too', async () => {
+    const library = join(env.root, 'library');
+    initRepo(library);
+    commit(library, 'lib.txt', 'lib\n');
+    git(library, 'switch', '-q', '-c', 'release');
+    commit(library, 'lib.txt', 'released\n');
+    git(library, 'tag', 'v1');
+    git(library, 'switch', '-q', 'main');
+    git(library, 'branch', '-q', '-D', 'release');
+    git(env.repo, 'submodule', '-q', 'add', library, 'lib');
+    git(join(env.repo, 'lib'), 'fetch', '-q', '--tags');
+    git(env.repo, 'commit', '-q', '-m', 'add lib');
+    git(worktree, 'merge', '-q', 'main');
+    git(worktree, 'submodule', '-q', 'update', '--init');
+    git(join(worktree, 'lib'), 'fetch', '-q', '--tags');
+    expect((await check()).submoduleWork).toBe(false);
+  });
+
+  it.runIf(process.platform === 'linux')('answers "could not check" for a name that is not UTF-8', async () => {
+    writeFileSync(Buffer.concat([Buffer.from(`${worktree}/`), Buffer.from([0x66, 0xff, 0x2e, 0x74])]), 'mine\n');
+    expect((await check()).checked).toBe(false);
+  });
+
   describe('folder', () => {
     it('is missing after somebody deleted it, and its commits are still counted', async () => {
       commit(worktree, 'a.txt', 'a\n');

@@ -1,12 +1,11 @@
 import { lstat, readdir } from 'node:fs/promises';
-
-import { join } from 'pathe';
+import { join, relative } from 'node:path';
 
 import { submodulePaths } from '#/features/worktree/app/worktreePorcelain';
 
 import type { ProjectGit } from './projectGit';
 import { readChangedFiles } from './worktreeFiles';
-import { isMissingError } from './worktreePaths';
+import { containsPath, isMissingError, pathKey } from './worktreePaths';
 
 export interface SubmoduleCheck {
   readonly present: boolean;
@@ -18,33 +17,57 @@ export async function checkSubmodules(
   root: string | undefined,
   gitDir: string,
 ): Promise<SubmoduleCheck> {
-  const stores = await moduleStores(join(gitDir, 'modules'));
+  const modules = join(gitDir, 'modules');
+  const mainModules = join(gitDir, '..', '..', 'modules');
+  const stores = await moduleStores(modules);
   for (const store of stores) {
-    if (await holdsLocalCommits(git, ['--git-dir', store], store)) return { present: true, work: true };
+    const mainStore = join(mainModules, relative(modules, store));
+    if (await holdsLocalCommits(git, ['--git-dir', store], store, mainStore)) return { present: true, work: true };
   }
   const checkouts = root === undefined ? [] : await initializedSubmodules(git, root);
   for (const checkout of checkouts) {
-    if (await checkoutHoldsWork(git, checkout)) return { present: true, work: true };
+    if (await checkoutHoldsWork(git, checkout, modules)) return { present: true, work: true };
   }
   return { present: stores.length > 0 || checkouts.length > 0, work: false };
 }
 
-async function checkoutHoldsWork(git: ProjectGit, root: string): Promise<boolean> {
+async function checkoutHoldsWork(git: ProjectGit, root: string, modules: string): Promise<boolean> {
   if ((await readChangedFiles(git, root)).length > 0) return true;
-  if (await holdsLocalCommits(git, [], root)) return true;
+  const store = await git.line(['rev-parse', '--absolute-git-dir'], root);
+  if (store === undefined) return true;
+  const checkedAlready = containsPath(await pathKey(modules), await pathKey(store));
+  if (!checkedAlready && (await holdsLocalCommits(git, [], root))) return true;
   for (const nested of await initializedSubmodules(git, root)) {
-    if (await checkoutHoldsWork(git, nested)) return true;
+    if (await checkoutHoldsWork(git, nested, modules)) return true;
   }
   return false;
 }
 
-async function holdsLocalCommits(git: ProjectGit, location: readonly string[], cwd: string): Promise<boolean> {
+async function holdsLocalCommits(
+  git: ProjectGit,
+  location: readonly string[],
+  cwd: string,
+  mainStore?: string,
+): Promise<boolean> {
   if ((await git.line([...location, 'rev-parse', '--verify', '--quiet', 'refs/stash'], cwd)) !== undefined) {
     return true;
   }
   const head = await git.line([...location, 'rev-parse', '--verify', '--quiet', 'HEAD'], cwd);
-  const tips = [...(head === undefined ? [] : [head]), '--branches', '--not', '--remotes', '--tags'];
-  return (await git.read([...location, 'rev-list', '--count', ...tips], cwd)).trim() !== '0';
+  const tips = [...(head === undefined ? [] : [head]), '--branches', '--tags', '--not', '--remotes'];
+  const local = (await git.read([...location, 'rev-list', ...tips], cwd)).split('\n').filter((sha) => sha !== '');
+  return local.length > 0 && !(await allReachableIn(git, mainStore, local));
+}
+
+async function allReachableIn(
+  git: ProjectGit,
+  store: string | undefined,
+  commits: readonly string[],
+): Promise<boolean> {
+  if (store === undefined || !(await exists(join(store, 'HEAD')))) return false;
+  const missing = await git.run(['--git-dir', store, 'rev-list', '--stdin'], store, {
+    stdin: [...commits, '--not', '--branches', '--tags', '--remotes', ''].join('\n'),
+  });
+  return missing.exitCode === 0 && missing.stdout.trim() === '';
 }
 
 async function initializedSubmodules(git: ProjectGit, root: string): Promise<readonly string[]> {

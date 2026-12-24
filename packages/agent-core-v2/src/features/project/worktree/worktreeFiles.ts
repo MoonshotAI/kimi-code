@@ -1,8 +1,7 @@
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { lstat, readdir, readlink } from 'node:fs/promises';
-
-import { join } from 'pathe';
+import { join } from 'node:path';
 
 import { hiddenIndexEntries, splitNul } from '#/features/worktree/app/worktreePorcelain';
 
@@ -55,12 +54,13 @@ export async function readChangedFiles(git: ProjectGit, root: string): Promise<r
   if (status.exitCode !== 0 || /^warning: could not open/m.test(status.stderr)) {
     throw new Error(`Could not read the status of ${root}. ${status.stderr.trim()}`.trim());
   }
-  const found = new Map<string, Omit<ChangedFile, 'sha256'>>();
+  const found = new Map<string, Omit<ChangedFile, 'sha256'> & { readonly deleted?: boolean }>();
   for (const field of splitNul(status.stdout)) {
     const code = field.slice(0, 2);
     const path = field.slice(3);
     if (code !== '!!') {
-      found.set(path, { path, ignored: false, staged: code !== '??' && code[0] !== ' ' });
+      const staged = code !== '??' && code[0] !== ' ';
+      found.set(path, { path, ignored: false, staged, deleted: code.includes('D') });
       continue;
     }
     for (const file of await localOnlyFiles(root, path)) {
@@ -68,10 +68,16 @@ export async function readChangedFiles(git: ProjectGit, root: string): Promise<r
     }
   }
   for (const path of await hiddenEdits(git, root)) {
-    if (!found.has(path)) found.set(path, { path, ignored: false, staged: true });
+    if (!found.has(path)) found.set(path, { path, ignored: false, staged: true, deleted: true });
   }
   const changed: ChangedFile[] = [];
-  for (const file of found.values()) changed.push({ ...file, sha256: await stampOf(root, file.path) });
+  for (const { deleted, ...file } of found.values()) {
+    const sha256 = await stampOf(root, file.path);
+    if (sha256 === DELETED_FILE && deleted !== true) {
+      throw new Error(`Git lists the file ${JSON.stringify(file.path)}, but it could not be read.`);
+    }
+    changed.push({ ...file, sha256 });
+  }
   return changed.toSorted((a, b) => (a.path < b.path ? -1 : 1));
 }
 

@@ -88,7 +88,7 @@ describe('worktree review: work that can be lost', () => {
     expect(existsSync(join(path, 'local/result.json'))).toBe(true);
   });
 
-  it.fails('saves the changes that a rebase put aside', async () => {
+  it('saves the changes that a rebase put aside', async () => {
     const { path, worktreeId } = await h.worktree('t1');
     write(path, 'draft.txt', 'one\n');
     git(path, 'add', 'draft.txt');
@@ -103,7 +103,7 @@ describe('worktree review: work that can be lost', () => {
     expect(!result.removed || saved.includes('two hours of uncommitted work')).toBe(true);
   });
 
-  it.fails('saves a file whose name holds a backslash, or does not delete it', async () => {
+  it('saves a file whose name holds a backslash, or does not delete it', async () => {
     const { path, worktreeId } = await h.worktree('t1');
     const file = `${path}/notes\\today.txt`;
     writeFileSync(file, 'the only copy\n');
@@ -113,7 +113,7 @@ describe('worktree review: work that can be lost', () => {
     expect(existsSync(file) || saved.includes('the only copy')).toBe(true);
   });
 
-  it.fails('counts a commit in a submodule that only a local tag holds', async () => {
+  it('counts a commit in a submodule that only a local tag holds', async () => {
     const library = join(h.env.root, 'library');
     git(h.env.root, 'init', '-q', '-b', 'main', library);
     git(library, 'config', 'user.email', 'test@example.com');

@@ -44,6 +44,7 @@ export interface LossReport {
   readonly submodulesPresent: boolean;
   readonly commits: CommitCheck;
   readonly mergeInProgress: boolean;
+  readonly autostash?: string;
   readonly submoduleWork: boolean;
   readonly gitNeedsForce: boolean;
   readonly gitVisibleChanges: number;
@@ -108,6 +109,7 @@ export async function checkLoss(
       baseCommit: record.baseCommit,
     });
     const lockReason = registration?.lockReason;
+    const autostash = registration === undefined ? undefined : await readAutostash(registration.adminDir);
     const gitVisibleChanges = changed.filter((file) => !file.ignored).length;
     return {
       worktreeId: record.id,
@@ -119,6 +121,7 @@ export async function checkLoss(
       submodulesPresent: submodules.present,
       commits,
       mergeInProgress: present && (await operationInProgress(registration!.adminDir)),
+      ...(autostash === undefined ? {} : { autostash }),
       submoduleWork: submodules.work,
       gitNeedsForce: !present || submodules.present || gitVisibleChanges > 0,
       gitVisibleChanges,
@@ -305,6 +308,14 @@ export async function operationInProgress(adminDir: string): Promise<boolean> {
     if (await exists(join(adminDir, entry))) return true;
   }
   return false;
+}
+
+async function readAutostash(adminDir: string): Promise<string | undefined> {
+  for (const file of ['rebase-merge/autostash', 'rebase-apply/autostash', 'MERGE_AUTOSTASH']) {
+    const commit = (await readOptional(join(adminDir, file)))?.trim();
+    if (commit !== undefined && commit !== '') return commit;
+  }
+  return undefined;
 }
 
 async function readOptional(path: string): Promise<string | undefined> {

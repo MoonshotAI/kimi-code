@@ -1,6 +1,5 @@
 import { rm } from 'node:fs/promises';
-
-import { join } from 'pathe';
+import { join } from 'node:path';
 
 import { isError2, ErrorCodes } from '#/errors';
 

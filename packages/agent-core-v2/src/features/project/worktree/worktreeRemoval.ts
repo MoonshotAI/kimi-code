@@ -56,7 +56,7 @@ export async function removeWorktree(
     const first = await host.report(claimed);
     const refusal = (await host.usedByOthers(claimed)) ? IN_USE : refusalOf(claimed, first, allow);
     if (refusal !== undefined) throw new Error(refusal);
-    if (first.files.length > 0 && request.saveCopies) {
+    if ((first.files.length > 0 || first.autostash !== undefined) && request.saveCopies) {
       savedTo = await saveCopies(host.git, {
         savedDir: join(host.records.projectsDir, projectId, 'saved'),
         name: claimed.name,
@@ -64,9 +64,11 @@ export async function removeWorktree(
         branch: claimed.branch,
         head: first.registration?.head,
         files: first.files,
+        ...(first.autostash === undefined ? {} : { autostash: first.autostash }),
         savedAt: host.now(),
       });
     }
+    if (first.autostash !== undefined && !request.saveCopies) await keepStash(host, claimed, first.autostash);
     const files = first.files.map(({ path, sha256 }) => ({ path, sha256 }));
     claimed = await updateClaimed(host, projectId, claimed, {
       state: 'removing',
@@ -205,6 +207,11 @@ async function giveUp(host: WorktreeHost, projectId: string, claimed: ProjectWor
   } catch (error) {
     host.warn(`could not restore the record of the worktree at ${claimed.path}`, error);
   }
+}
+
+async function keepStash(host: WorktreeHost, record: ProjectWorktreeRecord, commit: string): Promise<void> {
+  const message = `kimi: put aside by a rebase in ${record.name}`;
+  await host.git.read(['stash', 'store', '-m', message, commit], record.repoRoot);
 }
 
 async function restoreGitFile(path: string, registration: WorktreeRegistration): Promise<void> {
