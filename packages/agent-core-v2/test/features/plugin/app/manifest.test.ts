@@ -42,6 +42,15 @@ describe('plugin manifest parser', () => {
     expect(result.diagnostics).toEqual([]);
   });
 
+  it('reads a manifest saved with a byte order mark', async () => {
+    await writeFile(join(dir, 'kimi.plugin.json'), '\uFEFF{"name":"demo","version":"1.2.3"}', 'utf8');
+
+    const result = await parseManifest(dir);
+
+    expect(result.manifest).toMatchObject({ name: 'demo', version: '1.2.3' });
+    expect(result.diagnostics).toEqual([]);
+  });
+
   it('warns on invalid hooks and command paths', async () => {
     await writeFile(
       join(dir, 'kimi.plugin.json'),

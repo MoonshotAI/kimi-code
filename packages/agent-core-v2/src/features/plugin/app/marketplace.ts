@@ -10,6 +10,8 @@ import {
 } from '@moonshot-ai/kimi-code-account';
 import { gt, valid } from 'semver';
 
+import { homeRelativePath } from '#/_base/utils/paths';
+
 import { isRemoteOrGitPluginSource } from './source';
 
 export function isMissingMarketplaceTokenError(error: unknown): boolean {
@@ -572,7 +574,7 @@ function resolveEntrySource(source: string, location: MarketplaceLocation): stri
     return trimmed;
   }
   if (trimmed.startsWith('file://')) return fileURLToPath(trimmed);
-  if (trimmed === '~' || trimmed.startsWith('~/')) {
+  if (homeRelativePath(trimmed, homedir()) !== undefined) {
     return resolveLocalPath(trimmed, '');
   }
   if (isAbsolute(trimmed)) return trimmed;
@@ -583,8 +585,8 @@ function resolveEntrySource(source: string, location: MarketplaceLocation): stri
 }
 
 function resolveLocalPath(input: string, workDir: string): string {
-  if (input === '~') return homedir();
-  if (input.startsWith('~/')) return join(homedir(), input.slice(2));
+  const inHome = homeRelativePath(input, homedir());
+  if (inHome !== undefined) return join(homedir(), inHome);
   return isAbsolute(input) ? input : resolve(workDir, input);
 }
 

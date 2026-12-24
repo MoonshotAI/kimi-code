@@ -144,6 +144,8 @@ it('resolveFileMenuPath expands only a bare home tilde with a known home', () =>
   expect(resolveFileMenuPath('~other/notes.md', '/repo', '/Users/test')).toBe('/repo/~other/notes.md');
   expect(resolveFileMenuPath('~/notes.md', '/repo')).toBe('~/notes.md');
   expect(resolveFileMenuPath('~/notes.md', 'C:\\work', 'C:\\Users\\test')).toBe('C:\\Users\\test\\notes.md');
+  expect(resolveFileMenuPath('~\\notes.md', 'C:\\work', 'C:\\Users\\test')).toBe('C:\\Users\\test\\notes.md');
+  expect(resolveFileMenuPath('~\\notes.md', 'C:\\work')).toBe('~\\notes.md');
 });
 
 it('resolveFileMenuPath returns native Windows paths without changing POSIX paths', () => {

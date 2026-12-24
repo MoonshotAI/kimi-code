@@ -4,6 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
 import { MAX_ANIMATION_FRAME_RATE, type WheelScrollLines } from '@moonshot-ai/pi-tui';
+import { withoutByteOrderMark } from '@moonshot-ai/agent-core-v2/_base/text/encoding';
 import { parse as parseToml } from 'smol-toml';
 import { z } from 'zod';
 
@@ -353,7 +354,7 @@ export async function loadTuiConfig(
 }
 
 function parseTuiConfigShape(tomlText: string): TuiConfigFileShape {
-  const raw = tomlText.trim().length === 0 ? {} : (parseToml(tomlText) as Record<string, unknown>);
+  const raw = tomlText.trim().length === 0 ? {} : (parseToml(withoutByteOrderMark(tomlText)) as Record<string, unknown>);
   return TuiConfigFileSchema.parse(raw);
 }
 
@@ -372,7 +373,7 @@ export async function saveTuiConfig(
   if (legacyValue === undefined && existsSync(filePath)) {
     const source = await readFile(filePath, 'utf-8');
     try {
-      const value = parseToml(source)['disable_feedback_survey'];
+      const value = parseToml(withoutByteOrderMark(source))['disable_feedback_survey'];
       if (typeof value === 'boolean') legacyValue = value;
     } catch {
       legacyValue = undefined;

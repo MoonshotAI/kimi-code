@@ -1,7 +1,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 import { IPluginMarketplaceService, IPluginService } from '@moonshot-ai/agent-core-v2';
@@ -1007,6 +1007,7 @@ describe('server-v2 /api/v1 plugins', () => {
         plugins: [
           catalogEntry({ id: 'tilde-plugin', source: 'https://example.test/t.zip' }),
           catalogEntry({ id: 'tilde-entry-plugin', source: '~/plugins/t.zip' }),
+          ...(sep === '\\' ? [catalogEntry({ id: 'backslash-entry-plugin', source: '~\\plugins\\b.zip' })] : []),
         ],
       }),
     );
@@ -1028,8 +1029,11 @@ describe('server-v2 /api/v1 plugins', () => {
       '/api/v1/plugins/marketplace',
     );
     expect(body.code).toBe(0);
-    expect(body.data.entries.map((entry) => entry.id)).toEqual(['tilde-plugin', 'tilde-entry-plugin']);
-    expect(body.data.entries[1]?.source).toBe(join(fakeHome, 'plugins', 't.zip'));
+    expect(body.data.entries.map((entry) => entry.source)).toEqual([
+      'https://example.test/t.zip',
+      join(fakeHome, 'plugins', 't.zip'),
+      ...(sep === '\\' ? [join(fakeHome, 'plugins', 'b.zip')] : []),
+    ]);
   });
 
   it('installs a minimal local-directory marketplace entry', async () => {

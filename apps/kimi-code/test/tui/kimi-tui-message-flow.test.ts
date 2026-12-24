@@ -14673,6 +14673,29 @@ max_context_size = 262144
     });
   });
 
+  it('installs a plugin from a Windows home path', async () => {
+    const home = 'C:\\Users\\me';
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('USERPROFILE', home);
+    const session = makeSession();
+    const { driver } = await makeDriver(session);
+
+    driver.handleUserInput('/plugins install ~\\plugins\\demo');
+
+    await vi.waitFor(() => {
+      expect(driver.state.editorContainer.children[0]).toBeInstanceOf(
+        PluginInstallTrustConfirmComponent,
+      );
+    });
+    const confirm = driver.state.editorContainer.children[0] as PluginInstallTrustConfirmComponent;
+    confirm.handleInput('\u001B[B');
+    confirm.handleInput('\r');
+
+    await vi.waitFor(() => {
+      expect(session.installPlugin).toHaveBeenCalledWith({ source: join(home, 'plugins\\demo') });
+    });
+  });
+
   it('shows a quota note after installing a quota-consuming official plugin', async () => {
     const session = makeSession({
       installPlugin: vi.fn(async () => ({
