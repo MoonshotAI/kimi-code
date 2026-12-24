@@ -436,7 +436,8 @@ export class AcpServer {
   private async resumeAcpSession(params: LoadSessionRequest | ResumeSessionRequest): Promise<AcpSession> {
     const { sessionId } = params;
     await this.assertSessionDirectory(sessionId, params.cwd);
-    await assertAdditionalDirectories(params.additionalDirectories);
+    const saved = (await this.klient.global.sessions.get(sessionId))?.additionalDirs;
+    await assertAdditionalDirectories(params.additionalDirectories, saved);
     const restored = await this.klient.session(sessionId).restore({
       mcpServers: acpMcpServersToConfigRecord(params.mcpServers),
       additionalDirs: params.additionalDirectories ?? [],
@@ -630,11 +631,15 @@ export function filterSessionSummariesByCwd(
   return items.filter((s) => s.cwd === undefined || sameDir(s.cwd, cwd));
 }
 
-async function assertAdditionalDirectories(dirs: readonly string[] | undefined): Promise<void> {
+async function assertAdditionalDirectories(
+  dirs: readonly string[] | undefined,
+  saved: readonly string[] = [],
+): Promise<void> {
   for (const dir of dirs ?? []) {
     if (!isAbsolute(dir)) {
       throw RequestError.invalidParams({ additionalDirectory: dir }, `additionalDirectories must be absolute paths: ${dir}`);
     }
+    if (saved.some((savedDir) => sameDir(savedDir, dir))) continue;
     const isDirectory = await stat(dir).then((entry) => entry.isDirectory(), () => false);
     if (!isDirectory) {
       throw RequestError.invalidParams({ additionalDirectory: dir }, `additionalDirectories must name existing directories: ${dir}`);

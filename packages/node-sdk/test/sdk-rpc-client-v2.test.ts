@@ -4095,6 +4095,25 @@ describe('SDKRpcClientV2 workspace trust', () => {
     }
   });
 
+  it('names the directories a session saved among the ones that trusting its project opens', async () => {
+    const { harness } = await makeHarness();
+    const { main } = await gitWorktreeLayout();
+    const kept = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-extra-'));
+    const gone = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-extra-'));
+    tempDirs.push(kept, gone);
+    await writeFile(join(main, '.mcp.json'), JSON.stringify({ mcpServers: { server: { command: 'cmd' } } }), 'utf-8');
+    try {
+      const { id } = await harness.createSession({ workDir: main, additionalDirs: [kept, gone] });
+      await harness.closeSession(id);
+      await rm(gone, { recursive: true });
+
+      expect((await harness.getWorkspaceTrustInfo(main, { sessionId: id })).gatedAdditionalDirs).toEqual([await realpath(kept)]);
+      expect((await harness.getWorkspaceTrustInfo(main)).gatedAdditionalDirs).toEqual([]);
+    } finally {
+      await harness.close();
+    }
+  });
+
   it.each([
     ['an environment that cannot be reached', { environmentId: 'box', additionalDirs: ['shared'] }],
     ['an environment that is not declared', { environmentId: 'typo' }],

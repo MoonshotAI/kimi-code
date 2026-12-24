@@ -10,7 +10,7 @@ import {
     type ISessionScopeHandle,
 } from '#/_base/di/scope';
 import { unwrapErrorCause } from '#/_base/errors/errors';
-import { AsyncEmitter, Emitter, type Event, type IWaitUntil } from '#/_base/event';
+import { AsyncEmitter, Emitter, Event, type IWaitUntil } from '#/_base/event';
 import { ILogService } from '#/_base/log/log';
 import { drainLogCloses } from '#/_base/log/logService';
 import { parseBooleanEnv } from '#/_base/utils/env';
@@ -829,6 +829,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
         opts.carriedDirs === undefined
           ? (opts.savedDirs ?? [])
           : withoutDirs(opts.carriedDirs, dirs.additionalDirs),
+        opts.additionalDirsMode ?? 'add',
       );
       await sessionDirs.request(opts.additionalDirs ?? [], opts.additionalDirsMode ?? 'add');
     } catch (error) {
@@ -926,7 +927,10 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     try {
       const metadata = handle.accessor.get(ISessionMetadata);
       await metadata.ready;
-      await sessionDirs.attach(metadata);
+      await sessionDirs.attach(
+        metadata,
+        Event.filter(this.sessionLocks.onDidHold, (event) => event.sessionId === opts.sessionId),
+      );
       await handle.accessor.get(ISessionNotify).ready;
       await handle.accessor.get(ISessionToolPolicy).ready;
       await handle.accessor.get(IProjectPermissionRulesService).ready;
@@ -1165,7 +1169,7 @@ export class SessionLifecycleService extends Disposable implements ISessionLifec
     const handle = await this.materializeSession({
       sessionId,
       workDir,
-      savedDirs: opts?.additionalDirsMode === 'replace' ? undefined : persisted?.additionalDirs,
+      savedDirs: persisted?.additionalDirs,
       carriedDirs,
       additionalDirs: opts?.additionalDirs,
       additionalDirsMode: opts?.additionalDirsMode,

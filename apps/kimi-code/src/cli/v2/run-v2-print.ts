@@ -446,7 +446,9 @@ async function resolveNativeSession(
   }
 
   const resumeById = async (id: string): Promise<ISessionScopeHandle> => {
-    const session = await resumeSessionById(services, id, { additionalDirs: opts.addDirs });
+    const session = await resumeSessionById(services, id, {
+      additionalDirs: resolveAdditionalDirs(opts.addDirs, workDir),
+    });
     if (session === undefined) {
       throw new Error(`Session "${id}" not found.`);
     }

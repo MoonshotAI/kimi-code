@@ -41,7 +41,7 @@ Kimi 自己发起回合时（汇报已完成的后台任务、`Stop` hook 拦截
 | `sessionCapabilities.close` | `{}` | 支持 `session/close` 拆除存活中的会话 |
 | `sessionCapabilities.delete` | `{}` | 支持 `session/delete` 永久删除会话 |
 | `sessionCapabilities.fork` | `{}` | 支持 `session/fork` 从已有会话分叉 |
-| `sessionCapabilities.additionalDirectories` | `{}` | 单个会话的额外工作目录。`session/new`、`session/load`、`session/resume` 和 `session/fork` 只打开请求中列出的目录；不传或传空列表则不打开任何额外目录。路径必须是已存在的绝对路径，否则返回 `invalidParams (-32602)` |
+| `sessionCapabilities.additionalDirectories` | `{}` | 单个会话的额外工作目录。`session/new`、`session/load`、`session/resume` 和 `session/fork` 只打开请求中列出的目录；不传或传空列表则不打开任何额外目录。路径必须是已存在的绝对路径（`session/load` 和 `session/resume` 会跳过已随会话保存、但之后被删除的目录），否则返回 `invalidParams (-32602)` |
 | `mcpCapabilities.http` | `true` | 转发 IDE 配置的 HTTP MCP 服务 |
 | `mcpCapabilities.sse` | `true` | 转发 IDE 配置的旧式 SSE MCP 服务 |
 | `auth.logout` | `{}` | 支持 ACP `logout`，丢弃托管供应商的 token |

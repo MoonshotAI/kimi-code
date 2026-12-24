@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, readFile, realpath, rename, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -616,6 +616,25 @@ describe('acp-server session lifecycle', () => {
       await c.send('session/close', { sessionId });
       expect(await reopen([])).toEqual([]);
       expect(await listedDirs(c, sessionId)).toEqual([first]);
+    },
+    30_000,
+  );
+
+  it.each(['session/load', 'session/resume'])(
+    '%s opens a session whose listed additionalDirectories include one that was deleted, and keeps it saved',
+    async (method) => {
+      const c = await boot();
+      const kept = await makeDir('kept-root');
+      const gone = await makeDir('gone-root');
+      const sessionId = await newSessionWith(c, [gone, kept]);
+      await c.send('session/close', { sessionId });
+      await rm(gone, { recursive: true });
+
+      const additionalDirectories = await listedDirs(c, sessionId);
+      await c.send(method, { sessionId, cwd: homeDir, mcpServers: [], additionalDirectories });
+
+      expect(openDirs(c, sessionId)).toEqual([kept]);
+      expect(await listedDirs(c, sessionId)).toEqual([gone, kept]);
     },
     30_000,
   );

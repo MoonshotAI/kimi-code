@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { createGitWorktree, removeDirectory, writeKimiConfig } from '@moonshot-ai/testkit/fixtures';
 import { createFakeModel, fakeModelConfig, say, type FakeModel } from '@moonshot-ai/testkit/model';
 import { join } from 'pathe';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import '#/index';
 import type { ISessionScopeHandle, Scope } from '#/_base/di/scope';
@@ -18,6 +18,7 @@ import { ISessionManager } from '#/app/sessionManager/sessionManager';
 import { ISessionSkillCatalog } from '#/features/skill/session/skillCatalog';
 import { drainAppendLogRetirements } from '#/persistence/backends/node-fs/appendLogStore';
 import { drainQueryStoreDisposals } from '#/persistence/backends/sqlite/sqliteQueryStore';
+import { ISessionLockService, sessionOccupiedError } from '#/persistence/interface/sessionLock';
 import { ISessionAdditionalDirs } from '#/session/additionalDirs/additionalDirs';
 import { IAgentLifecycleService } from '#/session/agentLifecycle/agentLifecycle';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
@@ -235,6 +236,23 @@ describe('additional directories of a session', () => {
     ]);
 
     expect(dirsOf(second)).toEqual([notes]);
+  });
+
+  it('opens a session that another client holds with the directories asked for, and saves them once the session is free', async () => {
+    await open(OPEN, [docs]);
+    await restartApp();
+    const locks = app!.accessor.get(ISessionLockService);
+    const hold = vi.spyOn(locks, 'hold').mockImplementation((sessionId) => {
+      throw sessionOccupiedError(sessionId);
+    });
+
+    const session = await sessions().resume(OPEN, { additionalDirs: [notes] });
+    expect(dirsOf(session)).toEqual([docs, notes]);
+    expect(await listed(OPEN)).toEqual([docs]);
+
+    hold.mockRestore();
+    locks.hold(OPEN);
+    await vi.waitFor(async () => { expect(await listed(OPEN)).toEqual([docs, notes]); });
   });
 
   it('copies the directories to a fork, then keeps the two sessions apart', async () => {

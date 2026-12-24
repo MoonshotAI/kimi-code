@@ -1061,6 +1061,8 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
         environmentWorkdir.dispose();
       }
     }
+    const savedDirs = await this.openableSavedDirs(options?.sessionId, workdir);
+    if (savedDirs.length > 0) additionalDirs = [...(additionalDirs ?? []), ...savedDirs];
     const activation = await workdir.trustDisclosure.describeGatedActivation(
       additionalDirs,
       baseDir,
@@ -1074,6 +1076,20 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       warnings: activation.warnings,
       instructionSources: activation.instructionSources,
     };
+  }
+
+  private async openableSavedDirs(
+    sessionId: string | undefined,
+    workdir: LeasedWorkdir['workdir'],
+  ): Promise<readonly string[]> {
+    if (sessionId === undefined) return [];
+    const summary = await this.engineAccessor.get(ISessionIndex).get(sessionId);
+    if ((summary?.environmentId ?? 'local') !== 'local') return [];
+    const dirs = summary?.additionalDirs ?? [];
+    const openable = await Promise.all(
+      dirs.map((dir) => workdir.hostFs.stat(dir).then((entry) => entry.isDirectory, () => false)),
+    );
+    return dirs.filter((_, index) => openable[index]);
   }
 
   /**
@@ -2176,7 +2192,11 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
         .acquire({ workspaceId: handle.accessor.get(ISessionContext).workspaceId });
       try {
         const { additionalDirs, persisted } = await lease.instance.program.dirs.addDir({ path: input.path });
-        return { additionalDirs, persisted, sessionAdditionalDirs: sessionDirs.dirs };
+        return {
+          additionalDirs: [...new Set([...additionalDirs, ...sessionDirs.dirs])],
+          persisted,
+          sessionAdditionalDirs: sessionDirs.dirs,
+        };
       } finally {
         lease.dispose();
       }

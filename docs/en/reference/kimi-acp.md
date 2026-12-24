@@ -41,7 +41,7 @@ The table below lists the capabilities declared by the ACP server. The `agentCap
 | `sessionCapabilities.close` | `{}` | Supports `session/close` to tear down a live session |
 | `sessionCapabilities.delete` | `{}` | Supports `session/delete` to permanently remove a session |
 | `sessionCapabilities.fork` | `{}` | Supports `session/fork` to branch an existing session |
-| `sessionCapabilities.additionalDirectories` | `{}` | Extra working directories of one session. `session/new`, `session/load`, `session/resume`, and `session/fork` open exactly the directories in the request; an omitted or empty list opens none. Paths must be absolute and exist, otherwise the request returns `invalidParams (-32602)` |
+| `sessionCapabilities.additionalDirectories` | `{}` | Extra working directories of one session. `session/new`, `session/load`, `session/resume`, and `session/fork` open exactly the directories in the request; an omitted or empty list opens none. Paths must be absolute and exist, except that `session/load` and `session/resume` skip a directory already saved with the session that has since been deleted; otherwise the request returns `invalidParams (-32602)` |
 | `mcpCapabilities.http` | `true` | Forwards HTTP MCP services configured by the IDE |
 | `mcpCapabilities.sse` | `true` | Forwards legacy SSE MCP services configured by the IDE |
 | `auth.logout` | `{}` | Supports ACP `logout` to drop the managed provider's token |
