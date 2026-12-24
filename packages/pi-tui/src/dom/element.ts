@@ -185,7 +185,59 @@ export interface BoxStyle extends FlexItemStyle {
 	 * A drag that leaves the box keeps its end on the part of the box that shows.
 	 */
 	userSelect?: UserSelect;
+	/**
+	 * The mouse pointer shape over the element. An element without a value takes the closest one set around it; over
+	 * text, links and text controls "auto" (the default) resolves as in a browser, and scroll bars keep the arrow. As
+	 * in Chromium's UA stylesheet, Input, TextArea and a Span with an href resolve "auto" by default rather than
+	 * inheriting an ancestor's cursor, and an explicit cursor on them overrides it. Shape names go to the terminal as
+	 * OSC 22, which terminals inside a multiplexer do not receive.
+	 */
+	cursor?: Cursor;
 }
+
+/**
+ * The mouse pointer shapes of CSS `cursor`, sent to the terminal as OSC 22 pointer-shape names. Terminals that do not
+ * support OSC 22 keep their own pointer, and nothing is sent inside tmux, screen or zellij.
+ */
+export type Cursor =
+	| "auto"
+	| "default"
+	| "none"
+	| "context-menu"
+	| "help"
+	| "pointer"
+	| "progress"
+	| "wait"
+	| "cell"
+	| "crosshair"
+	| "text"
+	| "vertical-text"
+	| "alias"
+	| "copy"
+	| "move"
+	| "no-drop"
+	| "not-allowed"
+	| "grab"
+	| "grabbing"
+	| "e-resize"
+	| "n-resize"
+	| "ne-resize"
+	| "nw-resize"
+	| "s-resize"
+	| "se-resize"
+	| "sw-resize"
+	| "w-resize"
+	| "ew-resize"
+	| "ns-resize"
+	| "nesw-resize"
+	| "nwse-resize"
+	| "col-resize"
+	| "row-resize"
+	| "all-scroll"
+	| "zoom-in"
+	| "zoom-out";
+
+export type ConcreteCursor = Exclude<Cursor, "auto">;
 
 /**
  * Whether text can be selected, or whether a box bounds a selection. An element without a value takes the closest one
@@ -237,6 +289,8 @@ export interface CharStyle extends TextAttributes {
 
 export interface TextBlockStyle extends FlexItemStyle, CharStyle {
 	userSelect?: "text" | "none";
+	/** The pointer shape over the block and its spans, which override it. See BoxStyle.cursor. */
+	cursor?: Cursor;
 	/**
 	 * "nowrap" keeps each line of the text on one row, cut at the right edge, as CSS text-wrap: nowrap does. A
 	 * ScrollView whose overflowX is "auto" scrolls to its end instead; see there.
@@ -248,6 +302,8 @@ export interface TextBlockStyle extends FlexItemStyle, CharStyle {
 
 export interface SpanStyle extends CharStyle {
 	userSelect?: "text" | "none";
+	/** The pointer shape over this span, inherited by inner spans. See BoxStyle.cursor. */
+	cursor?: Cursor;
 }
 
 export interface PaintContext {
@@ -630,6 +686,15 @@ export function rootOf(element: Element): Element {
 	return top;
 }
 
+/** Whether user-select of `start` or its closest ancestor that sets it allows selecting text. */
+export function selectableWithin(start: Element | null): boolean {
+	for (let parent = start; parent; parent = parent.parent) {
+		const value = parent[layoutSymbol].style.userSelect;
+		if (value !== undefined) return value !== "none";
+	}
+	return true;
+}
+
 /** The elements shown in the top layer of the document whose root is `root`, the last one on top. */
 export function topLayerOf(root: Element): Element[] {
 	const extras = ensureExtras(root[layoutSymbol]);
@@ -929,6 +994,7 @@ const REPAINT_ONLY_STYLES: ReadonlySet<PropertyKey> = new Set([
 	"placeholderColor",
 	"ghostTextColor",
 	"userSelect",
+	"cursor",
 ]);
 
 /** Styles that decide which of its children a box counts; see childKinds(). */
@@ -1094,7 +1160,7 @@ export abstract class Element {
 	declare readonly [hooksSymbol]?: LayoutHooks;
 	/** @internal */
 	readonly [layoutSymbol] = new LayoutNode();
-	readonly style: FlexItemStyle & CharStyle & Pick<BoxStyle, "userSelect"> = notifyingStyle(
+	readonly style: FlexItemStyle & CharStyle & Pick<BoxStyle, "userSelect" | "cursor"> = notifyingStyle(
 		this,
 		this[layoutSymbol].style,
 	);

@@ -1,6 +1,7 @@
 import {
 	type SelectionModel,
 	type SelectionRange,
+	type SelectionRelease,
 	selectionColumns,
 	TextSelection,
 	topPaddingDelta,
@@ -33,6 +34,7 @@ import {
 	overflows,
 	type Rect,
 	ScrollView,
+	selectableWithin,
 	type SelectionHolder,
 	takeSelection,
 } from "./element.ts";
@@ -131,14 +133,6 @@ function selectableBy(value: BoxStyle["userSelect"], inherited: boolean): boolea
 
 function childSelectable(box: Box, selectable: boolean): boolean {
 	return selectableBy(box[layoutSymbol].style.userSelect, selectable);
-}
-
-function selectableWithin(element: Element | null): boolean {
-	for (let at = element; at; at = at.parent) {
-		const value = at[layoutSymbol].style.userSelect;
-		if (value !== undefined) return value !== "none";
-	}
-	return true;
 }
 
 /** Whether the parent placed the element, which it does not for a hidden one or one in the top layer. */
@@ -1037,15 +1031,52 @@ function highlightRows(
 /** The selection in the text of a document, outside its text controls. */
 export class PageSelection extends TextSelection<ElementPoint> implements SelectionHolder {
 	private readonly document: TuiDocument;
+	private readonly elementModel: ElementSelectionModel;
+	private anchorStarted = false;
+	private dragActive = false;
 
 	constructor(document: TuiDocument, model: ElementSelectionModel) {
 		super(model);
 		this.document = document;
+		this.elementModel = model;
+	}
+
+	get selecting(): boolean {
+		return this.pressing && this.anchorStarted;
+	}
+
+	get draggingSelection(): boolean {
+		return this.pressing && this.anchorStarted && this.dragActive;
 	}
 
 	override pressAt(x: number, y: number, overOverlay: boolean): void {
 		takeSelection(this.document.root, this);
+		this.anchorStarted = this.elementModel.pressAt(x, y, overOverlay) !== undefined;
+		this.dragActive = false;
 		super.pressAt(x, y, overOverlay);
+	}
+
+	override dragTo(x: number, y: number): void {
+		if (this.anchorStarted) this.dragActive = true;
+		super.dragTo(x, y);
+	}
+
+	override releaseAt(x: number, y: number): SelectionRelease | undefined {
+		this.anchorStarted = false;
+		this.dragActive = false;
+		return super.releaseAt(x, y);
+	}
+
+	override stopPressing(): void {
+		this.anchorStarted = false;
+		this.dragActive = false;
+		super.stopPressing();
+	}
+
+	override clear(): void {
+		this.anchorStarted = false;
+		this.dragActive = false;
+		super.clear();
 	}
 
 	[collapseSelectionSymbol](): void {

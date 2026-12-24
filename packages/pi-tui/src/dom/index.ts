@@ -7,6 +7,7 @@ export {
 	Box,
 	type BoxStyle,
 	type CharStyle,
+	type Cursor,
 	Element,
 	type FlexItemStyle,
 	type Rect,

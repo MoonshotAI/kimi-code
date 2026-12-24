@@ -1,7 +1,10 @@
+import { AnsiComponentElement } from "./ansi-component-element.ts";
 import { elementAt, type TuiDocument, topLayerRects } from "./document.ts";
 import {
 	bordersOf,
 	canFocusElement,
+	type ConcreteCursor,
+	type Cursor,
 	dispatchEvent,
 	type Element,
 	EMPTY_RECT,
@@ -25,6 +28,7 @@ import {
 	scrollbarGeometry,
 	scrollForThumb,
 } from "./scrollbar.ts";
+import { TextBlock, textCursorAt } from "./text.ts";
 import {
 	pointerDragSymbol,
 	pointerPressSymbol,
@@ -63,6 +67,15 @@ export interface Hit {
 	readonly element: Element;
 	/** The element of the top layer the hit is in, or undefined for the rest of the document. */
 	readonly layer: Element | undefined;
+}
+
+export interface PointerCursorContext {
+	readonly draggingSelection?: boolean;
+	readonly draggingScrollbar?: boolean;
+	readonly onLegacyIndicator?: (x: number, y: number) => boolean;
+	readonly onLegacyScrollbar?: (x: number, y: number) => boolean;
+	readonly legacyLinkAt?: (element: Element, x: number, y: number) => boolean;
+	readonly legacyTextAt?: (element: Element, x: number, y: number) => boolean;
 }
 
 const DOUBLE_CLICK_MS = 500;
@@ -212,6 +225,7 @@ export class DocumentPointer {
 		| undefined;
 	private dragged: { readonly view: ScrollableElement; readonly axis: ScrollAxis; readonly grabOffset: number } | undefined;
 	private editing: TextControl | undefined;
+	private editingDragged = false;
 	private readonly presses = new ClickCounter();
 	private readonly clicks = new ClickCounter();
 	private cancelledClick = false;
@@ -282,6 +296,7 @@ export class DocumentPointer {
 						const count = this.presses.count(target, input);
 						target[pointerPressSymbol](input.x, input.y, input.shift, count);
 						this.editing = target;
+						this.editingDragged = false;
 						this.pressed = {
 							target,
 							layer,
@@ -325,6 +340,67 @@ export class DocumentPointer {
 		}
 		this.updateHover();
 		return route;
+	}
+
+	/** The pointer shape at the pointer's position, or undefined while the pointer is not over the terminal. */
+	cursor(context?: PointerCursorContext): ConcreteCursor | undefined {
+		if (this.position === undefined) return undefined;
+		if (this.dragged !== undefined || context?.draggingScrollbar === true) return "default";
+		if (this.editing !== undefined) {
+			return this.editingDragged ? "text" : (nonAutoCursor(this.editing[layoutSymbol].style.cursor) ?? "text");
+		}
+		if (context?.draggingSelection === true) return "text";
+		const { x, y } = this.position;
+		const hit = this.hitAt(x, y);
+		if (!hit || !hit.element.isConnected) return "default";
+		if (!hit.layer) {
+			if (context?.onLegacyIndicator?.(x, y)) return "pointer";
+			if (context?.onLegacyScrollbar?.(x, y)) return "default";
+		}
+		for (let at: Element | null = hit.element; at; at = at === hit.layer ? null : at.parent) {
+			if (scrollbarHitAt(at, x, y) !== undefined) return "default";
+		}
+		if (hit.layer instanceof Dialog && onBackdrop(hit.layer, { x, y })) {
+			return nonAutoCursor(inheritedCursor(hit.layer)) ?? "default";
+		}
+		if (hit.element instanceof TextBlock) {
+			const rect = hit.element.getBoundingClientRect();
+			const textHit = textCursorAt(hit.element, x - rect.x, y - rect.y);
+			if (textHit.onText) {
+				const effective = textHit.cursor ?? inheritedCursor(hit.element.parent);
+				const own = nonAutoCursor(effective);
+				if (own !== undefined) return own;
+				if (textHit.hasLink) return "pointer";
+				if (textHit.selectable) return "text";
+				return "default";
+			}
+			return nonAutoCursor(inheritedCursor(hit.element)) ?? "default";
+		}
+		if (hit.element instanceof TextControl) {
+			const own = nonAutoCursor(hit.element[layoutSymbol].style.cursor);
+			if (own !== undefined) return own;
+			const borders = bordersOf(hit.element[layoutSymbol].style);
+			const rect = hit.element.getBoundingClientRect();
+			if (
+				x < rect.x + borders.left ||
+				x >= rect.x + rect.width - borders.right ||
+				y < rect.y + borders.top ||
+				y >= rect.y + rect.height - borders.bottom
+			) {
+				return "default";
+			}
+			return "text";
+		}
+		if (hit.element instanceof AnsiComponentElement) {
+			const own = nonAutoCursor(hit.element[layoutSymbol].style.cursor);
+			if (own !== undefined) return own;
+			if (context?.legacyLinkAt?.(hit.element, x, y)) return "pointer";
+			const inherited = nonAutoCursor(inheritedCursor(hit.element.parent));
+			if (inherited !== undefined) return inherited;
+			if (context?.legacyTextAt?.(hit.element, x, y)) return "text";
+			return "default";
+		}
+		return nonAutoCursor(inheritedCursor(hit.element)) ?? "default";
 	}
 
 	/**
@@ -402,6 +478,7 @@ export class DocumentPointer {
 		if (!ends) {
 			if (this.editing?.isConnected && (input.type === "drag" || input.type === "move")) {
 				this.editing[pointerDragSymbol](input.x, input.y);
+				if (this.editing.selectionStart !== this.editing.selectionEnd) this.editingDragged = true;
 				// As with a selection of the page, a press after a drag starts counting clicks again.
 				this.presses.forget();
 			}
@@ -437,21 +514,16 @@ export class DocumentPointer {
 		if (input.button !== "left" || !(target instanceof ScrollView || target instanceof TextArea) || !isScrollableElement(target)) {
 			return false;
 		}
-		const rect = target.getBoundingClientRect();
-		for (const axis of SCROLL_AXES) {
-			const geometry = scrollbarGeometry(target, rect, axis);
-			const on = geometry && onTrack(geometry, input.x, input.y);
-			if (!on) continue;
-			if (on === "track" && thumbOverContent(target, axis)) continue;
-			const pressed = axis === "x" ? input.x : input.y;
-			const grabOffset = on === "thumb" ? pressed - geometry.thumbStart : Math.floor(geometry.thumbLength / 2);
-			this.dragged = { view: target, axis, grabOffset };
-			target[scrollMetricsSymbol].dragged = axis;
-			if (on === "track") this.dragTo(input.x, input.y);
-			this.document.root[layoutSymbol].extras?.host?.requestRender();
-			return true;
-		}
-		return false;
+		const hit = scrollbarHitAt(target, input.x, input.y);
+		if (!hit) return false;
+		const { axis, geometry, part } = hit;
+		const pressed = axis === "x" ? input.x : input.y;
+		const grabOffset = part === "thumb" ? pressed - geometry.thumbStart : Math.floor(geometry.thumbLength / 2);
+		this.dragged = { view: target, axis, grabOffset };
+		target[scrollMetricsSymbol].dragged = axis;
+		if (part === "track") this.dragTo(input.x, input.y);
+		this.document.root[layoutSymbol].extras?.host?.requestRender();
+		return true;
 	}
 
 	private dragTo(x: number, y: number): void {
@@ -470,6 +542,7 @@ export class DocumentPointer {
 		}
 		this.dragged = undefined;
 		this.editing = undefined;
+		this.editingDragged = false;
 		this.pressed = undefined;
 	}
 
@@ -610,8 +683,42 @@ function clamp(scroll: number, max: number): number {
 }
 
 /** Whether the pointer is outside `layer`, on its backdrop, when the layer is a dialog. */
-function onBackdrop(layer: Element, input: PointerInput): boolean {
+function onBackdrop(layer: Element, input: { readonly x: number; readonly y: number }): boolean {
 	return layer instanceof Dialog && !contains(layer[layoutSymbol].rect, input.x, input.y);
+}
+
+function nonAutoCursor(cursor: Cursor | undefined): ConcreteCursor | undefined {
+	return cursor !== undefined && cursor !== "auto" ? cursor : undefined;
+}
+
+function inheritedCursor(start: Element | null): Cursor | undefined {
+	for (let element = start; element; element = element.parent) {
+		const cursor = element[layoutSymbol].style.cursor;
+		if (cursor !== undefined) return cursor;
+	}
+	return undefined;
+}
+
+function scrollbarHitAt(
+	element: Element,
+	x: number,
+	y: number,
+):
+	| { readonly axis: ScrollAxis; readonly geometry: ScrollbarGeometry; readonly part: "thumb" | "track" }
+	| undefined {
+	if ((!(element instanceof ScrollView) && !(element instanceof TextArea)) || !isScrollableElement(element)) {
+		return undefined;
+	}
+	const rect = element.getBoundingClientRect();
+	for (const axis of SCROLL_AXES) {
+		const geometry = scrollbarGeometry(element, rect, axis);
+		if (!geometry) continue;
+		const part = onTrack(geometry, x, y);
+		if (!part) continue;
+		if (part === "track" && thumbOverContent(element, axis)) continue;
+		return { axis, geometry, part };
+	}
+	return undefined;
 }
 
 /**
