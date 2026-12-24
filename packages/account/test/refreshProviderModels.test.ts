@@ -5,8 +5,8 @@ import {
   KIMI_CODE_PROVIDER_NAME,
   resolveKimiCodeOAuthKey,
   resolveKimiCodeOAuthRef,
-  type ManagedKimiConfigShape,
 } from '../src/managed-kimi-code';
+import type { ManagedKimiConfigShape } from '../src/managedModels';
 import { refreshProviderModels } from '../src/refreshProviderModels';
 
 type FetchMock = (

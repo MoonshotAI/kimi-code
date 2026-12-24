@@ -10,16 +10,18 @@ import {
   resolveProviderRegistryApiKey,
 } from './custom-registry';
 import {
+  KIMI_CODE_PROVIDER_NAME,
+  resolveKimiCodeRuntimeAuth,
+  type ManagedKimiOAuthRef,
+} from './managed-kimi-code';
+import {
   applyManagedApiKeyProviderModels,
   applyManagedKimiCodeConfig,
   fetchManagedKimiCodeModels,
   KIMI_CODE_PLATFORM_ID,
-  KIMI_CODE_PROVIDER_NAME,
-  resolveKimiCodeRuntimeAuth,
   type ManagedKimiConfigShape,
   type ManagedKimiModelAlias,
-  type ManagedKimiOAuthRef,
-} from './managed-kimi-code';
+} from './managedModels';
 import { isManagedKimiCodeBaseUrl } from './managed-usage';
 import {
   applyOpenPlatformConfig,

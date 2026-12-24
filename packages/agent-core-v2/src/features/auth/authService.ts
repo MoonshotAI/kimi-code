@@ -519,7 +519,6 @@ export class OAuthService extends Disposable implements IOAuthService {
       const switched = await this.toolkit.switchWorkspace(sdkTarget, provider, {
         oauthRef: auth.oauthRef,
         baseUrl: auth.baseUrl,
-        provisionConfig: false,
       });
       if ((await this.getCachedAccessToken(provider, auth.oauthRef)) === undefined) {
         if (provider === KIMI_CODE_PROVIDER_NAME) this.telemetry.setIdentity?.(null);
