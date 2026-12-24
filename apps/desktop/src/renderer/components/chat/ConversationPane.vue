@@ -1411,6 +1411,11 @@ defineExpose({ revealMessage, loadComposerForEdit, fillComposerDraft, insertComp
     --transcript-gutter: 0px;
   }
 }
+@container (width < 840px) {
+  .con.is-project > .conversation-toc {
+    visibility: hidden;
+  }
+}
 .chat-layout > .session-info-slide-enter-active.is-sidebar,
 .chat-layout > .session-info-slide-leave-active.is-sidebar {
   overflow: hidden;

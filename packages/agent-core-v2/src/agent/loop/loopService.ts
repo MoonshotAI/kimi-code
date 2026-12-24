@@ -114,6 +114,7 @@ import {
   type LoopSubmitResult,
   type LoopSuspensionBarrier,
   type PromptSnapshot,
+  type RestoredPrompt,
   type SteerResult,
   type TurnResult,
 } from './loop';
@@ -1011,8 +1012,8 @@ export class AgentLoopService extends Disposable implements IAgentLoopService {
     return this.prompts.snapshot(id);
   }
 
-  hasRestoredPrompt(id: string): boolean {
-    return this.journal.hasRestoredPrompt(id);
+  restoredPrompt(id: string): RestoredPrompt | undefined {
+    return this.journal.restoredPrompt(id);
   }
 
   notify(input: LoopNotifyMessage): LoopSubmitResult;
