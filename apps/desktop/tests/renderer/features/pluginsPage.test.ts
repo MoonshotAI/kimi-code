@@ -4192,4 +4192,33 @@ describe('ExtensionsView', () => {
     expect(host.textContent).toContain('Usage Board');
   });
 
+  it('renders base64 data:image icons encoded from up to 256 KB local plugin icon files across installed rows and details', async () => {
+    const nearLimitDataUri = `data:image/png;base64,${Buffer.alloc(220 * 1024, 7).toString('base64')}`;
+    rowData.push(
+      row('intranet-wiki', {
+        installedPlugin: installed('intranet-wiki', 'custom', {
+          displayName: 'Intranet Wiki',
+          icon: nearLimitDataUri,
+        }),
+        displayName: 'Intranet Wiki',
+        iconUrl: nearLimitDataUri,
+      }),
+    );
+    await mountPanel();
+    clickButton('Installed');
+    await settle();
+
+    expect(
+      host.querySelector<HTMLImageElement>('.ext-item .plugin-icon__image')?.getAttribute('src'),
+    ).toBe(nearLimitDataUri);
+
+    clickButton('Intranet Wiki');
+    await settle();
+    expect(
+      host
+        .querySelector<HTMLImageElement>('.plugin-details__hero .plugin-icon__image')
+        ?.getAttribute('src'),
+    ).toBe(nearLimitDataUri);
+  });
+
 });
