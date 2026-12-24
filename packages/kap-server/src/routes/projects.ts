@@ -12,7 +12,6 @@ import {
   ISessionProjectService,
   ISessionThreadsService,
   LOCAL_ENVIRONMENT_ID,
-  NotImplementedError,
   SessionCreated,
   isError2,
   resumeSessionById,
@@ -646,7 +645,7 @@ function registerFileRoutes(app: ProjectsRouteHost, core: Scope): void {
         let entry = requireProjectFile(project, req.params.file_id);
         if (path !== undefined) entry = await store().relocateFile(project.id, entry.id, path);
         if (name !== undefined || note !== undefined) {
-          entry = await updateFile(store(), project.id, entry.id, { name, note });
+          entry = await store().updateFile(project.id, entry.id, { name, note });
         }
         return toWireProjectFile(entry);
       }),
@@ -1271,21 +1270,6 @@ function threadPatchOf(body: UpdateSessionThreadRequest): ConfigureProjectThread
 
 function withoutUndefined<T extends object>(value: T): T {
   return Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as T;
-}
-
-async function updateFile(
-  store: IProjectStoreService,
-  projectId: string,
-  fileId: string,
-  patch: { readonly name?: string; readonly note?: string },
-): Promise<ProjectFileEntry> {
-  const updater = store as IProjectStoreService & {
-    updateFile?: (id: string, file: string, change: typeof patch) => Promise<ProjectFileEntry>;
-  };
-  if (updater.updateFile === undefined) {
-    throw new NotImplementedError('IProjectStoreService.updateFile');
-  }
-  return updater.updateFile(projectId, fileId, patch);
 }
 
 function parseAddFileRequest(body: unknown): AddProjectFileJsonRequest {
