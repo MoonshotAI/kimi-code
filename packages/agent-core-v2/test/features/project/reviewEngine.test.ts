@@ -181,13 +181,17 @@ test.fails('E2: searching the parent of a taken back folder does not read it', a
   expect(bodies).toEqual([false, false, false]);
 });
 
-test.fails('F: what the coordinator is told each turn does not grow with 1,000 threads', () => {
+test('F: what the coordinator is told each turn does not grow with 1,000 threads', () => {
   const threads = Array.from({ length: 1000 }, (_, i) => ({
     id: `thread-task-${String(i)}`, title: `Task ${String(i)}`, brief: 'b', status: 'stopped' as const,
     lastTurn: { outcome: 'stopped' as const, by: 'user' as const, at: 1 }, createdAt: i, updatedAt: i,
   }));
   const text = formatCoordinatorState({ mode: 'coordinator', canUseWorktrees: true, threads, readyToMerge: [] });
-  expect(text.length).toBeLessThan(16_000);
+  expect(text.length).toBeLessThan(4_000);
+  const oneOldThreadLess = formatCoordinatorState({
+    mode: 'coordinator', canUseWorktrees: true, threads: threads.slice(1), readyToMerge: [],
+  });
+  expect(oneOldThreadLess).toBe(text);
 });
 
 test.fails('G: deleting the project does not open a taken back folder to its running threads', async ({ open, model }) => {
