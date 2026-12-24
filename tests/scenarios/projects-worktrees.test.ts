@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdir, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { IProjectWorktreeService, ISessionManager } from '@moonshot-ai/agent-core-v2';
@@ -441,7 +441,7 @@ describe('Project worktrees', () => {
     const [removed] = await project.remove([worktreeId], 'files', true);
     expect(removed).toMatchObject({ worktree_id: worktreeId, removed: true });
     expect(removed!.saved_to).toContain(join(project.folder, 'saved'));
-    expect(await readFile(join(removed!.saved_to!, 'notes.txt'), 'utf-8')).toBe('notes\n');
+    expect(await readFile(join(removed!.saved_to!, 'files', 'notes.txt'), 'utf-8')).toBe('notes\n');
     expect(existsSync(path)).toBe(false);
     expect(gitOutput(project.root, 'show', `${branch}:app.txt`)).toBe('two');
   });
@@ -521,8 +521,8 @@ describe('Project worktrees', () => {
     const project = await setUp(kap, model);
     const thread = await project.run('Unmoved', { worktree: true }, say('Done.'));
     const { path } = workspaceOf(thread);
-    const target = join(kap.home.root, 'moved-workspace');
-    await mkdir(target);
+    const target = join(await realpath(kap.home.root), 'moved-workspace');
+    gitOutput(project.root, 'worktree', 'add', '-q', '-b', 'moved', target);
 
     await kap.server.core.accessor
       .get(ISessionManager)
