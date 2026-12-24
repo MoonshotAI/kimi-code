@@ -321,6 +321,49 @@ describe('role row', () => {
   });
 });
 
+describe('a role whose choice of tools cannot be read', () => {
+  const broken = roleWith({
+    models: [{ model: 'flash' }],
+    access: { off: ['read', 'edit', 'commands', 'browser', 'web', 'helpers'], servers: {}, newServers: false },
+    accessUnreadable: true,
+  });
+  const allOff = broken.access;
+
+  it('has a warning mark in its row, with the reason on hover and for a screen reader', () => {
+    const host = mount(RoleRow, () => ({ role: broken }));
+    const reason = 'The tools in this role’s file can’t be read, so its threads can’t use any.';
+    expect(host.querySelector('.role-problem')!.getAttribute('title')).toBe(reason);
+    expect(host.querySelector('.dt-main')!.getAttribute('aria-label')).toBe(`Reviewer, flash, ${reason}`);
+    expect(mount(RoleRow, () => ({ role: roleWith({}) })).querySelector('.role-problem')).toBeNull();
+  });
+
+  it('warns in Tools, shows every group off, and saves what is chosen there', async () => {
+    const { button, dialog, part, saved } = mountDialog(broken, { loadServers: async () => [] });
+    await part('tools');
+    expect(words(dialog.querySelector('.unreadable'))).toContain('Choose them here and save to repair it.');
+    expect(dialog.textContent).not.toContain('This role is read-only.');
+    const switches = [...dialog.querySelectorAll<HTMLElement>('[data-group]')];
+    expect(switches.map((item) => item.getAttribute('aria-checked'))).toEqual(Array(6).fill('false'));
+    switches[0]!.click();
+    await nextTick();
+    button('Save').click();
+    expect(saved()).toEqual({ access: { ...allOff, off: ['edit', 'commands', 'browser', 'web', 'helpers'] } });
+  });
+
+  it('repairs the file also when everything stays off, but not when only another part was changed', async () => {
+    const first = mountDialog(broken, { loadServers: async () => [] });
+    await first.part('tools');
+    first.button('Save').click();
+    expect(first.saved()).toEqual({ access: allOff });
+    cleanups.pop()!();
+
+    const second = mountDialog(broken);
+    await second.type('Name', 'Critic');
+    second.button('Save').click();
+    expect(second.saved()).toEqual({ name: 'Critic' });
+  });
+});
+
 describe('models of a role', () => {
   const rows = () => [...document.querySelectorAll<HTMLElement>('[data-reorder-id]')];
   const order = () => rows().map((row) => row.dataset.reorderId);

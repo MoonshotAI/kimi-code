@@ -86,6 +86,7 @@ const base = shallowReactive<Draft>({ ...draft });
 const theirs = ref<Partial<Draft>>({});
 const checking = ref(false);
 const newServersChosen = ref(false);
+const toolsSeen = ref(false);
 const body = ref<HTMLElement | null>(null);
 
 watch(
@@ -97,6 +98,7 @@ watch(
     theirs.value = {};
     part.value = 'general';
     newServersChosen.value = false;
+    toolsSeen.value = false;
   },
   { immediate: true },
 );
@@ -148,12 +150,14 @@ function theirText(field: Field): string {
 const conflicting = computed(() => FIELDS.filter((field) => theirs.value[field] !== undefined));
 const hasConflict = (id: Part): boolean => PARTS[id].fields.some((field) => theirs.value[field] !== undefined);
 const changed = computed(() => FIELDS.some((field) => !same(field, draft, base)));
+const repairs = computed(() => props.role?.accessUnreadable === true && toolsSeen.value);
 const ready = computed(() => draft.name.trim() !== '' && conflicting.value.length === 0);
 const title = computed(() => t(props.role ? 'projectDetails.roleDialog.editTitle' : 'projectDetails.roleDialog.newTitle'));
 
 function show(id: Part): void {
   if (part.value === id) return;
   part.value = id;
+  if (id === 'tools') toolsSeen.value = true;
   void nextTick(() => {
     if (body.value) body.value.scrollTop = 0;
   });
@@ -180,11 +184,11 @@ async function save(): Promise<void> {
   if (!ready.value || props.saving || checking.value) return;
   if (props.refresh !== undefined && !(await refreshed())) return;
   if (!props.open) return;
-  if (props.role !== undefined && !changed.value) {
+  if (props.role !== undefined && !changed.value && !repairs.value) {
     emit('close');
     return;
   }
-  const edited = FIELDS.filter((field) => (props.role === undefined && field !== 'access') || !same(field, draft, base));
+  const edited = FIELDS.filter((field) => (props.role === undefined && field !== 'access') || (field === 'access' && repairs.value) || !same(field, draft, base));
   const input: PutProjectRoleInput = Object.fromEntries(edited.map((field) => [field, field === 'models' ? draft.models.entries : draft[field]]));
   if (input.name !== undefined) input.name = input.name.trim();
   if (input.whenToUse !== undefined) input.whenToUse = input.whenToUse.trim();
@@ -324,6 +328,7 @@ const leave = useDiscardQuestion(
               :access="draft.access"
               :new-servers-chosen="newServersChosen"
               :file-limits="Boolean(role?.tools?.length || role?.disallowedTools?.length)"
+              :unreadable="role?.accessUnreadable === true"
               :load-servers="loadServers"
               @change="draft.access = $event"
               @new-servers-chosen="newServersChosen = true"

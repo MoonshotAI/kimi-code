@@ -3,6 +3,7 @@ import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { AppProjectRole } from '@moonshot-ai/app-core/api';
 import { modelsStore } from '@moonshot-ai/app-client/stores';
+import { Icon } from '@moonshot-ai/app-ui';
 import MoreMenu, { type MoreMenuItem } from './MoreMenu.vue';
 import RoleIcon from './RoleIcon.vue';
 import { roleModelChoice, roleModelName, sameAsProjectText } from './roleModels';
@@ -16,6 +17,9 @@ const menuOpen = ref(false);
 const models = computed(() => props.role.models.map((entry) => roleModelName(entry.model, modelsStore().models)));
 const first = computed(() => models.value[0] ?? sameAsProjectText(t, roleModelChoice(props.role).level));
 const all = computed(() => models.value.join(', ') || first.value);
+
+const problem = computed(() => (props.role.accessUnreadable === true ? t('projectDetails.roleTools.unreadableShort') : undefined));
+const label = computed(() => [props.role.name, all.value, problem.value].filter(Boolean).join(', '));
 
 const items = computed<MoreMenuItem[]>(() => [
   { id: 'edit', icon: 'pencil', label: t('projectDetails.roles.edit') },
@@ -33,9 +37,10 @@ function onSelect(id: string): void {
 <template>
   <div class="dt-row" :class="{ 'is-active': menuOpen }" :title="role.name">
     <RoleIcon :icon="role.icon" :color="role.color" />
-    <button type="button" class="dt-main" :aria-label="`${role.name}, ${all}`" :title="models.length > 1 ? all : undefined" @click="emit('edit')">
+    <button type="button" class="dt-main" :aria-label="label" :title="models.length > 1 ? all : undefined" @click="emit('edit')">
       <span class="dt-name">{{ role.name }}</span>
     </button>
+    <span v-if="problem" class="role-problem" :title="problem" aria-hidden="true" @click="emit('edit')"><Icon name="alert-triangle" size="sm" /></span>
     <span class="dt-meta">{{ first }}<i v-if="models.length > 1" class="role-more">+{{ models.length - 1 }}</i></span>
     <span class="dt-acts">
       <MoreMenu
@@ -53,4 +58,6 @@ function onSelect(id: string): void {
 <style scoped src="./details-common.css"></style>
 <style scoped>
 .role-more { margin-left: 5px; font-style: normal; color: var(--color-text-faint); }
+.role-problem { position: relative; z-index: var(--z-raised); flex: none; display: flex; color: var(--color-warning); cursor: pointer; }
+.role-problem :deep(svg) { width: 14px; height: 14px; }
 </style>

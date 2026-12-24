@@ -152,6 +152,8 @@ export default {
     commandsCanEdit: '命令仍然可以修改文件。',
     readOnly: '这个角色只读。',
     readOnlyDetail: '它仍然可以写入记忆，也可以为项目生成文件。',
+    unreadable: '无法读取这个角色文件里的工具设置，所以它的线程不能使用任何工具。在这里重新选择并保存，即可修复。',
+    unreadableShort: '无法读取这个角色文件里的工具设置，所以它的线程不能使用任何工具。',
     fileLimits: '这个角色的文件里也限制了工具，那里关闭的工具不会因此开启。',
     servers: 'MCP 服务器',
     toolsOf: '{name} 的工具',

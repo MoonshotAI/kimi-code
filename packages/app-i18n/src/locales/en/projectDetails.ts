@@ -152,6 +152,8 @@ export default {
     commandsCanEdit: 'Commands can still change files.',
     readOnly: 'This role is read-only.',
     readOnlyDetail: 'It can still write to Memory and make files for the project.',
+    unreadable: 'The tools in this role’s file can’t be read, so its threads can’t use any. Choose them here and save to repair it.',
+    unreadableShort: 'The tools in this role’s file can’t be read, so its threads can’t use any.',
     fileLimits: 'The file of this role limits its tools too. What it turns off stays off.',
     servers: 'MCP servers',
     toolsOf: 'Tools of {name}',
